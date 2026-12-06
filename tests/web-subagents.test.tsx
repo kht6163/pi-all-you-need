@@ -60,6 +60,9 @@ const S = await import("../web/features/subagents/store.ts");
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const { transcriptView, transcriptViewTypes } = await import("../web/features/transcript/views.ts");
 const { createElement } = await import("react");
+const { list: slotList, Slot } = await import("../web/core/slots.ts");
+const Aside = await import("../web/features/aside/aside.ts");
+Aside.asideTab("overview", () => "Overview", async () => ({ default: () => null }), 10); // (a stand-in: openSubagents opens it)
 
 // (Stage 8.8g3) the row views are lazy parts: drawn once here so their chunk is in before the steps read rows at once
 {
@@ -107,6 +110,16 @@ async function fresh() {
   Object.assign(rec, { menus: [], own: [], stack: [] });
 }
 
+/** The overview's slot drawn in a box (as its body draws it); the group's chunk in before it returns. */
+async function overview() {
+  const box = document.createElement("div");
+  document.body.append(box);
+  const r = W.render(createElement(Slot, { name: "overview", props: {} }), { container: box });
+  for (let i = 0; i < 200 && hasSa() && !box.querySelector("#sa-rows"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+  return { box, done: () => { r.unmount(); box.remove(); } };
+}
+const hasSa = () => S.hasSubagents();
+
 describe("registrations (index.ts)", () => {
   test("the row views, the hooks (orders as before, no relocalize), the sheet's overlay, the hosts' places", () => {
     expect(transcriptViewTypes()).toEqual(["subagent", "subagent-message", "subagent-report", "team-member"]);
@@ -114,8 +127,9 @@ describe("registrations (index.ts)", () => {
     expect(rec.overlays.map(([n, , c]) => [n, c])).toEqual([["subagents", { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 }]]);
     // the parent line in the log (place log.afterForked: after #forked, a sibling of #col), the panel #app's last column,
     // the line before #queue-bar (place composer.beforeQueue); Stage 8.9h: their places, tests/web-app-root.test.tsx
-    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, app.lastElementChild?.id, $("lp").hidden, $("lp-line").parentElement === beforeQueue && beforeQueue.nextElementSibling === bar, $("lp-line").hidden, $("lp-sheet").hidden])
-      .toEqual([true, "col forked sa-parent", true, "lp", true, true, true, true]);
+    // (Stage 10.0d, F26) no third column #lp, no line #lp-line: the overview's Agents group (slot "overview") and a phone's sheet
+    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, document.getElementById("lp"), document.getElementById("lp-line"), beforeQueue.children.length, $("lp-sheet").hidden, slotList("overview").map((c) => [c.id, c.order])])
+      .toEqual([true, "col forked sa-parent", true, null, null, 0, true, [["agents", 10]]]);
   });
 
   test("the entries (the launcher's, the open session's menu, the project header's) while it has live linked sessions; deleteConfirm 22: its live subagents, not its team", async () => {
@@ -205,7 +219,7 @@ describe("the chat's cards", () => {
     await fresh();
     const kids = (status: string) => [kid("16", status, { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })];
     await sync({ subagents: kids("idle") });
-    const n = card("16", "looker");
+    const n = card("16", "looker"), v = await overview();
     const r = () => document.querySelector('#sa-rows a.sa-row-link[href="#16"]') as HTMLElement;
     expect([!!n.querySelector(".sa-model, .sa-ro"), r().querySelector(".sa-model")!.textContent, (r().querySelector(".sa-model") as HTMLElement).title, (r().querySelector(".sa-ro") as HTMLElement).title, r().querySelector(".sa-ro .sa-ro-text")!.textContent])
       .toEqual([false, "stub-key-model", T("sa.modelTitle", { model: "stub-key/stub-key-model" }), T("sa.readOnlyTitle"), T("sa.readOnly")]);
@@ -214,6 +228,7 @@ describe("the chat's cards", () => {
     expect(r().querySelector(".sa-model")!.textContent).toBe("Stub Key model");
     await sync({ subagents: kids("deleted") });
     expect([r(), document.querySelector("#sa-rows .sa-model, #sa-rows .sa-ro")]).toEqual([null, null]);
+    v.done();
   });
 
   test("(5.2c) a group of cards: its counts in its first card's head; a group of 7 folds its finished cards past the first, \"+K\" opens and closes it", async () => {
@@ -291,68 +306,72 @@ describe("the chat's cards", () => {
   });
 });
 
-describe("the area (Stage 5.8v, D321)", () => {
-  test("none without live linked sessions; the panel (unfolded on a wide screen), its rows (groups, a working one's progress line ticking, a failure's error, a deleted one's), the counts, the team's relay and Continue; the fold kept per browser", async () => {
+describe("the overview's Agents group (Stage 10.0d, D471, F26; the area of Stage 5.8v, D321)", () => {
+
+  test("the agents are the overview's group: none without live linked sessions; its head and count, the rows (groups, a working one's progress line, a failure's error, a deleted one's), the team's relay n/m and Continue, the board's link; Subagents opens the overview on its first row", async () => {
     await fresh();
-    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
-    await sync({
-      subagents: [kid("11", "working", { asked: "go" }), kid("12", "failed", { error: "model said no" }), kid("13", "deleted")],
-      team: { role: "lead", members: [{ name: "m", id: "14", status: "idle", asked: "look" }], relay: { sent: 20, max: 20, paused: true } },
-      linkedProgress: { 11: { turns: 3, tools: 5, since: Date.now() - 65_000, now: { tool: "bash", arg: "ls" } } },
-    });
-    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp, $("lp").getAttribute("aria-label"), $("lp-title").textContent]).toEqual([false, false, S.saFolded() ? "closed" : "open", T("team.chipTitle"), T("team.listLinked")]);
-    const rows = [...document.querySelectorAll("#sa-rows > li")] as HTMLElement[];
-    expect(rows.map((r) => r.className)).toEqual(["sa-group", "sa-row", "sa-row", "sa-row", "sa-group tm-group", "sa-row"]);
-    const work = rows[1]!.querySelector(".sa-row-link") as HTMLElement;
-    expect([work.getAttribute("href"), work.dataset.peekKind, work.querySelector(".sa-progress-now")!.textContent, (work.querySelector(".sa-progress-elapsed") as HTMLElement).dataset.since !== undefined, rows[1]!.querySelector(".sa-row-more")!.getAttribute("data-sid")]).toEqual(["#11", "subagent", "bash ls", true, "11"]);
-    expect([rows[2]!.querySelector(".ln-detail")!.textContent, rows[3]!.querySelector(".sa-row-link"), rows[3]!.querySelector(".sa-row-more"), !!rows[3]!.querySelector(".sa-badge")]).toEqual(["model said no", null, null, true]);
-    expect([rows[4]!.querySelector(".tm-relay-count")!.textContent, (rows[4]!.querySelector(".tm-relay-count") as HTMLElement).dataset.paused, (rows[5]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.relay", { sent: 20, max: 20 }), "true", "team"]);
-    // (Stage 8.8r) Resume is web/features/teams teamResume: it posts for the page's open session
-    pageStores().session.setState({ sid: "9" });
-    W.fakeApi({ "/api/sessions/9/team": {} });
-    await act(async () => { (rows[4]!.querySelector(".tm-resume") as HTMLElement).click(); });
-    expect(W.calls.filter((c) => c === "/api/sessions/9/team").length).toBe(1);
-    expect($("sa-counts").textContent).toBe((globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(S.saChildren())));
-    // the fold: this browser's choice, the focus on its button; the rail's badge says how many work
-    await act(async () => { S.saFold(false, false); });
-    expect([app.dataset.lp, $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual(["open", "true", "1"]);
-    await act(async () => { $("lp-fold").click(); });
-    expect([app.dataset.lp, localStorage.getItem("piayn.linkedPanel"), $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").title, document.activeElement === $("lp-fold")]).toEqual(["closed", "closed", "false", T("sa.panelShow"), true]);
-    // Subagents (an entry): unfolded, its first row focused; ↓ ↑ move between the rows' links
-    await act(async () => { S.openSubagents(); });
-    const links = [...document.querySelectorAll("#sa-rows a[href]")] as HTMLElement[];
-    expect([app.dataset.lp, document.activeElement === links[0]]).toEqual(["open", true]);
-    fireEvent.keyDown(links[0]!, { key: "ArrowDown" });
-    expect(document.activeElement === links[1]).toBe(true);
-    fireEvent.keyDown(links[1]!, { key: "ArrowUp" });
-    fireEvent.keyDown(links[0]!, { key: "ArrowUp" });
-    expect(document.activeElement === links.at(-1)).toBe(true);
-    // a row's ⋯ in the panel: the menu at it; the session closed: none
-    fireEvent.click(rows[1]!.querySelector(".sa-row-more")!);
-    expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "11", title: "n11" }, rows[1]!.querySelector(".sa-row-more")]]);
-    await act(async () => { hookFn("sessionClose", 159)(); });
-    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+    const v = await overview();
+    try {
+      expect(v.box.querySelector("#ov-agents")).toBeNull();
+      await sync({
+        subagents: [kid("11", "working", { asked: "go" }), kid("12", "failed", { error: "model said no" }), kid("13", "deleted")],
+        team: { role: "lead", members: [{ name: "m", id: "14", status: "idle", asked: "look" }], relay: { sent: 20, max: 20, paused: true } },
+        linkedProgress: { 11: { turns: 3, tools: 5, since: Date.now() - 65_000, now: { tool: "bash", arg: "ls" } } },
+      });
+      for (let i = 0; i < 200 && !v.box.querySelector("#sa-rows"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+      const g = v.box.querySelector("#ov-agents") as HTMLElement;
+      expect([g.tagName, g.className, g.getAttribute("aria-labelledby"), g.querySelector("h4.ov-h")!.firstChild!.textContent, g.querySelector("h4 .cnt")!.textContent, !!g.querySelector("#lp-body #sa-counts"), !!g.querySelector(".lnk.sa-board-link")]).toEqual(["SECTION", "ov-group sa-ov", "ov-h-agents", T("sa.ovGroup"), "1", true, true]);
+      const rows = [...g.querySelectorAll("#sa-rows > li")] as HTMLElement[];
+      expect(rows.map((r) => r.className)).toEqual(["sa-group", "sa-row", "sa-row", "sa-row", "sa-group tm-group", "sa-row"]);
+      const work = rows[1]!.querySelector(".sa-row-link") as HTMLElement;
+      expect([work.getAttribute("href"), work.dataset.peekKind, work.querySelector(".sa-progress-now")!.textContent, (work.querySelector(".sa-progress-elapsed") as HTMLElement).dataset.since !== undefined, rows[1]!.querySelector(".sa-row-more")!.getAttribute("data-sid")]).toEqual(["#11", "subagent", "bash ls", true, "11"]);
+      expect([rows[2]!.querySelector(".ln-detail")!.textContent, rows[3]!.querySelector(".sa-row-link"), rows[3]!.querySelector(".sa-row-more"), !!rows[3]!.querySelector(".sa-badge")]).toEqual(["model said no", null, null, true]);
+      expect([rows[4]!.querySelector(".tm-relay-count")!.textContent, (rows[4]!.querySelector(".tm-relay-count") as HTMLElement).dataset.paused, (rows[5]!.querySelector(".sa-row-link") as HTMLElement).dataset.peekKind]).toEqual([T("team.relay", { sent: 20, max: 20 }), "true", "team"]);
+      // (Stage 8.8r) Continue is web/features/teams teamResume: it posts for the page's open session
+      pageStores().session.setState({ sid: "9" });
+      W.fakeApi({ "/api/sessions/9/team": {} });
+      await act(async () => { (rows[4]!.querySelector(".tm-resume") as HTMLElement).click(); });
+      expect(W.calls.filter((c) => c === "/api/sessions/9/team").length).toBe(1);
+      expect($("sa-counts").textContent).toBe((globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(S.saChildren())));
+      // Subagents (an entry): the overview opens, its first row focused; ↓ ↑ move between the rows' links
+      await act(async () => { S.openSubagents(); });
+      const links = [...g.querySelectorAll("#sa-rows a[href]")] as HTMLElement[];
+      for (let i = 0; i < 50 && document.activeElement !== links[0]; i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
+      expect([Aside.asideOpen(), document.activeElement === links[0]]).toEqual(["overview", true]);
+      fireEvent.keyDown(links[0]!, { key: "ArrowDown" });
+      expect(document.activeElement === links[1]).toBe(true);
+      fireEvent.keyDown(links[1]!, { key: "ArrowUp" });
+      fireEvent.keyDown(links[0]!, { key: "ArrowUp" });
+      expect(document.activeElement === links.at(-1)).toBe(true);
+      // a row's ⋯: the menu at it; the session closed: no group
+      fireEvent.click(rows[1]!.querySelector(".sa-row-more")!);
+      expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "11", title: "n11" }, rows[1]!.querySelector(".sa-row-more")]]);
+      await act(async () => { hookFn("sessionClose", 159)(); });
+      expect(v.box.querySelector("#ov-agents")).toBeNull();
+    } finally { Aside.closeAside(); v.done(); }
   });
 
-  test("a phone: the line's counts and words; the sheet with the body (one layer, its row focused), a row's ⋯ closes it quietly and opens the menu at the line; Esc closes it, the body back in the panel", async () => {
+  test("a phone: Subagents opens the sheet with the body (one layer, its row focused), the group's body leaves the overview meanwhile; a row's ⋯ closes it quietly and opens the menu at the top's ⋯; Esc closes it", async () => {
     await fresh();
+    const top = document.createElement("button");
+    top.id = "top-more";
+    document.body.append(top);
     await sync({ subagents: [kid("11", "working"), kid("12", "idle")] });
-    const words = T("sa.chipWorking", { working: 1, count: 2 });
-    expect([$("lp-line").querySelector(".lp-line-text")!.textContent, $("lp-line").getAttribute("aria-label"), $("lp-line").title]).toEqual([(globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(S.saChildren())), `${T("sa.list")}: ${words}`, T("sa.lineTitle")]);
+    const v = await overview();
     const mm = g.matchMedia;
     g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
     try {
-      $("lp-line").focus();
-      await act(async () => { $("lp-line").click(); });
-      expect([$("lp-sheet").hidden, $("lp-sheet").contains($("lp-body")), $("lp").contains($("lp-body")), $("lp-line").getAttribute("aria-expanded"), rec.stack, (document.activeElement as HTMLElement).classList.contains("sa-row-link")]).toEqual([false, true, false, "true", ["subagents"], true]);
+      top.focus();
+      await act(async () => { S.openSubagents(); });
+      expect([$("lp-sheet").hidden, $("lp-sheet").contains($("lp-body")), v.box.contains($("lp-body")), rec.stack, (document.activeElement as HTMLElement).classList.contains("sa-row-link")]).toEqual([false, true, false, ["subagents"], true]);
       fireEvent.click(document.querySelector("#lp-sheet .sa-row-more")!);
       await act(async () => {});
-      expect([$("lp-sheet").hidden, rec.menus.at(-1)]).toEqual([true, [{ archived: false, rowless: true, id: "11", title: "n11" }, $("lp-line")]]);
+      expect([$("lp-sheet").hidden, rec.menus.at(-1)]).toEqual([true, [{ archived: false, rowless: true, id: "11", title: "n11" }, top]]);
       await act(async () => { S.openSubagents(); });
       expect($("lp-sheet").hidden).toBe(false);
       await act(async () => { fireEvent.keyDown($("sa-close"), { key: "Escape" }); });
-      expect([$("lp-sheet").hidden, $("lp").contains($("lp-body")), $("lp-line").getAttribute("aria-expanded"), rec.stack]).toEqual([true, true, "false", []]);
-    } finally { g.matchMedia = mm; }
+      expect([$("lp-sheet").hidden, v.box.contains($("lp-body")), rec.stack]).toEqual([true, true, []]);
+    } finally { g.matchMedia = mm; top.remove(); v.done(); }
   });
 });
 

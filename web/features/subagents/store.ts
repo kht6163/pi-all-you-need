@@ -1,12 +1,13 @@
 // The open session's linked sessions (Stage 3.2h; teams 3.3g, D97; the area 5.8v, D321; React since Stage 8.4c): its
 // children (state.subagents) and its team (state.team, kind "team"), their progress (state.linkedProgress, 5.2c), the
-// child's own parent line (state.subagentOf / a member's lead), the area's fold (this browser's: localStorage
-// piayn.linkedPanel "closed" / "open"; with no choice folded below 1200 px) and a phone's sheet of it.
+// child's own parent line (state.subagentOf / a member's lead) and a phone's sheet of the overview's Agents group
+// (Stage 10.0d, D471: the third column and its fold went).
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
+import { asideOpen, openAside } from "../aside/aside.ts";
 import { liveShown } from "../transcript/shown.ts";
 import { linkedProgressOf, subagentCounts, subagentGroupCounts, subagentGroupText, subagentList, subagentParent, subagentRunFold } from "../../lib/subagents.ts";
 import { teamMembers, teamOf, teamParent } from "../../lib/teams.ts";
@@ -22,12 +23,10 @@ export type SaState = {
   parent: any;
   /** The open lead's relay count ({sent, max, paused}), or null. */
   relay: { sent: number; max: number; paused?: boolean } | null;
-  /** Counts the fold's changes (the fold itself is read from the storage and the screen's width). */
-  fold: number;
   /** The chat's cards' groups by their row's key (saSyncCards: a new object on each sync, so every card draws again). */
   runs: Record<string, { run: SaRun | null; fold: boolean }>;
 };
-export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, fold: 0, runs: {} }));
+export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, runs: {} }));
 const get = () => saStore.getState();
 /** A phone's sheet of the area. */
 export const sheetStore = createStore<SheetState>(() => sheetClosed());
@@ -47,39 +46,29 @@ const cur = (): string => stores().session.getState().sid || "";
 /** The open session has a live linked session. */
 export const hasSubagents = (): boolean => !!cur() && !!subagentCounts(get().children);
 
-const LP_KEY = "piayn.linkedPanel";
-/** A screen wide enough for the panel beside the sidebar and a chat whose header stays one row (else it starts folded). */
-export const lpRoomy = typeof matchMedia === "function" ? matchMedia("(min-width: 1200px)") : ({ matches: true, addEventListener() {} } as unknown as MediaQueryList);
 const mobile = () => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
-/** Whether the panel is folded to its rail: this browser's choice, else folded below 1200 px. */
-export function saFolded(): boolean {
-  let v: string | null = null;
-  try { v = localStorage.getItem(LP_KEY); } catch {}
-  return v === "closed" || (v !== "open" && !lpRoomy.matches);
-}
-/** #app's column for the panel: open, closed (its rail), none. */
+/** No live linked session: a phone's sheet of them closes. */
 export function saSyncArea(): void {
-  const app = document.getElementById("app");
-  const n = cur() ? subagentCounts(get().children) : null;
-  if (!n) { if (app) delete app.dataset.lp; saSheetClose(false); return; }
-  if (app) app.dataset.lp = saFolded() ? "closed" : "open";
-}
-/** Folds the panel to its rail (or unfolds it), this browser's choice from now on; `by`: a person's (the focus stays on the button). */
-export function saFold(folded: boolean, by: boolean): void {
-  try { localStorage.setItem(LP_KEY, folded ? "closed" : "open"); } catch {}
-  const app = document.getElementById("app");
-  if (app && app.dataset.lp) app.dataset.lp = folded ? "closed" : "open";
-  flushSync(() => saStore.setState((s) => ({ fold: s.fold + 1 })));
-  if (by) document.getElementById("lp-fold")?.focus();
+  if (!(cur() ? subagentCounts(get().children) : null)) saSheetClose(false);
 }
 /** The first row's link (else `or`) takes the focus. */
 const focusFirst = (or: string) => ((document.querySelector("#sa-rows a[href]") || document.getElementById(or)) as HTMLElement | null)?.focus();
-/** The entries' "Subagents": the panel unfolded and its first row focused; a phone's sheet. */
+/** The first row's link takes the focus once the overview (a lazy tab, its group a lazy part) has drawn it (a few frames
+ *  at most) — unless the focus moved meanwhile out of the panel (a click elsewhere, a menu): then it stays there (the
+ *  panel itself puts it on its tab when it opens). */
+function focusDrawn(was: Element | null = document.activeElement, tries = 120): void {
+  const now = document.activeElement;
+  if (now !== was && !(now && now.closest("#aside"))) return;
+  const a = document.querySelector<HTMLElement>("#ov-agents #sa-rows a[href]");
+  if (a) { a.focus(); return; }
+  if (tries > 0 && asideOpen() === "overview") requestAnimationFrame(() => focusDrawn(was, tries - 1));
+}
+/** The entries' "Subagents": the overview open on its Agents group, its first row focused; a phone's sheet. */
 export function openSubagents(): void {
   if (!hasSubagents()) return;
   if (mobile()) { saSheetOpen(); return; }
-  if (saFolded()) saFold(false, false);
-  focusFirst("lp-fold");
+  openAside("overview");
+  focusDrawn();
 }
 /** A phone's sheet: the area's body in it while it shows. */
 export function saSheetOpen(): void {

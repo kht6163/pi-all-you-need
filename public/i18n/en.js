@@ -3898,6 +3898,7 @@
     "sa.readOnlyTitle": "This subagent only reads: writing, editing and other commands are blocked, for good",
     "sa.verb": "Asked", // SHORT
     "sa.reportVerb": "Report", // SHORT
+    "sa.ovGroup": "Agents", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

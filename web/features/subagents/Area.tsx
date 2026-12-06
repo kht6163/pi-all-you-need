@@ -1,12 +1,11 @@
-// The area of the open session's subagents, team members and workflow nodes (Stage 5.8v, D321; user's decision: cards at
-// the top of a chat that went on were hard to follow; React since Stage 8.4c). A wide screen (900 px and up): a panel on
-// the right (#lp, #app's last column; its button folds it to a rail with how many work). A phone: a line above the
-// composer (#lp-line: "1 working · 2 done", ▸) that opens the same body (#lp-body) as a sheet from the bottom (#lp-sheet:
-// Esc, Back, the backdrop and Close close it). A session with none has neither. The rows (#sa-rows): one group per kind
-// (a workflow's nodes under its run; the team's with its relay count and Continue), each with its state and, working,
-// its progress line (5.2c: turn, what it does, its time ticking); a row's link previews its session, its ⋯ is its
-// session menu (in the sheet: the sheet closes and the menu opens at the line). ↑ ↓ move between the rows' links.
-import { useLayoutEffect, type KeyboardEvent, type MouseEvent } from "react";
+// The open session's subagents, team members and workflow nodes (Stage 5.8v, D321: the area; Stage 10.0d, D471, F26:
+// the overview's "Agents" group — was a third column #lp and a phone's line #lp-line). The overview's tab (web/features/
+// overview, its slot "overview") draws OvGroup: the counts, the rows (#sa-rows: one group per kind — a workflow's nodes
+// under its run; the team's with its relay count n/m and, paused, Continue), each with its state and, working, its
+// progress line (5.2c: turn, what it does, its time ticking), the model and read-only chips; a row's link previews its
+// session, its ⋯ is its session menu; the board's link at its end. A phone's sheet (#lp-sheet, LpSheet.tsx) draws the
+// same body (Subagents in the menus). A session with none: no group. ↑ ↓ move between the rows' links.
+import { type KeyboardEvent, type MouseEvent } from "react";
 import { page } from "../../core/page-ref.ts";
 import { teamResume } from "../teams/Team.tsx";
 import { useT } from "../../core/i18n.ts";
@@ -15,7 +14,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
 import { Badge, ModelChip, MoreButton, Progress, ReadOnlyChip } from "./Cards.tsx";
-import { saFold, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
+import { saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
 import { subagentCounts, subagentGroupCounts, subagentGroupText } from "../../lib/subagents.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
@@ -31,9 +30,9 @@ function Row({ s, inRun, progress }: { s: Child; inRun: boolean; progress: any }
       {prog ? <Progress p={prog} /> : detail ? <span className="ln-detail">{detail}</span> : null}
     </span>
   );
-  // a row's ⋯ in a phone's sheet: the sheet closes (quietly) and the menu opens at the line
+  // a row's ⋯ in a phone's sheet: the sheet closes (quietly) and the menu opens at the menu's button (the top's ⋯)
   const open = (e: MouseEvent<HTMLButtonElement>, row: object) => {
-    if (sheetStore.getState().open) { saSheetClose(false); page.openMenu(row, document.getElementById("lp-line")); }
+    if (sheetStore.getState().open) { saSheetClose(false); page.openMenu(row, document.getElementById("top-more")); }
     else page.openMenu(row, e.currentTarget);
   };
   return (
@@ -97,55 +96,24 @@ export function Body() {
         {children.length ? null : <li className="ln-empty">{t("sa.none")}</li>}
       </ul>
       {/* (Stage 3.8i) every session's subagents: the board (web/features/running) */}
-      <button className="chip-btn sa-board-link" id="sa-board-link" type="button" onClick={() => { saSheetClose(false); openBoard(); }}>
-        <Icon name="sparkle" /><span className="sa-board-text">{t("sb.listLink")}</span>
+      <button className="lnk sa-board-link" id="sa-board-link" type="button" onClick={() => { saSheetClose(false); openBoard(); }}>
+        <span className="sa-board-text">{t("sb.listLink")}</span>
       </button>
     </div>
   );
 }
 
-/** The panel (#lp, its host made by index.ts in #app): its title, its fold, the body (not while a phone's sheet shows it). */
-export function Panel({ host }: { host: HTMLElement }) {
+/** (Stage 10.0d, F26) The overview's "Agents" group: its head (the live ones' count), the body; none without a live one. */
+export function OvGroup() {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
-  useStore(saStore, (s) => s.fold);
   const sheet = useStore(sheetStore, (s) => s.open);
   const n = cur() ? subagentCounts(children) : null;
-  const key = saTitleKey(children), team = key !== "sa.list";
-  useLayoutEffect(() => {
-    host.hidden = !n;
-    host.setAttribute("aria-label", t(team ? "team.chipTitle" : "sa.chipTitle"));
-  }, [host, n, team, t]);
-  const folded = saFolded();
-  const fold = t(folded ? "sa.panelShow" : "sa.panelHide");
+  if (!n) return null;
   return (
-    <>
-      <div className="lp-head">
-        <h2 className="lp-title" id="lp-title"><Icon name={saIcon(team)} /><span className="sa-title-text">{t(key)}</span></h2>
-        <button className="icon-btn lp-fold" id="lp-fold" type="button" aria-expanded={String(!folded) as "true" | "false"} aria-controls="lp-body" title={fold} aria-label={fold} onClick={() => saFold(!saFolded(), true)}>
-          <Icon name="panel" /><span className="lp-badge" hidden={!(n && n.working)}>{n && n.working ? String(n.working) : ""}</span>
-        </button>
-      </div>
+    <section className="ov-group sa-ov" id="ov-agents" aria-labelledby="ov-h-agents">
+      <h4 id="ov-h-agents" className="ov-h">{t("sa.ovGroup")}{n.working ? <span className="cnt">{n.working}</span> : null}</h4>
       {sheet ? null : <Body />}
-    </>
+    </section>
   );
-}
-
-/** A phone's line above the composer (#lp-line, its host made by index.ts): the counts; it opens the sheet. */
-export function Line({ host }: { host: HTMLButtonElement }) {
-  const t = useT();
-  const children = useStore(saStore, (s) => s.children);
-  const open = useStore(sheetStore, (s) => s.open);
-  const n = cur() ? subagentCounts(children) : null;
-  const key = saTitleKey(children), team = key !== "sa.list";
-  const words = !n ? "" : n.working ? t("sa.chipWorking", { working: n.working, count: n.count }) : t(key === "sa.list" ? "sa.chip" : key === "team.list" ? "team.chip" : "team.chipLinked", { count: n.count });
-  const counts = subagentGroupText(subagentGroupCounts(children)) || words;
-  useLayoutEffect(() => {
-    host.hidden = !n;
-    host.setAttribute("aria-expanded", String(open));
-    if (!n) return;
-    host.setAttribute("aria-label", `${t(key)}: ${words}`);
-    host.title = t("sa.lineTitle");
-  }, [host, n, open, key, words, t]);
-  return <><Icon name={saIcon(team)} /><span className="lp-line-text">{counts}</span><Icon name="chevron" cls="lp-line-chev" /></>;
 }

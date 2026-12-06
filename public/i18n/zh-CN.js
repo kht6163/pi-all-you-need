@@ -3896,6 +3896,7 @@
     "sa.readOnlyTitle": "此子代理只能读取：写入、编辑和其他命令都被阻止，且无法解除",
     "sa.verb": "委派", // SHORT
     "sa.reportVerb": "报告", // SHORT
+    "sa.ovGroup": "代理", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

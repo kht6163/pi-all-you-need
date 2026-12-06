@@ -24,6 +24,13 @@
 .peek-text::placeholder{ color:var(--fg-subtle); }
 .peek-form[data-sending] .peek-text{ opacity:.6; }
 .peek-send{ flex:none; }
+/* (Stage 10.0d, D471; sheet s6 Peek) a wide screen: in the overview panel's place (the right, --panel-w wide, opaque),
+   the chat beside it in sight */
+@media (min-width: 900px){
+  .peek{ place-items:stretch end; padding:8px; }
+  .peek-panel{ width:min(calc(var(--panel-w) + 120px), calc(100vw - 16px)); height:auto; max-height:none; }
+  .peek-head .sa-model, .peek-head .sa-ro{ flex:none; }
+}
 /* a phone: the whole screen, the safe areas kept */
 @media (max-width: 699px){
   .peek{ padding:0; }

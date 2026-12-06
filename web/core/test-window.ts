@@ -17,11 +17,11 @@ import { ENDPOINT_LEVELS, endpointStatus } from "../lib/endpoints-first.ts";
 import { panelsGet } from "../lib/panels.ts";
 import { runningZoneName } from "../lib/running-first.ts";
 import { SEND_IDS_KEY } from "../lib/send-id.ts";
-import { subagentGroupCounts, subagentGroupText } from "../lib/subagents.ts";
+import { subagentGroupText } from "../lib/subagents.ts";
 
 /** The web/lib names the e2e steps read from window.PiaynLib (tests/e2e.test.ts, tests/e2e.d/*.ts). */
-export const E2E_LIB = ["COMMANDS", "ENDPOINT_LEVELS", "SEND_IDS_KEY", "endpointStatus", "filterSessions", "newSessionTarget", "panelsGet", "rankLauncher", "requestErrorText", "runningZoneName", "sessionWords", "subagentGroupCounts", "subagentGroupText"] as const;
-const PiaynLib: Record<(typeof E2E_LIB)[number], unknown> = { COMMANDS, ENDPOINT_LEVELS, SEND_IDS_KEY, endpointStatus, filterSessions, newSessionTarget, panelsGet, rankLauncher, requestErrorText, runningZoneName, sessionWords, subagentGroupCounts, subagentGroupText };
+export const E2E_LIB = ["COMMANDS", "ENDPOINT_LEVELS", "SEND_IDS_KEY", "endpointStatus", "filterSessions", "newSessionTarget", "panelsGet", "rankLauncher", "requestErrorText", "runningZoneName", "sessionWords", "subagentGroupText"] as const;
+const PiaynLib: Record<(typeof E2E_LIB)[number], unknown> = { COMMANDS, ENDPOINT_LEVELS, SEND_IDS_KEY, endpointStatus, filterSessions, newSessionTarget, panelsGet, rankLauncher, requestErrorText, runningZoneName, sessionWords, subagentGroupText };
 
 const g = () => globalThis as unknown as Record<string, any>;
 const P = (): any => g().__piaynPage;
@@ -202,10 +202,8 @@ const testWindow = {
   // web/features/running (React since Stage 8.4b): PiaynBridge.provided
   get openBoard() { return pv().openBoard; },
   // web/features/subagents (React since Stage 8.4c): PiaynBridge.provided.subagents
-  get lpRoomy() { return pv().subagents.lpRoomy; },
   get openSubagents() { return pv().subagents.openSubagents; },
   get saChildren() { return pv().subagents.children; }, set saChildren(v) { pv().subagents.children = v; },
-  get saFolded() { return pv().subagents.saFolded; },
   get saGroupCards() { return pv().subagents.saGroupCards; },
   get saSyncCards() { return pv().subagents.saSyncCards; },
   get saSyncParent() { return pv().subagents.saSyncParent; },

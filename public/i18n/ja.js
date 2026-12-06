@@ -3895,6 +3895,7 @@
     "sa.readOnlyTitle": "このサブエージェントは読み取りだけです: 書き込み・編集・その他のコマンドはブロックされ、解除できません",
     "sa.verb": "依頼", // SHORT
     "sa.reportVerb": "報告", // SHORT
+    "sa.ovGroup": "エージェント", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

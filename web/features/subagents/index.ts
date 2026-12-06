@@ -2,13 +2,13 @@
 // of its children and of its team (Agent Teams, Stage 3.3g, D97: a lead's members are linked sessions too). Registered
 // here: the chat's items (a spawn's card "subagent" / "team-member", the reports "subagent-report", the parent's message
 // in a child "subagent-message": log row views since Stage 8.6l, Cards.tsx), the child's line
-// under the header (#sa-parent, after #forked), the area (#lp in #app, #lp-line before #queue-bar, the sheet #lp-sheet),
+// under the header (#sa-parent, after #forked), the area (Stage 10.0d, D471: the overview's Agents group — slot
+// "overview" — and a phone's sheet #lp-sheet; the third column #lp and the line #lp-line went),
 // the hooks as before (state 189, sessionOpen 189, sessionClose 159, deleteConfirm 22, launcher 69, sessionMenu 69,
 // headMenu 19; relocalize 279 gone: useT), the sheet's overlay (orders ending in 9) and what window.__piayn reads.
 // Children are not in the session list (the server leaves them out), so the header takes a child's own title (its
 // name) from the state. app.d/teams.js draws the team's own parts (message cards, the relay bar).
-// (Stage 8.9h, D438) The parent line (place log.afterForked), the panel (app.end at 40), the line (composer.beforeQueue)
-// and the sheet (layers) are parts of the app's one root, each in its own host element.
+// (Stage 8.9h, D438) The parent line (place log.afterForked) and the sheet (layers) are parts of the app's one root.
 import { hook } from "../../core/hub.ts";
 import { overlay } from "../../core/layers.ts";
 import { hostPart, part } from "../../core/places.tsx";
@@ -21,10 +21,11 @@ import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
-import { Line, LpSheet, Panel } from "./LpSheet.tsx";
+import { contribute } from "../../core/slots.ts";
+import { LpSheet, OvAgents } from "./LpSheet.tsx";
 import { registerTranscriptView } from "../transcript/views.ts";
 import {
-  hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saFolded, saGroupCards, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
+  hasSubagents, openSubagents, saChildren, saClear, saGroupCards, saIcon, saSheetClose, saSyncCards,
   saSyncParent, saTeam, saTitleKey, saUnfolded, setSaChildren, syncSubagents,
 } from "./store.ts";
 import { subagentCounts } from "../../lib/subagents.ts";
@@ -46,20 +47,18 @@ registerTranscriptView("subagent-report", SaReportRow);
 registerTranscriptView("subagent-message", SaMessageRow);
 // a child's line under the header, after #forked (a sibling of #col: .forked:not([hidden]) ~ .col)
 hostPart("log.afterForked", { tag: "div", id: "sa-parent", className: "col forked sa-parent", hidden: true }, ParentLine);
-// the area: the panel #app's last column, the line above the composer
-hostPart("app.end", { tag: "aside", id: "lp", className: "lp-panel", hidden: true }, Panel, { order: 40 });
-hostPart("composer.beforeQueue", { tag: "button", id: "lp-line", className: "lp-line", type: "button", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: () => saSheetOpen() }, Line);
+// (Stage 10.0d, F26) the overview's Agents group (web/features/overview Body's slot), after its "now" group
+contribute("overview", { order: 10, id: "agents", Component: OvAgents });
 part("layers", LpSheet, { order: 150 });
 // window.__piayn (e2e): the children (a step sets made-up ones), the cards' grouping and drawing, the parent line, the fold
 expose("subagents", {
   get children() { return saChildren(); }, set children(v) { setSaChildren(v); },
-  openSubagents, saFolded, lpRoomy, saGroupCards, saSyncCards, saSyncParent, saUnfolded,
+  openSubagents, saGroupCards, saSyncCards, saSyncParent, saUnfolded,
 });
 
 if (page.has("on")) {
   overlay("subagents", () => saSheetClose(), { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 });
   matchMedia("(max-width: 899px)").addEventListener("change", (e) => { if (!e.matches) saSheetClose(false); }); // (a phone's sheet only)
-  lpRoomy.addEventListener("change", () => { saSyncArea(); saStore.setState((s) => ({ fold: s.fold + 1 })); }); // (folded or not by the width, while this browser chose neither)
   onState(189, syncSubagents);
   onOpen(189, saClear);
   onClose(159, saClear);

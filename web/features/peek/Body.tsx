@@ -4,6 +4,8 @@
 // a line for what went wrong, and a box that sends the session a message as its own composer does: while it works, as
 // the app's busy mode says (steer by default; ⌘/Ctrl+Shift+Enter the other one), one request id per message until it is
 // taken (lib.d/send-id.js). A deleted session says so and takes no message.
+// (Stage 10.0d, D471; sheet s6 Peek) A wide screen shows it in the overview panel's place (opaque, on the right); its
+// head has the child's model chip (another model than the parent's) and its read-only chip (the subagents' store).
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
@@ -13,6 +15,9 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { PeekRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
 import { drafts, peekClose, peekGo, peekStore, setText } from "./store.ts";
+import { saStore } from "../subagents/store.ts";
+import { stores } from "../../core/store.ts";
+import { modelRefLabel } from "../../lib/core-models.ts";
 import { rememberSent } from "../../lib/core-composer.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { sessionTitle } from "../../lib/core-sessions.ts";
@@ -97,6 +102,8 @@ export default function Body() {
   had.current = s.gone && !!ta.current && !ta.current.disabled && document.activeElement === ta.current;
   useLayoutEffect(() => { if (had.current) close.current?.focus(); }, [s.gone]);
   const name = nameOf(s.id, s.label);
+  const kid = useStore(saStore, (x) => x.children.find((c) => c.id === s.id) ?? null);
+  const model = kid && kid.model && kid.status !== "deleted" ? kid.model : null;
   const busy = !!(s.last && s.last.busy);
   const word = s.conn === "reconnecting" ? t("status.reconnecting") : s.last && s.last.compacting ? t("status.compacting") : busy ? t("status.working") : "";
   const mode = t(page.busyMode === "followUp" ? "queue.followUp" : "queue.steer");
@@ -105,6 +112,8 @@ export default function Body() {
     <>
       <div className="peek-head">
         <h2 className="cf-title peek-title" id="peek-title"><Icon name={KIND_ICON[s.kind] ?? "sparkle"} /><span className="peek-name">{name}</span></h2>
+        {model ? <span className="chip sa-model" title={t("sa.modelTitle", { model: `${model.provider}/${model.modelId}` })}>{modelRefLabel(model, stores().me.getState().models)}</span> : null}
+        {kid && kid.toolset === "read-only" ? <span className="chip sa-ro" title={t("sa.readOnlyTitle")}><Icon name="lock" /><span className="sa-ro-text">{t("sa.readOnly")}</span></span> : null}
         <span className="peek-state" id="peek-state" hidden={!word} data-busy={busy ? "1" : undefined}>{word}</span>
         <a
           className="btn btn-outline btn-sm peek-go" id="peek-go" href={`#${s.id}`} title={t("peek.goTitle")}

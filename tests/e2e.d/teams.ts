@@ -35,13 +35,14 @@ export default [
       const lead = await freshSession(ctx);
       expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
       expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-mate", message: "hello mate" })))).toBe(202);
-      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status="idle"] .sa-open') && !document.getElementById("lp").hidden`, "the start card and the area");
+      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status="idle"] .sa-open') `, "the start card");
       const member = await page.eval(`document.querySelector('#col .sa-card[data-kind="team"]').dataset.sid`) as string;
-      expect(await page.eval(`[document.querySelector('#col .sa-card[data-kind="team"] .sa-label').textContent, document.querySelector('#col .sa-card[data-kind="team"] .sa-head > .verb').textContent, document.querySelector("#lp-title svg use").getAttribute("href").replace(/^[^#]*/, "")]`)).toEqual(["e2e-mate", await page.eval(`PiaynI18n.t("team.verb")`), "#i-users"]);
-      // the area (Stage 5.8v; the list before): the team's group head with its relay count, the member's row; its link
-      // previews the member, Go to session opens it
+      expect(await page.eval(`[document.querySelector('#col .sa-card[data-kind="team"] .sa-label').textContent, document.querySelector('#col .sa-card[data-kind="team"] .sa-head > .verb').textContent]`)).toEqual(["e2e-mate", await page.eval(`PiaynI18n.t("team.verb")`)]);
+      // the area (Stage 5.8v; the list before; Stage 10.0d: the overview's Agents group): the team's group head with its
+      // relay count, the member's row; its link previews the member, Go to session opens it
+      await page.eval(`__piayn.openSubagents()`);
       await page.until(`document.querySelector("#sa-rows .tm-group .tm-relay-count") && document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link')`, "the area with the team's group");
-      expect(await page.eval(`document.querySelector("#lp-title .sa-title-text").textContent`)).toBe(await page.eval(`PiaynI18n.t("team.list")`));
+      expect(await page.eval(`document.querySelector("#ov-h-agents").firstChild.textContent`)).toBe(await page.eval(`PiaynI18n.t("sa.ovGroup")`));
       await page.eval(`document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link').click()`);
       await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the member's preview");
       await page.eval(`document.getElementById("peek-go").click()`);
@@ -73,7 +74,7 @@ export default [
       const lead = await freshSession(ctx);
       expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
       expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-pause", message: "hi" })))).toBe(202);
-      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status]') && !document.getElementById("lp").hidden`, "the member started, the area");
+      await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status]') `, "the member started");
       // the bar
       expect(await page.eval(post(lead, flood("e2e-pause")))).toBe(202);
       await page.until(`document.getElementById("tm-bar") && !document.getElementById("tm-bar").hidden`, "the paused bar", 40_000);
@@ -83,9 +84,11 @@ export default [
       // the area's Continue (Stage 5.8v; the list before)
       expect(await page.eval(post(lead, flood("e2e-pause")))).toBe(202);
       await page.until(`!document.getElementById("tm-bar").hidden`, "paused again", 40_000);
+      await page.eval(`__piayn.openSubagents()`); // (Stage 10.0d: the overview's team row)
       await page.until(`document.querySelector("#sa-rows .tm-resume-list") && document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]')`, "the area's Continue");
       await page.eval(`document.querySelector("#sa-rows .tm-resume-list").click()`);
       await page.until(`!document.querySelector("#sa-rows .tm-resume-list") && !document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]') && document.getElementById("tm-bar").hidden`, "resumed from the area");
+      await page.eval(`document.querySelector("#aside .ph-close") && document.querySelector("#aside .ph-close").click()`);
       expect(page.errors).toEqual([]);
     },
   },
@@ -227,7 +230,8 @@ export default [
         expect(await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [OTHER] })).toBe(200);
         const start = (name: string, model?: string) => ["team", { action: "start", name, message: "hi", ...(model ? { model } : {}) }];
         expect(await page.eval(post(lead, `STUB_CALLS:${JSON.stringify([start("e2e-model", OTHER), start("e2e-lead-model")])}`))).toBe(202);
-        await page.until(`${card("e2e-model")} && ${card("e2e-model")}.dataset.status && ${card("e2e-lead-model")} && ${card("e2e-lead-model")}.dataset.status && !document.getElementById("lp").hidden`, "the two start rows");
+        await page.until(`${card("e2e-model")} && ${card("e2e-model")}.dataset.status && ${card("e2e-lead-model")} && ${card("e2e-lead-model")}.dataset.status `, "the two start rows");
+        await page.eval(`__piayn.openSubagents()`); // (Stage 10.0d: the overview's Agents group)
         // (Stage 10.0d) the chat's rows carry no chip: the area's rows (and the preview's head) do
         expect(await page.eval(`[!!${card("e2e-model")}.querySelector(".sa-model"), !!${card("e2e-lead-model")}.querySelector(".sa-model")]`)).toEqual([false, false]);
         const [onOther, onLead] = await page.eval<string[]>(`[${card("e2e-model")}.dataset.sid, ${card("e2e-lead-model")}.dataset.sid]`);

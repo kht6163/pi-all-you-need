@@ -3919,6 +3919,7 @@
     "sa.readOnlyTitle": "이 서브에이전트는 읽기만 해요: 쓰기·편집·다른 명령은 막혀 있고 풀 수 없어요",
     "sa.verb": "맡김", // SHORT
     "sa.reportVerb": "보고", // SHORT
+    "sa.ovGroup": "에이전트", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

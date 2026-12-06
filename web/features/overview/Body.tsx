@@ -19,6 +19,7 @@ import { changes, openChanges } from "../changes/store.ts";
 import { progUi } from "../progress/store.ts";
 import { ProgBar, progState } from "../progress/Bar.tsx";
 import { page } from "../../core/page-ref.ts";
+import { Slot } from "../../core/slots.ts";
 
 /** (Stage 9.9a, OV2) The work's Details: the progress popover (web/features/progress WorkChip draws it into the box
  *  below the rows while the overview shows), opened and closed from here; the focus comes back to the button. */
@@ -88,6 +89,8 @@ export default function OverviewBody(): ReactNode {
         {w ? <WorkPopBox /> : null}
         <Row id="queue" name={t("overview.queue")} value={queued ? t("overview.queued", { count: queued }) : t("overview.none")} />
       </Group>
+      {/* (Stage 10.0d, F26) other features' groups: the agents (web/features/subagents) */}
+      <Slot name="overview" props={{}} />
       <Group id="session" head={t("overview.session")}>
         <Row id="context" name={t("overview.context")} value={v && v.pct !== null ? v.pctText : t("overview.none")} sub={v && v.level ? t(v.level === "high" ? "meter.full" : "meter.soon") : undefined}
           acts={[{ id: "compact", label: t("overview.compact"), run: () => compactDialog(sid) }, { id: "more", label: t("overview.more"), run: () => openCtxPanel(sid) }]} />

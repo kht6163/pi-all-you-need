@@ -58,13 +58,14 @@ export default [
       await page.eval(`document.querySelector("#col details.sa-report summary").click()`);
       // (Stage 5.8t, D319: its answer as Markdown under its head)
       await page.until(`document.querySelector("#col details.sa-report").open && document.querySelector("#col details.sa-report .sa-part-md").textContent.includes("stub reply: hello sub")`, "the report unfolded");
-      // (Stage 5.8v) the area: a panel beside the chat (no layer) with the child's row; the menu's Subagents focuses it
-      await page.until(`!document.getElementById("lp").hidden && document.getElementById("app").dataset.lp === "open" && document.querySelector("#sa-rows .sa-row-link")`, "the area's panel with its row");
-      expect(await page.eval(`[document.querySelectorAll("#sa-rows .sa-row").length, document.querySelector("#sa-rows .sa-row-link").dataset.peek, ${layers(0)}]`)).toEqual([1, child, true]);
+      // (Stage 10.0d, F26) no third column: the menu's Subagents opens the overview (no layer) on its Agents group, the
+      // child's row focused
+      expect(await page.eval(`[document.getElementById("lp"), document.getElementById("lp-line")]`)).toEqual([null, null]);
       await page.eval(`__piayn.openSubagents()`);
-      await page.until(`document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "its row focused");
+      await page.until(`document.querySelector("#ov-agents #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the overview's Agents group, its row focused").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([!!document.querySelector("#ov-agents"), !!document.querySelector("#ov"), document.getElementById("aside") && document.getElementById("aside").hidden, document.activeElement && document.activeElement.outerHTML.slice(0, 100), document.querySelector("#aside .ph-tab[aria-selected=true]") && document.querySelector("#aside .ph-tab[aria-selected=true]").id, __piayn.saChildren.length])`)}`); });
+      expect(await page.eval(`[document.querySelectorAll("#sa-rows .sa-row").length, document.querySelector("#sa-rows .sa-row-link").dataset.peek]`)).toEqual([1, child]);
       await goChild(page, `document.querySelector("#sa-rows .sa-row-link")`);
-      await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("lp").hidden && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
+      await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && !document.getElementById("ov-agents") && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");
       expect(await page.eval(`document.querySelector("#sa-parent .sa-parent-link").getAttribute("href")`)).toBe(`#${psid}`);
       await page.until(`document.getElementById("title").textContent === "e2e-helper"`, "the child's name in the header (not its first message)");
       // the parent line's ⋯: the open child's session menu (Esc closes it, the focus back on the ⋯)
@@ -82,7 +83,8 @@ export default [
       await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
       await page.until(`!document.getElementById("confirm").hidden`, "the delete confirmation");
       await page.eval(`document.getElementById("cf-ok").click()`);
-      await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && document.getElementById("lp").hidden && !document.getElementById("app").dataset.lp && location.hash === "#${psid}"`, "the child deleted");
+      await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && !document.getElementById("ov-agents") && location.hash === "#${psid}"`, "the child deleted");
+      await page.eval(`document.querySelector("#aside .ph-close") && document.querySelector("#aside .ph-close").click()`);
       expect(page.errors).toEqual([]);
     },
   },
@@ -94,7 +96,7 @@ export default [
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-rowmenu", message: "hi" })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
       // (Stage 5.0x: idle comes before the child's run too; its report says the run ended, so no redraw races the menu)
-      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-more') && document.querySelector("#col details.sa-report") && !document.getElementById("lp").hidden`, "the spawn card, the report and the area");
+      await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-more') && document.querySelector("#col details.sa-report")`, "the spawn card and the report");
       const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
       // the card's ⋯: the child's menu, Rename hidden (it is in no list; its name is the tool's address)
       await page.eval(`document.querySelector("#col .sa-card .sa-more").click()`);
@@ -105,15 +107,16 @@ export default [
       await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === document.querySelector("#col .sa-card .sa-more")`, "the card's menu closed");
       // (Stage 5.0x) the child's state changes (working, then idle again) and the card is redrawn: the focus stays on its ⋯
       expect(await page.eval(`(() => { const n = document.querySelector("#col .sa-card"), s = __piayn.saChildren.find((x) => x.id === n.dataset.sid), was = s.status; s.status = "working"; __piayn.saSyncCards(); const mid = n.dataset.status === "working" && document.activeElement === n.querySelector(".sa-more"); s.status = was; __piayn.saSyncCards(); return [mid, n.dataset.status === was, document.activeElement === n.querySelector(".sa-more")]; })()`)).toEqual([true, true, true]);
-      // (Stage 5.8v) the area's row ⋯: the menu opens at it; Esc puts the focus back on it
+      // (Stage 5.8v) the area's row ⋯ (Stage 10.0d: the overview's Agents group): the menu opens at it; Esc puts the focus back on it
+      await page.eval(`__piayn.openSubagents()`);
       const rowMore = `document.querySelector("#sa-rows .sa-row .sa-row-more")`;
-      await page.until(rowMore, "the area's row ⋯");
+      await page.until(`${rowMore} && document.activeElement && document.activeElement.classList.contains("sa-row-link")`, "the overview's row, focused");
       expect(await page.eval(`${rowMore}.dataset.sid`)).toBe(child);
       await page.eval(`${rowMore}.click()`);
       await page.until(`!document.getElementById("session-menu").hidden && !document.getElementById("app").inert && ${rowMore}.getAttribute("aria-expanded") === "true" && ${layers(1)}`, "the child's menu at the row");
       expect((await page.eval(menuActs("session-menu")) as string[]).includes("rename:hidden")).toBe(true);
       await page.key("Escape", "Escape", 27);
-      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === ${rowMore}`, "the menu closed, the focus on the row's ⋯");
+      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && document.activeElement === ${rowMore}`, "the menu closed, the focus on the row's ⋯").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([document.getElementById("session-menu").hidden, (history.state && history.state.piaynLayers) || 0, document.activeElement && document.activeElement.outerHTML.slice(0, 120), !!document.querySelector("#sa-rows .sa-row .sa-row-more"), document.getElementById("aside") && document.getElementById("aside").hidden])`)}`); });
       // the child's parent line: its ⋯'s Rename edits the header's title (Esc keeps it)
       await goChild(page, `document.querySelector("#col .sa-card .sa-open")`);
       await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && document.getElementById("title").textContent === "e2e-rowmenu" && ${layers(0)}`, "the child's session");
@@ -149,7 +152,8 @@ export default [
         // the list: the same chips on the rows
         const row = (id: string) => `(document.querySelector('#sa-rows a.sa-row-link[href="#${id}"]') || null)`;
         const same = await page.eval(`${card("e2e-same")}.dataset.sid`) as string;
-        await page.until(`!document.getElementById("lp").hidden && ${row(other)} && ${row(same)}`, "the area with both rows");
+        await page.eval(`__piayn.openSubagents()`); // (Stage 10.0d: the overview's Agents group)
+        await page.until(`${row(other)} && ${row(same)}`, "the overview's group with both rows");
         expect([await page.eval(chips(row(other))), await page.eval(chips(row(same)))]).toEqual([[true, true], [false, false]]);
         expect(await page.eval(`${row(other)}.querySelector(".sa-model").title`)).toBe(await page.eval(`PiaynI18n.t("sa.modelTitle", { model: ${JSON.stringify(OTHER)} })`));
         // the read-only child's own session: its parent line has the read-only chip
@@ -228,15 +232,16 @@ export default [
       await page.until(`${busy} && ${busy}.dataset.status === "working"`, "the working card");
       const kid = await page.eval<string>(`${busy}.dataset.sid`);
       const row = `(document.querySelector('#sa-rows a.sa-row-link[href="#${kid}"]') || null)`;
+      await page.eval(`__piayn.openSubagents()`); // (Stage 10.0d: the overview's Agents group)
       await page.until(`(() => { const r = ${row}, h = ${busy}.querySelector(".sa-run-head .sa-run-counts"); return r && r.querySelector(".sa-progress .sa-progress-turn") && r.querySelector(".sa-progress-now") && r.querySelector(".sa-progress-elapsed") && h && h.textContent === ${counts([["working", 1], ["done", 1]])}; })()`, "the working row's line, the group's counts in its first card").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([[...document.querySelectorAll("#col .sa-card")].map((c) => [c.dataset.name, c.dataset.status, c.textContent, c.previousElementSibling && c.previousElementSibling.className]), document.getElementById("sa-rows").textContent, __piayn.lastState && __piayn.lastState.linkedProgress, __piayn.lastState && __piayn.lastState.subagents])`)}`); });
       expect(await page.eval(`[${row}.querySelector(".sa-progress-turn").textContent, ${row}.querySelector(".sa-progress-now").textContent, document.querySelectorAll("#col .sa-run-head").length, !!document.querySelector("#col .sa-card .sa-progress"), !!document.querySelector('#sa-rows .sa-row:not([data-status="working"]) .sa-progress')]`))
         .toEqual([await page.eval(`PiaynI18n.t("sa.progress.turn", { turns: "1" }) + " (" + PiaynI18n.t("sa.progress.tools", { count: 1 }) + ")"`), `bash sleep 30.${tag.slice(-6)}`, 1, false, false]);
       // the time ticks by itself (text only: the line is the same node)
       const line = await page.eval<string>(`(window.__e2eSaLine = ${row}.querySelector(".sa-progress"), ${row}.querySelector(".sa-progress-elapsed").textContent)`);
       await page.until(`${row}.querySelector(".sa-progress-elapsed").textContent !== ${JSON.stringify(line)} && ${row}.querySelector(".sa-progress") === window.__e2eSaLine`, "the time ticked");
-      // the area says the counts, and a phone's line would too
+      // the group says the counts, its head how many work
       const both = await page.eval(counts([["working", 1], ["done", 1]]));
-      expect(await page.eval(`[document.getElementById("sa-counts").textContent, document.querySelector("#lp-line .lp-line-text").textContent]`)).toEqual([both, both]);
+      expect(await page.eval(`[document.getElementById("sa-counts").textContent, document.querySelector("#ov-h-agents .cnt").textContent]`)).toEqual([both, "1"]);
       // stopped: no line, the counts follow
       expect(await postFromPage(page, `/api/sessions/${kid}/abort`, {})).toBe(200);
       await page.until(`${busy}.dataset.status === "stopped" && !${row}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");

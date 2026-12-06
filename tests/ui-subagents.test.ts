@@ -110,7 +110,7 @@ describe("the page", () => {
     // its classes are its own: app.js's #log handler acts on .ans-copy / .tool-full
     expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);
     const css = cssSource();
-    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".sa-report .sa-report-text{", ".lp-panel, .lp-line{", ".lp-sheet-panel{", ".lp-body{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{", ".sa-card[data-fold]{ display:none; }"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".sa-report .sa-report-text{", ".lp-sheet-panel{", ".lp-body{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{", ".sa-card[data-fold]{ display:none; }"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
     expect(css).toMatch(/\.sa-progress-now\{[^}]*text-overflow:ellipsis/);
     expect(css).toMatch(/\.sa-model\{[^}]*text-overflow:ellipsis/);
     expect(css).toMatch(/\.sa-ro\{[^}]*white-space:nowrap/);
