@@ -14,12 +14,23 @@
 // the caret is hidden and the times on the page (a message's time, a row's time, the working row's clock) are hidden.
 // --side-by-side: one PNG (side-by-side.png) of a table, a mockup PNG and the shot of the same name beside it (the
 // mockup's compare.ts way), every other mockup PNG on its own row.
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+//
+// (Stage 10.1c) More scenes, the review R100 probe's steps: a run's failure in its session, the commit sheet, the
+// board with a card in every column (a question, a failure, a held run, an unseen ended session with the folder's
+// changes, a seen one), the working session's sidebar row (an edit, then a run held by a gate file), subagents (the
+// transcript's rows, the overview's agents, a child's peek), the login card; with git-http-backend installed, the push
+// sheet's preview, the PR sheet (an open PR) and the PR watch sheet on a repository of their own — the fake gh
+// (tests/fixtures/fake-gh) and a loopback git-http-backend remote (tests/helpers/git-remote.ts), never GitHub. The
+// settings scene picks its theme with the app's own segment (the light shot says Light). The server's home is a
+// temporary folder, removed at the end: the output folder holds only the PNGs.
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { findChrome, launchBrowser, type Page } from "../tests/helpers/browser.ts";
 import { cleanEnv } from "../tests/helpers/env.ts";
-import { startServer } from "../tests/helpers/server.ts";
+import { startServer, TEST_PROJECT } from "../tests/helpers/server.ts";
 import { setValue } from "../tests/helpers/e2e.ts";
+import { gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "../tests/helpers/git-remote.ts";
 
 const arg = (name: string) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : undefined; };
 const OUT = resolve(arg("--out") ?? join(process.env.TMPDIR ?? "/tmp", `piayn-ui-shots-${Date.now()}`));
@@ -53,9 +64,11 @@ async function freeze(p: Page): Promise<void> {
   await p.send("CSS.setStyleSheetText", { styleSheetId, text: FREEZE });
 }
 
-async function shoot(p: Page, scene: string, made: string[]): Promise<void> {
+/** Each theme's shot of the page as it is; `pick` sets the theme (default: the root's data-theme). */
+async function shoot(p: Page, scene: string, made: string[], pick?: (theme: string) => Promise<void>): Promise<void> {
   for (const theme of THEMES) {
-    await p.eval(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    if (pick) await pick(theme);
+    else await p.eval(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
     await settle(p);
     const name = `${scene}-${theme}`;
     const r = await p.send("Page.captureScreenshot", { format: "png" });
@@ -82,7 +95,7 @@ async function send(p: Page, text: string): Promise<void> {
   await idle(p);
 }
 
-async function scenes(p: Page, base: string, made: string[]): Promise<void> {
+async function scenes(p: Page, base: string, made: string[], ctx: { home: string; remote?: GitHttpRemote }): Promise<void> {
   const step = async (what: string, f: () => Promise<void>) => { try { await f(); } catch (e: any) { console.log(`${what}: FAILED ${String(e?.message ?? e).slice(0, 300)}`); } };
   await p.send("Emulation.setDeviceMetricsOverride", DESKTOP);
   await p.send("Page.navigate", { url: `${base}/` });
@@ -144,6 +157,15 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.eval(`document.getElementById("changes-btn").click()`);
     await p.until(`(() => { const c = document.querySelector(".ch-panel"); return c && c.getClientRects().length && document.querySelector(".ch-row"); })()`, "the Changes view with a file", 10000);
     await shoot(p, "changes", made);
+    // (Stage 10.1c) the band's Commit: the commit sheet over the tab (its message drafted)
+    await step("commit-sheet", async () => {
+      await p.eval(`document.getElementById("cmt-open").click()`);
+      await p.until(`(() => { const m = document.getElementById("cmt-message"); return !!m && m.getClientRects().length > 0 && !!document.getElementById("cmt-go"); })()`, "the commit sheet", 10000);
+      await p.eval(`new Promise((r) => setTimeout(r, 800))`);
+      await shoot(p, "commit-sheet", made);
+      await p.key("Escape", "Escape", 27);
+      await p.until(`!document.getElementById("cmt-message") || !document.getElementById("cmt-message").getClientRects().length`, "the commit sheet closed", 5000);
+    });
     await p.key("Escape", "Escape", 27);
     await p.until(`!document.querySelector(".ch-panel") || !document.querySelector(".ch-panel").getClientRects().length`, "the Changes view closed", 5000);
   });
@@ -174,8 +196,13 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.until(`(() => { const s = document.querySelector(".st-panel"); return s && s.getClientRects().length && document.querySelector(".st-pane"); })()`, "Settings", 10000);
     await p.eval(`document.getElementById("st-tab-general").click()`);
     await p.until(`document.getElementById("st-tab-general").getAttribute("aria-selected") === "true" && location.hash === "#settings/general"`, "Settings > General", 10000);
-    await shoot(p, "settings", made);
-    await p.key("Escape", "Escape", 27);
+    // (Stage 10.1c, review R98 small 14 / R100 small 19) the theme picked with the page's own segment: each shot's segment says its theme
+    const theme = (v: string) => p.eval(`(() => { const b = document.querySelector('#sg-theme [data-theme-opt="${v}"]'); b.click(); return b.getAttribute("aria-checked"); })()`).then(() => undefined);
+    try {
+      await p.until(`!!document.querySelector('#sg-theme [data-theme-opt="light"]')`, "the theme segment", 10000);
+      await shoot(p, "settings", made, theme);
+      await theme("system");
+    } finally { await p.key("Escape", "Escape", 27); }
     await p.until(`!document.querySelector(".st-panel") || !document.querySelector(".st-panel").getClientRects().length`, "Settings closed", 5000);
   });
   await step("queue", async () => { // (Stage 9.9c, D466) the agent at work, a queued message as a chip in the composer, its mode menu open
@@ -212,6 +239,7 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await fresh("a session to fail");
     await send(p, `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 3000, status: 400, text: "400 context_length_exceeded: 203418 / 200000 tokens" })}`);
     await p.until(`!!document.querySelector("#col .run-failure")`, "the failure", 15000);
+    await shoot(p, "failure", made); // (Stage 10.1c) the failure in its session
     await p.eval(`new Promise((r) => setTimeout(r, 3500))`); // (the stub refuses every request until then)
     await fresh("a session to ask");
     await p.eval(`(() => { ${setValue("#text", `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "재시도", question: "재시도 간격을 지수 백오프로 할까요, 고정 30초로 할까요?", options: [{ label: "지수 백오프" }, { label: "고정 30초" }] }] })}`)}; document.getElementById("form").requestSubmit(); })()`);
@@ -225,6 +253,128 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await shoot(p, "inbox-phone", made);
     await p.send("Emulation.setDeviceMetricsOverride", DESKTOP);
   });
+  const H = `{ method: "POST", headers: { "content-type": "application/json" }, body: `;
+  const api = <T = any>(path: string, body: object = {}) => p.eval<T>(`fetch(${JSON.stringify(path)}, ${H}${JSON.stringify(JSON.stringify(body))} }).then((r) => r.json().catch(() => r.status))`);
+  const openSession = async (sid: string) => {
+    await p.eval(`location.hash = ${JSON.stringify(`#${sid}`)}`);
+    await p.until(`__piayn.current === ${JSON.stringify(sid)} && !document.getElementById("text").disabled`, `session ${sid} open`, 15000);
+  };
+  // (Stage 10.1c) a session ended while unseen with the folder's changes (To review) and one at work (an edit, then a
+  // run held by a gate file): the board with every column, then the working session's sidebar row
+  const flag = join(ctx.home, "gates", "working");
+  let working = "";
+  await step("board", async () => {
+    mkdirSync(join(ctx.home, "gates"), { recursive: true });
+    const review = String((await api("/api/sessions", { projectId: TEST_PROJECT })).id);
+    await api(`/api/sessions/${review}/messages`, { text: "README의 설치 절을 다듬어 줘" });
+    working = String((await api("/api/sessions", { projectId: TEST_PROJECT })).id);
+    await api(`/api/sessions/${working}/messages`, { text: "STUB_READ_EDIT:a.txt" });
+    await p.eval(`new Promise((r) => setTimeout(r, 1500))`);
+    const ended = `fetch("/api/sessions").then((r) => r.json()).then((j) => [${review}, ${working}].every((id) => j.sessions.some((s) => s.id === String(id) && s.endedAt && !s.busy)))`;
+    await p.until(ended, "both ended", 20000);
+    await api(`/api/sessions/${working}/messages`, { text: `STUB_HOLD:${flag}` });
+    await p.eval(`__piayn.refreshSessions()`);
+    await p.until(`!!document.querySelector('#sessions .s-row[data-id="${working}"][data-state="busy"]')`, "the held run", 10000);
+    await p.eval(`document.getElementById("bv-board").click()`);
+    const n = (c: string) => `document.querySelectorAll('#board-view .bv-col[data-col="${c}"] [data-id]').length`;
+    await p.until(`!!document.getElementById("board-view") && ${n("needs")} >= 2 && ${n("running")} >= 1 && ${n("review")} >= 1 && ${n("done")} >= 1`, "the board's four columns", 15000);
+    await p.eval(`new Promise((r) => setTimeout(r, 1500))`); // (the running row's mini log)
+    await shoot(p, "board", made);
+    await p.eval(`document.getElementById("bv-list").click()`);
+    await p.until(`!document.getElementById("board-view")`, "the list back", 5000);
+  });
+  await step("working", async () => {
+    await openSession(working);
+    await p.until(`/\\+\\d/.test(document.querySelector('#sessions .s-row[data-id="${working}"]').textContent)`, "the row's second line with its changes", 10000);
+    await shoot(p, "working", made);
+  });
+  writeFileSync(flag, "");
+  await step("agents", async () => { // (Stage 10.1c) two subagents: one held, one answered; the overview's agents; a child's peek
+    const sid = String((await api("/api/sessions", { projectId: TEST_PROJECT })).id);
+    await openSession(sid);
+    const calls = [["subagent", { action: "spawn", name: "a11y-check", message: `STUB_HOLD:${flag}-agent` }], ["subagent", { action: "spawn", name: "copy-review", message: "안내 문구를 해요체로 맞춰 줘" }]];
+    await api(`/api/sessions/${sid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` });
+    await p.until(`document.querySelectorAll("#col .sa-card").length >= 2 && !!document.querySelector('#col .sa-card[data-status="idle"] .sa-open')`, "the agent rows", 20000);
+    await p.eval(`new Promise((r) => setTimeout(r, 1000))`);
+    await shoot(p, "agents", made);
+    await p.until(`!document.getElementById("meter").hidden`, "the ring", 10000);
+    await p.eval(`document.getElementById("meter").click()`);
+    await p.until(`!!document.getElementById("ov")`, "the overview", 10000);
+    await shoot(p, "agents-overview", made);
+    await p.eval(`document.getElementById("meter").click()`);
+    await p.until(`document.getElementById("aside").hidden`, "the overview closed", 5000);
+    await p.eval(`document.querySelector('#col .sa-card[data-status="idle"] .sa-open').click()`);
+    await p.until(`!document.getElementById("peek").hidden && !!document.querySelector("#peek-log .peek-from")`, "the peek", 10000);
+    await shoot(p, "peek", made);
+    await p.key("Escape", "Escape", 27);
+    await p.until(`document.getElementById("peek").hidden`, "the peek closed", 5000);
+  });
+  writeFileSync(`${flag}-agent`, "");
+  if (ctx.remote) await step("push / pr / pr-watch", () => github(p, ctx.remote!, ctx.home, api, openSession, made));
+  await step("login", async () => { // (Stage 10.1c) the sign-in card (shown by the page's own showLogin; the app back after)
+    await p.eval(`__piayn.showLogin()`);
+    await p.until(`!document.getElementById("login").hidden && document.getElementById("app").hidden`, "the login card", 5000);
+    await shoot(p, "login", made);
+    await p.eval(`__piayn.showApp()`);
+    await p.until(`document.getElementById("login").hidden && !document.getElementById("app").hidden`, "the app back", 10000);
+  });
+}
+
+/**
+ * (Stage 10.1c) The push sheet's preview, the PR sheet and the PR watch sheet, as tests/e2e.d/pr-create.ts and
+ * pr-watch.ts make them: a repository of its own (main pushed to the loopback remote as acme/api, origin named GitHub's,
+ * branch feat/login with one commit, a file not committed) as a project with one session; the fake gh answers PR #7.
+ */
+async function github(p: Page, remote: GitHttpRemote, home: string, api: (path: string, body?: object) => Promise<any>, openSession: (sid: string) => Promise<void>, made: string[]): Promise<void> {
+  remote.repo("acme/api");
+  const repo = join(home, "api");
+  mkdirSync(repo, { recursive: true });
+  gitIn(repo, ["init", "-q", "-b", "main"]);
+  writeFileSync(join(repo, "README"), "api\n");
+  gitIn(repo, ["add", "README"]); gitIn(repo, ["commit", "-qm", "base"]);
+  gitIn(repo, ["push", "-q", remote.path("acme/api"), "main"]);
+  gitIn(repo, ["remote", "add", "origin", "https://github.com/acme/api.git"]);
+  gitIn(repo, ["checkout", "-qb", "feat/login"]);
+  writeFileSync(join(repo, "login.ts"), "export const login = (email: string) => email.trim();\n");
+  gitIn(repo, ["add", "login.ts"]); gitIn(repo, ["commit", "-qm", "Add the login form"]);
+  writeFileSync(join(repo, "notes.txt"), "not committed\n");
+  const pr = await api("/api/projects", { path: repo });
+  const pid = String(pr.project?.id ?? pr.id);
+  const sid = String((await api("/api/sessions", { projectId: pid })).id);
+  const sw = async (id: string, on: boolean) => { await api("/api/extensions", { id, on }); };
+  await sw("push", true); await sw("pr-create", true);
+  try {
+    await openSession(sid);
+    await p.until(`!document.getElementById("changes-btn").hidden`, "the Changes button", 10000);
+    await p.eval(`document.getElementById("changes-btn").click()`);
+    await p.until(`!!document.querySelector("#ch-panel .ch-foot #pcr-open")`, "the band's Create PR", 20000);
+    await p.eval(`document.getElementById("pcr-open").click()`);
+    const psh = (a: string) => `document.querySelector('#psh-body [data-psh-act="${a}"]')`;
+    await p.until(`!document.getElementById("psh-dialog").hidden && document.getElementById("psh-body").dataset.phase === "target"`, "the push sheet", 20000);
+    await p.eval(setValue('#psh-body [data-ui-key="psh-retype"]', "acme/api", { focus: true }));
+    await p.eval(`${psh("continue")}.click()`);
+    await p.until(`document.getElementById("psh-body").dataset.phase === "ready" && !${psh("push")}.disabled`, "the push preview", 30000);
+    await shoot(p, "push-sheet", made);
+    await p.eval(`${psh("push")}.click()`);
+    await p.until(`document.getElementById("psh-dialog").hidden && !!document.getElementById("pcr-dialog") && !document.getElementById("pcr-dialog").hidden && document.getElementById("pcr-body").dataset.phase === "existing"`, "the PR sheet", 30000);
+    await shoot(p, "pr-sheet", made);
+    await p.key("Escape", "Escape", 27);
+    await p.until(`document.getElementById("pcr-dialog").hidden`, "the PR sheet closed", 5000);
+    await p.eval(`document.getElementById("aside-tab-changes").focus()`);
+    await p.key("Escape", "Escape", 27);
+    await p.until(`document.getElementById("changes").hidden`, "the Changes tab closed", 5000);
+    // PR watch: /watch, then its sheet (the pill is the overview's; its click is code's)
+    await sw("pr-watch", true);
+    await send(p, "/watch");
+    await p.until(`!document.getElementById("prw-chip").hidden && document.getElementById("prw-chip").textContent.includes("PR #7")`, "the watch", 15000);
+    await p.eval(`document.getElementById("prw-chip").click()`);
+    await p.until(`!document.getElementById("prw-dialog").hidden && !!document.querySelector("#prw-body .prw-link")`, "the PR watch sheet", 10000);
+    await shoot(p, "pr-watch", made);
+    await p.key("Escape", "Escape", 27);
+    await p.until(`document.getElementById("prw-dialog").hidden`, "the PR watch sheet closed", 5000);
+  } finally {
+    await sw("pr-watch", false); await sw("pr-create", false); await sw("push", false);
+  }
 }
 
 /** Pixels that differ between two PNGs, counted in the page (a canvas each); the differing ones drawn red on a dim copy. */
@@ -285,8 +435,15 @@ const chrome = findChrome();
 if (!chrome) { console.error("ui-shots: no Chrome (CHROME_BIN)"); process.exit(2); }
 cleanEnv();
 mkdirSync(OUT, { recursive: true });
-const home = join(OUT, ".home");
-const srv = await startServer({ home, seedProject: true });
+// (Stage 10.1c, review R100 small 19) the server's home a temporary folder, removed at the end (not left in the output folder)
+const home = mkdtempSync(join(tmpdir(), "piayn-ui-shots-home-"));
+// the fake gh (never GitHub) and, with git-http-backend, a loopback remote as GitHub for push's host git
+const remote = HTTP_BACKEND ? gitHttpRemote(join(home, "remote")) : undefined;
+if (!remote) console.log("no git-http-backend: no push, PR or PR watch scenes");
+const srv = await startServer({ home, seedProject: true, env: {
+  PIAYN_GH: join(import.meta.dir, "..", "tests", "fixtures", "fake-gh"), GH_CONFIG_DIR: "/nonexistent/piayn-ui-shots-gh", PIAYN_PRWATCH_MS: "200",
+  ...(remote ? { PIAYN_PUSH_REMOTE: remote.base } : {}),
+} });
 // the project a git repository with one file the session edits (the Changes view's row)
 const ws = join(home, "workspace");
 writeFileSync(join(ws, "a.txt"), "alpha\nbeta\ngamma\n");
@@ -295,7 +452,7 @@ git("init", "-q", "-b", "main"); git("add", "a.txt"); git("commit", "-q", "-m", 
 const b = await launchBrowser(chrome, ["--lang=ko", "--accept-lang=ko", "--force-color-profile=srgb", "--hide-scrollbars", "--font-render-hinting=none"]);
 const made: string[] = [];
 try {
-  await scenes(b.page, srv.base, made);
+  await scenes(b.page, srv.base, made, { home, remote });
   if (b.page.errors.length) console.log("page errors:", JSON.stringify(b.page.errors.slice(0, 5)));
   if (COMPARE) await compare(b.page, made);
   if (SIDE) await sideBySide(b.page, made);
@@ -303,4 +460,6 @@ try {
 } finally {
   await b.close();
   await srv.stop();
+  remote?.stop();
+  rmSync(home, { recursive: true, force: true });
 }

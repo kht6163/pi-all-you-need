@@ -54,6 +54,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Done when (goals)](#done-when-goals)
   - [Scheduled messages](#scheduled-messages)
   - [Branches](#branches)
+  - [Changes: commit and line comments](#changes-commit-and-line-comments)
   - [Settings](#settings)
   - [Model chip](#model-chip)
   - [Language](#language)
@@ -87,6 +88,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [PR watch](#pr-watch)
   - [PR comments](#pr-comments)
   - [Push to GitHub](#push-to-github)
+  - [Create a pull request](#create-a-pull-request)
   - [Webhooks](#webhooks)
   - [Spend and token limits](#spend-and-token-limits)
   - [Memory](#memory)
@@ -904,7 +906,7 @@ home; the home's `bunfig.toml` still applies to it as before.
   the D-Bus session bus, an ssh agent).
 - It can call **piayn's own HTTP API**: with `--auth off` it is an allowed loopback peer, and with `--auth token` it can
   make itself a token as you (`piayn token`). So it can switch extensions on, approve an MCP server, confirm a PR
-  comment or a push, change providers and start other sessions. **Confirmation dialogs keep you in the loop; they are
+  comment, a push, a pull request or a commit, change providers and start other sessions. **Confirmation dialogs keep you in the loop; they are
   not a boundary** against an agent that follows bad instructions (a web page, a file in the repository, an MCP
   server's answer).
 - **Masking** (above) replaces the exact values of known secrets (piayn's keys and sign-ins, the secrets in Pi's
@@ -915,7 +917,9 @@ home; the home's `bunfig.toml` still applies to it as before.
   (`core.fsmonitor`, `core.pager`, `core.hooksPath`, `core.sshCommand`, aliases, filters), `.envrc` with direnv, editor
   task / launch files, `Makefile` and `package.json` scripts, a crontab or a systemd unit. Before you run git or other
   tools in a project an agent worked in, check what it changed (`git config --local -l`, `.git/hooks`), or run git as
-  `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`.
+  `git -c core.fsmonitor=false -c core.hooksPath=/dev/null ...`. piayn's own commit from the Changes view does this:
+  it runs none of the repository's hooks (it names the ones `git commit` would have run) and never signs; a
+  repository that asks for signed commits (`commit.gpgSign`) is refused there, commit it in a terminal.
 
 To keep the agent away from your own files and sign-ins, run piayn as a user of its own (with its own `HOME` and
 `PIAYN_HOME`): the agent then has that user's power, not yours.
@@ -1253,6 +1257,25 @@ has checked out is shown but cannot be picked (git refuses it there). Switching 
 the project folder, another session there) works, and while tracked files have uncommitted changes (commit or undo
 them; a new branch keeps them). The transcript gets a note the agent reads at its next request.
 
+### Changes: commit and line comments
+
+**Commit**: the Changes tab (the top bar's Changes, Alt+E's file list, the overview) lists the session folder's
+uncommitted files with a check box each; its band's **커밋 만들기** opens a sheet with the branch, the picked files,
+the author (the repository's `user.name` / `user.email`, or one you type, kept in this browser) and a message to
+edit. The server commits only those files with its own git, from a temporary index (your staged changes stay as they
+are): **no hooks run** (the sheet names the ones a `git commit` would have run: `pre-commit`, a
+`.pre-commit-config.yaml`; run them in a terminal or ask the agent) and **nothing is signed** — a repository with
+`commit.gpgSign` set is refused. Refused too while the session (or another session in the same folder) works, on a
+detached HEAD, during a merge or rebase, and for a subagent's or team member's session; if the files or HEAD changed
+since the sheet showed them, it asks again. The transcript gets a note the agent reads; **되돌리기** takes the last
+commit back (not once piayn pushed it). No switch: like a revert, it changes only the folder's own repository.
+
+**Line comments**: in a file's diff in the Changes tab, a click on a line number (or **c** / Enter on it) opens a box
+under the line; the comment is kept by the server with the session (up to 100; a path or text the display mask
+would change is refused) and shows under its line, on every device. The band's **댓글 n개 보내기** sends the unsent
+ones to the agent as one message (path, line, the quoted line and your words); sent ones stay below the diff, marked
+sent, until cleared. A comment whose line changed since shows as stale after the diff.
+
 ### Settings
 
 **Settings** (the gear button in the sidebar footer; `#settings/<tab>`): one dialog over the app. On desktop a large
@@ -1420,7 +1443,9 @@ nor on a Mac while typing (Option types characters there).
 
 **Appearance** (설정 > 일반, saved in this browser: `piayn.font`, `piayn.width`, `piayn.density`, applied before the
 first paint by `theme.js`): text size S/M/L (the transcript and the message box), content width normal/wide/full,
-density comfortable/compact. The relative times refresh every minute by changing only their text (focus, selection and the
+density comfortable/compact, and the glass of the sidebar, the top bar, the message box and the menus: 투명 효과
+자동/줄이기 (`piayn.transparency`: reduce makes them opaque) and 대비 자동/높게 (`piayn.contrast`: more makes them opaque
+with strong edges and darker faint text); 자동 follows the OS (`prefers-reduced-transparency`, `prefers-contrast`). The relative times refresh every minute by changing only their text (focus, selection and the
 search box are untouched). The URL `#<id>` reopens a session on reload, also one older than the list (the list
 holds the 200 most recent active sessions, up to 5000 conversations scanned; an id outside it is checked with
 `GET /api/sessions/<id>/state`). Only a **404** drops
@@ -1616,11 +1641,11 @@ expands. A sent message over 600 characters or 15 lines shows folded to its firs
 
 ### Busy input
 
-**Busy input**: while the agent works (or something is queued) a 끼어들기 / 대기열 toggle shows above the composer
-(remembered in `localStorage` `piayn-busy-mode`; default 끼어들기, the old behavior; also set in settings > general).
-A message sends in the selected
-mode (⌘/Ctrl+Shift+Enter sends one the other way: queued when 끼어들기 is selected, steered when 대기열 is;
-a send that interrupts is never swapped): 끼어들기 (`steer`) is placed right after the current tool round, inside the running answer; 대기열
+**Busy input**: a message sent while the agent works goes in the default mode, set in settings > general > 작업 중에
+보낼 때 (지금 반영 = steer, the default, or 끝나고 = queue; this browser, `localStorage` `piayn-busy-mode`); a queued
+message is a chip in the message box with its own mode menu, and the count with 모두 취소 sits in the box. A message
+sends in that mode (⌘/Ctrl+Shift+Enter, or **Alt+Enter**, sends one the other way: queued when steer is the default,
+steered when queue is; a send that interrupts is never swapped): 끼어들기 (`steer`) is placed right after the current tool round, inside the running answer; 대기열
 (`followUp`) runs after the answer ends, one per turn, in send order. The third choice, Interrupt (`interrupt`), stops
 the running answer at once (its tool run too, "Stopped.", a goal loop ends as on Stop) and sends the message first; the
 messages already queued (yours, a team's, a schedule's, a webhook's, subagent reports) stay queued behind it in their
@@ -1922,6 +1947,19 @@ the agent's repository directly:
 3. **Push**: pressing **Push** re-verifies the remote branch tip with `ls-remote` and pushes the exact previewed commit
    SHA from the mirror with `--force-with-lease=refs/heads/<branch>:<previewed sha or empty>`, authenticating through
    `gh auth git-credential` under a fixed `git` argv allowlist (`src/git-host.ts`).
+
+### Create a pull request
+
+With `pr-create` on (off by default), the Changes tab's band has **PR 만들기** (and `/pr`): a pull request from the
+session's branch into its `github.com` repository's default branch. A branch piayn has not pushed yet (or pushed
+older) goes through the push dialog first (above); then the sheet shows the repository, its visibility, the base and
+head, the pushed commit, a title and description to edit (links in them warned about) and draft, and creates it with
+the server's logged-in `gh` only when you press it (bound to that preview: a moved branch or a changed text is
+refused and shown again). An open pull request of the branch is shown with its link instead, and **지켜보기** starts
+PR watch on it. A repository you have not made one in before asks once more (`data/pr-create.json`). Like PR
+comments and push it works in both auth modes: with `--auth off` anyone who can reach the server can create a pull
+request under your GitHub account. The sheet is your review of what goes out; it is **not a boundary** against an
+agent (see **Projects: what the agent can reach**).
 
 ### Webhooks
 
