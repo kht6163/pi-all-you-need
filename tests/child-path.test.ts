@@ -334,7 +334,8 @@ test("lint: only the user's own commands keep the login PATH (userCommand: !cmd,
     };
     walk(ts.createSourceFile(f, readFileSync(join(ROOT, "src", f), "utf8"), ts.ScriptTarget.Latest, true));
   }
-  expect([...marked].sort()).toEqual(["src/features/background.ts", "src/features/shell.ts", "src/server.ts", "src/ssh/remote.ts"]);
+  // (src/worktrees.ts, Stage 10.3a, D485: the owner's fetch before a new worktree, a user command's git)
+  expect([...marked].sort()).toEqual(["src/features/background.ts", "src/features/shell.ts", "src/server.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
   // and the plumbing alone besides them: the options' types and the run params (src/ssh/helper-client.ts runParams)
-  expect([...named].sort()).toEqual(["src/backend.ts", "src/features/background.ts", "src/features/shell.ts", "src/project-runner.ts", "src/server.ts", "src/ssh/helper-client.ts", "src/ssh/remote.ts"]);
+  expect([...named].sort()).toEqual(["src/backend.ts", "src/features/background.ts", "src/features/shell.ts", "src/project-runner.ts", "src/server.ts", "src/ssh/helper-client.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
 });

@@ -48,7 +48,7 @@ export type PipRouteDeps = {
   extensions: Pick<ExtensionSettings, "isEnabled" | "onChange">;
   projects: ProjectStore;
   /** src/server.ts newSession (POST /api/sessions). */
-  newSession: (pid: string, o: { worktree?: boolean }) => Promise<{ conv: any; made?: { worktree: { branch: string } } }>;
+  newSession: (pid: string, o: { worktree?: boolean; baseName?: string }) => Promise<{ conv: any; made?: { worktree: { branch: string } } }>;
   /** src/server.ts stopRun (POST /abort): whether a run was stopped. */
   stopRun: (conv: any, id: string) => Promise<boolean>;
   refreshState: RefreshStateFn;
@@ -215,7 +215,7 @@ export function registerPipRoutes({ route, json, log, agent, file, extensions, p
       return { items, hasMore, ...(wt ? { branch: maskAll(wt.branch) } : {}), schedules: (await sessionSchedules(agent, conv)).schedules ?? [], subagents };
     },
     newSession: async (pid, o) => {
-      const { conv, made } = await newSession(pid, o);
+      const { conv, made } = await newSession(pid, { ...(o.worktree !== undefined ? { worktree: o.worktree } : {}), ...(o.base !== undefined ? { baseName: o.base } : {}) }); // (Stage 10.3a: base by its short name)
       return { id: String(conv.id), ...(made ? { branch: maskAll(made.worktree.branch) } : {}) };
     },
     // (cut to TITLE_MAX: a longer title would be refused)

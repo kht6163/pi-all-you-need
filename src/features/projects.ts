@@ -25,6 +25,8 @@ export type ProjectRouteDeps = {
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
   backends?: { release(id: string): unknown };
   ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
+  /** (Stage 10.3a) the project's worktree settings and branches (src/features/worktree-settings.ts): asked first */
+  worktree?: (c: RouteContext) => Promise<Response | undefined>;
 };
 
 const str = (v: unknown): v is string => typeof v === "string" && v.length <= 4096 && !v.includes("\0");
@@ -44,7 +46,7 @@ export function remoteBrowseResult(v: any, byPath: ReadonlyMap<string, string>, 
   return { path: v.path, display: v.display, parent: v.parent, home: v.home, writable: v.writable === true, ...(pid ? { projectId: pid } : {}), dirs, ...(v.truncated === true ? { truncated: true as const } : {}), host };
 }
 
-export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh }: ProjectRouteDeps): void {
+export function registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh, worktree }: ProjectRouteDeps): void {
   /** The SSH feature's remote side for a request naming a host (none: SSH is off). */
   const remoteFor = (host: unknown) => {
     if (typeof host !== "string" || !/^h[a-z0-9]{10}$/.test(host)) throw new SshError("no_such_host", "no such host");
@@ -185,6 +187,6 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
   // /api/projects*, /api/fs* (GUIDE.md "HTTP"): the project list, add / rename / recolor / remove, and the folder picker's
   // browse and mkdir (host-side). Behind every global check; small bodies; responses display-masked.
   route(["/api/projects", "/api/fs"], { tree: true }, async (c) => {
-    try { return await projectRoutes(c); } catch (e) { return codedError(e); }
+    try { return (await worktree?.(c)) ?? await projectRoutes(c); } catch (e) { return codedError(e); }
   });
 }

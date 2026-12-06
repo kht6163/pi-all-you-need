@@ -424,7 +424,7 @@ export type PipServer = {
   /** A session's newest `n` view items (historyItems), its worktree branch, schedules and subagents. */
   read(id: string, n: number): Promise<{ items: any[]; hasMore: boolean; branch?: string; schedules: { id: string; text: string; next: number; every?: any; skipped?: number; paused?: number }[]; subagents: { name: string; id: string; status: string }[] } | undefined>;
   /** POST /api/sessions' body (server.ts newSession): {id, branch?}; throws a coded error. */
-  newSession(projectId: string, o: { worktree?: boolean }): Promise<{ id: string; branch?: string }>;
+  newSession(projectId: string, o: { worktree?: boolean; base?: string }): Promise<{ id: string; branch?: string }>;
   /** Sets the title (cut to the longest a title may be); the title as stored. Throws when it cannot be set. */
   rename(id: string, title: string): Promise<string>;
   /** POST /abort's body (server.ts stopRun): whether a run was stopped (the queue is withdrawn either way). */
@@ -922,12 +922,13 @@ export function createPip(deps: PipDeps) {
 
   const startTool: any = defineTool({
     name: "session_start",
-    description: "Start a new session in a project, optionally with a first message for the agent there (then a report comes back when it answers). Use worktree: true when the work changes code, so it stays apart from the project's folder and other sessions.",
+    description: "Start a new session in a project, optionally with a first message for the agent there (then a report comes back when it answers). Use worktree: true when the work changes code, so it stays apart from the project's folder and other sessions; without worktree, the project's own default applies.",
     parameters: Type.Object({
       project: Type.String({ description: "The project's name or id, as the sessions tool lists them" }),
       message: Type.Optional(Type.String({ description: "The task for the agent in the new session, self-contained" })),
       title: Type.Optional(Type.String({ description: "A short title; without one, the first message names it" })),
-      worktree: Type.Optional(Type.Boolean({ description: "Work in a git worktree of its own, on a new branch" })),
+      worktree: Type.Optional(Type.Boolean({ description: "Work in a git worktree of its own, on a new branch (left out: the project's default)" })),
+      base: Type.Optional(Type.String({ description: "With a worktree: the branch it starts from, by name (\"main\", \"origin/main\"; \"HEAD\": the project's checkout as it is, its changes too). Left out: the project's setting" })),
       report: reportParam,
     }),
     // not run again after a crash: a second start would make a second session (the model sees the interruption and lists)
@@ -944,7 +945,8 @@ export function createPip(deps: PipDeps) {
       if (message.length > MAX_PIP_MESSAGE) return reply(`The message is longer than ${MAX_PIP_MESSAGE} characters; send less.`, true);
       if (!(await takeCap(api, "starts", context))) return reply(tooMany("session starts", startsMax), true);
       let made: { id: string; branch?: string };
-      try { made = await server.newSession(p.id, { worktree: args?.worktree === true }); } catch (e: any) {
+      const base = typeof args?.base === "string" && args.base ? args.base.slice(0, 200) : undefined;
+      try { made = await server.newSession(p.id, { ...(typeof args?.worktree === "boolean" ? { worktree: args.worktree } : base ? { worktree: true } : {}), ...(base ? { base } : {}) }); } catch (e: any) {
         await giveCap(api, "starts", context); // (no session was made)
         return reply(`The session was not started (${errCode(e) || "error"}): ${maskClip(String(e?.message ?? e), 300, ONE_LINE)}`, true);
       }

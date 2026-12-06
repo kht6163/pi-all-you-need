@@ -16,7 +16,8 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { ProjectBackend, RemoteWorktreeAdd } from "./backend.ts";
-import { GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
+import { GIT_SAFE_ENV, GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
+import { REMOTE_NAME, refNameOk, refShape, type WorktreeBase } from "./worktree-settings.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
 import { errLine, maskAll, maskClip } from "./mask.ts";
@@ -232,7 +233,9 @@ const GIT_WORDS = new Set(["worktree", "stash", "show-ref", "ls-files"]);
 function callName(argv: readonly string[]): string {
   if (argv[0] === "/bin/bash") return `bash ${argv[3] ?? ""}`;
   if (argv[0] !== "git") return argv[0] ?? "";
-  const rest = argv.slice(1 + GIT_SAFE_ARGS.length);
+  let rest = argv.slice(1 + GIT_SAFE_ARGS.length);
+  while (rest[0] === "-c") rest = rest.slice(2); // (a fetch's own -c options, Stage 10.3a)
+  if (rest[0] === "fetch") return "git fetch";
   return ["git", ...rest.slice(0, rest[0] === "rev-parse" ? rest.length : GIT_WORDS.has(rest[0] ?? "") ? 2 : 1)].join(" ");
 }
 /** `runner` with every call counted and timed into `st`. */
@@ -383,6 +386,93 @@ async function freeFolder(runner: WtBackend, root: string, sessionId: string): P
 }
 
 /**
+ * (Stage 10.3a, D485) How a new worktree is made, beyond the defaults (base head, nothing fetched, the source's changes
+ * carried): `base` a ref (its full name and its short one for answers, refs/heads/x -> x, refs/remotes/o/x -> o/x) made
+ * at its commit; `fetch` that one branch from its remote first (the owner asked: fetch: true or the project's fetch);
+ * `carry` false: the source's changes and new files stay where they are (a base other than head always).
+ */
+export type WorktreePlan = { base: { kind: "head" } | { kind: "ref"; ref: string; name: string }; fetch?: { remote: string; branch: string }; carry: boolean };
+/** A make's answer beyond the worktree: the base's short name (a ref base), the fetch's failure (made from the cached ref). */
+export type WorktreeMade = { worktree: Worktree; skipped: string[]; stats: WorktreeStats; base?: string; fetched?: { failed: FetchFailure } };
+export type FetchFailure = "fetch_failed" | "fetch_timeout" | "fetch_auth";
+/** A fetch's time (design 03 §1: 20 s; PIAYN_WORKTREE_FETCH_MS: tests' shorter one). */
+export const WORKTREE_FETCH_MS = Number(process.env.PIAYN_WORKTREE_FETCH_MS) > 0 ? Number(process.env.PIAYN_WORKTREE_FETCH_MS) : 20_000;
+const FETCH_MAX_BYTES = 64 * 1024;
+const shortRef = (ref: string) => ref.replace(/^refs\/(?:heads|remotes)\//, "");
+const SHA = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/**
+ * (Stage 10.3a) A plan from the base asked for (POST /api/sessions, PiP, the project's settings), before the session
+ * exists: `default` is what refs/remotes/origin/HEAD names (or <r>/HEAD when the repository has one remote r only);
+ * a ref must exist now unless it is fetched first; a fetch needs a remote-tracking base whose remote git lists. Never
+ * the network (the remotes' names and the refs are local). Throws WorktreeError 400 worktree_unavailable {reason:
+ * no_such_base} and 400 bad_worktree {reason: fetch_needs_remote}.
+ */
+export async function planWorktree(runner: WtBackend, root: string, want: { base: WorktreeBase; fetch: boolean; carry: boolean }): Promise<WorktreePlan> {
+  const none = () => new WorktreeError(400, "worktree_unavailable", "there is no such base branch here", { reason: "no_such_base" });
+  if (want.base.kind === "head") return { base: { kind: "head" }, carry: want.carry };
+  const rl = await git(runner, root, ["remote"]);
+  const remotes = rl.code === 0 ? rl.stdout.split("\n").map((x) => x.trim()).filter((x) => REMOTE_NAME.test(x)) : [];
+  let ref: string;
+  if (want.base.kind === "default") {
+    const head = async (r: string) => { const s = await git(runner, root, ["symbolic-ref", "-q", `refs/remotes/${r}/HEAD`]); return s.code === 0 ? s.stdout.trim() : ""; };
+    ref = (remotes.includes("origin") ? await head("origin") : "") || (remotes.length === 1 ? await head(remotes[0]!) : "");
+    if (!refShape(ref) || !ref.startsWith("refs/remotes/")) throw none();
+  } else ref = want.base.ref;
+  let fetch: WorktreePlan["fetch"];
+  if (want.fetch) {
+    // the remote: the longest listed name the ref starts with (a remote's name may hold "/"); the branch: the rest
+    const r = ref.startsWith("refs/remotes/") ? remotes.filter((x) => ref.startsWith(`refs/remotes/${x}/`)).sort((a, b) => b.length - a.length)[0] : undefined;
+    const branch = r ? ref.slice(`refs/remotes/${r}/`.length) : "";
+    if (!r || !branch || !refNameOk(branch) || /^-|[:*+]/.test(branch)) throw new WorktreeError(400, "bad_worktree", "a fetch needs a remote-tracking base branch", { reason: "fetch_needs_remote" });
+    fetch = { remote: r, branch };
+  } else {
+    const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+    if (v.code !== 0 || !SHA.test(v.stdout.trim())) throw none();
+  }
+  return { base: { kind: "ref", ref, name: shortRef(ref) }, ...(fetch ? { fetch } : {}), carry: false };
+}
+
+/**
+ * (Stage 10.3a) A base by its short name (PiP's session_start): "HEAD" the source's HEAD, else the local branch of that
+ * name, else the remote-tracking one (refs/heads/<n>, then refs/remotes/<n>). Throws WorktreeError 400
+ * worktree_unavailable {reason: no_such_base}.
+ */
+export async function baseByName(runner: WtBackend, root: string, name: string): Promise<WorktreeBase> {
+  if (name === "HEAD") return { kind: "head" };
+  for (const ref of [`refs/heads/${name}`, `refs/remotes/${name}`]) {
+    if (!refShape(ref)) continue;
+    const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${ref}^{commit}`]);
+    if (v.code === 0 && SHA.test(v.stdout.trim())) return { kind: "ref", ref };
+  }
+  throw new WorktreeError(400, "worktree_unavailable", "there is no such base branch here", { reason: "no_such_base" });
+}
+
+/**
+ * (Stage 10.3a, D485; design 03 §1) The owner's fetch of one branch before a new worktree: a user command's git (the
+ * owner's global config, credential helper, url.insteadOf and ssh as their own `git fetch`), never asked for input
+ * (no terminal prompt, no ssh askpass, stdin /dev/null), the repository's ext:: and fd:: transports refused on the
+ * command line (protocol.<x>.allow: the last value wins) and its remote's uploadpack program replaced by
+ * --upload-pack (NOT -c remote.<r>.uploadpack: for that key git takes the FIRST value, the repository's — "more than
+ * one uploadpack given, using the first", git 2.53), no hooks or fsmonitor (GIT_SAFE_ARGS), no auto maintenance
+ * after it, no tags, no submodules, nothing pruned, only refs/remotes/<r>/<b> moved; WORKTREE_FETCH_MS at most. Answers undefined, or why it failed
+ * and git's last line (masked, URLs left out: one may hold a token) for the log.
+ */
+async function fetchBranch(runner: WtBackend, root: string, f: { remote: string; branch: string }): Promise<{ failed: FetchFailure; line: string } | undefined> {
+  const { remote: r, branch: b } = f;
+  const argv = ["git", ...GIT_SAFE_ARGS, "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never", "-c", "fetch.recurseSubmodules=false",
+    "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack",
+    "--end-of-options", r, `+refs/heads/${b}:refs/remotes/${r}/${b}`];
+  const env = { ...GIT_SAFE_ENV, GIT_NO_LAZY_FETCH: "1", SSH_ASKPASS_REQUIRE: "never" };
+  const res = await runner.run(argv, { cwd: root, env, net: true, userCommand: true, timeoutMs: WORKTREE_FETCH_MS, maxBytes: FETCH_MAX_BYTES });
+  if (res.code === 0 && !res.timedOut) return undefined;
+  const text = `${res.stderr}\n${res.stdout}`;
+  const failed: FetchFailure = res.timedOut ? "fetch_timeout" : /authentication failed|could not read (?:username|password)|terminal prompts disabled|permission denied|\b40[13]\b/i.test(text) ? "fetch_auth" : "fetch_failed";
+  const last = text.split("\n").map((x) => x.trim()).filter(Boolean).at(-1) ?? `exit ${res.code}`;
+  return { failed, line: maskClip(last.replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>"), 200) };
+}
+
+/**
  * Makes a worktree for session `sessionId` of the project at `root` (a real path), from `fromCwd` (default the root; a
  * fork passes its source session's worktree): branch piayn/<sessionId> at fromCwd's HEAD, fromCwd's uncommitted
  * changes and new files carried over. Checks support first (WorktreeError 400). Any later failure removes what was
@@ -397,7 +487,7 @@ async function freeFolder(runner: WtBackend, root: string, sessionId: string): P
  * ("" when nothing was claimed) and whether the claim is gone. On success the claim stays: the caller releases it
  * (releaseClaim) once the session has the worktree.
  */
-export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck; claim?: string; dropWith?: () => WtBackend | undefined; dropped?: (text: string, done: boolean) => void } = {}): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
+export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck; claim?: string; dropWith?: () => WtBackend | undefined; dropped?: (text: string, done: boolean) => void; plan?: WorktreePlan; fetchFailed?: (line: string) => void } = {}): Promise<WorktreeMade> {
   if (!NUM_ID.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
   if (o.claim !== undefined && !CLAIM.test(o.claim)) throw new Error("bad claim");
   const stats = noStats();
@@ -407,11 +497,12 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   let t0 = performance.now();
   const rootTop = checked ? checked.top : await checkSupport(runner, root);
   const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
-  if (o.claim === undefined) return makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap);
+  const plan: WorktreePlan = o.plan ?? { base: { kind: "head" }, carry: true };
+  if (o.claim === undefined) return makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, plan, o.fetchFailed);
   const claim = o.claim;
   let died = false;
   try {
-    return await makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, claim, () => { died = true; });
+    return await makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, plan, o.fetchFailed, claim, () => { died = true; });
   } catch (e) {
     // (an SSH host's helper that never answered may have left its steps running: they are killed first)
     const by = o.dropWith ? o.dropWith() : sbIn;
@@ -427,11 +518,12 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
 }
 
 /** createWorktree after its checks (`claim`: written before git makes anything; `died`: the host's helper never answered). */
-async function makeWorktree(runner: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, claim?: string, died?: () => void): Promise<{ worktree: Worktree; skipped: string[]; stats: WorktreeStats }> {
+async function makeWorktree(runner: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, plan: WorktreePlan, fetchFailed?: (line: string) => void, claim?: string, died?: () => void): Promise<WorktreeMade> {
   // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (6.8e: a fork's source too); a
   // posix host (undefined: it cannot, the steps one by one below; a Windows host's steps stay one by one, D369 — see
-  // src/ssh/remote-worktree.ts)
-  if (runner.batch?.worktreeAdd && (runner.path ?? POSIX_PATHS) === POSIX_PATHS) {
+  // src/ssh/remote-worktree.ts). (Stage 10.3a) Only the default plan there: the helper knows no base yet (Stage 10.3c).
+  const plain = plan.base.kind === "head" && plan.carry && !plan.fetch;
+  if (plain && runner.batch?.worktreeAdd && (runner.path ?? POSIX_PATHS) === POSIX_PATHS) {
     stats.checksMs += lap();
     let out: RemoteWorktreeAdd | undefined;
     try { out = await runner.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES, ...(claim ? { claim } : {}) }); }
@@ -444,6 +536,19 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     const top = await git(runner, fromCwd, ["rev-parse", "--show-toplevel"]);
     if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
     source = top.stdout.trim();
+  }
+  // (Stage 10.3a, D485) the base: fetched first when asked (a failure is not the make's: the cached ref), then its
+  // commit, which git worktree add gets (no name git could read as an option, no upstream set)
+  let at = "HEAD", fetched: WorktreeMade["fetched"];
+  if (plan.base.kind === "ref") {
+    if (plan.fetch) {
+      const f = await fetchBranch(runner, root, plan.fetch);
+      if (f) { fetched = { failed: f.failed }; fetchFailed?.(`${f.failed}: ${f.line}`); }
+    }
+    const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${plan.base.ref}^{commit}`]);
+    const sha = v.stdout.trim();
+    if (v.code !== 0 || !SHA.test(sha)) throw new WorktreeError(500, "worktree_failed", "there is no such base branch here", { reason: "no_such_base" });
+    at = sha;
   }
   stats.checksMs += lap();
   // (Stage 6.8c) at once: none of the four waits for another's answer (an SSH host: one command's round trip for them
@@ -464,10 +569,12 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   const named = br.value as string | { path: string; branch: string };
   const branch = typeof named === "string" ? named : named.branch, path = typeof named === "string" ? fo.value! : named.path;
   // (git makes the branch first: a checkout that fails leaves it, which the claim's drop then takes, Stage 6.9a)
-  const add = await git(runner, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: SLOW_MS });
+  const add = await git(runner, source, ["worktree", "add", "-q", "-b", branch, path, at], { timeoutMs: SLOW_MS });
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
+  const extra = { ...(plan.base.kind === "ref" ? { base: plan.base.name } : {}), ...(fetched ? { fetched } : {}) };
+  if (!plan.carry) return { worktree, skipped: [], stats, ...extra }; // (the source's changes stay there)
   // (Stage 6.8c) an SSH project's list of new files beside the stash (neither changes what the other reads)
   const listed = runner.batch ? listNew(runner, source) : undefined;
   listed?.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
@@ -482,7 +589,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     }
     const skipped = await copyNewFiles(runner, source, path, MAX_COPIED_BYTES, listed);
     stats.carryMs = lap();
-    return { worktree, skipped, stats };
+    return { worktree, skipped, stats, ...extra };
   } catch (e: any) {
     await discardWorktree(runner, root, worktree).catch(() => undefined);
     throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));

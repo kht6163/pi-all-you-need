@@ -33,6 +33,7 @@ import { CONTROL, displayPath, normalizeInputPath, ProjectError, realOr, within 
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, scanExhausted } from "./mask.ts";
 import { readDefaultModel, type DefaultModel } from "./provider.ts";
+import { fullWorktreeSettings, mergeWorktreeSettings, readWorktreeSettings, type WorktreeEnv, type WorktreeSettings } from "./worktree-settings.ts";
 
 export const PROJECT_COLORS = ["blue", "green", "magenta", "cyan", "orange", "red", "yellow", "gray"] as const;
 export type ProjectColor = (typeof PROJECT_COLORS)[number];
@@ -73,7 +74,8 @@ export function normalizeColor(raw: unknown): ProjectColor | null {
  * host (Stage 3.9b3, D160): an SSH remote project's host id (src/ssh/types.ts SSH_HOST_ID); its path is a path on that
  * host. Absent: a folder on this machine.
  */
-export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null; host?: string };
+/** worktree (Stage 10.3a, D484): the project's worktree settings (src/worktree-settings.ts), absent = all defaults. */
+export type Project = { id: string; path: string; name: string; color: ProjectColor | null; createdAt: number; lastUsed: number; legacy?: true; defaultModel: DefaultModel | null; host?: string; worktree?: WorktreeSettings };
 /** A project whose folder was just checked (resolveFor / resolveChecked). */
 export type ResolvedProject = Project;
 export type ProjectRow = {
@@ -82,8 +84,10 @@ export type ProjectRow = {
   sessions?: { active: number; archived: number };
   /** an SSH remote project's host (Stage 3.9b3) */
   host?: { id: string; name: string };
+  /** (Stage 10.3a, D484) what a new session starts in, and whether the project has worktree settings of its own (the rest: GET /api/projects/:id/worktree) */
+  worktree: { env: WorktreeEnv; set: boolean };
 };
-type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string };
+type Stored = { id: string; path?: string; name?: string; color?: string | null; createdAt?: number; lastUsed?: number; legacy?: string; defaultModel?: unknown; host?: string; worktree?: unknown };
 
 /** An SSH remote project's checks, given by the SSH feature (3.9e): availability from its host's state, never a host fs call. */
 export type RemoteProjects = {
@@ -212,7 +216,8 @@ export class ProjectStore {
       if (typeof s.host !== "string" || !HOST_ID.test(s.host) || typeof s.path !== "string" || !(s.path.startsWith("/") || /^[A-Za-z]:\\/.test(s.path)) || CONTROL.test(s.path) || s.path.length > 4096) { this.skipped.add(s.id); continue; }
       const name = typeof s.name === "string" ? safeName(s.name) : "";
       const color = typeof s.color === "string" && (PROJECT_COLORS as readonly string[]).includes(s.color) ? s.color as ProjectColor : null;
-      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, defaultModel: readDefaultModel(s.defaultModel) ?? null, host: s.host });
+      const worktree = this.readWorktree(s);
+      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, defaultModel: readDefaultModel(s.defaultModel) ?? null, host: s.host, ...(worktree ? { worktree } : {}) });
     }
   }
   private loadLocal(doc: { projects: Stored[] }, seen: Set<string>): void {
@@ -227,8 +232,13 @@ export class ProjectStore {
       // at most one project holds the old default's sessions (the first marked one)
       const legacy = s.legacy === LEGACY_DEFAULT_ID && !this.stored.some((x) => x.legacy);
       const defaultModel = readDefaultModel(s.defaultModel) ?? null;
-      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}), defaultModel });
+      const worktree = this.readWorktree(s);
+      this.stored.push({ id: s.id, path: s.path, name, color, createdAt: Number(s.createdAt) || 0, lastUsed: Number(s.lastUsed) || 0, ...(legacy ? { legacy: true as const } : {}), defaultModel, ...(worktree ? { worktree } : {}) });
     }
+  }
+  /** A stored entry's worktree settings (Stage 10.3a): broken fields dropped, logged with the project's id. */
+  private readWorktree(s: Stored): WorktreeSettings | undefined {
+    return s.worktree === undefined ? undefined : readWorktreeSettings(s.worktree, (l) => this.o.log?.(`project ${s.id}: ${l}`));
   }
 
   /**
@@ -238,7 +248,7 @@ export class ProjectStore {
   private save(): void {
     const local: Stored[] = [], remote: Stored[] = [];
     for (const p of this.stored) {
-      const row: Stored = { id: p.id, ...(p.host ? { host: p.host } : {}), path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}) };
+      const row: Stored = { id: p.id, ...(p.host ? { host: p.host } : {}), path: p.path, name: p.name, color: p.color, createdAt: p.createdAt, lastUsed: p.lastUsed, ...(p.legacy ? { legacy: LEGACY_DEFAULT_ID } : {}), ...(p.defaultModel ? { defaultModel: { ...p.defaultModel } } : {}), ...(p.worktree ? { worktree: p.worktree } : {}) };
       (p.host ? remote : local).push(row);
     }
     writeFileAtomic(this.o.file, `${JSON.stringify({ v: 1, projects: local }, null, 2)}\n`);
@@ -364,6 +374,7 @@ export class ProjectStore {
       available: c.available, ...(c.available ? {} : { reason: c.reason }), defaultModel: p.defaultModel ? { ...p.defaultModel } : null,
       ...(sessions ? { sessions } : {}),
       ...(p.host ? { host: { id: p.host, name: maskAll(this.remote?.hostName?.(p.host) ?? p.host) } } : {}),
+      worktree: { env: fullWorktreeSettings(p.worktree).env, set: !!p.worktree },
     };
   }
 
@@ -419,11 +430,11 @@ export class ProjectStore {
     });
   }
 
-  private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null; defaultModel: DefaultModel | null }) => void): Project {
+  private mutate(id: string, fn: (p: { name: string; color: ProjectColor | null; defaultModel: DefaultModel | null; worktree?: WorktreeSettings }) => void): Project {
     this.writable();
     const p = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
     if (!p) throw new ProjectError(404, "no_such_project", "no such project");
-    const before = { name: p.name, color: p.color, defaultModel: p.defaultModel };
+    const before = { name: p.name, color: p.color, defaultModel: p.defaultModel, worktree: p.worktree };
     fn(p);
     try { this.save(); } catch (e) { Object.assign(p, before); throw e; }
     return this.get(id)!;
@@ -438,6 +449,16 @@ export class ProjectStore {
     const d = model === null ? null : readDefaultModel(model);
     if (model !== null && (!d || (model.thinkingLevel !== undefined && d.thinkingLevel !== model.thinkingLevel))) throw new ProjectError(400, "bad_model", "the model is not valid");
     return this.mutate(id, (p) => { p.defaultModel = d ?? null; });
+  }
+  /**
+   * (Stage 10.3a, D484) The project's worktree settings with `patch` over them (src/worktree-settings.ts
+   * mergeWorktreeSettings: null = back to the default; 400 bad_worktree_settings {field}). Stored compact.
+   */
+  setWorktree(id: string, patch: unknown): Project {
+    const cur = PROJECT_ID.test(id) ? this.stored.find((x) => x.id === id) : undefined;
+    if (!cur) throw new ProjectError(404, "no_such_project", "no such project");
+    const next = mergeWorktreeSettings(cur.worktree, patch);
+    return this.mutate(id, (p) => { if (next) p.worktree = next; else delete p.worktree; });
   }
 
   /**
@@ -507,5 +528,5 @@ export class ProjectStore {
     try { this.save(); } catch (e: any) { this.o.log?.(`projects.json: cannot record lastUsed: ${String(e?.message ?? e)}`); }
   }
 }
-const copy = (p: Project): Project => ({ ...p, defaultModel: p.defaultModel ? { ...p.defaultModel } : null });
+const copy = (p: Project): Project => ({ ...p, defaultModel: p.defaultModel ? { ...p.defaultModel } : null, ...(p.worktree ? { worktree: structuredClone(p.worktree) } : {}) });
 const safeName = (s: string) => { try { return normalizeProjectName(s); } catch { return ""; } };

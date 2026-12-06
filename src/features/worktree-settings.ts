@@ -1,0 +1,67 @@
+/**
+ * A project's worktree settings and branches (Stage 10.3a, D484, D485; design .wt/notes/10.3/design/02-settings-api.md
+ * §2). /api/projects is src/features/projects.ts's tree route: it hands these paths here first (its `worktree` dep).
+ * - GET /api/projects/:id/worktree -> {settings (defaults filled), support {ok} | {ok: false, reason}, head?,
+ *   defaultBranch?, remotes, include (.worktreeinclude there), copyPreview (null until Stage 10.3b)}. Local git only.
+ * - POST /api/projects/:id/worktree {partial settings; null = the default} -> {settings}; 400 bad_worktree_settings
+ *   {field}. The log names the fields changed and the peer, never the setup command's text (its length).
+ * - GET /api/projects/:id/branches?q= -> {head?, local, remote, more}: local refs only (D89), names masked; one whose
+ *   name the mask changed is `masked: true` (it cannot be picked).
+ * Never the network (no fetch: that is the owner's, when a worktree is made). Behind every /api check.
+ */
+import type { ProjectBackend } from "../backend.ts";
+import { projectBranches } from "../branches.ts";
+import { maskAll, maskDeep } from "../mask.ts";
+import { PROJECT_ID, type Project, type ProjectStore } from "../projects.ts";
+import { git } from "../project-runner.ts";
+import { checkWorktreeSupport, WorktreeError } from "../worktrees.ts";
+import { fullWorktreeSettings, REMOTE_NAME, settingsChangeText } from "../worktree-settings.ts";
+import type { Json, Log, RouteContext } from "./route.ts";
+
+export type WorktreeSettingsDeps = { json: Json; log: Log; projects: ProjectStore; backends: { get(p: Project): ProjectBackend } };
+
+/** The handler projects' tree route calls first: an answer for these paths, else undefined. */
+export function worktreeSettingsRoutes({ json, log, projects, backends }: WorktreeSettingsDeps): (c: RouteContext) => Promise<Response | undefined> {
+  const short = async (b: ProjectBackend, root: string, args: string[]) => { const r = await git(b, root, args); return r.code === 0 ? r.stdout.trim() : ""; };
+  return async ({ req, url, smallJson, peer }) => {
+    const m = /^\/api\/projects\/([^/]+)\/(worktree|branches)$/.exec(url.pathname);
+    if (!m) return undefined;
+    if (!PROJECT_ID.test(m[1])) return json(404, { error: "no such project", code: "no_such_project" });
+    const id = m[1], method = req.method;
+    if (m[2] === "branches") {
+      if (method !== "GET") return json(405, { error: "method not allowed" });
+      const p = projects.resolveChecked(id);
+      const q = (url.searchParams.get("q") ?? "").slice(0, 200);
+      const r = await projectBranches(backends.get(p) as any, p.path, q);
+      const name = (n: string) => { const s = maskAll(n); return s === n ? { name: n } : { name: s, masked: true }; };
+      return json(200, maskDeep({ ...(r.head ? { head: r.head } : {}), local: r.local.map((b) => ({ ...b, ...name(b.name) })), remote: r.remote.map((b) => ({ ...b, ...name(b.name) })), more: r.more }));
+    }
+    if (method === "POST") {
+      const { body, error } = await smallJson(8192);
+      if (error) return error;
+      const p = projects.setWorktree(id, body);
+      const patch = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : {};
+      log(`project ${id}: worktree settings changed (${settingsChangeText(patch)}) from ${peer ?? "?"}`);
+      return json(200, { settings: maskDeep(fullWorktreeSettings(p.worktree)) });
+    }
+    if (method !== "GET") return json(405, { error: "method not allowed" });
+    const p = projects.resolveChecked(id);
+    const b = backends.get(p);
+    const settings = maskDeep(fullWorktreeSettings(p.worktree));
+    try { await checkWorktreeSupport(b, p.path); } catch (e) {
+      if (e instanceof WorktreeError && e.code === "worktree_unavailable") return json(200, { settings, support: { ok: false, reason: e.params?.reason }, remotes: [], include: false, copyPreview: null });
+      throw e;
+    }
+    const [branch, sha, remoteList, kind] = await Promise.all([
+      short(b, p.path, ["symbolic-ref", "-q", "--short", "HEAD"]),
+      short(b, p.path, ["rev-parse", "--verify", "--quiet", "HEAD"]),
+      short(b, p.path, ["remote"]),
+      b.pathKind((b.path?.join ?? ((...x: string[]) => x.join("/")))(p.path, ".worktreeinclude")),
+    ]);
+    const remotes = remoteList.split("\n").map((x) => x.trim()).filter((x) => REMOTE_NAME.test(x));
+    const headOf = async (r: string) => (await short(b, p.path, ["symbolic-ref", "-q", `refs/remotes/${r}/HEAD`])).replace(/^refs\/remotes\//, "");
+    const defaultBranch = (remotes.includes("origin") ? await headOf("origin") : "") || (remotes.length === 1 ? await headOf(remotes[0]!) : "");
+    const head = branch ? { branch } : sha ? { detached: sha.slice(0, 7) } : undefined;
+    return json(200, maskDeep({ settings, support: { ok: true }, ...(head ? { head } : {}), ...(defaultBranch ? { defaultBranch } : {}), remotes, include: kind === "file", copyPreview: null }));
+  };
+}

@@ -97,8 +97,11 @@ export function elsewhereOf(root: string, path: string): Elsewhere {
   return NUM_ID.test(name) ? { where: "session", sessionId: name } : { where: "session" };
 }
 
-/** `git for-each-ref` of refs/heads with NUL-ended fields: name, time, subject, worktree path. */
-async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs/heads"): Promise<{ name: string; at: number; subject: string; worktree: string }[]> {
+/**
+ * `git for-each-ref` of refs/heads (or `ref`: one branch, or refs/remotes, Stage 10.3a) with NUL-ended fields: name
+ * (without refs/heads/ or refs/remotes/), the full ref, time, subject, worktree path. A remote's symbolic HEAD is left out.
+ */
+export async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs/heads"): Promise<{ name: string; ref: string; at: number; subject: string; worktree: string }[]> {
   const fields = ["%(refname)", "%(committerdate:unix)", "%(subject)", "%(worktreepath)"];
   const r = await run(runner, cwd, ["for-each-ref", "--sort=-committerdate", `--format=${fields.join("%00")}%00`, ref]);
   if (r.code !== 0) throw new BranchError(409, "switch_failed", `git for-each-ref failed: ${why(r)}`);
@@ -107,8 +110,9 @@ async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs/heads"
     // git ends each ref's line with a newline, which starts the next one's first field
     const [first = "", at = "", subject = "", worktree = ""] = values.slice(i, i + fields.length);
     const full = first.replace(/^\n/, "");
-    if (!full.startsWith("refs/heads/")) continue;
-    out.push({ name: full.slice("refs/heads/".length), at: Number(at) * 1000, subject, worktree });
+    const pre = full.startsWith("refs/heads/") ? "refs/heads/" : full.startsWith("refs/remotes/") ? "refs/remotes/" : "";
+    if (!pre || (pre === "refs/remotes/" && full.endsWith("/HEAD"))) continue;
+    out.push({ name: full.slice(pre.length), ref: full, at: Number(at) * 1000, subject, worktree });
   }
   return out;
 }
@@ -133,6 +137,21 @@ async function upstreamOf(runner: ProjectBackend, cwd: string): Promise<Upstream
   const n = await git(runner, cwd, ["rev-list", "--left-right", "--count", "HEAD...@{upstream}", "--"], { timeoutMs: UPSTREAM_MS });
   const m = /^(\d+)\s+(\d+)\s*$/.exec(n.stdout);
   return n.code === 0 && m ? { name: up, ahead: Number(m[1]), behind: Number(m[2]) } : undefined;
+}
+
+/**
+ * (Stage 10.3a, D485) A project's branches for a new worktree's base (GET /api/projects/:id/branches): its root's
+ * HEAD, the local and the remote-tracking branches newest first (`q`: those whose name holds it, any case), at most
+ * MAX_BRANCHES each; from the local refs only (what the last fetch left: never the network, D89). RAW text.
+ */
+export async function projectBranches(runner: ProjectBackend, root: string, q = ""): Promise<{ head?: Head; local: LocalBranch[]; remote: { name: string; ref: string; at?: number; subject?: string }[]; more: number }> {
+  const [head, heads, remotes] = await Promise.all([headIn(runner, root), localRefs(runner, root), localRefs(runner, root, "refs/remotes")]);
+  const want = q.toLowerCase(), hit = (n: string) => !want || n.toLowerCase().includes(want);
+  const own = head && "branch" in head ? head.branch : undefined;
+  const row = (b: { name: string; ref: string; at: number; subject: string }) => ({ name: b.name, ref: b.ref, ...(b.at > 0 ? { at: b.at } : {}), ...(b.subject ? { subject: b.subject } : {}) });
+  const local = heads.filter((b) => hit(b.name)).map((b) => ({ ...row(b), current: b.name === own, ...(b.worktree && b.worktree !== root ? { elsewhere: elsewhereOf(root, b.worktree) } : {}) }));
+  const remote = remotes.filter((b) => hit(b.name)).map(row);
+  return { ...(head ? { head } : {}), local: local.slice(0, MAX_BRANCHES), remote: remote.slice(0, MAX_BRANCHES), more: Math.max(0, local.length - MAX_BRANCHES) + Math.max(0, remote.length - MAX_BRANCHES) };
 }
 
 /** The folder `cwd` (the session's: its worktree or `root`)'s local branches, for the picker. */

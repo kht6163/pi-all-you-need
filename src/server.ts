@@ -19,6 +19,9 @@ import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headFreshMs, headWithin, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
 import { newClaim, releaseClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
+import { baseByName, planWorktree, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a)
+import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
+import { worktreeSettingsRoutes } from "./features/worktree-settings.ts"; // (GET/POST /api/projects/:id/worktree, /branches, Stage 10.3a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
 import { LoginFlows } from "./login-flow.ts";
@@ -809,15 +812,37 @@ export async function serve(opts: ServeOptions) {
    * `background` (Stage 6.8j, D365): answers once the session exists ({conv, preparing: true}); the worktree is made
    * after, as it would be, and `event: worktree` says how it ended (a failure: the session deleted, its streams `gone`).
    */
-  const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
-    let checked: WorktreeCheck | undefined;
+  /**
+   * (Stage 10.3a, D484, D485) `worktree` left out: the project's env (its worktree settings: a worktree only for
+   * "worktree"). `base` / `baseName` (PiP's short name) / `fetch` / `carry` (only with a worktree, else 400 bad_worktree
+   * {reason: not_worktree}) over the project's settings: a fetch needs a remote-tracking base (400 fetch_needs_remote
+   * when asked, quietly off from the settings), carry only with base head (400 carry_needs_head when asked, quietly off
+   * from the settings). The base is looked up before the session exists (src/worktrees.ts planWorktree).
+   */
+  const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean; base?: WorktreeBase; baseName?: string; fetch?: boolean; carry?: boolean } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
+    let checked: WorktreeCheck | undefined, plan: WorktreePlan | undefined;
+    const asked = o.base !== undefined || o.baseName !== undefined || o.fetch !== undefined || o.carry !== undefined;
+    const notWorktree = () => new WorktreeError(400, "bad_worktree", "base, fetch and carry go with a worktree", { reason: "not_worktree" });
+    if (o.worktree === false && asked) throw notWorktree();
+    let worktree = o.worktree === true;
+    if (o.worktree === undefined || worktree) {
+      const p = projects.resolveChecked(pid);
+      const set = fullWorktreeSettings(p.worktree);
+      if (o.worktree === undefined) worktree = set.env === "worktree";
+      if (!worktree && asked) throw notWorktree();
+      if (worktree) {
+        checked = await checkWorktreeSupport(backends.get(p), p.path);
+        const base = o.baseName !== undefined ? await baseByName(backends.get(p), p.path, o.baseName) : o.base ?? set.base;
+        const remote = base.kind === "default" || (base.kind === "ref" && base.ref.startsWith("refs/remotes/"));
+        if (o.fetch === true && !remote) throw new WorktreeError(400, "bad_worktree", "a fetch needs a remote-tracking base branch", { reason: "fetch_needs_remote" });
+        if (o.carry === true && base.kind !== "head") throw new WorktreeError(400, "bad_worktree", "the source's changes go along only from its HEAD", { reason: "carry_needs_head" });
+        plan = await planWorktree(backends.get(p), p.path, { base, fetch: o.fetch ?? (set.fetch && remote), carry: base.kind === "head" ? (o.carry ?? set.carry) : false });
+      }
+    }
     // (Stage 6.9a, D368) the make's claim: in the meta's first commit, so what a make that does not end in the session
     // leaves goes, now or at the next start (src/worktrees.ts dropClaim; src/features/worktree.ts sweepWorktreeClaims)
-    const claim = o.worktree ? newClaim() : undefined;
-    if (o.worktree) {
-      const p = projects.resolveChecked(pid);
-      checked = await checkWorktreeSupport(backends.get(p), p.path);
-    }
+    const claim = worktree ? newClaim() : undefined;
+    o = { ...o, worktree };
     // With a worktree, the session's lock is taken the moment it exists (withSessionLock queues synchronously)
     // and held until it has moved into its worktree: a message sent to the new id meanwhile (another tab, the
     // list) waits instead of starting a run in the project root. A failure deletes the session under that lock.
@@ -836,7 +861,8 @@ export async function serve(opts: ServeOptions) {
         // connected: at the next start, the meta keeping the nonce); gone, the meta's nonce goes too
         let dropped = false;
         try {
-          made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked, claim, dropWith: () => quietBackend(p), dropped: (t, done) => { dropped = done; if (t) log(`session ${sid}: what its worktree make left: ${t}${done ? "" : "; the next start tries again"}`); } });
+          made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked, claim, plan, dropWith: () => quietBackend(p), dropped: (t, done) => { dropped = done; if (t) log(`session ${sid}: what its worktree make left: ${t}${done ? "" : "; the next start tries again"}`); },
+            fetchFailed: (line) => log(`session ${sid}: fetch ${maskAll(`${plan?.fetch?.remote}/${plan?.fetch?.branch}`)} failed (${line}); made from the last fetched one`) });
           await attachWorktree(c, made.worktree, made.skipped.length);
           void releaseClaim(backends.get(p), p.path, sid, made.worktree).catch(() => {});
           return made;
@@ -856,11 +882,11 @@ export async function serve(opts: ServeOptions) {
     });
     if (!attached) return { conv };
     const sid = String(conv.id);
-    const madeLine = (made: Made) => log(`session ${sid} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""} (${statsText(made.stats)})`);
+    const madeLine = (made: Made) => log(`session ${sid} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.base ? ` from ${maskAll(made.base)}` : ""}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""} (${statsText(made.stats)})`);
     if (o.background) {
       void attached.then((made) => {
         madeLine(made);
-        tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
+        tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.base ? { base: made.base } : {}), ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
       }, (e) => {
         tellWorktree({ id: sid, failed: e instanceof WorktreeError ? refusalBody(e, "all") : { error: "the worktree could not be made", code: "worktree_failed" } });
         closeStreamsOf(sid);
@@ -913,7 +939,7 @@ export async function serve(opts: ServeOptions) {
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
-  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote });
+  registerProjectRoutes({ route, json, log, codedError, agent, directory, projects, commands, refState, purgeSessions, uploadsCache, runners, backends, ssh: () => ssh.remote, worktree: worktreeSettingsRoutes({ json, log, projects, backends }) });
   registerCleanupRoutes({ route, json, log, codedError, agent, projects, backends, deleteWhole }); // what deleting sessions loses with their worktrees (Stage 6.0k, D333); the archived sessions' cleanup (Stage 6.0l, D334)
   registerSettingsRoutes({ route, json, codedError, provider });
   registerSubagentModelRoutes({ route, json, codedError, provider, agent }); // /api/settings/subagent-models (Stage 3.4r)
@@ -1379,25 +1405,38 @@ export async function serve(opts: ServeOptions) {
       // deletes the new session again (500 worktree_failed). -> 201 {id, projectId, worktree?: {branch}, skipped?}.
       // background: true with it (Stage 6.8j, D365): -> 201 {id, projectId, worktreePending: true} once the session
       // exists; the worktree is made after (newSession), `event: worktree` says how it ended.
+      // (Stage 10.3a, D484, D485) worktree left out: the project's env (its worktree settings). With a worktree: base
+      // ("head" | "default" | {ref: "refs/heads/<b>" | "refs/remotes/<r>/<b>"}), fetch, carry over the project's
+      // settings (newSession; 400 bad_worktree {reason}, 400 worktree_unavailable {reason: no_such_base}); the answer's
+      // worktree.base (a ref base's short name) and fetched {failed} (made from the last fetched ref). copy, setup and
+      // branch: 400 unsupported_option {option} until Stage 10.3b makes them act.
       if (url.pathname === "/api/sessions" && req.method === "POST") {
-        const { body, error } = await smallJson(1024);
+        const { body, error } = await smallJson(2048);
         if (error) return error;
         const obj = body && typeof body === "object" && !Array.isArray(body) ? body : {};
         const raw = obj.projectId;
         if (typeof raw !== "string" || raw === "") return json(400, { error: "choose a project for the new session (projectId)", code: "project_required" });
         if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
         if (obj.background !== undefined && typeof obj.background !== "boolean") return json(400, { error: "background must be true or false", code: "bad_worktree" });
+        for (const k of ["copy", "setup", "branch"]) if (obj[k] !== undefined) return json(400, { error: `${k} is not supported yet`, code: "unsupported_option", params: { option: k } });
+        const bw = (reason: string, error: string) => json(400, { error, code: "bad_worktree", params: { reason } });
+        const b = obj.base;
+        const base: WorktreeBase | undefined = b === undefined ? undefined : b === "head" || b === "default" ? { kind: b }
+          : b && typeof b === "object" && !Array.isArray(b) && Object.keys(b).length === 1 && refShape(b.ref) ? { kind: "ref", ref: b.ref } : undefined;
+        if (b !== undefined && !base) return bw("bad_base", 'base must be "head", "default" or {ref: "refs/heads/<b>" | "refs/remotes/<r>/<b>"}');
+        if (obj.fetch !== undefined && typeof obj.fetch !== "boolean") return bw("bad_fetch", "fetch must be true or false");
+        if (obj.carry !== undefined && typeof obj.carry !== "boolean") return bw("bad_carry", "carry must be true or false");
         const pid = raw;
         await projects.freshen(); // (Stage 3.9o)
         try {
           // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
           // client cut off at 60 s would retry and make a second session and branch)
-          if (obj.worktree) srv.timeout(req, 0);
-          const { conv, made, preparing } = await newSession(pid, { worktree: !!obj.worktree, background: obj.background === true });
+          if (obj.worktree !== false) srv.timeout(req, 0);
+          const { conv, made, preparing } = await newSession(pid, { worktree: obj.worktree, background: obj.background === true, base, fetch: obj.fetch, carry: obj.carry });
           const sid = String(conv.id);
           if (preparing) return json(201, { id: sid, projectId: pid, worktreePending: true });
           if (!made) return json(201, { id: sid, projectId: pid });
-          return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
+          return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch), ...(made.base ? { base: maskAll(made.base) } : {}) }, ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
         } catch (e) { return codedError(e); }
       }
       // Uploads (src/upload.ts): POST /api/sessions/:id/uploads {name, data(base64)} stores a new file in
