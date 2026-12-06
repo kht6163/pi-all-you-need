@@ -80,7 +80,7 @@ const DATA_DIR = ".piayn/";
 const DIFF_FLAGS = ["--no-ext-diff", "--no-textconv", "--no-color", "--src-prefix=a/", "--dst-prefix=b/"];
 
 /** A porcelain code of an unresolved merge conflict. */
-const conflicted = (code: string) => code.includes("U") || code === "AA" || code === "DD";
+export const conflicted = (code: string) => code.includes("U") || code === "AA" || code === "DD";
 const statusOf = (code: string): ChangeStatus =>
   code === "??" ? "??" : code.includes("R") || code.includes("C") ? "R" : code.includes("A") ? "A" : code.includes("D") ? "D" : "M";
 
@@ -153,7 +153,7 @@ async function repoOf(o: ChangesTarget): Promise<{ head: boolean } | undefined> 
 }
 
 /** The status entries, .piayn/ left out (a project that never had a worktree has no exclude line for it). */
-async function statusList(o: ChangesTarget) {
+export async function statusList(o: ChangesTarget) {
   const r = await gitIn(o, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
   if (r.code !== 0) throw failed("status", r);
   return parseStatus(records(r)).filter((c) => !c.path.startsWith(DATA_DIR) && !(c.from ?? "").startsWith(DATA_DIR));

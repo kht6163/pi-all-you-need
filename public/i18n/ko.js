@@ -549,6 +549,8 @@
     "changes.revertFailed": "되돌리지 못했어요: {error}",
     "note.file_reverted": "{path}를 마지막 커밋 상태로 되돌렸어요.",
     "note.file_reverted_deleted": "{path}를 되돌렸어요. 마지막 커밋 뒤에 새로 생긴 파일이라 삭제했어요.",
+    "note.commit_made": "{branch}에 커밋 {sha7}을(를) 만들었어요(파일 {count}개): {subject}",
+    "note.commit_undone": "{branch}의 커밋 {sha7}을(를) 되돌렸어요. 바뀐 내용은 다시 스테이징되어 있어요.",
     "err.no_such_change": "그 파일에는 이제 커밋하지 않은 변경이 없어요",
     "err.not_revertible": "이 파일은 여기서 되돌릴 수 없어요({reason}). git을 쓰세요",
     "err.git_failed": "git이 실패했어요. 다시 시도하세요",

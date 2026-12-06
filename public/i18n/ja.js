@@ -526,6 +526,8 @@
     "changes.revertFailed": "元に戻せませんでした: {error}",
     "note.file_reverted": "{path} を最後のコミットの状態に戻しました。",
     "note.file_reverted_deleted": "{path} を元に戻しました。最後のコミット以降に作られたファイルなので削除しました。",
+    "note.commit_made": "{branch} にコミット {sha7} を作りました({count} ファイル): {subject}",
+    "note.commit_undone": "{branch} のコミット {sha7} を取り消しました。変更は再びステージされています。",
     "err.no_such_change": "そのファイルにはもう未コミットの変更がありません",
     "err.not_revertible": "このファイルはここでは元に戻せません ({reason})。git を使ってください",
     "err.git_failed": "git が失敗しました。もう一度試してください",

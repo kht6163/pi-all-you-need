@@ -2246,6 +2246,75 @@
       "by": "someone",
       "reason": "x"
      }
+    },
+    {
+     "id": 420,
+     "kind": "piayn.commit",
+     "data": {
+      "event": "commit",
+      "sha": "0123456789abcdef0123456789abcdef01234567",
+      "branch": "main",
+      "subject": "Fix the login form",
+      "files": 3,
+      "at": 1760000074000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user committed 3 files on main from the Changes view as 0123456 \"Fix the login form\": a.ts, b.ts, c.ts. HEAD moved; those files have no uncommitted changes now."
+        }
+       ],
+       "timestamp": 1760000074000
+      }
+     ]
+    },
+    {
+     "id": 421,
+     "kind": "piayn.commit",
+     "data": {
+      "event": "commit",
+      "sha": "89abcdef0123456789abcdef0123456789abcdef",
+      "branch": "piayn/4",
+      "subject": "One",
+      "files": 1,
+      "at": 1760000075000
+     }
+    },
+    {
+     "id": 422,
+     "kind": "piayn.commit",
+     "data": {
+      "event": "undo",
+      "sha": "89abcdef0123456789abcdef0123456789abcdef",
+      "branch": "piayn/4",
+      "parent": "0123456789abcdef0123456789abcdef01234567",
+      "at": 1760000076000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user undid commit 89abcde on piayn/4: HEAD is back at 0123456; its changes are uncommitted (staged) again."
+        }
+       ],
+       "timestamp": 1760000076000
+      }
+     ]
+    },
+    {
+     "id": 423,
+     "kind": "piayn.commit",
+     "data": {
+      "event": "commit",
+      "sha": "zz",
+      "branch": "",
+      "files": 0
+     }
     }
    ],
    "docs": {
@@ -3637,6 +3706,43 @@
     "text": "The team's lead stopped this session's work.",
     "entryId": 411,
     "at": 1760000082000
+   },
+   {
+    "type": "note",
+    "code": "commit_made",
+    "params": {
+     "sha7": "0123456",
+     "branch": "main",
+     "count": 3,
+     "subject": "Fix the login form"
+    },
+    "text": "Committed 0123456 on main (3 files): Fix the login form",
+    "entryId": 420,
+    "at": 1760000074000
+   },
+   {
+    "type": "note",
+    "code": "commit_made",
+    "params": {
+     "sha7": "89abcde",
+     "branch": "piayn/4",
+     "count": 1,
+     "subject": "One"
+    },
+    "text": "Committed 89abcde on piayn/4 (1 file): One",
+    "entryId": 421,
+    "at": 1760000075000
+   },
+   {
+    "type": "note",
+    "code": "commit_undone",
+    "params": {
+     "sha7": "89abcde",
+     "branch": "piayn/4"
+    },
+    "text": "Undid commit 89abcde on piayn/4; its changes are staged again.",
+    "entryId": 422,
+    "at": 1760000076000
    },
    {
     "type": "thinking",

@@ -527,6 +527,8 @@
     "changes.revertFailed": "Couldn't revert it: {error}",
     "note.file_reverted": "Reverted {path} to the last commit.",
     "note.file_reverted_deleted": "Reverted {path}: it was new since the last commit and is deleted.",
+    "note.commit_made": "Committed {sha7} on {branch} ({count, plural, one {# file} other {# files}}): {subject}",
+    "note.commit_undone": "Undid commit {sha7} on {branch}; its changes are staged again.",
     "err.no_such_change": "That file has no uncommitted changes anymore",
     "err.not_revertible": "This file can't be reverted here ({reason}): use git",
     "err.git_failed": "git failed. Try again",

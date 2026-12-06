@@ -24,6 +24,7 @@ import { PR_COMMENT_ENTRY_KIND, PR_COMMENT_TOOL, prCommentCall, prCommentNote } 
 import { PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, prUrlParts } from "./pr-watch.ts";
 import { progressCall, PROGRESS_TOOL } from "./progress.ts";
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts";
+import { COMMIT_ENTRY_KIND, commitNote } from "./commit.ts";
 import { TIME_GAP_ENTRY_KIND, timeGapOf } from "./time-gap.ts";
 import { SCHEDULE_ENTRY_KIND, SCHEDULED_PREFIX, scheduleNoteText, scheduleSkipText, SKIP_TEXT } from "./schedules.ts";
 import { context } from "./session-base.ts";
@@ -368,6 +369,16 @@ entryViews.register(PUSH_ENTRY_KIND, {
     const n = pushNote(entry.data);
     if (!n) return;
     items.push({ type: "note", code: "push_done", params: n.params, text: n.text, ...stamp(entry, entry.data) });
+  },
+});
+// A commit or its undo from the Changes view (Stage 9.9e, D476; src/features/commit.ts): a note; its write entry also
+// tells the model (a [note] message: no new turn). A refused commit leaves no entry.
+entryViews.register(COMMIT_ENTRY_KIND, {
+  notes: ["commit_made", "commit_undone"],
+  view: (entry, { items }) => {
+    const n = commitNote(entry.data);
+    if (!n) return;
+    items.push({ type: "note", code: n.code, params: n.params, text: n.text, ...stamp(entry, entry.data) });
   },
 });
 // The time-gap note (Stage 6.0t, D337; src/time-gap.ts): after a person's message in a session quiet for hours, its

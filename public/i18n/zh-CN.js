@@ -527,6 +527,8 @@
     "changes.revertFailed": "无法还原: {error}",
     "note.file_reverted": "已将 {path} 还原为最后一次提交时的状态。",
     "note.file_reverted_deleted": "已还原 {path}: 它是最后一次提交之后新建的，已删除。",
+    "note.commit_made": "已在 {branch} 上创建提交 {sha7}（{count} 个文件）：{subject}",
+    "note.commit_undone": "已撤销 {branch} 上的提交 {sha7}，其更改重新处于暂存状态。",
     "err.no_such_change": "该文件已没有未提交的更改",
     "err.not_revertible": "此文件无法在此还原 ({reason}): 请使用 git",
     "err.git_failed": "git 失败，请重试",
