@@ -38,8 +38,38 @@ export async function goneMeanwhile(d: { agent: Agent; projects: Pick<ProjectSto
 /** The failures goneMeanwhile looks behind: git_failed, or anything but a refusal of the request itself. */
 export const gitMayHaveDied = (e: unknown): boolean => (e instanceof ChangesError ? e.code === "git_failed" : !(e instanceof ProjectError || e instanceof SessionGone || (e as any)?.status !== undefined));
 
+/** (Stage 10.0e, D468) A look's changed lines [added, removed] (git's files; none without git): the sidebar row's +n −m. */
+export const diffOfChanges = (c: Changes): [number, number] | undefined => {
+  if (!c.git) return undefined;
+  let a = 0, r = 0;
+  for (const f of c.files) { a += f.added ?? 0; r += f.removed ?? 0; }
+  return [a, r];
+};
+
 export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }: ChangesRouteDeps): void {
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
+  // One look per session at a time (a second request shares it); (Stage 10.0e) its lines go to the list rows
+  // (agent.activity.setDiff: a `sessions` event when they changed).
+  const lookFor = async (conv: any, id: string): Promise<Changes> => {
+    let look = changesLooks.get(id);
+    if (!look) {
+      const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
+      const target = { runner: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
+      changesLooks.set(id, look);
+      look.then((c) => agent.activity?.setDiff(id, diffOfChanges(c)), () => {});
+      look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
+    }
+    return look;
+  };
+  // (Stage 10.0e) A session whose lines are known is counted again when its run ends, so its row follows without a tab
+  // asking (one look per run end; a session never looked at runs no git here). A failure keeps the lines it had.
+  agent.activity?.onChange((e) => {
+    for (const id of Object.keys(e.ended)) {
+      if (!agent.activity.hasDiff(id)) continue;
+      void getSession(agent, id).then((conv) => conv && lookFor(conv, id)).catch(() => {});
+    }
+  });
   // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git through the project's
   // backend, in the session's folder: its worktree if any) and the files the agent edited in the session (its tool
   // calls; also outside git). GET /changes -> {git, noCommits?, files: [{path, from?, status: M|A|D|R|??, added?,
@@ -59,15 +89,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const target = { runner: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
-      if (sub === undefined) {
-        let look = changesLooks.get(id);
-        if (!look) {
-          look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
-          changesLooks.set(id, look);
-          look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
-        }
-        return json(200, await look);
-      }
+      if (sub === undefined) return json(200, await lookFor(conv, id));
       if (sub === "diff") {
         const d = await diffOf(target, url.searchParams.get("path"));
         const shown = maskAllClipped(d.diff);

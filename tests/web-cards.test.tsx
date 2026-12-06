@@ -205,10 +205,10 @@ describe("the work chip", () => {
       const state = { progress: { done: 2, total: 4, now: "c", source: "answer", steps: [] } };
       App.emit("state", state);
       App.emit("state", state);
-      expect([rows()[1].progress, patches.length]).toEqual([{ done: 2, total: 4 }, 3]);
+      expect([rows()[1].progress, patches.length]).toEqual([{ done: 2, total: 4, now: "c" }, 3]); // (Stage 10.0e: the step now, the row's line)
       const stale2: any[] = [{ id: "2" }];
       patches[2]!(stale2);
-      expect(stale2[0].progress).toEqual({ done: 2, total: 4 });
+      expect(stale2[0].progress).toEqual({ done: 2, total: 4, now: "c" });
     } finally { list.heard = heard; }
   });
 });

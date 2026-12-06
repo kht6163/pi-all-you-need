@@ -58,7 +58,7 @@ export type Checklist = { steps: Step[]; total: number; done: number; blocked: n
 /** A stored list: a checklist, when it was seen (`at`) and the entry it came from when known. */
 export type StepList = Checklist & { at: number; entry?: number };
 /** The list row's numbers (SessionMeta.progress, the list rows, the `sessions` event). */
-export type ProgressRow = { done: number; total: number; blocked?: number };
+export type ProgressRow = { done: number; total: number; blocked?: number; now?: string };
 
 /**
  * A session's lists: the newest agent message's checklist (answer) and, Stage 5.2e, the progress tool's own (tool), and
@@ -137,9 +137,11 @@ export const shownList = (doc: { answer?: StepList; tool?: StepList } | undefine
   doc?.tool ? { ...doc.tool, source: "tool" } : doc?.answer ? { ...doc.answer, source: "answer" } : undefined;
 
 /** A list's row numbers, or undefined for none. */
-export function progressRow(list: Pick<Checklist, "done" | "total" | "blocked"> | undefined): ProgressRow | undefined {
+/** (Stage 10.0e, D468) With the steps, also the step now (cut to NOW_SHOWN; the sidebar row's "what it does"). */
+export function progressRow(list: (Pick<Checklist, "done" | "total" | "blocked"> & { steps?: readonly Step[] }) | undefined): ProgressRow | undefined {
   if (!list || !(list.total > 0)) return undefined;
-  return { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}) };
+  const now = list.steps ? nowStep(list.steps) : undefined;
+  return { done: list.done, total: list.total, ...(list.blocked > 0 ? { blocked: list.blocked } : {}), ...(now && !now.blocked ? { now: stepText(now.text, NOW_SHOWN) } : {}) };
 }
 
 /** The step "now": the first open one, else (only blocked ones left) the first blocked one. */

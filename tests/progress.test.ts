@@ -118,12 +118,12 @@ describe("over HTTP (the stub's echo)", () => {
     const id = await newSession(c, { projectId: pid });
     await say(id, "Plan:\n- [x] a\n- [ ] b\n- [~] c");
     expect(await progressIs(id, (p) => p?.total === 3)).toEqual({ done: 1, total: 3, blocked: 1, now: "b", source: "answer", steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }, { text: "c", state: "blocked" }] });
-    expect((await row(id)).progress).toEqual({ done: 1, total: 3, blocked: 1 });
+    expect((await row(id)).progress).toEqual({ done: 1, total: 3, blocked: 1, now: "b" }); // (Stage 10.0e: the step now, the sidebar row's)
     await say(id, "no list this time");
     expect((await state(id)).progress?.total).toBe(3);
     await say(id, "Now:\n- [x] a\n- [x] b\n- [ ] d\n- [ ] e");
     expect(await progressIs(id, (p) => p?.total === 4)).toMatchObject({ done: 2, now: "d" });
-    expect((await row(id)).progress).toEqual({ done: 2, total: 4 });
+    expect((await row(id)).progress).toEqual({ done: 2, total: 4, now: "d" });
   }, 30_000);
 
   test("every step done: shown until the person's next message, which clears it", async () => {
@@ -156,7 +156,7 @@ describe("over HTTP (the stub's echo)", () => {
       await say(id, "Steps:\n- [x] a\n- [ ] b\n- [ ] c");
       await progressIs(id, (p) => p?.total === 3);
       const until = Date.now() + 10_000;
-      while (!events.some((e) => JSON.stringify(e.progress?.[id]) === "[1,3,0]")) { if (Date.now() > until) throw new Error(JSON.stringify(events).slice(-500)); await Bun.sleep(20); }
+      while (!events.some((e) => JSON.stringify(e.progress?.[id]) === '[1,3,0,"b"]')) { if (Date.now() > until) throw new Error(JSON.stringify(events).slice(-500)); await Bun.sleep(20); }
       for (const bad of [{}, { clear: false }, [], 5]) expect((await c.post(`/api/sessions/${id}/progress`, bad)).j.code).toBe("bad_progress");
       expect((await c.post(`/api/sessions/${id}/progress`, { clear: true })).status).toBe(200);
       expect((await state(id)).progress).toBeUndefined();
@@ -183,7 +183,7 @@ describe("over HTTP (the stub's echo)", () => {
     await s.stop();
     await start();
     expect((await state(id)).progress).toMatchObject({ done: 1, total: 2 });
-    expect((await row(id)).progress).toEqual({ done: 1, total: 2 });
+    expect((await row(id)).progress).toEqual({ done: 1, total: 2, now: "b" });
   }, 60_000);
 });
 
@@ -234,7 +234,7 @@ describe("the progress tool (Stage 5.2e)", () => {
       const t = await call(id, { set: ["read", "fix", "test"], done: [1] });
       expect([t.status, String(t.output), t.progress]).toEqual(["done", "Progress 1/3; next: 2. fix.", { done: 1, total: 3, now: "fix" }]);
       expect(await progressIs(id, (p) => p?.source === "tool")).toMatchObject({ done: 1, total: 3, now: "fix" });
-      expect((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id).progress).toEqual({ done: 1, total: 3 });
+      expect((await c.get("/api/sessions")).j.sessions.find((r: any) => r.id === id).progress).toEqual({ done: 1, total: 3, now: "fix" });
       // a refused call changes nothing
       const bad = await call(id, { done: [9] });
       expect([bad.status, String(bad.output)]).toEqual(["error", "Progress not changed: step 9 is not on the list (1 to 3)."]);

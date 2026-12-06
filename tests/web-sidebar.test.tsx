@@ -200,6 +200,26 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
     expect(css).toMatch(/\.s2\{/);
     for (const f of ["web/core/page/me.ts", "web/styles/parts.css"]) expect([f, (await READ(f)).includes("badge-dot")]).toEqual([f, false]);
   });
+
+  test("(10.0e) a working row says since when, what it does and its changed lines; a finished unread one its lines", async () => {
+    const start = Date.now() - 42_000;
+    await set({ loaded: true, since: 0, sessions: [
+      { id: "1", title: "lints", busy: true, startedAt: start, progress: { done: 1, total: 3, now: "Run the linter" }, diff: [74, 25], updatedAt: now - 1 },
+      { id: "2", title: "works", busy: true, startedAt: start, updatedAt: now - 2 },
+      { id: "3", title: "done", endedAt: 50, diff: [42, 7], updatedAt: now - 3 },
+      { id: "4", title: "none", endedAt: 50, diff: [0, 0], updatedAt: now - 4 },
+      { id: "5", title: "quiet", diff: [3, 1], updatedAt: now - 5 },
+    ] });
+    const s2 = (id: string) => row(id).querySelector("a.session > .s2")?.textContent ?? null;
+    expect(s2("1")).toMatch(/^0:4[2-4] · Run the linter · \+74 −25$/);
+    expect(s2("2")).toMatch(new RegExp(`^0:4[2-4] · ${T("sessions.working")}$`));
+    expect(s2("3")).toBe("+42 −7");
+    expect([s2("4"), s2("5")]).toEqual([null, null]); // (no lines: the unread dot alone; a quiet row: one line)
+    expect([row("1").querySelector(".s-diff .a")!.textContent, row("1").querySelector(".s-diff .d")!.textContent]).toEqual(["+74", "−25"]);
+    const css = await READ("web/features/sidebar/sidebar.css");
+    expect(css).toMatch(/\.s2\{[^}]*tabular-nums/);
+    expect(css).toMatch(/\.s-diff \.a\{ color:var\(--success\); \}/);
+  });
 });
 
 describe("the sessionRow slot", () => {

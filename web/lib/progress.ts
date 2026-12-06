@@ -34,7 +34,8 @@ export function applyProgress(rows: any, ev: any) {
   for (const r of rows || []) {
     if (!r || !r.id || !Object.prototype.hasOwnProperty.call(got, r.id)) continue;
     const v = got[r.id];
-    const next = Array.isArray(v) && v.length === 3 && counts({ done: v[0], total: v[1], blocked: v[2] }) ? { done: v[0], total: v[1], ...(v[2] > 0 ? { blocked: v[2] } : {}) } : undefined;
+    // (Stage 10.0e, D468) [done, total, blocked, now?]: the step now, the sidebar row's "what it does"
+    const next = Array.isArray(v) && (v.length === 3 || (v.length === 4 && typeof v[3] === "string")) && counts({ done: v[0], total: v[1], blocked: v[2] }) ? { done: v[0], total: v[1], ...(v[2] > 0 ? { blocked: v[2] } : {}), ...(v[3] ? { now: v[3] } : {}) } : undefined;
     if (JSON.stringify(next) === JSON.stringify(r.progress)) continue;
     if (next) r.progress = next; else delete r.progress;
     changed.add(r.id);

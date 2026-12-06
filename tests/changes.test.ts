@@ -335,5 +335,22 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect(gitStatusIn(G)).toEqual([]);
   }, 60000);
 
+  test.skipIf(!hasGit)("(Stage 10.0e) the list row's changed lines: a look's sum; counted again when a run of a session looked at ends; none before a look", async () => {
+    const G = join(tmp, "rowdiff");
+    mkdirSync(G, { recursive: true });
+    writeFileSync(join(G, "a.txt"), "one\ntwo\n");
+    hostGit(G, ["init", "-q"]); hostGit(G, ["add", "-A"]); hostGit(G, ["commit", "-qm", "init"]);
+    const sid = await session(G), other = await session(G);
+    const row = async (id: string) => ((await get("/api/sessions")).j.sessions as any[]).find((x) => x.id === id);
+    await tool(other, "write", { path: "b.txt", content: "b\n" });
+    expect(await row(other)).not.toHaveProperty("diff"); // never looked at: no git run for its row
+    expect((await get(`/api/sessions/${sid}/changes`)).status).toBe(200);
+    expect((await row(sid)).diff).toEqual([1, 0]); // (b.txt, made by the other session in the same folder)
+    await tool(sid, "edit", { path: "a.txt", edits: [{ oldText: "two", newText: "2\nthree" }] });
+    let d: unknown;
+    for (let i = 0; i < 300; i++) { d = (await row(sid)).diff; if (JSON.stringify(d) === "[3,1]") break; await Bun.sleep(20); }
+    expect(d).toEqual([3, 1]); // the run's end counted again, no request
+  }, 60000);
+
   test("stop", async () => { await s.stop(); });
 });

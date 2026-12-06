@@ -8,7 +8,7 @@
 // signature: rows are patched in place by events, web/core/list.ts touch). A feature's mark goes in the row's line
 // through the sessionRow slot (web/core/host-slot.tsx: vanilla teams 12, tags 13, progress 32; React tree 16, priority
 // 17 until Stage 10.0a, background 23), before the status mark.
-import { createElement, memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { createElement, Fragment, memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { HostSlot } from "../../core/host-slot.tsx";
 import { page } from "../../core/page-ref.ts";
@@ -23,6 +23,8 @@ import { askSummary } from "../../lib/ask.ts";
 import { priorityNeed, priorityStalledText } from "../../lib/priority.ts";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { iconHref } from "../../core/icons.ts";
+import { useNow } from "../../core/tick.ts";
+import { clockText } from "../topbar/Topbar.tsx";
 import { stepIndex } from "../../lib/core-models.ts";
 import { dayGroup, filterSessions, fullTime, groupByProject, mergeSessionLists, normalizeTitle, projectColor, projectEmptyState, projectLabel, projectPlace, projectReasonText, rawTitle, relTime, rowMark, sessionListFull, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
 
@@ -57,7 +59,7 @@ export function drawList(): void {
 type RowProps = {
   s: any; sig: string; depth: number; tree: string; lead: string; active: boolean; mark: string; rel: string;
   color: string; pname: string; wt: string; forked: string; renaming: boolean; locale: string;
-  /** the second line (lineOf), as JSON [word's class, word, what] or "" */
+  /** the second line (lineOf), as JSON [word's class, word, what, started, "+a −r"] or "" */
   line: string;
 };
 const same = (a: RowProps, b: RowProps) => {
@@ -73,16 +75,32 @@ const STATE_LABEL: Record<string, string> = { busy: "sessions.working", limited:
  * (working; a lead whose team (`team`: its listed members) or subagents work). Nothing for a quiet or a finished row (an unread one has its dot on the
  * first line). `ask`: the waiting question's summary when its card was loaded (the state zones' Answer), else "".
  */
-export function lineOf(s: any, mark: string, ask: string, team = 0): [string, string, string] | null {
+export function lineOf(s: any, mark: string, ask: string, team = 0): [string, string, string, number?, string?] | null {
   const need = priorityNeed(s);
   if (need === "ask") return ["st-attn", t("sessions.line.ask"), ask || t("ask.row")];
   if (need === "failed") return ["st-fail", t("sessions.line.failed"), String(s.failed)];
   if (need === "agents") return ["st-fail", t("sessions.line.failed"), t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length })];
   if (need === "stalled") return ["st-q", t("sessions.line.stalled"), priorityStalledText(s)];
   if (mark === "limited") return ["st-q", t("sessions.line.limit"), t("limits.row")];
-  if (mark === "busy") return ["", "", t("sessions.working")];
+  // (Stage 10.0e) at work: since when (the server's clock), the plan's step now, its changed lines; finished unread: the lines
+  const d = Array.isArray(s.diff) && s.diff[0] + s.diff[1] > 0 ? `+${s.diff[0]} −${s.diff[1]}` : "";
+  if (mark === "busy") return ["", "", (s.progress && s.progress.now) || t("sessions.working"), Number.isFinite(s.startedAt) ? s.startedAt : 0, d];
   if (mark === "linked") return ["", "", team ? t("sessions.line.team", { count: team }) : t("sessions.linked")];
-  return null;
+  return mark === "unread" && d ? ["", "", "", 0, d] : null;
+}
+
+/** (Stage 10.0e) A working row's clock ("0:42", as the top's), each second; `at` is the server's clock. */
+function RowClock({ at }: { at: number }): ReactNode {
+  const now = useNow();
+  return <span className="s-clock">{clockText(now - at)}</span>;
+}
+/** The second line: the clock, the word and what, the changed lines (+ green, − red), " · " between. */
+function Line({ line }: { line: string }): ReactNode {
+  const [c, w, what, at, d] = JSON.parse(line) as [string, string, string, number?, string?];
+  const [a, r] = d ? d.split(" ") : [];
+  const parts = [at ? <RowClock key="c" at={at} /> : null, w || what ? <span key="w">{w ? <><em className={c}>{w}</em>{" "}</> : null}{what}</span> : null,
+    d ? <span key="d" className="s-diff"><span className="a">{a}</span> <span className="d">{r}</span></span> : null].filter(Boolean);
+  return <span className="s2">{parts.map((x, i) => <Fragment key={i}>{i ? " · " : null}{x}</Fragment>)}</span>;
 }
 
 /** The rename box in place of the row's link: Enter or leaving it saves, Esc cancels (never during IME composition). */
@@ -145,7 +163,7 @@ const Row = memo(function Row(p: RowProps): ReactNode {
         <span className={p.mark ? `s-state ${p.mark}` : "s-state"} title={label} role={label ? "img" : undefined} aria-label={label || undefined} />
         <span className="s-time">{p.rel}</span>
       </span>
-      {p.line ? (() => { const [c, w, what] = JSON.parse(p.line) as string[]; return <span className="s2">{w ? <><em className={c}>{w}</em>{" "}</> : null}{what}</span>; })() : null}
+      {p.line ? <Line line={p.line} /> : null}
     </a>}
     <button className="s-more" type="button" title={t("menu.label")} aria-label={t("menu.rowLabel", { title })} aria-haspopup="menu" aria-expanded="false"
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); openMenu("session", s, { button: e.currentTarget }); }}><Icon name="more" /></button>

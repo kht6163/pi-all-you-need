@@ -9,7 +9,9 @@
 .session.active{ background:var(--active); box-shadow:inset 0 0 0 1px var(--border); }
 .s-title{ font-size:var(--fs-md); font-weight:500; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .s-time{ flex:none; font-size:var(--fs-xs); line-height:1.4; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
-.s2{ font-size:var(--fs-sm); color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.s2{ font-size:var(--fs-sm); color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
+.s-diff .a{ color:var(--success); }
+.s-diff .d{ color:var(--danger); }
 .s-line:has(> .proj-sq) + .s2{ padding-left:12px; }
 
 /* session actions: archived toggle next to the search, per-row ⋯ menu (always visible on touch; on hover / focus /

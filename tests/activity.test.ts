@@ -48,7 +48,7 @@ describe("activity.ts", () => {
     let listener: (() => void) | undefined, disposed = false;
     const st: any = { value: graph(node(3)), subscribe: (fn: () => void) => { listener = fn; return () => { listener = undefined; }; }, dispose: () => { disposed = true; } };
     a.follow(st); // a run resumed at start counts at once
-    expect(a.field("3")).toEqual({ busy: true });
+    expect(a.field("3")).toEqual({ busy: true, startedAt: 1000 });
     const events: any[] = [];
     a.onChange((e) => events.push(e));
     st.value = graph(node(3), node(3, { kind: "tool" }));
@@ -59,10 +59,10 @@ describe("activity.ts", () => {
     st.value = graph(node(4), node(6));
     listener!();
     expect(a.field("3")).toEqual({ endedAt: 2000 });
-    expect(a.field("4")).toEqual({ busy: true });
+    expect(a.field("4")).toEqual({ busy: true, startedAt: 2000 });
     expect(a.field("8")).toEqual({});
     await Bun.sleep(PUSH_DELAY_MS + 50);
-    expect(events).toEqual([{ busy: ["4", "6"], ended: { "3": 2000 }, now: 2000 }]); // two changes, one push
+    expect(events).toEqual([{ busy: ["4", "6"], started: { "4": 2000, "6": 2000 }, ended: { "3": 2000 }, now: 2000 }]); // two changes, one push
     clock = 3000;
     st.value = graph();
     listener!();
@@ -79,6 +79,39 @@ describe("activity.ts", () => {
     expect([listener, disposed]).toEqual([undefined, true]);
   });
 
+  test("(10.0e) since when a session works (a resumed run from its task's start), its changed lines, the plan's step now", async () => {
+    let clock = 1000;
+    const a = new SessionActivity(() => clock);
+    let listener: (() => void) | undefined;
+    const st: any = { value: graph(node(3, { id: 7 })), subscribe: (fn: () => void) => { listener = fn; return () => {}; } };
+    const asked: unknown[] = [];
+    a.follow(st, async (task) => { asked.push(task); return 400; }); // a run resumed at start: its task began at 400
+    expect(a.field("3")).toEqual({ busy: true, startedAt: 1000 });
+    await Bun.sleep(0);
+    expect([asked, a.field("3")]).toEqual([[7], { busy: true, startedAt: 400 }]);
+    const events: any[] = [];
+    a.onChange((e) => events.push(e));
+    clock = 2000;
+    st.value = graph(node(3), node(4)); listener!();
+    a.setDiff("3", [74, 25]);
+    a.setDiff("9", [1, 0]);
+    a.setProgress("3", { done: 1, total: 3, now: "lint" });
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect(events).toEqual([{ busy: ["3", "4"], started: { "3": 400, "4": 2000 }, diff: { "3": [74, 25], "9": [1, 0] }, ended: {}, now: 2000, progress: { "3": [1, 3, 0, "lint"] } }]);
+    expect(a.field("4")).toEqual({ busy: true, startedAt: 2000 });
+    expect(a.field("9")).toEqual({ diff: [1, 0] });
+    // the same lines again: nothing to push; a session that stops: no start, its lines kept; unknown lines: [0, 0] once
+    a.setDiff("3", [74, 25]);
+    clock = 3000;
+    st.value = graph(node(4)); listener!();
+    a.setDiff("9", undefined);
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect(events[1]).toEqual({ busy: ["4"], started: { "4": 2000 }, diff: { "9": [0, 0] }, ended: { "3": 3000 }, now: 3000, progress: { "3": [1, 3, 0, "lint"] } });
+    expect([a.field("3"), a.hasDiff("3"), a.hasDiff("9")]).toEqual([{ diff: [74, 25], endedAt: 3000 }, true, false]);
+    expect(a.snapshot()).toMatchObject({ started: { "4": 2000 }, diff: { "3": [74, 25] } });
+    a.close();
+  });
+
   test("(5.0j) stalled sessions: their own row and a parent's for its subagents, in every event; gone at once when one stops working", async () => {
     const a = new SessionActivity(() => 1000);
     let listener: (() => void) | undefined;
@@ -88,7 +121,7 @@ describe("activity.ts", () => {
     a.onChange((e) => events.push(e));
     // 3 a team member (its own row), 4 and 5 subagents of 9; 7 does not work: left out
     a.setStalled([{ id: "3", since: 100 }, { id: "4", since: 200, parent: "9", name: "kid" }, { id: "5", since: 300, parent: "9", name: "other" }, { id: "7", since: 1 }]);
-    expect([a.field("3"), a.field("4").stalled, a.field("9")]).toEqual([{ busy: true, stalled: 100 }, 200, { stalledAgents: ["kid", "other"] }]);
+    expect([a.field("3"), a.field("4").stalled, a.field("9")]).toEqual([{ busy: true, startedAt: 1000, stalled: 100 }, 200, { stalledAgents: ["kid", "other"] }]);
     await Bun.sleep(PUSH_DELAY_MS + 50);
     expect(events.at(-1)).toMatchObject({ stalled: { "3": 100, "4": 200, "5": 300 }, stalledAgents: { "9": ["kid", "other"] } });
     expect(a.snapshot()).toMatchObject({ stalled: { "3": 100, "4": 200, "5": 300 } });
@@ -105,7 +138,7 @@ describe("activity.ts", () => {
     expect(events.at(-1)).toMatchObject({ stalled: { "3": 100, "5": 300 }, stalledAgents: { "9": ["other"] } });
     a.setStalled([]);
     await Bun.sleep(PUSH_DELAY_MS + 50);
-    expect([events.at(-1).stalled, events.at(-1).stalledAgents, a.field("3")]).toEqual([undefined, undefined, { busy: true }]);
+    expect([events.at(-1).stalled, events.at(-1).stalledAgents, a.field("3")]).toEqual([undefined, undefined, { busy: true, startedAt: 1000 }]);
     a.close();
   });
 
@@ -177,6 +210,26 @@ describe("row status helpers (lib.js)", () => {
     expect(UI.applyActivity([a], { busy: ["1"], ended: {} })).toEqual({ changed: false, unknown: [] });
     expect(UI.applyActivity([a], null)).toEqual({ changed: true, unknown: [] });
     expect(a).toEqual({ id: "1" });
+    // (10.0e) a working row's start (gone when it stops), changed lines only where named ([0, 0] or bad: none)
+    const w: any = { id: "1" }, x: any = { id: "2", diff: [5, 5] }, y: any = { id: "3", diff: [1, 1] };
+    expect(UI.applyActivity([w, x, y], { busy: ["1"], started: { "1": 70, "2": 9 }, diff: { "1": [3, 4], "2": [0, 0], "9": [1, 1] }, ended: {} }).changed).toBe(true);
+    expect([w, x, y]).toEqual([{ id: "1", busy: true, startedAt: 70, diff: [3, 4] }, { id: "2" }, { id: "3", diff: [1, 1] }]);
+    expect(UI.applyActivity([w], { busy: ["1"], started: { "1": 70 }, ended: {} }).changed).toBe(false);
+    UI.applyActivity([w], { busy: [], diff: { "1": ["x", 1] }, ended: {} });
+    expect(w).toEqual({ id: "1" });
+  });
+  test("(10.0e) progressRow: the step now with the steps (cut to NOW_SHOWN), not a blocked one; the rows take it from an event", async () => {
+    const { progressRow, NOW_SHOWN, stepText } = await import("../src/progress.ts");
+    const steps = [{ text: "a", state: "done" }, { text: "x".repeat(200), state: "open" }] as any;
+    expect(progressRow({ done: 1, total: 2, blocked: 0, steps })).toEqual({ done: 1, total: 2, now: stepText("x".repeat(200), NOW_SHOWN) });
+    expect(stepText("x".repeat(200), NOW_SHOWN).length).toBeLessThanOrEqual(NOW_SHOWN);
+    expect(progressRow({ done: 1, total: 2, blocked: 1, steps: [steps[0], { text: "b", state: "blocked" }] })).toEqual({ done: 1, total: 2, blocked: 1 });
+    expect(progressRow({ done: 1, total: 2, blocked: 0 })).toEqual({ done: 1, total: 2 });
+    const r: any = { id: "1" };
+    expect([...UI.applyProgress([r], { progress: { "1": [1, 3, 0, "lint"] } })]).toEqual(["1"]);
+    expect(r.progress).toEqual({ done: 1, total: 3, now: "lint" });
+    UI.applyProgress([r], { progress: { "1": [1, 3, 0] } });
+    expect(r.progress).toEqual({ done: 1, total: 3 });
   });
   test("activityCounts, tabTitle, faviconFor", () => {
     const rows = [{ id: "1", busy: true }, { id: "1", busy: true }, { id: "2", endedAt: 50 }, { id: "3", endedAt: 50 }, { id: "4" }];
@@ -271,6 +324,10 @@ describe("busy / endedAt over HTTP and the sessions event", () => {
     expect(r.status).toBeLessThan(300);
     expect(await until(() => got.some((x) => x.busy.includes(b)))).toBe(true);
     expect((await list()).sessions.find((x: any) => x.id === b)).toMatchObject({ busy: true });
+    // (10.0e) since when: in the row and in every event while it works (the server's clock)
+    const since = (await list()).sessions.find((x: any) => x.id === b).startedAt;
+    expect(since).toBeGreaterThanOrEqual(t0 - 1000);
+    expect(got.find((x) => x.busy.includes(b)).started[b]).toBe(since);
     expect(await until(() => got.some((x) => typeof x.ended[b] === "number"))).toBe(true);
     const ev = got.find((x) => typeof x.ended[b] === "number");
     expect(ev.busy).not.toContain(b);

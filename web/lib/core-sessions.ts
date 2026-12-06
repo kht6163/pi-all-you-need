@@ -431,20 +431,32 @@ export function applyActivity(rows: any, ev: any) {
   // (Stage 4.1e) failed runs {id: why} and failed subagents {id: [names]}: every event names them all (absent: none)
   const failed = ev && ev.failed && typeof ev.failed === "object" ? ev.failed : {};
   const failedAgents = ev && ev.failedAgents && typeof ev.failedAgents === "object" ? ev.failedAgents : {};
+  // (Stage 10.0e, D468) when each working session began (every event, all of them) and changed lines {id: [added,
+  // removed]} (only the ones that changed)
+  const started = ev && ev.started && typeof ev.started === "object" ? ev.started : {};
+  const diff = ev && ev.diff && typeof ev.diff === "object" ? ev.diff : {};
   const seenIds = new Set();
   let changed = false;
+  // a field set (undefined: dropped) when it changed (Stage 10.0e: one helper for every field)
+  const put = (r: any, k: string, v: any) => {
+    if (JSON.stringify(v) === JSON.stringify(r[k])) return;
+    if (v === undefined) delete r[k]; else r[k] = v;
+    changed = true;
+  };
+  const on = (s: Set<unknown>, id: string) => (s.has(id) || undefined);
   for (const r of rows || []) {
     if (!r || !r.id) continue;
-    seenIds.add(r.id);
-    if (busy.has(r.id) !== !!r.busy) { if (busy.has(r.id)) r.busy = true; else delete r.busy; changed = true; }
-    if (limited.has(r.id) !== !!r.limited) { if (limited.has(r.id)) r.limited = true; else delete r.limited; changed = true; }
-    if (asking.has(r.id) !== !!r.asking) { if (asking.has(r.id)) r.asking = true; else delete r.asking; changed = true; }
-    if (linked.has(r.id) !== !!r.linkedBusy) { if (linked.has(r.id)) r.linkedBusy = true; else delete r.linkedBusy; changed = true; }
-    const why = typeof failed[r.id] === "string" ? failed[r.id] : undefined;
-    if (why !== r.failed) { if (why !== undefined) r.failed = why; else delete r.failed; changed = true; }
-    const kids = Array.isArray(failedAgents[r.id]) ? failedAgents[r.id].filter((n: any) => typeof n === "string") : [];
-    if (kids.join("\u0000") !== (r.failedAgents || []).join("\u0000")) { if (kids.length) r.failedAgents = kids; else delete r.failedAgents; changed = true; }
-    const at = ended[r.id];
+    const id = r.id, d = diff[id], kids = Array.isArray(failedAgents[id]) ? failedAgents[id].filter((n: any) => typeof n === "string") : [];
+    seenIds.add(id);
+    put(r, "busy", on(busy, id));
+    put(r, "startedAt", busy.has(id) && typeof started[id] === "number" ? started[id] : undefined);
+    if (Array.isArray(d)) put(r, "diff", d.length === 2 && d.every((x: any) => Number.isSafeInteger(x) && x >= 0) && d[0] + d[1] > 0 ? d : undefined);
+    put(r, "limited", on(limited, id));
+    put(r, "asking", on(asking, id));
+    put(r, "linkedBusy", on(linked, id));
+    put(r, "failed", typeof failed[id] === "string" ? failed[id] : undefined);
+    put(r, "failedAgents", kids.length ? kids : undefined);
+    const at = ended[id];
     if (typeof at === "number" && !(r.endedAt >= at)) { r.endedAt = at; changed = true; }
   }
   return { changed, unknown: [...busy].filter((id) => !seenIds.has(id)) };

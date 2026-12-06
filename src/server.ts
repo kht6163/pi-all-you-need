@@ -394,7 +394,7 @@ export async function serve(opts: ServeOptions) {
   // a schedule task changed a session's schedules (Stage 2.5k): its open streams get them (set once the hubs exist)
   let schedulesChanged = (_id: string) => {};
   // a session's plan progress changed (Stage 5.2d, D274): its row numbers in the next `sessions` event, its open streams' state
-  let progressChanged = (_id: string, _row: { done: number; total: number; blocked?: number } | undefined) => {};
+  let progressChanged = (_id: string, _row: { done: number; total: number; blocked?: number; now?: string } | undefined) => {};
   // the model wrote a session's title (Stage 2.5r): set once the streams exist (below)
   let titleWritten = (_id: string, _title: string) => {};
   // a model request ended (Stage 2.5l): the provider directory, made after the agent, checks a sign-in it names (below)
@@ -624,7 +624,7 @@ export async function serve(opts: ServeOptions) {
   // the agent's MCP tools sync every registered project then, so a run resumed after a restart has piayn-mcp:<pid> from
   // its first request (the attach starts no server and loads no SDK; with the switch off the extension is empty)
   // The sidebar's row status (Stage 2.5c, src/activity.ts): one observer of the task graph for every session.
-  agent.activity.follow(await taskGraphState(agent.harness, context));
+  agent.activity.follow(await taskGraphState(agent.harness, context), (task) => agent.harness.getTask(task as any, context).then((r: any) => r?.startedAt)); // (Stage 10.0e: a resumed run's start)
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
   const serveStatic = loadStatic(paths.public, { log, web: web.bundle, webOlder: web.older });
@@ -656,7 +656,7 @@ export async function serve(opts: ServeOptions) {
   });
   goalChanged = (id) => { void refreshState(id, "goal").catch(() => {}); };
   schedulesChanged = (id) => { void refreshState(id, "schedules").catch(() => {}); };
-  progressChanged = (id, row) => { agent.activity.setProgress(id, row); void refreshState(id, "progress").catch(() => {}); };
+  progressChanged = (id, row) => { agent.activity.setProgress(id, row && row.now ? { ...row, now: maskAll(row.now) } : row); void refreshState(id, "progress").catch(() => {}); };
 
   // Open SSE streams with the credential that opened them; re-validated every 5 s and at once on logout / token change.
   // close(ev) ends a stream with `event: <ev>`: "logout" (the default: the UI shows the login form) or "gone" (the

@@ -66,7 +66,8 @@ type StatusFn = (id: string, m?: any) => RowStatus & { tags?: string[] };
 /** (Stage 5.2d, D274) A list row's plan progress: the numbers SessionMeta.progress holds (written with the lists). */
 const progressField = (m: any): { progress?: ProgressRow } => {
   const p = m?.progress, n = (x: unknown) => Number.isSafeInteger(x) && (x as number) >= 0;
-  return p && n(p.done) && n(p.total) && p.total > 0 && p.done <= p.total ? { progress: { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}) } } : {};
+  // (Stage 10.0e, D468) and the step now (display-masked on the way out, as the title)
+  return p && n(p.done) && n(p.total) && p.total > 0 && p.done <= p.total ? { progress: { done: p.done, total: p.total, ...(n(p.blocked) && p.blocked > 0 ? { blocked: p.blocked } : {}), ...(typeof p.now === "string" && p.now ? { now: maskAll(p.now) } : {}) } } : {};
 };
 const rowOf = (of: ProjectOfFn, id: string, m: any, status?: StatusFn) => ({ id, title: maskAll(m?.title || "") || "(untitled)", createdAt: m?.createdAt ?? 0, updatedAt: m?.updatedAt ?? 0, archived: !!m?.archivedAt, projectId: of(m), ...worktreeField(m), ...forkedField(m), ...linkField(m), ...(m?.plan?.on === true ? { plan: true } : {}), ...(m?.goal?.command ? { goal: true } : {}), ...progressField(m), ...status?.(id, m) });
 const statusOf = (agent?: Partial<Pick<Agent, "activity" | "rowTags">>): StatusFn | undefined => {

@@ -30,7 +30,7 @@ export function progState(state: any): void {
   const sid = stores().session.getState().sid;
   if (!sid) return;
   const p = progressOf(state);
-  const ev = { progress: { [sid]: p ? [p.done, p.total, p.blocked || 0] : 0 } };
+  const ev = { progress: { [sid]: p ? (p.now && !p.nowBlocked ? [p.done, p.total, p.blocked || 0, p.now] : [p.done, p.total, p.blocked || 0]) : 0 } };
   heardRows(ev, "state");
   progRows(applyProgress(pageList().knownSessions().filter((r: any) => r && r.id === sid), ev));
 }

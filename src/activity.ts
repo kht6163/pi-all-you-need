@@ -8,7 +8,7 @@
 // No per-row reads: GET /api/sessions stays one meta snapshot per row. Ids and times only; no text leaves here.
 
 /** The parts of TaskGraph (pi-durable harness/task-graph.d.ts) read here. */
-type GraphNode = { conversationId: unknown; background?: boolean; conversations?: readonly unknown[] };
+type GraphNode = { id?: unknown; conversationId: unknown; background?: boolean; conversations?: readonly unknown[] };
 type Graph = { tasks?: Readonly<Record<string, GraphNode>> } | undefined;
 /** A followed task graph (src/durable-views.ts taskGraphState): the hub follows a conversation view the same way. */
 type GraphState = { value: Graph; subscribe(fn: () => void): (() => void) | unknown; dispose?(): void };
@@ -22,7 +22,7 @@ export const PUSH_DELAY_MS = 100;
 
 /** The row fields of one session: busy only while it works, endedAt once a run ended in this process; limited while
  * its run waits for a provider's limit (Stage 3.9u, src/limit-gate.ts). */
-export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?: true; failed?: string; failedAgents?: string[]; linkedBusy?: true; stalled?: number; stalledAgents?: string[] };
+export type RowStatus = { busy?: true; startedAt?: number; diff?: Diff; endedAt?: number; limited?: true; asking?: true; failed?: string; failedAgents?: string[]; linkedBusy?: true; stalled?: number; stalledAgents?: string[] };
 /** What a `sessions` event says: every working session, the endedAt of those that ended since the last one (all
  * recent ones in a stream's first event), the server's clock, and (Stage 3.9u) the sessions whose run waits for a
  * provider's limit (absent: none; every event names them all, as `busy`), and (Stage 4.1d) the sessions whose run waits
@@ -30,13 +30,20 @@ export type RowStatus = { busy?: true; endedAt?: number; limited?: true; asking?
  * whose last run failed (why, cut short) and those with failed subagents (their names), all of them in every event;
  * (Stage 4.3b, D204, src/features/priority.ts) the sessions whose linked sessions (subagents, team members), at any
  * depth, work: they wait for their reports, so they count as at work too (absent: none; every event names them all). */
-export type ActivityEvent = { busy: string[]; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[]; stalled?: Record<string, number>; stalledAgents?: Record<string, string[]>; progress?: Record<string, ProgressNumbers> };
+export type ActivityEvent = { busy: string[]; started?: Record<string, number>; diff?: Record<string, Diff>; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[]; stalled?: Record<string, number>; stalledAgents?: Record<string, string[]>; progress?: Record<string, ProgressNumbers> };
 /**
  * (Stage 5.2d, D274, src/progress.ts) A session's plan progress as the `sessions` event carries it: [done, total, blocked],
  * or 0 for none (cleared). Numbers only. Every event carries the PROGRESS_KEEP latest changes made in this process; the
  * list rows carry the stored ones (SessionMeta.progress), so a row not named keeps what it has.
  */
-export type ProgressNumbers = [number, number, number] | 0;
+export type ProgressNumbers = [number, number, number] | [number, number, number, string] | 0;
+/**
+ * (Stage 10.0e, D468) A session's changed lines [added, removed]: the sum of its Changes view's last answer (GET
+ * /changes, src/features/changes.ts). Every event carries the DIFF_KEEP latest changes made in this process (as progress);
+ * the list rows carry the known ones. Numbers only. `started` (every event, while busy): when it began working.
+ */
+export type Diff = [number, number];
+export const DIFF_KEEP = 200;
 /** How many sessions' progress changes every event carries (the latest). */
 export const PROGRESS_KEEP = 200;
 /**
@@ -61,8 +68,20 @@ export function busyConversations(graph: Graph): Set<string> {
   return busy;
 }
 
+/** (Stage 10.0e) Each busy session's oldest non-background task (the graph's keys are task ids, oldest first). */
+function firstTasks(graph: Graph): Map<string, unknown> {
+  const busy = busyConversations(graph), out = new Map<string, unknown>();
+  for (const [k, n] of Object.entries(graph?.tasks ?? {})) {
+    const c = String(n?.conversationId);
+    if (n && !n.background && busy.has(c) && !out.has(c)) out.set(c, n.id ?? k);
+  }
+  return out;
+}
+
 export class SessionActivity {
   private busy = new Set<string>();
+  private since = new Map<string, number>(); // (Stage 10.0e) when each busy session began working (this server's clock)
+  private diffs = new Map<string, Diff>();
   private limited = new Set<string>();
   private asking = new Set<string>();
   private linkedBusy = new Set<string>();
@@ -79,10 +98,17 @@ export class SessionActivity {
   private unsubscribe: (() => void) | undefined;
   constructor(private now: () => number = Date.now) {}
 
-  /** Follow the task graph (taskGraphState); its current value counts at once (runs resumed at start). */
-  follow(state: GraphState) {
+  /** Follow the task graph (taskGraphState); its current value counts at once (runs resumed at start). (Stage 10.0e)
+   * `startOf`: a task's first start (pi-durable's task record, as runStartedAt): a run resumed at start counts from it. */
+  follow(state: GraphState, startOf?: (taskId: unknown) => Promise<number | undefined>) {
     this.state = state;
     this.update(state.value);
+    if (startOf) for (const [id, task] of firstTasks(state.value)) {
+      const at0 = this.since.get(id);
+      void startOf(task).then((at) => {
+        if (typeof at === "number" && Number.isFinite(at) && at < at0! && this.since.get(id) === at0) { this.since.set(id, at); this.kick(); }
+      }, () => {});
+    }
     const off = state.subscribe(() => this.update(state.value));
     this.unsubscribe = typeof off === "function" ? (off as () => void) : undefined;
   }
@@ -121,7 +147,8 @@ export class SessionActivity {
       this.ended.set(id, at);
       this.pending[id] = at;
     }
-    for (const id of next) if (!this.busy.has(id)) changed = true;
+    for (const id of this.busy) if (!next.has(id)) this.since.delete(id);
+    for (const id of next) if (!this.busy.has(id)) { changed = true; this.since.set(id, at); }
     while (this.ended.size > ENDED_KEEP) this.ended.delete(this.ended.keys().next().value!);
     this.busy = next;
     if (changed && this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS);
@@ -188,14 +215,30 @@ export class SessionActivity {
     return (this.agentsOf = m);
   }
   /** (Stage 5.2d) A session's plan progress changed (undefined: none now): pushed (coalesced). */
-  setProgress(id: string, row: { done: number; total: number; blocked?: number } | undefined) {
-    const v: ProgressNumbers = row && row.total > 0 ? [row.done, row.total, row.blocked ?? 0] : 0;
+  setProgress(id: string, row: { done: number; total: number; blocked?: number; now?: string } | undefined) {
+    const v: ProgressNumbers = row && row.total > 0 ? (row.now ? [row.done, row.total, row.blocked ?? 0, row.now] : [row.done, row.total, row.blocked ?? 0]) : 0;
     const was = this.progress.get(id);
     if (was !== undefined && JSON.stringify(was) === JSON.stringify(v)) return;
     this.progress.delete(id); // re-inserted last: the Map's order is the drop order
     this.progress.set(id, v);
     while (this.progress.size > PROGRESS_KEEP) this.progress.delete(this.progress.keys().next().value!);
     this.kick();
+  }
+  /** (Stage 10.0e) A session's changed lines (undefined: not known): pushed when they change (coalesced). */
+  setDiff(id: string, d: Diff | undefined) {
+    const was = this.diffs.get(id);
+    if (was === d || (was && d && was[0] === d[0] && was[1] === d[1])) return;
+    this.diffs.delete(id);
+    if (d) this.diffs.set(id, [d[0], d[1]]);
+    while (this.diffs.size > DIFF_KEEP) this.diffs.delete(this.diffs.keys().next().value!);
+    this.pendingDiff.add(id);
+    this.kick();
+  }
+  /** Whether a session's changed lines are known (src/features/changes.ts counts them again when its run ends). */
+  hasDiff(id: string): boolean { return this.diffs.has(id); }
+  private pendingDiff = new Set<string>();
+  private startedField(): Pick<ActivityEvent, "started"> {
+    return this.since.size ? { started: Object.fromEntries(this.since) } : {};
   }
   private kick() { if (this.listeners.size) this.timer ??= setTimeout(() => this.flush(), PUSH_DELAY_MS); }
   private limitedField(): Pick<ActivityEvent, "limited" | "asking" | "failed" | "failedAgents" | "linkedBusy" | "stalled" | "stalledAgents" | "progress"> {
@@ -213,15 +256,17 @@ export class SessionActivity {
   field(id: string): RowStatus {
     const at = this.ended.get(id);
     const st = this.stalled.get(id), kids = this.stalled.size ? this.stalledAgentsMap().get(id) : undefined;
+    const since = this.since.get(id), d = this.diffs.get(id);
     return {
-      ...(st ? { stalled: st.since } : {}), ...(kids?.length ? { stalledAgents: [...kids] } : {}), ...(this.busy.has(id) ? { busy: true as const } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
+      ...(st ? { stalled: st.since } : {}), ...(kids?.length ? { stalledAgents: [...kids] } : {}), ...(this.busy.has(id) ? { busy: true as const, ...(since !== undefined ? { startedAt: since } : {}) } : {}), ...(d ? { diff: [d[0], d[1]] as Diff } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
       ...(this.linkedBusy.has(id) ? { linkedBusy: true as const } : {}),
       ...(this.failed.has(id) ? { failed: this.failed.get(id)! } : {}), ...(this.failedAgents.has(id) ? { failedAgents: [...this.failedAgents.get(id)!] } : {}) };
   }
   /** A stream's first event: every working session and the most recent endedAt. */
   snapshot(): ActivityEvent {
     const recent = [...this.ended].slice(-ENDED_FIRST);
-    return { busy: [...this.busy], ended: Object.fromEntries(recent), now: this.now(), ...this.limitedField() };
+    const diff = [...this.diffs].slice(-DIFF_KEEP);
+    return { busy: [...this.busy], ...this.startedField(), ...(diff.length ? { diff: Object.fromEntries(diff) } : {}), ended: Object.fromEntries(recent), now: this.now(), ...this.limitedField() };
   }
   /** Called with each change (busy set, ended sessions); returns the unsubscribe. */
   onChange(fn: (e: ActivityEvent) => void): () => void {
@@ -230,8 +275,10 @@ export class SessionActivity {
   }
   private flush() {
     this.timer = undefined;
-    const e: ActivityEvent = { busy: [...this.busy], ended: this.pending, now: this.now(), ...this.limitedField() };
+    const diff = Object.fromEntries([...this.pendingDiff].map((id) => [id, this.diffs.get(id) ?? [0, 0]]));
+    const e: ActivityEvent = { busy: [...this.busy], ...this.startedField(), ...(this.pendingDiff.size ? { diff } : {}), ended: this.pending, now: this.now(), ...this.limitedField() };
     this.pending = {};
+    this.pendingDiff.clear();
     for (const fn of this.listeners) { try { fn(e); } catch {} }
   }
 }
