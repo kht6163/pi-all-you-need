@@ -7,7 +7,7 @@
 import { lazy, type ComponentType } from "react";
 import { chunk } from "../../core/chunk.ts";
 
-export type Tab = { name: string; label: () => string; Body: ComponentType };
+export type Tab = { name: string; label: () => string; Body: ComponentType; order: number };
 export const tabs: Tab[] = [];
 let open: string | null = null;
 let back: HTMLElement | null = null;
@@ -18,11 +18,17 @@ const subs = new Set<() => void>();
 const changed = () => { version++; for (const f of subs) f(); };
 export const subscribeAside = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
-/** Registers tab `name` (its label, its body's lazy module: default export). A name registered twice throws. */
-export function asideTab(name: string, label: () => string, load: () => Promise<{ default: ComponentType<any> }>): void {
+/**
+ * Registers tab `name` (its label, its body's lazy module: default export) at `order` (ascending in the tab row; an
+ * equal order keeps registration order — Stage 9.9b: the overview 10, Changes 20, as mockup d4). A name registered
+ * twice throws.
+ */
+export function asideTab(name: string, label: () => string, load: () => Promise<{ default: ComponentType<any> }>, order = 0): void {
   if (tabs.some((x) => x.name === name)) throw new Error(`aside tab ${name} registered twice`);
   let got: Promise<{ default: ComponentType<any> }> | null = null;
-  tabs.push({ name, label, Body: lazy(() => (got ??= chunk(load()))) });
+  let i = tabs.length;
+  while (i > 0 && tabs[i - 1]!.order > order) i--;
+  tabs.splice(i, 0, { name, label, Body: lazy(() => (got ??= chunk(load()))), order });
   changed();
 }
 

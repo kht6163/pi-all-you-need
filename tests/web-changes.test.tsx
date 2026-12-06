@@ -284,7 +284,9 @@ describe("the tab in #aside (Stage 9.9b, D465) and its places (D481)", () => {
     await act(async () => { aside.querySelector<HTMLButtonElement>(".ph-close")!.click(); });
     expect([changes.getState().open, host.hidden, aside.hidden, document.activeElement?.id]).toEqual([false, true, true, "opener"]);
     // another tab: the view closes (#changes hidden), #aside stays; the Changes tab picked again: it opens on the session
-    await act(async () => { asideReg.asideTab("t-other", () => "Other", async () => ({ default: () => createElement("p", { id: "t-other-body" }, "other") })); });
+    // (order: the tab row ascending — Changes is 20, a tab at 10 comes before it, one at 30 after)
+    await act(async () => { asideReg.asideTab("t-other", () => "Other", async () => ({ default: () => createElement("p", { id: "t-other-body" }, "other") }), 30); asideReg.asideTab("t-first", () => "First", async () => ({ default: () => null }), 10); });
+    expect(asideReg.tabs.map((x) => [x.name, x.order])).toEqual([["t-first", 10], ["changes", 20], ["t-other", 30]]);
     await openView();
     await act(async () => { $("aside-tab-t-other").click(); });
     await waitFor(() => expect(document.getElementById("t-other-body")).not.toBeNull());

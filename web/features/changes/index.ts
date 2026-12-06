@@ -23,7 +23,7 @@ import { page } from "../../core/page-ref.ts";
 part("changes", ChangesHost);
 // (Stage 9.9b, D465) the tab in #aside; the view follows #aside (another tab, closed, this tab picked)
 // (its chunk once the grammars are here, Stage 9.1h: a diff is drawn highlighted)
-asideTab("changes", () => t("changes.tab"), () => chunk(import("./ChangesPanel.tsx")).then(withHighlight));
+asideTab("changes", () => t("changes.tab"), () => chunk(import("./ChangesPanel.tsx")).then(withHighlight), 20); // (order 20: after the overview's 10, mockup d4)
 subscribeAside(syncChangesAside);
 part("changes-btn", ChangesButton, { props: (host) => ({ host: host as HTMLButtonElement }) });
 fill({ changes, changesOpen: openChanges });
