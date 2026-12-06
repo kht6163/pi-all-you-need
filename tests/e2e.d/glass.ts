@@ -5,13 +5,23 @@
 // glass opaque (html data-*, a computed backdrop-filter none, kept in localStorage) and "Auto" gives it back; the OS's
 // reduced transparency, more contrast and forced colors do too. A filled face of the log under the composer fades
 // (.under-glass, web/core/under-glass.ts) and comes back once wholly in the clear room. Old code: no glass at all.
+// (Stage 10.2a, D482) A modal's window is glass too: Settings, a sheet, the confirmation — the frame's three and the
+// modal on top (a modal under another one is the backdrop's: not counted), its scrim lighter than --scrim; reduced
+// transparency makes it opaque with the full scrim. Old code: the modals opaque.
 import { expect } from "bun:test";
 import { freshSession, type E2EStep } from "../helpers/e2e.ts";
 
-/** The mockup's checks (scripts/ui-shots.ts CHECKS): the glass in view, their backdrop-root ancestors, the filled buttons. */
+/**
+ * The mockup's checks (scripts/ui-shots.ts CHECKS): the glass in view, their backdrop-root ancestors, the filled buttons.
+ * (Stage 10.2a) With modals open, a glass inside one under the top one (#settings, a .confirm; the top: the highest
+ * z-index, the later one on a tie) is not counted: the top's backdrop parts them.
+ */
 const CHECKS = `(() => {
   const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.bottom > 0 && r.right > 0 && r.top < innerHeight && r.left < innerWidth && getComputedStyle(e).visibility !== "hidden"; };
-  const glass = [...document.querySelectorAll("body *")].filter((e) => { const s = getComputedStyle(e); return s.backdropFilter && s.backdropFilter !== "none" && vis(e); });
+  const open = [...document.querySelectorAll("#settings, #picker, .confirm")].filter((e) => !e.hidden && vis(e));
+  const top = open.reduce((a, e) => (!a || (+getComputedStyle(e).zIndex || 0) >= (+getComputedStyle(a).zIndex || 0) ? e : a), null);
+  const under = open.filter((e) => e !== top);
+  const glass = [...document.querySelectorAll("body *")].filter((e) => { const s = getComputedStyle(e); return s.backdropFilter && s.backdropFilter !== "none" && vis(e) && !under.some((u) => u.contains(e)); });
   const roots = glass.flatMap((g) => { const out = []; for (let e = g.parentElement; e; e = e.parentElement) { const s = getComputedStyle(e); if (s.opacity !== "1" || s.filter !== "none" || s.maskImage !== "none" || s.clipPath !== "none" || s.mixBlendMode !== "normal" || s.backdropFilter !== "none" || /opacity|filter/.test(s.willChange)) out.push(e.id ? "#" + e.id : String(e.className)); } return out; });
   const probe = document.createElement("i"); probe.style.background = "var(--primary)"; document.body.append(probe); const pc = getComputedStyle(probe).backgroundColor; probe.remove();
   const filled = [...document.querySelectorAll("button:not([disabled])")].filter((b) => vis(b) && getComputedStyle(b).backgroundColor === pc).map((b) => b.getAttribute("aria-label") || b.id);
@@ -21,6 +31,11 @@ const CHECKS = `(() => {
 const SHOW = `(() => { const real = __piayn.render; __piayn.render = function (state, cached) { if (state && state.e2eGL) return real(state, cached); };
   real({ ...__piayn.lastState, items: Array.from({ length: 30 }, (_, i) => ({ type: i % 2 ? "assistant" : "user", text: "glass " + i + " " + "word ".repeat(60), entryId: 7000 + i })), busy: false, live: null, earlier: false, e2eGL: true }); })()`;
 const FORM_BF = `getComputedStyle(document.getElementById("form")).backdropFilter`;
+/** (Stage 10.2a) A selector's computed backdrop-filter; a backdrop's alpha (its colour's last number). */
+const BF = (sel: string) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)})).backdropFilter`;
+const ALPHA = (sel: string) => `+getComputedStyle(document.querySelector(${JSON.stringify(sel)})).backgroundColor.match(/([\\d.]+)\\)$/)[1]`;
+/** --scrim's alpha (a probe in the page). */
+const SCRIM = `(() => { const i = document.createElement("i"); i.style.background = "var(--scrim)"; document.body.append(i); const a = +getComputedStyle(i).backgroundColor.match(/([\\d.]+)\\)$/)[1]; i.remove(); return a; })()`;
 /** The composer wrap's room (.main's bottom less the wrap's top) and the log's bottom padding, px. */
 const ROOM = `[Math.round(document.querySelector(".main").getBoundingClientRect().bottom - document.querySelector(".composer-wrap").getBoundingClientRect().top), parseFloat(getComputedStyle(document.getElementById("log")).paddingBottom)]`;
 /**
@@ -90,6 +105,53 @@ export default [
       } finally {
         await page.send("Emulation.setEmulatedMedia", { features: [] });
       }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "glass (D482): a modal's window is glass — Settings, a sheet over Settings (the top one counted), the confirmation; a lighter scrim; reduced transparency makes it opaque",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      await page.until(`!!__piayn.lastState && !!__piayn.current && innerWidth >= 900`, "a session at the desktop size");
+      type C = { glass: string[]; roots: string[]; filled: string[] };
+      const scrim = await page.eval<number>(SCRIM);
+      // Settings: the frame's three and its window
+      await page.eval(`location.hash = "#settings/general"`);
+      await page.until(`!document.getElementById("settings").hidden && ${BF("#settings .st-panel")} !== "none"`, "Settings, its window glass");
+      let c = await page.eval<C>(CHECKS);
+      expect([c.glass, c.roots, c.filled.length <= 1]).toEqual([["#form", "#sidebar", "st-panel", "topbar"], [], true]);
+      expect(await page.eval<number>(ALPHA("#st-backdrop"))).toBeLessThan(scrim);
+      // a sheet over Settings: the top layer's glass counted, Settings' under its backdrop not
+      await page.eval(`__piayn.openSchedules(${JSON.stringify(sid)})`);
+      await page.until(`!document.getElementById("sched-sheet").hidden && !document.getElementById("settings").hidden && ${BF("#sched-sheet .cf-panel")} !== "none"`, "the schedules sheet over Settings, glass");
+      c = await page.eval<C>(CHECKS);
+      expect([c.glass, c.roots]).toEqual([["#form", "#sidebar", "cf-panel", "topbar"], []]);
+      expect(c.glass.length).toBeLessThanOrEqual(4);
+      await page.eval(`document.querySelector("#sched-sheet .cf-backdrop").click()`);
+      await page.until(`document.getElementById("sched-sheet").hidden`, "the sheet closed");
+      await page.eval(`document.getElementById("st-close").click()`);
+      await page.until(`document.getElementById("settings").hidden && location.hash === ${JSON.stringify(`#${sid}`)}`, "settings closed");
+      // the confirmation (the session's Delete): glass, then opaque with the full scrim while transparency is reduced
+      const more = `document.querySelector('#sessions .s-row[data-id="${sid}"] .s-more')`;
+      await page.until(more, "the row's ⋯");
+      await page.eval(`${more}.click()`);
+      await page.until(`!document.getElementById("session-menu").hidden`, "the session menu");
+      await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
+      await page.until(`!document.getElementById("confirm").hidden && ${BF("#confirm .cf-panel")} !== "none"`, "the confirmation, glass");
+      c = await page.eval<C>(CHECKS);
+      expect([c.glass, c.roots, c.filled.length]).toEqual([["#form", "#sidebar", "cf-panel", "topbar"], [], 0]);
+      expect(await page.eval<number>(ALPHA("#confirm .cf-backdrop"))).toBeLessThan(scrim);
+      try {
+        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
+        await page.until(`${BF("#confirm .cf-panel")} === "none" && ${ALPHA("#confirm .cf-backdrop")} === ${scrim}`, "reduced: the confirmation opaque, the full scrim");
+      } finally {
+        await page.send("Emulation.setEmulatedMedia", { features: [] });
+      }
+      await page.until(`${BF("#confirm .cf-panel")} !== "none"`, "glass again");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("confirm").hidden`, "the confirmation cancelled");
       expect(page.errors).toEqual([]);
     },
   },

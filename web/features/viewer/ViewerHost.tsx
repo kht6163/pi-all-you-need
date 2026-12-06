@@ -8,8 +8,10 @@ import { useStore } from "../../core/store.ts";
 import { closeViewer, viewer } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withHighlight } from "../../core/highlight.ts";
+import { withCss } from "../../core/css.ts";
 
-const Panel = lazy(() => chunk(import("./ViewerPanel.tsx")).then(withHighlight)); // (Stage 9.1h) drawn once the grammars are here
+// (Stage 9.1h) drawn once the grammars are here; (Stage 10.2a) and its own rules (viewer.css: lazy, the panel's inside)
+const Panel = lazy(() => chunk(withCss("viewer", import("./ViewerPanel.tsx"))).then(withHighlight));
 
 export function ViewerHost({ host }: { host: HTMLElement }) {
   const open = useStore(viewer, (s) => s.open);

@@ -7,8 +7,10 @@ import { page } from "../../core/page-ref.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { closePicker, pk } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 
-const Body = lazy(() => chunk(import("./Body.tsx")));
+// (Stage 10.2a) the panel's own rules come with it (picker.css: lazy but the frame's backdrop and panel)
+const Body = lazy(() => chunk(withCss("picker", import("./Body.tsx"))));
 
 export function PickerFrame({ el }: { el: HTMLElement }) {
   const open = useStore(pk, (s) => s.open);

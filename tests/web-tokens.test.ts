@@ -18,8 +18,8 @@ const noComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
 const GONE = ["accent", "accent-soft", "surface-3", "danger-soft", "on-danger", "diff-add-fg", "diff-del-fg", "r-xl", "warning", "shadow", "sidebar", "topbar", "ease", "dur", "find-fg"];
 
 // The declarations of one block of tokens.css (its body between the braces after `head`).
-function block(head: string): Map<string, string> {
-  const css = noComments(TOKENS);
+function block(head: string, src = TOKENS): Map<string, string> {
+  const css = noComments(src);
   const at = css.indexOf(head);
   if (at < 0) return new Map();
   const open = css.indexOf("{", at + head.length - 1);
@@ -140,6 +140,36 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       }
     }
     expect(rows).toEqual([]);
+  });
+
+  // (Stage 10.2a, D482) a modal's window is glass (web/styles/glass.css --glass-sheet over a light --glass-scrim): its
+  // words hold on what is under it — the app's faces (the canvas, the sidebar, a card) and its text, blurred (the ink
+  // half over the canvas), the scrim over them, the sheet over that. A modal's faint words are --fg-muted (.glass).
+  test("glass sheet (D482): --fg, --fg-muted and --danger >= 4.5:1 on --glass-sheet over the scrimmed app, both themes", () => {
+    const GLASS = readFileSync(join(WEB, "styles/glass.css"), "utf8");
+    const rows: string[] = [], seen: string[] = [];
+    for (const [theme, vars] of [
+      ["dark", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(DARK()), ...Object.fromEntries(block(":root{", GLASS)), ...Object.fromEntries(block(":root[data-theme=dark]{", GLASS)) }],
+      ["light", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(block(":root{", GLASS)) }],
+    ] as const) {
+      const v = new Map(Object.entries(vars));
+      const text: Rgba = [...parse("var(--fg)", v).slice(0, 3), 0.5] as Rgba;
+      for (const [name, under] of [["--bg", [parse("var(--bg)", v)]], ["--bg-sidebar", [parse("var(--bg-sidebar)", v)]], ["--surface", [parse("var(--surface)", v)]], ["text", [parse("var(--bg)", v), text]]] as const) {
+        let ground: Rgba;
+        try { ground = [...under, parse("var(--glass-scrim)", v), parse("var(--glass-sheet)", v)].reduce((acc, layer) => over(layer, acc)); } catch (e) { rows.push(`${theme}: ${(e as Error).message}`); continue; }
+        for (const fg of ["--fg", "--fg-muted", "--danger"]) {
+          const got = ratio(over(parse(`var(${fg})`, v), ground), ground);
+          seen.push(`${theme} ${fg} on ${name}: ${got.toFixed(2)}`);
+          if (got < 4.5) rows.push(`${theme} ${fg} on the sheet over ${name}: ${got.toFixed(2)}`);
+        }
+      }
+    }
+    expect(rows).toEqual([]);
+    expect(seen.length).toBe(24);
+    if (process.env.PIAYN_SHOW_CONTRAST) console.log(seen.join("\n"));
+    // the system's dark block (prefers-color-scheme) has the dark's sheet and scrim
+    const sys = block(":root:not([data-theme=light]){", GLASS), dark = block(":root[data-theme=dark]{", GLASS);
+    expect(["--glass-sheet", "--glass-scrim"].map((k) => [k, !!dark.get(k), sys.get(k) === dark.get(k)])).toEqual([["--glass-sheet", true, true], ["--glass-scrim", true, true]]);
   });
 
   test("amber is the question's only: var(--attn) only in ask.css and the asking rules", () => {

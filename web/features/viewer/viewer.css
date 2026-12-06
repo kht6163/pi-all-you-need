@@ -6,3 +6,26 @@ code[data-path]:focus-visible{ outline:2px solid var(--ring); outline-offset:1px
 @media (max-width: 599px){
   .viewer{ padding:0; }
 }
+/* (Stage 10.2a: from web/styles/parts.css, the viewer's own; the panel's inside a lazy chunk with ViewerPanel) the file
+   viewer (#viewer, Stage 2.4a): #confirm's modal (a glass window, D482), wide and tall; full screen on phones */
+.fv-panel{ width:min(960px, 100%); height:min(86vh, 100%); padding:0; gap:0; overflow:hidden; }
+.fv-head{ display:flex; align-items:center; gap:var(--s-1); padding:var(--s-2) var(--s-2) var(--s-2) var(--s-3); border-bottom:1px solid var(--border); }
+.fv-mode{ height:30px; padding:0 var(--s-2); font-size:12px; flex:none; }
+.fv-code{ margin:0; font:13px/1.6 var(--font-mono); white-space:pre; tab-size:4; }
+.fv-code code{ font:inherit; }
+.fv-img{ display:block; max-width:100%; height:auto; margin:0 auto; }
+/* an HTML file's sandboxed preview (Stage 3.8o): the whole body, no padding or scroll of its own */
+.fv-body.framed{ padding:0; overflow:hidden; display:flex; }
+.fv-frame{ flex:1; width:100%; min-height:0; border:0; background:#fff; }
+.fv-list{ list-style:none; margin:0; padding:0; }
+.fv-entry{ display:flex; align-items:center; gap:var(--s-2); width:100%; min-height:34px; padding:0 var(--s-2); border-radius:var(--r-sm); font:13px/1.4 var(--font-mono); color:var(--fg); text-align:left; }
+.fv-entry:hover:not(:disabled), .fv-entry:focus-visible{ background:var(--hover); }
+.fv-entry:disabled{ color:var(--fg-muted); cursor:default; }
+.fv-entry .i{ width:16px; height:16px; flex:none; color:var(--fg-muted); }
+.fv-entry.dir .i{ color:var(--fg); }
+.fv-entry span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+@media (max-width: 599px){
+  .fv-panel{ width:100%; height:100%; max-height:none; border-radius:0;
+    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+  .fv-head .icon-btn{ width:40px; height:40px; }
+}

@@ -265,12 +265,12 @@
 .menu button[aria-disabled=true]{ opacity:.45; cursor:not-allowed; }
 .menu-sep{ height:1px; margin:4px 2px; background:var(--border); }
 /* the confirmation of a destructive action (#confirm, confirmDanger): a small modal above everything, the folder picker
-   included; Cancel has the focus when it opens. (Stage 9.8e, D462) an opaque --surface panel with a hairline and
-   --shadow-pop (no red band; the sheets of web/core/sheet.tsx share it); the danger yes is red words on an outlined
+   included; Cancel has the focus when it opens. (Stage 9.8e, D462) no red band (the sheets of web/core/sheet.tsx share
+   the panel; Stage 10.2a, D482: a glass window, web/styles/glass.css); the danger yes is red words on an outlined
    button, a warning line a neutral band */
 .confirm{ position:fixed; inset:0; z-index:80; display:grid; place-items:center; padding:var(--s-4); }
-.cf-backdrop{ position:absolute; inset:0; background:var(--scrim); }
-.cf-panel{ position:relative; display:flex; flex-direction:column; gap:var(--s-3); width:min(440px, 100%); max-height:100%; overflow-y:auto; padding:var(--s-5); background:var(--surface); border:0; border-radius:var(--r-lg); box-shadow:inset 0 0 0 1px var(--border), var(--shadow-pop); }
+.cf-backdrop{ position:absolute; inset:0; }
+.cf-panel{ position:relative; display:flex; flex-direction:column; gap:var(--s-3); width:min(440px, 100%); max-height:100%; overflow-y:auto; padding:var(--s-5); border-radius:var(--r-lg); } /* (Stage 10.2a, D482: its face, web/styles/glass.css) */
 .cf-title{ margin:0; font-size:16px; font-weight:650; overflow-wrap:anywhere; }
 .cf-body{ display:flex; flex-direction:column; gap:var(--s-2); font-size:14px; line-height:1.5; color:var(--fg); overflow-wrap:anywhere; }
 .cf-body p{ margin:0; }
@@ -279,38 +279,17 @@
 .cf-actions{ display:flex; justify-content:flex-end; gap:var(--s-2); flex-wrap:wrap; }
 /* (Stage 9.8e, D462) an action card's footer band (sheet s4: a question, a failure, a review — one main button) */
 .card-f{ display:flex; align-items:center; justify-content:flex-end; gap:4px; padding:8px 10px; background:var(--band); box-shadow:inset 0 1px 0 var(--border); }
-/* the file viewer (#viewer, Stage 2.4a): #confirm's modal, wide and tall; full screen on phones */
-.fv-panel{ width:min(960px, 100%); height:min(86vh, 100%); padding:0; gap:0; border-top-color:var(--border-strong); overflow:hidden; }
-.fv-head{ display:flex; align-items:center; gap:var(--s-1); padding:var(--s-2) var(--s-2) var(--s-2) var(--s-3); border-bottom:1px solid var(--border); }
+/* the file viewer (#viewer, Stage 2.4a)'s parts the Changes view shares (its own: web/features/viewer/viewer.css) */
 .fv-title{ flex:1; min-width:0; margin:0; font:600 14px/1.4 var(--font-mono); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.fv-mode{ height:30px; padding:0 var(--s-2); font-size:12px; flex:none; }
 .fv-meta{ padding:var(--s-1) var(--s-3); font-size:12px; color:var(--fg-muted); border-bottom:1px solid var(--border); font-variant-numeric:tabular-nums; }
 .fv-meta:empty{ display:none; }
 .fv-body{ flex:1; min-height:0; overflow:auto; padding:var(--s-3); }
 .fv-body:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
-.fv-code{ margin:0; font:13px/1.6 var(--font-mono); white-space:pre; tab-size:4; }
-.fv-code code{ font:inherit; }
-.fv-img{ display:block; max-width:100%; height:auto; margin:0 auto; }
-/* an HTML file's sandboxed preview (Stage 3.8o): the whole body, no padding or scroll of its own */
-.fv-body.framed{ padding:0; overflow:hidden; display:flex; }
-.fv-frame{ flex:1; width:100%; min-height:0; border:0; background:#fff; }
-.fv-list{ list-style:none; margin:0; padding:0; }
-.fv-entry{ display:flex; align-items:center; gap:var(--s-2); width:100%; min-height:34px; padding:0 var(--s-2); border-radius:var(--r-sm); font:13px/1.4 var(--font-mono); color:var(--fg); text-align:left; }
-.fv-entry:hover:not(:disabled), .fv-entry:focus-visible{ background:var(--hover); }
-.fv-entry:disabled{ color:var(--fg-muted); cursor:default; }
-.fv-entry .i{ width:16px; height:16px; flex:none; color:var(--fg-muted); }
-.fv-entry.dir .i{ color:var(--fg); }
-.fv-entry span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .fv-note{ margin:0 0 var(--s-2); color:var(--fg-muted); font-size:14px; overflow-wrap:anywhere; }
 .fv-error{ margin:0; color:var(--danger); font-size:14px; overflow-wrap:anywhere; }
 /* an image path in an answer or a viewed Markdown file (Stage 2.5m): inline, at most the column's width; a click opens the viewer */
 .md img.md-img{ display:block; max-width:100%; max-height:420px; height:auto; margin:var(--s-2) 0; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); cursor:zoom-in; }
 .md img.md-img:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
-@media (max-width: 599px){
-  .fv-panel{ width:100%; height:100%; max-height:none; border:0; border-radius:0;
-    padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-  .fv-head .icon-btn{ width:40px; height:40px; }
-}
 
 /* ---- form controls (public/app.js uiSeg / uiCheck / uiInput; user rule 2026-10-22: no native select, no
    native-looking checkbox, no plain input). Moved from web/features/mcp/mcp.css in Stage 3.7s, unchanged; the segment is .seg /

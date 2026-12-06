@@ -5,12 +5,12 @@
    edges, tabs of the small radius chosen at 500, a segmented group in a hairline (its chosen one a face at 500), a 16 px
    check box, a row's name at 500. ---------- */
 .settings{ position:fixed; inset:0; z-index:60; display:grid; place-items:center; padding:var(--s-6); }
-.st-backdrop{ position:absolute; inset:0; background:var(--scrim); }
-.st-panel{ position:relative; display:flex; flex-direction:column; width:min(980px, 100%); height:min(780px, 100%); min-width:0; min-height:0; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); overflow:hidden; }
+.st-backdrop{ position:absolute; inset:0; }
+.st-panel{ position:relative; display:flex; flex-direction:column; width:min(980px, 100%); height:min(780px, 100%); min-width:0; min-height:0; border-radius:var(--r-lg); overflow:hidden; } /* (Stage 10.2a, D482: a glass window — its face and scrim, web/styles/glass.css) */
 .st-head{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) var(--s-3) var(--s-3) var(--s-5); border-bottom:1px solid var(--border); flex:none; }
 .st-title{ margin:0; font-size:16px; font-weight:600; flex:1; min-width:0; }
 .st-body{ display:grid; grid-template-columns:224px minmax(0,1fr); /* (224px since Stage 3.8k: the Korean name of the Subagents & team tab and its badge, whole) */ flex:1; min-height:0; }
-.st-tabs{ display:flex; flex-direction:column; gap:2px; padding:var(--s-3); border-right:1px solid var(--border); background:var(--bg-sidebar); min-width:0; }
+.st-tabs{ display:flex; flex-direction:column; gap:2px; padding:var(--s-3); border-right:1px solid var(--border); min-width:0; }
 .st-tab{ position:relative; display:flex; align-items:center; gap:var(--s-2); height:32px; padding:0 var(--s-3); border-radius:var(--r-sm); color:var(--fg-muted); font-size:14px; font-weight:500; text-align:left; min-width:0; }
 .st-tab span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .st-tab .i{ width:16px; height:16px; flex:none; }
@@ -31,7 +31,7 @@
 @media (max-width: 899px){
   .settings{ padding:0; }
   .st-backdrop{ display:none; }
-  .st-panel{ width:100%; height:100%; border:0; border-radius:0; box-shadow:none; }
+  .st-panel{ width:100%; height:100%; border-radius:0; box-shadow:none; }
   .st-head{ padding:calc(var(--s-2) + env(safe-area-inset-top)) calc(var(--s-2) + env(safe-area-inset-right)) var(--s-2) calc(var(--s-4) + env(safe-area-inset-left)); }
   .st-body{ display:flex; flex-direction:column; }
   .st-tabs{ flex-direction:row; flex:none; gap:2px; margin:var(--s-3) calc(var(--s-4) + env(safe-area-inset-right)) 0 calc(var(--s-4) + env(safe-area-inset-left)); padding:2px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }

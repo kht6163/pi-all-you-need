@@ -4,8 +4,15 @@
    dark blocks as web/styles/tokens.css has them, the phone's below 600 px). A glass's ancestors are no backdrop root
    (no opacity, filter, mask, clip-path, will-change on .app, .main, .composer-wrap); its rim is its own ::before's mask.
    Opaque again: the OS's reduced transparency or more contrast, forced colors, and Settings > General's two choices
-   (theme.js: html[data-transparency=reduce], html[data-contrast=more]). */
+   (theme.js: html[data-transparency=reduce], html[data-contrast=more]).
+   (Stage 10.2a, D482; the user, 2026-12-07: s5's "the content layer is opaque" changed) every modal's window is glass
+   too, by one rule for the shared frame: .cf-panel (web/core/sheet.tsx's sheets, the confirmation, the dialogs, the
+   viewer, the keys, the palette), Settings' .st-panel, the folder picker's .pk-panel and the PiP's phone sheet, tinted
+   --glass-sheet (denser than the sidebar's: a face of words) over a lighter scrim (--glass-scrim); its rim the stack's
+   inset lines (a scrolling panel would carry a ::before). Opaque as the rest with the fallbacks (and the full --scrim),
+   and on a phone where Settings and the folder picker are the whole screen with no backdrop. */
 :root{
+  --glass-sheet:oklch(.985 .003 85 / .82); --glass-scrim:oklch(0 0 0 / .14);
   --glass-tint:oklch(1 0 0 / .46); --glass-bar:oklch(.99 .003 85 / .5); --glass-phone-bar:oklch(.99 .003 85 / .72); --glass-side:oklch(.97 .004 85 / .66);
   --glass-fill:oklch(1 0 0 / .4); --glass-hi:oklch(1 0 0); --glass-line:oklch(0 0 0 / .08); --glass-rim:oklch(1 0 0); --glass-rim-lo:oklch(1 0 0 / .7);
   --glass-glow:oklch(1 0 0 / .55); --glass-sheen:oklch(1 0 0 / .4); --glass-solid:oklch(.99 .003 85);
@@ -14,6 +21,7 @@
   --glass-stack:inset 0 1px 0 var(--glass-hi),inset 0 -1px 0 var(--glass-rim-lo),inset 0 0 0 1px var(--glass-line),inset 0 0 18px var(--glass-glow);
 }
 :root[data-theme=dark]{
+  --glass-sheet:oklch(.2 .006 75 / .8); --glass-scrim:oklch(0 0 0 / .3);
   --glass-tint:oklch(.235 .006 75 / .48); --glass-bar:oklch(.215 .006 75 / .48); --glass-phone-bar:oklch(.215 .006 75 / .72); --glass-side:oklch(.175 .006 75 / .62);
   --glass-fill:oklch(.15 .006 75 / .3); --glass-hi:oklch(1 0 0 / .22); --glass-line:oklch(1 0 0 / .11); --glass-rim:oklch(1 0 0 / .6); --glass-rim-lo:oklch(1 0 0 / .2);
   --glass-glow:oklch(1 0 0 / .07); --glass-sheen:oklch(1 0 0 / .025); --glass-solid:var(--ink-4);
@@ -21,6 +29,7 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme=light]){
+    --glass-sheet:oklch(.2 .006 75 / .8); --glass-scrim:oklch(0 0 0 / .3);
     --glass-tint:oklch(.235 .006 75 / .48); --glass-bar:oklch(.215 .006 75 / .48); --glass-phone-bar:oklch(.215 .006 75 / .72); --glass-side:oklch(.175 .006 75 / .62);
     --glass-fill:oklch(.15 .006 75 / .3); --glass-hi:oklch(1 0 0 / .22); --glass-line:oklch(1 0 0 / .11); --glass-rim:oklch(1 0 0 / .6); --glass-rim-lo:oklch(1 0 0 / .2);
     --glass-glow:oklch(1 0 0 / .07); --glass-sheen:oklch(1 0 0 / .025); --glass-solid:var(--ink-4);
@@ -32,7 +41,7 @@
   :root{ --glass-bar:var(--glass-phone-bar); }
 }
 
-.glass{ --fg-subtle:var(--fg-muted);
+.glass, .cf-panel, .st-panel, .pk-panel, .pip[data-form=sheet]{ --fg-subtle:var(--fg-muted);
   background:linear-gradient(180deg,var(--glass-sheen),transparent 50%),var(--glass-tint);
   -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat)); backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
   box-shadow:var(--glass-stack),var(--glass-shadow); }
@@ -42,6 +51,8 @@
   -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor;
   mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0); }
 .topbar.glass{ background:linear-gradient(180deg,var(--glass-sheen),transparent 50%),var(--glass-bar); }
+:where(.cf-panel:not(.glass), .st-panel, .pk-panel, .pip[data-form=sheet]){ --glass-tint:var(--glass-sheet); }
+:is(.cf-backdrop, .st-backdrop, .pk-backdrop, .pip-scrim){ background:var(--glass-scrim); }
 .composer.glass:focus-within{ box-shadow:var(--glass-stack),inset 0 0 0 1px var(--border-strong),var(--glass-shadow); }
 
 /* the sidebar: a floating glass panel on desktop (8 px from the edges, radius 20), over a 10% wash of the open project's
@@ -56,6 +67,7 @@
 }
 @media (max-width: 899px){
   .sidebar.glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--bg-sidebar); box-shadow:var(--shadow-pop); }
+  :is(.st-panel, .pk-panel){ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--bg); }
 }
 
 /* (D461) the edge refraction (web/features/glass/refract.ts, Chromium on a real screen: html[data-refract], each glass's
@@ -67,27 +79,30 @@
 
 /* opaque again: the OS's reduced transparency, Settings' "Reduce" */
 @media (prefers-reduced-transparency: reduce){
-  .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); }
+  .glass, .cf-panel, .st-panel, .pk-panel, .pip[data-form=sheet]{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); }
   .sidebar.glass{ background:var(--bg-sidebar); }
   .rim::before{ display:none; }
+  html :is(.cf-backdrop, .st-backdrop, .pk-backdrop, .pip-scrim){ background:var(--scrim); }
 }
-:root[data-transparency=reduce] .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); }
+:root:is([data-transparency=reduce], [data-contrast=more]) :is(.cf-backdrop, .st-backdrop, .pk-backdrop, .pip-scrim){ background:var(--scrim); }
+:root[data-transparency=reduce] :is(.glass, .cf-panel, .st-panel, .pk-panel, .pip[data-form=sheet]){ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); }
 :root[data-transparency=reduce] .sidebar.glass{ background:var(--bg-sidebar); }
 :root[data-transparency=reduce] .rim::before{ display:none; }
 /* more contrast (the OS's, Settings' "More"): opaque with a strong edge; hairlines strong, faint text muted */
 @media (prefers-contrast: more){
-  .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); box-shadow:inset 0 0 0 1px var(--border-strong); }
+  html :is(.cf-backdrop, .st-backdrop, .pk-backdrop, .pip-scrim){ background:var(--scrim); }
+  .glass, .cf-panel, .st-panel, .pk-panel, .pip[data-form=sheet]{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); box-shadow:inset 0 0 0 1px var(--border-strong); }
   .sidebar.glass{ background:var(--bg-sidebar); }
   .rim::before{ display:none; }
   :root[data-theme], :root:not([data-theme]){ --border:var(--border-strong); --fg-subtle:var(--fg-muted); }
 }
-:root[data-contrast=more] .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); box-shadow:inset 0 0 0 1px var(--border-strong); }
+:root[data-contrast=more] :is(.glass, .cf-panel, .st-panel, .pk-panel, .pip[data-form=sheet]){ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); box-shadow:inset 0 0 0 1px var(--border-strong); }
 :root[data-contrast=more] .sidebar.glass{ background:var(--bg-sidebar); }
 :root[data-contrast=more] .rim::before{ display:none; }
 :root[data-contrast=more]:is([data-theme], :not([data-theme])){ --border:var(--border-strong); --fg-subtle:var(--fg-muted); }
 /* forced colors (Windows high contrast): box-shadow edges vanish, so real borders; the chosen row an outline */
 @media (forced-colors: active){
-  .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; border:1px solid CanvasText; }
+  .glass, .cf-panel, .st-panel, .pk-panel, .pip[data-form=sheet]{ -webkit-backdrop-filter:none; backdrop-filter:none; border:1px solid CanvasText; }
   .rim::before{ display:none; }
   html :is(.btn-outline, .send, .card, .menu){ border:1px solid CanvasText; }
   html :is(.s-row.active, [aria-checked=true], [aria-selected=true]){ outline:2px solid Highlight; outline-offset:-2px; }

@@ -46,7 +46,8 @@ describe("glass (Stage 9.8d, D459)", () => {
     expect(["@media (prefers-reduced-transparency: reduce)", "@media (prefers-contrast: more)", "@media (forced-colors: active)"].map(opaque)).toEqual([true, true, true]);
     for (const attr of ["[data-transparency=reduce]", "[data-contrast=more]"]) expect([attr, glassRules.some((r) => r.wrap === "" && r.sel.includes(attr) && /backdrop-filter:\s*none/.test(r.body))]).toEqual([attr, true]);
     // the glass itself (blur + saturate), the top bar's pill and the floating sidebar (desktop)
-    expect(decls("", ".glass")).toContain("backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat))");
+    // ((Stage 10.2a, D482) the same rule draws every modal's window: tests/web-modal-glass.test.ts)
+    expect(decls("", ".glass, .cf-panel, .st-panel, .pk-panel, .pip[data-form=sheet]")).toContain("backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat))");
   });
 
   test("a glass's ancestors are no backdrop root (the frame's stylesheets)", () => {

@@ -66,7 +66,8 @@ describe("5b: the login card, the modal sheets, the settings form (sheet s5 .dlg
 
   test("the settings form: hairline edges, tabs of the small radius chosen at weight 500, a segmented group in a hairline, a row's name at 500", () => {
     const f = "web/features/settings/settings.css";
-    expect([decls(f, ".st-panel").includes("border:1pxsolidvar(--border)"), decls(f, ".st-tabs").includes("border-right:1pxsolidvar(--border)")]).toEqual([true, true]);
+    // ((Stage 10.2a, D482) the window is glass: its edge the glass's inset lines, no border or face of its own)
+    expect([/border:|background:/.test(decls(f, ".st-panel")), decls(f, ".st-tabs").includes("border-right:1pxsolidvar(--border)")]).toEqual([false, true]);
     expect([decls(f, ".st-tab").includes("border-radius:var(--r-sm)"), decls(f, ".st-tab[aria-selected=true]").includes("font-weight:500")]).toEqual([true, true]);
     const seg = decls(f, ".st-seg");
     for (const d of ["padding:2px", "border-radius:var(--r-sm)", "box-shadow:inset0001pxvar(--border)"]) expect([d, seg.includes(d)]).toEqual([d, true]);

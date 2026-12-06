@@ -51,11 +51,12 @@ describe("badges, banners, danger and cards (Stage 9.8e, D462)", () => {
     expect([one(".pv-banner.error").get("color"), one(".pv-banner.error").has("background")]).toEqual(["var(--danger)", false]);
   });
 
-  test("the confirmation: no red band, an opaque --surface panel with --shadow-pop; .cf-warn is a neutral band, not red", () => {
+  // ((Stage 10.2a, D482) the panel is a glass window: its face and edge glass.css's, tests/web-modal-glass.test.ts)
+  test("the confirmation: no red band, no face of its own (glass.css's); .cf-warn is a neutral band, not red", () => {
     const P = rules(read("web/styles/parts.css"));
     const one = (sel: string) => decls(P.find((r) => !r.wrap && r.sel.split(",").map((s) => s.trim()).includes(sel))!.body);
     const p = one(".cf-panel");
-    expect([p.get("background"), p.get("box-shadow"), [...p.keys()].filter((k) => k.startsWith("border-top"))]).toEqual(["var(--surface)", "inset 0 0 0 1px var(--border), var(--shadow-pop)", []]);
+    expect([p.get("background"), p.get("box-shadow"), [...p.keys()].filter((k) => k.startsWith("border"))]).toEqual([undefined, undefined, ["border-radius"]]);
     const w = one(".cf-body .cf-warn");
     expect([w.get("background"), w.get("color")]).toEqual(["var(--band)", "var(--fg)"]);
   });
