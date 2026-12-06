@@ -44,7 +44,8 @@ export default [
       await page.until(`window.innerWidth > 899 && !${coarse}`, "the desktop size with no touch");
       await openTab("general");
       const d = await page.eval<{ close: number[]; segs: number[] }>(sizes);
-      expect([d.close, d.segs.length > 0, d.segs.filter((h) => h >= 40)]).toEqual([[36, 36], true, []]);
+      // (Stage 9.8c, D458: an icon button is --control-h, 28 at the desktop's size)
+    expect([d.close, d.segs.length > 0, d.segs.filter((h) => h >= 40)]).toEqual([[28, 28], true, []]);
       await close();
       expect(page.errors).toEqual([]);
     },

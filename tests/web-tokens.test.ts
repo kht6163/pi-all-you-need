@@ -132,7 +132,8 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       for (const m of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
         if (!m[2].includes("var(--attn)") || f.endsWith("tokens.css")) continue;
         const sel = m[1].trim();
-        if (f.endsWith(join("ask", "ask.css")) || (/asking|\.prio-ask/.test(sel) && !/limited|stalled/.test(sel))) continue;
+        // (Stage 9.8c: .st-attn, the shared status word "question")
+        if (f.endsWith(join("ask", "ask.css")) || (/asking|\.prio-ask/.test(sel) && !/limited|stalled/.test(sel)) || sel === ".st-attn") continue;
         out.push(`${relative(ROOT, f)}: ${sel}`);
       }
     }

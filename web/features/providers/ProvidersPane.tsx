@@ -208,8 +208,9 @@ function ProviderRow({ r, s }: { r: any; s: PvState }) {
           {hint ? <span className="prov-hint">{hint}</span> : null}
         </div>
         <div className="prov-actions">
-          {r.oauth ? provButton(signInText(r), "log-in", () => void startFlow(r, "oauth"), !r.configured || r.needsSignIn ? "btn-primary" : "btn-outline") : null}
-          {r.apiKeyLogin ? provButton(t("prov.api_key"), "key", () => void startFlow(r, "api_key"), !r.configured && !r.oauth ? "btn-primary" : "btn-outline") : null}
+          {/* (Stage 9.8c, D458) one filled button a screen (the pane's save): a row's sign-in is an outline button */}
+          {r.oauth ? provButton(signInText(r), "log-in", () => void startFlow(r, "oauth"), "btn-outline") : null}
+          {r.apiKeyLogin ? provButton(t("prov.api_key"), "key", () => void startFlow(r, "api_key"), "btn-outline") : null}
           {st.canLogout ? provButton(t("prov.logout"), "log-out", () => void logoutProvider(r), "btn-ghost") : null}
         </div>
       </div>

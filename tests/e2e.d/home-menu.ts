@@ -26,7 +26,7 @@ export default [
         // the bar's right end on a desktop (#new-top is phone-only)
         const ends = await page.eval<number[]>(`(() => { const b = ${BTN}.getBoundingClientRect(), bar = document.querySelector(".topbar").getBoundingClientRect(); return [bar.right - b.right, b.width]; })()`);
         expect(ends[0]!).toBeLessThan(40);
-        expect(ends[1]!).toBe(36);
+        expect(ends[1]!).toBe(28); // (Stage 9.8c, D458: an icon button is --control-h)
         await page.eval(`${BTN}.focus(); ${BTN}.click()`);
         await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");
         await page.key("Escape", "Escape", 27);

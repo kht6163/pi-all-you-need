@@ -13,6 +13,9 @@ body{
 }
 button{ font:inherit; color:inherit; background:none; border:0; cursor:pointer; }
 :focus-visible{ outline:2px solid var(--ring); outline-offset:2px; }
+/* (Stage 9.8c, D458) a full row (a session, a file, a menu or list option, a choice) keeps its ring inside, not clipped by
+   its list's edge */
+:where(.session, .ft-row, .mn-opt, .fv-entry, .smc-option, .pv-model, .ask-opt, .cx-opt):focus-visible{ outline-offset:-2px; }
 .i{ width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 kbd{ font:500 11px/1 var(--font-mono); color:var(--fg-subtle); border:1px solid var(--border); border-radius:var(--r-sm); padding:3px 5px; margin-left:auto; background:var(--surface); }
 

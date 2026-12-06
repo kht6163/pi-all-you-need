@@ -155,7 +155,7 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     const sorted = g.PiaynLib.sortProviders(rows).filter((r: any) => r.kind === "builtin");
     expect(names).toEqual([...sorted.filter((r: any) => !r.legacy), ...sorted.filter((r: any) => r.legacy)].map((r: any) => r.id)); // (the legacy ones in their fold, last)
     expect([q("#prov-list details.prov-legacy")!.hasAttribute("open"), q('#prov-list details.prov-legacy .prov-row[data-id="old"]') !== null]).toEqual([false, true]);
-    expect(q('.prov-row[data-id="zeta"] .prov-actions button')!.className).toBe("btn btn-sm btn-primary"); // (not configured: the primary)
+    expect(q('.prov-row[data-id="zeta"] .prov-actions button')!.className).toBe("btn btn-sm btn-outline"); // (Stage 9.8c, D458: one filled button a screen — the pane's save; a row's sign-in is an outline button)
     fireEvent.change($("prov-q"), { target: { value: "nothing-like-it" } });
     expect([document.querySelectorAll("#prov-list .prov-row").length, $("prov-empty").hidden, $("pv-card").hidden]).toEqual([0, false, true]);
     fireEvent.keyDown($("prov-q"), { key: "Escape" });

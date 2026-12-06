@@ -1,19 +1,28 @@
 /* ---------- shared parts (Stage 9.8b, D457: from web/styles/shell.css) ---------- */
-.icon-btn{ display:inline-grid; place-items:center; width:36px; height:36px; border-radius:var(--r-md); color:var(--fg-muted); }
+/* (Stage 9.8c, D458) the design system's buttons (D455, sheet s3): a glyph button is the default (no face, muted words;
+   hover --hover, pressed --pressed), .btn-outline one inner hairline, .btn-primary the one filled button of a screen
+   (its own hover / press shades, no opacity), danger = .btn.danger: the button it is on, its words --danger. Height
+   --control-h (28, a phone 44) */
+.icon-btn{ display:inline-grid; place-items:center; width:var(--control-h); height:var(--control-h); border-radius:var(--r-sm); color:var(--fg-muted); }
 .icon-btn:hover{ background:var(--hover); color:var(--fg); }
-.icon-btn .i{ width:18px; height:18px; }
-.btn{ display:inline-flex; align-items:center; gap:var(--s-2); height:36px; padding:0 var(--s-3); border-radius:var(--r-md); font-size:14px; font-weight:550; }
-.btn-outline{ border:1px solid var(--border-strong); background:var(--surface); }
-.btn-outline:hover{ background:var(--hover); }
+.icon-btn:active{ background:var(--pressed); color:var(--fg); }
+.icon-btn .i{ width:16px; height:16px; }
+.btn{ display:inline-flex; align-items:center; gap:6px; height:var(--control-h); padding:0 10px; border-radius:var(--r-sm); font-size:var(--fs-md); font-weight:500; color:var(--fg-muted); white-space:nowrap; }
+.btn:hover{ background:var(--hover); color:var(--fg); }
+.btn:not(.btn-primary):active{ background:var(--pressed); color:var(--fg); }
+.btn-outline{ box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg); }
 .search{ display:flex; align-items:center; gap:var(--s-2); height:36px; padding:0 var(--s-3); border-radius:var(--r-md); color:var(--fg-muted); font-size:14px; }
 .search:hover{ background:var(--hover); }
 .search:focus-within{ background:var(--surface-2); box-shadow:inset 0 0 0 1px var(--border-strong); }
 .search input{ flex:1; min-width:0; height:100%; border:0; outline:0; background:none; color:var(--fg); font:inherit; }
 .search input::placeholder{ color:var(--fg-muted); }
 .search input::-webkit-search-cancel-button{ display:none; }
-.menu{ position:fixed; z-index:50; min-width:160px; padding:4px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-md); box-shadow:var(--shadow-pop); }
-.menu button{ display:flex; gap:var(--s-2); align-items:center; width:100%; padding:8px 10px; border-radius:var(--r-sm); font-size:14px; color:var(--fg); text-align:left; }
-.menu button:hover, .menu button:focus-visible{ background:var(--hover); outline:none; }
+.menu{ position:fixed; z-index:50; min-width:160px; padding:6px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-menu); box-shadow:var(--shadow-pop); }
+.menu button{ display:flex; gap:10px; align-items:center; width:100%; min-height:32px; padding:6px 10px; border-radius:7px; font-size:var(--fs-md); color:var(--fg); text-align:left; }
+.menu button:hover{ background:var(--hover); }
+/* (9.8c) in a menu the focus stays on the list: the item it points at has the chosen face, no ring */
+.menu button:focus-visible{ background:var(--active); outline:none; }
+.menu button:active{ background:var(--pressed); }
 .menu .danger{ color:var(--danger); }
 .menu .i{ width:16px; height:16px; }
 .pill{ flex:none; font-size:12px; padding:2px 8px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg-muted); } /* two icon buttons (settings, logout), right-aligned */
@@ -52,7 +61,7 @@
 .hl-prop, .hl-attr{ color:var(--hl-prop); } .hl-tag{ color:var(--hl-tag); } .hl-meta{ color:var(--hl-meta); }
 .hl-ins{ color:var(--hl-ins); } .hl-del{ color:var(--hl-del); }
 /* long code blocks (> 40 lines): the first 20 lines, faded out, behind a "show all N lines" button */
-.codeblock[data-fold=closed] pre{ max-height:calc(20 * 13px * 1.6 + var(--s-3)); overflow-y:hidden; -webkit-mask-image:linear-gradient(to bottom, #000 75%, transparent); mask-image:linear-gradient(to bottom, #000 75%, transparent); }
+.codeblock[data-fold=closed] pre{ max-height:calc(20 * 13px * 1.6 + var(--s-3)); overflow-y:hidden; -webkit-mask-image:linear-gradient(to bottom, var(--fg) 75%, transparent); mask-image:linear-gradient(to bottom, var(--fg) 75%, transparent); }
 .cb-fold{ display:flex; align-items:center; justify-content:center; gap:6px; width:100%; height:32px; border-top:1px solid var(--border); font-size:12px; color:var(--fg-muted); }
 .cb-fold:hover{ background:var(--active); color:var(--fg); }
 .cb-fold:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
@@ -76,7 +85,7 @@
 @keyframes spin{ to{ transform:rotate(360deg); } }
 .cb-diff{ overflow-x:auto; }
 .cb-diff > .diff{ padding:var(--s-2) 0; }
-.codeblock[data-fold=closed] .cb-diff{ max-height:calc(20 * 13px * 1.6 + var(--s-2)); overflow-y:hidden; -webkit-mask-image:linear-gradient(to bottom, #000 75%, transparent); mask-image:linear-gradient(to bottom, #000 75%, transparent); }
+.codeblock[data-fold=closed] .cb-diff{ max-height:calc(20 * 13px * 1.6 + var(--s-2)); overflow-y:hidden; -webkit-mask-image:linear-gradient(to bottom, var(--fg) 75%, transparent); mask-image:linear-gradient(to bottom, var(--fg) 75%, transparent); }
 
 .term{ margin:0; background:var(--term-bg); color:var(--term-fg); font:13px/1.55 var(--font-mono); padding:var(--s-3) var(--s-4); white-space:pre-wrap; word-break:normal; overflow-wrap:anywhere; }
 
@@ -94,18 +103,38 @@
 @media (prefers-reduced-motion: reduce){
  .shimmer,.dot-busy,.tool .st{ animation:none; } .shimmer{ color:var(--fg-muted); }
 }
-.seg{ display:inline-flex; padding:2px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); }
-.seg-btn{ padding:4px 12px; border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; }
-.seg-btn[aria-pressed=true]{ background:var(--active); color:var(--fg); font-weight:600; } /* Interrupt chosen: the next message stops the run (3.8b) */
-.seg-btn:focus-visible, .link-btn:focus-visible, .q-withdraw:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+/* (9.8c) the segmented control is a face toggle: the chosen segment a face and weight, the others subtle words */
+.seg{ display:inline-flex; gap:2px; }
+.seg-btn{ padding:5px 9px; border-radius:var(--r-sm); color:var(--fg-subtle); font-size:13px; }
+.seg-btn:hover{ color:var(--fg); }
+.seg-btn[aria-pressed=true]{ background:var(--active); color:var(--fg); font-weight:500; } /* Interrupt chosen: the next message stops the run (3.8b) */
 .link-btn{ font-size:13px; color:var(--fg-muted); text-decoration:underline; }
-.btn-primary{ background:var(--primary); color:var(--primary-fg); justify-content:center; }
-.btn-primary:hover{ opacity:.9; }
+.btn-primary{ background:var(--primary); color:var(--primary-fg); justify-content:center; padding:0 12px; }
+.btn-primary:hover{ background:var(--primary-hover); color:var(--primary-fg); }
+.btn-primary:active{ background:var(--primary-active); }
+.btn.danger, .btn.danger:hover, .btn.danger:active, .btn.sp-danger:hover, .btn.sp-danger:active{ color:var(--danger); } /* (.sp-danger: the older name, until 9.8e) */
 .input{ height:40px; padding:0 var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--bg); color:var(--fg); font:15px var(--font-sans); }
 .input:focus{ outline:1px solid var(--border-strong); outline-offset:-1px; border-color:var(--border-strong); }
 .err{ color:var(--danger); font-size:13px; min-height:1.3em; margin:0; }
-.chip-btn{ border:1px solid var(--border); background:var(--surface); border-radius:var(--r-full); padding:7px 14px; font-size:14px; color:var(--fg); }
-.chip-btn:hover{ background:var(--hover); }
+/* (9.8c) the chip button (subagents', teams', workflows' small actions) is a glyph button */
+.chip-btn{ display:inline-flex; align-items:center; gap:6px; height:var(--control-h); padding:0 10px; border-radius:var(--r-sm); font-size:var(--fs-md); font-weight:500; color:var(--fg-muted); white-space:nowrap; }
+.chip-btn:hover{ background:var(--hover); color:var(--fg); }
+.chip-btn:active{ background:var(--pressed); }
+.chip-btn[aria-pressed=true]{ background:var(--active); color:var(--fg); }
+/* (Stage 9.8c, D458) new parts: a count (only a number that counts; other badges become words, 9.8e), a banner (a
+   neutral band; the icon and the lead word say warn / error), the status words, the unread dot */
+.cnt{ display:inline-grid; place-items:center; min-width:18px; height:18px; padding:0 5px; border-radius:var(--r-full); background:var(--active); color:var(--fg-muted); font-size:var(--fs-xs); font-weight:500; font-variant-numeric:tabular-nums; }
+.ban{ display:flex; align-items:flex-start; gap:10px; padding:10px 10px 10px 12px; border-radius:var(--r-md); background:var(--band); box-shadow:inset 0 0 0 1px var(--border); font-size:var(--fs-md); line-height:1.5; color:var(--fg); }
+.ban > .i{ margin-top:2px; color:var(--fg-muted); }
+.ban b{ font-weight:600; margin-right:4px; }
+.ban .sp{ flex:1; }
+.ban.warn > .i{ color:var(--fg); }
+.ban.err > .i, .ban.err b{ color:var(--danger); }
+.ban .btn{ height:24px; margin:-2px 0; }
+.st-attn{ color:var(--attn); font-style:normal; font-weight:500; } /* waiting for you: a question */
+.st-fail{ color:var(--danger); font-style:normal; font-weight:500; }
+.st-q{ color:var(--fg-muted); font-style:normal; font-weight:500; } /* a quiet state (a limit): the word says it */
+.unread{ display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--fg); margin-left:6px; vertical-align:2px; }
 :root[data-view=empty] .dot-busy{ animation:none; background:var(--fg-subtle); }
 /* (the chip's host: display contents, Stage 8.7j) */
 @media (max-width: 899px){
@@ -123,8 +152,10 @@
 .field-label{ font-size:13px; font-weight:600; }
 .field-hint{ margin:0; font-size:12px; color:var(--fg-muted); }
 .pv-actions{ display:flex; gap:var(--s-2); flex-wrap:wrap; }
-.btn:disabled{ opacity:.5; cursor:default; }
-.btn-primary:disabled:hover{ opacity:.5; }
+.btn:disabled{ color:var(--fg-subtle); background:none; cursor:default; }
+.btn-primary:disabled{ background:var(--active); color:var(--fg-subtle); }
+.btn-outline:disabled{ box-shadow:inset 0 0 0 1px var(--border); }
+.btn.danger:disabled{ color:var(--fg-subtle); }
 .pv-banner{ display:flex; gap:var(--s-2); align-items:flex-start; margin:0; padding:var(--s-2) var(--s-3); border-radius:var(--r-md); background:var(--surface-2); color:var(--fg-muted); font-size:13px; }
 .pv-banner.error{ background:var(--surface); color:var(--danger); }
 .pv-meta{ margin:0; font-size:12px; color:var(--fg-muted); }
@@ -173,9 +204,8 @@
 }
 
 /* ---------- settings > providers: built-in providers, sign-in card, CLIProxyAPI card ---------- */
-.btn-sm{ height:32px; padding:0 var(--s-3); font-size:13px; }
+.btn-sm{ height:calc(var(--control-h) - 4px); padding:0 8px; font-size:var(--fs-sm); }
 .btn-ghost{ color:var(--fg-muted); }
-.btn-ghost:hover{ background:var(--hover); color:var(--fg); }
 .prov-tools{ display:flex; gap:var(--s-2); align-items:center; }
 .prov-search{ flex:1; min-width:0; background:var(--surface); box-shadow:inset 0 0 0 1px var(--border-strong); }
 .prov-search:hover{ background:var(--surface); }
@@ -304,6 +334,17 @@
 .ui-check:has(.ui-check-input:disabled){ cursor:default; }
 .ui-check-text{ display:flex; flex-direction:column; gap:2px; min-width:0; }
 .ui-check-label{ font-size:14px; }
+/* (9.8c) a touch screen wider than a phone: the buttons keep at least their old 36 */
+@media (pointer: coarse){
+  .btn, .chip-btn{ min-height:36px; }
+  .icon-btn{ min-width:36px; min-height:36px; }
+}
+/* (9.8c) a phone keeps its buttons' old 36 until the phone track (10.1a, F7) lays its bars out for --control-h 44: at
+   44 the drawer's head and foot grew and hid a row under the keyboard (e2e phone-keyboard 7.1a) */
+@media (max-width: 599px){
+  .btn, .chip-btn{ height:36px; }
+  .icon-btn{ width:36px; height:36px; }
+}
 /* touch: 44px targets */
 @media (hover: none), (pointer: coarse){
   .ui-eye{ width:44px; height:44px; }
