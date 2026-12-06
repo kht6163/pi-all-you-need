@@ -234,6 +234,11 @@ export const ghArgs = {
   repo: (r: string | RepoRef): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}`); },
   /** Who gh is signed in as (on `host`: github.com when absent). */
   viewer: (host?: string): string[] => api(refHost({ host }) === undefined ? undefined : hostOk(host!), "user", "--jq", ".login"),
+  /**
+   * (Stage 9.9s, the security review SR2 S2) Branch `b`'s tip on GitHub: `{ref, object: {sha, type}}` (`git/ref`, singular:
+   * that ref exactly, never a prefix); each part of the name percent-encoded (the rebuild compares, so one spelling only).
+   */
+  branchHead: (r: string | RepoRef, b: string): string[] => { const p = parts(r); return api(p.h, `repos/${p.repo}/git/ref/heads/${(isBranch(b) ? b : bad("not a branch")).split("/").map(encodeURIComponent).join("/")}`); },
   /** The open PRs whose head branch is `b` (the `--head=` form: a branch can never be read as an option). */
   prByBranch: (r: string | RepoRef, b: string): string[] => ["pr", "list", "--repo", repoFlag(parts(r)), `--head=${isBranch(b) ? b : bad("not a branch")}`, "--state", "open", "--json", PR_LIST_FIELDS, "--limit", "5"],
   /** One PR: its state, head, checks, comments and reviews. */
@@ -282,6 +287,11 @@ export function allowedGhArgs(args: readonly string[]): boolean {
         built = tryBuild(() => ghArgs.lineComments(at(m![1]!), Number(m![2]), since));
       } else if ((m = /^repos\/([^/]+\/[^/]+)\/pulls\/(\d{1,9})\/reviews\?per_page=100$/.exec(p))) built = tryBuild(() => ghArgs.reviews(at(m![1]!), Number(m![2])));
       else if ((m = /^repos\/([^/]+\/[^/]+)\/collaborators\/([^/]+)\/permission$/.exec(p))) built = tryBuild(() => ghArgs.permission(at(m![1]!), m![2]!));
+      else if ((m = /^repos\/([^/]+\/[^/]+)\/git\/ref\/heads\/([^?#]+)$/.exec(p))) {
+        let b = "";
+        try { b = m[2]!.split("/").map(decodeURIComponent).join("/"); } catch { return false; }
+        built = tryBuild(() => ghArgs.branchHead(at(m![1]!), b));
+      }
     }
   } else if (a0 === "pr" && a1 === "list" && args.length === 11 && args[4]!.startsWith("--head=")) {
     built = tryBuild(() => ghArgs.prByBranch(flagRef(args[3]!), args[4]!.slice("--head=".length)));

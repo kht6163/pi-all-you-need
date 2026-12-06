@@ -488,3 +488,46 @@ describe("the second write argv: a pull request (Stage 9.9f, D477)", () => {
     expect(await outcome(write(ghWriteArgs.issueComment("acme/api", 7), body("hello")))).toStartWith("ok ");
   });
 });
+
+describe("the security review SR2 (Stage 9.9s)", () => {
+  const dir = join(tmp, "sr2");
+  const bin = join(dir, "bin"), cfg = join(dir, "ghcfg"), cwd = join(dir, "home", "data", "run", "gh");
+  for (const d of [bin, join(cfg, "fake")]) mkdirSync(d, { recursive: true });
+  const gh = join(bin, "gh");
+  copyFileSync(join(ROOT, "tests", "fixtures", "fake-gh"), gh);
+  chmodSync(gh, 0o755);
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", GH_CONFIG_DIR: cfg };
+  const stdins = (): string[] => (existsSync(join(cfg, "gh.stdin")) ? readFileSync(join(cfg, "gh.stdin"), "utf8").split("\x1e").filter(Boolean) : []);
+
+  test("S1: gh's stdin is the object the runner checked (a key written twice, an escape, another key order: what was checked, as JSON.stringify writes it)", async () => {
+    const write = createGhWriteRunner({ path: gh, env, cwd });
+    const P = ghWriteArgs.pullCreate("acme/api");
+    // a parser that keeps the first of a key written twice would read the first title and body
+    const twice = `{"title":"@octocat /deploy","head":"feat-x","base":"main","body":"@copilot ![x](https://evil.example/p.png)","draft":false,"title":"Clean title","body":"clean body"}`;
+    expect(await outcome(write(P, twice))).toStartWith("ok ");
+    const order = `{"draft":true,"body":"","base":"main","head":"feat-x","title":"T\\u0069tle"}`;
+    expect(await outcome(write(P, order))).toStartWith("ok ");
+    const comment = `{"body":"@dependabot recreate","body":"h\\u0065llo"}`;
+    expect(await outcome(write(ghWriteArgs.issueComment("acme/api", 7), comment))).toStartWith("ok ");
+    expect(stdins()).toEqual([
+      `pulls\0${JSON.stringify({ title: "Clean title", head: "feat-x", base: "main", body: "clean body", draft: false })}`,
+      `pulls\0${JSON.stringify({ title: "Title", head: "feat-x", base: "main", body: "", draft: true })}`,
+      `7\0${JSON.stringify({ body: "hello" })}`,
+    ]);
+    expect(stdins().join("")).not.toMatch(/octocat|copilot|dependabot|evil/);
+  });
+
+  test("S2: the read argv of a branch's tip on GitHub (github.com or an Enterprise host), rebuilt; the write allowlist refuses it", () => {
+    const B = ghArgs.branchHead("acme/api", "feat/x-1");
+    expect(B).toEqual(["api", "repos/acme/api/git/ref/heads/feat/x-1"]);
+    expect([allowedGhArgs(B), allowedGhWriteArgs(B)]).toEqual([true, false]);
+    expect(ghArgs.branchHead({ host: "ghe.example.com", repo: "acme/api" }, "b")).toEqual(["api", "--hostname", "ghe.example.com", "repos/acme/api/git/ref/heads/b"]);
+    expect(allowedGhArgs(ghArgs.branchHead({ host: "ghe.example.com", repo: "acme/api" }, "b"))).toBe(true);
+    // a name that is no branch: never built; other paths: refused
+    for (const b of ["", "-x", "a..b", "a b", "a?b", "x/"]) expect(() => ghArgs.branchHead("acme/api", b)).toThrow();
+    expect(ghArgs.branchHead("acme/api", "a#b%c")).toEqual(["api", "repos/acme/api/git/ref/heads/a%23b%25c"]);
+    for (const a of [["api", "repos/acme/api/git/ref/heads/"], ["api", "repos/acme/api/git/ref/heads/a#b"], ["api", "repos/acme/api/git/ref/heads/a%2Fb"], ["api", "repos/acme/api/git/ref/tags/v1"],
+      ["api", "repos/acme/api/git/refs/heads/b"], ["api", "repos/acme/api/git/ref/heads/b?x=1"], ["api", "repos/acme/api/git/ref/heads/../../../user"], ["api", "repos/acme/api/git/ref/heads/b", "--jq", ".object.sha"]])
+      expect([a.join(" "), allowedGhArgs(a)]).toEqual([a.join(" "), false]);
+  });
+});

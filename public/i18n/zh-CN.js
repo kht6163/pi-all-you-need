@@ -523,6 +523,8 @@
     "comments.err.comment_sent": "已发送的评论无法编辑",
     "comments.err.comments_full": "未发送的评论已达上限 {max} 条",
     "comments.err.comment_stale": "已在别处更改",
+    // (Stage 9.9s) the line comments' document past its cap (413 comments_too_large)
+    "comments.err.comments_too_large": "评论太多了：请先发送或删除一些",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "更改", // SHORT
@@ -2532,6 +2534,8 @@
     "ext.pr-create.title": "从更改视图创建拉取请求",
     "ext.pr-create.desc": "可以在更改视图中，从 piayn 推送的分支向 github.com 仓库的默认分支创建拉取请求。只有在你查看标题、描述和分支并确认后，才会用这台机器上已登录的 gh 创建。使用 --auth off 运行时，任何能访问此服务器的人（tailnet 中的其他设备、这台机器上的本地进程、已启用的主机 MCP 服务器）都可以用你的 GitHub 账号创建拉取请求。关闭：不会创建拉取请求。",
     "note.pr_created": "已在 {repo} 上打开拉取请求 #{number}（{head} → {base}）。",
+    // (Stage 9.9s) GitHub's branch is not the commit piayn pushed (409 pr_head_moved {branch, sha7})
+    "prCreate.err.head_moved": "GitHub 上的 {branch} 有 piayn 未推送的提交（现在为 {sha7}）。请重新推送后再检查。",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

@@ -9,7 +9,10 @@
  *   is the line's text as the page showed it (already display-masked), `from` a renamed file's old path. No author:
  *   one owner's app, every comment is "me".
  * - Caps: COMMENTS_UNSENT_MAX unsent (past it: comments_full {max}); COMMENTS_MAX in all (a new one drops the oldest
- *   sent). Ids are never given again (`next`); `rev` counts every change (another device reads again when it moves).
+ *   sent); the items COMMENTS_DOC_MAX bytes of JSON at most (an add or an edit past it: 413 comments_too_large; Stage
+ *   9.9s, SR2 S3). Ids are never given again (`next`); `rev` counts every change (another device reads again when it
+ *   moves; an edit or a delete may name the rev it saw: another one is 409 comment_stale, SR2 O6). A quote has no control
+ *   character but tab and CR, no bidi or zero-width one (SR2 S4).
  * - A fork starts empty (its diff is its own); the session's delete takes the document with it.
  */
 import { defineDoc } from "@earendil-works/pi-durable";
@@ -21,6 +24,8 @@ export const COMMENT_QUOTE_MAX = 1000; // code points
 export const COMMENT_PATH_MAX = 4096;
 export const COMMENT_LINE_MAX = 10_000_000;
 export const COMMENT_REQUEST_ID_MAX = 100;
+/** (Stage 9.9s, the security review SR2 S3) The document's items as JSON (UTF-8 bytes) at most: else 413 comments_too_large. */
+export const COMMENTS_DOC_MAX = 1024 * 1024;
 
 export type CommentSide = "new" | "old";
 export type ChangeComment = {
@@ -48,6 +53,11 @@ const cps = (s: string) => [...s].length;
 // C0 controls and DEL; a text keeps tabs and new lines
 const CONTROL = /[\u0000-\u001f\u007f]/;
 const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
+/**
+ * (SR2 S4) A quote: tab and CR are a diff line's own (a CRLF file); no other control character (C0, DEL, C1), no bidi
+ * control and no zero-width character (it goes to the agent's message and the screen).
+ */
+const QUOTE_HIDDEN = /(?![\t\r])\p{Cc}|[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
 
 /** A path as the Changes list names it (relative, inside the folder, never piayn's own folder), or a refusal's words. */
 export function checkCommentPath(v: unknown): string | undefined {
@@ -82,6 +92,7 @@ export function checkCommentInput(b: Record<string, unknown>): CommentInput | Co
   if (!Number.isSafeInteger(b.line) || (b.line as number) < 1 || (b.line as number) > COMMENT_LINE_MAX) return bad(`line is a whole number, 1 to ${COMMENT_LINE_MAX}`);
   const quote = b.quote ?? "";
   if (typeof quote !== "string" || cps(quote) > COMMENT_QUOTE_MAX || quote.includes("\n") || quote.includes("\u0000")) return bad(`quote is one line of ${COMMENT_QUOTE_MAX} characters at most`);
+  if (QUOTE_HIDDEN.test(quote)) return bad("quote has no control, bidi or zero-width characters (tabs and CR are kept)");
   const text = normalizeCommentText(b.text);
   if (typeof text !== "string") return text;
   return { path: b.path as string, ...(b.from !== undefined ? { from: b.from as string } : {}), side: b.side, line: b.line as number, quote, text };
@@ -94,6 +105,19 @@ export function commentsOf(doc: any): ChangeComment[] {
 }
 const revOf = (doc: any) => (Number.isSafeInteger(doc?.rev) && doc.rev >= 0 ? doc.rev : 0);
 const bump = (doc: any) => { doc.rev = revOf(doc) + 1; return doc.rev as number; };
+/** (SR2 S3) Past COMMENTS_DOC_MAX with these items: the refusal. */
+function tooLarge(items: ChangeComment[]): CommentRefusal | undefined {
+  if (Buffer.byteLength(JSON.stringify(items), "utf8") <= COMMENTS_DOC_MAX) return undefined;
+  return { status: 413, code: "comments_too_large", message: "the session's comments are too large: send or delete some first", params: { max: COMMENTS_DOC_MAX } };
+}
+/**
+ * (SR2 O6) An edit's or a delete's precondition: the rev the page saw (absent: none, as before). Another: 409
+ * comment_stale {rev} (changed elsewhere meanwhile: read again).
+ */
+function staleRefusal(doc: any, rev: number | undefined): CommentRefusal | undefined {
+  if (rev === undefined || rev === revOf(doc)) return undefined;
+  return { status: 409, code: "comment_stale", message: "the comments changed elsewhere since you read them: read them again", params: { rev: revOf(doc) } };
+}
 /** A comment out of a commit as plain data (a document's objects are the transaction's). */
 export const plainComment = (c: ChangeComment): ChangeComment => JSON.parse(JSON.stringify(c));
 
@@ -116,7 +140,10 @@ export function addComment(doc: any, input: CommentInput, now: number): { item: 
   const drop = new Set(items.filter((x) => x.sent).slice(0, Math.max(0, items.length + 1 - COMMENTS_MAX)).map((x) => x.id));
   const id = Math.max(Number.isSafeInteger(doc.next) && doc.next > 0 ? doc.next : 1, ...items.map((x) => x.id + 1));
   const item: ChangeComment = { id, ...input, createdAt: now };
-  doc.items = [...items.filter((x) => !drop.has(x.id)), item];
+  const next = [...items.filter((x) => !drop.has(x.id)), item];
+  const big = tooLarge(next);
+  if (big) return big;
+  doc.items = next;
   doc.next = id + 1;
   return { item: plainComment(item), rev: bump(doc) };
 }
@@ -124,18 +151,24 @@ export function addComment(doc: any, input: CommentInput, now: number): { item: 
 const goneRefusal = (): CommentRefusal => ({ status: 404, code: "comment_gone", message: "no such comment in this session" });
 
 /** A new text for an unsent one. */
-export function editComment(doc: any, id: number, text: string, now: number): { item: ChangeComment; rev: number } | CommentRefusal {
+export function editComment(doc: any, id: number, text: string, now: number, rev?: number): { item: ChangeComment; rev: number } | CommentRefusal {
+  const stale = staleRefusal(doc, rev);
+  if (stale) return stale;
   const items = commentsOf(doc);
   const cur = items.find((x) => x.id === id);
   if (!cur) return goneRefusal();
   if (cur.sent) return { status: 409, code: "comment_sent", message: "this comment was sent: add a new one instead" };
+  const big = tooLarge(items.map((x) => (x === cur ? { ...x, text, editedAt: now } : x)));
+  if (big) return big;
   cur.text = text;
   cur.editedAt = now;
   doc.items = items;
   return { item: plainComment(cur), rev: bump(doc) };
 }
 
-export function deleteComment(doc: any, id: number): { ok: true; rev: number } | CommentRefusal {
+export function deleteComment(doc: any, id: number, rev?: number): { ok: true; rev: number } | CommentRefusal {
+  const stale = staleRefusal(doc, rev);
+  if (stale) return stale;
   const items = commentsOf(doc);
   if (!items.some((x) => x.id === id)) return goneRefusal();
   doc.items = items.filter((x) => x.id !== id);

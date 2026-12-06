@@ -21,15 +21,18 @@ import { cleanEnv } from "./helpers/env.ts";
 
 cleanEnv();
 const SHA = "0123456789abcdef0123456789abcdef01234567", NEW = "89abcdef0123456789abcdef0123456789abcdef";
+/** (Stage 9.9s) GitHub's tip of branch feat-x (src/github.ts ghArgs.branchHead, written out: the argv as gh gets it). */
+const TIP = "api repos/o/n/git/ref/heads/feat-x";
+const tip = (sha: string) => ({ ref: "refs/heads/feat-x", object: { sha, type: "commit" } });
 const REPO = { id: 4242, full_name: "o/n", private: false, permissions: { push: true, admin: false }, archived: false, default_branch: "main" };
 
 /** A world of fakes: answers by argv (joined with spaces); records every call. */
 function world(o: { on?: boolean; git?: Record<string, string | null>; gh?: Record<string, unknown>; pushed?: { repo: string; sha: string; at: number } | null; sub?: boolean; remote?: boolean; title?: string } = {}) {
   const git: Record<string, string | null> = {
     "symbolic-ref --quiet HEAD": "refs/heads/feat-x", "rev-parse --verify --quiet HEAD^{commit}": SHA,
-    "remote get-url origin": "https://github.com/o/n.git", "remote get-url upstream": null, [`log -1 --format=%s ${SHA}`]: "Fix the parser", ...o.git,
+    "remote get-url origin": "https://github.com/o/n.git", "remote get-url upstream": null, [`log -1 --no-show-signature --format=%s ${SHA}`]: "Fix the parser", ...o.git,
   };
-  const ghAnswers: Record<string, unknown> = { [ghArgs.repo("o/n").join(" ")]: REPO, [ghArgs.prByBranch("o/n", "feat-x").join(" ")]: [], ...o.gh };
+  const ghAnswers: Record<string, unknown> = { [ghArgs.repo("o/n").join(" ")]: REPO, [ghArgs.prByBranch("o/n", "feat-x").join(" ")]: [], [TIP]: tip(SHA), ...o.gh };
   const calls = { git: [] as string[], gh: [] as string[], writes: [] as { args: string[]; payload: any }[], notes: [] as PrCreateNoteData[], logs: [] as string[], added: [] as unknown[] };
   let writeAnswer: (args: readonly string[], payload: string) => Promise<string> = async (_a, p) => {
     const j = JSON.parse(p);
@@ -204,6 +207,54 @@ describe("PR create (src/pr-create.ts)", () => {
     w = world(); p = await ready(w);
     w.setWrite(async (_a, pl) => { const j = JSON.parse(pl); return JSON.stringify({ number: 13, html_url: "https://github.com/O/N/pull/13", draft: false, head: { ref: j.head, sha: NEW }, base: { ref: j.base } }); });
     expect(await go(w, p)).toEqual({ ok: true, pr: { number: 13, url: "https://github.com/O/N/pull/13", draft: false, headSha: NEW }, headMoved: true });
+  });
+
+  test("SR2 S2: GitHub's tip of the branch is the pushed commit, at the preview and right before the write; else 409 pr_head_moved, nothing made; the branch gone: pr_not_pushed", async () => {
+    // at the preview
+    let w = world({ gh: { [TIP]: tip(NEW) } });
+    await w.pc.preview("1", { action: "preview", title: "T" }).then(() => expect("previewed").toBe("refused"), (e) => expect([e.status, e.code, e.params]).toEqual([409, "pr_head_moved", { branch: "feat-x", sha7: NEW.slice(0, 7) }]));
+    expect(w.calls.gh).toContain(TIP);
+    // moved between the preview and the create: no write, the preview kept (push, then look again)
+    w = world();
+    const { preview: p }: any = await w.pc.preview("1", { action: "preview", title: "T" });
+    w.ghAnswers[TIP] = tip(NEW);
+    expect(await res(w.pc.create("1", { action: "create", token: p.token, expect: p.hash }))).toBe("409 pr_head_moved");
+    expect(w.calls.writes).toEqual([]);
+    // deleted on GitHub meanwhile
+    w.ghAnswers[TIP] = new GhError("not_found", "HTTP 404");
+    expect(await res(w.pc.create("1", { action: "create", token: p.token, expect: p.hash }))).toBe("409 pr_not_pushed");
+    expect(w.calls.writes).toEqual([]);
+    // back where it was: made (the tip read right before the write)
+    w.ghAnswers[TIP] = tip(SHA);
+    const n = w.calls.gh.length;
+    expect(await res(w.pc.create("1", { action: "create", token: p.token, expect: p.hash }))).toBe("ok");
+    expect(w.calls.gh.slice(n).at(-1)).toBe(TIP);
+    expect(w.calls.writes.length).toBe(1);
+    // an odd answer: not made either
+    w = world({ gh: { [TIP]: { object: { sha: "nope" } } } });
+    expect(await res(w.pc.preview("1", { action: "preview", title: "T" }))).toBe("502 pr_gh_failed");
+  });
+
+  test("SR2 O4, O5: the default title's git log shows no signature; a preview given back counts in PR_PREVIEWS_MAX (the oldest goes)", async () => {
+    const w = world();
+    expect(((await w.pc.preview("1", { action: "preview" })) as any).preview.title).toBe("Fix the parser");
+    expect(w.calls.git).toContain(`log -1 --no-show-signature --format=%s ${SHA}`);
+    // session a's create waits in the write, 16 other previews meanwhile, then a's write is refused before GitHub: a's preview back
+    const ready = async (sid: string) => ((await w.pc.preview(sid, { action: "preview", title: "T" })) as any).preview;
+    const a = await ready("a");
+    let release!: () => void;
+    w.setWrite(async () => { await new Promise<void>((r) => { release = r; }); throw new GhWriteError("budget", "waiting", "no"); });
+    const first = w.pc.create("a", { action: "create", token: a.token, expect: a.hash });
+    await Bun.sleep(5);
+    const others: any[] = [];
+    for (let i = 1; i <= 16; i++) others.push(await ready(`s${i}`));
+    release();
+    expect(await res(first)).toBe("429 pr_gh_busy");
+    w.setWrite(async (_a, pl) => { const j = JSON.parse(pl); return JSON.stringify({ number: 12, html_url: "https://github.com/o/n/pull/12", draft: false, head: { ref: j.head, sha: SHA }, base: { ref: j.base } }); });
+    // 16 kept: the oldest other one went, a's (given back) and the newest stay
+    expect(await res(w.pc.create("s1", { action: "create", token: others[0].token, expect: others[0].hash }))).toBe("409 pr_expired");
+    expect(await res(w.pc.create("a", { action: "create", token: a.token, expect: a.hash }))).toBe("ok");
+    expect(await res(w.pc.create("s16", { action: "create", token: others[15].token, expect: others[15].hash }))).toBe("ok");
   });
 
   test("the note: the model's text and the transcript's view", () => {

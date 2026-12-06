@@ -523,6 +523,8 @@
     "comments.err.comment_sent": "A sent comment cannot be edited",
     "comments.err.comments_full": "{max} unsent comments is the most",
     "comments.err.comment_stale": "Changed elsewhere",
+    // (Stage 9.9s) the line comments' document past its cap (413 comments_too_large)
+    "comments.err.comments_too_large": "The comments are too large: send or delete some first",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "Changes", // SHORT
@@ -2532,6 +2534,8 @@
     "ext.pr-create.title": "Pull requests from the Changes view",
     "ext.pr-create.desc": "Lets you open a pull request on github.com from the Changes view for a branch piayn pushed, into the repository's default branch. The pull request is made with this machine's signed-in gh only after you look at its title, description and branches and confirm. With --auth off, anyone who can reach this server (tailnet peers, local processes on this machine, enabled host MCP servers) can create a pull request under your GitHub account. Off: no pull request is made.",
     "note.pr_created": "Opened pull request #{number} on {repo} ({head} → {base}).",
+    // (Stage 9.9s) GitHub's branch is not the commit piayn pushed (409 pr_head_moved {branch, sha7})
+    "prCreate.err.head_moved": "GitHub's {branch} has commits piayn did not push (now {sha7}). Push again, then check again.",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

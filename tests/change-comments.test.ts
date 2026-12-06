@@ -7,6 +7,7 @@
 // STUB server (PIAYN_STUB=1) on 127.0.0.1, a temp PIAYN_HOME. Run: bun run t tests/change-comments.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { addComment, editComment } from "../src/change-comments.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
@@ -142,6 +143,60 @@ describe("/api/sessions/<id>/comments", () => {
     expect(items[0].id).toBe(2);
     expect(items.some((x: any) => x.id === 150)).toBe(true);
   }, 60_000);
+
+  test("SR2 S4: a quote takes tabs and CR, no other control character (C0, DEL, C1), no bidi or zero-width character", async () => {
+    const id = await newSession(c);
+    for (const q of ["esc \u001b[31m", "del \u007f", "c1 \u0085", "bidi \u202e", "iso \u2066x\u2069", "lrm \u200e", "alm \u061c", "zw \u200b", "zwj \u200d", "wj \u2060", "bom \ufeff"]) {
+      const r = await add(id, { quote: q });
+      expect([JSON.stringify(q), r.status, r.j.code]).toEqual([JSON.stringify(q), 400, "bad_comment"]);
+    }
+    const ok = await add(id, { quote: "\tcrlf line\r" });
+    expect([ok.status, ok.j.item?.quote]).toEqual([201, "\tcrlf line\r"]);
+  }, 30_000);
+
+  test("SR2 S3: the document is 1 MiB at most (413 comments_too_large {max}); an edit that would pass it too", async () => {
+    const id = await newSession(c);
+    // each about 28 KB as stored: two 4096-character paths, a 1000 code point quote and a 4000 code point text of 4-byte characters
+    const big = { path: "p".repeat(4096), from: "f".repeat(4096), quote: "😀".repeat(1000), text: "😀".repeat(4000) };
+    let made = 0, last: any;
+    for (let i = 0; i < 60; i++) { last = await add(id, { ...big, line: i + 1 }); if (last.status !== 201) break; made++; }
+    expect([last.status, last.j.code, last.j.params]).toEqual([413, "comments_too_large", { max: 1024 * 1024 }]);
+    expect(made).toBeGreaterThan(30);
+    expect(made).toBeLessThan(40);
+    expect((await list(id)).items.length).toBe(made);
+    // the pure edit: past the cap refused, nothing changed
+    const doc: any = { items: [], next: 1, rev: 0 };
+    addComment(doc, { path: "a", side: "new", line: 1, quote: "", text: "x" }, 1);
+    addComment(doc, { path: "b", side: "new", line: 1, quote: "", text: "y".repeat(1024 * 1024 - 400) }, 1);
+    expect(editComment(doc, 1, "z".repeat(500), 2)).toMatchObject({ status: 413, code: "comments_too_large" });
+    expect([doc.items[0].text, doc.rev]).toEqual(["x", 2]);
+    expect(editComment(doc, 1, "z", 2)).toMatchObject({ rev: 3 });
+  }, 60_000);
+
+  test("SR2 O6: edit and delete take the rev they saw (body rev, ?rev=): another one is 409 comment_stale {rev}; none: as before", async () => {
+    const id = await newSession(c);
+    await add(id);
+    await add(id, { line: 2 });
+    const stale = await c.post(at(id, "1"), { text: "mine", rev: 1 });
+    expect([stale.status, stale.j.code, stale.j.params]).toEqual([409, "comment_stale", { rev: 2 }]);
+    expect((await list(id)).items[0].text).toBe("check both fields with refine");
+    const ok = await c.post(at(id, "1"), { text: "mine", rev: 2 });
+    expect([ok.status, ok.j.rev]).toEqual([200, 3]);
+    for (const rev of ["2", -1, 1.5]) expect((await c.post(at(id, "1"), { text: "x", rev })).j.code).toBe("bad_comment");
+    const del = await c.del(`${at(id, "2")}?rev=2`);
+    expect([del.status, del.j.code, del.j.params]).toEqual([409, "comment_stale", { rev: 3 }]);
+    expect((await c.del(`${at(id, "2")}?rev=x`)).j.code).toBe("bad_comment");
+    // the page's form: a JSON body {rev} (it wins over ?rev=)
+    const delBody = (rev: unknown) => c.call(at(id, "2"), { method: "DELETE", headers: { origin: s.base, "content-type": "application/json" }, body: JSON.stringify({ rev }) });
+    const bodyStale = await delBody(1);
+    expect([bodyStale.status, bodyStale.j.code]).toEqual([409, "comment_stale"]);
+    expect((await delBody("3")).j.code).toBe("bad_comment");
+    expect((await delBody(3)).j).toEqual({ ok: true, rev: 4 });
+    // ?rev= that matches: on to the delete (no such comment)
+    expect((await c.del(`${at(id, "9")}?rev=4`)).j.code).toBe("comment_gone");
+    // no rev: as before (the last one wins)
+    expect((await c.post(at(id, "1"), { text: "again" })).status).toBe(200);
+  }, 30_000);
 
   test("a working session takes comments too (no git, no session lock)", async () => {
     const id = await newSession(c);

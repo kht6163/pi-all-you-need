@@ -123,4 +123,20 @@ describe.skipIf(!hasGit)("PR create over HTTP (fake gh)", () => {
     expect((await c.get(`/api/sessions/${id}/pr`)).j).toMatchObject({ pushed: { sha }, ahead: true });
     expect(await pr(id, { action: "preview" })).toMatchObject({ status: 409, j: { code: "pr_push_first" } });
   }, 40_000);
+
+  test("SR2 S2: GitHub's branch moved after the preview (gh's read of its tip): 409 pr_head_moved, nothing written", async () => {
+    const id = await mk();
+    const now = hostGit(repo, ["rev-parse", "HEAD"]);
+    record([{ name: "feat-x", sha: now, at: 78 }]);
+    fake("prlist", "[]");
+    fake("pull-sha", now);
+    const pv = await pr(id, { action: "preview", title: "Moved" });
+    expect(pv.status).toBe(200);
+    expect(calls().map(([, a]) => a.join(" "))).toContain("api repos/o/n/git/ref/heads/feat-x");
+    fake("ref-o__n", { ref: "refs/heads/feat-x", object: { sha: "f".repeat(40), type: "commit" } });
+    const before = stdins().length;
+    expect(await pr(id, { action: "create", token: pv.j.preview.token, expect: pv.j.preview.hash })).toMatchObject({ status: 409, j: { code: "pr_head_moved", params: { branch: "feat-x", sha7: "fffffff" } } });
+    expect(stdins().length).toBe(before);
+    fake("ref-o__n", null);
+  }, 40_000);
 });

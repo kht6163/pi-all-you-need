@@ -9,10 +9,13 @@
  *   {action: "sent", ids: [1-200 ids], requestId (1-100 characters)} -> 200 {rev, marked} (the page's message went
  *   first: POST /messages with that request id; a sent one stays as it was — idempotent; unknown ids are skipped);
  *   {action: "clear", which: "sent" | "all"} -> 200 {rev, removed}.
- * - POST /api/sessions/<id>/comments/<cid> {text} -> 200 {item, rev}; DELETE /api/sessions/<id>/comments/<cid> -> 200 {ok, rev}.
+ * - POST /api/sessions/<id>/comments/<cid> {text, rev?} -> 200 {item, rev}; DELETE /api/sessions/<id>/comments/<cid>
+ *   [{rev?} or ?rev=N] -> 200 {ok, rev}. (Stage 9.9s, SR2 O6) rev: the document's rev the page saw — another one: 409 comment_stale {rev}
+ *   (changed elsewhere: read again); absent: no precondition (the last one wins, as before).
  * - Refusals {error, code, params?}: 400 bad_comment (and smallJson's bad_json_body), 404 comment_gone, 409
  *   comment_masked (a path, from or text the display mask changes: never kept — the quote is kept masked as it was
- *   shown), comment_sent (a sent one is not edited), comments_full {max: 100}; 413 past 32 KiB.
+ *   shown), comment_sent (a sent one is not edited), comments_full {max: 100}, comment_stale {rev}; 413 past 32 KiB (no
+ *   code), 413 comments_too_large {max} (SR2 S3: the document's items past 1 MiB of JSON, an add or an edit).
  * - State (order 76, hub): {changeComments: {unsent, sent, rev}} while the session has comments; every change
  *   refreshState(id, "changeComments") — another device reads the list again (GET) when rev moved.
  * Nothing here imports src/server.ts.
@@ -32,6 +35,8 @@ export type ChangeCommentRouteDeps = {
 /** The most a request body may be: a 4000 code point text (up to 16 KB of UTF-8), a 1000 code point quote, two 4096 character paths. */
 export const COMMENTS_BODY_MAX = 32 * 1024;
 const CID = /^[1-9]\d{0,15}$/;
+/** (SR2 O6) A rev as the page sends it: absent, or a whole number 0 or more; else false (400). */
+const revIn = (v: unknown): number | undefined | false => (v === undefined ? undefined : Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : false);
 
 const isRefusal = (r: unknown): r is CommentRefusal => !!r && typeof r === "object" && typeof (r as any).code === "string" && typeof (r as any).status === "number";
 const masked = (v: unknown) => typeof v === "string" && maskAll(v) !== v;
@@ -62,7 +67,15 @@ export function registerChangeCommentRoutes({ sessionRoute, json, log, agent, re
       }
       if (req.method === "DELETE") {
         if (sub === undefined) return undefined;
-        return await change(conv, id, (doc) => deleteComment(doc, Number(sub)));
+        // the rev the page saw: a JSON body {rev} (none: {}) or ?rev=N
+        const { body, error } = await smallJson(COMMENTS_BODY_MAX);
+        if (error) return error;
+        if (!isJsonObject(body)) return bad("a JSON object is required");
+        const q = new URL(req.url).searchParams.get("rev");
+        if (q !== null && !/^\d{1,15}$/.test(q)) return bad("rev is a whole number, 0 or more");
+        const rev = revIn(body.rev !== undefined ? body.rev : q === null ? undefined : Number(q));
+        if (rev === false) return bad("rev is a whole number, 0 or more");
+        return await change(conv, id, (doc) => deleteComment(doc, Number(sub), rev));
       }
       if (req.method !== "POST") return undefined;
       if (len > COMMENTS_BODY_MAX) return json(413, { error: "request too large" });
@@ -73,7 +86,9 @@ export function registerChangeCommentRoutes({ sessionRoute, json, log, agent, re
         const text = normalizeCommentText(body.text);
         if (typeof text !== "string") return refuse(text);
         if (masked(text)) return maskedRefusal();
-        return await change(conv, id, (doc, now) => editComment(doc, Number(sub), text, now));
+        const rev = revIn(body.rev);
+        if (rev === false) return bad("rev is a whole number, 0 or more");
+        return await change(conv, id, (doc, now) => editComment(doc, Number(sub), text, now, rev));
       }
       if (body.action === "add") {
         const input = checkCommentInput(body);

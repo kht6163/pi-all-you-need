@@ -89,16 +89,18 @@ export function allowedGhWriteArgs(args: readonly string[]): boolean {
 /**
  * Whether a payload is what a comment's POST sends: a JSON object whose only key is `body`, a string that passes
  * checkCommentBody as it is (the runner is the one way to a host write: a caller that skipped the checks, or sent a
- * body they would change, is refused here too).
+ * body they would change, is refused here too). Its value: what gh gets on stdin — the object checked, as JSON.stringify
+ * writes it (Stage 9.9s, the security review SR2 S1: never the text as sent, whose key written twice another parser could
+ * read as its first value), else undefined.
  */
-function commentPayload(payload: unknown): boolean {
-  if (typeof payload !== "string" || !payload.isWellFormed() || Buffer.byteLength(payload, "utf8") > GH_WRITE_IN_MAX) return false;
+function commentPayload(payload: unknown): string | undefined {
+  if (typeof payload !== "string" || !payload.isWellFormed() || Buffer.byteLength(payload, "utf8") > GH_WRITE_IN_MAX) return undefined;
   try {
     const j = JSON.parse(payload);
-    if (!j || typeof j !== "object" || Array.isArray(j) || Object.keys(j).length !== 1 || typeof j.body !== "string") return false;
+    if (!j || typeof j !== "object" || Array.isArray(j) || Object.keys(j).length !== 1 || typeof j.body !== "string") return undefined;
     const c = checkCommentBody(j.body);
-    return c.ok && c.body === j.body;
-  } catch { return false; }
+    return c.ok && c.body === j.body ? JSON.stringify({ body: c.body }) : undefined;
+  } catch { return undefined; }
 }
 
 /**
@@ -106,18 +108,20 @@ function commentPayload(payload: unknown): boolean {
  * head, base, body, draft; head and base branch names push takes (src/git-host.ts isPushBranch: no `owner:`, no `refs/`:
  * a branch of the same repository), not the same; draft a boolean; a title and a body that pass checkPrTitle and
  * checkPrBody as they are (as a comment's: a caller that skipped the checks, or sent text they would change, is refused).
+ * Its value: the object checked as JSON.stringify writes it (title, head, base, body, draft; SR2 S1), else undefined.
  */
-function pullPayload(payload: unknown): boolean {
-  if (typeof payload !== "string" || !payload.isWellFormed() || Buffer.byteLength(payload, "utf8") > GH_WRITE_IN_MAX) return false;
+function pullPayload(payload: unknown): string | undefined {
+  if (typeof payload !== "string" || !payload.isWellFormed() || Buffer.byteLength(payload, "utf8") > GH_WRITE_IN_MAX) return undefined;
   try {
     const j = JSON.parse(payload);
-    if (!j || typeof j !== "object" || Array.isArray(j)) return false;
+    if (!j || typeof j !== "object" || Array.isArray(j)) return undefined;
     const keys = Object.keys(j).sort();
-    if (keys.join(",") !== "base,body,draft,head,title") return false;
-    if (!isPushBranch(j.head) || !isPushBranch(j.base) || j.head === j.base || typeof j.draft !== "boolean") return false;
+    if (keys.join(",") !== "base,body,draft,head,title") return undefined;
+    if (!isPushBranch(j.head) || !isPushBranch(j.base) || j.head === j.base || typeof j.draft !== "boolean") return undefined;
     const t = checkPrTitle(j.title), b = checkPrBody(j.body);
-    return t.ok && t.title === j.title && b.ok && b.body === j.body;
-  } catch { return false; }
+    if (!(t.ok && t.title === j.title && b.ok && b.body === j.body)) return undefined;
+    return JSON.stringify({ title: t.title, head: j.head as string, base: j.base as string, body: b.body, draft: j.draft as boolean });
+  } catch { return undefined; }
 }
 
 /**
@@ -143,8 +147,10 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
     // before the budget and any spawn: gh's file and config (the server's checks)
     try { check(); } catch (e) { throw no(e); }
     if (!o.path) throw new GhWriteError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)", "no");
-    if (kind === "issueComment" && !commentPayload(payload)) throw new GhWriteError("failed", `refused: the payload must be {"body": text}, at most ${GH_WRITE_IN_MAX} bytes, a body that passes the comment checks`, "no");
-    if (kind === "pullCreate" && !pullPayload(payload)) throw new GhWriteError("failed", `refused: the payload must be {title, head, base, body, draft}, at most ${GH_WRITE_IN_MAX} bytes, a title and a body that pass the pull request checks`, "no");
+    // (SR2 S1) gh gets the object checked, written again — never the text as sent
+    const input = kind === "issueComment" ? commentPayload(payload) : pullPayload(payload);
+    if (input === undefined && kind === "issueComment") throw new GhWriteError("failed", `refused: the payload must be {"body": text}, at most ${GH_WRITE_IN_MAX} bytes, a body that passes the comment checks`, "no");
+    if (input === undefined) throw new GhWriteError("failed", `refused: the payload must be {title, head, base, body, draft}, at most ${GH_WRITE_IN_MAX} bytes, a title and a body that pass the pull request checks`, "no");
     const t = now();
     if (calls.full(t)) throw new GhWriteError("budget", `waiting: at most ${perHour} GitHub writes an hour`, "no");
     calls.add(t);
@@ -163,7 +169,7 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
         try { own = lstatSync(o.cwd).isDirectory(); } catch {}
         if (!own) throw new GhWriteError("failed", "refused: gh's working folder is not a folder of the server's own", "no");
         try { chmodSync(o.cwd, 0o700); } catch {}
-        try { p = Bun.spawn([o.path, ...args], { cwd: o.cwd, env, stdin: new Blob([payload]), stdout: "pipe", stderr: "pipe" }); }
+        try { p = Bun.spawn([o.path, ...args], { cwd: o.cwd, env, stdin: new Blob([input]), stdout: "pipe", stderr: "pipe" }); }
         catch (e: any) { throw new GhWriteError(e?.code === "ENOENT" ? "missing" : "failed", e?.code === "ENOENT" ? "gh is not installed for the server" : `gh could not start: ${errLine(e)}`, "no"); }
       } catch (e) { giveBack(); throw no(e); }
       // gh runs from here: a failure is "maybe" unless gh says GitHub answered 4xx (or it had no login)

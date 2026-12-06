@@ -13,6 +13,8 @@
 # `pulls`, a NUL, the JSON, a 0x1e byte; default {"number":12,"html_url":"https://github.com/O/N/pull/12","draft":<sent>,
 # "head":{"ref":<sent>,"sha":<$GH_CONFIG_DIR/fake/pull-sha or abc1234…>},"base":{"ref":<sent>}}; .fail: its content on stderr,
 # exit 1 (e.g. "HTTP 422"); .sleep: that many seconds first).
+# ref-<o>__<n> (Stage 9.9s: the read `api repos/O/N/git/ref/heads/<b>`, a branch's tip; default
+# {"ref":"refs/heads/<b>","object":{"sha":<$GH_CONFIG_DIR/fake/pull-sha or abc1234…>,"type":"commit"}}).
 # Enterprise hosts (Stage 3.4j): `api --hostname H ...` and `--repo H/o/n` are answered as on github.com, with addresses
 # on H (https://H/o/n/pull/N); `config get -h H user` answers the content of $GH_CONFIG_DIR/fake/host-H (gh's
 # "could not find key" on stderr, exit 1, when there is none: gh has no login for H).
@@ -114,6 +116,11 @@ if [ "$1" = api ] && [ "$2" = --method ] && [ "$3" = POST ] && [ "$5" = --input 
 fi
 if [ "$1" = api ]; then
   case "$2" in
+    repos/*/*/git/ref/heads/*)
+      r="${2#repos/}"; r="${r%%/git/ref/heads/*}"; b="${2#repos/*/*/git/ref/heads/}"
+      sha=abc1234def5678abc1234def5678abc1234def56
+      if [ -f "$d/pull-sha" ]; then sha="$(cat "$d/pull-sha")"; fi
+      answer "ref-${r//\//__}" "{\"ref\":\"refs/heads/$b\",\"object\":{\"sha\":\"$sha\",\"type\":\"commit\"}}" ;;
     repos/*/pulls/*/comments\?*) answer lines '[]' ;;
     repos/*/pulls/*/reviews\?*) answer reviews '[]' ;;
     repos/*/collaborators/*/permission) l="${2%/permission}"; l="${l##*/}"; answer "perm-$l" '{"permission":"read"}' ;;

@@ -545,6 +545,8 @@
     "comments.err.comment_sent": "보낸 댓글은 고칠 수 없어요",
     "comments.err.comments_full": "안 보낸 댓글이 {max}개로 가득 찼어요",
     "comments.err.comment_stale": "다른 곳에서 바뀌었어요",
+    // (Stage 9.9s) the line comments' document past its cap (413 comments_too_large)
+    "comments.err.comments_too_large": "댓글이 너무 많아요 — 몇 개를 보내거나 지운 뒤 다시 해 주세요",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "변경 사항", // SHORT
@@ -2554,6 +2556,8 @@
     "ext.pr-create.title": "변경 탭에서 PR 만들기",
     "ext.pr-create.desc": "piayn이 push한 브랜치로 github.com의 저장소 기본 브랜치에 PR을 변경 탭에서 만들 수 있어요. 제목·설명·브랜치를 보고 확인했을 때만 이 컴퓨터에 로그인된 gh로 만들어요. --auth off로 실행 중이면 이 서버에 닿는 누구나(tailnet의 다른 기기, 이 컴퓨터의 로컬 프로세스, 켜 둔 호스트 MCP 서버 포함) 당신의 GitHub 계정으로 PR을 만들 수 있어요. 끄면 PR을 만들지 않아요.",
     "note.pr_created": "{repo}에 PR #{number}을(를) 열었어요({head} → {base}).",
+    // (Stage 9.9s) GitHub's branch is not the commit piayn pushed (409 pr_head_moved {branch, sha7})
+    "prCreate.err.head_moved": "GitHub의 {branch}에 piayn이 push하지 않은 커밋이 있어요(지금 {sha7}). 다시 push한 뒤 다시 확인해 주세요.",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

@@ -522,6 +522,8 @@
     "comments.err.comment_sent": "送ったコメントは編集できません",
     "comments.err.comments_full": "送っていないコメントが上限の{max}件です",
     "comments.err.comment_stale": "ほかで変更されました",
+    // (Stage 9.9s) the line comments' document past its cap (413 comments_too_large)
+    "comments.err.comments_too_large": "コメントが大きすぎます。いくつか送信するか削除してください",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "変更", // SHORT
@@ -2531,6 +2533,8 @@
     "ext.pr-create.title": "変更タブからプルリクエスト",
     "ext.pr-create.desc": "piayn が push したブランチから、github.com のリポジトリのデフォルトブランチへのプルリクエストを変更タブで作れます。タイトル・説明・ブランチを見て確認したときだけ、このマシンにログインしている gh で作ります。--auth off で動かしていると、このサーバーに届く誰でも(tailnet の他の機器、このマシンのローカルプロセス、有効なホスト MCP サーバー)あなたの GitHub アカウントでプルリクエストを作れます。オフ: プルリクエストは作りません。",
     "note.pr_created": "{repo} にプルリクエスト #{number} を開きました({head} → {base})。",
+    // (Stage 9.9s) GitHub's branch is not the commit piayn pushed (409 pr_head_moved {branch, sha7})
+    "prCreate.err.head_moved": "GitHub の {branch} に piayn がプッシュしていないコミットがあります(現在 {sha7})。もう一度プッシュしてから確認し直してください。",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

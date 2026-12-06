@@ -12,12 +12,15 @@
  *   pushed repository on github.com (an Enterprise host: pr_host; none: pr_moved / pr_no_remote); GitHub's view (gh
  *   `api repos/R`: the name as recorded, else pr_moved; the default branch is the base and never the head:
  *   pr_default_branch; archived; push access); an open PR of that head in that repository -> {existing} (nothing made);
+ *   GitHub's tip of the branch is the pushed commit (gh `api repos/R/git/ref/heads/<b>`: else pr_head_moved, gone
+ *   pr_not_pushed — Stage 9.9s, SR2 S2);
  *   the title (given, else the session's, else the pushed commit's subject; checkPrTitle) and the body (checkPrBody: PR
  *   comment's rules, user decision 4): 422 pr_title_* / pr_body_*. Then a token (32 hex, in memory, one per session, 10
  *   minutes) and hash = sha256 of the repository's id, name, visibility, base, head, commit, title, body and draft.
  * - create: only with that token and its hash (pr_expired / pr_changed); one at a time per session (429 pr_busy); the
  *   text checked again, the push record again, GitHub's view again (another id, visibility or name: pr_moved {what}), an
- *   open PR meanwhile -> {existing}; the token spent before the write. The write's outcome: made (its answer checked: the
+ *   open PR meanwhile -> {existing}, the branch's tip again right before the write (pr_head_moved: the token kept); the
+ *   token spent before the write. The write's outcome: made (its answer checked: the
  *   number, `https://github.com/<repo>/pull/<n>`, the head and base sent, a boolean draft, the head's sha — another one
  *   than pushed: headMoved); GitHub's 4xx: 409 pr_refused; refused before GitHub was asked (budget, gh missing or signed
  *   out, gh's checks): the token back, try again; anything else (`sent: "maybe"`, an odd answer): 502 pr_unknown
@@ -185,6 +188,24 @@ export function createPrCreate(d: PrCreateDeps) {
     }
     return undefined;
   };
+  /**
+   * (Stage 9.9s, the security review SR2 S2) GitHub's tip of `head` is the commit piayn pushed (and the owner saw): else
+   * 409 pr_head_moved {branch, sha7} (another push meanwhile, by someone or something else: a PR would open on commits
+   * nobody looked at and push's checks never saw), the branch gone 409 pr_not_pushed. One read (the read runner, its
+   * budget); an odd answer is gh's failure.
+   */
+  const tipIs = async (repo: string, head: string, sha: string): Promise<void> => {
+    let j: any;
+    try { j = JSON.parse(await d.gh(ghArgs.branchHead(repo, head))); }
+    catch (e) {
+      if (e instanceof GhError && e.kind === "not_found") refuse(409, "pr_not_pushed", "the branch is not on GitHub (deleted?): push it again", { branch: maskAll(head) });
+      if (e instanceof GhError) throw e;
+      throw new GhError("failed", "gh did not answer JSON");
+    }
+    const tip = typeof j?.object?.sha === "string" ? j.object.sha : "";
+    if (j?.ref !== `refs/heads/${head}` || !OID.test(tip)) throw new GhError("failed", "gh's answer about the branch names no commit of it");
+    if (tip !== sha) refuse(409, "pr_head_moved", "GitHub's branch has commits piayn did not push: push again, then look again", { branch: maskAll(head), sha7: tip.slice(0, 7) });
+  };
   /** GitHub's view of the base repository, checked as a preview needs it. */
   const viewOf = async (repo: string, head: string): Promise<RepoInfo> => {
     const info = await repoInfo(repo);
@@ -231,6 +252,7 @@ export function createPrCreate(d: PrCreateDeps) {
     try {
       view = await viewOf(rec!.repo, branch);
       existing = await openPr(view.name, branch);
+      if (!existing) await tipIs(view.name, branch, sha);
     } catch (e) {
       const r = ghRefusal(e);
       if (r.code === "pr_gh_failed" && !(e instanceof PrCreateRefused)) d.log(`session ${sid}: pull request preview: ${why(e)}`);
@@ -240,7 +262,8 @@ export function createPrCreate(d: PrCreateDeps) {
     let title = body.title as string | undefined;
     if (title === undefined) {
       title = s.title.replace(/\s+/g, " ").trim();
-      if (!title) title = (await line(s, ["log", "-1", "--format=%s", sha])).out;
+      // (SR2 O4) never a signature check: log.showSignature would start the repository's gpg.program
+      if (!title) title = (await line(s, ["log", "-1", "--no-show-signature", "--format=%s", sha])).out;
     }
     const t = checkPrTitle(title);
     if (!t.ok) throw textRefusal(t);
@@ -287,6 +310,8 @@ export function createPrCreate(d: PrCreateDeps) {
         if (info.private !== p!.private) refuse(409, "pr_moved", `the repository became ${info.private ? "private" : "public"} since you looked`, { what: "visibility" });
         if (info.defaultBranch !== p!.base) refuse(409, "pr_changed", "the repository's default branch changed since you looked: look again");
         existing = await openPr(p!.repo, p!.head);
+        // (SR2 S2) the last read before the write: GitHub's branch is still the commit approved
+        if (!existing) await tipIs(p!.repo, p!.head, p!.sha);
       } catch (e) {
         const r = ghRefusal(e);
         d.log(`session ${sid}: pull request on ${at}) not made (${r.code}${r.code === "pr_gh_failed" && !(e instanceof PrCreateRefused) ? `: ${why(e)}` : ""}; peer ${peer})`);
@@ -309,7 +334,11 @@ export function createPrCreate(d: PrCreateDeps) {
             refuse(409, "pr_refused", "GitHub refused the pull request (it may exist already, or the branches have nothing to merge)");
           }
           // not sent, GitHub not asked: the preview back (the owner may try again)
-          if (!previews.has(sid)) previews.set(sid, p!);
+          if (!previews.has(sid)) {
+            // (SR2 O5) as a new one: PR_PREVIEWS_MAX in all, the oldest goes
+            while (previews.size >= PR_PREVIEWS_MAX) previews.delete(previews.keys().next().value!);
+            previews.set(sid, p!);
+          }
           const r = ghRefusal(e);
           d.log(`session ${sid}: pull request on ${at}) not made (${r.code}${r.code === "pr_gh_failed" ? `: ${why(e)}` : ""}; peer ${peer})`);
           throw r;
