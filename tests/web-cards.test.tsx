@@ -95,6 +95,16 @@ describe("the work chip", () => {
     expect(wrap.hidden).toBe(true); // (no session)
   });
 
+  test("the progress part is one bar n/m (Stage 9.8f, D463): an SVG track and its fill by attributes, no icon, the count beside it", () => {
+    W.I18N.setLocale("en", { persist: false });
+    host("goal-chip", WorkChip);
+    const bar = () => { const b = q("#progress-chip-prog .prog-bar"); return b ? [b.tagName.toLowerCase(), b.getAttribute("aria-hidden"), b.querySelector(".prog-bar-fill")!.getAttribute("width"), b.querySelector(".prog-bar-track")!.getAttribute("width"), q("#progress-chip-prog").querySelectorAll("svg.i").length, q("#progress-chip-count").textContent] : null; };
+    set({ progress: { done: 3, total: 8, now: "c", source: "answer", steps: [] } });
+    expect(bar()).toEqual(["svg", "true", "9", "24", 0, "3/8"]);
+    set({ progress: { done: 8, total: 8, now: "", source: "answer", steps: [] } });
+    expect(bar()).toEqual(["svg", "true", "24", "24", 0, "8/8"]);
+  });
+
   test("the popover: the steps and where they come from, Hide, the goal's part by case; Esc closes it back to the chip; Back too", async () => {
     W.I18N.setLocale("en", { persist: false });
     host("goal-chip", WorkChip);

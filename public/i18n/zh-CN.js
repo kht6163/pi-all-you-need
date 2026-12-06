@@ -2110,6 +2110,8 @@
     "meter.billedPart": "其中一部分是服务商报告的实际计费",
     "meter.cacheHit": "缓存命中 {pct}（缓存读取 / 全部输入 token）",
     "meter.clickDetail": "点击查看上下文里有什么",
+    "meter.soon": "快满了",
+    "meter.full": "已满",
 
     // ---- model-picker
     // model picker (composer chip)

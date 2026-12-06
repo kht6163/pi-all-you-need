@@ -2132,6 +2132,8 @@
     "meter.billedPart": "일부는 프로바이더가 알려 준 청구 금액이에요",
     "meter.cacheHit": "캐시 적중 {pct} (전체 입력 토큰 중 캐시 읽기)",
     "meter.clickDetail": "클릭하면 컨텍스트에 무엇이 들어 있는지 볼 수 있어요",
+    "meter.soon": "곧 참",
+    "meter.full": "가득",
 
     // ---- model-picker
     // model picker (composer chip)

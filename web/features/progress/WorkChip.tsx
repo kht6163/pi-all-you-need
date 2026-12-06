@@ -94,6 +94,17 @@ function Pop({ p, w, busy, run, close }: { p: any; w: any; busy: boolean; run: (
   );
 }
 
+/** (Stage 9.8f, D463) The progress part's one bar n/m: a track and its fill, widths as SVG attributes (no style). */
+function ProgBar({ done, total }: { done: number; total: number }): ReactNode {
+  const W = 24, fill = total > 0 ? Math.round((Math.min(done, total) / total) * W) : 0;
+  return (
+    <svg className="prog-bar" viewBox={`0 0 ${W} 4`} aria-hidden="true">
+      <rect className="prog-bar-track" width={W} height="4" rx="2" />
+      <rect className="prog-bar-fill" width={fill} height="4" rx="2" />
+    </svg>
+  );
+}
+
 export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
   const t = useT();
   const sid = useStore(stores().session, (s) => s.sid), state = useStore(stores().session, (s) => s.state);
@@ -136,7 +147,7 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
         data-state={w && p ? (!p.now ? "done" : p.nowBlocked ? "blocked" : "open") : undefined} title={label} aria-label={label}
         onClick={() => { if (open) { close(true); return; } if (!w) return; page.closeOverlays("open:menu"); progUi.setState({ open: true }); }}>
         <span id="progress-chip-prog" className="progress-chip-prog" hidden={!(w && p)}>
-          <Icon name="list-checks" /><span id="progress-chip-count" className="progress-chip-count">{count}</span>
+          <ProgBar done={w && p ? p.done : 0} total={w && p ? p.total : 0} /><span id="progress-chip-count" className="progress-chip-count">{count}</span>
           <span id="progress-chip-now" className="progress-chip-now" hidden={!!(w && (w.goal || w.end))}>{now}</span>
         </span>
         <span id="progress-chip-goal" className="progress-chip-goal" hidden={!g} data-goal={g || undefined}>

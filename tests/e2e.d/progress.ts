@@ -25,6 +25,8 @@ export default [
       await submit(page, "Plan:\n- [x] a\n- [ ] b\n- [~] c");
       await page.until(`!__piayn.busy && !__piayn.sending && !${WRAP}.hidden && !${PROG}.hidden && ${GOAL}.hidden && ${ROW_MARK(sid)}`, "the chip and the row mark");
       expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
+      // (Stage 9.8f, D463) the progress part is one bar: its fill a third of the track, drawn
+      expect(await page.eval<number[]>(`["track", "fill"].map((k) => Math.round(document.querySelector("#progress-chip-prog .prog-bar-" + k).getBoundingClientRect().width))`)).toEqual([24, 8]);
       expect(await page.eval<string>(`document.getElementById("progress-chip-now").textContent`)).toBe(await tr(page, "progress.now", { step: "b" }));
       expect(await page.eval<string>(`${ROW_MARK(sid)}.textContent`)).toBe("1/3");
       // the popover: three steps with their states, the focus on Hide; Esc closes it, the focus back on the chip

@@ -2110,6 +2110,8 @@
     "meter.billedPart": "Part of it is the cost the provider billed",
     "meter.cacheHit": "Cache hit {pct} (cache reads / all input tokens)",
     "meter.clickDetail": "Click to see what fills the context",
+    "meter.soon": "soon full",
+    "meter.full": "full",
 
     // ---- model-picker
     // model picker (composer chip)

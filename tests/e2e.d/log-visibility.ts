@@ -47,7 +47,7 @@ const PARTS = `(() => { const log = document.getElementById("log"), lr = log.get
   return { same: JSON.stringify(plain) === JSON.stringify(drawn), items: plain.length, parts: plain.reduce((n, p) => n + p.length - 3, 0), plainCv, drawnCv }; })()`;
 /** Where `key`'s item is against the log's middle (px; 0: centered). */
 const OFF_CENTER = (key: string) => `(() => { const l = document.getElementById("log").getBoundingClientRect(), n = document.querySelector('#col > [data-key="${key}"]').getBoundingClientRect();
-  return Math.round((n.top + n.height / 2) - (l.top + l.height / 2)); })()`;
+  return Math.round((n.top + n.height / 2) - (l.top + l.height / 2)) + 0; })()`; // (+ 0: a -0 does not come back by value — CDP gives undefined; Stage 9.8f)
 
 export default [
   {

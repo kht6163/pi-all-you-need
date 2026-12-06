@@ -2,8 +2,8 @@
    (Notion design system page; context: glass 3, desktop; the phone block below for widths under 600 px): warm graphite ink
    primitives -> semantic names -> component sizes. No accent colour: colour is for states only (--attn = a question
    waiting, --danger = failed or deleting, --success = added) and the project dots. Glass tokens come with glass.css.
-   One value kept from before: --col stays 768px (tokens.json 720) until find's landing in a content-visibility log is
-   fixed — at 720 the e2e log-visibility find step lands 4+ px off the middle (9.8a record).
+   --col is tokens.json's 720px since Stage 9.8f (9.8a kept 768: the e2e log-visibility find step's off-centre measure
+   came back as -0, which CDP does not return by value — a test bug, not find's landing).
    Dark is the default theme (index.html sets data-theme="dark"; theme.js applies a saved choice before first paint). */
 :root{
   color-scheme: light;
@@ -17,7 +17,7 @@
   --surface:var(--ink-3); --surface-2:var(--ink-4); --border-strong:var(--ink-8); --fg:var(--ink-12);
   --fg-muted:var(--ink-11); --fg-subtle:var(--ink-10); --primary:var(--ink-12); --ring:var(--ink-12);
   --attn:var(--amber-11); --danger:var(--red-11); --success:var(--green-11); --find-bg:var(--active);
-  --find-current-bg:var(--fg); --find-current-fg:var(--bg); --sb-w:248px; --col:768px;
+  --find-current-bg:var(--fg); --find-current-fg:var(--bg); --sb-w:248px; --col:720px;
   --panel-w:320px; --row-h:28px; --r-menu:18px; --r-composer:26px;
   --top-h:44px; --control-h:28px; --send:32px;
   --hover:oklch(0 0 0 / .04); --active:oklch(0 0 0 / .065); --border:oklch(0 0 0 / .09); --primary-fg:oklch(.99 0 0);

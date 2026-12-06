@@ -12,6 +12,13 @@
 .progress-chip-goal[data-goal=checking], .progress-chip-goal[data-goal=met]{ color:var(--fg); }
 .progress-chip-goal[data-goal=gave_up]{ color:var(--danger); }
 .progress-chip-count{ flex:none; font-variant-numeric:tabular-nums; }
+/* (Stage 9.8f, D463) the progress part's one bar n/m (the design system's Progress: a track and its fill, no colour) */
+.prog-bar{ display:block; flex:none; width:24px; height:4px; }
+.prog-bar-track{ fill:var(--active); }
+.prog-bar-fill{ fill:var(--fg-muted); }
+.progress-chip[data-state=done] .prog-bar-fill{ fill:var(--fg); }
+.progress-chip[data-state=blocked] .prog-bar-fill{ fill:var(--danger); }
+@media (forced-colors: active){ .prog-bar-track{ fill:GrayText; } .prog-bar-fill{ fill:CanvasText; } }
 .progress-chip-now{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .progress-chip-count + .progress-chip-now::before{ content:"\00B7"; margin-right:4px; color:var(--fg-subtle); }
 .progress-chip[data-state=done]{ color:var(--fg); }

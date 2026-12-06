@@ -237,12 +237,26 @@ describe("web/features/ctx", () => {
     expect(page.posts[1]!.body).toEqual({});
   });
 
+  test("ring: pct → dasharray, warn = the word meter.soon, full = meter.full (Stage 9.8f, D463: an SVG arc, no CSSOM width)", async () => {
+    const ring = () => {
+      const fill = $("meter-fill"), word = $("meter-word");
+      return [fill.tagName.toLowerCase(), fill.getAttribute("pathLength"), fill.getAttribute("stroke-dasharray"), fill.getAttribute("style"), $("meter").dataset.level, word ? word.hidden : "none", word ? word.textContent : "none"];
+    };
+    await session({ state: { items: [], usage: USAGE } }); // 52%: no level, no word
+    expect(ring()).toEqual(["circle", "100", "52 100", null, "", true, ""]);
+    await session({ state: { items: [], usage: { ...USAGE, context: 150_000 } } }); // past the background compaction: soon full, in a word (no amber)
+    expect(ring()).toEqual(["circle", "100", "75 100", null, "warn", false, tt("meter.soon")]);
+    await session({ state: { items: [], usage: { ...USAGE, context: 183_616 } } }); // past the blocking one: full
+    expect(ring()).toEqual(["circle", "100", "92 100", null, "high", false, tt("meter.full")]);
+    expect([tt("meter.soon") !== "meter.soon", tt("meter.full") !== "meter.full"]).toEqual([true, true]);
+  });
+
   test("the meter: hidden with no session or state; the totals, the bar, the level and the tooltip", async () => {
     expect($("meter").hidden).toBe(true);
     await session({ state: { items: [], usage: { ...USAGE, context: 183_616 } } });
     const v = g.PiaynLib.meterView({ ...USAGE, context: 183_616 });
-    expect([$("meter").hidden, $("meter-tokens").textContent, $("meter-ctx").hidden, $("meter-pct").textContent, $("meter-fill").style.width, $("meter").dataset.level, $("meter").title])
-      .toEqual([false, v.text, false, v.pctText, `${v.pct}%`, "high", `${v.title}\n${tt("meter.clickDetail")}`]);
+    expect([$("meter").hidden, $("meter-tokens").textContent, $("meter-ctx").hidden, $("meter-pct").textContent, $("meter-fill").getAttribute("stroke-dasharray"), $("meter").dataset.level, $("meter").title])
+      .toEqual([false, v.text, false, v.pctText, `${v.pct} 100`, "high", `${v.title}\n${tt("meter.clickDetail")}`]);
     await session({ state: { items: [], usage: { ...USAGE, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 } } });
     expect([$("meter").hidden, $("meter-ctx").hidden]).toEqual([false, true]);
     await session({ sid: null, state: null });
