@@ -28,11 +28,13 @@ const pushIsSub = (): boolean => { const s = page.lastState(); return !!(s && (s
 /** Whether the session menu of `s` has Push: the open session's, not a subagent's, while the switch is on. */
 export const pushMenuShown = (s: { id?: string } | null | undefined): boolean => !!s && s.id === cur() && sw.on === true && !pushIsSub();
 
+/** What an opener asks of the dialog (Stage 9.9f): onPushed runs once its push has landed (PR create goes on from there). */
+export type PushOpts = { onPushed?: (done: { repo: string; branch: string; sha: string }) => void };
 /** Opens the dialog for the open session (`remote`: "/push upstream"'s); its steps load with it the first time. */
-export function openPush(remote = ""): void {
+export function openPush(remote = "", opts: PushOpts = {}): void {
   const sid = cur();
   if (!sid || push.getState().open) return;
-  void chunk(import("./dialog.ts")).then((m) => m.openPush(sid, remote, takePushOn));
+  void chunk(import("./dialog.ts")).then((m) => m.openPush(sid, remote, takePushOn, opts));
 }
 
 /**

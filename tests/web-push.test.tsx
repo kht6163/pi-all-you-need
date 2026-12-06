@@ -237,6 +237,27 @@ describe("Stage 8.3g: push (React)", () => {
     expect([posts().filter((b) => b.action === "cancel").length, document.activeElement?.id, page.layers]).toEqual([0, "opener", []]);
   });
 
+  test("Stage 9.9f: onPushed after done — an opener's (PR create's) hook runs once, with what landed; a refused push or a close does not run it", async () => {
+    const got: unknown[] = [];
+    const q = [ready({ needs: { acks: [], retype: "" }, warnings: [] })];
+    answer = (c) => (c.method === "GET" ? { enabled: true } : c.body.action === "push" ? { ok: true, pushed: { repo: "acme/api", branch: "release/login", sha: H, newBranch: true, compareUrl: "" } } : c.body.action === "cancel" ? { ok: true } : q.shift());
+    opener.focus();
+    await act(async () => { P.openPush("", { onPushed: (d) => got.push(d) }); });
+    await waitFor(() => expect(phase()).toBe("ready"));
+    expect(got).toEqual([]);
+    await act(async () => { fireEvent.click(actBtn("push")!); });
+    await waitFor(() => expect(phase()).toBe("done"));
+    expect(got).toEqual([{ repo: "acme/api", branch: "release/login", sha: H, sha7: H.slice(0, 7), newBranch: true, compareUrl: "" }]);
+    await close();
+    // closed before its push: nothing
+    const got2: unknown[] = [];
+    q.push(ready({ needs: { acks: [], retype: "" }, warnings: [] }));
+    await act(async () => { P.openPush("", { onPushed: (d) => got2.push(d) }); });
+    await waitFor(() => expect(phase()).toBe("ready"));
+    await close();
+    expect(got2).toEqual([]);
+  });
+
   test("a preview let go of is cancelled on the server: closed, another remote (awaited, before the new one), Check again, an answer not read, the switch turned off; a check under way is aborted", async () => {
     await open([ready({ needs: { acks: [] }, warnings: [] }), ready({ remote: "upstream", needs: { acks: [] }, warnings: [] })]);
     await waitFor(() => expect(phase()).toBe("ready"));

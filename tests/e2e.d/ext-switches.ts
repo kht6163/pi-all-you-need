@@ -83,7 +83,7 @@ export default [
     },
   },
   {
-    name: "ext switches (Stage 5.6k): GitHub's three switches on one card, each saved on its own; openExtension lands on its block; 390 px",
+    name: "ext switches (Stage 5.6k): GitHub's four switches on one card, each saved on its own; openExtension lands on its block; 390 px",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
@@ -92,13 +92,13 @@ export default [
       const group = `document.querySelector('#se-list [data-ext-group="github"]')`;
       const block = (id: string) => `${group}.querySelector('.se-sub[data-ext="${id}"]')`;
       try {
-        expect([...(await server())].filter(([id]) => ["pr-watch", "push", "pr-comment"].includes(id))).toEqual([["pr-watch", false], ["push", false], ["pr-comment", false]]);
+        expect([...(await server())].filter(([id]) => ["pr-create", "pr-watch", "push", "pr-comment"].includes(id))).toEqual([["pr-create", false], ["pr-watch", false], ["push", false], ["pr-comment", false]]); // (Stage 9.9f: pr-create 34 first)
         await page.eval(`__piayn.openSettings("extensions")`);
         await page.until(`!!${group}`, "the GitHub card");
-        // one card, its title, the three blocks in the server's order (each its own title, description and Off / On); no card of their own
+        // one card, its title, the four blocks in the server's order (each its own title, description and Off / On); no card of their own
         expect(await page.eval(`[${group}.querySelector("h3").textContent, [...${group}.querySelectorAll(".se-sub")].map((s) => [s.dataset.ext, s.querySelector("h4").textContent, s.querySelectorAll('[role="radio"]').length, s.querySelector(".field-hint").textContent.length > 0]),
-          document.querySelectorAll('#se-list section[data-ext="push"], #se-list section[data-ext="pr-watch"], #se-list section[data-ext="pr-comment"]').length]`))
-          .toEqual([await tr(page, "ext.group.github.title"), await Promise.all(["pr-watch", "push", "pr-comment"].map(async (id) => [id, await tr(page, `ext.${id}.title`), 2, true])), 0]);
+          document.querySelectorAll('#se-list section[data-ext="push"], #se-list section[data-ext="pr-watch"], #se-list section[data-ext="pr-comment"], #se-list section[data-ext="pr-create"]').length]`))
+          .toEqual([await tr(page, "ext.group.github.title"), await Promise.all(["pr-create", "pr-watch", "push", "pr-comment"].map(async (id) => [id, await tr(page, `ext.${id}.title`), 2, true])), 0]);
         // push On: push alone saved, the focus on push's chosen option after the render
         await page.eval(`(() => { const b = ${block("push")}.querySelector('[data-ext-opt="on"]'); b.focus(); b.click(); })()`); // (focused, as a tap leaves it)
         await page.until(`!PiaynBridge.provided.extensions.getState().busy && ${block("push")}.querySelector('[data-ext-opt="on"]').getAttribute("aria-checked") === "true"`, "push on");

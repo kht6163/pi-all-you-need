@@ -6,7 +6,7 @@
 // tests/e2e.test.ts switches one in a real page and sends it an event and a stream open.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { headSource, cssSource, htmlSource, isDictionary, loadLib, missingFrom, missingKeys, publicSource, uiSources, withLocale } from "./helpers/source.ts";
@@ -79,6 +79,7 @@ describe("Settings > Extensions: a group's card (GitHub)", () => {
   const row = (id: string, on = false) => ({ id, on, default: false, set: false, title: `T ${id}`, desc: `D ${id}` });
   test("extensionGroups: the members on one entry where the first stands, in the server's order (also apart, or one alone)", () => {
     for (const f of ["pr-watch", "push", "pr-comment"]) expect(publicSource(`lib.d/${f}.js`)).toContain(`  registerExtensionGroup("github", "${f}");`); // (Stage 8.8v: its register())
+    expect(readFileSync(join(ROOT, "web/features/pr-create/index.ts"), "utf8")).toContain(`registerExtensionGroup("github", "pr-create");`); // (Stage 9.9f: in the feature's first lines)
     const ids = (out: any[]) => out.map((g) => (g.group ? `${g.group}[${g.rows.map((r: any) => r.id).join(",")}]` : g.row.id));
     expect(ids(UI.extensionGroups([row("memory"), row("webhooks"), row("pr-watch"), row("push"), row("pr-comment"), row("subagents")])))
       .toEqual(["memory", "webhooks", "github[pr-watch,push,pr-comment]", "subagents"]);

@@ -17,6 +17,8 @@ export type Phase = "loading" | "off" | "refused" | "checking" | "target" | "rea
 export type Dlg = {
   sid: string; remote: string; phase: Phase; preview: any; typed: string; acks: Set<string>; ctl: AbortController | null;
   err: { code?: string; message?: string; params?: Record<string, unknown> } | null; done: any; refused: string;
+  /** (Stage 9.9f) The opener's: once the push has landed (the dialog still open). */
+  onPushed?: (done: { repo: string; branch: string; sha: string }) => void;
 };
 /** The dialog while it shows. */
 export let dlg: Dlg | null = null;
@@ -109,6 +111,7 @@ async function pshPush(): Promise<void> {
   }
   pshFocus();
   draw();
+  if (d.phase === "done" && d.onPushed) { const f = d.onPushed; d.onPushed = undefined; try { f(d.done); } catch (e) { console.error(e); } }
 }
 /** The typed text (the target's or the branch's) and the warnings' checks: Push / Continue follow. */
 export function pshType(v: string): void { if (dlg) { dlg.typed = v; draw(); } }
@@ -153,13 +156,13 @@ async function pshStart(): Promise<void> {
 let switchSeen: ((on: boolean) => void) | undefined;
 
 /** Opens the dialog for session `sid` (`remote`: "/push upstream"'s); `seen`: the switch as an answer says it. */
-export function openPush(sid: string, remote: string, seen: (on: boolean) => void): void {
+export function openPush(sid: string, remote: string, seen: (on: boolean) => void, opts: { onPushed?: Dlg["onPushed"] } = {}): void {
   if (dlg || push.getState().open || !sid) return;
   switchSeen = seen;
   // (the sheet first: its opening closes the page's open:overlay overlays, this one's close among them, which must find
   // no dialog yet)
   if (!openSheet(push, { rev: push.getState().rev + 1, phase: "loading" })) return;
-  dlg = { sid, remote: remote || "", phase: "loading", preview: null, typed: "", acks: new Set(), ctl: null, err: null, done: null, refused: "" };
+  dlg = { sid, remote: remote || "", phase: "loading", preview: null, typed: "", acks: new Set(), ctl: null, err: null, done: null, refused: "", onPushed: opts.onPushed };
   draw();
   void pshStart();
 }

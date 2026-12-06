@@ -59,6 +59,7 @@ import { install as peek } from "./peek";
 import { install as pipFirst } from "./pip-first";
 import { install as pip } from "./pip";
 import { install as prComment } from "./pr-comment";
+import { install as prCreate } from "./pr-create";
 import { install as prWatch } from "./pr-watch";
 import { install as priority } from "./priority";
 import { install as progress } from "./progress";
@@ -141,6 +142,7 @@ const FEATURES: ((root: any) => void)[] = [
   pipFirst,
   pip,
   prComment,
+  prCreate,
   prWatch,
   priority,
   progress,

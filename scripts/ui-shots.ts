@@ -151,6 +151,16 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await shoot(p, "comments", made);
     await p.key("Escape", "Escape", 27);
   });
+  await step("changes-pr", async () => { // (Stage 9.9f) the Changes band with "Create PR" (the switch pr-create on for the scene)
+    const sw = (on: boolean) => p.eval(`fetch("/api/extensions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: "pr-create", on: ${on} }) }).then((r) => r.status)`);
+    await sw(true);
+    await p.eval(`document.getElementById("changes-btn").click()`);
+    await p.until(`!!document.getElementById("pcr-open")`, "the band's Create PR", 10000);
+    await shoot(p, "changes-pr", made);
+    await p.key("Escape", "Escape", 27);
+    await p.until(`!document.querySelector(".ch-panel") || !document.querySelector(".ch-panel").getClientRects().length`, "the Changes view closed", 5000);
+    await sw(false);
+  });
   await step("settings", async () => {
     await p.eval(`document.getElementById("settings-btn").click()`);
     await p.until(`(() => { const s = document.querySelector(".st-panel"); return s && s.getClientRects().length && document.querySelector(".st-pane"); })()`, "Settings", 10000);
