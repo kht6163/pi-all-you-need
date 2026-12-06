@@ -7,6 +7,7 @@
 // Chrome: tests/e2e.d/subagents.ts, tests/e2e.d/peek.ts. Run: bun test tests/web-subagents.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { cssValues } from "./helpers/css-rules.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { pageStores, stores } from "../web/core/store.ts";
 
@@ -175,12 +176,22 @@ describe("the chat's cards", () => {
     ]);
     expect(w.querySelector(".sa-turn")!.textContent).toBe(T("sa.progress.turn", { turns: "2" }) + ` (${T("sa.progress.tools", { count: 1 })})`);
     const r = row({ type: "subagent-report", reports: [{ name: "alpha", sessionId: "41", status: "answered" }], text: "[subagent alpha answered, no reply needed]\n<subagent-answer>\nok\n</subagent-answer>" }) as HTMLDetailsElement;
-    expect([r.tagName, r.classList.contains("rep"), r.open, r.querySelector("summary .verb")!.textContent, !!r.querySelector(".tool-body.rep-b"), r.querySelector(".sa-raw")!.className]).toEqual(["DETAILS", true, false, T("sa.reportVerb"), true, "lnk sa-raw"]);
+    expect([r.tagName, r.classList.contains("rep"), r.open, r.querySelector("summary .verb")!.textContent, !!r.querySelector(".tool-body.rep-b > .sa-rep-h > .sa-raw"), r.querySelector(".sa-raw")!.className]).toEqual(["DETAILS", true, false, T("sa.reportVerb"), true, "lnk sa-raw"]);
     // the looks: no card face, the report's guide line, nothing moves when motion is reduced (a workflow's card too)
     const css = (f: string) => require("node:fs").readFileSync(`${import.meta.dir}/../web/features/${f}`, "utf8") as string;
     const sa = css("subagents/subagents.css"), wf = css("workflows/workflows.css");
     expect([/\.sa-card\{[^}]*border:1px/.test(sa), /\.sa-card\{[^}]*background/.test(sa), sa.includes(".sa-report .rep-b{") && /\.rep-b\{[^}]*inset 1px 0 0 var\(--border\)/.test(sa), /animation:spin/.test(sa)]).toEqual([false, false, true, false]);
     expect(/@media \(prefers-reduced-motion: reduce\)\{ *\.wf-card\[data-status=running\] \.wf-head > \.i\{ *animation:none/.test(wf)).toBe(true);
+  });
+
+  // (Stage 10.2c; AG/FB left, FC agents / agents-overview) a state's word upright (an em); a delegation's ⋯ is 44 only
+  // under a finger (a hover:none mouse keeps the Trace row's height, the rows' gap the log's); the overview's progress line
+  // one line (no wrapped line that starts with its dot); a report's time and Original on one line
+  test("the agents' rows' looks: an upright word, a finger's ⋯, one progress line, the report's head on one line", () => {
+    expect(cssValues(null, ".sa-badge", "font-style")).toEqual(["normal"]);
+    expect([cssValues("(hover: none), (pointer: coarse)", ".sa-head .sa-more", "width"), cssValues("(pointer: coarse)", ".sa-head .sa-more", "width"), cssValues("(hover: none), (pointer: coarse)", ".sa-head .sa-more", "opacity")]).toEqual([[], ["44px"], ["1"]]);
+    expect([cssValues(null, ".lp-body .sa-rows .sa-progress", "flex-wrap"), cssValues(null, ".sa-progress", "flex-wrap"), cssValues(null, ".sa-progress-now", "white-space")]).toEqual([[], [], ["nowrap"]]);
+    expect([cssValues(null, ".sa-rep-h", "display"), cssValues(null, ".sa-rep-h", "justify-content")]).toEqual([["flex"], ["flex-end"]]);
   });
 
   test("a spawn's card: its name, live status, Open (its preview), its ⋯ (the session menu, rowless); small; a status change redraws it with the same ⋯; deleted: no Open, no ⋯; unlisted: no status", async () => {

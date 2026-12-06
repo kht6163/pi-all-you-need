@@ -1590,8 +1590,6 @@
     "home.failedLead": "실행이 답 없이 끝났어요.",
     "home.tokens": "{used} / {max} 토큰",
     "home.viewLog": "로그 보기",
-    "home.compactRetry": "요약하고 이어서 실행",
-    "home.retry": "이어서 실행",
     "home.limited": "요청 한도에 걸려 기다려요",
     "home.retryNow": "지금 다시",
     "home.step": "단계 {done}/{total}",
@@ -3202,7 +3200,6 @@
     "resend.same": "{model}(으)로 다시 보내기",
     "resend.sameRetry": "{model}(으)로 다시 시도",
     "resend.other": "다른 모델…",
-    "resend.retry": "새 세션에서 다시 보내기", // SHORT
     "resend.retryMenu": "이 답변 앞의 메시지를 새 세션에서 다시 보내기",
     "resend.failed": "다시 보내지 못했어요: {error}",
     "resend.fallback": "{error}. 워크트리 없이 다시 보냈어요. 새 세션은 프로젝트 폴더에서 작업해요.",

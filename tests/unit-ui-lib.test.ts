@@ -597,7 +597,8 @@ describe("i18n (web UI languages)", () => {
     for (const l of I18N_LOCALES) {
       const d = dicts[l]!;
       // the home's, the board's and the session's failure cards: one name each; the resend's in a message and on an error note: one name
-      expect([d["home.retry"], d["home.compactRetry"], d["resend.retry"]]).toEqual([d["runfail.continue"], d["runfail.compactRetry"], d["resend.action"]]);
+      // (one key each since 10.2c commit 2: the home's and the board's cards say runfail.*, an error note's Retry resend.action)
+      expect(["home.retry" in d, "home.compactRetry" in d, "resend.retry" in d]).toEqual([false, false, false]);
       expect(d["runfail.continue"] === d["resend.action"] || d["runfail.compactRetry"]!.includes(d["resend.action"]!)).toBe(false);
       expect([l, /·/.test(d["prw.pr"]!)]).toEqual([l, false]);
     }

@@ -112,6 +112,23 @@ describe("the launcher (web/features/launcher)", () => {
     expect([rows()[0]!.id, picked(), q().getAttribute("aria-activedescendant")]).toEqual(["ln-opt-0", "Fix the login", "ln-opt-0"]);
   });
 
+  // (Stage 10.2c, FB/FD left; sheet s5 .pal-h) the rows by kind under a head each (the kinds in the order their best row
+  // ranks: the first row stays the best match, Enter's row is the picked one); a row's own kind word stays for screen readers
+  test("the rows grouped by kind, a head before each group (presentation, not an option), the best match first", async () => {
+    await act(() => S.openLauncher());
+    const heads = () => [...document.querySelectorAll<HTMLElement>("#ln-list .ln-h")];
+    for (const q0 of ["", "o", "e", "do"]) {
+      await act(() => { fireEvent.change(q(), { target: { value: q0 } }); });
+      const kinds = rows().map((li) => li.querySelector(".ln-kind")!.textContent!);
+      const runs = kinds.filter((k, i) => i === 0 || kinds[i - 1] !== k);
+      expect([q0, new Set(runs).size === runs.length, heads().map((h) => h.textContent), heads().map((h) => h.getAttribute("role"))]).toEqual([q0, true, runs, runs.map(() => "presentation")]);
+      expect(heads().every((h) => !h.classList.contains("ln-opt") && h.nextElementSibling!.classList.contains("ln-opt"))).toBe(true);
+      expect([rows()[0]!.id, picked() === labels()[0]]).toEqual(["ln-opt-0", true]);
+    }
+    await act(() => { fireEvent.change(q(), { target: { value: "docs" } }); });
+    expect(labels()[0]).toBe("Write docs");
+  });
+
   test("typing ranks the rows (the matched letters marked; nothing: one empty row), the first picked; ↑ ↓ go round, PageDown by 8; Tab stays in the field", async () => {
     await act(() => S.openLauncher());
     await act(() => { fireEvent.change(q(), { target: { value: "docs" } }); });

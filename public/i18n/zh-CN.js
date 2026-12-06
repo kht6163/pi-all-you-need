@@ -1568,8 +1568,6 @@
     "home.failedLead": "运行未给出回答就结束了。",
     "home.tokens": "{used} / {max} 个 token",
     "home.viewLog": "查看日志",
-    "home.compactRetry": "总结后继续运行",
-    "home.retry": "继续运行",
     "home.limited": "正在等待请求限额",
     "home.retryNow": "立即重试",
     "home.step": "步骤 {done}/{total}",
@@ -3179,7 +3177,6 @@
     "resend.same": "用 {model} 重新发送",
     "resend.sameRetry": "用 {model} 重试",
     "resend.other": "其他模型…",
-    "resend.retry": "在新会话中重新发送", // SHORT
     "resend.retryMenu": "在新会话中重新发送此回答之前的消息",
     "resend.failed": "无法重新发送：{error}",
     "resend.fallback": "{error}。已在没有工作树的情况下重新发送；新会话在项目文件夹中工作。",

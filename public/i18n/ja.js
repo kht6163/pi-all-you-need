@@ -1567,8 +1567,6 @@
     "home.failedLead": "実行が回答なしで終わりました。",
     "home.tokens": "{used} / {max} トークン",
     "home.viewLog": "ログを見る",
-    "home.compactRetry": "要約して続きを実行",
-    "home.retry": "続きを実行",
     "home.limited": "リクエスト上限で待機中",
     "home.retryNow": "今すぐ再試行",
     "home.step": "ステップ {done}/{total}",
@@ -3178,7 +3176,6 @@
     "resend.same": "{model} で再送信",
     "resend.sameRetry": "{model} で再試行",
     "resend.other": "別のモデル…",
-    "resend.retry": "新しいセッションで再送信", // SHORT
     "resend.retryMenu": "この回答の前のメッセージを新しいセッションで再送信",
     "resend.failed": "再送信できませんでした: {error}",
     "resend.fallback": "{error}。ワークツリーなしで再送信しました。新しいセッションはプロジェクトフォルダで作業します。",

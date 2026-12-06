@@ -110,13 +110,13 @@ describe("the home (Stage 10.0b, D469)", () => {
     await W.waitFor(() => expect(card()).not.toBeNull());
     expect([card().querySelector(".hm-fail-l code")!.textContent, card().querySelector(".hm-fail-l")!.textContent!.includes(tt("home.tokens", { used: (203418).toLocaleString(), max: (200000).toLocaleString() }))]).toEqual(["context_length_exceeded", true]);
     const btn = card().querySelector<HTMLElement>(".hm-compact")!;
-    expect([btn.textContent, btn.className.includes("btn-outline"), btn.className.includes("btn-primary")]).toEqual([tt("home.compactRetry"), true, false]);
+    expect([btn.textContent, btn.className.includes("btn-outline"), btn.className.includes("btn-primary")]).toEqual([tt("runfail.compactRetry"), true, false]);
     posts.length = 0;
     await click(btn);
     await W.waitFor(() => expect(posts.map((p) => p[0])).toEqual(["/api/sessions/2/compact", "/api/sessions/2/continue"]));
     // a failure that is not the context's: Send again only (POST /continue)
     const other = document.querySelector<HTMLElement>('.hm-fail[data-for="8"]')!;
-    expect([other.querySelector(".hm-compact"), other.querySelector(".hm-retry")!.textContent, other.querySelector(".hm-fail-l")!.textContent]).toEqual([null, tt("home.retry"), "the provider answered 500"]);
+    expect([other.querySelector(".hm-compact"), other.querySelector(".hm-retry")!.textContent, other.querySelector(".hm-fail-l")!.textContent]).toEqual([null, tt("runfail.continue"), "the provider answered 500"]);
     await click(card().querySelector(".hm-log")!);
     expect(opened.at(-1)).toBe("2");
   });
@@ -162,7 +162,7 @@ describe("the home (Stage 10.0b, D469)", () => {
     await W.waitFor(() => expect(r.container.querySelector('[data-col="needs"] .hm-ask[data-for="1"] .ask-card')).not.toBeNull());
     const ask = r.container.querySelector('[data-col="needs"] .hm-ask[data-for="1"] .ask-card'), fail = r.container.querySelector('[data-col="needs"] .hm-fail[data-for="2"]');
     expect([ask?.querySelector(".ask-question")?.textContent, fail?.querySelector(".hm-fail-l code")?.textContent, fail?.querySelector(".hm-compact")?.textContent, fail?.querySelector(".hm-log")?.textContent])
-      .toEqual([ASK.questions[0]!.question, "context_length_exceeded", tt("home.compactRetry"), tt("home.viewLog")]);
+      .toEqual([ASK.questions[0]!.question, "context_length_exceeded", tt("runfail.compactRetry"), tt("home.viewLog")]);
     r.unmount();
   });
 

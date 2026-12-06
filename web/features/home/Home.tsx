@@ -121,8 +121,8 @@ export function FailCard({ s, p, brief }: { s: any; p: Proj; brief?: boolean }):
     <div className="card-f">
       <button type="button" className="btn btn-sm hm-log" onClick={() => open(s)}>{t("home.viewLog")}</button>
       {f.context
-        ? <button type="button" className="btn btn-outline btn-sm hm-compact" disabled={busy} onClick={() => void run(true)}>{t("home.compactRetry")}</button>
-        : <button type="button" className="btn btn-outline btn-sm hm-retry" disabled={busy} onClick={() => void run(false)}>{t("home.retry")}</button>}
+        ? <button type="button" className="btn btn-outline btn-sm hm-compact" disabled={busy} onClick={() => void run(true)}>{t("runfail.compactRetry")}</button>
+        : <button type="button" className="btn btn-outline btn-sm hm-retry" disabled={busy} onClick={() => void run(false)}>{t("runfail.continue")}</button>}
     </div>
   </section>;
 }

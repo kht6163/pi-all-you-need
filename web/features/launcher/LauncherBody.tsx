@@ -4,7 +4,7 @@
 //   LnBody: the field (#ln-q), the rows (#ln-list: lib rankLauncher's, the matched letters marked; the pointer picks a
 //     row as it moves over it and a click runs it) and the foot
 //   KeysBody: lib SHORTCUTS with the keys of this platform (#keys-body's groups)
-import { useLayoutEffect, type ReactNode, type RefObject } from "react";
+import { Fragment, useLayoutEffect, type ReactNode, type RefObject } from "react";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
@@ -35,17 +35,19 @@ export function LnBody({ q, list }: { q: RefObject<HTMLInputElement | null>; lis
         onMouseMove={(e) => { const li = rowOf(e.target); if (li && Number(li.dataset.i) !== s.i) pick(Number(li.dataset.i)); }}
         onMouseDown={(e) => e.preventDefault()}
         onClick={(e) => { const li = rowOf(e.target); if (li) runRow(Number(li.dataset.i)); }}>
-        {!s.open ? null : s.rows.length ? s.rows.map((r, i) => (
-          <li key={i} className="ln-opt" id={`ln-opt-${i}`} role="option" aria-selected={i === s.i} data-i={String(i)}>
+        {!s.open ? null : s.rows.length ? s.rows.map((r, i) => (<Fragment key={i}>
+          {/* (Stage 10.2c) a group's head where the kind changes (store.ts rank groups them) */}
+          {i && s.rows[i - 1]!.item.kind === r.item.kind ? null : <li className="ln-h" role="presentation">{t(KIND[r.item.kind] ?? "launcher.kindAction")}</li>}
+          <li className="ln-opt" id={`ln-opt-${i}`} role="option" aria-selected={i === s.i} data-i={String(i)}>
             <Icon name={r.item.icon || "chevron"} />
             <span className="ln-text">
               <span className="ln-label">{markHits(r.item.label, r.hits).map(([text, hit], k) => (hit ? <mark key={k}>{text}</mark> : text))}</span>
               {r.item.detail ? <span className="ln-detail">{r.item.detail}</span> : null}
             </span>
             {r.item.keys ? <kbd>{shortcutKeys(r.item.keys, mac()).map(([k]) => k).join(" ")}</kbd> : null}
-            <span className="ln-kind">{t(KIND[r.item.kind] ?? "launcher.kindAction")}</span>
+            <span className="ln-kind ln-kind-sr">{t(KIND[r.item.kind] ?? "launcher.kindAction")}</span>
           </li>
-        )) : <li className="ln-empty" role="option" aria-disabled="true">{t("launcher.empty")}</li>}
+        </Fragment>)) : <li className="ln-empty" role="option" aria-disabled="true">{t("launcher.empty")}</li>}
       </ul>
       <div className="ln-foot" aria-hidden="true">
         <span className="ln-key"><kbd>↑</kbd><kbd>↓</kbd><span>{t("launcher.move")}</span></span>

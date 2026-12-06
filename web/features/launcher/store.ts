@@ -15,7 +15,12 @@ export const ln = createStore<LnState>(() => ({ open: false, opener: null, items
 export type KeysState = { open: boolean; opener: Element | null };
 export const keys = createStore<KeysState>(() => ({ open: false, opener: null }));
 
-const rank = (items: LaunchEntry[], q: string): Row[] => (rankLauncher as (i: LaunchEntry[], q: string) => Row[])(items, q);
+/** (Stage 10.2c, sheet s5 .pal-h) lib's ranking, its rows by kind (the kinds in the order of their best row: the first
+ *  row stays the best match) — the body draws a head before each group; Enter and the picked index are these rows'. */
+const rank = (items: LaunchEntry[], q: string): Row[] => {
+  const rows = (rankLauncher as (i: LaunchEntry[], q: string) => Row[])(items, q);
+  return [...new Set(rows.map((r) => r.item.kind))].flatMap((k) => rows.filter((r) => r.item.kind === k));
+};
 
 /** A Mac (⌘ for Ctrl; the shortcuts' keys shown its way). */
 export const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);

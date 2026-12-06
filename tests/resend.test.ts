@@ -332,7 +332,7 @@ describe("resend in the web UI (source checks of index.html / app.js / app.css; 
   });
 
   test("keys in every locale; texts", () => {
-    const keys = ["resend.edit", "resend.editTitle", "resend.editLead", "resend.editSend", "resend.action", "resend.menu", "resend.same", "resend.other", "resend.retry", "resend.retryMenu", "resend.sameRetry", "resend.failed", "resend.fallback", "resend.opened", "err.not_resendable", "err.text_masked", "err.bad_request_id"];
+    const keys = ["resend.edit", "resend.editTitle", "resend.editLead", "resend.editSend", "resend.action", "resend.menu", "resend.same", "resend.other", "resend.retryMenu", "resend.sameRetry", "resend.failed", "resend.fallback", "resend.opened", "err.not_resendable", "err.text_masked", "err.bad_request_id"];
     for (const l of I18N_LOCALES) withLocale(l, () => { for (const k of keys) expect([l, k, I18N.has(k)]).toEqual([l, k, true]); });
     expect(withLocale("en", () => UI.requestErrorText("not_resendable", "x"))).toBe("Only one of your messages can be sent again");
   });

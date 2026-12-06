@@ -20,7 +20,10 @@
 .sa-head .sa-more{ align-self:center; width:24px; height:24px; flex:none; margin-left:auto; border-radius:var(--r-sm); opacity:0; }
 .sa-head .tm ~ .sa-more{ margin-left:0; }
 .sa-card:hover .sa-more, .sa-head .sa-more:focus-visible, .sa-head .sa-more[aria-expanded=true]{ opacity:1; }
-@media (hover: none), (pointer: coarse){ .sa-head .sa-more{ opacity:1; width:44px; height:44px; } }
+@media (hover: none), (pointer: coarse){ .sa-head .sa-more{ opacity:1; } }
+/* (Stage 10.2c) 44 under a finger only, its height outside the row (a hover:none mouse keeps the Trace row's height) */
+@media (pointer: coarse){ .sa-head .sa-more{ width:44px; height:44px; margin-block:-9px; } }
+.sa-badge{ font-style:normal; }
 .sa-badge[data-status=working]{ color:var(--fg); } /* (Stage 9.8e, D462) badges are words; a failure .st-fail, the quiet ones .st-q */
 /* a text button (sheet s6 .lnk): Original, a group's fold, a report's Open */
 .lnk{ padding:0; border:0; background:none; color:var(--fg-muted); font:inherit; font-size:var(--fs-sm); text-decoration:underline 1px var(--fg-subtle); text-underline-offset:3px; white-space:nowrap; cursor:pointer; }
@@ -28,7 +31,8 @@
 .sa-report .sa-report-title{ flex:none; color:var(--fg); }
 .sa-report .sa-report-who{ min-width:0; overflow:hidden; text-overflow:ellipsis; }
 .sa-report .rep-b{ background:none; border-radius:0; max-height:none; overflow:visible; margin:2px 0 var(--s-2) 51px; padding:4px 0 2px 15px; box-shadow:inset 1px 0 0 var(--border); }
-.sa-report .rep-b > .msg-time{ display:block; font-size:var(--fs-sm); color:var(--fg-subtle); text-align:right; }
+/* (Stage 10.2c) its time and Original on one line at its right (.sa-rep-h: the chat's chunk's word only, a lazy rule) */
+.sa-rep-h{ display:flex; justify-content:flex-end; align-items:baseline; gap:var(--s-2); font-size:var(--fs-sm); color:var(--fg-subtle); }
 .sa-report .sa-report-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; padding:10px 12px; border-radius:var(--r-sm); background:var(--code-bg); font:var(--fs-sm)/1.55 var(--font-mono); color:var(--fg-muted); }
 .sa-cut{ margin:0; font-size:var(--fs-sm); color:var(--fg-subtle); }
 /* (Stage 5.8t, D319) the reports as formatted text: each under its head (who, how, Open), its answer as Markdown, a
@@ -53,12 +57,13 @@
 .lp-sheet .lp-body .sa-rows .sa-group{ padding-left:var(--s-3); padding-right:var(--s-3); }
 .lp-sheet .lp-body .sa-rows .sa-row-link{ padding-left:var(--s-2); padding-right:var(--s-2); }
 .lp-body .sa-rows{ flex:none; overflow:visible; margin:0; padding:0; }
-.lp-body .sa-rows .sa-progress{ font-size:12px; flex-wrap:wrap; row-gap:0; } /* (narrow: what it does now takes the next line rather than going) */
+.lp-body .sa-rows .sa-progress{ font-size:12px; } /* (Stage 10.2c: one line, what it does now cut short — a wrapped line began with its dot) */
 .sa-ov .ov-h .cnt{ margin-left:6px; }
 .sa-ov .sa-counts{ padding:0 0 4px; }
 .sa-ov .sa-rows .sa-group{ padding:8px 0 2px; font-weight:500; }
 .sa-ov .sa-rows .sa-row{ box-shadow:inset 0 -1px 0 var(--border); }
 .sa-ov .sa-rows .sa-row-link{ min-height:32px; padding:6px 2px; font-size:var(--fs-md); }
+.sa-ov .sa-rows .ln-detail{ -webkit-line-clamp:1; } /* (Stage 10.2c) the overview's second line one line, as the sidebar's */
 .sa-ov .sa-board-link{ margin:8px 0 0; }
 /* the phone's sheet: from the bottom, at most 75% of the screen */
 .lp-sheet{ place-items:end center; padding:0; }

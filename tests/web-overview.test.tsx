@@ -76,9 +76,11 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     const v = (id: string) => $(`ov-${id}`).querySelector(".ov-v")!.firstChild!.textContent;
     const view = (globalThis as any).PiaynLib.meterView(USAGE);
     expect([v("progress"), v("queue"), v("context"), v("cost"), v("changes"), v("branch"), v("memory"), v("instructions"), v("schedules"), v("where"), v("prw")]).toEqual([
-      tt("progress.chip", { done: 3, total: 7 }), tt("overview.queued", { count: 2 }), view.pctText, view.text, tt("overview.files", { count: 3 }), "piayn/4",
+      tt("progress.chip", { done: 3, total: 7 }), tt("overview.queued", { count: 2 }), view.pctText, view.short, tt("overview.files", { count: 3 }), "piayn/4",
       tt("mem.chip", { count: 1 }), tt("overview.instrOwn"), tt("overview.scheduled", { count: 2 }), tt("overview.local"), tt("overview.off")]);
     expect(texts("#ov-context .ov-a")).toEqual([tt("overview.compact"), tt("overview.more")]);
+    // (Stage 10.2c, FC agents-overview; mock d5 "$0.42") usage: the bar's one word (the cost) and the tokens in its small line, not one value cut over two lines
+    expect([view.short, $("ov-cost").querySelector(".ov-v small")!.textContent]).toEqual(["≈$0.42", tt("meter.text", { input: "1.2k", output: "300" })]);
     await act(async () => { closeAside(); });
   });
 

@@ -154,7 +154,7 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
     {stored
       ? <div className="user-actions">
         <button type="button" className="msg-edit" title={t("resend.edit")} aria-label={t("resend.edit")}><Icon name="pencil" /></button>
-        <button type="button" className="msg-resend" title={t("resend.menu")} aria-label={t("resend.menu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.action")}</span></button>
+        <button type="button" className="msg-resend" aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.action")}</span></button>
         <MsgTime at={item.at} />
       </div>
       : queued ? null : <MsgTime at={item.at} />}
@@ -182,7 +182,7 @@ export const NoteView: RowView = ({ item, rowKey, rowRef }) => {
   else if (note && typeof item.summary === "string" && item.summary) body = <><div>{shown}</div><Folded label={t("note.compaction_summary")} text={item.summary} cls="summary-text" /></>;
   else if (note && typeof item.output === "string" && item.output) body = <><div>{shown}</div><Folded label={t("note.goal_output")} text={item.output} cls="summary-text check-output" /></>;
   else if (note && item.retryable && typeof item.entryId === "number") {
-    body = <><span>{shown}</span><button type="button" className="note-retry" title={t("resend.retryMenu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.retry")}</span></button></>;
+    body = <><span>{shown}</span><button type="button" className="note-retry" title={t("resend.retryMenu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.action")}</span></button></>;
   }
   // (data-code, Stage 10.1c: a model error's note hides under the run's failure card, which says its message)
   return <div ref={cb} className="note" title={title} data-key={rowKey} data-code={note && typeof item.code === "string" ? item.code : undefined} {...eidOf(item)}>{body}</div>;

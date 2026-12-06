@@ -186,8 +186,7 @@ export const SaReportRow: RowView = ({ item, rowKey, rowRef }) => {
         <Icon name="chevron" cls="chev" />
       </summary>
       <div className="tool-body rep-b">
-        <TimeNode at={item.at} />
-        {reps ? <RawToggle pressed={showRaw} toggle={() => setRaw(!raw)} /> : null}
+        <div className="sa-rep-h"><TimeNode at={item.at} />{reps ? <RawToggle pressed={showRaw} toggle={() => setRaw(!raw)} /> : null}</div>
         {showRaw ? <pre className="term sa-report-text">{item.text || ""}</pre> : reps.map((p: any, i: number) => <ReportPart p={p} key={i} />)}
         {item.clipped ? <p className="sa-cut">{t("sa.reportCut")}</p> : null}
       </div>

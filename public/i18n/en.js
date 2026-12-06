@@ -1569,8 +1569,6 @@
     "home.failedLead": "The run ended without an answer.",
     "home.tokens": "{used} / {max} tokens",
     "home.viewLog": "View log",
-    "home.compactRetry": "Summarize and continue",
-    "home.retry": "Continue the run",
     "home.limited": "Waiting out a request limit",
     "home.retryNow": "Retry now",
     "home.step": "Step {done}/{total}",
@@ -3181,7 +3179,6 @@
     "resend.same": "Resend with {model}",
     "resend.sameRetry": "Retry with {model}",
     "resend.other": "Another model…",
-    "resend.retry": "Resend in a new session", // SHORT
     "resend.retryMenu": "Send the message before this answer again in a new session",
     "resend.failed": "Could not send it again: {error}",
     "resend.fallback": "{error}. Sent again without a worktree; the new session works in the project folder.",

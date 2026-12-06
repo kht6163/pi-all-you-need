@@ -31,6 +31,9 @@
 #launcher .ln-panel{ width:min(520px, 100%); border-radius:var(--r-menu); padding:6px; }
 #launcher .ln-search{ margin-bottom:2px; padding:0 10px; border-color:var(--glass-line); }
 #launcher .ln-foot{ margin:2px -6px -6px; border-color:var(--glass-line); }
+/* (Stage 10.2c, s5 .pal-h) the rows by kind under a head (LauncherBody); a row's own kind word is for screen readers */
+.ln-h{ padding:8px 10px 2px; font-size:11px; font-weight:500; color:var(--fg-subtle); }
+.ln-kind-sr{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
 
 /* ---- the keyboard shortcuts list ("?", Stage 2.5u) */
 .keys-panel{ width:min(520px, 100%); }

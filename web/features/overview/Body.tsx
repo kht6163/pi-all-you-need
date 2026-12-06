@@ -94,7 +94,8 @@ export default function OverviewBody(): ReactNode {
       <Group id="session" head={t("overview.session")}>
         <Row id="context" name={t("overview.context")} value={v && v.pct !== null ? v.pctText : t("overview.none")} sub={v && v.level ? t(v.level === "high" ? "meter.full" : "meter.soon") : undefined}
           acts={[{ id: "compact", label: t("overview.compact"), run: () => compactDialog(sid) }, { id: "more", label: t("overview.more"), run: () => openCtxPanel(sid) }]} />
-        <Row id="cost" name={t("overview.cost")} value={v ? v.text : t("overview.none")} acts={[{ id: "limits", label: t("overview.limits"), run: () => openSpendDialog(sid) }]} />
+        {/* (Stage 10.2c; mock d5 "$0.42") the bar's one word (the cost, else the tokens), the tokens in its small line */}
+        <Row id="cost" name={t("overview.cost")} value={v ? v.short : t("overview.none")} sub={v ? (v.text.endsWith(` · ${v.short}`) ? v.text.slice(0, -(v.short.length + 3)) : v.text) : undefined} acts={[{ id: "limits", label: t("overview.limits"), run: () => openSpendDialog(sid) }]} />
         <Row id="changes" name={t("overview.changes")} value={typeof changed === "number" ? t("overview.files", { count: changed }) : t("overview.none")}
           acts={[{ id: "review", label: t("overview.review"), run: () => openChanges(sid) }]} />
         <Row id="branch" name={t("overview.branch")} value={pill ? pill.text : t("overview.none")} sub={pill ? pill.title : undefined}
