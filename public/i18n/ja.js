@@ -3197,7 +3197,8 @@
     "runfail.restart_limit": "実行が終わりました: 再起動で何度も中断されました。",
     "runfail.turn_limit": "実行がターン上限で止まりました。",
     "runfail.nothing_to_answer": "続けるものがありません: 最後のメッセージにはもう回答があります。",
-    "runfail.continue": "続ける", // SHORT
+    "runfail.continue": "再送信", // SHORT
+    "runfail.compactRetry": "要約して再送信", // SHORT
     "runfail.continueHint": "新しいメッセージなしで、終わったところから実行し直します",
     "runfail.failed": "続けられませんでした: {error}",
     "err.not_continuable": "続ける失敗した実行がありません",

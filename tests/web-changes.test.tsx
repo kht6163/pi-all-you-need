@@ -252,17 +252,19 @@ describe("the view", () => {
     W.fakeApi({ [URL7]: { git: false, files: [], more: 0, piOnly: [] } });
     await act(async () => { openChanges(); });
     await waitFor(() => expect([...document.querySelectorAll("#ch-body .fv-note")].map((p) => p.textContent)).toEqual([tt("changes.notGit"), tt("changes.nonePi")]));
-    expect($("ch-meta").textContent).toBe(tt("changes.countPi", { count: 0 }));
+    expect($("ch-meta").textContent).toBe(""); // (Stage 10.1c: nothing to count — the body says it, once)
     await shut();
   });
   test("(Stage 8.8s) an answer without files / piOnly counts 0 (lib changeCount), drawn without throwing", async () => {
     W.fakeApi({ [URL7]: { git: false } });
     await act(async () => { openChanges(); });
-    await waitFor(() => expect($("ch-meta").textContent).toBe(tt("changes.countPi", { count: 0 })));
+    await waitFor(() => expect([...document.querySelectorAll("#ch-body .fv-note")].pop()?.textContent).toBe(tt("changes.nonePi")));
+    expect($("ch-meta").textContent).toBe("");
     await shut();
     W.fakeApi({ [URL7]: { git: true } });
     await act(async () => { openChanges(); });
-    await waitFor(() => expect($("ch-meta").textContent).toBe(tt("changes.count", { count: 0 })));
+    await waitFor(() => expect([...document.querySelectorAll("#ch-body .fv-note")].pop()?.textContent).toBe(tt("changes.none")));
+    expect($("ch-meta").textContent).toBe("");
     await shut();
   });
 });

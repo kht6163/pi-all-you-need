@@ -330,8 +330,8 @@
 /* the checkbox: an 18px box over a visually hidden input */
 .ui-check{ position:relative; display:inline-flex; align-items:center; gap:var(--s-2); min-height:32px; font-size:13px; cursor:pointer; }
 .ui-check-input{ position:absolute; width:1px; height:1px; opacity:0; margin:0; }
-.ui-check-box{ flex:none; display:grid; place-items:center; width:18px; height:18px; box-sizing:border-box; border:1px solid var(--border-strong); border-radius:5px; background:var(--surface); }
-.ui-check-mark{ width:13px; height:13px; color:var(--bg); visibility:hidden; stroke-width:3; }
+.ui-check-box{ flex:none; display:grid; place-items:center; width:16px; height:16px; box-sizing:border-box; border:1px solid var(--border-strong); border-radius:4px; background:var(--surface); }
+.ui-check-mark{ width:12px; height:12px; color:var(--bg); visibility:hidden; stroke-width:3; }
 .ui-check-input:checked + .ui-check-box{ background:var(--fg); border-color:var(--fg); }
 .ui-check-input:checked + .ui-check-box .ui-check-mark{ visibility:visible; }
 .ui-check-input:focus-visible + .ui-check-box{ outline:2px solid var(--ring); outline-offset:2px; }

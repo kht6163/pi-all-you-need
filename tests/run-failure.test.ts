@@ -58,8 +58,10 @@ describe("pure parts", () => {
     // (Stage 8.6f) the line is React: web/features/transcript/more.tsx (tests/web-items.test.tsx)
     const frag = readFileSync(join(ROOT, "web", "features", "transcript", "more.tsx"), "utf8");
     expect(frag).toContain('return type === "working" ? WorkingView : type === "run-failure" ? RunFailureView');
-    expect(frag).toContain("/continue`, { method: \"POST\"");
-    expect(frag).not.toContain("innerHTML");
+    expect(frag).toContain('withCss("transcript", import("./RunFailure.tsx"))'); // (Stage 10.1c: its card, a lazy chunk)
+    const card = readFileSync(join(ROOT, "web", "features", "transcript", "RunFailure.tsx"), "utf8");
+    expect(card).toContain("api(url(\"continue\"), { method: \"POST\""); // (/api/sessions/<id>/<verb>, compact first for a context overflow)
+    expect(frag + card).not.toContain("innerHTML");
     expect(missingKeys(["err.not_continuable"])).toEqual([]); // (Continue's refusal: requestErrorText reads it, Stage 5.8l)
     // (the limit wait's Stop: web/features/limits since Stage 8.6h, tests/web-cards.test.tsx)
     const lim = readFileSync(join(ROOT, "web", "features", "limits", "Line.tsx"), "utf8");

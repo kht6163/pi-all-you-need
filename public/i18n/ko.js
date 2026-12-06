@@ -3221,8 +3221,9 @@
     "runfail.restart_limit": "실행이 끝났어요: 재시작으로 너무 여러 번 끊겼어요.",
     "runfail.turn_limit": "실행이 턴 한도에서 멈췄어요.",
     "runfail.nothing_to_answer": "이어 갈 것이 없어요: 마지막 메시지에 이미 답이 있어요.",
-    "runfail.continue": "계속", // SHORT
-    "runfail.continueHint": "새 메시지 없이 끝난 곳부터 다시 실행합니다",
+    "runfail.continue": "다시 보내기", // SHORT
+    "runfail.compactRetry": "요약하고 다시 보내기", // SHORT
+    "runfail.continueHint": "새 메시지 없이 끝난 곳부터 다시 실행해요",
     "runfail.failed": "계속하지 못했어요: {error}",
     "err.not_continuable": "이어 갈 실패한 실행이 없어요",
     // ---- running

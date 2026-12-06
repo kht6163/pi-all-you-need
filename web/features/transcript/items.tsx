@@ -184,7 +184,8 @@ export const NoteView: RowView = ({ item, rowKey, rowRef }) => {
   else if (note && item.retryable && typeof item.entryId === "number") {
     body = <><span>{shown}</span><button type="button" className="note-retry" title={t("resend.retryMenu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.retry")}</span></button></>;
   }
-  return <div ref={cb} className="note" title={title} data-key={rowKey} {...eidOf(item)}>{body}</div>;
+  // (data-code, Stage 10.1c: a model error's note hides under the run's failure card, which says its message)
+  return <div ref={cb} className="note" title={title} data-key={rowKey} data-code={note && typeof item.code === "string" ? item.code : undefined} {...eidOf(item)}>{body}</div>;
 };
 
 // ---- an answer: its markdown (lib renderMarkdown through web/features/rich fillMarkdown: only changed blocks are replaced while it

@@ -3200,7 +3200,8 @@
     "runfail.restart_limit": "The run ended: restarts cut it off too many times.",
     "runfail.turn_limit": "The run stopped at its turn limit.",
     "runfail.nothing_to_answer": "Nothing to continue: the last message already has its answer.",
-    "runfail.continue": "Continue", // SHORT
+    "runfail.continue": "Send again", // SHORT
+    "runfail.compactRetry": "Summarize and send again", // SHORT
     "runfail.continueHint": "Run again from where it ended, without a new message",
     "runfail.failed": "Could not continue: {error}",
     "err.not_continuable": "There is no failed run to continue",

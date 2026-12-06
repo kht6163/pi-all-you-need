@@ -1,11 +1,9 @@
 // The log's other built-in rows as React (Stage 8.6f): the working row (was app.js fillWorking / syncLiveTimer), a run
 // that ended without an answer (was app.d/run-failure.js), a PR watch's message (was app.d/pr-event.js) and a person's
 // "@<agent> <work>" (was app.d/agent-defs.js fillAgentCall). Same classes, ARIA and texts as before.
-import { useRef, useSyncExternalStore, type ReactNode, type SyntheticEvent } from "react";
-import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
-import { loggedOut, type ApiError } from "../../core/globals.ts";
-import { page } from "../../core/page-ref.ts";
+import { lazy, Suspense, useRef, type ReactNode, type SyntheticEvent } from "react";
+import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 import { t, useLocale } from "../../core/i18n.ts";
 import { Slot } from "../../core/slots.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -14,7 +12,6 @@ import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldStore, setCardChoice } from "./folds.ts";
 import { MsgTime } from "./items.tsx";
 import type { RowView } from "./rows.tsx";
-import { requestErrorText } from "../../lib/core-errors.ts";
 import { liveLine } from "../../lib/core-tools.ts";
 import { prWatchUrl } from "../../lib/pr-watch.ts";
 
@@ -46,35 +43,10 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
   </div>;
 };
 
-// ---- a run that ended without an answer (Stage 4.7l, D224; after pi-pocket (MIT) #248): one line saying why (the
-// server's masked detail as text) and, for a reason that can go on, Continue: POST /continue (one requestId per press).
-const rfStore = createStore(() => ({ busy: "" }));
-async function runContinue(): Promise<void> {
-  const id = stores().session.getState().sid;
-  if (!id || rfStore.getState().busy === id) return;
-  rfStore.setState({ busy: id });
-  try {
-    await api(`/api/sessions/${encodeURIComponent(id)}/continue`, { method: "POST", body: JSON.stringify({ requestId: `continue:${crypto.randomUUID()}` }) });
-  } catch (err) {
-    const e = err as ApiError;
-    if (!loggedOut(e) && stores().session.getState().sid === id) page.notice(() => t("runfail.failed", { error: requestErrorText(e.code, e.message, e.params) }));
-  } finally {
-    if (rfStore.getState().busy === id) rfStore.setState({ busy: "" });
-  }
-}
-const RunFailureView: RowView = ({ item, rowKey, rowRef }) => {
-  useLocale();
-  const busy = useSyncExternalStore(rfStore.subscribe, () => rfStore.getState().busy);
-  const sid = useStore(stores().session, (s) => s.sid);
-  const key = `runfail.${item.reason}`;
-  const I = (globalThis as any).PiaynI18n;
-  return <div ref={rowRef} className="note run-failure" data-key={rowKey} {...eidOf(item)}>
-    <Icon name="triangle-alert" />
-    <span className="rf-text">{I?.has?.(key) ? t(key) : String(item.text || "")}</span>
-    {typeof item.detail === "string" && item.detail ? <span className="rf-detail">{item.detail}</span> : null}
-    {item.continuable ? <button type="button" className="btn btn-outline btn-sm rf-continue" title={t("runfail.continueHint")} disabled={!!busy && busy === sid} onClick={() => void runContinue()}><Icon name="rotate-ccw" /><span>{t("runfail.continue")}</span></button> : null}
-  </div>;
-};
+// ---- a run that ended without an answer (Stage 4.7l, D224): its card, a lazy chunk with the transcript's lazy rules
+// (Stage 10.1c: ./RunFailure.tsx — only a failed, idle session draws it)
+const RunFailureBody = lazy(() => chunk(withCss("transcript", import("./RunFailure.tsx"))));
+const RunFailureView: RowView = (p) => <Suspense fallback={null}><RunFailureBody {...p} /></Suspense>;
 
 // ---- PR watch's message to the agent (Stage 3.3j): a folded card — the PR, what was found (chips), the text it got,
 // a link to the PR

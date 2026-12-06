@@ -3198,7 +3198,8 @@
     "runfail.restart_limit": "运行已结束：重启中断它的次数过多。",
     "runfail.turn_limit": "运行在轮次上限处停止。",
     "runfail.nothing_to_answer": "没有可继续的内容：最后一条消息已有回答。",
-    "runfail.continue": "继续", // SHORT
+    "runfail.continue": "重新发送", // SHORT
+    "runfail.compactRetry": "总结后重新发送", // SHORT
     "runfail.continueHint": "不发新消息，从结束处重新运行",
     "runfail.failed": "无法继续：{error}",
     "err.not_continuable": "没有可继续的失败运行",

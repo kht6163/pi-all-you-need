@@ -13,9 +13,11 @@ import { createElement } from "react";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { cssValues } from "./helpers/css-rules.ts";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 const W = await webEnv();
-const { act, render } = W;
+const { act, render, waitFor } = W;
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const items = await import("../web/features/transcript/items.tsx");
 const { itemView, NoteView } = items;
@@ -242,8 +244,11 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
       ["p", { type: "pr-event", number: 7, failed: ["ci"], text: "log", url: "https://github.com/o/n/pull/7" }],
       ["a", { type: "agent-call", agent: "rev", text: "@rev look" }],
     ]);
+    await waitFor(() => expect(d.col.querySelector(".rf-card")).toBeTruthy()); // (Stage 10.1c: a lazy chunk)
     const [r, p, a] = [...d.col.children] as HTMLElement[];
-    expect([r!.className, r!.querySelector(".rf-detail")!.textContent, !!r!.querySelector("b")]).toEqual(["note run-failure", "<b>x</b>", false]);
+    // (Stage 10.1c, mock d2's failure card) a card: one sentence (no italics), the cause in mono, one button in the band
+    expect([r!.className, r!.querySelector(".rf-detail code")!.textContent, !!r!.querySelector("b"), r!.querySelectorAll("button").length, !!r!.querySelector(".card-f > .rf-continue")]).toEqual(["run-failure rf-card", "<b>x</b>", false, 1, true]);
+    expect(r!.querySelector(".rf-continue")!.textContent).toBe(W.I18N.t("runfail.continue"));
     await act(async () => { (r!.querySelector(".rf-continue") as HTMLButtonElement).click(); await Promise.resolve(); });
     expect(posted).toEqual(["c"]);
     expect([p!.tagName, p!.className, p!.querySelector(".prw-card-chip")!.getAttribute("data-kind"), p!.querySelector(".prw-card-link")!.getAttribute("rel")]).toEqual(["DETAILS", "tool prw-card", "failed", "noopener noreferrer"]);
@@ -253,5 +258,32 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     expect([!!p2!.querySelector(".prw-card-link"), !!p2!.querySelector(".prw-cut"), q2!.querySelector(".prw-card-link")!.getAttribute("href")]).toEqual([false, true, "https://ghe.example.com/o/n/pull/2"]);
     expect([a!.className, a!.querySelector(".ag-at")!.textContent, a!.querySelector(".bubble")!.textContent]).toEqual(["msg-user ag-call", "@rev", "@rev look"]);
     d.done();
+  });
+
+  test("(Stage 10.1c) a model error's failure: the answer's error note just before gives the card its cause (the note marked, hidden by CSS); a context overflow: Summarize and send again", async () => {
+    const note = { type: "note", code: "model_error", params: { message: "400 context_length_exceeded: 203418 / 200000 tokens" }, text: "Model error: …", entryId: 4, retryable: true };
+    const rf = { type: "run-failure", reason: "model_error", continuable: true };
+    act(() => { stores().session.setState({ sid: "6", drawn: { items: [{ type: "user", text: "x", entryId: 3 }, note, rf] } }); });
+    const posted: string[] = [];
+    W.fakeApi({ "/api/sessions/6/compact": () => { posted.push("compact"); return { outcome: "done" }; }, "/api/sessions/6/continue": () => { posted.push("continue"); return {}; } });
+    const d = draw([["n", note], ["r", rf]]);
+    await waitFor(() => expect(d.col.querySelector(".rf-card")).toBeTruthy());
+    const [n, r] = [...d.col.children] as HTMLElement[];
+    expect([n!.dataset.code, r!.querySelector(".rf-detail code")!.textContent, r!.querySelectorAll("button").length]).toEqual(["model_error", note.params.message, 1]);
+    const b = r!.querySelector(".card-f > .rf-compact") as HTMLButtonElement;
+    expect(b.textContent).toBe(W.I18N.t("runfail.compactRetry"));
+    await act(async () => { b.click(); await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
+    await waitFor(() => expect(posted).toEqual(["compact", "continue"]));
+    d.done();
+    act(() => { stores().session.setState({ drawn: null }); });
+  });
+
+  test("(Stage 10.1c) the CSS: the failure is a card without italics; the error note it took the cause from hides; an Ask card's answers are rows (mock d2 .opt), a check box 16", () => {
+    const css = (f: string) => readFileSync(join(import.meta.dir, "..", f), "utf8");
+    const tr = css("web/features/transcript/transcript.css"), ask = css("web/features/ask/ask.css"), parts = css("web/styles/parts.css");
+    expect(tr).toContain(".note[data-code=model_error]:has(+ .rf-card){ display:none; }");
+    expect(/\.rf-card\{[^}]*border-radius:var\(--r-lg\)/.test(tr)).toBe(true);
+    expect(/\.ask-opt\{[^}]*border:0;[^}]*background:none/.test(ask) && /\.ask-opt\[aria-pressed=true\]\{ background:var\(--active\); \}/.test(ask)).toBe(true);
+    expect(/\.ui-check-box\{[^}]*width:16px; height:16px/.test(parts)).toBe(true);
   });
 });

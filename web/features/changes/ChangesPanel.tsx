@@ -139,7 +139,8 @@ export default function ChangesPanel() {
   if (s.msg) meta = s.msg.text();
   else if (f) meta = [t(CHANGE_STATUS[f.status] || "changes.status.M"), typeof f.added === "number" ? `+${f.added} −${f.removed}` : "", f.from ? t("changes.renamedFrom", { path: f.from }) : "", f.conflict ? t("deny.conflict") : ""].filter(Boolean).join(" · ");
   else if (s.loading && !c) meta = t("changes.loading");
-  else if (c) meta = t(c.git ? "changes.count" : "changes.countPi", { count: changeCount(c) }); // (Stage 8.8s: lib's count reads a list without files / piOnly as 0)
+  // (Stage 8.8s: lib's count reads a list without files / piOnly as 0; Stage 10.1c: none, no line — the body says it)
+  else if (c && changeCount(c)) meta = t(c.git ? "changes.count" : "changes.countPi", { count: changeCount(c) });
   const pick = (filter: "all" | "pi", e: { currentTarget: HTMLButtonElement }) => { setChangesFilter(filter); e.currentTarget.focus(); };
   const filterKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
