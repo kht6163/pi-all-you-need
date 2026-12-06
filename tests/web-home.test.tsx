@@ -155,6 +155,14 @@ describe("the home (Stage 10.0b, D469)", () => {
     await list(ROWS.slice(3, 6));
     await act(async () => { await new Promise((f) => setTimeout(f, 10)); });
     expect(r.container.querySelector('[data-col="needs"] .bv-quiet')?.textContent).toBe(tt("home.quiet"));
+    // (Stage 10.1c, mock d3) the question's and the failure's cards are the home's: its question and options, answered in
+    // place; the failure's code line, View log and Summarize and send again
+    setApi(async (path) => path === "/api/sessions/1/ask" ? { asks: [ASK] } : { sessions: [], schedules: [] });
+    await list(ROWS.slice(0, 2));
+    await W.waitFor(() => expect(r.container.querySelector('[data-col="needs"] .hm-ask[data-for="1"] .ask-card')).not.toBeNull());
+    const ask = r.container.querySelector('[data-col="needs"] .hm-ask[data-for="1"] .ask-card'), fail = r.container.querySelector('[data-col="needs"] .hm-fail[data-for="2"]');
+    expect([ask?.querySelector(".ask-question")?.textContent, fail?.querySelector(".hm-fail-l code")?.textContent, fail?.querySelector(".hm-compact")?.textContent, fail?.querySelector(".hm-log")?.textContent])
+      .toEqual([ASK.questions[0]!.question, "context_length_exceeded", tt("home.compactRetry"), tt("home.viewLog")]);
     r.unmount();
   });
 

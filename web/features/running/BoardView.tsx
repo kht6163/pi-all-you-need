@@ -25,6 +25,13 @@ import { runningView } from "../../lib/running.ts";
 import { subagentNowText } from "../../lib/subagents.ts";
 import { openChanges } from "../changes/store.ts";
 import { bvStore, openRunning, showBoardView } from "./store.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+import { withCss } from "../../core/css.ts";
+
+// (Stage 10.1c, mock d3) a question's and a failed run's cards are the home's, from its own chunk with css-home (a static
+// import would make one chunk of both features: the home's rules would go to the first stylesheet, +0.7 KB)
+const AskBox = lazyPart(() => withCss("home", import("../home/Home.tsx")).then((m) => m.AskBox));
+const FailCard = lazyPart(() => withCss("home", import("../home/Home.tsx")).then((m) => m.FailCard));
 
 /** How many ended, unread sessions have their changes asked for; how many rows Done shows. */
 export const UNREAD_ASK = 8, DONE_ROWS = 30;
@@ -180,9 +187,9 @@ export function BoardView(): ReactNode {
           {/* (Stage 10.1c, R100 small 10) nothing waits: one quiet line (no session yet: that) */}
           {c.needs.length ? null : <p className="bv-quiet">{t(rows.length ? "home.quiet" : "board.empty")}</p>}
           {c.needs.map((s) => priorityNeed(s) === "ask"
-            ? <Card key={s.id} s={s} kind="ask" body={t("board.askBody")} act={<button className="btn btn-primary" type="button" onClick={() => open(s)}>{t("board.answer")}</button>} />
+            ? <AskBox key={s.id} s={s} p={projectOf(s)} sig={String(s.updatedAt)} />
             : priorityNeed(s) === "failed"
-              ? <Card key={s.id} s={s} kind="fail" body={t("priority.failed", { why: s.failed })} act={<button className="btn btn-outline" type="button" onClick={() => open(s)}>{t("board.open")}</button>} />
+              ? <FailCard key={s.id} s={s} p={projectOf(s)} />
               : <Row key={s.id} s={s} line={needLine(s)} end={<button className="btn" type="button" onClick={() => open(s)}>{t("board.open")}</button>} />)}
         </div>
         <div className="bv-col" data-col="running">

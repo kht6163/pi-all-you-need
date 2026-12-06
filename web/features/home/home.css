@@ -34,7 +34,7 @@ html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) 
 .hm-cb{ padding:14px 16px 12px; }
 .hm-ch{ display:flex; align-items:center; gap:8px; margin:0 0 6px; }
 .hm-ct{ margin:0; font-size:var(--fs-lg); font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.hm-meta{ margin-left:auto; flex:none; color:var(--fg-subtle); font-size:var(--fs-sm); }
+.hm-meta{ margin-left:auto; flex:none; max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-subtle); font-size:var(--fs-sm); } /* (Stage 10.1c: one line in a board's column too) */
 .hm-lead{ margin:0; font-size:var(--fs-lg); line-height:1.6; }
 .hm-fail-l{ margin:8px 0 0; color:var(--fg-muted); font-size:var(--fs-md); overflow-wrap:anywhere; }
 .hm-fail-l .hm-code{ color:var(--fg); }

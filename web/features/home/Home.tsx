@@ -58,7 +58,7 @@ export function failureParts(why: string): { code: string; used: number; max: nu
   return { code, used, max, context: !!m || /context|too long|token/i.test(why) };
 }
 
-type Proj = { id: string; name?: string; path?: string } | undefined;
+export type Proj = { id: string; name?: string; path?: string } | undefined;
 
 /** A project's dot, named (no project: an empty cell). */
 function Dot({ p }: { p: Proj }): ReactNode {
@@ -80,8 +80,8 @@ function Row({ s, p, s2, end, unread }: { s: any; p: Proj; s2: ReactNode; end?: 
 /** A card's head: the dot, the session's title, its project and time. */
 const meta = (p: Proj, at: number) => <span className="hm-meta">{p ? `${projectLabel(p)} · ` : ""}{relTime(at)}</span>;
 
-/** The most urgent question: its cards (GET /ask), answered in place; a row while they load or once none waits. */
-function AskBox({ s, p, sig }: { s: any; p: Proj; sig: string }): ReactNode {
+/** The most urgent question: its cards (GET /ask), answered in place; a row while they load or once none waits. (Stage 10.1c: the board's too, mock d3.) */
+export function AskBox({ s, p, sig }: { s: any; p: Proj; sig: string }): ReactNode {
   const t = useT();
   const [cards, setCards] = useState<AskCardData[] | null>(null);
   useEffect(() => {
@@ -93,8 +93,8 @@ function AskBox({ s, p, sig }: { s: any; p: Proj; sig: string }): ReactNode {
   return <div className="hm-ask" data-for={s.id}><AskCards sid={s.id} cards={cards} head={{ title: sessionTitle(s.title), dot: <Dot p={p} />, meta: meta(p, s.updatedAt) }} /></div>;
 }
 
-/** A failed run: why (its code and tokens), View log, and Summarize and send again (or Send again). */
-function FailCard({ s, p }: { s: any; p: Proj }): ReactNode {
+/** A failed run: why (its code and tokens), View log, and Summarize and send again (or Send again). (Stage 10.1c: the board's too.) */
+export function FailCard({ s, p }: { s: any; p: Proj }): ReactNode {
   const t = useT();
   const hid = `hm-f-${useId().replace(/[^\w-]/g, "")}`;
   const [busy, setBusy] = useState(false);

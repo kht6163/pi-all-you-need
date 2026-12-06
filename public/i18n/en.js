@@ -450,8 +450,6 @@
     "board.col.running": "Running",
     "board.col.review": "To review",
     "board.col.done": "Done",
-    "board.askBody": "It asks you something before it goes on.",
-    "board.answer": "Answer", // SHORT
     "board.open": "Open", // SHORT
     "board.limited": "Waiting for the provider's limit",
     "board.working": "Working",
@@ -2768,7 +2766,6 @@
     "priority.ready": "Done",
     "priority.working": "Running",
     "priority.markAll": "Mark all read",
-    "priority.failed": "The run failed: {why}",
     "priority.agents": "{count, plural, one {A subagent failed} other {# subagents failed}}: {names}",
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "No progress since {time}",

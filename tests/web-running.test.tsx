@@ -368,9 +368,11 @@ describe("the board view", () => {
     const now = Date.now(), H = 3_600_000, list = sessionStores().list, was = list.getState();
     const opened: string[] = [];
     V.openSession = (id: string) => { opened.push(id); };
+    V.setDrawer = () => {};
     const asks: string[] = [];
     setApi((path) => {
       asks.push(path);
+      if (path === "/api/sessions/11/ask") return Promise.resolve({ asks: [{ id: "c1", questions: [{ header: "Retry", question: "Backoff or fixed?", options: [{ label: "Backoff" }, { label: "Fixed" }] }] }] });
       if (path === "/api/running") return Promise.resolve({ now, sessions: [{ id: "13", title: "Busy one", busy: true, prompt: { text: "make the login form" }, agents: { working: 2, done: 1 }, progress: { turns: 3, tools: 7, now: { tool: "bash", arg: "bun test" } } }, { id: "16", title: "Read one" }], schedules: [{ sid: "16", id: "1", text: "check deps", next: now + H }] });
       if (path === "/api/sessions/14/changes") return Promise.resolve({ git: true, files: [{ path: "a.ts", added: 42, removed: 7 }, { path: "b.ts", added: 1 }], more: 0, piOnly: [] });
       if (path === "/api/sessions/15/changes") return Promise.resolve({ git: true, files: [], more: 0, piOnly: [] });
@@ -398,11 +400,14 @@ describe("the board view", () => {
       await waitFor(() => expect(q('#board-view .bv-col[data-col="review"] .bv-card')).not.toBeNull());
       const col = (c: string) => q(`#board-view .bv-col[data-col="${c}"]`);
       const ids = (c: string) => [...col(c).querySelectorAll("[data-id]")].map((e) => `${(e as HTMLElement).dataset.kind ?? "row"}:${(e as HTMLElement).dataset.id}`);
+      // (Stage 10.1c, mock d3) a question's and a failure's cards are the home's (web/features/home: its lazy chunk)
+      const cards = (c: string) => [...col(c).querySelectorAll<HTMLElement>(".hm-ask, .hm-fail")].map((e) => `${e.classList.contains("hm-ask") ? "ask" : "fail"}:${e.dataset.for}`);
+      await waitFor(() => expect(q('#board-view .hm-ask[data-for="11"] .ask-question')?.textContent).toBe("Backoff or fixed?"));
       expect([$("bv-board").getAttribute("aria-selected"), [...document.querySelectorAll("#board-view .bv-col h2")].map((h) => h.firstChild!.textContent)])
         .toEqual(["true", [T("board.col.needs"), T("board.col.running"), T("board.col.review"), T("board.col.done")]]);
       // cards only for a question, a failure and a review; the running row with its mini log; Done's rows dated
-      expect([ids("needs"), ids("running"), ids("review"), ids("done")]).toEqual([["ask:11", "fail:12"], ["row:13"], ["review:14"], ["row:15", "row:17", "row:16"]]);
-      expect([col("needs").querySelectorAll(".btn-primary").length, col("review").querySelector(".bv-diff")!.textContent, col("done").querySelectorAll(".bv-when").length]).toEqual([1, "+43 −7", 3]);
+      expect([cards("needs"), ids("running"), ids("review"), ids("done")]).toEqual([["ask:11", "fail:12"], ["row:13"], ["review:14"], ["row:15", "row:17", "row:16"]]);
+      expect([col("needs").querySelector(".hm-fail .hm-fail-l code")?.textContent, col("needs").querySelectorAll(".btn-primary").length, col("review").querySelector(".bv-diff")!.textContent, col("done").querySelectorAll(".bv-when").length]).toEqual(["context_overflow", 1, "+43 −7", 3]);
       await waitFor(() => expect(col("running").querySelectorAll(".bv-mini > div").length).toBe(5));
       expect([...col("running").querySelectorAll(".bv-mini .bv-v")].map((e) => e.textContent)).toEqual([T("board.v.now"), T("board.v.asked"), T("board.v.agents"), T("board.v.agents"), T("board.v.turns")]);
       // a row's title previews (data-peek, D320); the changes asked once per ended unread run, not for a read one
@@ -411,7 +416,7 @@ describe("the board view", () => {
       expect([...document.querySelectorAll("#bv-filter .bv-f[data-project]")].map((b) => `${b.querySelector(".bv-ft")!.textContent}:${b.querySelector(".bv-fn")!.textContent}`)).toEqual([`${T("board.allProjects")}:7`, "web-app:4", "api:3"]);
       await waitFor(() => expect(q("#bv-filter .bv-sched .bv-ft")?.textContent).toBe("Read one"));
       await act(async () => { q('#bv-filter .bv-f[data-project="b"]').click(); });
-      expect([q(".bv-scope").textContent, ids("needs"), ids("running"), ids("done")]).toEqual(["api", ["fail:12"], [], ["row:15", "row:16"]]);
+      expect([q(".bv-scope").textContent, cards("needs"), ids("running"), ids("done")]).toEqual(["api", ["fail:12"], [], ["row:15", "row:16"]]);
       await act(async () => { q('#bv-filter .bv-f[data-project=""]').click(); });
       await act(async () => { $("bv-expand").click(); });
       expect([$("bv-expand").getAttribute("aria-pressed"), ids("done")]).toEqual(["false", ["row:15", "row:16"]]);
@@ -419,11 +424,15 @@ describe("the board view", () => {
       await act(async () => { $("bv-more").click(); });
       await waitFor(() => expect($("rn-board").hidden).toBe(false));
       await act(async () => { S.closeRunning(false); });
-      // a card's main button opens the session: back to the list
-      await act(async () => { col("needs").querySelector<HTMLElement>(".btn-primary")!.click(); });
-      expect([opened, S.bvStore.getState().on, q("#board-view"), q("#bv-filter")]).toEqual([["11"], false, null, null]);
+      // a failure's View log opens the session (the board goes when the open session changes: running/index.ts); a
+      // row's Open opens it and goes back to the list
+      await act(async () => { col("needs").querySelector<HTMLElement>(".hm-fail .hm-log")!.click(); });
+      expect(opened).toEqual(["12"]);
+      await act(async () => { S.showBoardView(false); });
+      expect([S.bvStore.getState().on, q("#board-view"), q("#bv-filter")]).toEqual([false, null, null]);
     } finally {
       delete V.openSession;
+      delete V.setDrawer;
       await act(async () => { list.setState(was); S.resetRunning(); });
       tog.remove();
       main.remove();

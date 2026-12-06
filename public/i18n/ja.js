@@ -448,8 +448,6 @@
     "board.col.running": "実行中",
     "board.col.review": "レビュー待ち",
     "board.col.done": "完了",
-    "board.askBody": "続ける前に確認したいことがあります。",
-    "board.answer": "答える",
     "board.open": "開く",
     "board.limited": "プロバイダーの上限を待っています",
     "board.working": "作業中",
@@ -2765,7 +2763,6 @@
     "priority.ready": "完了",
     "priority.working": "実行中",
     "priority.markAll": "すべて既読にする",
-    "priority.failed": "実行に失敗: {why}",
     "priority.agents": "サブエージェント {count} 件が失敗: {names}",
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "{time} から進捗なし",

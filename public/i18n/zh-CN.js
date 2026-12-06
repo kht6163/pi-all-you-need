@@ -449,8 +449,6 @@
     "board.col.running": "运行中",
     "board.col.review": "待审查",
     "board.col.done": "已完成",
-    "board.askBody": "继续之前有问题要问你。",
-    "board.answer": "回答",
     "board.open": "打开",
     "board.limited": "正在等待提供方的限额",
     "board.working": "工作中",
@@ -2766,7 +2764,6 @@
     "priority.ready": "已完成",
     "priority.working": "运行中",
     "priority.markAll": "全部标为已读",
-    "priority.failed": "运行失败：{why}",
     "priority.agents": "{count} 个子代理失败：{names}",
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "自 {time} 起没有进展",

@@ -276,7 +276,8 @@ async function scenes(p: Page, base: string, made: string[], ctx: { home: string
     await p.eval(`__piayn.refreshSessions()`);
     await p.until(`!!document.querySelector('#sessions .s-row[data-id="${working}"][data-state="busy"]')`, "the held run", 10000);
     await p.eval(`document.getElementById("bv-board").click()`);
-    const n = (c: string) => `document.querySelectorAll('#board-view .bv-col[data-col="${c}"] [data-id]').length`;
+    // (Stage 10.1c: a question's and a failure's cards are the home's, data-for)
+    const n = (c: string) => `document.querySelectorAll('#board-view .bv-col[data-col="${c}"] :is([data-id], .hm-ask[data-for], .hm-fail[data-for])').length`;
     await p.until(`!!document.getElementById("board-view") && ${n("needs")} >= 2 && ${n("running")} >= 1 && ${n("review")} >= 1 && ${n("done")} >= 1`, "the board's four columns", 15000);
     await p.eval(`new Promise((r) => setTimeout(r, 1500))`); // (the running row's mini log)
     await shoot(p, "board", made);

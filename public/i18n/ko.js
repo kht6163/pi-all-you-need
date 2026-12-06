@@ -471,8 +471,6 @@
     "board.col.running": "실행 중",
     "board.col.review": "검토 대기",
     "board.col.done": "끝남",
-    "board.askBody": "계속하기 전에 물어볼 것이 있어요.",
-    "board.answer": "답하기",
     "board.open": "열기",
     "board.limited": "제공자 한도를 기다려요",
     "board.working": "일하는 중",
@@ -2789,7 +2787,6 @@
     "priority.ready": "끝남",
     "priority.working": "실행 중",
     "priority.markAll": "모두 읽음으로",
-    "priority.failed": "실행 실패: {why}",
     "priority.agents": "서브에이전트 {count}개 실패: {names}",
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "{time}부터 진행 없음",
