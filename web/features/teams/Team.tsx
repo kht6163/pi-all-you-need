@@ -5,6 +5,9 @@
 // lib teamRawText) and the message as Markdown (web/features/rich fillMarkdown, a DOM island: it streams in place). While the open
 // session's team is paused (state.team.relay.paused: 20 messages without a person) the bar above the composer
 // (#tm-bar) says so with Continue (POST /api/sessions/:id/team {action: "resume"}; writing a message resumes it too).
+// (Stage 10.0d, D471; sheet s6 Team) A message is a Trace row of the session's log (sent or got, from → to, the note as
+// a word — a failure red —, its first line; unfolded: the Markdown, Original, the cut note); the pause is a question card
+// (Continue its one main button, "Write to the team" the composer).
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
@@ -18,7 +21,7 @@ import type { RowView } from "../transcript/rows.tsx";
 import { iconHref } from "../../core/icons.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { teamRawText } from "../../lib/report-view.ts";
-import { teamPaused } from "../../lib/teams.ts";
+import { teamOf, teamPaused } from "../../lib/teams.ts";
 
 type TeamItem = { from?: string; fromId?: string; to?: string; note?: string; clipped?: boolean; at?: number; text?: string };
 const NOTES = ["answer", "failed", "stopped", "stalled"];
@@ -34,34 +37,44 @@ function Markdown({ text, sid }: { text: string; sid: string | null }): ReactNod
 
 /** The log row of item "team-message" (a row view since Stage 8.8a; was a vanilla row with this inside as an island). */
 export const TeamMessageRow: RowView = ({ item, rowKey, rowRef }) => {
-  const [, cb] = useRow<HTMLDivElement>(rowRef, {});
+  const [, cb] = useRow<HTMLDetailsElement>(rowRef, {});
   const sid = useStore(pageStores().session, (s) => s.sid);
+  // sent or got, as this session sees it: a lead sent what came from the lead, a member what came from its name
+  const me = useStore(pageStores().session, (s) => { const tm = s.state ? (teamOf as (x: unknown) => { role: string; name?: string } | null)(s.state) : null; return tm ? (tm.role === "lead" ? "lead" : tm.name || "") : ""; });
+  const sent = !!me && item.from === me;
   return (
-    <div ref={cb} className="tm-msg" data-from="team" data-key={rowKey} {...eidOf(item)}>
-      <TeamMessage item={item} sid={sid} />
-    </div>
+    <details ref={cb} className="tool tm-msg msg" data-from="team" data-key={rowKey} {...eidOf(item)}>
+      <TeamMessage item={item} sid={sid} sent={sent} />
+    </details>
   );
 };
 
-/** What a team message's row shows: its head (from, to, the note, the time, Original) and the text. */
-export function TeamMessage({ item, sid }: { item: TeamItem; sid: string | null }): ReactNode {
+/** What a team message's row shows: its head (sent / got, from → to, the note, the first line, the time), unfolded the text and Original. */
+export function TeamMessage({ item, sid, sent = false }: { item: TeamItem; sid: string | null; sent?: boolean }): ReactNode {
   const t = useT();
   const [raw, setRaw] = useState(false);
   const note = NOTES.includes(item.note ?? "") ? item.note! : "";
-  const who = item.from === "lead" ? t("team.fromLead") : t("team.from", { name: item.from || "?" });
+  const from = item.from === "lead" ? t("team.lead") : item.from || "?";
+  const first = (item.text || "").split("\n").find((l) => l.trim()) || "";
   return (
     <>
-      <div className="tm-head">
-        <svg className="i" aria-hidden="true"><use href={iconHref("message")} /></svg>
-        {item.fromId ? <a className="tm-from" href={`#${item.fromId}`} title={t("team.openTitle")}>{who}</a> : <span className="tm-from">{who}</span>}
-        {item.to ? <span className="tm-to">{t("team.to", { name: item.to === "lead" ? t("team.lead") : item.to })}</span> : null}
+      <summary className="tm-head">
+        <span className="verb">{t(sent ? "team.sent" : "team.got")}</span>
+        <span className="tm-who">
+          {item.fromId ? <a className="tm-from" href={`#${item.fromId}`} title={t("team.openTitle")}>{from}</a> : <span className="tm-from">{from}</span>}
+          {item.to ? <><span className="tm-arrow" aria-hidden="true"> → </span><span className="tm-to" aria-label={t("team.to", { name: item.to === "lead" ? t("team.lead") : item.to })}>{item.to === "lead" ? t("team.lead") : item.to}</span></> : null}
+        </span>
         {/* (Stage 5.0h, D266) the end of a member's run, told to its lead by itself; (5.0i) the stall watch's word */}
-        {note ? <span className="tm-note" data-note={note} title={t("team.noteTitle")}>{t(`team.note.${note}`)}</span> : null}
+        {note ? <em className={`badge tm-note ${note === "failed" ? "st-fail" : "st-q"}`} data-note={note} title={t("team.noteTitle")}>{t(`team.note.${note}`)}</em> : null}
+        {first ? <span className="tm-q">{first}</span> : null}
         <MsgTime at={item.at} />
-        <button type="button" className="chip-btn sa-raw" title={t("report.rawTitle")} aria-pressed={raw} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setRaw(!raw); }}>{t("report.raw")}</button>
+        <svg className="i chev" aria-hidden="true"><use href={iconHref("chevron")} /></svg>
+      </summary>
+      <div className="tool-body tm-b">
+        <button type="button" className="lnk sa-raw" title={t("report.rawTitle")} aria-pressed={raw} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setRaw(!raw); }}>{t("report.raw")}</button>
+        {raw ? <pre className="term tm-raw-text">{teamRawText(item)}</pre> : <Markdown text={item.text || ""} sid={sid} />}
+        {item.clipped ? <p className="tm-cut">{t("team.cut")}</p> : null}
       </div>
-      {raw ? <pre className="term tm-raw-text">{teamRawText(item)}</pre> : <Markdown text={item.text || ""} sid={sid} />}
-      {item.clipped ? <p className="tm-cut">{t("team.cut")}</p> : null}
     </>
   );
 }
@@ -80,7 +93,8 @@ export async function teamResume(b?: HTMLButtonElement | null): Promise<void> {
   } finally { if (b) b.disabled = false; }
 }
 
-/** The bar above the composer while the open session's team is paused (drawn into #tm-bar, whose `hidden` it sets). */
+/** The question card above the composer while the open session's team is paused (drawn into #tm-bar, whose `hidden`
+ *  it sets; Stage 10.0d: was a bar): what happened, "Write to the team" (the composer: writing resumes it), Continue. */
 export function TeamBar({ host }: { host: HTMLElement }): ReactNode {
   const t = useT();
   const sid = useStore(pageStores().session, (s) => s.sid);
@@ -90,9 +104,15 @@ export function TeamBar({ host }: { host: HTMLElement }): ReactNode {
   if (!paused) return null;
   return (
     <>
-      <svg className="i" aria-hidden="true"><use href={iconHref("users")} /></svg>
-      <span className="tm-bar-text">{t("team.paused", { max: paused.max })}</span>
-      <button type="button" className="btn btn-outline btn-sm tm-resume tm-resume-bar" title={t("team.resumeTitle")} onClick={(e) => { void teamResume(e.currentTarget); }}>{t("team.resume")}</button>
+      <div className="tm-card-h tm-asking">
+        <svg className="i" aria-hidden="true"><use href={iconHref("users")} /></svg>
+        <h3 className="tm-card-t">{t("team.stuck")}</h3>
+      </div>
+      <p className="tm-bar-text">{t("team.paused", { max: paused.max })}</p>
+      <div className="card-f">
+        <button type="button" className="btn btn-sm tm-write" onClick={() => document.getElementById("text")?.focus()}>{t("team.write")}</button>
+        <button type="button" className="btn btn-primary btn-sm tm-resume tm-resume-bar" title={t("team.resumeTitle")} onClick={(e) => { void teamResume(e.currentTarget); }}>{t("team.resume")}</button>
+      </div>
     </>
   );
 }

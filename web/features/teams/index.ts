@@ -41,7 +41,7 @@ export function listMembers(state: unknown): void {
 
 if (page.has("on")) {
   // (Stage 8.9f, D438) its own #tm-bar in the frame's #notice-host, before the composer's notice line (order 20)
-  hostPart("notice-host", { tag: "div", id: "tm-bar", className: "tm-bar", hidden: true, role: "status" }, TeamBar, { order: 10 });
+  hostPart("notice-host", { tag: "div", id: "tm-bar", className: "tm-bar tm-card", hidden: true, role: "status" }, TeamBar, { order: 10 });
   onState(192, listMembers);
   hook("deleteConfirm", 12, deleteConfirm);
 }

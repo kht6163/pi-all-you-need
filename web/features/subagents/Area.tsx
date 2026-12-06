@@ -11,31 +11,14 @@ import { page } from "../../core/page-ref.ts";
 import { teamResume } from "../teams/Team.tsx";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
-import { Badge, ModelChip, MoreButton, ReadOnlyChip } from "./Cards.tsx";
+import { Badge, ModelChip, MoreButton, Progress, ReadOnlyChip } from "./Cards.tsx";
 import { saFold, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
-import { fmtElapsed } from "../../lib/core-tools.ts";
-import { subagentCounts, subagentGroupCounts, subagentGroupText, subagentProgressText } from "../../lib/subagents.ts";
+import { subagentCounts, subagentGroupCounts, subagentGroupText } from "../../lib/subagents.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
-
-/** A working one's time since its run started, each second (this browser's clock). */
-function Elapsed({ since }: { since: number }) {
-  const now = useNow();
-  return <span className="sa-progress-elapsed" data-since={String(since)}>{fmtElapsed(now - since)}</span>;
-}
-/** (Stage 5.2c) A working one's progress line: "turn 4 (12 tools)", what it does now, how long its run has gone. */
-function Progress({ p }: { p: any }) {
-  const parts = subagentProgressText(p, Date.now()) as { kind: string; text: string }[];
-  return (
-    <span className="sa-progress">
-      {parts.map((part, i) => (part.kind === "elapsed" ? <Elapsed since={p.since} key={i} /> : <span className={`sa-progress-${part.kind}`} key={i} title={part.kind === "now" ? part.text : undefined}>{part.text}</span>))}
-    </span>
-  );
-}
 
 function Row({ s, inRun, progress }: { s: Child; inRun: boolean; progress: any }) {
   const t = useT();

@@ -75,11 +75,11 @@ describe("the team message", () => {
   test("from (a link to the sender) -> to the lead, its time, Original, the message as Markdown in this session, the cut note", async () => {
     const item = { type: "team-message", from: "rev", fromId: "16", to: "lead", text: "**done**", lead: "Team member \"rev\" (session 16) finished its run.", clipped: true, at: 1, entryId: 4 };
     const { n, again } = card(item);
-    expect([n.className, n.dataset.from, n.dataset.key, n.dataset.eid, n.dataset.itype]).toEqual(["tm-msg", "team", "m", "4", "team-message"]);
-    const a = n.querySelector<HTMLAnchorElement>(".tm-head > a.tm-from")!;
-    expect([a.textContent, a.getAttribute("href"), a.title, n.querySelector(".tm-to")!.textContent, !!n.querySelector(".tm-head time.msg-time")]).toEqual([tt("team.from", { name: "rev" }), "#16", tt("team.openTitle"), tt("team.to", { name: tt("team.lead") }), true]);
+    expect([n.tagName, n.className, n.dataset.from, n.dataset.key, n.dataset.eid, n.dataset.itype, n.querySelector("summary.tm-head > .verb")!.textContent, n.querySelector(".tm-q")!.textContent]).toEqual(["DETAILS", "tool tm-msg msg", "team", "m", "4", "team-message", tt("team.got"), "**done**"]);
+    const a = n.querySelector<HTMLAnchorElement>(".tm-head .tm-who > a.tm-from")!;
+    expect([a.textContent, a.getAttribute("href"), a.title, n.querySelector(".tm-to")!.textContent, n.querySelector(".tm-to")!.getAttribute("aria-label"), !!n.querySelector(".tm-head time.msg-time")]).toEqual(["rev", "#16", tt("team.openTitle"), tt("team.lead"), tt("team.to", { name: tt("team.lead") }), true]);
     const raw = n.querySelector<HTMLButtonElement>(".sa-raw")!;
-    expect([raw.getAttribute("aria-pressed"), raw.className, n.querySelector(".md.tm-body strong")?.textContent, n.querySelector(".tm-cut")!.textContent]).toEqual(["false", "chip-btn sa-raw", "done", tt("team.cut")]); // (its Markdown: web/features/rich)
+    expect([raw.getAttribute("aria-pressed"), raw.className, n.querySelector(".md.tm-body strong")?.textContent, n.querySelector(".tm-cut")!.textContent]).toEqual(["false", "lnk sa-raw", "done", tt("team.cut")]); // (its Markdown: web/features/rich)
     // pressed: the whole text as the target's model got it (the lines around the fence too), no Markdown; again: back
     raw.focus();
     await act(() => { fireEvent.click(raw); });
@@ -93,19 +93,37 @@ describe("the team message", () => {
 
   test("from the lead (no link), to a member; the end of a member's run as a note badge (D266), another note none", () => {
     const l = card({ type: "team-message", from: "lead", fromId: "", to: "rev", text: "go" }).n;
-    expect([l.querySelector("span.tm-from")!.textContent, l.querySelector(".tm-to")!.textContent, l.querySelector("a")]).toEqual([tt("team.fromLead"), tt("team.to", { name: "rev" }), null]);
+    expect([l.querySelector("span.tm-from")!.textContent, l.querySelector(".tm-to")!.textContent, l.querySelector("a")]).toEqual([tt("team.lead"), "rev", null]);
     const a = card({ type: "team-message", from: "rev", fromId: "16", to: "lead", note: "failed", text: "why" }).n.querySelector<HTMLElement>(".tm-note")!;
-    expect([a.textContent, a.dataset.note, a.title]).toEqual([tt("team.note.failed"), "failed", tt("team.noteTitle")]);
+    expect([a.textContent, a.dataset.note, a.title, a.className]).toEqual([tt("team.note.failed"), "failed", tt("team.noteTitle"), "badge tm-note st-fail"]);
     expect(card({ type: "team-message", from: "rev", to: "lead", note: "<b>", text: "y" }).n.querySelector(".tm-note")).toBe(null);
   });
 });
 
 describe("the paused bar, Continue, the members listed", () => {
+  // (Stage 10.0d, D471; sheet s6 Team) no bar: a question card — the head's icon the question's colour, its words, the
+  // band with "Write to the team" (a text button: the focus to the composer) and Continue, the one main button
+  test("a stuck team is a question card", async () => {
+    const text = document.createElement("textarea");
+    text.id = "text";
+    document.body.append(text);
+    try {
+      await act(() => { pageStores().session.setState({ state: LEAD_STATE(true) }); });
+      const head = bar.querySelector(".tm-card-h")!, band = bar.querySelector(".card-f")!;
+      expect([bar.hidden, bar.classList.contains("tm-card"), head.querySelector("h3")!.textContent, bar.querySelector("p.tm-bar-text")!.textContent, [...band.querySelectorAll("button")].map((b) => [b.className, b.textContent]), bar.querySelectorAll(".btn-primary").length])
+        .toEqual([false, true, tt("team.stuck"), tt("team.paused", { max: 20 }), [["btn btn-sm tm-write", tt("team.write")], ["btn btn-primary btn-sm tm-resume tm-resume-bar", tt("team.resume")]], 1]);
+      fireEvent.click(band.querySelector(".tm-write")!);
+      expect(document.activeElement === text).toBe(true);
+      const css = require("node:fs").readFileSync(`${import.meta.dir}/../web/features/teams/teams.css`, "utf8") as string;
+      expect([/\.tm-card-h\.tm-asking > \.i\{[^}]*color:var\(--attn\)/.test(css), /\.tm-bar\{[^}]*border:1px solid var\(--border-strong\)/.test(css)]).toEqual([true, false]);
+    } finally { text.remove(); }
+  });
+
   test("#tm-bar before #notice while the open session's team is paused: its text and Continue, which posts the resume", async () => {
-    expect([bar.nextElementSibling!.id, bar.className, bar.getAttribute("role"), bar.hidden]).toEqual(["notice", "tm-bar", "status", true]);
+    expect([bar.nextElementSibling!.id, bar.className, bar.getAttribute("role"), bar.hidden]).toEqual(["notice", "tm-bar tm-card", "status", true]);
     await act(() => { pageStores().session.setState({ state: LEAD_STATE(true) }); });
     expect([bar.hidden, bar.querySelector(".tm-bar-text")!.textContent, bar.querySelector("svg use")!.getAttribute("href")]).toEqual([false, tt("team.paused", { max: 20 }), "#i-users"]);
-    const b = bar.querySelector<HTMLButtonElement>("button.btn.btn-outline.btn-sm.tm-resume.tm-resume-bar")!;
+    const b = bar.querySelector<HTMLButtonElement>("button.btn.btn-primary.btn-sm.tm-resume.tm-resume-bar")!;
     expect([b.textContent, b.title]).toEqual([tt("team.resume"), tt("team.resumeTitle")]);
     page.answers["/api/sessions/4/team"] = {};
     await act(async () => { fireEvent.click(b); await new Promise((r) => setTimeout(r, 0)); });

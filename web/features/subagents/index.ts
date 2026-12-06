@@ -19,6 +19,7 @@ import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { Line, LpSheet, Panel } from "./LpSheet.tsx";
 import { registerTranscriptView } from "../transcript/views.ts";
@@ -33,7 +34,7 @@ const cur = (): string => stores().session.getState().sid || "";
 // (Stage 8.8g3, D432: lazy parts) the chat's cards and the parent line in their chunk (Cards.tsx), the area's in its
 // own (LpSheet.tsx areaChunk); both asked for now, so a state's first cards wait for no request. The cards' groups
 // come from the state (store.ts saRunsOf), not from their nodes.
-const cards = chunk(import("./Cards.tsx"));
+const cards = chunk(withCss("subagents", import("./Cards.tsx"))); // (Stage 10.0d: its rows' rules a lazy file)
 const SaCardRow = lazyPart(() => cards.then((m) => m.SaCardRow));
 const SaReportRow = lazyPart(() => cards.then((m) => m.SaReportRow));
 const SaMessageRow = lazyPart(() => cards.then((m) => m.SaMessageRow));

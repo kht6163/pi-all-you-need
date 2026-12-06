@@ -1,26 +1,31 @@
-/* teams (Stage 3.3g, public/app.d/teams.js): a team message's card (not a user bubble), the paused bar above the
-   composer (the shell bar's looks), the list group's relay count and Continue, a member's line's other members */
-.tm-msg{ max-width:100%; display:flex; flex-direction:column; gap:var(--s-1); padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); min-width:0; }
-.tm-head{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); font-size:13px; color:var(--fg-muted); min-width:0; }
-.tm-head > .i{ width:15px; height:15px; flex:none; color:var(--fg); }
-.tm-from{ font-weight:600; color:var(--fg); overflow-wrap:anywhere; }
-a.tm-from{ text-decoration:underline; text-underline-offset:2px; border-radius:var(--r-sm); }
-a.tm-from:hover, a.tm-from:focus-visible{ color:var(--fg); text-decoration:underline; }
-.tm-to{ overflow-wrap:anywhere; }
-.tm-note{ padding:0 6px; border:1px solid var(--border); border-radius:var(--r-sm); font-size:12px; color:var(--fg-muted); }
-.tm-note[data-note=failed]{ color:var(--danger); border-color:var(--danger); }
-.tm-note[data-note=stopped], .tm-note[data-note=stalled]{ color:var(--fg-muted); border-color:var(--border-strong); }
-.tm-head .msg-time{ margin-left:auto; font-size:12px; color:var(--fg-subtle); }
+/* teams (Stage 3.3g, public/app.d/teams.js; Stage 10.0d, D471, sheet s6 Team): a team message is a Trace row of the log
+   (web/features/transcript .tool: sent / got, from → to, the note a word — a failure red —, its first line; unfolded its
+   text and Original under the guide line), the pause a question card above the composer, the overview's team row, a
+   member's line's other members */
+/* the parent's message in a child (web/features/subagents .sa-msg) and a preview's message (.peek-from): its head line, the text */
+div.tm-msg{ display:flex; flex-direction:column; gap:var(--s-1); min-width:0; }
+div.tm-msg > .tm-head{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); font-size:var(--fs-sm); color:var(--fg-muted); }
+div.tm-msg > .tm-head > .i{ width:15px; height:15px; flex:none; }
+.tm-who{ flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); font-weight:500; }
+.tm-from{ color:inherit; }
+a.tm-from{ text-decoration:none; border-radius:var(--r-sm); }
+a.tm-from:hover, a.tm-from:focus-visible{ text-decoration:underline; text-underline-offset:2px; }
+.tm-arrow{ color:var(--fg-subtle); font-weight:400; }
+.tm-q{ flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-muted); }
+.tm-head .msg-time{ margin-left:auto; flex:none; font-size:var(--fs-sm); color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+.tm-head .msg-time + .chev{ margin-left:0; }
+.tm-msg .tm-b{ background:none; border-radius:0; max-height:none; overflow:visible; margin:2px 0 var(--s-2) 51px; padding:2px 0 2px 15px; box-shadow:inset 1px 0 0 var(--border); }
 .tm-body{ min-width:0; overflow-wrap:anywhere; }
-.tm-cut{ margin:0; font-size:12px; color:var(--fg-muted); }
-/* (Stage 5.8t, D319) its Original toggle (web/features/subagents/subagents.css .sa-raw) at the head's end, and the text it shows */
-.tm-head .sa-raw{ margin-left:auto; }
-.tm-head .msg-time + .sa-raw{ margin-left:0; }
+.tm-cut{ margin:0; font-size:var(--fs-sm); color:var(--fg-subtle); }
+/* (Stage 5.8t, D319) its Original (web/features/subagents/subagents.css .sa-raw) at the body's top, and the text it shows */
 .tm-raw-text{ max-height:360px; overflow:auto; border-radius:var(--r-sm); font-size:12px; }
-.tm-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg-muted); min-width:0; }
+/* the pause: a question card (sheet s4 / s6 — the head's icon the question's colour, the band with one main button) */
+.tm-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-direction:column; border-radius:var(--r-lg); background:var(--surface); box-shadow:inset 0 0 0 1px var(--border); overflow:hidden; min-width:0; }
 .tm-bar[hidden]{ display:none; }
-.tm-bar > .i{ width:15px; height:15px; flex:none; color:var(--fg-muted); }
-.tm-bar-text{ flex:1; min-width:0; overflow-wrap:anywhere; }
+.tm-card-h{ display:flex; align-items:center; gap:var(--s-2); padding:14px 16px 0; }
+.tm-card-h.tm-asking > .i{ width:16px; height:16px; flex:none; color:var(--attn); }
+.tm-card-t{ margin:0; font-size:var(--fs-lg); font-weight:600; }
+.tm-bar-text{ margin:6px 16px 14px; color:var(--fg); line-height:var(--lh-copy); overflow-wrap:anywhere; }
 .tm-resume{ flex:none; }
 .sa-rows .tm-group .tm-relay-count{ font-weight:400; }
 .sa-rows .tm-group .tm-relay-count[data-paused=true]{ color:var(--fg-muted); }
@@ -35,4 +40,5 @@ a.tm-peer:hover, a.tm-peer:focus-visible{ color:var(--fg); }
 /* the sidebar's team marks (Stage 3.4w): a member's row (muted, as the fork / worktree icons), a lead's (accent) */
 .s-team{ width:12px; height:12px; flex:none; color:var(--fg-muted); }
 .s-team.lead{ color:var(--fg); }
-@media (max-width: 599px){ .tm-msg{ padding:var(--s-2); } .tm-bar{ margin-left:var(--s-2); margin-right:var(--s-2); } }
+@media (max-width: 899px){ .tm-msg .tm-b{ margin-left:0; } }
+@media (max-width: 599px){ .tm-bar{ margin-left:var(--s-2); margin-right:var(--s-2); } }

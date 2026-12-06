@@ -6,10 +6,15 @@
 // subagent or member it is, a link that goes up, its ⋯). The chat's three are log row views (Stage 8.6l: were vanilla
 // rows with an island each). The ⋯ is the same node on every drawing: an open menu keeps its button, and the focus on it
 // stays.
+// (Stage 10.0d, D471; sheet s6) No card: a spawn is a Trace row (DelegateRow: the verb, the name — its preview —, its state
+// in a word, what it does now, its turn and time while it works, its ⋯), its group's head the steps' (counts, "show n
+// done"), the reports a fold under them with the guide line; the model and read-only chips are the overview's rows and
+// the preview's head.
 import { useLayoutEffect, useState, type MouseEvent } from "react";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
+import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { Markdown, TimeNode } from "../../ui/pip-rows.tsx";
 import { cardChoice } from "../transcript/folds.ts";
@@ -19,14 +24,31 @@ import { saIcon, saOf, saStore, saTeam, saToggleRun, type Child, type SaRun } fr
 import { modelRefLabel } from "../../lib/core-models.ts";
 import { sessionTitle } from "../../lib/core-sessions.ts";
 import { reportParts } from "../../lib/report-view.ts";
-import { subagentReportKey, subagentStatusKey } from "../../lib/subagents.ts";
+import { fmtElapsed } from "../../lib/core-tools.ts";
+import { subagentProgressText, subagentReportKey, subagentStatusKey } from "../../lib/subagents.ts";
 import { teamStatusKey } from "../../lib/teams.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
 
+/** (Stage 10.0d) A state's word colour: a failure red, the quiet ones muted (sheet s6). */
+const TONE: Record<string, string> = { failed: "st-fail", queued: "st-q", stopped: "st-q", deleted: "st-q" };
 export function Badge({ status, team }: { status: string; team: boolean }) {
   const t = useT();
-  return <span className="badge sa-badge" data-status={status}>{t(team ? teamStatusKey(status) : subagentStatusKey(status))}</span>;
+  return <em className={`badge sa-badge${TONE[status] ? ` ${TONE[status]}` : ""}`} data-status={status}>{t(team ? teamStatusKey(status) : subagentStatusKey(status))}</em>;
+}
+/** A working one's time since its run started, each second (this browser's clock). */
+export function Elapsed({ since, cls = "" }: { since: number; cls?: string }) {
+  const now = useNow();
+  return <span className={`sa-progress-elapsed${cls}`} data-since={String(since)}>{fmtElapsed(now - since)}</span>;
+}
+/** (Stage 5.2c) A working one's progress line: "turn 4 (12 tools)", what it does now, how long its run has gone. */
+export function Progress({ p }: { p: any }) {
+  const parts = subagentProgressText(p, Date.now()) as { kind: string; text: string }[];
+  return (
+    <span className="sa-progress">
+      {parts.map((part, i) => (part.kind === "elapsed" ? <Elapsed since={p.since} key={i} /> : <span className={`sa-progress-${part.kind}`} key={i} title={part.kind === "now" ? part.text : undefined}>{part.text}</span>))}
+    </span>
+  );
 }
 /** A child's model when it is not the open session's (Stage 3.4s): its name from the model list, "provider/modelId" in the title. */
 export function ModelChip({ m }: { m: { provider: string; modelId: string } }) {
@@ -72,22 +94,23 @@ function AgentLines({ a }: { a: any }) {
 function RunHead({ run }: { run: SaRun }) {
   const t = useT();
   return (
-    <div className="sa-run-head">
+    <div className="grp-h sa-run-head">
       <span className="sa-run-counts">{run.text}</span>
-      {run.fold ? <button className="chip-btn sa-run-fold" type="button" aria-expanded={String(run.open) as "true" | "false"} onClick={() => saToggleRun(run.key)}>{run.open ? t("sa.run.fold") : t("sa.run.more", { count: run.fold })}</button> : null}
+      {run.fold ? <button className="lnk sa-run-fold" type="button" aria-expanded={String(run.open) as "true" | "false"} onClick={() => saToggleRun(run.key)}>{run.open ? t("sa.run.fold") : t("sa.run.more", { count: run.fold })}</button> : null}
     </div>
   );
 }
 
 /**
- * A spawn's card (items "subagent" and "team-member"): its name, its live status (a card whose session is not in this
- * session's list — a fork of the parent copies the cards, not the children — claims none), its model and read-only
- * chips, Open (the preview), its ⋯. Small (Stage 5.8v): the area's rows have the task, the error and the progress. Its
- * group's head and fold (5.2c) come from saSyncCards (store.ts `runs`, by the row's key).
+ * A spawn's row (items "subagent" and "team-member"; Stage 10.0d a Trace row, was a card): the verb, the name (a card
+ * whose session is not in this session's list — a fork of the parent copies the cards, not the children — claims no
+ * state), the state's word (none while it works or is done), what it does now or its failure, its turn and time while it
+ * works, its ⋯. Its group's head and fold (5.2c) come from saSyncCards (store.ts `runs`, by the row's key).
  */
 export const SaCardRow: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
+  const progress = useStore(saStore, (s) => s.progress);
   const g = useStore(saStore, (s) => s.runs[rowKey]);
   const team = item.type === "team-member";
   const sid = String(item.sessionId), name = String(item.name);
@@ -95,19 +118,22 @@ export const SaCardRow: RowView = ({ item, rowKey, rowRef }) => {
   const [, cb] = useRow<HTMLDivElement>(rowRef, { __agent: item.agent || null });
   const s: Child | null = saOf({ sid, kind }, children);
   const status = s ? s.status : "";
-  const model = s && s.model && status !== "deleted" ? s.model : null;
-  const ro = !!s && s.toolset === "read-only" && status !== "deleted";
+  const p = status === "working" ? progress[sid] || null : null;
+  const parts = (p ? subagentProgressText(p, Date.now()) : []) as { kind: string; text: string }[];
+  const now = status === "failed" && s?.error ? s.error : parts.find((x) => x.kind === "now")?.text || "";
+  const turn = parts.find((x) => x.kind === "turn")?.text || "";
+  const live = status === "working" ? " live" : status === "idle" || status === "deleted" ? " done" : "";
   return (
-    <div ref={cb} className="sa-card" data-key={rowKey} data-sid={sid} data-name={name} data-kind={kind} data-status={status || undefined} data-fold={g?.fold ? "1" : undefined} {...eidOf(item)}>
+    <div ref={cb} className={`sa-card tr dg${live}`} data-key={rowKey} data-sid={sid} data-name={name} data-kind={kind} data-status={status || undefined} data-fold={g?.fold ? "1" : undefined} {...eidOf(item)}>
       {g?.run ? <RunHead run={g.run} /> : null}
       <div className="sa-head">
-        <Icon name={saIcon(team)} />
-        <span className="sa-label">{t(team ? "team.card" : "sa.card", { name })}</span>
-        {model ? <ModelChip m={model} /> : null}
-        {ro ? <ReadOnlyChip /> : null}
-        {status ? <Badge status={status} team={team} /> : null}
-        {/* (Stage 5.8s, D320) its plain click previews the session over the page (web/features/peek); a new tab: the href */}
-        {status !== "deleted" ? <a className="sa-open" href={`#${sid}`} data-peek={sid} data-peek-name={name} data-peek-kind={team ? "team" : "subagent"} title={t("peek.openTitle")}>{t("sa.open")}</a> : null}
+        <span className="verb">{t(team ? "team.verb" : "sa.verb")}</span>
+        {/* (Stage 5.8s, D320) its plain click previews the session (web/features/peek); a new tab: the href */}
+        {status !== "deleted" ? <a className="sa-label sa-open" href={`#${sid}`} data-peek={sid} data-peek-name={name} data-peek-kind={kind} title={t("peek.openTitle")}>{name}</a> : <span className="sa-label">{name}</span>}
+        {status && TONE[status] ? <Badge status={status} team={team} /> : null}
+        {now ? <span className="r sa-now" title={now}>{now}</span> : null}
+        {turn ? <span className="tm sa-turn">{turn}</span> : null}
+        {p && p.since ? <Elapsed since={p.since} cls=" tm sa-elapsed" /> : null}
         {s && status !== "deleted" ? <MoreButton cls="sa-more" title={name} row={() => ({ id: sid, title: name })} /> : null}
       </div>
       <AgentLines a={item.agent} />
@@ -118,7 +144,7 @@ export const SaCardRow: RowView = ({ item, rowKey, rowRef }) => {
 /** (Stage 5.8t) The Original toggle of a report: pressed, the text as the model got it. */
 function RawToggle({ pressed, toggle }: { pressed: boolean; toggle: () => void }) {
   const t = useT();
-  return <button className="chip-btn sa-raw" type="button" title={t("report.rawTitle")} aria-pressed={String(pressed) as "true" | "false"} onClick={(e) => { e.preventDefault(); e.stopPropagation(); const b = e.currentTarget; toggle(); b.focus(); }}>{t("report.raw")}</button>;
+  return <button className="lnk sa-raw" type="button" title={t("report.rawTitle")} aria-pressed={String(pressed) as "true" | "false"} onClick={(e) => { e.preventDefault(); e.stopPropagation(); const b = e.currentTarget; toggle(); b.focus(); }}>{t("report.raw")}</button>;
 }
 /** (Stage 5.8t) One report of a batch (lib reportParts): its head, then its answer or its line. */
 function ReportPart({ p }: { p: any }) {
@@ -126,9 +152,9 @@ function ReportPart({ p }: { p: any }) {
   return (
     <section className="sa-part" data-kind={p.kind} data-status={p.status}>
       <div className="sa-part-head">
-        <span className="chip sa-report-who" data-status={p.status}>{p.kind === "workflow" ? t("wf.cardRun", { run: p.name }) : `${p.name} · ${t(subagentReportKey(p.status))}`}</span>
+        <span className="sa-report-who" data-status={p.status}>{p.kind === "workflow" ? t("wf.cardRun", { run: p.name }) : `${p.name} · ${t(subagentReportKey(p.status))}`}</span>
         {/* a child's report: its session's preview; a workflow's report names its run, the open session */}
-        {p.kind !== "workflow" && p.sessionId ? <a className="sa-open" href={`#${p.sessionId}`} data-peek={p.sessionId} data-peek-name={p.name} data-peek-kind="subagent" title={t("peek.openTitle")}>{t("sa.open")}</a> : null}
+        {p.kind !== "workflow" && p.sessionId ? <a className="lnk sa-open" href={`#${p.sessionId}`} data-peek={p.sessionId} data-peek-name={p.name} data-peek-kind="subagent" title={t("peek.openTitle")}>{t("sa.open")}</a> : null}
       </div>
       {p.kind !== "answer" ? <p className="sa-part-line">{p.head}</p> : null}
       {p.body ? <Markdown cls="md sa-part-md" text={p.body} folder={cur() || undefined} /> : null}
@@ -152,14 +178,14 @@ export const SaReportRow: RowView = ({ item, rowKey, rowRef }) => {
   const reps = reportParts(item.text || "", list, item.clipped === true);
   const showRaw = !reps || raw;
   return (
-    <details ref={cb} className="tool sa-report" open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
+    <details ref={cb} className="tool sa-report rep" open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
       <summary>
-        <Icon name="sparkle" cls="ti" />
+        <span className="verb">{t("sa.reportVerb")}</span>
         <span className="sa-report-title">{t("sa.report", { count: list.length || 1 })}</span>
-        {list.map((r, i) => <span className="chip sa-report-who" key={i} data-status={r.status}>{`${r.name} · ${t(subagentReportKey(r.status))}`}</span>)}
+        {list.map((r, i) => <span className={`r sa-report-who${r.status === "failed" ? " bad" : ""}`} key={i} data-status={r.status}>{`${r.name} · ${t(subagentReportKey(r.status))}`}</span>)}
         <Icon name="chevron" cls="chev" />
       </summary>
-      <div className="tool-body">
+      <div className="tool-body rep-b">
         <TimeNode at={item.at} />
         {reps ? <RawToggle pressed={showRaw} toggle={() => setRaw(!raw)} /> : null}
         {showRaw ? <pre className="term sa-report-text">{item.text || ""}</pre> : reps.map((p: any, i: number) => <ReportPart p={p} key={i} />)}

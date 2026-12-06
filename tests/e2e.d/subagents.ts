@@ -54,7 +54,7 @@ export default [
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
       await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report")`, "the spawn card and the report");
       const child = await page.eval(`document.querySelector("#col .sa-card").dataset.sid`) as string;
-      expect(await page.eval(`[document.querySelector("#col .sa-card .sa-label").textContent, document.querySelector("#col .sa-card .sa-open").getAttribute("href")]`)).toEqual([await page.eval(`PiaynI18n.t("sa.card", { name: "e2e-helper" })`), `#${child}`]);
+      expect(await page.eval(`[document.querySelector("#col .sa-card .sa-label").textContent, document.querySelector("#col .sa-card .sa-open").getAttribute("href")]`)).toEqual(["e2e-helper", `#${child}`]); // (Stage 10.0d: a Trace row — the verb, the name its preview)
       await page.eval(`document.querySelector("#col details.sa-report summary").click()`);
       // (Stage 5.8t, D319: its answer as Markdown under its head)
       await page.until(`document.querySelector("#col details.sa-report").open && document.querySelector("#col details.sa-report .sa-part-md").textContent.includes("stub reply: hello sub")`, "the report unfolded");
@@ -129,7 +129,7 @@ export default [
     },
   },
   {
-    name: "subagents (Stage 3.5w): a child on another allowed model, read-only: the model and read-only chips on its card, its list row and its parent line; a child on the parent's model: neither",
+    name: "subagents (Stage 3.5w): a child on another allowed model, read-only: the model and read-only chips on its list row and its parent line (not the chat's row, 10.0d); a child on the parent's model: neither",
     async run(ctx) {
       const { page } = ctx;
       const psid = await freshSession(ctx);
@@ -138,18 +138,14 @@ export default [
       const chips = (node: string) => `(() => { const n = ${node}; return n ? [!!n.querySelector(".sa-model"), !!n.querySelector(".sa-ro")] : null; })()`;
       try {
         expect(await postFromPage(page, "/api/settings/subagent-models", { subagentModels: [OTHER] })).toBe(200);
-        // the other model, read-only: both chips on the card, the model's after the label, the read-only one before the badge
+        // the other model, read-only: (Stage 10.0d) no chip on the chat's row — the area's row and the preview's head have them
         expect(await spawn({ name: "e2e-other", model: OTHER, toolset: "read-only" })).toBe(202);
-        await page.until(`${card("e2e-other")} && ${card("e2e-other")}.dataset.status === "idle" && ${card("e2e-other")}.querySelector(".sa-model") && ${card("e2e-other")}.querySelector(".sa-ro")`, "the other model's read-only card with its chips");
+        await page.until(`${card("e2e-other")} && ${card("e2e-other")}.dataset.status === "idle"`, "the other model's read-only row");
         const other = await page.eval(`${card("e2e-other")}.dataset.sid`) as string;
-        expect(await page.eval(`[...${card("e2e-other")}.querySelector(".sa-head").children].map((c) => c.classList.contains("sa-label") ? "label" : c.classList.contains("sa-model") ? "model" : c.classList.contains("sa-ro") ? "ro" : c.classList.contains("sa-badge") ? "badge" : "").filter(Boolean)`)).toEqual(["label", "model", "ro", "badge"]);
-        expect(await page.eval(`[${card("e2e-other")}.querySelector(".sa-model").title, ${card("e2e-other")}.querySelector(".sa-ro").title]`))
-          .toEqual([await page.eval(`PiaynI18n.t("sa.modelTitle", { model: ${JSON.stringify(OTHER)} })`), await page.eval(`PiaynI18n.t("sa.readOnlyTitle")`)]);
-        // the parent's own model (named) and no toolset: neither chip
+        // the parent's own model (named) and no toolset
         expect(await spawn({ name: "e2e-same", model: "piayn-stub/stub" })).toBe(202);
-        await page.until(`${card("e2e-same")} && ${card("e2e-same")}.dataset.status === "idle" && ${card("e2e-same")}.querySelector(".sa-badge")`, "the parent's model's card");
-        expect(await page.eval(chips(card("e2e-same")))).toEqual([false, false]);
-        expect(await page.eval(chips(card("e2e-other")))).toEqual([true, true]);
+        await page.until(`${card("e2e-same")} && ${card("e2e-same")}.dataset.status === "idle"`, "the parent's model's row");
+        expect([await page.eval(chips(card("e2e-same"))), await page.eval(chips(card("e2e-other")))]).toEqual([[false, false], [false, false]]);
         // the list: the same chips on the rows
         const row = (id: string) => `(document.querySelector('#sa-rows a.sa-row-link[href="#${id}"]') || null)`;
         const same = await page.eval(`${card("e2e-same")}.dataset.sid`) as string;

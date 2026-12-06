@@ -3875,7 +3875,7 @@
     "sa.count.done": "완료 {count}",
     "sa.count.failed": "실패 {count}",
     "sa.count.stopped": "중지 {count}",
-    "sa.run.more": "+완료 {count}",
+    "sa.run.more": "완료 {count}개 펼치기",
     "sa.run.fold": "완료 접기",
     "sa.status.failed": "실패",
     "sa.status.stopped": "중지됨",
@@ -3917,6 +3917,8 @@
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
     "sa.readOnly": "읽기 전용", // SHORT
     "sa.readOnlyTitle": "이 서브에이전트는 읽기만 해요: 쓰기·편집·다른 명령은 막혀 있고 풀 수 없어요",
+    "sa.verb": "맡김", // SHORT
+    "sa.reportVerb": "보고", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
@@ -4017,6 +4019,11 @@
     "team.resumeTitle": "팀이 다시 메시지를 보낼 수 있게 해요",
     "team.resumed": "팀이 다시 메시지를 보낼 수 있어요",
     "team.resumeFailed": "팀을 다시 시작하지 못했어요",
+    "team.verb": "팀원", // SHORT
+    "team.sent": "보냄", // SHORT
+    "team.got": "받음", // SHORT
+    "team.stuck": "팀이 멈췄어요", // SHORT
+    "team.write": "팀에 쓰기",
     "ext.teams.title": "에이전트 팀",
     "ext.teams.desc": "에이전트가 team 도구로 팀원을 시작할 수 있어요. 팀원은 같은 프로젝트의 별도 세션이라 목록에 보이고 직접 대화할 수 있어요. 리더와 팀원은 서로 메시지를 보내요. 리더의 메시지를 받은 팀원의 실행이 끝나면 그 답이 저절로 리더에게 돌아와요. 사람 없이 메시지 20개를 보내면 팀이 멈춰요. 끄면 도구가 빠져요 (팀의 세션은 남아요).",
     "ext.team-lead.title": "팀 리드",

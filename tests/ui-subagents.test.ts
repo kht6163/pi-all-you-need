@@ -110,14 +110,11 @@ describe("the page", () => {
     // its classes are its own: app.js's #log handler acts on .ans-copy / .tool-full
     expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);
     const css = cssSource();
-    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".tool.sa-report .sa-report-text{", ".lp-panel, .lp-line{", ".lp-sheet-panel{", ".lp-body{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{", ".sa-card[data-fold]{ display:none; }"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".sa-report .sa-report-text{", ".lp-panel, .lp-line{", ".lp-sheet-panel{", ".lp-body{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{", ".sa-card[data-fold]{ display:none; }"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
     expect(css).toMatch(/\.sa-progress-now\{[^}]*text-overflow:ellipsis/);
     expect(css).toMatch(/\.sa-model\{[^}]*text-overflow:ellipsis/);
     expect(css).toMatch(/\.sa-ro\{[^}]*white-space:nowrap/);
-    // on a narrow screen a card's chip is its lock alone (the word kept for screen readers) and the model chip gives way
-    const narrow = css.split("@media (max-width: 599px){").slice(1).join("\n");
-    expect(narrow).toMatch(/\.sa-head \.sa-ro-text\{[^}]*position:absolute[^}]*clip-path:inset\(50%\)/);
-    expect(narrow).toMatch(/\.sa-head \.sa-model\{[^}]*flex-shrink:1000/);
+    // (Stage 10.0d) the chat's row has no chips (the area's rows and the preview's head have them)
   });
 });
 // (the card, the reports, the parent's message, the area's rows and ⋯, the hooks and entries: React since Stage 8.4c,

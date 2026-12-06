@@ -3852,7 +3852,7 @@
     "sa.count.done": "{count} 个已完成",
     "sa.count.failed": "{count} 个失败",
     "sa.count.stopped": "{count} 个已停止",
-    "sa.run.more": "+{count} 个已完成",
+    "sa.run.more": "展开 {count} 个已完成",
     "sa.run.fold": "折叠已完成",
     "sa.status.failed": "失败",
     "sa.status.stopped": "已停止",
@@ -3894,6 +3894,8 @@
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
     "sa.readOnly": "只读", // SHORT
     "sa.readOnlyTitle": "此子代理只能读取：写入、编辑和其他命令都被阻止，且无法解除",
+    "sa.verb": "委派", // SHORT
+    "sa.reportVerb": "报告", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
@@ -3994,6 +3996,11 @@
     "team.resumeTitle": "让团队重新可以发送消息",
     "team.resumed": "团队可以再次发送消息",
     "team.resumeFailed": "无法恢复团队",
+    "team.verb": "成员", // SHORT
+    "team.sent": "发送", // SHORT
+    "team.got": "收到", // SHORT
+    "team.stuck": "团队已暂停", // SHORT
+    "team.write": "写给团队",
     "ext.teams.title": "代理团队",
     "ext.teams.desc": "代理可以用 team 工具启动团队成员：同一项目中的独立会话，会显示在列表中，你也可以直接与其对话；负责人和成员相互发送消息。接收了负责人消息的成员运行结束后，其回答会自动返回给负责人；无人参与发送 20 条消息后团队会暂停。关闭后工具会被移除（团队的会话保留）。",
     "ext.team-lead.title": "团队负责人",

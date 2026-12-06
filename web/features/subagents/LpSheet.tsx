@@ -5,6 +5,7 @@
 // its first row takes the focus (store.ts saSheetOpen).
 import { createElement, useSyncExternalStore } from "react";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 import { useT } from "../../core/i18n.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { Sheet } from "../../core/sheet.tsx";
@@ -16,7 +17,7 @@ type AreaModule = typeof import("./Area.tsx");
 let area: AreaModule | null = null;
 const seen = new Set<() => void>();
 /** The area's chunk (Area.tsx: the panel, the line, the body), asked for once. */
-export const areaChunk: Promise<AreaModule> = chunk(import("./Area.tsx")).then((m) => {
+export const areaChunk: Promise<AreaModule> = chunk(withCss("subagents", import("./Area.tsx"))).then((m) => {
   area = m;
   for (const f of seen) f();
   return m;

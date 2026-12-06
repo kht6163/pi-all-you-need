@@ -140,21 +140,50 @@ describe("registrations (index.ts)", () => {
 });
 
 describe("the chat's cards", () => {
+  // (Stage 10.0d, D471; sheet s6 DelegateRow / Report) no card: a Trace row — the verb, the name (its preview), the state
+  // in a word (failure red, the quiet ones muted, none while it works or is done), what it does now, its turn and time
+  // while it works, its ⋯; the report under it a fold with the guide line; the moving icon gone (only the top's dot moves)
+  test("a delegation is a Trace row with its folded report", async () => {
+    await fresh();
+    await sync({
+      subagents: [kid("41", "working", { asked: "run" }), kid("42", "failed", { error: "boom" }), kid("43", "queued", { model: { provider: "p", modelId: "m" }, toolset: "read-only" })],
+      linkedProgress: { 41: { turns: 2, tools: 1, since: Date.now() - 5000, now: { tool: "bash", arg: "ls" } } },
+    });
+    const w = card("41", "alpha"), f = card("42", "beta"), q = card("43", "gamma");
+    const look = (n: HTMLElement) => {
+      const h = n.querySelector(".sa-head")!, name = h.querySelector(".sa-label") as HTMLElement;
+      return [[...n.classList].join(" "), h.querySelector(".verb")!.textContent, name.tagName, name.textContent, name.dataset.peek ?? null, h.querySelector(".sa-badge")?.className ?? null, h.querySelector(".sa-now")?.textContent ?? null, !!h.querySelector(".sa-elapsed"), [...h.querySelectorAll(".i")].some((i) => !i.closest(".sa-more")), !!n.querySelector(".sa-model, .sa-ro")];
+    };
+    expect([look(w), look(f), look(q)]).toEqual([
+      ["sa-card tr dg live", T("sa.verb"), "A", "alpha", "41", null, "bash ls", true, false, false],
+      ["sa-card tr dg", T("sa.verb"), "A", "beta", "42", "badge sa-badge st-fail", "boom", false, false, false],
+      ["sa-card tr dg", T("sa.verb"), "A", "gamma", "43", "badge sa-badge st-q", null, false, false, false],
+    ]);
+    expect(w.querySelector(".sa-turn")!.textContent).toBe(T("sa.progress.turn", { turns: "2" }) + ` (${T("sa.progress.tools", { count: 1 })})`);
+    const r = row({ type: "subagent-report", reports: [{ name: "alpha", sessionId: "41", status: "answered" }], text: "[subagent alpha answered, no reply needed]\n<subagent-answer>\nok\n</subagent-answer>" }) as HTMLDetailsElement;
+    expect([r.tagName, r.classList.contains("rep"), r.open, r.querySelector("summary .verb")!.textContent, !!r.querySelector(".tool-body.rep-b"), r.querySelector(".sa-raw")!.className]).toEqual(["DETAILS", true, false, T("sa.reportVerb"), true, "lnk sa-raw"]);
+    // the looks: no card face, the report's guide line, nothing moves when motion is reduced (a workflow's card too)
+    const css = (f: string) => require("node:fs").readFileSync(`${import.meta.dir}/../web/features/${f}`, "utf8") as string;
+    const sa = css("subagents/subagents.css"), wf = css("workflows/workflows.css");
+    expect([/\.sa-card\{[^}]*border:1px/.test(sa), /\.sa-card\{[^}]*background/.test(sa), sa.includes(".sa-report .rep-b{") && /\.rep-b\{[^}]*inset 1px 0 0 var\(--border\)/.test(sa), /animation:spin/.test(sa)]).toEqual([false, false, true, false]);
+    expect(/@media \(prefers-reduced-motion: reduce\)\{ *\.wf-card\[data-status=running\] \.wf-head > \.i\{ *animation:none/.test(wf)).toBe(true);
+  });
+
   test("a spawn's card: its name, live status, Open (its preview), its ⋯ (the session menu, rowless); small; a status change redraws it with the same ⋯; deleted: no Open, no ⋯; unlisted: no status", async () => {
     await fresh();
     await sync({ subagents: [kid("16", "working", { asked: "run the tests" })] });
     const n = row({ type: "subagent", sessionId: "16", name: "helper", entryId: 5 });
-    expect([n.className, n.dataset.sid, n.dataset.kind, n.dataset.status, n.dataset.eid, n.dataset.itype, n.parentElement === col]).toEqual(["sa-card", "16", "subagent", "working", "5", "subagent", true]);
-    expect(shown(n)).toContain(`<div class="sa-head"><svg class="i">sparkle</svg><span class="sa-label">${T("sa.card", { name: "helper" })}</span><span class="badge sa-badge" data-status="working">${T("sa.status.working")}</span><a class="sa-open">${T("sa.open")}</a><button class="icon-btn sa-more" aria-haspopup="menu" aria-expanded="false"><svg class="i">more</svg></button></div>`);
+    expect([n.className, n.dataset.sid, n.dataset.kind, n.dataset.status, n.dataset.eid, n.dataset.itype, n.parentElement === col]).toEqual(["sa-card tr dg live", "16", "subagent", "working", "5", "subagent", true]);
+    expect(shown(n)).toContain(`<div class="sa-head"><span class="verb">${T("sa.verb")}</span><a class="sa-label sa-open">helper</a><button class="icon-btn sa-more" aria-haspopup="menu" aria-expanded="false"><svg class="i">more</svg></button></div>`);
     const open = n.querySelector(".sa-open") as HTMLElement;
     expect([open.getAttribute("href"), { ...open.dataset }, open.title]).toEqual(["#16", { peek: "16", peekName: "helper", peekKind: "subagent" }, T("peek.openTitle")]);
-    expect(n.textContent).not.toContain("run the tests"); // (Stage 5.8v: the area's rows have the task, error, progress)
+    expect(n.textContent).not.toContain("run the tests"); // (Stage 5.8v: the area's rows have the task; 10.0d: the row says what it does now)
     const more = n.querySelector(".sa-more") as HTMLElement;
     fireEvent.click(more);
     expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "16", title: "helper" }, more]]);
     more.focus();
     await sync({ subagents: [kid("16", "failed", { error: "model gone" })] });
-    expect([n.dataset.status, n.querySelector(".sa-badge")!.textContent, n.querySelector(".sa-more") === more, document.activeElement === more, n.textContent!.includes("model gone")]).toEqual(["failed", T("sa.status.failed"), true, true, false]);
+    expect([n.dataset.status, n.querySelector(".sa-badge")!.textContent, n.querySelector(".sa-more") === more, document.activeElement === more, n.querySelector(".sa-now")!.textContent]).toEqual(["failed", T("sa.status.failed"), true, true, "model gone"]);
     await sync({ subagents: [kid("16", "deleted")] });
     expect([n.querySelector(".sa-open"), n.querySelector(".sa-more"), n.dataset.status]).toEqual([null, null, "deleted"]);
     // a card whose child the state does not list (a fork's copy, no state yet): no status, no menu, its Open stays
@@ -166,25 +195,25 @@ describe("the chat's cards", () => {
     await fresh();
     await sync({ subagents: [kid("17", "idle")], team: { role: "lead", members: [{ name: "rev", id: "16", status: "working" }], relay: { sent: 0, max: 20 } } });
     const n = card("16", "rev", "team-member");
-    expect([n.dataset.kind, n.dataset.status, n.querySelector(".sa-head use")!.getAttribute("href"), n.querySelector(".sa-label")!.textContent, (n.querySelector(".sa-open") as HTMLElement).dataset.peekKind]).toEqual(["team", "working", "#i-users", T("team.card", { name: "rev" }), "team"]);
+    expect([n.dataset.kind, n.dataset.status, n.querySelector(".sa-head .verb")!.textContent, n.querySelector(".sa-label")!.textContent, (n.querySelector(".sa-open") as HTMLElement).dataset.peekKind]).toEqual(["team", "working", T("team.verb"), "rev", "team"]);
     expect(card("17", "rev", "team-member").dataset.status).toBeUndefined(); // (a subagent with that id is not a member)
     const a = card("18", "def", "subagent", { name: "reviewer", scope: "global", by: "agent", over: ["model"] });
     expect([a.querySelector(".ag-def")!.textContent, a.querySelector(".ag-over .ag-chip-over")!.textContent, (a as any).__agent.name]).toEqual([T("agents.card.def", { name: "reviewer", scope: T("agents.scope.global") }), T("agents.over.model"), "reviewer"]);
   });
 
-  test("the model chip (Stage 3.4s: the list's name once loaded, the key in its title) and the read-only chip (3.4v) after the name, before the badge; none when deleted", async () => {
+  test("the model chip (Stage 3.4s: the list's name once loaded, the key in its title) and the read-only chip (3.4v): not on the chat's row (10.0d) but on the area's; none when deleted", async () => {
     await fresh();
-    await sync({ subagents: [kid("16", "idle", { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })] });
+    const kids = (status: string) => [kid("16", status, { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })];
+    await sync({ subagents: kids("idle") });
     const n = card("16", "looker");
-    const order = () => [...n.querySelector(".sa-head")!.children].map((c) => c.classList[1] || c.classList[0]);
-    expect(order()).toEqual(["i", "sa-label", "sa-model", "sa-ro", "sa-badge", "sa-open", "sa-more"]);
-    expect([n.querySelector(".sa-model")!.textContent, (n.querySelector(".sa-model") as HTMLElement).title, (n.querySelector(".sa-ro") as HTMLElement).title, n.querySelector(".sa-ro .sa-ro-text")!.textContent])
-      .toEqual(["stub-key-model", T("sa.modelTitle", { model: "stub-key/stub-key-model" }), T("sa.readOnlyTitle"), T("sa.readOnly")]);
+    const r = () => document.querySelector('#sa-rows a.sa-row-link[href="#16"]') as HTMLElement;
+    expect([!!n.querySelector(".sa-model, .sa-ro"), r().querySelector(".sa-model")!.textContent, (r().querySelector(".sa-model") as HTMLElement).title, (r().querySelector(".sa-ro") as HTMLElement).title, r().querySelector(".sa-ro .sa-ro-text")!.textContent])
+      .toEqual([false, "stub-key-model", T("sa.modelTitle", { model: "stub-key/stub-key-model" }), T("sa.readOnlyTitle"), T("sa.readOnly")]);
     stores().me.setState({ models: [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }] });
-    await act(async () => { S.saSyncCards(); });
-    expect(n.querySelector(".sa-model")!.textContent).toBe("Stub Key model");
-    await sync({ subagents: [kid("16", "deleted", { model: { provider: "stub-key", modelId: "stub-key-model" }, toolset: "read-only" })] });
-    expect([!!n.querySelector(".sa-model"), !!n.querySelector(".sa-ro")]).toEqual([false, false]);
+    await sync({ subagents: kids("idle") });
+    expect(r().querySelector(".sa-model")!.textContent).toBe("Stub Key model");
+    await sync({ subagents: kids("deleted") });
+    expect([r(), document.querySelector("#sa-rows .sa-model, #sa-rows .sa-ro")]).toEqual([null, null]);
   });
 
   test("(5.2c) a group of cards: its counts in its first card's head; a group of 7 folds its finished cards past the first, \"+K\" opens and closes it", async () => {
@@ -233,7 +262,7 @@ describe("the chat's cards", () => {
     const answer = "## Found\n- a.txt ![p](p.png)";
     const text = `[subagent a answered, no reply needed]\n<subagent-answer>\n${answer}\n</subagent-answer>\n\n[subagent b failed: its model is not available here]`;
     const n = row({ type: "subagent-report", reports: [{ name: "a", sessionId: "21", status: "answered" }, { name: "b", sessionId: "22", status: "failed" }], text, entryId: 6 }) as HTMLDetailsElement;
-    expect([n.tagName, n.className, n.open, n.dataset.eid, n.querySelector("summary")!.textContent]).toEqual(["DETAILS", "tool sa-report", false, "6", `${T("sa.report", { count: 2 })}a · ${T("sa.reportStatus.answered")}b · ${T("sa.reportStatus.failed")}`]);
+    expect([n.tagName, n.className, n.open, n.dataset.eid, n.querySelector("summary")!.textContent]).toEqual(["DETAILS", "tool sa-report rep", false, "6", `${T("sa.reportVerb")}${T("sa.report", { count: 2 })}a · ${T("sa.reportStatus.answered")}b · ${T("sa.reportStatus.failed")}`]);
     // opened by hand: kept by its row's key through a redraw
     act(() => { n.open = true; n.dispatchEvent(new Event("toggle")); });
     act(() => { drawLog(); });

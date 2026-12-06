@@ -3851,7 +3851,7 @@
     "sa.count.done": "完了 {count}",
     "sa.count.failed": "失敗 {count}",
     "sa.count.stopped": "停止 {count}",
-    "sa.run.more": "+完了 {count}",
+    "sa.run.more": "完了 {count} 件を表示",
     "sa.run.fold": "完了分をたたむ",
     "sa.status.failed": "失敗",
     "sa.status.stopped": "停止済み",
@@ -3893,6 +3893,8 @@
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
     "sa.readOnly": "読み取り専用", // SHORT
     "sa.readOnlyTitle": "このサブエージェントは読み取りだけです: 書き込み・編集・その他のコマンドはブロックされ、解除できません",
+    "sa.verb": "依頼", // SHORT
+    "sa.reportVerb": "報告", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
@@ -3993,6 +3995,11 @@
     "team.resumeTitle": "チームが再びメッセージを送れるようにする",
     "team.resumed": "チームは再びメッセージを送れます",
     "team.resumeFailed": "チームを再開できませんでした",
+    "team.verb": "メンバー", // SHORT
+    "team.sent": "送信", // SHORT
+    "team.got": "受信", // SHORT
+    "team.stuck": "チームが止まりました", // SHORT
+    "team.write": "チームに書く",
     "ext.teams.title": "エージェントチーム",
     "ext.teams.desc": "エージェントが team ツールでチームメンバーを始められます。メンバーは同じプロジェクトの独立したセッションで、一覧に表示され、直接話しかけられます。リーダーとメンバーは互いにメッセージを送ります。リーダーのメッセージを受けたメンバーの実行が終わると、その回答は自動でリーダーに戻ります。人なしで 20 件送るとチームは一時停止します。オフにするとツールが外れます（チームのセッションは残ります）。",
     "ext.team-lead.title": "チームリード",

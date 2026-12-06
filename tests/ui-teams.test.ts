@@ -116,10 +116,10 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
     expect(spriteSource().match(/<symbol id="i-users" /g)?.length).toBe(1);
     expect(spriteSource()).toContain('<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>');
     expect(frag).not.toMatch(/createElementNS|svg\.sprite/);
-    // the kind's icon (cards, pill, list, menus), a member's line under the header and the paused bar
+    // the kind's icon (pill, list, menus), a member's line under the header and the paused team's card
     expect(sub).toContain('export const saIcon = (team: boolean): string => (team ? "users" : "sparkle");');
     expect(sub).toContain('<Icon name={team ? "users" : "corner-left-up"} />');
-    expect(frag).toContain('<svg className="i" aria-hidden="true"><use href={iconHref("users")} /></svg>\n      <span className="tm-bar-text">');
+    expect(frag).toContain('<svg className="i" aria-hidden="true"><use href={iconHref("users")} /></svg>\n        <h3 className="tm-card-t">');
     expect(`${frag}\n${sub}`).not.toMatch(/icon\([^)]*"link"|#i-link"|iconHref\("link"\)/);
   });
 

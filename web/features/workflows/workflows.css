@@ -4,6 +4,8 @@
 .wf-head{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); min-width:0; }
 .wf-head > .i{ width:15px; height:15px; flex:none; color:var(--fg); }
 .wf-card[data-status=running] .wf-head > .i{ animation:spin 2s linear infinite; }
+/* (Stage 10.0d, D471; 9.9d R98) reduced motion: still — the same selector (a shorter one loses on specificity) */
+@media (prefers-reduced-motion: reduce){ .wf-card[data-status=running] .wf-head > .i{ animation:none; } }
 .wf-title{ font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wf-badge{ color:var(--fg-muted); } /* (Stage 9.8e, D462) badges are words */
 .wf-badge[data-status=running]{ color:var(--fg); }

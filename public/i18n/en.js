@@ -3854,7 +3854,7 @@
     "sa.count.done": "{count} done",
     "sa.count.failed": "{count} failed",
     "sa.count.stopped": "{count} stopped",
-    "sa.run.more": "+{count} done",
+    "sa.run.more": "Show {count} done",
     "sa.run.fold": "Fold done",
     "sa.status.failed": "Failed",
     "sa.status.stopped": "Stopped",
@@ -3896,6 +3896,8 @@
     // Stage 3.4v: a read-only subagent's chip (its card, its list row, its own parent line)
     "sa.readOnly": "Read-only", // SHORT
     "sa.readOnlyTitle": "This subagent only reads: writing, editing and other commands are blocked, for good",
+    "sa.verb": "Asked", // SHORT
+    "sa.reportVerb": "Report", // SHORT
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)
@@ -3996,6 +3998,11 @@
     "team.resumeTitle": "Let the team send messages again",
     "team.resumed": "The team can send messages again",
     "team.resumeFailed": "Could not resume the team",
+    "team.verb": "Member", // SHORT
+    "team.sent": "Sent", // SHORT
+    "team.got": "Got", // SHORT
+    "team.stuck": "The team paused", // SHORT
+    "team.write": "Write to the team",
     "ext.teams.title": "Agent teams",
     "ext.teams.desc": "The agent can start team members with the team tool: sessions of their own in the same project that you see in the list and can talk to; the lead and the members message each other. When a member's run that took the lead's message ends, its answer comes back to the lead by itself; 20 messages without you pause the team. Off: the tool is taken away (the team's sessions stay).",
     "ext.team-lead.title": "Team lead",
