@@ -2788,10 +2788,6 @@
     "priority.ready": "끝남",
     "priority.working": "실행 중",
     "priority.markAll": "모두 읽음으로",
-    "priority.answer": "답하기",
-    "priority.hide": "접기",
-    "priority.loading": "질문을 불러오는 중…",
-    "priority.loadFailed": "질문을 불러오지 못했습니다. 세션을 열어 답하세요.",
     "priority.failed": "실행 실패: {why}",
     "priority.agents": "서브에이전트 {count}개 실패: {names}",
     // Stage 5.0j: the stall watch's marks

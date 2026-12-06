@@ -2767,10 +2767,6 @@
     "priority.ready": "Done",
     "priority.working": "Running",
     "priority.markAll": "Mark all read",
-    "priority.answer": "Answer",
-    "priority.hide": "Hide",
-    "priority.loading": "Loading the questions…",
-    "priority.loadFailed": "Could not load the questions. Open the session to answer.",
     "priority.failed": "The run failed: {why}",
     "priority.agents": "{count, plural, one {A subagent failed} other {# subagents failed}}: {names}",
     // Stage 5.0j: the stall watch's marks

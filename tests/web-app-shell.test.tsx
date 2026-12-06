@@ -65,6 +65,9 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     expect([$("aside").hidden, $("aside").className, $("aside").parentElement!.id, $("aside").previousElementSibling!.className]).toEqual([true, "aside", "app", "main"]);
     // (Stage 9.9c, D466, F16) the composer's attach button is a "+" (the same action)
     expect($("attach").querySelector("use")!.getAttribute("href")!.endsWith("#i-plus")).toBe(true);
+    // (Stage 10.1c) the search row's keys only as the launcher button's tooltip (#search-kbd kept for its text); #new-top
+    // kept for its click (the drawer's and the home's New session are the ways in) but shown at no width
+    expect([$("search-kbd").hidden, $("new-top").hidden, $("new").className]).toEqual([true, true, "new-btn"]);
   });
 
   test("(Stage 9.8d) the later waves' places: main.home in the empty view, main.board after #log, side.toggle before #side-view", async () => {

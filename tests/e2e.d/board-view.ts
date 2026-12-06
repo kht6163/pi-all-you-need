@@ -50,6 +50,8 @@ export default [
         return { line: cs.slice(0, 3).every((s) => s.includes("inset")), last: cs[3], list: ${shown("#sessions")}, radios: ${shown("#side-view")}, log: getComputedStyle(document.getElementById("log")).visibility, filter: ${shown("#bv-filter")}, ended: !!document.querySelector('#board-view :is([data-col="done"], [data-col="review"]) [data-id="${ended}"]') };
       })()`);
       expect(look).toEqual({ line: true, last: "none", list: false, radios: false, log: "hidden", filter: true, ended: true });
+      // (Stage 10.1c, R100 small 10; mock d3) the sidebar's foot (settings) stays at its bottom with the list hidden
+      expect(await page.eval(`Math.abs(document.querySelector(".side-foot").getBoundingClientRect().bottom - document.getElementById("sidebar").getBoundingClientRect().bottom) <= 2`)).toBe(true);
       // the busy row's mini log: what it does now, its message (GET /api/running while the board shows)
       await page.until(`${col("running")}.querySelectorAll(".bv-mini .bv-ml").length >= 1`, "the busy row's mini log", 15000);
       // a project narrows the board; the head names it

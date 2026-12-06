@@ -2,25 +2,22 @@
 // over Recent's day groups, mock d1; lib priority; adapted from pi-pocket (MIT) 0.27.0 web/sessions.js Priority mode):
 // Needs you (a question first, then a failed run, failed subagents, a stall: the row's second line says which), Working,
 // Ready to read (Mark all read: every finished run in it seen, one marked unread by hand read again). An asking row's
-// Answer unfolds its cards right under it (GET /api/sessions/:id/ask; web/features/ask AskCards, the dock's picks). The
-// Recent tab counts what needs the person (every view: SideView in List.tsx). The open session keeps the zone it had
+// second line says its question (GET /api/sessions/:id/ask once, again when the row changes; Stage 10.1c: no Answer
+// button, mock d1 — the row opens the session, its Ask card above the composer). The Recent tab counts what needs the person (every view: SideView in List.tsx). The open session keeps the zone it had
 // when it was opened unless it then needs the person. Every row and head stays a flat child of #sessions. Failed runs,
 // failed subagents and stalls are said by every view's row's second line (List.tsx lineOf; was a mark, slot 17).
-import { createElement, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { syncRowStates } from "./marks.ts";
 import { pageList } from "../../core/list.ts";
-import { useT, t } from "../../core/i18n.ts";
-import { stores, useStore } from "../../core/store.ts";
-import { AskCards } from "../ask/Dock.tsx";
-import { askSent } from "../ask/store.ts";
+import { t } from "../../core/i18n.ts";
 import { priorityCount, priorityGroup, priorityNeed, priorityStalled } from "../../lib/priority.ts";
 
-type Cards = { cards?: any[]; at?: number; loading?: number; failed?: boolean };
+type Cards = { cards?: any[]; sig?: unknown; loading?: number; failed?: boolean };
 
-/** Asking rows whose cards are unfolded, and each one's cards (GET /ask) or { loading: gen }. */
-export const prio = createStore<{ open: ReadonlySet<string>; cards: Readonly<Record<string, Cards>> }>(() => ({ open: new Set(), cards: {} }));
+/** Asking rows' cards (GET /ask: the row's second line says the first one) or { loading: gen }, each with the row's updatedAt it was asked at. */
+export const prio = createStore<{ cards: Readonly<Record<string, Cards>> }>(() => ({ cards: {} }));
 let hold: Record<string, string> = {}; // the open session -> the group it had when opened
 let last: Record<string, string> = {}; // id -> its group in the last drawing
 let gen = 0, marks = "";
@@ -32,25 +29,19 @@ const setCards = (id: string, c: Cards | undefined) => {
 };
 
 /** An asking row's cards (GET /ask): only the newest request's answer is kept. */
-export async function prioLoad(id: string): Promise<void> {
+async function prioLoad(id: string, sig: unknown): Promise<void> {
   const g = ++gen, was = prio.getState().cards[id];
-  setCards(id, { ...(was && was.cards ? { cards: was.cards } : {}), loading: g });
+  setCards(id, { ...(was && was.cards ? { cards: was.cards } : {}), sig, loading: g });
   let cards: any[] | null = null, failed = false;
   try { const r = (await api(`/api/sessions/${encodeURIComponent(id)}/ask`)) as { asks?: unknown }; cards = Array.isArray(r.asks) ? r.asks : []; } catch { failed = true; }
   const now = prio.getState().cards[id];
   if (!now || now.loading !== g) return; // a newer request took the slot
-  setCards(id, failed ? { failed: true } : { cards: cards!, at: Date.now() });
+  setCards(id, failed ? { failed: true, sig } : { cards: cards!, sig });
 }
-/** Look again soon: the card was answered (a next call may ask in the same session) or not loaded yet. */
-function later(id: string): void {
-  const c = prio.getState().cards[id];
-  if (c && c.loading) return;
-  setTimeout(() => { if (prio.getState().open.has(id) && stores().list.getState().view === "recent") void prioLoad(id); }, 800);
-}
-function toggle(id: string): void {
-  const open = new Set(prio.getState().open);
-  if (open.delete(id)) prio.setState({ open });
-  else { open.add(id); prio.setState({ open }); void prioLoad(id); }
+/** An asking row in Needs you: its question asked for once, again when the row changed (after the drawing). */
+function want(s: any): void {
+  const c = prio.getState().cards[s.id];
+  if (!c || c.sig !== s.updatedAt) queueMicrotask(() => { const n = prio.getState().cards[s.id]; if (!n || n.sig !== s.updatedAt) void prioLoad(s.id, s.updatedAt); });
 }
 /** Mark all read: every finished run in Ready to read is seen. */
 function markAll(rows: any[]): void {
@@ -73,17 +64,13 @@ function applyStalled(ev: any): void {
     if (names.length) r.stalledAgents = names; else delete r.stalledAgents;
   }
 }
-/** A `sessions` event (SSE 157, after onActivity 10 patched the rows): stalled marks, unfolded asking rows look at their cards again. */
+/** A `sessions` event (SSE 157, after onActivity 10 patched the rows): stalled marks; rows no longer asking drop their cards. */
 export function prioOnActivity(e: { data: unknown }): void {
   try { applyStalled(JSON.parse(String(e.data))); } catch {}
   const known = pageList().knownSessions() as any[];
   const asking = new Set(known.filter((s) => s.asking).map((s) => s.id));
-  const { open, cards } = prio.getState();
-  const nextOpen = new Set([...open].filter((id) => asking.has(id)));
-  const nextCards: Record<string, Cards> = {};
-  for (const [id, c] of Object.entries(cards)) if (asking.has(id) && nextOpen.has(id)) nextCards[id] = c;
-  prio.setState({ open: nextOpen, cards: nextCards });
-  for (const id of nextOpen) void prioLoad(id);
+  const { cards } = prio.getState();
+  if (Object.keys(cards).some((id) => !asking.has(id))) prio.setState({ cards: Object.fromEntries(Object.entries(cards).filter(([id]) => asking.has(id))) });
   // (Stage 4.7l) a failed run's mark comes and goes in every view's row, not only with the next drawing of the list
   const now = JSON.stringify(known.filter((s) => typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length) || priorityStalled(s)).map((s) => [s.id, s.failed, s.failedAgents, s.stalled, s.stalledAgents]));
   if (now !== marks) { marks = now; pageList().touch(); }
@@ -95,27 +82,6 @@ export function prioOpened(id: string): void {
 /** The view tab's count: what needs the person (every view). */
 export function prioCount(l: { seen: any; since: any; marked: any }): number {
   return priorityCount((pageList().knownSessions() as any[]).filter((s) => !s.archived), l.seen, l.since, l.marked);
-}
-
-/** An asking row's cards (web/features/ask: the same card as above the composer, its draft shared). */
-function AskBox({ sid, cards }: { sid: string; cards: any[] }): ReactNode {
-  return <div className="prio-ask" data-for={sid}><AskCards sid={sid} cards={cards} /></div>;
-}
-
-/** An asking row's Answer under it (Stage 10.0a: what it asks is the row's second line) and its cards when unfolded. */
-function Need({ s }: { s: any }): ReactNode {
-  const t = useT();
-  const open = useStore(prio, (p) => p.open.has(s.id)), c = useStore(prio, (p) => p.cards[s.id]);
-  const cards: any[] = c && c.cards ? c.cards : [];
-  const sub = <div className="prio-sub" data-for={s.id} data-need="ask">
-    <button className="btn btn-outline btn-sm prio-answer" type="button" aria-expanded={open} onClick={() => toggle(s.id)}>{t(open ? "priority.hide" : "priority.answer")}</button>
-  </div>;
-  if (!open) return sub;
-  if (!c || (cards.length && cards.every((card) => askSent.has(`${s.id}\u0000${card.id}`)))) queueMicrotask(() => later(s.id));
-  return <>
-    {sub}
-    {cards.length ? <AskBox sid={s.id} cards={cards} /> : <div className="prio-ask" data-for={s.id}><p className="s-empty">{t(c && c.failed ? "priority.loadFailed" : "priority.loading")}</p></div>}
-  </>;
 }
 
 type Entry = { s: any };
@@ -152,7 +118,7 @@ export function stateZones<E extends Entry>(blocks: E[][], l: { seen: any; since
     </div>);
     for (const e of es) {
       out.push(row(e));
-      if (z === "needs" && priorityNeed(e.s) === "ask") out.push(createElement(Need, { key: `need:${e.s.id}`, s: e.s }));
+      if (z === "needs" && priorityNeed(e.s) === "ask") want(e.s);
     }
   }
   out.push(...rest(by.quiet!.flat()));
@@ -161,4 +127,4 @@ export function stateZones<E extends Entry>(blocks: E[][], l: { seen: any; since
 const NEED_RANK: Record<string, number> = { ask: 0, failed: 1, agents: 2, stalled: 3 };
 
 /** Test only. */
-export function resetPrio(): void { hold = {}; last = {}; gen = 0; marks = ""; prio.setState({ open: new Set(), cards: {} }); }
+export function resetPrio(): void { hold = {}; last = {}; gen = 0; marks = ""; prio.setState({ cards: {} }); }

@@ -22,7 +22,7 @@
   #col > [data-key], #hist > [data-key]{ content-visibility:auto; contain-intrinsic-size:auto 120px; overflow-clip-margin:8px; }
   #log.log-drawn :is(#col, #hist) > [data-key]{ content-visibility:visible; }
 }
-.side-foot{ display:flex; align-items:center; justify-content:flex-end; gap:var(--s-2); padding:var(--s-3) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)) var(--s-4); border-top:1px solid var(--border); }
+.side-foot{ margin-top:auto; display:flex; align-items:center; justify-content:flex-end; gap:var(--s-2); padding:var(--s-3) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)) var(--s-4); border-top:1px solid var(--border); }
 .scrim{ display:none; }
 
 /* ---------- the floating frame (Stage 9.8d, D459) ----------

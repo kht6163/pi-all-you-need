@@ -2764,10 +2764,6 @@
     "priority.ready": "完了",
     "priority.working": "実行中",
     "priority.markAll": "すべて既読にする",
-    "priority.answer": "答える",
-    "priority.hide": "閉じる",
-    "priority.loading": "質問を読み込み中…",
-    "priority.loadFailed": "質問を読み込めませんでした。セッションを開いて答えてください。",
     "priority.failed": "実行に失敗: {why}",
     "priority.agents": "サブエージェント {count} 件が失敗: {names}",
     // Stage 5.0j: the stall watch's marks

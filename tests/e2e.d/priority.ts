@@ -1,6 +1,6 @@
 // Stage 4.1e (D193): the session list's Priority view (Stage 10.0a, D468, Q9: Recent's state zones, the tab gone). A session whose run waits on an Ask card is in Needs you (its
-// line says the question, the view tab counts it); Answer unfolds its card in the row, a pick and Send answer take it
-// out of Needs you (into Ready to read: its run ended unseen); Mark all read moves it to Quiet. At 390 px the drawer's
+// line says the question, the view tab counts it; Stage 10.1c: no Answer button in the row); the answer (POST /ask) takes
+// it out of Needs you (into Ready to read: its run ended unseen); Mark all read moves it to Quiet. At 390 px the drawer's
 // list fits the screen. The module puts the side view back to Recent.
 // Stage 4.6e (D216; D204 had no browser step): while a subagent works (the stub spawns one that sleeps), its parent's
 // row has the linked mark (rowMark "linked") in Recent and in Priority's Working, and the tab title and the favicon count
@@ -19,7 +19,7 @@ const IN = (group: string, sid: string) => `(() => { let g = ""; for (const n of
 
 export default [
   {
-    name: "priority (Stage 4.1e): Needs you with the question and the tab count; Answer in the row; Ready to read; Mark all read",
+    name: "priority (Stage 4.1e): Needs you with the question and the tab count; no Answer in the row; Ready to read; Mark all read",
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
@@ -44,15 +44,11 @@ export default [
             .toEqual([l, [[], true]]);
         }
       } finally { await page.eval(`PiaynI18n.setLocale(${JSON.stringify(lang)}, { persist: false })`); }
-      const SUB = `document.querySelector('#sessions .prio-sub[data-for="${asker}"]')`;
-      expect(await page.eval<string>(`${SUB}.dataset.need`)).toBe("ask");
-      await page.eval(`${SUB}.querySelector(".prio-answer").click()`);
-      const CARD = `document.querySelector('#sessions .prio-ask[data-for="${asker}"] .ask-card')`;
-      await page.until(`${CARD} && document.querySelector('#sessions .s-row[data-id="${asker}"] .s2').textContent.endsWith("How far should the cleanup go?")`, "the card unfolds in the row, its line says the question", 10_000);
-      await page.eval(`${CARD}.querySelector('.ask-opt[data-label="Big"]').click()`);
-      await page.eval(`${CARD}.querySelector(".ask-send").click()`);
+      await page.until(`document.querySelector('#sessions .s-row[data-id="${asker}"] .s2').textContent.endsWith("How far should the cleanup go?")`, "its line says the question", 10_000);
+      expect(await page.eval<boolean>(`!document.querySelector("#sessions :is(.prio-sub, .prio-answer, .prio-ask, .ask-card)")`)).toBe(true);
+      const card = await page.eval<string>(`fetch("/api/sessions/${asker}/ask").then((r) => r.json()).then((r) => r.asks[0].id)`);
+      expect(await postFromPage(page, `/api/sessions/${asker}/ask`, { id: card, answers: [{ picked: ["Big"] }] })).toBe(200);
       await page.until(IN("ready", asker), "answered: Ready to read", 15_000);
-      expect(await page.eval<boolean>(`!document.querySelector('#sessions .prio-ask[data-for="${asker}"]')`)).toBe(true);
       await page.eval(`document.querySelector("#sessions .prio-read").click()`);
       await page.until(IN("quiet", asker), "Mark all read: Quiet");
       expect(page.errors).toEqual([]);

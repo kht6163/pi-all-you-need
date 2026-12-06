@@ -74,7 +74,8 @@ const kids = () => [...nav.children].map((n) => (n.classList.contains("s-row") ?
 const lineKids = (r: Element) => [...r.querySelector(".s-line")!.children].filter((c) => c.className !== "host-part" || c.childElementCount).map((c) => c.getAttribute("class"));
 const flush = () => act(async () => { for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
 const now = Date.now();
-const set = (patch: Record<string, unknown>) => act(() => { L().setState(patch as any); draw(); });
+// (Stage 10.1c: an asking row in Needs you asks for its question at once — its answer lands inside the act too)
+const set = (patch: Record<string, unknown>) => act(async () => { L().setState(patch as any); draw(); await new Promise((r) => setTimeout(r, 0)); });
 
 beforeEach(async () => {
   setStores(pageStores());
@@ -363,7 +364,8 @@ describe("the view radio and Recent's state zones (Stage 10.0a, D468, Q9)", () =
     expect([btn("recent").querySelector("#prio-count")!.hidden, btn("recent").getAttribute("aria-label")]).toEqual([true, null]);
   });
 
-  test("Recent holds the state zones (Needs you, Working, Ready to read, with counts) over the day groups; a lead's block goes whole; Answer unfolds the cards (GET /ask); Mark all read", async () => {
+  test("Recent holds the state zones (Needs you, Working, Ready to read, with counts) over the day groups; a lead's block goes whole; an asking row says its question (GET /ask), no Answer button (Stage 10.1c); Mark all read", async () => {
+    answers["/api/sessions/2/ask"] = { asks: [{ id: "a1", questions: [{ header: "H", question: "Which?", options: [{ label: "A" }, { label: "B" }] }] }] };
     await set({ view: "recent", loaded: true, since: 0, sessions: [
       { id: "1", title: "quiet", updatedAt: now - 10 }, { id: "2", title: "asks", asking: true, busy: true, updatedAt: now - 1 },
       { id: "3", title: "done", endedAt: 50, updatedAt: now - 2 }, { id: "4", title: "broke", failed: "boom", updatedAt: now - 3 },
@@ -371,14 +373,11 @@ describe("the view radio and Recent's state zones (Stage 10.0a, D468, Q9)", () =
       { id: "6", title: "lead", updatedAt: now - 5 }, { id: "7", title: "member asks", asking: true, updatedAt: now - 6, link: { kind: "team", sessionId: "6", name: "m" } },
     ] });
     const day = `group:${g.PiaynLib.dayGroup(now - 10, now)}`;
-    expect(kids()).toEqual(["prio:needs", "row:2", "prio-sub", "row:6", "row:7", "prio-sub", "row:4", "prio:working", "row:5", "prio:ready", "row:3", day, "row:1"]);
+    expect(kids()).toEqual(["prio:needs", "row:2", "row:6", "row:7", "row:4", "prio:working", "row:5", "prio:ready", "row:3", day, "row:1"]);
+    expect(nav.querySelector(".prio-answer, .prio-sub, .prio-ask")).toBe(null);
     expect([...nav.querySelectorAll(".prio-group")].map((h) => [(h as HTMLElement).dataset.group, h.querySelector(".prio-n")!.textContent])).toEqual([["needs", "4"], ["working", "1"], ["ready", "1"]]);
     expect([row("7").dataset.depth, row("4").querySelector(".s2")!.textContent]).toEqual(["1", `${T("sessions.line.failed")} boom`]);
-    answers["/api/sessions/2/ask"] = { asks: [{ id: "a1", questions: [{ header: "H", question: "Which?", options: [{ label: "A" }, { label: "B" }] }] }] };
-    const answer = nav.querySelector<HTMLElement>('.prio-sub[data-for="2"] .prio-answer')!;
-    const card = () => nav.querySelector('.prio-ask[data-for="2"] .ask-card');
-    await act(async () => { fireEvent.click(answer); for (let i = 0; i < 50 && !card(); i++) await new Promise((r) => setTimeout(r, 5)); });
-    expect([answer.getAttribute("aria-expanded"), (card() as HTMLElement).dataset.key, card()!.querySelector(".ask-question")!.textContent]).toEqual(["true", "2\u0000a1", "Which?"]);
+    await act(async () => { for (let i = 0; i < 50 && !row("2").querySelector(".s2")!.textContent!.endsWith("Which?"); i++) await new Promise((r) => setTimeout(r, 5)); });
     expect(row("2").querySelector(".s2")!.textContent).toBe(`${T("sessions.line.ask")} Which?`); // (the loaded question says what it asks)
     await act(() => { fireEvent.click(nav.querySelector(".prio-read")!); });
     expect([L().getState().seen["3"], kids().slice(-3)]).toEqual([50, [day, "row:1", "row:3"]]);

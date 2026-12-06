@@ -2765,10 +2765,6 @@
     "priority.ready": "已完成",
     "priority.working": "运行中",
     "priority.markAll": "全部标为已读",
-    "priority.answer": "回答",
-    "priority.hide": "收起",
-    "priority.loading": "正在加载问题…",
-    "priority.loadFailed": "无法加载问题。请打开会话回答。",
     "priority.failed": "运行失败：{why}",
     "priority.agents": "{count} 个子代理失败：{names}",
     // Stage 5.0j: the stall watch's marks

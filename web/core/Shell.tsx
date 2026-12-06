@@ -36,16 +36,16 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
             <button id="side-close" className="icon-btn" aria-label={t("sidebar.close")} title={t("sidebar.close")}><I n="panel" /></button>
           </div>
           <div className="side-actions">
-            {/* "New session" in the target project; the chevron opens the project chooser (#project-menu: web/features/menus) */}
+            {/* "New session" in the target project, a text row (Stage 10.1c, mock d1 .sa); the chevron opens the project chooser (#project-menu: web/features/menus) */}
             <div className="new-row">
-              <button id="new" className="btn btn-outline new-btn"><I n="plus" /><span>{t("session.new")}</span></button>
-              <button id="new-pick" className="btn btn-outline new-pick" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="project-menu" aria-label={t("project.choose")} title={t("project.choose")}><I n="chevron-down" /></button>
+              <button id="new" className="new-btn"><I n="pencil" /><span>{t("session.new")}</span></button>
+              <button id="new-pick" className="icon-btn new-pick" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="project-menu" aria-label={t("project.choose")} title={t("project.choose")}><I n="chevron-down" /></button>
             </div>
             <div className="search-row">
               <label className="search"><I n="search" /><input id="search" type="search" placeholder={t("search.placeholder")} aria-label={t("search.placeholder")} autoComplete="off" enterKeyHint="go" /></label>
               {/* session tags' filter button (web/features/session-tags); the launcher's button (#launcher, its keys: web/features/launcher) */}
               <HostPart tag="span" id="tag-filter-slot" className="tag-filter-slot" />
-              <button id="launch-btn" className="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher"><I n="command" /><kbd id="search-kbd">Ctrl K</kbd></button>
+              <button id="launch-btn" className="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher"><I n="command" /><kbd id="search-kbd" hidden>Ctrl K</kbd></button>{/* (Stage 10.1c) the keys: its tooltip only */}
             </div>
             <HostPart id="tag-filter" className="tag-filter" role="group" hidden />
             {/* (Stage 9.8d) the list / board switch (wave 10.0c); the list's view radios: web/features/sidebar SideView */}
@@ -79,7 +79,8 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
             <HostPart tag="button" id="changes-btn" className="icon-btn changes-btn" type="button" aria-haspopup="dialog" hidden />
             <Place name="topbar.beforeStatus" />
             <HostPart tag="span" place="status-pill" className="status-pill" />
-            <button id="new-top" className="icon-btn only-mobile" aria-label={t("session.new")} title={t("session.new")}><I n="plus" /></button>
+            {/* (Stage 10.1c) shown at no width (the drawer's and the home's New session); kept for its click (tests/e2e.test.ts) */}
+            <button id="new-top" className="icon-btn" hidden aria-label={t("session.new")} title={t("session.new")}><I n="plus" /></button>
             {/* (Stage 9.9a3, D464, F6) the open session's ⋯ (#top-more): its menu, the overview, design, PiP (web/features/topbar) */}
             <HostPart tag="span" id="top-more-host" className="host-part" />
           </header>
