@@ -1537,6 +1537,10 @@
     "home.limited": "正在等待请求限额",
     "home.retryNow": "立即重试",
     "home.step": "步骤 {done}/{total}",
+    "home.project": "项目",
+    "home.env": "运行环境",
+    "home.envHere": "此文件夹",
+    "home.envWorktree": "新工作树",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher

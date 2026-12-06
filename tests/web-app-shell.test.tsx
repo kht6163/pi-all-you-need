@@ -22,12 +22,12 @@ const IDS = [
   "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn", "new-top", "top-more-host", "find", "log", "forked", "earlier", "earlier-btn",
   "hist", "col", "empty-sub", "setup-cta", "jump-latest", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "setup-bar",
   "setup-text", "setup-link", "shell-bar-host", "notice-host", "model-menu-host", "mention-host", "cmd-host", "form", "attachments",
-  "composer-box", "attach", "file-input", "chip-host", "plan-chip-host", "composer-send", "aside", "settings", "picker", "changes", "confirm",
+  "composer-box", "attach", "file-input", "hm-tools", "chip-host", "plan-chip-host", "composer-send", "aside", "settings", "picker", "changes", "confirm",
   "ctx-dialog", "viewer",
 ];
 const HOSTS = ["tag-filter-slot", "tag-filter", "side-view", "sessions", "proj-chip-host", "title-host", "tb-pills", "goal-chip", "sched-chip", "meter",
   "changes-btn", "top-more-host", "find", "forked", "hist", "col", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "shell-bar-host", "notice-host",
-  "model-menu-host", "mention-host", "cmd-host", "attachments", "composer-box", "chip-host", "plan-chip-host", "composer-send", "settings",
+  "model-menu-host", "mention-host", "cmd-host", "attachments", "composer-box", "hm-tools", "chip-host", "plan-chip-host", "composer-send", "settings",
   "picker", "changes", "confirm", "ctx-dialog", "viewer", "login", "aside"];
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;

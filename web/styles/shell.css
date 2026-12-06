@@ -71,16 +71,15 @@
 [hidden]{ display:none !important; }
 
 /* ---------- empty state ---------- */
-.empty{ position:absolute; inset:0; display:grid; place-items:end center; padding:var(--dock-top, calc(var(--top-h) + 8px)) var(--s-5) calc(var(--dock, 120px) + var(--s-5)); overflow-y:auto; overscroll-behavior:contain; }
+.empty{ position:absolute; inset:0; display:grid; place-items:end center; align-content:end; padding:var(--dock-top, calc(var(--top-h) + 8px)) var(--s-5) calc(var(--dock, 120px) + var(--s-5)); overflow-y:auto; overscroll-behavior:contain; }
 /* (Stage 4.8i) the new-session view's logo and chips scroll in their own box when the screen is short (a phone's
    keyboard up): they ran past the app and made the page scrollable */
-.empty-inner{ max-width:var(--col); width:100%; text-align:center; }
 .empty-sub{ margin:0 0 var(--s-5); color:var(--fg-muted); font:13px/1.5 var(--font-mono); }
 
 /* view switching */
 :root[data-view=chat] .view-empty{ display:none; }
 :root[data-view=empty] .view-chat{ display:none; }
-:root[data-view=empty] .composer-wrap{ background:none; padding-bottom:max(18vh, var(--s-6)); }
+:root[data-view=empty] .composer-wrap{ padding-bottom:max(18vh, var(--s-6)); }
 /* ---------- mobile ---------- */
 @media (max-width: 899px){
   .app{ grid-template-columns:minmax(0,1fr); }

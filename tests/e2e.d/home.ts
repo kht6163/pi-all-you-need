@@ -2,7 +2,8 @@
 // the home: a session waiting on an Ask card is its question card in "Needs you", answered there (a pick, Send answer:
 // the same POST /ask as the dock); its run then ends unseen and it moves to "Finished" with the unread dot; its title
 // opens it. The screen's filled buttons: the card's Send answer at most (the composer's ↑ is quiet while empty). The
-// step opens the asker again at the end (a session is open after it, as before it).
+// step opens the asker again at the end (a session is open after it, as before it). Its second step: the composer row's
+// project and environment (F25, Q10).
 import { expect } from "bun:test";
 import { freshSession, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
@@ -37,6 +38,41 @@ export default [
         await page.until(`location.hash.slice(1) === ${JSON.stringify(asker)} && document.documentElement.dataset.view === "chat"`, "its title opens it");
       } finally {
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(asker)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(asker)})`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "home (Stage 10.0b, F25, Q10): the composer's row has the project and the environment before the model chip; each a menu above it, Esc gives the focus back; New worktree is the project menu's option too",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      const was = await page.eval<boolean>(`__piayn.ownWorktree`);
+      try {
+        expect(await page.eval<boolean>(`!document.getElementById("hm-proj") && !document.getElementById("hm-env")`)).toBe(true); // (a session open: none)
+        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+        await page.until(`document.documentElement.dataset.view === "empty" && document.getElementById("hm-env") && document.getElementById("hm-proj")`, "the row's two buttons", 15_000);
+        // in the row: +, the project, the environment, the model chip
+        expect(await page.eval<string[]>(`[...document.querySelectorAll("#form .composer-row #attach, #form .composer-row #hm-proj, #form .composer-row #hm-env, #form .composer-row #model-chip")].map((n) => n.id)`))
+          .toEqual(["attach", "hm-proj", "hm-env", "model-chip"]);
+        await page.eval(`document.getElementById("hm-env").click()`);
+        await page.until(`!document.getElementById("hm-env-menu").hidden && document.activeElement && document.activeElement.closest("#hm-env-menu")`, "the environment's menu, focused");
+        expect(await page.eval<boolean>(`document.getElementById("hm-env-menu").getBoundingClientRect().bottom <= document.getElementById("hm-env").getBoundingClientRect().top`)).toBe(true);
+        await page.eval(`document.querySelector('#hm-env-menu [data-key="worktree"]').click()`);
+        await page.until(`__piayn.ownWorktree === true && document.getElementById("hm-env").textContent === PiaynI18n.t("home.envWorktree") && document.activeElement === document.getElementById("hm-env")`, "New worktree, the focus back");
+        // the sidebar's project menu says the same
+        await page.eval(`document.getElementById("new-pick").click()`);
+        await page.until(`!document.getElementById("project-menu").hidden && document.querySelector('#project-menu [data-act="worktree"]').getAttribute("aria-checked") === "true"`, "the project menu's option checked");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("project-menu").hidden`, "the project menu closed");
+        await page.eval(`document.getElementById("hm-proj").click()`);
+        await page.until(`!document.getElementById("hm-proj-menu").hidden && document.querySelectorAll('#hm-proj-menu [aria-checked="true"]').length === 1`, "the projects, the target checked");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("hm-proj-menu").hidden && document.activeElement === document.getElementById("hm-proj")`, "Esc: closed, the focus back");
+      } finally {
+        await page.eval(`(() => { if (__piayn.ownWorktree !== ${was}) { localStorage.setItem("piayn.ownWorktree", ${was} ? "1" : "0"); __piayn.ownWorktree = ${was}; } })()`);
+        if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
       expect(page.errors).toEqual([]);
     },

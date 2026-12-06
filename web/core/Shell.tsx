@@ -90,11 +90,9 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
           <Place name="main.board" />
           <section className="empty view-empty">
             {/* (Stage 10.0b, D469) the home's place below draws the greeting (no session yet) or what waits, runs and ended */}
-            <div className="empty-inner">
-              <p id="empty-sub" className="empty-sub"></p>
-              {/* (Stage 9.8d, F2) a text button: the composer's send is the screen's one filled button */}
-              <button id="setup-cta" className="btn setup-cta" type="button" hidden><I n="plug" /><span>{t("empty.setupCta")}</span></button>
-            </div>
+            <p id="empty-sub" className="empty-sub"></p>
+            {/* (Stage 9.8d, F2) a text button: the composer's send is the screen's one filled button */}
+            <button id="setup-cta" className="btn setup-cta" type="button" hidden><I n="plug" /><span>{t("empty.setupCta")}</span></button>
             {/* (Stage 9.8d) the home view (Stage 10.0b, D469: web/features/home, a lazy chunk) */}
             <Place name="main.home" />
           </section>
@@ -102,7 +100,6 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
             <button id="jump-latest" className="jump-latest" type="button" aria-label={t("log.jumpLatest")} title={t("log.jumpLatest")} hidden><I n="arrow-down" /><span>{t("log.jumpLatestShort")}</span></button>
             {/* the open session's Ask cards (web/features/ask), what a Stop held and the queue (web/features/queue), plan mode's bar */}
             <HostPart id="ask-dock" className="ask-dock" hidden />
-            <Place name="composer.beforeQueue" />
             <HostPart id="queue-bar" className="queue-bar" />
             <HostPart id="plan-bar" className="plan-bar" hidden />
             {/* Esc twice's hint and the notice line (web/features/composer) */}
@@ -122,7 +119,9 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
               <div className="composer-row">
                 <button type="button" id="attach" className="icon-btn attach" aria-label={t("att.label")} title={t("att.title")}><I n="plus" /></button>{/* (Stage 9.9c, D466, F16) "+" */}
                 <input type="file" id="file-input" multiple hidden />
-                {/* the model and thinking chips (web/features/model-chip), plan mode's chip, Stop and Send (web/features/composer) */}
+                {/* the model and thinking chips (web/features/model-chip; with no session open the home's project and environment
+                    before them, web/features/home), plan mode's chip, Stop and Send (web/features/composer) */}
+                <HostPart tag="span" id="hm-tools" className="host-part" />
                 <HostPart tag="span" id="chip-host" className="host-part" />
                 <HostPart tag="span" id="plan-chip-host" className="plan-chip-host" />
                 <span className="row-push" aria-hidden="true"></span>

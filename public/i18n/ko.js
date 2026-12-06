@@ -1559,6 +1559,10 @@
     "home.limited": "요청 한도에 걸려 기다려요",
     "home.retryNow": "지금 다시",
     "home.step": "단계 {done}/{total}",
+    "home.project": "프로젝트",
+    "home.env": "실행 환경",
+    "home.envHere": "이 폴더",
+    "home.envWorktree": "새 워크트리",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher

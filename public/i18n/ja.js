@@ -1536,6 +1536,10 @@
     "home.limited": "リクエスト上限で待機中",
     "home.retryNow": "今すぐ再試行",
     "home.step": "ステップ {done}/{total}",
+    "home.project": "プロジェクト",
+    "home.env": "実行環境",
+    "home.envHere": "このフォルダ",
+    "home.envWorktree": "新しいワークツリー",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher

@@ -1537,6 +1537,10 @@
     "home.limited": "Waiting out a request limit",
     "home.retryNow": "Retry now",
     "home.step": "Step {done}/{total}",
+    "home.project": "Project",
+    "home.env": "Where it runs",
+    "home.envHere": "This folder",
+    "home.envWorktree": "New worktree",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher

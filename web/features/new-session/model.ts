@@ -108,10 +108,13 @@ export function syncNewBusy(): void {
   stores().list.setState((s) => ({ rev: s.rev + 1 })); // (the sidebar's "+" reads newBusy when it draws)
 }
 
-/** Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none). */
+/**
+ * Where "New session" (button, shortcut, a first message or attachment with no session open) creates the session (null: none).
+ * (Stage 10.0b, D469) With none open, the project the home's composer picked (ui.homeProject, this tab) while it can take one.
+ */
 export function newTarget(): string | null {
   const l = stores().list.getState();
-  return newSessionTarget(page.currentSession() ? page.currentProjectId() || null : null, l.projects, l.sessions) ?? null;
+  return newSessionTarget(page.currentSession() ? page.currentProjectId() || null : (stores().ui.getState() as { homeProject?: string }).homeProject, l.projects, l.sessions) ?? null;
 }
 
 /**

@@ -283,7 +283,7 @@ describe("the page", () => {
     expect(pcss).toContain("body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }");
     expect(pcss.split("height:min(var(--pip-h, 600px), ").length).toBe(4); // (above the composer, above an empty session's higher one; from 1200px at the bottom)
     // an empty session's composer has max(18vh, --s-6) under it instead of --s-4 (app.css): the window rises as much
-    expect(css).toContain(":root[data-view=empty] .composer-wrap{ background:none; padding-bottom:max(18vh, var(--s-6)); }");
+    expect(css).toContain(":root[data-view=empty] .composer-wrap{ padding-bottom:max(18vh, var(--s-6)); }");
     expect(pcss).toContain(":root[data-view=empty] .pip[data-form=window]{ --pip-up:max(calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px));");
     expect(pcss).toContain(":root{ --pip-max:calc(100vw - 2 * var(--s-4)); }");
     expect(pcss).toContain("@media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }"); // (800px for the sidebar and the main column)

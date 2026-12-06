@@ -1,0 +1,62 @@
+// The home's composer row (Stage 10.0b, D469; F25, Q10, mock d2): with no session open, beside "+" and before the model
+// chip, the project the message starts its session in and its environment — "This folder" or "New worktree" (the same
+// remembered "Own git worktree" as the sidebar's project menu: Q10 keeps both). Each a text button opening a small menu
+// above it (menuitemradio; ↑ ↓ Home End, Esc and Tab close it with the focus back, a pointer down outside closes it).
+// The project picked is ui.homeProject (this tab): web/features/new-session newTarget takes it while no session is open.
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { page } from "../../core/page-ref.ts";
+import { useT } from "../../core/i18n.ts";
+import { stores, useStore } from "../../core/store.ts";
+import { Icon } from "../../ui/controls.tsx";
+import { menuKeys } from "../../ui/menu-keys.ts";
+import { projectColor, projectLabel } from "../../lib/core-sessions.ts";
+
+type Item = { key: string; label: ReactNode; on: boolean; pick: () => void };
+
+/** A text button and its menu (above it). */
+function Pick({ id, cls, label, title, items }: { id: string; cls: string; label: ReactNode; title: string; items: Item[] }): ReactNode {
+  const [open, setOpen] = useState(false);
+  const btn = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null);
+  const close = (refocus: boolean) => { setOpen(false); if (refocus) btn.current?.focus(); };
+  useEffect(() => {
+    if (!open) return;
+    (box.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? box.current?.querySelector<HTMLElement>("[role=menuitemradio]"))?.focus();
+    const out = (e: PointerEvent) => { const n = e.target as Node; if (!box.current?.contains(n) && !btn.current?.contains(n)) setOpen(false); };
+    addEventListener("pointerdown", out, true);
+    return () => removeEventListener("pointerdown", out, true);
+  }, [open]);
+  const key = (e: KeyboardEvent<HTMLDivElement>) => menuKeys(e.nativeEvent, [...(box.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]") ?? [])], close);
+  return <span className="hm-pick">
+    <button ref={btn} type="button" id={id} className={`btn btn-sm ${cls}`} aria-haspopup="menu" aria-expanded={open} aria-controls={`${id}-menu`} title={title} aria-label={title}
+      onClick={() => setOpen(!open)}>{label}<Icon name="chevron-down" cls="hm-chev" /></button>
+    <div ref={box} id={`${id}-menu`} className="menu hm-menu" role="menu" aria-label={title} hidden={!open} onKeyDown={key}>
+      {open ? items.map((it) => <button key={it.key} type="button" role="menuitemradio" aria-checked={it.on} data-key={it.key}
+        onClick={() => { it.pick(); close(true); }}><span className="hm-mark">{it.on ? <Icon name="check" /> : null}</span>{it.label}</button>) : null}
+    </div>
+  </span>;
+}
+
+const own = (on: boolean) => {
+  stores().ui.setState({ ownWorktree: on } as never);
+  try { localStorage.setItem("piayn.ownWorktree", on ? "1" : "0"); } catch {}
+  page.syncNewTarget();
+};
+
+export function Tools(): ReactNode {
+  const t = useT();
+  const sid = useStore(stores().session, (s) => s.sid);
+  const projects = useStore(stores().list, (s) => s.projects) as any[];
+  const wt = useStore(stores().ui, (s) => !!(s as { ownWorktree?: boolean }).ownWorktree);
+  useStore(stores().ui, (s) => (s as { homeProject?: string }).homeProject);
+  useStore(stores().list, (s) => s.sessions); // (the target without a pick: the project used last)
+  if (sid) return null;
+  const usable = projects.filter((p) => p && p.available !== false);
+  const target = page.newTarget() ?? null, p = usable.find((x) => x.id === target);
+  const dot = (x: any) => <span className="hm-dot" data-color={projectColor(x)} aria-hidden="true" />;
+  return <>
+    {usable.length ? <Pick id="hm-proj" cls="hm-proj" title={t("home.project")} label={p ? <>{dot(p)}<span className="hm-pl">{projectLabel(p)}</span></> : t("home.project")}
+      items={usable.map((x) => ({ key: x.id, label: <>{dot(x)}{projectLabel(x)}</>, on: x.id === target, pick: () => { stores().ui.setState({ homeProject: x.id } as never); page.syncNewTarget(); } }))} /> : null}
+    <Pick id="hm-env" cls="hm-env" title={t("home.env")} label={t(wt ? "home.envWorktree" : "home.envHere")}
+      items={[{ key: "here", label: t("home.envHere"), on: !wt, pick: () => own(false) }, { key: "worktree", label: t("home.envWorktree"), on: wt, pick: () => own(true) }]} />
+  </>;
+}

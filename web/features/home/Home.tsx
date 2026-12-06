@@ -23,6 +23,8 @@ import { requestErrorText } from "../../lib/core-errors.ts";
 import { projectColor, projectLabel, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
 import { priorityGroups, priorityNeed, priorityStalledText } from "../../lib/priority.ts";
 
+export { Tools } from "./Tools.tsx"; // (the composer row's part, ./index.ts: the same chunk)
+
 /** How many rows Recent shows. */
 export const RECENT_MAX = 8;
 

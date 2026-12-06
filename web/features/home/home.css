@@ -2,7 +2,6 @@
    is a column from the top (#empty-sub, the model's name, goes: the composer's chip says it; #setup-cta stays), and the
    composer sits low as in a session (mock d2), not raised. No session yet: the greeting over #empty-sub. A lazy file:
    the first screen is the empty view's #empty-sub until it comes. */
-html body .empty:has(> .hm-hello){ align-content:end; }
 .hm-hello{ order:-1; margin:0 0 var(--s-1); font-size:24px; font-weight:650; letter-spacing:-.02em; text-align:center; }
 html body .empty:has(> .hm-root){ display:block; place-items:normal; } /* (a block's child would take .empty's justify-items: center, shrink-to-fit) */
 html body .empty:has(> .hm-root) .empty-sub{ display:none; }
@@ -33,7 +32,15 @@ html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) 
 .hm-fail-l{ margin:8px 0 0; color:var(--fg-muted); font-size:var(--fs-md); overflow-wrap:anywhere; }
 .hm-fail-l .hm-code{ color:var(--fg); }
 .hm-ask .ask-head .ask-title{ font-weight:600; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+/* the composer row's project and environment (Tools.tsx): text buttons, their menus above them */
+.hm-pick{ position:relative; display:inline-flex; min-width:0; }
+.hm-pick > .btn{ gap:6px; min-width:0; max-width:200px; }
+.hm-chev{ width:14px; height:14px; color:var(--fg-subtle); flex:none; }
+.hm-pl{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hm-pick > .hm-menu{ position:absolute; left:0; bottom:calc(100% + 8px); top:auto; min-width:200px; max-height:50vh; overflow-y:auto; }
+.hm-menu .hm-mark{ display:inline-flex; width:16px; flex:none; }
 @media (max-width:599px){
+  .hm-pick > .btn{ max-width:132px; }
   .hm-hello{ font-size:22px; }
   .hm-ch .hm-meta{ font-size:var(--fs-xs); }
 }
