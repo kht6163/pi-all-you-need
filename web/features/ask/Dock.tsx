@@ -4,15 +4,15 @@
 // view's asking row, web/features/sidebar/priority.tsx). The card is a lazy chunk.
 import { lazy, Suspense, useLayoutEffect, type ReactNode } from "react";
 import { useStore, stores } from "../../core/store.ts";
-import { askCardsOf, type AskCardData } from "./store.ts";
+import { askCardsOf, type AskCardData, type AskHead } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 
 const AskCard = lazy(() => chunk(withCss("ask", import("./AskCard.tsx"))).then((m) => ({ default: m.AskCard })));
 
-/** Session `sid`'s cards, each kept by its id (a push keeps the focus in its words). */
-export function AskCards({ sid, cards }: { sid: string; cards: AskCardData[] }): ReactNode {
-  return <Suspense fallback={null}>{cards.map((c) => <AskCard key={c.id} sid={sid} card={c} />)}</Suspense>;
+/** Session `sid`'s cards, each kept by its id (a push keeps the focus in its words); `head`: the home's card head (AskCard). */
+export function AskCards({ sid, cards, head }: { sid: string; cards: AskCardData[]; head?: AskHead }): ReactNode {
+  return <Suspense fallback={null}>{cards.map((c) => <AskCard key={c.id} sid={sid} card={c} head={head} />)}</Suspense>;
 }
 
 /** The dock (#ask-dock, `host`): hidden without a waiting card. */

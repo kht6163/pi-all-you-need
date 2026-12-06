@@ -1542,6 +1542,24 @@
     "held.err.full": "대기열이 {max}개를 넘게 돼요. 기다리거나 몇 개를 취소해 주세요",
     "held.err.bad": "보류된 메시지에 할 수 없는 동작이에요",
 
+    // ---- home
+    // the empty view's home (Stage 10.0b, D469): what waits for you, what runs, what finished, the recent sessions
+    "home.label": "홈",
+    "home.needs": "나를 기다림",
+    "home.running": "실행 중",
+    "home.finished": "끝남",
+    "home.recent": "최근",
+    "home.askWaits": "질문에 답을 기다려요",
+    "home.answer": "답하기",
+    "home.failedLead": "실행이 답 없이 끝났어요.",
+    "home.tokens": "{used} / {max} 토큰",
+    "home.viewLog": "로그 보기",
+    "home.compactRetry": "요약하고 다시 보내기",
+    "home.retry": "다시 보내기",
+    "home.limited": "요청 한도에 걸려 기다려요",
+    "home.retryNow": "지금 다시",
+    "home.step": "단계 {done}/{total}",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "동작·설정 ({keys})",

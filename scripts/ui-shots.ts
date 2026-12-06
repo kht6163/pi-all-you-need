@@ -192,6 +192,24 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.send("Emulation.setTouchEmulationEnabled", { enabled: false });
     await p.send("Emulation.setDeviceMetricsOverride", DESKTOP);
   });
+  await step("inbox", async () => { // (Stage 10.0b, D469; mock d2 / p2) the home with a question waiting, a failed run and the sessions above; then at 390 px
+    const fresh = async (what: string) => { const was = await p.eval<string>(`location.hash`); await p.eval(`document.getElementById("new").click()`); await p.until(`/^#\\d+$/.test(location.hash) && location.hash !== ${JSON.stringify(was)} && __piayn.current === location.hash.slice(1)`, what, 15000); await idle(p); };
+    await fresh("a session to fail");
+    await send(p, `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 3000, status: 400, text: "400 context_length_exceeded: 203418 / 200000 tokens" })}`);
+    await p.until(`!!document.querySelector("#col .run-failure")`, "the failure", 15000);
+    await p.eval(`new Promise((r) => setTimeout(r, 3500))`); // (the stub refuses every request until then)
+    await fresh("a session to ask");
+    await p.eval(`(() => { ${setValue("#text", `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "재시도", question: "재시도 간격을 지수 백오프로 할까요, 고정 30초로 할까요?", options: [{ label: "지수 백오프" }, { label: "고정 30초" }] }] })}`)}; document.getElementById("form").requestSubmit(); })()`);
+    await p.until(`!!document.querySelector("#ask-dock .ask-card")`, "the question", 15000);
+    await p.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+    await p.until(`!!document.querySelector("#home .hm-ask .ask-card") && !!document.querySelector("#home .hm-fail")`, "the home", 15000);
+    await settle(p);
+    await shoot(p, "inbox", made);
+    await p.send("Emulation.setDeviceMetricsOverride", PHONE);
+    await p.eval(`new Promise((r) => setTimeout(r, 400))`);
+    await shoot(p, "inbox-phone", made);
+    await p.send("Emulation.setDeviceMetricsOverride", DESKTOP);
+  });
 }
 
 /** Pixels that differ between two PNGs, counted in the page (a canvas each); the differing ones drawn red on a dim copy. */

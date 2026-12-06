@@ -1,0 +1,125 @@
+// The home (Stage 10.0b, D469; design 9.8 §3d 10.0b, F24, F29, mock d2 / p2): the empty view's place main.home draws
+// "Needs you n" (the most urgent question as its card, answered in place — the same POST /ask as the dock; a failed run
+// as a card with its cause's code and token counts and "Summarize and send again" (POST /compact, then /continue); a
+// limit's row with "Retry now", POST /limit), then Running, Finished (the unread dot) and Recent, every row the list's
+// own (no new server API). Nothing when there is no session. Chrome: tests/e2e.d/home.ts.
+// Run: bun test tests/web-home.test.tsx
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, fireEvent } = W;
+const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+
+const opened: string[] = [];
+const App = (globalThis as any).PiaynLib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu"]);
+setPage({
+  on: App.on, onSse: () => {}, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), overlay: () => {}, closeOverlays: () => {},
+  backStack: { open: () => {}, close: async () => {}, has: () => false },
+  currentSession: () => null, currentProjectId: () => null, lastState: () => null,
+  notice: () => {}, syncInert: () => {}, focusBack: (n: HTMLElement | null) => n?.focus(), leaveSettings: () => {}, setDrawer: () => {},
+  openSession: (id: string) => { opened.push(id); }, syncRowStates: () => {},
+});
+afterAll(() => { setPage(null); });
+
+const { setApi } = await import("../web/core/api.ts");
+const posts: [string, unknown][] = [];
+const ASK = { id: "c1", questions: [{ header: "Retry", question: "Exponential backoff or a fixed 30 s?", options: [{ label: "Exponential" }, { label: "Fixed" }] }] };
+
+const fake = () => setApi(async (path, init) => { // (webEnv drops the api after each test)
+  if (init && init.method === "POST") { posts.push([path, init.body ? JSON.parse(String(init.body)) : null]); return path.endsWith("/compact") ? { ok: true, outcome: "done", task: 1 } : { ok: true }; }
+  if (path === "/api/sessions/1/ask") return { asks: [ASK] };
+  throw new Error("HTTP 404");
+});
+
+const { stores, setStores } = await import("../web/core/store.ts");
+const S0 = stores(); // (the page's stores the parts subscribed to; webEnv makes fresh ones after each test)
+beforeEach(() => { setStores(S0); fake(); });
+await act(async () => { await import("../web/features/home/index.ts"); });
+document.body.innerHTML = '<div id="hm-host"></div>';
+await W.partsKept("main.home", document.getElementById("hm-host")!);
+
+const NOW = Date.now();
+const PROJECTS = [{ id: "pa", name: "api-server", path: "/w/api", color: "green" }, { id: "pw", name: "web-app", path: "/w/web", color: "blue" }];
+const ROWS = [
+  { id: "1", title: "Webhook retries", projectId: "pa", updatedAt: NOW - 180_000, asking: true },
+  { id: "2", title: "Test failure", projectId: "pa", updatedAt: NOW - 480_000, failed: "400 context_length_exceeded: 203418 / 200000 tokens" },
+  { id: "3", title: "Dark mode colors", projectId: "pw", updatedAt: NOW - 60_000, busy: true, limited: true },
+  { id: "4", title: "Login form", projectId: "pw", updatedAt: NOW - 42_000, busy: true, progress: [2, 5, 0] },
+  { id: "5", title: "API docs", projectId: "pw", updatedAt: NOW - 720_000, endedAt: NOW - 720_000 },
+  { id: "6", title: "README", projectId: "pw", updatedAt: NOW - 86_400_000 },
+  { id: "7", title: "Second question", projectId: "pw", updatedAt: NOW - 900_000, asking: true },
+  { id: "8", title: "Flaky", projectId: "pa", updatedAt: NOW - 1_000_000, failed: "the provider answered 500" },
+];
+async function list(sessions: any[]) {
+  await act(async () => { stores().list.setState({ sessions, projects: PROJECTS, loaded: true, projectsLoaded: true, seen: {}, since: NOW - 3_600_000, marked: new Set() } as never); });
+}
+const $$ = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
+const click = (n: Element) => act(async () => { fireEvent.click(n); });
+
+describe("the home (Stage 10.0b, D469)", () => {
+  test("no session yet: the greeting only (the frame has no title of its own any more)", async () => {
+    await list([]);
+    await W.waitFor(() => expect(document.querySelector(".hm-hello")?.textContent).toBe(tt("empty.title")));
+    expect(document.getElementById("home")).toBeNull();
+  });
+
+  test("Needs you n, then Running, Finished and Recent — each row with its project's dot, named", async () => {
+    await list(ROWS);
+    await W.waitFor(() => expect(document.getElementById("home")).not.toBeNull());
+    expect($$(".hm-h").map((n) => n.firstChild!.textContent)).toEqual([tt("home.needs"), tt("home.running"), tt("home.finished"), tt("home.recent")]);
+    // needs: the question, two failures, the limit and the second question
+    expect($$("#hm-needs .hm-h .hm-n").map((n) => n.textContent)).toEqual(["5"]);
+    expect($$("#hm-running [data-id]").map((n) => n.dataset.id)).toEqual(["4"]);
+    expect($$("#hm-finished [data-id]").map((n) => n.dataset.id)).toEqual(["5"]);
+    expect($$("#hm-recent [data-id]").map((n) => n.dataset.id)).toEqual(["6"]);
+    expect(document.querySelector('#hm-finished [data-id="5"] .unread')).not.toBeNull();
+    const dot = document.querySelector<HTMLElement>('#hm-running [data-id="4"] .hm-dot')!;
+    expect([dot.dataset.color, dot.getAttribute("role"), dot.getAttribute("aria-label"), dot.title]).toEqual(["blue", "img", "web-app", "web-app"]);
+    expect(document.querySelector('#hm-running [data-id="4"] .hm-s2')!.textContent).toBe(tt("home.step", { done: 2, total: 5 }));
+    await click(document.querySelector('#hm-recent [data-id="6"] .hm-t')!);
+    expect(opened.at(-1)).toBe("6");
+  });
+
+  test("the most urgent question is its card, answered in place (POST /ask); another one is a row", async () => {
+    await list(ROWS);
+    await W.waitFor(() => expect(document.querySelector('.hm-ask[data-for="1"] .ask-card')).not.toBeNull());
+    const card = document.querySelector<HTMLElement>('.hm-ask[data-for="1"] .ask-card')!;
+    expect([card.querySelector(".ask-title")!.textContent, card.querySelector(".hm-meta")!.textContent!.includes("api-server")]).toEqual(["Webhook retries", true]);
+    expect(document.querySelector('.hm-ask[data-for="7"]')).toBeNull();
+    expect(document.querySelector('#hm-needs .hm-row[data-id="7"] .hm-answer')!.textContent).toBe(tt("home.answer"));
+    // one filled button: the card's Send answer
+    expect($$("#home .btn-primary").length).toBe(1);
+    await click(card.querySelector('.ask-opt[data-label="Fixed"]')!);
+    await click(card.querySelector(".ask-send")!);
+    expect(posts.at(-1)).toEqual(["/api/sessions/1/ask", { id: "c1", answers: [{ picked: ["Fixed"] }] }]);
+  });
+
+  test("a failed run is a card: the cause's code and its tokens; Summarize and send again compacts, then continues", async () => {
+    await list(ROWS);
+    const card = () => document.querySelector<HTMLElement>('.hm-fail[data-for="2"]')!;
+    await W.waitFor(() => expect(card()).not.toBeNull());
+    expect([card().querySelector(".hm-fail-l code")!.textContent, card().querySelector(".hm-fail-l")!.textContent!.includes(tt("home.tokens", { used: (203418).toLocaleString(), max: (200000).toLocaleString() }))]).toEqual(["context_length_exceeded", true]);
+    const btn = card().querySelector<HTMLElement>(".hm-compact")!;
+    expect([btn.textContent, btn.className.includes("btn-outline"), btn.className.includes("btn-primary")]).toEqual([tt("home.compactRetry"), true, false]);
+    posts.length = 0;
+    await click(btn);
+    await W.waitFor(() => expect(posts.map((p) => p[0])).toEqual(["/api/sessions/2/compact", "/api/sessions/2/continue"]));
+    // a failure that is not the context's: Send again only (POST /continue)
+    const other = document.querySelector<HTMLElement>('.hm-fail[data-for="8"]')!;
+    expect([other.querySelector(".hm-compact"), other.querySelector(".hm-retry")!.textContent, other.querySelector(".hm-fail-l")!.textContent]).toEqual([null, tt("home.retry"), "the provider answered 500"]);
+    await click(card().querySelector(".hm-log")!);
+    expect(opened.at(-1)).toBe("2");
+  });
+
+  test("a limit's row: Retry now (POST /limit)", async () => {
+    await list(ROWS);
+    const row = () => document.querySelector<HTMLElement>('#hm-needs .hm-row[data-id="3"]')!;
+    await W.waitFor(() => expect(row()).not.toBeNull());
+    expect(row().querySelector(".hm-s2")!.textContent).toBe(tt("home.limited"));
+    posts.length = 0;
+    await click(row().querySelector(".hm-retry-now")!);
+    expect(posts).toEqual([["/api/sessions/3/limit", {}]]);
+  });
+});

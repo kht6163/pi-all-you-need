@@ -5,6 +5,7 @@
 // goes). The open session's row is "asking" at once (lib rowStatus), every other row through the `sessions` event.
 // Small and in the first chunk: the dock and the Priority view (web/features/sidebar/priority.tsx) read it; the card
 // itself is a lazy chunk (AskCard.tsx).
+import type { ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
@@ -17,6 +18,8 @@ import { requestErrorText } from "../../lib/core-errors.ts";
 export type AskQuestion = { header: string; question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
 export type AskCardData = { id: string; callId?: string; questions: AskQuestion[] };
 export type AskDraft = { picked: string[][]; other: string[] };
+/** (Stage 10.0b, D469) The home's card head: the session's title in place of "Question", what comes after it (its project's dot first, the project and the time after). */
+export type AskHead = { title: string; dot?: ReactNode; meta?: ReactNode };
 
 /** One more on each change of a draft or a send: the cards draw again. */
 export const askUi = createStore(() => ({ rev: 0 }));

@@ -1,0 +1,167 @@
+// The home (Stage 10.0b, D469; design 9.8 §3d 10.0b, F24, F29, mock d2 / p2): the empty view's body (place main.home, a
+// lazy chunk with home.css). From the session list's own rows (no new server API):
+//   Needs you n  the most urgent question as its card, answered in place (web/features/ask AskCards with the home's
+//                head: GET / POST /api/sessions/:id/ask, the same as the dock's and the Priority view's); a failed run
+//                as a card (the cause's code and token counts read from the row's `failed` text when it has them;
+//                "Summarize and send again": POST /compact, then /continue — or "Send again", /continue, for another
+//                cause; "View log" opens it); a run waiting for a provider's limit, "Retry now" (POST /limit); the
+//                other questions, failed subagents and stalls as rows.
+//   Running n    at work (lib/priority's working group but the limits).
+//   Finished     ended since this browser looked (the unread dot).
+//   Recent       the rest, the newest few.
+// No session yet: the greeting (the frame's old title, now drawn here); one open: nothing. Every row: its project's dot (named: aria-label, title), the title
+// (a link: the session opens), a line under it and its end (a time or a button). Every model text goes in as text.
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { api } from "../../core/api.ts";
+import { loggedOut, type ApiError } from "../../core/globals.ts";
+import { page } from "../../core/page-ref.ts";
+import { useT } from "../../core/i18n.ts";
+import { stores, useStore } from "../../core/store.ts";
+import { AskCards } from "../ask/Dock.tsx";
+import { askCardsOf, type AskCardData } from "../ask/store.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import { projectColor, projectLabel, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
+import { priorityGroups, priorityNeed, priorityStalledText } from "../../lib/priority.ts";
+
+/** How many rows Recent shows. */
+export const RECENT_MAX = 8;
+
+/**
+ * How long ago, short ("3 minutes ago", "yesterday"), in the page's language. Its own, not lib relTime: importing that
+ * here made the first chunk export it, about 0.25 KB more on the first screen (measured, Stage 10.0b).
+ */
+export function relTime(at: number, now = Date.now()): string {
+  if (!at) return "";
+  const s = Math.max(0, Math.round((now - at) / 1000)), I = (globalThis as any).PiaynI18n;
+  const f = new Intl.RelativeTimeFormat(I?.locale?.() || undefined, { numeric: "auto", style: "short" });
+  if (s < 60) return f.format(0, "second");
+  if (s < 3600) return f.format(-Math.floor(s / 60), "minute");
+  if (s < 86_400) return f.format(-Math.floor(s / 3600), "hour");
+  return f.format(-Math.floor(s / 86_400), "day");
+}
+
+const say = (e: unknown) => { const err = e as ApiError; if (!loggedOut(err)) page.notice(() => requestErrorText(err.code || "", err.message, err.params), "info"); };
+const post = (id: string, verb: string, body: unknown = {}) => api(`/api/sessions/${encodeURIComponent(id)}/${verb}`, { method: "POST", body: JSON.stringify(body) });
+const open = (s: any) => { page.leaveSettings(); page.openSession(s.id, sessionTitle(s.title)); page.setDrawer(false); };
+
+/** What a failure's text names: an error code (snake_case) and "used / max tokens", when it has them. */
+export function failureParts(why: string): { code: string; used: number; max: number; context: boolean } {
+  const code = /\b([a-z][a-z0-9]*(?:_[a-z0-9]+)+)\b/.exec(why)?.[1] ?? "";
+  const m = /(\d[\d,.]*)\s*(?:\/|>|of)\s*(\d[\d,.]*)\s*tokens?\b/i.exec(why);
+  const num = (s: string | undefined) => Number(String(s ?? "").replace(/[,.]/g, "")) || 0;
+  const used = m ? num(m[1]) : 0, max = m ? num(m[2]) : 0;
+  return { code, used, max, context: !!m || /context|too long|token/i.test(why) };
+}
+
+type Proj = { id: string; name?: string; path?: string } | undefined;
+
+/** A project's dot, named (no project: an empty cell). */
+function Dot({ p }: { p: Proj }): ReactNode {
+  if (!p) return <span className="hm-dot hm-none" aria-hidden="true" />;
+  const name = projectLabel(p);
+  return <span className="hm-dot" data-color={projectColor(p)} role="img" aria-label={name} title={name} />;
+}
+
+function Row({ s, p, s2, end, unread }: { s: any; p: Proj; s2: ReactNode; end?: ReactNode; unread?: boolean }): ReactNode {
+  const t = useT();
+  return <div className="hm-row" data-id={s.id}>
+    <Dot p={p} />
+    <a className="hm-t" href={`#${s.id}`} onClick={(e) => { e.preventDefault(); open(s); }}>{sessionTitle(s.title)}{unread ? <i className="unread" role="img" aria-label={t("sessions.unread")} /> : null}</a>
+    <span className="hm-s2">{s2}</span>
+    <span className="hm-end">{end}</span>
+  </div>;
+}
+
+/** A card's head: the dot, the session's title, its project and time. */
+const meta = (p: Proj, at: number) => <span className="hm-meta">{p ? `${projectLabel(p)} · ` : ""}{relTime(at)}</span>;
+
+/** The most urgent question: its cards (GET /ask), answered in place; a row while they load or once none waits. */
+function AskBox({ s, p, sig }: { s: any; p: Proj; sig: string }): ReactNode {
+  const t = useT();
+  const [cards, setCards] = useState<AskCardData[] | null>(null);
+  useEffect(() => {
+    let gone = false;
+    api(`/api/sessions/${encodeURIComponent(s.id)}/ask`).then((r) => { if (!gone) setCards(askCardsOf(r)); }, () => { if (!gone) setCards([]); });
+    return () => { gone = true; };
+  }, [s.id, sig]);
+  if (!cards || !cards.length) return <Row s={s} p={p} s2={t("home.askWaits")} end={<button type="button" className="btn btn-sm hm-answer" onClick={() => open(s)}>{t("home.answer")}</button>} />;
+  return <div className="hm-ask" data-for={s.id}><AskCards sid={s.id} cards={cards} head={{ title: sessionTitle(s.title), dot: <Dot p={p} />, meta: meta(p, s.updatedAt) }} /></div>;
+}
+
+/** A failed run: why (its code and tokens), View log, and Summarize and send again (or Send again). */
+function FailCard({ s, p }: { s: any; p: Proj }): ReactNode {
+  const t = useT();
+  const hid = `hm-f-${useId().replace(/[^\w-]/g, "")}`;
+  const [busy, setBusy] = useState(false);
+  const why = String(s.failed), f = failureParts(why);
+  const run = async (compact: boolean) => {
+    setBusy(true);
+    try {
+      if (compact) {
+        const r = (await post(s.id, "compact")) as { outcome?: string; error?: string };
+        if (r.outcome === "started") { page.notice(() => t("ctx.compacting"), "info"); return; }
+        if (r.outcome !== "done" && r.outcome !== "nothing") { const error = String(r.error || ""); page.notice(() => t("ctx.compactFailed", { error })); return; }
+      }
+      await post(s.id, "continue", { requestId: `continue:${crypto.randomUUID()}` });
+    } catch (e) { say(e); } finally { setBusy(false); }
+  };
+  const tokens = f.used && f.max ? t("home.tokens", { used: f.used.toLocaleString(), max: f.max.toLocaleString() }) : "";
+  return <section className="hm-card hm-fail" data-for={s.id} aria-labelledby={hid}>
+    <div className="hm-cb">
+      <div className="hm-ch"><Dot p={p} /><h3 className="hm-ct" id={hid}>{sessionTitle(s.title)}</h3>{meta(p, s.updatedAt)}</div>
+      <p className="hm-lead">{t("home.failedLead")}</p>
+      <p className="hm-fail-l" title={why}>{f.code ? <><code className="hm-code">{f.code}</code>{tokens ? ` ${tokens}` : ""}</> : why}</p>
+    </div>
+    <div className="card-f">
+      <button type="button" className="btn btn-sm hm-log" onClick={() => open(s)}>{t("home.viewLog")}</button>
+      {f.context
+        ? <button type="button" className="btn btn-outline btn-sm hm-compact" disabled={busy} onClick={() => void run(true)}>{t("home.compactRetry")}</button>
+        : <button type="button" className="btn btn-outline btn-sm hm-retry" disabled={busy} onClick={() => void run(false)}>{t("home.retry")}</button>}
+    </div>
+  </section>;
+}
+
+function RetryNow({ s }: { s: any }): ReactNode {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  return <button type="button" className="btn btn-sm hm-retry-now" disabled={busy} onClick={async () => { setBusy(true); try { await post(s.id, "limit"); } catch (e) { say(e); } finally { setBusy(false); } }}>{t("home.retryNow")}</button>;
+}
+
+function Section({ id, head, n, children }: { id: string; head: string; n?: number; children: ReactNode }): ReactNode {
+  const hid = `${id}-h`;
+  return <section className="hm-sec" id={id} aria-labelledby={hid}>
+    <h2 className="hm-h" id={hid}><span>{head}</span>{n !== undefined ? <span className="hm-n">{n}</span> : null}</h2>
+    {children}
+  </section>;
+}
+
+export function Home(): ReactNode {
+  const t = useT();
+  const l = useStore(stores().list, (s) => s);
+  const sid = useStore(stores().session, (s) => s.sid);
+  const rows = (l.sessions as any[]).filter((s) => s && !s.archived);
+  if (sid) return null;
+  if (!rows.length) return <h2 className="hm-hello">{t("empty.title")}</h2>; // (no session yet: the greeting, over #empty-sub)
+  const proj = (s: any): Proj => (l.projects as any[]).find((p) => p.id === sessionProject(s));
+  const by: Record<string, any[]> = { needs: [], ready: [], working: [], quiet: [] };
+  for (const g of priorityGroups(rows, l.seen, l.since, {}, l.marked)) by[g.group] = g.rows;
+  const limited = by.working!.filter((s) => s.busy && s.limited), running = by.working!.filter((s) => !(s.busy && s.limited));
+  const firstAsk = by.needs!.find((s) => priorityNeed(s) === "ask");
+  const needs: ReactNode[] = [];
+  for (const s of by.needs!) {
+    const p = proj(s), need = priorityNeed(s);
+    if (s === firstAsk) needs.push(<AskBox key={s.id} s={s} p={p} sig={String(s.updatedAt)} />);
+    else if (need === "failed") needs.push(<FailCard key={s.id} s={s} p={p} />);
+    else if (need === "ask") needs.push(<Row key={s.id} s={s} p={p} s2={t("home.askWaits")} end={<button type="button" className="btn btn-sm hm-answer" onClick={() => open(s)}>{t("home.answer")}</button>} />);
+    else needs.push(<Row key={s.id} s={s} p={p} s2={need === "agents" ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : priorityStalledText(s)} end={relTime(s.updatedAt)} />);
+  }
+  for (const s of limited) needs.push(<Row key={s.id} s={s} p={proj(s)} s2={t("home.limited")} end={<RetryNow s={s} />} />);
+  const work = (s: any) => Array.isArray(s.progress) && s.progress[1] > 0 ? t("home.step", { done: s.progress[0], total: s.progress[1] }) : t(s.busy ? "sessions.working" : "sessions.linked");
+  const place = (s: any) => { const p = proj(s); return [p ? projectLabel(p) : "", s.worktree && s.worktree.branch ? s.worktree.branch : ""].filter(Boolean).join(" · "); };
+  return <div className="hm-root" id="home" aria-label={t("home.label")}>
+    {needs.length ? <Section id="hm-needs" head={t("home.needs")} n={needs.length}>{needs}</Section> : null}
+    {running.length ? <Section id="hm-running" head={t("home.running")} n={running.length}>{running.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={work(s)} end={relTime(s.updatedAt)} />)}</Section> : null}
+    {by.ready!.length ? <Section id="hm-finished" head={t("home.finished")}>{by.ready!.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={relTime(s.endedAt || s.updatedAt)} unread />)}</Section> : null}
+    {by.quiet!.length ? <Section id="hm-recent" head={t("home.recent")}>{by.quiet!.slice(0, RECENT_MAX).map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={relTime(s.updatedAt)} />)}</Section> : null}
+  </div>;
+}

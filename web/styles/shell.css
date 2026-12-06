@@ -75,8 +75,6 @@
 /* (Stage 4.8i) the new-session view's logo and chips scroll in their own box when the screen is short (a phone's
    keyboard up): they ran past the app and made the page scrollable */
 .empty-inner{ max-width:var(--col); width:100%; text-align:center; }
-.logo-lg{ width:44px; height:44px; font-size:26px; border-radius:var(--r-lg); }
-.empty-title{ font-size:24px; font-weight:650; letter-spacing:-.02em; margin:var(--s-4) 0 var(--s-1); }
 .empty-sub{ margin:0 0 var(--s-5); color:var(--fg-muted); font:13px/1.5 var(--font-mono); }
 
 /* view switching */
@@ -102,7 +100,6 @@
   .composer-wrap{ padding:var(--s-2) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)); }
   .composer{ border-radius:var(--r-composer); padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); }
   .composer textarea{ padding:6px 0; } /* (Stage 9.9c, D466; review R98) the text field the row's whole width, the tools' row under it (mock p1) */
-  .empty-title{ font-size:22px; }
   :root[data-view=empty] .composer-wrap{ padding-bottom:calc(var(--s-3) + env(safe-area-inset-bottom)); }
 }
 /* ---------- piayn: drawer / collapsed sidebar ---------- */

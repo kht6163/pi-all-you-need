@@ -1520,6 +1520,24 @@
     "held.err.full": "队列将超过 {max} 条；请等待或撤回一些",
     "held.err.bad": "不能对保留的消息这样操作",
 
+    // ---- home
+    // the empty view's home (Stage 10.0b, D469): what waits for you, what runs, what finished, the recent sessions
+    "home.label": "主页",
+    "home.needs": "等待你处理",
+    "home.running": "运行中",
+    "home.finished": "已结束",
+    "home.recent": "最近",
+    "home.askWaits": "有问题等待你的回答",
+    "home.answer": "回答",
+    "home.failedLead": "运行未给出回答就结束了。",
+    "home.tokens": "{used} / {max} 个 token",
+    "home.viewLog": "查看日志",
+    "home.compactRetry": "总结后重新发送",
+    "home.retry": "重新发送",
+    "home.limited": "正在等待请求限额",
+    "home.retryNow": "立即重试",
+    "home.step": "步骤 {done}/{total}",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "操作和设置 ({keys})",

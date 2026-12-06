@@ -89,14 +89,13 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
           {/* (Stage 9.8d) the board view (wave 10.0c) */}
           <Place name="main.board" />
           <section className="empty view-empty">
+            {/* (Stage 10.0b, D469) the home's place below draws the greeting (no session yet) or what waits, runs and ended */}
             <div className="empty-inner">
-              <div className="logo logo-lg">π</div>
-              <h2 className="empty-title">{t("empty.title")}</h2>
               <p id="empty-sub" className="empty-sub"></p>
               {/* (Stage 9.8d, F2) a text button: the composer's send is the screen's one filled button */}
               <button id="setup-cta" className="btn setup-cta" type="button" hidden><I n="plug" /><span>{t("empty.setupCta")}</span></button>
             </div>
-            {/* (Stage 9.8d) the home view (wave 10.0b) */}
+            {/* (Stage 9.8d) the home view (Stage 10.0b, D469: web/features/home, a lazy chunk) */}
             <Place name="main.home" />
           </section>
           <div className="composer-wrap">

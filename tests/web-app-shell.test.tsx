@@ -93,8 +93,8 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     const send = $("send");
     await act(async () => { W.I18N.setLocale("en", { persist: false }); });
     try {
-      expect([$("sidebar").getAttribute("aria-label"), $("new").textContent, $("new-top").title, ($("search") as HTMLInputElement).placeholder, document.querySelector(".empty-title")!.textContent, $("instr-chip").textContent, $("attachments").getAttribute("aria-label")])
-        .toEqual(["sidebar.label", "session.new", "session.new", "search.placeholder", "empty.title", "pill.instructions", "composer.attachments"].map((k) => W.I18N.t(k)));
+      expect([$("sidebar").getAttribute("aria-label"), $("new").textContent, $("new-top").title, ($("search") as HTMLInputElement).placeholder, $("setup-cta").textContent, $("instr-chip").textContent, $("attachments").getAttribute("aria-label")])
+        .toEqual(["sidebar.label", "session.new", "session.new", "search.placeholder", "empty.setupCta", "pill.instructions", "composer.attachments"].map((k) => W.I18N.t(k)));
       expect([W.I18N.t("sidebar.label") !== ko.side, W.I18N.t("session.new") !== ko.neu]).toEqual([true, true]);
       expect([$("send"), $("col").lastElementChild, $("app").hidden, $("new-pick").getAttribute("aria-expanded"), $("search-kbd").textContent, ($("search") as HTMLInputElement).value])
         .toEqual([send, row, false, "true", "⌘ K", "abc"]);

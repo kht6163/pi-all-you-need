@@ -1520,6 +1520,24 @@
     "held.err.full": "The queue would pass {max} messages; wait or cancel some",
     "held.err.bad": "That is not something held messages can do",
 
+    // ---- home
+    // the empty view's home (Stage 10.0b, D469): what waits for you, what runs, what finished, the recent sessions
+    "home.label": "Home",
+    "home.needs": "Waiting for you",
+    "home.running": "Running",
+    "home.finished": "Finished",
+    "home.recent": "Recent",
+    "home.askWaits": "A question waits for your answer",
+    "home.answer": "Answer",
+    "home.failedLead": "The run ended without an answer.",
+    "home.tokens": "{used} / {max} tokens",
+    "home.viewLog": "View log",
+    "home.compactRetry": "Summarize and send again",
+    "home.retry": "Send again",
+    "home.limited": "Waiting out a request limit",
+    "home.retryNow": "Retry now",
+    "home.step": "Step {done}/{total}",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "Actions and settings ({keys})",

@@ -1519,6 +1519,24 @@
     "held.err.full": "キューが{max}件を超えます。待つか、いくつか取り消してください",
     "held.err.bad": "保留中のメッセージにはできない操作です",
 
+    // ---- home
+    // the empty view's home (Stage 10.0b, D469): what waits for you, what runs, what finished, the recent sessions
+    "home.label": "ホーム",
+    "home.needs": "あなたを待っています",
+    "home.running": "実行中",
+    "home.finished": "完了",
+    "home.recent": "最近",
+    "home.askWaits": "質問への回答を待っています",
+    "home.answer": "回答する",
+    "home.failedLead": "実行が回答なしで終わりました。",
+    "home.tokens": "{used} / {max} トークン",
+    "home.viewLog": "ログを見る",
+    "home.compactRetry": "要約して再送信",
+    "home.retry": "再送信",
+    "home.limited": "リクエスト上限で待機中",
+    "home.retryNow": "今すぐ再試行",
+    "home.step": "ステップ {done}/{total}",
+
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
     "home.menu": "操作と設定 ({keys})",
