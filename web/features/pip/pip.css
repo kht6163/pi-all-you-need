@@ -10,12 +10,12 @@
 .pip-btn-slot, .pip-host{ display:contents; } /* (Stage 8.3a) the React islands' places: no box of their own */
 .pip-btn{ position:relative; }
 .pip-btn[hidden]{ display:none; }
-.pip-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--accent); display:none; }
+.pip-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--fg-muted); display:none; }
 .pip-btn[data-state=unread] .pip-dot{ display:block; }
-.pip-btn[data-state=busy] .pip-dot{ display:block; box-shadow:0 0 0 0 var(--ring); animation:pulse 1.8s var(--ease) infinite; }
-.pip-btn[aria-expanded="true"]{ color:var(--accent); }
+.pip-btn[data-state=busy] .pip-dot{ display:block; box-shadow:0 0 0 0 var(--fg-subtle); animation:pulse 1.8s var(--ease-out) infinite; }
+.pip-btn[aria-expanded="true"]{ color:var(--fg); }
 .pip{ position:fixed; z-index:35; right:var(--s-4); bottom:var(--s-4); width:min(400px, calc(100vw - 2 * var(--s-4))); height:min(600px, calc(100vh - 2 * var(--s-6)));
-  display:flex; flex-direction:column; min-height:0; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow); overflow:hidden; }
+  display:flex; flex-direction:column; min-height:0; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); overflow:hidden; }
 .pip[hidden], .pip-scrim[hidden]{ display:none; }
 /* the window keeps clear of the main composer (its Send and Stop) while it shows (body.pip-window, web/features/pip): from
    1200px the chat makes room beside it, as beside the docked Files tile; narrower, or with that tile docked, it sits
@@ -23,12 +23,12 @@
    composer grown taller (a long draft: --pip-rise, its top's px from the viewport's bottom, web/features/pip pipRiseMeasure,
    Stage 5.0s) lifts it higher, 8px above that top (--pip-up), the height shrinking with it (160px at least) */
 .pip[data-form=window]{ --pip-up:max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px)); bottom:var(--pip-up); width:min(var(--pip-w, 400px), var(--pip-max));
-  height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))); }
+  height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--top-h) - var(--pip-up) - var(--s-2)))); }
 /* an empty session's composer sits higher (web/styles/shell.css :root[data-view=empty] .composer-wrap: max(18vh, --s-6) under it
    instead of --s-4): the window rises by the same amount (Stage 3.4n). From 1200px without the Files tile the rule
    below (more specific) keeps the window in its own column at the bottom instead. */
 :root[data-view=empty] .pip[data-form=window]{ --pip-up:max(calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px));
-  height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))); }
+  height:min(var(--pip-h, 600px), max(160px, calc(100vh - var(--top-h) - var(--pip-up) - var(--s-2)))); }
 @media (min-width: 1200px){
   body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }
   body.pip-window:not(.files-open):not([data-pip-ax]) .pip[data-form=window]{ bottom:var(--s-4); height:min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6))); }
@@ -40,16 +40,16 @@
    the 1200px block are gated on :not([data-pip-ax]) - load-bearing: without the gate a floating window keeps the
    column's padding and its bottom. body.pip-hold keeps that room while a drag that started docked lasts. The sheet never
    reads any of them. */
-.pip[data-form=window]{ min-width:min(320px, calc(100vw - 2 * var(--s-2))); min-height:min(160px, calc(100vh - var(--topbar) - 2 * var(--s-2))); }
+.pip[data-form=window]{ min-width:min(320px, calc(100vw - 2 * var(--s-2))); min-height:min(160px, calc(100vh - var(--top-h) - 2 * var(--s-2))); }
 /* floating: its own corner, clamped into the screen under the top bar (the stored values stay); --pip-fw / --pip-fh are
    declared here, on .pip, where --pip-w / --pip-h live. No room is kept beside it; it may cover the composer (put there
    on purpose: a double click on its head or #pip-dock puts it back) */
 body.pip-window[data-pip-ax] .pip[data-form=window]{ --pip-fw:min(var(--pip-w, 400px), calc(100vw - 2 * var(--s-2)));
-  --pip-fh:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 2 * var(--s-2))); width:var(--pip-fw); height:var(--pip-fh); }
+  --pip-fh:min(var(--pip-h, 600px), calc(100vh - var(--top-h) - 2 * var(--s-2))); width:var(--pip-fw); height:var(--pip-fh); }
 body.pip-window[data-pip-ax=l] .pip[data-form=window]{ right:auto; left:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }
 body.pip-window[data-pip-ax=r] .pip[data-form=window]{ left:auto; right:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }
-body.pip-window[data-pip-ay=t] .pip[data-form=window]{ bottom:auto; top:clamp(calc(var(--topbar) + var(--s-2)), var(--pip-y, 0px), calc(100vh - var(--s-2) - var(--pip-fh))); }
-body.pip-window[data-pip-ay=b] .pip[data-form=window]{ top:auto; bottom:clamp(var(--s-2), var(--pip-y, 0px), calc(100vh - var(--topbar) - var(--s-2) - var(--pip-fh))); }
+body.pip-window[data-pip-ay=t] .pip[data-form=window]{ bottom:auto; top:clamp(calc(var(--top-h) + var(--s-2)), var(--pip-y, 0px), calc(100vh - var(--s-2) - var(--pip-fh))); }
+body.pip-window[data-pip-ay=b] .pip[data-form=window]{ top:auto; bottom:clamp(var(--s-2), var(--pip-y, 0px), calc(100vh - var(--top-h) - var(--s-2) - var(--pip-fh))); }
 /* the handles: the head moves it (not its buttons), the grip and seven strips inside the edge resize it; a docked window
    only from its free sides (left, top, top-left: it sits in the bottom-right corner) */
 .pip[data-form=window] .pip-head{ cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; }
@@ -75,14 +75,14 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-grip{ position:absolute; z-index:1; top:0; left:0; width:16px; height:16px; padding:0; border:0; border-radius:var(--r-lg) 0 var(--r-sm) 0; cursor:nwse-resize; touch-action:none;
   background:linear-gradient(135deg, transparent 0 24%, var(--fg-muted) 24% 31%, transparent 31% 39%, var(--fg-muted) 39% 46%, transparent 46%); opacity:.6; }
 .pip-grip:hover, .pip-grip:focus-visible{ opacity:1; }
-.pip-grip:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.pip-grip:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .pip[data-form=window] .pip-head{ padding-left:var(--s-5); padding-right:14px; }
 .pip[data-form=sheet] :is(.pip-grip, .pip-edge, .pip-dock){ display:none; }
 .pip-scrim{ position:fixed; inset:0; z-index:34; background:var(--scrim); }
-.pip[data-form=sheet]{ left:0; right:0; bottom:0; width:100%; height:min(85vh, 720px); height:min(85dvh, 720px); border-radius:var(--r-xl) var(--r-xl) 0 0; border-bottom:0;
+.pip[data-form=sheet]{ left:0; right:0; bottom:0; width:100%; height:min(85vh, 720px); height:min(85dvh, 720px); border-radius:var(--r-lg) var(--r-lg) 0 0; border-bottom:0;
   padding:0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
 .pip-head{ display:flex; align-items:center; gap:var(--s-1); flex:none; min-height:44px; padding:0 var(--s-1) 0 var(--s-3); border-bottom:1px solid var(--border); }
-.pip-icon{ width:16px; height:16px; flex:none; color:var(--accent); }
+.pip-icon{ width:16px; height:16px; flex:none; color:var(--fg); }
 .pip-title{ margin:0 0 0 var(--s-1); font-size:14px; font-weight:600; white-space:nowrap; }
 .pip-state{ flex:1; min-width:0; font-size:12px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .pip-log{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3); font-size:14px; }
@@ -99,34 +99,34 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-acts{ display:flex; align-items:center; gap:var(--s-1); min-width:0; }
 .pip-acts .msg-time{ font-size:11px; padding:0 var(--s-1); }
 .pip-copy{ display:inline-flex; align-items:center; gap:4px; height:24px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-subtle); }
-.pip-copy:hover, .pip-copy:focus-visible{ background:var(--surface-2); color:var(--fg); }
+.pip-copy:hover, .pip-copy:focus-visible{ background:var(--hover); color:var(--fg); }
 .pip-copy .i{ width:13px; height:13px; }
-.pip-ref{ color:var(--accent); text-decoration:underline; text-underline-offset:2px; border-radius:var(--r-sm); }
+.pip-ref{ color:var(--fg); text-decoration:underline; text-underline-offset:2px; border-radius:var(--r-sm); }
 .pip-ref:hover, .pip-ref:focus-visible{ color:var(--fg); }
 .pip-steps, .pip-working, .pip-note{ display:flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-muted); min-width:0; overflow-wrap:anywhere; }
 .pip-steps .i, .pip-working .i{ width:14px; height:14px; flex:none; }
-.pip-steps.running .i, .pip-working .i{ color:var(--accent); animation:spin 1s linear infinite; }
+.pip-steps.running .i, .pip-working .i{ color:var(--fg); animation:spin 1s linear infinite; }
 .pip-report{ border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); font-size:13px; min-width:0; }
 .pip-report > summary{ padding:6px var(--s-3); cursor:pointer; color:var(--fg-muted); }
-.pip-report > summary:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; border-radius:var(--r-md); }
+.pip-report > summary:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; border-radius:var(--r-md); }
 .pip-report-list{ margin:0; padding:0 var(--s-3) var(--s-2); list-style:none; display:flex; flex-direction:column; gap:2px; }
 .pip-report-list li{ display:flex; gap:var(--s-2); align-items:baseline; min-width:0; }
 .pip-report-list .pip-ref{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pip-status{ flex:none; font-size:11px; color:var(--fg-muted); }
 .pip-status.failed{ color:var(--danger); }
-.pip-status.stopped{ color:var(--warning); }
+.pip-status.stopped{ color:var(--fg-muted); }
 .pip-report-text{ max-height:240px; overflow:auto; padding:var(--s-2) var(--s-3); border-top:1px solid var(--border); white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.5 var(--font-mono); color:var(--fg-muted); }
 .pip-welcome{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); color:var(--fg-muted); }
 .pip-welcome p{ margin:0; }
 .pip-suggest{ max-width:100%; padding:6px 10px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg); font-size:13px; text-align:left; cursor:pointer; }
-.pip-suggest:hover, .pip-suggest:focus-visible{ background:var(--surface-2); }
+.pip-suggest:hover, .pip-suggest:focus-visible{ background:var(--hover); }
 .pip-err{ flex:none; padding:var(--s-1) var(--s-3); font-size:12px; color:var(--danger); overflow-wrap:anywhere; }
 .pip-form{ flex:none; display:flex; align-items:flex-end; gap:var(--s-1); padding:var(--s-2); border-top:1px solid var(--border); }
 .pip-text{ flex:1; min-width:0; min-height:36px; max-height:160px; field-sizing:content; resize:none; padding:7px var(--s-2); border:1px solid var(--border); border-radius:var(--r-md);
   background:var(--surface); color:var(--fg); font:14px/1.45 var(--font-sans); }
-.pip-text:focus-visible{ outline:2px solid var(--accent); outline-offset:-1px; }
+.pip-text:focus-visible{ outline:2px solid var(--ring); outline-offset:-1px; }
 .pip-form .icon-btn{ flex:none; }
-.pip-send:not(:disabled){ color:var(--accent); }
+.pip-send:not(:disabled){ color:var(--fg); }
 .pip-send:disabled{ opacity:.5; }
 .pip-form .icon-btn[hidden]{ display:none; }
 /* images for PiP (Stage 3.5f, web/features/pip): the composer's chips (.attachments, .att-chip) above PiP's box, wrapping
@@ -141,24 +141,24 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-quotes{ display:flex; flex-direction:column; gap:4px; min-width:0; max-height:min(176px, 30vh); overflow-y:auto; }
 .pip .att-chip{ max-width:100%; min-width:0; }
 .pip-thumbs{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-1); max-width:88%; }
-.pip-thumb{ width:48px; height:48px; flex:none; border-radius:var(--r-sm); object-fit:cover; background:var(--surface-3); display:grid; place-items:center; color:var(--fg-muted); }
+.pip-thumb{ width:48px; height:48px; flex:none; border-radius:var(--r-sm); object-fit:cover; background:var(--active); display:grid; place-items:center; color:var(--fg-muted); }
 .pip-thumb .i{ width:18px; height:18px; }
-.pip.pip-drop{ outline:2px dashed var(--accent); outline-offset:-2px; }
+.pip.pip-drop{ outline:2px dashed var(--ring); outline-offset:-2px; }
 /* PiP's model (Stage 3.4o, web/features/pip): the chip in the foot under the box (the composer's chip's looks, smaller),
    its menu inside the panel above the foot (the foot is 32px high, 40px on touch screens: the menu's bottom follows),
    at most 60% of the panel high, scrolling */
 .pip-foot{ flex:none; display:flex; align-items:center; gap:var(--s-2); height:32px; min-width:0; padding:0 var(--s-2) var(--s-1); }
 .pip-model{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:100%; height:24px; padding:0 var(--s-2); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; }
 .pip-model[hidden], .pip-model-lv[hidden], .pip-model-menu[hidden], .pip-model-note[hidden], .pip-model-search[hidden]{ display:none; }
-.pip-model:hover, .pip-model[aria-expanded="true"]{ background:var(--surface-2); color:var(--fg); }
-.pip-model:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.pip-model:hover, .pip-model[aria-expanded="true"]{ background:var(--hover); color:var(--fg); }
+.pip-model:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .pip-model .i{ width:12px; height:12px; flex:none; }
 .pip-model.own{ color:var(--fg); }
-.pip-model.warn{ color:var(--warning); }
+.pip-model.warn{ color:var(--fg-muted); }
 .pip-model-label{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .pip-model-lv{ flex:none; font-size:11px; padding:0 6px; border-radius:var(--r-full); background:var(--surface-2); }
 .pip-model-menu{ position:absolute; z-index:2; left:var(--s-2); bottom:34px; width:min(340px, calc(100% - 2 * var(--s-2))); max-height:60%; display:flex; flex-direction:column; gap:var(--s-1);
-  padding:var(--s-1); background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow); }
+  padding:var(--s-1); background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); }
 .pip[data-form=sheet] .pip-model-menu{ bottom:calc(34px + env(safe-area-inset-bottom)); }
 .pip-model-note{ margin:0; padding:2px var(--s-2); font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .pip-model-note.error{ color:var(--danger); }
@@ -167,14 +167,14 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-model-group{ display:flex; flex-direction:column; }
 .pip-model-group-h{ position:sticky; top:0; z-index:1; background:var(--surface); font-size:11px; font-weight:600; color:var(--fg-subtle); padding:var(--s-2) var(--s-2) 2px; }
 .pip-model-opt{ display:flex; align-items:center; gap:var(--s-2); width:100%; min-height:36px; padding:4px var(--s-2); border-radius:var(--r-sm); text-align:left; color:var(--fg); }
-.pip-model-opt:hover, .pip-model-opt:focus-visible{ background:var(--surface-2); outline:none; }
+.pip-model-opt:hover, .pip-model-opt:focus-visible{ background:var(--hover); outline:none; }
 .pip-model-opt:focus-visible{ box-shadow:inset 0 0 0 2px var(--ring); }
-.pip-model-opt.selected{ background:var(--accent-soft); }
+.pip-model-opt.selected{ background:var(--active); }
 .pip-model-opt[aria-disabled=true]{ opacity:.6; cursor:default; }
 .pip-model-text{ display:flex; flex-direction:column; min-width:0; flex:1; }
 .pip-model-name{ font-size:13px; overflow-wrap:anywhere; }
 .pip-model-id{ font:11px/1.4 var(--font-mono); color:var(--fg-muted); overflow-wrap:anywhere; }
-.pip-model-check{ flex:none; width:14px; height:14px; color:var(--accent); visibility:hidden; }
+.pip-model-check{ flex:none; width:14px; height:14px; color:var(--fg); visibility:hidden; }
 .pip-model-opt.selected .pip-model-check{ visibility:visible; }
 .pip-model-think{ display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:2px var(--s-2) var(--s-2) var(--s-4); }
 .pip-model-think-h{ font-size:12px; color:var(--fg-muted); margin-right:var(--s-1); }
@@ -185,10 +185,10 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
    coloured by the main meter's levels); a compaction's outcome is a muted line where errors show */
 .pip-meter{ display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:auto; height:24px; padding:0 var(--s-2); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; }
 .pip-meter[hidden], .pip-meter-pct[hidden]{ display:none; }
-.pip-meter:hover{ background:var(--surface-2); color:var(--fg); }
-.pip-meter:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.pip-meter:hover{ background:var(--hover); color:var(--fg); }
+.pip-meter:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .pip-meter .i{ width:12px; height:12px; flex:none; }
-.pip-meter[data-level=warn]{ color:var(--warning); }
+.pip-meter[data-level=warn]{ color:var(--fg-muted); }
 .pip-meter[data-level=high]{ color:var(--danger); }
 .pip-err[data-kind=info]{ color:var(--fg-muted); }
 /* a message PiP sent to a session (the main log; the schedules mark's looks) */

@@ -6,13 +6,13 @@
 .sme-group > .card-title{ margin:0; }
 .sme-notes{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
 .sme-note{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
-.sme-pending{ border-left:3px solid var(--accent); }
+.sme-pending{ background:var(--active); }
 .sme-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .sme-meta, .sme-empty{ margin:0; overflow-wrap:anywhere; }
 .sme-actions{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
 .sme-text-input{ width:100%; min-height:3.5em; resize:vertical; font:inherit; }
 .sme-add{ display:flex; flex-direction:column; gap:var(--s-2); }
-.mem-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--accent); }
+.mem-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--fg); }
 .mem-chip .i{ width:12px; height:12px; flex:none; }
 .mem-chip:hover, .mem-chip:focus-visible{ color:var(--fg); }
 @media (max-width: 599px){ .mem-chip-text{ display:none; } .mem-chip{ padding:4px 6px; } }
@@ -22,12 +22,12 @@
 .sme-change-head, .mem-call-head{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .sme-old, .mem-call-old{ display:block; color:var(--fg-muted); text-decoration:line-through; }
 .mem-call{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
-.mem-call[data-state="waiting"]{ border-left:3px solid var(--accent); }
+.mem-call[data-state="waiting"]{ background:var(--active); }
 .mem-call-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .mem-call-outcome, .mem-call-msg{ margin:0; font-size:13px; overflow-wrap:anywhere; }
 .mem-call-outcome{ color:var(--fg-muted); }
 .mem-call-badge{ color:var(--fg-muted); background:var(--surface-2); }
-.mem-call-badge[data-state="waiting"]{ color:var(--accent); background:var(--accent-soft); }
+.mem-call-badge[data-state="waiting"]{ color:var(--fg); background:var(--active); }
 .mem-call-badge[data-state="approved"], .mem-call-badge[data-state="edited"], .mem-call-badge[data-state="applied"], .mem-call-badge[data-state="removed"]{ color:var(--success); }
 .mem-call-badge[data-state="kept"], .mem-call-badge[data-state="replaced"], .mem-call-badge[data-state="gone"]{ color:var(--fg-subtle); }
 @media (max-width: 599px){ .mem-call{ padding:var(--s-2) var(--s-3); } }

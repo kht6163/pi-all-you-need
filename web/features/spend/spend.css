@@ -20,28 +20,28 @@
 .ssp-tag{ font-size:11px; padding:1px 6px; border:1px solid var(--border-strong); border-radius:var(--r-full); color:var(--fg-muted); }
 .ssp-days{ list-style:none; margin:var(--s-2) 0 0; padding:0; display:flex; align-items:flex-end; gap:2px; height:56px; border-bottom:1px solid var(--border); }
 .ssp-day{ flex:1 1 0; min-width:0; height:100%; display:flex; align-items:flex-end; }
-.ssp-col{ display:block; width:100%; height:0; background:var(--accent); border-radius:4px 4px 0 0; }
+.ssp-col{ display:block; width:100%; height:0; background:var(--fg-muted); border-radius:4px 4px 0 0; }
 .ssp-day:hover .ssp-col{ background:var(--fg-muted); }
 .ssp-rows{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-3); min-width:0; }
 .ssp-row{ display:flex; flex-direction:column; gap:4px; min-width:0; }
 .ssp-row-head{ display:flex; align-items:baseline; gap:var(--s-2); min-width:0; font-size:14px; }
 .ssp-name{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg); }
-a.ssp-name{ color:var(--accent); text-underline-offset:2px; }
+a.ssp-name{ color:var(--fg); text-decoration:underline; text-underline-offset:2px; }
 a.ssp-name:hover, a.ssp-name:focus-visible{ color:var(--fg); }
 .ssp-mark{ flex:none; font-size:11px; padding:0 6px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg-muted); white-space:nowrap; }
 .ssp-tok{ flex:none; font-variant-numeric:tabular-nums; color:var(--fg); }
 .ssp-cost{ flex:none; min-width:4.5em; text-align:right; font-variant-numeric:tabular-nums; color:var(--fg-muted); }
 .ssp-cost[data-kind=none]{ color:var(--fg-subtle); }
 .ssp-cost[data-kind=partial]::after{ content:"*"; }
-.ssp-bar{ height:4px; border-radius:2px; background:var(--surface-3); overflow:hidden; }
-.ssp-fill{ display:block; height:100%; width:0; background:var(--accent); border-radius:2px; }
+.ssp-bar{ height:4px; border-radius:2px; background:var(--active); overflow:hidden; }
+.ssp-fill{ display:block; height:100%; width:0; background:var(--fg-muted); border-radius:2px; }
 .ssp-empty{ margin:0; }
 .ssp-actions{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
 .ssp-unmatched summary{ cursor:pointer; font-size:13px; color:var(--fg-muted); }
 .ssp-ids{ margin:var(--s-2) 0 0; padding-left:var(--s-4); font-family:var(--font-mono); font-size:12px; color:var(--fg-muted); max-height:240px; overflow:auto; overflow-wrap:anywhere; }
 .ssp-fill[data-pct="0"]{width:0%} .ssp-fill[data-pct="5"]{width:5%} .ssp-fill[data-pct="10"]{width:10%} .ssp-fill[data-pct="15"]{width:15%} .ssp-fill[data-pct="20"]{width:20%} .ssp-fill[data-pct="25"]{width:25%} .ssp-fill[data-pct="30"]{width:30%} .ssp-fill[data-pct="35"]{width:35%} .ssp-fill[data-pct="40"]{width:40%} .ssp-fill[data-pct="45"]{width:45%} .ssp-fill[data-pct="50"]{width:50%} .ssp-fill[data-pct="55"]{width:55%} .ssp-fill[data-pct="60"]{width:60%} .ssp-fill[data-pct="65"]{width:65%} .ssp-fill[data-pct="70"]{width:70%} .ssp-fill[data-pct="75"]{width:75%} .ssp-fill[data-pct="80"]{width:80%} .ssp-fill[data-pct="85"]{width:85%} .ssp-fill[data-pct="90"]{width:90%} .ssp-fill[data-pct="95"]{width:95%} .ssp-fill[data-pct="100"]{width:100%}
 .ssp-col[data-pct="0"]{height:0%} .ssp-col[data-pct="5"]{height:5%} .ssp-col[data-pct="10"]{height:10%} .ssp-col[data-pct="15"]{height:15%} .ssp-col[data-pct="20"]{height:20%} .ssp-col[data-pct="25"]{height:25%} .ssp-col[data-pct="30"]{height:30%} .ssp-col[data-pct="35"]{height:35%} .ssp-col[data-pct="40"]{height:40%} .ssp-col[data-pct="45"]{height:45%} .ssp-col[data-pct="50"]{height:50%} .ssp-col[data-pct="55"]{height:55%} .ssp-col[data-pct="60"]{height:60%} .ssp-col[data-pct="65"]{height:65%} .ssp-col[data-pct="70"]{height:70%} .ssp-col[data-pct="75"]{height:75%} .ssp-col[data-pct="80"]{height:80%} .ssp-col[data-pct="85"]{height:85%} .ssp-col[data-pct="90"]{height:90%} .ssp-col[data-pct="95"]{height:95%} .ssp-col[data-pct="100"]{height:100%}
-.spd-panel{ width:min(520px, 100%); gap:0; padding:0; border-top-color:var(--accent); max-height:calc(100dvh - 32px); overflow:auto; }
+.spd-panel{ width:min(520px, 100%); gap:0; padding:0; border-top-color:var(--border-strong); max-height:calc(100dvh - 32px); overflow:auto; }
 .spd-body{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-2) var(--s-4) var(--s-4); min-width:0; font-size:14px; }
 .spd-body p{ margin:0; overflow-wrap:anywhere; }
 .spd-session{ font-weight:600; color:var(--fg); }
@@ -54,17 +54,17 @@ a.ssp-name:hover, a.ssp-name:focus-visible{ color:var(--fg); }
    and in the tab's limits card, the limit fields. */
 .spend-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; font-variant-numeric:tabular-nums; }
 .spend-chip .i{ width:12px; height:12px; flex:none; }
-.spend-chip[data-level=warn]{ color:var(--warning); border-color:var(--warning); }
+.spend-chip[data-level=warn]{ color:var(--fg-muted); border-color:var(--border-strong); }
 .spend-chip[data-level=over]{ color:var(--danger); border-color:var(--danger); }
 .spend-chip:hover, .spend-chip:focus-visible{ color:var(--fg); }
 .ssp-limits, .spd-limit{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
 .ssp-limits > .card-title{ margin:0; }
 .ssp-limits p, .spd-limit p{ margin:0; overflow-wrap:anywhere; }
 .ssp-lline{ font-size:13px; color:var(--fg); font-variant-numeric:tabular-nums; }
-.ssp-lwarn{ font-size:13px; color:var(--warning); }
+.ssp-lwarn{ font-size:13px; color:var(--fg-muted); }
 .ssp-lwarn[data-level=over]{ color:var(--danger); }
 .ssp-lbar{ height:6px; border-radius:3px; }
-.ssp-lbar[data-level=warn] .ssp-fill{ background:var(--warning); }
+.ssp-lbar[data-level=warn] .ssp-fill{ background:var(--fg-muted); }
 .ssp-lbar[data-level=over] .ssp-fill{ background:var(--danger); }
 .ssp-limit-input{ width:100%; max-width:240px; min-width:0; }
 .spd-limit{ margin-top:var(--s-2); }

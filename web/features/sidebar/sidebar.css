@@ -5,19 +5,19 @@
 .prio-n{ font-weight:500; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
 .prio-read{ margin-left:auto; font-size:12px; font-weight:500; }
 .prio-sub{ display:flex; align-items:center; gap:var(--s-2); margin:-2px 0 var(--s-1); padding:2px var(--s-3) 2px calc(var(--s-3) + 4px); font-size:12px; color:var(--fg-muted); min-width:0; }
-.prio-sub > .i{ width:14px; height:14px; flex:none; color:var(--warning); }
-.prio-sub[data-need=ask] > .i{ color:var(--accent); }
+.prio-sub > .i{ width:14px; height:14px; flex:none; color:var(--fg-muted); }
+.prio-sub[data-need=ask] > .i{ color:var(--fg); }
 .prio-why{ flex:1 1 auto; min-width:0; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .prio-answer{ flex:none; min-height:26px; padding:2px var(--s-2); font-size:12px; }
 .prio-ask{ padding:0 var(--s-2) var(--s-2); display:flex; flex-direction:column; gap:var(--s-2); }
 .prio-ask .ask-card{ box-shadow:none; padding:var(--s-2); }
 .prio-ask .ask-opts{ grid-template-columns:1fr; }
-.side-count{ display:inline-block; margin-left:4px; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--warning); color:var(--on-danger); font-size:11px; font-weight:600; line-height:16px; text-align:center; font-variant-numeric:tabular-nums; }
+.side-count{ display:inline-block; margin-left:4px; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg); font-size:11px; font-weight:600; line-height:16px; text-align:center; font-variant-numeric:tabular-nums; }
 .side-count[hidden]{ display:none; }
 /* (Stage 4.3b, D204) a row whose linked sessions work: a slow dotted ring (app.js fillState "linked", lib.js rowMark) */
-.s-state.linked{ display:block; width:10px; height:10px; border:2px dotted var(--accent); border-radius:50%; animation:spin 3s linear infinite; }
+.s-state.linked{ display:block; width:10px; height:10px; border:2px dotted var(--border-strong); border-radius:50%; animation:spin 3s linear infinite; }
 @media (prefers-reduced-motion: reduce){ .s-state.linked{ animation:none; } }
-.s-failed{ flex:none; width:13px; height:13px; color:var(--warning); }
+.s-failed{ flex:none; width:13px; height:13px; color:var(--fg-muted); }
 @media (hover: none), (pointer: coarse){ .prio-answer, .prio-read{ min-height:44px; } }
 /* a session row's long press (Stage 4.1f, D194; app.d/session-ctx.js): on a touch screen a finger held on a row opens
    the session menu, so the row's text is not selected and the browser's link callout does not show */
@@ -29,12 +29,12 @@
 #session-menu{ max-height:calc(100vh - 16px); max-height:calc(100dvh - 16px); overflow-y:auto; overscroll-behavior:contain; }
 /* ---- session tree (Stage 3.6a, D125): a lead's fold button, its members' indent (data-depth: app.js sessionRow) */
 .st-toggle{ flex:none; width:24px; height:28px; display:grid; place-items:center; border-radius:var(--r-sm); color:var(--fg-muted); }
-.st-toggle:hover{ background:var(--surface-3); color:var(--fg); }
+.st-toggle:hover{ background:var(--active); color:var(--fg); }
 .st-toggle:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }
-.st-toggle .i{ transition:transform var(--dur) var(--ease); }
+.st-toggle .i{ transition:transform var(--dur-fast) var(--ease-out); }
 .st-toggle[aria-expanded=false] .i{ transform:rotate(-90deg); }
 .s-row[data-depth="1"]:not([data-tree]){ padding-left:24px; } /* (with tree lines the lines' column is the indent) */
-.st-count{ flex:none; min-width:16px; padding:0 4px; border-radius:var(--r-sm); background:var(--surface-3); color:var(--fg-muted); font-size:11px; line-height:16px; text-align:center; }
+.st-count{ flex:none; min-width:16px; padding:0 4px; border-radius:var(--r-sm); background:var(--active); color:var(--fg-muted); font-size:11px; line-height:16px; text-align:center; }
 @media (hover: none), (pointer: coarse){ .st-toggle{ width:36px; height:36px; } .s-row[data-depth="1"]:not([data-tree]){ padding-left:36px; } }
 /* ---- tree lines (Stage 3.6g, D128): data-tree (lib.d sessionTreeLines; app.js sessionRow) = one char per column left of
    the row: "|" an ancestor's line goes on below, "_" it ended above, then the row's own "t" (├) or "l" (└). In a Projects

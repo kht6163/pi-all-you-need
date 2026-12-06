@@ -2,7 +2,7 @@
    docks (the app makes room beside it); below 600px a full-screen sheet. Above the sidebar drawer, under the menus,
    the viewer and the other modals (#viewer opens over it). Existing tokens only, light and dark. ---------- */
 .files{ position:fixed; top:0; right:0; bottom:0; z-index:30; width:min(360px, 100%); display:flex; flex-direction:column; min-height:0;
-  background:var(--bg); border-left:1px solid var(--border); box-shadow:var(--shadow);
+  background:var(--bg); border-left:1px solid var(--border); box-shadow:var(--shadow-pop);
   padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) 0; }
 .files[hidden]{ display:none; }
 @media (min-width: 1200px){
@@ -12,14 +12,14 @@
 @media (max-width: 599px){
   .files{ width:100%; border-left:0; box-shadow:none; padding-left:env(safe-area-inset-left); }
 }
-.ft-head{ display:flex; align-items:center; gap:var(--s-1); min-height:var(--topbar); padding:0 var(--s-2) 0 var(--s-3); border-bottom:1px solid var(--border); }
-.ft-icon{ width:16px; height:16px; flex:none; color:var(--accent); }
+.ft-head{ display:flex; align-items:center; gap:var(--s-1); min-height:var(--top-h); padding:0 var(--s-2) 0 var(--s-3); border-bottom:1px solid var(--border); }
+.ft-icon{ width:16px; height:16px; flex:none; color:var(--fg); }
 .ft-title{ flex:1; min-width:0; margin:0; font-size:14px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .ft-sub{ margin-left:var(--s-2); font-weight:400; color:var(--fg-muted); }
 .ft-sub:empty{ display:none; }
 .ft-bar{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-2) var(--s-3); }
 .ft-q{ flex:1; min-width:0; height:32px; padding:0 var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); color:var(--fg); font:13px/1.4 var(--font-sans); }
-.ft-q:focus-visible{ outline:2px solid var(--accent); outline-offset:-1px; }
+.ft-q:focus-visible{ outline:2px solid var(--ring); outline-offset:-1px; }
 .ft-all{ display:inline-flex; align-items:center; gap:4px; flex:none; font-size:12px; color:var(--fg-muted); white-space:nowrap; cursor:pointer; }
 .ft-meta{ padding:0 var(--s-3) var(--s-1); font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .ft-meta:empty{ display:none; }
@@ -31,28 +31,28 @@
 .ft-tree [data-depth="1"]{ --depth:1; } .ft-tree [data-depth="2"]{ --depth:2; } .ft-tree [data-depth="3"]{ --depth:3; } .ft-tree [data-depth="4"]{ --depth:4; }
 .ft-tree [data-depth="5"]{ --depth:5; } .ft-tree [data-depth="6"]{ --depth:6; } .ft-tree [data-depth="7"]{ --depth:7; } .ft-tree [data-depth="8"]{ --depth:8; }
 .ft-tree [data-depth="9"]{ --depth:9; } .ft-tree [data-depth="10"]{ --depth:10; } .ft-tree [data-depth="11"]{ --depth:11; } .ft-tree [data-depth="12"]{ --depth:12; }
-.ft-row:hover, .ft-hit:hover{ background:var(--surface-2); }
-.ft-row:focus-visible, .ft-hit:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.ft-row:hover, .ft-hit:hover{ background:var(--hover); }
+.ft-row:focus-visible, .ft-hit:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .ft-row.ignored{ color:var(--fg-muted); }
 .ft-row[aria-disabled="true"]{ color:var(--fg-muted); cursor:default; }
-.ft-chev{ display:inline-block; width:12px; height:12px; flex:none; color:var(--fg-muted); transform:rotate(-90deg); transition:transform var(--dur) var(--ease); }
+.ft-chev{ display:inline-block; width:12px; height:12px; flex:none; color:var(--fg-muted); transform:rotate(-90deg); transition:transform var(--dur-fast) var(--ease-out); }
 .ft-chev.open{ transform:none; }
 .ft-kind{ width:15px; height:15px; flex:none; color:var(--fg-muted); }
-.ft-row.dir .ft-kind{ color:var(--accent); }
+.ft-row.dir .ft-kind{ color:var(--fg); }
 .ft-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ft-hit .ft-name{ flex:none; max-width:60%; }
 .ft-parent{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-muted); font-size:12px; text-align:right; }
-.ft-hit mark{ background:none; color:var(--accent); font-weight:600; }
+.ft-hit mark{ background:none; color:var(--fg); font-weight:600; }
 /* Stage 3.2d: a changed file's mark (the Changes view's letters and colors, web/styles/shell.css .ch-st), a folder holding a change
    a dot, the deleted files' count (a link-like button under the meta line, it opens the Changes view) */
 .ft-st{ flex:none; margin-left:auto; min-width:2ch; text-align:center; font:700 12px/1 var(--font-mono); }
-.ft-st.M{ color:var(--warning); }
-.ft-st.A, .ft-st.new{ color:var(--diff-add-fg); }
-.ft-st.R{ color:var(--accent); }
-.ft-dot{ flex:none; width:6px; height:6px; margin:0 5px 0 auto; border-radius:50%; background:var(--warning); }
-.ft-gone{ align-self:flex-start; margin:0 var(--s-3) var(--s-1); padding:2px 0; border:0; background:none; color:var(--accent); font-size:12px; text-align:left; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
+.ft-st.M{ color:var(--fg-muted); }
+.ft-st.A, .ft-st.new{ color:var(--success); }
+.ft-st.R{ color:var(--fg); }
+.ft-dot{ flex:none; width:6px; height:6px; margin:0 5px 0 auto; border-radius:50%; background:var(--fg-muted); }
+.ft-gone{ align-self:flex-start; margin:0 var(--s-3) var(--s-1); padding:2px 0; border:0; background:none; color:var(--fg); font-size:12px; text-align:left; cursor:pointer; text-decoration:underline; text-underline-offset:2px; }
 .ft-gone[hidden]{ display:none; }
-.ft-gone:focus-visible{ outline:2px solid var(--accent); outline-offset:1px; border-radius:var(--r-sm); }
+.ft-gone:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; border-radius:var(--r-sm); }
 .ft-note{ padding:4px var(--s-2) 4px calc(var(--s-2) + var(--depth, 0) * 14px + 18px); font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .ft-note.err{ color:var(--danger); }
 @media (hover: none), (pointer: coarse){

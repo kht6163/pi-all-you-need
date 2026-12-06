@@ -5,26 +5,26 @@
 /* (while it waits: the whole card shows, no inner scroll of the tool's body: the buttons and every line in view) */
 .tool-body:has(> .prc-call[data-state="pending"]), .tool-body:has(> .prc-call[data-state="posting"]){ max-height:none; overflow:visible; }
 .prc-call{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-bottom:1px solid var(--border); background:var(--surface-2); min-width:0; }
-.prc-call[data-state="pending"], .prc-call[data-state="posting"]{ border-left:3px solid var(--accent); }
+.prc-call[data-state="pending"], .prc-call[data-state="posting"]{ background:var(--active); }
 .prc-call[hidden]{ display:none; } /* (Stage 8.3g: until its part says what it shows) */
 .prc-head{ margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; font-size:13px; }
 .prc-repo{ font-weight:600; font-family:var(--font-mono); overflow-wrap:anywhere; unicode-bidi:isolate; }
 .prc-num{ color:var(--fg-muted); }
 .prc-vis{ color:var(--fg-muted); background:var(--surface); }
-.prc-vis[data-private="1"]{ color:var(--warning); }
-.prc-first{ color:var(--danger); background:var(--danger-soft); }
-.prc-auto{ margin:0; font-size:13px; color:var(--warning); overflow-wrap:anywhere; }
+.prc-vis[data-private="1"]{ color:var(--fg-muted); }
+.prc-first{ color:var(--danger); background:var(--surface); }
+.prc-auto{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .prc-title{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; unicode-bidi:isolate; }
-.prc-warn{ margin:0; font-size:13px; color:var(--warning); overflow-wrap:anywhere; }
+.prc-warn{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .prc-body{ margin:0; padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; unicode-bidi:isolate; font-size:13.5px; line-height:1.5; }
 .prc-body-done{ color:var(--fg-muted); }
 .prc-size, .prc-note, .prc-outcome, .prc-msg{ margin:0; font-size:13px; overflow-wrap:anywhere; }
 .prc-size, .prc-outcome{ color:var(--fg-muted); }
-.prc-note{ color:var(--warning); }
+.prc-note{ color:var(--fg-muted); }
 .prc-actions{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
-.prc-link{ color:var(--accent); overflow-wrap:anywhere; }
+.prc-link{ color:var(--fg); text-decoration:underline; overflow-wrap:anywhere; }
 .prc-call-badge{ color:var(--fg-muted); background:var(--surface-2); }
-.prc-call-badge[data-state="pending"]{ color:var(--accent); background:var(--accent-soft); }
+.prc-call-badge[data-state="pending"]{ color:var(--fg); background:var(--active); }
 .prc-call-badge[data-state="posted"]{ color:var(--success); }
 .prc-call-badge[data-state="failed"], .prc-call-badge[data-state="unknown"]{ color:var(--danger); }
 .prc-call-badge[data-state="rejected"], .prc-call-badge[data-state="missing"]{ color:var(--fg-subtle); }

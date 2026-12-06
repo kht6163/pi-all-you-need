@@ -10,13 +10,13 @@
 .qr-strips{ display:flex; flex-direction:column; gap:4px; width:100%; min-width:0; max-height:min(176px, 30vh); overflow-y:auto; }
 .qr-strips[hidden], .qr-clear[hidden]{ display:none; }
 .qr-clear{ align-self:flex-end; min-height:24px; padding:2px 8px; border:0; border-radius:var(--r-sm); background:none; color:var(--fg-muted); font-size:12px; }
-.qr-clear:hover:not(:disabled){ color:var(--fg); background:var(--surface-2); }
+.qr-clear:hover:not(:disabled){ color:var(--fg); background:var(--hover); }
 .qr-clear:disabled, .qr-remove:disabled, .qr-act:disabled{ opacity:.5; }
 /* (Stage 5.6n) the strips' row: Remove all and other features' buttons (PiP's Send to PiP); none shown: no row */
 .qr-acts{ display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center; gap:var(--s-1); align-self:flex-end; }
 .qr-acts:not(:has(> :not([hidden]))){ display:none; }
 .qr-act{ min-height:24px; padding:2px 8px; border:1px solid var(--border); border-radius:var(--r-sm); background:none; color:var(--fg-muted); font-size:12px; }
-.qr-act:hover:not(:disabled){ color:var(--fg); background:var(--surface-2); }
+.qr-act:hover:not(:disabled){ color:var(--fg); background:var(--hover); }
 .qr-act[hidden]{ display:none; }
 /* (Stage 5.6n) PiP's quotes: where a run of them comes from ("#12 “title”"), over its strips */
 .qr-from{ flex:none; margin-top:2px; font-size:12px; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
@@ -25,7 +25,7 @@
 /* (Stage 4.7s; after pi-pocket (MIT) #263 aa8385b7) the icon muted, the accent on hover and press, as the app's popovers */
 .qr-offer .i{ color:var(--fg-muted); }
 .qr-offer:active{ background:var(--surface); }
-.qr-offer:active .i, .qr-offer:hover .i{ color:var(--accent); }
+.qr-offer:active .i, .qr-offer:hover .i{ color:var(--fg); }
 .qr-offer:focus-visible, .qr-remove:focus-visible, .qr-clear:focus-visible, .qr-act:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 .qr-strip{ flex:none; display:flex; align-items:flex-start; gap:var(--s-2); width:100%; min-width:0; padding:6px 4px 6px 10px; border-left:3px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface-2); color:var(--fg-muted); font-size:13px; }
 .qr-strip .qr-icon{ flex:none; margin-top:2px; }

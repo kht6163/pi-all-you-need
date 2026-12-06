@@ -1,22 +1,22 @@
 /* ---- thinking chip (Stage 3.6i, D130): beside the model chip; the bars (data-on: lit); #think-menu above it */
 .think-wrap{ position:relative; display:inline-flex; flex:none; }
 .think-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid var(--border-strong); border-radius:var(--r-full); color:var(--fg); font-size:13px; flex:none; }
-.think-chip:hover, .think-chip[aria-expanded=true]{ background:var(--surface-2); }
+.think-chip:hover, .think-chip[aria-expanded=true]{ background:var(--hover); }
 .think-chip:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 .think-chip:disabled{ opacity:.6; cursor:default; }
 .think-chip .i{ width:14px; height:14px; color:var(--fg-muted); }
 .think-chip[data-level=off] .tc-text{ color:var(--fg-muted); }
 .tc-bars{ display:inline-flex; align-items:center; gap:2px; }
 .tc-bar{ width:3px; height:10px; border-radius:1px; background:var(--border-strong); }
-.tc-bar[data-on]{ background:var(--accent); }
+.tc-bar[data-on]{ background:var(--fg-muted); }
 .think-menu{ position:absolute; left:0; bottom:calc(100% + var(--s-2)); min-width:220px; }
 .tcm-head{ display:flex; flex-direction:column; align-items:flex-start; gap:2px; padding:4px 10px 6px; text-align:left; } /* (tcm-*: tm-* is the team card's, web/features/teams/teams.css; Stage 5.3a) */
 .tcm-title{ font-size:12px; font-weight:600; color:var(--fg-muted); }
 .tcm-sub{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .tcm-label{ flex:1; min-width:0; }
-.think-menu button[aria-checked=true]{ background:var(--accent-soft); }
+.think-menu button[aria-checked=true]{ background:var(--active); }
 .think-menu button[aria-checked=true] .tcm-label{ font-weight:600; }
-.tcm-check{ color:var(--accent); visibility:hidden; }
+.tcm-check{ color:var(--fg); visibility:hidden; }
 .think-menu button[aria-checked=true] .tcm-check{ visibility:visible; }
 @media (max-width: 899px){ .tc-text{ display:none; } .think-chip{ height:36px; } .think-menu{ left:auto; right:0; } } /* (on a phone the chip sits at the right: the menu opens leftwards) */
 @media (hover: none), (pointer: coarse){ .think-menu button{ min-height:44px; } }

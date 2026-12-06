@@ -444,7 +444,7 @@ export default [
         });
         await page.until(`document.body.dataset.pipAx && !document.body.classList.contains("pip-dragging")`, "floating");
         const moved = await rectOf(ctx, "pip");
-        expect(moved.map((v, i) => Math.abs(v - [left0! - 300, Math.max(56, top0! - 150), 440, h0!][i]!) <= 1)).toEqual([true, true, true, true]);
+        expect(moved.map((v, i) => Math.abs(v - [left0! - 300, Math.max(52, top0! - 150), 440, h0!][i]!) <= 1)).toEqual([true, true, true, true]);
         await page.until(`getComputedStyle(document.querySelector(".main > .composer-wrap")).paddingRight === ${JSON.stringify(padClosed)}`, "no room kept beside a floating window");
         expect(await page.eval(`document.getElementById("pip-dock").getClientRects().length`)).toBe(1);
         // its bottom-right corner: wider and taller, its top-left corner in place
@@ -468,7 +468,7 @@ export default [
           try {
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${pipOpen}`, `${w} x ${h}`);
             const [l, t, rw, rh] = await rectOf(ctx, "pip");
-            expect([w, h, l! >= 8, t! >= 56, l! + rw! <= w - 8, t! + rh! <= h - 8]).toEqual([w, h, true, true, true, true]);
+            expect([w, h, l! >= 8, t! >= 52, l! + rw! <= w - 8, t! + rh! <= h - 8]).toEqual([w, h, true, true, true, true]);
             expect(await page.eval(geoNow)).toEqual(stored);
           } finally { await viewport(page, null); }
         }

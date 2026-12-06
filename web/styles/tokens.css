@@ -1,67 +1,71 @@
-/* piayn web UI, "Quiet Neutral" (Stage 2.0). Design tokens and values are taken as-is from the approved mockup
-   (/workspace/piayn-mockup/app.css); dark is the default theme (index.html sets data-theme="dark", theme.js applies a
-   saved choice before first paint). Plain CSS, no build, no CDN, no web fonts (the font stacks use local fonts only). */
+/* piayn web UI design tokens v2 (Stage 9.8a, D455/D456). Values are the approved design system's tokens.json
+   (Notion design system page; context: glass 3, desktop; the phone block below for widths under 600 px): warm graphite ink
+   primitives -> semantic names -> component sizes. No accent colour: colour is for states only (--attn = a question
+   waiting, --danger = failed or deleting, --success = added) and the project dots. Glass tokens come with glass.css.
+   One value kept from before: --col stays 768px (tokens.json 720) until find's landing in a content-visibility log is
+   fixed — at 720 the e2e log-visibility find step lands 4+ px off the middle (9.8a record).
+   Dark is the default theme (index.html sets data-theme="dark"; theme.js applies a saved choice before first paint). */
 :root{
   color-scheme: light;
-  --bg:#ffffff; --bg-sidebar:#fafafa; --surface:#ffffff; --surface-2:#f5f5f5; --surface-3:#ebebeb;
-  --border:#e5e5e5; --border-strong:#d4d4d4;
-  --fg:#171717; --fg-muted:#737373; --fg-subtle:#a3a3a3;
-  --primary:#171717; --primary-fg:#fafafa;
-  --accent:#2563eb; --accent-soft:#eff6ff; --ring:#2563eb59;
-  --find-bg:#fde68a; --find-current-bg:#f59e0b; --find-fg:#111111;
-  --success:#16a34a; --warning:#d97706; --danger:#dc2626; --danger-soft:#fef2f2; --on-danger:#fff;
-  --code-bg:#f5f5f5; --term-bg:#0a0a0a; --term-fg:#e5e5e5;
-  --diff-add-bg:#ecfdf3; --diff-add-fg:#166534; --diff-del-bg:#fef2f2; --diff-del-fg:#991b1b;
-  /* syntax highlighting (>= 4.6:1 on --code-bg and both diff backgrounds; dark >= 5:1) */
+  --font-sans:"Pretendard Variable",Pretendard,"Noto Sans KR","Noto Sans CJK KR",system-ui,sans-serif; --font-mono:"Geist Mono","Noto Sans Mono","DejaVu Sans Mono",ui-monospace,monospace; --lh-label:1.35; --lh-copy:1.65;
+  --fs-xs:11px; --fs-sm:12px; --fs-md:13px; --fs-lg:14px;
+  --fs-xl:16px; --fs-2xl:20px; --s-0:2px; --s-1:4px;
+  --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px;
+  --s-6:32px; --s-7:48px; --r-xs:4px; --r-sm:6px;
+  --r-md:10px; --r-lg:14px; --r-full:999px; --dur-fast:120ms;
+  --dur-base:180ms; --ease-out:cubic-bezier(.22,1,.36,1); --bg:var(--ink-2); --bg-sidebar:var(--ink-1);
+  --surface:var(--ink-3); --surface-2:var(--ink-4); --border-strong:var(--ink-8); --fg:var(--ink-12);
+  --fg-muted:var(--ink-11); --fg-subtle:var(--ink-10); --primary:var(--ink-12); --ring:var(--ink-12);
+  --attn:var(--amber-11); --danger:var(--red-11); --success:var(--green-11); --find-bg:var(--active);
+  --find-current-bg:var(--fg); --find-current-fg:var(--bg); --sb-w:248px; --col:768px;
+  --panel-w:320px; --row-h:28px; --r-menu:18px; --r-composer:26px;
+  --top-h:44px; --control-h:28px; --send:32px;
+  --hover:oklch(0 0 0 / .04); --active:oklch(0 0 0 / .065); --border:oklch(0 0 0 / .09); --primary-fg:oklch(.99 0 0);
+  --primary-hover:oklch(.31 .008 75); --primary-active:oklch(.385 .009 75); --pressed:oklch(0 0 0 / .095); --code-bg:oklch(.955 .005 85);
+  --bubble:oklch(.94 .006 85); --band:oklch(0 0 0 / .025); --diff-add-bg:oklch(.52 .13 150 / .09); --diff-del-bg:oklch(.535 .17 28 / .08);
+  --proj-blue:oklch(.55 .14 255); --proj-green:oklch(.56 .13 152); --proj-orange:oklch(.62 .14 55); --scrim:oklch(0 0 0 / .32);
+  --shadow-pop:0px 6px 24px oklch(0 0 0 / .12); --ink-1:oklch(.958 .005 85); --ink-2:oklch(.978 .004 85); --ink-3:oklch(1 0 0);
+  --ink-4:oklch(.948 .005 85); --ink-5:oklch(.925 .006 85); --ink-6:oklch(.895 .006 85); --ink-8:oklch(.64 .008 80);
+  --ink-10:oklch(.5 .01 75); --ink-11:oklch(.465 .01 75); --ink-12:oklch(.235 .008 75); --amber-11:oklch(.52 .115 66);
+  --red-11:oklch(.52 .17 28); --green-11:oklch(.48 .13 150);
+  --proj-magenta:oklch(.56 .16 330); --proj-cyan:oklch(.56 .1 210); --proj-red:oklch(.56 .17 27); --proj-yellow:oklch(.58 .12 85); --proj-gray:oklch(.56 .01 80);
+  --term-bg:#0a0a0a; --term-fg:#e5e5e5;
+  /* syntax highlighting (>= 4.6:1 on --code-bg and both diff backgrounds; dark >= 5:1) — kept from 2.0 */
   --hl-kw:#cf222e; --hl-str:#0a3069; --hl-com:#59636e; --hl-num:#0550ae; --hl-fn:#8250df; --hl-type:#953800;
   --hl-prop:#0550ae; --hl-tag:#116329; --hl-meta:#8250df; --hl-ins:#116329; --hl-del:#82071e;
-  --scrim:#0000004d; --shadow:0 1px 2px #0000000d, 0 4px 16px #00000010;
-  /* project colors (>= 4.5:1 on the sidebar and on surfaces) */
-  --proj-blue:#2563eb; --proj-green:#15803d; --proj-magenta:#c026d3; --proj-cyan:#0e7490; --proj-orange:#c2410c; --proj-red:#dc2626; --proj-yellow:#a16207; --proj-gray:#71717a;
-
-  --s-1:4px; --s-2:8px; --s-3:12px; --s-4:16px; --s-5:24px; --s-6:32px; --s-7:48px;
-  --r-sm:6px; --r-md:10px; --r-lg:14px; --r-xl:20px; --r-full:999px;
-  --col:768px; --sidebar:272px; --topbar:48px;
-  --ease:cubic-bezier(.2,.8,.2,1); --dur:160ms;
-
-  --font-sans:"Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, system-ui, Roboto,
-    "Helvetica Neue", "Segoe UI", "Apple SD Gothic Neo", "Noto Sans KR", "Noto Sans CJK KR", "Malgun Gothic",
-    "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", sans-serif;
-  --font-mono:"Geist Mono", ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Roboto Mono",
-    "Noto Sans Mono", "DejaVu Sans Mono", "Noto Sans CJK KR", monospace;
 }
 :root[data-theme=dark]{
   color-scheme: dark;
-  --bg:#0a0a0a; --bg-sidebar:#111111; --surface:#171717; --surface-2:#1f1f1f; --surface-3:#262626;
-  --border:#262626; --border-strong:#404040;
-  --fg:#ededed; --fg-muted:#a3a3a3; --fg-subtle:#737373;
-  --primary:#ededed; --primary-fg:#0a0a0a;
-  --accent:#60a5fa; --accent-soft:#172554; --ring:#60a5fa66;
-  --find-bg:#854d0e; --find-current-bg:#eab308; --find-fg:#fafafa;
-  --success:#4ade80; --warning:#fbbf24; --danger:#f87171; --danger-soft:#2a1215; --on-danger:#1a0505;
-  --code-bg:#171717; --term-bg:#000000; --term-fg:#e5e5e5;
-  --diff-add-bg:#0f2a1a; --diff-add-fg:#86efac; --diff-del-bg:#2a1215; --diff-del-fg:#fca5a5;
+  --hover:oklch(1 0 0 / .045); --active:oklch(1 0 0 / .075); --border:oklch(1 0 0 / .085); --primary-fg:var(--ink-1);
+  --primary-hover:oklch(.89 .006 83); --primary-active:oklch(.835 .007 81); --pressed:oklch(1 0 0 / .11); --code-bg:var(--ink-3);
+  --bubble:var(--ink-4); --band:oklch(1 0 0 / .03); --diff-add-bg:oklch(.8 .125 152 / .1); --diff-del-bg:oklch(.75 .145 28 / .1);
+  --proj-blue:oklch(.74 .11 252); --proj-green:oklch(.76 .12 155); --proj-orange:oklch(.78 .12 62); --scrim:oklch(0 0 0 / .5);
+  --shadow-pop:0px 8px 28px oklch(0 0 0 / .45); --ink-1:oklch(.165 .006 75); --ink-2:oklch(.185 .006 75); --ink-3:oklch(.21 .006 75);
+  --ink-4:oklch(.235 .006 75); --ink-5:oklch(.27 .006 75); --ink-6:oklch(.33 .006 75); --ink-8:oklch(.53 .007 75);
+  --ink-10:oklch(.66 .008 78); --ink-11:oklch(.78 .008 80); --ink-12:oklch(.945 .005 85); --amber-11:oklch(.84 .125 82);
+  --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152);
+  --proj-magenta:oklch(.76 .12 330); --proj-cyan:oklch(.76 .1 205); --proj-red:oklch(.76 .12 25); --proj-yellow:oklch(.8 .12 95); --proj-gray:oklch(.74 .01 80);
+  --term-bg:#000000; --term-fg:#e5e5e5;
   --hl-kw:#ff7b72; --hl-str:#a5d6ff; --hl-com:#8b949e; --hl-num:#79c0ff; --hl-fn:#d2a8ff; --hl-type:#ffa657;
   --hl-prop:#79c0ff; --hl-tag:#7ee787; --hl-meta:#d2a8ff; --hl-ins:#7ee787; --hl-del:#ffa198;
-  --scrim:#00000099; --shadow:0 1px 2px #00000066, 0 8px 24px #00000066;
-  --proj-blue:#60a5fa; --proj-green:#4ade80; --proj-magenta:#e879f9; --proj-cyan:#22d3ee; --proj-orange:#fb923c; --proj-red:#f87171; --proj-yellow:#facc15; --proj-gray:#a1a1aa;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme=light]){
     color-scheme: dark;
-    --bg:#0a0a0a; --bg-sidebar:#111111; --surface:#171717; --surface-2:#1f1f1f; --surface-3:#262626;
-    --border:#262626; --border-strong:#404040;
-    --fg:#ededed; --fg-muted:#a3a3a3; --fg-subtle:#737373;
-    --primary:#ededed; --primary-fg:#0a0a0a;
-    --accent:#60a5fa; --accent-soft:#172554; --ring:#60a5fa66;
-  --find-bg:#854d0e; --find-current-bg:#eab308; --find-fg:#fafafa;
-    --success:#4ade80; --warning:#fbbf24; --danger:#f87171; --danger-soft:#2a1215; --on-danger:#1a0505;
-    --code-bg:#171717; --term-bg:#000000; --term-fg:#e5e5e5;
-    --diff-add-bg:#0f2a1a; --diff-add-fg:#86efac; --diff-del-bg:#2a1215; --diff-del-fg:#fca5a5;
+    --hover:oklch(1 0 0 / .045); --active:oklch(1 0 0 / .075); --border:oklch(1 0 0 / .085); --primary-fg:var(--ink-1);
+    --primary-hover:oklch(.89 .006 83); --primary-active:oklch(.835 .007 81); --pressed:oklch(1 0 0 / .11); --code-bg:var(--ink-3);
+    --bubble:var(--ink-4); --band:oklch(1 0 0 / .03); --diff-add-bg:oklch(.8 .125 152 / .1); --diff-del-bg:oklch(.75 .145 28 / .1);
+    --proj-blue:oklch(.74 .11 252); --proj-green:oklch(.76 .12 155); --proj-orange:oklch(.78 .12 62); --scrim:oklch(0 0 0 / .5);
+    --shadow-pop:0px 8px 28px oklch(0 0 0 / .45); --ink-1:oklch(.165 .006 75); --ink-2:oklch(.185 .006 75); --ink-3:oklch(.21 .006 75);
+    --ink-4:oklch(.235 .006 75); --ink-5:oklch(.27 .006 75); --ink-6:oklch(.33 .006 75); --ink-8:oklch(.53 .007 75);
+    --ink-10:oklch(.66 .008 78); --ink-11:oklch(.78 .008 80); --ink-12:oklch(.945 .005 85); --amber-11:oklch(.84 .125 82);
+    --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152);
+    --proj-magenta:oklch(.76 .12 330); --proj-cyan:oklch(.76 .1 205); --proj-red:oklch(.76 .12 25); --proj-yellow:oklch(.8 .12 95); --proj-gray:oklch(.74 .01 80);
+    --term-bg:#000000; --term-fg:#e5e5e5;
     --hl-kw:#ff7b72; --hl-str:#a5d6ff; --hl-com:#8b949e; --hl-num:#79c0ff; --hl-fn:#d2a8ff; --hl-type:#ffa657;
     --hl-prop:#79c0ff; --hl-tag:#7ee787; --hl-meta:#d2a8ff; --hl-ins:#7ee787; --hl-del:#ffa198;
-    --scrim:#00000099; --shadow:0 1px 2px #00000066, 0 8px 24px #00000066;
-    --proj-blue:#60a5fa; --proj-green:#4ade80; --proj-magenta:#e879f9; --proj-cyan:#22d3ee; --proj-orange:#fb923c; --proj-red:#f87171; --proj-yellow:#facc15; --proj-gray:#a1a1aa;
   }
 }
-
+@media (max-width: 599px){
+  :root{ --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-lg:15px; --fs-xl:17px; --fs-2xl:22px; --r-composer:28px; --top-h:48px; --control-h:44px; --send:44px; }
+}

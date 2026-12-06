@@ -4,7 +4,7 @@
    surface color: the project's color square, the session and where it is, the time) with a row per design (its icon,
    title and source, the open comments, the version pill over its time). The whole screen on a phone. */
 .ad-list{ place-items:center; }
-.ad-panel{ width:min(760px, 100%); height:min(88vh, 860px); max-height:100%; padding:0; gap:0; border-top-color:var(--accent); overflow:hidden; }
+.ad-panel{ width:min(760px, 100%); height:min(88vh, 860px); max-height:100%; padding:0; gap:0; border-top-color:var(--border-strong); overflow:hidden; }
 .ad-panel:focus{ outline:none; }
 .ad-top{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) var(--s-3) var(--s-3) var(--s-4); border-bottom:1px solid var(--border); flex:none; }
 .ad-titles{ flex:1; min-width:0; }
@@ -28,16 +28,16 @@
 .ad-where{ font-size:12px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
 .ad-when{ flex:none; font-size:12px; color:var(--fg-muted); }
 .ad-row{ display:flex; align-items:center; gap:10px; width:100%; min-width:0; padding:10px 14px; border-top:1px solid var(--border); background:var(--bg); color:var(--fg-muted); text-align:left; }
-.ad-row:hover{ background:var(--surface-2); }
-.ad-row:focus-visible, .ad-session:focus-visible{ outline:2px solid var(--accent); outline-offset:-2px; }
+.ad-row:hover{ background:var(--hover); }
+.ad-row:focus-visible, .ad-session:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .ad-icon{ flex:none; }
 .ad-main{ display:flex; flex-direction:column; gap:2px; flex:1; min-width:0; }
 .ad-name{ color:var(--fg); font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
 .ad-what{ font:12px var(--font-mono); color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
-.ad-open{ display:inline-flex; align-items:center; gap:3px; flex:none; font:500 12px/1 var(--font-mono); color:var(--warning); }
+.ad-open{ display:inline-flex; align-items:center; gap:3px; flex:none; font:500 12px/1 var(--font-mono); color:var(--fg-muted); }
 .ad-open .i{ width:14px; height:14px; }
 .ad-side{ display:flex; flex-direction:column; align-items:flex-end; gap:2px; flex:none; max-width:40%; }
-.ad-version{ padding:2px 9px; border-radius:var(--r-full); background:var(--accent-soft); color:var(--accent); font:12px/1.4 var(--font-mono); white-space:nowrap; }
+.ad-version{ padding:2px 9px; border-radius:var(--r-full); background:var(--active); color:var(--fg); font:12px/1.4 var(--font-mono); white-space:nowrap; }
 .ad-time{ max-width:100%; font-size:11px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .ad-more{ margin:0; padding:8px 14px; border-top:1px solid var(--border); font-size:12px; color:var(--fg-muted); }
 .ad-more-sessions{ padding:0; border-top:0; }

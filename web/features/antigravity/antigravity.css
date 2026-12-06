@@ -3,7 +3,7 @@
    folded, the plan, notices), the report, the result, the steer field. States by data-kind / data-state (no inline
    styles: CSP). */
 #agy-run.agy-run-box{ place-items:center; }
-#agy-run .agy-run-pnl{ width:min(960px, 100%); height:min(88vh, 860px); max-height:100%; padding:0; gap:0; display:flex; flex-direction:column; border-top-color:var(--accent); overflow:hidden; }
+#agy-run .agy-run-pnl{ width:min(960px, 100%); height:min(88vh, 860px); max-height:100%; padding:0; gap:0; display:flex; flex-direction:column; border-top-color:var(--border-strong); overflow:hidden; }
 #agy-run .agy-run-pnl:focus{ outline:none; }
 #agy-run .agy-run-head{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-3) var(--s-3) var(--s-2) var(--s-4); flex:none; border-bottom:1px solid var(--border); flex-wrap:wrap; }
 #agy-run .agy-run-title{ display:flex; align-items:center; gap:var(--s-2); font-size:16px; flex:1; min-width:0; margin:0; }
@@ -15,8 +15,8 @@
 #agy-run .agy-run-steps{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; list-style:none; margin:0; padding:var(--s-2) var(--s-4); display:flex; flex-direction:column; gap:var(--s-2); }
 #agy-run .agy-run-rawtext{ flex:1; min-height:0; margin:var(--s-2) var(--s-4); max-height:none; }
 #agy-run .agy-step{ border-left:2px solid var(--border); padding:2px 0 2px var(--s-3); min-width:0; }
-#agy-run .agy-step[data-kind="text"]{ border-left-color:var(--accent); }
-#agy-run .agy-step[data-state="ACTIVE"]{ border-left-color:var(--warning, var(--accent)); }
+#agy-run .agy-step[data-kind="text"]{ border-left-color:var(--border-strong); }
+#agy-run .agy-step[data-state="ACTIVE"]{ border-left-color:var(--border-strong); }
 #agy-run .agy-step[data-state="ERROR"]{ border-left-color:var(--danger); }
 #agy-run .agy-step-text{ white-space:pre-wrap; word-break:break-word; font-size:14px; line-height:1.5; }
 #agy-run .agy-step-head{ display:flex; align-items:center; gap:var(--s-2); min-width:0; font-size:13px; }
@@ -47,13 +47,13 @@
    Card.tsx, lazy chunks' rules): the sheet (#agy-set: .confirm, .cf-backdrop, .cf-panel) with its warning, sections,
    fields, the spec's facts and the worker's confirm window; the card at the top of an antigravity call's tool card. */
 #agy-set.agy-set-box{ place-items:center; }
-#agy-set .agy-set-pnl{ width:min(720px, 100%); max-height:min(90vh, 900px); overflow-y:auto; overscroll-behavior:contain; border-top-color:var(--accent); display:flex; flex-direction:column; gap:var(--s-3); }
+#agy-set .agy-set-pnl{ width:min(720px, 100%); max-height:min(90vh, 900px); overflow-y:auto; overscroll-behavior:contain; border-top-color:var(--border-strong); display:flex; flex-direction:column; gap:var(--s-3); }
 #agy-set .agy-set-pnl:focus{ outline:none; }
 #agy-set .agy-set-top{ display:flex; align-items:center; gap:var(--s-2); }
 #agy-set .agy-set-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:16px; }
-#agy-set .agy-set-warn{ border:1px solid var(--warning); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); font-size:13px; }
+#agy-set .agy-set-warn{ border:1px solid var(--border-strong); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); font-size:13px; }
 #agy-set .agy-set-warn p{ margin:2px 0; }
-#agy-set .agy-set-note{ margin:0; font-size:13px; color:var(--warning); }
+#agy-set .agy-set-note{ margin:0; font-size:13px; color:var(--fg-muted); }
 #agy-set .agy-set-sec{ display:flex; flex-direction:column; gap:var(--s-2); border-top:1px solid var(--border); padding-top:var(--s-3); min-width:0; }
 #agy-set .agy-set-head{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; }
 #agy-set .agy-set-h{ margin:0; font-size:14px; font-weight:600; flex:1; min-width:0; }
@@ -72,12 +72,12 @@
 #agy-set .agy-set-files, #agy-set .agy-set-hooks{ list-style:none; margin:0; padding:0; display:grid; gap:2px; }
 #agy-set .agy-set-sha{ font:11px/1 var(--font-mono); color:var(--fg-muted); }
 #agy-set .agy-set-acts{ display:flex; gap:var(--s-2); flex-wrap:wrap; }
-#agy-set .agy-set-confirm{ border:1px solid var(--accent); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); display:flex; flex-direction:column; gap:var(--s-2); }
+#agy-set .agy-set-confirm{ border:1px solid var(--border-strong); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); display:flex; flex-direction:column; gap:var(--s-2); }
 #agy-set .agy-set-err{ margin:0; color:var(--danger); font-size:12px; }
 #agy-set .badge-ok{ color:var(--success); background:var(--surface-2); }
 #agy-set .agy-set-msg{ margin:0; font-size:12px; color:var(--fg-muted); min-height:1em; }
 #agy-set .agy-set-msg-err{ color:var(--danger); }
-.agy-card{ margin:0 0 var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--accent); border-radius:var(--r-md); display:flex; flex-direction:column; gap:var(--s-2); font-size:13px; min-width:0; }
+.agy-card{ margin:0 0 var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); display:flex; flex-direction:column; gap:var(--s-2); font-size:13px; min-width:0; }
 .agy-card-title{ margin:0; font-weight:600; }
 .agy-card-facts{ margin:0; display:grid; gap:2px; font-size:12px; }
 .agy-card-facts > div{ display:grid; grid-template-columns:minmax(64px, 110px) minmax(0, 1fr); gap:var(--s-2); }

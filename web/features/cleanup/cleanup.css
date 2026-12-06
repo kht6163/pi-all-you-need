@@ -15,7 +15,7 @@
 .cu-age-label{ font-size:13px; color:var(--fg-muted); }
 .cu-note{ margin:0; font-size:13px; overflow-wrap:anywhere; }
 .cu-note.cf-note, .cu-note.cu-progress{ color:var(--fg-muted); }
-.cu-note.cf-warn{ color:var(--warning); }
+.cu-note.cf-warn{ color:var(--fg-muted); }
 .cu-note.cu-error{ color:var(--danger); }
 .cu-note.cu-done{ color:var(--success); }
 .cu-note.cu-sum{ font-weight:600; }
@@ -28,9 +28,9 @@
 .cu-wt .i{ width:12px; height:12px; flex:none; }
 .cu-branch{ font-family:var(--font-mono); overflow-wrap:anywhere; min-width:0; }
 .cu-badge{ padding:0 6px; border:1px solid var(--border-strong); border-radius:var(--r-full); font-size:11px; line-height:18px; white-space:nowrap; }
-.cu-badge.cu-warn{ border-color:var(--warning); color:var(--warning); }
+.cu-badge.cu-warn{ border-color:var(--border-strong); color:var(--fg-muted); }
 .cu-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); justify-content:flex-end; }
-.cu-ask{ display:flex; flex-direction:column; gap:var(--s-2); flex:1; min-width:0; padding:var(--s-3); border:1px solid var(--warning); border-radius:var(--r-md); }
+.cu-ask{ display:flex; flex-direction:column; gap:var(--s-2); flex:1; min-width:0; padding:var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); }
 .cu-ask-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); justify-content:flex-end; }
 .cu-card{ margin-top:var(--s-4); }
 .cu-open{ align-self:flex-start; display:inline-flex; align-items:center; gap:var(--s-2); }
@@ -38,7 +38,7 @@
 /* a phone: the sheet at the bottom, full width */
 @media (max-width: 599px){
   .cu-board{ place-items:end stretch; padding:0; }
-  .cu-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-xl) var(--r-xl) 0 0; padding:var(--s-3); }
+  .cu-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-lg) var(--r-lg) 0 0; padding:var(--s-3); }
   .cu-list{ max-height:40dvh; }
 }
 @media (hover: none), (pointer: coarse){

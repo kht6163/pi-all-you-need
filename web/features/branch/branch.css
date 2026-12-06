@@ -1,7 +1,7 @@
 /* ---- branch picker (Stage 3.1e, app.d/branch.js): the header's branch pill opens it; the launcher's panel and rows
    (.launcher, .ln-panel, .ln-search, .ln-list, .ln-opt) with a title row, warning lines and an error line */
 .bp-pill{ cursor:pointer; }
-.bp-pill:hover, .bp-pill:focus-visible{ color:var(--fg); background:var(--surface-3); }
+.bp-pill:hover, .bp-pill:focus-visible{ color:var(--fg); background:var(--active); }
 .bp-head{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-3) var(--s-3) var(--s-2) var(--s-4); }
 .bp-title{ flex:1; min-width:0; display:flex; align-items:center; gap:var(--s-2); font-size:15px; }
 .bp-title .i{ width:16px; height:16px; color:var(--fg-muted); flex:none; }
@@ -9,13 +9,13 @@
 .bp-warn{ display:flex; flex-direction:column; gap:4px; padding:var(--s-2) var(--s-4); border-bottom:1px solid var(--border); font-size:12px; color:var(--fg-muted); }
 .bp-warn[hidden]{ display:none; }
 .bp-warn p{ margin:0; overflow-wrap:anywhere; }
-.bp-warn .bp-shared, .bp-warn .bp-dirty, .bp-warn .bp-busy{ color:var(--warning); }
+.bp-warn .bp-shared, .bp-warn .bp-dirty, .bp-warn .bp-busy{ color:var(--fg-muted); }
 .bp-name{ font-family:var(--font-mono); }
 .bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; } /* a long name shows whole (two names alike up to the cut) */
 .bp-opt .bp-track{ white-space:normal; overflow-wrap:anywhere; } /* the upstream line (Stage 3.2c) wraps on a phone */
 .bp-opt.bp-blocked{ cursor:not-allowed; opacity:.6; }
 .bp-opt.bp-current .ln-label{ font-weight:650; }
-.bp-opt.bp-create .ln-label{ color:var(--accent); }
+.bp-opt.bp-create .ln-label{ color:var(--fg); }
 .bp-list[aria-busy=true]{ opacity:.6; pointer-events:none; }
 .bp-msg{ margin:0; padding:var(--s-2) var(--s-4); border-top:1px solid var(--border); font-size:13px; color:var(--danger); overflow-wrap:anywhere; }
 .bp-msg[hidden]{ display:none; }

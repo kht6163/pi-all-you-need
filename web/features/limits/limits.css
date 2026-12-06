@@ -2,12 +2,12 @@
    list row's "limited" square, the Settings > Providers card and its "Limits seen lately" list (Stage 3.9u2). */
 .thinking:has(> .live-limit){ flex-wrap:wrap; }
 .live-limit{ flex:1 0 100%; display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2); color:var(--fg); font-size:13px; }
-.live-limit > .i{ color:var(--warning); }
+.live-limit > .i{ color:var(--fg-muted); }
 .live-limit-what{ font-weight:600; }
 .live-limit-next{ color:var(--fg-muted); font-variant-numeric:tabular-nums; }
 .live-retry{ min-height:28px; padding:2px var(--s-2); font-size:13px; }
 @media (hover: none), (pointer: coarse){ .live-retry{ min-height:44px; } }
-.s-state.limited{ display:block; width:9px; height:9px; border-radius:2px; background:var(--warning); }
+.s-state.limited{ display:block; width:9px; height:9px; border-radius:2px; background:var(--fg-muted); }
 .lim-seg{ margin-top:var(--s-2); }
 .lim-seen{ margin-top:var(--s-3); }
 .lim-seen-h{ margin:0 0 var(--s-1); font-size:13px; font-weight:600; color:var(--fg); }

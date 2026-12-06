@@ -13,7 +13,7 @@
 .tr-body{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; min-height:0; }
 .tr-note{ margin:0; font-size:13px; overflow-wrap:anywhere; }
 .tr-note:focus{ outline:none; }
-.tr-note.cf-warn{ color:var(--warning); }
+.tr-note.cf-warn{ color:var(--fg-muted); }
 .tr-note.tr-error, .tr-db-line.tr-error{ color:var(--danger); }
 .tr-note.tr-done, .tr-db-line.tr-done{ color:var(--success); }
 .tr-list{ list-style:none; margin:0; padding:var(--s-1) 0; display:flex; flex-direction:column; gap:var(--s-1); min-width:0; max-height:min(52vh, 480px); overflow:auto; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }
@@ -29,7 +29,7 @@
 .tr-kids{ display:flex; flex-direction:column; gap:2px; padding-left:var(--s-3); border-left:2px solid var(--border); font-size:12px; color:var(--fg-muted); }
 .tr-kid-list{ list-style:none; margin:0; padding:0; }
 .tr-kid{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.tr-ask{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; padding:var(--s-3); border:1px solid var(--warning); border-radius:var(--r-md); }
+.tr-ask{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; padding:var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); }
 .tr-ask-acts, .tr-foot, .tr-db-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); justify-content:flex-end; }
 .tr-foot .tr-ask{ flex:1; }
 .tr-card{ margin-top:var(--s-4); }
@@ -39,14 +39,14 @@
 .tr-db-title{ display:flex; align-items:center; gap:var(--s-2); margin:0; font-size:13px; }
 .tr-db-title .i{ color:var(--fg-muted); }
 .tr-db-line{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
-.tr-db-line.cf-warn{ color:var(--warning); }
+.tr-db-line.cf-warn{ color:var(--fg-muted); }
 .tr-db-acts{ justify-content:flex-start; margin-top:var(--s-1); }
 .tr-db-acts .btn{ display:inline-flex; align-items:center; gap:var(--s-1); }
 
 /* a phone: the sheet at the bottom, full width */
 @media (max-width: 599px){
   .tr-board{ place-items:end stretch; padding:0; }
-  .tr-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-xl) var(--r-xl) 0 0; padding:var(--s-3); }
+  .tr-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-lg) var(--r-lg) 0 0; padding:var(--s-3); }
   .tr-list{ max-height:50dvh; }
 }
 @media (hover: none), (pointer: coarse){

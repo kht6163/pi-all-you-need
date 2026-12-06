@@ -14,7 +14,7 @@
 .smc-spacer{ flex:1; }
 .smc-mono{ font-family:var(--font-mono); font-size:13px; }
 #smc-off{ align-items:center; flex-wrap:wrap; }
-.smc-changed{ align-items:center; flex-wrap:wrap; background:var(--danger-soft); color:var(--danger); }
+.smc-changed{ align-items:center; flex-wrap:wrap; background:var(--surface); color:var(--danger); }
 .smc-changed-text{ flex:1 1 240px; }
 
 /* the listbox: a trigger like the model chip, the popup a .menu under it (position:absolute over .menu's fixed) */
@@ -22,8 +22,8 @@
 .smc-pick-wide{ flex:0 1 260px; }
 .smc-select{ display:inline-flex; align-items:center; gap:var(--s-2); width:100%; min-width:0; height:40px; padding:0 10px 0 12px; border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); color:var(--fg); font-size:14px; text-align:left; }
 .smc-head .smc-select{ height:36px; min-width:200px; }
-.smc-select:hover{ background:var(--surface-2); }
-.smc-select:focus-visible, .smc-select[aria-expanded=true]{ outline:3px solid var(--ring); outline-offset:0; border-color:var(--accent); }
+.smc-select:hover{ background:var(--hover); }
+.smc-select:focus-visible, .smc-select[aria-expanded=true]{ outline:1px solid var(--border-strong); outline-offset:-1px; border-color:var(--border-strong); }
 .smc-select:disabled{ opacity:.5; cursor:default; }
 .smc-select-label{ flex:none; color:var(--fg-muted); font-size:13px; }
 .smc-select-icon{ flex:none; width:15px; height:15px; color:var(--fg-muted); }
@@ -35,8 +35,8 @@
 .smc-lb-caption{ display:block; padding:4px 10px 2px; font-size:12px; color:var(--fg-subtle); }
 .smc-option-label{ flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .smc-option-hint{ flex:0 100 auto; min-width:0; margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--fg-muted); }
-.smc-option-check{ color:var(--accent); visibility:hidden; }
-.smc-listbox [aria-selected=true]{ background:var(--accent-soft); }
+.smc-option-check{ color:var(--fg); visibility:hidden; }
+.smc-listbox [aria-selected=true]{ background:var(--active); }
 .smc-listbox [aria-selected=true] .smc-option-label{ font-weight:600; }
 .smc-listbox [aria-selected=true] .smc-option-check{ visibility:visible; }
 
@@ -59,22 +59,22 @@
 .smc-list{ display:flex; flex-direction:column; gap:var(--s-4); min-width:0; }
 .smc-group{ margin:var(--s-1) 0 calc(-1 * var(--s-2)); font-size:12px; font-weight:600; color:var(--fg-muted); }
 .smc-card{ gap:10px; }
-.smc-card[data-attn]{ border-color:var(--warning); }
+.smc-card[data-attn]{ border-color:var(--border-strong); }
 .smc-card-head{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; min-width:0; }
 .smc-name{ overflow-wrap:anywhere; }
 .smc-pill{ overflow-wrap:anywhere; }
-.smc-pill[data-kind=danger]{ background:var(--danger-soft); color:var(--danger); }
-.smc-pill[data-kind=warn]{ color:var(--warning); }
-.smc-pill[data-kind=accent]{ background:var(--accent-soft); color:var(--accent); }
+.smc-pill[data-kind=danger]{ background:var(--surface); color:var(--danger); }
+.smc-pill[data-kind=warn]{ color:var(--fg-muted); }
+.smc-pill[data-kind=accent]{ background:var(--active); color:var(--fg); }
 .smc-status{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-muted); min-width:0; }
 .smc-dot{ flex:none; width:8px; height:8px; border-radius:50%; background:var(--fg-subtle); }
 .smc-status[data-tone=ok]{ color:var(--fg); }
 .smc-status[data-tone=ok] .smc-dot{ background:var(--success); }
-.smc-status[data-tone=warn]{ color:var(--warning); }
-.smc-status[data-tone=warn] .smc-dot{ background:var(--warning); }
+.smc-status[data-tone=warn]{ color:var(--fg-muted); }
+.smc-status[data-tone=warn] .smc-dot{ background:var(--fg-muted); }
 .smc-status[data-tone=danger]{ color:var(--danger); }
 .smc-status[data-tone=danger] .smc-dot{ background:var(--danger); }
-.smc-status[data-tone=busy] .smc-dot{ background:var(--accent); animation:smc-pulse 1.2s ease-in-out infinite; }
+.smc-status[data-tone=busy] .smc-dot{ background:var(--fg-muted); animation:smc-pulse 1.2s ease-in-out infinite; }
 @keyframes smc-pulse{ 50%{ opacity:.35; } }
 @media (prefers-reduced-motion: reduce){ .smc-status[data-tone=busy] .smc-dot{ animation:none; } }
 .smc-status-text{ overflow-wrap:anywhere; }
@@ -85,13 +85,13 @@
 .smc-ap{ display:inline-flex; align-items:center; gap:4px; }
 .smc-ap .i{ width:13px; height:13px; }
 .smc-ap[data-state=approved] .i{ color:var(--success); }
-.smc-ap[data-state=needed]{ color:var(--warning); }
+.smc-ap[data-state=needed]{ color:var(--fg-muted); }
 .smc-hash{ font:500 12px var(--font-mono); }
 .smc-secret{ display:inline-flex; align-items:center; gap:4px; }
 .smc-secret-dot{ width:7px; height:7px; border-radius:50%; background:var(--success); }
-.smc-secret[data-state=short] .smc-secret-dot{ background:var(--warning); }
-.smc-secret[data-state=missing]{ color:var(--warning); font-weight:600; }
-.smc-secret[data-state=missing] .smc-secret-dot{ background:var(--warning); }
+.smc-secret[data-state=short] .smc-secret-dot{ background:var(--fg-muted); }
+.smc-secret[data-state=missing]{ color:var(--fg-muted); font-weight:600; }
+.smc-secret[data-state=missing] .smc-secret-dot{ background:var(--fg-muted); }
 .smc-card-hint{ overflow-wrap:anywhere; }
 .smc-actions{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; }
 .smc-more[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
@@ -131,12 +131,12 @@
 .smc-grow[data-effective=shadowed] .smc-grow-name{ text-decoration:line-through; }
 
 /* forms: the edit card and the add card */
-.smc-editing{ border-left:3px solid var(--accent); }
+.smc-editing{ background:var(--active); }
 .smc-grid{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:14px 20px; }
 .smc-field{ min-width:0; }
 .smc-field-wide{ grid-column:1 / -1; }
 .smc-field > .ui-seg{ align-self:flex-start; }
-.smc-hint-warn{ color:var(--warning); }
+.smc-hint-warn{ color:var(--fg-muted); }
 .smc-hint-error{ color:var(--danger); }
 /* (Stage 3.7r) an input with a button beside it (the add preview's version and [Find latest version]) */
 .smc-inline{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
@@ -148,7 +148,7 @@
 .smc-reapprove{ margin:0; }
 .smc-add{ gap:18px; }
 .smc-paste{ border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--bg); overflow:hidden; }
-.smc-paste:focus-within{ outline:3px solid var(--ring); border-color:var(--accent); }
+.smc-paste:focus-within{ outline:1px solid var(--border-strong); border-color:var(--border-strong); }
 .smc-paste-bar{ display:flex; align-items:center; gap:var(--s-2); padding:6px 6px 6px 12px; border-bottom:1px solid var(--border); background:var(--surface-2); }
 .smc-paste-hint{ font-size:12px; color:var(--fg-muted); min-width:0; }
 .smc-paste-bar .btn{ flex:none; white-space:nowrap; }
@@ -159,7 +159,7 @@
 .smc-cand{ display:flex; flex-direction:column; gap:var(--s-3); }
 .smc-cand + .smc-cand{ padding-top:var(--s-4); border-top:1px solid var(--border); }
 .smc-cand-note{ padding:10px 12px; border-radius:var(--r-md); background:var(--surface-2); }
-.smc-cand-warn{ color:var(--warning); }
+.smc-cand-warn{ color:var(--fg-muted); }
 
 /* the approve dialog (#confirm, confirmDanger): label / value rows in two columns, wider than other confirmations */
 .confirm:has(.smc-ap-k) .cf-panel{ width:min(600px, 100%); }

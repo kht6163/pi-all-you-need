@@ -11,7 +11,7 @@
 .sched-mark .i{ width:12px; height:12px; }
 
 /* the sheet */
-.sch-pnl{ width:min(640px, 100%); max-height:min(88vh, 900px); padding:var(--s-4); gap:var(--s-2); border-top-color:var(--accent); }
+.sch-pnl{ width:min(640px, 100%); max-height:min(88vh, 900px); padding:var(--s-4); gap:var(--s-2); border-top-color:var(--border-strong); }
 .sch-pnl:focus{ outline:none; }
 .sch-head{ display:flex; align-items:center; gap:var(--s-2); }
 .sch-title{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; margin:0; font-size:16px; }
@@ -34,12 +34,12 @@
 .sch-card{ display:flex; align-items:flex-start; gap:var(--s-2); padding:var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); min-width:0; }
 .sch-card[data-paused]{ border-style:dashed; }
 .sch-card-main{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; padding:4px; border:0; border-radius:var(--r-sm); background:none; color:var(--fg); text-align:left; cursor:pointer; min-height:44px; }
-.sch-card-main:hover{ background:var(--surface-2); }
+.sch-card-main:hover{ background:var(--hover); }
 .sch-when-line{ display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--s-2); min-width:0; }
 .sch-when{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; min-width:0; }
-.sch-count{ font:500 12px/1.4 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--accent); white-space:nowrap; }
-.sch-badge{ padding:0 6px; border:1px solid var(--warning); border-radius:var(--r-full); color:var(--warning); font-size:11px; line-height:18px; white-space:nowrap; }
-.sch-skipped{ font-size:12px; color:var(--warning); overflow-wrap:anywhere; } /* Stage 4.9m: turns a repeat skipped */
+.sch-count{ font:500 12px/1.4 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--fg); white-space:nowrap; }
+.sch-badge{ padding:0 6px; border:1px solid var(--border-strong); border-radius:var(--r-full); color:var(--fg-muted); font-size:11px; line-height:18px; white-space:nowrap; }
+.sch-skipped{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; } /* Stage 4.9m: turns a repeat skipped */
 .sch-compacts{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; } /* Stage 6.0p: a repeat that compacts first */
 .sch-text{ font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:6em; overflow:hidden; }
 .sch-card[data-paused] .sch-text{ color:var(--fg-muted); }
@@ -47,7 +47,7 @@
 .sch-late{ font-size:11px; color:var(--fg-muted); text-align:right; overflow-wrap:anywhere; }
 
 /* the editor, in its card's place */
-.sch-editing{ flex-direction:column; align-items:stretch; gap:var(--s-2); border-color:var(--accent); background:var(--bg); padding:var(--s-3); }
+.sch-editing{ flex-direction:column; align-items:stretch; gap:var(--s-2); border-color:var(--border-strong); background:var(--bg); padding:var(--s-3); }
 .sch-ed-text{ width:100%; height:auto; min-height:calc(6 * 1.5em + 2 * var(--s-2)); padding:var(--s-2) var(--s-3); resize:vertical; font:14px/1.5 var(--font-sans); }
 .sch-ed-row, .sch-ed-fields{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; }
 .sch-ed-label{ font-size:13px; color:var(--fg-muted); }
@@ -61,8 +61,8 @@
 .sch-ed-dash{ color:var(--fg-muted); }
 .sch-chips{ display:flex; flex-wrap:wrap; gap:6px; }
 .sch-ed-preview{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
-.sch-ed-preview.bad{ color:var(--warning); }
-.sch-ed-warn{ margin:0; font-size:12px; color:var(--warning); overflow-wrap:anywhere; }
+.sch-ed-preview.bad{ color:var(--fg-muted); }
+.sch-ed-warn{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .sch-ed-warn[hidden]{ display:none; }
 .sch-ed-acts{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); }
 .sch-ed-gap{ flex:1; }
@@ -73,7 +73,7 @@
 /* a phone: the sheet at the bottom, full width */
 @media (max-width: 599px){
   .sch-board{ place-items:end stretch; padding:0; }
-  .sch-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-xl) var(--r-xl) 0 0; padding:var(--s-3); }
+  .sch-pnl{ width:100%; max-height:92dvh; border-radius:var(--r-lg) var(--r-lg) 0 0; padding:var(--s-3); }
   .sch-card{ flex-wrap:wrap; }
   .sch-card-acts{ max-width:100%; flex-direction:row; flex-wrap:wrap; justify-content:flex-end; width:100%; }
   .sch-late{ text-align:left; flex:1; min-width:0; }

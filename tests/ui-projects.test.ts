@@ -153,7 +153,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
   });
   test("app.css: --proj-* tokens in all three theme blocks, a data-color rule per color", () => {
     const blocks = [css.slice(css.indexOf(":root{"), css.indexOf("}", css.indexOf(":root{"))), css.slice(css.indexOf(":root[data-theme=dark]{"), css.indexOf("}", css.indexOf(":root[data-theme=dark]{"))), css.slice(css.indexOf(":root:not([data-theme=light]){"), css.indexOf("}", css.indexOf(":root:not([data-theme=light]){")))];
-    for (const b of blocks) for (const c of PROJECT_COLORS) expect(b).toMatch(new RegExp(`--proj-${c}:#[0-9a-f]{6};`));
+    for (const b of blocks) for (const c of PROJECT_COLORS) expect(b).toMatch(new RegExp(`--proj-${c}:oklch\\([\\d. ]+\\);`));
     for (const c of PROJECT_COLORS) expect(css).toContain(`[data-color=${c}]{ --proj:var(--proj-${c}); }`);
   });
   test("i18n: every project key in all four locales, real translations (ja / zh-CN differ from en)", () => {
@@ -353,7 +353,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
 
   test("a folder that holds $PIAYN_HOME (Stage 6.5i, D354): the first Open shows the warning in the picker, a second Open of that folder sends holdsHome; $PIAYN_HOME itself: the server's refusal as an error", () => {
     // (the picker's two Opens and holdsHome: tests/web-picker.test.tsx, Stage 8.5j)
-    expect(cssSource()).toContain(".pk-msg.warn{ color:var(--warning); }");
+    expect(cssSource()).toContain(".pk-msg.warn{ color:var(--fg-muted); }");
     for (const l of I18N_LOCALES) {
       for (const k of ["picker.holdsHome", "err.project_in_piayn_home"]) expect([l, k, I18N.has(k), withLocale(l, () => I18N.t(k)) !== k]).toEqual([l, k, true, true]);
       expect(withLocale(l, () => UI.requestErrorText("project_in_piayn_home"))).toBe(withLocale(l, () => I18N.t("err.project_in_piayn_home")));

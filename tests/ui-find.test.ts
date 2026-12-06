@@ -79,6 +79,6 @@ describe("find texts and wiring", () => {
   test("app.css: the marks (CSS Custom Highlight), the hidden bar", () => {
     expect(css).toContain("::highlight(piayn-find){");
     expect(css).toContain(".find-bar[hidden]{ display:none; }");
-    for (const k of ["--find-bg", "--find-current-bg", "--find-fg"]) expect(css.split(`${k}:`).length - 1).toBe(3); // light, dark, system dark
+    for (const k of ["--find-bg", "--find-current-bg", "--find-current-fg"]) expect(css.split(`${k}:`).length - 1).toBe(1); // v2 (9.8a): aliases of the theme tokens, defined once
   });
 });

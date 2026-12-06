@@ -276,7 +276,7 @@ describe("the page", () => {
     // the window clear of the main composer: above it, or from 1200px (no docked Files tile) the chat makes room
     // (Stage 5.0s) and above a composer grown taller: 8px over its top (--pip-rise), the height shrinking with it
     expect(pcss).toContain(".pip[data-form=window]{ --pip-up:max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px)); bottom:var(--pip-up);");
-    expect(pcss.split("max(160px, calc(100vh - var(--topbar) - var(--pip-up) - var(--s-2)))").length).toBe(3);
+    expect(pcss.split("max(160px, calc(100vh - var(--top-h) - var(--pip-up) - var(--s-2)))").length).toBe(3);
     // the size (Stage 3.4n; Stage 3.6b): a docked window takes --pip-w / --pip-h within --pip-max, the room beside it its
     // committed width (--pip-pw), only while docked or a drag from docked lasts
     expect(pcss).toContain("width:min(var(--pip-w, 400px), var(--pip-max));");

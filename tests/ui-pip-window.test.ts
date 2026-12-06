@@ -16,9 +16,9 @@ const DOCKED = { left: 864, top: 284, width: 400, height: 600 };
 
 describe("lib.d/pip.js: the window's geometry", () => {
   test("PIP_GEO; its top bar is app.css's", () => {
-    expect(UI.PIP_GEO).toEqual({ minW: 320, minH: 360, defW: 400, defH: 600, max: 8192, gap: 8, topbar: 48, key: 20, slop: 4, dockSlop: 24 });
+    expect(UI.PIP_GEO).toEqual({ minW: 320, minH: 360, defW: 400, defH: 600, max: 8192, gap: 8, topbar: 44, key: 20, slop: 4, dockSlop: 24 });
     expect(Object.isFrozen(UI.PIP_GEO)).toBe(true);
-    expect(cssSource()).toContain(`--topbar:${UI.PIP_GEO.topbar}px`);
+    expect(cssSource()).toContain(`--top-h:${UI.PIP_GEO.topbar}px`);
   });
 
   test("pipGeoRead: fields one by one, sizes clamped, the place all or nothing, never merged; 3.4n's steps in px", () => {
@@ -125,7 +125,7 @@ describe("lib.d/pip.js: the window's geometry", () => {
     // clamped on all four sides: 8px from the screen's edges, 56px (the top bar + 8) from its top
     expect(d(DOCKED, {}, "move", -2000, 0)).toMatchObject({ x: 8, ax: "l" });
     expect(d(DOCKED, {}, "move", 2000, 0)).toMatchObject({ x: 8, ax: "r" });
-    expect(d(DOCKED, {}, "move", 0, -2000)).toMatchObject({ y: 56, ay: "t" });
+    expect(d(DOCKED, {}, "move", 0, -2000)).toMatchObject({ y: 52, ay: "t" });
     expect(d(DOCKED, {}, "move", 0, 2000)).toMatchObject({ y: 8, ay: "b" });
     // from docked where the cap pressed it (drawn 480, stored 700): the drawn size is kept, so it does not jump
     expect(d({ left: 784, top: 284, width: 480, height: 600 }, { w: 700, h: 640 }, "move", -100, 0)).toMatchObject({ w: 480, h: 600 });
@@ -151,11 +151,11 @@ describe("lib.d/pip.js: the window's geometry", () => {
     expect(UI.pipGeoDrag({ rect, geo }, "n", 0, 500, VIEW)).toMatchObject({ h: 360 });
     expect(UI.pipGeoDrag({ rect, geo }, "s", 0, -500, VIEW)).toMatchObject({ h: 360, y: 200, ay: "t" });
     // never past the screen's edges or above the top bar
-    expect(UI.pipGeoDrag({ rect, geo }, "nw", -2000, -2000, VIEW)).toMatchObject({ w: 792, h: 544, x: 8, y: 56 });
+    expect(UI.pipGeoDrag({ rect, geo }, "nw", -2000, -2000, VIEW)).toMatchObject({ w: 792, h: 548, x: 8, y: 52 });
     expect(UI.pipGeoDrag({ rect, geo }, "se", 2000, 2000, VIEW)).toMatchObject({ w: 872, h: 692 });
     // a screen narrower than 320 + 16 (or lower than 360 + 64): the minimum is what fits
     const small = { w: 300, h: 400 };
-    expect(UI.pipGeoDrag({ rect: { left: 8, top: 56, width: 284, height: 336 }, geo: { w: 400, h: 600, x: 8, y: 56, ax: "l", ay: "t" } }, "nw", 500, 500, small)).toMatchObject({ w: 284, h: 336 });
+    expect(UI.pipGeoDrag({ rect: { left: 8, top: 56, width: 284, height: 336 }, geo: { w: 400, h: 600, x: 8, y: 56, ax: "l", ay: "t" } }, "nw", 500, 500, small)).toMatchObject({ w: 284, h: 340 });
   });
 
   test("pipGeoDrag: an axis the cap pressed keeps its stored size when widened; the axis not moved keeps its stored size; docked w / n / nw stays docked", () => {
@@ -205,12 +205,12 @@ describe("css.d/pip.css: the window's geometry", () => {
     expect(pcss).not.toContain("body.pip-window:not(.files-open) .pip[data-form=window]");
     expect(pcss).toContain("load-bearing"); // (the gate's reason, in its comment)
     for (const rule of [
-      "body.pip-window[data-pip-ax] .pip[data-form=window]{ --pip-fw:min(var(--pip-w, 400px), calc(100vw - 2 * var(--s-2)));\n  --pip-fh:min(var(--pip-h, 600px), calc(100vh - var(--topbar) - 2 * var(--s-2))); width:var(--pip-fw); height:var(--pip-fh); }",
+      "body.pip-window[data-pip-ax] .pip[data-form=window]{ --pip-fw:min(var(--pip-w, 400px), calc(100vw - 2 * var(--s-2)));\n  --pip-fh:min(var(--pip-h, 600px), calc(100vh - var(--top-h) - 2 * var(--s-2))); width:var(--pip-fw); height:var(--pip-fh); }",
       "body.pip-window[data-pip-ax=l] .pip[data-form=window]{ right:auto; left:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }",
       "body.pip-window[data-pip-ax=r] .pip[data-form=window]{ left:auto; right:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }",
-      "body.pip-window[data-pip-ay=t] .pip[data-form=window]{ bottom:auto; top:clamp(calc(var(--topbar) + var(--s-2)), var(--pip-y, 0px), calc(100vh - var(--s-2) - var(--pip-fh))); }",
-      "body.pip-window[data-pip-ay=b] .pip[data-form=window]{ top:auto; bottom:clamp(var(--s-2), var(--pip-y, 0px), calc(100vh - var(--topbar) - var(--s-2) - var(--pip-fh))); }",
-      ".pip[data-form=window]{ min-width:min(320px, calc(100vw - 2 * var(--s-2))); min-height:min(160px, calc(100vh - var(--topbar) - 2 * var(--s-2))); }",
+      "body.pip-window[data-pip-ay=t] .pip[data-form=window]{ bottom:auto; top:clamp(calc(var(--top-h) + var(--s-2)), var(--pip-y, 0px), calc(100vh - var(--s-2) - var(--pip-fh))); }",
+      "body.pip-window[data-pip-ay=b] .pip[data-form=window]{ top:auto; bottom:clamp(var(--s-2), var(--pip-y, 0px), calc(100vh - var(--top-h) - var(--s-2) - var(--pip-fh))); }",
+      ".pip[data-form=window]{ min-width:min(320px, calc(100vw - 2 * var(--s-2))); min-height:min(160px, calc(100vh - var(--top-h) - 2 * var(--s-2))); }",
       "body:not([data-pip-ax]) .pip-edge:is([data-edge=s], [data-edge=e], [data-edge=ne], [data-edge=se], [data-edge=sw]){ display:none; }",
       "body:not([data-pip-ax]) .pip-dock{ display:none; }",
       ".pip[data-form=sheet] :is(.pip-grip, .pip-edge, .pip-dock){ display:none; }",

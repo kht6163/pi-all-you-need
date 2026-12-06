@@ -1,0 +1,141 @@
+// Stage 9.8a (D456): the design tokens are the approved design system's (D455, tokens.json): the removed and renamed
+// names are gone from web/, every var() reads a defined name, the text and line pairs of the system's contrast table hold
+// in both themes (OKLCH worked out to sRGB, a see-through colour laid over its ground first), and the amber question
+// colour (--attn) is the question's only. Reads files; no DOM.
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative } from "node:path";
+
+const ROOT = join(import.meta.dir, "..");
+const WEB = join(ROOT, "web");
+const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)) : /\.(css|tsx?)$/.test(e.name) ? [join(dir, e.name)] : []));
+const ALL = files(WEB);
+const CSS = ALL.filter((f) => f.endsWith(".css"));
+const text = new Map(ALL.map((f) => [f, readFileSync(f, "utf8")]));
+const TOKENS = text.get(join(WEB, "styles/tokens.css")) ?? "";
+const noComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "");
+
+const GONE = ["accent", "accent-soft", "surface-3", "danger-soft", "on-danger", "diff-add-fg", "diff-del-fg", "r-xl", "warning", "shadow", "sidebar", "topbar", "ease", "dur", "find-fg"];
+
+// The declarations of one block of tokens.css (its body between the braces after `head`).
+function block(head: string): Map<string, string> {
+  const css = noComments(TOKENS);
+  const at = css.indexOf(head);
+  if (at < 0) return new Map();
+  const open = css.indexOf("{", at + head.length - 1);
+  const close = css.indexOf("}", open);
+  const out = new Map<string, string>();
+  for (const d of css.slice(open + 1, close).split(";")) {
+    const c = d.indexOf(":");
+    if (c > 0 && d.trim().startsWith("--")) out.set(d.slice(0, c).trim(), d.slice(c + 1).trim());
+  }
+  return out;
+}
+const LIGHT = () => block(":root{");
+const DARK = () => block(":root[data-theme=dark]{");
+const SYSTEM = () => block(":root:not([data-theme=light]){");
+
+// OKLCH (or #hex) → gamma sRGB 0..1 and alpha
+type Rgba = [number, number, number, number];
+function parse(v: string, vars: Map<string, string>, depth = 0): Rgba {
+  const ref = v.match(/^var\((--[\w-]+)\)$/);
+  if (ref) {
+    if (depth > 8 || !vars.has(ref[1])) throw new Error(`undefined ${ref[1]}`);
+    return parse(vars.get(ref[1])!, vars, depth + 1);
+  }
+  const hex = v.match(/^#([0-9a-f]{6})([0-9a-f]{2})?$/i);
+  if (hex) { const n = (i: number) => parseInt(hex[1].slice(i, i + 2), 16) / 255; return [n(0), n(2), n(4), hex[2] ? parseInt(hex[2], 16) / 255 : 1]; }
+  const m = v.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)\s*(?:\/\s*([\d.]+))?\s*\)$/);
+  if (!m) throw new Error(`not a colour: ${v}`);
+  const [L, C, H] = [Number(m[1]), Number(m[2]), (Number(m[3]) * Math.PI) / 180];
+  const a = C * Math.cos(H), b = C * Math.sin(H);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3, mm = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3, s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  const lin = [4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * s, -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * s];
+  const enc = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055; };
+  return [enc(lin[0]), enc(lin[1]), enc(lin[2]), m[4] === undefined ? 1 : Number(m[4])];
+}
+const over = (top: Rgba, ground: Rgba): Rgba => [0, 1, 2].map((i) => top[i] * top[3] + ground[i] * (1 - top[3])).concat(1) as Rgba;
+const lum = (c: Rgba) => { const d = (x: number) => (x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * d(c[0]) + 0.7152 * d(c[1]) + 0.0722 * d(c[2]); };
+const ratio = (a: Rgba, b: Rgba) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+// The design system's contrast table (Notion "디자인 시스템" s1, WCAG 2 on canvas sRGB): [fg, ground layers bottom→top, minimum, dark, light]
+const PAIRS: [string, string[], number, number, number][] = [
+  ["--fg", ["--bg"], 4.5, 15.95, 15.67],
+  ["--fg-muted", ["--bg"], 4.5, 9.35, 6.55],
+  ["--fg-subtle", ["--bg"], 4.5, 6.03, 5.62],
+  ["--fg-muted", ["--bg-sidebar"], 4.5, 9.64, 6.17],
+  ["--fg-subtle", ["--bg-sidebar"], 4.5, 6.22, 5.29],
+  ["--fg-subtle", ["--surface"], 4.5, 5.71, 5.97],
+  ["--fg-subtle", ["--code-bg"], 4.5, 5.71, 5.24],
+  ["--fg", ["--bubble"], 4.5, 14.19, 13.98],
+  ["--attn", ["--bg-sidebar"], 4.5, 11.67, 5.02],
+  ["--danger", ["--bg"], 4.5, 7.9, 5.68],
+  ["--success", ["--bg"], 4.5, 10.51, 5.79],
+  ["--success", ["--bg", "--diff-add-bg"], 4.5, 8.78, 5.14],
+  ["--danger", ["--bg", "--diff-del-bg"], 4.5, 6.82, 5.06],
+  ["--success", ["--code-bg", "--diff-add-bg"], 4.5, 8.19, 4.82],
+  ["--danger", ["--code-bg", "--diff-del-bg"], 4.5, 6.39, 4.73],
+  ["--fg-subtle", ["--bubble"], 4.5, 5.36, 5.01],
+  ["--fg-subtle", ["--bg", "--active"], 4.5, 5.0, 4.86],
+  ["--fg-subtle", ["--bg-sidebar", "--active"], 4.5, 5.24, 4.58],
+  ["--fg-subtle", ["--surface", "--active"], 4.5, 4.66, 5.16],
+  ["--primary-fg", ["--primary"], 4.5, 16.45, 16.22],
+  ["--primary", ["--bg"], 3, 15.95, 15.67],
+  ["--ring", ["--surface"], 3, 15.12, 16.64],
+  ["--border-strong", ["--surface"], 3, 3.34, 3.35],
+];
+
+describe("design tokens v2 (D455, Stage 9.8a)", () => {
+  test("removed and renamed names are gone from web/", () => {
+    const re = new RegExp(`--(${GONE.join("|")})(?![\\w-])`, "g");
+    const hits = ALL.flatMap((f) => [...noComments(text.get(f)!).matchAll(re)].map((m) => `${relative(ROOT, f)}: ${m[0]}`));
+    expect(hits).toEqual([]);
+  });
+
+  test("every var() reads a name tokens.css, a stylesheet or the code defines, or has a fallback", () => {
+    const defined = new Set<string>();
+    for (const f of CSS) for (const m of noComments(text.get(f)!).matchAll(/(--[\w-]+)\s*:/g)) defined.add(m[1]);
+    for (const f of ALL.filter((x) => !x.endsWith(".css"))) for (const m of text.get(f)!.matchAll(/["'`](--[\w-]+)["'`]/g)) defined.add(m[1]);
+    const missing = CSS.flatMap((f) => [...noComments(text.get(f)!).matchAll(/var\((--[\w-]+)\s*([,)])/g)].filter((m) => m[2] === ")" && !defined.has(m[1])).map((m) => `${relative(ROOT, f)}: ${m[1]}`));
+    expect([...new Set(missing)]).toEqual([]);
+  });
+
+  test("three theme blocks: light, dark, and the system's dark the same as dark", () => {
+    const [light, dark, system] = [LIGHT(), DARK(), SYSTEM()];
+    for (const name of ["--ink-1", "--ink-12", "--amber-11", "--hover", "--active", "--pressed", "--bubble", "--shadow-pop"]) expect([name, light.has(name), dark.has(name)]).toEqual([name, true, true]);
+    for (const name of ["--attn", "--fg", "--find-current-fg", "--top-h", "--sb-w", "--r-composer"]) expect([name, light.has(name)]).toEqual([name, true]); // aliases and sizes: once
+    expect([...system.entries()]).toEqual([...dark.entries()].filter(([k]) => k !== "color-scheme"));
+  });
+
+  test("contrast: the design system's table, both themes", () => {
+    const rows: string[] = [];
+    for (const [theme, vars, col] of [["dark", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(DARK()) }, 3], ["light", Object.fromEntries(LIGHT()), 4]] as const) {
+      const v = new Map(Object.entries(vars));
+      for (const p of PAIRS) {
+        const [fg, layers, min] = p;
+        let r = "?";
+        try {
+          const ground = layers.map((x) => parse(`var(${x})`, v)).reduce((acc, layer) => over(layer, acc));
+          const got = ratio(over(parse(`var(${fg})`, v), ground), ground);
+          r = got.toFixed(2);
+          if (got < min || Math.abs(got - p[col]) > 0.1) rows.push(`${theme} ${fg} on ${layers.join("+")}: ${r} (table ${p[col]}, min ${min})`);
+        } catch (e) { rows.push(`${theme} ${fg} on ${layers.join("+")}: ${(e as Error).message}`); }
+      }
+    }
+    expect(rows).toEqual([]);
+  });
+
+  test("amber is the question's only: var(--attn) only in ask.css and the asking rules", () => {
+    const out: string[] = [];
+    for (const f of CSS) {
+      const css = noComments(text.get(f)!);
+      for (const m of css.matchAll(/([^{}]*)\{([^{}]*)\}/g)) {
+        if (!m[2].includes("var(--attn)") || f.endsWith("tokens.css")) continue;
+        const sel = m[1].trim();
+        if (f.endsWith(join("ask", "ask.css")) || (/asking|\.prio-ask/.test(sel) && !/limited|stalled/.test(sel))) continue;
+        out.push(`${relative(ROOT, f)}: ${sel}`);
+      }
+    }
+    expect(out).toEqual([]);
+  });
+});

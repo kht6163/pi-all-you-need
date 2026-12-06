@@ -11,7 +11,7 @@
 .md .cb-render.md-math-display{ margin:0; }
 .cb-render img{ max-width:100%; height:auto; vertical-align:top; }
 .cb-view{ display:inline-flex; align-items:center; gap:6px; height:28px; margin-left:auto; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-muted); }
-.cb-view:hover{ background:var(--surface-3); color:var(--fg); }
+.cb-view:hover{ background:var(--active); color:var(--fg); }
 .cb-view .i{ width:14px; height:14px; }
 /* the render frame (sandboxed, never seen): off screen, laid out (Mermaid measures its text there; not visibility:hidden or
    display:none, which leave its SVG out of the render tree) */

@@ -85,7 +85,7 @@ describe("Stage 8.2d: Settings > Webhooks (React)", () => {
     expect([q<HTMLInputElement>("#swh-name")!.maxLength, q<HTMLTextAreaElement>("#swh-instr")!.maxLength, q("#swh-events")!.getAttribute("aria-describedby")]).toEqual([40, 2000, "swh-events-hint"]);
     expect([q("#swh-add")!.tagName, q("#swh-add-ok")!.getAttribute("type"), q("#swh-msg")!.getAttribute("role"), q("#swh-msg")!.hidden]).toEqual(["FORM", "submit", "status", true]);
     const css = cssSource();
-    for (const s of [".swh-editing{ border-left:3px solid var(--accent); }", ".swh-edit{ display:flex; flex-direction:column;", ".swh-addr{ display:block;", ".swh-copy-row{ display:flex;", ".swh-actions{ display:flex; flex-wrap:wrap;"]) expect([s, css.includes(s)]).toEqual([s, true]);
+    for (const s of [".swh-editing{ background:var(--active); }", ".swh-edit{ display:flex; flex-direction:column;", ".swh-addr{ display:block;", ".swh-copy-row{ display:flex;", ".swh-actions{ display:flex; flex-wrap:wrap;"]) expect([s, css.includes(s)]).toEqual([s, true]);
     // a secret is never kept in the browser; the code is the pane's (pi-pocket's) adaptation
     const src = readdirSync(join(ROOT, "web/features/webhooks")).map((f) => readFileSync(join(ROOT, "web/features/webhooks", f), "utf8")).join("\n");
     expect(src).not.toMatch(/localStorage|sessionStorage/);
