@@ -3922,6 +3922,16 @@
     "logout": "退出登录",
     "topbar.menu": "菜单",
 
+    // ---- trace
+    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
+    "trace.read": "读取", // SHORT
+    "trace.edit": "修改", // SHORT
+    "trace.write": "写入", // SHORT
+    "trace.bash": "运行", // SHORT
+    "trace.find": "查找", // SHORT
+    "trace.running": "运行中", // SHORT
+    "trace.steps": "{count, plural, other {# 步}}", // SHORT
+
     // ---- trash
     "trash.title": "回收站",
     "trash.close": "关闭",

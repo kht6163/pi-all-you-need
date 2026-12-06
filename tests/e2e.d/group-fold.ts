@@ -6,7 +6,7 @@
 // and a card in view stays where it was. The button shows the group whole (focus on its first step) and it stays whole
 // as the run grows; Find's lookup of an entry the folded group leaves out (findNode) shows that group whole first.
 import { expect } from "bun:test";
-import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** A state: run A (30 calls, a thinking before every fifth, done), a message, run B (`b` calls, the last running). */
 const STATE = (b: number) => `(() => {
@@ -41,6 +41,9 @@ export default [
       expect(r[1]).toEqual({ open: true, steps: 24, last: "t:b29", button: await tr(page, "toolGroup.earlier", { count: 12 }), shown: true });
 
       // scrolled up, no scroll anchoring: one more call drops the oldest drawn step, the card in view does not move
+      // (Stage 9.9d: a step is a 26 px Trace row, not a 38 px card: a lower window, so the steps after t:b14 pass the end)
+      await viewport(page, { width: 1024, height: 480, deviceScaleFactor: 1, mobile: false });
+      try {
       await page.eval(`(() => { const log = document.getElementById("log"); log.style.overflowAnchor = "none";
         const c = document.querySelector('#col [data-key="t:b14"]'); c.__mark = 1;
         log.scrollTop = log.scrollTop + c.getBoundingClientRect().top - log.getBoundingClientRect().top - 40;
@@ -66,6 +69,7 @@ export default [
       const found = await page.eval<any>(`(() => { const n = __piayn.findNode({ entryId: 101, type: "tool", n: 0 }); return n ? n.dataset.key : null; })()`);
       expect(found).toBe("t:a1");
       expect((await page.eval<any[]>(READ))[0]).toMatchObject({ steps: 36, button: null });
+      } finally { await viewport(page, null); }
       await page.eval(`document.getElementById("log").style.overflowAnchor = ""`);
       expect(page.errors).toEqual([]);
     },

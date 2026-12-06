@@ -3921,6 +3921,16 @@
     "logout": "ログアウト",
     "topbar.menu": "メニュー",
 
+    // ---- trace
+    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
+    "trace.read": "読んだ", // SHORT
+    "trace.edit": "編集", // SHORT
+    "trace.write": "作成", // SHORT
+    "trace.bash": "実行", // SHORT
+    "trace.find": "検索", // SHORT
+    "trace.running": "実行中", // SHORT
+    "trace.steps": "{count, plural, other {# ステップ}}", // SHORT
+
     // ---- trash
     "trash.title": "ゴミ箱",
     "trash.close": "閉じる",

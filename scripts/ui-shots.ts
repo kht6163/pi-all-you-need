@@ -105,6 +105,20 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.eval(`document.getElementById("meter").click()`);
     await p.until(`document.getElementById("aside").hidden`, "the overview closed", 5000);
   });
+  // (Stage 9.9d) a Trace: a made-up state drawn by the app's own render (nothing sent): thinking, an open group of steps, an answer with code
+  await step("trace", async () => {
+    await p.eval(`(() => { const T = (id, name, args, status, output, x) => ({ type: "tool", id, name, args, status, output, entryId: 900 + id.length, ...(x || {}) });
+      const items = [{ type: "user", text: "로그인 폼을 react-hook-form + zod로 바꾸고 테스트도 고쳐줘", entryId: 801 }, { type: "thinking", text: "폼 상태를 먼저 본다.", entryId: 802 },
+        T("r1", "read", { path: "src/login.tsx" }, "done", "…"), T("e1", "edit", { path: "src/login.tsx", oldText: "a\\nb\\nc", newText: "a\\nB\\nC\\nD" }, "done", "ok"),
+        T("w1", "write", { path: "src/schema.ts", content: "export const s = 1;\\nexport const t = 2;\\n" }, "done", "ok"), T("b1", "bash", { command: "bun test src/login" }, "error", "✗ LoginForm › 잘못된 이메일\\n✗ LoginForm › 제출 중"),
+        T("e2", "edit", { path: "src/login.test.tsx", oldText: "x", newText: "y" }, "done", "ok"), T("b2", "bash", { command: "bun test src/login" }, "done", "14 pass"),
+        { type: "assistant", text: "로그인 폼을 옮겼어요. 테스트 14개가 모두 통과해요.\\n\\n- 검증 규칙을 \`src/schema.ts\` 한 곳에\\n\\n\`\`\`ts\\nexport const loginSchema = z.object({ email: z.string() }); // 주석\\n\`\`\`", entryId: 820 },
+        T("b3", "bash", { command: "bun run lint" }, "running", "")];
+      __piayn.render({ ...__piayn.lastState, items, busy: false, live: null }); })()`);
+    await p.until(`!!document.querySelector("#col > .tool-group")`, "the group", 5000);
+    await p.eval(`(() => { const u = [...document.querySelectorAll("#col .msg-user")].pop(); const log = document.getElementById("log"); log.scrollTop += u.getBoundingClientRect().top - 80; })()`);
+    await shoot(p, "trace", made);
+  });
   await step("menu", async () => {
     await p.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
     await p.until(`[...document.querySelectorAll(".menu")].some((m) => !m.hidden && m.getClientRects().length)`, "a menu open", 5000);

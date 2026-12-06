@@ -3924,6 +3924,16 @@
     "logout": "Sign out",
     "topbar.menu": "Menu",
 
+    // ---- trace
+    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
+    "trace.read": "Read", // SHORT
+    "trace.edit": "Edited", // SHORT
+    "trace.write": "Wrote", // SHORT
+    "trace.bash": "Ran", // SHORT
+    "trace.find": "Searched", // SHORT
+    "trace.running": "running", // SHORT
+    "trace.steps": "{count, plural, one {# step} other {# steps}}", // SHORT
+
     // ---- trash
     "trash.title": "Trash",
     "trash.close": "Close",

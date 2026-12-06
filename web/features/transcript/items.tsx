@@ -28,6 +28,13 @@ import { fullTime, msgTime } from "../../lib/core-sessions.ts";
 import { CALL_STATUS, fmtDuration, groupCut, groupOpen, groupSummary, speedView, TOOL, toolHunks, toolOpen, toolSummary } from "../../lib/core-tools.ts";
 
 const PATH_TOOLS = new Set(["read", "write", "edit"]);
+/**
+ * (Stage 9.9d, D467) A Trace row's verb: what the step did, in one quiet word ("Read", "Edited", "Ran"); any other tool
+ * by its own name (lib toolSummary's verb). Searches (grep / find / ls) are "Searched".
+ */
+const TRACE_VERB: Record<string, string> = { read: "trace.read", edit: "trace.edit", write: "trace.write", bash: "trace.bash", grep: "trace.find", find: "trace.find", ls: "trace.find" };
+/** Tools whose target is a path or a command: set in mono (any other target is the tool's arguments, as text). */
+const MONO_TARGET = new Set(["read", "write", "edit", "bash", "grep", "find", "ls", "codemode"]);
 /** Rows of a script's calls the server keeps before the gap when it made over 256 calls (codemode.ts MAX_CALL_ROWS). */
 const CALL_ROWS_HEAD = 50;
 type ViewProps = { item: any; rowKey: string; rowRef: (n: HTMLElement | null) => void };
@@ -243,8 +250,9 @@ function ToolImages({ sid, item }: { sid: string | null; item: any }): ReactNode
   const ref = useAdopt<HTMLDivElement>(() => toolImages(document, sid, item), [sid, item.resultEntryId, item.images, loc]);
   return <div ref={ref} />;
 }
-function Target({ text, path }: { text: string; path?: string }): ReactNode {
+function Target({ text, path, plain }: { text: string; path?: string; plain?: boolean }): ReactNode {
   // a path opens the viewer (web/features/rich paths.ts: the log's click and Enter / Space)
+  if (plain) return <span className="target plain">{text}</span>;
   return path
     ? <code className="target" data-path={path} role="button" tabIndex={0} title={t("viewer.open", { path })}>{text}</code>
     : <code className="target">{text}</code>;
@@ -341,13 +349,19 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       {term()}
     </>;
   }
-  return <details ref={cb} className="tool" data-status={item.status} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
+  // (Stage 9.9d, D467) a Trace row, no card: the verb (quiet), the target (a path or a command in mono, else text), the
+  // result (the +/- counts, the lines read or calls made, failed / stopped in a word, running), the chevron only on hover
+  const verb = TRACE_VERB[item.name] ? t(TRACE_VERB[item.name]!) : sm.verb;
+  const target = item.name === "bash" ? sm.target.replace(/^\$ /, "") : sm.target;
+  const live = item.status === "running" || item.status === "pending";
+  return <details ref={cb} className={`tool tr${live ? " live" : ""}`} data-status={item.status} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
     <summary title={sm.target}>
-      <Icon name={sm.statusIcon} cls="st" /><Icon name={sm.icon} cls="ti" /><span className="verb">{sm.verb}</span><Target text={sm.target} path={path} />
-      {sm.chip ? <span className="chip">{sm.chip}</span> : null}
-      {sm.count ? <span className="count"><span className="add">+{sm.count.add}</span> <span className="del">−{sm.count.del}</span></span> : null}
-      {sm.badge ? <span className={`badge ${sm.tone === "danger" ? "st-fail" : "st-q"}`}>{sm.badge}</span> : null}
-      {/* images the tool returned (Stage 2.5m): counted on the summary, so a folded card says it has them */}
+      <span className="verb">{verb}</span><Target text={target} path={path} plain={!MONO_TARGET.has(item.name)} />
+      {sm.chip ? <span className="r">{sm.chip}</span> : null}
+      {sm.count && (sm.count.add || sm.count.del) ? <span className="r num count">{sm.count.add ? <span className="add">+{sm.count.add}</span> : null}{sm.count.add && sm.count.del ? " " : null}{sm.count.del ? <span className="del">−{sm.count.del}</span> : null}</span> : null}
+      {sm.badge ? <span className={`r badge ${sm.tone === "danger" ? "bad st-fail" : "st-q"}`}>{sm.badge}</span> : null}
+      {item.status === "running" ? <span className="r">{t("trace.running")}</span> : null}
+      {/* images the tool returned (Stage 2.5m): counted on the summary, so a folded row says it has them */}
       {item.images > 0 ? <span className="img-count"><Icon name="image" /><span>{t("tool.images", { count: item.images })}</span></span> : null}
       <Icon name="chevron" cls="chev" />
     </summary>
@@ -393,11 +407,13 @@ const GroupView: RowView = ({ item, rowKey, rowRef }) => {
     (sm2 ?? (ref.current?.firstElementChild as HTMLElement | null))?.focus({ preventScroll: true });
   };
   return <div ref={cb} className={`tool-group${open ? " open" : ""}`} data-key={rowKey} data-live={item.live ? "1" : ""}>
+    {/* (Stage 9.9d, D467) folded: one sentence and its step count; open: the steps under one 1px guide line */}
     <button type="button" className="tool-group-head" aria-expanded={open} title={sm.text} onClick={() => setGroupChoice(rowKey, !open)}>
-      <Icon name={item.live ? "loader" : "wrench"} cls="st" /><span className="tool-group-text">{sm.text}</span>
+      <Icon name="chevron" cls="chev" /><span className="tool-group-text">{sm.text}</span>
       {sm.failed ? <span className="badge st-fail">{t("toolGroup.failed", { count: sm.failed })}</span> : null}
       {sm.interrupted ? <span className="badge st-q">{t("toolGroup.interrupted", { count: sm.interrupted })}</span> : null}
-      <Icon name="chevron" cls="chev" />
+      {item.live ? <Icon name="loader" cls="st" /> : null}
+      <span className="tm">{t("trace.steps", { count: sm.tools })}</span>
     </button>
     <button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>{cut.hidden ? t("toolGroup.earlier", { count: cut.hidden }) : ""}</button>
     <div className="tool-group-body" ref={body} hidden={!open}>

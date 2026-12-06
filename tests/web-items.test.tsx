@@ -12,6 +12,7 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { cssValues } from "./helpers/css-rules.ts";
 
 const W = await webEnv();
 const { act, render } = W;
@@ -104,7 +105,7 @@ describe("folding cards", () => {
     const tool = (status: string) => ({ type: "tool", id: "a", name: "bash", args: { command: "ls" }, status, output: "out" });
     const d = draw([["t:a", tool("running")]]);
     const card = () => d.col.firstElementChild as HTMLDetailsElement;
-    expect([card().tagName, card().open, card().dataset.status, card().querySelector("summary .target")!.textContent, card().querySelector(".term")!.textContent]).toEqual(["DETAILS", true, "running", "$ ls", "out"]);
+    expect([card().tagName, card().open, card().dataset.status, card().querySelector("summary .target")!.textContent, card().querySelector(".term")!.textContent]).toEqual(["DETAILS", true, "running", "ls", "out"]); // (Stage 9.9d: the verb says it ran; no "$ ")
     d.again([["t:a", tool("done")]]);
     expect(card().open).toBe(false);
     // the reader opens it: kept when it changes again
@@ -119,6 +120,33 @@ describe("folding cards", () => {
     expect([(d2.col.firstElementChild as HTMLDetailsElement).open, card().open]).toEqual([false, true]);
     fold = false; stores().ui.setState({ foldActivity: fold });
     d.done(); d2.done();
+  });
+
+  test("a tool call is a row: verb, target, result — no .tool card", () => {
+    // (Stage 9.9d, D467; design 9.8 F17, sheet s4 Trace) a quiet verb, the target (a path or a command in mono, a
+    // tool's arguments as text), the result in a word; no status or tool icons; the chevron last
+    act(() => { stores().session.setState({ sid: "2" }); });
+    const d = draw([
+      ["t:e", { type: "tool", id: "e", name: "edit", args: { path: "src/a.ts", oldText: "a\nb", newText: "a\nc\nd" }, status: "done", output: "ok" }],
+      ["t:b", { type: "tool", id: "b", name: "bash", args: { command: "bun test" }, status: "error", output: "2 fail" }],
+      ["t:r", { type: "tool", id: "r", name: "bash", args: { command: "bun run lint" }, status: "running", output: "" }],
+      ["t:w", { type: "tool", id: "w", name: "web_search", args: { query: "zod" }, status: "done", output: "x" }],
+    ]);
+    const [e, b, r, w] = [...d.col.children] as HTMLElement[];
+    const row = (n: HTMLElement) => [...n.querySelector(":scope > summary")!.children].map((c) => `${c.tagName.toLowerCase()}.${[...c.classList].join(".")}:${c.textContent}`);
+    const tt = W.I18N.t;
+    expect([e!.className, row(e!)]).toEqual(["tool tr", [`span.verb:${tt("trace.edit")}`, "code.target:src/a.ts", "span.r.num.count:+2 −1", "svg.i.chev:"]]);
+    expect(row(b!)).toEqual([`span.verb:${tt("trace.bash")}`, "code.target:bun test", `span.r.badge.bad.st-fail:${tt("tool.badge.error")}`, "svg.i.chev:"]);
+    expect([r!.className, row(r!)]).toEqual(["tool tr live", [`span.verb:${tt("trace.bash")}`, "code.target:bun run lint", `span.r:${tt("trace.running")}`, "svg.i.chev:"]]);
+    expect(row(w!)).toEqual(["span.verb:web_search", 'span.target.plain:{"query":"zod"}', "svg.i.chev:"]);
+    // no card: the row has no frame, face or radius of its own; a failure is its word, not a red frame
+    for (const p of ["border", "border-width", "border-style", "background", "background-color", "border-radius", "box-shadow"]) expect([p, cssValues(null, ".tool", p)]).toEqual([p, []]);
+    expect(cssValues(null, ".tool summary .r.bad", "color")).toEqual(["var(--danger)"]);
+    // (review R98) reduced motion: every running spinner of the log stops (each running rule has its own override)
+    const RM = "(prefers-reduced-motion: reduce)";
+    const spins = (m: string | null) => [".tool[data-status=running] .st", ".tool-group[data-live=\"1\"] .tool-group-head .st", ".call[data-status=running] .cst"].map((s) => [s, cssValues(m, s, "animation").length ? cssValues(m, s, "animation") : cssValues(m, s.replace(/=(\w+)\]/, '="$1"]'), "animation")]);
+    expect(spins(RM).map(([s, v]) => [s, (v as string[]).at(-1)])).toEqual(spins(null).map(([s]) => [s, "none"]));
+    d.done();
   });
 
   test("a clipped output loads in full on its button (and by its __load, as find does); a path is marked for the viewer; toolCard parts after each draw", async () => {

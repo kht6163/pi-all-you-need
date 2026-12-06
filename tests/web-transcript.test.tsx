@@ -262,3 +262,28 @@ describe("the earlier pages (earlier.ts)", () => {
     log.remove();
   });
 });
+
+describe("a tool-call group as a Trace (Stage 9.9d, D467)", () => {
+  test("a group: one guide line, n steps folded", async () => {
+    // (design 9.8 F17, sheet s4 TraceGroup) folded: the chevron, its sentence and its step count; open: the steps as
+    // Trace rows indented under one 1px guide line (an inset shadow, not a side band)
+    const { itemView } = await import("../web/features/transcript/items.tsx");
+    const { cssValues } = await import("./helpers/css-rules.ts");
+    const col = document.createElement("div");
+    document.body.append(col);
+    const member = (i: number) => ({ type: "tool", id: `m${i}`, name: i ? "bash" : "read", args: i ? { command: `c${i}` } : { path: "a.ts" }, status: "done" });
+    const group = { type: "group", members: [0, 1, 2].map(member), memberKeys: ["t:m0", "t:m1", "t:m2"], live: false, recent: false };
+    const r = render(createElement(KeyedRows, { container: col, rows: rowsOf([["g:t:m0", group]]), views: itemView }), { container: document.createElement("div") });
+    const g = col.firstElementChild as HTMLElement;
+    const head = g.querySelector(".tool-group-head") as HTMLButtonElement;
+    const tt = W.I18N.t;
+    expect([g.className, [...head.children].map((c) => [...c.classList].join(".")), head.querySelector(".tm")!.textContent, (g.querySelector(".tool-group-body") as HTMLElement).hidden])
+      .toEqual(["tool-group", ["i.chev", "tool-group-text", "tm"], tt("trace.steps", { count: 3 }), true]);
+    act(() => { head.click(); });
+    expect([g.className, [...g.querySelectorAll(".tool-group-body > details.tool.tr")].length, g.querySelector(".tool-group-body .verb")!.textContent]).toEqual(["tool-group open", 3, tt("trace.read")]);
+    // one guide line: 1px inset, no border on the body
+    expect([cssValues(null, ".tool-group-body", "box-shadow"), cssValues(null, ".tool-group-body", "border-left"), cssValues(null, ".tool-group-body", "border-left-width")]).toEqual([["inset 1px 0 0 var(--border)"], [], []]);
+    r.unmount();
+    col.remove();
+  });
+});

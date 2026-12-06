@@ -287,9 +287,9 @@ export default [
         const host = await tr(page, "mcp.card.host", { server: NAME });
         expect(host).toContain(NAME);
         expect(await page.eval(`(() => { const n = ${tc}, s = n.querySelector("summary"), kids = [...s.children];
-          return [n.querySelector(".smc-tc").textContent, n.querySelector(".verb").textContent, n.querySelector(".ti use").getAttribute("href").replace(/^[^#]*/, ""),
+          return [n.querySelector(".smc-tc").textContent, n.querySelector(".verb").textContent, n.querySelector(":scope > summary .ti, :scope > summary .st"), // (Stage 9.9d: a Trace row, no icons)
             kids.indexOf(n.querySelector(".smc-tc")) === kids.indexOf(n.querySelector(".verb")) + 1, n.querySelector("pre.term").textContent.includes('tool="echo">\\ne2e\\n'),
-            document.querySelectorAll("#log .smc-tc").length]; })()`)).toEqual([host, "echo", "#i-server", true, true, 1]);
+            document.querySelectorAll("#log .smc-tc").length]; })()`)).toEqual([host, "echo", null, true, true, 1]);
         // (Stage 3.7r) the "· host" tail keeps its leading space on screen (a flex item's line-start space was collapsed:
         // "MCP · e2e· host"): the range over that space has a width
         expect(await page.eval(`(() => { const b = (${tc}).querySelector(".smc-tc-b"), r = document.createRange(); r.setStart(b.firstChild, 0); r.setEnd(b.firstChild, 1);

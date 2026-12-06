@@ -3945,6 +3945,16 @@
     "logout": "로그아웃",
     "topbar.menu": "메뉴",
 
+    // ---- trace
+    // (Stage 9.9d, D467) a Trace row's verb and result, a group's step count
+    "trace.read": "읽음", // SHORT
+    "trace.edit": "고침", // SHORT
+    "trace.write": "씀", // SHORT
+    "trace.bash": "실행", // SHORT
+    "trace.find": "찾음", // SHORT
+    "trace.running": "실행 중", // SHORT
+    "trace.steps": "{count, plural, other {#단계}}", // SHORT
+
     // ---- trash
     "trash.title": "휴지통",
     "trash.close": "닫기",
