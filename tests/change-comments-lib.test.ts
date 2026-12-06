@@ -4,7 +4,7 @@
 // No happy-dom. The UI: tests/web-change-comments.test.tsx; Chrome: tests/e2e.d/change-comments.ts.
 // Run: bun run t tests/change-comments-lib.test.ts
 import { describe, expect, test } from "bun:test";
-import { anchorComment, commentFence, commentsMessage, diffLinesOf, sortComments, visibleText, COMMENTS_MESSAGE_MAX, type CommentItem } from "../web/lib/change-comments.ts";
+import { anchorComment, commentFence, commentsMessage, diffLinesOf, sentQuote, sortComments, visibleText, COMMENTS_MESSAGE_MAX, type CommentItem } from "../web/lib/change-comments.ts";
 import { changeHunks } from "../web/lib/core-pane.ts";
 
 const item = (o: Partial<CommentItem>): CommentItem => ({ id: 1, path: "src/a.ts", side: "new", line: 2, quote: "two", text: "fix it", createdAt: 0, ...o });
@@ -33,6 +33,27 @@ describe("anchorComment", () => {
     // two equal lines: the nearer one; a tie: the earlier
     const twice = diffLinesOf(changeHunks("--- a/x\n+++ b/x\n@@ -1,0 +1,5 @@\n+x\n+y\n+z\n+y\n+w\n"));
     expect([anchorComment(item({ line: 5, quote: "y" }), twice), anchorComment(item({ line: 3, quote: "y" }), twice)]).toEqual([{ at: "moved", line: 4 }, { at: "moved", line: 2 }]);
+  });
+
+  test("(9.9g-3) a quote with ESC/bidi/zero-width is sent in its visible form and still anchors", () => {
+    // what the server refuses in a quote (SR2 S4): control characters but tab and CR, bidi and zero-width marks
+    const HIDDEN = /(?![\t\r])\p{Cc}|[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
+    const raw = "say \u001b[31mhi\u001b[0m\u202e\u200b\u2066x\u0085\u007f\tend";
+    const q = sentQuote(raw);
+    expect(q).toBe("say ␛[31mhi␛[0m⟨U+202E⟩⟨U+200B⟩⟨U+2066⟩x⟨U+0085⟩␡\tend");
+    expect(sentQuote("crlf\r")).toBe("crlf\r"); // tab and CR are a diff line's own
+    expect(HIDDEN.test(q)).toBe(false);
+    expect([sentQuote(q), sentQuote("plain `line`")]).toEqual([q, "plain `line`"]); // a visible form stays; a plain line is itself
+    // the server's 1000 code points: a longer (or longer once visible) line is cut, the same way each time
+    const long = sentQuote("\u202e".repeat(300));
+    expect([[...long].length, long.endsWith("…"), sentQuote("a".repeat(1000)), [...sentQuote("😀".repeat(1001))].length]).toEqual([1000, true, "a".repeat(1000), 1000]);
+    // the diff shows the raw line; the comment keeps the visible one: here, moved, and the message's line is the same
+    const hid = diffLinesOf(changeHunks(`--- a/x\n+++ b/x\n@@ -1,0 +1,3 @@\n+top\n+${raw}\n+bottom\n`));
+    expect(anchorComment(item({ line: 2, quote: q }), hid)).toEqual({ at: "here", line: 2 });
+    expect(anchorComment(item({ line: 30, quote: q }), hid)).toEqual({ at: "moved", line: 2 });
+    expect(anchorComment(item({ line: 1, quote: sentQuote(raw.repeat(80)) }), diffLinesOf(changeHunks(`--- a/x\n+++ b/x\n@@ -1,0 +1,1 @@\n+${raw.repeat(80)}\n`)))).toEqual({ at: "here", line: 1 });
+    // a comment kept before this change (its quote as the diff had it, no hidden characters) anchors as before
+    expect(anchorComment(item({ line: 1, quote: "top" }), hid)).toEqual({ at: "here", line: 1 });
   });
 });
 

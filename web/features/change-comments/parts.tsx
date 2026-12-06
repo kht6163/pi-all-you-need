@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, 
 import { createPortal } from "react-dom";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
-import { anchorComment, type Anchor, type CommentItem, type DiffLine } from "../../lib/change-comments.ts";
+import { anchorComment, sentQuote, type Anchor, type CommentItem, type DiffLine } from "../../lib/change-comments.ts";
 import { useFootPrimary, type DiffProps, type FootProps, type RowProps } from "../changes/slots.ts";
 import { addComment, anchors, clearSent, comments, deleteComment, editBox, editComment, ensureComments, openBox, sendComments, tooLong, unsentOf, type Spot } from "./store.ts";
 
@@ -123,7 +123,7 @@ export function DiffNotes({ sid, path, root, drawn }: DiffProps) {
     }
     if (rows[0]?.cell) rows[0].cell.tabIndex = 0;
     const at = (n: Element | null) => rows.findIndex((r) => r.cell === n);
-    const open = (r: Row) => openBox({ path: pathRef.current, side: r.side, line: r.line, quote: r.words });
+    const open = (r: Row) => openBox({ path: pathRef.current, side: r.side, line: r.line, quote: sentQuote(r.words) });
     const click = (e: MouseEvent) => { const i = at((e.target as Element).closest(".no")); if (i >= 0) { rows[i]!.cell!.focus(); open(rows[i]!); } };
     const key = (e: globalThis.KeyboardEvent) => {
       const i = at(e.target as Element);

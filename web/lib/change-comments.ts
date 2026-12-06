@@ -9,7 +9,10 @@
 // ordered by path, then line. The message is the person's own: no Markdown of theirs is rewritten. (SR2 S4) What the
 // server keeps unfiltered — control characters but tab and line ends, bidi and zero-width marks — goes into the message
 // as a visible sign (visibleText: ESC as ␛, U+202E as ⟨U+202E⟩), so a path, a line or a comment cannot hide or reorder
-// what the agent reads; the page shows them as text only (textContent).
+// what the agent reads; the page shows them as text only (textContent). (9.9g-3) The server refuses those characters in a
+// quote (400 bad_comment), so a comment is made with the line's visible form (sentQuote: visibleText, cut to the server's
+// 1000 code points) and anchorComment compares each drawn line through the same sentQuote — a plain line is itself, so
+// a comment kept before keeps anchoring.
 
 export type CommentItem = {
   id: number; path: string; from?: string; side: "new" | "old"; line: number; quote: string; text: string;
@@ -43,7 +46,7 @@ export function anchorComment(c: Pick<CommentItem, "side" | "line" | "quote">, l
   let best: number | undefined, far = Infinity;
   for (const l of lines) {
     const n = sideLine(l, c.side);
-    if (n === undefined || l.s !== c.quote) continue;
+    if (n === undefined || (l.s !== c.quote && sentQuote(l.s) !== c.quote)) continue;
     if (n === c.line) return { at: "here", line: n };
     const d = Math.abs(n - c.line);
     if (d <= ANCHOR_REACH && (d < far || (d === far && best !== undefined && n < best))) { best = n; far = d; }
@@ -61,6 +64,15 @@ export function visibleText(s: string): string {
     if (c === 0x7f) return "\u2421";
     return `⟨U+${c.toString(16).toUpperCase().padStart(4, "0")}⟩`;
   });
+}
+
+/** The server's quote limit (src/change-comments.ts COMMENT_QUOTE_MAX, code points). */
+export const COMMENT_QUOTE_MAX = 1000;
+/** A diff line as a comment keeps it (its quote): the visible form (visibleText; tab and CR kept, as the server takes them),
+ *  cut to COMMENT_QUOTE_MAX code points with "…" last. The same line gives the same quote each time; a quote is its own. */
+export function sentQuote(s: string): string {
+  const v = visibleText(s), cps = [...v];
+  return cps.length <= COMMENT_QUOTE_MAX ? v : `${cps.slice(0, COMMENT_QUOTE_MAX - 1).join("")}…`;
 }
 
 /** A code fence for `s`: backticks, one more than its longest run of them, at least three. */
@@ -96,5 +108,5 @@ export function commentsMessage(items: CommentItem[], anchors: Map<number, Ancho
 
 export function install(root: any): void {
   const api = root.PiaynLib;
-  Object.assign(api, { COMMENTS_MESSAGE_MAX, anchorComment, commentFence, commentsMessage, diffLinesOf, sortComments, visibleText });
+  Object.assign(api, { COMMENTS_MESSAGE_MAX, COMMENT_QUOTE_MAX, anchorComment, commentFence, commentsMessage, diffLinesOf, sentQuote, sortComments, visibleText });
 }

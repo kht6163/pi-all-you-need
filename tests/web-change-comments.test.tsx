@@ -41,7 +41,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 
 const LIST = { git: true, files: [{ path: "src/a.ts", status: "M", added: 2, removed: 1 }, { path: "b.txt", status: "M", added: 1, removed: 0 }], piOnly: [] };
-const DIFF = { diff: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,4 @@\n one\n-two\n+2\n+<b>three</b>\n four\n" };
+let DIFF = { diff: "diff --git a/src/a.ts b/src/a.ts\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,3 +1,4 @@\n one\n-two\n+2\n+<b>three</b>\n four\n" };
 type Req = [string, string, any];
 let reqs: Req[] = [];
 let items: any[] = [];
@@ -60,6 +60,8 @@ function server() {
     rev++;
     if (method === "DELETE") { items = items.filter((c) => c.id !== cid); return { ok: true, rev }; }
     if (cid !== undefined) { items = items.map((c) => (c.id === cid ? { ...c, text: body.text, editedAt: 2 } : c)); return { item: items.find((c) => c.id === cid), rev }; }
+    // the server's quote rule (SR2 S4): no control character but tab and CR, no bidi or zero-width mark
+    if (body.action === "add" && /(?![\t\r])\p{Cc}|[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u.test(body.quote)) { rev--; throw new Error("HTTP 400 bad_comment"); }
     if (body.action === "add") { const item = { id: next++, path: body.path, side: body.side, line: body.line, quote: body.quote, text: body.text, createdAt: 1 }; items.push(item); return { item, rev }; }
     if (body.action === "sent") { items = items.map((c) => (body.ids.includes(c.id) ? { ...c, sent: { at: 3, requestId: body.requestId } } : c)); return { rev, marked: body.ids.length }; }
     throw new Error("HTTP 400");
@@ -138,6 +140,23 @@ describe("line comments in the Changes tab", () => {
     ]);
     expect([notes(), document.querySelector(".cc-sent summary")!.textContent, (document.querySelector(".cc-sent") as HTMLDetailsElement).open]).toEqual([[], tt("comments.showSent", { count: 1 }), false]);
     expect(document.querySelector(".cc-sent .cc-edit")).toBeNull();
+    await act(async () => { closeChanges(); });
+  });
+
+  test("(9.9g-3) a line with ESC, bidi and zero-width marks: its quote is sent visible (no 400) and the comment stays under its line", async () => {
+    server();
+    DIFF = { diff: "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1,1 +1,2 @@\n x\n+say \u001b[31mhi\u202e\u200b\n" };
+    await act(async () => { openChanges(sid); });
+    await waitFor(() => expect(row("b.txt")).toBeTruthy());
+    await act(async () => { row("b.txt").click(); });
+    await waitFor(() => expect(cell("new", 2)).toBeTruthy());
+    await act(async () => { cell("new", 2).click(); });
+    await waitFor(() => expect(document.querySelector(".cc-box textarea")).not.toBeNull());
+    reqs = [];
+    await type("why ESC?");
+    await waitFor(() => expect(notes()).toEqual([["2", "why ESC?"]]));
+    expect(reqs.filter(([m]) => m === "POST")).toEqual([["POST", "/api/sessions/7/comments", { action: "add", path: "b.txt", side: "new", line: 2, quote: "say ␛[31mhi⟨U+202E⟩⟨U+200B⟩", text: "why ESC?" }]]);
+    expect(document.querySelector(".cc-stale")).toBeNull();
     await act(async () => { closeChanges(); });
   });
 });
