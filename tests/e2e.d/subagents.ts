@@ -26,6 +26,11 @@
 // Stage 5.8v (D321): the header pill and its list sheet became the area (a panel beside the chat on this wide page, no
 // layer): its rows (the same chips, the ⋯ menu at the row, the counts), a working row's progress line (no more on the
 // card), a row's link previews the child; the session menu's Subagents focuses the first row.
+// Stage 10.0x: the flaky "the overview's Agents group, its row focused" (10.0b2's merge: the focus left on the
+// overview's tab) was the app's: a first opening's commit drew #aside's panel and the group's row together, but the
+// panel unhid #aside (and focused its tab) in a passive effect; a frame between ran focusDrawn on the row of a still
+// hidden panel — its focus() did nothing and it stopped. The step forces that frame (forcedFrame); the panel now unhides
+// in a layout effect, and focusDrawn tries again until the row has the focus.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
 import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
@@ -37,6 +42,23 @@ import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../h
 // Stage 5.2c: the linked sessions' progress is pushed every 300 ms here (src/features/subagents.ts PROGRESS_MS 3 s).
 export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000", PIAYN_SUBAGENT_PROGRESS_MS: "300" };
 const OTHER = "stub-key/stub-key-model";
+/** (Stage 10.0x) A frame right after the commit that draws the overview's first Agents row, before React's passive
+ *  effects: the animation-frame callbacks waiting then (the app's focusDrawn among them) run in a MutationObserver's
+ *  microtask after that commit. The order a busy page gives at times (10.0b2's merge, load 5.5), here every time.
+ *  window.__saFrame: how many callbacks it ran, #aside's hidden then. */
+const forcedFrame = `() => {
+  const raf = window.requestAnimationFrame, queued = [], aside = document.getElementById("aside");
+  window.__saFrame = { forced: -1, hidden: null };
+  window.requestAnimationFrame = (f) => { queued.push(f); return raf.call(window, (t) => { const i = queued.indexOf(f); if (i >= 0) { queued.splice(i, 1); f(t); } }); };
+  const mo = new MutationObserver(() => {
+    if (!document.querySelector("#ov-agents #sa-rows a[href]")) return;
+    mo.disconnect();
+    window.requestAnimationFrame = raf;
+    window.__saFrame = { forced: queued.length, hidden: aside.hidden };
+    for (const f of queued.splice(0)) f(performance.now());
+  });
+  mo.observe(aside, { childList: true, subtree: true });
+}`;
 /** (Stage 5.8s) A card's Open (`open`: its expression), then the preview's Go to session: the child's session opens. */
 async function goChild(page: Page, open: string) {
   await page.eval(`${open}.click()`);
@@ -61,8 +83,10 @@ export default [
       // (Stage 10.0d, F26) no third column: the menu's Subagents opens the overview (no layer) on its Agents group, the
       // child's row focused
       expect(await page.eval(`[document.getElementById("lp"), document.getElementById("lp-line")]`)).toEqual([null, null]);
-      await page.eval(`__piayn.openSubagents()`);
-      await page.until(`document.querySelector("#ov-agents #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the overview's Agents group, its row focused").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([!!document.querySelector("#ov-agents"), !!document.querySelector("#ov"), document.getElementById("aside") && document.getElementById("aside").hidden, document.activeElement && document.activeElement.outerHTML.slice(0, 100), document.querySelector("#aside .ph-tab[aria-selected=true]") && document.querySelector("#aside .ph-tab[aria-selected=true]").id, __piayn.saChildren.length])`)}`); });
+      // (Stage 10.0x) with a frame forced between the commit that draws the row and React's passive effects (forcedFrame)
+      await page.eval(`(${forcedFrame})(); __piayn.openSubagents()`);
+      await page.until(`document.querySelector("#ov-agents #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the overview's Agents group, its row focused").catch(async (e) => { throw new Error(`${e.message}\nDBG ${await page.eval(`JSON.stringify([!!document.querySelector("#ov-agents"), !!document.querySelector("#ov"), document.getElementById("aside") && document.getElementById("aside").hidden, document.activeElement && document.activeElement.outerHTML.slice(0, 100), document.querySelector("#aside .ph-tab[aria-selected=true]") && document.querySelector("#aside .ph-tab[aria-selected=true]").id, __piayn.saChildren.length, window.__saFrame])`)}`); });
+      expect(await page.eval(`window.__saFrame.forced > 0`)).toBe(true); // the frame came while focusDrawn waited
       expect(await page.eval(`[document.querySelectorAll("#sa-rows .sa-row").length, document.querySelector("#sa-rows .sa-row-link").dataset.peek]`)).toEqual([1, child]);
       await goChild(page, `document.querySelector("#sa-rows .sa-row-link")`);
       await page.until(`location.hash === "#${child}" && !document.getElementById("sa-parent").hidden && !document.getElementById("ov-agents") && document.getElementById("col").textContent.includes("stub reply: hello sub")`, "the child's session, its parent line");

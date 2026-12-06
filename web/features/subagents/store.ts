@@ -60,7 +60,8 @@ function focusDrawn(was: Element | null = document.activeElement, tries = 120): 
   const now = document.activeElement;
   if (now !== was && !(now && now.closest("#aside"))) return;
   const a = document.querySelector<HTMLElement>("#ov-agents #sa-rows a[href]");
-  if (a) { a.focus(); return; }
+  a?.focus();
+  if (a && document.activeElement === a) return; // (Stage 10.0x) took it: a row in a hidden panel cannot, the next frame tries again
   if (tries > 0 && asideOpen() === "overview") requestAnimationFrame(() => focusDrawn(was, tries - 1));
 }
 /** The entries' "Subagents": the overview open on its Agents group, its first row focused; a phone's sheet. */

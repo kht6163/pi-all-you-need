@@ -1,5 +1,5 @@
 // #aside's body (Stage 9.8d, D459): a chunk of its own, fetched when a tab first opens (web/features/aside/index.ts).
-import { Suspense, useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
+import { Suspense, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import { useT } from "../../core/i18n.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { asideOpen, asideVersion, closeAside, openAside, subscribeAside, tabs } from "./aside.ts";
@@ -10,7 +10,10 @@ export default function AsidePanel({ host }: { host: HTMLElement }) {
   const t = useT();
   const cur = tabs.find((x) => x.name === asideOpen());
   const row = useRef<HTMLDivElement>(null);
-  useEffect(() => {
+  // (Stage 10.0x) in the commit that draws the panel, not after it: a first opening's commit (Panel's chunk fetched,
+  // React's Suspense retry) often brings the tab's body too, and its passive effects wait for a later task — an
+  // animation frame between found the body in a still hidden #aside (store.ts focusDrawn's focus() did nothing).
+  useLayoutEffect(() => {
     if (host.hidden !== !cur) host.hidden = !cur;
     if (cur && !host.contains(document.activeElement)) row.current?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }, [host, cur]);
