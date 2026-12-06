@@ -7,7 +7,8 @@
 // scenes is at least 44 px both ways — a session (p1: messages, a group of steps, a code block, a queued chip, the
 // composer, the one-row top bar), the home (p2: a question's card, the rows, the composer) and the open drawer. A
 // target's touch area counts its ::before / ::after when it is absolutely placed around it (the mock's check.ts
-// targets(44)); a link inside running text is not a target (WCAG 2.5.8's inline exception).
+// targets(44)); a link inside running text is not a target (WCAG 2.5.8's inline exception). The home's cards are 16 px
+// from the screen's edges (mock p2).
 import { expect } from "bun:test";
 import { freshSession, postFromPage, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
@@ -84,6 +85,8 @@ export default [
         await page.until(`document.documentElement.dataset.view === "empty" && !!document.querySelector('#home .hm-ask[data-for="${asker}"] .ask-card')`, "the home with its card", 15_000);
         await settle(page);
         found.p2 = await page.eval<string[]>(small(`document.getElementById("app")`));
+        // (mock p2) the home's cards 16 px from the screen's edges, as the log's column
+        found.edges = await page.eval<string[]>(`(() => { const r = document.querySelector('#home .hm-ask[data-for="${asker}"] .ask-card').getBoundingClientRect(); return [String(Math.round(r.left)), String(Math.round(innerWidth - r.right))]; })()`);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
@@ -100,7 +103,7 @@ export default [
         }
         await page.eval(`(() => { ${setValue("#text", "")} })()`);
       }
-      expect(found).toEqual({ "p1@0": [], "p1@1000000": [], drawer: [], p2: [] });
+      expect(found).toEqual({ "p1@0": [], "p1@1000000": [], drawer: [], p2: [], edges: ["16", "16"] });
       expect(page.errors).toEqual([]);
     },
   },

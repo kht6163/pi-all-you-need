@@ -18,7 +18,9 @@ html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) 
 .hm-row > .hm-dot{ grid-row:1; align-self:center; }
 .hm-t{ grid-column:2; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:500; font-size:var(--fs-lg); color:var(--fg); text-decoration:none; }
 .hm-t:hover{ text-decoration:underline; }
-@media (max-width: 599px){ .hm-t{ padding-block:10px; margin-block:-10px; } } /* (Stage 10.1a, D472, F7: 44 to the touch, the row as before) */
+/* (Stage 10.1a, D472) a phone: a row's title 44 to the touch, the row as before (F7); the cards 16 px from the edges, as
+   the log's column (F29, mock p2) */
+@media (max-width: 599px){ .hm-t{ padding-block:10px; margin-block:-10px; } html body .empty:has(> .hm-root){ padding-inline:var(--s-4); } }
 /* (Stage 10.1a, D472, F28; mock p2) a phone's one-row top bar over the home: no state word or dot (no session) */
 @media (max-width: 899px){ html[data-view=empty] .topbar:has(~ .empty > .hm-root) > .status-pill{ display:none; } }
 .hm-t:focus-visible{ outline:2px solid var(--ring); outline-offset:2px; border-radius:var(--r-xs); }

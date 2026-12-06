@@ -197,6 +197,13 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await p.eval(`new Promise((r) => setTimeout(r, 400))`);
     await shoot(p, "phone", made);
+    // (Stage 10.1a, D472) the drawer open on the phone
+    await p.eval(`document.getElementById("menu").click()`);
+    await p.until(`document.body.classList.contains("drawer-open") && !document.getElementById("sidebar").inert`, "the drawer", 5000);
+    await p.eval(`new Promise((r) => setTimeout(r, 400))`);
+    await shoot(p, "drawer-phone", made);
+    await p.key("Escape", "Escape", 27);
+    await p.until(`!document.body.classList.contains("drawer-open")`, "the drawer closed", 5000);
     await p.send("Emulation.setTouchEmulationEnabled", { enabled: false });
     await p.send("Emulation.setDeviceMetricsOverride", DESKTOP);
   });
