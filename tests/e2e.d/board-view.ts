@@ -4,7 +4,9 @@
 // the ended one in Done (or To review, were its folder's changes uncommitted); the sidebar is its filter (the list
 // and the view radios hidden; a project narrows the board, the head names it). A row's title previews the session
 // (data-peek, D320); the head's "Details" opens the Running now modal (kept, Q2) and Esc closes it; "List" brings the
-// list back. The busy run is stopped at the end.
+// list back. The busy run is stopped at the end. (Stage 10.1r, review R100 fix 2) the right panel open (the overview),
+// Board closes it: the board has the main place's whole width (it was 528 px at 1440 beside the 640 px Changes panel,
+// its columns cut a word a letter), and its head's Details is what a point on it hits.
 import { expect } from "bun:test";
 import { freshSession, layers, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
 
@@ -25,10 +27,22 @@ export default [
       busy = await freshSession(ctx);
       expect(await postFromPage(page, `/api/sessions/${busy}/messages`, { text: `STUB_BASH:sleep 30.${process.pid}` })).toBe(202);
       await page.until(`document.querySelector('#sessions .s-row[data-id="${busy}"]')`, "the busy session listed");
+      // the right panel open: the overview, from the bar's ⋯
+      await page.eval(`document.getElementById("top-more").click()`);
+      await page.until(`!document.getElementById("session-menu").hidden`, "the session menu");
+      await page.eval(`document.getElementById("session-menu").querySelector('[data-act="overview"]').click()`);
+      await page.until(`!!document.getElementById("ov") && !document.getElementById("aside").hidden`, "the overview open", 15000);
       // List chosen; Board shows the board, the sidebar its filter
       expect(await page.eval(`[document.getElementById("bv-list").getAttribute("aria-selected"), !!${BV}]`)).toEqual(["true", false]);
-      await page.eval(`document.getElementById("bv-board").click()`);
+      await page.eval(`(() => { const b = document.getElementById("bv-board"); b.focus(); b.click(); })()`);
       await page.until(`${BV} && ${col("running")} && ${col("running")}.querySelector('.bv-li[data-id="${busy}"]') && document.getElementById("bv-filter")`, "the board with the busy row", 15000);
+      // (R100 fix 2) the panel closed, the board as wide as the main place, Details not under anything, the focus kept
+      await page.until(`document.getElementById("aside").hidden`, "the panel closed");
+      expect(await page.eval(`(() => {
+        const v = ${BV}.getBoundingClientRect(), m = document.querySelector(".main").getBoundingClientRect(), d = document.getElementById("bv-more").getBoundingClientRect();
+        const hit = document.elementFromPoint(d.left + d.width / 2, d.top + d.height / 2);
+        return [Math.abs(v.width - m.width) <= 1, !!hit && !!hit.closest("#bv-more"), document.activeElement && document.activeElement.id];
+      })()`)).toEqual([true, true, "bv-board"]);
       const heads = await page.eval<string[]>(`[...document.querySelectorAll("#board-view .bv-h2")].map((h) => h.firstChild.textContent)`);
       expect(heads).toEqual([await tr(page, "board.col.needs"), await tr(page, "board.col.running"), await tr(page, "board.col.review"), await tr(page, "board.col.done")]);
       const look = await page.eval<any>(`(() => {

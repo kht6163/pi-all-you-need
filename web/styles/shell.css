@@ -32,6 +32,9 @@
    web/core/Shell.tsx useDock. A glass's ancestors (.main, .composer-wrap, .app) take no
    opacity, filter, mask, clip-path or will-change: they would be its backdrop root (tests/web-glass-frame.test.ts). */
 .topbar{ position:absolute; top:8px; left:8px; right:8px; z-index:5; display:flex; align-items:center; gap:var(--s-2); height:var(--top-h); padding:0 var(--s-2) 0 var(--s-4); border-radius:calc(var(--top-h) / 2); }
+/* (Stage 10.1r, review R100 fix 1) on a desktop the bar is a size container: what it shows when narrow (a right panel
+   open) is web/features/topbar/topbar.css's @container topbar */
+@media (min-width: 900px){ .topbar{ container:topbar / inline-size; } }
 .main > .find-bar{ position:absolute; z-index:4; top:calc(var(--dock-top, calc(var(--top-h) + 8px)) + 6px); left:var(--s-5); right:var(--s-5); max-width:var(--col); margin:0 auto; border:1px solid var(--border); border-radius:var(--r-md); box-shadow:var(--shadow-pop); }
 
 /* ---------- log ---------- */

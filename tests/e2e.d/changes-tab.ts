@@ -4,11 +4,14 @@
 // mark) shows, the focus is in #aside. A row opens its diff, whose lines carry their side and numbers (the places'
 // line decorator's hold); Revert on b.txt goes through #confirm (#cf-ok) and the list keeps a.txt; Esc closes the tab,
 // #aside hides and the focus goes back to the button. Its last step removes the project (rule 11). Old code: the modal
-// (#app inert, no #aside tab).
+// (#app inert, no #aside tab). (Stage 10.1r, review R100 fix 1) the tab open at 1280 and 1440, the bar narrow (352 and
+// 512 px): its ⋯, status and Changes stay in it, the status word one line, the bar not overflowing, the title some room
+// (what gives way: the project's name and the branch, then the meter's token words) — the session answered once, so
+// the meter shows its words. Old code: ⋯, the status and Changes past the bar's right end, "Idle" on two lines.
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 let made: { pid: string } | undefined;
 const H = (base: string) => ({ origin: base, "content-type": "application/json" });
@@ -37,6 +40,9 @@ export default [
       made = { pid };
       await page.eval(`(window.__ctId = undefined, __piayn.loadProjects().then(() => __piayn.newSession(${JSON.stringify(pid)})).then((id) => { window.__ctId = id || "none"; }), true)`);
       await page.until(`!!window.__ctId && __piayn.current === window.__ctId`, "a session in the repository open");
+      const sid = await page.eval<string>(`window.__ctId`);
+      expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "hello changes" })).toBe(202);
+      await page.until(`!__piayn.busy && !document.getElementById("meter").hidden && document.getElementById("meter-tokens").textContent !== ""`, "the answer, the meter with its words", 15000);
       await page.until(`!document.getElementById("changes-btn").hidden && document.getElementById("changes-count").textContent === "2"`, "the button with its count");
       await page.eval(`document.getElementById("changes-btn").focus(); document.getElementById("changes-btn").click()`);
       await page.until(`!document.getElementById("changes").hidden && !document.getElementById("aside").hidden && document.querySelectorAll("#aside #ch-body .ch-row").length === 2`, "the tab with its rows");
@@ -50,6 +56,24 @@ export default [
       })()`);
       expect(look).toEqual({ inert: false, tab: "true", focusIn: true, right: true, beside: true, composer: true, modal: 0, wide: true });
       expect(await page.eval(ROWS)).toEqual(["a.txt", "b.txt"]);
+      // (R100 fix 1) the bar beside the open panel keeps ⋯, the status and Changes in it
+      try {
+        for (const [width, height] of [[1280, 800], [1440, 900]] as const) {
+          await viewport(page, { width, height, deviceScaleFactor: 1, mobile: false });
+          await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
+          const bar = await page.eval<Record<string, unknown>>(`(() => {
+            const top = document.querySelector(".topbar"), b = top.getBoundingClientRect();
+            const inBar = (n) => { const r = n.getBoundingClientRect(); return r.width > 0 && r.left >= b.left - 1 && r.right <= b.right + 1; };
+            const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].filter((x) => x.width > 0).map((x) => Math.round(x.top))).size; };
+            return { width: ${width}, narrow: b.width < 600, more: inBar(document.getElementById("top-more")), status: inBar(document.querySelector(".status-pill")),
+              changes: inBar(document.getElementById("changes-btn")), ring: inBar(document.getElementById("meter")), over: top.scrollWidth - top.clientWidth,
+              statusLines: lines(document.getElementById("status")), title: document.getElementById("title-btn").getBoundingClientRect().width >= 40 };
+          })()`);
+          expect(bar).toEqual({ width, narrow: true, more: true, status: true, changes: true, ring: true, over: 0, statusLines: 1, title: true });
+        }
+      } finally {
+        await viewport(page, null);
+      }
       // a row: its diff, each line with its side and numbers, the number cells focusable by a click
       await page.eval(`[...document.querySelectorAll("#ch-body .ch-row")].find((b) => b.textContent.includes("a.txt")).click()`);
       await page.until(`document.querySelectorAll("#ch-body .diff .ln").length >= 4`, "a.txt's diff");

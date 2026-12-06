@@ -38,3 +38,10 @@
  .wt-pill[aria-busy=true] > .i{ animation:none; border-right-color:var(--fg-muted); }
 }
 .wt-branch{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+/* (Stage 10.1r, review R100 fix 1; mock d4) a desktop's bar beside an open right panel is narrow (352 px at 1280 beside
+   Changes): the status and ⋯ never give way (nor wrap a word: flex none), nor Changes (changes.css); first the title shortens (its ellipsis), below
+   640 the project's name and the branch go (the chip its square), below 560 the meter's token words (its ring and %
+   stay; the numbers are the overview's). The container is the bar from 900 px up (web/styles/shell.css) */
+@container topbar (min-width: 0){ .status-pill, #top-more{ flex:none; } }
+@container topbar (max-width: 639px){ .proj-chip-name, .wt-pill{ display:none; } }
+@container topbar (max-width: 559px){ .topbar .meter-tokens{ display:none; } }

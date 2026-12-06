@@ -14,6 +14,7 @@ import { createStore } from "zustand/vanilla";
 import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
+import { asideOpen, closeAside } from "../aside/aside.ts";
 
 /** How often Running now asks again while one works / otherwise; how long an answer may take before the next ask goes anyway. */
 export const RN_EVERY_MS = 5000, RN_IDLE_MS = 15000, RN_STALE_MS = 15000;
@@ -191,6 +192,13 @@ export const bvStore = createStore<BvState>(() => bvInitial());
 /** The board view shown (true) or the list (false). */
 export function showBoardView(on: boolean): void {
   if (bvStore.getState().on === on) return;
+  // (Stage 10.1r, review R100 fix 2) the board needs the main place's whole width: a right panel open (the open
+  // session's overview or Changes) closes, the focus staying where it is (the Board tab), not going back to the panel's opener
+  if (on && asideOpen() !== null) {
+    const at = document.activeElement;
+    closeAside();
+    if (at instanceof HTMLElement && at.isConnected && document.activeElement !== at) at.focus({ preventScroll: true });
+  }
   bvStore.setState({ on });
 }
 
