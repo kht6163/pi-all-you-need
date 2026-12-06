@@ -13,6 +13,15 @@ const WRAP = `document.getElementById("goal-chip")`;
 const GOAL = `document.getElementById("progress-chip-goal")`;
 const PROG = `document.getElementById("progress-chip-prog")`;
 const POP = `document.getElementById("progress-pop")`;
+// (Stage 9.9a, D464) the chip is hidden in the top bar: the overview's progress (or goal) row says it, its Details opens
+// the popover in the overview; the chip's own click (code) opens the overview on it
+const MORE = `(document.getElementById("ov-progress-more") || document.getElementById("ov-goal-more"))`;
+const OV_POP = `!!document.querySelector("#ov #progress-pop:not([hidden])")`;
+/** The overview open (the ring), its work row's Details there. */
+async function overview(page: any): Promise<void> {
+  await page.eval(`document.getElementById("ov") || document.getElementById("meter").click()`);
+  await page.until(`!!${MORE}`, "the overview's work row");
+}
 const ROW_MARK = (sid: string) => `document.querySelector('#sessions .s-row[data-id="${sid}"] .s-prog')`;
 
 export default [
@@ -25,17 +34,19 @@ export default [
       await submit(page, "Plan:\n- [x] a\n- [ ] b\n- [~] c");
       await page.until(`!__piayn.busy && !__piayn.sending && !${WRAP}.hidden && !${PROG}.hidden && ${GOAL}.hidden && ${ROW_MARK(sid)}`, "the chip and the row mark");
       expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
-      // (Stage 9.8f, D463) the progress part is one bar: its fill a third of the track, drawn
-      expect(await page.eval<number[]>(`["track", "fill"].map((k) => Math.round(document.querySelector("#progress-chip-prog .prog-bar-" + k).getBoundingClientRect().width))`)).toEqual([24, 8]);
+      // (Stage 9.8f, D463) the progress part is one bar: its fill a third of the track, drawn (Stage 9.9a: in the overview's row)
+      await page.until(`!document.getElementById("meter").hidden`, "the ring");
+      await overview(page);
+      expect(await page.eval<number[]>(`["track", "fill"].map((k) => Math.round(document.querySelector("#ov-progress .prog-bar-" + k).getBoundingClientRect().width))`)).toEqual([24, 8]);
       expect(await page.eval<string>(`document.getElementById("progress-chip-now").textContent`)).toBe(await tr(page, "progress.now", { step: "b" }));
       expect(await page.eval<string>(`${ROW_MARK(sid)}.textContent`)).toBe("1/3");
-      // the popover: three steps with their states, the focus on Hide; Esc closes it, the focus back on the chip
-      await page.eval(`${CHIP}.click()`);
-      await page.until(`!${POP}.hidden && document.activeElement === ${POP}.querySelector(".pp-hide")`, "the popover, Hide focused");
+      // the popover (in the overview): three steps with their states, the focus on Hide; Esc closes it, the focus back on Details
+      await page.eval(`(() => { const b = ${MORE}; b.focus(); b.click(); })()`);
+      await page.until(`${OV_POP} && document.activeElement === ${POP}.querySelector(".pp-hide")`, "the popover, Hide focused");
       expect(await page.eval<string[]>(`[...${POP}.querySelectorAll(".pp-step")].map((n) => n.dataset.state + ":" + n.querySelector(".pp-text").textContent)`)).toEqual(["done:a", "open:b", "blocked:c"]);
-      expect(await page.eval<string>(`${CHIP}.getAttribute("aria-expanded")`)).toBe("true");
+      expect(await page.eval<string[]>(`[${MORE}.getAttribute("aria-expanded"), ${CHIP}.getAttribute("aria-expanded")]`)).toEqual(["true", "true"]);
       await page.key("Escape", "Escape", 27);
-      await page.until(`${POP}.hidden && document.activeElement === ${CHIP} && ${layers(0)}`, "closed, the chip focused");
+      await page.until(`${POP}.hidden && document.activeElement === ${MORE} && ${layers(0)} && !!document.getElementById("ov")`, "closed, Details focused, the overview still open");
       // ko -> en: the chip's words follow; back to the language it had
       const was = await page.eval<string>(`PiaynI18n.locale()`);
       try {
@@ -46,11 +57,13 @@ export default [
       } finally {
         await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
       }
-      // Hide: the chip and the row mark go
-      await page.eval(`${CHIP}.click()`);
-      await page.until(`!${POP}.hidden`, "the popover again");
+      // Hide: the chip, the overview's row and the row mark go
+      await page.eval(`${MORE}.click()`);
+      await page.until(`${OV_POP}`, "the popover again");
       await page.eval(`${POP}.querySelector(".pp-hide").click()`);
-      await page.until(`${WRAP}.hidden && ${POP}.hidden && !${ROW_MARK(sid)}`, "hidden: no chip, no row mark");
+      await page.until(`${WRAP}.hidden && ${POP}.hidden && !${ROW_MARK(sid)} && !document.getElementById("ov-progress")`, "hidden: no chip, no row, no row mark");
+      await page.eval(`document.getElementById("meter").click()`);
+      await page.until(`!document.getElementById("ov")`, "the overview closed");
       expect(page.errors).toEqual([]);
     },
   },
@@ -66,11 +79,15 @@ export default [
         await page.until(`!__piayn.busy && !__piayn.sending && document.querySelector("#log .prog-call") && !${WRAP}.hidden`, "the card and the chip");
         expect(await page.eval<string>(`document.querySelector("#log .prog-call").textContent`)).toBe(`${await tr(page, "progress.card", { done: 1, total: 3 })} · ${await tr(page, "progress.now", { step: "fix" })}`);
         expect(await page.eval<string>(`document.getElementById("progress-chip-count").textContent`)).toBe("1/3");
-        await page.eval(`${CHIP}.click()`);
-        await page.until(`!${POP}.hidden`, "the popover");
+        await page.until(`!document.getElementById("meter").hidden`, "the ring");
+        await overview(page);
+        await page.eval(`${MORE}.click()`);
+        await page.until(`${OV_POP}`, "the popover");
         expect(await page.eval<string>(`${POP}.querySelector(".pp-src").textContent`)).toBe(await tr(page, "progress.fromTool"));
         await page.key("Escape", "Escape", 27);
         await page.until(`${POP}.hidden`, "closed");
+        await page.eval(`document.getElementById("meter").click()`);
+        await page.until(`!document.getElementById("ov")`, "the overview closed");
       } finally {
         expect(await postFromPage(page, "/api/extensions", { id: "progress", on: null })).toBe(200);
       }
@@ -86,9 +103,10 @@ export default [
       expect(await postFromPage(page, `/api/sessions/${sid}/goal`, { command: "true" })).toBe(200);
       await page.until(`!${WRAP}.hidden && ${PROG}.hidden && !${GOAL}.hidden && ${GOAL}.dataset.goal === "set"`, "the goal alone on the chip");
       expect(await page.eval<string>(`document.getElementById("goal-chip-text").textContent`)).toBe(await tr(page, "goal.chip", { command: "true" }));
-      // the popover: the command, Change... (focused) and Drop; Change... opens the goal editor with the command
+      // the popover: the command, Change... (focused) and Drop; Change... opens the goal editor with the command. (Stage
+      // 9.9a) No answer yet, so no ring: the chip's click (code) opens the overview on the popover, the goal row's Details
       await page.eval(`${CHIP}.click()`);
-      await page.until(`!${POP}.hidden && document.activeElement === ${POP}.querySelector(".pp-goal-change")`, "the popover, Change... focused");
+      await page.until(`${OV_POP} && document.activeElement === ${POP}.querySelector(".pp-goal-change") && !!document.getElementById("ov-goal-more")`, "the popover in the overview, Change... focused");
       expect(await page.eval<string[]>(`[${POP}.querySelector(".pp-goal-cmd").textContent, ...[...${POP}.querySelectorAll("button")].map((b) => b.dataset.pp)]`)).toEqual(["true", "goal-change", "goal-drop"]);
       await page.eval(`${POP}.querySelector(".pp-goal-change").click()`);
       await page.until(`${POP}.hidden && !document.getElementById("ctx-dialog").hidden`, "the goal editor");
@@ -102,14 +120,17 @@ export default [
       // Hide: the list goes; the end stays alone ("Goal met"); Hide again: the end goes (POST /goal {clear}), the chip too.
       // (Stage 6.2r) The popover closes once Hide's POST answers (progHide), which can come after the state push that
       // drew the end alone: a click on the chip before it closed the open popover (progOpen's second click)
-      await page.eval(`${CHIP}.click()`);
-      await page.until(`!${POP}.hidden`, "the popover");
+      await page.eval(`${MORE}.click()`);
+      await page.until(`${OV_POP}`, "the popover");
       await page.eval(`${POP}.querySelector(".pp-hide").click()`);
       await page.until(`${PROG}.hidden && !${WRAP}.hidden && ${GOAL}.dataset.goal === "met" && document.getElementById("goal-chip-text").textContent === ${JSON.stringify(await tr(page, "progress.goalMet"))} && ${POP}.hidden`, "the end alone, the popover closed");
-      await page.eval(`${CHIP}.click()`);
-      await page.until(`!${POP}.hidden && ${POP}.querySelector(".pp-hide")`, "the popover with Hide");
+      await page.eval(`${MORE}.click()`);
+      await page.until(`${OV_POP} && ${POP}.querySelector(".pp-hide")`, "the popover with Hide");
       await page.eval(`${POP}.querySelector(".pp-hide").click()`);
-      await page.until(`${WRAP}.hidden && ${POP}.hidden`, "no chip");
+      await page.until(`${WRAP}.hidden && ${POP}.hidden && !${MORE}`, "no chip, no work row");
+      await page.eval(`document.getElementById("aside-tab-overview").focus()`);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`!document.getElementById("ov")`, "the overview closed");
       expect(page.errors).toEqual([]);
     },
   },

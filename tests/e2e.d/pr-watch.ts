@@ -15,7 +15,8 @@ import { freshSession, layers, postFromPage, setValue, shown, submit, viewport, 
 /** The fragment server's gh: the fake (absolute path), a config folder that does not exist (a real gh would be signed out), short waits. */
 export const serverEnv = { PIAYN_GH: join(import.meta.dir, "..", "fixtures", "fake-gh"), PIAYN_PRWATCH_MS: "200", GH_CONFIG_DIR: "/nonexistent/piayn-e2e-gh" };
 
-const visible = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
+// (Stage 9.9a, D464) the pill is drawn but hidden in the top bar (the overview's PR watch row says it): shown = not hidden
+const visible = (id: string) => id === "prw-chip" ? `!document.getElementById("prw-chip").hidden` : `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 let made: { sid: string; pid: string } | undefined;
 
 export default [
@@ -50,7 +51,7 @@ export default [
       await submit(page, "/watch");
       await page.until(`${visible("prw-chip")} && document.getElementById("prw-chip").textContent.includes("PR #7")`, "the pill");
       await page.until(`document.getElementById("prw-chip").dataset.checks === "passed"`, "the first look");
-      // the pill opens the dialog: the PR's link (a new tab, no opener), its status
+      // the pill (hidden in the top bar; its click is code's) opens the dialog: the PR's link (a new tab, no opener), its status
       await page.eval(`document.getElementById("prw-chip").click()`);
       await page.until(`${visible("prw-dialog")} && !!document.querySelector("#prw-body .prw-link") && ${layers(1)}`, "the dialog");
       expect(await page.eval(`(() => { const a = document.querySelector("#prw-body .prw-link"); return [a.href, a.target, a.rel, document.querySelector("#prw-body .prw-status").dataset.status]; })()`))

@@ -14,9 +14,9 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const $ = (id: string) => document.getElementById(id)!;
 
 const page = { occasions: [] as string[], layers: [] as string[] };
-const App = (globalThis as any).PiaynLib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu", "launcher"]);
+const App = (globalThis as any).PiaynLib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu", "launcher", "toolCard"]);
 setPage({
-  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), overlay: () => {}, closeOverlays: (o: string) => { page.occasions.push(o); },
+  on: App.on, onSse: () => {}, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), overlay: () => {}, closeOverlays: (o: string) => { page.occasions.push(o); },
   backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: () => false },
   currentSession: () => "1", currentProjectId: () => "p1", lastState: () => null, branchPickable: () => true,
   notice: () => {}, syncInert: () => {}, focusBack: (n: HTMLElement | null) => n?.focus(),
@@ -31,12 +31,14 @@ const { cxp, closeCtxPanel } = await import("../web/features/ctx/panel.ts");
 const { changes } = await import("../web/features/changes/store.ts");
 const { chip: schedChip } = await import("../web/features/schedules/store.ts");
 const { memUi } = await import("../web/features/memory/calls.ts");
-document.body.innerHTML = `<div id="app"><header><button id="meter" class="meter" type="button" aria-expanded="false" hidden></button></header>
+document.body.innerHTML = `<div id="app"><header><span id="goal-chip" class="work-wrap" hidden></span><button id="meter" class="meter" type="button" aria-expanded="false" hidden></button></header>
   <div id="aside" class="aside" hidden></div><div id="cxp" hidden><div id="cxp-box" tabindex="-1"></div></div></div>`;
 await act(async () => { await import("../web/features/aside/index.ts"); await import("../web/features/overview/index.ts"); });
 await W.partsKept("aside", $("aside"));
 await act(async () => { await import("../web/features/ctx/index.ts"); });
 await W.partsKept("meter", $("meter"));
+await act(async () => { await import("../web/features/progress/index.ts"); });
+await W.partsKept("goal-chip", $("goal-chip"));
 
 const USAGE = { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, cost: 0.42, context: 76_000, contextWindow: 200_000, compactAt: 180_000, compactBackgroundAt: 150_000 };
 async function session(state: Record<string, unknown>, extra: Record<string, unknown> = {}) {
@@ -101,6 +103,37 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     await click($("ov-changes-review"));
     expect([changes.getState().open, changes.getState().sid]).toEqual([true, "1"]);
     await act(async () => { changes.setState({ open: false }); closeAside(); });
+  });
+
+  test("(OV2) the work's Details: the progress popover in the overview (the steps, Hide focused); Esc closes it, the focus back on Details", async () => {
+    await session({ usage: USAGE, progress: { done: 1, total: 2, now: "b", source: "answer", steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }] } });
+    await click($("meter"));
+    await W.waitFor(() => expect(document.getElementById("ov-progress-more")).not.toBeNull());
+    // the row's bar: a track and its fill (half)
+    expect([$("ov-progress").querySelectorAll(".prog-bar").length, $("ov-progress").querySelector(".prog-bar-fill")!.getAttribute("width")]).toEqual([1, "12"]);
+    const more = $("ov-progress-more");
+    more.focus();
+    await click(more);
+    await W.waitFor(() => expect(document.querySelector("#ov #progress-pop:not([hidden])")).not.toBeNull());
+    expect([more.getAttribute("aria-expanded"), texts("#progress-pop .pp-text"), document.activeElement === document.querySelector("#progress-pop .pp-hide")]).toEqual(["true", ["a", "b"], true]);
+    await act(async () => { fireEvent.keyDown($("progress-pop"), { key: "Escape" }); });
+    expect([$("progress-pop").hidden, more.getAttribute("aria-expanded"), document.activeElement === more]).toEqual([true, "false", true]);
+    await act(async () => { closeAside(); });
+  });
+
+  test("(OV2) the panel's tabs by their order: Overview (10) first, a tab with none after the ordered ones in the order they came", async () => {
+    const { asideTab } = await import("../web/features/aside/aside.ts");
+    const C = () => null;
+    try {
+      await act(async () => {
+        asideTab("zz-later", () => "z", async () => ({ default: C }));
+        asideTab("zz-mid", () => "m", async () => ({ default: C }), 20);
+        asideTab("zz-first", () => "f", async () => ({ default: C }), 5);
+      });
+      expect(tabs.map((x) => x.name)).toEqual(["zz-first", "overview", "zz-mid", "zz-later"]);
+    } finally {
+      for (const n of ["zz-later", "zz-mid", "zz-first"]) { const i = tabs.findIndex((x) => x.name === n); if (i >= 0) tabs.splice(i, 1); }
+    }
   });
 
   test("no session: one line, no rows", async () => {

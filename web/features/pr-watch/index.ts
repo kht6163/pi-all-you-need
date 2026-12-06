@@ -13,11 +13,14 @@ import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
-import { PrwChip, PrwSheet } from "./PrwSheet.tsx";
+import { PrwSheet } from "./PrwSheet.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
 import { closePrWatch, cur, openPrWatch, prwIsSub, resetPrWatch, syncPrWatch } from "./store.ts";
 
 part("layers", PrwSheet, { order: 100 });
-/** The pill, right before #sched-chip (first of the pills there). */
+/** The pill, right before #sched-chip (first of the pills there). (Stage 9.9a, D464) Hidden in the top bar — the overview's
+ *  PR watch row says it — so its code is a lazy chunk. */
+const PrwChip = lazyPart(() => import("./PrwChip.tsx").then((m) => m.PrwChip));
 hostPart("topbar.beforeSched", { tag: "button", id: "prw-chip", className: "pill prw-chip", type: "button", hidden: true, "aria-haspopup": "dialog" }, PrwChip, { order: 10, props: (el) => ({ el: el as HTMLButtonElement }) });
 
 if (page.has("on")) {

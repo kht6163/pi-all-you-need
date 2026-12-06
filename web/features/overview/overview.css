@@ -10,3 +10,7 @@
 .ov-acts{ display:flex; gap:2px; flex:none; align-self:center; }
 .ov-a{ font-size:var(--fs-sm); }
 .ov-none{ margin:var(--s-4) 0; color:var(--fg-muted); }
+/* (OV2) the progress row's bar beside its numbers; the work's popover (web/features/progress) drawn in the box under the
+   rows: in the flow of the panel, as wide as it */
+.ov-v > .prog-bar{ display:inline-block; margin-left:8px; vertical-align:middle; }
+.ov-work-pop .progress-pop{ position:static; width:auto; min-width:0; max-width:none; max-height:none; margin:6px 0 2px; }

@@ -8,6 +8,11 @@
 .title{ flex:1; min-width:0; margin:0; font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .status-pill{ display:inline-flex; align-items:center; gap:var(--s-2); font-size:13px; color:var(--fg-muted); padding:4px 10px; border:1px solid var(--border); border-radius:var(--r-full); }
 :root[data-view=empty] .status-pill .dot{ animation:none; background:var(--fg-subtle); }
+.status-time{ font-family:var(--font-mono); font-variant-numeric:tabular-nums; color:var(--fg); }
+/* (Stage 9.9a, D464, F4; mock d1) the bar: crumb, status, changes, ring; what these pills said is the overview's (the
+   right panel's first tab, web/features/overview). They stay in the frame, siblings of #mem-chip and #meter (the page and
+   the e2e find them there), drawn and hidden; #mem-chip shows while a memory waits (Q7) */
+.topbar > #instr-chip, .topbar > #goal-chip, .topbar > #spend-chip, .topbar > #prw-chip, .topbar > #ssh-chip, .topbar > #sched-chip{ display:none; }
 @media (max-width: 899px){
   .status-pill{ border:0; padding:4px 6px; } /* the token text is hidden (hide-mobile): bar + % only, numbers in the tooltip */
   .title{ font-size:15px; }

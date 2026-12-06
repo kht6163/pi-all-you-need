@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { useState } from "react";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
+import { cssFile } from "./helpers/source.ts";
+import { setClock } from "../web/core/tick.ts";
 
 const W = await webEnv();
 const { act, render } = W;
@@ -158,6 +160,38 @@ describe("Stage 8.7j: the top bar's data (web/core/topbar.ts) and parts (web/fea
     // the chip: the Projects view (the lists drawn again, the sidebar opened)
     act(() => { $("proj-chip").click(); });
     expect([p.calls.includes("render"), (LIST as any).get?.().view ?? g.__piaynPageStores.list.getState().view]).toEqual([true, "projects"]);
+  });
+});
+
+describe("Stage 9.9a (D464, F4; mock d1): the top bar made small", () => {
+  test("the bar holds crumb, status, changes, ring and ⋯ only (the pills hidden)", () => {
+    const st = document.createElement("style");
+    st.textContent = cssFile("features/topbar/topbar.css");
+    document.head.append(st);
+    try {
+      const gone = ["instr-chip", "goal-chip", "spend-chip", "prw-chip", "ssh-chip", "sched-chip"];
+      const kept = ["proj-chip-host", "title-host", "tb-pills", "mem-chip", "meter", "changes-btn", "design-btn", "status"];
+      // (as the frame has them: one parent's children — tests/e2e.test.ts finds #goal-chip #sched-chip #mem-chip #meter as siblings)
+      document.body.innerHTML = `<header class="topbar">${[...gone, ...kept].map((id) => `<span id="${id}"></span>`).join("")}</header>`;
+      const shown = (id: string) => getComputedStyle($(id)).display !== "none";
+      expect([gone.filter(shown), kept.filter((id) => !shown(id))]).toEqual([[], []]);
+    } finally { st.remove(); }
+  });
+
+  test("working: the status says for how long, m:ss from the session's clock (none when idle or without a clock)", () => {
+    const { bar } = pageOf();
+    render(<Bar />);
+    const t0 = 1_700_000_000_000;
+    try {
+      act(() => { setClock(() => t0); stores().session.setState({ liveNow: { start: t0 - 42_000 } } as never); bar.status("status.working", true); });
+      expect([$("status").textContent, $("status-time").hidden, $("status-time").textContent]).toEqual([tt("status.working"), false, "0:42"]);
+      act(() => { setClock(() => t0 + 3_600_000); });
+      expect($("status-time").textContent).toBe("1:00:42");
+      act(() => { bar.status("status.idle", false); });
+      expect($("status-time").hidden).toBe(true);
+      act(() => { bar.status("status.working", true); stores().session.setState({ liveNow: null } as never); });
+      expect($("status-time").hidden).toBe(true);
+    } finally { act(() => { setClock(null); }); }
   });
 });
 

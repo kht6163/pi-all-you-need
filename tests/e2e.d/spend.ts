@@ -189,7 +189,8 @@ export default [
           if (((await (await fetch(`${base}/api/sessions/${lim}/spend`)).json()) as any).used > 0) break;
           await Bun.sleep(20);
         }
-        const chip = `(() => { const b = document.getElementById("spend-chip"); return b && !b.hidden && b.getClientRects().length > 0 ? b.dataset.scope + ":" + b.dataset.level : ""; })()`;
+        // (Stage 9.9a, D464) the chip is drawn but hidden in the top bar (the overview's cost row): its state, not its box
+        const chip = `(() => { const b = document.getElementById("spend-chip"); return b && !b.hidden ? b.dataset.scope + ":" + b.dataset.level : ""; })()`;
         expect(await page.eval(chip)).toBe("");
         // the dialog: Set a tiny limit -> the chip is "over", the button is Raise with a value prefilled
         await submit(page, "/spend");
@@ -209,14 +210,19 @@ export default [
         // "/spend 2m" and "/spend off"; the chip opens the dialog
         await submit(page, "/spend 2m");
         await page.until(`${chip} === "session:ok" && document.getElementById("notice").textContent === PiaynI18n.t("spend.limit.saved", { limit: 2000000 })`, "/spend 2m");
-        await page.eval(`(() => { const b = document.getElementById("spend-chip"); b.focus(); b.click(); })()`); // (a real click focuses it)
-        await page.until(`${visible("spend-dialog")} && !!document.querySelector('#spd-body [data-ssp-key="dlg-none"]')`, "the chip opens the dialog");
+        // (Stage 9.9a) the overview's cost row: Limits opens the dialog; closed, the focus back on it
+        await page.eval(`document.getElementById("meter").click()`);
+        await page.until(`!!document.getElementById("ov-cost-limits")`, "the overview's cost row");
+        await page.eval(`(() => { const b = document.getElementById("ov-cost-limits"); b.focus(); b.click(); })()`); // (a real click focuses it)
+        await page.until(`${visible("spend-dialog")} && !!document.querySelector('#spd-body [data-ssp-key="dlg-none"]')`, "Limits opens the dialog");
         await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("spend-dialog").hidden && document.activeElement === document.getElementById("spend-chip")`, "closed, the focus on the chip");
-        // 390 px: the chip fits the header
+        await page.until(`document.getElementById("spend-dialog").hidden && document.activeElement === document.getElementById("ov-cost-limits")`, "closed, the focus on Limits");
+        await page.eval(`document.getElementById("meter").click()`);
+        await page.until(`!document.getElementById("ov")`, "the overview closed");
+        // 390 px: nothing wider than the screen
         await viewport(page, { width: 390, height: 800, deviceScaleFactor: 1, mobile: true });
         try {
-          await page.until(`document.getElementById("spend-chip").getBoundingClientRect().right <= 390 && document.documentElement.scrollWidth <= 390`, "the chip at 390 px");
+          await page.until(`innerWidth === 390 && document.documentElement.scrollWidth <= 390`, "390 px");
         } finally { await viewport(page, null); }
         await submit(page, "/spend off");
         await page.until(`${chip} === "" && document.getElementById("notice").textContent === PiaynI18n.t("spend.limit.removed")`, "/spend off");

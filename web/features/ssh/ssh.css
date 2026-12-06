@@ -77,9 +77,8 @@
 .ssh-ask-left{ margin:0; }
 .ssh-ask-err{ margin:0; overflow-wrap:anywhere; }
 
-/* elsewhere: the session header's host chip, the picker's remote group and path, a remote project row's mark */
-.ssh-chip{ display:inline-flex; align-items:center; gap:6px; max-width:200px; }
-.ssh-chip-text{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; unicode-bidi:isolate; }
+/* elsewhere (the header's host chip #ssh-chip is hidden in the top bar since Stage 9.9a, D464: the overview's "where"
+   row): the picker's remote group and path, a remote project row's mark */
 .pk-place .ssh-dot{ margin-left:auto; }
 .pk-crumb-host{ flex:none; padding:3px 0 3px 6px; font:600 13px/1.4 var(--font-mono); color:var(--fg); max-width:160px; overflow:hidden; text-overflow:ellipsis; }
 .proj-remote, .sp-remote{ flex:none; width:13px; height:13px; color:var(--fg-muted); }
@@ -94,7 +93,6 @@
   .ssh-add-btn{ height:44px; }
   .ssh-card-head .ssh-spacer{ display:none; }
   .ssh-status{ flex-basis:100%; }
-  .ssh-chip{ max-width:140px; }
 }
 @media (hover: none), (pointer: coarse){
   .ssh-card .btn-sm, .ssh-add .btn-sm, .ssh-actions .btn-sm{ height:44px; }

@@ -103,7 +103,9 @@ describe("Stage 8.3g: PR watch (React)", () => {
     const src = readdirSync(join(ROOT, "web/features/pr-watch")).map((f) => readFileSync(join(ROOT, "web/features/pr-watch", f), "utf8")).join("\n");
     for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", ".style.", "confirmDanger"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
     const css = cssSource();
-    for (const sel of [".prw-chip{", ".prw-chip[data-checks=failed]::after{", ".prw-panel{", ".tool.prw-card .prw-card-text{", ".prw-facts{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    for (const sel of [".prw-panel{", ".tool.prw-card .prw-card-text{", ".prw-facts{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    // (Stage 9.9a, D464) the pill is hidden in the top bar (the overview's PR watch row): its own rules went
+    expect([css.includes(".prw-chip{"), css.includes(".topbar > #prw-chip")]).toEqual([false, true]);
     // (the incoming sheet's button reaches the dialog by importing openPrWatch (Stage 8.9g); the card: web/features/transcript/more.tsx, Stage 8.6f)
   });
 

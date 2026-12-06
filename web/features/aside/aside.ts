@@ -1,6 +1,6 @@
 // The right panel #aside (Stage 9.8d, D459; design 9.8 §3b): a place in the frame (web/core/Shell.tsx, in #app after
 // .main) whose tabs the later waves register — the session's overview (9.9a), Changes (9.9b) — as Settings' panes are:
-//   asideTab("overview", () => t("overview.tab"), () => import("./OverviewBody.tsx"));   // a feature's index.ts
+//   asideTab("overview", () => t("overview.tab"), () => import("./OverviewBody.tsx"), 10);   // a feature's index.ts
 // A tab's body is its own chunk, fetched when it first shows. openAside(name) shows the panel on that tab (the focus
 // goes to its tab; Esc or the close button hides it and gives the focus back), closeAside() hides it. With no tab
 // registered or none open the panel draws nothing and #aside stays hidden.
@@ -19,16 +19,15 @@ const changed = () => { version++; for (const f of subs) f(); };
 export const subscribeAside = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
 
 /**
- * Registers tab `name` (its label, its body's lazy module: default export) at `order` (ascending in the tab row; an
- * equal order keeps registration order — Stage 9.9b: the overview 10, Changes 20, as mockup d4). A name registered
- * twice throws.
+ * Registers tab `name` (its label, its body's lazy module: default export) at `order`: ascending in the tab row, an
+ * equal order keeps registration order (Stage 9.9b: the overview 10, Changes 20, as mockups d4 and d5); (Stage 9.9a,
+ * D464) a tab with none comes after the ordered ones, in the order they were registered. A name registered twice throws.
  */
-export function asideTab(name: string, label: () => string, load: () => Promise<{ default: ComponentType<any> }>, order = 0): void {
+export function asideTab(name: string, label: () => string, load: () => Promise<{ default: ComponentType<any> }>, order?: number): void {
   if (tabs.some((x) => x.name === name)) throw new Error(`aside tab ${name} registered twice`);
   let got: Promise<{ default: ComponentType<any> }> | null = null;
-  let i = tabs.length;
-  while (i > 0 && tabs[i - 1]!.order > order) i--;
-  tabs.splice(i, 0, { name, label, Body: lazy(() => (got ??= chunk(load()))), order });
+  const o = order ?? Infinity, at = tabs.findIndex((x) => x.order > o);
+  tabs.splice(at < 0 ? tabs.length : at, 0, { name, label, Body: lazy(() => (got ??= chunk(load()))), order: o });
   changed();
 }
 

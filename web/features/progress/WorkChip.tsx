@@ -6,7 +6,11 @@
 // goal's part (Change… opens the goal editor, Drop, or Set a goal…). In flight its buttons are aria-disabled (the focus
 // stays). Esc, a click outside, the focus leaving it, Back and the page's overlay occasions close it. Drawn into its
 // wrapper #goal-chip (the header's pill, hidden without a list or a goal). Step names are the server's: text only.
+// (Stage 9.9a, D464) The chip is hidden in the top bar (web/features/topbar/topbar.css): the overview's progress / goal
+// row says it and its Details opens the popover, drawn into the overview's box (progUi.host, a portal) with the focus
+// back on that button (progUi.opener); a click on the chip (code, the e2e) opens the overview on it.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
@@ -16,6 +20,8 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { editGoal, postGoal } from "../plan/goal.ts";
 import { progUi } from "./store.ts";
+import { ProgBar, progState } from "./Bar.tsx";
+import { openAside } from "../aside/aside.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { progressOf, workChipOf, workGoalState } from "../../lib/progress.ts";
 
@@ -94,29 +100,20 @@ function Pop({ p, w, busy, run, close }: { p: any; w: any; busy: boolean; run: (
   );
 }
 
-/** (Stage 9.8f, D463) The progress part's one bar n/m: a track and its fill, widths as SVG attributes (no style). */
-function ProgBar({ done, total }: { done: number; total: number }): ReactNode {
-  const W = 24, fill = total > 0 ? Math.round((Math.min(done, total) / total) * W) : 0;
-  return (
-    <svg className="prog-bar" viewBox={`0 0 ${W} 4`} aria-hidden="true">
-      <rect className="prog-bar-track" width={W} height="4" rx="2" />
-      <rect className="prog-bar-fill" width={fill} height="4" rx="2" />
-    </svg>
-  );
-}
-
 export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
   const t = useT();
   const sid = useStore(stores().session, (s) => s.sid), state = useStore(stores().session, (s) => s.state);
-  const open = useStore(progUi, (s) => s.open);
+  const open = useStore(progUi, (s) => s.open), into = useStore(progUi, (s) => s.host);
   const [busy, setBusy] = useState(false);
   const chip = useRef<HTMLButtonElement>(null), pop = useRef<HTMLDivElement>(null);
   const p = sid ? progressOf(state) : null, w = sid ? workChipOf(state) : null;
   useLayoutEffect(() => { host.hidden = !w; }, [host, !w]);
   const close = (refocus: boolean) => {
     if (!progUi.getState().open) return;
-    progUi.setState({ open: false });
-    if (refocus && !host.hidden) chip.current?.focus();
+    const by = progUi.getState().opener;
+    progUi.setState({ open: false, opener: null });
+    if (!refocus) return;
+    if (by?.isConnected) by.focus(); else if (!host.hidden) chip.current?.focus();
   };
   if (open && !w) queueMicrotask(() => progUi.setState({ open: false }));
   useLayer(open && !!w, "progress-pop", () => close(false));
@@ -124,10 +121,10 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
   useEffect(() => {
     if (!open) return;
     pop.current?.querySelector<HTMLElement>("button")?.focus({ preventScroll: true });
-    const outside = (e: PointerEvent) => { const n = e.target as Node; if (!pop.current?.contains(n) && !chip.current?.contains(n)) close(false); };
+    const outside = (e: PointerEvent) => { const n = e.target as Node; if (!pop.current?.contains(n) && !chip.current?.contains(n) && !progUi.getState().opener?.contains(n)) close(false); };
     addEventListener("pointerdown", outside, true);
     return () => removeEventListener("pointerdown", outside, true);
-  }, [open]);
+  }, [open, into]);
   const run = (f: () => Promise<void>) => { if (busy) return; setBusy(true); void f().finally(() => setBusy(false)); };
   const labels: string[] = [];
   let count = "", now = "", g: string | null = null;
@@ -141,13 +138,20 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
     if (g) labels.push(`${t("progress.goalHead")}${w.goal ? ` ${w.goal.command}` : ""}: ${goalLine(w, t)}`);
   }
   const label = labels.join(" · ");
+  const box = (
+    <div ref={pop} id="progress-pop" className="menu progress-pop" role="dialog" hidden={!(open && w)} aria-label={w ? t(p ? "progress.title" : "progress.goalHead") : undefined}
+      onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); } }}
+      onBlur={(e) => { const to = e.relatedTarget as Node | null; if (!to || pop.current?.contains(to) || chip.current?.contains(to) || progUi.getState().opener?.contains(to)) return; close(false); }}>
+      {open && w ? <Pop p={p} w={w} busy={busy} run={run} close={close} /> : null}
+    </div>
+  );
   return (
     <>
       <button ref={chip} id="progress-chip" className="pill progress-chip" type="button" aria-haspopup="dialog" aria-expanded={open && !!w} aria-controls="progress-pop"
-        data-state={w && p ? (!p.now ? "done" : p.nowBlocked ? "blocked" : "open") : undefined} title={label} aria-label={label}
-        onClick={() => { if (open) { close(true); return; } if (!w) return; page.closeOverlays("open:menu"); progUi.setState({ open: true }); }}>
+        data-state={w && p ? progState(p) : undefined} title={label} aria-label={label}
+        onClick={() => { if (open) { close(true); return; } if (!w) return; page.closeOverlays("open:menu"); openAside("overview"); progUi.setState({ open: true }); }}>
         <span id="progress-chip-prog" className="progress-chip-prog" hidden={!(w && p)}>
-          <ProgBar done={w && p ? p.done : 0} total={w && p ? p.total : 0} /><span id="progress-chip-count" className="progress-chip-count">{count}</span>
+          <ProgBar done={w && p ? p.done : 0} total={w && p ? p.total : 0} state={w && p ? progState(p) : undefined} /><span id="progress-chip-count" className="progress-chip-count">{count}</span>
           <span id="progress-chip-now" className="progress-chip-now" hidden={!!(w && (w.goal || w.end))}>{now}</span>
         </span>
         <span id="progress-chip-goal" className="progress-chip-goal" hidden={!g} data-goal={g || undefined}>
@@ -155,11 +159,7 @@ export function WorkChip({ host }: { host: HTMLElement }): ReactNode {
           <span id="goal-chip-text" className="goal-chip-text">{w && g ? goalText(w, t) : ""}</span>
         </span>
       </button>
-      <div ref={pop} id="progress-pop" className="menu progress-pop" role="dialog" hidden={!(open && w)} aria-label={w ? t(p ? "progress.title" : "progress.goalHead") : undefined}
-        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(true); } }}
-        onBlur={(e) => { const to = e.relatedTarget as Node | null; if (!to || pop.current?.contains(to) || chip.current?.contains(to)) return; close(false); }}>
-        {open && w ? <Pop p={p} w={w} busy={busy} run={run} close={close} /> : null}
-      </div>
+      {into ? createPortal(box, into) : box}
     </>
   );
 }

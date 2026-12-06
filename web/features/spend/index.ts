@@ -21,14 +21,17 @@ import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import { spendStore, usage } from "./store.ts";
 import { closeSpendDialog, loadSpendSwitch, onSpendSwitch, openSpendDialog, spendClosed, spendCommand, spendFromExtList, spendOpened, syncSpend } from "./dialog.ts";
-import { SpendChip, UsageSheet } from "./UsageSheet.tsx";
+import { UsageSheet } from "./UsageSheet.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
 import { withCss } from "../../core/css.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
 
 settingsPane("spend", () => withCss("spend", import("./SpendPane.tsx")));
 part("layers", UsageSheet, { order: 140 });
-/** The chip, right after #goal-chip (before the pills before #sched-chip). */
+/** The chip, right after #goal-chip (before the pills before #sched-chip). (Stage 9.9a, D464) Hidden in the top bar — the
+ *  overview's cost row says the usage — so its code is a lazy chunk. */
+const SpendChip = lazyPart(() => import("./SpendChip.tsx").then((m) => m.SpendChip));
 hostPart("topbar.afterGoal", { tag: "button", id: "spend-chip", className: "pill spend-chip", type: "button", hidden: true, "aria-haspopup": "dialog" }, SpendChip, { props: (el) => ({ el: el as HTMLButtonElement }) });
 fill({ spendFromExtList });
 // window.__piayn.spendOn / spDlg (app.d/x-piayn-window.js; the e2e forgets the switch to see it read again)

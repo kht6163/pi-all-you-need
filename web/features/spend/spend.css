@@ -50,13 +50,8 @@ a.ssp-name:hover, a.ssp-name:focus-visible{ color:var(--fg); }
 .spd-kid{ display:flex; align-items:baseline; gap:var(--s-2); min-width:0; }
 .spd-body .ssp-actions{ justify-content:flex-end; margin-top:var(--s-2); }
 @media (max-width: 599px){ .spd-body{ padding-left:var(--s-3); padding-right:var(--s-3); } .ssp-cost{ min-width:3.5em; } .ssp-big-n{ font-size:24px; } }
-/* Token limits (Stage 3.4i): the header chip (amber from 80 %, red when reached), the limit lines and bars in the dialog
-   and in the tab's limits card, the limit fields. */
-.spend-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; font-variant-numeric:tabular-nums; }
-.spend-chip .i{ width:12px; height:12px; flex:none; }
-.spend-chip[data-level=warn]{ color:var(--fg-muted); border-color:var(--border-strong); }
-.spend-chip[data-level=over]{ color:var(--danger); border-color:var(--danger); }
-.spend-chip:hover, .spend-chip:focus-visible{ color:var(--fg); }
+/* Token limits (Stage 3.4i): the limit lines and bars in the dialog and in the tab's limits card, the limit fields. (The
+   header chip #spend-chip is hidden in the top bar since Stage 9.9a, D464: the overview's cost row; its rules went.) */
 .ssp-limits, .spd-limit{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
 .ssp-limits > .card-title{ margin:0; }
 .ssp-limits p, .spd-limit p{ margin:0; overflow-wrap:anywhere; }

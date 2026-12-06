@@ -9,13 +9,15 @@
 //     the focus comes back to it when the edit ends with the focus nowhere (app.js's title edit)
 //   Pills (#tb-pills): #archived-pill and #wt-pill, the branch pill: a button that opens the branch picker (Enter or
 //     Space too), its hint (#bp-hint) the menu's words
-//   Status (.status-pill itself): #status-dot (pulses while the agent works or compacts) and #status's word
+//   Status (.status-pill itself): #status-dot (pulses while the agent works or compacts), #status's word and (Stage 9.9a)
+//     while it works #status-time, for how long ("Running 0:42", mock d1)
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { pageTopbarOf } from "../../core/topbar.ts";
 import { page } from "../../core/page-ref.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { useNow } from "../../core/tick.ts";
 import { openBranchPicker } from "../branch/store.ts";
 import { showProject } from "./actions.ts";
 
@@ -70,10 +72,27 @@ export function Pills(): ReactNode {
   );
 }
 
+/** (Stage 9.9a, D464; mock d1 "Running 0:42") How long it has worked: m:ss, h:mm:ss past an hour. */
+export function clockText(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000)), p2 = (n: number) => String(n).padStart(2, "0");
+  return s < 3600 ? `${Math.floor(s / 60)}:${p2(s % 60)}` : `${Math.floor(s / 3600)}:${p2(Math.floor(s / 60) % 60)}:${p2(s % 60)}`;
+}
+/** The working clock beside the word: the session store's (liveNow, the server's start in local time), each second. */
+function Elapsed({ start }: { start: number }): ReactNode {
+  const now = useNow();
+  return <span id="status-time" className="status-time" aria-hidden="true">{clockText(now - start)}</span>;
+}
+
 export function Status(): ReactNode {
   const t = useT();
   const s = useStore(tb(), (x) => x.status);
-  return <><span id="status-dot" className={s.working ? "dot dot-busy" : "dot"} /><span id="status" className="hide-mobile">{t(s.key)}</span></>;
+  const start = useStore(stores().session, (x) => (x.liveNow && Number.isFinite(x.liveNow.start) ? (x.liveNow.start as number) : null));
+  return (
+    <>
+      <span id="status-dot" className={s.working ? "dot dot-busy" : "dot"} /><span id="status" className="hide-mobile">{t(s.key)}</span>
+      {s.working && start !== null ? <Elapsed start={start} /> : <span id="status-time" className="status-time" hidden />}
+    </>
+  );
 }
 
 /** The header's title as shown (the tab's title, a stand-in row): the page's top bar's, else what the store holds. */

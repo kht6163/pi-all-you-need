@@ -16,8 +16,8 @@
 .prog-bar{ display:block; flex:none; width:24px; height:4px; }
 .prog-bar-track{ fill:var(--active); }
 .prog-bar-fill{ fill:var(--fg-muted); }
-.progress-chip[data-state=done] .prog-bar-fill{ fill:var(--fg); }
-.progress-chip[data-state=blocked] .prog-bar-fill{ fill:var(--danger); }
+.prog-bar[data-state=done] .prog-bar-fill{ fill:var(--fg); }
+.prog-bar[data-state=blocked] .prog-bar-fill{ fill:var(--danger); }
 @media (forced-colors: active){ .prog-bar-track{ fill:GrayText; } .prog-bar-fill{ fill:CanvasText; } }
 .progress-chip-now{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
 .progress-chip-count + .progress-chip-now::before{ content:"\00B7"; margin-right:4px; color:var(--fg-subtle); }

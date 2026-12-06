@@ -2,7 +2,7 @@
 // line under it and at most two text buttons that call the feature's own opener. Drawn from the stores the top bar's
 // pills read (the session, the top bar, schedules, memory, usage, PR watch, SSH, Changes' counts) — nothing fetched
 // here. A lazy chunk (./index.ts), its rules in overview.css (withCss).
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { meterView } from "../../lib/core-models.ts";
@@ -16,8 +16,24 @@ import { openSpendDialog } from "../spend/dialog.ts";
 import { currentHost, openSshHost, sshUi } from "../ssh/model.ts";
 import { openBranchPicker, pickable } from "../branch/store.ts";
 import { changes, openChanges } from "../changes/store.ts";
+import { progUi } from "../progress/store.ts";
+import { ProgBar, progState } from "../progress/Bar.tsx";
+import { page } from "../../core/page-ref.ts";
 
-type Act = { id: string; label: string; run: () => void };
+/** (Stage 9.9a, OV2) The work's Details: the progress popover (web/features/progress WorkChip draws it into the box
+ *  below the rows while the overview shows), opened and closed from here; the focus comes back to the button. */
+function workMore(b: HTMLButtonElement): void {
+  if (progUi.getState().open) { progUi.setState({ open: false, opener: null }); b.focus(); return; }
+  page.closeOverlays("open:menu");
+  progUi.setState({ open: true, opener: b });
+}
+/** The box the popover is drawn into (gone with the overview: the popover closes). */
+function WorkPopBox(): ReactNode {
+  useEffect(() => () => { progUi.setState({ open: false, host: null, opener: null }); }, []);
+  return <div id="ov-work-pop" className="ov-work-pop" ref={(el) => { if (el && progUi.getState().host !== el) progUi.setState({ host: el }); }} />;
+}
+
+type Act = { id: string; label: string; run: (b: HTMLButtonElement) => void; expanded?: boolean };
 
 /** One row: its name, its value (and a small line), its buttons. `id`: the row's #ov-<id>, a button's #ov-<id>-<act>. */
 function Row({ id, name, value, sub, acts }: { id: string; name: string; value: ReactNode; sub?: string; acts?: Act[] }): ReactNode {
@@ -26,7 +42,8 @@ function Row({ id, name, value, sub, acts }: { id: string; name: string; value: 
       <span className="ov-k">{name}</span>
       <span className="ov-v">{value}{sub ? <small>{sub}</small> : null}</span>
       {acts && acts.length ? <span className="ov-acts">{acts.map((a) => (
-        <button key={a.id} id={`ov-${id}-${a.id}`} type="button" className="btn btn-sm ov-a" onClick={a.run}>{a.label}</button>
+        <button key={a.id} id={`ov-${id}-${a.id}`} type="button" className="btn btn-sm ov-a" aria-expanded={a.expanded === undefined ? undefined : a.expanded}
+          aria-haspopup={a.expanded === undefined ? undefined : "dialog"} onClick={(e) => a.run(e.currentTarget)}>{a.label}</button>
       ))}</span> : null}
     </div>
   );
@@ -52,6 +69,7 @@ export default function OverviewBody(): ReactNode {
   const ws = useStore(prw, (x) => x.ws);
   useStore(sshUi, (s) => s.rev);
   const changed = useStore(changes, (c) => (sid ? c.counts[sid] : undefined));
+  const popOpen = useStore(progUi, (s) => s.open);
   if (!sid) return <div className="ov"><p className="ov-none" id="ov-none">{t("overview.noSession")}</p></div>;
   const p = progressOf(state), w = workChipOf(state);
   const v = meterView(state ? state.usage : undefined);
@@ -61,10 +79,13 @@ export default function OverviewBody(): ReactNode {
     <div className="ov" id="ov">
       <Group id="now" head={t("overview.now")}>
         <Row id="doing" name={t("overview.doing")} value={t(status.key)} />
-        {p ? <Row id="progress" name={t("overview.progress")} value={t("progress.chip", { done: p.done, total: p.total })}
-          sub={p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone")} /> : null}
+        {p ? <Row id="progress" name={t("overview.progress")} value={<>{t("progress.chip", { done: p.done, total: p.total })}<ProgBar done={p.done} total={p.total} state={progState(p)} /></>}
+          sub={p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone")}
+          acts={[{ id: "more", label: t("overview.more"), run: workMore, expanded: popOpen }]} /> : null}
         {w && (w.goal || w.end) ? <Row id="goal" name={t("overview.goal")} value={w.goal ? <code>{w.goal.command}</code> : t(w.end?.event === "met" ? "progress.goalMet" : "progress.goalGaveUp")}
-          sub={w.goal ? t(w.goal.checking ? "progress.goalChecking" : "progress.goalState", { tries: w.goal.tries, max: w.goal.max }) : undefined} /> : null}
+          sub={w.goal ? t(w.goal.checking ? "progress.goalChecking" : "progress.goalState", { tries: w.goal.tries, max: w.goal.max }) : undefined}
+          acts={p ? undefined : [{ id: "more", label: t("overview.more"), run: workMore, expanded: popOpen }]} /> : null}
+        {w ? <WorkPopBox /> : null}
         <Row id="queue" name={t("overview.queue")} value={queued ? t("overview.queued", { count: queued }) : t("overview.none")} />
       </Group>
       <Group id="session" head={t("overview.session")}>

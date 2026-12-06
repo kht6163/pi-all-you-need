@@ -18,7 +18,7 @@ import { contribute } from "../../core/slots.ts";
 import { useStore } from "../../core/store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { bump, closeAsk, onAuth, onEvent, onStreamOpen, onSwitch, S, sshUi } from "./model.ts";
-import { Chip, PickerHosts, ProjNote } from "./Outside.tsx";
+import { PickerHosts, ProjNote } from "./Outside.tsx";
 import { withCss } from "../../core/css.ts";
 
 settingsPane("ssh", () => withCss("ssh", import("./SshPane.tsx")));
@@ -35,7 +35,9 @@ function Ask({ box }: { box: HTMLElement }) {
 const AskBox = () => createPortal(createElement(HostPart, { id: "ssh-ask", className: "confirm ssh-ask", hidden: true }), document.body);
 part("layers", AskBox, { order: 145 }); // (between spend 140 and subagents 150: where its box was appended, web/features/all-designs)
 part("ssh-ask", Ask, { props: (box) => ({ box }) });
-/** The chip, right before #sched-chip (after PR watch's). */
+/** The chip, right before #sched-chip (after PR watch's). (Stage 9.9a, D464) Hidden in the top bar — the overview's "where"
+ *  row says the host — so its code is a lazy chunk. */
+const Chip = lazyPart(() => import("./Chip.tsx").then((m) => m.Chip));
 hostPart("topbar.beforeSched", { tag: "button", id: "ssh-chip", className: "pill ssh-chip", type: "button", hidden: true }, Chip, { order: 20, props: (el) => ({ el: el as HTMLButtonElement }) });
 const chipShown = () => { const b = document.getElementById("ssh-chip"); return !!b && !b.hidden; };
 

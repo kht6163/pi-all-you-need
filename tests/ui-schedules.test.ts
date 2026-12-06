@@ -83,7 +83,8 @@ describe("scheduled messages in the page", () => {
     expect(itemsSource()).toContain('{item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}'); // (the log's user row: React, Stage 8.6e / 8.6l)
     // (the server's clock from the lists and an activity event: tests/web-page-sessions.test.ts "the server's clock")
     const own = cssFile("features/schedules/schedules.css");
-    for (const rule of [".sched-chip{", ".sched-mark{", ".sch-pnl{", ".sch-editing{", "@media (max-width: 599px){\n  .sch-board{ place-items:end stretch;"]) expect([rule, own.includes(rule)]).toEqual([rule, true]);
+    expect([own.includes(".sched-chip{"), css.includes(".topbar > #sched-chip")]).toEqual([false, true]); // (Stage 9.9a, D464: hidden in the top bar, the overview's row)
+    for (const rule of [".sched-mark{", ".sch-pnl{", ".sch-editing{", "@media (max-width: 599px){\n  .sch-board{ place-items:end stretch;"]) expect([rule, own.includes(rule)]).toEqual([rule, true]);
     expect(css).toContain(".sched-mark{");
     expect(css).toContain(".rn-paused{"); // (Stage 5.0l) Running now says paused
   });

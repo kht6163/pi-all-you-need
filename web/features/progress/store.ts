@@ -9,7 +9,9 @@ import { pageList } from "../../core/list.ts";
 import { stores } from "../../core/store.ts";
 import { applyProgress, progressOf } from "../../lib/progress.ts";
 
-export const progUi = createStore(() => ({ open: false }));
+/** The popover open or not; (Stage 9.9a, D464) where it is drawn — the overview's box for it while the overview shows
+ *  ([host], else beside the chip) — and the button that opened it there ([opener]: the focus goes back to it). */
+export const progUi = createStore<{ open: boolean; host?: HTMLElement | null; opener?: HTMLElement | null }>(() => ({ open: false }));
 
 /** The drawn rows of `ids` take their numbers as the rows hold them now (the list draws the rows whose session changed). */
 function progRows(ids: Set<string> | undefined): void {

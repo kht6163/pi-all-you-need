@@ -14,7 +14,9 @@ export function toggleOverview(): void {
   if (asideOpen() === "overview") closeAside(); else openAside("overview");
 }
 
-asideTab("overview", () => t("overview.tab"), () => withCss("overview", import("./Body.tsx")));
+// (OV2: the row's bar and the work's popover are progress's parts — their rules come with the work chip's chunk, drawn
+// from the start: web/features/progress/index.ts)
+asideTab("overview", () => t("overview.tab"), () => withCss("overview", import("./Body.tsx")), 10); // (the first tab, mock d5: Changes after 20)
 
 if (typeof document !== "undefined" && page.has("on")) {
   const meter = document.getElementById("meter");

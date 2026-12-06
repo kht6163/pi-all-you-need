@@ -172,7 +172,7 @@ export default [
       await page.until(`!!${head}`, "the remote project's header");
       expect(await page.eval(`[!!${head}.querySelector(".proj-remote"), ${head}.querySelector(".proj-path").textContent, ${head}.classList.contains("unavailable")]`)).toEqual([true, `${ALIAS}:~/e2e-remote-proj`, false]);
       // the session header's host chip: the host's name, the ready tone; its title says the state
-      await page.until(`${visible("#ssh-chip")} && document.querySelector("#ssh-chip .ssh-chip-text").textContent === ${JSON.stringify(ALIAS)} && document.getElementById("ssh-chip").dataset.tone === "ok"`, "the host chip");
+      await page.until(`!document.getElementById("ssh-chip").hidden && document.querySelector("#ssh-chip .ssh-chip-text").textContent === ${JSON.stringify(ALIAS)} && document.getElementById("ssh-chip").dataset.tone === "ok"`, "the host chip");
       expect(page.errors).toEqual([]);
     },
   },

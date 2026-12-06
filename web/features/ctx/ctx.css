@@ -32,13 +32,11 @@
 .cx-foot{ display:flex; justify-content:space-between; gap:var(--s-2); font-size:12px; color:var(--fg-muted); }
 .cx-msg{ color:var(--danger); text-align:right; overflow-wrap:anywhere; }
 .cx-count.over{ color:var(--danger); }
-.instr-chip{ cursor:pointer; }
 /* (the "done when" goal's header part is the work chip's since Stage 5.6i: web/features/progress/progress.css) */
 /* a list the #ctx-dialog's opener gives (Stage 2.5k; the scheduled messages had it until Stage 5.0m: web/features/schedules/schedules.css) */
 .cx-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); max-height:40vh; overflow-y:auto; }
 .cx-list[hidden]{ display:none; }
 .cx-list li{ display:flex; align-items:flex-start; gap:var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
-.instr-chip:hover, .instr-chip:focus-visible{ color:var(--fg); }
 /* ---- context panel (Stage 3.9i, D171; web/features/ctx, Stage 8.7e): the top-bar meter's detail. A popover under the top bar
    from 900 px; below (the header wraps) a bottom sheet over a scrim. The bars are SVG rects coloured by class. */
 .meter[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }

@@ -5,7 +5,9 @@
 import { expect } from "bun:test";
 import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
 
-const PARTS = ["proj-chip", "archived-pill", "wt-pill", "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn"];
+const PARTS = ["proj-chip", "archived-pill", "wt-pill", "instr-chip", "goal-chip", "sched-chip", "mem-chip", "meter", "changes-btn"];
+/** (Stage 9.9a, D464, F4; mock d1) shown or not, these pills stay out of the bar: the overview says them */
+const GONE = ["instr-chip", "goal-chip", "sched-chip"];
 /** What the header shows at the current width: the title's width, the first row's members, and every shown control hit
     at its centre (not covered, inside the screen), no horizontal overflow. */
 const MEASURE = `(() => {
@@ -15,7 +17,7 @@ const MEASURE = `(() => {
   const shown = [...bar.children].flatMap((e) => e.classList.contains("host-part") ? [...e.children] : [e]).filter((e) => !e.hidden && e.getClientRects().length && getComputedStyle(e).display !== "none");
   const bad = shown.filter((e) => { const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return r.width < 1 || r.left < 0 || r.right > innerWidth + 0.5 || !hit || !(e === hit || e.contains(hit)); }).map((e) => e.id || e.className);
-  return { title: Math.round(t.width), firstRow: [row("menu"), row("title-btn"), row("new-top")], belowTitle: row("wt-pill") > row("title-btn"),
+  return { gone: ${JSON.stringify(GONE)}.filter((id) => getComputedStyle(document.getElementById(id)).display !== "none"), title: Math.round(t.width), firstRow: [row("menu"), row("title-btn"), row("new-top")], belowTitle: row("wt-pill") > row("title-btn"),
     overflow: bar.scrollWidth > bar.clientWidth + 1, bad };
 })()`;
 
@@ -47,12 +49,13 @@ export default [
           await page.until(`innerWidth === ${width} && document.getElementById("sidebar").inert`, `${width} px, the phone layout`);
           // (Stage 3.8l: the parts are shown and measured in one evaluation: the new session's first state can land after
           // freshSession and draw its own title ("New session", ~46 px) and hidden flags over parts shown earlier)
-          const m = await page.eval<{ title: number; firstRow: number[]; belowTitle: boolean; overflow: boolean; bad: string[] }>(`(() => { ${SHOW}; return ${MEASURE}; })()`);
+          const m = await page.eval<{ gone: string[]; title: number; firstRow: number[]; belowTitle: boolean; overflow: boolean; bad: string[] }>(`(() => { ${SHOW}; return ${MEASURE}; })()`);
           expect(m.title).toBeGreaterThanOrEqual(min);
           expect(Math.max(...m.firstRow) - Math.min(...m.firstRow)).toBeLessThanOrEqual(2); // menu, title and + on one row
           expect(m.belowTitle).toBe(true);
           expect(m.overflow).toBe(false);
           expect(m.bad).toEqual([]);
+          expect(m.gone).toEqual([]);
         }
       } finally {
         await viewport(page, null);

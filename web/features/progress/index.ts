@@ -15,9 +15,12 @@ import { contribute } from "../../core/slots.ts";
 import { ProgCall, ProgMark } from "./Parts.tsx";
 import { onProgressActivity, progState, progUi } from "./store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
+import { withCss } from "../../core/css.ts";
 
 // (Stage 8.8g2, D432: lazy parts — the components' chunks, asked for at their first mount; registered here)
-const WorkChip = lazyPart(() => import("./WorkChip.tsx").then((m) => m.WorkChip));
+// (Stage 9.9a, D464) with its stylesheet: the chip, its popover and the bar are drawn by that chunk only (the chip is
+// hidden in the top bar, the popover shows in the overview), so their rules wait for it too (web/core/css.ts)
+const WorkChip = lazyPart(() => withCss("progress", import("./WorkChip.tsx")).then((m) => m.WorkChip));
 
 part("goal-chip", WorkChip);
 contribute("sessionRow", { order: 32, Component: ProgMark });
