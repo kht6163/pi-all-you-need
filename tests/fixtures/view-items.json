@@ -2315,6 +2315,54 @@
       "branch": "",
       "files": 0
      }
+    },
+    {
+     "id": 440,
+     "kind": "piayn.pr-create",
+     "data": {
+      "number": 12,
+      "url": "https://github.com/o/n/pull/12",
+      "repo": "o/n",
+      "head": "feat-x",
+      "base": "main",
+      "at": 1760000077000
+     },
+     "model": [
+      {
+       "role": "user",
+       "content": [
+        {
+         "type": "text",
+         "text": "[note] The user opened pull request #12 (https://github.com/o/n/pull/12) on o/n from feat-x into main."
+        }
+       ],
+       "timestamp": 1760000077000
+      }
+     ]
+    },
+    {
+     "id": 441,
+     "kind": "piayn.pr-create",
+     "data": {
+      "number": 3,
+      "url": "https://github.com/Acme/API/pull/3",
+      "repo": "acme/api",
+      "head": "piayn/4",
+      "base": "trunk",
+      "at": 1760000078000
+     }
+    },
+    {
+     "id": 442,
+     "kind": "piayn.pr-create",
+     "data": {
+      "number": 12,
+      "url": "https://evil.example/o/n/pull/12",
+      "repo": "o/n",
+      "head": "feat-x",
+      "base": "main",
+      "at": 1760000079000
+     }
     }
    ],
    "docs": {
@@ -3743,6 +3791,32 @@
     "text": "Undid commit 89abcde on piayn/4; its changes are staged again.",
     "entryId": 422,
     "at": 1760000076000
+   },
+   {
+    "type": "note",
+    "code": "pr_created",
+    "params": {
+     "number": 12,
+     "repo": "o/n",
+     "head": "feat-x",
+     "base": "main"
+    },
+    "text": "Opened pull request #12 on o/n (feat-x → main).",
+    "entryId": 440,
+    "at": 1760000077000
+   },
+   {
+    "type": "note",
+    "code": "pr_created",
+    "params": {
+     "number": 3,
+     "repo": "acme/api",
+     "head": "piayn/4",
+     "base": "trunk"
+    },
+    "text": "Opened pull request #3 on acme/api (piayn/4 → trunk).",
+    "entryId": 441,
+    "at": 1760000078000
    },
    {
     "type": "thinking",

@@ -2450,6 +2450,12 @@
     "err.prc_bot_command": "댓글에 봇 명령({trigger})이 있어요.",
     "err.prc_command": "댓글의 한 줄이 명령처럼 시작해요(/word).",
     "err.prc_image": "댓글에 이미지를 넣을 수 없어요.",
+    // ---- pr-create
+    // PR create (Stage 9.9f, D477-D478): the "pr-create" switch in Settings > Extensions and the transcript note of a made
+    // pull request (the Changes view's sheet and its errors come with the UI commit)
+    "ext.pr-create.title": "변경 탭에서 PR 만들기",
+    "ext.pr-create.desc": "piayn이 push한 브랜치로 github.com의 저장소 기본 브랜치에 PR을 변경 탭에서 만들 수 있어요. 제목·설명·브랜치를 보고 확인했을 때만 이 컴퓨터에 로그인된 gh로 만들어요. --auth off로 실행 중이면 이 서버에 닿는 누구나(tailnet의 다른 기기, 이 컴퓨터의 로컬 프로세스, 켜 둔 호스트 MCP 서버 포함) 당신의 GitHub 계정으로 PR을 만들 수 있어요. 끄면 PR을 만들지 않아요.",
+    "note.pr_created": "{repo}에 PR #{number}을(를) 열었어요({head} → {base}).",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

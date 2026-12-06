@@ -1690,6 +1690,7 @@ with its own default and warning).
 | `context-files` | on | puts the project's `AGENTS.md` / `CLAUDE.md` into the system prompt |
 | `memory` | on | project notes: the agent's `remember` tool only *proposes* a note; only notes you approve (under the call, or in settings > Memory) go into later sessions' prompts of that project |
 | `webhooks` | off | addresses other services POST to; each delivery becomes a session's next message |
+| `pr-create` | off | a pull request from a branch piayn pushed into the repository's default branch (`/pr`): made with `gh` only after you confirm its title, description and branches; with `--auth off` anyone who can reach the server can create one under your GitHub account |
 | `pr-watch` | off | watches a session's GitHub pull requests with a read-only `gh` |
 | `push` | off | server-side GitHub push dialog (`/push`, session menu): previews commits, diffstat and warnings from a quarantine repository and pushes from a server mirror |
 | `pr-comment` | off | the `pr_comment` tool: the agent proposes a comment on the session's PR; only a comment you approve in the confirmation dialog is posted with `gh` |
@@ -2132,6 +2133,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `GET` / `POST /api/sessions/:id/spend` `{limit: tokens \| null}` | the session's token and estimated-cost breakdown (its subagents included) and its per-session token limit |
 | `GET` / `POST /api/sessions/:id/team` | the session's team status (lead and members) and continuing after the 20-message personless relay cap |
 | `GET` / `POST /api/sessions/:id/watch` `{pr?}`, `DELETE /api/sessions/:id/watch[/:watchId]` | list, start or stop PR watches on the session's repository (up to 5 per session) |
+| `GET` / `POST /api/sessions/:id/pr` `{action: "preview", title?, body?, draft?} \| {action: "create", token, expect}` | (switch `pr-create`) the folder's branch and push record; preview a pull request of a pushed branch into the default branch (an open one is shown instead), or create it with the preview's token and 64-hex hash |
 | `GET` / `POST /api/sessions/:id/pr-comment` `{action: "post", id, expect} \| {action: "reject", id}` | list the session's PR comment proposals, post an approved proposal (`expect` = the proposal's 64-hex SHA-256), or reject one |
 | `GET` / `POST /api/sessions/:id/push` `{action: "preview" \| "push" \| "cancel", …}` | check whether push is enabled for the session, preview a branch push in a quarantine repository, push the previewed commit from the mirror, or cancel a preview |
 

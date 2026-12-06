@@ -2428,6 +2428,12 @@
     "err.prc_bot_command": "评论中含有机器人命令（{trigger}）。",
     "err.prc_command": "评论中有一行像命令一样开头（/word）。",
     "err.prc_image": "评论中不能包含图片。",
+    // ---- pr-create
+    // PR create (Stage 9.9f, D477-D478): the "pr-create" switch in Settings > Extensions and the transcript note of a made
+    // pull request (the Changes view's sheet and its errors come with the UI commit)
+    "ext.pr-create.title": "从更改视图创建拉取请求",
+    "ext.pr-create.desc": "可以在更改视图中，从 piayn 推送的分支向 github.com 仓库的默认分支创建拉取请求。只有在你查看标题、描述和分支并确认后，才会用这台机器上已登录的 gh 创建。使用 --auth off 运行时，任何能访问此服务器的人（tailnet 中的其他设备、这台机器上的本地进程、已启用的主机 MCP 服务器）都可以用你的 GitHub 账号创建拉取请求。关闭：不会创建拉取请求。",
+    "note.pr_created": "已在 {repo} 上打开拉取请求 #{number}（{head} → {base}）。",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

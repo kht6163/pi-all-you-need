@@ -244,6 +244,22 @@ describe("Stage 3.5a (a PR comment's body, src/github-write.ts)", () => {
     console.log(`3.5a comment body patterns, worst of ${inputs.length} 1e6-character inputs: ${worst.toFixed(1)}ms`);
     expect(slow).toEqual([]);
   }, 60_000);
+
+  test("(Stage 9.9f) checkPrTitle and checkPrBody at their read caps: well under 100 ms each", async () => {
+    const { checkPrBody, checkPrTitle } = await import("../src/github-write.ts");
+    const slow: string[] = [];
+    for (const [name, f] of [
+      ["title a+1022 blanks+a", () => checkPrTitle(`a${" ".repeat(1022)}a`)], ["title 1024 blanks", () => checkPrTitle(" ".repeat(1024))],
+      ["body (a + 80 blanks) to 64000", () => checkPrBody(("a" + " ".repeat(80) + "\n").repeat(780))], ["body [\\n to 64000", () => checkPrBody("[\n".repeat(32_000))],
+      ["body ok to + blanks", () => checkPrBody(("ok to" + " ".repeat(79)).repeat(760))],
+    ] as [string, () => unknown][]) {
+      const t = cpuNow();
+      f();
+      const ms = cpuNow() - t;
+      if (ms >= 100) slow.push(`${name}: ${ms.toFixed(0)}ms`);
+    }
+    expect(slow).toEqual([]);
+  });
 });
 
 describe("Stage 3.5d (push: names, GitHub's and git's answers, src/push.ts, src/git-host.ts)", () => {

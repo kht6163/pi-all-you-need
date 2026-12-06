@@ -18,7 +18,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowedGhArgs, createGhChecks, createGhRunner, ghArgs, GhError } from "../src/github.ts";
-import { allowedGhWriteArgs, checkCommentBody, createGhWriteRunner, GH_WRITE_IN_MAX, GH_WRITES_PER_HOUR, GhWriteError, ghWriteArgs, PRC_BOT_TRIGGERS, PRC_MAX_CHARS, PRC_MAX_LINES, type GhWrite } from "../src/github-write.ts";
+import { allowedGhWriteArgs, checkCommentBody, createGhWriteRunner, GH_WRITE_IN_MAX, GH_WRITES_PER_HOUR, GhWriteError, ghWriteArgs, ghWriteKind, PRC_BOT_TRIGGERS, PRC_MAX_CHARS, PRC_MAX_LINES, type GhWrite } from "../src/github-write.ts";
 import { registerSecret } from "../src/mask.ts";
 import { githubRunners, prWatchOptions } from "../src/features/pr-watch.ts";
 import { flat } from "../src/memory.ts";
@@ -426,5 +426,65 @@ describe("the PR lookup and the server's runners (Stage 3.5a: out of PR watch, s
       expect([typeof r.checks.check, typeof r.gh, prWatchOptions({ gh: r.gh }).gh === r.gh]).toEqual(["function", "function", true]);
       r.checks.check(); // (nothing holds what gh depends on)
     } finally { for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  });
+});
+
+// ---- (Stage 9.9f, D477) the second write argv: a pull request (src/pr-create.ts), its payload checked in the runner
+describe("the second write argv: a pull request (Stage 9.9f, D477)", () => {
+  const dir = join(tmp, "pulls");
+  const bin = join(dir, "bin"), cfg = join(dir, "ghcfg"), cwd = join(dir, "home", "data", "run", "gh");
+  for (const d of [bin, join(cfg, "fake")]) mkdirSync(d, { recursive: true });
+  const gh = join(bin, "gh");
+  copyFileSync(join(ROOT, "tests", "fixtures", "fake-gh"), gh);
+  chmodSync(gh, 0o755);
+  const env = { PATH: process.env.PATH ?? "/usr/bin:/bin", GH_CONFIG_DIR: cfg };
+  const records = (file: string): string[] => (existsSync(join(cfg, file)) ? readFileSync(join(cfg, file), "latin1").split(file === "gh.log" ? "\x1f" : "\x1e").filter(Boolean) : []);
+  const pull = (o: Record<string, unknown> = {}) => JSON.stringify({ title: "Fix the parser", head: "feat-x", base: "main", body: "What and why.", draft: false, ...o });
+
+  test("pullCreate argv: built, allowed, refused by the read allowlist; a comment payload on it refused and back", async () => {
+    const P = ghWriteArgs.pullCreate("acme/api");
+    expect(P).toEqual(["api", "--method", "POST", "repos/acme/api/pulls", "--input", "-"]);
+    expect(ghWriteArgs.pullCreate({ host: "github.com", repo: "acme/api" })).toEqual(P);
+    expect([ghWriteKind(P), allowedGhWriteArgs(P), allowedGhArgs(P)]).toEqual(["pullCreate", true, false]);
+    expect(ghWriteKind(ghWriteArgs.issueComment("acme/api", 7))).toBe("issueComment");
+    const refused = (f: () => unknown) => { try { f(); return "built"; } catch (e: any) { return e instanceof GhWriteError ? `${e.kind} ${e.sent}` : String(e); } };
+    expect([refused(() => ghWriteArgs.pullCreate({ host: "ghe.example.com", repo: "acme/api" })), refused(() => ghWriteArgs.pullCreate("acme/../x")), refused(() => ghWriteArgs.pullCreate("acme"))])
+      .toEqual(["failed no", "failed no", "failed no"]);
+    for (const a of [
+      ["api", "--method", "POST", "repos/o/n/pulls/", "--input", "-"], ["api", "--method", "POST", "repos/o/n/pulls?x=1", "--input", "-"],
+      ["api", "--method", "POST", "repos/o/n/pulls", "--input", "-", "-f", "draft=true"], ["api", "--method", "PATCH", "repos/o/n/pulls", "--input", "-"],
+      ["api", "--method", "POST", "repos/o/n/pulls/7/merge", "--input", "-"], ["api", "--hostname", "ghe.example.com", "--method", "POST", "repos/o/n/pulls", "--input", "-"],
+      ["api", "--method", "POST", "repos/ghe.example.com/o/n/pulls", "--input", "-"], ["pr", "create", "--repo", "o/n", "--body-file", "-"],
+    ]) expect([a.join(" "), ghWriteKind(a), allowedGhWriteArgs(a)]).toEqual([a.join(" "), false, false]);
+    const write = createGhWriteRunner({ path: gh, env, cwd });
+    const refusals = [
+      await outcome(write(P, body("a comment on the pulls argv"))),
+      await outcome(write(ghWriteArgs.issueComment("acme/api", 7), pull())),
+      await outcome(write(P, pull({ extra: 1 }))),
+      await outcome(write(P, JSON.stringify({ title: "x", head: "feat-x", base: "main", body: "" }))),
+      await outcome(write(P, pull({ head: "someone:feat-x" }))),
+      await outcome(write(P, pull({ head: "refs/heads/feat-x" }))),
+      await outcome(write(P, pull({ base: "-main" }))),
+      await outcome(write(P, pull({ head: "main" }))),
+      await outcome(write(P, pull({ draft: "false" }))),
+      await outcome(write(P, pull({ title: " Fix " }))),
+      await outcome(write(P, pull({ title: "" }))),
+      await outcome(write(P, pull({ title: "one\ntwo" }))),
+      await outcome(write(P, pull({ body: "thanks @octocat" }))),
+      await outcome(write(P, pull({ body: "@claude review" }))),
+      await outcome(write(P, pull({ body: "![x](https://e.example/a.png)" }))),
+      await outcome(write(P, pull({ body: "a\r\nb" }))),
+    ];
+    expect(refusals).toEqual(Array(16).fill("failed no"));
+    expect([records("gh.log"), records("gh.stdin")]).toEqual([[], []]);
+    // the payload as built: on stdin only; the fake's default answer names the PR on that head and base
+    const out = JSON.parse(await write(P, pull({ draft: true, body: "" })));
+    expect(out).toMatchObject({ number: 12, html_url: "https://github.com/acme/api/pull/12", draft: true, head: { ref: "feat-x" }, base: { ref: "main" } });
+    expect(records("gh.stdin")).toEqual([`pulls\0${pull({ draft: true, body: "" })}`]);
+    const [rec] = records("gh.log");
+    expect(rec!.split("\x1e")[0]!.split("\0").slice(5, -1)).toEqual(P);
+    expect(rec).not.toContain("Fix the parser");
+    // the comment argv still takes its own payload (and only it)
+    expect(await outcome(write(ghWriteArgs.issueComment("acme/api", 7), body("hello")))).toStartWith("ok ");
   });
 });

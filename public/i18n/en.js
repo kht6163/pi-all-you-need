@@ -2428,6 +2428,12 @@
     "err.prc_bot_command": "The comment holds a bot command ({trigger}).",
     "err.prc_command": "A line of the comment starts like a command (/word).",
     "err.prc_image": "A comment cannot hold an image.",
+    // ---- pr-create
+    // PR create (Stage 9.9f, D477-D478): the "pr-create" switch in Settings > Extensions and the transcript note of a made
+    // pull request (the Changes view's sheet and its errors come with the UI commit)
+    "ext.pr-create.title": "Pull requests from the Changes view",
+    "ext.pr-create.desc": "Lets you open a pull request on github.com from the Changes view for a branch piayn pushed, into the repository's default branch. The pull request is made with this machine's signed-in gh only after you look at its title, description and branches and confirm. With --auth off, anyone who can reach this server (tailnet peers, local processes on this machine, enabled host MCP servers) can create a pull request under your GitHub account. Off: no pull request is made.",
+    "note.pr_created": "Opened pull request #{number} on {repo} ({head} → {base}).",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

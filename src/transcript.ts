@@ -25,6 +25,7 @@ import { PR_REPORT_ENTRY_KIND, PR_WATCH_ENTRY_KIND, prUrlParts } from "./pr-watc
 import { progressCall, PROGRESS_TOOL } from "./progress.ts";
 import { PUSH_ENTRY_KIND, pushNote } from "./push.ts";
 import { COMMIT_ENTRY_KIND, commitNote } from "./commit.ts";
+import { PR_CREATE_ENTRY_KIND, prCreateNote } from "./pr-create.ts";
 import { TIME_GAP_ENTRY_KIND, timeGapOf } from "./time-gap.ts";
 import { SCHEDULE_ENTRY_KIND, SCHEDULED_PREFIX, scheduleNoteText, scheduleSkipText, SKIP_TEXT } from "./schedules.ts";
 import { context } from "./session-base.ts";
@@ -379,6 +380,16 @@ entryViews.register(COMMIT_ENTRY_KIND, {
     const n = commitNote(entry.data);
     if (!n) return;
     items.push({ type: "note", code: n.code, params: n.params, text: n.text, ...stamp(entry, entry.data) });
+  },
+});
+// A pull request the owner opened from the Changes view (Stage 9.9f, D478; src/pr-create.ts notePrCreate): a note; its
+// write entry also tells the model the number (a [note] message: no new turn). A refused or unknown create leaves none.
+entryViews.register(PR_CREATE_ENTRY_KIND, {
+  notes: ["pr_created"],
+  view: (entry, { items }) => {
+    const n = prCreateNote(entry.data);
+    if (!n) return;
+    items.push({ type: "note", code: "pr_created", params: n.params, text: n.text, ...stamp(entry, entry.data) });
   },
 });
 // The time-gap note (Stage 6.0t, D337; src/time-gap.ts): after a person's message in a session quiet for hours, its

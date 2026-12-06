@@ -299,6 +299,11 @@ export type Push = {
   preview(sid: string, o: { remote?: "origin" | "upstream"; token?: string; retype?: string }, ctx?: PushContext): Promise<Record<string, unknown>>;
   push(sid: string, o: { token: string; sha: string; acks?: string[]; retype?: string }, ctx?: PushContext): Promise<Record<string, unknown>>;
   cancel(sid: string, token: string): Promise<{ ok: true; cancelled: boolean }>;
+  /**
+   * (Stage 9.9f, D477) What piayn pushed of branch `branch` from project `pid`, as data/push.json records it (the
+   * target's repository, the commit, when), or undefined: a pull request is made only from a branch piayn pushed.
+   */
+  pushed(pid: string, branch: string): { repo: string; sha: string; at: number } | undefined;
   /** A removed project: its mirrors and its record go. */
   projectRemoved(pid: string): void;
   /** At start: data/push/tmp and data/push/home emptied; mirrors of unknown projects or of another target removed (never when the project list could not be read). */
@@ -903,7 +908,13 @@ export function createPush(d: PushDeps): Push {
     }
   };
 
-  return { request, preview, push, cancel, projectRemoved, sweep, stop: () => { clearInterval(timer); for (const p of previews.values()) p.ac.abort(new PushError(409, "push_expired", "stopped")); previews.clear(); } };
+  const pushed: Push["pushed"] = (pid, branch) => {
+    if (!isPid(pid) || !isPushBranch(branch)) return undefined;
+    const t = readStore(storeFile).projects[pid];
+    const b = t?.branches.find((x) => x.name === branch);
+    return t && b ? { repo: t.repo, sha: b.sha, at: b.at } : undefined;
+  };
+  return { request, preview, push, cancel, pushed, projectRemoved, sweep, stop: () => { clearInterval(timer); for (const p of previews.values()) p.ac.abort(new PushError(409, "push_expired", "stopped")); previews.clear(); } };
 }
 
 /** A pattern-shaped secret (sk-…, ghp_…, a JWT, a bearer header, a URL password): a warning to acknowledge. */

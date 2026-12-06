@@ -2427,6 +2427,12 @@
     "err.prc_bot_command": "コメントにボットコマンド({trigger})があります。",
     "err.prc_command": "コメントのある行がコマンドのように始まっています(/word)。",
     "err.prc_image": "コメントに画像は入れられません。",
+    // ---- pr-create
+    // PR create (Stage 9.9f, D477-D478): the "pr-create" switch in Settings > Extensions and the transcript note of a made
+    // pull request (the Changes view's sheet and its errors come with the UI commit)
+    "ext.pr-create.title": "変更タブからプルリクエスト",
+    "ext.pr-create.desc": "piayn が push したブランチから、github.com のリポジトリのデフォルトブランチへのプルリクエストを変更タブで作れます。タイトル・説明・ブランチを見て確認したときだけ、このマシンにログインしている gh で作ります。--auth off で動かしていると、このサーバーに届く誰でも(tailnet の他の機器、このマシンのローカルプロセス、有効なホスト MCP サーバー)あなたの GitHub アカウントでプルリクエストを作れます。オフ: プルリクエストは作りません。",
+    "note.pr_created": "{repo} にプルリクエスト #{number} を開きました({head} → {base})。",
     // ---- pr-watch
     // PR watch (Stage 3.3j): the header's #prw-chip, its dialog, /watch, the session menu and the launcher, the card of a
     // watch's message, its notes and errors; the "pr-watch" switch in Settings > Extensions

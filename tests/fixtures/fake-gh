@@ -9,6 +9,10 @@
 # {"id":901,"html_url":"https://github.com/O/N/pull/<n>#issuecomment-901"}; comment-<n>.sleep: sleep that many seconds
 # first). The write's stdin (the comment's JSON, never in its argv) is recorded in $GH_CONFIG_DIR/gh.stdin when that is a
 # folder: <n>, a NUL, the JSON, a 0x1e byte.
+# pull-<o>__<n> (Stage 9.9f: the write `api --method POST repos/O/N/pulls --input -`; its stdin recorded in gh.stdin as
+# `pulls`, a NUL, the JSON, a 0x1e byte; default {"number":12,"html_url":"https://github.com/O/N/pull/12","draft":<sent>,
+# "head":{"ref":<sent>,"sha":<$GH_CONFIG_DIR/fake/pull-sha or abc1234…>},"base":{"ref":<sent>}}; .fail: its content on stderr,
+# exit 1 (e.g. "HTTP 422"); .sleep: that many seconds first).
 # Enterprise hosts (Stage 3.4j): `api --hostname H ...` and `--repo H/o/n` are answered as on github.com, with addresses
 # on H (https://H/o/n/pull/N); `config get -h H user` answers the content of $GH_CONFIG_DIR/fake/host-H (gh's
 # "could not find key" on stderr, exit 1, when there is none: gh has no login for H).
@@ -94,6 +98,18 @@ if [ "$1" = api ] && [ "$2" = --method ] && [ "$3" = POST ] && [ "$5" = --input 
       else cat >/dev/null; fi
       if [ -f "$d/comment-$k.sleep" ]; then sleep "$(cat "$d/comment-$k.sleep")"; fi
       answer "comment-$k" "{\"id\":901,\"html_url\":\"https://$host/$r/pull/$k#issuecomment-901\"}" ;;
+    repos/*/*/pulls)
+      r="${4#repos/}"; r="${r%/pulls}"
+      in="$(cat)"
+      if [ -n "${GH_CONFIG_DIR:-}" ] && [ -d "$GH_CONFIG_DIR" ]; then printf 'pulls\0%s\036' "$in" >> "$GH_CONFIG_DIR/gh.stdin"; fi
+      if [ -f "$d/pull-${r//\//__}.sleep" ]; then sleep "$(cat "$d/pull-${r//\//__}.sleep")"; fi
+      # the default answer names the PR on the head and base sent (branch names push takes: no quote to escape)
+      hd="$(printf '%s' "$in" | grep -o '"head":"[^"]*"' | head -1 | cut -d'"' -f4)"
+      bs="$(printf '%s' "$in" | grep -o '"base":"[^"]*"' | head -1 | cut -d'"' -f4)"
+      dr="$(printf '%s' "$in" | grep -o '"draft":\(true\|false\)' | head -1 | cut -d: -f2)"
+      sha=abc1234def5678abc1234def5678abc1234def56
+      if [ -f "$d/pull-sha" ]; then sha="$(cat "$d/pull-sha")"; fi
+      answer "pull-${r//\//__}" "{\"number\":12,\"html_url\":\"https://$host/$r/pull/12\",\"draft\":${dr:-false},\"head\":{\"ref\":\"$hd\",\"sha\":\"$sha\"},\"base\":{\"ref\":\"$bs\"}}" ;;
   esac
 fi
 if [ "$1" = api ]; then

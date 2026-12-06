@@ -1,6 +1,9 @@
 /**
  * GitHub writes through the host's signed-in `gh` (Stage 3.5a, D115; the feature on it is Stage 3.5b's PR comment): ONE
  * write argv, a comment on a pull request the owner approved, run by its own runner. docs/sandbox-security.md §4c.
+ * Stage 9.9f (D477): a SECOND write argv, a pull request the owner approved (`ghWriteArgs.pullCreate`: `gh api --method
+ * POST repos/<o>/<n>/pulls --input -`, github.com only; src/pr-create.ts), on the same runner, budget and checks; the
+ * runner checks each argv kind's payload (`ghWriteKind`: a comment's `{body}`, a pull request's five keys, pullPayload).
  *
  * - One argv (`ghWriteArgs.issueComment`): `gh api --method POST repos/<o>/<n>/issues/<N>/comments --input -`, the body
  *   as JSON on stdin (never in the argv, `ps` or a log). github.com only: a reference with a host is refused, no
@@ -22,6 +25,7 @@
  */
 import { chmodSync, lstatSync, mkdirSync } from "node:fs";
 import { drain, ghEnv, GhError, ghErrorKind, isPrNumber, isRepo, PIPE_GRACE_MS, refHost, said, STDERR_MAX, ghChecksFor, type GhErrorKind, type GhRunnerOptions, type RepoRef } from "./github.ts";
+import { isPushBranch } from "./git-host.ts";
 import { checkSecrets, errLine, maskAll, maskClip, registerSecret } from "./mask.ts";
 import { INVISIBLE_CHARS } from "./memory.ts";
 import { RollingWindow } from "./rate.ts";
@@ -58,15 +62,28 @@ export const ghWriteArgs = {
   /** One comment on issue or pull request `n` of `r` (github.com), its JSON `{"body": …}` on stdin. */
   issueComment: (r: string | RepoRef, n: number): string[] =>
     ["api", "--method", "POST", `repos/${githubRepo(r)}/issues/${isPrNumber(n) ? n : bad("not a pull request number")}/comments`, "--input", "-"],
+  /** (Stage 9.9f, D477) One pull request on `r` (github.com), its JSON `{title, head, base, body, draft}` on stdin. */
+  pullCreate: (r: string | RepoRef): string[] => ["api", "--method", "POST", `repos/${githubRepo(r)}/pulls`, "--input", "-"],
 };
+export type GhWriteKind = "issueComment" | "pullCreate";
+/**
+ * Which argv ghWriteArgs builds `args` is exactly (rebuilt by that builder and compared), else false: the write runner's
+ * own check (nothing else ever runs) and which payload check applies.
+ */
+export function ghWriteKind(args: readonly string[]): GhWriteKind | false {
+  if (!Array.isArray(args) || args.length !== 6 || args.some((a) => typeof a !== "string" || a.length > 300 || a.includes("\0"))) return false;
+  let kind: GhWriteKind, built: string[];
+  try {
+    let m = /^repos\/([^/]+\/[^/]+)\/issues\/(\d{1,9})\/comments$/.exec(args[3]!);
+    if (m) { kind = "issueComment"; built = ghWriteArgs.issueComment(m[1]!, Number(m[2])); }
+    else if ((m = /^repos\/([^/]+\/[^/]+)\/pulls$/.exec(args[3]!))) { kind = "pullCreate"; built = ghWriteArgs.pullCreate(m[1]!); }
+    else return false;
+  } catch { return false; }
+  return built.every((x, i) => x === args[i]) ? kind : false;
+}
 /** Whether `args` is exactly an argv ghWriteArgs builds (the write runner's own check; nothing else ever runs). */
 export function allowedGhWriteArgs(args: readonly string[]): boolean {
-  if (!Array.isArray(args) || args.length !== 6 || args.some((a) => typeof a !== "string" || a.length > 300 || a.includes("\0"))) return false;
-  const m = /^repos\/([^/]+\/[^/]+)\/issues\/(\d{1,9})\/comments$/.exec(args[3]!);
-  if (!m) return false;
-  let built: string[];
-  try { built = ghWriteArgs.issueComment(m[1]!, Number(m[2])); } catch { return false; }
-  return built.every((x, i) => x === args[i]);
+  return ghWriteKind(args) !== false;
 }
 
 /**
@@ -81,6 +98,25 @@ function commentPayload(payload: unknown): boolean {
     if (!j || typeof j !== "object" || Array.isArray(j) || Object.keys(j).length !== 1 || typeof j.body !== "string") return false;
     const c = checkCommentBody(j.body);
     return c.ok && c.body === j.body;
+  } catch { return false; }
+}
+
+/**
+ * (Stage 9.9f, D477) Whether a payload is what a pull request's POST sends: a JSON object with exactly the keys title,
+ * head, base, body, draft; head and base branch names push takes (src/git-host.ts isPushBranch: no `owner:`, no `refs/`:
+ * a branch of the same repository), not the same; draft a boolean; a title and a body that pass checkPrTitle and
+ * checkPrBody as they are (as a comment's: a caller that skipped the checks, or sent text they would change, is refused).
+ */
+function pullPayload(payload: unknown): boolean {
+  if (typeof payload !== "string" || !payload.isWellFormed() || Buffer.byteLength(payload, "utf8") > GH_WRITE_IN_MAX) return false;
+  try {
+    const j = JSON.parse(payload);
+    if (!j || typeof j !== "object" || Array.isArray(j)) return false;
+    const keys = Object.keys(j).sort();
+    if (keys.join(",") !== "base,body,draft,head,title") return false;
+    if (!isPushBranch(j.head) || !isPushBranch(j.base) || j.head === j.base || typeof j.draft !== "boolean") return false;
+    const t = checkPrTitle(j.title), b = checkPrBody(j.body);
+    return t.ok && t.title === j.title && b.ok && b.body === j.body;
   } catch { return false; }
 }
 
@@ -102,11 +138,13 @@ export function createGhWriteRunner(o: GhRunnerOptions & { timeoutMs?: number })
     e instanceof GhWriteError ? e : e instanceof GhError ? new GhWriteError(e.kind, e.message, "no") : new GhWriteError("failed", String((e as any)?.message ?? e), "no");
 
   return async (args, payload) => {
-    if (!allowedGhWriteArgs(args)) throw new GhWriteError("failed", "refused: not an allowed gh call", "no");
+    const kind = ghWriteKind(args);
+    if (!kind) throw new GhWriteError("failed", "refused: not an allowed gh call", "no");
     // before the budget and any spawn: gh's file and config (the server's checks)
     try { check(); } catch (e) { throw no(e); }
     if (!o.path) throw new GhWriteError("missing", "gh is not installed for the server (or PIAYN_GH is not an executable file)", "no");
-    if (!commentPayload(payload)) throw new GhWriteError("failed", `refused: the payload must be {"body": text}, at most ${GH_WRITE_IN_MAX} bytes, a body that passes the comment checks`, "no");
+    if (kind === "issueComment" && !commentPayload(payload)) throw new GhWriteError("failed", `refused: the payload must be {"body": text}, at most ${GH_WRITE_IN_MAX} bytes, a body that passes the comment checks`, "no");
+    if (kind === "pullCreate" && !pullPayload(payload)) throw new GhWriteError("failed", `refused: the payload must be {title, head, base, body, draft}, at most ${GH_WRITE_IN_MAX} bytes, a title and a body that pass the pull request checks`, "no");
     const t = now();
     if (calls.full(t)) throw new GhWriteError("budget", `waiting: at most ${perHour} GitHub writes an hour`, "no");
     calls.add(t);
@@ -392,4 +430,71 @@ export function commentBodyRefusal(body: string): CommentRefusal | undefined {
     return refusal("prc_mention_other", `the comment mentions @${name}: write the name without @ (mentions are not posted, in code either)`, { name });
   }
   return undefined;
+}
+
+// ---- what a pull request may say (Stage 9.9f, D477; user decision 4 of 2026-12-06: the body as a PR comment)
+/** A pull request's title in code points at most (one line). */
+export const PR_TITLE_MAX = 256;
+/** A pull request's body in code points and lines at most. */
+export const PR_BODY_MAX_CHARS = 16_000;
+export const PR_BODY_MAX_LINES = 400;
+/** UTF-16 units read at most (refused before any scan). */
+const PR_BODY_UNITS = 64_000, PR_TITLE_UNITS = 1024;
+
+export type PrTitleChecked = { ok: true; title: string };
+export type PrBodyChecked = { ok: true; body: string } & Pick<CommentChecked, "warnings" | "counts">;
+
+/**
+ * What a pull request's title may be: one line of 1-256 code points once its leading and trailing plain spaces are
+ * dropped (the one change made: the payload must then be that title), no control character (a tab, a line break), no
+ * character nobody sees or space other than U+0020 (pr_title_hidden {cp}), no secret or anything the display mask would
+ * change. Codes pr_title_empty / pr_title_too_long {max} / pr_title_bad / pr_title_hidden {cp} / pr_title_secret /
+ * pr_title_secret_like. (The title is the owner's, typed in the sheet; its first value may be the agent's commit subject.)
+ */
+export function checkPrTitle(raw: unknown): PrTitleChecked | CommentRefusal {
+  if (typeof raw !== "string") return refusal("pr_title_bad", "the title must be text");
+  if (raw.length > PR_TITLE_UNITS) return refusal("pr_title_too_long", `a pull request's title is ${PR_TITLE_MAX} characters at most`, { max: PR_TITLE_MAX });
+  const title = raw.replace(/^ +| +$/g, "");
+  if (!title) return refusal("pr_title_empty", "the title is empty");
+  if (/\p{Cc}/u.test(title)) return refusal("pr_title_bad", "the title is one line without control characters (a tab, a line break)");
+  const hidden = PRC_INVISIBLE.exec(title);
+  if (hidden) {
+    const cp = `U+${hidden[0].codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}`;
+    return refusal("pr_title_hidden", `the title holds a character nobody sees or a space other than a plain one (${cp})`, { cp });
+  }
+  if ([...title].length > PR_TITLE_MAX) return refusal("pr_title_too_long", `a pull request's title is ${PR_TITLE_MAX} characters at most`, { max: PR_TITLE_MAX });
+  if (checkSecrets(title) !== "ok") return refusal("pr_title_secret", "the title holds a secret: leave it out");
+  if (maskAll(title) !== title) return refusal("pr_title_secret_like", "the title holds something shaped like a key or token: leave it out");
+  return { ok: true, title };
+}
+
+/**
+ * What a pull request's body may say: empty (nothing but blanks reads as empty), or at most 16 000 code points and 400
+ * lines with PR comment's rules for the rest (checkCommentBody's blank-line and space runs, then commentBodyRefusal: no
+ * @piayn or other mention, no hidden character or markup, no secret, no bot trigger or slash line, no image), its codes
+ * prc_<x> as pr_body_<x> with the same params. Line ends become `\n` (the one change). The links are warned.
+ */
+export function checkPrBody(raw: unknown): PrBodyChecked | CommentRefusal {
+  const empty: PrBodyChecked = { ok: true, body: "", warnings: { links: [], mentions: [] }, counts: { links: 0, mentions: 0 } };
+  if (raw === undefined) return empty;
+  if (typeof raw !== "string" || raw.length > PR_BODY_UNITS) return refusal("pr_body_too_long", `a pull request's description is ${PR_BODY_MAX_CHARS} characters at most`, { what: "chars", max: PR_BODY_MAX_CHARS });
+  const body = raw.replace(/\r\n?/g, "\n");
+  if (!/[^ \t\n]/.test(body)) return empty;
+  if ([...body].length > PR_BODY_MAX_CHARS) return refusal("pr_body_too_long", `a pull request's description is ${PR_BODY_MAX_CHARS} characters at most`, { what: "chars", max: PR_BODY_MAX_CHARS });
+  const lines = (body.endsWith("\n") ? body.slice(0, -1) : body).split("\n");
+  if (lines.length > PR_BODY_MAX_LINES) return refusal("pr_body_too_long", `a pull request's description is ${PR_BODY_MAX_LINES} lines at most`, { what: "lines", max: PR_BODY_MAX_LINES });
+  let blank = 0;
+  for (const l of lines) {
+    blank = /^[ \t]*$/.test(l) ? blank + 1 : 0;
+    if (blank > PRC_MAX_BLANK) return refusal("pr_body_too_long", `a pull request's description has at most ${PRC_MAX_BLANK} blank lines in a row`, { what: "blank", max: PRC_MAX_BLANK });
+  }
+  let run = 0;
+  for (let i = 0; i < body.length; i++) {
+    const c = body.charCodeAt(i);
+    run = c === 32 || c === 9 ? run + 1 : 0;
+    if (run > PRC_MAX_SPACES) return refusal("pr_body_too_long", `a pull request's description has at most ${PRC_MAX_SPACES} spaces in a row`, { what: "spaces", max: PRC_MAX_SPACES });
+  }
+  const r = commentBodyRefusal(body);
+  if (r) return refusal(r.code.replace(/^prc_/, "pr_body_"), r.message.replace(/\bthe comment\b/g, "the description").replace(/\bcomments are posted\b/g, "pull requests are made"), r.params);
+  return { ok: true, body, ...commentWarnings(body) };
 }

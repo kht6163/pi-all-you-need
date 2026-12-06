@@ -90,6 +90,7 @@ import { registerMemoryRoutes } from "./features/memory.ts";
 import { registerPipRoutes } from "./features/pip.ts";
 import { registerPlanRoutes } from "./features/plan.ts";
 import { registerPrCommentRoutes } from "./features/pr-comment.ts";
+import { registerPrCreateRoutes } from "./features/pr-create.ts";
 import { githubRunners, prWatchOptions, registerPrWatchRoutes } from "./features/pr-watch.ts";
 import { createPriceBook, registerPriceRoutes } from "./features/prices.ts";
 import { registerPriority } from "./features/priority.ts";
@@ -1146,7 +1147,8 @@ export async function serve(opts: ServeOptions) {
   registerScheduleRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState });
   registerPrWatchRoutes({ sessionRoute, json, log, agent, extensions, folderOf, registerState: sessionState.register, refreshState }); // PR watch (Stage 3.3j)
   registerPrCommentRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, dataDir: paths.data, registerState: sessionState.register, refreshState }); // PR comment (Stage 3.5b)
-  registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners, paths: { root: paths.root, data: paths.data, run: paths.run } }); // push a session's branch to GitHub (Stage 3.5e, D116)
+  const push = registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners, paths: { root: paths.root, data: paths.data, run: paths.run } }); // push a session's branch to GitHub (Stage 3.5e, D116)
+  registerPrCreateRoutes({ sessionRoute, json, log, agent, codedError, extensions, folderOf, projects, dataDir: paths.data, gh: ghRunners, push }); // a pull request from a pushed branch (Stage 9.9f, D477-D478)
   registerShellRoutes({ sessionRoute, json, log, agent, projects, backends, registerState: sessionState.register, refreshState }); // "!cmd" (Stage 3.1c)
   registerBackgroundRoutes({ route, sessionRoute, json, log, tasks: background.tasks, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, notifySession: (sid, d, ev) => { for (const st of streams) if (st.sessionId !== undefined && String(Number(st.sessionId)) === sid) st.notify?.(d, ev); } }); // background tasks (Stage 3.9v, D180)
   registerAntigravityRoutes({ route, sessionRoute, json, log, agent, svc: antigravity.svc, extensions, registerState: sessionState.register, refreshState }); // Antigravity runs, their approval and cards (Stage 9.5j, D451)
