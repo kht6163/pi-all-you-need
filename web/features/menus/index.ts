@@ -1,6 +1,7 @@
 // The session menu and the project header menu (Stage 8.5g; were app.js's, Stage 3.0o): the host (./MenuHost.tsx, drawn
 // from web/core/menus.ts) and the session menu's own entries at app.js's orders: archive 20, export 40, remove worktree
-// 60, the separators 70 and 140, delete 150; the head menu's project settings 20; the launcher's export 50. The overlay
+// 60, the separators 70 and 140, delete 150; the head menu's project settings 20 and its separator 29 (before Delete
+// project, 30); the launcher's export 50. The overlay
 // "session-menu" (the head menu closes with it, as app.js's closeMenu closed both). app.js keeps one-line adapters
 // (openMenu, openHeadMenu, closeRowMenu, keepRowMenu: ports, Stage 8.9g) for its callers until they move.
 import { chunk } from "../../core/chunk.ts";
@@ -40,6 +41,8 @@ if (page.has("on")) {
   entry("sessionMenu", 70, (menu: MenuBuilder) => menu.sep());
   entry("sessionMenu", 140, (menu: MenuBuilder) => menu.sep());
   entry("sessionMenu", 150, (menu: MenuBuilder) => menu.item({ act: "delete", icon: "trash", label: "menu.delete", cls: "danger", run: (x: Row) => run((a) => a.removeSession(x)) }));
+  // (Stage 10.1b, D473; sheet s5) a menu's one red entry is its last, after a separator: Delete project (projects, 30)
+  entry("headMenu", 29, (menu: MenuBuilder) => menu.sep());
   entry("headMenu", 20, (menu: MenuBuilder) => menu.item({ act: "settings", icon: "settings", label: "project.openSettings", run: () => page.openSettings("projects") }));
   entry("launcher", 50, (b: LaunchBuilder) => { if (page.currentSession()) b.act(t("menu.export"), "download", () => { page.leaveSettings(); const r = page.currentRow(); if (r) exportSession(r); }, { keywords: "markdown" }); });
   overlay("project-menu", () => closeChooser(false), { login: 80, "open:overlay": 20, "open:ctx-dialog": 30, "open:launcher": 20, "open:picker": 10 }); // (Stage 8.5i: the project chooser, ./ProjectMenu.tsx)

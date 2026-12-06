@@ -131,6 +131,14 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await shoot(p, "top-menu", made);
     await p.key("Escape", "Escape", 27);
   });
+  await step("palette", async () => { // (Stage 10.1b, D473; sheet s5 .pal) the command palette open, a query typed
+    await p.eval(`document.getElementById("launch-btn").click()`);
+    await p.until(`!document.getElementById("launcher").hidden && !!document.querySelector("#ln-list .ln-opt")`, "the palette", 5000);
+    await p.eval(`(() => { ${setValue("#ln-q", "se")}; })()`);
+    await p.until(`!!document.querySelector("#ln-list .ln-opt mark")`, "its rows for the query", 5000);
+    await shoot(p, "palette", made);
+    await p.key("Escape", "Escape", 27);
+  });
   await step("changes", async () => {
     await p.until(`(() => { const b = document.getElementById("changes-btn"); return b && !b.hidden; })()`, "the Changes button", 10000);
     await p.eval(`document.getElementById("changes-btn").click()`);

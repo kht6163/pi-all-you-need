@@ -7,9 +7,12 @@
 // Esc, the backdrop and Done close it. The home menu (#home-menu): the top bar's ⋯ that opens the launcher, shown by CSS
 // only while no session is open. (Stage 8.8g3, D432) The frames here are in the first chunk; the launcher's field, rows
 // and foot and the shortcuts list's groups are LauncherBody.tsx, a lazy part (its chunk asked for when this module loads).
+// (Stage 10.1b, D473; sheet s5 .pal, F31) The launcher's panel is a glass (the composer's tint) over no scrim; the
+// shortcuts list stays an opaque dialog (a content layer).
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
@@ -18,7 +21,8 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { closeKeys, closeLauncher, isMac, keys, ln, openLauncher, pick, relabel, runRow } from "./store.ts";
 
-const body = chunk(import("./LauncherBody.tsx"));
+// (Stage 10.1b) with its own rules (the shortcuts list's, the rows only it draws): out of the first stylesheet
+const body = chunk(withCss("launcher", import("./LauncherBody.tsx")));
 const LnBody = lazyPart(() => body.then((m) => m.LnBody));
 const KeysBody = lazyPart(() => body.then((m) => m.KeysBody));
 /** "⌘K" or "Ctrl K": the launcher's keys on this platform. */
@@ -72,7 +76,7 @@ function Launcher(): ReactNode {
   return createPortal(
     <div id="launcher" className="confirm launcher" hidden={!s.open} onKeyDown={key}>
       <div className="cf-backdrop" id="ln-backdrop" onClick={() => closeLauncher(true)} />
-      <div className="cf-panel ln-panel" role="dialog" aria-modal="true" aria-label={t("launcher.title")}>
+      <div className="cf-panel ln-panel glass rim" role="dialog" aria-modal="true" aria-label={t("launcher.title")}>
         <LnBody q={q} list={list} />
       </div>
     </div>,

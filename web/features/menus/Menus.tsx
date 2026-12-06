@@ -7,6 +7,8 @@
 // (app.js followOpener, onViewportResize: D378). While open it is a back-stack layer ("session-menu", "head-menu").
 // (Stage 9.1f, D442) A lazy chunk (with ./ProjectMenu.tsx): ./MenuHost.tsx draws the boxes' empty hidden frames until it
 // is here (fetched at the first idle after boot); a menu opened before shows once this drew it, with its entries.
+// (Stage 10.1b, D473; sheet s5) The session menu is a glass (no glass among #app's ancestors); the head menu is not: it
+// is in #sidebar, the desktop's glass (a backdrop root: glass on glass).
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { MenuEntry, MenuItem } from "../../core/entries.ts";
@@ -88,7 +90,7 @@ function Box({ kind, label, target }: { kind: MenuKind; label: string; target: E
     if (r) r.run(cur.arg, row);
   };
   return createPortal(
-    <div id={ID[kind]} className="menu" role="menu" aria-label={t(label)} hidden={!m} ref={ref} onKeyDown={key} onClick={click}>
+    <div id={ID[kind]} className={kind === "session" ? "menu glass rim" : "menu"} role="menu" aria-label={t(label)} hidden={!m} ref={ref} onKeyDown={key} onClick={click}>
       {m ? m.entries.map((e: MenuEntry, i) => ("sep" in e
         ? <div key={`sep${i}`} className="menu-sep" role="separator" />
         : (

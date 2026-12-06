@@ -89,7 +89,7 @@ describe("the launcher (web/features/launcher)", () => {
     await act(() => { opener.click(); });
     expect([launcher().hidden, page.occasions, page.log, app.inert, page.layers, document.activeElement === q(), S.lnView()!.opener === opener]).toEqual([false, ["open:launcher"], ["drawer false"], true, ["launcher"], true, true]);
     const panel = launcher().querySelector(".cf-panel")!;
-    expect([panel.className, panel.getAttribute("role"), panel.getAttribute("aria-modal"), panel.getAttribute("aria-label")]).toEqual(["cf-panel ln-panel", "dialog", "true", tt("launcher.title")]);
+    expect([panel.className, panel.getAttribute("role"), panel.getAttribute("aria-modal"), panel.getAttribute("aria-label")]).toEqual(["cf-panel ln-panel glass rim", "dialog", "true", tt("launcher.title")]); // (Stage 10.1b: a glass)
     expect([q().getAttribute("role"), q().getAttribute("aria-controls"), q().placeholder]).toEqual(["combobox", "ln-list", tt("launcher.placeholder")]);
     // Esc closes it (consumed: it goes no further), the focus back where it was opened from, #app given back
     let reached = false;

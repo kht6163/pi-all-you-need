@@ -19,4 +19,6 @@
 .fork-menu .rs-model{ justify-content:space-between; }
 .rs-name{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .rs-prov{ flex:none; font:500 11px/1 var(--font-mono); color:var(--fg-subtle); }
+/* (Stage 10.1b, D473) a glass menu (#session-menu): its edge is the glass's rim and line, no border of its own */
+.menu.glass{ border:0; }
 .rs-empty{ padding:8px 10px; font-size:13px; color:var(--fg-muted); }

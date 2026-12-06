@@ -145,7 +145,9 @@ beforeEach(async () => {
 describe("the menus' host (web/features/menus/MenuHost.tsx)", () => {
   test("always in its place (#session-menu in #app, #project-head-menu in #sidebar: inert behind a modal or a closed drawer), hidden while closed; named", () => {
     expect([menu().parentElement, head().parentElement, menu().hidden, head().hidden]).toEqual([app, side, true, true]);
-    expect([menu().className, menu().getAttribute("role"), menu().getAttribute("aria-label"), head().getAttribute("aria-label")]).toEqual(["menu", "menu", tt("menu.label"), tt("project.menuLabel")]);
+    expect([menu().className, menu().getAttribute("role"), menu().getAttribute("aria-label"), head().getAttribute("aria-label")]).toEqual(["menu glass rim", "menu", tt("menu.label"), tt("project.menuLabel")]);
+    // (Stage 10.1b, D473) the head menu stays opaque: it is in #sidebar, the desktop's glass (no glass on glass)
+    expect(head().className).toBe("menu");
   });
 
   test("the session menu: app.js's and the feature's entries in one order (separators, a hidden one), the first shown one focused, aria-expanded, a back-stack layer; Esc closes with the focus back", async () => {
@@ -280,7 +282,10 @@ describe("the menus' host (web/features/menus/MenuHost.tsx)", () => {
     const hb = button("hb", side);
     await open("session", { id: "1" }, { button: more });
     await open("head", { id: "p1" }, { button: hb });
-    expect([page.occasions, menu().hidden, head().hidden, acts(head()), page.layers, hb.getAttribute("aria-expanded")]).toEqual([["open:overlay"], true, false, ["model", "settings", "delete"], ["head-menu"], "true"]);
+    expect([page.occasions, menu().hidden, head().hidden, acts(head()), page.layers, hb.getAttribute("aria-expanded")]).toEqual([["open:overlay"], true, false, ["model", "settings", "-", "delete"], ["head-menu"], "true"]);
+    // (Stage 10.1b, D473) each menu's one red entry is its last, after a separator
+    const red = (m: HTMLElement) => [m.querySelectorAll(".danger").length, m.lastElementChild!.classList.contains("danger"), m.lastElementChild!.previousElementSibling!.classList.contains("menu-sep")];
+    expect(red(head())).toEqual([1, true, true]);
     expect([head().querySelector('[data-act="settings"]')!.textContent, document.activeElement === head().querySelector('[data-act="model"]')]).toEqual([tt("project.openSettings"), true]);
     head().querySelector('[data-act="model"]')!.setAttribute("aria-disabled", "true");
     await act(async () => { (head().querySelector('[data-act="model"]') as HTMLElement).click(); });

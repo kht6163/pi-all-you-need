@@ -182,4 +182,35 @@ export default [
       expect(page.errors).toEqual([]);
     },
   },
+  {
+    name: "core-menus (Stage 10.1b, D473): the session menu and the command palette are glass — four at most with the frame's three, no backdrop root, the palette over no scrim; the head menu (in the sidebar's glass) is opaque",
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      await page.until(`innerWidth >= 900`, "the desktop size");
+      // the glass in view (a computed backdrop-filter), the backdrop roots among their ancestors (tests/e2e.d/glass.ts's CHECKS)
+      const glass = `(() => { const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; };
+        const g = [...document.querySelectorAll("body *")].filter((e) => { const s = getComputedStyle(e); return s.backdropFilter && s.backdropFilter !== "none" && vis(e); });
+        const roots = g.flatMap((x) => { const out = []; for (let e = x.parentElement; e; e = e.parentElement) { const s = getComputedStyle(e); if (s.opacity !== "1" || s.filter !== "none" || s.maskImage !== "none" || s.clipPath !== "none" || s.mixBlendMode !== "normal" || s.backdropFilter !== "none") out.push(e.id || String(e.className)); } return out; });
+        return [g.map((e) => e.id ? "#" + e.id : String(e.className).split(" ")[0]).sort(), roots]; })()`;
+      await page.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && ${layers(1)}`, "the row's session menu");
+      expect(await page.eval(glass)).toEqual([["#form", "#session-menu", "#sidebar", "topbar"], []]);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("session-menu").hidden && ${layers(0)}`, "the session menu closed");
+      await page.eval(`document.getElementById("launch-btn").click()`);
+      await page.until(`!document.getElementById("launcher").hidden && document.activeElement === document.getElementById("ln-q")`, "the launcher");
+      expect(await page.eval(glass)).toEqual([["#form", "#sidebar", "cf-panel", "topbar"], []]);
+      expect(await page.eval(`getComputedStyle(document.getElementById("ln-backdrop")).backgroundColor`)).toBe("rgba(0, 0, 0, 0)");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("launcher").hidden && ${layers(0)}`, "the launcher closed");
+      await headMenu(page);
+      expect(await page.eval(`[getComputedStyle(document.getElementById("project-head-menu")).backdropFilter, document.querySelector("#project-head-menu > :last-child").classList.contains("danger"), document.querySelector("#project-head-menu > :last-child").previousElementSibling.classList.contains("menu-sep")]`)).toEqual(["none", true, true]);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("project-head-menu").hidden && ${layers(0)}`, "the head menu closed");
+      await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
+      await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
+      expect(page.errors).toEqual([]);
+    },
+  },
 ] satisfies E2EStep[];

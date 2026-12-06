@@ -9,9 +9,9 @@
  .launch-btn kbd{ display:none; } .launch-btn .i{ display:block; } .launch-btn{ width:36px; padding:0; }
 }
 .launcher{ place-items:start center; padding-top:min(12vh, 96px); }
-.ln-panel{ width:min(600px, 100%); max-height:min(70vh, 560px); gap:0; padding:0; border-top-color:var(--border-strong); overflow:hidden; }
+.ln-panel{ width:min(600px, 100%); max-height:min(70vh, 560px); gap:0; padding:0; overflow:hidden; }
 .ln-search{ display:flex; align-items:center; gap:var(--s-2); padding:0 var(--s-4); border-bottom:1px solid var(--border); color:var(--fg-muted); }
-.ln-q{ flex:1; min-width:0; height:48px; border:0; outline:0; background:none; color:var(--fg); font:inherit; font-size:16px; }
+.ln-q{ flex:1; min-width:0; height:40px; border:0; outline:0; background:none; color:var(--fg); font:inherit; font-size:16px; }
 .ln-q::-webkit-search-cancel-button{ display:none; }
 .ln-list{ list-style:none; margin:0; padding:var(--s-1); overflow-y:auto; overscroll-behavior:contain; min-height:0; flex:1; }
 .ln-opt{ display:flex; align-items:center; gap:var(--s-2); min-height:40px; padding:6px var(--s-3); border-radius:var(--r-md); cursor:pointer; font-size:14px; }
@@ -29,9 +29,16 @@
 @media (max-width: 599px){
  .launcher{ padding:var(--s-2); } .ln-panel{ max-height:calc(100dvh - 2 * var(--s-2)); } .ln-foot .ln-key{ display:none; }
 }
+/* (Stage 10.1b, D473) the command palette (sheet s5 .pal): a glass (web/styles/glass.css, the composer's tint) over no
+   scrim, 520 wide, the menu's radius; the field (40 px) over the glass's line. #launcher's only: the branch picker
+   (.launcher .ln-panel too) stays an opaque sheet. */
+#ln-backdrop{ background:none; }
+#launcher .ln-panel{ width:min(520px, 100%); border-radius:var(--r-menu); padding:6px; }
+#launcher .ln-search{ margin-bottom:2px; padding:0 10px; border-color:var(--glass-line); }
+#launcher .ln-foot{ margin:2px -6px -6px; border-color:var(--glass-line); }
 
 /* ---- the keyboard shortcuts list ("?", Stage 2.5u) */
-.keys-panel{ width:min(520px, 100%); border-top-color:var(--border-strong); }
+.keys-panel{ width:min(520px, 100%); }
 .keys-group{ display:flex; flex-direction:column; gap:var(--s-1); }
 .keys-group h3{ margin:0; font-size:12px; font-weight:600; color:var(--fg-subtle); }
 .keys-list{ margin:0; display:grid; grid-template-columns:minmax(0, 10.5em) 1fr; gap:6px var(--s-4); align-items:baseline; font-size:14px; }
