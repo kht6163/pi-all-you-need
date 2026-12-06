@@ -3,12 +3,11 @@
 //   - #held-group (Stage 5.0d, D263; 5.6g: the first row): what a person's Stop held (state.held, lib heldItems): how
 //     many wait, View (the list: each message's start, who it is from and its mode, with Send, Edit for a person's own
 //     words, × to cancel sending it) and Send all. In flight its buttons are aria-disabled (not disabled: the focus stays).
-//   - #queue-row (Stage 3.8b, D145): while the agent works or something is queued: the send mode (steer / followUp,
-//     remembered; Interrupt only while it works, one use: app.js setBusyMode / setInterrupt keep the rules), how many
-//     are queued and Cancel all.
+//   - #queue-row (Stage 3.8b, D145): while something is queued: how many and Cancel all. (Stage 9.9c, D466, Q5: its
+//     send-mode buttons went - the default is Settings > General's row, each queued message's chip changes its own.)
 // The open session's live state is read from the session store (busy, queuedCount, state.held): a device copy shows none.
-import { useState, type ReactNode } from "react";
-import { page } from "../../core/page-ref.ts";
+import { lazy, Suspense, useState, type ReactNode } from "react";
+import { chunk } from "../../core/chunk.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { heldAct, queueUi, withdraw } from "./store.ts";
@@ -58,29 +57,22 @@ function HeldGroup({ held }: { held: Held[] }): ReactNode {
 
 function QueueRow(): ReactNode {
   const t = useT();
-  const busy = useStore(stores().session, (s) => s.busy), queued = useStore(stores().session, (s) => s.queuedCount);
-  const mode = useStore(stores().composer, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode)); // (the composer's store since Stage 8.7a)
-  const pick = (m: string) => {
-    page.setBusyMode(m);
-    if (!matchMedia("(max-width: 899px)").matches) document.getElementById("text")?.focus();
-  };
-  const seg = (m: string, label: string, title: string, cls = "seg-btn", hidden = false) => (
-    <button type="button" className={cls} data-mode={m} aria-pressed={mode === m} title={t(title)} hidden={hidden} onClick={() => pick(m)}>{t(label)}</button>
-  );
+  const queued = useStore(stores().session, (s) => s.queuedCount);
   return (
-    <div id="queue-row" className="queue-row" hidden={!busy && queued === 0}>
-      <div className="seg" role="group" aria-label={t("queue.groupLabel")}>
-        {seg("steer", "queue.steer", "queue.steerTitle")}
-        {seg("followUp", "queue.followUp", "queue.followUpTitle")}
-        {/* one use (Stage 3.8b): stops the run as Stop does, then sends; only while the agent works; the queue stays
-            behind its message (Stage 5.0a; its title says so while there is one) */}
-        {seg("interrupt", "queue.interrupt", queued ? "queue.interruptTitleQueue" : "queue.interruptTitle", "seg-btn seg-interrupt", !busy)}
-      </div>
+    <div id="queue-row" className="queue-row" hidden={queued === 0}>
       <span id="queue-count" className="queue-count">{queued ? t("queue.count", { count: queued }) : ""}</span>
       <button type="button" id="withdraw-all" className="link-btn" hidden={queued === 0}
         onClick={() => void withdraw()}>{t("queue.cancelAll")}</button>
     </div>
   );
+}
+
+// (Stage 9.9c, D466) the composer's chips (./Chips.tsx): a lazy chunk, loaded the first time something is queued
+const Chips = lazy(() => chunk(import("./Chips.tsx")).then((m) => ({ default: m.QueueChips })));
+/** #queue-chips' part: the chips while the open session has queued messages. */
+export function QueueChipsPart(): ReactNode {
+  const any = useStore(stores().session, (s) => !!s.sid && s.queuedCount > 0);
+  return any ? <Suspense fallback={null}><Chips /></Suspense> : null;
 }
 
 export function QueueBar(): ReactNode {

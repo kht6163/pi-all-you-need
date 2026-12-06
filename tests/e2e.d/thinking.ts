@@ -74,27 +74,22 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       await page.until(`__piayn.current && __piayn.sessionInfo && __piayn.sessionInfo.sid === __piayn.current`, "the session's model state");
-      const use = (ref: string, level: string, pinned = false) => page.eval(`(() => {
-        __piayn.modelRows = ${JSON.stringify(ROWS)}; __piayn.modelsAt = Date.now();
-        __piayn.sessionInfo = { ...__piayn.sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: ${pinned} };
-        __piayn.renderChip();
-      })()`);
+      // (a model answer of the step before can still land: the chip is set again until it shows ours)
+      const set = (ref: string, level: string) => `(__piayn.modelRows = ${JSON.stringify(ROWS)}, __piayn.modelsAt = Date.now(),
+        __piayn.sessionInfo = { ...__piayn.sessionInfo, model: ${ref}, thinkingLevel: ${JSON.stringify(level)}, modelSet: true, pinned: false }, __piayn.renderChip())`;
+      const shows = (ref: string, level: string, text: string, word: string) => page.until(`(${set(ref, level)}, document.getElementById("model-chip-text").textContent === ${JSON.stringify(text)} && document.getElementById("model-chip-think").textContent === ${JSON.stringify(word)} && document.getElementById("model-chip-think").hidden === ${!word})`, `the chip: ${text} ${word}`);
       try {
-        await use(`{ provider: "alpha", modelId: "deep" }`, "medium");
-        const chip = await page.eval<any>(`(() => { const c = document.getElementById("model-chip"); return { text: document.getElementById("model-chip-text").textContent, word: document.getElementById("model-chip-think").textContent, wordShown: !document.getElementById("model-chip-think").hidden, think: !!document.getElementById("think-chip"), border: getComputedStyle(c).borderTopWidth }; })()`);
-        expect(chip).toEqual({ text: "Alpha Deep", word: "medium", wordShown: true, think: false, border: "0px" });
-        // a real click opens the model menu: the current model's row of levels, medium pressed
+        await shows(`{ provider: "alpha", modelId: "deep" }`, "medium", "Alpha Deep", "medium");
+        expect(await page.eval<any>(`[!!document.getElementById("think-chip"), getComputedStyle(document.getElementById("model-chip")).borderTopWidth, document.querySelectorAll("#model-chip use").length]`)).toEqual([false, "0px", 1]);
+        // a real click opens the model menu (its levels: the row under the current model, tests/web-model-chip.test.tsx); Esc back on the chip
         const [x, y] = await page.eval<number[]>(`(() => { const r = document.getElementById("model-chip").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
         for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mouseReleased" ? 0 : 1, clickCount: 1 });
-        // (opening asks the server for the rows and the session's model again: the row is the server's then, ids and one pressed)
-        await page.until(`!document.getElementById("model-menu").hidden && document.querySelectorAll("#model-menu .mm-level").length > 1`, "the menu with the levels' row");
-        const lv = await page.eval<string[][]>(`[...document.querySelectorAll("#model-menu .mm-level")].map((b) => [b.dataset.level, b.textContent, b.getAttribute("aria-pressed")])`);
-        expect([lv.every(([id, text]) => id === text), lv.filter((x) => x[2] === "true").length]).toEqual([true, 1]);
+        await page.until(`!document.getElementById("model-menu").hidden && document.getElementById("model-chip").getAttribute("aria-expanded") === "true"`, "the model menu");
+        await page.until(`document.getElementById("model-menu").contains(document.activeElement)`, "the focus in the menu");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("model-menu").hidden && document.activeElement === document.getElementById("model-chip")`, "Esc closed it, the focus back on the chip");
         // a model without levels: no word
-        await use(`{ provider: "zeta", modelId: "flat" }`, "");
-        expect(await page.eval<boolean>(`document.getElementById("model-chip-think").hidden`)).toBe(true);
+        await shows(`{ provider: "zeta", modelId: "flat" }`, "", "Zeta Flat", "");
       } finally {
         await page.eval(`(() => { __piayn.closeModelMenu && __piayn.closeModelMenu(false); __piayn.modelsAt = 0; __piayn.refreshSessionModel(); })()`);
       }

@@ -142,6 +142,20 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.key("Escape", "Escape", 27);
     await p.until(`!document.querySelector(".st-panel") || !document.querySelector(".st-panel").getClientRects().length`, "Settings closed", 5000);
   });
+  await step("queue", async () => { // (Stage 9.9c, D466) the agent at work, a queued message as a chip in the composer, its mode menu open
+    const sid = await p.eval<string>(`location.hash.slice(1)`);
+    const post = (body: object) => p.eval(`fetch("/api/sessions/${sid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify(body))} }).then((r) => r.status)`);
+    await post({ text: `STUB_HOLD:/nonexistent/piayn-ui-shots-${process.pid}`, requestId: `shots-${sid}-hold` });
+    await p.until(`__piayn.busy`, "at work", 10000);
+    await post({ text: "PR 설명도 써줘", whenBusy: "followUp", requestId: `shots-${sid}-q1` });
+    await p.until(`document.querySelectorAll("#queue-chips .q-chip").length === 1`, "the chip", 10000);
+    await p.eval(`document.querySelector("#queue-chips .q-mode").click()`);
+    await shoot(p, "queue", made);
+    await p.key("Escape", "Escape", 27);
+    await p.eval(`fetch("/api/sessions/${sid}/queue", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`);
+    await p.eval(`fetch("/api/sessions/${sid}/abort", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" })`);
+    await p.until(`!__piayn.busy`, "stopped", 10000);
+  });
   await step("phone", async () => {
     await p.send("Emulation.setDeviceMetricsOverride", PHONE);
     await p.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });

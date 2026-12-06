@@ -24,18 +24,12 @@
 .queue-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-direction:column; gap:var(--s-2); font-size:13px; color:var(--fg-muted); }
 .queue-bar:not(:has(> :not([hidden]))){ display:none; }
 .queue-row{ display:flex; align-items:center; gap:var(--s-2); }
-.seg-interrupt[aria-pressed=true]{ background:var(--surface); color:var(--danger); }
 .queue-count{ margin-left:auto; }
 /* (Stage 5.8n, D317) the bar stays one line on a phone: no label wraps (at 360 px a word broke in two, "Stee / r"
    and the Korean Steer too, and the bar took three lines' height); the count gives way first (an ellipsis), and below 380 px the
    buttons' sides are narrower (390 px as before) */
-.queue-row .seg, .queue-row .seg-btn, .queue-row .link-btn{ flex:none; white-space:nowrap; }
+.queue-row .link-btn{ flex:none; white-space:nowrap; }
 .queue-count{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-@media (max-width: 379px){
-  .queue-row{ gap:6px; }
-  .queue-row .seg-btn{ padding-left:10px; padding-right:10px; }
-  .queue-row .link-btn{ padding:0 var(--s-1); }
-}
 @media (max-width: 899px){
   .q-withdraw{ width:36px; height:36px; } /* touch target */
   .queue-bar{ font-size:12px; }
@@ -55,3 +49,25 @@
 .held-acts{ grid-column:2; grid-row:1 / span 2; display:flex; align-items:center; gap:var(--s-2); }
 .held-drop{ text-decoration:none; font-size:16px; line-height:1; padding:0 var(--s-1); }
 @media (max-width: 599px){ .held-group{ font-size:12px; } }
+/* ---- (Stage 9.9c, D466; sheet s4 Queue, mocks d1 and p1) a queued message is a chip in the composer, above the box:
+   its mode as a menu button, its words, x; the menu opens upward over the composer */
+.q-chips{ display:flex; flex-direction:column; gap:2px; margin:0 0 var(--s-1); }
+.q-chips:empty{ display:none; }
+.q-chip{ position:relative; display:flex; align-items:center; gap:var(--s-2); height:32px; padding:0 4px; border-radius:16px; background:var(--active); font-size:var(--fs-md); color:var(--fg); }
+.q-mode{ display:inline-flex; align-items:center; gap:2px; flex:none; height:24px; padding:0 6px 0 8px; border-radius:12px; color:var(--fg-muted); font-weight:500; white-space:nowrap; }
+.q-mode:hover, .q-mode[aria-expanded=true]{ background:var(--hover); color:var(--fg); }
+.q-mode .i{ width:14px; height:14px; }
+.q-mode-fixed:hover{ background:none; color:var(--fg-muted); }
+.q-text{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.q-chip-x{ flex:none; width:28px; height:28px; color:var(--fg-muted); }
+.q-chip-x .i{ width:14px; height:14px; }
+.q-menu{ position:absolute; left:0; bottom:calc(100% + var(--s-1)); z-index:41; min-width:220px; }
+.q-opt{ display:flex; align-items:center; gap:var(--s-2); width:100%; text-align:left; }
+.q-opt-label{ flex:1; min-width:0; }
+.q-opt-check{ visibility:hidden; color:var(--fg); }
+.q-opt[aria-checked=true] .q-opt-check{ visibility:visible; }
+.q-opt[aria-checked=true] .q-opt-label{ font-weight:600; }
+.q-opt-int[data-armed]{ color:var(--danger); }
+.q-opt[aria-disabled=true]{ opacity:.5; cursor:default; }
+/* (Stage 5.8w, D318) a phone with its keyboard up: the chips wait (the bar above keeps the count and Cancel all) */
+@media (max-height: 480px) and (max-width: 899px){ .q-chips{ display:none; } }

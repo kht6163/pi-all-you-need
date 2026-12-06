@@ -29,7 +29,7 @@ async function language(page: Page, loc: string): Promise<void> {
 /** The bar's shown parts (text, wrapped, the vertical middle), the field's height, the log's, the document's overflow. */
 const MEASURE = `(() => {
   const lines = (n) => { const r = document.createRange(); r.selectNodeContents(n); return new Set([...r.getClientRects()].filter((x) => x.width > 0).map((x) => Math.round(x.top))).size; };
-  const parts = [...document.querySelectorAll("#queue-row .seg-btn, #queue-count, #withdraw-all")].filter((n) => !n.hidden && n.textContent);
+  const parts = [...document.querySelectorAll("#queue-count, #withdraw-all")].filter((n) => !n.hidden && n.textContent);
   const mid = parts.map((n) => { const b = n.getBoundingClientRect(); return b.top + b.height / 2; });
   const text = document.getElementById("text");
   return { parts: parts.map((n) => n.textContent), wrapped: parts.filter((n) => lines(n) > 1).map((n) => n.textContent),
@@ -57,8 +57,8 @@ export default [
         for (const loc of ["ko", "en", "ja", "zh-CN"]) {
           await language(page, loc);
           const m = await page.eval<any>(MEASURE);
-          // every part shown (Steer, Queue, Interrupt, the count, Cancel all), none wrapped, on one line
-          expect([loc, m.parts.length, m.wrapped, m.spread <= 4]).toEqual([loc, 5, [], true]);
+          // every part shown (the count, Cancel all; the mode buttons went in Stage 9.9c), none wrapped, on one line
+          expect([loc, m.parts.length, m.wrapped, m.spread <= 4]).toEqual([loc, 2, [], true]);
           // two lines of the draft (24 px each and the field's padding), the rest inside it; the log keeps room
           expect([loc, m.field <= 64, m.scrolls, m.log >= 120, m.over]).toEqual([loc, true, true, true, 0]);
           // (Stage 5.8w) the top bar one row (its meter row waits), the composer's chip line too

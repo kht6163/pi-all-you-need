@@ -603,6 +603,11 @@
     "queue.editFailed": "되돌리지 못했어요: {error}",
     "queue.editNotEditable": "직접 입력한 메시지만 수정할 수 있어요",
     "queue.editMasked": "가려진([REDACTED]) 부분이 있어 입력창으로 되돌릴 수 없어요. 보내기를 취소하고 다시 입력하세요",
+    // (Stage 9.9c, D466) a queued message's chip in the composer: its mode menu, its x
+    "queue.now": "지금 반영", // SHORT
+    "queue.after": "끝나고", // SHORT
+    "queue.chipMode": "보내는 때 바꾸기",
+    "queue.removeChip": "대기열에서 빼기",
     "code.copy": "복사", // SHORT
     "code.copyLabel": "코드 복사",
     "code.copied": "복사됨", // SHORT
@@ -3280,6 +3285,7 @@
     "theme.dark": "다크", // SHORT
     "theme.system": "시스템", // SHORT
     "settings.busyHint": "에이전트가 일하는 동안 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
+    "general.busyModeHint": "에이전트가 일하는 동안 보낸 메시지를 언제 전달할지 정해요: 지금 반영(지금 단계 뒤) 또는 끝나고(작업이 끝난 뒤). 대기 중인 메시지는 입력창의 칩에서 하나씩 바꿀 수 있고, Alt+Enter는 반대로 보내요.",
     "settings.restart": "서버 다시 시작",
     "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요.",
     "settings.restart.hintService": "piayn을 감독 프로세스까지 완전히 다시 시작해요. systemd가 서비스를 새로 띄우므로 piayn 파일이나 의존성을 업데이트한 뒤(git pull; bun install은 필요하면 알아서 실행돼요)에도 이것 하나면 돼요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요.",
@@ -3343,7 +3349,7 @@
     "keys.find": "세션에서 찾기",
     "keys.send": "보내기",
     "keys.newline": "줄 바꾸기",
-    "keys.sendOther": "작업 중 반대 방식으로 보내기: 끼어들기를 골랐으면 대기열로, 대기열을 골랐으면 끼어들기로",
+    "keys.sendOther": "작업 중 반대 방식으로 보내기: 기본이 지금 반영이면 끝나고, 끝나고면 지금 반영으로",
     "keys.commands": "명령 (입력창 맨 앞에서)",
     "keys.mention": "파일이나 폴더 언급",
     "keys.history": "빈 입력창에서: 전에 보낸 메시지",

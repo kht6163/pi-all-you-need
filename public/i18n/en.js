@@ -581,6 +581,11 @@
     "queue.editFailed": "Could not take it back: {error}",
     "queue.editNotEditable": "Only messages you typed can be edited",
     "queue.editMasked": "It holds hidden ([REDACTED]) parts, so it cannot come back to the box: cancel it and type it again",
+    // (Stage 9.9c, D466) a queued message's chip in the composer: its mode menu, its x
+    "queue.now": "Now", // SHORT
+    "queue.after": "After it", // SHORT
+    "queue.chipMode": "When to send it",
+    "queue.removeChip": "Remove from the queue",
     "code.copy": "Copy", // SHORT
     "code.copyLabel": "Copy code",
     "code.copied": "Copied", // SHORT
@@ -3258,6 +3263,7 @@
     "theme.dark": "Dark", // SHORT
     "theme.system": "System", // SHORT
     "settings.busyHint": "How a message sent while the agent works is delivered. Same setting as the toggle above the composer.",
+    "general.busyModeHint": "How a message sent while the agent works is delivered: Now (after the current step) or After it (when the run ends). A queued message's chip in the composer changes its own; Alt+Enter sends the other way.",
     "settings.restart": "Restart server",
     "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why.",
     "settings.restart.hintService": "Restarts piayn completely, its supervising process too: systemd starts its service afresh, so this is all it takes after piayn's files or its dependencies were updated (git pull; bun install runs by itself when needed). An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why.",
@@ -3321,7 +3327,7 @@
     "keys.find": "Find in session",
     "keys.send": "Send",
     "keys.newline": "New line",
-    "keys.sendOther": "While working, send the other way: queue when Steer is chosen, steer when Queue is",
+    "keys.sendOther": "While working, send the other way: after the run when Now is the default, now when After it is",
     "keys.commands": "Commands (at the start of the box)",
     "keys.mention": "Mention a file or folder",
     "keys.history": "In an empty box: what you sent before",

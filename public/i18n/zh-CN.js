@@ -581,6 +581,11 @@
     "queue.editFailed": "无法取回：{error}",
     "queue.editNotEditable": "只能编辑你自己输入的消息",
     "queue.editMasked": "其中有被隐藏（[REDACTED]）的部分，无法放回输入框：请取消发送后重新输入",
+    // (Stage 9.9c, D466) a queued message's chip in the composer: its mode menu, its x
+    "queue.now": "立即生效", // SHORT
+    "queue.after": "完成后", // SHORT
+    "queue.chipMode": "更改发送时机",
+    "queue.removeChip": "移出队列",
     "code.copy": "复制", // SHORT
     "code.copyLabel": "复制代码",
     "code.copied": "已复制", // SHORT
@@ -3257,6 +3262,7 @@
     "theme.dark": "深色", // SHORT
     "theme.system": "跟随系统", // SHORT
     "settings.busyHint": "代理工作时发送的消息如何送达。与输入框上方的切换按钮是同一项设置。",
+    "general.busyModeHint": "代理工作时发送的消息何时送达：立即生效（当前步骤之后）或完成后（运行结束后）。排队中的消息可在输入框的标签上逐条更改，Alt+Enter 按相反方式发送。",
     "settings.restart": "重启服务器",
     "settings.restart.hint": "重启 piayn 服务器进程，例如在更新其文件之后。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。重启前会先检查新代码能否启动，并在 piayn 的依赖与 bun.lock 不一致时运行 bun install；如果无法启动，服务器会继续运行并说明原因。",
     "settings.restart.hintService": "完整重启 piayn，连同监管进程：systemd 会重新启动它的服务，因此在更新 piayn 的文件或依赖（git pull；需要时会自动运行 bun install）之后，只需这样即可。正在生成的回答会短暂中断，并在新进程中继续；服务器恢复后，本页面会重新加载；其他标签页或设备上打开的页面请手动刷新。重启前会先检查新代码能否启动，并在 piayn 的依赖与 bun.lock 不一致时运行 bun install；如果无法启动，服务器会继续运行并说明原因。",
@@ -3320,7 +3326,7 @@
     "keys.find": "在会话中查找",
     "keys.send": "发送",
     "keys.newline": "换行",
-    "keys.sendOther": "工作时换一种方式发送：选了插入就排队，选了排队就插入",
+    "keys.sendOther": "工作时换一种方式发送：默认立即生效则完成后发送，默认完成后则立即生效",
     "keys.commands": "命令（在输入框开头）",
     "keys.mention": "提及文件或文件夹",
     "keys.history": "在空输入框中：之前发送的消息",

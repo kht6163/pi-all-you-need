@@ -4,7 +4,10 @@
 // toggleQueued, moveQueued, takeQueued, queuedAct and #log's Esc and click handlers for them). The log's user row draws
 // that part itself (web/features/transcript items.tsx, Stage 8.6l). The held group's hooks (state 161, sessionOpen 141,
 // sessionClose 171, relocalize 301) are gone: it reads the session store.
-import { part } from "../../core/places.tsx";
-import { QueueBar } from "./QueueBar.tsx";
+// (Stage 9.9c, D466) the queued messages are chips in the composer too (./Chips.tsx, #queue-chips in form.beforeAtts);
+// the bar keeps what a Stop held and the count with Cancel all (its mode buttons went: Settings > General's row).
+import { hostPart, part } from "../../core/places.tsx";
+import { QueueBar, QueueChipsPart } from "./QueueBar.tsx";
 
 part("queue-bar", QueueBar); // (Stage 8.9e, D438: the frame's #queue-bar)
+hostPart("form.beforeAtts", { tag: "div", id: "queue-chips", className: "q-chips" }, QueueChipsPart, { order: 6, props: () => ({}) }); // (after quote-reply's strip, 0)

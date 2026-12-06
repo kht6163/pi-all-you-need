@@ -8,7 +8,6 @@ import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
-const BTN = (mode: string) => `document.querySelector('#queue-bar [data-mode="${mode}"]')`;
 // a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types
 const CTRL = 2, META = 4, SHIFT = 8;
 const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => {
@@ -17,34 +16,38 @@ const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => 
 // (Stage 4.9r) working, and the page's own send answered: until then (sending) the next submit is not sent. The
 // session's busy event can come before the POST's answer (the server is busy as the run starts).
 const WORKING = "__piayn.busy && !__piayn.sending";
-const PRESSED = `[...document.querySelectorAll("#queue-bar .seg-btn")].filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.dataset.mode).join()`;
+const PLACEHOLDER = `document.getElementById("text").placeholder`;
+const MODE = `localStorage.getItem("piayn-busy-mode")`;
 
 export default [
   {
-    name: "queue-modes (Stage 3.8b): Interrupt shows while the agent works, stops the run for one message, then goes back",
+    name: "queue-modes (Stage 3.8b; 9.9c: no bar button, page.setBusyMode): the one-use Interrupt stops the run for one message, then goes back; the composer says so; never remembered",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      expect(await page.eval<boolean>(`${BTN("interrupt")}.hidden`)).toBe(true);
+      expect(await page.eval<number>(`document.querySelectorAll("#queue-bar [data-mode]").length`)).toBe(0); // (Q5: Settings > General's row)
       await submit(page, "STUB_LONG:3000@400");
-      await page.until(`${WORKING} && !${BTN("interrupt")}.hidden`, "Interrupt shows while it works");
+      await page.until(WORKING, "working");
       const saved = await page.eval<string | null>(`localStorage.getItem("piayn-busy-mode")`);
-      await page.eval(`${BTN("interrupt")}.click()`);
-      expect(await page.eval<string>(PRESSED)).toBe("interrupt");
-      expect(await page.eval<string>(`document.getElementById("text").placeholder`)).toBe(await tr(page, "composer.busyInterrupt"));
+      const interrupt = await tr(page, "composer.busyInterrupt");
+      await page.eval(`__piayn.setBusyMode("interrupt")`);
+      expect(await page.eval<string>(PLACEHOLDER)).toBe(interrupt);
       expect(await page.eval<string | null>(`localStorage.getItem("piayn-busy-mode")`)).toBe(saved); // never remembered
       await submit(page, "never mind");
       await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: never mind"))`, "the message answered after the stop");
-      expect(await page.eval<string>(PRESSED)).toBe(saved === "followUp" ? "followUp" : "steer");
-      expect(await page.eval<boolean>(`${BTN("interrupt")}.hidden`)).toBe(true);
       // chosen but unused: back when the agent stops
       await submit(page, "STUB_LONG:3000@400");
-      await page.until(`${WORKING} && !${BTN("interrupt")}.hidden`, "working again");
-      await page.eval(`${BTN("interrupt")}.click()`);
-      expect(await page.eval<string>(PRESSED)).toBe("interrupt");
+      await page.until(WORKING, "working again");
+      expect(await page.eval<string>(PLACEHOLDER)).not.toBe(interrupt); // (used once: gone)
+      await page.eval(`__piayn.setBusyMode("interrupt")`);
+      expect(await page.eval<string>(PLACEHOLDER)).toBe(interrupt);
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!__piayn.busy && ${PRESSED} !== "interrupt"`, "an unused Interrupt goes back when idle");
+      await page.until(`!__piayn.busy`, "stopped");
+      await submit(page, "STUB_LONG:3000@400");
+      await page.until(`${WORKING} && ${PLACEHOLDER} !== ${JSON.stringify(interrupt)}`, "an unused Interrupt went back when idle");
+      expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
+      await page.until(`!__piayn.busy`, "stopped again");
       expect(page.errors).toEqual([]);
     },
   },
@@ -61,6 +64,9 @@ export default [
       }
       const Q = (text: string) => `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === ${JSON.stringify(text)})`;
       await page.until(`${Q("m1")} && ${Q("m2")}`, "both queued");
+      // (Stage 9.9c, D466) and chips in the composer, above the box: their mode, their words
+      await page.until(`document.querySelectorAll("#form #queue-chips .q-chip").length === 2`, "two chips in the composer");
+      expect(await page.eval<string[]>(`[...document.querySelectorAll("#queue-chips .q-chip")].map((c) => c.querySelector(".q-mode").textContent + "|" + c.querySelector(".q-text").textContent)`)).toEqual([`${await tr(page, "queue.after")}|m1`, `${await tr(page, "queue.after")}|m2`]);
       await page.eval(`${Q("m1")}.querySelector(".q-more").click()`);
       await page.until(`${Q("m1")}.querySelector(".q-actions .q-move")`, "the row opens");
       expect(await page.eval<string>(`${Q("m1")}.querySelector(".q-move").textContent`)).toBe(await tr(page, "queue.toSteer"));
@@ -126,7 +132,7 @@ export default [
       const sid = await freshSession(ctx);
       await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
-      await page.eval(`${BTN("steer")}.click()`);
+      await page.eval(`__piayn.setBusyMode("steer")`); // (Settings > General's row since Stage 9.9c)
       const key = async (text: string, modifiers: number) => {
         await page.eval(`(() => { ${setValue("#text", text)}; document.getElementById("text").focus(); })()`);
         await press(page, modifiers);
@@ -135,7 +141,7 @@ export default [
       await key("by chord", CTRL | SHIFT);
       const queued = await tr(page, "queue.metaFollowUp");
       await page.until(`${Q("by chord")} && ${Q("by chord")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(queued)})`, "queued, though Steer is chosen");
-      expect(await page.eval<string>(PRESSED)).toBe("steer"); // the chip stays
+      expect(await page.eval<string>(MODE)).toBe("steer"); // the chosen mode stays
       await page.until(`document.getElementById("text").value === ""`, "the box emptied");
       await key("by send", CTRL);
       const steer = await tr(page, "queue.metaSteer");

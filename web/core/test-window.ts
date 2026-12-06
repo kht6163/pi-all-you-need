@@ -96,6 +96,7 @@ const testWindow = {
   get sessionInfo() { return P().sessionInfo; }, set sessionInfo(v) { P().sessionInfo = v; },
   get sessionList() { return P().sessionList; },
   get sessionProjects() { return P().sessionProjects; },
+  get setBusyMode() { return P().setBusyMode; }, // (Stage 9.9c: the queue bar's mode buttons went; e2e queue-modes)
   get setDrawer() { return P().setDrawer; },
   get showApp() { return P().showApp; },
   get showLogin() { return P().showLogin; },

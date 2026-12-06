@@ -179,9 +179,10 @@ export default function GeneralPane() {
       </section>
       <section className="card st-card" aria-labelledby="sg-busy-h">
         <h3 id="sg-busy-h" className="card-title">{t("queue.groupLabel")}</h3>
-        <p className="field-hint">{t("settings.busyHint")}</p>
+        {/* (Stage 9.9c, D466, Q5) the one place for the default: "Now | After it" (the queue bar's buttons went) */}
+        <p className="field-hint">{t("general.busyModeHint")}</p>
         <Radios id="sg-busy" labelledBy="sg-busy-h" attr="busy-opt" value={busyMode} pick={(v) => page.setBusyMode(v)}
-          choices={[{ v: "steer", label: t("queue.steer"), title: t("queue.steerTitle") }, { v: "followUp", label: t("queue.followUp"), title: t("queue.followUpTitle") }]} />
+          choices={[{ v: "steer", label: t("queue.now"), title: t("queue.steerTitle") }, { v: "followUp", label: t("queue.after"), title: t("queue.followUpTitle") }]} />
       </section>
       <RestartCard t={t} />
       {/* GET /api/version: piayn's version, the git commit of this checkout, Bun's version */}

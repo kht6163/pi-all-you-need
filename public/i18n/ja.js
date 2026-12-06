@@ -580,6 +580,11 @@
     "queue.editFailed": "戻せませんでした: {error}",
     "queue.editNotEditable": "自分で入力したメッセージだけ編集できます",
     "queue.editMasked": "隠された([REDACTED])部分があるため入力欄に戻せません。送信を取り消して入力し直してください",
+    // (Stage 9.9c, D466) a queued message's chip in the composer: its mode menu, its x
+    "queue.now": "今すぐ反映", // SHORT
+    "queue.after": "終わったら", // SHORT
+    "queue.chipMode": "送るタイミングを変える",
+    "queue.removeChip": "キューから外す",
     "code.copy": "コピー", // SHORT
     "code.copyLabel": "コードをコピー",
     "code.copied": "コピー済み", // SHORT
@@ -3256,6 +3261,7 @@
     "theme.dark": "ダーク", // SHORT
     "theme.system": "システム", // SHORT
     "settings.busyHint": "エージェントの作業中に送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
+    "general.busyModeHint": "エージェントの作業中に送ったメッセージをいつ渡すかです：今すぐ反映（今のステップの後）か終わったら（作業の終了後）。待機中のメッセージは入力欄のチップで1件ずつ変えられ、Alt+Enterは逆の方で送ります。",
     "settings.restart": "サーバーを再起動",
     "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。",
     "settings.restart.hintService": "piayn を監視プロセスごと完全に再起動します。systemd がサービスを新しく起動し直すので、piayn のファイルや依存関係を更新したあと（git pull。bun install は必要なら自動で実行されます）もこれだけで済みます。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。",
@@ -3319,7 +3325,7 @@
     "keys.find": "セッション内を検索",
     "keys.send": "送信",
     "keys.newline": "改行",
-    "keys.sendOther": "作業中にもう一方で送信: 割り込みを選んでいればキューへ、キューなら割り込みで",
+    "keys.sendOther": "作業中にもう一方で送信：今すぐ反映を選んでいれば終わったら、終わったらなら今すぐ反映で",
     "keys.commands": "コマンド (欄の先頭で)",
     "keys.mention": "ファイルやフォルダーを参照",
     "keys.history": "空の欄で: 以前に送ったメッセージ",

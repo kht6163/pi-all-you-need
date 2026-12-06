@@ -50,27 +50,64 @@ function bar() {
   return { host, q: (sel: string) => host.querySelector<HTMLElement>(sel)! };
 }
 
-describe("the queue bar's mode row", () => {
-  test("shown while working or queued; Interrupt only while working; the count, Cancel all; the pressed mode from the ui store; a pick goes to setBusyMode", async () => {
-    act(() => { stores().session.setState({ sid: "s1", busy: false, queuedCount: 0 }); });
+describe("the queue bar's row", () => {
+  test("(Stage 9.9c, D466, Q5) only while something is queued: the count and Cancel all; no send-mode buttons (Settings > General's row)", async () => {
+    act(() => { stores().session.setState({ sid: "s1", busy: true, queuedCount: 0 }); });
     const b = bar();
-    const btn = (m: string) => b.q(`.seg-btn[data-mode="${m}"]`) as HTMLButtonElement;
-    const pressed = () => [...b.host.querySelectorAll(".seg-btn")].filter((x) => x.getAttribute("aria-pressed") === "true").map((x) => (x as HTMLElement).dataset.mode).join();
-    expect([b.q("#queue-row").hidden, btn("interrupt").hidden, b.host.firstElementChild!.id, b.q(".seg").getAttribute("aria-label")]).toEqual([true, true, "held-group", T("queue.groupLabel")]);
-    await act(() => { stores().session.setState({ busy: true }); });
-    expect([b.q("#queue-row").hidden, btn("interrupt").hidden, btn("interrupt").title, b.q("#queue-count").textContent, b.q("#withdraw-all").hidden]).toEqual([false, false, T("queue.interruptTitle"), "", true]);
+    expect([b.q("#queue-row").hidden, b.host.querySelectorAll(".seg, [data-mode]").length, b.host.firstElementChild!.id]).toEqual([true, 0, "held-group"]);
     await act(() => { stores().session.setState({ busy: false, queuedCount: 2 }); });
-    expect([b.q("#queue-row").hidden, btn("interrupt").hidden, btn("interrupt").title, b.q("#queue-count").textContent, b.q("#withdraw-all").hidden]).toEqual([false, true, T("queue.interruptTitleQueue"), T("queue.count", { count: 2 }), false]);
-    expect([pressed(), btn("steer").title, btn("followUp").textContent]).toEqual(["steer", T("queue.steerTitle"), T("queue.followUp")]);
-    await act(() => { stores().composer.setState({ busyMode: "followUp" }); });
-    expect(pressed()).toBe("followUp");
-    await act(() => { stores().composer.setState({ sendInterrupt: true }); });
-    expect(pressed()).toBe("interrupt");
-    await act(() => { fireEvent.click(btn("steer")); fireEvent.click(btn("interrupt")); });
-    expect(rec.modes).toEqual(["steer", "interrupt"]);
+    expect([b.q("#queue-row").hidden, b.q("#queue-count").textContent, b.q("#withdraw-all").hidden]).toEqual([false, T("queue.count", { count: 2 }), false]);
     await act(async () => { fireEvent.click(b.q("#withdraw-all")); });
     await tick();
     expect([calls, rec.notices]).toEqual([[["DELETE", "/api/sessions/s1/queue", null]], []]);
+  });
+});
+
+describe("the queue's chips in the composer (Stage 9.9c, D466, F13)", () => {
+  test("a queued item is a chip in the form with its mode menu: \"After it ⌄\" / \"Now ⌄\", its words, x; the menu's radios move it, Esc closes back on its button, Interrupt asks once more; a report has no menu", async () => {
+    const form = document.createElement("form");
+    form.id = "form";
+    document.body.append(form);
+    const { QueueChips } = await import("../web/features/queue/Chips.tsx");
+    render(<QueueChips />, { container: form });
+    const items = [
+      { type: "user", queued: true, id: "q1", mode: "followUp", text: "PR  description\ntoo" },
+      { type: "user", queued: true, id: "q2", mode: "steer", text: "now this" },
+      { type: "user", queued: true, mode: "report", text: "a report" },
+      { type: "user", queued: true, id: "w1", mode: "write", text: "x" },
+      { type: "user", text: "sent" },
+    ];
+    await act(() => { stores().session.setState({ sid: "s1", state: { items } as any }); });
+    const chips = [...form.querySelectorAll<HTMLElement>(".q-chip")];
+    expect(chips.map((c) => [c.querySelector(".q-mode")!.textContent, c.querySelector(".q-text")!.textContent, !!c.querySelector(".q-chip-x")])).toEqual([
+      [T("queue.after"), "PR description too", true], [T("queue.now"), "now this", true], [T("queue.metaOther"), "a report", false]]);
+    const mode = chips[0]!.querySelector<HTMLButtonElement>(".q-mode")!;
+    expect([mode.getAttribute("aria-haspopup"), mode.getAttribute("aria-expanded")]).toEqual(["menu", "false"]);
+    await act(async () => { fireEvent.click(mode); });
+    const menu = chips[0]!.querySelector<HTMLElement>(".q-menu")!;
+    expect([menu.getAttribute("role"), mode.getAttribute("aria-expanded"), [...menu.querySelectorAll<HTMLElement>("button")].map((x) => [x.dataset.to, x.getAttribute("aria-checked")])]).toEqual(["menu", "true", [["steer", "false"], ["followUp", "true"], ["interrupt", null], ["edit", null]]]);
+    expect(document.activeElement === menu.querySelector('[data-to="followUp"]')).toBe(true);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    await tick();
+    expect([chips[0]!.querySelector(".q-menu"), document.activeElement === mode]).toEqual([null, true]);
+    await act(async () => { fireEvent.click(mode); });
+    await act(async () => { fireEvent.click(chips[0]!.querySelector('.q-menu [data-to="steer"]')!); });
+    await tick();
+    expect([calls.at(-1), chips[0]!.querySelector(".q-menu")]).toEqual([["POST", "/api/sessions/s1/queue/q1", { mode: "steer" }], null]);
+    // Interrupt asks once more (the menu stays), the second tap sends it first
+    await act(async () => { fireEvent.click(chips[1]!.querySelector(".q-mode")!); });
+    const int = () => chips[1]!.querySelector<HTMLElement>('.q-menu [data-to="interrupt"]')!;
+    await act(async () => { fireEvent.click(int()); });
+    expect([int().textContent, int().dataset.armed, calls.length]).toEqual([T("queue.interruptConfirm"), "1", 1]);
+    await act(async () => { fireEvent.click(int()); });
+    await tick();
+    expect(calls.at(-1)).toEqual(["POST", "/api/sessions/s1/queue/q2", { mode: "interrupt" }]);
+    // x takes it out of the queue
+    await act(async () => { fireEvent.click(chips[0]!.querySelector(".q-chip-x")!); });
+    await tick();
+    expect(calls.at(-1)).toEqual(["DELETE", "/api/sessions/s1/queue/q1", null]);
+    await act(() => { stores().session.setState({ state: { items: [] } as any }); });
+    expect(form.querySelectorAll(".q-chip").length).toBe(0);
   });
 });
 
