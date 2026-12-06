@@ -67,6 +67,7 @@ import { archifyFolders } from "./features/archify.ts";
 import { askToolOptions, registerAskRoutes } from "./features/ask.ts";
 import { backgroundService, registerBackgroundRoutes } from "./features/background.ts";
 import { folderSharing, registerBranchRoutes, type BranchFolder } from "./features/branches.ts";
+import { registerChangeCommentRoutes } from "./features/change-comments.ts";
 import { registerChangesRoutes } from "./features/changes.ts";
 import { registerCleanupRoutes } from "./features/cleanup.ts";
 import { registerCommitRoutes } from "./features/commit.ts";
@@ -1010,6 +1011,7 @@ export async function serve(opts: ServeOptions) {
   const folderSessions = folderSharing(agent, sharedProjects);
   registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }); // the Changes view (Stage 5.7s12: src/features/changes.ts)
   registerCommitRoutes({ sessionRoute, json, log, agent, codedError, projects, folderOf, folderSessions, dataDir: paths.data }); // the Changes view's commit (Stage 9.9e, D474-D476: src/features/commit.ts)
+  registerChangeCommentRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState }); // the Changes view's line comments (Stage 9.9g, D479-D480: src/features/change-comments.ts)
   // Earlier items than the state holds (agent.ts historyItems): ?before=<entryId> (items of older entries; omitted:
   // from the newest), ?limit= (1..400, default 200). {items, hasMore}, masked and clipped like the state.
   sessionRoute("history", {}, async ({ req, url, conv }) => {
