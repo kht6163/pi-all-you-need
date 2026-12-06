@@ -3936,6 +3936,7 @@
     "trace.find": "検索", // SHORT
     "trace.running": "実行中", // SHORT
     "trace.steps": "{count, plural, other {# ステップ}}", // SHORT
+    "trace.thought": "{count, plural, other {# 秒考えた}}",
 
     // ---- trash
     "trash.title": "ゴミ箱",

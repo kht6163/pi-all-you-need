@@ -226,15 +226,29 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
 
 // ---- reasoning: open while it streams with nothing after it yet (item.open), folded once the answer starts, unless the
 // reader toggled it; Settings > General > Thinking hides it (a root class), Keep activity folded keeps it folded
+/**
+ * (Stage 9.9d, D467) How long a reasoning took, as this page saw it (the server keeps no time for it): from its first
+ * draw while it streams with nothing after it (item.open) to its first draw without; by session and row key. A
+ * reasoning this page did not see stream (a stored one, a reload) has no seconds: its plain label.
+ */
+const thought = new Map<string, { start: number; secs?: number }>();
+export function thoughtSecs(key: string, open: boolean, now = Date.now()): number | undefined {
+  let t0 = thought.get(key);
+  if (open) { if (!t0) thought.set(key, (t0 = { start: now })); return undefined; }
+  if (t0 && t0.secs === undefined) t0.secs = Math.max(1, Math.round((now - t0.start) / 1000));
+  return t0?.secs;
+}
 const ThinkingView: RowView = ({ item, rowKey, rowRef }) => {
   useFolds();
   useLocale();
+  const sid = useSid();
+  const secs = thoughtSecs(`${sid}\u0000${rowKey}`, !!item.open);
   const [, cb] = useRow<HTMLDetailsElement>(rowRef, { __auto: !!item.open });
   const choice = cardChoice(rowKey);
   const open = choice ?? thinkingShown(item.open, foldActivity());
   const toggle = useFold(rowKey, open);
   return <details ref={cb} className={`reasoning${item.live ? " live" : ""}`} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
-    <summary><Icon name="chevron" cls="chev" /><span>{t(item.open ? "thinking.live" : "thinking.label")}</span></summary>
+    <summary><Icon name="chevron" cls="chev" /><span>{item.open ? t("thinking.live") : secs ? t("trace.thought", { count: secs }) : t("thinking.label")}</span></summary>
     <div className="reasoning-text">{item.text}</div>
   </details>;
 };

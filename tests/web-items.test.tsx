@@ -17,7 +17,8 @@ import { cssValues } from "./helpers/css-rules.ts";
 const W = await webEnv();
 const { act, render } = W;
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
-const { itemView, NoteView } = await import("../web/features/transcript/items.tsx");
+const items = await import("../web/features/transcript/items.tsx");
+const { itemView, NoteView } = items;
 const folds = await import("../web/features/transcript/folds.ts");
 const { stores } = await import("../web/core/store.ts");
 
@@ -147,6 +148,28 @@ describe("folding cards", () => {
     const spins = (m: string | null) => [".tool[data-status=running] .st", ".tool-group[data-live=\"1\"] .tool-group-head .st", ".call[data-status=running] .cst"].map((s) => [s, cssValues(m, s, "animation").length ? cssValues(m, s, "animation") : cssValues(m, s.replace(/=(\w+)\]/, '="$1"]'), "animation")]);
     expect(spins(RM).map(([s, v]) => [s, (v as string[]).at(-1)])).toEqual(spins(null).map(([s]) => [s, "none"]));
     d.done();
+  });
+
+  test("reasoning says how long it thought; the message, answer and code block v2; action rows hover-only on a pointer, always on touch (Q6)", () => {
+    // (Stage 9.9d, D467; sheet s4 Reasoning, Message, CodeBlock) the seconds as this page saw it stream (none for a stored one)
+    act(() => { stores().session.setState({ sid: "9" }); });
+    const { thoughtSecs } = items;
+    expect([thoughtSecs("k", true, 1000), thoughtSecs("k", true, 5000), thoughtSecs("k", false, 12_400), thoughtSecs("k", false, 99_000), thoughtSecs("other", false, 1)]).toEqual([undefined, undefined, 11, 11, undefined]);
+    const d = draw([["th", { type: "thinking", text: "hm", open: true, live: true }]]);
+    const label = () => d.col.querySelector(".reasoning > summary span")!.textContent;
+    expect(label()).toBe(W.I18N.t("thinking.live"));
+    d.again([["th", { type: "thinking", text: "hm.", open: false, live: true }]]);
+    expect(label()).toBe(W.I18N.t("trace.thought", { count: 1 }));
+    const d2 = draw([["th2", { type: "thinking", text: "old", entryId: 5 }]]);
+    expect(d2.col.querySelector(".reasoning > summary span")!.textContent).toBe(W.I18N.t("thinking.label"));
+    d.done(); d2.done();
+    // the person's words on --bubble with no frame; the answer as prose; a code block a face without a frame; the
+    // reasoning's text under a 1px guide line, not a side band
+    expect([cssValues(null, ".bubble", "background"), cssValues(null, ".bubble", "border"), cssValues(null, ".msg-assistant > .md", "line-height")]).toEqual([["var(--bubble)"], [], ["var(--lh-copy)"]]);
+    expect([cssValues(null, ".codeblock", "border"), cssValues(null, ".codeblock", "background"), cssValues(null, ".cb-head", "border-bottom")]).toEqual([["0px"], ["var(--code-bg)"], []]);
+    expect([cssValues(null, ".reasoning-text", "box-shadow"), cssValues(null, ".reasoning-text", "border-left")]).toEqual([["inset 1px 0 0 var(--border)"], []]);
+    // Q6: hidden until hovered only where a pointer hovers; no top-level rule hides them (a touch screen always shows them)
+    for (const s of [".answer-actions", ".user-actions"]) expect([s, cssValues(null, s, "opacity"), cssValues("(hover: hover)", s, "opacity")]).toEqual([s, [], ["0"]]);
   });
 
   test("a clipped output loads in full on its button (and by its __load, as find does); a path is marked for the viewer; toolCard parts after each draw", async () => {

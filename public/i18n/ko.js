@@ -3960,6 +3960,7 @@
     "trace.find": "찾음", // SHORT
     "trace.running": "실행 중", // SHORT
     "trace.steps": "{count, plural, other {#단계}}", // SHORT
+    "trace.thought": "{count, plural, other {#초 생각함}}",
 
     // ---- trash
     "trash.title": "휴지통",

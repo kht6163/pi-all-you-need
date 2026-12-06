@@ -163,7 +163,7 @@ describe("UI wiring (source checks)", () => {
     // (Stage 8.6e) the answer and thinking are React (web/features/transcript/items.tsx; tests/web-items.test.tsx)
     const items = itemsSource();
     for (const s of ['<div className="md" ref={md} />', "__text: item.text", '"ans-copy"', "page.copyText(item.text || \"\")"]) expect(items).toContain(s);
-    for (const s of ["const open = choice ?? thinkingShown(item.open, foldActivity());", '"thinking.live" : "thinking.label"', '"reasoning-text"']) expect(items).toContain(s);
+    for (const s of ["const open = choice ?? thinkingShown(item.open, foldActivity());", 't("thinking.live") : secs ? t("trace.thought", { count: secs }) : t("thinking.label")', '"reasoning-text"']) expect(items).toContain(s);
     // (Stage 8.6d) a thinking item's open (thinkingOpen), stick and Jump to latest: web/features/transcript
     // (tests/web-transcript.test.tsx "live rows", "following the end")
     // (Stage 8.9b, D439) the setting kept and the class on <html>, at a load too: tests/web-frame.test.tsx "set: the ui

@@ -3937,6 +3937,7 @@
     "trace.find": "查找", // SHORT
     "trace.running": "运行中", // SHORT
     "trace.steps": "{count, plural, other {# 步}}", // SHORT
+    "trace.thought": "{count, plural, other {思考了 # 秒}}",
 
     // ---- trash
     "trash.title": "回收站",

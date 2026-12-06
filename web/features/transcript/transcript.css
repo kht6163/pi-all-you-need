@@ -21,16 +21,18 @@
 .att-file{ display:inline-flex; align-items:center; gap:6px; max-width:240px; padding:6px 10px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); font-size:13px; }
 .att-file .att-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .att-file .att-size{ flex:none; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
-.bubble{ max-width:85%; background:var(--surface-2); border-radius:var(--r-lg); padding:10px 16px; white-space:pre-wrap; }
+/* (Stage 9.9d, D467; sheet s4 Message) only the person's words on a face: --bubble, no frame, the corner by the speaker smaller */
+.bubble{ max-width:78%; background:var(--bubble); border-radius:16px 16px 6px 16px; padding:9px 14px; font-size:var(--fs-lg); line-height:1.55; white-space:pre-wrap; }
 
 /* reasoning: a <details> (open while it streams, folded once the answer starts); hidden by settings > thinking */
-.reasoning{ color:var(--fg-muted); font-size:14px; }
-.reasoning > summary{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; list-style:none; color:var(--fg-subtle); font-size:13px; width:fit-content; }
+.reasoning{ color:var(--fg-muted); font-size:var(--fs-md); }
+.reasoning > summary{ display:inline-flex; align-items:center; gap:6px; min-height:26px; cursor:pointer; list-style:none; color:var(--fg-subtle); font-size:var(--fs-md); width:fit-content; }
 .reasoning > summary::-webkit-details-marker{ display:none; }
 .reasoning > summary:hover{ color:var(--fg-muted); }
 .reasoning > summary .i{ width:14px; height:14px; }
 .reasoning[open] > summary .chev{ transform:rotate(90deg); }
-.reasoning-text{ margin-top:var(--s-1); white-space:pre-wrap; overflow-wrap:anywhere; border-left:2px solid var(--border-strong); padding-left:var(--s-3); }
+/* (Stage 9.9d) its text under the same 1px guide line as a group's steps (not a side band) */
+.reasoning-text{ margin:2px 0 0 7px; white-space:pre-wrap; overflow-wrap:anywhere; box-shadow:inset 1px 0 0 var(--border); padding-left:15px; }
 .hide-thinking .reasoning{ display:none; }
 .note{ color:var(--fg-muted); font-size:14px; font-style:italic; }
 /* queued input: only the bubble is dimmed, so the mode label and the withdraw button stay readable */
@@ -42,8 +44,9 @@
 .bubble.long.folded.fits{ -webkit-mask-image:none; mask-image:none; }
 .msg-user > .msg-more{ margin-top:2px; padding:2px 4px; }
 
-/* markdown */
+/* markdown: the answer is prose on no face (sheet s4 Message: 14 / --lh-copy) */
 .msg-assistant{ margin:var(--s-2) 0; }
+.msg-assistant > .md{ font-size:var(--fs-lg); line-height:var(--lh-copy); }
 .copy-buffer{ position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; pointer-events:none; }
 
 /* ---------- Trace rows (Stage 9.9d, D467): a tool call is a row, not a card — the verb quiet, the target (a path or a
@@ -222,7 +225,7 @@
 .jump-latest:hover{ background:var(--hover); }
 .jump-latest .i{ width:14px; height:14px; }
 .jump-latest[hidden]{ display:none; }
-:root[data-density=compact] .bubble{ padding:6px 12px; border-radius:var(--r-lg); }
+:root[data-density=compact] .bubble{ padding:6px 12px; }
 :root[data-density=compact] .tool summary{ min-height:22px; padding:2px 0; }
 /* A run that ended without an answer (Stage 4.7l, D224; public/app.d/run-failure.js): the transcript's last line, why,
    the masked detail under it, and Continue. */

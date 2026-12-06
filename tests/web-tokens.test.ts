@@ -125,6 +125,23 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
     expect(rows).toEqual([]);
   });
 
+  test("code colours (Stage 9.9d, D467): every --hl-* >= 4.5:1 on --code-bg and both diff faces, both themes; three soft hues at most (chroma <= .08)", () => {
+    const rows: string[] = [];
+    for (const [theme, vars] of [["dark", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(DARK()) }], ["light", Object.fromEntries(LIGHT())]] as const) {
+      const v = new Map(Object.entries(vars));
+      const hl = [...v.keys()].filter((k) => k.startsWith("--hl-"));
+      // (the rest read a system token: var(--fg), var(--fg-subtle), the diff's var(--success) / var(--danger))
+      const hues = hl.map((k) => v.get(k)!).filter((x) => !x.startsWith("var("));
+      if (hl.length !== 11 || new Set(hues).size > 3 || hues.some((x) => !x.startsWith("oklch(") || Number(x.split(/\s+/)[1]) > 0.08)) rows.push(`${theme}: ${hl.length} names, hues ${hues.join(" ")}`);
+      for (const k of hl) for (const layers of [["--code-bg"], ["--code-bg", "--diff-add-bg"], ["--code-bg", "--diff-del-bg"]]) {
+        const ground = layers.map((x) => parse(`var(${x})`, v)).reduce((acc, layer) => over(layer, acc));
+        const got = ratio(over(parse(`var(${k})`, v), ground), ground);
+        if (got < 4.5) rows.push(`${theme} ${k} on ${layers.join("+")}: ${got.toFixed(2)}`);
+      }
+    }
+    expect(rows).toEqual([]);
+  });
+
   test("amber is the question's only: var(--attn) only in ask.css and the asking rules", () => {
     const out: string[] = [];
     for (const f of CSS) {

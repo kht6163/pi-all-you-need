@@ -3939,6 +3939,7 @@
     "trace.find": "Searched", // SHORT
     "trace.running": "running", // SHORT
     "trace.steps": "{count, plural, one {# step} other {# steps}}", // SHORT
+    "trace.thought": "{count, plural, one {Thought for # second} other {Thought for # seconds}}",
 
     // ---- trash
     "trash.title": "Trash",

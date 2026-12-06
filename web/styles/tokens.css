@@ -30,9 +30,12 @@
   --red-11:oklch(.52 .17 28); --green-11:oklch(.48 .13 150);
   --proj-magenta:oklch(.56 .16 330); --proj-cyan:oklch(.56 .1 210); --proj-red:oklch(.56 .17 27); --proj-yellow:oklch(.58 .12 85); --proj-gray:oklch(.56 .01 80);
   --term-bg:#0a0a0a; --term-fg:#e5e5e5;
-  /* syntax highlighting (>= 4.6:1 on --code-bg and both diff backgrounds; dark >= 5:1) — kept from 2.0 */
-  --hl-kw:#cf222e; --hl-str:#0a3069; --hl-com:#59636e; --hl-num:#0550ae; --hl-fn:#8250df; --hl-type:#953800;
-  --hl-prop:#0550ae; --hl-tag:#116329; --hl-meta:#8250df; --hl-ins:#116329; --hl-del:#82071e;
+  /* syntax highlighting (Stage 9.9d, D467; user 2026-12-06: muted colours): three soft hues only — keyword, string,
+     number / constant (chroma <= .08, no shell-accent blue or purple), the comment grey (italic in parts.css), the rest
+     plain --fg; ins / del are the diff's own green and red. >= 4.5:1 on --code-bg and both diff faces, both themes
+     (tests/web-tokens.test.ts) */
+  --hl-kw:oklch(.5 .075 25); --hl-str:oklch(.49 .07 150); --hl-com:var(--fg-subtle); --hl-num:oklch(.5 .06 65); --hl-fn:var(--fg); --hl-type:var(--fg);
+  --hl-prop:var(--fg); --hl-tag:var(--fg); --hl-meta:var(--fg-muted); --hl-ins:var(--success); --hl-del:var(--danger);
 }
 :root[data-theme=dark]{
   color-scheme: dark;
@@ -46,8 +49,8 @@
   --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152);
   --proj-magenta:oklch(.76 .12 330); --proj-cyan:oklch(.76 .1 205); --proj-red:oklch(.76 .12 25); --proj-yellow:oklch(.8 .12 95); --proj-gray:oklch(.74 .01 80);
   --term-bg:#000000; --term-fg:#e5e5e5;
-  --hl-kw:#ff7b72; --hl-str:#a5d6ff; --hl-com:#8b949e; --hl-num:#79c0ff; --hl-fn:#d2a8ff; --hl-type:#ffa657;
-  --hl-prop:#79c0ff; --hl-tag:#7ee787; --hl-meta:#d2a8ff; --hl-ins:#7ee787; --hl-del:#ffa198;
+  --hl-kw:oklch(.78 .07 25); --hl-str:oklch(.8 .07 150); --hl-com:var(--fg-subtle); --hl-num:oklch(.8 .06 70); --hl-fn:var(--fg); --hl-type:var(--fg);
+  --hl-prop:var(--fg); --hl-tag:var(--fg); --hl-meta:var(--fg-muted); --hl-ins:var(--success); --hl-del:var(--danger);
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme=light]){
@@ -62,8 +65,8 @@
     --red-11:oklch(.75 .145 28); --green-11:oklch(.8 .125 152);
     --proj-magenta:oklch(.76 .12 330); --proj-cyan:oklch(.76 .1 205); --proj-red:oklch(.76 .12 25); --proj-yellow:oklch(.8 .12 95); --proj-gray:oklch(.74 .01 80);
     --term-bg:#000000; --term-fg:#e5e5e5;
-    --hl-kw:#ff7b72; --hl-str:#a5d6ff; --hl-com:#8b949e; --hl-num:#79c0ff; --hl-fn:#d2a8ff; --hl-type:#ffa657;
-    --hl-prop:#79c0ff; --hl-tag:#7ee787; --hl-meta:#d2a8ff; --hl-ins:#7ee787; --hl-del:#ffa198;
+    --hl-kw:oklch(.78 .07 25); --hl-str:oklch(.8 .07 150); --hl-com:var(--fg-subtle); --hl-num:oklch(.8 .06 70); --hl-fn:var(--fg); --hl-type:var(--fg);
+    --hl-prop:var(--fg); --hl-tag:var(--fg); --hl-meta:var(--fg-muted); --hl-ins:var(--success); --hl-del:var(--danger);
   }
 }
 @media (max-width: 599px){
