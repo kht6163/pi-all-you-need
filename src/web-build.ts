@@ -122,8 +122,11 @@ export function featureEntries(root: string): string[] {
     .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((n) => join(dir, n, "index.ts"));
 }
 
-/** web/styles/ in cascade order (Stage 8.8l): the tokens (the three theme blocks), the reset, the app's frame and shared parts. */
-export const STYLE_FILES = ["tokens.css", "base.css", "shell.css"] as const;
+/**
+ * web/styles/ in cascade order (Stage 8.8l): the tokens (the three theme blocks), the reset, the app's frame (Stage 9.8b,
+ * D457: only the frame — the rest of what it held went to parts.css and the features' own files), the shared parts.
+ */
+export const STYLE_FILES = ["tokens.css", "base.css", "shell.css", "parts.css"] as const;
 
 /**
  * (Stage 8.8l, D432) The stylesheet's sources in cascade order: web/styles/STYLE_FILES (feature ""), then each

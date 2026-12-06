@@ -1,0 +1,35 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+/* the h1 keeps its ellipsis through the button: block-level, clipped, one line */
+.title-btn{ all:unset; display:block; max-width:100%; cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; border-radius:var(--r-sm); }
+.title-btn:hover:not(:disabled){ background:var(--hover); }
+.title-btn:focus-visible{ outline:2px solid var(--ring); }
+.title-btn:disabled{ cursor:default; }
+.title-input{ font:inherit; width:100%; padding:2px 6px; border:1px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface); color:var(--fg); }
+.title{ flex:1; min-width:0; margin:0; font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.status-pill{ display:inline-flex; align-items:center; gap:var(--s-2); font-size:13px; color:var(--fg-muted); padding:4px 10px; border:1px solid var(--border); border-radius:var(--r-full); }
+:root[data-view=empty] .status-pill .dot{ animation:none; background:var(--fg-subtle); }
+@media (max-width: 899px){
+  .status-pill{ border:0; padding:4px 6px; } /* the token text is hidden (hide-mobile): bar + % only, numbers in the tooltip */
+  .title{ font-size:15px; }
+}
+/* topbar chip: the square and the name (square only below 600px) */
+.proj-chip{ display:inline-flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; max-width:32%; height:28px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); font-size:13px; color:var(--fg-muted); }
+.proj-chip:hover{ background:var(--hover); color:var(--fg); }
+.proj-chip.warn{ border-color:color-mix(in srgb, var(--border-strong) 50%, var(--border)); }
+.proj-chip-name{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+@media (max-width: 599px){
+ .proj-chip{ padding:0; width:32px; height:32px; justify-content:center; flex:none; } .proj-chip-name{ display:none; }
+}
+/* the session's git worktree (Stage 2.3b): its branch in the header, a small branch mark in its sidebar row */
+.wt-pill{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; font-family:var(--font-mono); }
+.wt-pill .i{ width:12px; height:12px; }
+.wt-pill.detached .wt-branch{ font-style:italic; } /* a commit, not a branch (detached HEAD) */
+/* (Stage 6.8k) its worktree is being made (app.js syncWorktreePill): words, not a branch, and a turning ring for the icon
+   (as a new session's +); still with reduced motion */
+.wt-pill.preparing{ font-family:var(--font-sans); }
+.wt-pill[aria-busy=true] > .i{ box-sizing:border-box; border:2px solid var(--fg-muted); border-right-color:transparent; border-radius:50%; animation:spin 1s linear infinite; }
+.wt-pill[aria-busy=true] > .i > use{ display:none; }
+@media (prefers-reduced-motion: reduce){
+ .wt-pill[aria-busy=true] > .i{ animation:none; border-right-color:var(--fg-muted); }
+}
+.wt-branch{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }

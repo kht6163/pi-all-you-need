@@ -1,0 +1,18 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+/* plan mode (Stage 2.5f): the bar above the composer while it is on, the composer's chip (pressed while on) */
+.plan-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg); }
+.plan-bar > .i{ width:16px; height:16px; color:var(--fg); flex:none; }
+.plan-text{ flex:1 1 12em; min-width:0; }
+/* (Stage 5.6i) the goal row once the plan is ready: its own line, the box then the command */
+.plan-goal{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); }
+.plan-goal .ui-input{ flex:1 1 14em; height:32px; }
+.plan-chip-host{ display:contents; } /* (Stage 8.6h) the chip's React host (web/features/plan): the chip is the row's own flex item */
+.plan-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; flex:none; }
+.plan-chip:hover{ background:var(--hover); color:var(--fg); }
+.plan-chip .i{ width:14px; height:14px; }
+.plan-chip.on{ color:var(--fg); font-weight:500; border-color:var(--border-strong); }
+.plan-chip:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+/* (room for the plan chip beside it) */
+@media (max-width: 599px){
+  .plan-chip{ order:5; height:30px; margin:-2px 0 2px; }
+}

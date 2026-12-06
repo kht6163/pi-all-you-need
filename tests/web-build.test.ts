@@ -247,13 +247,13 @@ describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's 
 describe("Stage 8.8l (D432): the stylesheet (web/styles/ and web/features/<f>/<f>.css)", () => {
   const base = tmpHome("piayn-web-css-");
   const fx = fixture(join(base, "fx"));
-  for (const [n, body] of [["shell", ".z{color:red}\n"], ["tokens", ":root{--t:1}\n"], ["base", "*{box-sizing:border-box}\n"]]) write(fx, `web/styles/${n}.css`, body!);
+  for (const [n, body] of [["shell", ".z{color:red}\n"], ["tokens", ":root{--t:1}\n"], ["base", "*{box-sizing:border-box}\n"], ["parts", ".p{margin:0}\n"]]) write(fx, `web/styles/${n}.css`, body!);
   write(fx, "web/features/b/b.css", ".z{color:blue} /* b */\n.b{ -webkit-backdrop-filter:blur(2px); backdrop-filter:blur(2px) }\n");
   write(fx, "web/features/a10/a10.css", ".z{color:green}\n");
   write(fx, "web/features/empty/empty.css", ".e{color:gray}\n"); // (a folder without index.ts: its <f>.css is still the stylesheet's)
   write(fx, "web/features/a9/other.css", ".o{color:pink}\n"); // (not <f>.css: not a source; tests/ui-sources.test.ts refuses one in the checkout)
-  test("cssFiles: tokens, base, shell, then each folder's <f>.css in byte order; one minified file, a rule later in the list after an earlier one, -webkit- kept; css.features names it per folder; the manifest keeps it", async () => {
-    expect(cssFiles(fx).map((f) => [f.feature, f.file.slice(fx.length + 1)])).toEqual([["", "web/styles/tokens.css"], ["", "web/styles/base.css"], ["", "web/styles/shell.css"], ["a10", "web/features/a10/a10.css"], ["b", "web/features/b/b.css"], ["empty", "web/features/empty/empty.css"]]);
+  test("cssFiles: tokens, base, shell, parts (Stage 9.8b), then each folder's <f>.css in byte order; one minified file, a rule later in the list after an earlier one, -webkit- kept; css.features names it per folder; the manifest keeps it", async () => {
+    expect(cssFiles(fx).map((f) => [f.feature, f.file.slice(fx.length + 1)])).toEqual([["", "web/styles/tokens.css"], ["", "web/styles/base.css"], ["", "web/styles/shell.css"], ["", "web/styles/parts.css"], ["a10", "web/features/a10/a10.css"], ["b", "web/features/b/b.css"], ["empty", "web/features/empty/empty.css"]]);
     const r = await webBundle({ root: fx, cacheRoot: join(base, "cache") });
     const b = r.bundle!;
     expect(b.css.first).toMatch(/^styles-[0-9a-z]+\.css$/);

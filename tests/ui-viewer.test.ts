@@ -135,7 +135,9 @@ describe("the transcript's paths (source checks; the viewer itself is React sinc
 
   test("app.css: the panel, full screen on phones, path styling", () => {
     expect(css).toContain(".fv-panel{ width:min(960px, 100%); height:min(86vh, 100%);");
-    expect(css).toMatch(/@media \(max-width: 599px\)\{\n  \.viewer\{ padding:0; \}\n  \.fv-panel\{ width:100%; height:100%;/);
+    // (Stage 9.8b: .viewer's rules in viewer.css, the panel's (.fv-*, shared with Changes) in parts.css)
+    expect(css).toMatch(/@media \(max-width: 599px\)\{\s*\.viewer\{ padding:0; \}/);
+    expect(css).toMatch(/@media \(max-width: 599px\)\{\s*(?:[^{}]*\{[^{}]*\}\s*)*?\.fv-panel\{ width:100%; height:100%;/);
     expect(css).toContain("code[data-path]{ cursor:pointer;");
     expect(css).toContain("padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }"); // notches
   });

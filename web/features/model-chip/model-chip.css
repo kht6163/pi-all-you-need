@@ -1,3 +1,56 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+.model-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; max-width:min(260px, 40vw); padding:0 var(--s-2) 0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; min-width:0; }
+.model-chip:hover{ background:var(--hover); color:var(--fg); }
+.model-chip .i{ width:14px; height:14px; }
+.model-chip.own{ color:var(--fg); border-color:var(--border-strong); }
+.model-chip.warn{ color:var(--fg-muted); border-color:var(--border-strong); }
+.mc-text{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.mc-think{ flex:none; font-size:11px; padding:0 6px; border-radius:var(--r-full); background:var(--surface-2); }
+.model-menu{ position:absolute; z-index:40; bottom:100%; left:50%; transform:translateX(-50%); width:min(440px, calc(100% - 2 * var(--s-3))); max-height:min(70vh, 520px); display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-2); background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); }
+.mm-head{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-1) var(--s-2) 0; }
+.mm-title{ flex:1; font-size:12px; font-weight:600; color:var(--fg-subtle); }
+.mm-search{ flex:none; box-shadow:inset 0 0 0 1px var(--border-strong); }
+.mm-note{ margin:0; padding:0 var(--s-2); font-size:12px; color:var(--fg-muted); }
+.mm-note.error{ color:var(--danger); }
+.mm-note.ok{ color:var(--success); }
+.mm-list{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; }
+.mm-group{ display:flex; flex-direction:column; }
+.mm-group-h{ position:sticky; top:0; z-index:1; background:var(--surface); font-size:11px; font-weight:600; color:var(--fg-subtle); padding:var(--s-2) var(--s-2) var(--s-1); }
+.mm-opt{ display:flex; align-items:center; gap:var(--s-2); width:100%; min-height:40px; padding:6px var(--s-2); border-radius:var(--r-sm); text-align:left; color:var(--fg); }
+.mm-opt:hover, .mm-opt:focus-visible{ background:var(--hover); outline:none; }
+.mm-opt.selected{ background:var(--active); }
+.mm-opt[aria-disabled=true]{ opacity:.6; cursor:default; }
+.mm-text{ display:flex; flex-direction:column; min-width:0; flex:1; }
+.mm-name{ font-size:14px; overflow-wrap:anywhere; }
+.mm-id{ font:11px/1.4 var(--font-mono); color:var(--fg-muted); overflow-wrap:anywhere; }
+.mm-tags{ display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end; flex:none; max-width:45%; }
+.mm-check{ flex:none; color:var(--fg); visibility:hidden; }
+.mm-opt.selected .mm-check{ visibility:visible; }
+/* a favorite star beside each option (Stage 2.5s); starred: filled */
+.mm-row{ display:flex; align-items:stretch; gap:2px; }
+.mm-row > .mm-opt{ flex:1; min-width:0; }
+.mm-star{ flex:none; display:grid; place-items:center; width:32px; border-radius:var(--r-sm); color:var(--fg-subtle); }
+.mm-star:hover, .mm-star:focus-visible{ background:var(--hover); color:var(--fg); outline:none; }
+.mm-star:focus-visible{ box-shadow:0 0 0 2px var(--ring); }
+.mm-star.on{ color:var(--fg-muted); }
+.mm-star.on .i{ fill:currentColor; }
+.mm-think{ display:flex; flex-wrap:wrap; align-items:center; gap:4px; padding:var(--s-1) var(--s-2) var(--s-2) var(--s-4); }
+.mm-think-h{ font-size:12px; color:var(--fg-muted); margin-right:var(--s-1); }
+.mm-level{ padding:2px 10px; border:1px solid var(--border); }
+.mm-level:disabled{ opacity:.5; cursor:default; }
+.mm-empty{ margin:0; padding:var(--s-4) var(--s-2); text-align:center; font-size:13px; color:var(--fg-muted); }
+.mm-foot{ display:flex; justify-content:flex-end; }
+.mm-foot:has(> [hidden]:only-child){ display:none; }
+@media (max-width: 899px){
+  .model-chip{ height:36px; max-width:34vw; }
+  .model-menu{ width:calc(100% - 2 * var(--s-3)); max-height:min(65dvh, 520px); }
+  .mm-opt{ min-height:44px; }
+  .mm-star{ width:44px; }
+}
+@media (max-width: 599px){
+  .mc-think{ display:none; }
+  .model-chip{ order:5; height:30px; max-width:calc(100% - var(--s-2)); margin:-2px 0 2px; }
+}
 /* ---- thinking chip (Stage 3.6i, D130): beside the model chip; the bars (data-on: lit); #think-menu above it */
 .think-wrap{ position:relative; display:inline-flex; flex:none; }
 .think-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid var(--border-strong); border-radius:var(--r-full); color:var(--fg); font-size:13px; flex:none; }

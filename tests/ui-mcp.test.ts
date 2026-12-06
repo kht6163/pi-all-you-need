@@ -524,7 +524,7 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
   });
 
   test("the shared form controls (Stage 3.7s): web/ui/controls.tsx's UiSeg / UiCheck / UiInput (app.js's gone with their last vanilla user, Stage 8.7h); their styles are app.css's, none left in mcp.css; CSS for MCP's touch and listbox", () => {
-    const mcpCss = cssFile("features/mcp/mcp.css"), appCss = ["tokens", "base", "shell"].map((n) => cssFile(`styles/${n}.css`)).join("");
+    const mcpCss = cssFile("features/mcp/mcp.css"), appCss = ["tokens", "base", "shell", "parts"].map((n) => cssFile(`styles/${n}.css`)).join("");
     for (const n of ["uiSeg", "uiCheck", "uiInput"]) expect([n, names(pageFiles()).ids.has(n)]).toEqual([n, false]);
     const controls = readFileSync(join(ROOT, "web/ui/controls.tsx"), "utf8");
     for (const n of ["UiSeg", "UiCheck", "UiInput"]) expect([n, controls.includes(`export function ${n}`)]).toEqual([n, true]);

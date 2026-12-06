@@ -84,7 +84,6 @@ describe("the Changes view (lib.js)", () => {
 describe("the Changes view (app.css; the view itself is React since Stage 8.3e: tests/web-changes.test.tsx)", () => {
   test("app.css: the panel, rows and badge; full screen on phones", () => {
     for (const s of [".ch-panel{", ".ch-row{", ".ch-st.D{", ".changes-count{", ".changes-count[hidden]{ display:none; }"]) expect(css).toContain(s);
-    const phone = css.slice(css.indexOf("@media (max-width: 599px){\n  .viewer{"));
-    expect(phone.slice(0, 800)).toContain(".ch-panel{ width:100%; height:100%;");
+    expect(css).toMatch(/@media \(max-width: 599px\)\{\s*(?:[^{}]*\{[^{}]*\}\s*)*?\.ch-panel\{ width:100%; height:100%;/);
   });
 });

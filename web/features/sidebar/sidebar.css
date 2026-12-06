@@ -1,3 +1,93 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+.s-empty{ padding:var(--s-4) var(--s-3); font-size:13px; color:var(--fg-muted); }
+.sessions{ flex:1; overflow-y:auto; overscroll-behavior:contain; padding:0 var(--s-2) var(--s-3); }
+.group{ font-size:12px; font-weight:600; color:var(--fg-subtle); padding:var(--s-4) var(--s-3) var(--s-1); }
+.session{ display:flex; flex-direction:column; gap:1px; padding:7px var(--s-3); border-radius:var(--r-md); color:inherit; text-decoration:none; }
+.session:hover{ background:var(--hover); }
+.session.active{ background:var(--active); }
+.session.active .s-title{ font-weight:600; }
+.s-title{ font-size:14px; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.s-time{ font-size:12px; line-height:1.4; color:var(--fg-muted); }
+
+/* session actions: archived toggle next to the search, per-row ⋯ menu (always visible on touch; on hover / focus /
+   the active row otherwise), in-place rename, header title button. Existing tokens only (light and dark). */
+.search-row{ display:flex; gap:var(--s-2); align-items:center; }
+.search-row .search{ flex:1; min-width:0; }
+.s-row{ position:relative; display:flex; align-items:center; border-radius:var(--r-md); }
+/* (Stage 5.0b) rows out of view skip layout and paint: renderSessions of 200 rows took about 45 ms with the layout, 7 ms
+   with this (1000 rows: 357 / 33 ms; headless Chrome, a loaded host). Paint containment clips at the row's box, so the
+   link's focus ring is drawn inside it. */
+.s-row{ content-visibility:auto; contain-intrinsic-size:auto 52px; }
+.s-row .session:focus-visible{ outline-offset:-2px; }
+.s-row .session{ flex:1; min-width:0; }
+.s-more{ position:absolute; right:4px; top:50%; transform:translateY(-50%); width:28px; height:28px; display:grid; place-items:center; border-radius:var(--r-sm); color:var(--fg-muted); opacity:0; }
+.s-row:hover .s-more, .s-row:focus-within .s-more, .s-row.active .s-more, .s-more[aria-expanded=true]{ opacity:1; }
+.s-more:hover{ background:var(--active); color:var(--fg); }
+.s-more:focus-visible{ opacity:1; outline:2px solid var(--ring); outline-offset:0; }
+.s-row:hover .session, .s-row:focus-within .session, .s-row.active .session{ padding-right:36px; }
+@media (hover: none), (pointer: coarse){
+  .s-more{ opacity:1; width:36px; height:36px; }
+  .s-row .session{ padding-right:44px; }
+}
+.s-rename{ flex:1; min-width:0; margin:3px 40px 3px var(--s-1); padding:5px var(--s-2); font:inherit; font-size:14px; border:1px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface); color:var(--fg); }
+.proj-warn{ color:var(--fg-muted); width:14px; height:14px; }
+/* sidebar: "New session" + chooser chevron, the Recent | Projects | Archived switch */
+.new-row{ display:flex; gap:var(--s-1); min-width:0; }
+.new-btn{ flex:1; min-width:0; border-top-right-radius:var(--r-sm); border-bottom-right-radius:var(--r-sm); }
+.new-btn span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.new-pick{ flex:none; width:36px; padding:0; justify-content:center; border-top-left-radius:var(--r-sm); border-bottom-left-radius:var(--r-sm); }
+.new-pick[aria-expanded=true]{ background:var(--surface-2); }
+.side-seg{ display:flex; width:100%; border-radius:var(--r-md); }
+/* content-sized, then the spare width shared: equal thirds cut プロジェクト (ja) in the 272px sidebar */
+.side-seg .seg-btn{ flex:1 1 auto; min-width:0; border-radius:calc(var(--r-md) - 2px); padding:4px 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.side-seg .seg-btn[aria-checked=true]{ background:var(--active); color:var(--fg); font-weight:600; }
+/* session rows: the project's square before the title */
+.s-line{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
+.s-line .s-title{ flex:1; min-width:0; }
+.s-line + .s-time{ padding-left:18px; }
+/* row status (Stage 2.5c): a spinning ring while the session works, a dot for an answer not seen yet; nothing when idle */
+.s-state{ flex:none; display:none; width:8px; height:8px; border-radius:50%; }
+.s-state.busy{ display:block; width:10px; height:10px; border:2px solid var(--fg-muted); border-right-color:transparent; animation:spin 1s linear infinite; }
+.s-state.unread{ display:block; background:var(--fg-muted); }
+.s-row[data-state=unread] .s-title{ font-weight:600; }
+@media (prefers-reduced-motion: reduce){
+ .s-state.busy{ animation:none; border-right-color:var(--fg-muted); }
+}
+/* Projects view: one header per project (rows stay direct children of #sessions; a folded group renders none) */
+/* (Stage 6.8i) two lines: chevron, folder, name, +, ⋯; then the path across the row from the folder (app.js projectHead) */
+.proj-head{ display:flex; flex-wrap:wrap; align-items:center; gap:0 2px; margin-top:var(--s-3); padding:0; min-height:32px; border-radius:var(--r-md); }
+.proj-head:first-child{ margin-top:var(--s-2); }
+.proj-label{ display:flex; align-items:center; gap:var(--s-2); flex:1; min-width:0; cursor:pointer; font-size:13px; }
+.proj-name{ font-weight:650; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.proj-path{ flex:1 0 100%; min-width:0; box-sizing:border-box; margin-top:-3px; padding:0 var(--s-2) 3px calc(var(--tc1, 28px) + 2px); color:var(--fg-muted); font:11.5px/1.4 var(--font-mono); cursor:pointer; }
+/* (Stage 6.8i) a path too long for its box loses its start, not its end (app.js pathTail: a left-to-right <bdi> in a
+   right-to-left box; the ellipsis then goes on the left; a short one stays on the left) */
+.path-tail{ direction:rtl; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.path-tail > bdi{ direction:ltr; unicode-bidi:isolate; }
+.proj-btn{ display:grid; place-items:center; flex:none; width:28px; height:28px; border-radius:var(--r-sm); color:var(--fg-muted); }
+.proj-btn:hover{ background:var(--active); color:var(--fg); }
+.proj-btn:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }
+.proj-btn[aria-disabled=true]{ opacity:.45; cursor:not-allowed; }
+/* (Stage 6.8h) a new session on its way in that project (app.js newOnce): the + of its header, New session (when it is
+   their target) and its project menu entry show a turning ring as a busy session row's .s-state; still with reduced motion */
+.proj-plus[aria-busy=true] > .i, .new-btn[aria-busy=true] > .i, #new-top[aria-busy=true] > .i, .proj-opt[aria-busy=true]::after{ box-sizing:border-box; border:2px solid var(--fg-muted); border-right-color:transparent; border-radius:50%; animation:spin 1s linear infinite; }
+.proj-plus[aria-busy=true] > .i > use, .new-btn[aria-busy=true] > .i > use, #new-top[aria-busy=true] > .i > use, .proj-opt[aria-busy=true] .proj-opt-check{ display:none; }
+@media (prefers-reduced-motion: reduce){
+ .proj-plus[aria-busy=true] > .i, .new-btn[aria-busy=true] > .i, #new-top[aria-busy=true] > .i, .proj-opt[aria-busy=true]::after{ animation:none; border-right-color:var(--fg-muted); }
+}
+.proj-more[aria-expanded=true]{ background:var(--active); color:var(--fg); }
+.proj-fold .i{ transition:transform var(--dur-fast) var(--ease-out); }
+.proj-fold[aria-expanded=false] .i{ transform:rotate(-90deg); }
+.proj-head.unavailable .proj-name{ color:var(--fg-muted); }
+.proj-folder{ flex:none; width:16px; height:16px; color:var(--proj, var(--fg-muted)); } /* (Stage 3.6g) in the project's color */
+.proj-empty{ padding:2px var(--s-3) var(--s-1) calc(var(--s-3) + 18px); font-size:12px; }
+@media (hover: none), (pointer: coarse){
+ .proj-btn{ width:36px; height:36px; }
+} /* shown on phones too (a title is not reachable by touch): cut with an ellipsis */
+.s-wt{ width:12px; height:12px; color:var(--fg-muted); }
+.s-fork{ width:12px; height:12px; flex:none; color:var(--fg-muted); }
+:root[data-density=compact] .session{ padding-top:4px; padding-bottom:4px; }
+:root[data-density=compact] .group{ padding-top:var(--s-3); }
 /* The Priority view of the session list (Stage 4.1e, D193; public/app.d/priority.js): the groups' heads with their
    count and Mark all read, a Needs-you row's line (why, Answer) and its unfolded Ask cards (web/features/ask/ask.css draws them),
    the view tab's count and a failed row's mark. */

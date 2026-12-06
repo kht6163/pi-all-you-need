@@ -1,3 +1,209 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+.earlier[hidden], .earlier-btn[hidden]{ display:none; }
+.hist{ display:flex; flex-direction:column; gap:var(--s-3); }
+.hist:empty{ display:none; }
+.earlier-btn{ align-self:center; display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 var(--s-3); border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg-muted); font-size:13px; cursor:pointer; }
+.earlier-btn:hover:not(:disabled){ background:var(--hover); color:var(--fg); }
+.earlier-btn:disabled{ opacity:.6; cursor:default; }
+.earlier-btn .i{ width:14px; height:14px; }
+.forked[hidden]{ display:none; }
+.forked{ gap:0; }
+.forked-line{ align-self:center; display:inline-flex; align-items:center; gap:6px; max-width:100%; font-size:13px; color:var(--fg-muted); }
+.forked-line .i{ width:14px; height:14px; flex:none; }
+.forked-link{ color:inherit; text-decoration:underline; text-underline-offset:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.forked-link:hover{ color:var(--fg); }
+/* a column: attachment row (thumbnails / file chips) above the bubble, both right-aligned */
+.msg-user{ display:flex; flex-direction:column; align-items:flex-end; margin:var(--s-2) 0; }
+.attach-row{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-2); max-width:85%; margin-bottom:var(--s-1); }
+.att-img{ display:block; border-radius:var(--r-md); }
+.att-img img{ display:block; max-width:240px; max-height:180px; border-radius:var(--r-md); border:1px solid var(--border); object-fit:cover; background:var(--surface-2); }
+.att-img.unsent img{ opacity:.75; }
+.att-file{ display:inline-flex; align-items:center; gap:6px; max-width:240px; padding:6px 10px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); font-size:13px; }
+.att-file .att-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.att-file .att-size{ flex:none; color:var(--fg-muted); font-variant-numeric:tabular-nums; }
+.bubble{ max-width:85%; background:var(--surface-2); border-radius:var(--r-lg); padding:10px 16px; white-space:pre-wrap; }
+
+/* reasoning: a <details> (open while it streams, folded once the answer starts); hidden by settings > thinking */
+.reasoning{ color:var(--fg-muted); font-size:14px; }
+.reasoning > summary{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; list-style:none; color:var(--fg-subtle); font-size:13px; width:fit-content; }
+.reasoning > summary::-webkit-details-marker{ display:none; }
+.reasoning > summary:hover{ color:var(--fg-muted); }
+.reasoning > summary .i{ width:14px; height:14px; }
+.reasoning[open] > summary .chev{ transform:rotate(90deg); }
+.reasoning-text{ margin-top:var(--s-1); white-space:pre-wrap; overflow-wrap:anywhere; border-left:2px solid var(--border-strong); padding-left:var(--s-3); }
+.hide-thinking .reasoning{ display:none; }
+.note{ color:var(--fg-muted); font-size:14px; font-style:italic; }
+/* queued input: only the bubble is dimmed, so the mode label and the withdraw button stay readable */
+.msg-user.queued{ flex-direction:column; align-items:flex-end; gap:4px; }
+.msg-user.queued .bubble{ opacity:.6; outline:1px dashed var(--border-strong); outline-offset:-1px; }
+/* a long user message (Stage 2.5n): its first lines, fading out, until Show more */
+.bubble.long.folded{ max-height:calc(8 * 1.5em + 20px); overflow:hidden; -webkit-mask-image:linear-gradient(to bottom, #000 calc(100% - 3em), transparent); mask-image:linear-gradient(to bottom, #000 calc(100% - 3em), transparent); }
+/* one that fits after all (app.js foldFits: no fade, no Show more) */
+.bubble.long.folded.fits{ -webkit-mask-image:none; mask-image:none; }
+.msg-user > .msg-more{ margin-top:2px; padding:2px 4px; }
+
+/* markdown */
+.msg-assistant{ margin:var(--s-2) 0; }
+.copy-buffer{ position:fixed; top:0; left:0; width:1px; height:1px; opacity:0; pointer-events:none; }
+
+/* ---------- tool cards ---------- */
+.tool{ border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); overflow:hidden; }
+.tool + .tool{ margin-top:calc(var(--s-2) * -1 + 2px); }
+.tool summary{ list-style:none; display:flex; align-items:center; gap:var(--s-2); min-height:38px; padding:0 var(--s-3); cursor:pointer; font-size:14px; }
+.tool summary::-webkit-details-marker{ display:none; }
+.tool summary:hover{ background:var(--hover); }
+.tool .st{ color:var(--fg-muted); }
+.tool .ti{ color:var(--fg-subtle); width:15px; height:15px; }
+.verb{ font-weight:550; flex:none; }
+.target{ font:13px/1.4 var(--font-mono); color:var(--fg-muted); min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.meta{ font-size:12px; color:var(--fg-subtle); flex:none; }
+.count{ font:600 12px/1 var(--font-mono); flex:none; }
+.count .add{ color:var(--success); } .count .del{ color:var(--danger); }
+.chev{ color:var(--fg-subtle); transition:transform var(--dur-fast) var(--ease-out); }
+.tool[open] .chev{ transform:rotate(90deg); }
+.tool-body{ border-top:1px solid var(--border); max-height:360px; overflow:auto; }
+/* images a tool returned (Stage 2.5m): thumbnails above the output, counted on the summary */
+.img-count{ display:inline-flex; align-items:center; gap:4px; font-size:12px; color:var(--fg-muted); flex:none; }
+.img-count .i{ width:14px; height:14px; }
+.tool-images{ justify-content:flex-start; max-width:none; margin:0; padding:var(--s-2) var(--s-3); }
+.att-img.broken{ font-size:12px; color:var(--fg-muted); padding:var(--s-2); border:1px dashed var(--border); }
+.tool[data-status=error]{ border-color:color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.tool[data-status=error] .st{ color:var(--danger); }
+.tool[data-status=running] .st{ color:var(--fg); animation:spin 1s linear infinite; }
+.tool-group{ display:flex; flex-direction:column; min-width:0; }
+.tool-group-head{ display:flex; align-items:center; gap:var(--s-2); width:100%; min-height:34px; padding:0 var(--s-2); border:0; border-radius:var(--r-md); background:none; color:var(--fg-muted); font:inherit; font-size:14px; text-align:left; cursor:pointer; }
+.tool-group-head:hover{ background:var(--hover); color:var(--fg); }
+.tool-group-head .st{ color:var(--fg-subtle); width:15px; height:15px; flex:none; }
+.tool-group[data-live="1"] .tool-group-head .st{ color:var(--fg); animation:spin 1s linear infinite; }
+.tool-group-text{ min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tool-group.open > .tool-group-head .chev{ transform:rotate(90deg); }
+.tool-group-body{ display:flex; flex-direction:column; gap:var(--s-3); margin:var(--s-1) 0 0 calc(var(--s-2) + 7px); padding-left:var(--s-3); border-left:2px solid var(--border); min-width:0; }
+
+.diff{ font:13px/1.6 var(--font-mono); padding:var(--s-1) 0; min-width:max-content; }
+.hunk{ color:var(--fg-subtle); padding:2px var(--s-3); font-size:12px; }
+.ln{ display:flex; padding:0 var(--s-3) 0 0; white-space:pre; }
+.ln .g{ width:28px; flex:none; text-align:center; color:var(--fg-subtle); user-select:none; }
+.ln.add{ background:var(--diff-add-bg); color:var(--success); }
+.ln.add .g{ color:var(--success); }
+.ln.del{ background:var(--diff-del-bg); color:var(--danger); }
+.ln.del .g{ color:var(--danger); }
+.ln.ctx{ color:var(--fg-muted); }
+/* Stage 2.4b: old / new line numbers of a real diff, file headers of a ```diff fence */
+.ln .no{ min-width:4ch; flex:none; padding:0 0 0 var(--s-2); text-align:right; color:var(--fg-subtle); opacity:.8; user-select:none; }
+.ln.meta{ color:var(--fg-subtle); }
+.tool[data-status=interrupted]{ border-color:color-mix(in srgb, var(--border-strong) 45%, var(--border)); }
+.tool[data-status=interrupted] .st{ color:var(--fg-muted); }
+.tool-body > .diff + .term, .tool-body > .args + .term{ border-top:1px solid var(--border); }
+/* a clipped output's "Show full output" (above it: the start is what is missing) */
+.tool-full{ display:block; width:100%; margin:0; padding:var(--s-2) var(--s-4); border:0; background:var(--surface-2); color:var(--fg); font-size:13px; text-align:left; cursor:pointer; }
+.tool-full:hover:not(:disabled){ text-decoration:underline; }
+.tool-full:disabled{ opacity:.6; cursor:default; }
+.tool-body > * + .tool-full, .tool-body > .tool-full + .term{ border-top:1px solid var(--border); }
+.tool-body .args{ margin:0; padding:var(--s-3) var(--s-4); font:13px/1.55 var(--font-mono); color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+/* code mode card: the script (a code block without its own frame), the script's tool calls, then the output */
+.tool-body:has(> .codeblock.script){ max-height:560px; }
+.tool-body > .codeblock.script{ border:0; border-radius:0; margin:0; }
+.tool-body > .codeblock.script + .calls{ border-top:1px solid var(--border); }
+.tool-body > .codeblock.script ~ .term{ border-top:1px solid var(--border); }
+.calls{ list-style:none; margin:0; padding:var(--s-1) 0; }
+.calls[hidden]{ display:none; }
+.call{ margin:0 var(--s-3); padding-left:var(--s-2); border-left:2px solid var(--border); min-width:0; }
+.call-row{ display:flex; align-items:center; gap:var(--s-2); min-height:30px; font-size:13px; min-width:0; }
+.call .cst, .call .cti{ width:14px; height:14px; flex:none; }
+.call .cst{ color:var(--fg-muted); }
+.call .cti{ color:var(--fg-subtle); }
+.call .target{ font-size:12.5px; }
+.call .dur{ font:12px/1 var(--font-mono); color:var(--fg-subtle); flex:none; }
+.call[data-status=ok] .cst{ color:var(--success); }
+.call[data-status=error]{ border-left-color:color-mix(in srgb, var(--danger) 60%, var(--border)); }
+.call[data-status=error] .cst{ color:var(--danger); }
+.call[data-status=running] .cst{ color:var(--fg); animation:spin 1s linear infinite; }
+.call-err{ margin:0 0 var(--s-1) 22px; font-size:12.5px; color:var(--danger); min-width:0; }
+.tool .call-err summary:hover{ background:none; }
+.tool .call-err summary{ display:block; min-height:0; padding:0; font-size:12.5px; cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.call-err pre{ margin:var(--s-1) 0 0; font:12px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg-muted); }
+.call-cut{ margin:0 0 2px 22px; font-size:12px; color:var(--fg-muted); }
+.calls-more{ margin:var(--s-1) var(--s-3); padding:var(--s-1) var(--s-2); font-size:12.5px; color:var(--fg-subtle); border-top:1px dashed var(--border); border-bottom:1px dashed var(--border); }
+@media (prefers-reduced-motion: reduce){
+ .call .cst{ animation:none; }
+}
+@media (max-width: 899px){
+  .diff{ min-width:0; }
+  .ln{ white-space:pre-wrap; overflow-wrap:anywhere; }
+  .ln > span:last-child{ min-width:0; }
+  .ln .no{ min-width:3ch; padding-left:var(--s-1); }
+}
+
+/* ---------- thinking ---------- */
+.thinking{ display:flex; align-items:center; gap:var(--s-2); color:var(--fg-muted); font-size:14px; padding:var(--s-1) 0; }
+.thinking .i{ color:var(--fg); width:15px; height:15px; }
+/* the working row's line: the seconds of a backoff, the elapsed time, why it retries (one line, cut with an ellipsis) */
+.thinking .live-wait{ color:var(--fg-muted); }
+.thinking .live-time{ color:var(--fg-subtle); font:12px var(--font-mono); font-variant-numeric:tabular-nums; }
+/* the elapsed time after a countdown: a separator, so the two numbers do not read as one */
+.thinking .live-wait:not([hidden]) + .live-time:not([hidden])::before{ content:"· "; }
+.thinking .live-why{ flex:1 1 0; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-subtle); font-size:13px; }
+/* the run's newest answer's speed (Stage 2.5o): after the elapsed time, same quiet mono */
+.thinking .live-speed{ color:var(--fg-subtle); font:12px var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.thinking .live-time:not([hidden]) + .live-speed:not([hidden])::before, .thinking .live-wait:not([hidden]) + .live-time[hidden] + .live-speed:not([hidden])::before{ content:"· "; }
+.thinking [hidden]{ display:none; }
+@media (max-width: 899px){
+  .bubble{ max-width:88%; }
+  .attach-row{ max-width:88%; }
+  .att-img img{ max-width:160px; max-height:120px; }
+  .tool summary{ font-size:13.5px; padding:0 var(--s-2) 0 var(--s-3); }
+  .verb{ font-size:13.5px; }
+}
+/* a sent template / skill command: what was typed, the text it became folded below */
+.cmd-msg{ min-width:0; }
+.cmd-typed{ font-family:var(--font-mono); font-size:13px; overflow-wrap:anywhere; }
+.cmd-expanded{ margin-top:var(--s-1); }
+.cmd-expanded > summary{ cursor:pointer; font-size:12px; color:var(--fg-muted); white-space:normal; }
+.cmd-expanded-text{ margin-top:var(--s-1); max-height:50vh; overflow:auto; font-size:13px; white-space:pre-wrap; overflow-wrap:anywhere; }
+/* the compaction note's summary (and a goal check's output), folded under the note */
+.note details.summary{ margin-top:var(--s-1); font-style:normal; }
+.note details.summary > summary{ cursor:pointer; color:var(--fg-muted); width:fit-content; }
+.note .summary-text{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); max-height:50vh; overflow:auto; }
+.note .summary-text.check-output{ font:12px/1.5 var(--font-mono); }
+.note .summary-text:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+/* the reset note's handoff, under the note */
+.note .handoff{ margin-top:var(--s-1); padding:var(--s-2) var(--s-3); border-left:2px solid var(--border-strong); font-style:normal; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }
+/* a finished answer's actions (Copy), under it; quiet until hovered or focused on a pointer device */
+.answer-actions{ display:flex; gap:var(--s-1); margin-top:var(--s-1); }
+.ans-copy, .ans-fork{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; color:var(--fg-subtle); }
+.ans-copy:hover, .ans-copy:focus-visible, .ans-fork:hover, .ans-fork:focus-visible{ background:var(--hover); color:var(--fg); }
+.ans-copy .i, .ans-fork .i{ width:14px; height:14px; }
+/* a message's time (Stage 2.3c): small and subtle, under a user bubble and in an answer's action bar */
+.msg-time{ font-size:12px; color:var(--fg-subtle); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.answer-actions .msg-time{ align-self:center; padding:0 var(--s-1); }
+/* an answer's speed (Stage 2.5o): after its time, as quiet; the full figures in its tooltip */
+.msg-speed{ align-self:center; padding:0 var(--s-1); font-size:12px; color:var(--fg-subtle); font-variant-numeric:tabular-nums; white-space:nowrap; cursor:default; }
+.msg-user > .msg-time{ margin-top:2px; }
+/* a stored user message's actions (Stage 2.3f): Edit, Resend and its time in one quiet row under the bubble */
+.user-actions{ display:flex; align-items:center; gap:2px; margin-top:2px; }
+.msg-edit, .msg-resend, .note-retry{ display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 var(--s-2); border-radius:var(--r-sm); font-size:12px; font-style:normal; color:var(--fg-subtle); }
+.msg-edit:hover, .msg-edit:focus-visible, .msg-resend:hover, .msg-resend:focus-visible, .note-retry:hover, .note-retry:focus-visible{ background:var(--hover); color:var(--fg); }
+.msg-edit .i, .msg-resend .i, .note-retry .i{ width:14px; height:14px; }
+.user-actions .msg-time{ padding:0 var(--s-1); }
+/* Retry on an answer's model error / cut-off note: after the note's text */
+.note-retry{ margin-left:var(--s-2); vertical-align:middle; }
+@media (hover: hover){
+  .user-actions{ opacity:0; transition:opacity var(--dur-fast) var(--ease-out); }
+  .msg-user:hover > .user-actions, .user-actions:focus-within, .user-actions:has([aria-expanded="true"]){ opacity:1; }
+  .answer-actions{ opacity:0; transition:opacity var(--dur-fast) var(--ease-out); }
+  .msg-assistant:hover > .answer-actions, .answer-actions:focus-within{ opacity:1; }
+  /* while its fork menu is open (focus and pointer are in the menu, outside the answer) the bar stays */
+  .answer-actions:has([aria-expanded="true"]){ opacity:1; }
+  .msg-user > .msg-time{ opacity:0; transition:opacity var(--dur-fast) var(--ease-out); }
+  .msg-user:hover > .msg-time{ opacity:1; }
+}
+/* "Jump to latest": over the composer, centered, while the reader has scrolled up */
+.jump-latest{ position:absolute; left:50%; top:calc(-1 * var(--s-7)); transform:translateX(-50%); z-index:5; display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 var(--s-3); border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg); font-size:13px; box-shadow:var(--shadow-pop); }
+.jump-latest:hover{ background:var(--hover); }
+.jump-latest .i{ width:14px; height:14px; }
+.jump-latest[hidden]{ display:none; }
+:root[data-density=compact] .bubble{ padding:6px 12px; border-radius:var(--r-lg); }
+:root[data-density=compact] .tool summary{ min-height:32px; }
 /* A run that ended without an answer (Stage 4.7l, D224; public/app.d/run-failure.js): the transcript's last line, why,
    the masked detail under it, and Continue. */
 .note.run-failure{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2); }

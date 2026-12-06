@@ -1,0 +1,8 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+/* a path the viewer opens: inline code in answers and viewed Markdown, a tool card's path */
+code[data-path]{ cursor:pointer; text-decoration:underline dotted; text-underline-offset:3px; }
+code[data-path]:hover{ color:var(--fg); text-decoration:underline; }
+code[data-path]:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+@media (max-width: 599px){
+  .viewer{ padding:0; }
+}

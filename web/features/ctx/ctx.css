@@ -1,3 +1,40 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+/* usage meter (top bar): token totals, context bar + %; amber from background compaction, red from blocking compaction */
+.meter{ display:inline-flex; align-items:center; gap:var(--s-2); font:12px/1 var(--font-mono); color:var(--fg-muted); white-space:nowrap; flex:none; padding:4px 6px; margin:0 -6px; border-radius:var(--r-sm); cursor:pointer; }
+.meter[hidden]{ display:none; }
+.meter:hover, .meter:focus-visible{ background:var(--hover); color:var(--fg); }
+.meter-ctx{ display:inline-flex; align-items:center; gap:6px; }
+.meter-bar{ width:48px; height:6px; border-radius:var(--r-full); background:var(--active); overflow:hidden; }
+.meter-fill{ display:block; height:100%; width:0; background:var(--fg-muted); transition:width var(--dur-fast) var(--ease-out); }
+.meter[data-level=warn] .meter-fill{ background:var(--fg-muted); }
+.meter[data-level=high] .meter-fill{ background:var(--danger); }
+.meter[data-level=high] .meter-pct{ color:var(--danger); }
+:root[data-view=empty] .meter{ display:none; }
+@media (prefers-reduced-motion: reduce){
+ .cb-fold .i,.meter-fill{ transition:none; }
+}
+@media (max-width: 899px){
+  .meter-bar{ width:32px; }
+}
+/* the session's context dialog (#ctx-dialog): #confirm's modal with a text field and a neutral top border */
+.cx-panel{ width:min(560px, 100%); border-top-color:var(--border-strong); }
+.cx-label{ font-size:13px; font-weight:600; color:var(--fg); }
+.cx-label[hidden], .cx-text[hidden], .cx-foot[hidden]{ display:none; }
+.cx-text{ width:100%; min-height:120px; max-height:50vh; resize:vertical; padding:var(--s-2) var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); color:var(--fg); font:14px/1.5 var(--font-mono); }
+.cx-text:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
+.cx-opt{ display:flex; align-items:center; gap:var(--s-2); font-size:13px; color:var(--fg); cursor:pointer; }
+.cx-opt[hidden]{ display:none; }
+.cx-opt input{ width:16px; height:16px; margin:0; flex:none; accent-color:var(--primary); }
+.cx-foot{ display:flex; justify-content:space-between; gap:var(--s-2); font-size:12px; color:var(--fg-muted); }
+.cx-msg{ color:var(--danger); text-align:right; overflow-wrap:anywhere; }
+.cx-count.over{ color:var(--danger); }
+.instr-chip{ cursor:pointer; }
+/* (the "done when" goal's header part is the work chip's since Stage 5.6i: web/features/progress/progress.css) */
+/* a list the #ctx-dialog's opener gives (Stage 2.5k; the scheduled messages had it until Stage 5.0m: web/features/schedules/schedules.css) */
+.cx-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); max-height:40vh; overflow-y:auto; }
+.cx-list[hidden]{ display:none; }
+.cx-list li{ display:flex; align-items:flex-start; gap:var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+.instr-chip:hover, .instr-chip:focus-visible{ color:var(--fg); }
 /* ---- context panel (Stage 3.9i, D171; web/features/ctx, Stage 8.7e): the top-bar meter's detail. A popover under the top bar
    from 900 px; below (the header wraps) a bottom sheet over a scrim. The bars are SVG rects coloured by class. */
 .meter[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }

@@ -1,0 +1,85 @@
+/* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
+/* ---------- settings (#settings/<tab>): a dialog over the app (the sidebar and the chat are inert behind it). Desktop:
+   a large centered panel, tabs in a column on the left. Below 900px (the drawer breakpoint): full screen, tabs as a
+   segmented row on top. Existing tokens only, light and dark. ---------- */
+.settings{ position:fixed; inset:0; z-index:60; display:grid; place-items:center; padding:var(--s-6); }
+.st-backdrop{ position:absolute; inset:0; background:var(--scrim); }
+.st-panel{ position:relative; display:flex; flex-direction:column; width:min(980px, 100%); height:min(780px, 100%); min-width:0; min-height:0; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); overflow:hidden; }
+.st-head{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) var(--s-3) var(--s-3) var(--s-5); border-bottom:1px solid var(--border); flex:none; }
+.st-title{ margin:0; font-size:16px; font-weight:600; flex:1; min-width:0; }
+.st-body{ display:grid; grid-template-columns:224px minmax(0,1fr); /* (224px since Stage 3.8k: the Korean name of the Subagents & team tab and its badge, whole) */ flex:1; min-height:0; }
+.st-tabs{ display:flex; flex-direction:column; gap:2px; padding:var(--s-3); border-right:1px solid var(--border); background:var(--bg-sidebar); min-width:0; }
+.st-tab{ position:relative; display:flex; align-items:center; gap:var(--s-2); height:36px; padding:0 var(--s-3); border-radius:var(--r-md); color:var(--fg-muted); font-size:14px; font-weight:500; text-align:left; min-width:0; }
+.st-tab span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.st-tab .i{ width:16px; height:16px; flex:none; }
+.st-tab:hover{ background:var(--hover); color:var(--fg); }
+.st-tab[aria-selected=true]{ background:var(--active); color:var(--fg); font-weight:600; }
+.st-tab:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
+.st-pane{ min-height:0; min-width:0; overflow-y:auto; overscroll-behavior:contain; }
+.st-pane:focus{ outline:none; }
+.st-pane .pv-col{ max-width:none; }
+.st-card .card-title + .field-hint{ margin-top:calc(-1 * var(--s-2)); }
+.sg-restart-detail{ font-size:12px; max-height:18em; overflow:auto; border-radius:var(--r-sm); }
+.st-seg{ align-self:flex-start; flex-wrap:wrap; border-radius:var(--r-md); max-width:100%; }
+.st-seg .seg-btn{ display:inline-flex; align-items:center; gap:var(--s-1); border-radius:calc(var(--r-md) - 2px); padding:6px 14px; }
+.st-seg .seg-btn .i{ width:15px; height:15px; }
+.st-seg .seg-btn[aria-checked=true]{ background:var(--active); color:var(--fg); font-weight:600; }
+.st-seg .seg-btn:disabled{ opacity:.5; cursor:default; }
+#lang-select{ max-width:320px; }
+@media (max-width: 899px){
+  .settings{ padding:0; }
+  .st-backdrop{ display:none; }
+  .st-panel{ width:100%; height:100%; border:0; border-radius:0; box-shadow:none; }
+  .st-head{ padding:calc(var(--s-2) + env(safe-area-inset-top)) calc(var(--s-2) + env(safe-area-inset-right)) var(--s-2) calc(var(--s-4) + env(safe-area-inset-left)); }
+  .st-body{ display:flex; flex-direction:column; }
+  .st-tabs{ flex-direction:row; flex:none; gap:2px; margin:var(--s-3) calc(var(--s-4) + env(safe-area-inset-right)) 0 calc(var(--s-4) + env(safe-area-inset-left)); padding:2px; border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
+  .st-tab{ flex:1 1 auto; justify-content:center; height:40px; padding:0 var(--s-2); }
+  .st-pane{ flex:1; }
+  .st-seg .seg-btn{ min-height:40px; }
+  #lang-select{ max-width:none; font-size:16px; }
+}
+/* (Stage 3.7w, user decision 2026-10-23) touch screens: the settings' close button and every tab's segments (MCP's
+   .ui-seg too) 44px, at any width; a mouse keeps 36px / the sizes above. (pointer: coarse) alone, as decided: headless
+   Chrome matches (hover: none) with no device at all. After the 899px block, whose 40px it overrides. */
+@media (pointer: coarse){
+  #st-close{ width:44px; height:44px; }
+  .st-seg .seg-btn{ min-height:44px; }
+}
+.ap-row{ display:flex; flex-direction:column; gap:var(--s-1); }
+.ap-label{ font-size:13px; font-weight:600; color:var(--fg); }
+
+/* Settings > General > About (Stage 2.5v): label / value rows from GET /api/version */
+.about-list{ display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 16px; margin:0; font-size:13px; }
+.about-list dt{ color:var(--fg-muted); }
+.about-list dd{ margin:0; font-family:var(--font-mono); overflow-wrap:anywhere; }
+.about-list dd.muted{ font-family:inherit; color:var(--fg-muted); }
+/* (Stage 9.8b, D457: from web/features/extensions/extensions.css) */
+/* The fifth settings tab (Stage 3.1a) leaves a phone's tab bar too narrow for every name: below 600px only the chosen
+   tab shows its name, the others their icon. The name stays the button's accessible name (visually hidden, not
+   display:none). Nine tabs (Stage 3.7k, measured in Chrome): at 390px the chosen name was cut in most languages, at
+   360px in every one, and at 320px the bar overflowed and hid the last tab. Now the chosen tab keeps its whole name and
+   icon, an icon tab is at least 40px wide (44px, and 44px high, on a touch screen), and the bar scrolls sideways on its
+   own (never the page); app.d/extensions.js stTabIntoView keeps the chosen tab in the bar's view. */
+@media (max-width: 599px){
+  .st-tabs{ overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; }
+  .st-tab{ flex:0 0 auto; }
+  .st-tab[aria-selected=true]{ flex:1 0 auto; } /* (a bar wider than its tabs, about 480-599px: the chosen tab fills it, never shrinks) */
+  .st-tab:not([aria-selected=true]){ min-width:40px; padding:0 var(--s-3); }
+  .st-tab:not([aria-selected=true]) span{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
+  .st-tab:not([aria-selected=true]) .i{ display:block; }
+}
+/* 600-899px (Stage 3.8k): the tenth tab (Subagents & team, a long name and a badge) left every name cut at 760px; the
+   names stay whole, the tabs fill the bar when there is room and the bar scrolls sideways when there is not
+   (stTabIntoView keeps the chosen one in view, as below 600px). */
+@media (min-width: 600px) and (max-width: 899px){
+  .st-tabs{ overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; }
+  .st-tab{ flex:1 0 auto; }
+}
+@media (max-width: 599px) and (hover: none), (max-width: 599px) and (pointer: coarse){
+  .st-tab{ height:44px; }
+  .st-tab:not([aria-selected=true]){ min-width:44px; }
+}
+/* (Stage 9.8b, D457: from web/features/spend/spend.css) */
+/* The eighth settings tab (Stage 3.4h): on a phone the icon-only tabs take less room, so the chosen tab's name still
+   fits (extensions.css shows only the chosen tab's name below 600px; this file comes after it). */
+@media (max-width: 599px){ .st-tab:not([aria-selected=true]){ padding:0 var(--s-2); } }
