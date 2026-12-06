@@ -1,0 +1,30 @@
+/* Commit from the Changes tab (Stage 9.9e, D474; web/features/commit; mockup d4): a row's check box before its button,
+   the band's line (.pf-text) and its buttons, the commit sheet (the confirmation's panel: head, the preview, the
+   warnings with their checks, the author, the message, the actions). Colour only for the state words (the error). */
+.cmt-pick{ flex:none; min-height:0; padding:0 2px 0 4px; }
+.cmt-pick .ui-check-input:disabled + .ui-check-box{ border-style:dashed; }
+.cmt-text.cmt-err{ color:var(--danger); }
+.cmt-panel{ width:min(560px, 100%); gap:0; padding:0; }
+.cmt-head{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-3) var(--s-3) var(--s-2) var(--s-4); }
+.cmt-title{ flex:1; margin:0; }
+.cmt-body{ display:flex; flex-direction:column; gap:var(--s-3); padding:var(--s-1) var(--s-4) var(--s-4); min-width:0; max-height:min(70vh, 640px); overflow:auto; font-size:14px; }
+.cmt-body p{ margin:0; overflow-wrap:anywhere; }
+.cmt-wait{ display:flex; align-items:center; gap:var(--s-2); color:var(--fg-muted); }
+.cmt-branch{ font-weight:600; unicode-bidi:isolate; }
+.cmt-again, .cmt-stats, .cmt-k{ color:var(--fg-muted); font-size:13px; }
+.cmt-files{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:2px; max-height:160px; overflow:auto; font:13px/1.4 var(--font-mono); }
+.cmt-files li{ display:flex; gap:var(--s-2); min-width:0; }
+.cmt-st{ flex:none; width:2.4ch; text-align:center; color:var(--fg-muted); }
+.cmt-path{ min-width:0; overflow-wrap:anywhere; unicode-bidi:isolate; }
+.cmt-warn{ padding:var(--s-2) var(--s-3); border:1px solid var(--border); background:var(--surface-2); border-radius:var(--r-md); }
+.cmt-who{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.cmt-v{ unicode-bidi:isolate; }
+.cmt-author{ display:flex; flex-direction:column; gap:var(--s-2); }
+.cmt-hooks{ display:flex; align-items:flex-start; gap:var(--s-2); color:var(--fg-muted); font-size:13px; }
+.cmt-hooks .i{ width:16px; height:16px; flex:none; margin-top:2px; }
+.cmt-message{ height:auto; min-height:96px; padding:var(--s-2) var(--s-3); font:14px/1.5 var(--font-mono); resize:vertical; }
+.cmt-error{ color:var(--danger); }
+.cmt-actions{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-2); }
+@media (max-width: 599px){
+  .cmt-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; }
+}
