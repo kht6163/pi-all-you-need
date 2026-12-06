@@ -307,6 +307,13 @@
     "appearance.density": "Density",
     "appearance.densityComfortable": "Comfortable", // SHORT
     "appearance.densityCompact": "Compact", // SHORT
+    // (Stage 9.8d, D460) the glass's two choices (web/styles/glass.css)
+    "appearance.transparency": "Transparency",
+    "appearance.transparencyAuto": "Auto", // SHORT
+    "appearance.transparencyReduce": "Reduce", // SHORT
+    "appearance.contrast": "Contrast",
+    "appearance.contrastAuto": "Auto", // SHORT
+    "appearance.contrastMore": "More", // SHORT
 
     // ---- archify
     "archify.card.ready": "{type} diagram ready",
@@ -315,6 +322,11 @@
     "archify.card.gates": "Check stages",
     "archify.card.noBrowser": "The browser check was skipped (no Chrome)",
     "archify.card.preview": "Preview", // SHORT
+
+    // ---- aside
+    // the right panel (Stage 9.8d, D459; web/features/aside): its tabs come with wave 9.9
+    "aside.label": "Side panel",
+    "aside.close": "Close the side panel",
 
     // ---- ask
     // the Ask card (Stage 4.1d, D192; public/app.d/ask.js, lib.d/ask.js)
@@ -774,7 +786,6 @@
     "composer.placeholder": "Type a message",
     "composer.label": "Message",
     "composer.attachments": "Attachments",
-    "composer.hint": "Ctrl+Enter (⌘+Enter on a Mac) to send · Enter for a new line",
     "composer.busySteer": "Working · a message now goes into the next step",
     "composer.busyFollowUp": "Working · a message now runs when this one ends",
     "composer.busyInterrupt": "Working · a message now stops the work, then goes",
@@ -1147,10 +1158,6 @@
     "empty.title": "What shall we do?",
     "empty.noModel": "No model is set up",
     "empty.setupCta": "Set up a provider",
-    "chip.summarize": "Summarize the structure of this repository",
-    "chip.fixTests": "Find the failing tests and fix them",
-    "chip.readmeInstall": "Add installation steps to the README",
-    "chip.reviewCommits": "Review the changes in the recent commits",
 
     // ---- endpoints
     // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229; public/app.d/endpoints.js)

@@ -30,7 +30,10 @@ function runTheme(stored: Record<string, string>, throws = false) {
 
 describe("Stage 2.5u: appearance", () => {
   test("appearanceChoice: a stored choice of the kind, else its default (the first); unknown kinds undefined", () => {
-    expect(UI.APPEARANCE).toEqual({ font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"] });
+    // (Stage 9.8d, D460) the glass's two: transparency (auto = the OS's prefers-reduced-transparency) and contrast
+    expect(UI.APPEARANCE).toEqual({ font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"], transparency: ["auto", "reduce"], contrast: ["auto", "more"] });
+    expect(UI.appearanceChoice("transparency", "reduce")).toBe("reduce");
+    expect(UI.appearanceChoice("contrast", "high")).toBe("auto");
     expect(UI.appearanceChoice("font", "l")).toBe("l");
     expect(UI.appearanceChoice("font", null)).toBe("m");
     expect(UI.appearanceChoice("font", "xl")).toBe("m");
@@ -45,6 +48,8 @@ describe("Stage 2.5u: appearance", () => {
     expect(m).not.toBeNull();
     expect(new Function(`return ${m![1]}`)()).toEqual(UI.APPEARANCE);
     expect(runTheme({ "piayn.font": "l", "piayn.width": "full", "piayn.density": "compact" })).toEqual({ theme: "dark", font: "l", width: "full", density: "compact" });
+    expect(runTheme({ "piayn.transparency": "reduce", "piayn.contrast": "more" })).toEqual({ theme: "dark", transparency: "reduce", contrast: "more" });
+    expect(runTheme({ "piayn.transparency": "auto", "piayn.contrast": "x" })).toEqual({ theme: "dark" });
     expect(runTheme({ "piayn.font": "m", "piayn.width": "normal", "piayn.density": "comfortable" })).toEqual({ theme: "dark" });
     expect(runTheme({ "piayn.font": "huge", "piayn.width": "<x>", "piayn-theme": "light" })).toEqual({ theme: "light" });
     expect(runTheme({}, true)).toEqual({ theme: "dark" });
@@ -71,7 +76,7 @@ describe("Stage 2.5u: appearance", () => {
   });
   test("settings > general: an Appearance card with three radio groups (React since Stage 8.7g); app.js applies and saves them", () => {
     const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
-    for (const k of ["font", "width", "density"]) expect(UI.APPEARANCE[k].every((v: string) => pane.includes(`["${v}", "appearance.`))).toBe(true);
+    for (const k of ["font", "width", "density", "transparency", "contrast"]) expect(UI.APPEARANCE[k].every((v: string) => pane.includes(`["${v}", "appearance.`))).toBe(true);
     expect(pane).toContain('<Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => page.setAppearance(kind, v)}'); // (Stage 8.8q: web/core/page-ref.ts)
     // (Stage 8.9c, D439) setAppearance (web/core/prefs.ts) applying and saving a choice, the default and a non-choice:
     // tests/web-frame.test.tsx (P.setAppearance run: the ui store, html's dataset, localStorage)

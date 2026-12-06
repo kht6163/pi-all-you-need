@@ -10,8 +10,10 @@ try {
 // Appearance (Stage 2.5u, settings > general): text size, content width, density as data-font / data-width /
 // data-density, so the page never paints at the default size first. Only a non-default choice sets an attribute. These
 // lists are public/lib.js APPEARANCE (this file runs before it; a test checks they agree), the first being the default.
+// (Stage 9.8d, D460) transparency / contrast: the glass opaque (data-transparency=reduce) or opaque with strong edges
+// (data-contrast=more); "auto" sets nothing and web/styles/glass.css follows the OS's media queries.
 try {
-  const kinds = { font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"] };
+  const kinds = { font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"], transparency: ["auto", "reduce"], contrast: ["auto", "more"] };
   for (const k of Object.keys(kinds)) {
     const v = localStorage.getItem(`piayn.${k}`);
     if (kinds[k].includes(v) && v !== kinds[k][0]) document.documentElement.dataset[k] = v;

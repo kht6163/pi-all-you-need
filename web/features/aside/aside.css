@@ -1,0 +1,10 @@
+/* (Stage 9.8d, D459) #aside, the right panel (web/features/aside): over the main column's right side, opaque (a content
+   layer: no glass); its tab row .ph (role tablist). Its tabs come with wave 9.9 (the overview, Changes). */
+.aside{ position:fixed; top:8px; right:8px; bottom:8px; width:min(var(--panel-w), calc(100vw - 16px)); z-index:6; display:flex; flex-direction:column; min-height:0; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); }
+.aside-in{ display:flex; flex-direction:column; flex:1; min-height:0; }
+.ph{ display:flex; align-items:center; gap:var(--s-1); height:var(--top-h); padding:0 var(--s-2) 0 var(--s-3); border-bottom:1px solid var(--border); flex:none; }
+.ph-tab{ height:var(--control-h); padding:0 var(--s-2); border-radius:var(--r-sm); color:var(--fg-muted); font-size:var(--fs-md); }
+.ph-tab:hover{ background:var(--hover); color:var(--fg); }
+.ph-tab[aria-selected=true]{ background:var(--active); color:var(--fg); font-weight:500; }
+.ph-close{ margin-left:auto; }
+.aside-body{ flex:1; min-height:0; overflow-y:auto; }

@@ -32,13 +32,18 @@ const MIXED = `(() => { const items = [], fence = "\\u0060\\u0060\\u0060"; for (
   if (i % 4 === 3) items.push({ type: "tool", id: "b" + i, name: "bash", args: { command: "ls -la" }, status: "done", output: "a\\nb\\nc", entryId: e + 5 });
   items.push({ type: "assistant", text: "answer " + i + "\\n\\n- one\\n- two\\n\\n| a | b |\\n|---|---|\\n| 1 | 2 |\\n\\n" + fence + "js\\nconst x = " + i + ";\\n" + fence + "\\n\\n" + "word ".repeat(20 + (i % 5) * 30), entryId: e + 6 });
 } __piayn.render({ ...__piayn.lastState, items, busy: false, live: null, earlier: false, e2eLV: true }); })()`;
+// (Stage 9.8d, D459) the log runs under the floating top bar and composer: "in view" is its scrollport less the scroll
+// padding they take (VIEW: the log's box, its top and bottom moved in), where a find match centers and a scroll lands;
+// PARTS reads the items between the log's padding (the room they leave); a part not drawn (display:none: a 0 x 0 box at
+// the page's corner) is "none", not its place against an item that may sit at a fraction of a pixel
+const VIEW = `((l) => { const b = l.getBoundingClientRect(), s = getComputedStyle(l); return { top: b.top + parseFloat(s.scrollPaddingTop), bottom: b.bottom - parseFloat(s.scrollPaddingBottom) }; })(document.getElementById("log"))`;
 /**
  * The parts of the items in view, each against its item's box (with the item's size), as drawn now and with every item
  * drawn (#log.log-drawn: no containment), and the items' content-visibility in each case.
  */
-const PARTS = `(() => { const log = document.getElementById("log"), lr = log.getBoundingClientRect();
+const PARTS = `(() => { const log = document.getElementById("log"), lr = ${VIEW.replace(/scrollPadding/g, "padding")};
   const take = () => [...document.querySelectorAll("#col > [data-key]")].filter((n) => { const r = n.getBoundingClientRect(); return r.bottom > lr.top && r.top < lr.bottom; })
-    .map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.key, Math.round(r.width), Math.round(r.height), ...[...n.querySelectorAll("*")].map((c) => { const q = c.getBoundingClientRect(); return [Math.round(q.left - r.left), Math.round(q.top - r.top), Math.round(q.width), Math.round(q.height)].join(","); })]; });
+    .map((n) => { const r = n.getBoundingClientRect(); return [n.dataset.key, Math.round(r.width), Math.round(r.height), ...[...n.querySelectorAll("*")].map((c) => { const q = c.getBoundingClientRect(); return !q.width && !q.height ? "none" : [Math.round(q.left - r.left), Math.round(q.top - r.top), Math.round(q.width), Math.round(q.height)].join(","); })]; });
   const cv = () => [...new Set([...document.querySelectorAll("#col > [data-key]")].map((n) => getComputedStyle(n).contentVisibility))];
   const plain = take(), plainCv = cv();
   log.classList.add("log-drawn");
@@ -46,8 +51,8 @@ const PARTS = `(() => { const log = document.getElementById("log"), lr = log.get
   log.classList.remove("log-drawn");
   return { same: JSON.stringify(plain) === JSON.stringify(drawn), items: plain.length, parts: plain.reduce((n, p) => n + p.length - 3, 0), plainCv, drawnCv }; })()`;
 /** Where `key`'s item is against the log's middle (px; 0: centered). */
-const OFF_CENTER = (key: string) => `(() => { const l = document.getElementById("log").getBoundingClientRect(), n = document.querySelector('#col > [data-key="${key}"]').getBoundingClientRect();
-  return Math.round((n.top + n.height / 2) - (l.top + l.height / 2)) + 0; })()`; // (+ 0: a -0 does not come back by value — CDP gives undefined; Stage 9.8f)
+const OFF_CENTER = (key: string) => `(() => { const l = ${VIEW}, n = document.querySelector('#col > [data-key="${key}"]').getBoundingClientRect();
+  return Math.round((n.top + n.height / 2) - (l.top + l.bottom) / 2) + 0; })()`; // (+ 0: a -0 does not come back by value — CDP gives undefined; Stage 9.8f)
 
 export default [
   {

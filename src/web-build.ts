@@ -124,9 +124,10 @@ export function featureEntries(root: string): string[] {
 
 /**
  * web/styles/ in cascade order (Stage 8.8l): the tokens (the three theme blocks), the reset, the app's frame (Stage 9.8b,
- * D457: only the frame — the rest of what it held went to parts.css and the features' own files), the shared parts.
+ * D457: only the frame — the rest of what it held went to parts.css and the features' own files), the shared parts, the
+ * frame's glass (Stage 9.8d, D459: its tokens and its opaque fallbacks).
  */
-export const STYLE_FILES = ["tokens.css", "base.css", "shell.css", "parts.css"] as const;
+export const STYLE_FILES = ["tokens.css", "base.css", "shell.css", "parts.css", "glass.css"] as const;
 
 /**
  * (Stage 8.8l, D432) The stylesheet's sources in cascade order: web/styles/STYLE_FILES (feature ""), then each

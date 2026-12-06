@@ -307,6 +307,13 @@
     "appearance.density": "密度",
     "appearance.densityComfortable": "ゆったり", // SHORT
     "appearance.densityCompact": "詰める", // SHORT
+    // (Stage 9.8d, D460) the glass's two choices (web/styles/glass.css)
+    "appearance.transparency": "透明効果",
+    "appearance.transparencyAuto": "自動", // SHORT
+    "appearance.transparencyReduce": "減らす", // SHORT
+    "appearance.contrast": "コントラスト",
+    "appearance.contrastAuto": "自動", // SHORT
+    "appearance.contrastMore": "高く", // SHORT
 
     // ---- archify
     "archify.card.ready": "{type} ダイアグラムができました",
@@ -315,6 +322,11 @@
     "archify.card.gates": "チェックの段階",
     "archify.card.noBrowser": "ブラウザーチェックは省略しました (Chrome なし)",
     "archify.card.preview": "プレビュー", // SHORT
+
+    // ---- aside
+    // the right panel (Stage 9.8d, D459; web/features/aside): its tabs come with wave 9.9
+    "aside.label": "サイドパネル",
+    "aside.close": "サイドパネルを閉じる",
 
     // ---- ask
     "ext.ask.title": "質問カード",
@@ -773,7 +785,6 @@
     "composer.placeholder": "メッセージを入力",
     "composer.label": "メッセージ",
     "composer.attachments": "添付ファイル",
-    "composer.hint": "Ctrl+Enter(Mac は ⌘+Enter)で送信 · Enter で改行",
     "composer.busySteer": "作業中 · 送信すると次のステップに反映されます",
     "composer.busyFollowUp": "作業中 · 送信すると完了後に実行されます",
     "composer.busyInterrupt": "作業中 · 送信すると作業を止めてすぐ送ります",
@@ -1146,10 +1157,6 @@
     "empty.title": "何をしましょうか？",
     "empty.noModel": "モデルが設定されていません",
     "empty.setupCta": "プロバイダーを設定",
-    "chip.summarize": "このリポジトリの構成を要約して",
-    "chip.fixTests": "失敗しているテストを見つけて直して",
-    "chip.readmeInstall": "README にインストール手順を追加",
-    "chip.reviewCommits": "最近のコミットの変更点をレビュー",
 
     // ---- endpoints
     // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229; public/app.d/endpoints.js)

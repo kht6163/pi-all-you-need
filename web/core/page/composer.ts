@@ -101,8 +101,6 @@ function makeComposer(env: PageComposerEnv) {
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flushDraft(); });
   /** The form's submit: a "submit" hook's (slash commands, !cmd) or the message (web/core/composer.ts submit). */
   $("form").onsubmit = (e: Event) => { e.preventDefault(); return COMPOSER.submit(); };
-  // empty state: a suggestion fills the composer (it is not sent until the person sends it)
-  for (const b of document.querySelectorAll<HTMLElement>(".chip-btn")) b.onclick = () => COMPOSER.fill(b.textContent);
   // Esc twice within 1 s while the agent works stops it (web/core/composer.ts escKey: never while an IME composes)
   addEventListener("keydown", (e) => COMPOSER.escKey(e));
 

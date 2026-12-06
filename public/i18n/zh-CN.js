@@ -308,6 +308,13 @@
     "appearance.density": "密度",
     "appearance.densityComfortable": "宽松", // SHORT
     "appearance.densityCompact": "紧凑", // SHORT
+    // (Stage 9.8d, D460) the glass's two choices (web/styles/glass.css)
+    "appearance.transparency": "透明效果",
+    "appearance.transparencyAuto": "自动", // SHORT
+    "appearance.transparencyReduce": "降低", // SHORT
+    "appearance.contrast": "对比度",
+    "appearance.contrastAuto": "自动", // SHORT
+    "appearance.contrastMore": "增强", // SHORT
 
     // ---- archify
     "archify.card.ready": "{type} 图表已完成",
@@ -316,6 +323,11 @@
     "archify.card.gates": "检查阶段",
     "archify.card.noBrowser": "已跳过浏览器检查(没有 Chrome)",
     "archify.card.preview": "预览", // SHORT
+
+    // ---- aside
+    // the right panel (Stage 9.8d, D459; web/features/aside): its tabs come with wave 9.9
+    "aside.label": "侧面板",
+    "aside.close": "关闭侧面板",
 
     // ---- ask
     "ext.ask.title": "提问卡片",
@@ -774,7 +786,6 @@
     "composer.placeholder": "输入消息",
     "composer.label": "消息",
     "composer.attachments": "附件",
-    "composer.hint": "Ctrl+Enter（Mac 上为 ⌘+Enter）发送 · Enter 换行",
     "composer.busySteer": "运行中 · 发送后将在下一步生效",
     "composer.busyFollowUp": "运行中 · 发送后将在完成后执行",
     "composer.busyInterrupt": "运行中 · 发送后将立即停止当前任务再发送",
@@ -1147,10 +1158,6 @@
     "empty.title": "要做点什么？",
     "empty.noModel": "尚未设置模型",
     "empty.setupCta": "设置提供商",
-    "chip.summarize": "总结一下这个仓库的结构",
-    "chip.fixTests": "找出失败的测试并修复",
-    "chip.readmeInstall": "在 README 中添加安装说明",
-    "chip.reviewCommits": "审查最近提交的改动",
 
     // ---- endpoints
     // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229; public/app.d/endpoints.js)

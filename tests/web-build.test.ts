@@ -48,7 +48,7 @@ import { startServer, TEST_WEB_CACHE } from "./helpers/server.ts";
  * about 300 / 235 at the end (peek, the sheets' frames); 280 needs a late stage for whole feature folders (D432 turned,
  * a D443 candidate), 200 needs another runtime than react-dom (64.7 KB of the first JS).
  */
-export const FIRST_SCREEN_KB = 323;
+export const FIRST_SCREEN_KB = 325; // user 2026-12-06 Q11: 325 until 9.9a moves the top chips into the lazy overview, then back to 323 (Stage 9.8d: 323.6 with 9.8c and 9.8f)
 /**
  * The web build's own first-screen JS (entry + its static chunks), gzip KB. 8.8 interim budget (wave-8.8 decision 1):
  * 320 since Stage 8.8o (D433), when lib.js (web/lib, the i18n runtime and the page, 133.1) moved into the entry

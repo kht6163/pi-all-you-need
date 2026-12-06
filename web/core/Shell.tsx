@@ -11,6 +11,10 @@
 // only (or, until S1b, an island's root, or what the page puts there), and each attribute the page or a feature changes
 // (hidden, aria-expanded, a kbd's text) is a constant here, so React never sets it again.
 // Static (tests): ShellView with a t and the sprite's URL (tests/helpers/source.ts htmlSource: keys as texts).
+// (Stage 9.8d, D459) The floating frame: #log and the empty view fill .main and the top bar and the composer float over
+// them (siblings, never their ancestors), glass with the sidebar (web/styles/glass.css: a glass's ancestors are no
+// backdrop root). useDock below gives the log the floating parts' heights (--dock-top, --dock) as its padding.
+import { useLayoutEffect } from "react";
 import { HostPart, Place } from "./places.tsx";
 import { iconsUrl } from "./icons.ts";
 import { t as tr, useLocale } from "./i18n.ts";
@@ -25,7 +29,7 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
       {/* the login form (--auth token): web/features/frame */}
       <HostPart id="login" className="login" hidden />
       <div id="app" className="app" hidden>
-        <aside className="sidebar" id="sidebar" aria-label={t("sidebar.label")}>
+        <aside className="sidebar glass" id="sidebar" aria-label={t("sidebar.label")}>
           <div className="side-head">
             <div className="brand"><span className="logo">π</span><span>piayn</span></div>
             <Place name="side.beforeClose" />
@@ -44,7 +48,8 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
               <button id="launch-btn" className="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher"><I n="command" /><kbd id="search-kbd">Ctrl K</kbd></button>
             </div>
             <HostPart id="tag-filter" className="tag-filter" role="group" hidden />
-            {/* the list's view radios: web/features/sidebar SideView */}
+            {/* (Stage 9.8d) the list / board switch (wave 10.0c); the list's view radios: web/features/sidebar SideView */}
+            <Place name="side.toggle" />
             <HostPart id="side-view" className="seg side-seg" role="radiogroup" aria-label={t("sidebar.view")} />
           </div>
           {/* the session list: web/features/sidebar */}
@@ -56,7 +61,7 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
         </aside>
         <div className="scrim" id="scrim"></div>
         <main className="main">
-          <header className="topbar">
+          <header className="topbar glass rim">
             <button id="menu" className="icon-btn only-mobile" aria-label={t("topbar.menu")} title={t("topbar.menu")} aria-controls="sidebar" aria-expanded="false"><I n="menu" /></button>
             {/* the top bar's parts: web/features/topbar (#proj-chip, #title-btn, the pills, the status word); the title's input is the page's */}
             <HostPart tag="span" id="proj-chip-host" className="host-part" />
@@ -79,19 +84,18 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
           {/* find in session: web/features/find */}
           <HostPart id="find" className="find-bar view-chat" role="search" hidden />
           <section id="log" className="log view-chat"><HostPart id="forked" className="col forked" hidden /><Place name="log.afterForked" /><div id="earlier" className="col earlier" hidden><button id="earlier-btn" className="earlier-btn" type="button"><I n="arrow-up" /><span></span></button><div id="hist" className="hist"></div></div><HostPart id="col" className="col" /></section>
+          {/* (Stage 9.8d) the board view (wave 10.0c) */}
+          <Place name="main.board" />
           <section className="empty view-empty">
             <div className="empty-inner">
               <div className="logo logo-lg">π</div>
               <h2 className="empty-title">{t("empty.title")}</h2>
               <p id="empty-sub" className="empty-sub"></p>
-              <button id="setup-cta" className="btn btn-primary setup-cta" type="button" hidden><I n="plug" /><span>{t("empty.setupCta")}</span></button>
-              <div className="chips">
-                <button type="button" className="chip-btn">{t("chip.summarize")}</button>
-                <button type="button" className="chip-btn">{t("chip.fixTests")}</button>
-                <button type="button" className="chip-btn">{t("chip.readmeInstall")}</button>
-                <button type="button" className="chip-btn">{t("chip.reviewCommits")}</button>
-              </div>
+              {/* (Stage 9.8d, F2) a text button: the composer's send is the screen's one filled button */}
+              <button id="setup-cta" className="btn setup-cta" type="button" hidden><I n="plug" /><span>{t("empty.setupCta")}</span></button>
             </div>
+            {/* (Stage 9.8d) the home view (wave 10.0b) */}
+            <Place name="main.home" />
           </section>
           <div className="composer-wrap">
             <button id="jump-latest" className="jump-latest" type="button" aria-label={t("log.jumpLatest")} title={t("log.jumpLatest")} hidden><I n="arrow-down" /><span>{t("log.jumpLatestShort")}</span></button>
@@ -109,7 +113,7 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
             <HostPart id="model-menu-host" className="host-part" />
             <HostPart tag="span" id="mention-host" className="host-part" />
             <HostPart tag="span" id="cmd-host" className="host-part" />
-            <form id="form" className="composer">
+            <form id="form" className="composer glass rim">
               {/* the draft's attachment chips and the box (textarea#text, uncontrolled): web/features/composer */}
               <Place name="form.beforeAtts" />
               <HostPart tag="ul" id="attachments" className="attachments" aria-label={t("composer.attachments")} hidden />
@@ -120,7 +124,7 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
                 {/* the model and thinking chips (web/features/model-chip), plan mode's chip, Stop and Send (web/features/composer) */}
                 <HostPart tag="span" id="chip-host" className="host-part" />
                 <HostPart tag="span" id="plan-chip-host" className="plan-chip-host" />
-                <span className="hint hide-mobile">{t("composer.hint")}</span>
+                <span className="row-push hide-mobile" aria-hidden="true"></span>
                 <HostPart tag="span" id="composer-send" className="host-part" />
               </div>
             </form>
@@ -128,6 +132,8 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
           </div>
           <Place name="main.end" />
         </main>
+        {/* (Stage 9.8d) the right panel: its tabs (wave 9.9) and their bodies, web/features/aside */}
+        <HostPart id="aside" className="aside" hidden />
         {/* settings (#settings/<tab>): web/features/settings */}
         <HostPart id="settings" className="settings" hidden />
         <Place name="app.end" />
@@ -147,5 +153,36 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
 /** The frame in the page's language: drawn again when it switches. */
 export function Shell() {
   useLocale();
+  useLayoutEffect(useDock, []);
   return <ShellView t={tr} icons={iconsUrl()} />;
+}
+
+/**
+ * (Stage 9.8d, D459) The floating parts' room: .main's --dock-top (the top bar's bottom; the find bar floats under it,
+ * over the log, so a match it centers does not move when the bar shows) and --dock (the composer's wrap's height), the log's and the empty view's padding (web/styles/shell.css), measured on
+ * every size change. A log at its end stays there when the room changes (the composer grew a line).
+ */
+function useDock(): (() => void) | void {
+  const main = document.querySelector<HTMLElement>(".main"), log = document.getElementById("log");
+  if (!main || !log || typeof ResizeObserver !== "function") return;
+  const top = main.querySelector<HTMLElement>(".topbar"), wrap = main.querySelector<HTMLElement>(".composer-wrap");
+  if (!top || !wrap) return;
+  let last = "";
+  const measure = () => {
+    const m = main.getBoundingClientRect();
+    if (!m.height) return;
+    const px = (n: number) => `${Math.max(0, Math.round(n))}px`;
+    const dockTop = px(top.getBoundingClientRect().bottom - m.top), dock = px(m.bottom - wrap.getBoundingClientRect().top);
+    if (`${dockTop} ${dock}` === last) return;
+    last = `${dockTop} ${dock}`;
+    const end = log.scrollHeight - log.scrollTop - log.clientHeight < 2;
+    main.style.setProperty("--dock-top", dockTop);
+    main.style.setProperty("--dock", dock);
+    if (end) log.scrollTop = log.scrollHeight;
+  };
+  const ro = new ResizeObserver(measure);
+  // (border-box: the wrap's padding changes with the view — :root[data-view=empty] — and its content box does not)
+  for (const n of [main, top, wrap]) ro.observe(n, { box: "border-box" });
+  measure();
+  return () => ro.disconnect();
 }

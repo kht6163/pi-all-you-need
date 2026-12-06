@@ -257,7 +257,7 @@ export function commandRegistry() {
  * non-default choice: no attribute = the default). theme.js keeps its own copy of these lists (it runs before this
  * file); tests/ui-launcher.test.ts checks the two agree.
  */
-export const APPEARANCE: Record<string, any> = { font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"] };
+export const APPEARANCE: Record<string, any> = { font: ["m", "s", "l"], width: ["normal", "wide", "full"], density: ["comfortable", "compact"], transparency: ["auto", "reduce"], contrast: ["auto", "more"] };
 /** The stored choice of appearance `kind` when it is one of its choices, else its default. */
 export function appearanceChoice(kind: any, stored: any) {
   const opts = APPEARANCE[kind];

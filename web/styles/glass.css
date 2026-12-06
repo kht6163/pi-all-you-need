@@ -1,0 +1,88 @@
+/* ---------- glass (Stage 9.8d, D459; design system §5, glass level 3 — the user's choice, 2026-12-06) ----------
+   The function layer only: the top bar's pill, the floating composer, the floating sidebar (desktop). The content layer
+   (the log, cards, lists, panels) is opaque. Values: the design's tokens.json, glass 3 (light :root, dark in the two
+   dark blocks as web/styles/tokens.css has them, the phone's below 600 px). A glass's ancestors are no backdrop root
+   (no opacity, filter, mask, clip-path, will-change on .app, .main, .composer-wrap); its rim is its own ::before's mask.
+   Opaque again: the OS's reduced transparency or more contrast, forced colors, and Settings > General's two choices
+   (theme.js: html[data-transparency=reduce], html[data-contrast=more]). */
+:root{
+  --glass-tint:oklch(1 0 0 / .46); --glass-bar:oklch(.99 .003 85 / .5); --glass-phone-bar:oklch(.99 .003 85 / .72); --glass-side:oklch(.97 .004 85 / .66);
+  --glass-fill:oklch(1 0 0 / .4); --glass-hi:oklch(1 0 0); --glass-line:oklch(0 0 0 / .08); --glass-rim:oklch(1 0 0); --glass-rim-lo:oklch(1 0 0 / .7);
+  --glass-glow:oklch(1 0 0 / .55); --glass-sheen:oklch(1 0 0 / .4); --glass-solid:oklch(.99 .003 85);
+  --glass-shadow:0 1px 2px oklch(0 0 0 / .08),0 4px 10px oklch(0 0 0 / .06),0 16px 40px oklch(0 0 0 / .14);
+  --glass-blur:14px; --glass-sat:1.8; --glass-under:.36;
+  --glass-stack:inset 0 1px 0 var(--glass-hi),inset 0 -1px 0 var(--glass-rim-lo),inset 0 0 0 1px var(--glass-line),inset 0 0 18px var(--glass-glow);
+}
+:root[data-theme=dark]{
+  --glass-tint:oklch(.235 .006 75 / .48); --glass-bar:oklch(.215 .006 75 / .48); --glass-phone-bar:oklch(.215 .006 75 / .72); --glass-side:oklch(.175 .006 75 / .62);
+  --glass-fill:oklch(.15 .006 75 / .3); --glass-hi:oklch(1 0 0 / .22); --glass-line:oklch(1 0 0 / .11); --glass-rim:oklch(1 0 0 / .6); --glass-rim-lo:oklch(1 0 0 / .2);
+  --glass-glow:oklch(1 0 0 / .07); --glass-sheen:oklch(1 0 0 / .025); --glass-solid:var(--ink-4);
+  --glass-shadow:0 1px 0 oklch(0 0 0 / .35),0 4px 10px oklch(0 0 0 / .28),0 18px 44px oklch(0 0 0 / .5);
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme=light]){
+    --glass-tint:oklch(.235 .006 75 / .48); --glass-bar:oklch(.215 .006 75 / .48); --glass-phone-bar:oklch(.215 .006 75 / .72); --glass-side:oklch(.175 .006 75 / .62);
+    --glass-fill:oklch(.15 .006 75 / .3); --glass-hi:oklch(1 0 0 / .22); --glass-line:oklch(1 0 0 / .11); --glass-rim:oklch(1 0 0 / .6); --glass-rim-lo:oklch(1 0 0 / .2);
+    --glass-glow:oklch(1 0 0 / .07); --glass-sheen:oklch(1 0 0 / .025); --glass-solid:var(--ink-4);
+    --glass-shadow:0 1px 0 oklch(0 0 0 / .35),0 4px 10px oklch(0 0 0 / .28),0 18px 44px oklch(0 0 0 / .5);
+  }
+}
+/* the phone's bar is denser (text passes close under a small glass: HIG's scroll edge, no text over text) */
+@media (max-width: 599px){
+  :root{ --glass-bar:var(--glass-phone-bar); }
+}
+
+.glass{ --fg-subtle:var(--fg-muted);
+  background:linear-gradient(180deg,var(--glass-sheen),transparent 50%),var(--glass-tint);
+  -webkit-backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat)); backdrop-filter:blur(var(--glass-blur)) saturate(var(--glass-sat));
+  box-shadow:var(--glass-stack),var(--glass-shadow); }
+/* the rim: bright above, faint below — a 1 px gradient border, the glass's own ::before (no ancestor's mask) */
+.rim::before{ content:""; position:absolute; inset:0; border-radius:inherit; padding:1px; pointer-events:none;
+  background:linear-gradient(180deg,var(--glass-rim),transparent 30%,transparent 72%,var(--glass-rim-lo));
+  -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0); -webkit-mask-composite:xor;
+  mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0); }
+.topbar.glass{ background:linear-gradient(180deg,var(--glass-sheen),transparent 50%),var(--glass-bar); }
+.composer.glass:focus-within{ box-shadow:var(--glass-stack),inset 0 0 0 1px var(--border-strong),var(--glass-shadow); }
+
+/* the sidebar: a floating glass panel on desktop (8 px from the edges, radius 20), over a 10% wash of the open project's
+   color (none without a project); a drawer below 900 px stays opaque */
+@media (min-width: 900px){
+  .sidebar.glass{ margin:8px; border-right:0; border-radius:20px; --glass-tint:var(--glass-side); }
+  #app{ background:linear-gradient(90deg,color-mix(in srgb,var(--wash,var(--bg)) 10%,var(--bg)) 0 var(--sb-w),var(--bg) 0); }
+  #app:has(#proj-chip:not([hidden]) > [data-color=blue]){ --wash:var(--proj-blue); } #app:has(#proj-chip:not([hidden]) > [data-color=green]){ --wash:var(--proj-green); }
+  #app:has(#proj-chip:not([hidden]) > [data-color=magenta]){ --wash:var(--proj-magenta); } #app:has(#proj-chip:not([hidden]) > [data-color=cyan]){ --wash:var(--proj-cyan); }
+  #app:has(#proj-chip:not([hidden]) > [data-color=orange]){ --wash:var(--proj-orange); } #app:has(#proj-chip:not([hidden]) > [data-color=red]){ --wash:var(--proj-red); }
+  #app:has(#proj-chip:not([hidden]) > [data-color=yellow]){ --wash:var(--proj-yellow); } #app:has(#proj-chip:not([hidden]) > [data-color=gray]){ --wash:var(--proj-gray); }
+}
+@media (max-width: 899px){
+  .sidebar.glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--bg-sidebar); box-shadow:var(--shadow-pop); }
+  .topbar.glass{ border-radius:var(--r-lg); }
+}
+
+/* opaque again: the OS's reduced transparency, Settings' "Reduce" */
+@media (prefers-reduced-transparency: reduce){
+  .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); }
+  .sidebar.glass{ background:var(--bg-sidebar); }
+  .rim::before{ display:none; }
+}
+:root[data-transparency=reduce] .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); }
+:root[data-transparency=reduce] .sidebar.glass{ background:var(--bg-sidebar); }
+:root[data-transparency=reduce] .rim::before{ display:none; }
+/* more contrast (the OS's, Settings' "More"): opaque with a strong edge; hairlines strong, faint text muted */
+@media (prefers-contrast: more){
+  .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); box-shadow:inset 0 0 0 1px var(--border-strong); }
+  .sidebar.glass{ background:var(--bg-sidebar); }
+  .rim::before{ display:none; }
+  :root[data-theme], :root:not([data-theme]){ --border:var(--border-strong); --fg-subtle:var(--fg-muted); }
+}
+:root[data-contrast=more] .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); box-shadow:inset 0 0 0 1px var(--border-strong); }
+:root[data-contrast=more] .sidebar.glass{ background:var(--bg-sidebar); }
+:root[data-contrast=more] .rim::before{ display:none; }
+:root[data-contrast=more]:is([data-theme], :not([data-theme])){ --border:var(--border-strong); --fg-subtle:var(--fg-muted); }
+/* forced colors (Windows high contrast): box-shadow edges vanish, so real borders; the chosen row an outline */
+@media (forced-colors: active){
+  .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; border:1px solid CanvasText; }
+  .rim::before{ display:none; }
+  html :is(.btn-outline, .send, .card, .menu){ border:1px solid CanvasText; }
+  html :is(.s-row.active, [aria-checked=true], [aria-selected=true]){ outline:2px solid Highlight; outline-offset:-2px; }
+}

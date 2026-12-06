@@ -329,6 +329,13 @@
     "appearance.density": "간격",
     "appearance.densityComfortable": "여유 있게", // SHORT
     "appearance.densityCompact": "촘촘하게", // SHORT
+    // (Stage 9.8d, D460) the glass's two choices (web/styles/glass.css)
+    "appearance.transparency": "투명 효과",
+    "appearance.transparencyAuto": "자동", // SHORT
+    "appearance.transparencyReduce": "줄이기", // SHORT
+    "appearance.contrast": "대비",
+    "appearance.contrastAuto": "자동", // SHORT
+    "appearance.contrastMore": "높게", // SHORT
 
     // ---- archify
     "archify.card.ready": "{type} 다이어그램 완성",
@@ -337,6 +344,11 @@
     "archify.card.gates": "검사 단계",
     "archify.card.noBrowser": "브라우저 검사는 건너뛰었어요(Chrome 없음)",
     "archify.card.preview": "미리보기", // SHORT
+
+    // ---- aside
+    // the right panel (Stage 9.8d, D459; web/features/aside): its tabs come with wave 9.9
+    "aside.label": "옆 패널",
+    "aside.close": "옆 패널 닫기",
 
     // ---- ask
     // the Ask card (Stage 4.1d, D192; public/app.d/ask.js, lib.d/ask.js)
@@ -796,7 +808,6 @@
     "composer.placeholder": "메시지를 입력하세요",
     "composer.label": "메시지",
     "composer.attachments": "첨부 파일",
-    "composer.hint": "Ctrl+Enter(맥은 ⌘+Enter) 전송 · Enter 줄바꿈",
     "composer.busySteer": "작업 중 · 보내면 다음 단계에 반영돼요",
     "composer.busyFollowUp": "작업 중 · 보내면 끝난 뒤 실행돼요",
     "composer.busyInterrupt": "작업 중 · 보내면 작업을 멈추고 바로 보내요",
@@ -1169,10 +1180,6 @@
     "empty.title": "무엇을 할까?",
     "empty.noModel": "모델이 설정되지 않았어요",
     "empty.setupCta": "프로바이더 설정하기",
-    "chip.summarize": "이 저장소 구조 요약해줘",
-    "chip.fixTests": "실패하는 테스트 찾아서 고쳐줘",
-    "chip.readmeInstall": "README에 설치 방법 추가",
-    "chip.reviewCommits": "최근 커밋 변경점 리뷰",
 
     // ---- endpoints
     // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229; public/app.d/endpoints.js)

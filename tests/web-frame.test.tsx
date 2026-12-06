@@ -78,7 +78,7 @@ describe("Stage 8.7i: this browser's display choices (web/core/prefs.ts)", () =>
     // a load: the saved choices into the store (once)
     localStorage.setItem("piayn-theme", "light"); localStorage.setItem("piayn.showThinking", "1"); localStorage.setItem("piayn.foldActivity", "0"); localStorage.setItem("piayn.density", "compact");
     P.prefsInit();
-    expect([stores().ui.getState().themePref, stores().ui.getState().showThinking, stores().ui.getState().foldActivity, stores().ui.getState().appearance]).toEqual(["light", true, false, { font: "m", width: "wide", density: "compact" }]);
+    expect([stores().ui.getState().themePref, stores().ui.getState().showThinking, stores().ui.getState().foldActivity, stores().ui.getState().appearance]).toEqual(["light", true, false, { font: "m", width: "wide", density: "compact", transparency: "auto", contrast: "auto" }]);
     expect([html.classList.contains("hide-thinking"), meta()]).toEqual([false, "#ffffff"]);
     html.removeAttribute("data-width"); html.removeAttribute("data-theme");
   });

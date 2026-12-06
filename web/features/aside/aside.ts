@@ -1,0 +1,54 @@
+// The right panel #aside (Stage 9.8d, D459; design 9.8 §3b): a place in the frame (web/core/Shell.tsx, in #app after
+// .main) whose tabs the later waves register — the session's overview (9.9a), Changes (9.9b) — as Settings' panes are:
+//   asideTab("overview", () => t("overview.tab"), () => import("./OverviewBody.tsx"));   // a feature's index.ts
+// A tab's body is its own chunk, fetched when it first shows. openAside(name) shows the panel on that tab (the focus
+// goes to its tab; Esc or the close button hides it and gives the focus back), closeAside() hides it. With no tab
+// registered or none open the panel draws nothing and #aside stays hidden.
+import { lazy, type ComponentType } from "react";
+import { chunk } from "../../core/chunk.ts";
+
+export type Tab = { name: string; label: () => string; Body: ComponentType };
+export const tabs: Tab[] = [];
+let open: string | null = null;
+let back: HTMLElement | null = null;
+let version = 0;
+/** The registry's version (a tab added, opened, closed): useSyncExternalStore's snapshot. */
+export const asideVersion = (): number => version;
+const subs = new Set<() => void>();
+const changed = () => { version++; for (const f of subs) f(); };
+export const subscribeAside = (f: () => void) => { subs.add(f); return () => { subs.delete(f); }; };
+
+/** Registers tab `name` (its label, its body's lazy module: default export). A name registered twice throws. */
+export function asideTab(name: string, label: () => string, load: () => Promise<{ default: ComponentType<any> }>): void {
+  if (tabs.some((x) => x.name === name)) throw new Error(`aside tab ${name} registered twice`);
+  let got: Promise<{ default: ComponentType<any> }> | null = null;
+  tabs.push({ name, label, Body: lazy(() => (got ??= chunk(load()))) });
+  changed();
+}
+
+/** Shows the panel on tab `name` (an unknown name: nothing). */
+export function openAside(name: string): void {
+  if (!tabs.some((x) => x.name === name) || open === name) return;
+  if (open === null && document.activeElement instanceof HTMLElement) back = document.activeElement;
+  open = name;
+  changed();
+}
+
+/** Hides the panel; the focus goes back to where it was before it opened. */
+export function closeAside(): void {
+  if (open === null) return;
+  open = null;
+  changed();
+  const host = document.getElementById("aside");
+  if (host) host.hidden = true;
+  const b = back;
+  back = null;
+  if (b?.isConnected) b.focus({ preventScroll: true });
+}
+
+/** The open tab's name, or null. */
+export const asideOpen = (): string | null => open;
+
+/** Test only: no tabs, closed. */
+export function resetAside(): void { tabs.length = 0; open = null; back = null; changed(); }
+

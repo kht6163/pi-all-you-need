@@ -22,13 +22,13 @@ const IDS = [
   "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn", "new-top", "find", "log", "forked", "earlier", "earlier-btn",
   "hist", "col", "empty-sub", "setup-cta", "jump-latest", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "setup-bar",
   "setup-text", "setup-link", "shell-bar-host", "notice-host", "model-menu-host", "mention-host", "cmd-host", "form", "attachments",
-  "composer-box", "attach", "file-input", "chip-host", "plan-chip-host", "composer-send", "settings", "picker", "changes", "confirm",
+  "composer-box", "attach", "file-input", "chip-host", "plan-chip-host", "composer-send", "aside", "settings", "picker", "changes", "confirm",
   "ctx-dialog", "viewer",
 ];
 const HOSTS = ["tag-filter-slot", "tag-filter", "side-view", "sessions", "proj-chip-host", "title-host", "tb-pills", "goal-chip", "sched-chip", "meter",
   "changes-btn", "find", "forked", "hist", "col", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "shell-bar-host", "notice-host",
   "model-menu-host", "mention-host", "cmd-host", "attachments", "composer-box", "chip-host", "plan-chip-host", "composer-send", "settings",
-  "picker", "changes", "confirm", "ctx-dialog", "viewer", "login"];
+  "picker", "changes", "confirm", "ctx-dialog", "viewer", "login", "aside"];
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 link = document.createElement("link");
@@ -58,8 +58,22 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     expect([$("app").hidden, $("login").hidden, $("settings").hidden, $("viewer").className]).toEqual([true, true, true, "confirm viewer"]);
     const uses = [...rootEl.querySelectorAll("use")].map((u) => u.getAttribute("href")!);
     expect([uses.length, uses.every((u) => u.startsWith("/assets/icons.0123456789ab.svg#i-"))]).toEqual([14, true]);
-    // the empty state's chips (web/core/page/composer.ts fills the box with their text)
-    expect([...document.querySelectorAll(".chips .chip-btn")].map((b) => b.textContent)).toEqual(["chip.summarize", "chip.fixTests", "chip.readmeInstall", "chip.reviewCommits"].map((k) => W.I18N.t(k)));
+    // (Stage 9.8d, D459) no suggestion chips (F1) nor key hint (F3); #setup-cta a text button (F2); the glass: the top bar, the
+    // composer and the sidebar (their ancestors never a backdrop root); #aside the right panel (web/features/aside), hidden
+    expect([document.querySelectorAll(".chips, .empty .chip-btn, .composer .hint").length, $("setup-cta").className]).toEqual([0, "btn setup-cta"]);
+    expect([".topbar", "#form", "#sidebar"].map((s) => document.querySelector(s)!.classList.contains("glass"))).toEqual([true, true, true]);
+    expect([$("aside").hidden, $("aside").className, $("aside").parentElement!.id, $("aside").previousElementSibling!.className]).toEqual([true, "aside", "app", "main"]);
+  });
+
+  test("(Stage 9.8d) the later waves' places: main.home in the empty view, main.board after #log, side.toggle before #side-view", async () => {
+    const { part, releaseParts } = await import("../web/core/places.tsx");
+    act(() => {
+      releaseParts();
+      part("main.home", () => <div id="t-home" />);
+      part("main.board", () => <div id="t-board" />);
+      part("side.toggle", () => <div id="t-toggle" />);
+    });
+    expect([$("t-home").closest(".empty") !== null, $("t-board").previousElementSibling!.id, $("t-toggle").nextElementSibling!.id]).toEqual([true, "log", "side-view"]);
   });
 
   test("a language switch draws the texts again (ko -> en); the page's and the islands' changes stay", async () => {

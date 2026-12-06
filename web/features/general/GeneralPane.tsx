@@ -160,6 +160,9 @@ export default function GeneralPane() {
         {ap("font", [["s", "appearance.fontS"], ["m", "appearance.fontM"], ["l", "appearance.fontL"]])}
         {ap("width", [["normal", "appearance.widthNormal"], ["wide", "appearance.widthWide"], ["full", "appearance.widthFull"]])}
         {ap("density", [["comfortable", "appearance.densityComfortable"], ["compact", "appearance.densityCompact"]])}
+        {/* (Stage 9.8d, D460) the glass made opaque, or opaque with strong edges; auto = the OS's choice (web/styles/glass.css) */}
+        {ap("transparency", [["auto", "appearance.transparencyAuto"], ["reduce", "appearance.transparencyReduce"]])}
+        {ap("contrast", [["auto", "appearance.contrastAuto"], ["more", "appearance.contrastMore"]])}
         <div><button id="sg-keys" className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => openKeys()}><Icon name="keyboard" /><span>{t("keys.title")}</span></button></div>
       </section>
       <section className="card st-card" aria-labelledby="sg-think-h">

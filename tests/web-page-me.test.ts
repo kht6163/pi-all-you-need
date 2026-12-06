@@ -115,15 +115,15 @@ describe("pageMe", () => {
 });
 
 describe("pageComposerPart", () => {
-  test("one per page; its names call the composer's; the form's submit and a suggestion are the composer's", () => {
+  test("one per page; its names call the composer's; the form's submit is the composer's (no suggestion chips since Stage 9.8d)", () => {
     expect(C.pageComposerPart({} as any)).toBe(cp);
     expect(C.composerMade()).toBe(cp);
     cp.notice("hello", "info");
     expect([noticeText(), cp.noticeNow().kind]).toEqual(["hello", "info"]);
     cp.notice("");
     expect(g.text).toBe(document.getElementById("text"));
-    (document.querySelector(".chip-btn") as HTMLElement).click();
-    expect((document.getElementById("text") as HTMLTextAreaElement).value).toBe("Hello");
+    (document.querySelector(".chip-btn") as HTMLElement).click(); // (a chip elsewhere fills nothing)
+    expect((document.getElementById("text") as HTMLTextAreaElement).value).toBe("");
     expect(typeof (document.getElementById("form") as HTMLFormElement).onsubmit).toBe("function");
   });
 });

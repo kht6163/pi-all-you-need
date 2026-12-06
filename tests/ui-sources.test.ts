@@ -23,12 +23,12 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
     expect([STATIC_ASSETS.includes("lib.js"), uiSources()[0]!.name, uiSources()[0]!.src.includes("export function install(")]).toEqual([false, "lib.js", true]);
   });
 
-  test("(Stage 8.8l, D432) every .css under web/ is a stylesheet source (src/web-build.ts cssFiles: web/styles/'s four (parts.css: Stage 9.8b), then a feature folder's own <f>.css): none built in silently left out", () => {
+  test("(Stage 8.8l, D432) every .css under web/ is a stylesheet source (src/web-build.ts cssFiles: web/styles/'s five (parts.css: Stage 9.8b, glass.css: Stage 9.8d), then a feature folder's own <f>.css): none built in silently left out", () => {
     const all = (readdirSync(join(ROOT, "web"), { recursive: true }) as string[]).filter((f) => f.endsWith(".css")).map((f) => join(ROOT, "web", f)).sort();
     const listed = cssFiles(ROOT).map((f) => f.file);
     expect([...listed].sort()).toEqual(all);
-    expect(listed.slice(0, 4).map((f) => f.slice(ROOT.length + 1))).toEqual(["web/styles/tokens.css", "web/styles/base.css", "web/styles/shell.css", "web/styles/parts.css"]);
-    expect(cssFiles(ROOT).slice(4).every((f) => f.file === join(ROOT, "web/features", f.feature, `${f.feature}.css`))).toBe(true);
+    expect(listed.slice(0, 5).map((f) => f.slice(ROOT.length + 1))).toEqual(["web/styles/tokens.css", "web/styles/base.css", "web/styles/shell.css", "web/styles/parts.css", "web/styles/glass.css"]);
+    expect(cssFiles(ROOT).slice(5).every((f) => f.file === join(ROOT, "web/features", f.feature, `${f.feature}.css`))).toBe(true);
   });
 
   test("the dictionaries on disk (public/i18n/*.js) are exactly I18N_LOCALES", () => {
