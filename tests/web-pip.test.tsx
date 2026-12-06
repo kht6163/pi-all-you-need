@@ -128,7 +128,7 @@ function storeDriven() {
 describe("registrations and the load (index.ts)", () => {
   test("the hooks a vanilla host calls, the SSE handlers, the overlays' occasions, the aux kind, /pip: the orders as before; no relocalize", () => {
     expect(slotParts("quoteOffer").concat(slotParts("quoteStrips")).map((c) => `${c.id} ${c.order}`)).toEqual(["pip 4", "pip 13"]); // (Stage 8.6j: the composer's quotes' slots)
-    expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["notAPage 41", "sessionOpen 34", "sessionForget 54", "sessionForget 83", "launcher 46", "sessionMenu 56", "userCard 54"]);
+    expect(rec.hooks.map(([n, o]) => `${n} ${o}`)).toEqual(["notAPage 41", "sessionOpen 34", "sessionForget 54", "sessionForget 83", "launcher 46", "sessionMenu 53", "sessionMenu 56", "userCard 54"]); // (53: the top bar's ⋯ PiP window, Stage 9.9a3)
     expect(rec.sse.map(([e, s, o]) => [e, s, o])).toEqual([["open", "both", 94], ["extensions", "both", 104], ["sessions", "both", 114]]);
     const ov = Object.fromEntries(rec.overlays.map(([n, , c]) => [n, c]));
     expect(ov).toEqual({ pip: { login: 64, settings: 34, "open:settings": 44 }, "pip-model": { "open:overlay": 14, "open:menu": 14, "open:launcher": 34 }, "pip-route": { hashchange: 24 } }); // (no hashchange for the panel: the window stays while sessions change)
@@ -739,6 +739,18 @@ describe("the vanilla hosts' parts (hooks)", () => {
     hookFn("launcher", 46)({ act: (label: string) => acts.push(label) });
     hookFn("sessionMenu", 56)({ item: (o: object) => items.push(o) });
     expect([acts, items[0].hidden]).toEqual([[], true]);
+  });
+
+  test("(Stage 9.9a3) the top bar's ⋯ (53): the PiP window, only there (`top`) and while the switch is on; Open / Close", async () => {
+    await fresh();
+    const items: any[] = [];
+    const take = (s: object) => { items.length = 0; hookFn("sessionMenu", 53)({ item: (o: object) => items.push(o) }, s); return [items[0].act, items[0].label, items[0].hidden]; };
+    expect([take({ id: "3", top: true }), take({ id: "3" })]).toEqual([["pip-window", "pip.open", false], ["pip-window", "pip.open", true]]);
+    expect(items[0].run).toBe(P.togglePip);
+    await act(async () => { P.pipStore.setState({ shown: { opener: null, sheet: false, focus: false } } as never); });
+    expect(take({ id: "3", top: true })[1]).toBe("pip.close");
+    await act(async () => { P.pipStore.setState({ shown: null, now: { enabled: false, id: "17", busy: false } } as never); });
+    expect(take({ id: "3", top: true })[2]).toBe(true);
   });
 });
 

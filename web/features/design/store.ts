@@ -209,7 +209,9 @@ export function close(refocus: boolean): void {
   if (refocus) {
     const p = document.getElementById("design-btn");
     if (p) p.hidden = pillHidden();
+    const more = document.getElementById("top-more"); // (Stage 9.9a3: the pill hidden in the top bar, the ⋯ that has it)
     if (p && !p.hidden && p.getClientRects().length) p.focus({ preventScroll: true });
+    else if (more && !more.hidden && more.getClientRects().length) more.focus({ preventScroll: true });
     else document.getElementById("text")?.focus({ preventScroll: true });
   }
 }

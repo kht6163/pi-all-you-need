@@ -8,6 +8,7 @@ import { asideOpen, asideTab, closeAside, openAside } from "../aside/aside.ts";
 import { withCss } from "../../core/css.ts";
 import { t } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
+import { entry, type MenuBuilder } from "../../core/entries.ts";
 
 /** Opens the overview, or closes it when it shows. */
 export function toggleOverview(): void {
@@ -22,3 +23,5 @@ if (typeof document !== "undefined" && page.has("on")) {
   const meter = document.getElementById("meter");
   if (meter) meter.onclick = toggleOverview;
 }
+// (Stage 9.9a3, F6) the top bar's ⋯ (#top-more): Overview first — the way in while the ring is hidden (no usage yet)
+if (page.has("on")) entry("sessionMenu", 3, (menu: MenuBuilder, s: { top?: boolean }) => menu.item({ act: "overview", icon: "gauge", label: "overview.tab", hidden: !s.top, run: toggleOverview }));

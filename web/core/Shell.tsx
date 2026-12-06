@@ -80,6 +80,8 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
             <Place name="topbar.beforeStatus" />
             <HostPart tag="span" place="status-pill" className="status-pill" />
             <button id="new-top" className="icon-btn only-mobile" aria-label={t("session.new")} title={t("session.new")}><I n="plus" /></button>
+            {/* (Stage 9.9a3, D464, F6) the open session's ⋯ (#top-more): its menu, the overview, design, PiP (web/features/topbar) */}
+            <HostPart tag="span" id="top-more-host" className="host-part" />
           </header>
           {/* find in session: web/features/find */}
           <HostPart id="find" className="find-bar view-chat" role="search" hidden />

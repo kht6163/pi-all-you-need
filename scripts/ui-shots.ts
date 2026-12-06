@@ -125,6 +125,12 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await shoot(p, "menu", made);
     await p.key("Escape", "Escape", 27);
   });
+  await step("top-menu", async () => { // (Stage 9.9a3, D464, F6) the top bar's ⋯ open: Overview, the session's entries
+    await p.eval(`document.getElementById("top-more").click()`);
+    await p.until(`!document.getElementById("session-menu").hidden && document.getElementById("session-menu").getClientRects().length`, "the ⋯ menu open", 5000);
+    await shoot(p, "top-menu", made);
+    await p.key("Escape", "Escape", 27);
+  });
   await step("changes", async () => {
     await p.until(`(() => { const b = document.getElementById("changes-btn"); return b && !b.hidden; })()`, "the Changes button", 10000);
     await p.eval(`document.getElementById("changes-btn").click()`);

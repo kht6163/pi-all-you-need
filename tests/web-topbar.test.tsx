@@ -169,10 +169,11 @@ describe("Stage 9.9a (D464, F4; mock d1): the top bar made small", () => {
     st.textContent = cssFile("features/topbar/topbar.css");
     document.head.append(st);
     try {
-      const gone = ["instr-chip", "goal-chip", "spend-chip", "prw-chip", "ssh-chip", "sched-chip"];
-      const kept = ["proj-chip-host", "title-host", "tb-pills", "mem-chip", "meter", "changes-btn", "design-btn", "status"];
+      // (Stage 9.9a3, F6: the design pill and PiP's button too — the ⋯ menu has them)
+      const gone = ["instr-chip", "goal-chip", "spend-chip", "prw-chip", "ssh-chip", "sched-chip", "design-btn", "pip-slot"];
+      const kept = ["proj-chip-host", "title-host", "tb-pills", "mem-chip", "meter", "changes-btn", "status", "top-more-host"];
       // (as the frame has them: one parent's children — tests/e2e.test.ts finds #goal-chip #sched-chip #mem-chip #meter as siblings)
-      document.body.innerHTML = `<header class="topbar">${[...gone, ...kept].map((id) => `<span id="${id}"></span>`).join("")}</header>`;
+      document.body.innerHTML = `<header class="topbar">${[...gone, ...kept].map((id) => `<span id="${id}"${id === "pip-slot" ? ' class="pip-btn-slot"' : ""}></span>`).join("")}</header>`;
       const shown = (id: string) => getComputedStyle($(id)).display !== "none";
       expect([gone.filter(shown), kept.filter((id) => !shown(id))]).toEqual([[], []]);
     } finally { st.remove(); }
@@ -192,6 +193,51 @@ describe("Stage 9.9a (D464, F4; mock d1): the top bar made small", () => {
       act(() => { bar.status("status.working", true); stores().session.setState({ liveNow: null } as never); });
       expect($("status-time").hidden).toBe(true);
     } finally { act(() => { setClock(null); }); }
+  });
+});
+
+describe("Stage 9.9a3 (D464, F6; mock d1): the top bar's ⋯", () => {
+  test("⋯ opens the session menu with Overview even when the ring is hidden", async () => {
+    const App = g.PiaynLib.hookRegistry(["sessionMenu"]);
+    let cur = "";
+    const layers: string[] = [];
+    setPage({
+      on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), currentSession: () => cur, currentRow: () => (cur ? { id: cur, title: "Seven" } : undefined),
+      backStack: { open: (k: string) => { layers.push(k); }, close: async () => {}, has: (k: string) => layers.includes(k) },
+      closeOverlays: () => {}, followOpener: (_b: unknown, place: () => void) => place(), onViewportResize: () => {}, coarse: () => false,
+    } as any);
+    const M = await import("../web/core/menus.ts");
+    const AS = await import("../web/features/aside/aside.ts");
+    await act(async () => { await import("../web/features/overview/index.ts"); });
+    const { TopMore } = await import("../web/features/topbar/Topbar.tsx");
+    const { Menus } = await import("../web/features/menus/Menus.tsx");
+    render(<><header className="topbar"><button id="meter" hidden /><span id="top-more-host" className="host-part"><TopMore /></span></header><Menus /></>);
+    try {
+      expect($("top-more").hidden).toBe(true); // (no session open)
+      act(() => { cur = "7"; stores().topbar.setState({ canRename: true } as never); });
+      const btn = $("top-more");
+      expect([btn.hidden, btn.getAttribute("aria-haspopup"), btn.getAttribute("aria-label"), $("meter").hidden]).toEqual([false, "menu", tt("menu.label"), true]);
+      act(() => { btn.click(); });
+      const m = M.openMenu();
+      const box = $("session-menu");
+      const shownActs = () => [...box.querySelectorAll<HTMLElement>("button[data-act]")].filter((b) => !b.hidden).map((b) => b.dataset.act);
+      expect([m?.kind, m?.arg.id, m?.arg.top, m?.arg.rowless, m?.button === btn, btn.getAttribute("aria-expanded"), box.hidden]).toEqual(["session", "7", true, true, true, "true", false]);
+      expect([shownActs()[0], (document.activeElement as HTMLElement).dataset.act, box.querySelector('[data-act="overview"]')?.textContent]).toEqual(["overview", "overview", tt("overview.tab")]);
+      // Overview: the right panel's tab opens (the ring hidden all along); the menu closed, the focus back on ⋯
+      act(() => { (box.querySelector('[data-act="overview"]') as HTMLElement).click(); });
+      expect([AS.asideOpen(), M.openMenu(), document.activeElement === btn, btn.getAttribute("aria-expanded")]).toEqual(["overview", null, true, "false"]);
+      // ⋯ again opens it, and once more closes it (a toggle)
+      act(() => { btn.click(); });
+      expect(M.openMenu()?.button).toBe(btn);
+      act(() => { btn.click(); });
+      expect(M.openMenu()).toBe(null);
+      // a sidebar row's ⋯ (not `top`): no Overview
+      const row = document.createElement("button");
+      document.body.append(row);
+      act(() => { M.open("session", { id: "7" }, { button: row }); });
+      expect(shownActs().includes("overview")).toBe(false);
+      act(() => { M.close(false); });
+    } finally { act(() => { AS.closeAside(); stores().topbar.setState({ canRename: false } as never); }); setPage(null); }
   });
 });
 

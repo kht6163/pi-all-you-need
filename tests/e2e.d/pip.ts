@@ -156,7 +156,10 @@ export default [
       await page.until(`/^#\\d+$/.test(location.hash) && location.hash !== "#${a}" && ${shown} === location.hash.slice(1) && ${layers(0)}`, "a second session open");
       const b = await page.eval<string>(`location.hash.slice(1)`);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
-      await page.eval(`(() => { const x = document.getElementById("pip-btn"); x.focus(); x.click(); })()`);
+      // (Stage 9.9a3, F6) the button is hidden in the bar: the session's ⋯ has "Open PiP"
+      await page.eval(`(() => { const x = document.getElementById("top-more"); x.focus(); x.click(); })()`);
+      await page.until(`!document.getElementById("session-menu").hidden && !document.querySelector('#session-menu [data-act="pip-window"]').hidden`, "the ⋯ menu with the PiP window");
+      await page.eval(`document.querySelector('#session-menu [data-act="pip-window"]').click()`);
       await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.querySelector("#pip-log .pip-welcome") && __piayn.App.auxList().some((h) => h.kind === "pip" && h.status === "open") && ${layers(0)}`, "the window, its welcome, its stream");
       expect(await page.eval(`document.getElementById("pip-btn").getAttribute("aria-expanded")`)).toBe("true");
       // a suggestion fills the box; the send button sends what is typed
@@ -185,7 +188,7 @@ export default [
       await page.until(`innerWidth !== 1024 && ${pipOpen}`, "the usual width again");
       await page.eval(`document.getElementById("pip-text").focus()`);
       await page.key("Escape", "Escape", 27);
-      await page.until(`${pipClosed} && document.activeElement === document.getElementById("pip-btn") && !__piayn.App.auxList().length && !document.body.classList.contains("pip-window")`, "the window closed by Esc, the focus on the button, its stream closed");
+      await page.until(`${pipClosed} && document.activeElement === document.getElementById("top-more") && !__piayn.App.auxList().length && !document.body.classList.contains("pip-window")`, "the window closed by Esc, the focus on the ⋯ that opened it, its stream closed");
       expect(await page.eval(`[document.getElementById("esc-hint").hidden, document.getElementById("stop").hidden, sessionStorage.getItem("piayn.pip.open")]`)).toEqual([true, false, null]);
       await page.eval(`document.getElementById("stop").click()`);
       await page.until(`document.getElementById("stop").hidden`, "the session stopped");

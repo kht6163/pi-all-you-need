@@ -11,6 +11,9 @@
 //     Space too), its hint (#bp-hint) the menu's words
 //   Status (.status-pill itself): #status-dot (pulses while the agent works or compacts), #status's word and (Stage 9.9a)
 //     while it works #status-time, for how long ("Running 0:42", mock d1)
+//   TopMore (#top-more-host, the bar's right end; Stage 9.9a3, D464, F6, mock d1): #top-more, the open session's ⋯ —
+//     the session menu (web/core/menus.ts, #session-menu) for the open session's row, marked `top`: its entries plus
+//     the bar's own (Overview: there even while the ring is hidden; the PiP window; the design canvas)
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -19,6 +22,7 @@ import { page } from "../../core/page-ref.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { useNow } from "../../core/tick.ts";
 import { openBranchPicker } from "../branch/store.ts";
+import { open as openMenu } from "../../core/menus.ts";
 import { showProject } from "./actions.ts";
 
 const tb = () => stores().topbar;
@@ -92,6 +96,22 @@ export function Status(): ReactNode {
       <span id="status-dot" className={s.working ? "dot dot-busy" : "dot"} /><span id="status" className="hide-mobile">{t(s.key)}</span>
       {s.working && start !== null ? <Elapsed start={start} /> : <span id="status-time" className="status-time" hidden />}
     </>
+  );
+}
+
+/** (Stage 9.9a3) The open session's ⋯: its menu under it (again: closes it); hidden with no session open. The menu's
+ *  arg is the session's row with `rowless` (no sidebar row: rename edits the header's title, no Mark unread) and `top`. */
+export function TopMore(): ReactNode {
+  const t = useT();
+  const on = useStore(tb(), (s) => s.canRename);
+  const click = (e: { currentTarget: HTMLButtonElement }) => {
+    const sid = page.currentSession(), row = page.currentRow();
+    if (!sid) return;
+    openMenu("session", { ...(row && row.id === sid ? row : { id: sid }), rowless: true, top: true }, { button: e.currentTarget });
+  };
+  return (
+    <button id="top-more" className="icon-btn top-more" type="button" hidden={!on} aria-haspopup="menu" aria-expanded="false" aria-controls="session-menu"
+      aria-label={t("menu.label")} title={t("menu.label")} onClick={click}><Icon name="more" /></button>
   );
 }
 

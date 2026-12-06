@@ -42,6 +42,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "ssh-warm": 600, "stream-park": 300, "stream-watch": 1900, subagents: 5000, "subagents-board": 1700, teams: 3600,
   thinking: 300, "touch-targets": 900, webhooks: 700, workflow: 700, "worktree-later": 500,
   "changes-tab": 1500, // (Stage 9.9b; the integrator sorts it in)
+  "top-menu": 1200, // (Stage 9.9a3; the integrator sorts it in)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

@@ -19,14 +19,14 @@ const { MODALS, OPEN_MODALS } = await import("../web/core/host-modal.ts");
 const IDS = [
   "login", "app", "sidebar", "side-close", "new", "new-pick", "search", "tag-filter-slot", "launch-btn", "search-kbd", "tag-filter",
   "side-view", "sessions", "settings-btn", "logout", "scrim", "menu", "proj-chip-host", "title-host", "title-input", "tb-pills",
-  "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn", "new-top", "find", "log", "forked", "earlier", "earlier-btn",
+  "instr-chip", "goal-chip", "sched-chip", "meter", "changes-btn", "new-top", "top-more-host", "find", "log", "forked", "earlier", "earlier-btn",
   "hist", "col", "empty-sub", "setup-cta", "jump-latest", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "setup-bar",
   "setup-text", "setup-link", "shell-bar-host", "notice-host", "model-menu-host", "mention-host", "cmd-host", "form", "attachments",
   "composer-box", "attach", "file-input", "chip-host", "plan-chip-host", "composer-send", "aside", "settings", "picker", "changes", "confirm",
   "ctx-dialog", "viewer",
 ];
 const HOSTS = ["tag-filter-slot", "tag-filter", "side-view", "sessions", "proj-chip-host", "title-host", "tb-pills", "goal-chip", "sched-chip", "meter",
-  "changes-btn", "find", "forked", "hist", "col", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "shell-bar-host", "notice-host",
+  "changes-btn", "top-more-host", "find", "forked", "hist", "col", "ask-dock", "queue-bar", "plan-bar", "esc-hint-host", "shell-bar-host", "notice-host",
   "model-menu-host", "mention-host", "cmd-host", "attachments", "composer-box", "chip-host", "plan-chip-host", "composer-send", "settings",
   "picker", "changes", "confirm", "ctx-dialog", "viewer", "login", "aside"];
 

@@ -13,6 +13,9 @@
    right panel's first tab, web/features/overview). They stay in the frame, siblings of #mem-chip and #meter (the page and
    the e2e find them there), drawn and hidden; #mem-chip shows while a memory waits (Q7) */
 .topbar > #instr-chip, .topbar > #goal-chip, .topbar > #spend-chip, .topbar > #prw-chip, .topbar > #ssh-chip, .topbar > #sched-chip{ display:none; }
+/* (Stage 9.9a3, F6) the design canvas's pill and PiP's button: the session's ⋯ menu has them (#top-more, the bar's
+   right end); they stay in the frame, drawn and hidden, as the pills above */
+.topbar > #design-btn, .topbar > .pip-btn-slot{ display:none; }
 @media (max-width: 899px){
   .status-pill{ border:0; padding:4px 6px; } /* the token text is hidden (hide-mobile): bar + % only, numbers in the tooltip */
   .title{ font-size:15px; }
