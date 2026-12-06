@@ -320,7 +320,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   // a clipped output (the server keeps its last 8000 characters) loads in full from the result's entry (masked, ≤ 1 MiB)
   const shownFull = full && full.id === item.resultEntryId ? full : null;
   const out = shownFull ? (shownFull.cut ? `${shownFull.text}\n${t("tool.fullCut")}` : shownFull.text)
-    : item.output || (item.status === "running" ? t("tool.running") : item.status === "pending" || item.images > 0 ? "" : t("tool.noOutput"));
+    : item.output || (item.status === "running" || item.status === "pending" || item.images > 0 ? "" : t("tool.noOutput")); // (running: its head says so)
   const canFull = !!item.truncated && typeof item.resultEntryId === "number" && !shownFull;
   const loading = useRef(false);
   const loadFull = async (): Promise<void> => {

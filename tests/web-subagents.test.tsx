@@ -320,7 +320,10 @@ describe("the overview's Agents group (Stage 10.0d, D471, F26; the area of Stage
       });
       for (let i = 0; i < 200 && !v.box.querySelector("#sa-rows"); i++) await act(async () => { await new Promise((f) => setTimeout(f, 5)); });
       const g = v.box.querySelector("#ov-agents") as HTMLElement;
-      expect([g.tagName, g.className, g.getAttribute("aria-labelledby"), g.querySelector("h4.ov-h")!.firstChild!.textContent, g.querySelector("h4 .cnt")!.textContent, !!g.querySelector("#lp-body #sa-counts"), !!g.querySelector(".lnk.sa-board-link")]).toEqual(["SECTION", "ov-group sa-ov", "ov-h-agents", T("sa.ovGroup"), "1", true, true]);
+      expect([g.tagName, g.className, g.getAttribute("aria-labelledby"), g.querySelector("h4.ov-h")!.firstChild!.textContent, g.querySelector("h4 .cnt")!.textContent, !!g.querySelector("#lp-body #sa-counts"), !!g.querySelector(".lnk.sa-board-link")]).toEqual(["SECTION", "ov-group sa-ov", "ov-h-agents", T("sa.ovGroup"), "4", true, true]);
+      // (Stage 10.1c) the head counts the rows under it (was the working ones: "1" over four rows), and a subagent that
+      // answered (idle) says the counts' word for it ("done"), as the transcript's group head does
+      expect(T("sa.status.idle").toLowerCase()).toBe(T("sa.count.done", { count: 1 }).replace(/\s*1\s*/, "").toLowerCase());
       const rows = [...g.querySelectorAll("#sa-rows > li")] as HTMLElement[];
       expect(rows.map((r) => r.className)).toEqual(["sa-group", "sa-row", "sa-row", "sa-row", "sa-group tm-group", "sa-row"]);
       const work = rows[1]!.querySelector(".sa-row-link") as HTMLElement;

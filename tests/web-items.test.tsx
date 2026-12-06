@@ -139,6 +139,9 @@ describe("folding cards", () => {
     expect([e!.className, row(e!)]).toEqual(["tool tr", [`span.verb:${tt("trace.edit")}`, "code.target:src/a.ts", "span.r.num.count:+2 −1", "svg.i.chev:"]]);
     expect(row(b!)).toEqual([`span.verb:${tt("trace.bash")}`, "code.target:bun test", `span.r.badge.bad.st-fail:${tt("tool.badge.error")}`, "svg.i.chev:"]);
     expect([r!.className, row(r!)]).toEqual(["tool tr live", [`span.verb:${tt("trace.bash")}`, "code.target:bun run lint", `span.r:${tt("trace.running")}`, "svg.i.chev:"]]);
+    // (Stage 10.1c, review R100 small 15) a running one without output yet: no "(running…)" box under its head (the
+    // head says it), and its state word is not the verb again ("실행 … 실행 중")
+    expect([[...r!.querySelectorAll("pre.term")].every((p) => (p as HTMLElement).hidden), tt("trace.running", {}) !== "" && !W.I18N.t("trace.bash").includes(W.I18N.t("trace.running").split(" ")[0]!)]).toEqual([true, true]);
     expect(row(w!)).toEqual(["span.verb:web_search", 'span.target.plain:{"query":"zod"}', "svg.i.chev:"]);
     // no card: the row has no frame, face or radius of its own; a failure is its word, not a red frame
     for (const p of ["border", "border-width", "border-style", "background", "background-color", "border-radius", "box-shadow"]) expect([p, cssValues(null, ".tool", p)]).toEqual([p, []]);

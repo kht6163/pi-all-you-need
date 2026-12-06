@@ -47,7 +47,6 @@ function Target({ d }: { d: Dlg }) {
       <p className="field-label psh-type-label" id="psh-type-label">{label}</p>
       <UiInput uiKey="psh-retype" value={d.typed} mono label={label} disabled={busy} onInput={pshType} />
       <Actions>
-        <Btn act="cancel" k="push.cancel" cls="btn-outline" />
         <Btn act="continue" k="push.continue" cls="btn-primary" disabled={busy || !pushRetypeOk(p, d.typed)} />
       </Actions>
     </>
@@ -106,7 +105,6 @@ function Ready({ d }: { d: Dlg }) {
       ) : null}
       <ul className="psh-info"><li>{t("push.infoLater")}</li><li>{t("push.infoActions", { repo: p.repo })}</li></ul>
       <Actions>
-        <Btn act="cancel" k="push.cancel" cls="btn-outline" />
         <Btn act="push" k="push.pushN" cls="btn-primary" params={{ count: p.ahead }} disabled={busy || !pshReadyOk(d)} />
       </Actions>
     </>

@@ -53,7 +53,6 @@ function Ready({ s }: { s: CommitState }) {
         onChange={(e) => setMessage(e.currentTarget.value)} />
       {s.err ? <p className="cmt-error" role="alert">{s.err()}</p> : null}
       <div className="cmt-actions">
-        <button type="button" className="btn btn-outline" id="cmt-cancel" onClick={() => closeCommitSheet(true)}>{t("commit.cancel")}</button>
         <button type="button" className="btn btn-primary" id="cmt-go" disabled={busy || !commitReady(s)} onClick={() => { void makeCommit(); }}>{t(busy ? "commit.going" : "commit.go")}</button>
       </div>
     </>
@@ -68,7 +67,6 @@ function Body({ s }: { s: CommitState }) {
       <>
         <p className="cmt-error" role="alert">{s.err ? s.err() : ""}</p>
         <div className="cmt-actions">
-          <button type="button" className="btn btn-outline" id="cmt-cancel" onClick={() => closeCommitSheet(true)}>{t("commit.cancel")}</button>
           <button type="button" className="btn" id="cmt-retry" onClick={() => { void previewCommit(); }}>{t("commit.retry")}</button>
         </div>
       </>

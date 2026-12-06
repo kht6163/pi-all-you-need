@@ -154,6 +154,9 @@ describe("the sheet", () => {
     await waitFor(() => expect(document.getElementById("cmt-go")).not.toBeNull());
     expect([$("cmt-sheet").hidden, (app as any).inert, page.layers.map(([k]) => k)]).toEqual([false, true, ["changes", "commit"]]);
     expect(posts()).toEqual([{ action: "preview", paths: [{ path: "src/a.ts" }, { path: "notes.txt" }] }]);
+    // (Stage 10.1c, review R100 small 7) one way to close: the head's × (no Cancel beside Commit); opened from the
+    // band's button, the focus goes back there
+    expect([document.getElementById("cmt-cancel"), !!document.getElementById("cmt-close"), (await import("../web/features/commit/store.ts")).commit.getState().opener === $("cmt-open")]).toEqual([null, true, true]);
     const body = $("cmt-body").textContent!;
     for (const s of [tt("commit.onBranch", { branch: "piayn/4" }), tt("commit.hooksNotRun", { hooks: "pre-commit" }), "Kim <kim@example.com>", tt("commit.warn.secret_like")]) expect(body).toContain(s);
     // the warning first; a message

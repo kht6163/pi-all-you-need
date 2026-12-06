@@ -103,7 +103,7 @@ export function Body() {
   );
 }
 
-/** (Stage 10.0d, F26) The overview's "Agents" group: its head (the live ones' count), the body; none without a live one. */
+/** (Stage 10.0d, F26) The overview's "Agents" group: its head (how many rows: Stage 10.1c), the body; none without a live one. */
 export function OvGroup() {
   const t = useT();
   const children = useStore(saStore, (s) => s.children);
@@ -112,7 +112,7 @@ export function OvGroup() {
   if (!n) return null;
   return (
     <section className="ov-group sa-ov" id="ov-agents" aria-labelledby="ov-h-agents">
-      <h4 id="ov-h-agents" className="ov-h">{t("sa.ovGroup")}{n.working ? <span className="cnt">{n.working}</span> : null}</h4>
+      <h4 id="ov-h-agents" className="ov-h">{t("sa.ovGroup")}<span className="cnt">{children.length}</span></h4>
       {sheet ? null : <Body />}
     </section>
   );

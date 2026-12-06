@@ -693,7 +693,6 @@
     "tool.badge.aborted": "Stopped", // SHORT
     "tool.newFile": "New file content",
     "tool.editN": "Change {n}/{total}",
-    "tool.running": "(running…)",
     "tool.noOutput": "(no output)",
     "tool.verb.codemode": "Script", // SHORT
     "tool.calls": "{count, plural, one {# tool call} other {# tool calls}}",
@@ -2630,7 +2629,6 @@
     "prCreate.watching": "PR watch is watching it.",
     "prCreate.watchFailed": "Could not start watching it: {error}",
     "prCreate.existing": "Pull request #{n} of this branch is open already.",
-    "prCreate.headMoved": "The branch on GitHub moved meanwhile: the pull request has the commit GitHub has now.",
     "prCreate.unknown": "It may have been made: check GitHub (it will not be made again).",
     "prCreate.compare": "Compare on GitHub",
     "prCreate.off": "Creating pull requests is off. Turn it on in Settings > Extensions.",
@@ -3980,7 +3978,7 @@
     "sa.open": "Open",
     "sa.openTitle": "Open the subagent's session",
     "sa.status.working": "Working",
-    "sa.status.idle": "Idle",
+    "sa.status.idle": "Done",
     "sa.status.queued": "Queued",
     "sa.progress.turn": "turn {turns}",
     "sa.progress.tools": "{count, plural, one {# tool} other {# tools}}",

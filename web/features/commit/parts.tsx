@@ -51,7 +51,7 @@ export function CommitBar({ sid, data }: FootProps) {
       <span id="cmt-text" className={`pf-text cmt-text${line && !line.ok ? " cmt-err" : ""}`} aria-live="polite" title={text}>{text}</span>
       {undo ? <button id="cmt-undo" className="btn" type="button" disabled={s.undoing} onClick={() => { void undoLastCommit(sid); }}>{t("commit.undo")}</button> : null}
       <button id="cmt-open" className={primary ? "btn btn-primary" : "btn"} type="button" disabled={!picked.length || !!off}
-        onClick={() => openCommitSheet(sid, picked)}>{t("commit.button")}</button>
+        onClick={(e) => { e.currentTarget.focus(); openCommitSheet(sid, picked); }}>{t("commit.button")}</button>
     </>
   );
 }

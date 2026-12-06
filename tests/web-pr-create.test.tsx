@@ -175,8 +175,10 @@ describe("Stage 9.9f: PR create (React)", () => {
     expect(prPosts().at(-1)).toEqual({ action: "preview", title: "Add login", body: "Adds the login form.", draft: true });
     await act(async () => { fireEvent.click(btn("go")!); });
     await waitFor(() => expect(phase()).toBe("done"));
-    expect([prPosts().at(-1), document.querySelector('#pcr-body .pcr-warn[data-kind="moved"]')!.textContent, calls.some((c) => c.path.endsWith("/watch"))])
-      .toEqual([{ action: "create", token: TOK, expect: HASH }, tt("prCreate.headMoved"), false]);
+    // (Stage 10.1c) no "the branch moved" line on a made PR: the server refuses a moved head before it writes (409
+    // pr_head_moved, its own words); the answer's headMoved is only logged
+    expect([prPosts().at(-1), document.querySelector('#pcr-body .pcr-warn[data-kind="moved"]'), calls.some((c) => c.path.endsWith("/watch"))])
+      .toEqual([{ action: "create", token: TOK, expect: HASH }, null, false]);
   });
 
   test("an open PR already there (its link, Watch); a maybe-made one: the compare link, no retry; the switch off: a link to its card", async () => {
@@ -184,6 +186,8 @@ describe("Stage 9.9f: PR create (React)", () => {
     await act(async () => { await S.startPr("s1"); });
     await waitFor(() => expect(phase()).toBe("existing"));
     expect([document.querySelector("#pcr-body .pcr-done")!.textContent, (document.querySelector("#pcr-body .pcr-link") as HTMLAnchorElement).href]).toEqual([tt("prCreate.existing", { n: 7 }), "https://github.com/acme/api/pull/7"]);
+    // (Stage 10.1c) one Close (the head's ×) beside an action; Watch is PR watch's own word; no "이(가)" after a number
+    expect([btn("close"), tt("prCreate.watch") === tt("prw.start"), /\(가\)|\(를\)/.test(tt("prCreate.existing", { n: 7 }) + tt("prCreate.done", { n: 7 }))]).toEqual([null, true, false]);
     await act(async () => { fireEvent.click(btn("watch")!); });
     await waitFor(() => expect(btn("watch")).toBe(null));
     expect(calls.filter((c) => c.path.endsWith("/watch")).map((c) => c.body)).toEqual([{ pr: "https://github.com/acme/api/pull/7" }]);

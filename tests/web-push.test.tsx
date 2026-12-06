@@ -221,6 +221,8 @@ describe("Stage 8.3g: push (React)", () => {
     // the ready preview: text only, the remote picker, Close focused (never Push), the panel at its top
     expect([document.querySelector("#psh-body .psh-subject")!.textContent, document.querySelectorAll("#psh-body .psh-subject b").length]).toEqual(["<b>Add</b> login", 0]);
     expect([document.activeElement?.id, actBtn("push")!.disabled, actBtn("push")!.textContent]).toEqual(["psh-close", true, tt("push.pushN", { count: 1 })]);
+    // (Stage 10.1c) one way to close (the head's ×, focused): no Cancel beside Push
+    expect(actBtn("cancel")).toBe(null);
     expect([...document.querySelectorAll('#psh-body [role="radio"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["psh-remote:origin", "true"], ["psh-remote:upstream", "false"]]);
     await act(async () => { fireEvent.click(document.querySelector('#psh-body [data-ui-key="psh-ack:ci_config"]')!); });
     expect(actBtn("push")!.disabled).toBe(true);

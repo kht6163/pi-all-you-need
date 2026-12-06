@@ -263,9 +263,9 @@ export default [
       // the time ticks by itself (text only: the line is the same node)
       const line = await page.eval<string>(`(window.__e2eSaLine = ${row}.querySelector(".sa-progress"), ${row}.querySelector(".sa-progress-elapsed").textContent)`);
       await page.until(`${row}.querySelector(".sa-progress-elapsed").textContent !== ${JSON.stringify(line)} && ${row}.querySelector(".sa-progress") === window.__e2eSaLine`, "the time ticked");
-      // the group says the counts, its head how many work
+      // the group says the counts, its head how many rows (Stage 10.1c: was how many work)
       const both = await page.eval(counts([["working", 1], ["done", 1]]));
-      expect(await page.eval(`[document.getElementById("sa-counts").textContent, document.querySelector("#ov-h-agents .cnt").textContent]`)).toEqual([both, "1"]);
+      expect(await page.eval(`[document.getElementById("sa-counts").textContent, document.querySelector("#ov-h-agents .cnt").textContent]`)).toEqual([both, "2"]);
       // stopped: no line, the counts follow
       expect(await postFromPage(page, `/api/sessions/${kid}/abort`, {})).toBe(200);
       await page.until(`${busy}.dataset.status === "stopped" && !${row}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");

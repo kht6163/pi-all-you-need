@@ -59,7 +59,6 @@ function Form({ s }: { s: PrState }) {
       {s.err && !field ? <p className="pcr-error" role="alert">{errText(s.err)}</p> : null}
       {s.phase === "creating" ? <p className="pcr-note">{t("prCreate.creating")}</p> : null}
       <div className="pcr-actions">
-        <Close />
         <button type="button" className="btn btn-primary" data-pcr-act="go" disabled={busy || s.phase !== "ready"} onClick={() => { void prGo(); }}>{t(dirty ? "prCreate.check" : "prCreate.go")}</button>
       </div>
     </>
@@ -71,24 +70,23 @@ function Body({ s }: { s: PrState }) {
   if (s.phase === "loading") return <p className="pcr-note">{t("prCreate.checking")}</p>;
   if (s.phase === "off") return (
     <><p className="pcr-note">{t("prCreate.off")}</p>
-      <div className="pcr-actions"><Close /><button type="button" className="btn btn-outline" data-pcr-act="extensions" onClick={prExtensions}>{t("prCreate.extensions")}</button></div></>
+      <div className="pcr-actions"><button type="button" className="btn btn-outline" data-pcr-act="extensions" onClick={prExtensions}>{t("prCreate.extensions")}</button></div></>
   );
   if (s.phase === "error") {
     const push = s.err?.code === "pr_not_pushed" || s.err?.code === "pr_push_first";
     return (
       <><p className="pcr-error" role="alert">{errText(s.err)}</p>
-        <div className="pcr-actions"><Close />{push ? <button type="button" className="btn btn-outline" data-pcr-act="push" onClick={() => { const sid = s.sid; closePr(false); pushFirst(sid); }}>{t("prCreate.pushFirst")}</button> : null}</div></>
+        {push ? <div className="pcr-actions"><button type="button" className="btn btn-outline" data-pcr-act="push" onClick={() => { const sid = s.sid; closePr(false); pushFirst(sid); }}>{t("prCreate.pushFirst")}</button></div> : null}</>
     );
   }
   if (s.phase === "existing" && s.existing) return (
     <><p className="pcr-done">{t("prCreate.existing", { n: s.existing.number })}</p>
       <p><Ext href={s.existing.url}>{t("prCreate.open")}</Ext></p>
       {s.watched === "ok" ? <p className="pcr-note" data-watched="ok">{t("prCreate.watching")}</p> : s.watched === "failed" ? <p className="pcr-error">{t("prCreate.watchFailed", { error: errText(s.watchErr) })}</p> : null}
-      <div className="pcr-actions"><Close />{s.watched !== "ok" ? <button type="button" className="btn btn-outline" data-pcr-act="watch" onClick={() => { void prWatch(s.sid, s.existing!.url); }}>{t("prCreate.watch")}</button> : null}</div></>
+      {s.watched !== "ok" ? <div className="pcr-actions"><button type="button" className="btn btn-outline" data-pcr-act="watch" onClick={() => { void prWatch(s.sid, s.existing!.url); }}>{t("prCreate.watch")}</button></div> : null}</>
   );
   if (s.phase === "done" && s.made) return (
     <><p className="pcr-done">{t("prCreate.done", { n: s.made.number })}</p>
-      {s.made.headMoved ? <p className="pcr-warn" data-kind="moved">{t("prCreate.headMoved")}</p> : null}
       <p><Ext href={s.made.url}>{t("prCreate.open")}</Ext></p>
       {s.watched === "ok" ? <p className="pcr-note" data-watched="ok">{t("prCreate.watching")}</p> : s.watched === "failed" ? <p className="pcr-error">{t("prCreate.watchFailed", { error: errText(s.watchErr) })}</p> : null}
       <div className="pcr-actions"><Close primary /></div></>
