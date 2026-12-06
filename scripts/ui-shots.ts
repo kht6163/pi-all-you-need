@@ -144,6 +144,15 @@ async function scenes(p: Page, base: string, made: string[], ctx: { home: string
     await shoot(p, "top-menu", made);
     await p.key("Escape", "Escape", 27);
   });
+  await step("confirm", async () => { // (Stage 10.2e, D482) the confirmation (the session's Delete) over the session, then cancelled
+    await p.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
+    await p.until(`!document.getElementById("session-menu").hidden`, "the session menu", 5000);
+    await p.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
+    await p.until(`!document.getElementById("confirm").hidden`, "the confirmation", 5000);
+    await shoot(p, "confirm", made);
+    await p.key("Escape", "Escape", 27);
+    await p.until(`document.getElementById("confirm").hidden`, "the confirmation cancelled", 5000);
+  });
   await step("palette", async () => { // (Stage 10.1b, D473; sheet s5 .pal) the command palette open, a query typed
     await p.eval(`document.getElementById("launch-btn").click()`);
     await p.until(`!document.getElementById("launcher").hidden && !!document.querySelector("#ln-list .ln-opt")`, "the palette", 5000);

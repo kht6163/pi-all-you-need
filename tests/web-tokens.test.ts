@@ -143,9 +143,12 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
   });
 
   // (Stage 10.2a, D482) a modal's window is glass (web/styles/glass.css --glass-sheet over a light --glass-scrim): its
-  // words hold on what is under it — the app's faces (the canvas, the sidebar, a card) and its text, blurred (the ink
-  // half over the canvas), the scrim over them, the sheet over that. A modal's faint words are --fg-muted (.glass).
-  test("glass sheet (D482): --fg, --fg-muted and --danger >= 4.5:1 on --glass-sheet over the scrimmed app, both themes", () => {
+  // words hold on what is under it — the app's faces (the canvas, the sidebar, a card) bare and under text, blurred (the
+  // ink 35% over the face, as the other glasses are checked: R98), the scrim over them, the sheet over that, with and
+  // without the sheen (it fades out by the middle). A modal's faint words are --fg-muted (.glass).
+  // (Stage 10.2e) and the glass shows: the sheet no denser than the sidebar's glass (+.02) nor thinner than the
+  // composer's tint, the scrim light (<= .12) so the blurred app shows through — 10.2a's .82/.8 over .14/.3 looked opaque.
+  test("glass sheet (D482): --fg, --fg-muted and --danger >= 4.5:1 on --glass-sheet over the scrimmed app, both themes; the glass shows", () => {
     const GLASS = readFileSync(join(WEB, "styles/glass.css"), "utf8");
     const rows: string[] = [], seen: string[] = [];
     for (const [theme, vars] of [
@@ -153,10 +156,15 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       ["light", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(block(":root{", GLASS)) }],
     ] as const) {
       const v = new Map(Object.entries(vars));
-      const text: Rgba = [...parse("var(--fg)", v).slice(0, 3), 0.5] as Rgba;
-      for (const [name, under] of [["--bg", [parse("var(--bg)", v)]], ["--bg-sidebar", [parse("var(--bg-sidebar)", v)]], ["--surface", [parse("var(--surface)", v)]], ["text", [parse("var(--bg)", v), text]]] as const) {
+      const text: Rgba = [...parse("var(--fg)", v).slice(0, 3), 0.35] as Rgba;
+      const alpha = (k: string) => parse(`var(${k})`, v)[3];
+      const [sheet, side, tint, scrim] = ["--glass-sheet", "--glass-side", "--glass-tint", "--glass-scrim"].map(alpha);
+      if (!(sheet <= side + 0.02 && sheet >= tint && scrim <= 0.12)) rows.push(`${theme}: the glass hardly shows — sheet ${sheet} (sidebar ${side}, composer ${tint}), scrim ${scrim}`);
+      const grounds = ["--bg", "--bg-sidebar", "--surface"].flatMap((f) => [[f, [parse(`var(${f})`, v)]], [`${f}+text`, [parse(`var(${f})`, v), text]]] as const);
+      for (const [name, under] of grounds.flatMap(([n, u]) => [[n, u], [`${n}+sheen`, [...u, parse("var(--glass-sheen)", v)]]] as const)) {
         let ground: Rgba;
-        try { ground = [...under, parse("var(--glass-scrim)", v), parse("var(--glass-sheet)", v)].reduce((acc, layer) => over(layer, acc)); } catch (e) { rows.push(`${theme}: ${(e as Error).message}`); continue; }
+        const layers = name.endsWith("+sheen") ? [...under.slice(0, -1), parse("var(--glass-scrim)", v), parse("var(--glass-sheet)", v), under.at(-1)!] : [...under, parse("var(--glass-scrim)", v), parse("var(--glass-sheet)", v)];
+        try { ground = layers.reduce((acc, layer) => over(layer, acc)); } catch (e) { rows.push(`${theme}: ${(e as Error).message}`); continue; }
         for (const fg of ["--fg", "--fg-muted", "--danger"]) {
           const got = ratio(over(parse(`var(${fg})`, v), ground), ground);
           seen.push(`${theme} ${fg} on ${name}: ${got.toFixed(2)}`);
@@ -165,7 +173,7 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       }
     }
     expect(rows).toEqual([]);
-    expect(seen.length).toBe(24);
+    expect(seen.length).toBe(72);
     if (process.env.PIAYN_SHOW_CONTRAST) console.log(seen.join("\n"));
     // the system's dark block (prefers-color-scheme) has the dark's sheet and scrim
     const sys = block(":root:not([data-theme=light]){", GLASS), dark = block(":root[data-theme=dark]{", GLASS);

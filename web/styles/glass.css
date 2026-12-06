@@ -10,9 +10,11 @@
    viewer, the keys, the palette), Settings' .st-panel, the folder picker's .pk-panel and the PiP's phone sheet, tinted
    --glass-sheet (denser than the sidebar's: a face of words) over a lighter scrim (--glass-scrim); its rim the stack's
    inset lines (a scrolling panel would carry a ::before). Opaque as the rest with the fallbacks (and the full --scrim),
-   and on a phone where Settings and the folder picker are the whole screen with no backdrop. */
+   and on a phone where Settings and the folder picker are the whole screen with no backdrop.
+   (Stage 10.2e) the sheet about as see-through as the sidebar's and the scrim faint, so the glass shows (10.2a's .82/.8
+   over .14/.3 looked opaque); the floor is --danger 4.5:1 over blurred text (tests/web-tokens.test.ts "glass sheet"). */
 :root{
-  --glass-sheet:oklch(.985 .003 85 / .82); --glass-scrim:oklch(0 0 0 / .14);
+  --glass-sheet:oklch(1 0 0 / .68); --glass-scrim:oklch(0 0 0 / .04);
   --glass-tint:oklch(1 0 0 / .46); --glass-bar:oklch(.99 .003 85 / .5); --glass-phone-bar:oklch(.99 .003 85 / .72); --glass-side:oklch(.97 .004 85 / .66);
   --glass-fill:oklch(1 0 0 / .4); --glass-hi:oklch(1 0 0); --glass-line:oklch(0 0 0 / .08); --glass-rim:oklch(1 0 0); --glass-rim-lo:oklch(1 0 0 / .7);
   --glass-glow:oklch(1 0 0 / .55); --glass-sheen:oklch(1 0 0 / .4); --glass-solid:oklch(.99 .003 85);
@@ -21,7 +23,7 @@
   --glass-stack:inset 0 1px 0 var(--glass-hi),inset 0 -1px 0 var(--glass-rim-lo),inset 0 0 0 1px var(--glass-line),inset 0 0 18px var(--glass-glow);
 }
 :root[data-theme=dark]{
-  --glass-sheet:oklch(.2 .006 75 / .8); --glass-scrim:oklch(0 0 0 / .3);
+  --glass-sheet:oklch(.2 .006 75 / .5); --glass-scrim:oklch(0 0 0 / .08);
   --glass-tint:oklch(.235 .006 75 / .48); --glass-bar:oklch(.215 .006 75 / .48); --glass-phone-bar:oklch(.215 .006 75 / .72); --glass-side:oklch(.175 .006 75 / .62);
   --glass-fill:oklch(.15 .006 75 / .3); --glass-hi:oklch(1 0 0 / .22); --glass-line:oklch(1 0 0 / .11); --glass-rim:oklch(1 0 0 / .6); --glass-rim-lo:oklch(1 0 0 / .2);
   --glass-glow:oklch(1 0 0 / .07); --glass-sheen:oklch(1 0 0 / .025); --glass-solid:var(--ink-4);
@@ -29,7 +31,7 @@
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme=light]){
-    --glass-sheet:oklch(.2 .006 75 / .8); --glass-scrim:oklch(0 0 0 / .3);
+    --glass-sheet:oklch(.2 .006 75 / .5); --glass-scrim:oklch(0 0 0 / .08);
     --glass-tint:oklch(.235 .006 75 / .48); --glass-bar:oklch(.215 .006 75 / .48); --glass-phone-bar:oklch(.215 .006 75 / .72); --glass-side:oklch(.175 .006 75 / .62);
     --glass-fill:oklch(.15 .006 75 / .3); --glass-hi:oklch(1 0 0 / .22); --glass-line:oklch(1 0 0 / .11); --glass-rim:oklch(1 0 0 / .6); --glass-rim-lo:oklch(1 0 0 / .2);
     --glass-glow:oklch(1 0 0 / .07); --glass-sheen:oklch(1 0 0 / .025); --glass-solid:var(--ink-4);
