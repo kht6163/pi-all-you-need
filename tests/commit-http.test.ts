@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pushedShas } from "../src/features/commit.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -18,7 +19,10 @@ const hostGit = hostGitFor(join(tmp, "fake-home"), { trim: true });
 const SECRET = "commit-http-stub-secret-0123456789abcdef";
 const home = join(tmp, "home");
 let s: Srv;
-beforeAll(async () => { s = await startServer({ home, env: { PIAYN_STUB_SECRET: SECRET } }); }, 40_000);
+// the system git config the commit reads: the server's GIT_CONFIG_SYSTEM, a file of the test's (never /etc/gitconfig)
+const sysFile = join(tmp, "system.gitconfig");
+writeFileSync(sysFile, "");
+beforeAll(async () => { s = await startServer({ home, env: { PIAYN_STUB_SECRET: SECRET, GIT_CONFIG_SYSTEM: sysFile } }); }, 40_000);
 afterAll(async () => { await s?.stop(); });
 
 const J = () => ({ "content-type": "application/json", origin: s.base });
@@ -115,6 +119,25 @@ describe("POST /commit", () => {
     mkdirSync(plain, { recursive: true });
     expect((await get(`/api/sessions/${await session(plain)}/commit`)).j).toEqual({ ok: true, git: false, hooks: [], signing: false, unavailable: "not_git" });
     expect(s.log()).not.toContain(SECRET);
+  }, 60_000);
+
+  test("S1: git's own words only in the log (a fixed answer); the system file the server has; S6: SHA-256 push records", async () => {
+    const R = repo();
+    const sid = await session(R);
+    writeFileSync(join(R, "a.txt"), "a2\n");
+    writeFileSync(join(R, ".git/refs/heads/main"), `${"0123456789abcdef".repeat(2)}01234567\n`); // HEAD: an object that is not there
+    const r = await post(`/api/sessions/${sid}/commit`, { action: "preview", paths: [{ path: "a.txt" }] });
+    expect([r.status, r.j]).toEqual([500, { error: "git failed (see the server log)", code: "git_failed" }]);
+    await waitLog(s, new RegExp(`session ${sid}: commit: git \\S+ failed`));
+    const R2 = repo(), sid2 = await session(R2);
+    writeFileSync(sysFile, "[commit]\n\tgpgSign = true\n");
+    try { expect((await get(`/api/sessions/${sid2}/commit`)).j.signing).toBe(true); } finally { writeFileSync(sysFile, ""); }
+    expect((await get(`/api/sessions/${sid2}/commit`)).j.signing).toBe(false);
+    const data = join(tmp, "s6");
+    mkdirSync(data, { recursive: true });
+    const [a40, a64] = ["a".repeat(40), "b".repeat(64)];
+    writeFileSync(join(data, "push.json"), JSON.stringify({ v: 1, projects: { p1: { branches: [{ sha: a40 }, { sha: a64 }, { sha: "c".repeat(50) }, { sha: 5 }] } } }));
+    expect(pushedShas(data, "p1")).toEqual([a40, a64]);
   }, 60_000);
 
   test("refused while the session works or another session in its folder does (preview is not); a worktree session's folder is its own", async () => {

@@ -39,13 +39,13 @@ export type CommitRouteDeps = {
   dataDir: string;
 };
 
-const HEX40 = /^[0-9a-f]{40}$/;
+const OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/; // SHA-1 and SHA-256 repositories (SR1 S6)
 /** The shas data/push.json records for project `pid` (read defensively: anything odd is left out). */
 export function pushedShas(dataDir: string, pid: string): string[] {
   try {
     const j = JSON.parse(readFileSync(join(dataDir, "push.json"), "utf8"));
     const b = j?.projects?.[pid]?.branches;
-    return Array.isArray(b) ? b.map((x: any) => x?.sha).filter((s: unknown): s is string => typeof s === "string" && HEX40.test(s)) : [];
+    return Array.isArray(b) ? b.map((x: any) => x?.sha).filter((s: unknown): s is string => typeof s === "string" && OID.test(s)) : [];
   } catch { return []; }
 }
 
@@ -56,7 +56,18 @@ function globalFiles(f: BranchFolder): string[] {
   const xdg = typeof r.env?.XDG_CONFIG_HOME === "string" && r.env.XDG_CONFIG_HOME.startsWith("/") ? r.env.XDG_CONFIG_HOME : join(r.homePath, ".config");
   return [join(xdg, "git/config"), join(r.homePath, ".gitconfig")]; // git's order: the later wins
 }
-const targetOf = (f: BranchFolder): CommitTarget => ({ runner: f.runner, root: f.root, ...(f.worktree ? { cwd: f.cwd } : {}), globalFiles: globalFiles(f) });
+/**
+ * The system git config a local project's owner's git reads (SR1 F1): GIT_CONFIG_SYSTEM as the server has it (it runs
+ * as the owner; tests give a file of their own), else git's own (/etc/gitconfig). An SSH host's: the account's git's own.
+ */
+function systemFile(f: BranchFolder): string | undefined {
+  const s = process.env.GIT_CONFIG_SYSTEM;
+  return (f.runner as any).kind === "local" && typeof s === "string" && s.startsWith("/") && !/[\0\n]/.test(s) ? s : undefined;
+}
+const targetOf = (f: BranchFolder): CommitTarget => {
+  const sys = systemFile(f);
+  return { runner: f.runner, root: f.root, ...(f.worktree ? { cwd: f.cwd } : {}), globalFiles: globalFiles(f), ...(sys ? { systemFile: sys } : {}) };
+};
 
 export function registerCommitRoutes({ sessionRoute, json, log, agent, codedError, projects, folderOf, folderSessions, dataDir }: CommitRouteDeps): void {
   const isSub = async (conv: any) => !!((await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined)) as any)?.parent;
@@ -108,7 +119,8 @@ export function registerCommitRoutes({ sessionRoute, json, log, agent, codedErro
       if (gitMayHaveDied(e)) { const meanwhile = await goneMeanwhile({ agent, projects, codedError }, conv, id, gone); if (meanwhile) return meanwhile; }
       if (e instanceof CommitError) return json(e.status, refusalBody(e, "all"));
       if (e instanceof ChangesError) {
-        if (e.code === "git_failed") log(`session ${id}: commit: ${maskAll(e.message)}`);
+        // git's own words (paths, config values) only in the log (SR1 S1; design 06a §6.1f)
+        if (e.code === "git_failed") { log(`session ${id}: commit: ${maskAll(e.message)}`); return json(500, { error: "git failed (see the server log)", code: "git_failed" }); }
         return json(e.status, refusalBody(e, "all"));
       }
       if (e instanceof SessionGone) return gone();

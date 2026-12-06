@@ -6,11 +6,12 @@
 // compare-and-set, the ref's compare-and-set, the soft undo and its refusals, the message / author checks, the notes.
 // Run: bun test tests/commit.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkAuthor, checkMessage, commitInfo, commitNoteText, makeCommit, previewCommit, undoCommit, undoNoteText, type CommitTarget } from "../src/commit.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { hostToolEnv } from "../src/host-shell.ts";
+import { WIN32_PATHS } from "../src/path-flavor.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -41,7 +42,10 @@ function repo(name: string, o: { identity?: boolean; commit?: boolean } = {}): s
   if (o.commit !== false) { hostGit(dir, ["add", "-A"]); hostGit(dir, ["commit", "-qm", "first"]); }
   return realpathSync(dir);
 }
-const target = (root: string, more: Partial<CommitTarget> = {}): CommitTarget => ({ runner: runners.get({ id: `pcommit${String(++n).padStart(4, "0")}`, path: root }), root, globalFiles: [], ...more });
+// the system config the commit reads (GIT_CONFIG_SYSTEM): a file of the test's, never /etc/gitconfig
+const sysEmpty = join(tmp, "system-empty.gitconfig");
+writeFileSync(sysEmpty, "");
+const target = (root: string, more: Partial<CommitTarget> = {}): CommitTarget => ({ runner: runners.get({ id: `pcommit${String(++n).padStart(4, "0")}`, path: root }), root, globalFiles: [], systemFile: sysEmpty, ...more });
 const refusal = (p: Promise<unknown>) => p.then((x) => ({ ok: x }), (e: any) => ({ status: e.status, code: e.code, ...(e.params ? { params: e.params } : {}) }));
 /** preview then commit with the preview's tree and head. */
 async function commitPaths(t: CommitTarget, paths: { path: string; from?: string }[], message = "a subject\n\nthe body", more: Record<string, unknown> = {}) {
@@ -260,6 +264,121 @@ describe("a commit of the checked paths", () => {
     expect(existsSync(join(F, ".git/refs/heads/main"))).toBe(false);
     expect(hostGit(F, ["status", "--porcelain=v1"]).split("\n")).toContain("A  a.txt");
   }, 30_000);
+});
+
+describe("the security review's fixes (SR1, Stage 9.9e-fix)", () => {
+  test("F1: the global file read in the repository (includeIf hasconfig: signing and the author), the system file's signing", async () => {
+    const R = repo("f1", { identity: false });
+    hostGit(R, ["remote", "add", "origin", "https://github.com/corp/app.git"]);
+    writeFileSync(join(R, "a.txt"), "a2\n");
+    const corp = join(tmp, "f1-corp.gitconfig"), g = join(tmp, "f1-global.gitconfig");
+    writeFileSync(corp, "[user]\n\temail = me@corp.example\n[commit]\n\tgpgSign = true\n");
+    writeFileSync(g, `[user]\n\tname = Personal Name\n\temail = me@personal.example\n[includeIf "hasconfig:remote.*.url:https://github.com/corp/**"]\n\tpath = ${corp}\n`);
+    const t = target(R, { globalFiles: [g] });
+    expect(await commitInfo(t, { worktree: false })).toMatchObject({ signing: true, identity: { name: "Personal Name", email: "me@corp.example", from: "global" } });
+    expect(await refusal(previewCommit(t, { paths: [{ path: "a.txt" }] }))).toEqual({ status: 409, code: "commit_needs_signing" });
+    // the include's condition not met: the personal identity, no signing
+    hostGit(R, ["remote", "set-url", "origin", "https://github.com/me/app.git"]);
+    expect(await commitInfo(t, { worktree: false })).toMatchObject({ signing: false, identity: { name: "Personal Name", email: "me@personal.example", from: "global" } });
+    // the system file's commit.gpgSign (a managed computer's policy)
+    const sys = join(tmp, "f1-system.gitconfig");
+    writeFileSync(sys, "[commit]\n\tgpgsign = true\n");
+    const ts = target(R, { globalFiles: [g], systemFile: sys });
+    expect((await commitInfo(ts, { worktree: false })).signing).toBe(true);
+    expect(await refusal(previewCommit(ts, { paths: [{ path: "a.txt" }] }))).toEqual({ status: 409, code: "commit_needs_signing" });
+    // the global file wins over the system one, the repository over both
+    writeFileSync(g, "[user]\n\tname = Personal Name\n\temail = me@personal.example\n[commit]\n\tgpgsign = false\n");
+    expect((await commitInfo(ts, { worktree: false })).signing).toBe(false);
+    hostGit(R, ["config", "commit.gpgSign", "true"]);
+    expect((await commitInfo(ts, { worktree: false })).signing).toBe(true);
+  }, 30_000);
+
+  test("F2: the author key by key (the repository's email with the global name; author.* over user.*)", async () => {
+    const R = repo("f2", { identity: false });
+    hostGit(R, ["config", "user.email", "work@corp.example"]);
+    writeFileSync(join(R, "a.txt"), "a2\n");
+    const g = join(tmp, "f2-global.gitconfig");
+    writeFileSync(g, "[user]\n\tname = Global Name\n\temail = me@personal.example\n");
+    const t = target(R, { globalFiles: [g] });
+    expect((await commitInfo(t, { worktree: false })).identity).toEqual({ name: "Global Name", email: "work@corp.example", from: "repo" });
+    await commitPaths(t, [{ path: "a.txt" }], "keyed");
+    expect(show(R)[0]).toContain("|Global Name <work@corp.example>|Global Name|");
+    writeFileSync(g, "[author]\n\tname = Author Name\n[user]\n\tname = Global Name\n");
+    hostGit(R, ["config", "user.name", "Repo Name"]);
+    expect((await commitInfo(t, { worktree: false })).identity).toEqual({ name: "Author Name", email: "work@corp.example", from: "repo" });
+  }, 30_000);
+
+  test("F3: a checked path that is now a folder does not take the files under it (refused before add, and after write-tree)", async () => {
+    const R = repo("f3");
+    rmSync(join(R, "a.txt"));
+    mkdirSync(join(R, "a.txt"));
+    writeFileSync(join(R, "a.txt/inner.txt"), "inner\n");
+    const t = target(R);
+    expect(await refusal(previewCommit(t, { paths: [{ path: "a.txt" }] }))).toEqual({ status: 409, code: "commit_refused", params: { reason: "folder", path: "a.txt/inner.txt" } });
+    // a file the list leaves out (piayn's own .piayn/): only the temporary index's paths show it
+    writeFileSync(join(R, ".piayn"), "x\n");
+    hostGit(R, ["add", ".piayn"]); hostGit(R, ["commit", "-qm", "dot"]);
+    rmSync(join(R, ".piayn"));
+    mkdirSync(join(R, ".piayn"));
+    writeFileSync(join(R, ".piayn/under.txt"), "under\n");
+    expect(await refusal(previewCommit(t, { paths: [{ path: ".piayn" }] }))).toEqual({ status: 409, code: "commit_refused", params: { reason: "folder", path: ".piayn/under.txt" } });
+    expect(hostGit(R, ["diff", "--cached", "--name-only"])).toBe("");
+    // both checked: the file goes, the folder's file comes
+    const c = await commitPaths(t, [{ path: "a.txt" }, { path: "a.txt/inner.txt" }], "to a folder");
+    expect(c.files).toBe(2);
+    expect(show(R).slice(1).sort()).toEqual(["A\ta.txt/inner.txt", "D\ta.txt"]);
+  }, 30_000);
+
+  test("S2, S3, S5: hooks of a global core.hooksPath; a partly staged file is a warning to acknowledge; old temporary index locks go", async () => {
+    const R = repo("s2");
+    const hooks = join(hostHome, "ghooks");
+    mkdirSync(hooks, { recursive: true });
+    writeFileSync(join(hooks, "pre-commit"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(hooks, "pre-commit"), 0o755);
+    const g = join(tmp, "s2-global.gitconfig");
+    writeFileSync(g, "[core]\n\thooksPath = ~/ghooks\n");
+    expect((await commitInfo(target(R, { globalFiles: [g] }), { worktree: false })).hooks).toEqual(["pre-commit"]);
+    writeFileSync(g, `[core]\n\thooksPath = ${hooks}\n`);
+    expect((await commitInfo(target(R, { globalFiles: [g] }), { worktree: false })).hooks).toEqual(["pre-commit"]);
+    // S3: b.txt staged, then changed again (MM)
+    writeFileSync(join(R, "b.txt"), "b staged\n");
+    hostGit(R, ["add", "b.txt"]);
+    writeFileSync(join(R, "b.txt"), "b later\n");
+    const t = target(R);
+    const pv = await previewCommit(t, { paths: [{ path: "b.txt" }] });
+    expect(pv.warnings).toEqual([{ kind: "partly_staged", path: "b.txt" }]);
+    expect(await refusal(makeCommit(t, { paths: [{ path: "b.txt" }], message: "m", head: pv.head, tree: pv.tree }))).toEqual({ status: 409, code: "commit_unacked", params: { kinds: ["partly_staged"] } });
+    // S5: a lock a stopped git left by an old temporary index goes; a new one stays
+    const old = join(R, ".git/piayn-commit-0123456789abcdef.index.lock"), fresh = join(R, ".git/piayn-commit-fedcba9876543210.index.lock");
+    writeFileSync(old, ""); writeFileSync(fresh, "");
+    const hours = (Date.now() - 2 * 3600_000) / 1000;
+    utimesSync(old, hours, hours);
+    expect((await makeCommit(t, { paths: [{ path: "b.txt" }], message: "m", head: pv.head, tree: pv.tree, acks: ["partly_staged"] })).files).toBe(1);
+    expect([existsSync(old), existsSync(fresh)]).toEqual([false, true]);
+  }, 30_000);
+
+  test("O2, S4: the undo refused when HEAD is another branch now, or the parent is not an id", async () => {
+    const R = repo("o2");
+    writeFileSync(join(R, "a.txt"), "a2\n");
+    const t = target(R);
+    const m = await commitPaths(t, [{ path: "a.txt" }], "to undo");
+    const last = { sha: m.sha, parent: m.parent, ref: m.ref, at: 1 };
+    hostGit(R, ["checkout", "-q", "-b", "other"]);
+    expect(await refusal(undoCommit(t, last, m.sha, []))).toEqual({ status: 409, code: "commit_undo_gone" });
+    expect(hostGit(R, ["rev-parse", "main"])).toBe(m.sha);
+    hostGit(R, ["checkout", "-q", "main"]);
+    expect(await refusal(undoCommit(t, { ...last, parent: "--bad" }, m.sha, []))).toEqual({ status: 409, code: "commit_undo_gone" });
+    expect((await undoCommit(t, last, m.sha, [])).parent).toBe(m.parent);
+  }, 30_000);
+
+  test("O3: a Windows SSH host: unavailable (GET), 409 commit_unavailable windows (POST), nothing run", async () => {
+    let ran = 0;
+    const runner = { kind: "ssh", envId: "ssh:w", root: "C:\\p", path: WIN32_PATHS, run: async () => { ran++; return { code: 1, stdout: "", stderr: "no /bin/sh", truncated: false, timedOut: false }; } } as any;
+    const t: CommitTarget = { runner, root: "C:\\p", systemFile: sysEmpty };
+    expect(await refusal(commitInfo(t, { worktree: false }))).toEqual({ ok: { git: false, hooks: [], signing: false, unavailable: "windows" } });
+    expect(await refusal(previewCommit(t, { paths: [{ path: "a.txt" }] }))).toEqual({ status: 409, code: "commit_unavailable", params: { reason: "windows" } });
+    expect(ran).toBe(0);
+  });
 });
 
 describe("the message, the author, the notes (unit)", () => {

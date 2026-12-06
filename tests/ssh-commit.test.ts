@@ -55,7 +55,10 @@ const hostGit = hostGitFor(join(tmp, "fake-home"), { trim: true });
     const real = realpathSync(root);
     const p: Project = { id: "psshcommit1", path: real, name: "", color: null, createdAt: 0, lastUsed: 0, defaultModel: null, host: hostId };
     list.push(p);
-    const o = { runner: r.get(p), root: real, globalFiles: [join(tmp, "never-read")] };
+    // the host's system config: a file of the test's (GIT_CONFIG_SYSTEM over the run), never the host's /etc/gitconfig
+    const sys = join(tmp, "system.gitconfig");
+    writeFileSync(sys, "");
+    const o = { runner: r.get(p), root: real, globalFiles: [join(tmp, "never-read")], systemFile: sys };
 
     const info = await commitInfo(o, { worktree: false });
     expect(info).toMatchObject({ git: true, branch: "main", identity: { name: "Host Account", email: "host@example.com", from: "global" }, signing: false });
@@ -75,5 +78,13 @@ const hostGit = hostGitFor(join(tmp, "fake-home"), { trim: true });
     writeFileSync(join(d.home, ".gitconfig"), "[user]\n\tname = Host Account\n\temail = host@example.com\n[commit]\n\tgpgSign = true\n");
     expect((await commitInfo(o, { worktree: false })).signing).toBe(true);
     expect(await previewCommit(o, { paths: [{ path: "a.txt" }] }).then(() => "made", (e: any) => e.code)).toBe("commit_needs_signing");
+    // (SR1 S2) the account's core.hooksPath (~/ expanded on the host); (F1) the system file's signing
+    mkdirSync(join(d.home, "acct-hooks"));
+    writeFileSync(join(d.home, "acct-hooks/commit-msg"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(d.home, "acct-hooks/commit-msg"), 0o755);
+    writeFileSync(join(d.home, ".gitconfig"), "[user]\n\tname = Host Account\n\temail = host@example.com\n[core]\n\thooksPath = ~/acct-hooks\n");
+    expect(await commitInfo(o, { worktree: false })).toMatchObject({ hooks: ["commit-msg"], signing: false });
+    writeFileSync(sys, "[commit]\n\tgpgSign = true\n");
+    expect((await commitInfo(o, { worktree: false })).signing).toBe(true);
   }, 90_000);
 });

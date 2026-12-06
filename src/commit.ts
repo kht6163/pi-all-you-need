@@ -10,6 +10,10 @@
  * tree and HEAD must be the preview's (409 commit_changed). Nothing the repository names runs: hooks (core.hooksPath
  * /dev/null, and plumbing has none), gpg (--no-gpg-sign always; commit.gpgSign set is refused: commit_needs_signing),
  * gc; a path with a filter attribute (Git LFS) is refused (its clean filter is not this server's to run).
+ * (Stage 9.9e-fix, the security review SR1) The temporary index holds no path but the checked ones (a checked file that
+ * became a folder: 409 commit_refused folder); the author, signing and the hooks' folder come from the config git
+ * would read in the folder (system, global with its includeIf, repository; key by key); a file staged and changed
+ * again is a warning to acknowledge (partly_staged); an SSH host on Windows cannot commit (commit_unavailable windows).
  * The undo: the session's last piayn commit only (LastCommitDoc), soft (update-ref back to its parent, compare-and-set),
  * refused once pushed (data/push.json's shas, a refs/remotes ref holding it).
  * Output is RAW: the route masks (maskDeep). Imports neither src/server.ts nor src/agent.ts.
@@ -24,11 +28,16 @@ import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-runner
 import { GITHUB_TOKEN_SHAPE } from "./push.ts";
 import { Refusal } from "./refusal.ts";
 
-/** runner, root, cwd (a worktree): changes.ts's; globalFiles: a local project's owner's global git config files (read only). */
-export type CommitTarget = ChangesTarget & { globalFiles?: string[] };
+/**
+ * runner, root, cwd (a worktree): changes.ts's; globalFiles: a local project's owner's global git config files (read
+ * only, each as git's global file in the folder: GIT_CONFIG_GLOBAL); systemFile: the system config git reads
+ * (GIT_CONFIG_SYSTEM; none: git's own, /etc/gitconfig) — read for the author, signing and core.hooksPath only.
+ */
+export type CommitTarget = ChangesTarget & { globalFiles?: string[]; systemFile?: string };
 export type Identity = { name: string; email: string; from: "repo" | "global" };
 export type CommitInfo = { git: boolean; branch?: string; base?: string; head?: string; identity?: Identity; hooks: string[]; signing: boolean; unavailable?: string };
-export type CommitWarning = { kind: "secret_like"; path: string };
+/** secret_like: text shaped like a secret; partly_staged: the file has staged changes and others after them (git add -p): the commit takes the folder's file, and the staged version is not kept. */
+export type CommitWarning = { kind: "secret_like" | "partly_staged"; path: string };
 export type CommitPreview = {
   head: string; branch: string; tree: string; files: { path: string; from?: string; status: string }[];
   stats: { files: number; added: number; removed: number }; warnings: CommitWarning[]; identity?: Identity; hooks: string[];
@@ -58,10 +67,15 @@ const HOOKS = ["pre-commit", "prepare-commit-msg", "commit-msg", "post-commit"];
 const INPROGRESS = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"];
 
 const ssh = (o: ChangesTarget) => o.runner.kind === "ssh";
+/** An SSH host on Windows (its path flavor): no /bin/sh, find nor rm there (SR1 O3). */
+const windows = (o: ChangesTarget) => ssh(o) && (o.runner as { path?: { flavor?: string } }).path?.flavor === "win32";
+/** git options of every step on the temporary index: no split index (sharedindex.* files), no sparse index. */
+const TEMP_INDEX_ARGS = ["-c", "core.splitIndex=false", "-c", "index.sparse=false"];
 const folder = (o: ChangesTarget) => o.cwd ?? o.root;
 const ceiling = (dir: string): Record<string, string> => { const up = dirname(dir); return up === dir ? {} : { GIT_CEILING_DIRECTORIES: up }; };
 const gitIn = (o: ChangesTarget, args: readonly string[], x: { env?: Record<string, string>; stdin?: string; max?: number; ms?: number; at?: string } = {}): Promise<RunResult> =>
   git(o.runner, x.at ?? folder(o), args, { timeoutMs: x.ms ?? GIT_MS, maxBytes: x.max ?? 1024 * 1024, env: { ...ceiling(x.at ?? folder(o)), ...(x.env ?? {}) }, ...(x.stdin !== undefined ? { stdin: x.stdin } : {}) });
+/** git's own words are in the message: the route logs it (masked) and answers a fixed text (SR1 S1). */
 const failed = (what: string, r: RunResult) =>
   new ChangesError(500, "git_failed", `git ${what} failed${r.timedOut ? " (timed out)" : `: ${r.stderr.trim().split("\n").pop() ?? ""}`}`);
 const step = async (o: ChangesTarget, what: string, args: readonly string[], x: Parameters<typeof gitIn>[2] = {}) => {
@@ -73,24 +87,26 @@ const step = async (o: ChangesTarget, what: string, args: readonly string[], x: 
 /**
  * What the folder's git is in, in one script (one command: one channel on an SSH host): a repository, its git dir, the
  * branch (symbolic-ref), HEAD and its tree, a merge / cherry-pick / revert / rebase under way, index.lock, the hooks a
- * `git commit` would run (core.hooksPath of the repository's own config, else <common dir>/hooks; the server's own
- * -c core.hooksPath=/dev/null is not the repository's) and a pre-commit framework config. Fields NUL-separated.
+ * `git commit` would run and a pre-commit framework config. Fields NUL-separated. $1: the core.hooksPath git would use
+ * (the config's: settings(), not the server's own -c core.hooksPath=/dev/null; "~/" is this account's HOME; empty:
+ * <common dir>/hooks), then git's options.
  */
 const LOOK = [
+  'hp=$1; shift',
   'git "$@" rev-parse --is-inside-work-tree >/dev/null 2>&1 || { printf "not_git\\0\\0"; exit 0; }',
   'gd=$(git "$@" rev-parse --absolute-git-dir) || exit 3; printf "gitdir\\0%s\\0" "$gd"',
   'r=$(git "$@" symbolic-ref -q HEAD) && printf "ref\\0%s\\0" "$r"',
   'h=$(git "$@" rev-parse --verify -q HEAD) && { printf "head\\0%s\\0" "$h"; t=$(git "$@" rev-parse --verify -q "HEAD^{tree}") && printf "tree\\0%s\\0" "$t"; }',
   `for n in ${INPROGRESS.join(" ")}; do p=$(git "$@" rev-parse --git-path "$n") || exit 3; [ -e "$p" ] && printf "busy\\0%s\\0" "$n"; done`,
   'p=$(git "$@" rev-parse --git-path index.lock) || exit 3; [ -e "$p" ] && printf "locked\\0\\0"',
-  'hp=$(git "$@" config --local --get core.hooksPath) || hp="$(git "$@" rev-parse --git-common-dir)/hooks"',
+  'case $hp in "~/"*) hp="$HOME/${hp#"~/"}" ;; "") hp="$(git "$@" rev-parse --git-common-dir)/hooks" ;; esac',
   `for n in ${HOOKS.join(" ")}; do [ -f "$hp/$n" ] && [ -x "$hp/$n" ] && printf "hook\\0%s\\0" "$n"; done`,
   '[ -f .pre-commit-config.yaml ] && printf "hook\\0.pre-commit-config.yaml\\0"',
   "exit 0",
 ].join("\n");
 type Look = { repo: boolean; gitdir: string; ref?: string; head: string; tree: string; busy: string[]; locked: boolean; hooks: string[] };
-async function look(o: ChangesTarget): Promise<Look> {
-  const r = await o.runner.run(["/bin/sh", "-c", LOOK, "piayn-commit-look", ...(ssh(o) ? GIT_REMOTE_ARGS : []), ...GIT_SAFE_ARGS],
+async function look(o: ChangesTarget, hooksPath = ""): Promise<Look> {
+  const r = await o.runner.run(["/bin/sh", "-c", LOOK, "piayn-commit-look", hooksPath, ...(ssh(o) ? GIT_REMOTE_ARGS : []), ...GIT_SAFE_ARGS],
     { cwd: folder(o), env: { ...gitSafeEnv(o.runner), ...(ssh(o) ? GIT_REMOTE_ENV : {}), ...ceiling(folder(o)) }, timeoutMs: GIT_MS, maxBytes: 256 * 1024 });
   if (r.code !== 0 || r.truncated) throw failed("rev-parse", r);
   const f = r.stdout.split("\0");
@@ -111,43 +127,52 @@ async function look(o: ChangesTarget): Promise<Look> {
 const branchOf = (ref: string | undefined) => (ref?.startsWith("refs/heads/") && ref.length > 11 ? ref.slice(11) : undefined);
 const unavailableOf = (l: Look): string | undefined => (!l.repo ? "not_git" : !branchOf(l.ref) ? "detached" : l.busy.length ? "in_progress" : undefined);
 
-// ---- the author and signing: the repository's config, then (a local project) the owner's global files ----------------
-const CONFIG_KEYS = "^(user|author)\\.(name|email)$|^commit\\.gpgsign$";
+// ---- the author, signing and the hooks' folder: the config git itself would read in the folder ----------------------
+// (SR1 F1, F2, S2) Each file is read as git reads it, in the folder (git config --show-scope --includes there: an
+// includeIf "hasconfig:remote.*.url:..." or "gitdir:" holds as for the owner's own git): the system file (git's, or
+// systemFile: GIT_CONFIG_NOSYSTEM=0 for this read only), the global one (an SSH host: the account's; a local project:
+// each of globalFiles as GIT_CONFIG_GLOBAL, the server's git otherwise reads none), the repository's (local, worktree).
+// Key by key, the later scope wins (git's order); author.* before user.*. Reading config starts no program.
+const CONFIG_KEYS = "^(user|author)\\.(name|email)$|^commit\\.gpgsign$|^core\\.hookspath$";
 const truthy = (v: string) => { const s = v.trim().toLowerCase(); return s === "" || s === "true" || s === "yes" || s === "on" || (/^-?\d+$/.test(s) && Number(s) !== 0); };
-type Conf = Map<string, string>;
-const parseConfig = (out: string, scoped: boolean): { scope: string; key: string; value: string }[] => {
-  const f = out.split("\0"), rows: { scope: string; key: string; value: string }[] = [];
-  for (let i = 0; i < f.length; i++) {
-    const scope = scoped ? f[i++]! : "global", kv = f[i];
-    if (kv === undefined || !kv) continue;
+type Row = { scope: string; key: string; value: string };
+/** Each key's value and whether the repository's own config (local, worktree) gave it. */
+type Conf = Map<string, { value: string; repo: boolean }>;
+const parseConfig = (out: string): Row[] => {
+  const f = out.split("\0"), rows: Row[] = [];
+  for (let i = 0; i + 1 < f.length; i += 2) {
+    const scope = f[i]!, kv = f[i + 1]!;
+    if (!kv) continue;
     const nl = kv.indexOf("\n");
     rows.push({ scope, key: (nl < 0 ? kv : kv.slice(0, nl)).toLowerCase(), value: nl < 0 ? "" : kv.slice(nl + 1) });
   }
   return rows;
 };
-async function readConfig(o: CommitTarget): Promise<{ repo: Conf; global: Conf }> {
-  const repo: Conf = new Map(), global: Conf = new Map();
-  const r = await gitIn(o, ["config", "-z", "--show-scope", "--includes", "--get-regexp", CONFIG_KEYS], { max: 64 * 1024 });
+const READ_CONFIG = ["config", "-z", "--show-scope", "--includes", "--get-regexp", CONFIG_KEYS];
+async function readConfig(o: CommitTarget): Promise<Conf> {
+  const system = { GIT_CONFIG_NOSYSTEM: "0", ...(o.systemFile ? { GIT_CONFIG_SYSTEM: o.systemFile } : {}) };
+  const r = await gitIn(o, READ_CONFIG, { env: system, max: 64 * 1024 });
   if (r.code !== 0 && r.code !== 1) throw failed("config", r);
-  for (const x of parseConfig(r.stdout, true)) {
-    if (x.scope === "local" || x.scope === "worktree") repo.set(x.key, x.value);
-    else if (x.scope === "global") global.set(x.key, x.value); // an SSH host's account config (no GIT_CONFIG_GLOBAL there)
-  }
+  const rows = parseConfig(r.stdout), globals: Row[] = [];
   if (!ssh(o)) for (const file of o.globalFiles ?? []) {
-    const g = await gitIn(o, ["config", "-z", "--file", file, "--includes", "--get-regexp", CONFIG_KEYS], { max: 64 * 1024 });
-    if (g.code === 0) for (const x of parseConfig(g.stdout, false)) global.set(x.key, x.value);
+    const g = await gitIn(o, READ_CONFIG, { env: { GIT_CONFIG_GLOBAL: file }, max: 64 * 1024 });
+    if (g.code === 0) globals.push(...parseConfig(g.stdout).filter((x) => x.scope === "global"));
   }
-  return { repo, global };
+  const conf: Conf = new Map();
+  const put = (xs: Row[]) => { for (const x of xs) conf.set(x.key, { value: x.value, repo: x.scope === "local" || x.scope === "worktree" }); };
+  put(rows.filter((x) => x.scope === "system"));
+  put(rows.filter((x) => x.scope === "global")); // an SSH host's account config (no GIT_CONFIG_GLOBAL there)
+  put(globals);
+  put(rows.filter((x) => x.scope === "local" || x.scope === "worktree"));
+  return conf;
 }
-const identityOf = (c: Conf, from: Identity["from"]): Identity | undefined => {
-  const a = checkAuthor({ name: c.get("author.name") ?? c.get("user.name"), email: c.get("author.email") ?? c.get("user.email") });
-  return a ? { ...a, from } : undefined;
-};
-async function settings(o: CommitTarget): Promise<{ identity?: Identity; signing: boolean }> {
-  const { repo, global } = await readConfig(o);
-  const sign = repo.get("commit.gpgsign") ?? global.get("commit.gpgsign");
-  const identity = identityOf(repo, "repo") ?? identityOf(global, "global");
-  return { ...(identity ? { identity } : {}), signing: sign !== undefined && truthy(sign) };
+async function settings(o: CommitTarget): Promise<{ identity?: Identity; signing: boolean; hooksPath: string }> {
+  const c = await readConfig(o);
+  const name = c.get("author.name") ?? c.get("user.name"), email = c.get("author.email") ?? c.get("user.email");
+  const a = checkAuthor({ name: name?.value, email: email?.value });
+  const identity: Identity | undefined = a ? { ...a, from: name!.repo || email!.repo ? "repo" : "global" } : undefined;
+  const sign = c.get("commit.gpgsign")?.value, hooks = c.get("core.hookspath")?.value ?? "";
+  return { ...(identity ? { identity } : {}), signing: sign !== undefined && truthy(sign), hooksPath: /[\0\n]/.test(hooks) ? "" : hooks };
 }
 
 /** A name and an email git can write (1-200 / 3-254 characters, no <>, line breaks or NUL; one @), trimmed; else undefined. */
@@ -192,14 +217,16 @@ function checkPaths(body: any): { path: string; from?: string }[] {
 
 /** GET /commit: the branch, HEAD, the base (a worktree's: the project root's branch; else the upstream), the author, the hooks, signing. */
 export async function commitInfo(o: CommitTarget, x: { worktree: boolean }): Promise<CommitInfo> {
-  const l = await look(o);
+  if (windows(o)) return { git: false, hooks: [], signing: false, unavailable: "windows" };
+  const { hooksPath, ...conf } = await settings(o);
+  const l = await look(o, hooksPath);
   if (!l.repo) return { git: false, hooks: [], signing: false, unavailable: "not_git" };
   const branch = branchOf(l.ref), unavailable = unavailableOf(l);
   const base = x.worktree
     ? await gitIn(o, ["symbolic-ref", "-q", "--short", "HEAD"], { at: o.root, max: 4096 })
     : await gitIn(o, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], { max: 4096 });
   const b = base.code === 0 ? base.stdout.trim() : "";
-  return { git: true, ...(branch ? { branch } : {}), ...(b && !b.includes("\n") ? { base: b } : {}), ...(l.head ? { head: l.head } : {}), ...(await settings(o)), hooks: l.hooks, ...(unavailable ? { unavailable } : {}) };
+  return { git: true, ...(branch ? { branch } : {}), ...(b && !b.includes("\n") ? { base: b } : {}), ...(l.head ? { head: l.head } : {}), ...conf, hooks: l.hooks, ...(unavailable ? { unavailable } : {}) };
 }
 
 const statusName = (code: string) => (code === "??" ? "??" : code.includes("R") || code.includes("C") ? "R" : code.includes("A") ? "A" : code.includes("D") ? "D" : "M");
@@ -221,44 +248,61 @@ async function secretLike(text: string): Promise<boolean> {
  */
 async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { ref: string; names: string[] }> {
   const paths = checkPaths(body);
-  const l = await look(o);
+  if (windows(o)) throw new CommitError(409, "commit_unavailable", "a commit cannot be made here (windows)", { reason: "windows" });
+  const conf = await settings(o);
+  const l = await look(o, conf.hooksPath);
   const why = unavailableOf(l);
   if (why) throw new CommitError(409, "commit_unavailable", `a commit cannot be made here (${why})`, { reason: why });
   if (l.locked) throw new CommitError(409, "index_locked", "git's index is locked (index.lock): another git is running, or one ended without removing it");
   const listed = await statusList(o);
+  const warnings: CommitWarning[] = [];
   const files = paths.map((p) => {
     const c = listed.find((x) => x.path === p.path);
     if (!c || (c.from ?? null) !== (p.from ?? null)) throw new CommitError(404, "no_such_change", "that file has no uncommitted changes", { path: p.path });
     if (conflicted(c.code)) throw new CommitError(409, "commit_refused", "a file with a merge conflict cannot be committed here", { reason: "conflict", path: p.path });
     if (p.path.endsWith("/")) throw new CommitError(409, "commit_refused", "a nested repository cannot be committed here", { reason: "folder", path: p.path });
+    // staged, then changed again (SR1 S3): the commit takes the folder's file and the index's version is not kept
+    if (!" ?".includes(c.code[0]!) && c.code[1] !== " " && warnings.length < 20) warnings.push({ kind: "partly_staged", path: p.path });
     return { ...p, status: statusName(c.code) };
   });
   const names = files.flatMap((f) => (f.from !== undefined ? [f.from, f.path] : [f.path]));
+  // (SR1 F3) a checked path is a literal pathspec, which also takes what is under it: a file that became a folder would
+  // bring the folder's files (not shown, not checked for a filter). Another listed change under a checked path is
+  // refused here; the temporary index's paths are checked again after write-tree (what the list leaves out, .piayn/).
+  const checked = new Set(names);
+  const outside = (p: string) => !checked.has(p) && names.some((n) => p.startsWith(`${n}/`));
+  for (const c of listed) for (const p of [c.path, ...(c.from !== undefined ? [c.from] : [])]) {
+    if (outside(p)) throw new CommitError(409, "commit_refused", "a checked path is a folder now: check the files in it", { reason: "folder", path: p });
+  }
   const attrs = (await step(o, "check-attr", ["check-attr", "-z", "filter", "--", ...names], { max: 4 * 1024 * 1024 })).split("\0");
   for (let i = 0; i + 2 < attrs.length; i += 3) {
     if (attrs[i + 2] !== "unspecified" && attrs[i + 2] !== "unset") throw new CommitError(409, "commit_refused", "a file with a filter (Git LFS?) cannot be committed here: commit it from a terminal", { reason: "filter", path: attrs[i]! });
   }
-  const conf = await settings(o);
   if (conf.signing) throw new CommitError(409, "commit_needs_signing", "this repository signs its commits (commit.gpgSign): commit from a terminal");
   // the temporary index, in the folder's git dir; one left by a server that stopped mid-request goes after an hour
-  await o.runner.run(["find", l.gitdir, "-maxdepth", "1", "-name", "piayn-commit-*.index", "-mmin", "+60", "-exec", "rm", "-f", "--", "{}", "+"], { cwd: folder(o), timeoutMs: GIT_MS }).catch(() => {});
+  // (and its index.lock, a git stopped mid-step leaves)
+  await o.runner.run(["find", l.gitdir, "-maxdepth", "1", "(", "-name", "piayn-commit-*.index", "-o", "-name", "piayn-commit-*.index.lock", ")", "-mmin", "+60", "-exec", "rm", "-f", "--", "{}", "+"], { cwd: folder(o), timeoutMs: GIT_MS }).catch(() => {});
   const index = `${l.gitdir}/piayn-commit-${randomBytes(8).toString("hex")}.index`;
   const env = { GIT_INDEX_FILE: index };
+  const T = (args: string[]) => [...TEMP_INDEX_ARGS, ...args];
   try {
-    await step(o, "read-tree", l.head ? ["read-tree", l.head] : ["read-tree", "--empty"], { env, ms: STEP_MS });
-    await step(o, "add", ["add", "-A", "--", ...names], { env, ms: STEP_MS });
-    const tree = (await step(o, "write-tree", ["write-tree"], { env, ms: STEP_MS })).trim();
+    await step(o, "read-tree", T(l.head ? ["read-tree", l.head] : ["read-tree", "--empty"]), { env, ms: STEP_MS });
+    await step(o, "add", T(["add", "-A", "--", ...names]), { env, ms: STEP_MS });
+    const tree = (await step(o, "write-tree", T(["write-tree"]), { env, ms: STEP_MS })).trim();
     if (!OID.test(tree)) throw new ChangesError(500, "git_failed", "git write-tree failed: no tree");
     if (tree === l.tree || (!l.head && tree === EMPTY_TREE[tree.length])) throw new CommitError(409, "commit_empty", "nothing to commit: the files are as the last commit has them");
     const flags = ["--no-renames", "--no-ext-diff", "--no-textconv", "--no-color"];
-    const scan = await gitIn(o, ["diff", "--cached", "-a", "-U0", "--irreversible-delete", "--src-prefix=a/", "--dst-prefix=b/", ...flags], { env, ms: STEP_MS, max: COMMIT_SCAN_MAX });
+    const num = (await step(o, "diff", T(["diff", "--cached", "--numstat", "-z", ...flags]), { env, ms: STEP_MS, max: 8 * 1024 * 1024 })).split("\0").filter(Boolean);
+    const counted = num.map((r) => r.split("\t").slice(2).join("\t"));
+    const extra = counted.find((p) => !checked.has(p));
+    if (extra !== undefined) throw new CommitError(409, "commit_refused", "a checked path is a folder now: check the files in it", { reason: "folder", path: extra });
+    const scan = await gitIn(o, T(["diff", "--cached", "-a", "-U0", "--irreversible-delete", "--src-prefix=a/", "--dst-prefix=b/", ...flags]), { env, ms: STEP_MS, max: COMMIT_SCAN_MAX });
     if (scan.truncated) throw new CommitError(413, "commit_too_large", "the change is too large to check here: commit it from a terminal");
     if (scan.code !== 0) throw failed("diff", scan);
-    const num = (await step(o, "diff", ["diff", "--cached", "--numstat", "-z", ...flags], { env, ms: STEP_MS, max: 8 * 1024 * 1024 })).split("\0").filter(Boolean);
     const sections = scan.stdout.split(/^(?=diff --git )/m).filter((s) => s.startsWith("diff --git "));
     const stats = { files: num.length, added: 0, removed: 0 };
-    const counted = num.map((r) => { const [a = "", d = "", ...p] = r.split("\t"); if (/^\d+$/.test(a)) { stats.added += Number(a); stats.removed += Number(d); } return p.join("\t"); });
-    const secrets: string[] = [], warnings: CommitWarning[] = [];
+    for (const r of num) { const [a = "", d = ""] = r.split("\t"); if (/^\d+$/.test(a)) { stats.added += Number(a); stats.removed += Number(d); } }
+    const secrets: string[] = [];
     for (let i = 0; i < sections.length; i++) {
       const path = sections.length === counted.length ? counted[i]! : "";
       const lines = sections[i]!.split("\n"), at = lines.findIndex((x) => x.startsWith("@@"));
@@ -266,13 +310,13 @@ async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { re
       const c = checkSecrets(text);
       if (c === "unscannable") throw new CommitError(413, "commit_too_large", "the change could not be checked for secrets here: commit it from a terminal");
       if (c === "secret" || GITHUB_TOKEN_SHAPE.test(text)) { if (secrets.length < 20) secrets.push(path); continue; }
-      if (warnings.length < 20 && await secretLike(text)) warnings.push({ kind: "secret_like", path });
+      if (warnings.filter((w) => w.kind === "secret_like").length < 20 && await secretLike(text)) warnings.push({ kind: "secret_like", path });
     }
     if (secrets.length) throw new CommitError(409, "commit_secret", "the change holds a secret: it was not committed", { paths: secrets });
     const branch = branchOf(l.ref)!;
     return { head: l.head, branch, ref: l.ref!, tree, files, stats, warnings, ...(conf.identity ? { identity: conf.identity } : {}), hooks: l.hooks, names };
   } finally {
-    await o.runner.run(["rm", "-f", "--", index], { cwd: folder(o), timeoutMs: GIT_MS }).catch(() => {});
+    await o.runner.run(["rm", "-f", "--", index, `${index}.lock`], { cwd: folder(o), timeoutMs: GIT_MS }).catch(() => {});
   }
 }
 /** The empty tree's id, by id length (SHA-1, SHA-256). */
@@ -320,9 +364,13 @@ export async function makeCommit(o: CommitTarget, body: any, seam: { beforeRef?:
  */
 export async function undoCommit(o: CommitTarget, last: LastCommit | undefined, sha: unknown, pushed: readonly string[]): Promise<{ sha: string; branch: string; parent: string }> {
   const gone = () => new CommitError(409, "commit_undo_gone", "that commit is not the branch's last one any more");
-  if (!last || typeof sha !== "string" || sha !== last.sha || !OID.test(sha) || !branchOf(last.ref)) throw gone();
+  if (!last || typeof sha !== "string" || sha !== last.sha || !OID.test(sha) || !branchOf(last.ref) || (last.parent !== "" && !OID.test(last.parent))) throw gone();
+  if (windows(o)) throw new CommitError(409, "commit_unavailable", "a commit cannot be made here (windows)", { reason: "windows" });
   const tip = await gitIn(o, ["rev-parse", "--verify", "-q", last.ref], { max: 4096 });
   if (tip.code !== 0 || tip.stdout.trim() !== sha) throw gone();
+  // (SR1 O2) the folder on another branch now: the commit's changes would not be the index's again
+  const now = await gitIn(o, ["symbolic-ref", "-q", "HEAD"], { max: 4096 });
+  if (now.code !== 0 || now.stdout.trim() !== last.ref) throw gone();
   const isPushed = new CommitError(409, "commit_pushed", "that commit was pushed: undo it with git");
   if (pushed.includes(sha)) throw isPushed;
   for (const p of pushed.filter((x) => OID.test(x)).slice(0, 50)) if ((await gitIn(o, ["merge-base", "--is-ancestor", sha, p])).code === 0) throw isPushed;
