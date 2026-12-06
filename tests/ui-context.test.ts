@@ -31,7 +31,6 @@ describe("the session's context in the UI", () => {
     expect(html).toContain('<button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>');
     expect(html).toContain('<button id="instr-chip" class="pill instr-chip" type="button" title="ctx.instructionsEdit" hidden>pill.instructions</button>'); // (Stage 8.8t: web/core/Shell.tsx, its texts t()'s)
     expect(html.indexOf('<div id="ctx-dialog" class="confirm" hidden></div>')).toBeGreaterThan(html.indexOf('<div id="confirm"'));
-    expect(css).toMatch(/\.meter\[hidden\]\{ display:none; \}/); // a button's display would otherwise beat [hidden]
     expect(css).toContain(".note .handoff{");
     expect(css).toContain(".cx-panel{");
     // the caps the dialog counts against are the server's

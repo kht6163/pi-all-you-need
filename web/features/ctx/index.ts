@@ -54,7 +54,7 @@ if (typeof document !== "undefined" && page.has("on")) {
     chip.onclick = () => { const id = current(); if (id) void editInstructions(id); };
   }
 
-  entry("sessionMenu", 80, (menu: Menu) => menu.item({ act: "instructions", icon: "file", label: "menu.instructions", run: (s: { id: string }) => { void editInstructions(s.id); } }));
+  entry("sessionMenu", 80, (menu: Menu, s: { top?: boolean }) => menu.item({ act: "instructions", icon: "file", label: "menu.instructions", hidden: !!s?.top, run: (s: { id: string }) => { void editInstructions(s.id); } }));
   entry("sessionMenu", 120, (menu: Menu) => menu.item({ act: "compact", icon: "shrink", label: "menu.compact", run: (s: { id: string }) => compactDialog(s.id) }));
   entry("sessionMenu", 130, (menu: Menu) => menu.item({ act: "reset", icon: "rotate-ccw", label: "menu.reset", run: (s: { id: string }) => resetDialog(s.id) }));
   entry("launcher", 60, (Lr: { act: (label: string, icon: string, run: () => void) => void }) => { const id = current(); if (id) Lr.act(t("menu.instructions"), "file", () => { page.leaveSettings(); void editInstructions(id); }); });

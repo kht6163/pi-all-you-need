@@ -586,7 +586,7 @@
     "comments.err.comments_too_large": "댓글이 너무 많아요 — 몇 개를 보내거나 지운 뒤 다시 해 주세요",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
-    "changes.open": "변경 사항", // SHORT
+    "changes.open": "변경", // SHORT
     "changes.openCount": "{count, plural, other {변경 사항: 바뀐 파일 #개}}",
     "changes.title": "변경 사항",
     "changes.tab": "변경", // SHORT (Stage 9.9b: #aside's tab)
@@ -2293,6 +2293,7 @@
     // usage meter (top bar)
     "meter.text": "입력 {input} · 출력 {output}",
     "meter.cache": "캐시 {tokens}",
+    "meter.short": "{tokens} 토큰", // SHORT (Stage 10.1c: the bar's word beside the ring when there is no cost)
     "meter.ctx": "컨텍스트 {used} / {window} 토큰 ({pct}) · 마지막 응답 기준, 이후 메시지는 추정",
     "meter.ctxUnknown": "컨텍스트 약 {used} 토큰 (모델 컨텍스트 크기를 모름)",
     "meter.compact": "자동 요약: {tokens} 토큰부터",
@@ -3075,7 +3076,7 @@
     "push.continue": "계속",
     "push.again": "다시 확인",
     "push.loading": "불러오는 중…",
-    "push.off": "Push가 꺼져 있어요. 설정 > 확장에서 켜세요.",
+    "push.off": "push가 꺼져 있어요. 설정 > 확장에서 켜세요.",
     "push.openExtensions": "확장 열기",
     "push.checking": "브랜치를 확인하는 중…",
     "push.checkingHint": "저장소를 처음 확인할 때는 GitHub에서 받아 오느라 몇 분 걸릴 수 있어요. 취소하면 멈춰요.",
@@ -3612,9 +3613,9 @@
 
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
-    "ext.spend.title": "Spend (토큰 사용량)",
+    "ext.spend.title": "사용량 (토큰)",
     "ext.spend.desc": "모든 세션이 쓴 토큰을 날짜·모델·세션·프로젝트별로 세고, 모델 가격을 아는 곳에서는 정가 기준 예상 비용도 보여 줘요(models.dev). 집계는 이 서버 안에서만 해요. 끄면 새 사용량을 세지 않고 가격도 받거나 붙이지 않아요. 다시 켜면 그사이 사용량을 켠 날에 더해요.",
-    "settings.spend": "Spend", // SHORT
+    "settings.spend": "사용량", // SHORT
     "settings.spend.lede": "세션들이 쓴 토큰을 날짜·모델·세션·프로젝트별로 보여 줘요. 달러는 모델 가격을 아는 곳에서만 정가로 계산한 추정치예요. 구독으로 실제 내는 금액이 아니에요.",
     "cmd.spend": "이 세션의 토큰 사용량 보기, 또는 토큰 한도 정하기",
     "err.prices_off": "가격 목록이 꺼져 있거나 이 서버가 가격을 받지 않아요",
@@ -3631,8 +3632,8 @@
     "spend.close": "사용량 닫기",
     "spend.loading": "사용량을 불러오는 중이에요…",
     "spend.loadFailed": "사용량을 불러오지 못했어요.",
-    "spend.off": "Spend가 꺼져 있어요. 새 사용량은 세지 않아요. 이미 센 것은 그대로 보여요.",
-    "spend.offSession": "Spend가 꺼져 있어요. 이 세션의 새 사용량은 세지 않아요.",
+    "spend.off": "사용량 세기가 꺼져 있어요. 새 사용량은 세지 않아요. 이미 센 것은 그대로 보여요.",
+    "spend.offSession": "사용량 세기가 꺼져 있어요. 이 세션의 새 사용량은 세지 않아요.",
     "spend.openExtensions": "확장 열기", // SHORT
     "spend.openTab": "전체 사용량", // SHORT
     "spend.range": "기간", // SHORT
@@ -3698,7 +3699,7 @@
     "spend.prices.updated": "받은 때: {when} · 가격 있는 모델 {count}개",
     "spend.prices.never": "아직 받지 않았어요.",
     "spend.prices.failed": "마지막 새로 받기 실패({when}): {reason}. 이전 목록을 계속 써요.",
-    "spend.prices.inactive": "Spend가 꺼져 있는 동안 쉬어요.",
+    "spend.prices.inactive": "사용량 세기가 꺼져 있는 동안 쉬어요.",
     "spend.prices.off": "꺼짐: 새 응답에는 추정이 붙지 않아요.",
     "spend.prices.noFetch": "이 서버는 가격을 받지 않아요(PIAYN_PRICES_URL).",
     "spend.prices.refreshing": "새로 받는 중이에요…",

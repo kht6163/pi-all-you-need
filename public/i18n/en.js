@@ -2272,6 +2272,7 @@
     // usage meter (top bar)
     "meter.text": "In {input} · Out {output}",
     "meter.cache": "Cache {tokens}",
+    "meter.short": "{tokens} tokens", // SHORT (Stage 10.1c: the bar's word beside the ring when there is no cost)
     "meter.ctx": "Context {used} / {window} tokens ({pct}) · as of the last response; later messages are estimated",
     "meter.ctxUnknown": "Context about {used} tokens (the model's context size is unknown)",
     "meter.compact": "Auto-summary from {tokens} tokens",

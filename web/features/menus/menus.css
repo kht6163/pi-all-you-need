@@ -21,4 +21,6 @@
 .rs-prov{ flex:none; font:500 11px/1 var(--font-mono); color:var(--fg-subtle); }
 /* (Stage 10.1b, D473) a glass menu (#session-menu): its edge is the glass's rim and line, no border of its own */
 .menu.glass{ border:0; }
+/* (Stage 10.1c; sheet s3 Target size) a touch screen's menu entries are 44 high */
+@media (pointer: coarse){ .menu button{ min-height:44px; } }
 .rs-empty{ padding:8px 10px; font-size:13px; color:var(--fg-muted); }

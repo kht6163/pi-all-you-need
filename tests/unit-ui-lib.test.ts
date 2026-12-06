@@ -545,6 +545,10 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     expect(v.title).toContain("컨텍스트 1,000 / 200,000 토큰 (1%)");
     expect(v.title).toContain("자동 요약: 183,616 토큰부터");
     expect(v.title).not.toContain("비용");
+    // (Stage 10.1c, review R100 small 13; mock d1 "38% $0.42") the bar's short word beside the ring: the cost when
+    // there is one, else the tokens in one word; the numbers stay in the tooltip and the overview
+    expect([v.short, UI.meterView({ ...base, cacheRead: 5000, cost: 0.0042 }).short, UI.meterView({ ...base, cost: 1.5, billed: "all" }).short]).toEqual(["1.3k 토큰", "≈$0.0042", "$1.50"]);
+    withLocale("en", () => expect(UI.meterView(base).short).toBe("1.3k tokens"));
     // the cost is an estimate at list prices (Stage 3.4f): "≈" in the text and the title, and the unpriced tokens it leaves out
     expect(UI.meterView({ ...base, cacheRead: 5000, cost: 0.0042 }).text).toBe("입력 1.2k · 출력 56 · 캐시 5k · ≈$0.0042");
     expect(UI.meterView({ ...base, cost: 1.23 }).title).toContain("예상 비용 ≈$1.23 (정가 기준 추정");

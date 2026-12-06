@@ -36,7 +36,7 @@ export function Meter(): ReactNode {
   }, [!v, open, level, title]);
   return (
     <>
-      <span ref={tokens} id="meter-tokens" className="meter-tokens hide-mobile">{v ? v.text : ""}</span>
+      <span ref={tokens} id="meter-tokens" className="meter-tokens hide-mobile">{v ? v.short : ""}</span>
       <span id="meter-ctx" className="meter-ctx" hidden={!v || v.pct === null}>
         <svg className="meter-ring" viewBox="0 0 14 14" aria-hidden="true">
           <circle className="meter-track" cx="7" cy="7" r="5.5" />

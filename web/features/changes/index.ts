@@ -37,7 +37,7 @@ if (page.has("on")) {
   onOpen(40, changesSessionOpen);
   onClose(160, changesSessionClose);
   onForget(41, changesSessionForget);
-  entry("sessionMenu", 50, (menu: Menu) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", run: (s: { id: string }) => openChanges(s.id) }));
+  entry("sessionMenu", 50, (menu: Menu, s: { top?: boolean }) => menu.item({ act: "changes", icon: "file-diff", label: "changes.open", hidden: !!s?.top, run: (s: { id: string }) => openChanges(s.id) }));
   entry("launcher", 40, (L: Launcher) => { if (page.currentSession()) L.act(t("changes.open"), "file-diff", () => { page.leaveSettings(); openChanges(); }, { keywords: "diff git" }); });
   overlay("changes", () => closeChanges(), { login: 70, hashchange: 30 });
 }

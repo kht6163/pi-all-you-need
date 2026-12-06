@@ -2270,6 +2270,7 @@
     // usage meter (top bar)
     "meter.text": "入力 {input} · 出力 {output}",
     "meter.cache": "キャッシュ {tokens}",
+    "meter.short": "{tokens} トークン", // SHORT (Stage 10.1c)
     "meter.ctx": "コンテキスト {used} / {window} トークン ({pct}) · 最後の応答時点、以降のメッセージは推定",
     "meter.ctxUnknown": "コンテキスト 約 {used} トークン (モデルのコンテキストサイズは不明)",
     "meter.compact": "自動要約: {tokens} トークンから",

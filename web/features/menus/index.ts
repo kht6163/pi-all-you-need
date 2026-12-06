@@ -1,6 +1,6 @@
 // The session menu and the project header menu (Stage 8.5g; were app.js's, Stage 3.0o): the host (./MenuHost.tsx, drawn
 // from web/core/menus.ts) and the session menu's own entries at app.js's orders: archive 20, export 40, remove worktree
-// 60, the separators 70 and 140, delete 150; the head menu's project settings 20 and its separator 29 (before Delete
+// 60, the separators 70 and 140 (and 4 in the bar's ⋯, after Overview: Stage 10.1c), delete 150; the head menu's project settings 20 and its separator 29 (before Delete
 // project, 30); the launcher's export 50. The overlay
 // "session-menu" (the head menu closes with it, as app.js's closeMenu closed both). app.js keeps one-line adapters
 // (openMenu, openHeadMenu, closeRowMenu, keepRowMenu: ports, Stage 8.9g) for its callers until they move.
@@ -38,6 +38,7 @@ if (page.has("on")) {
   // only a session in its own git worktree (Stage 2.3b)
   entry("sessionMenu", 60, (menu: MenuBuilder, s: Row) => menu.item({ act: "worktree", icon: "git-branch", label: "menu.removeWorktree", hidden: !(s.worktree && s.worktree.branch), run: (x: Row) => run((a) => a.removeWorktree(x)) }));
   // the context group and delete sit after a separator line each
+  entry("sessionMenu", 4, (menu: MenuBuilder, s: Row & { top?: boolean }) => { if (s?.top) menu.sep(); }); // (Stage 10.1c) the bar's ⋯: a line after Overview
   entry("sessionMenu", 70, (menu: MenuBuilder) => menu.sep());
   entry("sessionMenu", 140, (menu: MenuBuilder) => menu.sep());
   entry("sessionMenu", 150, (menu: MenuBuilder) => menu.item({ act: "delete", icon: "trash", label: "menu.delete", cls: "danger", run: (x: Row) => run((a) => a.removeSession(x)) }));

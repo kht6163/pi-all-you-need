@@ -194,6 +194,26 @@ describe("Stage 9.9a (D464, F4; mock d1): the top bar made small", () => {
       expect($("status-time").hidden).toBe(true);
     } finally { act(() => { setClock(null); }); }
   });
+
+  // (Stage 10.1c, review R100 small 6 / 13 / 16; mock d1 / d2) the bar's words: no mono clock or meter, the home's
+  // top has no idle "Waiting" (a reconnecting word still shows: only the idle word is marked), the selection is the
+  // shell's grey, and the words are the app's own (Usage, not Spend; push in lower case like the rest)
+  test("the clock and the meter in the sans font; the idle word hidden on the home; a grey selection; Usage and push", () => {
+    const { bar } = pageOf();
+    render(<Bar />);
+    expect($("status").hasAttribute("data-idle")).toBe(true);
+    act(() => bar.status("status.reconnecting", false));
+    expect($("status").hasAttribute("data-idle")).toBe(false);
+    const top = cssFile("features/topbar/topbar.css"), ctx = cssFile("features/ctx/ctx.css"), tokens = cssFile("styles/tokens.css");
+    expect([/\.status-time\{[^}]*font-mono/.test(top), /\.meter\{[^}]*font-mono/.test(ctx), top.includes(":root[data-view=empty] .status-pill:has(> [data-idle]){ display:none; }")]).toEqual([false, false, true]);
+    expect(/::selection\{[^}]*color-mix\(in srgb, var\(--fg\)/.test(tokens)).toBe(true);
+    const ko = (k: string) => W.I18N.t(k);
+    const before = W.I18N.locale();
+    try {
+      act(() => { W.I18N.setLocale("ko", { persist: false }); });
+      expect([ko("settings.spend"), ko("changes.open"), /Spend|Push/.test(ko("push.off") + ko("spend.off") + ko("ext.spend.title"))]).toEqual(["사용량", "변경", false]);
+    } finally { act(() => { W.I18N.setLocale(before, { persist: false }); }); }
+  });
 });
 
 describe("Stage 9.9a3 (D464, F6; mock d1): the top bar's ⋯", () => {

@@ -27,7 +27,8 @@ export function meterView(u: any) {
   const input = num(u.input), output = num(u.output), cacheRead = num(u.cacheRead), cacheWrite = num(u.cacheWrite), cost = num(u.cost);
   const context = num(u.context), win = num(u.contextWindow), compactAt = num(u.compactAt), compactBackgroundAt = num(u.compactBackgroundAt);
   if (input + output + cacheRead + cacheWrite === 0 && !context) return null;
-  const text = t("meter.text", { input: fmtTokens(input), output: fmtTokens(output) }) + (cacheRead > 0 ? ` · ${t("meter.cache", { tokens: fmtTokens(cacheRead) })}` : "") + (cost > 0 ? ` · ${u.billed === "all" ? "" : "≈"}${fmtCost(cost)}` : "");
+  const money = cost > 0 ? `${u.billed === "all" ? "" : "≈"}${fmtCost(cost)}` : "";
+  const text = t("meter.text", { input: fmtTokens(input), output: fmtTokens(output) }) + (cacheRead > 0 ? ` · ${t("meter.cache", { tokens: fmtTokens(cacheRead) })}` : "") + (money && ` · ${money}`);
   const pct = win > 0 ? Math.min(100, Math.round((context * 100) / win)) : null;
   const pctText = pct === 0 && context > 0 ? "<1%" : `${pct}%`;
   const level = compactAt && context >= compactAt ? "high" : compactBackgroundAt && context >= compactBackgroundAt ? "warn" : "";
@@ -48,7 +49,9 @@ export function meterView(u: any) {
   if (cost > 0) title += `\n${t(u.billed === "all" ? "meter.billed" : "meter.cost", { cost: fmtCost(cost) })}`;
   if (cost > 0 && u.billed === "part") title += `\n${t("meter.billedPart")}`;
   if (cost > 0 && num(u.unpriced) > 0) title += `\n${t("meter.unpriced", { tokens: group(u.unpriced) })}`;
-  return { text, pct, pctText, level, title };
+  // (Stage 10.1c, mock d1 "38% $0.42") the bar's word beside the ring: the cost, else the tokens in one word
+  const short = money || t("meter.short", { tokens: fmtTokens(input + output + cacheRead + cacheWrite) });
+  return { text, short, pct, pctText, level, title };
 }
 /** Context window for a tag: 1000000 -> "1M", 1500000 -> "1.5M", 272000 -> "272K"; nothing for 0 / missing. */
 export function fmtContext(n: any) {

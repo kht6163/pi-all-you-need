@@ -38,7 +38,7 @@ fill({ spendFromExtList });
 expose("spend", { store: usage, open: openSpendDialog, prices: () => spendStore.getState().prices });
 
 if (page.has("on")) {
-  entry("sessionMenu", 75, (menu: { item: (o: object) => void }) => menu.item({ act: "spend", icon: "gauge", label: "spend.menu", hidden: usage.getState().on === false, run: (s: { id: string }) => openSpendDialog(s.id) })); // any session's (its lifetime usage)
+  entry("sessionMenu", 75, (menu: { item: (o: object) => void }, s: { top?: boolean }) => menu.item({ act: "spend", icon: "gauge", label: "spend.menu", hidden: usage.getState().on === false || !!s?.top, run: (s: { id: string }) => openSpendDialog(s.id) })); // any session's (its lifetime usage)
   entry("launcher", 75, (l: { act: (label: string, icon: string, run: () => void, more: object) => void }) => { if (cur() && usage.getState().on !== false) l.act(t("spend.launcher"), "gauge", () => { page.leaveSettings(); openSpendDialog(cur()); }, { keywords: "spend usage tokens cost price budget" }); }); // (Settings > Spend: the launcher lists every tab itself)
   onState(195, syncSpend);
   onOpen(205, spendOpened);

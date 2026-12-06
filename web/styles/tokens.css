@@ -69,6 +69,8 @@
     --hl-prop:var(--fg); --hl-tag:var(--fg); --hl-meta:var(--fg-muted); --hl-ins:var(--success); --hl-del:var(--danger);
   }
 }
+/* (Stage 10.1c, review R100 small 6) a selection in the shell's grey, not the browser's blue */
+::selection{ background:color-mix(in srgb, var(--fg) 22%, transparent); }
 @media (max-width: 599px){
   :root{ --fs-xs:12px; --fs-sm:13px; --fs-md:14px; --fs-lg:15px; --fs-xl:17px; --fs-2xl:22px; --r-composer:28px; --top-h:48px; --control-h:44px; --send:44px; }
 }

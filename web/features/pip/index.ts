@@ -66,7 +66,7 @@ if (page.has("on")) {
   });
   // (Stage 9.9a3, F6) the top bar's ⋯ (#top-more): the PiP window (its header button is hidden there), the switch on
   entry("sessionMenu", 53, (menu: { item: (o: object) => void }, s: { top?: boolean }) => menu.item({ act: "pip-window", icon: "message", label: P.pipStore.getState().shown ? "pip.close" : "pip.open", hidden: !s.top || !P.pipStore.getState().now.enabled, run: P.togglePip }));
-  entry("sessionMenu", 56, (menu: { item: (o: object) => void }) => menu.item({ act: "pip", icon: "message", label: "pip.askAbout", hidden: !P.pipStore.getState().now.enabled, run: (s: { id: string }) => { void P.actions().then((a) => a.askAbout(s)); } }));
+  entry("sessionMenu", 56, (menu: { item: (o: object) => void }, s: { top?: boolean }) => menu.item({ act: "pip", icon: "message", label: "pip.askAbout", hidden: !P.pipStore.getState().now.enabled || !!s?.top, run: (s: { id: string }) => { void P.actions().then((a) => a.askAbout(s)); } }));
   hook("userCard", 54, P.userCard);
   page.command("pip", (arg: string) => P.command(arg));
   addEventListener("keydown", P.shortcut);

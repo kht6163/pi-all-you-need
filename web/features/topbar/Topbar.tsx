@@ -93,7 +93,7 @@ export function Status(): ReactNode {
   const start = useStore(stores().session, (x) => (x.liveNow && Number.isFinite(x.liveNow.start) ? (x.liveNow.start as number) : null));
   return (
     <>
-      <span id="status-dot" className={s.working ? "dot dot-busy" : "dot"} /><span id="status" className="hide-mobile">{t(s.key)}</span>
+      <span id="status-dot" className={s.working ? "dot dot-busy" : "dot"} /><span id="status" className="hide-mobile" data-idle={s.key === "status.idle" ? "" : undefined}>{t(s.key)}</span>
       {s.working && start !== null ? <Elapsed start={start} /> : <span id="status-time" className="status-time" hidden />}
     </>
   );

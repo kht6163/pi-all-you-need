@@ -27,6 +27,14 @@ export default [
       await page.until(`!${MENU}.hidden && document.activeElement === ${item("overview")}`, "the menu, Overview first and focused");
       expect(await page.eval(`[__piayn.menu.arg.id, __piayn.menu.button === ${MORE}, ${MORE}.getAttribute("aria-expanded"), !${item("pip-window")}.hidden, !${item("rename")}.hidden, !!${item("delete")}, ${item("unread")} ? ${item("unread")}.hidden : true]`))
         .toEqual([sid, true, "true", true, true, true, true]);
+      // (Stage 10.1c, review R100 small 5) shorter: what the overview (Usage, Instructions) and the bar (Changes) have
+      // are not here, one PiP entry; a line after Overview; at 1280 x 800 it ends above a session's composer (692: no
+      // glass on glass — it was 22 entries, 48 to 780)
+      expect(await page.eval(`(() => {
+        const shown = [...${MENU}.children].filter((n) => !n.hidden), m = ${MENU}.getBoundingClientRect();
+        const acts = shown.filter((n) => n.dataset.act).map((n) => n.dataset.act);
+        return [["spend", "instructions", "changes", "pip"].filter((a) => acts.includes(a)), shown[1] && shown[1].classList.contains("menu-sep"), acts.length <= 17, m.height <= 600];
+      })()`)).toEqual([[], true, true, true]);
       // the arrow keys move among the shown entries; Esc closes it, the focus back on ⋯
       await page.key("ArrowDown", "ArrowDown", 40);
       await page.until(`document.activeElement !== ${item("overview")} && ${MENU}.contains(document.activeElement)`, "ArrowDown to the next entry");

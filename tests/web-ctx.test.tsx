@@ -258,7 +258,7 @@ describe("web/features/ctx", () => {
     await session({ state: { items: [], usage: { ...USAGE, context: 183_616 } } });
     const v = g.PiaynLib.meterView({ ...USAGE, context: 183_616 });
     expect([$("meter").hidden, $("meter-tokens").textContent, $("meter-ctx").hidden, $("meter-pct").textContent, $("meter-fill").getAttribute("stroke-dasharray"), $("meter").dataset.level, $("meter").title])
-      .toEqual([false, v.text, false, v.pctText, `${v.pct} 100`, "high", `${v.title}\n${tt("meter.clickDetail")}`]);
+      .toEqual([false, v.short, false, v.pctText, `${v.pct} 100`, "high", `${v.title}\n${tt("meter.clickDetail")}`]);
     await session({ state: { items: [], usage: { ...USAGE, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 } } });
     expect([$("meter").hidden, $("meter-ctx").hidden]).toEqual([false, true]);
     await session({ sid: null, state: null });

@@ -2271,6 +2271,7 @@
     // usage meter (top bar)
     "meter.text": "输入 {input} · 输出 {output}",
     "meter.cache": "缓存 {tokens}",
+    "meter.short": "{tokens} token", // SHORT (Stage 10.1c)
     "meter.ctx": "上下文 {used} / {window} token（{pct}）· 以最后一次响应为准，之后的消息为估算",
     "meter.ctxUnknown": "上下文约 {used} token（模型上下文大小未知）",
     "meter.compact": "自动摘要：从 {tokens} token 起",
