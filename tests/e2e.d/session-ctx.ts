@@ -113,8 +113,21 @@ export default [
         // its items are the other session's: Mark unread marks that one
         await page.eval(`${MENU}.querySelector('[data-act="unread"]').click()`);
         await page.until(`${ROW(other)}.dataset.state === "unread"`, "the other row marked unread");
+        // (Stage 10.0c) marked unread, its row may move (Recent's state zones, Stage 10.0a: an unread one is Done's, at the
+        // top): the tap goes where the row is once it stays put (with more sessions listed, as in the full run, it moved and
+        // the tap at its old place opened another row)
+        let t: Box | null = null;
+        for (let i = 0, last = ""; i < 100; i++) {
+          const now = await page.eval<string | false>(`${ROW(other)} && JSON.stringify(${box(`${ROW(other)}.querySelector("a.session")`)})`);
+          if (now && now === last) { t = JSON.parse(now); break; }
+          last = now || "";
+          await new Promise((ok) => setTimeout(ok, 50));
+        }
+        if (!t) throw new Error("the marked row did not stay put");
+        const tx = Math.round(t.x + 60), ty = Math.round(t.y + t.h / 2);
+        expect(await page.eval<boolean>(`!!document.elementFromPoint(${tx}, ${ty}).closest('.s-row[data-id="${other}"] a.session')`)).toBe(true);
         // a short tap still opens the session (and opening it reads it)
-        await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+        await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: tx, y: ty }] });
         await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
         await page.until(`location.hash === ${JSON.stringify(`#${other}`)} && !${ROW(other)}.dataset.state && localStorage.getItem("piayn.unread.${other}") === null`, "a tap opens it, unread no more");
       } finally {
