@@ -491,6 +491,38 @@
     // ---- cache-keeper
     "ext.cache-keeper.title": "Prompt cache warming",
     "ext.cache-keeper.desc": "While a run waits on a tool call (a slow command, a subagent), refreshes the model's prompt cache just before it expires (Anthropic: 5 minutes), when that costs less than writing it again. Each refresh counts in the session's usage and spend; none is sent past a token limit. It stops when the run ends, after 30 minutes, or when the prompt would no longer match the cache. PIAYN_CACHE_KEEPER=off on the server turns it off whatever this says.",
+    // ---- change-comments
+    // the line comments on the Changes view's diff (Stage 9.9g, D479-D480): /api/sessions/:id/comments; the message "Send n comments" sends
+    "comments.add": "Comment",
+    "comments.cancel": "Cancel",
+    "comments.me": "Me",
+    "comments.edit": "Edit",
+    "comments.delete": "Delete",
+    "comments.save": "Save",
+    "comments.box": "A comment on line {line}",
+    "comments.line": "Comment on line {line} (c)",
+    "comments.count": "{count, plural, one {# comment} other {# comments}}",
+    "comments.send": "{count, plural, one {Send # comment} other {Send # comments}}",
+    "comments.sending": "Sending…",
+    "comments.sentAt": "Sent {time}",
+    "comments.showSent": "{count, plural, one {Show # sent comment} other {Show # sent comments}}",
+    "comments.clearSent": "Clear sent",
+    "comments.moved": "Moved · was line {line}",
+    "comments.stale": "{count, plural, one {# comment not in the diff} other {# comments not in the diff}}",
+    "comments.noChange": "{count, plural, one {# comment on a file without changes} other {# comments on files without changes}}",
+    "comments.tooLong": "Too long",
+    "comments.sent": "{count, plural, one {Sent # comment} other {Sent # comments}}",
+    "comments.elsewhere": "Changed elsewhere — the comments were read again",
+    "comments.failed": "Comments: {error}",
+    "comments.msgHead": "{count, plural, one {# comment on the changes (the uncommitted diff):} other {# comments on the changes (the uncommitted diff):}}",
+    "comments.msgRemoved": "(a removed line, its number before the change)",
+    "comments.msgGone": "(this line is no longer in the diff)",
+    "comments.err.bad_comment": "The comment was not accepted",
+    "comments.err.comment_gone": "That comment is gone",
+    "comments.err.comment_masked": "It holds what looks like a secret, so it was not saved",
+    "comments.err.comment_sent": "A sent comment cannot be edited",
+    "comments.err.comments_full": "{max} unsent comments is the most",
+    "comments.err.comment_stale": "Changed elsewhere",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "Changes", // SHORT

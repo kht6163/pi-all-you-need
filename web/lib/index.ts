@@ -19,6 +19,7 @@ import { install as ask } from "./ask";
 import { install as auxStreams } from "./aux-streams";
 import { install as background } from "./background";
 import { install as branch } from "./branch";
+import { install as changeComments } from "./change-comments";
 import { install as commit } from "./commit";
 import { install as contextPanel } from "./context-panel";
 import { install as coreComposer } from "./core-composer";
@@ -100,6 +101,7 @@ const FEATURES: ((root: any) => void)[] = [
   auxStreams,
   background,
   branch,
+  changeComments,
   commit,
   contextPanel,
   coreComposer,

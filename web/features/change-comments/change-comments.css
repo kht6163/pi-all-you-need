@@ -1,0 +1,24 @@
+/* the line comments in the Changes tab (Stage 9.9g, D479; mockup d4 .cm): a row's count, a number cell that takes a
+   comment, a comment under its line ("Me · Edit · Delete"), the box, the stale and sent groups after the diff */
+.cc-count{ flex:none; font-size:var(--fs-xs); color:var(--fg-subtle); white-space:nowrap; padding-right:var(--s-2); }
+.cc-cell{ cursor:pointer; }
+.cc-cell:hover, .cc-cell:focus-visible{ color:var(--fg); background:var(--hover); outline:none; box-shadow:inset 0 0 0 1px var(--border-strong); }
+.cc-host{ padding:6px 16px 8px 88px; font-family:var(--font-sans); white-space:normal; }
+.cc-note, .cc-box{ font-family:var(--font-sans); font-size:var(--fs-md); line-height:1.55; background:var(--bg); border-radius:var(--r-md); padding:10px 12px; box-shadow:inset 0 0 0 1px var(--border); }
+[data-theme=dark] .cc-note, [data-theme=dark] .cc-box{ background:var(--ink-4); }
+.cc-note + .cc-note, .cc-note + .cc-box{ margin-top:6px; }
+.cc-note.sent{ opacity:.6; }
+.cc-who{ display:flex; align-items:center; gap:8px; color:var(--fg-subtle); font-size:var(--fs-sm); margin:0 0 3px; }
+.cc-acts{ margin-left:auto; display:flex; gap:10px; }
+.cc-act{ color:var(--fg-subtle); font-size:var(--fs-sm); padding:0; }
+.cc-act:hover, .cc-act:focus-visible{ color:var(--fg); text-decoration:underline; }
+.cc-words{ white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }
+.cc-quote{ display:block; margin:0 0 4px; font:var(--fs-sm)/1.5 var(--font-mono); color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
+.cc-input{ width:100%; min-height:64px; resize:vertical; font:inherit; color:var(--fg); background:transparent; border:0; outline:none; }
+.cc-box-acts{ display:flex; justify-content:flex-end; gap:var(--s-2); margin-top:var(--s-1); }
+.cc-after{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-2) 0; }
+.cc-head{ margin:0 0 var(--s-1); font-size:var(--fs-sm); font-weight:600; color:var(--fg-muted); }
+.cc-stale > .cc-note + .cc-note{ margin-top:6px; }
+.cc-sent > summary{ cursor:pointer; font-size:var(--fs-sm); color:var(--fg-muted); padding:var(--s-1) 0; }
+.cc-sent > .cc-note{ margin-bottom:6px; }
+.cc-msg.ok{ color:var(--fg-muted); }

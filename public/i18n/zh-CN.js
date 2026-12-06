@@ -491,6 +491,38 @@
     // ---- cache-keeper
     "ext.cache-keeper.title": "提示缓存保温",
     "ext.cache-keeper.desc": "运行等待工具调用（慢命令、子代理）时，在模型的提示缓存过期前（Anthropic：5 分钟），仅当刷新比重新写入便宜时刷新缓存。每次刷新都计入会话的用量和费用；达到 token 上限的会话不会收到刷新。运行结束、超过 30 分钟或提示不再与缓存一致时停止。服务器设置 PIAYN_CACHE_KEEPER=off 时，无论此处如何都关闭。",
+    // ---- change-comments
+    // the line comments on the Changes view's diff (Stage 9.9g, D479-D480): /api/sessions/:id/comments; the message "Send n comments" sends
+    "comments.add": "添加评论",
+    "comments.cancel": "取消",
+    "comments.me": "我",
+    "comments.edit": "编辑",
+    "comments.delete": "删除",
+    "comments.save": "保存",
+    "comments.box": "第 {line} 行的评论",
+    "comments.line": "评论第 {line} 行 (c)",
+    "comments.count": "{count, plural, other {# 条评论}}",
+    "comments.send": "{count, plural, other {发送 # 条评论}}",
+    "comments.sending": "正在发送…",
+    "comments.sentAt": "已发送 {time}",
+    "comments.showSent": "{count, plural, other {显示 # 条已发送的评论}}",
+    "comments.clearSent": "清除已发送",
+    "comments.moved": "已移动 · 原第 {line} 行",
+    "comments.stale": "{count, plural, other {# 条评论不在 diff 中}}",
+    "comments.noChange": "{count, plural, other {无变更文件的评论 # 条}}",
+    "comments.tooLong": "太长了",
+    "comments.sent": "{count, plural, other {已发送 # 条评论}}",
+    "comments.elsewhere": "已在别处更改 — 已重新读取评论",
+    "comments.failed": "评论：{error}",
+    "comments.msgHead": "{count, plural, other {对变更的 # 条评论(基于未提交的 diff):}}",
+    "comments.msgRemoved": "(删除的行，更改前的行号)",
+    "comments.msgGone": "(这一行已不在 diff 中)",
+    "comments.err.bad_comment": "无法接受该评论",
+    "comments.err.comment_gone": "该评论已不存在",
+    "comments.err.comment_masked": "其中有像是密钥的内容，因此未保存",
+    "comments.err.comment_sent": "已发送的评论无法编辑",
+    "comments.err.comments_full": "未发送的评论已达上限 {max} 条",
+    "comments.err.comment_stale": "已在别处更改",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "更改", // SHORT

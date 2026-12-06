@@ -490,6 +490,38 @@
     // ---- cache-keeper
     "ext.cache-keeper.title": "プロンプトキャッシュの維持",
     "ext.cache-keeper.desc": "実行がツール呼び出し（遅いコマンド、サブエージェント）を待つ間、モデルのプロンプトキャッシュが切れる直前（Anthropic: 5分）に、書き直すより安いときだけキャッシュを更新します。更新のたびにセッションの使用量と費用に数え、トークン上限に達したセッションには送りません。実行が終わったとき、30分たったとき、プロンプトがキャッシュと合わなくなったときに止まります。サーバーで PIAYN_CACHE_KEEPER=off なら、この設定にかかわらずオフです。",
+    // ---- change-comments
+    // the line comments on the Changes view's diff (Stage 9.9g, D479-D480): /api/sessions/:id/comments; the message "Send n comments" sends
+    "comments.add": "コメントする",
+    "comments.cancel": "キャンセル",
+    "comments.me": "自分",
+    "comments.edit": "編集",
+    "comments.delete": "削除",
+    "comments.save": "保存",
+    "comments.box": "{line}行目へのコメント",
+    "comments.line": "{line}行目にコメント (c)",
+    "comments.count": "{count, plural, other {コメント#件}}",
+    "comments.send": "{count, plural, other {コメント#件を送る}}",
+    "comments.sending": "送信中…",
+    "comments.sentAt": "送信 {time}",
+    "comments.showSent": "{count, plural, other {送ったコメント#件を表示}}",
+    "comments.clearSent": "送ったものを消す",
+    "comments.moved": "移動 · 元は{line}行目",
+    "comments.stale": "{count, plural, other {diffにないコメント#件}}",
+    "comments.noChange": "{count, plural, other {変更のないファイルのコメント#件}}",
+    "comments.tooLong": "長すぎます",
+    "comments.sent": "{count, plural, other {コメント#件を送りました}}",
+    "comments.elsewhere": "ほかで変更されました — コメントを読み直しました",
+    "comments.failed": "コメント: {error}",
+    "comments.msgHead": "{count, plural, other {変更へのコメント#件(コミットしていないdiff基準):}}",
+    "comments.msgRemoved": "(削除した行、変更前の番号)",
+    "comments.msgGone": "(この行はもうdiffにありません)",
+    "comments.err.bad_comment": "コメントを受け付けられません",
+    "comments.err.comment_gone": "そのコメントはもうありません",
+    "comments.err.comment_masked": "秘密の値のような文字があるため保存しませんでした",
+    "comments.err.comment_sent": "送ったコメントは編集できません",
+    "comments.err.comments_full": "送っていないコメントが上限の{max}件です",
+    "comments.err.comment_stale": "ほかで変更されました",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "変更", // SHORT

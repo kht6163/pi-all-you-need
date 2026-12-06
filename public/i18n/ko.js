@@ -513,6 +513,38 @@
     // ---- cache-keeper
     "ext.cache-keeper.title": "프롬프트 캐시 유지",
     "ext.cache-keeper.desc": "실행이 도구 호출(느린 명령, 서브에이전트)을 기다리는 동안, 모델의 프롬프트 캐시가 만료되기 직전에(Anthropic: 5분) 다시 쓰는 것보다 쌀 때만 캐시를 새로 고쳐요. 새로 고칠 때마다 세션의 사용량과 비용에 들어가고, 토큰 한도에 닿은 세션에는 보내지 않아요. 실행이 끝나거나, 30분이 지나거나, 프롬프트가 캐시와 더는 맞지 않으면 멈춰요. 서버에서 PIAYN_CACHE_KEEPER=off면 이 설정과 상관없이 꺼져요.",
+    // ---- change-comments
+    // the line comments on the Changes view's diff (Stage 9.9g, D479-D480): /api/sessions/:id/comments; the message "Send n comments" sends
+    "comments.add": "댓글 달기",
+    "comments.cancel": "취소",
+    "comments.me": "나",
+    "comments.edit": "고치기",
+    "comments.delete": "지우기",
+    "comments.save": "저장",
+    "comments.box": "{line}줄에 다는 댓글",
+    "comments.line": "{line}줄에 댓글 달기 (c)",
+    "comments.count": "{count, plural, other {댓글 #개}}",
+    "comments.send": "{count, plural, other {댓글 #개 보내기}}",
+    "comments.sending": "보내는 중…",
+    "comments.sentAt": "보냄 {time}",
+    "comments.showSent": "{count, plural, other {보낸 댓글 #개 보기}}",
+    "comments.clearSent": "보낸 것 지우기",
+    "comments.moved": "옮겨짐 · 전에 {line}줄",
+    "comments.stale": "{count, plural, other {diff에 없는 댓글 #개}}",
+    "comments.noChange": "{count, plural, other {변경이 없는 파일의 댓글 #개}}",
+    "comments.tooLong": "너무 길어요",
+    "comments.sent": "{count, plural, other {댓글 #개를 보냈어요}}",
+    "comments.elsewhere": "다른 곳에서 바뀌었어요 — 댓글을 다시 읽었어요",
+    "comments.failed": "댓글: {error}",
+    "comments.msgHead": "{count, plural, other {변경에 단 댓글 #개(커밋하지 않은 diff 기준):}}",
+    "comments.msgRemoved": "(지운 줄, 바꾸기 전 번호)",
+    "comments.msgGone": "(이 줄은 이제 diff에 없어요)",
+    "comments.err.bad_comment": "댓글을 받을 수 없어요",
+    "comments.err.comment_gone": "그 댓글은 이미 없어요",
+    "comments.err.comment_masked": "비밀 값처럼 보이는 글이 있어 저장하지 않았어요",
+    "comments.err.comment_sent": "보낸 댓글은 고칠 수 없어요",
+    "comments.err.comments_full": "안 보낸 댓글이 {max}개로 가득 찼어요",
+    "comments.err.comment_stale": "다른 곳에서 바뀌었어요",
     // ---- changes
     // the Changes view (Stage 2.5a): GET /api/sessions/:id/changes*, POST /changes/revert
     "changes.open": "변경 사항", // SHORT

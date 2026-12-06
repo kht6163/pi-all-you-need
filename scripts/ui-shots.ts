@@ -139,6 +139,18 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.key("Escape", "Escape", 27);
     await p.until(`!document.querySelector(".ch-panel") || !document.querySelector(".ch-panel").getClientRects().length`, "the Changes view closed", 5000);
   });
+  await step("comments", async () => { // (Stage 9.9g, D479; mockup d4) a file's diff with a line comment, the band's "Send 1 comment"
+    await p.eval(`document.getElementById("changes-btn").click()`);
+    await p.until(`!!document.querySelector("#ch-body .ch-row")`, "the Changes tab", 10000);
+    await p.eval(`document.querySelector("#ch-body .ch-row").click()`);
+    await p.until(`!!document.querySelector("#ch-body .no.cc-cell")`, "a diff taking comments", 10000);
+    await p.eval(`[...document.querySelectorAll("#ch-body .no.cc-cell")].pop().click()`);
+    await p.until(`!!document.querySelector(".cc-box textarea")`, "the box", 5000);
+    await p.eval(`(() => { ${setValue(".cc-box textarea", "비밀번호 확인 칸이 생기면 zod `refine`으로 두 칸을 같이 검사해 줘.")}; document.querySelector(".cc-box .cc-go").click(); })()`);
+    await p.until(`!!document.querySelector(".cc-note") && !!document.getElementById("cc-send")`, "the comment and the band", 5000);
+    await shoot(p, "comments", made);
+    await p.key("Escape", "Escape", 27);
+  });
   await step("settings", async () => {
     await p.eval(`document.getElementById("settings-btn").click()`);
     await p.until(`(() => { const s = document.querySelector(".st-panel"); return s && s.getClientRects().length && document.querySelector(".st-pane"); })()`, "Settings", 10000);
