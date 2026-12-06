@@ -8,3 +8,8 @@
 .ph-tab[aria-selected=true]{ background:var(--active); color:var(--fg); font-weight:500; }
 .ph-close{ margin-left:auto; }
 .aside-body{ flex:1; min-height:0; overflow-y:auto; }
+/* (Stage 9.9a, D464; mock d5) open on a desktop it sits beside the conversation: the main column (its top bar, log and
+   composer) ends before it; below 900 px it lies over the page */
+@media (min-width: 900px){
+  html:has(#aside:not([hidden])) .main{ margin-right:calc(min(var(--panel-w), calc(100vw - 16px)) + 8px); }
+}

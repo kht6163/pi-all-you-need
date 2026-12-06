@@ -4,14 +4,15 @@
 // stroke-dasharray is the % over pathLength 100 — no CSSOM width; past the background compaction the word "soon full",
 // past the blocking one "full", no amber) — and writes its flags: hidden with no session
 // or before its state, the level, the tooltip with the full numbers, aria-expanded while the context panel is open.
-// Its click (./index.ts) opens the panel. On the first screen: the panel itself is a lazy chunk (./panel.ts drawPanel).
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+// (Stage 9.9a, D464) Its click opens the session overview (web/features/overview), aria-expanded while that is open;
+// the overview's context row opens the panel. On the first screen: the panel itself is a lazy chunk (./panel.ts drawPanel).
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 
 /** The ring's word for a level (warn: soon full, high: full), none below. */
 const WORD: Record<string, string> = { warn: "meter.soon", high: "meter.full" };
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { cxp } from "./panel.ts";
+import { asideOpen, subscribeAside } from "../aside/aside.ts";
 import { meterView } from "../../lib/core-models.ts";
 
 
@@ -19,7 +20,7 @@ export function Meter(): ReactNode {
   const t = useT();
   const sid = useStore(stores().session, (s) => s.sid);
   const usage = useStore(stores().session, (s) => (s.sid && s.state ? s.state.usage : undefined));
-  const open = useStore(cxp, (s) => !!s.sid);
+  const open = useSyncExternalStore(subscribeAside, () => asideOpen() === "overview");
   const v = sid ? meterView(usage) : null;
   const tokens = useRef<HTMLSpanElement>(null), pct = v && v.pct !== null ? v.pct : 0;
   const level = v ? v.level : "", title = v ? `${v.title}\n${t("meter.clickDetail")}` : "";

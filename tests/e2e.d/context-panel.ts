@@ -1,9 +1,12 @@
-// Stage 3.9i (D171): the top-bar meter opens the context panel (public/app.d/context-panel.js) instead of the compaction
+// Stage 3.9i (D171): the context panel (since Stage 9.9a, D464: the top-bar ring opens the session overview, whose
+// context row's Details opens it) (public/app.d/context-panel.js) instead of the compaction
 // dialog: the total, the bar and its rows (a row opens to its parts), the biggest tool output (a click shows its card in
 // the log), Esc and Back close it, its Compact button opens the compaction dialog; at 390 px it is a bottom sheet over a
 // scrim (a click on the scrim closes it) with no sideways scroll. Runs on the fragment server with the stub model.
 import { expect } from "bun:test";
 import { freshSession, layers, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+
+const MORE = `document.getElementById("ov-context-more")`; // (Stage 9.9a, D464, Q8: the ring opens the overview, its Details the panel)
 
 const open = `(() => { const w = document.getElementById("cxp"); return !!w && !w.hidden; })()`;
 const loaded = `${open} && document.querySelector("#cxp-box .cxp-rows")`;
@@ -18,8 +21,9 @@ export default [
       await submit(page, "STUB_BASH:seq 1 4000");
       await page.until(`!document.getElementById("meter").hidden && document.querySelector("#col .tool") && !document.querySelector("#col .tool .st.spin, #status-dot.dot-busy")`, "the bash call done, the meter shown", 30000);
       await page.eval(`document.getElementById("meter").click()`);
+      await page.until(`!!${MORE} && document.getElementById("meter").getAttribute("aria-expanded") === "true"`, "the overview", 15000);
+      await page.eval(`(() => { const b = ${MORE}; b.focus(); b.click(); })()`);
       await page.until(loaded, "the panel with its rows", 15000);
-      expect(await page.eval(`document.getElementById("meter").getAttribute("aria-expanded")`)).toBe("true");
       expect(await page.eval(layers(1))).toBe(true);
       // the kinds there are (system prompt, tool definitions, messages, tool outputs), each a part of the bar
       const kinds = await page.eval<string[]>(`[...document.querySelectorAll("#cxp-box .cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))`);
@@ -38,18 +42,18 @@ export default [
       await page.eval(`document.querySelector("#cxp-box button.cxp-item").click()`);
       await page.until(`!${open} && document.querySelector("#log [data-cxp-hit]") && ${layers(0)}`, "the card marked, the panel closed");
       expect(await page.eval(`document.querySelector("#log [data-cxp-hit]").__item.name`)).toBe("bash");
-      // Esc closes it and gives the focus back to the meter
-      await page.eval(`document.getElementById("meter").click()`);
+      // Esc closes it and gives the focus back to the overview's Details (Stage 9.9a, D464, Q8)
+      await page.eval(`(() => { const b = ${MORE}; b.focus(); b.click(); })()`);
       await page.until(loaded, "the panel again");
       await page.key("Escape", "Escape", 27);
-      await page.until(`!${open} && document.activeElement === document.getElementById("meter") && ${layers(0)}`, "closed by Esc");
+      await page.until(`!${open} && document.activeElement === ${MORE} && ${layers(0)}`, "closed by Esc, the focus back on Details");
       // Back closes it too
-      await page.eval(`document.getElementById("meter").click()`);
+      await page.eval(`(() => { const b = ${MORE}; b.focus(); b.click(); })()`);
       await page.until(`${loaded} && ${layers(1)}`, "the panel again");
       await page.eval(`history.back()`);
       await page.until(`!${open} && ${layers(0)}`, "closed by Back");
       // its Compact button: the compaction dialog (the panel closed under it)
-      await page.eval(`document.getElementById("meter").click()`);
+      await page.eval(`(() => { const b = ${MORE}; b.focus(); b.click(); })()`);
       await page.until(loaded, "the panel again");
       await page.eval(`document.querySelector('#cxp-box [data-act="compact"]').click()`);
       await page.until(`!document.getElementById("ctx-dialog").hidden && !${open}`, "the compaction dialog");
@@ -67,7 +71,9 @@ export default [
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the phone layout");
         await page.until(`!document.getElementById("meter").hidden`, "the meter");
-        await page.eval(`document.getElementById("meter").click()`);
+        await page.eval(`(() => { if (!document.getElementById("ov")) document.getElementById("meter").click(); })()`); // (open since the step before)
+        await page.until(`!!${MORE}`, "the overview");
+        await page.eval(`${MORE}.click()`);
         await page.until(loaded, "the sheet");
         const m = await page.eval<{ bottom: number; left: number; right: number; scrim: boolean; wide: boolean }>(`(() => {
           const r = document.getElementById("cxp-box").getBoundingClientRect();
@@ -78,6 +84,8 @@ export default [
         // a tap on the scrim above the sheet closes it
         await page.eval(`(() => { const s = document.querySelector(".cxp-scrim"); s.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true })); s.click(); })()`);
         await page.until(`!${open} && ${layers(0)}`, "closed by the scrim");
+        await page.eval(`document.getElementById("meter").click()`);
+        await page.until(`!document.getElementById("ov") && document.getElementById("aside").hidden`, "the ring closed the overview");
       } finally {
         await viewport(page, null);
       }

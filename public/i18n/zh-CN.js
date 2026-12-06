@@ -2190,6 +2190,43 @@
     "esc.hintQueue": "{count, plural, other {再按一次 Esc 停止（排队中的 # 条消息会被保留）}}",
     "setup.link": "去设置", // SHORT
 
+    // ---- overview
+    // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said
+    "overview.tab": "概览", // SHORT
+    "overview.now": "现在",
+    "overview.session": "此会话",
+    "overview.settings": "设置",
+    "overview.doing": "正在做", // SHORT
+    "overview.progress": "进度", // SHORT
+    "overview.goal": "目标", // SHORT
+    "overview.queue": "队列", // SHORT
+    "overview.queued": "{count} 条",
+    "overview.none": "无",
+    "overview.context": "上下文", // SHORT
+    "overview.compact": "摘要", // SHORT
+    "overview.more": "详情", // SHORT
+    "overview.cost": "用量", // SHORT
+    "overview.limits": "限额", // SHORT
+    "overview.changes": "更改", // SHORT
+    "overview.files": "{count} 个文件",
+    "overview.review": "查看更改", // SHORT
+    "overview.branch": "分支", // SHORT
+    "overview.switch": "切换", // SHORT
+    "overview.memory": "记忆", // SHORT
+    "overview.open": "打开", // SHORT
+    "overview.instructions": "指令",
+    "overview.instrOwn": "此会话专用",
+    "overview.instrProject": "项目的",
+    "overview.edit": "编辑", // SHORT
+    "overview.schedules": "自动运行",
+    "overview.scheduled": "已预约 {count} 条",
+    "overview.schedNone": "没有预约",
+    "overview.where": "运行位置", // SHORT
+    "overview.local": "这台电脑",
+    "overview.prWatch": "PR 监视",
+    "overview.off": "关闭", // SHORT
+    "overview.noSession": "没有打开的会话",
+
     // ---- peek
     // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
     "peek.openTitle": "在此预览该会话（Ctrl/⌘+点击：新标签页）",

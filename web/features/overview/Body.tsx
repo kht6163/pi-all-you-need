@@ -1,0 +1,92 @@
+// The overview's body (Stage 9.9a, D464; mock d5): three groups of rows, each a name, a value with an optional small
+// line under it and at most two text buttons that call the feature's own opener. Drawn from the stores the top bar's
+// pills read (the session, the top bar, schedules, memory, usage, PR watch, SSH, Changes' counts) — nothing fetched
+// here. A lazy chunk (./index.ts), its rules in overview.css (withCss).
+import type { ReactNode } from "react";
+import { useT } from "../../core/i18n.ts";
+import { stores, useStore } from "../../core/store.ts";
+import { meterView } from "../../lib/core-models.ts";
+import { progressOf, workChipOf } from "../../lib/progress.ts";
+import { compactDialog, editInstructions } from "../ctx/flows.ts";
+import { openCtxPanel } from "../ctx/panel.ts";
+import { chip as schedChip, openSchedules } from "../schedules/store.ts";
+import { currentProjectId, memUi, openMemory } from "../memory/calls.ts";
+import { cur as prwCur, openPrWatch, prw } from "../pr-watch/store.ts";
+import { openSpendDialog } from "../spend/dialog.ts";
+import { currentHost, openSshHost, sshUi } from "../ssh/model.ts";
+import { openBranchPicker, pickable } from "../branch/store.ts";
+import { changes, openChanges } from "../changes/store.ts";
+
+type Act = { id: string; label: string; run: () => void };
+
+/** One row: its name, its value (and a small line), its buttons. `id`: the row's #ov-<id>, a button's #ov-<id>-<act>. */
+function Row({ id, name, value, sub, acts }: { id: string; name: string; value: ReactNode; sub?: string; acts?: Act[] }): ReactNode {
+  return (
+    <div className="ov-kv" id={`ov-${id}`}>
+      <span className="ov-k">{name}</span>
+      <span className="ov-v">{value}{sub ? <small>{sub}</small> : null}</span>
+      {acts && acts.length ? <span className="ov-acts">{acts.map((a) => (
+        <button key={a.id} id={`ov-${id}-${a.id}`} type="button" className="btn btn-sm ov-a" onClick={a.run}>{a.label}</button>
+      ))}</span> : null}
+    </div>
+  );
+}
+
+function Group({ id, head, children }: { id: string; head: string; children: ReactNode }): ReactNode {
+  return <section className="ov-group" aria-labelledby={`ov-h-${id}`}><h4 id={`ov-h-${id}`} className="ov-h">{head}</h4>{children}</section>;
+}
+
+/** The PR watch row's words: "PR #7" (or "PR #7 +1"), "Off" with none. */
+function prWords(t: ReturnType<typeof useT>, ws: { number: number }[]): string {
+  if (!ws.length) return t("overview.off");
+  return ws.length > 1 ? t("prw.chipMore", { number: ws[0]!.number, more: ws.length - 1 }) : t("prw.chip", { number: ws[0]!.number });
+}
+
+export default function OverviewBody(): ReactNode {
+  const t = useT();
+  const sid = useStore(stores().session, (s) => s.sid), state = useStore(stores().session, (s) => (s.sid ? s.state : null));
+  const queued = useStore(stores().session, (s) => s.queuedCount);
+  const status = useStore(stores().topbar, (s) => s.status), pill = useStore(stores().topbar, (s) => s.pill);
+  const sched = useStore(schedChip, (c) => c.list);
+  const mem = useStore(memUi, (s) => s.chip);
+  const ws = useStore(prw, (x) => x.ws);
+  useStore(sshUi, (s) => s.rev);
+  const changed = useStore(changes, (c) => (sid ? c.counts[sid] : undefined));
+  if (!sid) return <div className="ov"><p className="ov-none" id="ov-none">{t("overview.noSession")}</p></div>;
+  const p = progressOf(state), w = workChipOf(state);
+  const v = meterView(state ? state.usage : undefined);
+  const host = currentHost();
+  const prws = prwCur() ? ws : [];
+  return (
+    <div className="ov" id="ov">
+      <Group id="now" head={t("overview.now")}>
+        <Row id="doing" name={t("overview.doing")} value={t(status.key)} />
+        {p ? <Row id="progress" name={t("overview.progress")} value={t("progress.chip", { done: p.done, total: p.total })}
+          sub={p.now ? t(p.nowBlocked ? "progress.blockedNow" : "progress.now", { step: p.now }) : t("progress.allDone")} /> : null}
+        {w && (w.goal || w.end) ? <Row id="goal" name={t("overview.goal")} value={w.goal ? <code>{w.goal.command}</code> : t(w.end?.event === "met" ? "progress.goalMet" : "progress.goalGaveUp")}
+          sub={w.goal ? t(w.goal.checking ? "progress.goalChecking" : "progress.goalState", { tries: w.goal.tries, max: w.goal.max }) : undefined} /> : null}
+        <Row id="queue" name={t("overview.queue")} value={queued ? t("overview.queued", { count: queued }) : t("overview.none")} />
+      </Group>
+      <Group id="session" head={t("overview.session")}>
+        <Row id="context" name={t("overview.context")} value={v && v.pct !== null ? v.pctText : t("overview.none")} sub={v && v.level ? t(v.level === "high" ? "meter.full" : "meter.soon") : undefined}
+          acts={[{ id: "compact", label: t("overview.compact"), run: () => compactDialog(sid) }, { id: "more", label: t("overview.more"), run: () => openCtxPanel(sid) }]} />
+        <Row id="cost" name={t("overview.cost")} value={v ? v.text : t("overview.none")} acts={[{ id: "limits", label: t("overview.limits"), run: () => openSpendDialog(sid) }]} />
+        <Row id="changes" name={t("overview.changes")} value={typeof changed === "number" ? t("overview.files", { count: changed }) : t("overview.none")}
+          acts={[{ id: "review", label: t("overview.review"), run: () => openChanges(sid) }]} />
+        <Row id="branch" name={t("overview.branch")} value={pill ? pill.text : t("overview.none")} sub={pill ? pill.title : undefined}
+          acts={pill && pickable() ? [{ id: "switch", label: t("overview.switch"), run: () => openBranchPicker() }] : undefined} />
+      </Group>
+      <Group id="settings" head={t("overview.settings")}>
+        <Row id="memory" name={t("overview.memory")} value={mem ? t("mem.chip", { count: mem.pending }) : t("overview.none")}
+          acts={[{ id: "open", label: t("overview.open"), run: () => openMemory(mem ? mem.projectId : currentProjectId()) }]} />
+        <Row id="instructions" name={t("overview.instructions")} value={state && state.instructions ? t("overview.instrOwn") : t("overview.instrProject")}
+          acts={[{ id: "edit", label: t("overview.edit"), run: () => { void editInstructions(sid); } }]} />
+        <Row id="schedules" name={t("overview.schedules")} value={sched.length ? t("overview.scheduled", { count: sched.length }) : t("overview.schedNone")}
+          acts={[{ id: "open", label: t("overview.open"), run: () => { void openSchedules(sid); } }]} />
+        <Row id="where" name={t("overview.where")} value={host ? host.name : t("overview.local")}
+          acts={host ? [{ id: "open", label: t("overview.open"), run: () => openSshHost(host.id) }] : undefined} />
+        <Row id="prw" name={t("overview.prWatch")} value={prWords(t, prws)} acts={[{ id: "open", label: t("overview.open"), run: () => openPrWatch() }]} />
+      </Group>
+    </div>
+  );
+}

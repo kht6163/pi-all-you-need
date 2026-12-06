@@ -4,6 +4,7 @@
 .meter{ display:inline-flex; align-items:center; gap:var(--s-2); font:12px/1 var(--font-mono); color:var(--fg-muted); white-space:nowrap; flex:none; padding:4px 6px; margin:0 -6px; border-radius:var(--r-sm); cursor:pointer; }
 .meter[hidden]{ display:none; }
 .meter:hover, .meter:focus-visible{ background:var(--hover); color:var(--fg); }
+.meter[aria-expanded=true]{ background:var(--active); color:var(--fg); } /* (Stage 9.9a) the overview it opened shows (mock d5) */
 .meter-ctx{ display:inline-flex; align-items:center; gap:6px; }
 .meter-ring{ width:14px; height:14px; flex:none; display:block; }
 .meter-track{ fill:none; stroke:var(--border-strong); stroke-width:2.5; }

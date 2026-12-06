@@ -2212,6 +2212,43 @@
     "esc.hintQueue": "{count, plural, other {Esc를 한 번 더 누르면 정지 (대기 중인 메시지 #개는 보류돼요)}}",
     "setup.link": "설정하기", // SHORT
 
+    // ---- overview
+    // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said
+    "overview.tab": "개요", // SHORT
+    "overview.now": "지금",
+    "overview.session": "이 세션",
+    "overview.settings": "설정",
+    "overview.doing": "하는 일", // SHORT
+    "overview.progress": "진행", // SHORT
+    "overview.goal": "목표", // SHORT
+    "overview.queue": "대기열", // SHORT
+    "overview.queued": "{count}개",
+    "overview.none": "없음",
+    "overview.context": "컨텍스트", // SHORT
+    "overview.compact": "요약하기", // SHORT
+    "overview.more": "자세히", // SHORT
+    "overview.cost": "사용량", // SHORT
+    "overview.limits": "한도", // SHORT
+    "overview.changes": "변경", // SHORT
+    "overview.files": "파일 {count}개",
+    "overview.review": "변경 검토", // SHORT
+    "overview.branch": "브랜치", // SHORT
+    "overview.switch": "바꾸기", // SHORT
+    "overview.memory": "메모리", // SHORT
+    "overview.open": "열기", // SHORT
+    "overview.instructions": "지시사항",
+    "overview.instrOwn": "이 세션에 따로 있음",
+    "overview.instrProject": "프로젝트 것",
+    "overview.edit": "고치기", // SHORT
+    "overview.schedules": "자동 실행",
+    "overview.scheduled": "예약 {count}개",
+    "overview.schedNone": "예약이 없어요",
+    "overview.where": "실행 위치", // SHORT
+    "overview.local": "이 컴퓨터",
+    "overview.prWatch": "PR 보기",
+    "overview.off": "꺼짐", // SHORT
+    "overview.noSession": "열린 세션이 없어요",
+
     // ---- peek
     // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
     "peek.openTitle": "여기서 그 세션 미리보기 (Ctrl/⌘+클릭: 새 탭)",

@@ -43,8 +43,8 @@ if (typeof document !== "undefined" && page.has("on")) {
   part("meter", Meter, { props: () => ({}) });
   part("ctx-dialog", drawnPart(ctxDialogDrawn), { props: () => ({}) });
   hostPart("app.end", { tag: "div", id: "cxp", className: "cxp-wrap", hidden: true }, drawnPart(ctxPanelDrawn), { order: 10, props: () => ({}) });
-  const meter = document.getElementById("meter");
-  if (meter) meter.onclick = () => { const id = current(); if (id) openCtxPanel(id); };
+  // (Stage 9.9a, D464) the meter's click opens the session overview (web/features/overview), whose context row's
+  // "Details" opens the panel (Q8)
   // the instructions chip (the session's own instructions are set): shown from the live state, opens the editor
   const chip = document.getElementById("instr-chip");
   if (chip) {

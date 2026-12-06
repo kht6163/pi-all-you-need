@@ -97,6 +97,14 @@ async function scenes(p: Page, base: string, made: string[]): Promise<void> {
     await p.eval(`(() => { ${setValue("#text", "다음 질문 초안")} })()`);
     await shoot(p, "session", made);
   });
+  await step("overview", async () => { // (Stage 9.9a, D464) the ring opens the right panel's Overview tab
+    await p.until(`!document.getElementById("meter").hidden`, "the ring", 10000);
+    await p.eval(`document.getElementById("meter").click()`);
+    await p.until(`!!document.getElementById("ov")`, "the overview", 10000);
+    await shoot(p, "overview", made);
+    await p.eval(`document.getElementById("meter").click()`);
+    await p.until(`document.getElementById("aside").hidden`, "the overview closed", 5000);
+  });
   await step("menu", async () => {
     await p.eval(`document.querySelector("#sessions .s-row.active .s-more").click()`);
     await p.until(`[...document.querySelectorAll(".menu")].some((m) => !m.hidden && m.getClientRects().length)`, "a menu open", 5000);

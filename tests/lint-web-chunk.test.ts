@@ -12,7 +12,7 @@ import { ROOT } from "./helpers/env.ts";
 /** "<file>:<line>" of an import() that may skip chunk(), and why (none now). */
 const ALLOWED: Record<string, string> = {};
 /** Functions that call chunk() on what the function given to them returns. */
-const LOADERS = new Set(["lazyPart", "settingsPane"]);
+const LOADERS = new Set(["lazyPart", "settingsPane", "asideTab"]); // (asideTab: Stage 9.9a, web/features/aside/aside.ts calls chunk(load()))
 
 const files: string[] = [];
 const walk = (d: string): void => { for (const f of readdirSync(d).sort()) { const p = join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.tsx?$/.test(f)) files.push(p); } };

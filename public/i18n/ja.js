@@ -2189,6 +2189,43 @@
     "esc.hintQueue": "{count, plural, other {もう一度 Esc で停止(待機中のメッセージ#件は保留されます)}}",
     "setup.link": "設定する", // SHORT
 
+    // ---- overview
+    // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said
+    "overview.tab": "概要", // SHORT
+    "overview.now": "いま",
+    "overview.session": "このセッション",
+    "overview.settings": "設定",
+    "overview.doing": "作業", // SHORT
+    "overview.progress": "進み具合", // SHORT
+    "overview.goal": "目標", // SHORT
+    "overview.queue": "キュー", // SHORT
+    "overview.queued": "{count} 件",
+    "overview.none": "なし",
+    "overview.context": "コンテキスト", // SHORT
+    "overview.compact": "要約", // SHORT
+    "overview.more": "詳細", // SHORT
+    "overview.cost": "使用量", // SHORT
+    "overview.limits": "上限", // SHORT
+    "overview.changes": "変更", // SHORT
+    "overview.files": "ファイル {count} 個",
+    "overview.review": "変更を確認", // SHORT
+    "overview.branch": "ブランチ", // SHORT
+    "overview.switch": "切り替え", // SHORT
+    "overview.memory": "メモリ", // SHORT
+    "overview.open": "開く", // SHORT
+    "overview.instructions": "指示",
+    "overview.instrOwn": "このセッション専用",
+    "overview.instrProject": "プロジェクトのもの",
+    "overview.edit": "編集", // SHORT
+    "overview.schedules": "自動実行",
+    "overview.scheduled": "予約 {count} 件",
+    "overview.schedNone": "予約はありません",
+    "overview.where": "実行場所", // SHORT
+    "overview.local": "このコンピューター",
+    "overview.prWatch": "PR 監視",
+    "overview.off": "オフ", // SHORT
+    "overview.noSession": "開いているセッションはありません",
+
     // ---- peek
     // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
     "peek.openTitle": "ここでそのセッションをプレビュー (Ctrl/⌘+クリック: 新しいタブ)",

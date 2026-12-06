@@ -1,0 +1,113 @@
+// The session overview (Stage 9.9a, D464; design 9.8 §3c 9.9a, F4–F7, Q7, Q8, mock d5): the right panel's "Overview"
+// tab (web/features/overview) registered on #aside, the top bar's ring (#meter) opening and closing it, its body's three
+// groups (now, this session, settings) drawn from the stores the pills read, and its rows' buttons calling the features'
+// own openers — the context row's "Details" opens the context panel (Q8) with the focus back on it when that closes.
+// Chrome: tests/e2e.d/overview.ts, context-panel.ts.
+// Run: bun test tests/web-overview.test.tsx
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { setPage } from "../web/core/page-ref.ts";
+import { webEnv } from "./helpers/web.ts";
+
+const W = await webEnv();
+const { act, fireEvent } = W;
+const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+const $ = (id: string) => document.getElementById(id)!;
+
+const page = { occasions: [] as string[], layers: [] as string[] };
+const App = (globalThis as any).PiaynLib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu", "launcher"]);
+setPage({
+  on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), overlay: () => {}, closeOverlays: (o: string) => { page.occasions.push(o); },
+  backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: () => false },
+  currentSession: () => "1", currentProjectId: () => "p1", lastState: () => null, branchPickable: () => true,
+  notice: () => {}, syncInert: () => {}, focusBack: (n: HTMLElement | null) => n?.focus(),
+});
+afterAll(() => { setPage(null); });
+
+const { stores, setStores } = await import("../web/core/store.ts");
+const S0 = stores(); // (the page's stores the parts subscribed to; webEnv makes fresh ones after each test)
+beforeEach(() => { setStores(S0); });
+const { asideOpen, closeAside, tabs } = await import("../web/features/aside/aside.ts");
+const { cxp, closeCtxPanel } = await import("../web/features/ctx/panel.ts");
+const { changes } = await import("../web/features/changes/store.ts");
+const { chip: schedChip } = await import("../web/features/schedules/store.ts");
+const { memUi } = await import("../web/features/memory/calls.ts");
+document.body.innerHTML = `<div id="app"><header><button id="meter" class="meter" type="button" aria-expanded="false" hidden></button></header>
+  <div id="aside" class="aside" hidden></div><div id="cxp" hidden><div id="cxp-box" tabindex="-1"></div></div></div>`;
+await act(async () => { await import("../web/features/aside/index.ts"); await import("../web/features/overview/index.ts"); });
+await W.partsKept("aside", $("aside"));
+await act(async () => { await import("../web/features/ctx/index.ts"); });
+await W.partsKept("meter", $("meter"));
+
+const USAGE = { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, cost: 0.42, context: 76_000, contextWindow: 200_000, compactAt: 180_000, compactBackgroundAt: 150_000 };
+async function session(state: Record<string, unknown>, extra: Record<string, unknown> = {}) {
+  await act(async () => { stores().session.setState({ sid: "1", state: { items: [], ...state }, ...extra } as never); });
+}
+const click = (n: Element) => act(async () => { fireEvent.click(n); });
+const texts = (sel: string) => [...document.querySelectorAll(sel)].map((n) => n.textContent);
+
+describe("the overview tab (Stage 9.9a, D464)", () => {
+  test("registered on #aside as \"overview\"; the ring opens it on its tab (aria-expanded) and closes it again", async () => {
+    expect(tabs.map((x) => x.name)).toContain("overview");
+    await session({ usage: USAGE });
+    expect($("meter").hidden).toBe(false);
+    await click($("meter"));
+    await W.waitFor(() => expect(document.getElementById("ov")).not.toBeNull());
+    expect([asideOpen(), $("aside").hidden, $("meter").getAttribute("aria-expanded"), $("aside-tab-overview").textContent, $("aside-tab-overview").getAttribute("aria-selected")])
+      .toEqual(["overview", false, "true", tt("overview.tab"), "true"]);
+    await click($("meter"));
+    expect([asideOpen(), $("aside").hidden, $("meter").getAttribute("aria-expanded")]).toEqual([null, true, "false"]);
+  });
+
+  test("its body: now, this session, settings — the rows say what the pills said", async () => {
+    await session({ usage: USAGE, progress: { done: 3, total: 7, now: "write the tests", steps: [] }, instructions: "be brief" }, { queuedCount: 2 });
+    await act(async () => {
+      schedChip.setState({ list: [{ id: "a", at: Date.now() + 60_000 } as never, { id: "b", paused: true } as never] });
+      memUi.setState({ chip: { projectId: "p1", pending: 1 } } as never);
+      changes.setState({ counts: { 1: 3 } });
+      stores().topbar.setState({ pill: { text: "piayn/4", title: "a worktree", detached: false, preparing: false } });
+    });
+    await click($("meter"));
+    await W.waitFor(() => expect(document.getElementById("ov")).not.toBeNull());
+    expect(texts(".ov-h")).toEqual([tt("overview.now"), tt("overview.session"), tt("overview.settings")]);
+    expect([...document.querySelectorAll(".ov-kv")].map((n) => n.id)).toEqual(["ov-doing", "ov-progress", "ov-queue", "ov-context", "ov-cost", "ov-changes", "ov-branch",
+      "ov-memory", "ov-instructions", "ov-schedules", "ov-where", "ov-prw"]);
+    const v = (id: string) => $(`ov-${id}`).querySelector(".ov-v")!.firstChild!.textContent;
+    const view = (globalThis as any).PiaynLib.meterView(USAGE);
+    expect([v("progress"), v("queue"), v("context"), v("cost"), v("changes"), v("branch"), v("memory"), v("instructions"), v("schedules"), v("where"), v("prw")]).toEqual([
+      tt("progress.chip", { done: 3, total: 7 }), tt("overview.queued", { count: 2 }), view.pctText, view.text, tt("overview.files", { count: 3 }), "piayn/4",
+      tt("mem.chip", { count: 1 }), tt("overview.instrOwn"), tt("overview.scheduled", { count: 2 }), tt("overview.local"), tt("overview.off")]);
+    expect(texts("#ov-context .ov-a")).toEqual([tt("overview.compact"), tt("overview.more")]);
+    await act(async () => { closeAside(); });
+  });
+
+  test("Q8: the context row's Details opens the context panel; closed, the focus comes back to it", async () => {
+    await session({ usage: USAGE });
+    await click($("meter"));
+    await W.waitFor(() => expect(document.getElementById("ov-context-more")).not.toBeNull());
+    const more = $("ov-context-more");
+    more.focus();
+    await click(more);
+    expect([cxp.getState().sid, page.occasions.at(-1), page.layers]).toEqual(["1", "open:overlay", ["cxp"]]);
+    await act(async () => { closeCtxPanel(true); });
+    expect([cxp.getState().sid, document.activeElement === more]).toEqual([null, true]);
+    await act(async () => { closeAside(); });
+  });
+
+  test("the changes row's Review opens Changes on this session", async () => {
+    await session({ usage: USAGE });
+    await click($("meter"));
+    await W.waitFor(() => expect(document.getElementById("ov-changes-review")).not.toBeNull());
+    W.fakeApi({ "/api/sessions/1/changes": { git: true, files: [], piOnly: [] } });
+    await click($("ov-changes-review"));
+    expect([changes.getState().open, changes.getState().sid]).toEqual([true, "1"]);
+    await act(async () => { changes.setState({ open: false }); closeAside(); });
+  });
+
+  test("no session: one line, no rows", async () => {
+    await act(async () => { stores().session.setState({ sid: null, state: null } as never); });
+    await act(async () => { (await import("../web/features/aside/aside.ts")).openAside("overview"); });
+    await W.waitFor(() => expect(document.getElementById("ov-none")).not.toBeNull());
+    expect([$("ov-none").textContent, document.querySelectorAll(".ov-kv").length]).toEqual([tt("overview.noSession"), 0]);
+    await act(async () => { closeAside(); });
+  });
+});

@@ -75,6 +75,8 @@ const click = (n: Element) => within(() => fireEvent.click(n));
 const key = (n: Element, k: string, o: Record<string, unknown> = {}) => within(() => fireEvent.keyDown(n, { key: k, ...o }));
 const type = (v: string) => within(() => { $("cx-text").value = v; fireEvent.input($("cx-text")); });
 const shown = () => !$("ctx-dialog").hidden;
+/** (Stage 9.9a, D464) The panel opened (again: closed) as the overview's Details does: from a focused button. */
+const openP = () => within(() => { $("opener").focus(); P.openCtxPanel("1"); });
 const session = (p: Record<string, unknown>) => act(() => { stores().session.setState(p as any); });
 const USAGE = { input: 1200, output: 56, cacheRead: 0, cacheWrite: 0, context: 104_300, contextWindow: 200_000, compactAt: 170_000, compactBackgroundAt: 140_000 };
 const B = {
@@ -263,12 +265,12 @@ describe("web/features/ctx", () => {
     expect($("meter").hidden).toBe(true);
   });
 
-  test("the panel: the meter opens it (again: closes it); its rows open their parts with the focus kept; Esc, outside, a failed read", async () => {
+  test("the panel: opened from a button (Stage 9.9a: the overview's Details; again: closes it, the focus back there); its rows open their parts with the focus kept; Esc, outside, a failed read", async () => {
     let gate: (v: unknown) => void = () => {};
     page.answers["/api/sessions/1/context"] = () => new Promise((r) => { gate = r; });
     await session({ state: { items: [], usage: USAGE } });
-    await click($("meter"));
-    expect([$("cxp").hidden, $("meter").getAttribute("aria-expanded"), page.occasions, page.layers, document.activeElement === $("cxp-box"), page.gets]).toEqual([false, "true", ["open:overlay"], ["cxp"], true, ["/api/sessions/1/context"]]);
+    await openP();
+    expect([$("cxp").hidden, page.occasions, page.layers, document.activeElement === $("cxp-box"), page.gets]).toEqual([false, ["open:overlay"], ["cxp"], true, ["/api/sessions/1/context"]]);
     expect($("cxp-box").querySelector(".cxp-msg")!.textContent).toBe(tt("cxp.loading"));
     await within(() => gate(B));
     expect([...$("cxp-box").querySelectorAll(".cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))).toEqual(["system", "tools", "messages", "results"]);
@@ -282,18 +284,18 @@ describe("web/features/ctx", () => {
     await key(row, "Escape", { isComposing: true });
     expect($("cxp").hidden).toBe(false);
     await key(row, "Escape");
-    expect([$("cxp").hidden, $("meter").getAttribute("aria-expanded"), page.layers, document.activeElement === $("meter")]).toEqual([true, "false", [], true]);
+    expect([$("cxp").hidden, page.layers, document.activeElement === $("opener")]).toEqual([true, [], true]);
     // a second click closes it; a pointer down outside closes it
     page.answers["/api/sessions/1/context"] = Object.assign(new Error("gone"), { code: "not_found" });
-    await click($("meter"));
+    await openP();
     expect($("cxp-box").querySelector(".cxp-error")!.textContent).toBe(tt("cxp.failed", { error: g.PiaynLib.requestErrorText("not_found", "gone") }));
-    await click($("meter"));
-    expect([$("cxp").hidden, document.activeElement === $("meter")]).toEqual([true, true]);
-    await click($("meter"));
+    await openP();
+    expect([$("cxp").hidden, document.activeElement === $("opener")]).toEqual([true, true]);
+    await openP();
     await within(() => fireEvent.pointerDown($("elsewhere")));
     expect($("cxp").hidden).toBe(true);
     // a session opened or closed closes it
-    await click($("meter"));
+    await openP();
     await within(() => App.emit("sessionOpen", "2"));
     expect($("cxp").hidden).toBe(true);
   });
@@ -302,7 +304,7 @@ describe("web/features/ctx", () => {
     page.answers["/api/sessions/1/context"] = B;
     await session({ state: { items: [], usage: USAGE } });
     for (const [act, title] of [["compact", tt("ctx.compactTitle", { title: "S1" })], ["reset", tt("ctx.resetTitle", { title: "S1" })]] as const) {
-      await click($("meter"));
+      await openP();
       await click($("cxp-box").querySelector(`[data-act="${act}"]`)!);
       expect([$("cxp").hidden, shown(), $("cx-title").textContent]).toEqual([true, true, title]);
       await within(() => D.closeCtxDialog());
@@ -314,7 +316,7 @@ describe("web/features/ctx", () => {
     card.innerHTML = "<summary>bash</summary>";
     (card as any).scrollIntoView = () => {};
     $("log").append(card);
-    await click($("meter"));
+    await openP();
     await click($("cxp-box").querySelector("button.cxp-item")!);
     expect([$("cxp").hidden, card.dataset.cxpHit, card.open, page.revealed, page.unfolded, page.landed, document.activeElement === card.querySelector("summary")]).toEqual([true, "1", true, [14], 1, 1, true]);
     // not in the log (and no earlier history to load): said

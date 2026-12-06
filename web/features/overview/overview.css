@@ -1,0 +1,12 @@
+/* (Stage 9.9a, D464) the session overview (web/features/overview/Body.tsx; mock d5 .ov / .kv): groups of rows on the
+   right panel's opaque layer — a name, a value with a small line, text buttons; a hairline between rows */
+.ov{ padding:var(--s-1) var(--s-4) var(--s-4); }
+.ov-h{ margin:18px 0 4px; font-size:var(--fs-sm); font-weight:500; color:var(--fg-subtle); }
+.ov-kv{ display:flex; align-items:baseline; gap:10px; min-height:32px; padding:6px 0; box-shadow:inset 0 -1px 0 var(--border); font-size:var(--fs-md); }
+.ov-group .ov-kv:last-child{ box-shadow:none; }
+.ov-k{ width:78px; flex:none; color:var(--fg-muted); }
+.ov-v{ flex:1; min-width:0; overflow-wrap:anywhere; }
+.ov-v small{ display:block; margin-top:2px; color:var(--fg-subtle); font-size:var(--fs-sm); }
+.ov-acts{ display:flex; gap:2px; flex:none; align-self:center; }
+.ov-a{ font-size:var(--fs-sm); }
+.ov-none{ margin:var(--s-4) 0; color:var(--fg-muted); }

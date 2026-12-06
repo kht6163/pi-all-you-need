@@ -2190,6 +2190,43 @@
     "esc.hintQueue": "{count, plural, one {Press Esc again to stop (the queued message is held for you to send)} other {Press Esc again to stop (the # queued messages are held for you to send)}}",
     "setup.link": "Set up", // SHORT
 
+    // ---- overview
+    // the right panel's Overview tab (Stage 9.9a, D464; web/features/overview): what the top bar's pills said
+    "overview.tab": "Overview", // SHORT
+    "overview.now": "Now",
+    "overview.session": "This session",
+    "overview.settings": "Settings",
+    "overview.doing": "Doing", // SHORT
+    "overview.progress": "Progress", // SHORT
+    "overview.goal": "Goal", // SHORT
+    "overview.queue": "Queue", // SHORT
+    "overview.queued": "{count} waiting",
+    "overview.none": "None",
+    "overview.context": "Context", // SHORT
+    "overview.compact": "Summarize", // SHORT
+    "overview.more": "Details", // SHORT
+    "overview.cost": "Usage", // SHORT
+    "overview.limits": "Limits", // SHORT
+    "overview.changes": "Changes", // SHORT
+    "overview.files": "{count, plural, =0 {No files} one {# file} other {# files}}",
+    "overview.review": "Review", // SHORT
+    "overview.branch": "Branch", // SHORT
+    "overview.switch": "Switch", // SHORT
+    "overview.memory": "Memory", // SHORT
+    "overview.open": "Open", // SHORT
+    "overview.instructions": "Instructions",
+    "overview.instrOwn": "This session's own",
+    "overview.instrProject": "The project's",
+    "overview.edit": "Edit", // SHORT
+    "overview.schedules": "Auto-run",
+    "overview.scheduled": "{count} scheduled",
+    "overview.schedNone": "Nothing scheduled",
+    "overview.where": "Runs on", // SHORT
+    "overview.local": "This computer",
+    "overview.prWatch": "PR watch",
+    "overview.off": "Off", // SHORT
+    "overview.noSession": "No session is open",
+
     // ---- peek
     // the preview of a linked session (Stage 5.8s, D320; app.d/peek.js): a subagent's, member's or node's Open shows it over the page
     "peek.openTitle": "Preview its session here (Ctrl/⌘+click: a new tab)",

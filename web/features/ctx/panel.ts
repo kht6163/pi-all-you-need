@@ -36,6 +36,8 @@ export type CxpState = {
 };
 export const cxp = createStore<CxpState>(() => ({ sid: null, data: null, error: "", loading: false, open: [], n: 0 }));
 let seq = 0, readAt: number | undefined, timer: ReturnType<typeof setTimeout> | 0 = 0, jumpSeq = 0;
+/** (Stage 9.9a, D464) What had the focus when it opened (the overview's "Details", Q8): the focus goes back there. */
+let opener: HTMLElement | null = null;
 
 function now(f: () => void): void {
   try { flushSync(f); } catch { f(); }
@@ -49,11 +51,13 @@ export function drawPanel(): Promise<void> {
   return (drawn ??= chunk(withCss("ctx", import("./Panel.tsx"))).then((m) => { now(() => ctxPanelDrawn.setState({ C: m.Panel })); }));
 }
 
-/** Opens the panel for session `sid` (open for it: closes it, the focus back on the meter). */
+/** Opens the panel for session `sid` (open for it: closes it, the focus back where it was — else on the meter). */
 export function openCtxPanel(sid: string | null | undefined): void {
   if (!sid) return;
   const was = cxp.getState().sid;
   if (was) { closeCtxPanel(true); if (was === sid) return; }
+  const a = typeof document !== "undefined" ? document.activeElement : null;
+  opener = a instanceof HTMLElement && a !== document.body ? a : null;
   page.closeOverlays("open:overlay");
   readAt = undefined;
   now(() => cxp.setState((s) => ({ sid, data: null, error: "", loading: true, open: [], n: s.n + 1 })));
@@ -65,7 +69,7 @@ export function openCtxPanel(sid: string | null | undefined): void {
   void loadCtx();
 }
 
-/** Closes it (closed: nothing); `refocus`: the meter gets the focus back. */
+/** Closes it (closed: nothing); `refocus`: what opened it (else the meter) gets the focus back. */
 export function closeCtxPanel(refocus = false): void {
   if (!cxp.getState().sid) return;
   if (timer) clearTimeout(timer);
@@ -75,14 +79,17 @@ export function closeCtxPanel(refocus = false): void {
   if (w) w.hidden = true;
   void page.backStack?.close("cxp");
   removeEventListener("pointerdown", outside, true);
-  const m = $("meter");
-  if (refocus && m && !m.hidden) m.focus({ preventScroll: true });
+  const m = $("meter"), o = opener;
+  opener = null;
+  if (!refocus) return;
+  if (o && o.isConnected && !o.closest("[hidden]")) o.focus({ preventScroll: true });
+  else if (m && !m.hidden) m.focus({ preventScroll: true });
 }
 
 function outside(e: Event): void {
   const box = $("cxp-box"), m = $("meter"), tg = e.target as Element | null;
-  // (the scrim's own click closes it on a phone; on a desktop the scrim is not shown)
-  if (box && tg && !box.contains(tg) && !(m && m.contains(tg)) && !(tg.closest && tg.closest(".cxp-scrim"))) closeCtxPanel(false);
+  // (the scrim's own click closes it on a phone; on a desktop the scrim is not shown; its opener's own click toggles it)
+  if (box && tg && !box.contains(tg) && !(m && m.contains(tg)) && !(opener && opener.contains(tg)) && !(tg.closest && tg.closest(".cxp-scrim"))) closeCtxPanel(false);
 }
 
 /** Reads the breakdown (the newest read wins; one for a closed or other session is dropped). */
