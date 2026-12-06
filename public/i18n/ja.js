@@ -1567,8 +1567,8 @@
     "home.failedLead": "実行が回答なしで終わりました。",
     "home.tokens": "{used} / {max} トークン",
     "home.viewLog": "ログを見る",
-    "home.compactRetry": "要約して再送信",
-    "home.retry": "再送信",
+    "home.compactRetry": "要約して続きを実行",
+    "home.retry": "続きを実行",
     "home.limited": "リクエスト上限で待機中",
     "home.retryNow": "今すぐ再試行",
     "home.step": "ステップ {done}/{total}",
@@ -2693,7 +2693,7 @@
     "prw.stopTitle": "PR #{number} の監視を止めますか?",
     "prw.stopBody": "エージェントには GitHub からこの PR の知らせが届かなくなります。",
     "prw.cancel": "キャンセル", // SHORT
-    "prw.pr": "PR #{number} · {repo}",
+    "prw.pr": "{repo} の PR #{number}",
     "prw.status.watching": "監視中",
     "prw.status.merged": "マージ済み: 監視は終わりました",
     "prw.status.closed": "クローズ: 監視は終わりました",
@@ -2705,7 +2705,7 @@
     "prw.checks.failed": "チェック失敗",
     "prw.checks.none": "チェックなし",
     "prw.checks.unknown": "まだ見ていません",
-    "prw.sent": "メッセージ {max} 件中 {sent} 件送信",
+    "prw.sent": "エージェントへの通知 {sent}/{max} 件",
     "prw.branch": "ブランチ {branch}",
     "prw.byAgent": "エージェントが開始しました",
     "prw.unchecked": "リポジトリ所有者のコメントだけが対象です: このマシンの gh アカウントはベースリポジトリにプッシュできません。",
@@ -3173,12 +3173,12 @@
     "resend.editTitle": "編集して再送信",
     "resend.editLead": "編集したメッセージは、元のメッセージの直前で分岐した新しいセッションに送られます。元のセッションはそのままです。",
     "resend.editSend": "新しいセッションで送信",
-    "resend.action": "再送信", // SHORT
+    "resend.action": "新しいセッションで再送信", // SHORT
     "resend.menu": "このメッセージを新しいセッションで再送信",
     "resend.same": "{model} で再送信",
     "resend.sameRetry": "{model} で再試行",
     "resend.other": "別のモデル…",
-    "resend.retry": "再試行", // SHORT
+    "resend.retry": "新しいセッションで再送信", // SHORT
     "resend.retryMenu": "この回答の前のメッセージを新しいセッションで再送信",
     "resend.failed": "再送信できませんでした: {error}",
     "resend.fallback": "{error}。ワークツリーなしで再送信しました。新しいセッションはプロジェクトフォルダで作業します。",
@@ -3197,8 +3197,8 @@
     "runfail.restart_limit": "実行が終わりました: 再起動で何度も中断されました。",
     "runfail.turn_limit": "実行がターン上限で止まりました。",
     "runfail.nothing_to_answer": "続けるものがありません: 最後のメッセージにはもう回答があります。",
-    "runfail.continue": "再送信", // SHORT
-    "runfail.compactRetry": "要約して再送信", // SHORT
+    "runfail.continue": "続きを実行", // SHORT
+    "runfail.compactRetry": "要約して続きを実行", // SHORT
     "runfail.continueHint": "新しいメッセージなしで、終わったところから実行し直します",
     "runfail.failed": "続けられませんでした: {error}",
     "err.not_continuable": "続ける失敗した実行がありません",

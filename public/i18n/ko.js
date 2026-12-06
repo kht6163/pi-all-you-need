@@ -1590,8 +1590,8 @@
     "home.failedLead": "실행이 답 없이 끝났어요.",
     "home.tokens": "{used} / {max} 토큰",
     "home.viewLog": "로그 보기",
-    "home.compactRetry": "요약하고 다시 보내기",
-    "home.retry": "다시 보내기",
+    "home.compactRetry": "요약하고 이어서 실행",
+    "home.retry": "이어서 실행",
     "home.limited": "요청 한도에 걸려 기다려요",
     "home.retryNow": "지금 다시",
     "home.step": "단계 {done}/{total}",
@@ -2716,7 +2716,7 @@
     "prw.stopTitle": "PR #{number} 감시를 멈출까요?",
     "prw.stopBody": "에이전트는 GitHub에서 이 PR 소식을 더는 듣지 않아요.",
     "prw.cancel": "취소", // SHORT
-    "prw.pr": "PR #{number} · {repo}",
+    "prw.pr": "{repo}의 PR #{number}",
     "prw.status.watching": "감시 중",
     "prw.status.merged": "머지됨: 감시가 끝났어요",
     "prw.status.closed": "닫힘: 감시가 끝났어요",
@@ -2728,7 +2728,7 @@
     "prw.checks.failed": "체크 실패",
     "prw.checks.none": "체크 없음",
     "prw.checks.unknown": "아직 보지 않았어요",
-    "prw.sent": "메시지 {max}개 중 {sent}개 보냄",
+    "prw.sent": "에이전트에게 알린 횟수 {sent}/{max}",
     "prw.branch": "브랜치 {branch}",
     "prw.byAgent": "에이전트가 시작했어요",
     "prw.unchecked": "저장소 소유자의 댓글만 반영해요: 이 컴퓨터의 gh 계정이 기준 저장소에 푸시할 수 없어요.",
@@ -3197,12 +3197,12 @@
     "resend.editTitle": "편집해서 다시 보내기",
     "resend.editLead": "편집한 메시지는 원래 메시지 바로 앞에서 갈라진 새 세션으로 가요. 원래 세션은 그대로예요.",
     "resend.editSend": "새 세션에서 보내기",
-    "resend.action": "다시 보내기", // SHORT
+    "resend.action": "새 세션에서 다시 보내기", // SHORT
     "resend.menu": "이 메시지를 새 세션에서 다시 보내기",
     "resend.same": "{model}(으)로 다시 보내기",
     "resend.sameRetry": "{model}(으)로 다시 시도",
     "resend.other": "다른 모델…",
-    "resend.retry": "다시 시도", // SHORT
+    "resend.retry": "새 세션에서 다시 보내기", // SHORT
     "resend.retryMenu": "이 답변 앞의 메시지를 새 세션에서 다시 보내기",
     "resend.failed": "다시 보내지 못했어요: {error}",
     "resend.fallback": "{error}. 워크트리 없이 다시 보냈어요. 새 세션은 프로젝트 폴더에서 작업해요.",
@@ -3221,8 +3221,8 @@
     "runfail.restart_limit": "실행이 끝났어요: 재시작으로 너무 여러 번 끊겼어요.",
     "runfail.turn_limit": "실행이 턴 한도에서 멈췄어요.",
     "runfail.nothing_to_answer": "이어 갈 것이 없어요: 마지막 메시지에 이미 답이 있어요.",
-    "runfail.continue": "다시 보내기", // SHORT
-    "runfail.compactRetry": "요약하고 다시 보내기", // SHORT
+    "runfail.continue": "이어서 실행", // SHORT
+    "runfail.compactRetry": "요약하고 이어서 실행", // SHORT
     "runfail.continueHint": "새 메시지 없이 끝난 곳부터 다시 실행해요",
     "runfail.failed": "계속하지 못했어요: {error}",
     "err.not_continuable": "이어 갈 실패한 실행이 없어요",
@@ -4020,7 +4020,7 @@
     "sa.reportStatus.stalled": "진행 없음",
     "sa.reportCut": "앞부분만 보여요. 나머지는 서브에이전트의 세션에 있어요",
     // Stage 4.7n (D226): the parent agent's message in a subagent's own session (app.d/subagents.js)
-    "sa.fromParent": "보낸 쪽: 상위 세션",
+    "sa.fromParent": "상위 세션에서",
     "sa.fromParentTitle": "이 서브에이전트가 일하는 세션 열기",
     "sa.msgCut": "앞부분만 보여요. 내보내기에 메시지 전체가 있어요",
     "sa.chip": "{count, plural, other {서브에이전트 #개}}",
@@ -4135,8 +4135,8 @@
     "team.parentGone": "팀원 “{name}”: 팀의 리더가 삭제됐어요",
     "team.peers": "다른 팀원",
     "team.more": "+{count}",
-    "team.from": "보낸 쪽: {name}",
-    "team.fromLead": "보낸 쪽: 리더",
+    "team.from": "{name}에게서",
+    "team.fromLead": "리더에게서",
     "team.to": "받는 쪽: {name}",
     // Stage 5.0h: the end of a member's run, told to its lead by itself
     "team.note.answer": "최종 답",

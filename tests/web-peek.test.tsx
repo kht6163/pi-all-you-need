@@ -197,6 +197,8 @@ describe("the preview (web/features/peek)", () => {
     expect([$("peek").hidden, rec.opened, rec.stack, app.inert, document.activeElement === $("peek-text"), $("peek").nextElementSibling]).toEqual([false, ["peek:16"], ["peek"], true, true, null]);
     expect([document.querySelector("#peek-title .peek-name")!.textContent, document.querySelector("#peek-title use")!.getAttribute("href"), $("peek-go").getAttribute("href"), $("peek-log").textContent, $("peek-state").hidden])
       .toEqual(["helper", "#i-users", "#16", T("peek.loading"), true]);
+    // (Stage 10.2c, FC peek) the head's Go to session is a text button beside × (no second box)
+    expect([$("peek-go").classList.contains("btn-outline"), $("peek-go").classList.contains("btn")]).toEqual([false, true]);
     // its state: the parent's brief (who sent it, Markdown in the child's folder), an answer, working
     await act(async () => { handlers().state({ busy: true, items: [{ type: "subagent-message", fromId: "4", text: "do a", at: 10 }, { type: "assistant", text: "done ![p](p.png)", at: 20 }] }, handle()); });
     expect([[...$("peek-log").children].map((n) => n.className), document.querySelector("#peek-log .tm-from")!.textContent, document.querySelector("#peek-log .tm-body")!.textContent, document.querySelector("#peek-log .pip-answer img")!.getAttribute("src")])

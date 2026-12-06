@@ -116,7 +116,7 @@ export default function Body() {
         {kid && kid.toolset === "read-only" ? <span className="chip sa-ro" title={t("sa.readOnlyTitle")}><Icon name="lock" /><span className="sa-ro-text">{t("sa.readOnly")}</span></span> : null}
         <span className="peek-state" id="peek-state" hidden={!word} data-busy={busy ? "1" : undefined}>{word}</span>
         <a
-          className="btn btn-outline btn-sm peek-go" id="peek-go" href={`#${s.id}`} title={t("peek.goTitle")}
+          className="btn btn-sm peek-go" id="peek-go" href={`#${s.id}`} title={t("peek.goTitle")}
           onClick={(e) => { if (plainClick(e.nativeEvent)) { e.preventDefault(); peekGo(s.id); } }} // (a new tab: the browser's)
         >
           <Icon name="external" /><span className="peek-go-text">{t("peek.go")}</span>

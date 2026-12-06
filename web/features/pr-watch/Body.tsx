@@ -4,7 +4,7 @@
 // in the row itself — a confirmation over the dialog would close it —, Dismiss for an ended one), then starting another
 // (a number, an address, or empty: the branch's PR) while the session has room, or why not (loading, failed, a
 // subagent's session, the switch off with a button to it, full). Every server string is text.
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useState } from "react";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { prwDo } from "./actions.ts";
@@ -52,6 +52,7 @@ function Row({ w, d }: { w: View; d: Dlg }) {
 /** Below the list: starting another (or why not). */
 function Start({ d, ws }: { d: Dlg; ws: View[] }) {
   const t = useT();
+  const [, typed] = useState(0); // (Stage 10.2c) Watch is filled once something is typed, an outline beside an empty field
   if (d.loading) return ws.length ? null : <p className="field-hint">{t("prw.loading")}</p>;
   if (d.failed) return ws.length ? null : <p className="field-hint">{t("prw.loadFailed")}</p>;
   if (d.refused) return <p className="prw-off">{requestErrorText(d.refused, "")}</p>;
@@ -62,8 +63,8 @@ function Start({ d, ws }: { d: Dlg; ws: View[] }) {
       {!ws.length ? <p className="field-hint prw-lede">{t("prw.lede", { max: d.maxSent, per: d.maxPerSession })}</p> : null}
       <label className="field-label" htmlFor="prw-pr">{t(ws.length ? "prw.another" : "prw.prLabel")}</label>
       <input className="input prw-input" id="prw-pr" type="text" maxLength={300} autoComplete="off" spellCheck={false} placeholder={t("prw.prPlaceholder")}
-        defaultValue={field.typed} disabled={d.busy} onInput={(e) => { field.typed = e.currentTarget.value; }} />
-      <div className="prw-actions"><Btn act="start" k="prw.start" cls="btn-primary" d={d} /></div>
+        defaultValue={field.typed} disabled={d.busy} onInput={(e) => { field.typed = e.currentTarget.value; typed((n) => n + 1); }} />
+      <div className="prw-actions"><Btn act="start" k="prw.start" cls={field.typed.trim() ? "btn-primary" : "btn-outline"} d={d} /></div>
     </>
   );
 }

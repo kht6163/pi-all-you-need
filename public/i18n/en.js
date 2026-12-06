@@ -1569,8 +1569,8 @@
     "home.failedLead": "The run ended without an answer.",
     "home.tokens": "{used} / {max} tokens",
     "home.viewLog": "View log",
-    "home.compactRetry": "Summarize and send again",
-    "home.retry": "Send again",
+    "home.compactRetry": "Summarize and continue",
+    "home.retry": "Continue the run",
     "home.limited": "Waiting out a request limit",
     "home.retryNow": "Retry now",
     "home.step": "Step {done}/{total}",
@@ -2695,7 +2695,7 @@
     "prw.stopTitle": "Stop watching PR #{number}?",
     "prw.stopBody": "The agent hears nothing more about it from GitHub.",
     "prw.cancel": "Cancel", // SHORT
-    "prw.pr": "PR #{number} · {repo}",
+    "prw.pr": "PR #{number} in {repo}",
     "prw.status.watching": "Watching",
     "prw.status.merged": "Merged: the watch ended",
     "prw.status.closed": "Closed: the watch ended",
@@ -2707,7 +2707,7 @@
     "prw.checks.failed": "Checks failed",
     "prw.checks.none": "No checks",
     "prw.checks.unknown": "Not looked at yet",
-    "prw.sent": "{sent} of {max} messages sent",
+    "prw.sent": "Messages to the agent: {sent} of {max}",
     "prw.branch": "Branch {branch}",
     "prw.byAgent": "Started by the agent",
     "prw.unchecked": "Only the repository owner's comments count: this machine's gh account cannot push to the base repository.",
@@ -3176,12 +3176,12 @@
     "resend.editTitle": "Edit and send again",
     "resend.editLead": "The edited message goes to a new session that forks just before the original. The original stays as it is.",
     "resend.editSend": "Send in a new session",
-    "resend.action": "Resend", // SHORT
+    "resend.action": "Resend in a new session", // SHORT
     "resend.menu": "Send this message again in a new session",
     "resend.same": "Resend with {model}",
     "resend.sameRetry": "Retry with {model}",
     "resend.other": "Another model…",
-    "resend.retry": "Retry", // SHORT
+    "resend.retry": "Resend in a new session", // SHORT
     "resend.retryMenu": "Send the message before this answer again in a new session",
     "resend.failed": "Could not send it again: {error}",
     "resend.fallback": "{error}. Sent again without a worktree; the new session works in the project folder.",
@@ -3200,8 +3200,8 @@
     "runfail.restart_limit": "The run ended: restarts cut it off too many times.",
     "runfail.turn_limit": "The run stopped at its turn limit.",
     "runfail.nothing_to_answer": "Nothing to continue: the last message already has its answer.",
-    "runfail.continue": "Send again", // SHORT
-    "runfail.compactRetry": "Summarize and send again", // SHORT
+    "runfail.continue": "Continue the run", // SHORT
+    "runfail.compactRetry": "Summarize and continue", // SHORT
     "runfail.continueHint": "Run again from where it ended, without a new message",
     "runfail.failed": "Could not continue: {error}",
     "err.not_continuable": "There is no failed run to continue",

@@ -140,8 +140,12 @@ describe("Stage 8.3g: PR watch (React)", () => {
     expect([calls.at(-1)!.method, calls.at(-1)!.path, $("prw-msg").hidden, document.querySelectorAll("#prw-body .prw-row").length]).toEqual(["DELETE", "/api/sessions/s1/watch/1", false, 1]);
     // the field: Enter starts it; the field empty again, ready for another
     const f = $("prw-pr") as HTMLInputElement;
+    // (Stage 10.2c, FC pr-watch) beside an empty field Watch is an outline; something typed: the filled one
+    const look = () => [btn("start")!.classList.contains("btn-primary"), btn("start")!.classList.contains("btn-outline")];
+    expect(look()).toEqual([false, true]);
     f.value = "12";
-    fireEvent.input(f);
+    await act(async () => { fireEvent.input(f); });
+    expect(look()).toEqual([true, false]);
     await act(async () => { fireEvent.keyDown(f, { key: "Enter" }); });
     await waitFor(() => expect($("prw-msg").textContent).toBe(tt("prw.started", { number: 12 })));
     expect([calls.at(-1)!.body, ($("prw-pr") as HTMLInputElement).value]).toEqual([{ pr: "12" }, ""]);

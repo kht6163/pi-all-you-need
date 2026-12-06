@@ -75,7 +75,7 @@ export default [
       await page.eval(`(() => { ${setValue("#prw-pr", "8")}; document.querySelector('#prw-body [data-prw-act="start"]').click(); })()`);
       await page.until(`document.querySelectorAll("#prw-body .prw-row").length === 2 && document.getElementById("prw-chip").textContent.includes("PR #7 +1") && document.getElementById("prw-pr").value === ""`, "two watches");
       const ids = await page.eval<string[]>(`[...document.querySelectorAll("#prw-body .prw-row")].map((r) => r.dataset.prwId + ":" + r.querySelector(".prw-link").textContent)`);
-      expect(ids.map((x) => x.split(":")[1]!.startsWith("PR #"))).toEqual([true, true]);
+      expect(ids.map((x) => x.split(":")[1]!.includes("PR #"))).toEqual([true, true]); // (Stage 10.2c: "acme/api의 PR #7")
       const id7 = ids[0]!.split(":")[0]!, id8 = ids[1]!.split(":")[0]!;
       expect([ids[0]!.includes("#7"), ids[1]!.includes("#8"), id7 !== id8]).toEqual([true, true, true]);
       // Esc closes it; the focus goes back to the pill

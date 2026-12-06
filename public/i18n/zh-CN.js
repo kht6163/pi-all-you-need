@@ -1568,8 +1568,8 @@
     "home.failedLead": "运行未给出回答就结束了。",
     "home.tokens": "{used} / {max} 个 token",
     "home.viewLog": "查看日志",
-    "home.compactRetry": "总结后重新发送",
-    "home.retry": "重新发送",
+    "home.compactRetry": "总结后继续运行",
+    "home.retry": "继续运行",
     "home.limited": "正在等待请求限额",
     "home.retryNow": "立即重试",
     "home.step": "步骤 {done}/{total}",
@@ -2694,7 +2694,7 @@
     "prw.stopTitle": "停止监视 PR #{number}?",
     "prw.stopBody": "智能体将不再从 GitHub 收到有关它的消息。",
     "prw.cancel": "取消", // SHORT
-    "prw.pr": "PR #{number} · {repo}",
+    "prw.pr": "{repo} 的 PR #{number}",
     "prw.status.watching": "监视中",
     "prw.status.merged": "已合并:监视已结束",
     "prw.status.closed": "已关闭:监视已结束",
@@ -2706,7 +2706,7 @@
     "prw.checks.failed": "检查失败",
     "prw.checks.none": "没有检查",
     "prw.checks.unknown": "尚未查看",
-    "prw.sent": "已发送 {sent}/{max} 条消息",
+    "prw.sent": "已通知智能体 {sent}/{max} 次",
     "prw.branch": "分支 {branch}",
     "prw.byAgent": "由智能体开始",
     "prw.unchecked": "只计入仓库所有者的评论:本机的 gh 账号无法推送到基础仓库。",
@@ -3174,12 +3174,12 @@
     "resend.editTitle": "编辑并重新发送",
     "resend.editLead": "编辑后的消息会发送到一个在原消息之前分叉的新会话。原会话保持不变。",
     "resend.editSend": "在新会话中发送",
-    "resend.action": "重新发送", // SHORT
+    "resend.action": "在新会话中重新发送", // SHORT
     "resend.menu": "在新会话中重新发送此消息",
     "resend.same": "用 {model} 重新发送",
     "resend.sameRetry": "用 {model} 重试",
     "resend.other": "其他模型…",
-    "resend.retry": "重试", // SHORT
+    "resend.retry": "在新会话中重新发送", // SHORT
     "resend.retryMenu": "在新会话中重新发送此回答之前的消息",
     "resend.failed": "无法重新发送：{error}",
     "resend.fallback": "{error}。已在没有工作树的情况下重新发送；新会话在项目文件夹中工作。",
@@ -3198,8 +3198,8 @@
     "runfail.restart_limit": "运行已结束：重启中断它的次数过多。",
     "runfail.turn_limit": "运行在轮次上限处停止。",
     "runfail.nothing_to_answer": "没有可继续的内容：最后一条消息已有回答。",
-    "runfail.continue": "重新发送", // SHORT
-    "runfail.compactRetry": "总结后重新发送", // SHORT
+    "runfail.continue": "继续运行", // SHORT
+    "runfail.compactRetry": "总结后继续运行", // SHORT
     "runfail.continueHint": "不发新消息，从结束处重新运行",
     "runfail.failed": "无法继续：{error}",
     "err.not_continuable": "没有可继续的失败运行",

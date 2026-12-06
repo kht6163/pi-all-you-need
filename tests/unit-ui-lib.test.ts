@@ -593,6 +593,18 @@ describe("i18n (web UI languages)", () => {
     expect(I18N.locale()).toBe("ko"); // the source locale under bun (no navigator.languages, no localStorage)
   });
 
+  test("(Stage 10.2c, R5 words 3) one action one name, two actions two: a failed run's retry (same session) vs a message's resend (a new session); PR watch and the preview's words", () => {
+    for (const l of I18N_LOCALES) {
+      const d = dicts[l]!;
+      // the home's, the board's and the session's failure cards: one name each; the resend's in a message and on an error note: one name
+      expect([d["home.retry"], d["home.compactRetry"], d["resend.retry"]]).toEqual([d["runfail.continue"], d["runfail.compactRetry"], d["resend.action"]]);
+      expect(d["runfail.continue"] === d["resend.action"] || d["runfail.compactRetry"]!.includes(d["resend.action"]!)).toBe(false);
+      expect([l, /·/.test(d["prw.pr"]!)]).toEqual([l, false]);
+    }
+    expect([KO["runfail.continue"], KO["runfail.compactRetry"], KO["resend.action"], KO["prw.pr"]]).toEqual(["이어서 실행", "요약하고 이어서 실행", "새 세션에서 다시 보내기", "{repo}의 PR #{number}"]);
+    expect([KO["prw.sent"]!.includes("중"), KO["sa.fromParent"]!.startsWith("보낸 쪽"), KO["team.from"]!.startsWith("보낸 쪽"), KO["team.fromLead"]!.startsWith("보낸 쪽")]).toEqual([false, false, false, false]);
+  });
+
   test("parity: every locale has exactly ko's keys (as a set), string values, the same placeholders and valid plurals", () => {
     const keys = Object.keys(KO);
     expect(keys.length).toBeGreaterThan(200);
