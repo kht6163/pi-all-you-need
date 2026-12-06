@@ -2,19 +2,17 @@
 .login{ display:grid; place-items:center; height:100dvh; padding:var(--s-5); overflow-y:auto; overscroll-behavior:contain; }
 /* (Stage 4.8i) the login form scrolls in its own box (the page does not): margin:auto centers it and, taller than the
    screen (a phone's keyboard up), lets it start at the top instead of being cut there */
-.login-card{ margin:auto; width:min(360px, 100%); display:flex; flex-direction:column; gap:var(--s-3); background:var(--surface); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); padding:var(--s-5); }
-.login-card .brand{ margin-bottom:var(--s-2); }
+/* (Stage 10.1b, D473; sheet s5 .dlg) an opaque dialog face: a hairline inside, the popover's shadow; one filled button */
+.login-card{ margin:auto; width:min(360px, 100%); display:flex; flex-direction:column; gap:var(--s-3); background:var(--surface); border:0; border-radius:var(--r-lg); box-shadow:inset 0 0 0 1px var(--border),var(--shadow-pop); padding:var(--s-5); }
 /* language pickers: a native <select> (keyboard, screen readers and phones get the platform picker), on the login card
    next to the brand and in settings > general. */
 .login-top{ display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); margin-bottom:var(--s-2); }
-.login-top .brand{ margin-bottom:0; min-width:0; }
+.login-top .brand{ min-width:0; }
 .login-lang{ display:inline-flex; align-items:center; gap:var(--s-1); color:var(--fg-muted); flex:none; }
-.login-lang .lang-select{ height:32px; padding:0 var(--s-2); border:1px solid var(--border); border-radius:var(--r-md); background:var(--bg); color:var(--fg); font:13px var(--font-sans); }
-.login-lang .lang-select:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }
+.login-lang .lang-select{ height:var(--control-h); padding:0 var(--s-2); border:0; border-radius:var(--r-sm); background:var(--surface); box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg); font:13px var(--font-sans); }
 @media (max-width: 899px){
   .login{ padding:calc(var(--s-5) + env(safe-area-inset-top)) calc(var(--s-4) + env(safe-area-inset-right)) calc(var(--s-5) + env(safe-area-inset-bottom)) calc(var(--s-4) + env(safe-area-inset-left)); }
 }
 .setup-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; align-items:center; gap:var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface-2); color:var(--fg-muted); font-size:13px; }
-.setup-bar .i{ color:var(--fg-muted); }
 .setup-bar .link-btn{ margin-left:auto; }
 .setup-cta{ margin:0 auto var(--s-5); }

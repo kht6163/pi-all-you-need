@@ -42,6 +42,39 @@ describe("the command palette (sheet s5 .pal, F31)", () => {
   });
 });
 
+describe("5b: the login card, the modal sheets, the settings form (sheet s5 .dlg .msheet .st)", () => {
+  test("the login card is an opaque dialog face (a hairline inside, the popover's shadow, no border); one filled button; the language picker a field (surface, strong hairline)", () => {
+    const f = "web/features/frame/frame.css";
+    expect(decls(f, ".login-card")).toContain("border:0;");
+    expect(decls(f, ".login-card")).toContain("box-shadow:inset0001pxvar(--border),var(--shadow-pop)");
+    const sel = decls(f, ".login-lang .lang-select");
+    for (const d of ["height:var(--control-h)", "border:0", "border-radius:var(--r-sm)", "background:var(--surface)", "box-shadow:inset0001pxvar(--border-strong)"]) expect([d, sel.includes(d)]).toEqual([d, true]);
+    expect(classes("web/features/frame/Login.tsx").filter((c) => /\bbtn-primary\b/.test(c)).length).toBe(1);
+  });
+
+  test("push and PR watch are modal sheets: 520 wide, a head of the bar's height over a hairline (title and close), their last actions a foot band", () => {
+    // (the foot's selector names no class of the frame's: its rule stays in the sheet's lazy stylesheet)
+    for (const [f, p, foot] of [["web/features/push/push.css", "psh", ".psh-actions:last-child"], ["web/features/pr-watch/pr-watch.css", "prw", ".prw-input ~ .prw-actions"]] as const) {
+      expect([p, decls(f, `.${p}-panel`).includes("width:min(520px,100%)")]).toEqual([p, true]);
+      const head = decls(f, `.${p}-head`);
+      for (const d of ["height:var(--top-h)", "box-shadow:inset0-1px0var(--border)"]) expect([p, d, head.includes(d)]).toEqual([p, d, true]);
+      const band = decls(f, foot);
+      for (const d of ["background:var(--band)", "box-shadow:inset01px0var(--border)"]) expect([p, d, band.includes(d)]).toEqual([p, d, true]);
+      expect([p, /border-top-color/.test(read(f))]).toEqual([p, false]); // (the panel has no border since 9.8e: no stripe left)
+    }
+  });
+
+  test("the settings form: hairline edges, tabs of the small radius chosen at weight 500, a segmented group in a hairline, a row's name at 500", () => {
+    const f = "web/features/settings/settings.css";
+    expect([decls(f, ".st-panel").includes("border:1pxsolidvar(--border)"), decls(f, ".st-tabs").includes("border-right:1pxsolidvar(--border)")]).toEqual([true, true]);
+    expect([decls(f, ".st-tab").includes("border-radius:var(--r-sm)"), decls(f, ".st-tab[aria-selected=true]").includes("font-weight:500")]).toEqual([true, true]);
+    const seg = decls(f, ".st-seg");
+    for (const d of ["padding:2px", "border-radius:var(--r-sm)", "box-shadow:inset0001pxvar(--border)"]) expect([d, seg.includes(d)]).toEqual([d, true]);
+    expect(decls(f, ".st-seg .seg-btn[aria-checked=true]")).toContain("font-weight:500");
+    expect(decls(f, ".ap-label")).toContain("font-weight:500");
+  });
+});
+
 describe("the menus' glass and their red entry (sheet s5, web/features/menus)", () => {
   test("#session-menu (in #app) is a glass in its frame and once drawn; #project-head-menu and #project-menu (in #sidebar) are not", () => {
     const frame = read("web/features/menus/MenuHost.tsx"), box = read("web/features/menus/Menus.tsx"), chooser = read("web/features/menus/ProjectMenu.tsx");

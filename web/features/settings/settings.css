@@ -1,7 +1,9 @@
 /* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
 /* ---------- settings (#settings/<tab>): a dialog over the app (the sidebar and the chat are inert behind it). Desktop:
    a large centered panel, tabs in a column on the left. Below 900px (the drawer breakpoint): full screen, tabs as a
-   segmented row on top. Existing tokens only, light and dark. ---------- */
+   segmented row on top. Existing tokens only, light and dark. (Stage 10.1b, D473; sheet s5 .st) The form: hairline
+   edges, tabs of the small radius chosen at 500, a segmented group in a hairline (its chosen one a face at 500), a 16 px
+   check box, a row's name at 500. ---------- */
 .settings{ position:fixed; inset:0; z-index:60; display:grid; place-items:center; padding:var(--s-6); }
 .st-backdrop{ position:absolute; inset:0; background:var(--scrim); }
 .st-panel{ position:relative; display:flex; flex-direction:column; width:min(980px, 100%); height:min(780px, 100%); min-width:0; min-height:0; background:var(--bg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); overflow:hidden; }
@@ -9,21 +11,21 @@
 .st-title{ margin:0; font-size:16px; font-weight:600; flex:1; min-width:0; }
 .st-body{ display:grid; grid-template-columns:224px minmax(0,1fr); /* (224px since Stage 3.8k: the Korean name of the Subagents & team tab and its badge, whole) */ flex:1; min-height:0; }
 .st-tabs{ display:flex; flex-direction:column; gap:2px; padding:var(--s-3); border-right:1px solid var(--border); background:var(--bg-sidebar); min-width:0; }
-.st-tab{ position:relative; display:flex; align-items:center; gap:var(--s-2); height:36px; padding:0 var(--s-3); border-radius:var(--r-md); color:var(--fg-muted); font-size:14px; font-weight:500; text-align:left; min-width:0; }
+.st-tab{ position:relative; display:flex; align-items:center; gap:var(--s-2); height:32px; padding:0 var(--s-3); border-radius:var(--r-sm); color:var(--fg-muted); font-size:14px; font-weight:500; text-align:left; min-width:0; }
 .st-tab span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .st-tab .i{ width:16px; height:16px; flex:none; }
 .st-tab:hover{ background:var(--hover); color:var(--fg); }
-.st-tab[aria-selected=true]{ background:var(--active); color:var(--fg); font-weight:600; }
+.st-tab[aria-selected=true]{ background:var(--active); color:var(--fg); font-weight:500; }
 .st-tab:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .st-pane{ min-height:0; min-width:0; overflow-y:auto; overscroll-behavior:contain; }
 .st-pane:focus{ outline:none; }
 .st-pane .pv-col{ max-width:none; }
 .st-card .card-title + .field-hint{ margin-top:calc(-1 * var(--s-2)); }
 .sg-restart-detail{ font-size:12px; max-height:18em; overflow:auto; border-radius:var(--r-sm); }
-.st-seg{ align-self:flex-start; flex-wrap:wrap; border-radius:var(--r-md); max-width:100%; }
-.st-seg .seg-btn{ display:inline-flex; align-items:center; gap:var(--s-1); border-radius:calc(var(--r-md) - 2px); padding:6px 14px; }
+.st-seg{ align-self:flex-start; flex-wrap:wrap; padding:2px; border-radius:var(--r-sm); box-shadow:inset 0 0 0 1px var(--border); max-width:100%; }
+.st-seg .seg-btn{ display:inline-flex; align-items:center; gap:var(--s-1); border-radius:5px; padding:4px 10px; }
 .st-seg .seg-btn .i{ width:15px; height:15px; }
-.st-seg .seg-btn[aria-checked=true]{ background:var(--active); color:var(--fg); font-weight:600; }
+.st-seg .seg-btn[aria-checked=true]{ background:var(--active); color:var(--fg); font-weight:500; }
 .st-seg .seg-btn:disabled{ opacity:.5; cursor:default; }
 #lang-select{ max-width:320px; }
 @media (max-width: 899px){
@@ -46,7 +48,7 @@
   .st-seg .seg-btn{ min-height:44px; }
 }
 .ap-row{ display:flex; flex-direction:column; gap:var(--s-1); }
-.ap-label{ font-size:13px; font-weight:600; color:var(--fg); }
+.ap-label{ font-size:13px; font-weight:500; color:var(--fg); }
 
 /* Settings > General > About (Stage 2.5v): label / value rows from GET /api/version */
 .about-list{ display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 16px; margin:0; font-size:13px; }
@@ -64,7 +66,7 @@
   .st-tabs{ overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin; }
   .st-tab{ flex:0 0 auto; }
   .st-tab[aria-selected=true]{ flex:1 0 auto; } /* (a bar wider than its tabs, about 480-599px: the chosen tab fills it, never shrinks) */
-  .st-tab:not([aria-selected=true]){ min-width:40px; padding:0 var(--s-3); }
+  .st-tab:not([aria-selected=true]){ min-width:40px; padding:0 var(--s-2); } /* (Stage 3.4h: s-2 — the chosen tab's name still fits; was spend.css's own block) */
   .st-tab:not([aria-selected=true]) span{ position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
   .st-tab:not([aria-selected=true]) .i{ display:block; }
 }
@@ -79,7 +81,3 @@
   .st-tab{ height:44px; }
   .st-tab:not([aria-selected=true]){ min-width:44px; }
 }
-/* (Stage 9.8b, D457: from web/features/spend/spend.css) */
-/* The eighth settings tab (Stage 3.4h): on a phone the icon-only tabs take less room, so the chosen tab's name still
-   fits (extensions.css shows only the chosen tab's name below 600px; this file comes after it). */
-@media (max-width: 599px){ .st-tab:not([aria-selected=true]){ padding:0 var(--s-2); } }
