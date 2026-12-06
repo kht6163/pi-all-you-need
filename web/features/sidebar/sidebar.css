@@ -37,9 +37,12 @@
 .new-btn span{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .new-pick{ flex:none; width:36px; padding:0; justify-content:center; border-top-left-radius:var(--r-sm); border-bottom-left-radius:var(--r-sm); }
 .new-pick[aria-expanded=true]{ background:var(--surface-2); }
-.side-seg{ display:flex; width:100%; border-radius:var(--r-md); }
+/* (Stage 9.9x) the floating sidebar (9.8d: its panel 8 px inside the 248 px column) left the switch 208 px, less than
+   the four words and Priority's count (en 251, ja 252): it reaches into the actions' padding (224 px, the width a
+   248 px panel would give it), the words at --fs-sm with 3 px sides, no gap, a smaller count — every word whole */
+.side-seg{ display:flex; gap:0; width:calc(100% + 2 * var(--s-2)); margin-inline:calc(-1 * var(--s-2)); border-radius:var(--r-md); }
 /* content-sized, then the spare width shared: equal thirds cut プロジェクト (ja) in the 272px sidebar */
-.side-seg .seg-btn{ flex:1 1 auto; min-width:0; border-radius:calc(var(--r-md) - 2px); padding:4px 4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.side-seg .seg-btn{ flex:1 1 auto; min-width:0; border-radius:calc(var(--r-md) - 2px); padding:4px 3px; font-size:var(--fs-sm); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .side-seg .seg-btn[aria-checked=true]{ background:var(--active); color:var(--fg); font-weight:600; }
 /* session rows: the project's square before the title */
 .s-line{ display:flex; align-items:center; gap:var(--s-2); min-width:0; }
@@ -102,7 +105,7 @@
 .prio-ask{ padding:0 var(--s-2) var(--s-2); display:flex; flex-direction:column; gap:var(--s-2); }
 .prio-ask .ask-card{ box-shadow:none; padding:var(--s-2); }
 .prio-ask .ask-opts{ grid-template-columns:1fr; }
-.side-count{ display:inline-block; margin-left:4px; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg); font-size:11px; font-weight:600; line-height:16px; text-align:center; font-variant-numeric:tabular-nums; }
+.side-count{ display:inline-block; margin-left:3px; min-width:14px; padding:0 3px; border-radius:var(--r-full); background:var(--surface-2); color:var(--fg); font-size:10px; font-weight:600; line-height:14px; text-align:center; font-variant-numeric:tabular-nums; }
 .side-count[hidden]{ display:none; }
 /* (Stage 4.3b, D204) a row whose linked sessions work: a slow dotted ring (app.js fillState "linked", lib.js rowMark) */
 .s-state.linked{ display:block; width:10px; height:10px; border:2px dotted var(--border-strong); border-radius:50%; animation:spin 3s linear infinite; }

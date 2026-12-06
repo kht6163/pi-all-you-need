@@ -31,6 +31,18 @@ export default [
       await page.eval(`document.querySelector('#side-view [data-side="priority"]').click()`);
       await page.until(`document.querySelector("#sessions .prio-group") && ${IN("needs", asker)}`, "the asker in Needs you", 15_000);
       await page.until(`!document.getElementById("prio-count").hidden && Number(document.getElementById("prio-count").textContent) >= 1`, "the tab counts it");
+      // (Stage 9.9x) in the floating sidebar the four view tabs and the count show whole, in every language (9.8d's
+      // margin cut them to "Re… Pro… Priority… Ar…")
+      const lang = await page.eval<string>(`PiaynI18n.locale()`);
+      try {
+        for (const l of ["en", "ko", "ja", "zh-CN"]) {
+          await page.eval(`PiaynI18n.setLocale(${JSON.stringify(l)}, { persist: false })`);
+          await page.until(`PiaynI18n.locale() === ${JSON.stringify(l)} && document.querySelector('#side-view [data-side="recent"]').textContent === PiaynI18n.t("sidebar.recent")`, `the tabs in ${l}`);
+          expect([l, await page.eval(`(() => { const c = document.getElementById("prio-count").getBoundingClientRect(), b = c && document.querySelector('#side-view [data-side="priority"]').getBoundingClientRect();
+            return [[...document.querySelectorAll("#side-view .seg-btn")].filter((x) => x.scrollWidth > x.clientWidth).map((x) => x.dataset.side), c.width > 0 && c.right <= b.right + 0.5]; })()`)])
+            .toEqual([l, [[], true]]);
+        }
+      } finally { await page.eval(`PiaynI18n.setLocale(${JSON.stringify(lang)}, { persist: false })`); }
       const SUB = `document.querySelector('#sessions .prio-sub[data-for="${asker}"]')`;
       expect(await page.eval<string>(`${SUB}.dataset.need`)).toBe("ask");
       await page.eval(`${SUB}.querySelector(".prio-answer").click()`);
