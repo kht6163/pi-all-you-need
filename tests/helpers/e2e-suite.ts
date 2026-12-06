@@ -46,6 +46,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   commit: 1800, // (Stage 9.9e; the integrator sorts it in)
   "change-comments": 2500, // (Stage 9.9g; the integrator sorts it in)
   "pr-create": 1800, // (Stage 9.9f; the integrator sorts it in)
+  "board-view": 1500, // (Stage 10.0c; the integrator sorts it in)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

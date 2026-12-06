@@ -438,6 +438,44 @@
     "err.background_off": "Background tasks are off (Settings > Extensions)",
     "err.background_remote": "Background tasks are not available for a project on an SSH host",
 
+    // ---- board
+    // The board view (Stage 10.0c): the sidebar's List | Board, four columns, the sidebar its filter
+    "board.view": "List or board",
+    "board.list": "List", // SHORT
+    "board.title": "Board", // SHORT
+    "board.allProjects": "All projects",
+    "board.details": "Details", // SHORT
+    "board.col.needs": "Waiting for you",
+    "board.col.running": "Running",
+    "board.col.review": "To review",
+    "board.col.done": "Done",
+    "board.askBody": "It asks you something before it goes on.",
+    "board.answer": "Answer", // SHORT
+    "board.open": "Open", // SHORT
+    "board.limited": "Waiting for the provider's limit",
+    "board.working": "Working",
+    "board.linked": "Its subagents or team work",
+    "board.reviewBody": "{count, plural, one {# file changed} other {# files changed}}, not committed.",
+    "board.review": "Review changes", // SHORT
+    "board.all": "All {count, plural, one {# session} other {# sessions}}",
+    "board.projects": "Projects",
+    "board.show": "Show",
+    "board.expand": "Subagents and teams",
+    "board.on": "On", // SHORT
+    "board.off": "Off", // SHORT
+    "board.scheduled": "Scheduled",
+    "board.v.now": "Now", // SHORT
+    "board.v.asked": "Asked", // SHORT
+    "board.v.agents": "Agents", // SHORT
+    "board.v.plan": "Plan", // SHORT
+    "board.v.flow": "Flow", // SHORT
+    "board.v.turns": "Run", // SHORT
+    "board.agents.working": "{count} working",
+    "board.agents.queued": "{count} waiting",
+    "board.agents.done": "{count} done",
+    "board.agents.failed": "{count} failed",
+    "board.agents.stopped": "{count} stopped",
+    "board.turns": "{turns, plural, one {# turn} other {# turns}}, {tools, plural, one {# tool call} other {# tool calls}}",
     // ---- branches
     // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
     "branch.menu": "Switch branch…",

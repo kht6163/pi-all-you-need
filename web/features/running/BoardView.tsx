@@ -1,0 +1,243 @@
+// The board view (Stage 10.0c, D470; design 9.8 F10·F11, mock d3): a lazy chunk with running.css. The sidebar's
+// "List | Board" (Host.tsx BoardToggle, place side.toggle) shows it in the main place (main.board) over the log; the
+// sidebar is its filter (BoardFilter: the projects with their counts, the linked sessions shown or not, the scheduled
+// messages). Four columns, a hairline between them:
+//   Waiting for you  a question (a card: its primary button opens the session at its Ask card), a failed run (a card:
+//                    its reason), a failed or stalled subagent, a provider's limit (rows)
+//   Running          busy (not on a limit) or its linked sessions work, each row with a mini log under it: what it does
+//                    now, its message, its subagents, its plan, its workflows, its turns (GET /api/running, asked while
+//                    the board shows: 5 s while one works, else 15 s; none while the browser tab is hidden)
+//   Review           (Q3) ended, not read in this browser, uncommitted changes in its folder: GET /api/sessions/<id>/
+//                    changes for the newest UNREAD_ASK such sessions (once per ended run); a card with +/- and "Review
+//                    changes" (the session and its Changes tab)
+//   Done             the rest, the newest first, a date on each row (at most DONE_ROWS; "All n sessions": the list)
+// A row's title is a link with data-peek (D320: a plain click previews it). The head's "Details" opens the Running now
+// modal (#rn-board: the timeline and the subagents board stay, Q2).
+import { useEffect, useState, type ReactNode } from "react";
+import { api } from "../../core/api.ts";
+import { useT, t } from "../../core/i18n.ts";
+import { page } from "../../core/page-ref.ts";
+import { stores, useStore } from "../../core/store.ts";
+import { Icon } from "../../ui/controls.tsx";
+import { fmtClock, projectColor, projectLabel, rowStatus, sessionProject, sessionTitle, relTime } from "../../lib/core-sessions.ts";
+import { priorityNeed, priorityStalledText } from "../../lib/priority.ts";
+import { runningView } from "../../lib/running.ts";
+import { subagentNowText } from "../../lib/subagents.ts";
+import { openChanges } from "../changes/store.ts";
+import { bvStore, openRunning, showBoardView } from "./store.ts";
+
+/** How many ended, unread sessions have their changes asked for; how many rows Done shows. */
+export const UNREAD_ASK = 8, DONE_ROWS = 30;
+type Ch = { files: number; added: number; removed: number };
+/** Changes asked: "<id>:<endedAt>" -> the answer (null: on its way or failed). */
+const asked = new Map<string, Ch | null>();
+const chStore = { n: 0, subs: new Set<() => void>() };
+const bump = () => { chStore.n++; for (const f of chStore.subs) f(); };
+function askChanges(id: string, at: number): void {
+  const k = `${id}:${at}`;
+  if (asked.has(k)) return;
+  asked.set(k, null);
+  void api(`/api/sessions/${encodeURIComponent(id)}/changes`).then((c: any) => {
+    const files = Array.isArray(c?.files) ? c.files : [];
+    asked.set(k, { files: files.length + (Number(c?.more) || 0), added: files.reduce((n: number, f: any) => n + (Number(f.added) || 0), 0), removed: files.reduce((n: number, f: any) => n + (Number(f.removed) || 0), 0) });
+    bump();
+  }, () => {});
+}
+const changesOf = (s: any): Ch | null => asked.get(`${s.id}:${s.endedAt}`) ?? null;
+
+// ---- GET /api/running while the board shows (the Running column's mini logs, the filter's schedules)
+const run: { view: any; subs: Set<() => void> } = { view: null, subs: new Set() };
+function useRunning(): any {
+  const [, draw] = useState(0);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | 0 = 0, live = true;
+    const f = () => draw((n) => n + 1);
+    run.subs.add(f);
+    const ask = async () => {
+      timer = 0;
+      if (!document.hidden) {
+        try { run.view = runningView(await api("/api/running")); } catch {}
+        if (!live) return;
+        for (const g of run.subs) g();
+      }
+      if (live) timer = setTimeout(ask, run.view && run.view.sessions.some((s: any) => s.busy || s.linked) ? 5000 : 15000);
+    };
+    void ask();
+    return () => { live = false; run.subs.delete(f); clearTimeout(timer || undefined); };
+  }, []);
+  return run.view;
+}
+
+/** The rows the board looks at: the active list's, not archived; the filter's project; linked sessions or not. */
+function boardRows(): any[] {
+  const l = stores().list.getState(), f = bvStore.getState();
+  return (l.sessions as any[]).filter((s) => s && s.id && !s.archived && (!f.project || sessionProject(s) === f.project) && (f.expand || !(s.link && s.link.sessionId)));
+}
+type Cols = { needs: any[]; running: any[]; review: any[]; done: any[] };
+function columns(rows: any[]): Cols {
+  const l = stores().list.getState();
+  const c: Cols = { needs: [], running: [], review: [], done: [] };
+  const unread: any[] = [];
+  for (const s of rows) {
+    if (priorityNeed(s) || (s.busy && s.limited)) c.needs.push(s);
+    else if (s.busy || s.linkedBusy) c.running.push(s);
+    else if (rowStatus(s, l.seen, l.since, l.marked) === "unread" && typeof s.endedAt === "number") unread.push(s);
+    else c.done.push(s);
+  }
+  const rank: Record<string, number> = { ask: 0, failed: 1, agents: 2, stalled: 3, "": 4 };
+  c.needs.sort((a, b) => rank[priorityNeed(a)]! - rank[priorityNeed(b)]! || (b.updatedAt || 0) - (a.updatedAt || 0));
+  unread.sort((a, b) => b.endedAt - a.endedAt);
+  unread.forEach((s, i) => { if (i < UNREAD_ASK) askChanges(s.id, s.endedAt); const ch = changesOf(s); (ch && ch.files ? c.review : c.done).push(s); });
+  c.done.sort((a, b) => (b.endedAt || b.updatedAt || 0) - (a.endedAt || a.updatedAt || 0));
+  return c;
+}
+
+const projectOf = (s: any) => stores().list.getState().projects.find((p: any) => p.id === sessionProject(s));
+/** A project's dot: its color, its name for a screen reader and the tooltip. */
+function Dot({ s }: { s: any }): ReactNode {
+  const p = projectOf(s);
+  return p ? <i className="bv-pd" data-color={projectColor(p)} role="img" aria-label={projectLabel(p)} title={projectLabel(p)} /> : <i className="bv-pd" aria-hidden="true" />;
+}
+/** A session's title as a link: a plain click previews it (peek, D320); the card's buttons open it. */
+const Title = ({ s }: { s: any }) => <a className="bv-t" href={`#${s.id}`} data-peek={s.id} data-peek-name={sessionTitle(s.title)} data-peek-kind="session">{sessionTitle(s.title)}</a>;
+function open(s: any, changes = false): void {
+  page.leaveSettings();
+  page.openSession(s.id, sessionTitle(s.title));
+  showBoardView(false);
+  if (changes) openChanges(s.id);
+}
+/** A Done row's date: today its time, yesterday, then the day. */
+function doneDate(ms: number, now: number): string {
+  const day = (x: number) => { const d = new Date(x); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  const d = Math.round((day(now) - day(ms)) / 86_400_000);
+  if (d <= 0) return fmtClock(ms);
+  if (d === 1) return t("group.yesterday");
+  const I = (globalThis as any).PiaynI18n;
+  try { return I && I.dateTime ? I.dateTime(new Date(ms), { month: "short", day: "numeric" }) : new Date(ms).toLocaleDateString(); } catch { return ""; }
+}
+
+function Card({ s, kind, body, extra, act }: { s: any; kind: string; body: string; extra?: ReactNode; act: ReactNode }): ReactNode {
+  return (
+    <div className="bv-card" data-kind={kind} data-id={s.id}>
+      <div className="bv-card-b">
+        <div className="bv-card-h"><Dot s={s} /><Title s={s} /><span className="bv-tm">{relTime(s.updatedAt || s.endedAt)}</span></div>
+        <p className="bv-p">{body}</p>
+        {extra}
+      </div>
+      <div className="card-f">{act}</div>
+    </div>
+  );
+}
+function Row({ s, line, end, children }: { s: any; line: string; end?: ReactNode; children?: ReactNode }): ReactNode {
+  return (
+    <div className="bv-li" data-id={s.id}>
+      <Dot s={s} />
+      <span className="bv-main"><Title s={s} /><span className="bv-s2">{line}</span></span>
+      {end ? <span className="bv-end">{end}</span> : null}
+      {children}
+    </div>
+  );
+}
+
+/** A running session's mini log: verb, what, result (from GET /api/running's row; [] before it came). */
+function miniLog(r: any): [string, string, string][] {
+  if (!r) return [];
+  const out: [string, string, string][] = [];
+  const p = r.progress;
+  if (p && p.now) out.push([t("board.v.now"), subagentNowText(p.now), ""]);
+  if (r.prompt && r.prompt.text) out.push([t("board.v.asked"), r.prompt.text, r.prompt.at ? relTime(r.prompt.at) : ""]);
+  for (const a of r.agents || []) out.push([t("board.v.agents"), t(`board.agents.${a.status}`, { count: a.count }), ""]);
+  if (r.checklist) out.push([t("board.v.plan"), r.checklist.now || "", `${r.checklist.done}/${r.checklist.total}`]);
+  for (const w of r.workflows || []) out.push([t("board.v.flow"), w.name || w.run, `${w.done}/${w.total}`]);
+  if (p && (p.turns || p.tools)) out.push([t("board.v.turns"), t("board.turns", { turns: p.turns, tools: p.tools }), ""]);
+  return out;
+}
+
+export function BoardView(): ReactNode {
+  const t = useT();
+  useStore(stores().list, (s) => s);
+  const f = useStore(bvStore, (s) => s);
+  const [, draw] = useState(0);
+  // (an answer that came between the drawing and this effect: drawn again once)
+  useEffect(() => { const g = () => draw((n) => n + 1); chStore.subs.add(g); g(); return () => { chStore.subs.delete(g); }; }, []);
+  const view = useRunning();
+  const now = Date.now();
+  const rows = boardRows(), c = columns(rows);
+  const byId = new Map(((view && view.sessions) || []).map((r: any) => [r.id, r]));
+  const p = f.project ? stores().list.getState().projects.find((x: any) => x.id === f.project) : null;
+  const head = (col: string, n: number) => <h2 className="bv-h2">{t(`board.col.${col}`)}{n ? <span className="bv-n">{String(n)}</span> : null}</h2>;
+  const needLine = (s: any) => (s.busy && s.limited && !priorityNeed(s) ? t("board.limited") : Array.isArray(s.failedAgents) && s.failedAgents.length ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : priorityStalledText(s));
+  return (
+    <section className="bv-view" id="board-view" aria-labelledby="bv-h">
+      <header className="bv-top">
+        <h1 className="bv-h1" id="bv-h">{t("board.title")}</h1>
+        <span className="bv-scope">{p ? projectLabel(p) : t("board.allProjects")}</span>
+        <button className="btn bv-more" id="bv-more" type="button" aria-haspopup="dialog" onClick={() => openRunning()}>{t("board.details")}</button>
+      </header>
+      <div className="bv-cols">
+        <div className="bv-col" data-col="needs">
+          {head("needs", c.needs.length)}
+          {c.needs.map((s) => priorityNeed(s) === "ask"
+            ? <Card key={s.id} s={s} kind="ask" body={t("board.askBody")} act={<button className="btn btn-primary" type="button" onClick={() => open(s)}>{t("board.answer")}</button>} />
+            : priorityNeed(s) === "failed"
+              ? <Card key={s.id} s={s} kind="fail" body={t("priority.failed", { why: s.failed })} act={<button className="btn btn-outline" type="button" onClick={() => open(s)}>{t("board.open")}</button>} />
+              : <Row key={s.id} s={s} line={needLine(s)} end={<button className="btn" type="button" onClick={() => open(s)}>{t("board.open")}</button>} />)}
+        </div>
+        <div className="bv-col" data-col="running">
+          {head("running", c.running.length)}
+          {c.running.map((s) => {
+            const r: any = byId.get(s.id), log = miniLog(r);
+            const since = r && r.progress && r.progress.since ? relTime(r.progress.since) : "";
+            return (
+              <div className="bv-run" key={s.id}>
+                <Row s={s} line={s.busy ? t("board.working") : t("board.linked")} end={since} />
+                {log.length ? <div className="bv-mini">{log.map(([v, o, x], i) => <div className="bv-ml" key={i}><span className="bv-v">{v}</span><span className="bv-o">{o}</span>{x ? <span className="bv-x">{x}</span> : null}</div>)}</div> : null}
+              </div>
+            );
+          })}
+        </div>
+        <div className="bv-col" data-col="review">
+          {head("review", c.review.length)}
+          {c.review.map((s) => {
+            const ch = changesOf(s)!;
+            return <Card key={s.id} s={s} kind="review" body={t("board.reviewBody", { count: ch.files })}
+              extra={<p className="bv-p bv-diff"><span className="bv-add">+{ch.added}</span> <span className="bv-del">−{ch.removed}</span></p>}
+              act={<button className="btn btn-outline" type="button" onClick={() => open(s, true)}>{t("board.review")}</button>} />;
+          })}
+        </div>
+        <div className="bv-col" data-col="done">
+          {head("done", 0)}
+          {c.done.slice(0, DONE_ROWS).map((s) => <Row key={s.id} s={s} line={projectOf(s) ? projectLabel(projectOf(s)) : ""} end={<span className="bv-when">{doneDate(s.endedAt || s.updatedAt || now, now)}</span>} />)}
+          {rows.length ? <button className="btn bv-all" type="button" onClick={() => showBoardView(false)}>{t("board.all", { count: rows.length })}</button> : null}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** The sidebar on the board: its filter (the list and its view radios hidden while it shows: running.css). */
+export function BoardFilter(): ReactNode {
+  const t = useT();
+  const l = useStore(stores().list, (s) => s);
+  const f = useStore(bvStore, (s) => s);
+  const view = run.view;
+  const [, draw] = useState(0);
+  useEffect(() => { const g = () => draw((n) => n + 1); run.subs.add(g); g(); return () => { run.subs.delete(g); }; }, []);
+  const live = (l.sessions as any[]).filter((s) => s && !s.archived);
+  const count = (pid: string) => live.filter((s) => sessionProject(s) === pid).length;
+  const row = (key: string, on: boolean, label: string, end: string, click: () => void, dot?: ReactNode) => (
+    <button className="bv-f" type="button" key={key} data-project={key} aria-pressed={String(on) as "true" | "false"} onClick={click}>{dot ?? <i className="bv-pd" aria-hidden="true" />}<span className="bv-ft">{label}</span><span className="bv-fn">{end}</span></button>
+  );
+  const scheds = view ? (view.schedules as any[]).slice(0, 5) : [];
+  const sname = (sid: string) => { const s = live.find((x) => x.id === sid) || (view?.sessions || []).find((x: any) => x.id === sid); return s ? sessionTitle(s.title) : `#${sid}`; };
+  return (
+    <div className="bv-filter" id="bv-filter">
+      <h3 className="bv-h3">{t("board.projects")}</h3>
+      {row("", !f.project, t("board.allProjects"), String(live.length), () => bvStore.setState({ project: "" }))}
+      {(l.projects as any[]).map((p) => row(p.id, f.project === p.id, projectLabel(p), String(count(p.id)), () => bvStore.setState({ project: p.id }), <i className="bv-pd" data-color={projectColor(p)} aria-hidden="true" />))}
+      <h3 className="bv-h3">{t("board.show")}</h3>
+      <button className="bv-f" type="button" id="bv-expand" aria-pressed={String(f.expand) as "true" | "false"} onClick={() => bvStore.setState({ expand: !f.expand })}><i className="bv-pd" aria-hidden="true" /><span className="bv-ft">{t("board.expand")}</span><span className="bv-fn">{t(f.expand ? "board.on" : "board.off")}</span></button>
+      {scheds.length ? <><h3 className="bv-h3">{t("board.scheduled")}</h3>{scheds.map((x) => <div className="bv-f bv-sched" key={`${x.sid}:${x.id}`}><Icon name="clock" cls="bv-ic" /><span className="bv-ft" title={x.text}>{sname(x.sid)}</span><span className="bv-fn">{fmtClock(x.next)}</span></div>)}</> : null}
+    </div>
+  );
+}

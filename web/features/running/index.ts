@@ -17,8 +17,8 @@ import { entry } from "../../core/entries.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { t } from "../../core/i18n.ts";
-import { RnButton, RunningSheet } from "./Host.tsx";
-import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, runningTab, showTab, syncCount } from "./store.ts";
+import { BoardSlot, BoardToggle, RnButton, RunningSheet } from "./Host.tsx";
+import { closeRunning, onBoardActivity, onRunningActivity, openBoard, openRunning, runningTab, showBoardView, showTab, syncCount } from "./store.ts";
 import { isTyping } from "../../lib/core-ui.ts";
 import { subagentList, subagentParent } from "../../lib/subagents.ts";
 import { boardShortcut } from "../../lib/subagents-board-first.ts";
@@ -28,6 +28,11 @@ part("layers", RunningSheet, { order: 120 });
 // the sidebar's way in: beside its close button
 hostPart("side.beforeClose", { tag: "span", className: "rn-btn-slot" }, RnButton);
 expose("openBoard", openBoard);
+// (Stage 10.0c, D470) the board view: the sidebar's "List | Board" and the board in the main place; a session opened
+// (its sid changed) goes back to the list
+part("side.toggle", BoardToggle);
+part("main.board", BoardSlot);
+expose("showBoardView", showBoardView);
 
 if (page.has("on")) {
   overlay("running-now", () => closeRunning(), { login: 82, hashchange: 42, "open:overlay": 42, "open:launcher": 52, "open:settings": 62, settings: 52 });
@@ -35,6 +40,7 @@ if (page.has("on")) {
   sse("open", onRunningActivity, 142); // (Stage 4.5a: events may have been missed)
   sse("sessions", onBoardActivity, 135); // (Stage 3.8i)
   sse("open", onBoardActivity, 145);
+  stores().session.subscribe((s, was) => { if (s.sid !== was.sid) showBoardView(false); });
   stores().list.subscribe(() => syncCount()); // (the rows it counts changed; was hook sessionRow 22 until Stage 8.5d)
   entry("launcher", 72, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("rn.menu"), "activity", () => { page.leaveSettings(); openRunning(); }, { keywords: "running now at work busy stop scheduled schedules timeline" }));
   entry("launcher", 85, (Lr: { act: (label: string, icon: string, run: () => void, more: object) => void }) => Lr.act(t("sb.menu"), "sparkle", () => { page.leaveSettings(); openBoard(); }, { keys: "Alt B", keywords: "subagents board all sessions" }));

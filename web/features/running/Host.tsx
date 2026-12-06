@@ -8,9 +8,33 @@ import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { closeRunning, openRunning, rnStore } from "./store.ts";
+import { bvStore, closeRunning, openRunning, rnStore, showBoardView } from "./store.ts";
 import { withCss } from "../../core/css.ts";
 import { chunk } from "../../core/chunk.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+
+// (Stage 10.0c, D470) the board view: its body and the sidebar's filter are a lazy chunk (with running.css)
+const BvView = lazyPart(() => withCss("running", import("./BoardView.tsx")).then((m) => m.BoardView));
+const BvFilter = lazyPart(() => withCss("running", import("./BoardView.tsx")).then((m) => m.BoardFilter));
+
+/** The sidebar's "List | Board" (place side.toggle); on the board, the sidebar's filter under it. */
+export function BoardToggle() {
+  const t = useT();
+  const on = useStore(bvStore, (s) => s.on);
+  const tab = (id: string, board: boolean, label: string) => (
+    <button className="bv-tab" id={id} type="button" role="tab" aria-selected={String(on === board) as "true" | "false"} onClick={() => showBoardView(board)}>{label}</button>
+  );
+  return (
+    <>
+      <div className="bv-tog" role="tablist" aria-label={t("board.view")}>{tab("bv-list", false, t("board.list"))}{tab("bv-board", true, t("board.title"))}</div>
+      {on ? <BvFilter /> : null}
+    </>
+  );
+}
+/** The board itself (place main.board), only while it is chosen. */
+export function BoardSlot() {
+  return useStore(bvStore, (s) => s.on) ? <BvView /> : null;
+}
 
 /** The sidebar's way in, beside its close button. */
 export function RnButton() {

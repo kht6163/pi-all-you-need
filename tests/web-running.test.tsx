@@ -354,3 +354,79 @@ describe("the tabs and the subagents board", () => {
     } finally { tm.done(); }
   });
 });
+
+// (Stage 10.0c, D470; design 9.8 F10·F11, mock d3) the board view: the sidebar's "List | Board" (place side.toggle), the
+// board in the main place (main.board), the modal kept (Q2), "To review" = ended, unread, uncommitted changes (Q3)
+describe("the board view", () => {
+  test("the board: four columns, the sidebar a filter", async () => {
+    await fresh();
+    const tog = document.createElement("div"), main = document.createElement("main");
+    main.className = "main";
+    app.append(tog, main);
+    await W.partsKept("side.toggle", tog);
+    await W.partsKept("main.board", main);
+    const now = Date.now(), H = 3_600_000, list = sessionStores().list, was = list.getState();
+    const opened: string[] = [];
+    V.openSession = (id: string) => { opened.push(id); };
+    const asks: string[] = [];
+    setApi((path) => {
+      asks.push(path);
+      if (path === "/api/running") return Promise.resolve({ now, sessions: [{ id: "13", title: "Busy one", busy: true, prompt: { text: "make the login form" }, agents: { working: 2, done: 1 }, progress: { turns: 3, tools: 7, now: { tool: "bash", arg: "bun test" } } }, { id: "16", title: "Read one" }], schedules: [{ sid: "16", id: "1", text: "check deps", next: now + H }] });
+      if (path === "/api/sessions/14/changes") return Promise.resolve({ git: true, files: [{ path: "a.ts", added: 42, removed: 7 }, { path: "b.ts", added: 1 }], more: 0, piOnly: [] });
+      if (path === "/api/sessions/15/changes") return Promise.resolve({ git: true, files: [], more: 0, piOnly: [] });
+      return Promise.reject(new Error("HTTP 404"));
+    });
+    try {
+      await act(async () => {
+        list.setState({
+          projects: [{ id: "a", name: "web-app", color: "blue", path: "/w/a" }, { id: "b", name: "api", color: "green", path: "/w/b" }], since: 0, seen: { "16": now }, marked: new Set(),
+          sessions: [
+            { id: "11", title: "Ask one", projectId: "a", asking: true, updatedAt: now - 3 * 60_000 },
+            { id: "12", title: "Failed one", projectId: "b", failed: "context_overflow", updatedAt: now - 8 * 60_000 },
+            { id: "13", title: "Busy one", projectId: "a", busy: true, updatedAt: now },
+            { id: "14", title: "Review one", projectId: "a", endedAt: now - 12 * 60_000, updatedAt: now - 12 * 60_000 },
+            { id: "15", title: "Unread clean", projectId: "b", endedAt: now - H, updatedAt: now - H },
+            { id: "16", title: "Read one", projectId: "b", endedAt: now - 30 * H, updatedAt: now - 30 * H },
+            { id: "17", title: "Child", projectId: "a", link: { sessionId: "13" }, endedAt: now - 2 * H, updatedAt: now - 2 * H },
+            { id: "18", title: "Archived", projectId: "a", archived: true, endedAt: now, updatedAt: now },
+          ],
+        } as any);
+      });
+      // the toggle: List chosen, no board, #app as it was
+      expect([$("bv-list").getAttribute("aria-selected"), $("bv-board").getAttribute("aria-selected"), q("#board-view")]).toEqual(["true", "false", null]);
+      await act(async () => { $("bv-board").click(); });
+      await waitFor(() => expect(q('#board-view .bv-col[data-col="review"] .bv-card')).not.toBeNull());
+      const col = (c: string) => q(`#board-view .bv-col[data-col="${c}"]`);
+      const ids = (c: string) => [...col(c).querySelectorAll("[data-id]")].map((e) => `${(e as HTMLElement).dataset.kind ?? "row"}:${(e as HTMLElement).dataset.id}`);
+      expect([$("bv-board").getAttribute("aria-selected"), [...document.querySelectorAll("#board-view .bv-col h2")].map((h) => h.firstChild!.textContent)])
+        .toEqual(["true", [T("board.col.needs"), T("board.col.running"), T("board.col.review"), T("board.col.done")]]);
+      // cards only for a question, a failure and a review; the running row with its mini log; Done's rows dated
+      expect([ids("needs"), ids("running"), ids("review"), ids("done")]).toEqual([["ask:11", "fail:12"], ["row:13"], ["review:14"], ["row:15", "row:17", "row:16"]]);
+      expect([col("needs").querySelectorAll(".btn-primary").length, col("review").querySelector(".bv-diff")!.textContent, col("done").querySelectorAll(".bv-when").length]).toEqual([1, "+43 −7", 3]);
+      await waitFor(() => expect(col("running").querySelectorAll(".bv-mini > div").length).toBe(5));
+      expect([...col("running").querySelectorAll(".bv-mini .bv-v")].map((e) => e.textContent)).toEqual([T("board.v.now"), T("board.v.asked"), T("board.v.agents"), T("board.v.agents"), T("board.v.turns")]);
+      // a row's title previews (data-peek, D320); the changes asked once per ended unread run, not for a read one
+      expect([q('#board-view .bv-li[data-id="13"] a.bv-t').dataset.peek, asks.filter((p) => p.endsWith("/changes")).sort()]).toEqual(["13", ["/api/sessions/14/changes", "/api/sessions/15/changes", "/api/sessions/17/changes"]]);
+      // the sidebar is the filter: a project picks its sessions; the linked sessions off; the schedules
+      expect([...document.querySelectorAll("#bv-filter .bv-f[data-project]")].map((b) => `${b.querySelector(".bv-ft")!.textContent}:${b.querySelector(".bv-fn")!.textContent}`)).toEqual([`${T("board.allProjects")}:7`, "web-app:4", "api:3"]);
+      await waitFor(() => expect(q("#bv-filter .bv-sched .bv-ft")?.textContent).toBe("Read one"));
+      await act(async () => { q('#bv-filter .bv-f[data-project="b"]').click(); });
+      expect([q(".bv-scope").textContent, ids("needs"), ids("running"), ids("done")]).toEqual(["api", ["fail:12"], [], ["row:15", "row:16"]]);
+      await act(async () => { q('#bv-filter .bv-f[data-project=""]').click(); });
+      await act(async () => { $("bv-expand").click(); });
+      expect([$("bv-expand").getAttribute("aria-pressed"), ids("done")]).toEqual(["false", ["row:15", "row:16"]]);
+      // the head's Details opens the Running now modal (kept, Q2)
+      await act(async () => { $("bv-more").click(); });
+      await waitFor(() => expect($("rn-board").hidden).toBe(false));
+      await act(async () => { S.closeRunning(false); });
+      // a card's main button opens the session: back to the list
+      await act(async () => { col("needs").querySelector<HTMLElement>(".btn-primary")!.click(); });
+      expect([opened, S.bvStore.getState().on, q("#board-view"), q("#bv-filter")]).toEqual([["11"], false, null, null]);
+    } finally {
+      delete V.openSession;
+      await act(async () => { list.setState(was); S.resetRunning(); });
+      tog.remove();
+      main.remove();
+    }
+  });
+});

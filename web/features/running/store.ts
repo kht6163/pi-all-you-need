@@ -181,8 +181,23 @@ export function openBoard(): void { openRunning("subagents"); }
 /** Every session's busy changed, or a stream (re)opened: fetch again soon (its tab shown). */
 export function onBoardActivity(): void { if (ss().on && !ss().away) withReq((m) => m.boardSoon()); }
 
+// ---- (Stage 10.0c, D470) the board view: the sidebar's "List | Board" (place side.toggle) shows it in the main
+// place (main.board) over the log, the sidebar its filter; not kept (a reload shows the list). Opening a session
+// (the session store's sid changes) goes back to the list. Its body (BoardView.tsx) is a lazy chunk; while it shows,
+// the sidebar's list and view radios are hidden and what is under it in .main too (running.css :has rules).
+export type BvState = { on: boolean; project: string; expand: boolean };
+export const bvInitial = (): BvState => ({ on: false, project: "", expand: true });
+export const bvStore = createStore<BvState>(() => bvInitial());
+/** The board view shown (true) or the list (false). */
+export function showBoardView(on: boolean): void {
+  if (bvStore.getState().on === on) return;
+  bvStore.setState({ on });
+}
+
 /** Test only: closed, nothing kept. */
 export function resetRunning(): void {
+  showBoardView(false);
+  bvStore.setState(bvInitial());
   req?.reset();
   keep.v = null;
   rnStore.setState(rnInitial());

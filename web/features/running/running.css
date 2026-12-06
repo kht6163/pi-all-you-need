@@ -148,6 +148,61 @@
 }
 @media (prefers-reduced-motion: reduce){ .rn-pill[data-kind="busy"]::before{ animation:none; } }
 
+/* (Stage 10.0c, D470) the board view (mock d3): the sidebar's "List | Board" (a word chosen: its weight and an underline),
+   the board over the log in .main (what is under it hidden: out of the Tab order, its scroll kept), the sidebar its
+   filter (#sessions and the view radios hidden), four columns with a hairline between them */
+.bv-tog{ display:flex; gap:14px; padding:6px 4px 2px; font-size:var(--fs-sm); }
+.bv-tab{ padding:2px 0; color:var(--fg-subtle); }
+.bv-tab[aria-selected=true]{ color:var(--fg); font-weight:500; text-decoration:underline 1.5px; text-underline-offset:4px; }
+/* a desktop view (mock d3): not in the drawer (a phone's board is wave 10.1's; the drawer keeps its room for the list) */
+@media (max-width: 899px){ .bv-tog{ display:none; } }
+.bv-filter ~ #side-view{ display:none; }
+.sidebar:has(.bv-filter) #sessions{ display:none; }
+.main:has(> .bv-view) > :not(.bv-view){ visibility:hidden; }
+.bv-view{ position:absolute; inset:0; z-index:6; display:flex; flex-direction:column; background:var(--bg); }
+.bv-top{ display:flex; align-items:center; gap:10px; height:var(--top-h); margin:8px 8px 0; padding:0 8px 0 16px; border-radius:calc(var(--top-h) / 2); box-shadow:inset 0 0 0 1px var(--border); }
+.bv-h1{ margin:0; font-size:var(--fs-md); font-weight:600; }
+.bv-scope{ flex:1; min-width:0; color:var(--fg-muted); font-size:var(--fs-sm); }
+.bv-cols{ flex:1; min-height:0; display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:20px; padding:18px 20px 20px; overflow:auto; }
+.bv-col{ min-width:0; margin-right:-10px; padding-right:10px; box-shadow:inset -1px 0 0 var(--border); }
+.bv-col:last-child{ box-shadow:none; }
+.bv-h2{ display:flex; gap:6px; margin:0 0 10px; padding:0 4px; font-size:var(--fs-md); font-weight:600; }
+.bv-n{ color:var(--fg-subtle); font-weight:400; }
+.bv-card{ margin:0 0 10px; overflow:hidden; border-radius:var(--r-lg); background:var(--surface); box-shadow:inset 0 0 0 1px var(--border); }
+.bv-card-b{ padding:12px 14px 10px; }
+.bv-card-h{ display:flex; align-items:center; gap:8px; font-size:var(--fs-md); font-weight:600; }
+.bv-p{ margin:6px 0 0; font-size:var(--fs-md); line-height:1.55; }
+.bv-tm{ margin-left:auto; color:var(--fg-subtle); font-size:var(--fs-sm); font-weight:400; }
+.bv-pd{ flex:none; width:6px; height:6px; border-radius:50%; }
+.bv-pd[data-color]{ background:var(--proj, var(--fg-subtle)); }
+.bv-t{ min-width:0; overflow:hidden; color:inherit; text-decoration:none; text-overflow:ellipsis; white-space:nowrap; }
+.bv-t:hover{ text-decoration:underline; }
+.bv-li{ display:flex; align-items:center; gap:10px; padding:9px 4px; box-shadow:inset 0 -1px 0 var(--border); }
+.bv-main{ flex:1; min-width:0; display:flex; flex-direction:column; }
+.bv-main .bv-t{ font-size:var(--fs-md); font-weight:500; }
+.bv-s2{ overflow:hidden; color:var(--fg-muted); font-size:var(--fs-sm); text-overflow:ellipsis; white-space:nowrap; }
+.bv-end{ flex:none; color:var(--fg-subtle); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; }
+.bv-mini{ margin:2px 0 8px 20px; color:var(--fg-muted); font-size:var(--fs-sm); }
+.bv-ml{ display:flex; gap:8px; padding:2px 0; white-space:nowrap; }
+.bv-v{ flex:none; width:32px; color:var(--fg-subtle); }
+.bv-o{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.bv-x{ color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+.bv-diff{ font-variant-numeric:tabular-nums; }
+.bv-add{ color:var(--success); }
+.bv-del{ color:var(--danger); }
+.bv-all{ margin-top:6px; color:var(--fg-muted); }
+.bv-filter{ display:flex; flex-direction:column; padding:4px 0; }
+.bv-h3{ margin:12px 8px 4px; color:var(--fg-subtle); font-size:var(--fs-sm); font-weight:500; }
+.bv-filter > .bv-f{ display:flex; align-items:center; gap:10px; min-height:28px; padding:0 8px; border-radius:var(--r-sm); font-size:var(--fs-md); text-align:left; }
+.bv-filter > button.bv-f:hover{ background:var(--hover); }
+.bv-filter > .bv-f[aria-pressed=true]{ background:var(--active); box-shadow:inset 0 0 0 1px var(--border); }
+.bv-ft{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.bv-fn{ color:var(--fg-subtle); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; }
+.bv-ic{ width:12px; height:12px; color:var(--fg-subtle); }
+@media (max-width: 899px){ .bv-cols{ grid-template-columns:minmax(0, 1fr); } .bv-col{ margin-right:0; padding-right:0; box-shadow:none; } }
+@media (pointer: coarse){ .bv-tab{ min-height:44px; } }
+@media (pointer: coarse){ .bv-filter > .bv-f{ min-height:44px; } }
+
 /* ---- subagents board (Stage 3.8i, D152; moved from web/features/subagents/subagents.css in Stage 10.0c — only this
    feature's lazy Board.tsx draws it, so its rules are this feature's lazy file; public/app.d/subagents-board.js): the Running now board's Subagents tab
    (Stage 5.6b, D291: its pane #sb-board in #rn-board, web/features/running/running.css), rows of state-colored squares per session,
