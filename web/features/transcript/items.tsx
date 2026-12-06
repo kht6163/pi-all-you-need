@@ -3,8 +3,8 @@
 // data-eid / data-itype for the stored entry it shows: find places a match by them) with the same classes, ARIA and
 // texts as before, and keeps the node's expandos the vanilla page reads (__entryId, __text, __item: find, the context
 // panel, Edit / Resend / Fork, drafts' ↑). What lib builds as DOM (an answer's markdown, a diff, a code block, a message's
-// attachments, a tool's images) is a DOM island in its element. A queued user message is this view too (Stage 8.6l: its
-// mode and actions are the queue's part, web/features/queue Queued.tsx). The parts features add (toolCard, userCard) run after each draw of the card
+// attachments, a tool's images) is a DOM island in its element. A queued write is this view too (Stage 8.6l: its
+// "Waiting" is the queue's part, web/features/queue Queued.tsx; a queued message is a composer chip, Stage 9.9q). The parts features add (toolCard, userCard) run after each draw of the card
 // (hostSlotDom: the hub's handlers and React's contribute() parts, in one order).
 import { memo, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
@@ -158,8 +158,8 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
         <MsgTime at={item.at} />
       </div>
       : queued ? null : <MsgTime at={item.at} />}
-    {/* queued, not yet placed: its mode, its actions' "…" and an x that withdraws it */}
-    {queued ? <QueuedPart row={ref} item={item} /> : null}
+    {/* queued, not yet placed (a queued write: a queued message is a chip in the composer, Stage 9.9q): "Waiting" */}
+    {queued ? <QueuedPart /> : null}
   </div>;
 };
 

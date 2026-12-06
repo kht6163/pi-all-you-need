@@ -586,9 +586,6 @@
     "queue.withdraw": "보내기 취소",
     "queue.alreadySent": "이미 에이전트에 전달된 메시지라 취소할 수 없어요",
     "queue.withdrawFailed": "취소 실패: {error}",
-    "queue.actions": "옮기기 또는 지금 보내기",
-    "queue.toSteer": "지금 끼워 넣기", // SHORT
-    "queue.toFollowUp": "대기열로", // SHORT
     "queue.interruptConfirm": "중단할까요?", // SHORT
     "queue.interruptQueuedTitle": "지금 작업을 바로 멈추고(실행 중인 도구도) 이 메시지를 보내요. 다른 대기 메시지는 그대로 기다려요",
     "queue.interruptConfirmTitle": "한 번 더 누르면 작업을 멈추고 지금 보내요. 다른 대기 메시지는 그대로 기다려요",

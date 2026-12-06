@@ -1,19 +1,25 @@
 import { thinkingOpen } from "../../lib/core-models.ts";
 import { groupItems, itemKeys } from "../../lib/core-tools.ts";
+import { inChips } from "../queue/in-chips.ts";
 // The log's live rows in order (Stage 8.8g3, D432): the open session's items as #col shows them — keyed (lib itemKeys),
 // the working row before the queued ones, tool calls in a row under one group (lib groupItems) — without drawing them.
 // Transcript.tsx draws these; a feature that needs the rows' order (subagents: a group of spawn cards one right after
-// another) reads it here, so it does not wait for the rows' nodes (a lazy row view draws later).
+// another) reads it here, so it does not wait for the rows' nodes (a lazy row view draws later). (Stage 9.9q) A queued
+// message shows once: as its chip in the composer (web/features/queue Chips.tsx), not here; a queued write (no chip) stays.
 
 
 /** The live rows' items and keys; `working`: the working row's own fields (what it shows). */
 export function liveShown(state: any, working: Record<string, unknown> = {}): { items: any[]; keys: string[] } {
   if (!state || !Array.isArray(state.items)) return { items: [], keys: [] };
   const all = state.items as any[];
-  const items = all.map((it, i) => (it.type === "thinking" ? { ...it, open: thinkingOpen(all, i) } : it));
-  const keys: string[] = itemKeys(all);
+  const every: string[] = itemKeys(all), items: any[] = [], keys: string[] = [];
+  all.forEach((it, i) => {
+    if (inChips(it)) return;
+    items.push(it.type === "thinking" ? { ...it, open: thinkingOpen(all, i) } : it);
+    keys.push(every[i]!);
+  });
   if (state.busy || state.compacting) {
-    const qi = all.findIndex((i) => i.queued), at = qi < 0 ? all.length : qi;
+    const qi = items.findIndex((i) => i.queued), at = qi < 0 ? items.length : qi;
     items.splice(at, 0, { type: "working", ...working });
     keys.splice(at, 0, "working");
   }

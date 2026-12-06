@@ -48,7 +48,7 @@ export default [
       await submit(page, HOLD);
       await page.until(`__piayn.busy && !__piayn.sending`, "at work");
       for (const t of ["q1", "q2"]) expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: t, whenBusy: "followUp", requestId: `e2e-${sid}-${t}` })).toBe(202);
-      await page.until(`document.querySelectorAll("#col .msg-user.queued").length === 2 && !document.getElementById("queue-row").hidden`, "two queued, the bar");
+      await page.until(`document.querySelectorAll("#queue-chips .q-chip").length === 2 && !document.getElementById("queue-row").hidden`, "two queued, the bar");
       await page.eval(setValue("#text", DRAFT, { focus: true }));
       try {
         await page.send("Emulation.setUserAgentOverride", { userAgent: UA });

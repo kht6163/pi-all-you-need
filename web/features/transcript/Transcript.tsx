@@ -5,7 +5,8 @@
 //   A row's signature: the locale, the local day (message times say "8:05" today and "yesterday at 8:05" after
 // midnight) and the item's JSON. A thinking item carries whether it shows open (it folds when the answer starts); the
 // working row ("thinking live", what the agent does and for how long) goes before the queued bubbles (they wait for the
-// work it stands for: summarize puts queued items last); tool calls in a row fold under one group line (Stage 2.5h).
+// work it stands for: summarize puts queued items last; Stage 9.9q: only a queued write's — a queued message is its
+// composer chip, shown.ts leaves it out); tool calls in a row fold under one group line (Stage 2.5h).
 import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";

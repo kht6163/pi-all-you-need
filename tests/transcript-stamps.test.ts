@@ -114,7 +114,7 @@ describe("message times in the UI", () => {
     expect(tr).toContain("const loc = useLocale() + day;");
     // (the redraw just after midnight: Transcript.tsx useNewDay since Stage 8.6k, tests/web-transcript.test.tsx)
     // keys stay as they were: itemKeys is not given entry ids (the live rows' order: shown.ts since Stage 8.8g3)
-    expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("const keys: string[] = itemKeys(all);");
+    expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("const every: string[] = itemKeys(all),"); // (Stage 9.9q: the chips' items left out after)
     for (const s of [".msg-time{", ".msg-user > .msg-time{", ".msg-user:hover > .msg-time{ opacity:1; }"]) expect(css).toContain(s);
   });
 });

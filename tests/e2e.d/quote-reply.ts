@@ -65,11 +65,13 @@ export default [
       await submit(page, "STUB_LONG:3000@400");
       await page.until(`__piayn.busy`, "working");
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "> a passage\n> of two lines\n\nmy reply", whenBusy: "followUp", requestId: `e2e-${sid}-q` })).toBe(202);
-      const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".qr-quote"))`;
-      await page.until(Q, "queued, shown with its quote block");
-      await page.eval(`${Q}.querySelector(".q-more").click()`);
-      await page.until(`${Q}.querySelector(".q-edit")`, "Edit");
-      await page.eval(`${Q}.querySelector(".q-edit").click()`);
+      // (Stage 9.9q) its chip in the composer: the passage as a quote mark before its words (no bubble in the log)
+      const Q = `[...document.querySelectorAll("#queue-chips .q-chip")].find((n) => n.querySelector(".q-quote"))`;
+      await page.until(`${Q} && ${Q}.querySelector(".q-quote").title === "a passage\\nof two lines" && ${Q}.querySelector(".q-text").textContent === "my reply"`, "queued, its chip with its quote");
+      expect(await page.eval<number>(`document.querySelectorAll("#col .msg-user.queued").length`)).toBe(0);
+      await page.eval(`${Q}.querySelector(".q-mode").click()`);
+      await page.until(`${Q}.querySelector('.q-menu [data-to="edit"]')`, "Edit");
+      await page.eval(`${Q}.querySelector('.q-menu [data-to="edit"]').click()`);
       await page.until(`!${STRIP}.hidden && ${STRIP}.querySelector(".qr-text").textContent === "a passage\\nof two lines" && document.getElementById("text").value.startsWith("my reply")`, "the passage back in the strip");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!__piayn.busy`, "stopped");

@@ -82,16 +82,28 @@ describe("the log's rows (Transcript.tsx)", () => {
       { type: "thinking", text: "hm" },
       { type: "tool", id: "a", status: "done" },
       { type: "tool", id: "b", status: "running" },
-      { type: "user", text: "later", queued: true, id: "q1" },
+      { type: "user", text: "a summary", queued: true, id: "w1", mode: "write" },
     ];
     const rows = T.liveRows({ items, busy: true, live: { startedAt: 5 } }, { compacting: false, liveActive: true, loc });
-    expect(rows.map((r) => r.key)).toEqual(["s/0:user", "g:t:a", "working", "q:q1"]);
+    expect(rows.map((r) => r.key)).toEqual(["s/0:user", "g:t:a", "working", "q:w1"]);
     expect(rows[2]!.item).toEqual({ type: "working", compacting: false, active: true, retry: null, startedAt: 5 });
     expect(rows[1]!.item.members[0]).toMatchObject({ type: "thinking", open: false });
     expect(rows.every((r) => r.sig.startsWith(loc) && r.sig.endsWith(JSON.stringify(r.item)))).toBe(true);
     // idle: no working row
     expect(T.liveRows({ items: items.slice(0, 1) }, { compacting: false, liveActive: false, loc }).map((r) => r.key)).toEqual(["s/0:user"]);
     expect(T.liveRows(null, { compacting: false, liveActive: false, loc })).toEqual([]);
+  });
+
+  test("(Stage 9.9q) a queued item is not drawn in the log: its chip in the composer is the one place it shows; a queued write (no chip) stays, after the working row", () => {
+    const items = [
+      { type: "user", text: "hi", entryId: 1 },
+      { type: "assistant", text: "a", entryId: 2 },
+      { type: "user", text: "later", queued: true, id: "q1", mode: "followUp" },
+      { type: "user", text: "now", queued: true, id: "q2", mode: "steer" },
+      { type: "user", text: "a summary", queued: true, id: "w1", mode: "write" },
+    ];
+    expect(T.liveRows({ items, busy: true }, { compacting: false, liveActive: true, loc }).map((r) => r.key)).toEqual(["s/0:user", "s/1:assistant", "working", "q:w1"]);
+    expect(T.liveRows({ items: items.slice(0, 4) }, { compacting: false, liveActive: false, loc }).map((r) => r.key)).toEqual(["s/0:user", "s/1:assistant"]);
   });
 
   test("earlier rows: the live entries left out, folded thinking, keyed h:", () => {

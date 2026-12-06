@@ -564,9 +564,6 @@
     "queue.withdraw": "Cancel sending",
     "queue.alreadySent": "Already delivered to the agent, so it cannot be canceled",
     "queue.withdrawFailed": "Could not cancel: {error}",
-    "queue.actions": "Move or send now",
-    "queue.toSteer": "Steer now", // SHORT
-    "queue.toFollowUp": "Move to queue", // SHORT
     "queue.interruptConfirm": "Interrupt?", // SHORT
     "queue.interruptQueuedTitle": "Stops the current task right away (its tool run too), then sends this one. The other queued messages stay queued",
     "queue.interruptConfirmTitle": "Tap again to stop the task and send this now. The other queued messages stay queued",

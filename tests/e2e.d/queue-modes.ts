@@ -18,6 +18,9 @@ const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => 
 const WORKING = "__piayn.busy && !__piayn.sending";
 const PLACEHOLDER = `document.getElementById("text").placeholder`;
 const MODE = `localStorage.getItem("piayn-busy-mode")`;
+// (Stage 9.9q) a queued message is its chip in the composer only (the log draws no bubble for it): the chip with these words
+const CHIP = (text: string) => `[...document.querySelectorAll("#queue-chips .q-chip")].find((c) => c.querySelector(".q-text").textContent === ${JSON.stringify(text)})`;
+const OPT = (text: string, to: string) => `${CHIP(text)}.querySelector('.q-menu [data-to="${to}"]')`;
 
 export default [
   {
@@ -52,7 +55,7 @@ export default [
     },
   },
   {
-    name: "queue-modes (Stage 3.8c): a queued message's row moves it to Steer and back, Esc closes it, Interrupt asks once more and sends it first",
+    name: "queue-modes (Stage 3.8c; 9.9q: its chip's menu, no bubble in the log): a queued message moves to Steer, Esc closes the menu, Interrupt asks once more and sends it first",
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
@@ -62,31 +65,29 @@ export default [
       for (const [text, whenBusy] of [["m1", "followUp"], ["m2", "followUp"]]) {
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text, whenBusy, requestId: `e2e-${sid}-${text}` })).toBe(202);
       }
-      const Q = (text: string) => `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === ${JSON.stringify(text)})`;
-      await page.until(`${Q("m1")} && ${Q("m2")}`, "both queued");
-      // (Stage 9.9c, D466) and chips in the composer, above the box: their mode, their words
-      await page.until(`document.querySelectorAll("#form #queue-chips .q-chip").length === 2`, "two chips in the composer");
+      // (Stage 9.9c, D466; 9.9q) chips in the composer, above the box: their mode, their words; once — no bubble in the log
+      await page.until(`${CHIP("m1")} && ${CHIP("m2")} && document.querySelectorAll("#form #queue-chips .q-chip").length === 2`, "two chips in the composer");
       expect(await page.eval<string[]>(`[...document.querySelectorAll("#queue-chips .q-chip")].map((c) => c.querySelector(".q-mode").textContent + "|" + c.querySelector(".q-text").textContent)`)).toEqual([`${await tr(page, "queue.after")}|m1`, `${await tr(page, "queue.after")}|m2`]);
-      await page.eval(`${Q("m1")}.querySelector(".q-more").click()`);
-      await page.until(`${Q("m1")}.querySelector(".q-actions .q-move")`, "the row opens");
-      expect(await page.eval<string>(`${Q("m1")}.querySelector(".q-move").textContent`)).toBe(await tr(page, "queue.toSteer"));
-      expect(await page.eval<string>(`${Q("m1")}.querySelector(".q-more").getAttribute("aria-expanded")`)).toBe("true");
-      expect(await page.eval<boolean>(`!${Q("m2")}.querySelector(".q-actions")`)).toBe(true); // one row at a time
-      await page.eval(`${Q("m1")}.querySelector(".q-move").focus(); ${Q("m1")}.querySelector(".q-move").click()`);
-      const steerMeta = await tr(page, "queue.metaSteer");
-      await page.until(`${Q("m1")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steerMeta)}) && ${Q("m1")}.querySelector(".q-move") && ${Q("m1")}.querySelector(".q-move").textContent === PiaynI18n.t("queue.toFollowUp")`, "moved to steer, the row stays with Move to queue");
-      expect(await page.eval<boolean>(`document.activeElement === ${Q("m1")}.querySelector(".q-move")`)).toBe(true); // the refill kept the focus
+      expect(await page.eval<number>(`document.querySelectorAll("#col .msg-user.queued").length + [...document.querySelectorAll("#col .msg-user .bubble")].filter((b) => /^m[12]$/.test(b.textContent)).length`)).toBe(0);
+      await page.eval(`${CHIP("m1")}.querySelector(".q-mode").click()`);
+      await page.until(`${OPT("m1", "steer")} && document.activeElement === ${OPT("m1", "followUp")}`, "the menu opens on its mode");
+      expect(await page.eval<string>(`${CHIP("m1")}.querySelector(".q-mode").getAttribute("aria-expanded")`)).toBe("true");
+      expect(await page.eval<boolean>(`!${CHIP("m2")}.querySelector(".q-menu")`)).toBe(true);
+      await page.eval(`${OPT("m1", "steer")}.click()`);
+      await page.until(`${CHIP("m1")}.querySelector(".q-mode").textContent === PiaynI18n.t("queue.now") && !${CHIP("m1")}.querySelector(".q-menu") && document.activeElement === ${CHIP("m1")}.querySelector(".q-mode")`, "moved to steer, the menu closed on its button");
+      await page.eval(`${CHIP("m1")}.querySelector(".q-mode").click()`);
+      await page.until(`document.activeElement === ${OPT("m1", "steer")}`, "the menu again, on Now");
       await page.key("Escape", "Escape", 27);
-      await page.until(`!${Q("m1")}.querySelector(".q-actions") && document.activeElement === ${Q("m1")}.querySelector(".q-more")`, "Esc closed the row, focus on its button");
+      await page.until(`!${CHIP("m1")}.querySelector(".q-menu") && document.activeElement === ${CHIP("m1")}.querySelector(".q-mode")`, "Esc closed the menu, focus on its button");
       expect(await page.eval<boolean>(`__piayn.busy`)).toBe(true); // (that Esc did not count toward Esc-Esc stop)
       // Interrupt on m2: the first tap asks, the second sends it; m1 stays queued behind it
-      await page.eval(`${Q("m2")}.querySelector(".q-more").click()`);
-      await page.until(`${Q("m2")}.querySelector(".q-int")`, "m2's row");
-      await page.eval(`${Q("m2")}.querySelector(".q-int").click()`);
-      await page.until(`${Q("m2")}.querySelector(".q-int[data-armed]")`, "Interrupt? armed");
-      expect(await page.eval<string>(`${Q("m2")}.querySelector(".q-int").textContent`)).toBe(await tr(page, "queue.interruptConfirm"));
+      await page.eval(`${CHIP("m2")}.querySelector(".q-mode").click()`);
+      await page.until(OPT("m2", "interrupt"), "m2's menu");
+      await page.eval(`${OPT("m2", "interrupt")}.click()`);
+      await page.until(`${OPT("m2", "interrupt")}.dataset.armed`, "Interrupt? armed");
+      expect(await page.eval<string>(`${OPT("m2", "interrupt")}.textContent`)).toBe(await tr(page, "queue.interruptConfirm"));
       expect(await page.eval<boolean>(`__piayn.busy`)).toBe(true); // nothing sent yet
-      await page.eval(`${Q("m2")}.querySelector(".q-int").click()`);
+      await page.eval(`${OPT("m2", "interrupt")}.click()`);
       await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: m1"))`, "m2 then m1 answered", 20_000);
       const users = await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`);
       expect(users.slice(-3)).toEqual(["STUB_LONG:3000@400", "m2", "m1"]);
@@ -104,13 +105,14 @@ export default [
       await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "fix the title", whenBusy: "followUp", requestId: `e2e-${sid}-edit`, attachments: [{ name: "shot.png", display: "shot.png" }] })).toBe(202);
-      const Q = `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title")`;
+      const Q = CHIP("fix the title");
       await page.until(Q, "queued");
       await page.eval(setValue("#text", "typed meanwhile"));
-      await page.eval(`${Q}.querySelector(".q-more").click()`);
-      await page.until(`${Q}.querySelector(".q-actions .q-edit")`, "the row with Edit");
-      expect(await page.eval<string>(`${Q}.querySelector(".q-actions").firstElementChild.textContent`)).toBe(await tr(page, "queue.edit")); // first
-      await page.eval(`${Q}.querySelector(".q-edit").click()`);
+      await page.eval(`${Q}.querySelector(".q-mode").click()`);
+      await page.until(OPT("fix the title", "edit"), "the menu with Edit");
+      expect(await page.eval<string[]>(`[...${Q}.querySelectorAll(".q-menu button")].map((b) => b.dataset.to)`)).toEqual(["steer", "followUp", "interrupt", "edit"]);
+      expect(await page.eval<string>(`${OPT("fix the title", "edit")}.textContent`)).toBe(await tr(page, "queue.edit"));
+      await page.eval(`${OPT("fix the title", "edit")}.click()`);
       await page.until(`!(${Q}) && document.getElementById("text").value === "fix the title\\ntyped meanwhile"`, "out of the queue, the words above the typed text");
       const chips = await page.eval<string[]>(`[...document.querySelectorAll("#attachments .att-chip")].map((li) => li.dataset.status + ":" + li.querySelector(".att-name").textContent + ":" + !!li.querySelector("img.att-thumb"))`);
       expect(chips).toEqual(["done:shot.png:true"]);
@@ -137,15 +139,15 @@ export default [
         await page.eval(`(() => { ${setValue("#text", text)}; document.getElementById("text").focus(); })()`);
         await press(page, modifiers);
       };
-      const Q = (text: string) => `[...document.querySelectorAll("#col .msg-user.queued")].find((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === ${JSON.stringify(text)})`;
+      const Q = CHIP;
       await key("by chord", CTRL | SHIFT);
-      const queued = await tr(page, "queue.metaFollowUp");
-      await page.until(`${Q("by chord")} && ${Q("by chord")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(queued)})`, "queued, though Steer is chosen");
+      const queued = await tr(page, "queue.after");
+      await page.until(`${Q("by chord")} && ${Q("by chord")}.querySelector(".q-mode").textContent === ${JSON.stringify(queued)}`, "queued, though Steer is chosen");
       expect(await page.eval<string>(MODE)).toBe("steer"); // the chosen mode stays
       await page.until(`document.getElementById("text").value === ""`, "the box emptied");
       await key("by send", CTRL);
-      const steer = await tr(page, "queue.metaSteer");
-      await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-meta").textContent.includes(${JSON.stringify(steer)})`, "Ctrl+Enter steers as chosen");
+      const steer = await tr(page, "queue.now");
+      await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-mode").textContent === ${JSON.stringify(steer)}`, "Ctrl+Enter steers as chosen");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!__piayn.busy`, "stopped");
       expect(page.errors).toEqual([]);

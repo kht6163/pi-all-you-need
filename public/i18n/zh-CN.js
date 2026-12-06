@@ -564,9 +564,6 @@
     "queue.withdraw": "撤回发送",
     "queue.alreadySent": "消息已发送给智能体，无法撤回",
     "queue.withdrawFailed": "撤回失败：{error}",
-    "queue.actions": "移动或立即发送",
-    "queue.toSteer": "立即插入", // SHORT
-    "queue.toFollowUp": "移到队列", // SHORT
     "queue.interruptConfirm": "确定中断？", // SHORT
     "queue.interruptQueuedTitle": "立即停止当前任务（包括正在运行的工具），然后发送这条消息。其他排队的消息继续等待",
     "queue.interruptConfirmTitle": "再按一次即停止任务并立即发送。其他排队的消息继续等待",

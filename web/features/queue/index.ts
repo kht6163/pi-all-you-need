@@ -6,6 +6,8 @@
 // sessionClose 171, relocalize 301) are gone: it reads the session store.
 // (Stage 9.9c, D466) the queued messages are chips in the composer too (./Chips.tsx, #queue-chips in form.beforeAtts);
 // the bar keeps what a Stop held and the count with Cancel all (its mode buttons went: Settings > General's row).
+// (Stage 9.9q) and only chips: the log draws no bubble for a queued message (./in-chips.ts); its row's actions are the
+// chip's menu, Queued.tsx is a queued write's "Waiting" only.
 import { hostPart, part } from "../../core/places.tsx";
 import { QueueBar, QueueChipsPart } from "./QueueBar.tsx";
 

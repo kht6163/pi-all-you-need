@@ -21,10 +21,10 @@ export default [
       for (const [text, whenBusy] of [["held one", "followUp"], ["held two", "steer"]]) {
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text, whenBusy, requestId: `e2e-held-${sid}-${text}` })).toBe(202);
       }
-      await page.until(`document.querySelectorAll("#col .msg-user.queued").length === 2`, "both queued");
+      await page.until(`document.querySelectorAll("#queue-chips .q-chip").length === 2`, "both queued"); // (Stage 9.9q: chips, not bubbles)
       expect(await page.eval<string>(`document.getElementById("stop").title`)).toBe(await tr(page, "stop.withQueue"));
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!__piayn.busy && ${BAR} && !${BAR}.hidden && !document.querySelector("#col .msg-user.queued")`, "the held bar, nothing queued");
+      await page.until(`!__piayn.busy && ${BAR} && !${BAR}.hidden && !document.querySelector("#queue-chips .q-chip")`, "the held bar, nothing queued");
       expect(await page.eval<string>(`document.getElementById("held-count").textContent`)).toBe(await page.eval<string>(`PiaynI18n.t("held.count", { count: 2 })`));
       // (Stage 5.6g) the group is the queue bar's first row; idle with nothing queued the toggle's row is hidden and the
       // bar shows for the group alone

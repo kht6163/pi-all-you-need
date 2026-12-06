@@ -1,24 +1,7 @@
 /* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
-.q-host{ display:contents; } /* (Stage 8.6g) the queued part's React host: its rows are the bubble's own (web/features/queue) */
+/* a queued write's "Waiting" under its bubble in the log (Stage 9.9q: a queued message is its chip, below) */
 .q-meta{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-subtle); }
 .q-meta .i{ width:12px; height:12px; }
-.q-withdraw{ display:inline-grid; place-items:center; width:28px; height:28px; border-radius:var(--r-full); color:var(--fg-muted); }
-.q-withdraw:hover{ background:var(--hover); color:var(--fg); }
-.q-withdraw:disabled{ opacity:.4; cursor:default; }
-.q-withdraw .i{ width:14px; height:14px; }
-/* a queued message's actions (Stage 3.8c): "…" opens a row of buttons under it; Interrupt armed ("Interrupt?") in red */
-.q-more{ display:inline-grid; place-items:center; width:28px; height:28px; border-radius:var(--r-full); color:var(--fg-muted); }
-.q-more:hover, .q-more[aria-expanded=true]{ background:var(--hover); color:var(--fg); }
-.q-more .i{ width:14px; height:14px; }
-.q-more:focus-visible, .q-act:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
-.q-actions{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:6px; }
-.q-act{ min-height:28px; padding:4px 12px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg); font-size:12px; }
-.q-act:hover{ background:var(--hover); }
-.q-act[aria-disabled=true]{ opacity:.5; cursor:default; }
-.q-act[data-armed]{ border-color:var(--danger); color:var(--danger); background:var(--surface); }
-@media (hover: none), (pointer: coarse){
- .q-more{ width:44px; height:44px; } .q-act{ min-height:44px; padding:6px 16px; }
-}
 /* busy input: steer / queue toggle, queued count, cancel all; the Esc-Esc hint. (Stage 5.6g) The bar is a column: what a
    Stop held (web/features/queue/queue.css), then the toggle's row; it shows while one of them does */
 .queue-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-direction:column; gap:var(--s-2); font-size:13px; color:var(--fg-muted); }
@@ -31,7 +14,6 @@
 .queue-row .link-btn{ flex:none; white-space:nowrap; }
 .queue-count{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 @media (max-width: 899px){
-  .q-withdraw{ width:36px; height:36px; } /* touch target */
   .queue-bar{ font-size:12px; }
 }
 @media (max-height: 480px) and (max-width: 899px){
@@ -59,6 +41,8 @@
 .q-mode .i{ width:14px; height:14px; }
 .q-mode-fixed:hover{ background:none; color:var(--fg-muted); }
 .q-text{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+/* (Stage 9.9q) a quote reply's passage before its words, as its bubble's quote block was: a rule on its left, muted */
+.q-quote{ flex:0 1 auto; max-width:40%; min-width:0; padding-left:var(--s-2); border-left:2px solid var(--border-strong); color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .q-chip-x{ flex:none; width:28px; height:28px; color:var(--fg-muted); }
 .q-chip-x .i{ width:14px; height:14px; }
 .q-menu{ position:absolute; left:0; bottom:calc(100% + var(--s-1)); z-index:41; min-width:220px; }
@@ -69,5 +53,11 @@
 .q-opt[aria-checked=true] .q-opt-label{ font-weight:600; }
 .q-opt-int[data-armed]{ color:var(--danger); }
 .q-opt[aria-disabled=true]{ opacity:.5; cursor:default; }
+/* (Stage 9.9q; sheet s4: the chip 24 high, a finger's target 44) the bubble's row had 44 px buttons on a touch screen */
+.q-mode, .q-chip-x{ position:relative; }
+@media (hover: none), (pointer: coarse){
+ .q-mode::after, .q-chip-x::after{ content:""; position:absolute; left:0; right:0; top:50%; height:44px; transform:translateY(-50%); }
+ .q-opt{ min-height:44px; }
+}
 /* (Stage 5.8w, D318) a phone with its keyboard up: the chips wait (the bar above keeps the count and Cancel all) */
 @media (max-height: 480px) and (max-width: 899px){ .q-chips{ display:none; } }

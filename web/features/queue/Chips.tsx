@@ -5,17 +5,28 @@
 // box) - the same requests as the bubble's row (./store.ts queuedAct, withdraw). A message that cannot move (no id, a
 // report) shows its words with no menu nor x. Keys in the menu: arrows, Home / End, Esc closes it back on its button; a
 // pointer down outside or the focus leaving closes it. The default mode for a new message is Settings > General's row.
+// (Stage 9.9q) The chip is the one place a queued message shows (the log draws no bubble for it, web/features/transcript
+// shown.ts): what the bubble's row of actions did is this menu, and a quote reply's passage (the bubble's quote block,
+// quote-reply's userCard) is a quote mark before its words (.q-quote: the passage on one line, all of it in its title).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
+import { splitQuotes } from "../../lib/quote-reply.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { inChips } from "./in-chips.ts";
 import { queuedAct, queueUi, withdraw } from "./store.ts";
 
 type Item = { id?: string; mode?: string; text?: string; queued?: boolean };
 const movable = (i: Item): i is Item & { id: string } => !!i.id && (i.mode === "steer" || i.mode === "followUp");
 /** The open session's queued messages (not writes), oldest first. */
 export function queuedOf(state: any): Item[] {
-  return state && Array.isArray(state.items) ? state.items.filter((i: Item) => i && i.queued && i.mode !== "write") : [];
+  return state && Array.isArray(state.items) ? state.items.filter(inChips) : [];
+}
+const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
+/** Its words, and a quote reply's passages (none: null). */
+function words(text: string): { quote: string | null; rest: string } {
+  const parts = splitQuotes(text);
+  return parts ? { quote: parts.passages.join("\n\n"), rest: parts.rest } : { quote: null, rest: text };
 }
 
 function Menu({ item, close }: { item: Item & { id: string }; close: (refocus: boolean) => void }): ReactNode {
@@ -72,9 +83,10 @@ function Chip({ item }: { item: Item }): ReactNode {
   const [open, setOpen] = useState(false);
   const [going, setGoing] = useState(false);
   const btn = useRef<HTMLButtonElement>(null);
-  const text = (item.text || "").replace(/\s+/g, " ").trim();
+  const w = words(item.text || ""), text = oneLine(w.rest);
+  const quote = w.quote === null ? null : <span className="q-quote" title={w.quote.slice(0, 2000)}>{oneLine(w.quote).slice(0, 300)}</span>;
   if (!movable(item)) {
-    return <div className="q-chip" data-qid={item.id}><span className="q-mode q-mode-fixed">{t("queue.metaOther")}</span><span className="q-text" title={text.slice(0, 2000)}>{text.slice(0, 300)}</span></div>;
+    return <div className="q-chip" data-qid={item.id}><span className="q-mode q-mode-fixed">{t("queue.metaOther")}</span>{quote}<span className="q-text" title={text.slice(0, 2000)}>{text.slice(0, 300)}</span></div>;
   }
   const close = (refocus: boolean) => { setOpen(false); if (refocus) btn.current?.focus(); };
   return (
@@ -83,6 +95,7 @@ function Chip({ item }: { item: Item }): ReactNode {
         onClick={() => setOpen(!open)}>
         <span>{t(item.mode === "steer" ? "queue.now" : "queue.after")}</span><Icon name="chevron-down" />
       </button>
+      {quote}
       <span className="q-text" title={text.slice(0, 2000)}>{text.slice(0, 300)}</span>
       <button type="button" className="icon-btn q-chip-x" data-qid={item.id} title={t("queue.removeChip")} aria-label={t("queue.removeChip")} disabled={going}
         onClick={async () => { setGoing(true); if (!(await withdraw(item.id))) setGoing(false); }}><Icon name="x" /></button>

@@ -4,7 +4,8 @@
 // shown while working or queued, Interrupt only while working, the pressed mode from the ui store, Cancel all); a queued
 // message's part (Stage 3.8c, D146; 4.1g, D195: one row open at a time, Edit / Move / Interrupt asking once more within
 // 4 s, aria-disabled in flight, Esc closes it back to its "…", a tap on the bubble, × withdraws). The browser flows:
-// tests/e2e.d/queue-modes.ts, tests/e2e.d/held.ts. Run: bun test tests/web-queue.test.tsx
+// tests/e2e.d/queue-modes.ts, tests/e2e.d/held.ts. (Stage 9.9q) The part is the chip's menu now (the log draws no
+// queued message). Run: bun test tests/web-queue.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
@@ -157,100 +158,97 @@ describe("the held group", () => {
   });
 });
 
-// (Stage 8.6l) the log's queued user row (web/features/transcript items.tsx UserView) draws the part after its bubble
-describe("a queued message's row and part", () => {
-  /** A queued user row as the log draws it: its bubble, then the part; again(item): the next state's. */
-  function bubble(item: Record<string, unknown>) {
+// (Stage 9.9q) a queued message shows once: its chip in the composer (the log draws no bubble for it, tests/
+// web-transcript.test.tsx). What the bubble's row did (Move, Edit, Interrupt asking once more, ×, its quote block) is the
+// chip's: its menu and its quote mark.
+const { QueueChips } = await import("../web/features/queue/Chips.tsx");
+describe("a queued message's chip (Stage 9.9q: was its bubble's row in the log)", () => {
+  function chips(items: Record<string, unknown>[]) {
+    const form = document.createElement("form");
+    form.id = "form";
+    document.body.append(form);
+    act(() => { stores().session.setState({ sid: "s1", state: { items: items.map((i) => ({ type: "user", queued: true, ...i })) } as any }); });
+    return form;
+  }
+  const draw = (form: HTMLElement) => render(<QueueChips />, { container: form });
+  const chip = (form: HTMLElement, id: string) => form.querySelector<HTMLElement>(`.q-chip[data-qid="${id}"]`)!;
+  const opt = (form: HTMLElement, id: string, to: string) => chip(form, id).querySelector<HTMLElement>(`.q-menu [data-to="${to}"]`)!;
+
+  test("the log's queued row is only a queued write's (no chip): its bubble and Waiting, no actions", () => {
+    act(() => { stores().session.setState({ sid: "s1" }); });
     const col = document.createElement("div");
     document.body.append(col);
-    const rows = (it: Record<string, unknown>) => [{ key: `q:${it.id ?? "x"}`, item: { type: "user", ...it }, sig: JSON.stringify(it) }];
-    const r = render(<KeyedRows container={col} rows={rows(item)} views={itemView} />, { container: document.createElement("div") });
+    const item = { type: "user", id: "w1", mode: "write", queued: true, text: "a summary", entryId: 4 };
+    render(<KeyedRows container={col} rows={[{ key: "q:w1", item, sig: "x" }]} views={itemView} />, { container: document.createElement("div") });
     const n = col.firstElementChild as HTMLElement;
-    const bub = n.querySelector<HTMLElement>(":scope > .bubble")!;
-    const q = (sel: string) => n.querySelector<HTMLElement>(sel);
-    return { n, bub, q, act: (k: string) => q(`.q-act[data-qkey="${k}"]`)!, again: (it: Record<string, unknown>) => act(() => { r.rerender(<KeyedRows container={col} rows={rows(it)} views={itemView} />); }) };
-  }
-  test("the row: msg-user queued, its bubble, no time, Edit / Resend or entry marks; the part after the bubble; __text for ↑", () => {
-    act(() => { stores().session.setState({ sid: "s1" }); });
-    const a = bubble({ id: "q1", mode: "followUp", queued: true, text: "m1", entryId: 4, at: 1 });
-    expect([a.n.className, a.n.dataset.key, a.n.dataset.eid, a.bub.textContent, a.q("time"), a.q(".user-actions"), (a.n as any).__text]).toEqual(["msg-user queued", "q:q1", undefined, "m1", null, null, "m1"]);
-    expect([...a.n.children].map((c) => c.className)).toEqual(["bubble", "q-meta"]);
-  });
-  test("a new state (its mode moved) keeps the same nodes: the focused control keeps the focus", async () => {
-    act(() => { stores().session.setState({ sid: "s1" }); });
-    const a = bubble({ id: "q1", mode: "followUp", queued: true, text: "m1" });
-    await act(() => { fireEvent.click(a.q(".q-more")!); });
-    const mv = a.act("move");
-    mv.focus();
-    a.again({ id: "q1", mode: "steer", queued: true, text: "m1" });
-    expect([a.act("move") === mv, document.activeElement === mv, mv.textContent, a.q(".q-meta span")!.textContent]).toEqual([true, true, T("queue.toFollowUp"), T("queue.metaSteer")]);
-  });
-  test("its mode; a movable one's … opens the row (one at a time), Esc closes it back to its …, a tap on the bubble too; × withdraws", async () => {
-    act(() => { stores().session.setState({ sid: "s1" }); });
-    const a = bubble({ id: "q1", mode: "followUp", queued: true, text: "m1" }), b = bubble({ id: "q2", mode: "steer", queued: true, text: "m2" });
-    const fixed = bubble({ mode: "compact", queued: true });
-    expect([a.q(".q-meta")!.textContent, b.q(".q-meta")!.textContent, fixed.q(".q-meta")!.textContent, fixed.q(".q-more"), fixed.q(".q-withdraw")]).toEqual([T("queue.metaFollowUp"), T("queue.metaSteer"), T("queue.metaOther"), null, null]);
-    expect([a.q(".q-more")!.getAttribute("aria-label"), a.q(".q-more")!.getAttribute("aria-expanded"), a.q(".q-actions")]).toEqual([T("queue.actions"), "false", null]);
-    await act(() => { fireEvent.click(a.q(".q-more")!); });
-    expect([a.q(".q-more")!.getAttribute("aria-expanded"), [...a.q(".q-actions")!.children].map((x) => x.textContent), a.q(".q-actions")!.getAttribute("role")]).toEqual(["true", [T("queue.edit"), T("queue.toSteer"), T("queue.interrupt")], "group"]);
-    expect([a.act("move").dataset.to, a.act("move").title, a.act("edit").title]).toEqual(["steer", T("queue.steerTitle"), T("queue.editTitle")]);
-    await act(() => { fireEvent.click(b.bub); }); // a tap on the other's bubble: one row at a time
-    expect([a.q(".q-actions"), !!b.q(".q-actions"), b.act("move").textContent]).toEqual([null, true, T("queue.toFollowUp")]);
-    b.act("move").focus();
-    await act(() => { fireEvent.keyDown(b.act("move"), { key: "Escape" }); });
-    expect([b.q(".q-actions"), document.activeElement === b.q(".q-more")]).toEqual([null, true]);
-    // × (cancel sending it): DELETE, its button off on its way; already sent: it says so
-    answer = () => ({ withdrawn: false });
-    await act(async () => { fireEvent.click(a.q(".q-withdraw")!); });
-    await tick();
-    expect([calls, rec.notices, (a.q(".q-withdraw") as HTMLButtonElement).disabled]).toEqual([[["DELETE", "/api/sessions/s1/queue/q1", null]], [T("queue.alreadySent")], true]);
+    expect([n.className, n.dataset.eid, [...n.children].map((c) => c.className), n.querySelector(".q-meta")!.textContent, n.querySelector(".q-more, .q-withdraw, .q-actions, time")]).toEqual(["msg-user queued", undefined, ["bubble", "q-meta"], T("queue.metaOther"), null]);
+    const form = chips([item]);
+    draw(form);
+    expect(form.querySelectorAll(".q-chip").length).toBe(0); // (and no chip: shown once)
   });
 
-  test("Move and Edit: one request at a time (aria-disabled, the focus stays); Edit puts the words in the composer and closes; Interrupt asks once more within 4 s, a third tap sends nothing", async () => {
-    act(() => { stores().session.setState({ sid: "s1" }); });
-    const a = bubble({ id: "q1", mode: "followUp", queued: true });
-    await act(() => { fireEvent.click(a.q(".q-more")!); });
+  test("a quote reply's chip: its passage as a quote mark before its words (the bubble's quote block before), the whole passage in its title", async () => {
+    const form = chips([{ id: "q1", mode: "followUp", text: "> a passage\n> of two lines\n\nmy reply" }, { id: "q2", mode: "steer", text: "plain" }]);
+    draw(form);
+    const q = chip(form, "q1").querySelector<HTMLElement>(".q-quote")!;
+    expect([q.textContent, q.title, chip(form, "q1").querySelector(".q-text")!.textContent, chip(form, "q2").querySelector(".q-quote")]).toEqual(["a passage of two lines", "a passage\nof two lines", "my reply", null]);
+    expect([...chip(form, "q1").children].map((c) => c.className)).toEqual(["q-mode", "q-quote", "q-text", "icon-btn q-chip-x"]);
+  });
+
+  test("a new state (its mode moved) keeps the chip and its open menu: the focused option keeps the focus", async () => {
+    const form = chips([{ id: "q1", mode: "followUp", text: "m1" }]);
+    draw(form);
+    const node = chip(form, "q1");
+    await act(async () => { fireEvent.click(node.querySelector(".q-mode")!); });
+    const steer = opt(form, "q1", "steer");
+    steer.focus();
+    await act(() => { stores().session.setState({ state: { items: [{ type: "user", queued: true, id: "q1", mode: "steer", text: "m1" }] } as any }); });
+    expect([chip(form, "q1") === node, opt(form, "q1", "steer") === steer, document.activeElement === steer, steer.getAttribute("aria-checked"), node.querySelector(".q-mode")!.textContent]).toEqual([true, true, true, "true", T("queue.now")]);
+  });
+
+  test("one request at a time (aria-disabled); Edit puts the words and files in the composer; a refusal says why", async () => {
+    const form = chips([{ id: "q1", mode: "followUp", text: "fix it" }]);
+    draw(form);
+    const mode = chip(form, "q1").querySelector<HTMLElement>(".q-mode")!;
     let release = () => {};
     answer = () => new Promise((r) => { release = () => r({}); });
-    const mv = a.act("move");
-    mv.focus();
-    await act(async () => { fireEvent.click(mv); });
-    expect([a.act("move").getAttribute("aria-disabled"), a.act("int").getAttribute("aria-disabled"), document.activeElement === mv]).toEqual(["true", "true", true]);
-    await act(async () => { fireEvent.click(a.act("edit")); }); // in flight: nothing
+    await act(async () => { fireEvent.click(mode); });
+    await act(async () => { fireEvent.click(opt(form, "q1", "steer")); });
+    expect([chip(form, "q1").querySelector(".q-menu"), document.activeElement === mode]).toEqual([null, true]); // the menu closed back on its button
+    await act(async () => { fireEvent.click(mode); });
+    expect([...chip(form, "q1").querySelectorAll(".q-menu button")].map((b) => b.getAttribute("aria-disabled"))).toEqual(["true", "true", "true", "true"]);
+    await act(async () => { fireEvent.click(opt(form, "q1", "edit")); }); // in flight: nothing
     await act(async () => { release(); });
     await tick();
-    expect([calls, a.act("move").getAttribute("aria-disabled")]).toEqual([[["POST", "/api/sessions/s1/queue/q1", { mode: "steer" }]], null]);
-    // Interrupt: the first tap only asks
-    answer = () => ({});
-    await act(() => { fireEvent.click(a.act("int")); });
-    expect([a.act("int").dataset.armed, a.act("int").textContent, a.act("int").title, calls.length]).toEqual(["1", T("queue.interruptConfirm"), T("queue.interruptConfirmTitle"), 1]);
-    await act(async () => { fireEvent.click(a.act("int")); fireEvent.click(a.act("int")); });
-    await tick();
-    expect([calls.slice(1), a.q(".q-actions")]).toEqual([[["POST", "/api/sessions/s1/queue/q1", { mode: "interrupt" }]], null]); // it left the queue: the row closed
+    expect([calls, opt(form, "q1", "edit").getAttribute("aria-disabled")]).toEqual([[["POST", "/api/sessions/s1/queue/q1", { mode: "steer" }]], null]);
     // Edit: out of the queue, its words and files into the composer
-    await act(() => { fireEvent.click(a.q(".q-more")!); });
     answer = () => ({ text: "fix it", attachments: [{ name: "a.png" }] });
-    await act(async () => { fireEvent.click(a.act("edit")); });
+    await act(async () => { fireEvent.click(opt(form, "q1", "edit")); });
     await tick();
-    expect([calls.slice(2), rec.put, a.q(".q-actions")]).toEqual([[["POST", "/api/sessions/s1/queue/q1", { mode: "edit" }]], [["s1", { text: "fix it", attachments: [{ name: "a.png" }] }]], null]);
+    expect([calls.slice(1), rec.put, chip(form, "q1").querySelector(".q-menu")]).toEqual([[["POST", "/api/sessions/s1/queue/q1", { mode: "edit" }]], [["s1", { text: "fix it", attachments: [{ name: "a.png" }] }]], null]);
     // a refusal says why, nothing changed
-    await act(() => { fireEvent.click(a.q(".q-more")!); });
     answer = () => Object.assign(new Error("x"), { code: "queue_text_masked" });
-    await act(async () => { fireEvent.click(a.act("edit")); });
+    await act(async () => { fireEvent.click(mode); });
+    await act(async () => { fireEvent.click(opt(form, "q1", "edit")); });
     await tick();
-    expect([rec.notices, !!a.q(".q-actions")]).toEqual([[T("queue.editFailed", { error: g.PiaynLib.requestErrorText("queue_text_masked", "x") })], true]);
+    expect([rec.notices, !!chip(form, "q1")]).toEqual([[T("queue.editFailed", { error: g.PiaynLib.requestErrorText("queue_text_masked", "x") })], true]);
+    // x: already sent says so
+    answer = () => ({ withdrawn: false });
+    await act(async () => { fireEvent.click(chip(form, "q1").querySelector(".q-chip-x")!); });
+    await tick();
+    expect([calls.at(-1), rec.notices.at(-1)]).toEqual([["DELETE", "/api/sessions/s1/queue/q1", null], T("queue.alreadySent")]);
   });
 
   test("an armed Interrupt goes back after 4 s", async () => {
-    act(() => { stores().session.setState({ sid: "s1" }); });
-    const a = bubble({ id: "q1", mode: "steer", queued: true });
-    await act(() => { fireEvent.click(a.q(".q-more")!); });
+    const form = chips([{ id: "q1", mode: "steer", text: "m" }]);
+    draw(form);
+    await act(async () => { fireEvent.click(chip(form, "q1").querySelector(".q-mode")!); });
     const real = globalThis.setTimeout;
     let fire: (() => void) | null = null;
     (globalThis as any).setTimeout = (f: () => void, ms: number) => (ms === 4000 ? ((fire = f), 0) : real(f, ms));
-    try { await act(() => { fireEvent.click(a.act("int")); }); } finally { globalThis.setTimeout = real; }
-    expect(a.act("int").dataset.armed).toBe("1");
+    try { await act(() => { fireEvent.click(opt(form, "q1", "interrupt")); }); } finally { globalThis.setTimeout = real; }
+    expect([opt(form, "q1", "interrupt").dataset.armed, opt(form, "q1", "interrupt").title]).toEqual(["1", T("queue.interruptConfirmTitle")]);
     await act(() => { fire!(); });
-    expect([a.act("int").dataset.armed, a.act("int").textContent, calls]).toEqual([undefined, T("queue.interrupt"), []]);
+    expect([opt(form, "q1", "interrupt").dataset.armed, opt(form, "q1", "interrupt").textContent, calls]).toEqual([undefined, T("queue.interrupt"), []]);
   });
 });
