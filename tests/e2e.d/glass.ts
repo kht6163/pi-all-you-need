@@ -21,6 +21,14 @@ const CHECKS = `(() => {
 const SHOW = `(() => { const real = __piayn.render; __piayn.render = function (state, cached) { if (state && state.e2eGL) return real(state, cached); };
   real({ ...__piayn.lastState, items: Array.from({ length: 30 }, (_, i) => ({ type: i % 2 ? "assistant" : "user", text: "glass " + i + " " + "word ".repeat(60), entryId: 7000 + i })), busy: false, live: null, earlier: false, e2eGL: true }); })()`;
 const FORM_BF = `getComputedStyle(document.getElementById("form")).backdropFilter`;
+/** The composer wrap's room (.main's bottom less the wrap's top) and the log's bottom padding, px. */
+const ROOM = `[Math.round(document.querySelector(".main").getBoundingClientRect().bottom - document.querySelector(".composer-wrap").getBoundingClientRect().top), parseFloat(getComputedStyle(document.getElementById("log")).paddingBottom)]`;
+/**
+ * (Stage 9.9y) Two animation frames: the rendering step after a change has run. useDock (web/core/Shell.tsx) sets
+ * --dock in a ResizeObserver, which runs in the rendering step after layout (before paint) — never in the task that
+ * changed the wrap. The second frame's callback runs after the first frame's observers.
+ */
+const FRAMES = `new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`;
 
 export default [
   {
@@ -29,17 +37,25 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       await page.until(`!!__piayn.lastState && !!__piayn.current && innerWidth >= 900`, "a session at the desktop size");
-      await page.eval(SHOW);
+      // (Stage 9.9y) the flake's window, made every time: a rendering step in the empty view first (a loaded run gets
+      // one there by chance — headless Chrome's first frame after a load can take a second) sets --dock to the empty
+      // view's room (its wrap is taller: the padding under the composer); the log drawn and read in one task (no frame
+      // between the evals, as under load): the chat, the glass and a --dock — all the old wait asked for — while the
+      // padding is still the empty view's
+      await page.eval(FRAMES);
+      const [view, dockSet, room, pad] = await page.eval<[string, boolean, number, number]>(`(() => { ${SHOW};
+        return [document.documentElement.dataset.view, ${FORM_BF} !== "none" && document.querySelector(".main").style.getPropertyValue("--dock") !== "", ...${ROOM}]; })()`);
+      expect([view, dockSet, room !== pad]).toEqual(["chat", true, true]);
       await page.until(`document.documentElement.dataset.view === "chat" && document.querySelectorAll("#col > [data-key]").length >= 30`, "its log");
-      await page.until(`${FORM_BF} !== "none" && document.querySelector(".main").style.getPropertyValue("--dock") !== ""`, "the glass and the room measured");
       const c = await page.eval<{ glass: string[]; roots: string[]; filled: string[] }>(CHECKS);
       expect([c.glass, c.roots, c.filled.length <= 1]).toEqual([["#form", "#sidebar", "topbar"], [], true]);
       expect(c.glass.length).toBeLessThanOrEqual(4);
       expect(await page.eval(`[document.documentElement.hasAttribute("data-refract"), !!document.querySelector("svg.lg-defs")]`)).toEqual([false, false]);
-      // the log fills .main; its padding is the top bar's bottom and the composer's wrap
-      expect(await page.eval(`(() => { const m = document.querySelector(".main").getBoundingClientRect(), l = document.getElementById("log"), s = getComputedStyle(l), lr = l.getBoundingClientRect();
+      // the log fills .main; its padding is the top bar's bottom and the composer's wrap — read after a rendering step
+      // (the room is measured there), not as soon as some --dock is set
+      expect(await page.eval(`${FRAMES}.then(() => { const m = document.querySelector(".main").getBoundingClientRect(), l = document.getElementById("log"), s = getComputedStyle(l), lr = l.getBoundingClientRect();
         const top = document.querySelector(".topbar").getBoundingClientRect(), wrap = document.querySelector(".composer-wrap").getBoundingClientRect();
-        return [Math.round(lr.top - m.top), Math.round(m.bottom - lr.bottom), Math.abs(parseFloat(s.paddingTop) - (top.bottom - m.top)) < 1.5, Math.abs(parseFloat(s.paddingBottom) - (m.bottom - wrap.top)) < 1.5]; })()`))
+        return [Math.round(lr.top - m.top), Math.round(m.bottom - lr.bottom), Math.abs(parseFloat(s.paddingTop) - (top.bottom - m.top)) < 1.5, Math.abs(parseFloat(s.paddingBottom) - (m.bottom - wrap.top)) < 1.5]; })`))
         .toEqual([0, 0, true, true]);
       expect(page.errors).toEqual([]);
     },
