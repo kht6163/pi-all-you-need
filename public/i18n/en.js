@@ -443,6 +443,7 @@
     "board.view": "List or board",
     "board.list": "List", // SHORT
     "board.title": "Board", // SHORT
+    "board.empty": "No sessions yet",
     "board.allProjects": "All projects",
     "board.details": "Details", // SHORT
     "board.col.needs": "Waiting for you",
@@ -1296,7 +1297,6 @@
 
     // ---- empty
     // empty state
-    "empty.title": "What shall we do?",
     "empty.noModel": "No model is set up",
     "empty.setupCta": "Set up a provider",
 
@@ -1565,6 +1565,8 @@
     "home.running": "Running",
     "home.finished": "Finished",
     "home.recent": "Recent",
+    "home.placeholder": "What should I take on?",
+    "home.quiet": "Nothing waits for you",
     "home.askWaits": "A question waits for your answer",
     "home.answer": "Answer",
     "home.failedLead": "The run ended without an answer.",

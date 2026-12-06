@@ -1,17 +1,19 @@
 /* The home (Stage 10.0b, D469; mock d2 / p2): the empty view's body (web/features/home/Home.tsx). With it the empty view
    is a column from the top (#empty-sub, the model's name, goes: the composer's chip says it; #setup-cta stays), and the
-   composer sits low as in a session (mock d2), not raised. No session yet: the greeting over #empty-sub. A lazy file:
-   the first screen is the empty view's #empty-sub until it comes. */
-.hm-hello{ order:-1; margin:0 0 var(--s-1); font-size:24px; font-weight:650; letter-spacing:-.02em; text-align:center; }
-html body .empty:has(> .hm-root){ display:block; place-items:normal; } /* (a block's child would take .empty's justify-items: center, shrink-to-fit) */
+   composer sits low as in a session (mock d2), not raised. (Stage 10.1c) No session yet: the same, Needs you's quiet
+   line. A lazy file: the first screen is the empty view's #empty-sub until it comes. */
+html body .empty:has(> .hm-root){ display:block; place-items:normal; align-content:normal; } /* (a block's child would take .empty's justify-items: center, shrink-to-fit) */
 html body .empty:has(> .hm-root) .empty-sub{ display:none; }
 html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) + env(safe-area-inset-bottom)); }
-.hm-root{ max-width:680px; margin:0 auto; padding:var(--s-1) 0 var(--s-5); }
+.hm-root{ max-width:680px; margin:0 auto; padding:var(--s-5) 0; } /* (Stage 10.1c: from the top now, mock d2's room under the bar) */
 .hm-dot{ display:inline-block; flex:none; width:8px; height:8px; border-radius:50%; background:var(--proj, var(--fg-subtle)); }
 .hm-dot.hm-none{ background:none; }
 .hm-h{ display:flex; align-items:baseline; gap:8px; margin:28px 0 6px; font-size:var(--fs-lg); font-weight:600; }
 .hm-sec:first-child .hm-h{ margin-top:4px; }
 .hm-n{ color:var(--fg-subtle); font-weight:400; font-variant-numeric:tabular-nums; }
+.hm-quiet{ margin:0; padding:6px 4px; color:var(--fg-muted); font-size:var(--fs-md); }
+.hm-diff .a{ color:var(--success); }
+.hm-diff .d{ color:var(--danger); }
 /* a row: the dot, the title over its line, the end (a time or a button) beside both; hairlines between */
 .hm-row{ display:grid; grid-template-columns:14px minmax(0, 1fr) auto; column-gap:6px; align-items:baseline; padding:10px 4px; box-shadow:inset 0 -1px 0 var(--border); }
 .hm-row:last-child{ box-shadow:none; }
@@ -44,8 +46,12 @@ html body:has(.empty > .hm-root) .composer-wrap{ padding-bottom:calc(var(--s-4) 
 .hm-pl{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .hm-pick > .hm-menu{ position:absolute; left:0; bottom:calc(100% + 8px); top:auto; min-width:200px; max-height:50vh; overflow-y:auto; }
 .hm-menu .hm-mark{ display:inline-flex; width:16px; flex:none; }
+/* the environment: its words; a phone: its icon (named by the button's title), the chevrons go and the project's name
+   has the room (Stage 10.1c: "work…" and "s…" before, mock p2) */
+.hm-env-i{ display:none; }
 @media (max-width:599px){
-  .hm-pick > .btn{ max-width:132px; }
-  .hm-hello{ font-size:22px; }
+  .hm-pick > .btn, html body:has(.empty > .hm-root) .model-chip{ max-width:140px; min-width:44px; padding-inline:8px; justify-content:center; }
   .hm-ch .hm-meta{ font-size:var(--fs-xs); }
+  .hm-chev, .hm-el, html body:has(.empty > .hm-root) .mc-chev{ display:none; }
+  .hm-env-i{ display:block; }
 }

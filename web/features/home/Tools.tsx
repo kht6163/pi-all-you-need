@@ -56,7 +56,7 @@ export function Tools(): ReactNode {
   return <>
     {usable.length ? <Pick id="hm-proj" cls="hm-proj" title={t("home.project")} label={p ? <>{dot(p)}<span className="hm-pl">{projectLabel(p)}</span></> : t("home.project")}
       items={usable.map((x) => ({ key: x.id, label: <>{dot(x)}{projectLabel(x)}</>, on: x.id === target, pick: () => { stores().ui.setState({ homeProject: x.id } as never); page.syncNewTarget(); } }))} /> : null}
-    <Pick id="hm-env" cls="hm-env" title={t("home.env")} label={t(wt ? "home.envWorktree" : "home.envHere")}
+    <Pick id="hm-env" cls="hm-env" title={t("home.env")} label={<><Icon name={wt ? "git-branch" : "folder"} cls="hm-env-i" /><span className="hm-el">{t(wt ? "home.envWorktree" : "home.envHere")}</span></>}
       items={[{ key: "here", label: t("home.envHere"), on: !wt, pick: () => own(false) }, { key: "worktree", label: t("home.envWorktree"), on: wt, pick: () => own(true) }]} />
   </>;
 }

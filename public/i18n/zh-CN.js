@@ -442,6 +442,7 @@
     "board.view": "列表或看板",
     "board.list": "列表",
     "board.title": "看板",
+    "board.empty": "还没有会话",
     "board.allProjects": "所有项目",
     "board.details": "详情",
     "board.col.needs": "等你处理",
@@ -1295,7 +1296,6 @@
 
     // ---- empty
     // empty state
-    "empty.title": "要做点什么？",
     "empty.noModel": "尚未设置模型",
     "empty.setupCta": "设置提供商",
 
@@ -1564,6 +1564,8 @@
     "home.running": "运行中",
     "home.finished": "已结束",
     "home.recent": "最近",
+    "home.placeholder": "要交给我做什么？",
+    "home.quiet": "没有等你处理的事",
     "home.askWaits": "有问题等待你的回答",
     "home.answer": "回答",
     "home.failedLead": "运行未给出回答就结束了。",

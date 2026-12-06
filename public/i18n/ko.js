@@ -464,6 +464,7 @@
     "board.view": "목록 또는 보드",
     "board.list": "목록",
     "board.title": "보드",
+    "board.empty": "아직 세션이 없어요",
     "board.allProjects": "모든 프로젝트",
     "board.details": "자세히",
     "board.col.needs": "나를 기다림",
@@ -1317,7 +1318,6 @@
 
     // ---- empty
     // empty state
-    "empty.title": "무엇을 할까?",
     "empty.noModel": "모델이 설정되지 않았어요",
     "empty.setupCta": "프로바이더 설정하기",
 
@@ -1586,6 +1586,8 @@
     "home.running": "실행 중",
     "home.finished": "끝남",
     "home.recent": "최근",
+    "home.placeholder": "무엇을 맡길까요?",
+    "home.quiet": "기다리는 일이 없어요",
     "home.askWaits": "질문에 답을 기다려요",
     "home.answer": "답하기",
     "home.failedLead": "실행이 답 없이 끝났어요.",

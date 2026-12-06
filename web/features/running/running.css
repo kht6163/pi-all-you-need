@@ -168,6 +168,7 @@
 .bv-card-b{ padding:12px 14px 10px; }
 .bv-card-h{ display:flex; align-items:center; gap:8px; font-size:var(--fs-md); font-weight:600; }
 .bv-p{ margin:6px 0 0; font-size:var(--fs-md); line-height:1.55; }
+.bv-quiet{ margin:0; padding:0 4px; color:var(--fg-muted); font-size:var(--fs-md); }
 .bv-tm{ margin-left:auto; color:var(--fg-subtle); font-size:var(--fs-sm); font-weight:400; }
 .bv-pd{ flex:none; width:6px; height:6px; border-radius:50%; }
 .bv-pd[data-color]{ background:var(--proj, var(--fg-subtle)); }

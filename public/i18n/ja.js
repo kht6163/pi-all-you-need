@@ -441,6 +441,7 @@
     "board.view": "リストまたはボード",
     "board.list": "リスト",
     "board.title": "ボード",
+    "board.empty": "まだセッションはありません",
     "board.allProjects": "すべてのプロジェクト",
     "board.details": "詳細",
     "board.col.needs": "あなた待ち",
@@ -1294,7 +1295,6 @@
 
     // ---- empty
     // empty state
-    "empty.title": "何をしましょうか？",
     "empty.noModel": "モデルが設定されていません",
     "empty.setupCta": "プロバイダーを設定",
 
@@ -1563,6 +1563,8 @@
     "home.running": "実行中",
     "home.finished": "完了",
     "home.recent": "最近",
+    "home.placeholder": "何を任せますか？",
+    "home.quiet": "待っているものはありません",
     "home.askWaits": "質問への回答を待っています",
     "home.answer": "回答する",
     "home.failedLead": "実行が回答なしで終わりました。",

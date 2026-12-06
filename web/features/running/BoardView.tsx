@@ -177,6 +177,8 @@ export function BoardView(): ReactNode {
       <div className="bv-cols">
         <div className="bv-col" data-col="needs">
           {head("needs", c.needs.length)}
+          {/* (Stage 10.1c, R100 small 10) nothing waits: one quiet line (no session yet: that) */}
+          {c.needs.length ? null : <p className="bv-quiet">{t(rows.length ? "home.quiet" : "board.empty")}</p>}
           {c.needs.map((s) => priorityNeed(s) === "ask"
             ? <Card key={s.id} s={s} kind="ask" body={t("board.askBody")} act={<button className="btn btn-primary" type="button" onClick={() => open(s)}>{t("board.answer")}</button>} />
             : priorityNeed(s) === "failed"

@@ -50,8 +50,8 @@ const ROWS = [
   { id: "1", title: "Webhook retries", projectId: "pa", updatedAt: NOW - 180_000, asking: true },
   { id: "2", title: "Test failure", projectId: "pa", updatedAt: NOW - 480_000, failed: "400 context_length_exceeded: 203418 / 200000 tokens" },
   { id: "3", title: "Dark mode colors", projectId: "pw", updatedAt: NOW - 60_000, busy: true, limited: true },
-  { id: "4", title: "Login form", projectId: "pw", updatedAt: NOW - 42_000, busy: true, progress: [2, 5, 0] },
-  { id: "5", title: "API docs", projectId: "pw", updatedAt: NOW - 720_000, endedAt: NOW - 720_000 },
+  { id: "4", title: "Login form", projectId: "pw", updatedAt: NOW - 42_000, busy: true, startedAt: NOW - 42_000, progress: { done: 2, total: 5, now: "Running the linter" } },
+  { id: "5", title: "API docs", projectId: "pw", updatedAt: NOW - 720_000, endedAt: NOW - 720_000, diff: [42, 7] },
   { id: "6", title: "README", projectId: "pw", updatedAt: NOW - 86_400_000 },
   { id: "7", title: "Second question", projectId: "pw", updatedAt: NOW - 900_000, asking: true },
   { id: "8", title: "Flaky", projectId: "pa", updatedAt: NOW - 1_000_000, failed: "the provider answered 500" },
@@ -63,10 +63,12 @@ const $$ = (sel: string) => [...document.querySelectorAll<HTMLElement>(sel)];
 const click = (n: Element) => act(async () => { fireEvent.click(n); });
 
 describe("the home (Stage 10.0b, D469)", () => {
-  test("no session yet: the greeting only (the frame has no title of its own any more)", async () => {
+  test("(Stage 10.1c, mock d2) Needs you first; nothing waits (no session yet either): one quiet line, no greeting", async () => {
     await list([]);
-    await W.waitFor(() => expect(document.querySelector(".hm-hello")?.textContent).toBe(tt("empty.title")));
-    expect(document.getElementById("home")).toBeNull();
+    await W.waitFor(() => expect(document.getElementById("home")).not.toBeNull());
+    expect([document.querySelector(".hm-hello"), $$(".hm-h").map((n) => n.textContent), document.querySelector("#hm-needs .hm-quiet")?.textContent]).toEqual([null, [tt("home.needs")], tt("home.quiet")]);
+    await list(ROWS.slice(3, 6));
+    expect([$$(".hm-h").map((n) => n.firstChild!.textContent), document.querySelector("#hm-needs .hm-quiet")?.textContent]).toEqual([[tt("home.needs"), tt("home.running"), tt("home.finished"), tt("home.recent")], tt("home.quiet")]);
   });
 
   test("Needs you n, then Running, Finished and Recent — each row with its project's dot, named", async () => {
@@ -81,7 +83,9 @@ describe("the home (Stage 10.0b, D469)", () => {
     expect(document.querySelector('#hm-finished [data-id="5"] .unread')).not.toBeNull();
     const dot = document.querySelector<HTMLElement>('#hm-running [data-id="4"] .hm-dot')!;
     expect([dot.dataset.color, dot.getAttribute("role"), dot.getAttribute("aria-label"), dot.title]).toEqual(["blue", "img", "web-app", "web-app"]);
-    expect(document.querySelector('#hm-running [data-id="4"] .hm-s2')!.textContent).toBe(tt("home.step", { done: 2, total: 5 }));
+    // (Stage 10.1c, mock d2) a running row: what it does now (the plan's step, the list row's) and since when; a finished one: its +/−
+    expect([document.querySelector('#hm-running [data-id="4"] .hm-s2')!.textContent, /^0:4\d$/.test(document.querySelector('#hm-running [data-id="4"] .hm-end')!.textContent!)]).toEqual(["Running the linter", true]);
+    expect(document.querySelector('#hm-finished [data-id="5"] .hm-end .hm-diff')?.textContent).toBe("+42 −7");
     await click(document.querySelector('#hm-recent [data-id="6"] .hm-t')!);
     expect(opened.at(-1)).toBe("6");
   });
@@ -139,6 +143,19 @@ describe("the home (Stage 10.0b, D469)", () => {
     expect([document.getElementById("hm-proj"), document.getElementById("hm-env")]).toEqual([null, null]);
     await act(async () => { stores().session.setState({ sid: null } as never); stores().ui.setState({ ownWorktree: false, homeProject: undefined } as never); });
     localStorage.removeItem("piayn.ownWorktree");
+  });
+
+  test("(Stage 10.1c, R100 small 10) the board: no session or nothing waiting, one quiet line in Waiting for you", async () => {
+    const { BoardView } = await import("../web/features/running/BoardView.tsx");
+    setApi(async () => ({ sessions: [], schedules: [] }));
+    await list([]);
+    let r!: ReturnType<typeof W.render>;
+    await act(async () => { r = W.render(<BoardView />); await new Promise((f) => setTimeout(f, 10)); });
+    expect(r.container.querySelector('[data-col="needs"] .bv-quiet')?.textContent).toBe(tt("board.empty"));
+    await list(ROWS.slice(3, 6));
+    await act(async () => { await new Promise((f) => setTimeout(f, 10)); });
+    expect(r.container.querySelector('[data-col="needs"] .bv-quiet')?.textContent).toBe(tt("home.quiet"));
+    r.unmount();
   });
 
   test("a limit's row: Retry now (POST /limit)", async () => {

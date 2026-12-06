@@ -27,12 +27,12 @@ export function ComposerBox(): ReactNode {
   const t = useT();
   const held = useHeld();
   const ready = useStore(stores().composer, (s) => s.gate.ready), blocked = useStore(stores().composer, (s) => s.gate.blocked);
-  const busy = useStore(stores().session, (s) => s.busy);
+  const busy = useStore(stores().session, (s) => s.busy), home = useStore(stores().session, (s) => !s.sid);
   const mode = useStore(stores().composer, (s) => (s.sendInterrupt ? "interrupt" : s.busyMode));
   const pasteHint = useStore(stores().composer, (s) => s.pasteHint);
   const value = useStore(stores().composer, (s) => s.value);
   const shell = parseShell?.(value) ?? null;
-  const placeholder = !ready ? blocked : busy ? t(mode === "interrupt" ? "composer.busyInterrupt" : mode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t("composer.placeholder");
+  const placeholder = !ready ? blocked : busy ? t(mode === "interrupt" ? "composer.busyInterrupt" : mode === "steer" ? "composer.busySteer" : "composer.busyFollowUp") : t(home ? "home.placeholder" : "composer.placeholder"); // (Stage 10.1c, mock d2 / p2: the home's box)
   // the box's own listeners, on the element (not React's root delegation): an input event a script dispatches without
   // bubbling (a vanilla part setting the value, the e2e) still reaches them, and they run before the page's own
   const ref = useRef<HTMLTextAreaElement>(null);

@@ -6,10 +6,11 @@
 //                "Summarize and send again": POST /compact, then /continue — or "Send again", /continue, for another
 //                cause; "View log" opens it); a run waiting for a provider's limit, "Retry now" (POST /limit); the
 //                other questions, failed subagents and stalls as rows.
-//   Running n    at work (lib/priority's working group but the limits).
-//   Finished     ended since this browser looked (the unread dot).
+//   Running n    at work (lib/priority's working group but the limits): what it does now (the plan's step, the list
+//                row's progress.now), since when (startedAt, each second).
+//   Finished     ended since this browser looked (the unread dot), its changed lines (the row's diff).
 //   Recent       the rest, the newest few.
-// No session yet: the greeting (the frame's old title, now drawn here); one open: nothing. Every row: its project's dot (named: aria-label, title), the title
+// (Stage 10.1c, mock d2) Needs you always comes first: nothing waiting (no session yet either), one quiet line; one open: nothing. Every row: its project's dot (named: aria-label, title), the title
 // (a link: the session opens), a line under it and its end (a time or a button). Every model text goes in as text.
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
@@ -22,6 +23,8 @@ import { askCardsOf, type AskCardData } from "../ask/store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { projectColor, projectLabel, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
 import { priorityGroups, priorityNeed, priorityStalledText } from "../../lib/priority.ts";
+import { useNow } from "../../core/tick.ts";
+import { clockText } from "../topbar/Topbar.tsx";
 
 export { Tools } from "./Tools.tsx"; // (the composer row's part, ./index.ts: the same chunk)
 
@@ -129,6 +132,13 @@ function RetryNow({ s }: { s: any }): ReactNode {
   return <button type="button" className="btn btn-sm hm-retry-now" disabled={busy} onClick={async () => { setBusy(true); try { await post(s.id, "limit"); } catch (e) { say(e); } finally { setBusy(false); } }}>{t("home.retryNow")}</button>;
 }
 
+/** A running row's clock ("0:42", as the sidebar's and the top's), each second; `at` is the server's clock. */
+function Clock({ at }: { at: number }): ReactNode {
+  return <>{clockText(useNow() - at)}</>;
+}
+/** A finished row's changed lines: + green, − red. */
+const Diff = ({ d }: { d: number[] }) => <span className="hm-diff"><span className="a">+{d[0]}</span> <span className="d">−{d[1]}</span></span>;
+
 function Section({ id, head, n, children }: { id: string; head: string; n?: number; children: ReactNode }): ReactNode {
   const hid = `${id}-h`;
   return <section className="hm-sec" id={id} aria-labelledby={hid}>
@@ -143,7 +153,6 @@ export function Home(): ReactNode {
   const sid = useStore(stores().session, (s) => s.sid);
   const rows = (l.sessions as any[]).filter((s) => s && !s.archived);
   if (sid) return null;
-  if (!rows.length) return <h2 className="hm-hello">{t("empty.title")}</h2>; // (no session yet: the greeting, over #empty-sub)
   const proj = (s: any): Proj => (l.projects as any[]).find((p) => p.id === sessionProject(s));
   const by: Record<string, any[]> = { needs: [], ready: [], working: [], quiet: [] };
   for (const g of priorityGroups(rows, l.seen, l.since, {}, l.marked)) by[g.group] = g.rows;
@@ -158,12 +167,12 @@ export function Home(): ReactNode {
     else needs.push(<Row key={s.id} s={s} p={p} s2={need === "agents" ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : priorityStalledText(s)} end={relTime(s.updatedAt)} />);
   }
   for (const s of limited) needs.push(<Row key={s.id} s={s} p={proj(s)} s2={t("home.limited")} end={<RetryNow s={s} />} />);
-  const work = (s: any) => Array.isArray(s.progress) && s.progress[1] > 0 ? t("home.step", { done: s.progress[0], total: s.progress[1] }) : t(s.busy ? "sessions.working" : "sessions.linked");
+  const work = (s: any) => { const p = s.progress; return p && p.now ? String(p.now) : p && p.total > 0 ? t("home.step", { done: p.done, total: p.total }) : t(s.busy ? "sessions.working" : "sessions.linked"); };
   const place = (s: any) => { const p = proj(s); return [p ? projectLabel(p) : "", s.worktree && s.worktree.branch ? s.worktree.branch : ""].filter(Boolean).join(" · "); };
   return <div className="hm-root" id="home" aria-label={t("home.label")}>
-    {needs.length ? <Section id="hm-needs" head={t("home.needs")} n={needs.length}>{needs}</Section> : null}
-    {running.length ? <Section id="hm-running" head={t("home.running")} n={running.length}>{running.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={work(s)} end={relTime(s.updatedAt)} />)}</Section> : null}
-    {by.ready!.length ? <Section id="hm-finished" head={t("home.finished")}>{by.ready!.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={relTime(s.endedAt || s.updatedAt)} unread />)}</Section> : null}
+    <Section id="hm-needs" head={t("home.needs")} n={needs.length || undefined}>{needs.length ? needs : <p className="hm-quiet">{t("home.quiet")}</p>}</Section>
+    {running.length ? <Section id="hm-running" head={t("home.running")} n={running.length}>{running.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={work(s)} end={Number.isFinite(s.startedAt) ? <Clock at={s.startedAt} /> : relTime(s.updatedAt)} />)}</Section> : null}
+    {by.ready!.length ? <Section id="hm-finished" head={t("home.finished")}>{by.ready!.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={<>{Array.isArray(s.diff) && s.diff[0] + s.diff[1] > 0 ? <Diff d={s.diff} /> : null}{relTime(s.endedAt || s.updatedAt)}</>} unread />)}</Section> : null}
     {by.quiet!.length ? <Section id="hm-recent" head={t("home.recent")}>{by.quiet!.slice(0, RECENT_MAX).map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={relTime(s.updatedAt)} />)}</Section> : null}
   </div>;
 }

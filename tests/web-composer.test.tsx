@@ -225,6 +225,9 @@ describe("the send", () => {
 
   test("Send and Stop: an empty box cannot send; while the agent works an empty box shows Stop (its label says the queue is held); a provider not ready: its reason as the title and the placeholder", async () => {
     const p = page();
+    // (Stage 10.1c, mock d2 / p2) the home's box (no session open) asks what to hand over
+    act(() => { stores().session.setState({ sid: null }); });
+    expect(p.text().placeholder).toBe(T("home.placeholder"));
     act(() => { stores().session.setState({ sid: "s1" }); });
     const send = () => p.q("#send") as HTMLButtonElement, stop = () => p.q("#stop") as HTMLButtonElement;
     expect([send().disabled, send().hidden, stop().hidden, p.text().placeholder]).toEqual([true, false, true, T("composer.placeholder")]);
