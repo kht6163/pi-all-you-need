@@ -5,19 +5,24 @@
 // under `serve --supervise`) and About. Each row of choices is a role="radio" group: arrows, Home and End move and
 // choose, Space / Enter / a click choose. The choices are this browser's: app.js applies and stores them (setTheme,
 // setAppearance, setShowThinking, setFoldActivity, setBusyMode) and the ui store holds them.
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { chunk } from "../../core/chunk.ts";
 import { api } from "../../core/api.ts";
 import { i18nApi, loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
-import { AboutCard } from "../about/AboutCard.tsx";
+import { PartSelect } from "../../ui/select.tsx";
 import { openKeys } from "../launcher/store.ts";
 import { restartedServer } from "../../lib/core-composer.ts";
 import { errText, stepIndex } from "../../lib/core-models.ts";
 
 type T = ReturnType<typeof useT>;
+
+// (Stage 10.2b, D483) About in a chunk of its own: this pane's chunk is General's alone, so the rules only it draws
+// (./general.css) are its lazy stylesheet's, not the first one's (src/web-build.ts seenBy: one feature per chunk)
+const AboutCard = lazy(() => chunk(import("../about/AboutCard.tsx").then((m) => ({ default: m.AboutCard }))));
 
 /** A role="radio" row (app.js radioGroup + setRadio): `attr` is the data attribute naming each choice. */
 function Radios({ id, labelledBy, attr, choices, value, pick }: { id: string; labelledBy: string; attr: string; choices: { v: string; label: ReactNode; title?: string; icon?: string }[]; value: string; pick: (v: string) => void }) {
@@ -46,6 +51,7 @@ function Radios({ id, labelledBy, attr, choices, value, pick }: { id: string; la
 
 /** The language picker (the dictionaries' own names): a pick fetches a dictionary not on the page first (D309). */
 function LangSelect() {
+  const t = useT();
   const locale = useLocale();
   const ref = useRef<HTMLSelectElement>(null);
   const i18n = i18nApi() as (ReturnType<typeof i18nApi> & { LOCALES?: string[]; nameOf?: (c: string) => string; setLocale?: (c: string) => void; ready?: () => Promise<unknown> }) | undefined;
@@ -58,10 +64,13 @@ function LangSelect() {
     return () => sel.removeEventListener("change", pick);
   }, []);
   useEffect(() => { const sel = ref.current; if (sel && sel.value !== locale) sel.value = locale; }, [locale]);
+  // (Stage 10.2b, D483) the design system's select: the menu part over the native one (web/ui/select.tsx)
   return (
-    <select id="lang-select" ref={ref} className="input lang-select" defaultValue={locale}>
-      {(i18n?.LOCALES ?? [locale]).map((c) => <option key={c} value={c} lang={c}>{i18n?.nameOf ? i18n.nameOf(c) : c}</option>)}
-    </select>
+    <PartSelect name={t("lang.label")}>
+      <select id="lang-select" ref={ref} className="input lang-select" defaultValue={locale}>
+        {(i18n?.LOCALES ?? [locale]).map((c) => <option key={c} value={c} lang={c}>{i18n?.nameOf ? i18n.nameOf(c) : c}</option>)}
+      </select>
+    </PartSelect>
   );
 }
 
@@ -138,7 +147,7 @@ export default function GeneralPane() {
   const fold = useStore(ui, (s) => s.foldActivity);
   const busyMode = useStore(stores().composer, (s) => s.busyMode); // (the composer's store since Stage 8.7a)
   const ap = (kind: string, opts: [string, string][]) => (
-    <div className="ap-row"><span id={`sg-${kind}-h`} className="ap-label">{t(`appearance.${kind}`)}</span>
+    <div className="gp-row"><span id={`sg-${kind}-h`} className="ap-label">{t(`appearance.${kind}`)}</span>
       <Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => page.setAppearance(kind, v)}
         choices={opts.map(([v, k]) => ({ v, label: t(k) }))} />
     </div>
@@ -146,13 +155,15 @@ export default function GeneralPane() {
   return (
     <div className="pv-col">
       <p className="pv-lede">{t("settings.general.lede")}</p>
+      {/* (Stage 10.2b, D483; sheet s5 Settings) each section a group of rows: the name (and its hint) at the left, the
+          control at the right; no card on the glass panel (web/features/settings/settings.css, ./general.css) */}
       <section className="card st-card">
-        <label className="field"><span className="field-label">{t("lang.label")}</span><LangSelect /></label>
+        <div className="gp-row"><span className="ap-label">{t("lang.label")}</span><LangSelect /></div>
       </section>
       <section className="card st-card" aria-labelledby="sg-theme-h">
-        <h3 id="sg-theme-h" className="card-title">{t("settings.theme")}</h3>
-        <Radios id="sg-theme" labelledBy="sg-theme-h" attr="theme-opt" value={theme} pick={(v) => page.setTheme(v)}
-          choices={[{ v: "light", icon: "sun", label: t("theme.light") }, { v: "dark", icon: "moon", label: t("theme.dark") }, { v: "system", icon: "monitor", label: t("theme.system") }]} />
+        <div className="gp-row"><h3 id="sg-theme-h" className="card-title">{t("settings.theme")}</h3>
+          <Radios id="sg-theme" labelledBy="sg-theme-h" attr="theme-opt" value={theme} pick={(v) => page.setTheme(v)}
+            choices={[{ v: "light", icon: "sun", label: t("theme.light") }, { v: "dark", icon: "moon", label: t("theme.dark") }, { v: "system", icon: "monitor", label: t("theme.system") }]} /></div>
       </section>
       {/* appearance (Stage 2.5u): text size, content width, density; saved in this browser, applied by theme.js */}
       <section className="card st-card" aria-labelledby="sg-look-h">
@@ -163,30 +174,30 @@ export default function GeneralPane() {
         {/* (Stage 9.8d, D460) the glass made opaque, or opaque with strong edges; auto = the OS's choice (web/styles/glass.css) */}
         {ap("transparency", [["auto", "appearance.transparencyAuto"], ["reduce", "appearance.transparencyReduce"]])}
         {ap("contrast", [["auto", "appearance.contrastAuto"], ["more", "appearance.contrastMore"]])}
-        <div><button id="sg-keys" className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => openKeys()}><Icon name="keyboard" /><span>{t("keys.title")}</span></button></div>
+        <div className="gp-row"><button id="sg-keys" className="btn btn-outline" type="button" aria-haspopup="dialog" onClick={() => openKeys()}><Icon name="keyboard" /><span>{t("keys.title")}</span></button></div>
       </section>
       <section className="card st-card" aria-labelledby="sg-think-h">
-        <h3 id="sg-think-h" className="card-title">{t("settings.thinking")}</h3>
-        <p className="field-hint">{t("settings.thinkingHint")}</p>
-        <Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => page.setShowThinking(v === "show")}
-          choices={[{ v: "show", label: t("settings.thinkingShow") }, { v: "hide", label: t("settings.thinkingHide") }]} />
+        <div className="gp-row"><div className="gp-text"><h3 id="sg-think-h" className="card-title">{t("settings.thinking")}</h3>
+          <p className="field-hint">{t("settings.thinkingHint")}</p></div>
+          <Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => page.setShowThinking(v === "show")}
+            choices={[{ v: "show", label: t("settings.thinkingShow") }, { v: "hide", label: t("settings.thinkingHide") }]} /></div>
         {/* Keep activity folded (Stage 3.9z2, D185): this browser only (localStorage piayn.foldActivity), off by default */}
-        <label className="ui-check sg-fold">
+        <div className="gp-row"><label className="ui-check sg-fold">
           <input id="sg-fold" className="ui-check-input" type="checkbox" checked={fold} onChange={(e) => page.setFoldActivity(e.currentTarget.checked)} />
           <span className="ui-check-box" aria-hidden="true"><Icon name="check" cls="ui-check-mark" /></span>
           <span className="ui-check-text"><span className="ui-check-label">{t("settings.foldActivity")}</span><span className="field-hint">{t("settings.foldActivityHint")}</span></span>
-        </label>
+        </label></div>
       </section>
       <section className="card st-card" aria-labelledby="sg-busy-h">
-        <h3 id="sg-busy-h" className="card-title">{t("queue.groupLabel")}</h3>
         {/* (Stage 9.9c, D466, Q5) the one place for the default: "Now | After it" (the queue bar's buttons went) */}
-        <p className="field-hint">{t("general.busyModeHint")}</p>
-        <Radios id="sg-busy" labelledBy="sg-busy-h" attr="busy-opt" value={busyMode} pick={(v) => page.setBusyMode(v)}
-          choices={[{ v: "steer", label: t("queue.now"), title: t("queue.steerTitle") }, { v: "followUp", label: t("queue.after"), title: t("queue.followUpTitle") }]} />
+        <div className="gp-row"><div className="gp-text"><h3 id="sg-busy-h" className="card-title">{t("queue.groupLabel")}</h3>
+          <p className="field-hint">{t("general.busyModeHint")}</p></div>
+          <Radios id="sg-busy" labelledBy="sg-busy-h" attr="busy-opt" value={busyMode} pick={(v) => page.setBusyMode(v)}
+            choices={[{ v: "steer", label: t("queue.now"), title: t("queue.steerTitle") }, { v: "followUp", label: t("queue.after"), title: t("queue.followUpTitle") }]} /></div>
       </section>
       <RestartCard t={t} />
       {/* GET /api/version: piayn's version, the git commit of this checkout, Bun's version */}
-      <section id="sg-about-card" className="card st-card" aria-labelledby="sg-about-h"><AboutCard /></section>
+      <Suspense fallback={null}><section id="sg-about-card" className="card st-card" aria-labelledby="sg-about-h"><AboutCard /></section></Suspense>
     </div>
   );
 }

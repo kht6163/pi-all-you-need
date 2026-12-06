@@ -11,6 +11,7 @@ import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
+import { PartSelect } from "../../ui/select.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { smlStore, TAB as SML_TAB } from "../subagent-models/store.ts";
 import { loadModelsTab, mt, saveAutoTitles, saveCodeMode, saveDefault, type Msg } from "./store.ts";
@@ -122,10 +123,10 @@ function CodeMode({ rows, def }: { rows: any[]; def: any }) {
   return (
     <section className="card st-card" aria-labelledby="sm-code-h">
       <h3 id="sm-code-h" className="card-title">{t("settings.codeMode")}</h3>
-      <select id="st-codemode" ref={sel} className="input" aria-labelledby="sm-code-h" aria-describedby="sm-code-hint" value={value}
+      <div><PartSelect name={t("settings.codeMode")}><select id="st-codemode" ref={sel} className="input" aria-labelledby="sm-code-h" aria-describedby="sm-code-hint" value={value}
         disabled={!!s.codeBusy || st.pinned || !s.codeMode} onChange={(e) => void saveCodeMode(e.currentTarget.value)}>
         {modes.map((x) => <option key={x} value={x}>{t(`settings.codeMode.${x}`)}</option>)}
-      </select>
+      </select></PartSelect></div>
       <p id="sm-code-hint" className="field-hint">{t(`settings.codeMode.hint.${value}`)}</p>
       <p id="sm-code-model" className="field-hint" hidden={!tm}>{tm === "code_mode_only" ? t("settings.codeMode.modelHint") : tm === "code_mode" ? t("settings.codeMode.modelHintOn") : ""}</p>
       <p id="sm-code-lock" className="pv-banner" hidden={!st.pinned}>{st.pinned ? t("settings.codeMode.pinned") : ""}</p>

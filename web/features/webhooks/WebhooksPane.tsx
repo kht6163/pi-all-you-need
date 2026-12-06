@@ -10,6 +10,7 @@ import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { MsgLine } from "../../ui/controls.tsx";
+import { PartSelect } from "../../ui/select.tsx";
 import {
   cancelEdit, copy, currentSession, doneMade, editDraft, load, pickSession, remove, rotate, saveEdit, startEdit, submitAdd, wh,
   type Hook, type Session, type WhState,
@@ -74,9 +75,9 @@ function EditForm({ h, s }: { h: Hook; s: WhState }) {
           <input id="swh-e-name" className="input" type="text" autoComplete="off" maxLength={data.limits.name} value={d.name} disabled={s.busy}
             onChange={(e) => editDraft({ name: e.currentTarget.value })} onKeyDown={enterSubmits} /></label>
         <label className="field"><span className="field-label">{t("hook.target")}</span>
-          <select id="swh-e-session" className="input" value={session} disabled={s.busy} onChange={(e) => editDraft({ session: e.currentTarget.value })}>
+          <PartSelect name={t("hook.target")}><select id="swh-e-session" className="input" value={session} disabled={s.busy} onChange={(e) => editDraft({ session: e.currentTarget.value })}>
             <SessionOptions s={s} extra={extra} />
-          </select></label>
+          </select></PartSelect></label>
         {h.kind === "github" ? (
           <>
             <label className="field"><span className="field-label">{t("hook.events")}</span>
@@ -160,13 +161,13 @@ function AddForm({ s, session }: { s: WhState; session: string }) {
         <input id="swh-name" className="input" type="text" maxLength={data ? data.limits.name : 60} autoComplete="off" placeholder={t("hook.namePlaceholder")}
           value={a.name} onChange={(e) => setAdd({ name: e.currentTarget.value })} /></label>
       <label className="field"><span className="field-label">{t("hook.target")}</span>
-        <select id="swh-session" className="input" value={session} onChange={(e) => setAdd({ session: e.currentTarget.value })}>
+        <PartSelect name={t("hook.target")}><select id="swh-session" className="input" value={session} onChange={(e) => setAdd({ session: e.currentTarget.value })}>
           <SessionOptions s={s} extra={null} />
-        </select></label>
+        </select></PartSelect></label>
       <label className="field"><span className="field-label">{t("hook.kind")}</span>
-        <select id="swh-kind" className="input" value={a.kind} onChange={(e) => setAdd({ kind: e.currentTarget.value === "generic" ? "generic" : "github" })}>
+        <PartSelect name={t("hook.kind")}><select id="swh-kind" className="input" value={a.kind} onChange={(e) => setAdd({ kind: e.currentTarget.value === "generic" ? "generic" : "github" })}>
           <option value="github">{t("hook.kindGithub")}</option><option value="generic">{t("hook.kindGeneric")}</option>
-        </select></label>
+        </select></PartSelect></label>
       <label id="swh-events-field" className="field" hidden={generic}><span className="field-label">{t("hook.events")}</span>
         <input id="swh-events" className="input" type="text" aria-describedby="swh-events-hint" autoComplete="off" autoCapitalize="off" spellCheck={false}
           placeholder={t("hook.eventsPlaceholder")} value={a.events} onChange={(e) => setAdd({ events: e.currentTarget.value })} /></label>

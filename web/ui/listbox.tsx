@@ -72,7 +72,7 @@ export function Listbox({ uiKey, label, name, options, value, onPick, disabled, 
   const row = (o: Option) => (
     <button key={o.value} type="button" className="smc-option" tabIndex={-1} role="option" aria-selected={String(o.value === value) as "true" | "false"} data-value={o.value}
       title={o.hint ? `${o.label} · ${o.hint}` : o.label} onClick={() => pick(o.value ?? "")}>
-      <Icon name={o.icon || "globe"} /><span className="smc-option-label">{o.label}</span>
+      {o.icon === "" ? null : <Icon name={o.icon || "globe"} />}<span className="smc-option-label">{o.label}</span>
       {o.hint ? <span className="smc-option-hint">{o.hint}</span> : null}
       <Icon name="check" cls="smc-option-check" />
     </button>
@@ -83,7 +83,7 @@ export function Listbox({ uiKey, label, name, options, value, onPick, disabled, 
         aria-controls={open ? id : undefined} aria-label={aria} disabled={!!disabled} onClick={toggle}
         onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (!open) toggle(); } }}>
         {label ? <span className="smc-select-label">{label}</span> : null}
-        <Icon name={cur.icon || "globe"} cls="smc-select-icon" />
+        {cur.icon === "" ? null : <Icon name={cur.icon || "globe"} cls="smc-select-icon" />}{/* (icon "": none, Stage 10.2b web/ui/select.tsx) */}
         <span className="smc-select-value">{cur.label}</span>
         <Icon name="chevron-down" cls="smc-select-chev" />
       </button>

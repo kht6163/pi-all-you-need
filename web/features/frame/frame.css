@@ -9,7 +9,12 @@
 .login-top{ display:flex; align-items:center; justify-content:space-between; gap:var(--s-3); margin-bottom:var(--s-2); }
 .login-top .brand{ min-width:0; }
 .login-lang{ display:inline-flex; align-items:center; gap:var(--s-1); color:var(--fg-muted); flex:none; }
-.login-lang .lang-select{ height:var(--control-h); padding:0 var(--s-2); border:0; border-radius:var(--r-sm); background:var(--surface); box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg); font:13px var(--font-sans); }
+/* (Stage 10.2b, D483; sheet s5's select) the select part's closed look: no native arrow, a chevron at the right; the
+   list it opens stays the platform's (the login card is before the app's code: no menu part's code on the first screen).
+   One filled button at its own width. */
+.login-lang .lang-select{ appearance:none; height:var(--control-h); padding:0 26px 0 var(--s-2); border:0; border-radius:var(--r-sm); background:var(--surface); box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg); font:13px var(--font-sans); }
+.login-chev{ margin-left:-26px; pointer-events:none; }
+.login-card .btn-primary{ align-self:flex-end; }
 @media (max-width: 899px){
   .login{ padding:calc(var(--s-5) + env(safe-area-inset-top)) calc(var(--s-4) + env(safe-area-inset-right)) calc(var(--s-5) + env(safe-area-inset-bottom)) calc(var(--s-4) + env(safe-area-inset-left)); }
 }

@@ -9,6 +9,7 @@ import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { MsgLine } from "../../ui/controls.tsx";
+import { PartSelect } from "../../ui/select.tsx";
 import { memUi } from "./calls.ts";
 import { act, add, cancelEdit, load, mem, pickProject, projects, saveEdit, startEdit, type MemTab, type Note } from "./tab.ts";
 import { projectLabel } from "../../lib/core-sessions.ts";
@@ -108,9 +109,9 @@ export default function MemoryPane() {
     <div className="pv-col">
       <p className="pv-lede">{t("settings.memory.lede")}</p>
       <label className="field"><span className="field-label">{t("mem.project")}</span>
-        <select id="sme-project" className="input" value={s.pid} disabled={s.busy || !ps.length} onChange={(e) => pickProject(e.currentTarget.value)}>
+        <PartSelect name={t("mem.project")}><select id="sme-project" className="input" value={s.pid} disabled={s.busy || !ps.length} onChange={(e) => pickProject(e.currentTarget.value)}>
           {ps.map((p) => <option key={p.id} value={p.id}>{memoryProjectText(name(p), s.counts[p.id]?.pending || 0)}</option>)}
-        </select></label>
+        </select></PartSelect></label>
       <p id="sme-off" className="pv-banner" hidden={!(s.data && !s.data.enabled)}>{t("mem.off")}</p>
       <div id="sme-list" className="sme-list">
         {!ps.length ? <p className="field-hint">{t("mem.noProjects")}</p>

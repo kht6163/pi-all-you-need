@@ -27,6 +27,8 @@ function LangPicker() {
       <select id="login-lang" className="lang-select" aria-label={t("lang.label")} value={picked ?? locale} onChange={(e) => pick(e.currentTarget.value)}>
         {locales.map((code) => <option key={code} value={code} lang={code}>{I().nameOf(code)}</option>)}
       </select>
+      {/* (Stage 10.2b, D483) the design system's select, closed: no native arrow, a chevron (frame.css) */}
+      <Icon name="chevron-down" cls="login-chev" />
     </label>
   );
 }

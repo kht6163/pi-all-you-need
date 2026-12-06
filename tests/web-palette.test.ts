@@ -72,7 +72,7 @@ describe("5b: the login card, the modal sheets, the settings form (sheet s5 .dlg
     const seg = decls(f, ".st-seg");
     for (const d of ["padding:2px", "border-radius:var(--r-sm)", "box-shadow:inset0001pxvar(--border)"]) expect([d, seg.includes(d)]).toEqual([d, true]);
     expect(decls(f, ".st-seg .seg-btn[aria-checked=true]")).toContain("font-weight:500");
-    expect(decls(f, ".ap-label")).toContain("font-weight:500");
+    expect(decls("web/features/general/general.css", "#st-general .ap-label")).toContain("font-weight:500"); // (Stage 10.2b: General's own lazy stylesheet)
   });
 });
 

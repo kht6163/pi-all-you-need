@@ -135,9 +135,13 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     key("Home");
     key("ArrowLeft");
     expect(stores().ui.getState().settingsTab).toBe("general");
-    // a click selects without moving the focus there first
+    // a click selects; (Stage 10.2b, D483) the focus on another tab follows it (never left on a tab not chosen: a script's
+    // or an assistive click moves no focus — the ring stayed on Providers with General open), the focus elsewhere stays
     act(() => tab("models").click());
-    expect([stores().ui.getState().settingsTab, pane("models").hidden]).toEqual(["models", false]);
+    expect([stores().ui.getState().settingsTab, pane("models").hidden, document.activeElement]).toEqual(["models", false, tab("models")]);
+    document.getElementById("text")!.focus();
+    act(() => tab("general").click());
+    expect([stores().ui.getState().settingsTab, document.activeElement!.id]).toEqual(["general", "text"]);
     expect(["vertical", "horizontal"]).toContain(document.getElementById("st-tabs")!.getAttribute("aria-orientation"));
   });
 

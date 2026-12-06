@@ -37,12 +37,13 @@ const checked = (id: string, attr: string) => radios(id).filter((b) => b.getAttr
 afterEach(() => { setPage(null); });
 
 describe("Stage 8.7g: Settings > General (web/features/general)", () => {
-  test("the cards in order with the ids, data-*-opt and ARIA they had; the choices from the ui store", () => {
+  test("the cards in order with the ids, data-*-opt and ARIA they had; the choices from the ui store", async () => {
     vanilla();
     stores().ui.setState({ themePref: "system", appearance: { font: "l", width: "wide", density: "compact" }, showThinking: false, foldActivity: true });
     stores().composer.setState({ busyMode: "followUp" });
     render(<GeneralPane />);
     const col = document.querySelector(".pv-col")!;
+    await W.waitFor(() => expect(document.getElementById("sg-about-card")).not.toBeNull()); // (Stage 10.2b: About a chunk of its own)
     expect([...col.children].map((n) => `${n.tagName}${n.id ? `#${n.id}` : ""}`)).toEqual(["P", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION#sg-restart-card", "SECTION#sg-about-card"]);
     for (const [id, attr, want] of [["sg-theme", "theme-opt", ["light", "dark", "system"]], ["sg-font", "font-opt", ["s", "m", "l"]], ["sg-width", "width-opt", ["normal", "wide", "full"]], ["sg-density", "density-opt", ["comfortable", "compact"]], ["sg-think", "think-opt", ["show", "hide"]], ["sg-busy", "busy-opt", ["steer", "followUp"]]] as const) {
       const grp = document.getElementById(id)!;

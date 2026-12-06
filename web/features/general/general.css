@@ -1,0 +1,18 @@
+/* Settings > General's own rules (Stage 10.2b, D483: from web/features/settings/settings.css, in the pane's lazy
+   stylesheet — withCss("general", …) in ./index.ts; under #st-general, so no rule of the first stylesheet ties with
+   them and they can leave it, src/web-build.ts cssSplit). Sheet s5 Settings: a row is a name (500) and its hint (muted
+   12) at the left, its control at the right, a hairline between rows; on a narrow pane the control wraps under it. */
+#st-general .gp-row{ display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--s-2) var(--s-4); min-height:44px; padding:var(--s-2) 0; border-bottom:1px solid var(--border); }
+#st-general .gp-row:last-child{ border-bottom:0; }
+#st-general .gp-text{ display:flex; flex-direction:column; gap:2px; flex:1 1 240px; min-width:0; }
+#st-general .gp-text .field-hint{ max-width:60ch; margin:0; }
+#st-general .gp-row > .seg, #st-general .gp-row > .ui-select{ flex:none; }
+#st-general .smc-select{ min-width:200px; }
+#st-general .gp-row .card-title, #st-general .ap-label{ margin:0; font-size:14px; font-weight:500; color:var(--fg); }
+.sg-restart-detail{ font-size:12px; max-height:18em; overflow:auto; border-radius:var(--r-sm); }
+
+/* Settings > General > About (Stage 2.5v): label / value rows from GET /api/version */
+.about-list{ display:grid; grid-template-columns:max-content minmax(0,1fr); gap:4px 16px; margin:0; font-size:13px; }
+.about-list dt{ color:var(--fg-muted); }
+.about-list dd{ margin:0; font-family:var(--font-mono); overflow-wrap:anywhere; }
+.about-list dd.muted{ font-family:inherit; color:var(--fg-muted); }
