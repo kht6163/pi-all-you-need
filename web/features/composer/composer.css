@@ -1,10 +1,22 @@
 /* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
 .composer-row{ display:flex; align-items:center; justify-content:flex-end; gap:var(--s-2); margin-top:var(--s-2); }
 .row-push{ margin-right:auto; } /* (Stage 9.8d, F3) the key hint's place: the tools left, Stop and Send right */
-.send{ display:inline-grid; place-items:center; width:36px; height:36px; border-radius:var(--r-full); background:var(--primary); color:var(--primary-fg); }
-.send:disabled{ opacity:.3; cursor:default; }
+/* (Stage 9.9c, D466) Send: the one filled button (↑), disabled = no fill (a faint face, faint arrow); Stop: an outlined
+   circle with a square, never filled (design sheet s4 Composer) */
+.send, .stop{ display:inline-grid; place-items:center; flex:none; width:36px; height:36px; border-radius:var(--r-full); }
+.send{ background:var(--primary); color:var(--primary-fg); }
+.send:not(:disabled):hover{ background:var(--primary-hover); }
+.send:not(:disabled):active{ background:var(--primary-active); }
+.send:disabled{ background:var(--active); color:var(--fg-subtle); cursor:default; }
 .send .i{ width:18px; height:18px; stroke-width:2.25; }
-.send.stop .i{ fill:currentColor; width:14px; height:14px; }
+/* (review R98) an action card's main button is in the log (the session asks): Send outlined, not filled */
+.send.quiet{ background:none; box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg); }
+.send.quiet:not(:disabled):hover{ background:var(--hover); }
+.send.quiet:not(:disabled):active{ background:var(--pressed); }
+.send.quiet:disabled{ box-shadow:inset 0 0 0 1px var(--border); color:var(--fg-subtle); }
+.stop{ background:none; box-shadow:inset 0 0 0 1px var(--border-strong); color:var(--fg); }
+.stop:hover{ background:var(--hover); }
+.stop .i{ fill:currentColor; width:12px; height:12px; }
 
 .notice{ max-width:var(--col); margin:0 auto var(--s-2); font-size:13px; color:var(--danger); }
 .notice.info{ color:var(--fg-muted); }
@@ -54,8 +66,4 @@
   .cmd-opt{ flex-wrap:wrap; row-gap:0; }
   .cmd-desc{ flex-basis:100%; text-align:left; white-space:normal; }
   .cmd-arg .cmd-now, .cmd-arg .cmd-check{ order:1; } .cmd-arg .cmd-now{ margin-left:auto; } .cmd-arg .cmd-desc{ order:2; } /* (3.6h) "now" stays on the level's line */
-}
-/* phones: the chip gets its own line under the text (the text field keeps the row's width) */
-@media (max-width: 599px){
-  .composer-row{ display:contents; }
 }

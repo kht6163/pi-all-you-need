@@ -7,12 +7,8 @@
 .plan-goal{ flex:1 1 100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2) var(--s-3); }
 .plan-goal .ui-input{ flex:1 1 14em; height:32px; }
 .plan-chip-host{ display:contents; } /* (Stage 8.6h) the chip's React host (web/features/plan): the chip is the row's own flex item */
-.plan-chip{ display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:13px; flex:none; }
+/* (Stage 9.9c, D466, F15) the word "Plan" as a toggle: off = muted words, on = the --active face and weight */
+.plan-chip{ display:inline-flex; align-items:center; height:30px; padding:0 var(--s-2); border-radius:var(--r-sm); color:var(--fg-muted); font-size:var(--fs-md); flex:none; }
 .plan-chip:hover{ background:var(--hover); color:var(--fg); }
-.plan-chip .i{ width:14px; height:14px; }
-.plan-chip.on{ color:var(--fg); font-weight:500; border-color:var(--border-strong); }
+.plan-chip.on{ background:var(--active); color:var(--fg); font-weight:600; }
 .plan-chip:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
-/* (room for the plan chip beside it) */
-@media (max-width: 599px){
-  .plan-chip{ order:5; height:30px; margin:-2px 0 2px; }
-}

@@ -119,12 +119,12 @@ export function ShellView({ t, icons }: { t: T; icons: string }) {
               <HostPart tag="ul" id="attachments" className="attachments" aria-label={t("composer.attachments")} hidden />
               <HostPart tag="span" id="composer-box" className="host-part" />
               <div className="composer-row">
-                <button type="button" id="attach" className="icon-btn attach" aria-label={t("att.label")} title={t("att.title")}><I n="paperclip" /></button>
+                <button type="button" id="attach" className="icon-btn attach" aria-label={t("att.label")} title={t("att.title")}><I n="plus" /></button>{/* (Stage 9.9c, D466, F16) "+" */}
                 <input type="file" id="file-input" multiple hidden />
                 {/* the model and thinking chips (web/features/model-chip), plan mode's chip, Stop and Send (web/features/composer) */}
                 <HostPart tag="span" id="chip-host" className="host-part" />
                 <HostPart tag="span" id="plan-chip-host" className="plan-chip-host" />
-                <span className="row-push hide-mobile" aria-hidden="true"></span>
+                <span className="row-push" aria-hidden="true"></span>
                 <HostPart tag="span" id="composer-send" className="host-part" />
               </div>
             </form>

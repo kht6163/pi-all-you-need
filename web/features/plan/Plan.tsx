@@ -25,7 +25,8 @@ export function PlanChip(): ReactNode {
   return (
     <button type="button" id="plan-chip" className={`plan-chip${on ? " on" : ""}`} aria-pressed={on} title={t("plan.chipTitle")} hidden={!sid}
       onClick={() => { if (sid) setPlan(sid, !on).catch(() => {}); }}>
-      <Icon name="map" /><span>{t("plan.chip")}</span>
+      {/* (Stage 9.9c, D466, F15) the word as a toggle: on = a face and weight (plan.css) */}
+      <span>{t("plan.chip")}</span>
     </button>
   );
 }

@@ -3890,11 +3890,6 @@
     "note.team_stopped": "团队负责人停止了此会话的工作。",
     "note.team_stopped_why": "团队负责人停止了此会话的工作：{why}",
 
-    // ---- think-chip
-    // the composer's thinking chip and its menu (Stage 3.6i)
-    "tc.label": "推理级别：{level}",
-    "tc.menu": "推理级别",
-
     // ---- thinking
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "不思考，直接回答",

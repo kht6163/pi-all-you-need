@@ -75,8 +75,8 @@ function page(over: Partial<Env> = {}) {
   /** Types `v` into the box (its value, then the input event React hears). */
   const type = async (v: string) => { await act(async () => { text().value = v; text().dispatchEvent(new Event("input", { bubbles: true })); }); };
   /** A keydown on the box: `o` the key's fields (isComposing and keyCode set on the event as a browser does). */
-  const key = async (o: { key: string; ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean; isComposing?: boolean; keyCode?: number }) => {
-    const e = new KeyboardEvent("keydown", { key: o.key, ctrlKey: !!o.ctrlKey, shiftKey: !!o.shiftKey, metaKey: !!o.metaKey, bubbles: true, cancelable: true });
+  const key = async (o: { key: string; ctrlKey?: boolean; shiftKey?: boolean; metaKey?: boolean; altKey?: boolean; isComposing?: boolean; keyCode?: number }) => {
+    const e = new KeyboardEvent("keydown", { key: o.key, ctrlKey: !!o.ctrlKey, shiftKey: !!o.shiftKey, metaKey: !!o.metaKey, altKey: !!o.altKey, bubbles: true, cancelable: true });
     Object.defineProperty(e, "isComposing", { value: !!o.isComposing });
     Object.defineProperty(e, "keyCode", { value: o.keyCode ?? (o.key === "Enter" ? 13 : 0) });
     await act(async () => { text().dispatchEvent(e); });
@@ -127,6 +127,45 @@ describe("the keys", () => {
     for (const o of [{ key: "Enter" }, { key: "Enter", ctrlKey: true }, { key: "Enter", metaKey: true }]) expect((await p.key(o)).defaultPrevented).toBe(false);
     await p.settle();
     expect(sent().length).toBe(1);
+  });
+  test("Alt+Enter sends the other way (Stage 9.9c, D466, Q4) beside Ctrl+Enter and Ctrl+Shift+Enter; not while an IME composes", async () => {
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1", busy: true }); });
+    await p.type("one");
+    expect((await p.key({ key: "Enter", altKey: true, isComposing: true })).defaultPrevented).toBe(false);
+    expect((await p.key({ key: "Enter", altKey: true })).defaultPrevented).toBe(true);
+    await p.settle();
+    await p.type("two");
+    await p.key({ key: "Enter", ctrlKey: true });
+    await p.settle();
+    expect(sent().map(([, b]) => [b.text, b.whenBusy])).toEqual([["one", "followUp"], ["two", "steer"]]);
+  });
+});
+
+describe("the send and stop buttons (Stage 9.9c, D466)", () => {
+  test("send = ↑ icon, disabled = no fill; Stop is an outlined circle with a square, never filled", async () => {
+    const { cssParts } = await import("../src/web-build.ts");
+    const { readFileSync } = await import("node:fs");
+    const css = cssParts(readFileSync(new URL("../web/features/composer/composer.css", import.meta.url), "utf8")).filter((r: any) => !("text" in r) && !r.wrap) as { sel: string; body: string }[];
+    const decl = (sel: string) => { const r = css.find((x) => x.sel.trim() === sel); return r ? Object.fromEntries(r.body.split(";").map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()])) : undefined; };
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1", busy: true }); });
+    await p.type("x");
+    const send = p.q("#send"), stop = p.q("#stop");
+    expect([send.className, send.querySelector("use")?.getAttribute("href")?.endsWith("#i-arrow-up"), stop.className, stop.hidden]).toEqual(["send", true, "stop", false]);
+    expect(decl(".send")?.background).toBe("var(--primary)");
+    const off = decl(".send:disabled")!;
+    expect([off.background, off.color, off.opacity]).toEqual(["var(--active)", "var(--fg-subtle)", undefined]);
+    const st = decl(".stop")!;
+    expect([st.background, st["box-shadow"], st.color]).toEqual(["none", "inset 0 0 0 1px var(--border-strong)", "var(--fg)"]);
+    // (review R98) while the session asks (an Ask card's main button in the log) Send is outlined, not filled: one filled button
+    await act(async () => { stores().session.setState({ state: { asks: [{ id: "a1", questions: [] }] } as any }); });
+    expect([p.q("#send").className, decl(".send.quiet")?.background]).toEqual(["send quiet", "none"]);
+    await act(async () => { stores().session.setState({ state: { asks: [] } as any }); });
+    expect(p.q("#send").className).toBe("send");
+    // (review R98) a phone keeps the text field the whole width: the tools' row is never dissolved into the box's line
+    const all = cssParts(readFileSync(new URL("../web/features/composer/composer.css", import.meta.url), "utf8")).filter((r: any) => !("text" in r)) as { sel: string; body: string }[];
+    expect(all.filter((r) => r.sel.trim() === ".composer-row" && /display:\s*contents/.test(r.body)).length).toBe(0);
   });
 });
 

@@ -1,10 +1,9 @@
-// The composer's model chip, its menu and the thinking chip (Stage 8.7d, D428; was app.js renderChip / renderModelMenu
-// and the menu's listeners, Stage 2.4–2.5s, and app.d/think-chip.js, Stage 3.6i, D130). Drawn from the `me` store
-// (web/core/models.ts: the rows, the stars, the chip's ref as app.js last synced it) and ./menu.ts's store.
-//   Chips (#chip-host): #model-chip (the next message's model; amber while it cannot send, "own" when the session chose
-//     it; its level word .mc-think unless the thinking chip says it) and .think-wrap: #think-chip (a model with two or
-//     more levels: its word and a bar per level other than "off", lit up to it; disabled while pinned) and #think-menu
-//     (role=menu: the levels as menuitemradio).
+// The composer's model chip and its menu (Stage 8.7d, D428; was app.js renderChip / renderModelMenu and the menu's
+// listeners, Stage 2.4–2.5s). Drawn from the `me` store (web/core/models.ts: the rows, the stars, the chip's ref as
+// app.js last synced it) and ./menu.ts's store.
+//   Chips (#chip-host): #model-chip, one text button since Stage 9.9c (D466, F14: the thinking chip and its menu of
+//     Stage 3.6i went) - the next message's model (muted while it cannot send, "own" when the session chose it), its
+//     level word .mc-think (the id, D132) and a chevron.
 //   ModelMenu (#model-menu, role=dialog, above the composer): "Follow default" (the project's default when it has one),
 //     the models grouped (the starred first, Stage 2.5s) with a star each and a thinking row under the current one, the
 //     search box over 8 models, the pinned line (--model), the message line and "Make default".
@@ -20,15 +19,12 @@ import { stores, useStore } from "../../core/store.ts";
 import type { ChipRef } from "../../core/stores.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { Tags } from "../../ui/model-rows.tsx";
-import { chipMenus, closeModelMenu, closeThinkMenu, focusModelMenu, models, openModelMenu, openThinkMenu } from "./menu.ts";
+import { chipMenus, closeModelMenu, focusModelMenu, models, openModelMenu } from "./menu.ts";
 import { filterModelRows, groupModelRows, modelKey, modelRefLabel, modelRowText, stepIndex, thinkingLabel } from "../../lib/core-models.ts";
-import { thinkBars } from "../../lib/think-chip.ts";
 
 const sameRef = (a: { provider: string; modelId: string } | null, b: { provider: string; modelId: string } | null) => !!a && !!b && a.provider === b.provider && a.modelId === b.modelId;
 /** The chip's model's row (undefined: not in the list, or no list yet). */
 const rowOf = (rows: any[] | null, c: ChipRef): any => (c.ref && rows ? rows.find((m) => m.provider === c.ref!.provider && m.id === c.ref!.modelId) : undefined);
-/** The levels the thinking chip offers: a reasoning model's, when it has two or more. */
-const levelsOf = (m: any): string[] => (m && m.reasoning && Array.isArray(m.thinkingLevels) ? m.thinkingLevels : []);
 
 function useChip() {
   const chip = useStore(stores().me, (s) => s.chip);
@@ -36,19 +32,6 @@ function useChip() {
   return { chip, rows, c: chip.c };
 }
 
-function Bars({ levels, level }: { levels: string[]; level: string }): ReactNode {
-  const b = thinkBars(levels, level) as { total: number; on: number };
-  return <>{Array.from({ length: b.total }, (_, i) => <span key={i} className="tc-bar" data-on={i < b.on ? "" : undefined} />)}</>;
-}
-
-const thinkKeys = (e: KeyboardEvent<HTMLDivElement>) => {
-  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeThinkMenu(true); return; }
-  if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-  e.preventDefault();
-  const opts = [...e.currentTarget.querySelectorAll<HTMLElement>("button")];
-  const j = stepIndex(opts.length, opts.indexOf(document.activeElement as HTMLElement), e.key);
-  opts[j]?.focus();
-};
 /** Tab (or a click that takes the focus) out of a menu closes it; a null relatedTarget keeps it open. */
 const leaving = (e: FocusEvent, chipId: string, close: () => void) => {
   const to = e.relatedTarget as Node | null;
@@ -68,67 +51,22 @@ function useOutside(open: boolean, menuId: string, chipId: string, close: () => 
   }, [open]);
 }
 
-function ThinkMenu({ c, levels, model }: { c: ChipRef; levels: string[]; model: string }): ReactNode {
-  const t = useT();
-  const open = useStore(chipMenus, (s) => s.think);
-  const level = c.level || "off";
-  useLayer(!!open, "think-menu", () => closeThinkMenu(false));
-  useOutside(!!open, "think-menu", "think-chip", () => closeThinkMenu(false));
-  const click = async (e: MouseEvent<HTMLDivElement>) => {
-    const b = (e.target as Element).closest<HTMLElement>("button[data-level]");
-    if (!b || !c.ref) return;
-    closeThinkMenu(true);
-    if (b.dataset.level === level) return;
-    await models().choose({ provider: c.ref.provider, modelId: c.ref.modelId, thinkingLevel: b.dataset.level }, false);
-    models().sync();
-  };
-  return (
-    <div id="think-menu" className="menu think-menu" role="menu" aria-label={t("tc.menu")} hidden={!open} onClick={click} onKeyDown={thinkKeys} onBlur={(e) => leaving(e, "think-chip", () => closeThinkMenu(false))}>
-      {open ? (
-        <>
-          {/* (tcm-*: the team card owns tm-*, Stage 5.3a) */}
-          <div className="tcm-head"><span className="tcm-title">{t("tc.menu")}</span><span className="tcm-sub">{model}</span></div>
-          {levels.map((lv) => (
-            <button key={lv} type="button" role="menuitemradio" aria-checked={lv === level} data-level={lv}>
-              <span className="tcm-label">{thinkingLabel(lv)}</span>
-              <span className="tc-bars" aria-hidden="true"><Bars levels={levels} level={lv} /></span>
-              <Icon name="check" cls="tcm-check" />
-            </button>
-          ))}
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-/** #chip-host: the model chip and the thinking chip with its menu. */
+/** #chip-host: the model chip, one button (Stage 9.9c, D466, F14): the model's name and the level it runs with as its id
+ *  (D132; none when off or the model does not reason), a chevron; a click opens the model menu, its levels the row under
+ *  the current model. */
 export function Chips(): ReactNode {
   const t = useT();
   const { chip, rows, c } = useChip();
-  const open = useStore(chipMenus, (s) => !!s.model), thinkOpen = useStore(chipMenus, (s) => !!s.think);
+  const open = useStore(chipMenus, (s) => !!s.model);
   const label = c.ref ? modelRefLabel(c.ref, rows) : t("model.unset");
-  const m = rowOf(rows, c), levels = levelsOf(m);
-  const tc = !!c.ref && levels.length >= 2, level = c.level || "off";
-  useEffect(() => { if (!tc) closeThinkMenu(false); }, [tc]);
+  const m = rowOf(rows, c);
   const title = t("model.chip_label", { model: c.ref ? `${c.ref.provider}/${c.ref.modelId}` : label }) + (c.own ? "" : ` · ${t(c.project ? "model.following_project" : "model.following")}`);
-  const word = !tc && c.level && c.level !== "off" && (m ? m.reasoning : true) ? thinkingLabel(c.level) : "";
-  const tcLabel = t("tc.label", { level: thinkingLabel(level) });
+  const word = c.level && c.level !== "off" && (m ? m.reasoning : true) ? thinkingLabel(c.level) : "";
   const cls = ["model-chip", chip.warn ? "warn" : "", c.own ? "own" : ""].filter(Boolean).join(" ");
   return (
-    <>
-      <button type="button" id="model-chip" className={cls} aria-haspopup="dialog" aria-expanded={open} aria-controls="model-menu" title={title} aria-label={title} onClick={openModelMenu}>
-        <Icon name="box" /><span id="model-chip-text" className="mc-text">{label}</span><span id="model-chip-think" className="mc-think" hidden={!word}>{word}</span><Icon name="chevron-down" cls="mc-chev" />
-      </button>
-      {/* the thinking level the next message runs with (Stage 3.6i): a click lists the model's levels */}
-      <span className="think-wrap">
-        <button type="button" id="think-chip" className="think-chip" aria-haspopup="menu" aria-expanded={thinkOpen} aria-controls="think-menu" hidden={!tc}
-          disabled={tc && c.pinned} data-level={tc ? level : undefined} aria-label={tc ? tcLabel : undefined} title={tc ? (c.pinned ? `${tcLabel} · ${t("cmd.modelPinned")}` : tcLabel) : undefined} onClick={openThinkMenu}>
-          <Icon name="lightbulb" /><span id="think-chip-text" className="tc-text">{tc ? thinkingLabel(level) : ""}</span>
-          <span id="think-chip-bars" className="tc-bars" aria-hidden="true">{tc ? <Bars levels={levels} level={level} /> : null}</span>
-        </button>
-        <ThinkMenu c={c} levels={tc ? levels : []} model={label} />
-      </span>
-    </>
+    <button type="button" id="model-chip" className={cls} aria-haspopup="dialog" aria-expanded={open} aria-controls="model-menu" title={title} aria-label={title} onClick={openModelMenu}>
+      <span id="model-chip-text" className="mc-text">{label}</span><span id="model-chip-think" className="mc-think" hidden={!word}>{word}</span><Icon name="chevron-down" cls="mc-chev" />
+    </button>
   );
 }
 

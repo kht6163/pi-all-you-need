@@ -98,9 +98,7 @@
   .col{ padding:var(--s-5) var(--s-4) var(--s-4); }
   .composer-wrap{ padding:var(--s-2) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)); }
   .composer{ border-radius:var(--r-composer); padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); }
-  .composer form, .composer{ display:flex; align-items:flex-end; gap:var(--s-2); }
-  .composer textarea{ padding:6px 0; flex:1; width:auto; min-width:0; }
-  .composer{ flex-wrap:wrap; }
+  .composer textarea{ padding:6px 0; } /* (Stage 9.9c, D466; review R98) the text field the row's whole width, the tools' row under it (mock p1) */
   .empty-title{ font-size:22px; }
   :root[data-view=empty] .composer-wrap{ padding-bottom:calc(var(--s-3) + env(safe-area-inset-bottom)); }
 }
@@ -141,14 +139,10 @@
 #settings-btn[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
 
 /* ---------- composer: model chip and menu ---------- */
-@media (max-width: 599px){
-  .composer::after{ content:""; order:4; flex-basis:100%; height:0; }
-  .composer:has(#plan-chip:not([hidden])) .model-chip{ max-width:calc(100% - 7em); }
-}
-/* (Stage 5.8w, D318) a phone with its keyboard up: that chip line waits too, as the top bar's second row does (the model:
-   /model or the line again once the keyboard goes down; plan mode: the session menu, /plan); the text field keeps its row */
+/* (Stage 5.8w, D318) a phone with its keyboard up: the model and plan chips wait, as the top bar's second row does (the model:
+   /model or the chips again once the keyboard goes down; plan mode: the session menu, /plan); the text field keeps its row */
 @media (max-width: 599px) and (max-height: 480px){
-  .composer::after, .composer .model-chip, .composer .plan-chip{ display:none; }
+  .composer .model-chip, .composer .plan-chip{ display:none; }
 }
 /* Japanese and Chinese have no spaces between words: keep-all (for Korean) would not break their lines at all */
 html:lang(ja) body, html:lang(zh) body{ word-break:normal; }

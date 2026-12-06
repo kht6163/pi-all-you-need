@@ -3889,11 +3889,6 @@
     "note.team_stopped": "チームのリーダーがこのセッションの作業を止めました。",
     "note.team_stopped_why": "チームのリーダーがこのセッションの作業を止めました: {why}",
 
-    // ---- think-chip
-    // the composer's thinking chip and its menu (Stage 3.6i)
-    "tc.label": "推論レベル: {level}",
-    "tc.menu": "推論レベル",
-
     // ---- thinking
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "考えずにすぐ答えます",

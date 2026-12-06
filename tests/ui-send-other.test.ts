@@ -31,6 +31,14 @@ describe("send keys (lib.d/send-other.js)", () => {
       expect(L.sendKey(ev(o), { mac, touch: true })).toBeNull();
     expect(L.sendKey(undefined)).toBeNull();
   });
+  test("Alt+Enter → other (Stage 9.9c, D466, Q4): Alt (Option) + Enter sends the other way on every platform, Shift or not; never with Ctrl or ⌘ too, while composing, or on a touch screen", () => {
+    for (const mac of [false, true]) {
+      const k = (o: object) => L.sendKey(ev(o), { mac, touch: false });
+      expect([k({ altKey: true }), k({ altKey: true, shiftKey: true }), k({ altKey: true, ctrlKey: true }), k({ altKey: true, metaKey: true }),
+        k({ altKey: true, isComposing: true }), k({ altKey: true, keyCode: 229 }), k({ altKey: true, key: "a" })]).toEqual(["other", "other", null, null, null, null, null]);
+      expect(L.sendKey(ev({ altKey: true }), { mac, touch: true })).toBeNull();
+    }
+  });
   test("the other chord is sendKey's \"other\" (Stage 5.3a: sendOtherKey, which only this test called, is gone)", () => {
     const other = (e: any, env?: object) => L.sendKey(e, env) === "other";
     expect([other(ev({ ctrlKey: true, shiftKey: true })), other(ev({ ctrlKey: true })), other(ev({ metaKey: true, shiftKey: true }), { mac: true }),
@@ -38,7 +46,7 @@ describe("send keys (lib.d/send-other.js)", () => {
   });
   test("listed in the composer's shortcuts", () => {
     const rows = L.SHORTCUTS.find(([s]: any) => s === "keys.composer")[1];
-    for (const r of [["Mod Enter", "keys.send"], ["Enter", "keys.newline"], ["Mod Shift Enter", "keys.sendOther"]]) expect(rows).toContainEqual(r);
+    for (const r of [["Mod Enter", "keys.send"], ["Enter", "keys.newline"], ["Mod Shift Enter", "keys.sendOther"], ["Alt Enter", "keys.sendOther"]]) expect(rows).toContainEqual(r);
     expect(rows.some(([k]: any) => k === "Shift Enter")).toBe(false);
   });
   test("the page's composer (PiP's box: tests/web-pip.test.tsx): the keys go through sendKey with the page's Mac and touch; the flag set before the submit takes it at once (web/core/composer.ts, Stage 8.7a; the behavior: tests/web-composer.test.tsx)", () => {

@@ -1,11 +1,10 @@
-// Opening and closing the composer's model menu and thinking menu (Stage 8.7d, D428; was app.js openModelMenu /
-// closeModelMenu / focusModelMenu and app.d/think-chip.js tcOpen / tcClose, Stage 2.4–3.6i). React-free: ./ModelChip.tsx
+// Opening and closing the composer's model menu (Stage 8.7d, D428; was app.js openModelMenu / closeModelMenu /
+// focusModelMenu, Stage 2.4–2.5s; the thinking menu went in Stage 9.9c, D466: the levels are the model menu's row). React-free: ./ModelChip.tsx
 // draws from this store. A write is drawn before it returns (flushSync): the page reads the menus right after (the
 // e2e, app.d/commands.js's `$("model-menu").hidden`, the focus moved into them).
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { loggedOut } from "../../core/globals.ts";
-import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { pageModelsOf, type Models } from "../../core/models.ts";
 import { stores } from "../../core/store.ts";
@@ -16,10 +15,8 @@ export type ChipMenus = {
   model: number;
   /** Its search box's words. */
   q: string;
-  /** The thinking menu: 0 closed, else one more per opening. */
-  think: number;
 };
-export const chipMenus = createStore<ChipMenus>(() => ({ model: 0, q: "", think: 0 }));
+export const chipMenus = createStore<ChipMenus>(() => ({ model: 0, q: "" }));
 let opened = 0;
 
 /** A store write drawn before it returns, unless called while React renders. */
@@ -75,23 +72,4 @@ export function closeModelMenu(refocus = false): void {
 export function closeAfterPick(): void {
   closeModelMenu(false);
   if (!mobile()) byId("text")?.focus();
-}
-
-/** Opens the thinking menu (open: closes it); the other overlays close first, the focus goes to the checked level. */
-export function openThinkMenu(): void {
-  if (chipMenus.getState().think) { closeThinkMenu(true); return; }
-  const c = stores().me.getState().chip.c;
-  if (!c.ref || c.pinned) return;
-  page.closeOverlays("open:overlay");
-  now(() => chipMenus.setState({ think: ++opened }));
-  const menu = byId("think-menu");
-  const on = menu && (menu.querySelector<HTMLElement>('[aria-checked="true"]') || menu.querySelector<HTMLElement>("button"));
-  on?.focus();
-}
-
-/** Closes the thinking menu; `refocus`: its chip gets the focus back. */
-export function closeThinkMenu(refocus = false): void {
-  if (!chipMenus.getState().think) return;
-  now(() => chipMenus.setState({ think: 0 }));
-  if (refocus) byId("think-chip")?.focus();
 }

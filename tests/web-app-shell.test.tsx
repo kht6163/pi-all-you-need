@@ -63,6 +63,8 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     expect([document.querySelectorAll(".chips, .empty .chip-btn, .composer .hint").length, $("setup-cta").className]).toEqual([0, "btn setup-cta"]);
     expect([".topbar", "#form", "#sidebar"].map((s) => document.querySelector(s)!.classList.contains("glass"))).toEqual([true, true, true]);
     expect([$("aside").hidden, $("aside").className, $("aside").parentElement!.id, $("aside").previousElementSibling!.className]).toEqual([true, "aside", "app", "main"]);
+    // (Stage 9.9c, D466, F16) the composer's attach button is a "+" (the same action)
+    expect($("attach").querySelector("use")!.getAttribute("href")!.endsWith("#i-plus")).toBe(true);
   });
 
   test("(Stage 9.8d) the later waves' places: main.home in the empty view, main.board after #log, side.toggle before #side-view", async () => {

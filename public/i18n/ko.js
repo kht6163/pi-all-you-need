@@ -3913,11 +3913,6 @@
     "note.team_stopped": "팀 리더가 이 세션의 작업을 멈췄어요.",
     "note.team_stopped_why": "팀 리더가 이 세션의 작업을 멈췄어요: {why}",
 
-    // ---- think-chip
-    // the composer's thinking chip and its menu (Stage 3.6i)
-    "tc.label": "추론 수준: {level}",
-    "tc.menu": "추론 수준",
-
     // ---- thinking
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "생각하지 않고 바로 답해요",

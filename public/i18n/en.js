@@ -3892,11 +3892,6 @@
     "note.team_stopped": "The team's lead stopped this session's work.",
     "note.team_stopped_why": "The team's lead stopped this session's work: {why}",
 
-    // ---- think-chip
-    // the composer's thinking chip and its menu (Stage 3.6i)
-    "tc.label": "Thinking level: {level}",
-    "tc.menu": "Thinking level",
-
     // ---- thinking
     // /thinking's list (Stage 3.6h): what each level does, the list's head, the current level's mark
     "think.hint.off": "Answers right away, no thinking",

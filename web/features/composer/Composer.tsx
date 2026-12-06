@@ -62,18 +62,22 @@ export function SendStop(): ReactNode {
   const sending = useStore(stores().composer, (s) => s.sending);
   const value = useStore(stores().composer, (s) => s.value);
   const gate = useStore(stores().composer, (s) => s.gate);
+  // (Stage 9.9c, D466; review R98) while an action card with its own main button waits in the log (an Ask card: the
+  // session asks), Send is not filled (.quiet: outlined, sends as ever): one filled button on the screen
+  const asking = useStore(stores().session, (s) => { const a = (s.state as { asks?: unknown } | null)?.asks; return Array.isArray(a) && a.length > 0; });
   const has = value.trim() !== "" || gate.done;
   // Stop holds every queued message for the person to send (Stage 5.0d): say so while there are some
   const stopLabel = t(queued ? "stop.withQueue" : "stop");
   const sendLabel = !gate.ready ? gate.blocked : gate.pending ? t("send.waitUpload") : gate.failed ? t("send.fixFailed") : t("send");
   return (
     <>
-      {/* Stop also cancels a compaction (web/core/composer.ts stop) */}
-      <button type="button" id="stop" className="send stop" hidden={!(busy || compacting)} title={stopLabel} aria-label={stopLabel} onClick={() => actions()?.stop()}>
+      {/* Stop also cancels a compaction (web/core/composer.ts stop); (Stage 9.9c, D466) an outlined circle, never filled:
+          Send (↑) is the screen's one filled button */}
+      <button type="button" id="stop" className="stop" hidden={!(busy || compacting)} title={stopLabel} aria-label={stopLabel} onClick={() => actions()?.stop()}>
         <Icon name="square" />
       </button>
       {/* while the agent works an empty composer shows Stop instead of Send */}
-      <button type="submit" id="send" className="send" disabled={sending || !has || gate.pending || gate.failed || !gate.ready}
+      <button type="submit" id="send" className={asking ? "send quiet" : "send"} disabled={sending || !has || gate.pending || gate.failed || !gate.ready}
         hidden={busy && !has && !gate.pending && !gate.failed} title={sendLabel} aria-label={t("send")}>
         <Icon name="arrow-up" />
       </button>

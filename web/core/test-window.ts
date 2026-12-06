@@ -210,7 +210,6 @@ const testWindow = {
   get saSyncParent() { return pv().subagents.saSyncParent; },
   get saUnfolded() { return pv().subagents.saUnfolded; },
   // the thinking menu (web/features/model-chip since Stage 8.7d)
-  get tcClose() { return pv().thinkMenuClose; },
   // web/features/viewer (React since Stage 8.3d): what it provides
   get openFileViewer() { return pv().viewerOpen; },
   // web/features/memory (React since Stage 8.2e: what it provides)

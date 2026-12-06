@@ -2,6 +2,7 @@
 // language, and source checks of index.html / app.css (#plan-bar, #plan-chip's place, /plan). The chip, the bar and the
 // menu entry are web/features/plan since Stage 8.6h: tests/web-cards.test.tsx. Browser-less.
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cssSource, htmlSource, loadLib, missingKeys, pageSource, spriteSource } from "./helpers/source.ts";
@@ -73,8 +74,16 @@ describe("plan mode texts and wiring", () => {
     expect(pageSource()).toContain('\n  command("plan", async (arg, sid) => {\n'); // (web/core/page/commands.ts since Stage 8.8i)
     expect(pageSource()).toContain('planToggle(arg, callPort("planOn", sid))');
     for (const rule of [".plan-goal{", ".plan-bar{", ".plan-chip.on{", ".plan-chip-host{ display:contents; }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
-    // a phone-width model chip leaves room for the plan chip only while that one is shown
-    expect(css).toContain(".composer:has(#plan-chip:not([hidden])) .model-chip{ max-width:calc(100% - 7em); }");
+    // (Stage 9.9c) the plan chip sits in the composer's tools row on every width (the phone's own line for it went)
+    expect(css).not.toContain(".composer:has(#plan-chip");
     expect(missingKeys(["plan.goalCheck", "plan.goalHint", "plan.goalLabel"])).toEqual([]);
+  });
+  test("(Stage 9.9c, D466, F15) the chip is the word \"Plan\" as a toggle: no icon, no outline; on = the --active face and weight", () => {
+    const chip = readFileSync(new URL("../web/features/plan/Plan.tsx", import.meta.url), "utf8");
+    const body = chip.slice(chip.indexOf("export function PlanChip"), chip.indexOf("/** The goal row"));
+    expect(body).not.toContain("<Icon");
+    const rule = (sel: string) => (css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.]/g, "\\.")}\\{([^}]*)\\}`)) ?? [])[1] ?? "";
+    expect(rule(".plan-chip")).not.toContain("border:1px");
+    expect([rule(".plan-chip.on").includes("background:var(--active)"), rule(".plan-chip.on").includes("font-weight:600")]).toEqual([true, true]);
   });
 });
