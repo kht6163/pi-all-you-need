@@ -226,7 +226,7 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
       <div className="smc-actions smc-foot">
         <span className="smc-spacer" />
         {inst && inst.state === "ready" ? <Btn k={`restart:${s.id}`} text={t("mcp.restart")} cls="btn-outline" run={() => A.run(s, "restart")} busy={busy} /> : null}
-        <Btn k={`delete:${s.id}`} text={t("mcp.delete")} cls="btn-ghost smc-danger" run={() => A.remove(s)} busy={busy} />
+        <Btn k={`delete:${s.id}`} text={t("mcp.delete")} cls="btn-outline danger" run={() => A.remove(s)} busy={busy} />
       </div>
     </div>
   );

@@ -273,7 +273,7 @@ function CallRow({ c }: { c: any }): ReactNode {
     <div className="call-row">
       <Icon name={CALL_STATUS[status]} cls="cst" /><Icon name={tool ? tool.icon : "wrench"} cls="cti" /><span className="verb">{verb}</span><Target text={c.target || ""} path={path} />
       {d ? <span className="dur">{d}</span> : null}
-      {status === "error" || status === "cancelled" ? <span className={`badge badge-${status === "error" ? "danger" : "muted"}`}>{word}</span> : null}
+      {status === "error" || status === "cancelled" ? <span className={`badge ${status === "error" ? "st-fail" : "st-q"}`}>{word}</span> : null}
     </div>
     {/* a short one-line error as is; a longer one folds behind its first line (it stays open across updates of the row) */}
     {c.error ? (first === c.error && c.error.length <= 80 ? <div className="call-err">{c.error}</div> : <details className="call-err"><summary>{first}</summary><pre>{c.error}</pre></details>) : null}
@@ -346,7 +346,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       <Icon name={sm.statusIcon} cls="st" /><Icon name={sm.icon} cls="ti" /><span className="verb">{sm.verb}</span><Target text={sm.target} path={path} />
       {sm.chip ? <span className="chip">{sm.chip}</span> : null}
       {sm.count ? <span className="count"><span className="add">+{sm.count.add}</span> <span className="del">−{sm.count.del}</span></span> : null}
-      {sm.badge ? <span className={`badge badge-${sm.tone}`}>{sm.badge}</span> : null}
+      {sm.badge ? <span className={`badge ${sm.tone === "danger" ? "st-fail" : "st-q"}`}>{sm.badge}</span> : null}
       {/* images the tool returned (Stage 2.5m): counted on the summary, so a folded card says it has them */}
       {item.images > 0 ? <span className="img-count"><Icon name="image" /><span>{t("tool.images", { count: item.images })}</span></span> : null}
       <Icon name="chevron" cls="chev" />
@@ -395,8 +395,8 @@ const GroupView: RowView = ({ item, rowKey, rowRef }) => {
   return <div ref={cb} className={`tool-group${open ? " open" : ""}`} data-key={rowKey} data-live={item.live ? "1" : ""}>
     <button type="button" className="tool-group-head" aria-expanded={open} title={sm.text} onClick={() => setGroupChoice(rowKey, !open)}>
       <Icon name={item.live ? "loader" : "wrench"} cls="st" /><span className="tool-group-text">{sm.text}</span>
-      {sm.failed ? <span className="badge badge-danger">{t("toolGroup.failed", { count: sm.failed })}</span> : null}
-      {sm.interrupted ? <span className="badge badge-warning">{t("toolGroup.interrupted", { count: sm.interrupted })}</span> : null}
+      {sm.failed ? <span className="badge st-fail">{t("toolGroup.failed", { count: sm.failed })}</span> : null}
+      {sm.interrupted ? <span className="badge st-q">{t("toolGroup.interrupted", { count: sm.interrupted })}</span> : null}
       <Icon name="chevron" cls="chev" />
     </button>
     <button type="button" className="link-btn tool-group-earlier" hidden={!cut.hidden} onClick={whole}>{cut.hidden ? t("toolGroup.earlier", { count: cut.hidden }) : ""}</button>

@@ -71,7 +71,7 @@ export function BgCard({ item }: { item: CardItem }) {
     <>
       <summary title={item.command || ""}>
         <Icon name="terminal" cls="ti" /><span className="bg-card-label">{t("bg.cardLabel")}</span><code className="target">{item.command || ""}</code>
-        <span className={`badge badge-${tone}`}>{t(badge.key, badge.params)}</span><span className="bg-card-ms">{bgDuration(item.ms)}</span><Icon name="chevron" cls="chev" />
+        <span className={`badge ${tone === "danger" ? "st-fail" : "st-q"}`}>{t(badge.key, badge.params)}</span><span className="bg-card-ms">{bgDuration(item.ms)}</span><Icon name="chevron" cls="chev" />
       </summary>
       <div className="tool-body">
         <div className="bg-card-actions">
@@ -93,7 +93,7 @@ function BgGroupHead({ h }: { h: { count: number; failed: number } }) {
   return (
     <div className="bg-group-head">
       <Icon name="terminal" cls="ti" /><span className="bg-group-title">{t("bg.groupHead", { count: h.count })}</span>
-      {h.failed ? <span className="badge badge-danger">{t("bg.groupFailed", { count: h.failed })}</span> : null}
+      {h.failed ? <span className="badge st-fail">{t("bg.groupFailed", { count: h.failed })}</span> : null}
     </div>
   );
 }

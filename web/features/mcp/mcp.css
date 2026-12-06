@@ -63,9 +63,9 @@
 .smc-card-head{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; min-width:0; }
 .smc-name{ overflow-wrap:anywhere; }
 .smc-pill{ overflow-wrap:anywhere; }
-.smc-pill[data-kind=danger]{ background:var(--surface); color:var(--danger); }
+.smc-pill[data-kind=danger]{ color:var(--danger); } /* (Stage 9.8e, D462) a state word: red for a fault, --fg for what is new */
 .smc-pill[data-kind=warn]{ color:var(--fg-muted); }
-.smc-pill[data-kind=accent]{ background:var(--active); color:var(--fg); }
+.smc-pill[data-kind=accent]{ color:var(--fg); }
 .smc-status{ display:inline-flex; align-items:center; gap:6px; font-size:12px; color:var(--fg-muted); min-width:0; }
 .smc-dot{ flex:none; width:8px; height:8px; border-radius:50%; background:var(--fg-subtle); }
 .smc-status[data-tone=ok]{ color:var(--fg); }
@@ -95,8 +95,6 @@
 .smc-card-hint{ overflow-wrap:anywhere; }
 .smc-actions{ display:flex; align-items:center; gap:var(--s-2); flex-wrap:wrap; }
 .smc-more[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
-.smc-danger{ color:var(--danger); }
-.smc-danger:hover{ color:var(--danger); }
 
 /* the card's "⋯" part */
 .smc-detail{ display:flex; flex-direction:column; gap:var(--s-3); padding-top:var(--s-3); border-top:1px solid var(--border); }

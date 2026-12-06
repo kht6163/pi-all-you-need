@@ -113,7 +113,7 @@ export function SettingsFrame() {
                   tabIndex={on ? 0 : -1} aria-describedby={x === "agent-models" ? "sml-badge-sr" : undefined} onClick={() => selectTab(x, false)}>
                   <Icon name={ICONS[x] ?? "settings"} /><span>{t(`settings.${x}`)}</span>
                   {/* (Stage 3.8k, D153) the number of allowed models (a dot on a phone's icon tab): web/features/subagent-models writes it */}
-                  {x === "agent-models" ? <b id="sml-badge" className="st-badge" aria-hidden="true" hidden /> : null}
+                  {x === "agent-models" ? <b id="sml-badge" className="cnt st-badge" aria-hidden="true" hidden /> : null}
                 </button>
               );
             })}

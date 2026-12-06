@@ -68,7 +68,7 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
     <details ref={cb} className="tool shell" data-status={badge.tone} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
       <summary title={item.command || ""}>
         <Icon name="terminal" cls="ti" /><span className="shell-bang">{item.context ? "!" : "!!"}</span><code className="target">{item.command || ""}</code>
-        <span className={`badge badge-${badge.tone === "done" ? "muted" : badge.tone === "error" ? "danger" : "warning"}`}>{tt(badge.key, badge.params)}</span>
+        <span className={`badge ${badge.tone === "error" ? "st-fail" : "st-q"}`}>{tt(badge.key, badge.params)}</span>
         {ms ? <span className="shell-ms">{ms}</span> : null}
         {!item.context ? <span className="chip shell-local" title={tt("shell.localTitle")}>{tt("shell.local")}</span> : null}
         <Icon name="chevron" cls="chev" />

@@ -74,7 +74,6 @@
 #agy-set .agy-set-acts{ display:flex; gap:var(--s-2); flex-wrap:wrap; }
 #agy-set .agy-set-confirm{ border:1px solid var(--border-strong); border-radius:var(--r-md); padding:var(--s-2) var(--s-3); display:flex; flex-direction:column; gap:var(--s-2); }
 #agy-set .agy-set-err{ margin:0; color:var(--danger); font-size:12px; }
-#agy-set .badge-ok{ color:var(--success); background:var(--surface-2); }
 #agy-set .agy-set-msg{ margin:0; font-size:12px; color:var(--fg-muted); min-height:1em; }
 #agy-set .agy-set-msg-err{ color:var(--danger); }
 .agy-card{ margin:0 0 var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); display:flex; flex-direction:column; gap:var(--s-2); font-size:13px; min-width:0; }

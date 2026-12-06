@@ -95,12 +95,11 @@ function Spec() {
   const v = useStore(setView, (x) => x);
   const sp = v.spec, view = v.view;
   if (!view) return null;
-  const tone = view.approval === "approved" ? "ok" : view.approval === "changed" ? "warning" : "muted";
   return (
     <section className="agy-set-sec agy-set-spec" aria-labelledby="agy-set-spec-h" data-approval={view.approval}>
       <div className="agy-set-head">
         <h3 id="agy-set-spec-h" className="agy-set-h">{t("agy.set.specHead")}</h3>
-        <span className={`badge badge-${tone} agy-set-approval`}>{t(`agy.set.approval.${view.approval}`)}</span>
+        <span className="badge st-q agy-set-approval">{t(`agy.set.approval.${view.approval}`)}</span>
       </div>
       <p className="field-hint">{t("agy.set.specHint")}</p>
       {sp ? (
@@ -150,7 +149,7 @@ function Worker() {
     <section className="agy-set-sec agy-set-worker" aria-labelledby="agy-set-worker-h" data-state={st}>
       <div className="agy-set-head">
         <h3 id="agy-set-worker-h" className="agy-set-h">{t("agy.set.workerHead")}</h3>
-        <span className={`badge badge-${st === "installed" ? "ok" : st === "none" ? "muted" : "warning"} agy-set-worker-state`}>{t(`agy.set.worker.${st}`)}</span>
+        <span className={"badge st-q agy-set-worker-state"}>{t(`agy.set.worker.${st}`)}</span>
       </div>
       <p className="field-hint">{t(`agy.set.workerWhy.${st}`)}</p>
       {w.error ? <p className="agy-set-err">{w.error}</p> : null}
@@ -190,7 +189,7 @@ function Body() {
               <select id="agy-set-mode" className="input agy-set-select" value={s.mode} disabled={dis} onChange={(e) => void saveSetting({ mode: e.currentTarget.value })}>
                 {MODES.map((m) => <option key={m} value={m}>{t(`agy.set.modeName.${m}`)}</option>)}
               </select>
-              {s.mode === "skip-permissions" ? <span className="badge badge-danger agy-set-skip">{t("agy.set.skipBadge")}</span> : null}
+              {s.mode === "skip-permissions" ? <span className="badge st-fail agy-set-skip">{t("agy.set.skipBadge")}</span> : null}
             </div>
             <p className="field-hint">{t(`agy.set.modeHint.${s.mode}`)}</p>
           </div>

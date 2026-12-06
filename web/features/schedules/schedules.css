@@ -38,7 +38,7 @@
 .sch-when-line{ display:flex; flex-wrap:wrap; align-items:center; gap:4px var(--s-2); min-width:0; }
 .sch-when{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; min-width:0; }
 .sch-count{ font:500 12px/1.4 var(--font-mono); font-variant-numeric:tabular-nums; color:var(--fg); white-space:nowrap; }
-.sch-badge{ padding:0 6px; border:1px solid var(--border-strong); border-radius:var(--r-full); color:var(--fg-muted); font-size:11px; line-height:18px; white-space:nowrap; }
+.sch-badge{ color:var(--fg-muted); font-size:var(--fs-sm); font-weight:500; line-height:18px; white-space:nowrap; } /* (Stage 9.8e, D462) a word */
 .sch-skipped{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; } /* Stage 4.9m: turns a repeat skipped */
 .sch-compacts{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; } /* Stage 6.0p: a repeat that compacts first */
 .sch-text{ font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:6em; overflow:hidden; }

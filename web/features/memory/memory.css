@@ -26,9 +26,9 @@
 .mem-call-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }
 .mem-call-outcome, .mem-call-msg{ margin:0; font-size:13px; overflow-wrap:anywhere; }
 .mem-call-outcome{ color:var(--fg-muted); }
-.mem-call-badge{ color:var(--fg-muted); background:var(--surface-2); }
-.mem-call-badge[data-state="waiting"]{ color:var(--fg); background:var(--active); }
-.mem-call-badge[data-state="approved"], .mem-call-badge[data-state="edited"], .mem-call-badge[data-state="applied"], .mem-call-badge[data-state="removed"]{ color:var(--success); }
+.mem-call-badge{ color:var(--fg-muted); } /* (Stage 9.8e, D462) badges are words */
+.mem-call-badge[data-state="waiting"]{ color:var(--fg); }
+.mem-call-badge[data-state="approved"], .mem-call-badge[data-state="edited"], .mem-call-badge[data-state="applied"], .mem-call-badge[data-state="removed"]{ color:var(--fg); }
 .mem-call-badge[data-state="kept"], .mem-call-badge[data-state="replaced"], .mem-call-badge[data-state="gone"]{ color:var(--fg-subtle); }
 @media (max-width: 599px){ .mem-call{ padding:var(--s-2) var(--s-3); } }
 /* (Stage 8.2e) the host React draws the part under a remember call into: no box of its own */

@@ -16,8 +16,10 @@ export function Confirm() {
         <h2 id="cf-title" className="cf-title">{o ? o.title() : ""}</h2>
         <div id="cf-body" className="cf-body">{o ? o.body().map(([cls, text], i) => <p key={i} className={cls || undefined}>{text}</p>) : null}</div>
         <div className="cf-actions">
-          <button id="cf-cancel" type="button" className="btn btn-outline" onClick={() => closeConfirm(false)}>{o ? o.cancel() : ""}</button>
-          <button id="cf-ok" type="button" className={o?.plain ? "btn btn-primary" : "btn sp-danger"} onClick={() => closeConfirm(true)}>{o ? o.ok() : ""}</button>
+          {/* (Stage 9.8e, D462) the way out on the left, a glyph button; a danger yes is red words on an outlined button
+              (no filled button in a danger confirm), a plain yes the screen's one filled button */}
+          <button id="cf-cancel" type="button" className="btn" onClick={() => closeConfirm(false)}>{o ? o.cancel() : ""}</button>
+          <button id="cf-ok" type="button" className={o?.plain ? "btn btn-primary" : "btn btn-outline danger"} onClick={() => closeConfirm(true)}>{o ? o.ok() : ""}</button>
         </div>
       </div>
     </>

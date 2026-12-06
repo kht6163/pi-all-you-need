@@ -53,8 +53,8 @@ function Card({ d, own, shadows, busy, t }: { d: any; own: boolean; shadows?: bo
     <article className={`card st-card ag-card${own ? "" : " ag-inherited"}`} data-agent={d.name}>
       <div className="ag-card-head">
         <b className="ag-name">{d.name}</b>
-        {shadows ? <span className="badge badge-warning">{t("agents.shadows", { name: d.name })}</span> : null}
-        {!own && d.shadowed ? <span className="badge badge-muted">{t("agents.shadowed")}</span> : null}
+        {shadows ? <span className="badge st-q">{t("agents.shadows", { name: d.name })}</span> : null}
+        {!own && d.shadowed ? <span className="badge st-q">{t("agents.shadowed")}</span> : null}
         <span className="grow" />
         {own ? (
           <>
@@ -94,7 +94,7 @@ function List({ t }: { t: T }) {
             {data.defs.map((d: any) => <Card key={`own:${d.name}`} d={d} own shadows={scope !== "global" && shadows.has(d.name)} busy={busy} t={t} />)}
             {data.broken.map((b: any) => (
               <article key={`broken:${b.file}`} className="card st-card ag-card ag-broken">
-                <div className="ag-card-head"><Icon name="triangle-alert" /><b className="ag-name">{b.file}</b><span className="badge badge-danger">{t("agents.broken")}</span></div>
+                <div className="ag-card-head"><Icon name="triangle-alert" /><b className="ag-name">{b.file}</b><span className="badge st-fail">{t("agents.broken")}</span></div>
                 <p className="ag-desc">{b.error}</p>
               </article>
             ))}

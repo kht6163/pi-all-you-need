@@ -42,8 +42,8 @@ function Row({ w, d }: { w: View; d: Dlg }) {
       </ul>
       {asking ? <><p className="prw-ask" id="prw-ask">{t("prw.stopTitle", { number: w.number })}</p><p className="field-hint">{t("prw.stopBody")}</p></> : null}
       <div className="prw-actions">
-        {asking ? <><Btn act="keep" k="prw.cancel" cls="btn-outline" id={w.id} d={d} /><Btn act="stop-yes" k="prw.stop" cls="sp-danger" id={w.id} d={d} /></>
-          : w.status === "watching" ? <Btn act="stop" k="prw.stop" cls="sp-danger" id={w.id} d={d} /> : <Btn act="dismiss" k="prw.dismiss" cls="btn-outline" id={w.id} d={d} />}
+        {asking ? <><Btn act="keep" k="prw.cancel" cls="btn-outline" id={w.id} d={d} /><Btn act="stop-yes" k="prw.stop" cls="btn-outline danger" id={w.id} d={d} /></>
+          : w.status === "watching" ? <Btn act="stop" k="prw.stop" cls="btn-outline danger" id={w.id} d={d} /> : <Btn act="dismiss" k="prw.dismiss" cls="btn-outline" id={w.id} d={d} />}
       </div>
     </li>
   );

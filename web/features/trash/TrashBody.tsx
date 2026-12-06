@@ -84,7 +84,7 @@ function Ask({ text, more, s }: { text: string; more?: string; s: TrashSheetStat
       {more ? <Note cls="cf-warn" text={more} /> : null}
       <div className="tr-ask-acts">
         <button id="tr-no" className="btn btn-outline" type="button" disabled={s.busy} onClick={() => trashAsk(null)}>{t("trash.cancel")}</button>
-        <button className="btn sp-danger" type="button" data-tr="yes" disabled={s.busy} onClick={() => void purge(s.run, s.ask!)}>{t("trash.yes")}</button>
+        <button className="btn btn-outline danger" type="button" data-tr="yes" disabled={s.busy} onClick={() => void purge(s.run, s.ask!)}>{t("trash.yes")}</button>
       </div>
     </div>
   );
@@ -139,7 +139,7 @@ function Body() {
         out.push(
           <div key="foot" className="tr-foot">
             {s.ask === "all" ? <Ask s={s} text={t("trash.askAll", { count: n })} />
-              : <button className="btn sp-danger" type="button" data-tr-ask="all" disabled={s.busy || s.ask !== null} onClick={() => trashAsk("all")}><Icon name="trash" /><span>{t("trash.purgeAll", { count: n })}</span></button>}
+              : <button className="btn btn-outline danger" type="button" data-tr-ask="all" disabled={s.busy || s.ask !== null} onClick={() => trashAsk("all")}><Icon name="trash" /><span>{t("trash.purgeAll", { count: n })}</span></button>}
           </div>,
         );
       }

@@ -70,9 +70,10 @@ export function AskCard({ sid, card }: { sid: string; card: AskCardData }): Reac
           <Other sid={sid} card={card} qi={qi} d={d} off={off} />
         </fieldset>
       ))}
-      <div className="ask-acts">
+      {/* (Stage 9.8e, D462) an action card: its footer band (.card-f) with one main button; Decline a glyph button */}
+      <div className="ask-acts card-f">
         <p className="ask-msg" role="status">{msg}</p>
-        <button type="button" className="btn btn-outline btn-sm ask-decline" disabled={off} onClick={() => void askSend(sid, card, true)}>{t("ask.decline")}</button>
+        <button type="button" className="btn btn-sm ask-decline" disabled={off} onClick={() => void askSend(sid, card, true)}>{t("ask.decline")}</button>
         <button type="button" className="btn btn-primary btn-sm ask-send" disabled={off || !askReady(card, d)} onClick={() => void askSend(sid, card, false)}>{t("ask.send")}</button>
       </div>
     </section>

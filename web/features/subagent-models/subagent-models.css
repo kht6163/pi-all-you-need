@@ -1,7 +1,7 @@
 /* Settings > Subagents & team (Stage 3.8k, D153; web/features/subagent-models, React since Stage 8.2g). Existing tokens only, light and dark. */
-/* The tab's badge: the number of allowed models, a pill after the name; on a phone's icon tab (below 600px, the name
-   visually hidden: web/features/extensions/extensions.css) a dot at the icon's corner. */
-.st-badge{ flex:none; margin-left:auto; min-width:20px; padding:1px 7px; border-radius:var(--r-full); background:var(--active); color:var(--fg); font-size:11px; font-weight:600; line-height:16px; text-align:center; }
+/* The tab's count: the number of allowed models (the .cnt part, Stage 9.8e) after the name; on a phone's icon tab (below
+   600px, the name visually hidden: web/features/extensions/extensions.css) a dot at the icon's corner. */
+.st-badge{ flex:none; margin-left:auto; }
 @media (max-width: 899px){
   .st-badge{ margin-left:0; }
 }

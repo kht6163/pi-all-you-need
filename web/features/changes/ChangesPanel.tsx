@@ -137,7 +137,7 @@ export default function ChangesPanel() {
             <button id="ch-open" className="btn btn-sm btn-outline" type="button" hidden={!f || f.status === "D" || s.sid !== current}
               onClick={() => { if (f && s.sid === cur()) openViewer(f.path); }}><Icon name="file" /><span>{t("changes.openFile")}</span></button>
             {/* the server refuses a renamed file and a merge conflict (not_revertible): no button that can only fail */}
-            <button id="ch-revert" className="btn btn-sm sp-danger" type="button" disabled={s.reverting} hidden={!f || !!f.noChange || !!f.masked || f.status === "R" || !!f.conflict}
+            <button id="ch-revert" className="btn btn-sm danger" type="button" disabled={s.reverting} hidden={!f || !!f.noChange || !!f.masked || f.status === "R" || !!f.conflict}
               onClick={() => { void revertChange(); }}><Icon name="rotate-ccw" /><span>{t("changes.revert")}</span></button>
           </div>
         </div>

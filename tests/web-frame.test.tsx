@@ -164,7 +164,7 @@ describe("Stage 8.7i: the confirmation (web/features/frame, #confirm)", () => {
     let p!: Promise<boolean>;
     act(() => { p = C.confirmDanger(text()); });
     expect([$("confirm").hidden, $("cf-title").textContent, [...$("cf-body").children].map((n) => [n.className, n.textContent]), $("cf-ok").textContent, $("cf-ok").className, $("cf-cancel").textContent, document.activeElement === $("cf-cancel"), ($("app") as any).inert])
-      .toEqual([false, "Delete?", [["", "It goes."], ["cf-warn", "For good."]], "Delete", "btn sp-danger", "Cancel", true, true]);
+      .toEqual([false, "Delete?", [["", "It goes."], ["cf-warn", "For good."]], "Delete", "btn btn-outline danger", "Cancel", true, true]);
     const panel = document.querySelector("#confirm > .cf-panel")!;
     expect([document.querySelector("#confirm > .cf-backdrop")!.id, panel.getAttribute("role"), panel.getAttribute("aria-modal"), panel.getAttribute("aria-labelledby"), panel.getAttribute("aria-describedby")]).toEqual(["cf-backdrop", "alertdialog", "true", "cf-title", "cf-body"]);
     expect(v.calls).toEqual(["overlays:open:overlay", "open:confirm"]);
@@ -174,6 +174,19 @@ describe("Stage 8.7i: the confirmation (web/features/frame, #confirm)", () => {
     act(() => { $("cf-ok").click(); });
     expect([await p, $("confirm").hidden, ($("app") as any).inert, v.calls.slice(2)]).toEqual([true, true, false, ["close:confirm", "focusBack:menu"]]);
     expect(document.activeElement === $("menu")).toBe(true);
+  });
+
+  test("a danger confirm has no filled button (Stage 9.8e, D462): Close on the left a glyph button, the danger one red words on an outlined button; plain alone is filled", () => {
+    vanilla();
+    mount();
+    act(() => { void C.confirmDanger(text()); });
+    const buttons = () => [...document.querySelectorAll("#confirm .cf-actions > button")].map((b) => [b.id, b.className]);
+    expect(buttons()).toEqual([["cf-cancel", "btn"], ["cf-ok", "btn btn-outline danger"]]);
+    expect(document.querySelectorAll("#confirm .btn-primary").length).toBe(0);
+    act(() => { C.closeConfirm(false); });
+    act(() => { void C.confirmDanger(text({ plain: true })); });
+    expect(buttons()).toEqual([["cf-cancel", "btn"], ["cf-ok", "btn btn-primary"]]);
+    act(() => { C.closeConfirm(false); });
   });
 
   test("Esc (not while composing), the backdrop, Cancel and Back say no; a second one answers the first no; plain is the primary button; over Changes the app stays inert", async () => {

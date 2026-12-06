@@ -128,7 +128,7 @@ export default [
         await page.eval(`window.__e2eSml = __piayn.smlState; document.getElementById("st-tab-agent-models").click()`);
         await page.until(`__piayn.smlState !== window.__e2eSml && !document.getElementById("st-agent-models").hidden && document.querySelectorAll("#sml-chips .sml-chip").length === 1`, "the tab at 390 px with its chip, loaded");
         await page.eval(`delete window.__e2eSml`);
-        expect(await page.eval(`(() => { const b = document.getElementById("sml-badge"); return [getComputedStyle(b).fontSize, b.getBoundingClientRect().width > 8]; })()`)).toEqual(["11px", true]); // (the chosen tab shows its name and the number)
+        expect(await page.eval(`(() => { const b = document.getElementById("sml-badge"); return [getComputedStyle(b).fontSize, b.getBoundingClientRect().width > 8]; })()`)).toEqual(["12px", true]); // (the chosen tab shows its name and the number: the .cnt part, Stage 9.8e)
         await page.eval(`__piayn.smlState = { ...__piayn.smlState, list: [...__piayn.smlState.list, "piayn-stub/" + "x".repeat(200)] }; __piayn.smlRender()`);
         await page.until(`document.querySelectorAll("#sml-chips .sml-chip.gone").length === 1`, "the long gone chip drawn");
         await page.eval(setValue("#sml-q", "stub"));

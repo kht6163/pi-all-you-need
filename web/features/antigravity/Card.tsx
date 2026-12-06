@@ -39,7 +39,7 @@ function Waiting({ sid, c }: { sid: string; c: AgyAsk }) {
         <div><dt>{t("agy.card.folder")}</dt><dd><code className="agy-card-folder">{c.folder || t("agy.card.folderSession")}</code></dd></div>
         <div><dt>{t("agy.card.mode")}</dt><dd>
           <span className="agy-card-mode">{t(`agy.set.modeName.${c.mode}`)}</span>
-          {c.mode === "skip-permissions" ? <> <span className="badge badge-danger">{t("agy.set.skipBadge")}</span></> : null}
+          {c.mode === "skip-permissions" ? <> <span className="badge st-fail">{t("agy.set.skipBadge")}</span></> : null}
           {" · "}<span className="agy-card-isolate">{t(c.sandbox ? "agy.card.isolated" : "agy.card.notIsolated", { flag: SANDBOX_FLAG })}</span>
         </dd></div>
         <div><dt>{t("agy.card.model")}</dt><dd>{c.model || t("agy.set.modelDefault")}{c.agent ? ` · ${c.agent}` : ""}</dd></div>

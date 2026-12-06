@@ -10,9 +10,9 @@
 .prc-head{ margin:0; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); min-width:0; font-size:13px; }
 .prc-repo{ font-weight:600; font-family:var(--font-mono); overflow-wrap:anywhere; unicode-bidi:isolate; }
 .prc-num{ color:var(--fg-muted); }
-.prc-vis{ color:var(--fg-muted); background:var(--surface); }
+.prc-vis{ color:var(--fg-muted); } /* (Stage 9.8e, D462) badges are words */
 .prc-vis[data-private="1"]{ color:var(--fg-muted); }
-.prc-first{ color:var(--danger); background:var(--surface); }
+.prc-first{ color:var(--danger); }
 .prc-auto{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .prc-title{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; unicode-bidi:isolate; }
 .prc-warn{ margin:0; font-size:13px; color:var(--fg-muted); overflow-wrap:anywhere; }
@@ -23,9 +23,9 @@
 .prc-note{ color:var(--fg-muted); }
 .prc-actions{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
 .prc-link{ color:var(--fg); text-decoration:underline; overflow-wrap:anywhere; }
-.prc-call-badge{ color:var(--fg-muted); background:var(--surface-2); }
-.prc-call-badge[data-state="pending"]{ color:var(--fg); background:var(--active); }
-.prc-call-badge[data-state="posted"]{ color:var(--success); }
+.prc-call-badge{ color:var(--fg-muted); }
+.prc-call-badge[data-state="pending"]{ color:var(--fg); }
+.prc-call-badge[data-state="posted"]{ color:var(--fg); }
 .prc-call-badge[data-state="failed"], .prc-call-badge[data-state="unknown"]{ color:var(--danger); }
 .prc-call-badge[data-state="rejected"], .prc-call-badge[data-state="missing"]{ color:var(--fg-subtle); }
 /* the confirm dialog (public/app.js confirmDanger; lib.d prCommentConfirmRows): names and values in two columns */

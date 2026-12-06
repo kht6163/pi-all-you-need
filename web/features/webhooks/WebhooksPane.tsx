@@ -107,7 +107,7 @@ function Card({ h, s }: { h: Hook; s: WhState }) {
       <Buttons busy={s.busy} list={[
         ["edit", "hook.edit", "btn-outline", () => startEdit(h)],
         ["rotate", "hook.rotate", "btn-outline", () => rotate(h)],
-        ["delete", "hook.delete", "btn-outline sp-danger", () => remove(h)],
+        ["delete", "hook.delete", "btn-outline danger", () => remove(h)],
       ]} />
     </li>
   );

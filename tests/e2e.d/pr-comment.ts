@@ -64,7 +64,7 @@ export default [
       await page.eval(`${card(0)}.querySelector(".prc-post").click()`);
       await page.until(`!document.getElementById("confirm").hidden && document.activeElement === document.getElementById("cf-cancel")`, "the confirm dialog");
       const dialog = await page.eval<any>(`({ ok: document.getElementById("cf-ok").className, title: document.getElementById("cf-title").textContent, keys: [...document.querySelectorAll("#cf-body .prc-cf-k")].map((x) => x.textContent), repo: document.querySelector("#cf-body .prc-cf-repo").textContent, warns: [...document.querySelectorAll("#cf-body .cf-warn")].length })`);
-      expect(dialog).toEqual({ ok: "btn sp-danger", title: await tr(page, "prc.confirmTitle"), keys: [await tr(page, "prc.cfRepo"), await tr(page, "prc.cfPr"), await tr(page, "prc.cfSize"), await tr(page, "prc.cfWarn")], repo: `acme/api (${await tr(page, "prc.public")})`, warns: 2 });
+      expect(dialog).toEqual({ ok: "btn btn-outline danger", title: await tr(page, "prc.confirmTitle"), keys: [await tr(page, "prc.cfRepo"), await tr(page, "prc.cfPr"), await tr(page, "prc.cfSize"), await tr(page, "prc.cfWarn")], repo: `acme/api (${await tr(page, "prc.public")})`, warns: 2 });
       await page.eval(`document.getElementById("cf-cancel").click()`);
       await page.until(`document.getElementById("confirm").hidden && ${state(0)} === "pending"`, "cancelled: still waiting");
       await page.eval(`${card(0)}.querySelector(".prc-post").click()`);

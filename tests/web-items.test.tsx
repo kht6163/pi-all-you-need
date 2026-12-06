@@ -152,7 +152,7 @@ describe("folding cards", () => {
     const group = (n: number, recent: boolean) => ({ type: "group", members: Array.from({ length: n }, (_, i) => member(i, i === 0 ? "error" : "done")), memberKeys: Array.from({ length: n }, (_, i) => `t:m${i}`), live: false, recent });
     const d = draw([["g:t:m0", group(3, true)]]);
     const gEl = () => d.col.firstElementChild as HTMLElement & { __item?: unknown };
-    expect([gEl().className, gEl().querySelector(".badge-danger")!.textContent, [...gEl().querySelectorAll(".tool-group-body > details.tool")].map((c) => (c as HTMLElement).dataset.key), !!gEl().__item]).toEqual(["tool-group open", W.I18N.t("toolGroup.failed", { count: 1 }), ["t:m0", "t:m1", "t:m2"], true]);
+    expect([gEl().className, gEl().querySelector(".badge.st-fail")!.textContent, [...gEl().querySelectorAll(".tool-group-body > details.tool")].map((c) => (c as HTMLElement).dataset.key), !!gEl().__item]).toEqual(["tool-group open", W.I18N.t("toolGroup.failed", { count: 1 }), ["t:m0", "t:m1", "t:m2"], true]);
     act(() => { (gEl().querySelector(".tool-group-head") as HTMLButtonElement).click(); });
     expect([gEl().className, gEl().querySelector(".tool-group-head")!.getAttribute("aria-expanded"), (gEl().querySelector(".tool-group-body") as HTMLElement).hidden]).toEqual(["tool-group", "false", true]);
     d.again([["g:t:m0", group(30, true)]]);

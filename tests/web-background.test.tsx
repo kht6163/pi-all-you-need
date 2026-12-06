@@ -191,7 +191,7 @@ describe("background tasks (React)", () => {
     const r = W.render(draw(first), { container: document.createElement("div") });
     const one = col.firstElementChild as HTMLDetailsElement & { __item?: any };
     expect([one.tagName, one.className, one.dataset.status, one.open, one.dataset.key, one.dataset.eid, one.dataset.itype, one.__item.task]).toEqual(["DETAILS", "tool bg-card", "error", true, "b1", "7", "background", "t1"]);
-    expect([one.querySelector("summary .target")!.textContent, one.querySelector(".badge")!.className, one.querySelector(".term")!.textContent, one.querySelector("b, i")]).toEqual(["make <b>", "badge badge-danger", "<i>end</i>", null]);
+    expect([one.querySelector("summary .target")!.textContent, one.querySelector(".badge")!.className, one.querySelector(".term")!.textContent, one.querySelector("b, i")]).toEqual(["make <b>", "badge st-fail", "<i>end</i>", null]);
     expect(one.querySelector("time.msg-time")).not.toBeNull();
     await act(async () => { (one.querySelector(".bg-card-copy") as HTMLElement).click(); });
     expect(page.copied.at(-1)).toBe("<i>end</i>");

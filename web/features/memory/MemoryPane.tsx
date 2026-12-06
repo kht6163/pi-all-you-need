@@ -63,7 +63,7 @@ function Card({ n, s }: { n: Note; s: MemTab }) {
       <p className="field-hint sme-meta">{memoryNoteMeta(n, when)}</p>
       <Buttons busy={s.busy} list={n.status === "pending"
         ? [["approve", "mem.approve", "btn-primary", () => act(n, "approve")], ["edit", "mem.edit", "btn-outline", () => startEdit(n)], ["reject", "mem.reject", "btn-outline", () => act(n, "reject")]]
-        : [["edit", "mem.edit", "btn-outline", () => startEdit(n)], ["delete", "mem.delete", "btn-outline sp-danger", () => act(n, "delete")]]} />
+        : [["edit", "mem.edit", "btn-outline", () => startEdit(n)], ["delete", "mem.delete", "btn-outline danger", () => act(n, "delete")]]} />
     </li>
   );
 }

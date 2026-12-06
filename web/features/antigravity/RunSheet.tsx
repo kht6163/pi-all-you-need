@@ -26,8 +26,8 @@ function StepRow({ s }: { s: Step }) {
   const t = useT();
   const head = (label: string, more?: string) => (
     <div className="agy-step-head"><span className="agy-step-kind">{label}</span>{more ? <code className="agy-step-detail">{more}</code> : null}
-      {s.state === "ACTIVE" ? <span className="badge badge-warning">{t("agy.run.active")}</span> : s.state === "ERROR" ? <span className="badge badge-danger">{t("agy.run.error")}</span> : s.state === "STOPPED" ? <span className="badge badge-muted">{t("agy.run.stoppedStep")}</span> : null}
-      {s.exit !== undefined ? <span className={`badge ${s.exit === 0 ? "badge-muted" : "badge-danger"}`}>{t("agy.run.exit", { code: s.exit })}</span> : null}
+      {s.state === "ACTIVE" ? <span className="badge st-q">{t("agy.run.active")}</span> : s.state === "ERROR" ? <span className="badge st-fail">{t("agy.run.error")}</span> : s.state === "STOPPED" ? <span className="badge st-q">{t("agy.run.stoppedStep")}</span> : null}
+      {s.exit !== undefined ? <span className={`badge ${s.exit === 0 ? "st-q" : "st-fail"}`}>{t("agy.run.exit", { code: s.exit })}</span> : null}
     </div>
   );
   if (s.kind === "text") return (
@@ -120,7 +120,7 @@ function Body() {
     <>
       <div className="agy-run-head">
         <h2 id="agy-run-title" className="cf-title agy-run-title"><Icon name="terminal" /><span className="agy-run-title-text">{t("agy.run.title", { id: v.id ?? "" })}</span></h2>
-        {badge ? <span className={`badge badge-${tone}`}>{t(badge.key, badge.params)}</span> : null}
+        {badge ? <span className={`badge ${tone === "danger" ? "st-fail" : "st-q"}`}>{t(badge.key, badge.params)}</span> : null}
         <button ref={stop} className="btn btn-outline btn-sm agy-run-stop" type="button" hidden={!going} onClick={() => void stopRun(stop.current)}><Icon name="square" /><span>{t("agy.run.stop")}</span></button>
         <button className="btn btn-outline btn-sm agy-run-raw" type="button" aria-pressed={v.raw !== null ? "true" : "false"} onClick={() => void toggleRaw()}><span>{t("agy.run.raw")}</span></button>
         <button id="agy-run-close" className="icon-btn" type="button" aria-label={t("agy.run.close")} title={t("agy.run.close")} onClick={() => closeRun(true)}><Icon name="x" /></button>

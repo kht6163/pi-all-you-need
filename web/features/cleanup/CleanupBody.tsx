@@ -105,7 +105,7 @@ function Acts({ v, s }: { v: PlanView; s: CleanupState }) {
           {cleanupTotalLines(v.totals).map(([cls, key, params]) => <Note key={key} cls={cls} text={t(key, params)} />)}
           <div className="cu-ask-acts">
             <button id="cu-no" className="btn btn-outline" type="button" onClick={() => cuStep("list")}>{t("cleanup.cancel")}</button>
-            <button className="btn sp-danger" type="button" data-cu="yes" onClick={() => void cuRun(s.mode!)}>{t(wts ? "cleanup.yesWorktrees" : "cleanup.yesSessions")}</button>
+            <button className="btn btn-outline danger" type="button" data-cu="yes" onClick={() => void cuRun(s.mode!)}>{t(wts ? "cleanup.yesWorktrees" : "cleanup.yesSessions")}</button>
           </div>
         </div>
       </div>
@@ -114,7 +114,7 @@ function Acts({ v, s }: { v: PlanView; s: CleanupState }) {
   return (
     <div className="cu-acts">
       <button className="btn btn-outline" type="button" data-cu="worktrees" disabled={!v.worktreeIds.length} onClick={() => cuStep("ask", "worktrees")}>{t("cleanup.removeWorktrees", { count: v.worktreeIds.length })}</button>
-      <button className="btn sp-danger" type="button" data-cu="sessions" onClick={() => cuStep("ask", "sessions")}>{t("cleanup.deleteSessions", { count: v.ids.length })}</button>
+      <button className="btn btn-outline danger" type="button" data-cu="sessions" onClick={() => cuStep("ask", "sessions")}>{t("cleanup.deleteSessions", { count: v.ids.length })}</button>
     </div>
   );
 }

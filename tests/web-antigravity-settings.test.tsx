@@ -225,7 +225,7 @@ describe("Antigravity's run card (React)", () => {
     await waitFor(() => expect(body.querySelector(".agy-card")).not.toBeNull());
     expect(body.querySelector(".agy-card-title")!.textContent).toBe(tt("agy.card.title"));
     expect(body.querySelector(".agy-card-folder")!.textContent).toBe(tt("agy.card.folderSession"));
-    expect(body.querySelector(".agy-card .badge-danger")!.textContent).toBe(tt("agy.set.skipBadge"));
+    expect(body.querySelector(".agy-card .st-fail")!.textContent).toBe(tt("agy.set.skipBadge"));
     expect(body.querySelector(".agy-card-isolate")!.textContent).toBe(tt("agy.card.isolated", { flag: "--sandbox" }));
     expect(body.querySelector(".agy-card-pre")!.textContent).toBe(CARD.task);
     expect(body.querySelector(".agy-card-task .field-hint")!.textContent).toBe(tt("agy.card.taskMore", { count: 2600 - CARD.task.length }));
@@ -244,7 +244,7 @@ describe("Antigravity's run card (React)", () => {
     const body = await toolCard("call-3");
     await state([{ ...CARD, id: "bgq2:call-3", callId: "call-3", action: "resume", taskChars: CARD.task.length, mode: "plan", sandbox: false, conversation: "0b8d5a3e-1f2a-4c3b-9d8e-7f6a5b4c3d2e", resumes: "bgold1" }]);
     await waitFor(() => expect(body.querySelector(".agy-card-title")?.textContent).toBe(tt("agy.card.titleResume")));
-    expect([body.querySelector(".agy-card-isolate")!.textContent, body.querySelector(".agy-card-task .field-hint"), body.querySelector(".agy-card .badge-danger")]).toEqual([tt("agy.card.notIsolated", { flag: "--sandbox" }), null, null]);
+    expect([body.querySelector(".agy-card-isolate")!.textContent, body.querySelector(".agy-card-task .field-hint"), body.querySelector(".agy-card .st-fail")]).toEqual([tt("agy.card.notIsolated", { flag: "--sandbox" }), null, null]);
     expect(body.querySelector(".agy-card-facts")!.textContent).toContain("0b8d5a3e (bgold1)");
     const asked = fake({ "/api/sessions/5/antigravity/allow": () => err("agy_card_gone", "no such Antigravity run waits in this session") });
     await act(async () => { body.querySelector<HTMLButtonElement>(".agy-card-decline")!.click(); });

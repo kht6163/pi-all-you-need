@@ -26,7 +26,7 @@ export function Btn({ k, text, cls, run, icon, disabled, busy }: { k: string; te
 }
 
 export function Pill({ text, kind }: { text: string; kind?: string }) {
-  return <span className="pill smc-pill" data-kind={kind || undefined}>{text}</span>;
+  return <span className="badge smc-pill" data-kind={kind || undefined}>{text}</span>; // (9.8e, D462: a word, not a pill)
 }
 
 /** The transport pill: "stdio · host" / "HTTP · <class>", for a server of an SSH host "stdio · <host>" / "HTTP · via <host> · <class>". */
