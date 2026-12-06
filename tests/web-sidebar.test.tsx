@@ -42,6 +42,7 @@ const V: Record<string, any> = {
   newSession: (pid: string) => rec.news.push(pid), newBusy: (pid: string) => pid === "busy",
   renameSession: async (id: string, title: string) => { rec.renamed.push([id, title]); },
   copyText: async (s: string) => { rec.copied.push(s); return true; },
+  knownSessions: () => LIST.knownSessions(), // (teams' marks: a lead's listed members)
 };
 setPage(V);
 const { pageStores, setStores, listInitial, sessionInitial } = await import("../web/core/store.ts");
@@ -91,9 +92,9 @@ describe("registrations (index.ts)", () => {
   test("the entries, hooks and SSE at the deleted lines' numbers; the sessionRow slot's React parts; the islands mounted", () => {
     const at = (h: string) => App.orders(h);
     expect([at("sessionMenu"), at("sessionOpen"), at("state"), rec.sse.map(([e, s, o]) => `${e} ${s} ${o}`)]).toEqual([[19, 49, 59], [66, 70, 167, 197], [90], ["sessions both 157"]]);
-    expect(slotList("sessionRow").map((c) => c.order)).toEqual([16, 17]);
+    expect(slotList("sessionRow").map((c) => c.order)).toEqual([16]); // (17, the priority mark, went in Stage 10.0a: the second line says it)
     expect(nav.childElementCount).toBe(0); // (an empty list: nothing; the island is there)
-    expect([...views.querySelectorAll("[data-side]")].map((b) => [(b as HTMLElement).dataset.side, b.getAttribute("role"), b.getAttribute("aria-checked")])).toEqual([["recent", "radio", "true"], ["projects", "radio", "false"], ["priority", "radio", "false"], ["archived", "radio", "false"]]);
+    expect([...views.querySelectorAll("[data-side]")].map((b) => [(b as HTMLElement).dataset.side, b.getAttribute("role"), b.getAttribute("aria-checked")])).toEqual([["recent", "radio", "true"], ["projects", "radio", "false"], ["archived", "radio", "false"]]);
   });
 });
 
@@ -103,14 +104,14 @@ describe("the list", () => {
   test("Recent: a heading per day, a row per session (link, its tooltip, the project's square, fork and branch icons, the status mark, the time, the ⋯)", async () => {
     await set({ sessions: [A, B], loaded: true });
     await act(() => { Sn().setState({ sid: "1" }); });
-    expect(kids()).toEqual([`group:${g.PiaynLib.dayGroup(A.updatedAt, now)}`, "row:1", `group:${g.PiaynLib.dayGroup(B.updatedAt, now)}`, "row:2"]);
+    expect(kids()).toEqual(["prio:working", "row:2", `group:${g.PiaynLib.dayGroup(A.updatedAt, now)}`, "row:1"]); // (Stage 10.0a: a working one in its zone)
     const r1 = row("1"), a1 = r1.querySelector("a.session")!;
     expect([r1.className, a1.className, a1.getAttribute("aria-current"), a1.getAttribute("href"), (a1 as HTMLElement).dataset.title]).toEqual(["s-row active", "session active", "page", "#1", "First one"]);
     expect(a1.getAttribute("title")!.startsWith("First one · app · #1 · ")).toBe(true);
-    expect(lineKids(r1)).toEqual(["proj-sq", "s-title", "s-state"]);
+    expect(lineKids(r1)).toEqual(["proj-sq", "s-title", "s-state", "s-time"]);
     expect(r1.querySelector(".proj-sq")!.getAttribute("data-color")).toBe("blue");
     const r2 = row("2"), line2 = r2.querySelector(".s-line")!;
-    expect(lineKids(r2)).toEqual(["s-title", "i s-fork", "i s-wt", "s-state busy"]);
+    expect(lineKids(r2)).toEqual(["s-title", "i s-fork", "i s-wt", "s-state busy", "s-time"]);
     expect(r2.querySelector("a")!.getAttribute("title")!).toContain(` · wt-2 · ${T("fork.rowTitle", { title: "First one" })} · #2`);
     expect([r2.dataset.state, line2.querySelector(".s-state")!.getAttribute("aria-label"), line2.querySelector(".s-state")!.getAttribute("role")]).toEqual(["busy", T("sessions.working"), "img"]);
     expect(r2.querySelector(".s-time")!.textContent).toBe(g.PiaynLib.relTime(B.updatedAt, Date.now()));
@@ -164,6 +165,43 @@ describe("the list", () => {
   });
 });
 
+describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", () => {
+  const READ = async (rel: string) => await Bun.file(new URL(`../${rel}`, import.meta.url)).text();
+  test("the second line says the state in a word", async () => {
+    await set({ loaded: true, since: 0, sessions: [
+      { id: "1", title: "asks", asking: true, busy: true, updatedAt: now - 1, projectId: "p1" },
+      { id: "2", title: "broke", failed: "context over", updatedAt: now - 2, projectId: "p1" },
+      { id: "3", title: "waits", busy: true, limited: true, updatedAt: now - 3 },
+      { id: "4", title: "works", busy: true, updatedAt: now - 4 },
+      { id: "5", title: "lead", linkedBusy: true, updatedAt: now - 5 },
+      { id: "6", title: "m", updatedAt: now - 6, link: { kind: "team", sessionId: "5", name: "m" } },
+      { id: "7", title: "waits on kids", linkedBusy: true, updatedAt: now - 7 },
+      { id: "8", title: "done", endedAt: 50, updatedAt: now - 8 },
+      { id: "9", title: "quiet", updatedAt: now - 9, stalled: 0 },
+    ] });
+    const s2 = (id: string) => { const l = row(id).querySelector("a.session > .s2"); return l ? [l.querySelector("em")?.className ?? "", l.querySelector("em")?.textContent ?? "", l.textContent] : null; };
+    expect(s2("1")).toEqual(["st-attn", T("sessions.line.ask"), `${T("sessions.line.ask")} ${T("ask.row")}`]);
+    expect(s2("2")).toEqual(["st-fail", T("sessions.line.failed"), `${T("sessions.line.failed")} context over`]);
+    expect(s2("3")).toEqual(["st-q", T("sessions.line.limit"), `${T("sessions.line.limit")} ${T("limits.row")}`]);
+    expect(s2("4")).toEqual(["", "", T("sessions.working")]);
+    expect(s2("5")).toEqual(["", "", T("sessions.line.team", { count: 1 })]);
+    expect(s2("7")).toEqual(["", "", T("sessions.linked")]);
+    expect([s2("6"), s2("8"), s2("9")]).toEqual([null, null, null]); // (nothing to say: one line)
+    // the first line: the project's dot named for a screen reader, the title, an unread dot after it, the time at its end
+    const dot = row("1").querySelector(".s-line > .proj-sq")!;
+    expect([dot.getAttribute("role"), dot.getAttribute("aria-label"), dot.getAttribute("title"), dot.getAttribute("aria-hidden")]).toEqual(["img", "app", "app", null]);
+    expect(lineKids(row("8")).filter((c) => c !== "s-state unread")).toEqual(["s-title", "unread", "s-time"]);
+    expect([row("8").querySelector(".unread")!.getAttribute("aria-hidden"), row("8").querySelector(".s-state")!.getAttribute("aria-label")]).toEqual(["true", T("sessions.unread")]);
+    expect(row("1").querySelector(".s-line > .s-time")!.textContent).toBe(g.PiaynLib.relTime(now - 1, Date.now()));
+    expect(row("4").querySelector(".unread")).toBe(null);
+    // the look: the chosen row a face and a hairline; the state words' colors are the parts' (.st-*); no .badge-dot left
+    const css = await READ("web/features/sidebar/sidebar.css");
+    expect(css).toMatch(/\.session\.active\{[^}]*background:var\(--active\);[^}]*box-shadow:inset 0 0 0 1px var\(--border\)/);
+    expect(css).toMatch(/\.s2\{/);
+    for (const f of ["web/core/page/me.ts", "web/styles/parts.css"]) expect([f, (await READ(f)).includes("badge-dot")]).toEqual([f, false]);
+  });
+});
+
 describe("the sessionRow slot", () => {
   test("vanilla handlers (s, part) and React parts in one order, inside the row's line before the status mark; made again when the row's session changed", async () => {
     on.parts = true;
@@ -171,8 +209,7 @@ describe("the sessionRow slot", () => {
     try {
       await set({ sessions: [{ id: "5", title: "T", failed: "boom", n: 1 }], loaded: true });
       const line = row("5").querySelector(".s-line")!;
-      expect([...line.querySelectorAll(".x12, .s-failed, [class^='x32'], .s-state")].map((n) => n.getAttribute("class"))).toEqual(["x12", "i s-failed", "x32-1", "s-state"]);
-      expect(line.querySelector(".s-failed")!.getAttribute("aria-label")).toBe(T("priority.failed", { why: "boom" }));
+      expect([...line.querySelectorAll(".x12, [class^='x32'], .s-state")].map((n) => n.getAttribute("class"))).toEqual(["x12", "x32-1", "s-state"]);
       expect(got).toEqual([["12", "5"], ["32", "5"]]);
       await act(() => draw());
       expect(got.length).toBe(2); // (nothing changed: not again)
@@ -289,42 +326,52 @@ describe("a row's rename box, its right-click and long press, the menu's entries
   });
 });
 
-describe("the view tabs and the Priority view", () => {
-  test("a radio group: a click or the arrows pick (stored, not Archived); Archived asks the lists; Priority's count", async () => {
+describe("the view radio and Recent's state zones (Stage 10.0a, D468, Q9)", () => {
+  test("the view radio: Recent, Projects, Archived; a click or the arrows pick (stored, not Archived); Archived asks the lists; Recent's count", async () => {
     await set({ sessions: [{ id: "1", title: "a", failed: "x" }, { id: "2", title: "b", asking: true, busy: true }], loaded: true });
     const btn = (v: string) => views.querySelector<HTMLElement>(`[data-side="${v}"]`)!;
-    expect([btn("priority").querySelector("#prio-count")!.textContent, btn("priority").getAttribute("aria-label")]).toEqual(["2", T("priority.tabCount", { count: 2 })]);
+    expect([...views.querySelectorAll("[data-side]")].map((b) => (b as HTMLElement).dataset.side)).toEqual(["recent", "projects", "archived"]);
+    expect([btn("recent").querySelector("#prio-count")!.textContent, btn("recent").getAttribute("aria-label")]).toEqual(["2", T("priority.tabCount", { count: 2 })]);
     await act(() => { fireEvent.click(btn("projects")); });
     expect([L().getState().view, localStorage.getItem("piayn.sideView"), btn("projects").getAttribute("aria-checked"), btn("projects").tabIndex, btn("recent").tabIndex]).toEqual(["projects", "projects", "true", 0, -1]);
     btn("projects").focus();
-    await act(() => { fireEvent.keyDown(btn("projects"), { key: "ArrowRight" }); });
-    expect([L().getState().view, document.activeElement === btn("priority")]).toEqual(["priority", true]);
-    await act(async () => { fireEvent.keyDown(btn("priority"), { key: "ArrowRight" }); });
-    expect([L().getState().view, localStorage.getItem("piayn.sideView"), rec.refreshed]).toEqual(["archived", "priority", 1]);
+    await act(async () => { fireEvent.keyDown(btn("projects"), { key: "ArrowRight" }); });
+    expect([L().getState().view, localStorage.getItem("piayn.sideView"), rec.refreshed, document.activeElement === btn("archived")]).toEqual(["archived", "projects", 1, true]);
+    await act(async () => { fireEvent.keyDown(btn("archived"), { key: "ArrowRight" }); });
+    expect([L().getState().view, btn("recent").querySelector("#prio-count")!.hidden]).toEqual(["recent", false]);
+    await set({ sessions: [{ id: "1", title: "a" }] });
+    expect([btn("recent").querySelector("#prio-count")!.hidden, btn("recent").getAttribute("aria-label")]).toEqual([true, null]);
   });
 
-  test("groups (Needs you, Ready to read, Working, Quiet) with counts; a Needs-you line; Answer unfolds the cards (GET /ask); Mark all read", async () => {
-    await set({ view: "priority", loaded: true, since: 0, sessions: [
-      { id: "1", title: "quiet", updatedAt: 1 }, { id: "2", title: "asks", asking: true, busy: true, updatedAt: 9 },
-      { id: "3", title: "done", endedAt: 50, updatedAt: 8 }, { id: "4", title: "broke", failed: "boom", updatedAt: 7 },
+  test("Recent holds the state zones (Needs you, Working, Ready to read, with counts) over the day groups; a lead's block goes whole; Answer unfolds the cards (GET /ask); Mark all read", async () => {
+    await set({ view: "recent", loaded: true, since: 0, sessions: [
+      { id: "1", title: "quiet", updatedAt: now - 10 }, { id: "2", title: "asks", asking: true, busy: true, updatedAt: now - 1 },
+      { id: "3", title: "done", endedAt: 50, updatedAt: now - 2 }, { id: "4", title: "broke", failed: "boom", updatedAt: now - 3 },
+      { id: "5", title: "works", busy: true, updatedAt: now - 4 },
+      { id: "6", title: "lead", updatedAt: now - 5 }, { id: "7", title: "member asks", asking: true, updatedAt: now - 6, link: { kind: "team", sessionId: "6", name: "m" } },
     ] });
-    expect(kids()).toEqual(["prio:needs", "row:2", "prio-sub", "row:4", "prio-sub", "prio:ready", "row:3", "prio:quiet", "row:1"]);
-    expect([...nav.querySelectorAll(".prio-group")].map((h) => [(h as HTMLElement).dataset.group, h.querySelector(".prio-n")!.textContent])).toEqual([["needs", "2"], ["ready", "1"], ["quiet", "1"]]);
-    expect(nav.querySelector('.prio-sub[data-for="4"] .prio-why')!.textContent).toBe(T("priority.failed", { why: "boom" }));
+    const day = `group:${g.PiaynLib.dayGroup(now - 10, now)}`;
+    expect(kids()).toEqual(["prio:needs", "row:2", "prio-sub", "row:6", "row:7", "prio-sub", "row:4", "prio:working", "row:5", "prio:ready", "row:3", day, "row:1"]);
+    expect([...nav.querySelectorAll(".prio-group")].map((h) => [(h as HTMLElement).dataset.group, h.querySelector(".prio-n")!.textContent])).toEqual([["needs", "4"], ["working", "1"], ["ready", "1"]]);
+    expect([row("7").dataset.depth, row("4").querySelector(".s2")!.textContent]).toEqual(["1", `${T("sessions.line.failed")} boom`]);
     answers["/api/sessions/2/ask"] = { asks: [{ id: "a1", questions: [{ header: "H", question: "Which?", options: [{ label: "A" }, { label: "B" }] }] }] };
     const answer = nav.querySelector<HTMLElement>('.prio-sub[data-for="2"] .prio-answer')!;
-    // (Stage 8.6g) the card itself: web/features/ask's (a lazy chunk), with the dock's draft
     const card = () => nav.querySelector('.prio-ask[data-for="2"] .ask-card');
     await act(async () => { fireEvent.click(answer); for (let i = 0; i < 50 && !card(); i++) await new Promise((r) => setTimeout(r, 5)); });
     expect([answer.getAttribute("aria-expanded"), (card() as HTMLElement).dataset.key, card()!.querySelector(".ask-question")!.textContent]).toEqual(["true", "2\u0000a1", "Which?"]);
+    expect(row("2").querySelector(".s2")!.textContent).toBe(`${T("sessions.line.ask")} Which?`); // (the loaded question says what it asks)
     await act(() => { fireEvent.click(nav.querySelector(".prio-read")!); });
-    expect([L().getState().seen["3"], kids().includes("row:3")]).toEqual([50, true]);
-    expect([...nav.querySelectorAll(".prio-group")].map((h) => (h as HTMLElement).dataset.group)).toEqual(["needs", "quiet"]);
+    expect([L().getState().seen["3"], kids().slice(-3)]).toEqual([50, [day, "row:1", "row:3"]]);
+    // searching: day groups only; Projects: no zones
+    search.value = "o";
+    await act(() => { search.dispatchEvent(new Event("input")); });
+    expect(nav.querySelector(".prio-group")).toBe(null);
+    search.value = "";
+    await act(() => { search.dispatchEvent(new Event("input")); });
     // a `sessions` event's stall watch: the row's mark comes in every view
-    await set({ view: "recent" });
     const sse = rec.sse.find(([e]) => e === "sessions")![3];
     await act(async () => { sse({ data: JSON.stringify({ stalled: { "1": 5 } }) }); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); }); // (an unfolded asking row asks again)
-    expect(row("1").querySelector(".s-failed.s-stalled")).not.toBe(null);
+    expect([row("1").querySelector(".s2 em")!.className, row("1").querySelector(".s2")!.textContent!.startsWith(T("sessions.line.stalled"))]).toEqual(["st-q", true]);
   });
 });
 

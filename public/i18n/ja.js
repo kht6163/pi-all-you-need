@@ -2700,12 +2700,10 @@
     "err.prw_which": "このセッションは複数の PR ({numbers}) を監視しています。どれかを指定してください(例: /watch stop 12)。",
 
     // ---- priority
-    "priority.tab": "優先",
-    "priority.tabCount": "優先、{count} 件があなたを待っています",
+    "priority.tabCount": "最近、{count} 件があなたを待っています",
     "priority.needs": "あなたを待っています",
-    "priority.ready": "読むもの",
-    "priority.working": "作業中",
-    "priority.quiet": "静か",
+    "priority.ready": "完了",
+    "priority.working": "実行中",
     "priority.markAll": "すべて既読にする",
     "priority.answer": "答える",
     "priority.hide": "閉じる",
@@ -2716,7 +2714,6 @@
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "{time} から進捗なし",
     "priority.stalledAgents": "サブエージェント {count} 件が進捗なし: {names}",
-    "priority.empty": "まだセッションがありません。",
 
     // ---- progress
     // 計画の進み具合 (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
@@ -3357,6 +3354,11 @@
     "sessions.working": "作業中",
     "sessions.linked": "リンクしたセッションが作業中",
     "sessions.unread": "新しい回答",
+    "sessions.line.ask": "質問",
+    "sessions.line.failed": "失敗",
+    "sessions.line.limit": "上限",
+    "sessions.line.stalled": "停滞",
+    "sessions.line.team": "チーム {count} 人が作業しています",
     "group.today": "今日",
     "group.yesterday": "昨日",
     "group.week": "過去7日間",

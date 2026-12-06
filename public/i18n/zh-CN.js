@@ -2701,12 +2701,10 @@
     "err.prw_which": "此会话在监视多个 PR({numbers})。请指明是哪一个,例如 /watch stop 12。",
 
     // ---- priority
-    "priority.tab": "优先",
-    "priority.tabCount": "优先，{count} 个在等你",
+    "priority.tabCount": "最近，{count} 个在等你",
     "priority.needs": "等你处理",
-    "priority.ready": "待阅读",
-    "priority.working": "工作中",
-    "priority.quiet": "安静",
+    "priority.ready": "已完成",
+    "priority.working": "运行中",
     "priority.markAll": "全部标为已读",
     "priority.answer": "回答",
     "priority.hide": "收起",
@@ -2717,7 +2715,6 @@
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "自 {time} 起没有进展",
     "priority.stalledAgents": "{count} 个子代理没有进展：{names}",
-    "priority.empty": "还没有会话。",
 
     // ---- progress
     // 计划进度 (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
@@ -3358,6 +3355,11 @@
     "sessions.working": "工作中",
     "sessions.linked": "关联的会话正在工作",
     "sessions.unread": "新回答",
+    "sessions.line.ask": "提问",
+    "sessions.line.failed": "失败",
+    "sessions.line.limit": "限额",
+    "sessions.line.stalled": "停滞",
+    "sessions.line.team": "{count} 人的团队在工作",
     "group.today": "今天",
     "group.yesterday": "昨天",
     "group.week": "过去 7 天",

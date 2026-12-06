@@ -1,13 +1,13 @@
 // The sidebar's session list (React since Stage 8.5d; was app.js renderSessions / sessionRow / projectHead): the rows
 // of the view (Recent: day groups, also while searching; Projects: one group per project, foldable, with each expanded
-// group's own list while the active list is full; Archived and a search in the Projects view: one flat list; Priority:
-// priority.tsx), the search filter and a feature's filter (hook sessionFilter: session tags), the session tree
+// group's own list while the active list is full; Archived and a search in the Projects view: one flat list; Recent's state
+// zones: priority.tsx), the search filter and a feature's filter (hook sessionFilter: session tags), the session tree
 // (tree.ts), a row's rename box, its ⋯ and right-click / long press (menus.open, ctx.ts). Every row and header is a flat
 // child of #sessions (web/features/sidebar/sidebar.css, e2e). A row is keyed by its session id, so drawing the list again keeps its
 // nodes (the focus, an open menu's ⋯, a rename box); a row draws again only when what it shows changed (memo on its
 // signature: rows are patched in place by events, web/core/list.ts touch). A feature's mark goes in the row's line
 // through the sessionRow slot (web/core/host-slot.tsx: vanilla teams 12, tags 13, progress 32; React tree 16, priority
-// 17, background 23), before the status mark.
+// 17 until Stage 10.0a, background 23), before the status mark.
 import { createElement, memo, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { HostSlot } from "../../core/host-slot.tsx";
@@ -18,7 +18,9 @@ import { open as openMenu } from "../../core/menus.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { ctxProps } from "./ctx.ts";
-import { prio, prioCount, priorityNodes } from "./priority.tsx";
+import { prio, prioCount, stateZones } from "./priority.tsx";
+import { askSummary } from "../../lib/ask.ts";
+import { priorityNeed, priorityStalledText } from "../../lib/priority.ts";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { iconHref } from "../../core/icons.ts";
 import { stepIndex } from "../../lib/core-models.ts";
@@ -55,6 +57,8 @@ export function drawList(): void {
 type RowProps = {
   s: any; sig: string; depth: number; tree: string; lead: string; active: boolean; mark: string; rel: string;
   color: string; pname: string; wt: string; forked: string; renaming: boolean; locale: string;
+  /** the second line (lineOf), as JSON [word's class, word, what] or "" */
+  line: string;
 };
 const same = (a: RowProps, b: RowProps) => {
   for (const k of Object.keys(a) as (keyof RowProps)[]) if (k !== "s" && a[k] !== b[k]) return false;
@@ -63,11 +67,36 @@ const same = (a: RowProps, b: RowProps) => {
 
 const STATE_LABEL: Record<string, string> = { busy: "sessions.working", limited: "limits.row", asking: "ask.row", linked: "sessions.linked", unread: "sessions.unread" };
 
+/**
+ * (Stage 10.0a, D468; mock d1, sheet s4 SessionRow) A row's second line: the state in a word (a question amber, a failure
+ * red, a provider's limit or a stall without color: web/styles/parts.css .st-*) and what it is about, or what goes on
+ * (working; a lead whose team (`team`: its listed members) or subagents work). Nothing for a quiet or a finished row (an unread one has its dot on the
+ * first line). `ask`: the waiting question's summary when its card was loaded (the state zones' Answer), else "".
+ */
+export function lineOf(s: any, mark: string, ask: string, team = 0): [string, string, string] | null {
+  const need = priorityNeed(s);
+  if (need === "ask") return ["st-attn", t("sessions.line.ask"), ask || t("ask.row")];
+  if (need === "failed") return ["st-fail", t("sessions.line.failed"), String(s.failed)];
+  if (need === "agents") return ["st-fail", t("sessions.line.failed"), t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length })];
+  if (need === "stalled") return ["st-q", t("sessions.line.stalled"), priorityStalledText(s)];
+  if (mark === "limited") return ["st-q", t("sessions.line.limit"), t("limits.row")];
+  if (mark === "busy") return ["", "", t("sessions.working")];
+  if (mark === "linked") return ["", "", team ? t("sessions.line.team", { count: team }) : t("sessions.linked")];
+  return null;
+}
+
 /** The rename box in place of the row's link: Enter or leaving it saves, Esc cancels (never during IME composition). */
 function RenameBox({ s }: { s: any }): ReactNode {
   const t = useT();
   const ref = useRef<HTMLInputElement>(null), done = useRef(false), old = rawTitle(s.title);
-  useLayoutEffect(() => { ref.current?.focus(); ref.current?.select(); }, []);
+  // (Stage 10.0a) whole in the list's box, also once a phone's keyboard took the screen's lower part (a resize): a row
+  // under the state zones could sit half under the drawer's foot
+  useLayoutEffect(() => {
+    const show = () => ref.current?.scrollIntoView({ block: "nearest" });
+    ref.current?.focus(); ref.current?.select(); show();
+    addEventListener("resize", show);
+    return () => removeEventListener("resize", show);
+  }, []);
   const end = async (commit: boolean) => {
     if (done.current) return;
     done.current = true;
@@ -105,14 +134,18 @@ const Row = memo(function Row(p: RowProps): ReactNode {
     {p.renaming ? <RenameBox s={s} /> : <a className={cls("session")} href={`#${s.id}`} data-id={s.id} data-title={title} title={tip} aria-current={p.active ? "page" : undefined}
       onClick={(e) => { e.preventDefault(); page.leaveSettings(); page.openSession(s.id, title); page.setDrawer(false); }}>
       <span className="s-line">
-        {p.color ? <span className="proj-sq" data-color={p.color} aria-hidden="true" title={p.pname} /> : null}
+        {/* the project's dot, named (a screen reader, a pointer's tooltip) */}
+        {p.color ? <span className="proj-sq" data-color={p.color} role="img" aria-label={p.pname} title={p.pname} /> : null}
         <span className="s-title">{title}</span>
+        {p.mark === "unread" ? <span className="unread" aria-hidden="true" /> : null}
         {p.forked ? <Icon name="git-fork" cls="s-fork" /> : null}
         {p.wt ? <Icon name="git-branch" cls="s-wt" /> : null}
         <HostSlot key={`${p.sig}|${p.lead}|${p.locale}`} name="sessionRow" args={[s]} />
+        {/* the state for a screen reader (the eye reads the second line's word or the unread dot) */}
         <span className={p.mark ? `s-state ${p.mark}` : "s-state"} title={label} role={label ? "img" : undefined} aria-label={label || undefined} />
+        <span className="s-time">{p.rel}</span>
       </span>
-      <span className="s-time">{p.rel}</span>
+      {p.line ? (() => { const [c, w, what] = JSON.parse(p.line) as string[]; return <span className="s2">{w ? <><em className={c}>{w}</em>{" "}</> : null}{what}</span>; })() : null}
     </a>}
     <button className="s-more" type="button" title={t("menu.label")} aria-label={t("menu.rowLabel", { title })} aria-haspopup="menu" aria-expanded="false"
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); openMenu("session", s, { button: e.currentTarget }); }}><Icon name="more" /></button>
@@ -164,7 +197,7 @@ export function SessionList(): ReactNode {
   const l = useStore(stores().list, (s) => s);
   const sid = useStore(stores().session, (s) => s.sid);
   useStore(tree, (s) => s.collapsed);
-  useStore(prio, (s) => s);
+  const cards = useStore(prio, (s) => s).cards;
   const now = useMinute();
   const locale = (globalThis as any).PiaynI18n?.locale?.() ?? "";
   const lists: string[] = []; // the projects whose own list an expanded group asks for (after the drawing)
@@ -181,10 +214,13 @@ export function SessionList(): ReactNode {
     const p = projectOf(s), wt = s.worktree && s.worktree.branch ? s.worktree.branch : "";
     const src = s.forkedFrom && s.forkedFrom.sessionId ? s.forkedFrom.sessionId : "";
     const fk = src ? known.find((x) => x.id === src) : undefined;
+    const mark = rowMark(s, l.seen, l.since, l.marked) || "", c = cards[s.id];
+    const team = mark === "linked" ? known.filter((x) => x && x.link && x.link.kind === "team" && x.link.sessionId === s.id).length : 0;
+    const line = lineOf(s, mark, c && c.cards && c.cards.length ? askSummary(c.cards[0]) : "", team);
     return createElement(Row, {
       key: n ? `${s.id}#${n}` : s.id, s, sig: JSON.stringify(s), depth, tree: treeLine, lead: e && e.kids ? `${e.kids}|${e.open}|${!!e.searching}` : "",
-      active: s.id === sid, mark: rowMark(s, l.seen, l.since, l.marked) || "", rel: relTime(s.updatedAt, now),
-      color: p ? projectColor(p) : "", pname: p ? projectLabel(p) : "", wt,
+      active: s.id === sid, mark, rel: relTime(s.updatedAt, now), line: line ? JSON.stringify(line) : "",
+      color: p && !grouped ? projectColor(p) : "", pname: p ? projectLabel(p) : "", wt, // (a project group: its folder names it, no dot)
       forked: src ? t("fork.rowTitle", { title: fk ? sessionTitle(fk.title) : `#${src}` }) : "", renaming: l.renaming === s.id, locale,
     });
   };
@@ -197,9 +233,7 @@ export function SessionList(): ReactNode {
   let keep: ((s: any) => boolean) | null = null;
   try { const f = page.first("sessionFilter"); if (typeof f === "function") keep = f as (s: any) => boolean; } catch {}
   const grouped = l.view === "projects" && !q;
-  if (!archived && !q && l.view === "priority") {
-    out.push(...priorityNodes(keep ? l.sessions.filter(keep) : l.sessions, l, sid, (s) => row(s)));
-  } else if (grouped) {
+  if (grouped) {
     // one group per project (projects without sessions too); a folded group shows only its header. While the global
     // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
     const full = sessionListFull(l.sessions, l.more);
@@ -222,13 +256,24 @@ export function SessionList(): ReactNode {
   } else {
     // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
     const found = filterSessions(base, q, projectOf), shown = keep ? found.filter(keep) : found;
-    let group = "";
     if (archived && shown.length) out.push(<div key="g:archived" className="group">{t("group.archived")}</div>); // one group, no day groups
-    for (const r of rows(shown, q)) {
-      const g = dayGroup(r.s.updatedAt, now);
-      if (l.view === "recent" && !r.depth && g !== group) { const n = keys.get(`g:${g}`) ?? 0; keys.set(`g:${g}`, n + 1); out.push(<div key={`g:${g}#${n}`} className="group">{g}</div>); group = g; } // (a nested row: under its lead's heading)
-      out.push(row(r.s, r.depth, r.tree, r));
-    }
+    const days = (es: TreeEntry[]) => {
+      const o: ReactNode[] = [];
+      let group = "";
+      for (const r of es) {
+        const g = dayGroup(r.s.updatedAt, now);
+        if (l.view === "recent" && !r.depth && g !== group) { const n = keys.get(`g:${g}`) ?? 0; keys.set(`g:${g}`, n + 1); o.push(<div key={`g:${g}#${n}`} className="group">{g}</div>); group = g; } // (a nested row: under its lead's heading)
+        o.push(row(r.s, r.depth, r.tree, r));
+      }
+      return o;
+    };
+    const es = rows(shown, q);
+    if (l.view === "recent" && !q) {
+      // (Stage 10.0a, D468, Q9) the state zones first (priority.tsx), a lead with its members in one block
+      const blocks: TreeEntry[][] = [];
+      for (const r of es) if (!r.depth || !blocks.length) blocks.push([r]); else blocks[blocks.length - 1]!.push(r);
+      out.push(...stateZones(blocks, l, sid, (r) => row(r.s, r.depth, r.tree, r), days));
+    } else out.push(...days(es));
     if (!out.length && keep && found.length) out.push(<p key="e" className="s-empty">{t("tags.noMatch")}</p>);
     else if (!out.length && base.length) out.push(<p key="e" className="s-empty">{t("sessions.noMatch")}</p>);
     else if (!out.length && archived) out.push(<p key="e" className="s-empty">{t("sessions.noArchived")}</p>);
@@ -244,8 +289,9 @@ export function SessionList(): ReactNode {
   return <>{out}</>;
 }
 
-// ---- the list's view (Recent | Projects | Priority | Archived): a radio group; arrows switch at once (cheap, nothing saved)
-const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["priority", "priority.tab"], ["archived", "sidebar.archived"]];
+// ---- the list's view (Recent | Projects | Archived; Stage 10.0a, Q9: Priority's groups are Recent's state zones): a
+// radio group; arrows switch at once (cheap, nothing saved)
+const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["archived", "sidebar.archived"]];
 /** Shows view `v` (only the list changes; the open session stays open). */
 export async function setSideView(v: string): Promise<void> {
   if (v === stores().list.getState().view) return;
@@ -254,7 +300,7 @@ export async function setSideView(v: string): Promise<void> {
   if (v === "archived") await (page.refreshSessions() as Promise<void>).catch((err: Error) => page.notice(() => t("archived.loadFailed", { error: err.message })));
   else page.renderSessions();
 }
-/** The view's radio group (the island in #side-view). The Priority tab counts what needs the person. */
+/** The view's radio group (the island in #side-view). The Recent tab counts what needs the person (its Needs you zone). */
 export function SideView(): ReactNode {
   const t = useT();
   const l = useStore(stores().list, (s) => s);
@@ -275,10 +321,9 @@ export function SideView(): ReactNode {
     return () => g.removeEventListener("keydown", key);
   }, []);
   return <>{VIEWS.map(([v, k]) => {
-    const on = l.view === v;
-    if (v !== "priority") return <button key={v} type="button" className="seg-btn" role="radio" data-side={v} aria-checked={on} tabIndex={on ? 0 : -1} onClick={() => void setSideView(v)}>{t(k)}</button>;
-    return <button key={v} type="button" className="seg-btn" role="radio" data-side={v} aria-checked={on} tabIndex={on ? 0 : -1} aria-label={n ? t("priority.tabCount", { count: n }) : t("priority.tab")} onClick={() => void setSideView(v)}>
-      <span>{t(k)}</span><span id="prio-count" className="side-count" hidden={!n}>{String(n)}</span>
+    const on = l.view === v, r = v === "recent";
+    return <button key={v} type="button" className="seg-btn" role="radio" data-side={v} aria-checked={on} tabIndex={on ? 0 : -1} aria-label={r && n ? t("priority.tabCount", { count: n }) : undefined} onClick={() => void setSideView(v)}>
+      {r ? <><span>{t(k)}</span><span id="prio-count" className="side-count" hidden={!n}>{String(n)}</span></> : t(k)}
     </button>;
   })}</>;
 }

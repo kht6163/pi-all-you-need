@@ -212,7 +212,7 @@ describe("row status helpers (lib.js)", () => {
     // (Stage 8.9b, D439) the sessions event on both streams: tests/web-sse.test.ts "the page's handlers: sessions, …";
     // onActivity's run: tests/web-page-sessions.test.ts "onActivity: the server's clock, the rows' busy marks …"
     // (Stage 4.3b: rowStatus, linked sessions too; the row: React since Stage 8.5d, drawn in tests/web-sidebar.test.tsx)
-    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('mark: rowMark(s, l.seen, l.since, l.marked) || ""');
+    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('const mark = rowMark(s, l.seen, l.since, l.marked) || ""');
     // (the row's own state at 90, the tab shown again: web/features/sidebar since Stage 8.5f, tests/web-sidebar.test.tsx)
     const side = readFileSync(join(ROOT, "web/features/sidebar/index.ts"), "utf8");
     expect(side).toContain("onState(90, syncOwnRow);");
@@ -224,8 +224,9 @@ describe("row status helpers (lib.js)", () => {
     expect(sessionsSource()).toContain("if (!current()) head().hub.syncList();"); // (Stage 8.8j: web/core/page/sessions.ts refreshSessions)
     expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toMatch(/if \(app\) app\.hidden = true;\n  page\.syncList\(\);/); // (after hiding: else it would reopen; showLogin: web/features/frame since Stage 8.7i)
     expect(html).toContain('<link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">');
-    expect(css).toContain(".s-state.busy{");
-    expect(css).toContain(".s-state.unread{");
+    // (Stage 10.0a, D468) the row says it in words and the unread dot; the .s-state carries it for a screen reader
+    expect(css).toContain("#sessions .s-state{ position:absolute;");
+    expect(css).toContain(".s-line > .unread{");
   });
 });
 

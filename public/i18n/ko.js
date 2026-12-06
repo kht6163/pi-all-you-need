@@ -2724,12 +2724,10 @@
 
     // ---- priority
     // the session list's Priority view (Stage 4.1e, D193; public/app.d/priority.js, lib.d/priority.js)
-    "priority.tab": "우선순위",
-    "priority.tabCount": "우선순위, {count}개가 기다림",
+    "priority.tabCount": "최근, {count}개가 나를 기다림",
     "priority.needs": "나를 기다림",
-    "priority.ready": "읽을 것",
-    "priority.working": "일하는 중",
-    "priority.quiet": "조용함",
+    "priority.ready": "끝남",
+    "priority.working": "실행 중",
     "priority.markAll": "모두 읽음으로",
     "priority.answer": "답하기",
     "priority.hide": "접기",
@@ -2740,7 +2738,6 @@
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "{time}부터 진행 없음",
     "priority.stalledAgents": "서브에이전트 {count}개 진행 없음: {names}",
-    "priority.empty": "아직 세션이 없습니다.",
 
     // ---- progress
     // 계획 진행 (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
@@ -3381,6 +3378,11 @@
     "sessions.working": "작업 중",
     "sessions.linked": "연결된 세션이 작업 중",
     "sessions.unread": "새 답변",
+    "sessions.line.ask": "질문",
+    "sessions.line.failed": "실패",
+    "sessions.line.limit": "한도",
+    "sessions.line.stalled": "멈춤",
+    "sessions.line.team": "팀 {count}명이 일해요",
     "group.today": "오늘",
     "group.yesterday": "어제",
     "group.week": "지난 7일",

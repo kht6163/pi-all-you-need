@@ -1,5 +1,8 @@
 /* ---------- shell ---------- */
 .app{ display:grid; grid-template-columns:var(--sb-w) minmax(0,1fr); height:100dvh; }
+/* (Stage 10.0a, D468) the floating sidebar's panel is --sb-w (248, mock d1) with 8 px around it (glass.css): its column
+   the panel and both gaps, so the grid, a third column's (subagents.css .app[data-lp]) and the wash under it agree */
+@media (min-width: 900px){ .app:has(> .sidebar.glass){ --sb-w:calc(248px + 16px); } }
 .main{ position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; overflow:hidden; overflow:clip; }
 /* (Stage 4.8i) clip, not hidden: what does not fit (a tall composer over a phone's keyboard) is cut at the app's edge
    instead of growing the page, and the column is no scroll box a focus() or scrollIntoView could move */

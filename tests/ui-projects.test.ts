@@ -124,7 +124,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     const seg = html.slice(html.indexOf('<div id="side-view"'), html.indexOf("</div>", html.indexOf('<div id="side-view"')));
     expect(seg).toContain('role="radiogroup"');
     // (its four radios - recent, projects, priority, archived - are React since Stage 8.5d: tests/web-sidebar.test.tsx)
-    expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["priority", "priority.tab"], ["archived", "sidebar.archived"]];');
+    expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["archived", "sidebar.archived"]];');
     for (const id of ["new", "new-pick", "proj-chip-host", "picker"]) expect(html).toContain(`id="${id}"`); // (the settings tab and pane: the React dialog's since Stage 8.7g)
     for (const id of ["proj-chip", "proj-chip-name"]) expect(topbarSource()).toContain(`id="${id}"`); // (web/features/topbar since Stage 8.7j)
     expect(html.indexOf('id="proj-chip-host"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
@@ -451,7 +451,8 @@ describe("Stage 5.0b: a list the server stopped short keeps the older sessions' 
   test("rows out of view skip layout (measured: 200 rows 45 -> 7 ms, 1000 rows 357 -> 33 ms), the focus ring inside the row", () => {
     const css = cssSource();
     expect(css).toContain(".s-row{ content-visibility:auto; contain-intrinsic-size:auto 52px; }");
-    expect(css).toContain(".s-row .session:focus-visible{ outline-offset:-2px; }");
+    expect(css).toContain(":where(.session, "); // (Stage 10.0a: base.css's full-row rule, the inside ring)
+    expect(css).toMatch(/:where\(\.session[^)]*\):focus-visible\{ outline-offset:-2px; \}/);
   });
 });
 

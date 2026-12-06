@@ -55,8 +55,9 @@ export default [
       expect(await page.eval<string>(`${MENU}.querySelector('[data-act="unread"]').textContent`)).toBe(await tr(page, "menu.markRead"));
       await page.key("Escape", "Escape", 27);
       await page.until(`${MENU}.hidden && document.activeElement === ${ROW(sid)}.querySelector(".s-more")`, "Esc: closed, focus on the row's ⋯");
-      // Mark read
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
+      // Mark read (Stage 10.0a: marked unread, the row went up into Recent's Ready-to-read zone — at its place now)
+      const r2 = await page.eval<Box>(box(`${ROW(sid)}.querySelector("a.session")`)), y2 = Math.round(r2.y + r2.h / 2);
+      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y: y2, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
       await page.until(`!${MENU}.hidden`, "open once more");
       await page.eval(`${MENU}.querySelector('[data-act="unread"]').click()`);
       await page.until(`!${ROW(sid)}.dataset.state && localStorage.getItem("piayn.unread.${sid}") === null`, "read again");

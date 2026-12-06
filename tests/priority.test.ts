@@ -65,8 +65,8 @@ describe("pure parts", () => {
     expect(words).toEqual([`No progress since ${words[5]}`, "2 subagents made no progress: a, b", `No progress since ${words[5]} · A subagent made no progress: a`, "", "", words[5]]);
     expect(withLocale("ko", () => L.priorityStalledText({ stalledAgents: ["a"] }))).toBe("서브에이전트 1개 진행 없음: a");
     const prio = readFileSync(join(ROOT, "web/features/sidebar/priority.tsx"), "utf8"), board = readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8"); // (the board: React since Stage 8.4b)
-    expect([prio.includes("function prioStalledText"), prio.split("priorityStalledText(s)").length - 1, board.includes("priorityStalledText({ stalled: a.stalled })")]).toEqual([false, 2, true]);
-    expect(L.sideViewChoice("priority")).toBe("priority");
+    expect([prio.includes("function prioStalledText"), readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8").split("priorityStalledText(s)").length - 1, board.includes("priorityStalledText({ stalled: a.stalled })")]).toEqual([false, 1, true]); // (Stage 10.0a: the row's second line, List.tsx lineOf)
+    expect(L.sideViewChoice("priority")).toBe("recent"); // (Stage 10.0a, Q9: the view became Recent's state zones)
     const r: any = { id: "9" };
     L.applyActivity([r], { busy: [], ended: {}, failed: { "9": "why" }, failedAgents: { "9": ["kid"] } });
     expect(r).toEqual({ id: "9", failed: "why", failedAgents: ["kid"] });
@@ -108,9 +108,9 @@ describe("pure parts", () => {
     expect(rows.map((r) => r.linkedBusy)).toEqual([undefined, undefined, undefined]);
     // (the row's mark and its words: web/features/sidebar since Stage 8.5d; drawn: tests/web-sidebar.test.tsx)
     const list = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
-    expect(list).toContain('mark: rowMark(s, l.seen, l.since, l.marked) || ""');
+    expect(list).toContain('const mark = rowMark(s, l.seen, l.since, l.marked) || ""');
     expect(list).toContain('linked: "sessions.linked"');
-    expect(cssFile("features/sidebar/sidebar.css")).toContain(".s-state.linked{");
+    expect(list).toContain('if (mark === "linked") return ["", "", team ? t("sessions.line.team", { count: team }) : t("sessions.linked")];'); // (Stage 10.0a: the second line says it)
   });
   // (the view's registrations and its tab: tests/web-sidebar.test.tsx since Stage 8.5d, web/features/sidebar)
 });

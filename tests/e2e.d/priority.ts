@@ -1,4 +1,4 @@
-// Stage 4.1e (D193): the session list's Priority view. A session whose run waits on an Ask card is in Needs you (its
+// Stage 4.1e (D193): the session list's Priority view (Stage 10.0a, D468, Q9: Recent's state zones, the tab gone). A session whose run waits on an Ask card is in Needs you (its
 // line says the question, the view tab counts it); Answer unfolds its card in the row, a pick and Send answer take it
 // out of Needs you (into Ready to read: its run ended unseen); Mark all read moves it to Quiet. At 390 px the drawer's
 // list fits the screen. The module puts the side view back to Recent.
@@ -14,7 +14,8 @@ import { expect } from "bun:test";
 import { freshSession, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "How far should the cleanup go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
-const IN = (group: string, sid: string) => `(() => { let g = ""; for (const n of document.getElementById("sessions").children) { if (n.classList.contains("prio-group")) g = n.dataset.group; else if (n.dataset.id === ${JSON.stringify(sid)}) return g === ${JSON.stringify(group)}; } return false; })()`;
+// (Stage 10.0a, D468, Q9) the zones are Recent's: a zone's head (.prio-group), then a day's (.group) starts the quiet rows
+const IN = (group: string, sid: string) => `(() => { let g = ""; for (const n of document.getElementById("sessions").children) { if (n.classList.contains("prio-group")) g = n.dataset.group; else if (n.classList.contains("group")) g = "quiet"; else if (n.dataset.id === ${JSON.stringify(sid)}) return g === ${JSON.stringify(group)}; } return false; })()`;
 
 export default [
   {
@@ -28,17 +29,17 @@ export default [
       // another session open: the asking one waits in the list
       await page.eval(`document.getElementById("new").click()`);
       await page.until(`location.hash.slice(1) !== ${JSON.stringify(asker)}`, "another session");
-      await page.eval(`document.querySelector('#side-view [data-side="priority"]').click()`);
+      await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector("#sessions .prio-group") && ${IN("needs", asker)}`, "the asker in Needs you", 15_000);
       await page.until(`!document.getElementById("prio-count").hidden && Number(document.getElementById("prio-count").textContent) >= 1`, "the tab counts it");
-      // (Stage 9.9x) in the floating sidebar the four view tabs and the count show whole, in every language (9.8d's
-      // margin cut them to "Re… Pro… Priority… Ar…")
+      // (Stage 9.9x; Stage 10.0a: three tabs, the count in Recent's, a 248 px panel) the view tabs and the count show
+      // whole, in every language (9.8d's margin cut them to "Re… Pro… Priority… Ar…")
       const lang = await page.eval<string>(`PiaynI18n.locale()`);
       try {
         for (const l of ["en", "ko", "ja", "zh-CN"]) {
           await page.eval(`PiaynI18n.setLocale(${JSON.stringify(l)}, { persist: false })`);
-          await page.until(`PiaynI18n.locale() === ${JSON.stringify(l)} && document.querySelector('#side-view [data-side="recent"]').textContent === PiaynI18n.t("sidebar.recent")`, `the tabs in ${l}`);
-          expect([l, await page.eval(`(() => { const c = document.getElementById("prio-count").getBoundingClientRect(), b = c && document.querySelector('#side-view [data-side="priority"]').getBoundingClientRect();
+          await page.until(`PiaynI18n.locale() === ${JSON.stringify(l)} && document.querySelector('#side-view [data-side="recent"] > span').textContent === PiaynI18n.t("sidebar.recent")`, `the tabs in ${l}`);
+          expect([l, await page.eval(`(() => { const c = document.getElementById("prio-count").getBoundingClientRect(), b = c && document.querySelector('#side-view [data-side="recent"]').getBoundingClientRect();
             return [[...document.querySelectorAll("#side-view .seg-btn")].filter((x) => x.scrollWidth > x.clientWidth).map((x) => x.dataset.side), c.width > 0 && c.right <= b.right + 0.5]; })()`)])
             .toEqual([l, [[], true]]);
         }
@@ -47,7 +48,7 @@ export default [
       expect(await page.eval<string>(`${SUB}.dataset.need`)).toBe("ask");
       await page.eval(`${SUB}.querySelector(".prio-answer").click()`);
       const CARD = `document.querySelector('#sessions .prio-ask[data-for="${asker}"] .ask-card')`;
-      await page.until(`${CARD} && ${SUB}.querySelector(".prio-why").textContent === "How far should the cleanup go?"`, "the card unfolds in the row", 10_000);
+      await page.until(`${CARD} && document.querySelector('#sessions .s-row[data-id="${asker}"] .s2').textContent.endsWith("How far should the cleanup go?")`, "the card unfolds in the row, its line says the question", 10_000);
       await page.eval(`${CARD}.querySelector('.ask-opt[data-label="Big"]').click()`);
       await page.eval(`${CARD}.querySelector(".ask-send").click()`);
       await page.until(IN("ready", asker), "answered: Ready to read", 15_000);
@@ -58,19 +59,19 @@ export default [
     },
   },
   {
-    name: "priority (Stage 4.1e): at 390 px the view fits the drawer; back to Recent",
+    name: "priority (Stage 4.1e): at 390 px the view fits the drawer; Recent stays",
     async run(ctx) {
       const { page } = ctx;
       await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
       try {
         await page.until(`innerWidth === 390`, "phone width");
         await page.eval(`__piayn.setDrawer(true)`);
-        await page.until(`document.querySelector("#sessions .prio-group") && document.getElementById("sessions").getBoundingClientRect().width > 0`, "the drawer shows the view");
+        await page.until(`document.querySelector("#sessions .s-row") && document.getElementById("sessions").getBoundingClientRect().width > 0`, "the drawer shows the view");
         expect(await page.eval<boolean>(`[...document.querySelectorAll("#sessions > *"), document.getElementById("side-view")].every((n) => n.getBoundingClientRect().right <= innerWidth + 0.5)`)).toBe(true);
         await page.eval(`__piayn.setDrawer(false)`);
       } finally { await viewport(page, null); }
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
-      await page.until(`!document.querySelector("#sessions .prio-group") && localStorage.getItem("piayn.sideView") === "recent"`, "back to Recent");
+      await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && localStorage.getItem("piayn.sideView") !== "projects"`, "still Recent");
       expect(page.errors).toEqual([]);
     },
   },
@@ -99,11 +100,11 @@ export default [
         // list's event with its endedAt can land later (under load, seconds); left before that, the run counts unread
         // and the Mark unread below would mark it read
         await page.until(`__piayn.knownSessions().some((r) => r.id === ${JSON.stringify(parent)} && typeof r.endedAt === "number" && __piayn.seen[${JSON.stringify(parent)}] >= r.endedAt)`, "the parent's run end seen while it is open", 15_000);
-        // another session open: the same; in Priority, Working
+        // another session open: the same; in Recent's zones, Working
         await page.eval(`document.getElementById("new").click()`);
         await page.until(`location.hash.slice(1) !== ${JSON.stringify(parent)} && ${MARK} && ${TAB("● ", "busy")}`, "another session, the parent still counted");
-        await page.eval(`document.querySelector('#side-view [data-side="priority"]').click()`);
-        await page.until(`${IN("working", parent)} && ${MARK}`, "Priority: Working, the linked mark");
+        await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
+        await page.until(`${IN("working", parent)} && ${MARK}`, "Working, the linked mark");
         // Mark unread (its row's menu): still linked, Ready to read, "(1) ● " and the unread dot; the menu says Mark read
         const menu = async (want: string) => {
           await page.eval(`${ROW}.querySelector(".s-more").click()`);
@@ -124,7 +125,7 @@ export default [
         if (child) await postFromPage(page, `/api/sessions/${child}/abort`, {});
         await page.eval(`__piayn.markUnread(__piayn.store(), __piayn.marked, ${JSON.stringify(parent)}, false)`);
         await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
-        await page.until(`localStorage.getItem("piayn.sideView") === "recent"`, "back to Recent");
+        await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true"`, "Recent");
       }
     },
   },

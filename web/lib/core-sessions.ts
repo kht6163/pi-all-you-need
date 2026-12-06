@@ -208,7 +208,7 @@ export function projectReasonText(project: any) {
   return I18N() && !I18N().has(`deny.${r}`) ? t("project.missing") : t(`deny.${r}`);
 }
 /** The sidebar view remembered in localStorage: "recent" or "projects" (Archived is never remembered). */
-export const sideViewChoice = (stored: any) => (stored === "projects" || stored === "priority" ? stored : "recent"); // (Stage 4.1e: priority)
+export const sideViewChoice = (stored: any) => (stored === "projects" ? stored : "recent"); // (Stage 10.0a: a stored "priority", the view gone, is Recent)
 
 
 /**

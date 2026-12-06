@@ -290,7 +290,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     const drawer = readFileSync(join(ROOT, "web", "features", "frame", "drawer.ts"), "utf8"); // (syncInert: Stage 8.7i)
     expect(drawer).toContain('if (side) side.inert = st || (isMobile() && !document.body.classList.contains("drawer-open"));');
     expect(drawer).toContain("if (main) main.inert = st;");
-    expect(pageSource()).toContain('$("settings-btn").classList.toggle("badge-dot", attention);'); // (web/core/page/me.ts syncReady, Stage 8.8i)
+    expect(pageSource()).toContain('$("settings-btn").toggleAttribute("data-unread", attention);'); // (web/core/page/me.ts syncReady, Stage 8.8i)
     // the queue bar's toggle is scoped: the settings radios are .seg-btn too
     const page = code(pageFiles()); // (AST)
     expect(callsOf(page, "querySelectorAll", ".seg-btn")).toEqual([]);

@@ -190,7 +190,8 @@
 .pv-help p{ margin:0; font-size:13px; color:var(--fg-muted); }
 .pv-help code{ font:12px/1.5 var(--font-mono); background:var(--code-bg); border:1px solid var(--border); border-radius:var(--r-sm); padding:1px 4px; }
 .spin{ animation:spin 1s linear infinite; }
-.badge-dot::after{ content:""; position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--fg-muted); box-shadow:0 0 0 2px var(--bg-sidebar); }
+/* (Stage 10.0a, D468; was a badge's dot) a button that needs a look (settings: no provider yet): the unread dot (.unread) in its corner */
+[data-unread]::after{ content:""; position:absolute; top:7px; right:7px; width:6px; height:6px; border-radius:50%; background:var(--fg); box-shadow:0 0 0 2px var(--bg-sidebar); }
 @media (prefers-reduced-motion: reduce){
  .spin{ animation:none; }
 }

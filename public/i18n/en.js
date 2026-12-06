@@ -2702,12 +2702,10 @@
 
     // ---- priority
     // the session list's Priority view (Stage 4.1e, D193; public/app.d/priority.js, lib.d/priority.js)
-    "priority.tab": "Priority",
-    "priority.tabCount": "Priority, {count} need you",
+    "priority.tabCount": "Recent, {count} need you",
     "priority.needs": "Needs you",
-    "priority.ready": "Ready to read",
-    "priority.working": "Working",
-    "priority.quiet": "Quiet",
+    "priority.ready": "Done",
+    "priority.working": "Running",
     "priority.markAll": "Mark all read",
     "priority.answer": "Answer",
     "priority.hide": "Hide",
@@ -2718,7 +2716,6 @@
     // Stage 5.0j: the stall watch's marks
     "priority.stalled": "No progress since {time}",
     "priority.stalledAgents": "{count, plural, one {A subagent made} other {# subagents made}} no progress: {names}",
-    "priority.empty": "No sessions yet.",
 
     // ---- progress
     // plan progress (Stage 5.2d, D274; public/app.d/progress.js, lib.d/progress.js)
@@ -3359,6 +3356,11 @@
     "sessions.working": "Working",
     "sessions.linked": "Its linked sessions are working",
     "sessions.unread": "New answer",
+    "sessions.line.ask": "Question",
+    "sessions.line.failed": "Failed",
+    "sessions.line.limit": "Limit",
+    "sessions.line.stalled": "Stalled",
+    "sessions.line.team": "A team of {count} at work",
     "group.today": "Today",
     "group.yesterday": "Yesterday",
     "group.week": "Previous 7 days",

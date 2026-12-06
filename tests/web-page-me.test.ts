@@ -90,7 +90,7 @@ describe("pageMe", () => {
     pageStores().session.setState({ sid: null } as any);
     target = null;
     me.applyMe({ provider: { configured: false } });
-    expect([g.anyConfigured, me.blockState(), document.getElementById("setup-cta")!.hidden, document.getElementById("settings-btn")!.classList.contains("badge-dot")]).toEqual([false, "provider_unconfigured", false, true]);
+    expect([g.anyConfigured, me.blockState(), document.getElementById("setup-cta")!.hidden, document.getElementById("settings-btn")!.hasAttribute("data-unread")]).toEqual([false, "provider_unconfigured", false, true]);
     // the gear goes to the providers tab while something needs attention there
     document.getElementById("settings-btn")!.click();
     expect(log.at(-1)).toEqual(["settings", "providers"]);

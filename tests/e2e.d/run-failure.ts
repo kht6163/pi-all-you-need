@@ -20,7 +20,7 @@ export default [
       await page.until(`${LINE} && ${LINE}.querySelector(".rf-continue")`, "the line with Continue", 15_000);
       expect(await page.eval<string>(`${LINE}.querySelector(".rf-text").textContent`)).toBe(await tr(page, "runfail.model_error"));
       expect(await page.eval<string>(`${LINE}.querySelector(".rf-continue").textContent`)).toBe(await tr(page, "runfail.continue"));
-      await page.until(`${ROW(sid)} && ${ROW(sid)}.querySelector(".s-failed")`, "the row's failed mark", 10_000);
+      await page.until(`${ROW(sid)} && ${ROW(sid)}.querySelector(".s2 .st-fail")`, "the row's failed word", 10_000);
       const users = await page.eval<number>(`document.querySelectorAll("#col .msg-user").length`);
       const wait = until + 200 - Date.now();
       if (wait > 0) await Bun.sleep(wait);
@@ -28,7 +28,7 @@ export default [
       await page.until(`[...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: limit cleared"))`, "the answer", 15_000);
       await page.until(`!${LINE}`, "the line goes");
       expect(await page.eval<number>(`document.querySelectorAll("#col .msg-user").length`)).toBe(users);
-      await page.until(`!${ROW(sid)}.querySelector(".s-failed")`, "the mark goes", 10_000);
+      await page.until(`!${ROW(sid)}.querySelector(".s2 .st-fail")`, "the mark goes", 10_000);
       expect(page.errors).toEqual([]);
     },
   },

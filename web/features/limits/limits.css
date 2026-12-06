@@ -7,7 +7,6 @@
 .live-limit-next{ color:var(--fg-muted); font-variant-numeric:tabular-nums; }
 .live-retry{ min-height:28px; padding:2px var(--s-2); font-size:13px; }
 @media (hover: none), (pointer: coarse){ .live-retry{ min-height:44px; } }
-.s-state.limited{ display:block; width:9px; height:9px; border-radius:2px; background:var(--fg-muted); }
 .lim-seg{ margin-top:var(--s-2); }
 .lim-seen{ margin-top:var(--s-3); }
 .lim-seen-h{ margin:0 0 var(--s-1); font-size:13px; font-weight:600; color:var(--fg); }

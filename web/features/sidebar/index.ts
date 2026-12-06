@@ -3,7 +3,7 @@
 // app.d/session-tree.js), a row's right-click / long press and its menu entries (ctx.ts, was app.d/session-ctx.js) and
 // the Priority view (priority.tsx, was app.d/priority.js). The data is the list store (web/core/list.ts); the vanilla
 // app draws it at once with drawList (app.js renderSessions). Registered at the deleted lines' numbers: sessionRow slot
-// 16 (the tree's folded count) and 17 (the priority mark), sessionMenu 19 / 49 / 59, sessionOpen 66 / 167 / 197, SSE
+// 16 (the tree's folded count; 17 the priority mark until Stage 10.0a), sessionMenu 19 / 49 / 59, sessionOpen 66 / 167 / 197, SSE
 // sessions 157; relocalize 20 / 277 gone (useT).
 import { flushSync } from "react-dom";
 import { part } from "../../core/places.tsx";
@@ -19,7 +19,7 @@ import { stores } from "../../core/store.ts";
 import { ctxLinkEntry, ctxPathEntry, ctxUnreadEntry } from "./ctx.ts";
 import { drawList, rowDraws, SessionList, setSideView, SideView, TreeCount } from "./List.tsx";
 import { onStorage, seeOpen, syncOwnRow, syncRowStates, syncTab, tabSoon } from "./marks.ts";
-import { PrioMark, prioOnActivity, prioOpened } from "./priority.tsx";
+import { prioOnActivity, prioOpened } from "./priority.tsx";
 import { revealOpened } from "./tree.ts";
 
 
@@ -29,7 +29,6 @@ fill({ drawList, renameRow: (id: string) => flushSync(() => stores().list.setSta
 expose("sidebar", { rowDraws, setSideView }); // (the e2e's phone-keyboard step)
 
 contribute("sessionRow", { order: 16, Component: TreeCount });
-contribute("sessionRow", { order: 17, Component: PrioMark });
 
 if (page.has("on")) {
   entry("sessionMenu", 19, ctxUnreadEntry);

@@ -52,5 +52,3 @@
 .ask-answers{ margin:0; display:grid; grid-template-columns:auto 1fr; gap:var(--s-1) var(--s-2); align-items:baseline; }
 .ask-answers dt{ justify-self:start; }
 .ask-answers dd{ margin:0; min-width:0; overflow-wrap:anywhere; }
-/* the list row while Pi waits for an answer */
-.s-state.asking{ display:block; width:10px; height:10px; border-radius:var(--r-full); background:var(--attn); box-shadow:0 0 0 2px var(--active); }

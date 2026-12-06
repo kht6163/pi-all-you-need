@@ -1,12 +1,11 @@
-// The Priority view of the session list (Stage 4.1e, D193; lib priority; adapted from pi-pocket (MIT) 0.27.0
-// web/sessions.js Priority mode; React since Stage 8.5d): the active list in four groups, Needs you (an Ask card waiting
-// first, then a failed run, then failed subagents, then a stalled one: the line under the row says which), Ready to read
-// (with Mark all read: every finished run in it seen, and one marked unread by hand read again), Working and Quiet. An
-// asking row's Answer unfolds its cards right under it (GET /api/sessions/:id/ask; web/features/ask AskCards, the same
-// picks as the dock's), so the person answers without opening the session. The view's tab counts what
-// needs the person (in every view: SideView in List.tsx). The open session keeps the group it had when it was opened
-// (reading it does not move it under the finger) unless it then needs the person. Every row and group stays a flat child
-// of #sessions (session-tree rule). Failed runs and subagents also get a mark in every view's row (sessionRow slot 17).
+// The Recent view's state zones (Stage 4.1e, D193 as the Priority view; Stage 10.0a, D468, Q9: its tab gone, the zones
+// over Recent's day groups, mock d1; lib priority; adapted from pi-pocket (MIT) 0.27.0 web/sessions.js Priority mode):
+// Needs you (a question first, then a failed run, failed subagents, a stall: the row's second line says which), Working,
+// Ready to read (Mark all read: every finished run in it seen, one marked unread by hand read again). An asking row's
+// Answer unfolds its cards right under it (GET /api/sessions/:id/ask; web/features/ask AskCards, the dock's picks). The
+// Recent tab counts what needs the person (every view: SideView in List.tsx). The open session keeps the zone it had
+// when it was opened unless it then needs the person. Every row and head stays a flat child of #sessions. Failed runs,
+// failed subagents and stalls are said by every view's row's second line (List.tsx lineOf; was a mark, slot 17).
 import { createElement, type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
@@ -14,12 +13,9 @@ import { syncRowStates } from "./marks.ts";
 import { pageList } from "../../core/list.ts";
 import { useT, t } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { Icon } from "../../ui/controls.tsx";
 import { AskCards } from "../ask/Dock.tsx";
 import { askSent } from "../ask/store.ts";
-import { iconHref } from "../../core/icons.ts";
-import { askSummary } from "../../lib/ask.ts";
-import { priorityCount, priorityGroups, priorityNeed, priorityStalled, priorityStalledText } from "../../lib/priority.ts";
+import { priorityCount, priorityGroup, priorityNeed, priorityStalled } from "../../lib/priority.ts";
 
 type Cards = { cards?: any[]; at?: number; loading?: number; failed?: boolean };
 
@@ -49,7 +45,7 @@ export async function prioLoad(id: string): Promise<void> {
 function later(id: string): void {
   const c = prio.getState().cards[id];
   if (c && c.loading) return;
-  setTimeout(() => { if (prio.getState().open.has(id) && stores().list.getState().view === "priority") void prioLoad(id); }, 800);
+  setTimeout(() => { if (prio.getState().open.has(id) && stores().list.getState().view === "recent") void prioLoad(id); }, 800);
 }
 function toggle(id: string): void {
   const open = new Set(prio.getState().open);
@@ -106,23 +102,15 @@ function AskBox({ sid, cards }: { sid: string; cards: any[] }): ReactNode {
   return <div className="prio-ask" data-for={sid}><AskCards sid={sid} cards={cards} /></div>;
 }
 
-/** A Needs-you row's line under it (and, for an asking one, its cards when unfolded). */
+/** An asking row's Answer under it (Stage 10.0a: what it asks is the row's second line) and its cards when unfolded. */
 function Need({ s }: { s: any }): ReactNode {
   const t = useT();
   const open = useStore(prio, (p) => p.open.has(s.id)), c = useStore(prio, (p) => p.cards[s.id]);
-  const need = priorityNeed(s), cards: any[] = c && c.cards ? c.cards : [];
-  let body: ReactNode = null;
-  if (need === "ask") {
-    body = <>
-      <Icon name="message" />
-      <span className="prio-why">{cards.length ? askSummary(cards[0]) : t("ask.row")}</span>
-      <button className="btn btn-outline btn-sm prio-answer" type="button" aria-expanded={open} onClick={() => toggle(s.id)}>{t(open ? "priority.hide" : "priority.answer")}</button>
-    </>;
-  } else if (need === "failed") body = <><Icon name="triangle-alert" /><span className="prio-why">{t("priority.failed", { why: s.failed })}</span></>;
-  else if (need === "agents") body = <><Icon name="triangle-alert" /><span className="prio-why">{t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length })}</span></>;
-  else if (need === "stalled") body = <><Icon name="triangle-alert" /><span className="prio-why">{priorityStalledText(s)}</span></>;
-  const sub = <div className="prio-sub" data-for={s.id} data-need={need}>{body}</div>;
-  if (need !== "ask" || !open) return sub;
+  const cards: any[] = c && c.cards ? c.cards : [];
+  const sub = <div className="prio-sub" data-for={s.id} data-need="ask">
+    <button className="btn btn-outline btn-sm prio-answer" type="button" aria-expanded={open} onClick={() => toggle(s.id)}>{t(open ? "priority.hide" : "priority.answer")}</button>
+  </div>;
+  if (!open) return sub;
   if (!c || (cards.length && cards.every((card) => askSent.has(`${s.id}\u0000${card.id}`)))) queueMicrotask(() => later(s.id));
   return <>
     {sub}
@@ -130,35 +118,47 @@ function Need({ s }: { s: any }): ReactNode {
   </>;
 }
 
-/** The view's nodes: the groups (head, rows, Needs-you lines) or its empty line. `row(s)` draws one row. */
-export function priorityNodes(rows: any[], l: { seen: any; since: any; marked: any }, sid: string | null, row: (s: any) => ReactNode): ReactNode[] {
-  const groups: { group: string; rows: any[] }[] = priorityGroups(rows, l.seen, l.since, sid && hold[sid] ? { [sid]: hold[sid] } : {}, l.marked);
-  const out: ReactNode[] = [];
+type Entry = { s: any };
+/**
+ * (Stage 10.0a, D468, Q9: mock d1) The Recent view's state zones over its day groups: Needs you, Working, Ready to read
+ * (each a head with its count; Ready to read with Mark all read), then `rest` draws the quiet rows. `blocks`: the rows
+ * as the session tree draws them, a lead with its members in one block; a block goes to its most pressing zone (a member
+ * asking takes its lead's block to Needs you), the open session's block keeps the zone it had (unless it needs the
+ * person). Needs you: by what it needs (a question first), then newest; Ready to read by when the run ended.
+ */
+export function stateZones<E extends Entry>(blocks: E[][], l: { seen: any; since: any; marked: any }, sid: string | null, row: (e: E) => ReactNode, rest: (es: E[]) => ReactNode[]): ReactNode[] {
+  const by: Record<string, E[][]> = { needs: [], working: [], ready: [], quiet: [] };
   last = {};
-  for (const { group, rows: rs } of groups) {
-    out.push(<div key={`pg:${group}`} className="group prio-group" data-group={group}>
-      <span>{t(`priority.${group}`)}</span><span className="prio-n">{rs.length}</span>
-      {group === "ready" ? <button className="link-btn prio-read" type="button" onClick={() => markAll(rs)}>{t("priority.markAll")}</button> : null}
+  for (const b of blocks) {
+    const root = b[0]!.s;
+    let z = b.some((e) => priorityGroup(e.s, l.seen, l.since, l.marked) === "needs") ? "needs" : priorityGroup(root, l.seen, l.since, l.marked);
+    const kept = sid && hold[sid] && b.some((e) => e.s.id === sid) ? hold[sid] : "";
+    if (z !== "needs" && kept && kept !== "needs" && kept in by) z = kept;
+    by[z]!.push(b);
+    last[root.id] = z;
+    for (const e of b) last[e.s.id] = z;
+  }
+  const rank = (b: E[]) => Math.min(...b.map((e) => NEED_RANK[priorityNeed(e.s)] ?? 4));
+  by.needs!.sort((a, b) => rank(a) - rank(b) || (b[0]!.s.updatedAt || 0) - (a[0]!.s.updatedAt || 0));
+  by.ready!.sort((a, b) => (b[0]!.s.endedAt || 0) - (a[0]!.s.endedAt || 0));
+  const out: ReactNode[] = [];
+  for (const z of ["needs", "working", "ready"]) {
+    const bs = by[z]!;
+    if (!bs.length) continue;
+    const es = bs.flat();
+    out.push(<div key={`pg:${z}`} className="group prio-group" data-group={z}>
+      <span>{t(`priority.${z}`)}</span><span className="prio-n">{es.length}</span>
+      {z === "ready" ? <button className="link-btn prio-read" type="button" onClick={() => markAll(es.map((e) => e.s))}>{t("priority.markAll")}</button> : null}
     </div>);
-    for (const s of rs) {
-      last[s.id] = group;
-      out.push(row(s));
-      if (group === "needs") out.push(createElement(Need, { key: `need:${s.id}`, s }));
+    for (const e of es) {
+      out.push(row(e));
+      if (z === "needs" && priorityNeed(e.s) === "ask") out.push(createElement(Need, { key: `need:${e.s.id}`, s: e.s }));
     }
   }
-  if (!out.length) out.push(<p key="pe" className="s-empty">{t("priority.empty")}</p>);
+  out.push(...rest(by.quiet!.flat()));
   return out;
 }
-
-/** A failed run or failed subagents: a mark in the row, in every view (sessionRow slot 17); (Stage 5.0j) so is the stall watch's word. */
-export function PrioMark({ args }: { args: unknown[] }): ReactNode {
-  const t = useT();
-  const s = args[0] as any;
-  const failed = typeof s.failed === "string" || (Array.isArray(s.failedAgents) && s.failedAgents.length);
-  if (!failed && !priorityStalled(s)) return null;
-  const l = typeof s.failed === "string" ? t("priority.failed", { why: s.failed }) : failed ? t("priority.agents", { names: s.failedAgents.join(", "), count: s.failedAgents.length }) : priorityStalledText(s);
-  return <svg className={failed ? "i s-failed" : "i s-failed s-stalled"} aria-hidden="true" role="img" aria-label={l}><use href={iconHref("triangle-alert")} /></svg>;
-}
+const NEED_RANK: Record<string, number> = { ask: 0, failed: 1, agents: 2, stalled: 3 };
 
 /** Test only. */
 export function resetPrio(): void { hold = {}; last = {}; gen = 0; marks = ""; prio.setState({ open: new Set(), cards: {} }); }

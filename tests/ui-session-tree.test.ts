@@ -114,8 +114,7 @@ describe("lib.d/session-tree.js sessionTreeLines (Stage 3.6g, D128)", () => {
     expect(css).toMatch(/@media \(hover: none\), \(pointer: coarse\)\{ \.st-toggle\{ width:36px; height:36px; \} \.s-row\[data-depth="1"\]:not\(\[data-tree\]\)\{ padding-left:36px; \} \}/);
     // (Stage 3.6g) the lines: the row's ::before backgrounds per data-tree form; the group hides the rows' project squares
     for (const r of ['.s-row[data-tree]::before{', '#sessions[data-grouped] .s-row[data-tree]::before{ --w:var(--tc1); }',
-      '.s-row[data-tree^="|"]::before{ --anc:', '.s-row[data-tree$="l"]::before{ --vh:50%; }', '#sessions[data-grouped] .s-line > .proj-sq{ display:none; }',
-      '@media (hover: none), (pointer: coarse){ #sessions{ --tc1:36px; --tc2:36px; } }']) expect(css).toContain(r);
+      '.s-row[data-tree^="|"]::before{ --anc:', '.s-row[data-tree$="l"]::before{ --vh:50%; }', '@media (hover: none), (pointer: coarse){ #sessions{ --tc1:36px; --tc2:36px; } }']) expect(css).toContain(r);
   });
   // (the list's own parts - a project header, the rows' order, data-depth / data-tree, #sessions[data-grouped], a lead's
   // fold button and count, the reveal once per open - are drawn by web/features/sidebar since Stage 8.5d:

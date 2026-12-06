@@ -141,8 +141,8 @@ function makeMe(env: PageMeEnv) {
     const st = blockState();
     s.providerReady = st === "ok";
     const attention = !s.anyConfigured || s.meNeedsSignIn > 0;
-    $("settings-btn").classList.toggle("badge-dot", attention);
-    $("st-tab-providers").classList.toggle("badge-dot", attention);
+    $("settings-btn").toggleAttribute("data-unread", attention); // (the unread dot: web/styles/parts.css [data-unread])
+    $("st-tab-providers").toggleAttribute("data-unread", attention);
     $("setup-bar").hidden = s.providerReady;
     $("setup-text").textContent = s.providerReady ? "" : blockText();
     $("setup-link").textContent = t(st === "needs_sign_in" ? "model.sign_in_link" : needsChoice() ? "model.choose_link" : "setup.link");
