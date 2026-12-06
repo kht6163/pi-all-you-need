@@ -78,10 +78,11 @@ function Row({ s, p, s2, end, unread }: { s: any; p: Proj; s2: ReactNode; end?: 
 }
 
 /** A card's head: the dot, the session's title, its project and time. */
-const meta = (p: Proj, at: number) => <span className="hm-meta">{p ? `${projectLabel(p)} · ` : ""}{relTime(at)}</span>;
+// (Stage 10.1c: `brief`, a board column's card: the time only — the dot names the project; the title has the room)
+const meta = (p: Proj, at: number, brief?: boolean) => <span className="hm-meta">{p && !brief ? `${projectLabel(p)} · ` : ""}{relTime(at)}</span>;
 
 /** The most urgent question: its cards (GET /ask), answered in place; a row while they load or once none waits. (Stage 10.1c: the board's too, mock d3.) */
-export function AskBox({ s, p, sig }: { s: any; p: Proj; sig: string }): ReactNode {
+export function AskBox({ s, p, sig, brief }: { s: any; p: Proj; sig: string; brief?: boolean }): ReactNode {
   const t = useT();
   const [cards, setCards] = useState<AskCardData[] | null>(null);
   useEffect(() => {
@@ -90,11 +91,11 @@ export function AskBox({ s, p, sig }: { s: any; p: Proj; sig: string }): ReactNo
     return () => { gone = true; };
   }, [s.id, sig]);
   if (!cards || !cards.length) return <Row s={s} p={p} s2={t("home.askWaits")} end={<button type="button" className="btn btn-sm hm-answer" onClick={() => open(s)}>{t("home.answer")}</button>} />;
-  return <div className="hm-ask" data-for={s.id}><AskCards sid={s.id} cards={cards} head={{ title: sessionTitle(s.title), dot: <Dot p={p} />, meta: meta(p, s.updatedAt) }} /></div>;
+  return <div className="hm-ask" data-for={s.id}><AskCards sid={s.id} cards={cards} head={{ title: sessionTitle(s.title), dot: <Dot p={p} />, meta: meta(p, s.updatedAt, brief) }} /></div>;
 }
 
 /** A failed run: why (its code and tokens), View log, and Summarize and send again (or Send again). (Stage 10.1c: the board's too.) */
-export function FailCard({ s, p }: { s: any; p: Proj }): ReactNode {
+export function FailCard({ s, p, brief }: { s: any; p: Proj; brief?: boolean }): ReactNode {
   const t = useT();
   const hid = `hm-f-${useId().replace(/[^\w-]/g, "")}`;
   const [busy, setBusy] = useState(false);
@@ -113,7 +114,7 @@ export function FailCard({ s, p }: { s: any; p: Proj }): ReactNode {
   const tokens = f.used && f.max ? t("home.tokens", { used: f.used.toLocaleString(), max: f.max.toLocaleString() }) : "";
   return <section className="hm-card hm-fail" data-for={s.id} aria-labelledby={hid}>
     <div className="hm-cb">
-      <div className="hm-ch"><Dot p={p} /><h3 className="hm-ct" id={hid}>{sessionTitle(s.title)}</h3>{meta(p, s.updatedAt)}</div>
+      <div className="hm-ch"><Dot p={p} /><h3 className="hm-ct" id={hid}>{sessionTitle(s.title)}</h3>{meta(p, s.updatedAt, brief)}</div>
       <p className="hm-lead">{t("home.failedLead")}</p>
       <p className="hm-fail-l" title={why}>{f.code ? <><code className="hm-code">{f.code}</code>{tokens ? ` ${tokens}` : ""}</> : why}</p>
     </div>

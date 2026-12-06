@@ -407,6 +407,9 @@ describe("the board view", () => {
         .toEqual(["true", [T("board.col.needs"), T("board.col.running"), T("board.col.review"), T("board.col.done")]]);
       // cards only for a question, a failure and a review; the running row with its mini log; Done's rows dated
       expect([cards("needs"), ids("running"), ids("review"), ids("done")]).toEqual([["ask:11", "fail:12"], ["row:13"], ["review:14"], ["row:15", "row:17", "row:16"]]);
+      // (Stage 10.1c, integrator) a board card's head: the project's dot (named) and the time, no project name — the title has the room
+      const metas = [...col("needs").querySelectorAll(".hm-meta")].map((e) => e.textContent);
+      expect([metas.length, metas.some((m) => m!.includes("·")), [...col("needs").querySelectorAll(".hm-dot")].every((d) => !!d.getAttribute("aria-label"))]).toEqual([2, false, true]);
       expect([col("needs").querySelector(".hm-fail .hm-fail-l code")?.textContent, col("needs").querySelectorAll(".btn-primary").length, col("review").querySelector(".bv-diff")!.textContent, col("done").querySelectorAll(".bv-when").length]).toEqual(["context_overflow", 1, "+43 −7", 3]);
       await waitFor(() => expect(col("running").querySelectorAll(".bv-mini > div").length).toBe(5));
       expect([...col("running").querySelectorAll(".bv-mini .bv-v")].map((e) => e.textContent)).toEqual([T("board.v.now"), T("board.v.asked"), T("board.v.agents"), T("board.v.agents"), T("board.v.turns")]);
