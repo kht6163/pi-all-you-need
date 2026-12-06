@@ -518,6 +518,7 @@
     "changes.open": "변경 사항", // SHORT
     "changes.openCount": "{count, plural, other {변경 사항: 바뀐 파일 #개}}",
     "changes.title": "변경 사항",
+    "changes.tab": "변경", // SHORT (Stage 9.9b: #aside's tab)
     "changes.close": "닫기", // SHORT
     "changes.refresh": "새로고침",
     "changes.back": "목록으로",

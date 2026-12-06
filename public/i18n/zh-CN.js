@@ -496,6 +496,7 @@
     "changes.open": "更改", // SHORT
     "changes.openCount": "{count, plural, other {更改: # 个已更改的文件}}",
     "changes.title": "更改",
+    "changes.tab": "更改", // SHORT (Stage 9.9b: #aside's tab)
     "changes.close": "关闭", // SHORT
     "changes.refresh": "刷新",
     "changes.back": "返回列表",

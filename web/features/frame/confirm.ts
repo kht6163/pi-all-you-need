@@ -7,6 +7,7 @@ import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { syncInert } from "./drawer.ts";
 import { page } from "../../core/page-ref.ts";
+import { OPEN_MODALS } from "../../core/host-modal.ts";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -55,8 +56,8 @@ export function closeConfirm(answer: boolean): void {
   page.backStack?.close("confirm");
   const box = $("confirm");
   if (box) box.hidden = true;
-  const app = $("app"), changes = $("changes");
-  if (app) app.inert = !!changes && !changes.hidden; // a confirmation over the Changes view (Revert): the app stays behind it
+  const app = $("app");
+  if (app) app.inert = !!document.querySelector(OPEN_MODALS); // a confirmation over another modal: the app stays behind it (Stage 9.9b: Changes is #aside's tab, no modal)
   syncInert(); // the drawer / settings state of the sidebar and the chat
   const opener = o0 && !o0.isConnected && again ? $("sessions")?.querySelector<HTMLElement>(again) ?? null : o0; // its row drawn again (gone: none)
   page.focusBack(opener);

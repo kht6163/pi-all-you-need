@@ -208,6 +208,8 @@ describe("Stage 8.7i: the confirmation (web/features/frame, #confirm)", () => {
     act(() => { v.back("confirm"); });
     ask(text({ plain: true, ok: "OK" }));
     expect([$("cf-ok").className, $("cf-ok").textContent]).toEqual(["btn btn-primary", "OK"]);
+    // (Stage 9.9b) another modal open under it (#changes is no modal now: the stand-in takes the modals' class)
+    $("changes").className = "confirm";
     $("changes").hidden = false;
     ask(); // (answers the plain one no)
     act(() => { C.closeConfirm(true); });

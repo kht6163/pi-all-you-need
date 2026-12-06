@@ -1,5 +1,6 @@
-// The Changes view (Stage 2.5a; React since Stage 8.3e): the modal in index.html's #changes (its inside a lazy chunk)
-// and the header button #changes-btn with its badge. Registers on the vanilla hub at app.js's orders: state 100 (the
+// The Changes view (Stage 2.5a; React since Stage 8.3e): #aside's tab "changes" (Stage 9.9b, D465; its body a lazy chunk;
+// index.html's #changes its open mark) and the header button #changes-btn with its badge. Its places for the later
+// features: ./slots.ts (D481). Registers on the vanilla hub at app.js's orders: state 100 (the
 // badge counted again after a run), sessionOpen 40, sessionClose 160, sessionForget 41, the session ⋯ menu 50, the
 // launcher 40, the overlay "changes" (login 70, hashchange 30). What the vanilla page calls through bridgeCall:
 // changesOpen (the /changes command, the Files tile's deleted count) and, for window.__piayn, changeLooks and
@@ -12,11 +13,18 @@ import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onForget, onOpen, onState } from "../../core/lifecycle.ts";
 import { ChangesButton, ChangesHost } from "./ChangesHost.tsx";
-import { changeLooks, changes, changesSessionClose, changesSessionForget, changesSessionOpen, closeChanges, openChanges, refreshChangeCount, syncChangesAfter } from "./store.ts";
+import { changeLooks, changes, changesSessionClose, changesSessionForget, changesSessionOpen, closeChanges, openChanges, refreshChangeCount, syncChangesAfter, syncChangesAside } from "./store.ts";
+import { asideTab, subscribeAside } from "../aside/aside.ts";
+import { withHighlight } from "../../core/highlight.ts";
+import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
 
 // (Stage 8.9f, D438) the frame's #changes and #changes-btn; the page's calls are ports, window.__piayn's names exposed
 part("changes", ChangesHost);
+// (Stage 9.9b, D465) the tab in #aside; the view follows #aside (another tab, closed, this tab picked)
+// (its chunk once the grammars are here, Stage 9.1h: a diff is drawn highlighted)
+asideTab("changes", () => t("changes.tab"), () => chunk(import("./ChangesPanel.tsx")).then(withHighlight));
+subscribeAside(syncChangesAside);
 part("changes-btn", ChangesButton, { props: (host) => ({ host: host as HTMLButtonElement }) });
 fill({ changes, changesOpen: openChanges });
 expose("changeLooks", changeLooks);

@@ -11,12 +11,13 @@ import { t } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { changeCount, changeRows, changesUrl } from "../../lib/core-paths.ts";
+import { asideOpen, closeAside, openAside } from "../aside/aside.ts";
 
 export type ChangeRow = { path: string; from?: string; status: string; added?: number; removed?: number; byPi?: boolean; noChange?: boolean; masked?: boolean; conflict?: boolean; entryId?: number };
 export type ChangeList = { git: boolean; noCommits?: boolean; files: ChangeRow[]; more?: number; piOnly: ChangeRow[] };
 export type Msg = { text: () => string; ok: boolean };
-/** Where the focus goes after the next draw: the close button, the body, or a list row by path. */
-export type Focus = { n: number; to: "close" | "body" | { row: string } };
+/** Where the focus goes after the next draw: the tab (#aside-tab-changes), the body, or a list row by path. */
+export type Focus = { n: number; to: "tab" | "body" | { row: string } };
 
 export type ChangesState = {
   open: boolean;
@@ -31,7 +32,6 @@ export type ChangesState = {
   diffError: (() => string) | null;
   msg: Msg | null;
   reverting: boolean;
-  opener: Element | null;
   focus: Focus;
   /** The badge: each session's count (the newest list seen), and the open session. */
   counts: Record<string, number>;
@@ -43,7 +43,7 @@ const storedFilter = (): "all" | "pi" => { try { return localStorage.getItem(FIL
 
 export const changes = createStore<ChangesState>(() => ({
   open: false, seq: 0, sid: "", data: null, error: null, loading: false, filter: storedFilter(), file: null, diff: null, diffError: null, msg: null,
-  reverting: false, opener: null, focus: { n: 0, to: "close" }, counts: {}, current: "",
+  reverting: false, focus: { n: 0, to: "tab" }, counts: {}, current: "",
 }));
 /** sid -> the count request under way ({again}: asked again meanwhile: once more after it; {gone}: the session deleted). */
 export const changeLooks = new Map<string, { again: boolean; gone: boolean }>();
@@ -112,24 +112,39 @@ export function changesSessionForget(id: string): void {
   if (s.open && s.sid === id) closeChanges();
 }
 
-/** Opens the view on session `sid` (default: the open one). */
+/**
+ * Opens the view on session `sid` (default: the open one): #aside's tab "changes" (Stage 9.9b, D465: beside the chat, not
+ * a modal; #aside gives the focus back when it closes).
+ */
 export function openChanges(sid?: string): void {
   const id = sid || cur();
   if (!id) return;
   page.closeOverlays("open:overlay");
-  const was = changes.getState(), a = document.activeElement;
+  const was = changes.getState();
   changes.setState({
     open: true, seq: was.seq + 1, sid: id, data: was.open && was.sid === id ? was.data : null, error: null, loading: false, filter: storedFilter(),
     file: null, diff: null, diffError: null, msg: null, reverting: false,
-    opener: was.open ? was.opener : a && a !== document.body ? a : null, focus: focusNext("close"),
+    focus: focusNext("tab"),
   });
+  openAside("changes");
   void loadChanges();
 }
 
-/** Closes it; the focus goes back to where it was opened from. */
+/** Closes it (and #aside, when it shows this tab: the focus goes back to where it was opened from). */
 export function closeChanges(): void {
   if (!changes.getState().open) return;
   changes.setState({ open: false, data: null, file: null, diff: null, msg: null });
+  if (asideOpen() === "changes") closeAside();
+}
+
+/**
+ * (Stage 9.9b) #aside moved (subscribeAside): another tab or closed -> the view is closed; the tab "changes" picked in
+ * its row -> it opens on the open session.
+ */
+export function syncChangesAside(): void {
+  const on = asideOpen() === "changes", s = changes.getState();
+  if (!on && s.open) changes.setState({ open: false, data: null, file: null, diff: null, msg: null });
+  else if (on && !s.open) openChanges();
 }
 
 export async function loadChanges(): Promise<void> {

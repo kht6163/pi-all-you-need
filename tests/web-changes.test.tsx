@@ -1,4 +1,5 @@
-// The Changes view (Stage 2.5a; React since Stage 8.3e): web/features/changes in happy-dom with a fake api and a fake
+// The Changes view (Stage 2.5a; React since Stage 8.3e; #aside's tab since Stage 9.9b, D465, with its places D481):
+// web/features/changes (and web/features/aside, its panel) in happy-dom with a fake api and a fake
 // vanilla page (its hub, overlay registry, back stack, #confirm's confirmDanger, focusBack / syncInert). Replaces the
 // source checks of tests/ui-changes.test.ts (index.html's #changes and header button, the overlay line, the hooks
 // state 100 / sessionOpen 40 / sessionClose 160 / sessionForget 41 / relocalize 230, the menu and launcher entries,
@@ -6,9 +7,9 @@
 // tests/e2e.d/session-gone.ts, header.ts and the files tile steps of tests/e2e.test.ts.
 // Run: bun test tests/web-changes.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
+import { createElement, useState } from "react";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
-import { setPage } from "../web/core/page-ref.ts";
 import { stores as sessionStores } from "../web/core/store.ts";
 
 const W = await webEnv();
@@ -37,7 +38,11 @@ btn.className = "icon-btn changes-btn";
 btn.hidden = true;
 const opener = document.createElement("button");
 opener.id = "opener";
-app.append(btn, opener);
+const aside = document.createElement("div");
+aside.id = "aside";
+aside.className = "aside";
+aside.hidden = true;
+app.append(btn, opener, aside);
 const host = document.createElement("div");
 host.id = "changes";
 host.className = "confirm changes";
@@ -61,8 +66,11 @@ setPage({
 afterAll(() => { setPage(null); });
 W.keep(() => sessionStores().session.setState({ sid: page.sid }));
 
-await act(async () => { await import("../web/features/changes/index.ts"); });
-await W.partsKept("changes", host); await W.partsKept("changes-btn", btn); // (Stage 8.9f, D438: the places' parts in this page)
+await act(async () => { await import("../web/features/aside/index.ts"); await import("../web/features/changes/index.ts"); });
+await W.partsKept("changes", host); await W.partsKept("changes-btn", btn); await W.partsKept("aside", aside); // (Stage 8.9f, D438: the places' parts in this page)
+const asideReg = await import("../web/features/aside/aside.ts");
+const { part } = await import("../web/core/places.tsx");
+const { MODALS } = await import("../web/core/host-modal.ts");
 const store = await import("../web/features/changes/store.ts");
 const { changes, changeLooks, closeChanges, openChanges, refreshChangeCount } = store;
 const { viewer } = await import("../web/features/viewer/store.ts");
@@ -144,13 +152,13 @@ describe("registrations and the header button", () => {
 });
 
 describe("the view", () => {
-  test("opening: the menus close first, #changes over an inert #app as layer \"changes\", the focus on Close; the list", async () => {
+  test("opening: the menus close first, #aside's tab \"changes\" as layer \"changes\" (#app not inert), the focus on the tab; the list", async () => {
     await openView();
     expect(page.log[0]).toEqual(["closeOverlays", "open:overlay"]);
-    expect([host.hidden, app.inert, page.layers.map(([k]) => k)]).toEqual([false, true, ["changes"]]);
-    await waitFor(() => expect(document.activeElement?.id).toBe("ch-close"));
+    expect([host.hidden, host.matches(MODALS), app.inert, aside.hidden, asideReg.asideOpen(), page.layers.map(([k]) => k)]).toEqual([false, false, false, false, "changes", ["changes"]]);
+    await waitFor(() => expect(document.activeElement?.id).toBe("aside-tab-changes"));
     const panel = $("ch-panel");
-    expect([panel.getAttribute("role"), panel.getAttribute("aria-labelledby"), panel.getAttribute("aria-describedby"), $("ch-body").tabIndex]).toEqual(["dialog", "ch-title", "ch-meta", 0]);
+    expect([panel.closest("#aside-body") !== null, panel.getAttribute("role"), panel.getAttribute("aria-modal"), panel.getAttribute("aria-labelledby"), panel.getAttribute("aria-describedby"), $("ch-body").tabIndex, $("aside-tab-changes").textContent]).toEqual([true, null, null, "ch-title", "ch-meta", 0, tt("changes.tab")]);
     expect([$("ch-title").textContent, $("ch-meta").textContent, $("ch-back").hidden, $("ch-filter").hidden, $("ch-open").hidden, $("ch-revert").hidden]).toEqual([tt("changes.title"), tt("changes.count", { count: 6 }), true, false, true, true]);
     // the changed files, then the agent's without a change (a masked one cannot be asked for)
     expect(rowTexts()).toEqual([
@@ -237,10 +245,10 @@ describe("the view", () => {
     await shut();
   });
 
-  test("Esc closes it (the layer off, #app back, the focus on the opener); outside git and with no commits: their notes", async () => {
+  test("Esc closes it (#aside's: the layer off, the focus on the opener); outside git and with no commits: their notes", async () => {
     await openView();
-    await key("Escape", $("ch-close"));
-    expect([host.hidden, app.inert, page.layers.length, document.activeElement?.id]).toEqual([true, false, 0, "opener"]);
+    await key("Escape", $("ch-body"));
+    expect([host.hidden, aside.hidden, app.inert, page.layers.length, document.activeElement?.id]).toEqual([true, true, false, 0, "opener"]);
     W.fakeApi({ [URL7]: { git: false, files: [], more: 0, piOnly: [] } });
     await act(async () => { openChanges(); });
     await waitFor(() => expect([...document.querySelectorAll("#ch-body .fv-note")].map((p) => p.textContent)).toEqual([tt("changes.notGit"), tt("changes.nonePi")]));
@@ -255,6 +263,81 @@ describe("the view", () => {
     W.fakeApi({ [URL7]: { git: true } });
     await act(async () => { openChanges(); });
     await waitFor(() => expect($("ch-meta").textContent).toBe(tt("changes.count", { count: 0 })));
+    await shut();
+  });
+});
+
+describe("the tab in #aside (Stage 9.9b, D465) and its places (D481)", () => {
+  test("a tab in #aside: #app not inert, Esc closes, the focus back; the tab row's close, another tab, the tab picked", async () => {
+    await openView();
+    expect([app.inert, host.matches(MODALS), aside.hidden]).toEqual([false, false, false]);
+    // not modal: the focus may leave it (no Tab ring) and it stays open
+    opener.focus();
+    await key("Tab", opener);
+    expect([changes.getState().open, document.activeElement?.id]).toEqual([true, "opener"]);
+    // Esc in the tab closes it; the focus back where it opened from
+    await act(async () => { $("aside-tab-changes").focus(); });
+    await key("Escape", $("aside-tab-changes"));
+    expect([changes.getState().open, host.hidden, aside.hidden, page.layers.length, document.activeElement?.id]).toEqual([false, true, true, 0, "opener"]);
+    // the tab row's close
+    await openView();
+    await act(async () => { aside.querySelector<HTMLButtonElement>(".ph-close")!.click(); });
+    expect([changes.getState().open, host.hidden, aside.hidden, document.activeElement?.id]).toEqual([false, true, true, "opener"]);
+    // another tab: the view closes (#changes hidden), #aside stays; the Changes tab picked again: it opens on the session
+    await act(async () => { asideReg.asideTab("t-other", () => "Other", async () => ({ default: () => createElement("p", { id: "t-other-body" }, "other") })); });
+    await openView();
+    await act(async () => { $("aside-tab-t-other").click(); });
+    await waitFor(() => expect(document.getElementById("t-other-body")).not.toBeNull());
+    expect([changes.getState().open, host.hidden, aside.hidden, page.layers.length]).toEqual([false, true, false, 0]);
+    W.fakeApi({ [URL7]: LIST });
+    await act(async () => { $("aside-tab-changes").click(); });
+    await waitFor(() => expect(document.querySelectorAll("#ch-body .ch-row").length).toBeGreaterThan(0));
+    expect([changes.getState().open, changes.getState().sid, host.hidden]).toEqual([true, "7", false]);
+    await shut();
+    expect([aside.hidden, asideReg.asideOpen()]).toEqual([true, null]);
+  });
+
+  test("the tab's places: rowLead / rowTail / foot parts drawn, a diff decorator sees each line's side and numbers, one primary", async () => {
+    const slots = await import("../web/features/changes/slots.ts");
+    const Lead = ({ row: r, sid }: { row: { path: string }; sid: string }) => createElement("input", { type: "checkbox", className: "t-lead", "data-p": r.path, "data-sid": sid });
+    const Tail = ({ row: r }: { row: { path: string } }) => createElement("span", { className: "t-tail" }, r.path);
+    const Foot = ({ id, start }: { id: string; start: number }) => {
+      const [want, setWant] = useState(start);
+      const primary = slots.useFootPrimary(id, want);
+      return createElement("button", { type: "button", id: `t-${id}`, className: primary ? "btn btn-primary" : "btn", onClick: () => setWant(30) }, id);
+    };
+    const seen: unknown[] = [];
+    let undone = 0;
+    const off = slots.onDiffDrawn((root, info) => {
+      seen.push([info, [...root.querySelectorAll<HTMLElement>(".ln")].map((l) => [l.dataset.side, l.dataset.lnOld, l.dataset.lnNew, [...l.querySelectorAll<HTMLElement>(".no")].map((n) => n.tabIndex)])]);
+      return () => { undone++; };
+    });
+    await act(async () => {
+      part(slots.ROW_LEAD, Lead, { order: 12 });
+      part(slots.ROW_TAIL, Tail, { order: 16 });
+      part(slots.FOOT, () => createElement(Foot, { id: "b", start: 0 }), { order: 24 });
+      part(slots.FOOT, () => createElement(Foot, { id: "a", start: 20 }), { order: 22 });
+      part(slots.DIFF_PARTS, ({ root, drawn, path }: { root: HTMLElement | null; drawn: number; path: string }) => createElement("span", { id: "t-dp" }, `${path}:${drawn}:${root ? root.querySelectorAll(".ln").length : 0}`), { order: 16 });
+    });
+    await openView();
+    // a row: its lead, its button, its tail — the lead never inside the button
+    const li = row("src/a.ts").parentElement!;
+    expect([li.tagName, li.className, [...li.children].map((c) => c.className)]).toEqual(["LI", "ch-item", ["t-lead", "ch-row", "t-tail"]]);
+    expect([(li.firstElementChild as HTMLElement).dataset.p, (li.firstElementChild as HTMLElement).dataset.sid, row("src/a.ts").querySelector("input")]).toEqual(["src/a.ts", "7", null]);
+    // the band: in order, one primary (the largest want); a larger want takes it
+    const band = document.querySelector("#ch-panel > .pf")!;
+    expect([...band.querySelectorAll("button")].map((b) => [b.id, b.className])).toEqual([["t-a", "btn btn-primary"], ["t-b", "btn"]]);
+    await act(async () => { $("t-b").click(); });
+    expect([...band.querySelectorAll("button")].map((b) => b.className)).toEqual(["btn", "btn btn-primary"]);
+    // a diff: each line's side and numbers, its number cells focusable by a click; the parts see its root
+    W.fakeApi({ [URL7]: LIST, [diffUrl("src/a.ts")]: DIFF });
+    await act(async () => { row("src/a.ts").click(); });
+    await waitFor(() => expect(seen.length).toBe(1));
+    expect(seen[0]).toEqual([{ sid: "7", path: "src/a.ts", status: "M" }, [["new", "1", "1", [-1, -1]], ["old", "2", undefined, [-1, -1]], ["new", undefined, "2", [-1, -1]]]]);
+    expect([$("t-dp").textContent, undone]).toEqual(["src/a.ts:1:3", 0]);
+    await act(async () => { $("ch-back").click(); });
+    expect([undone, document.getElementById("t-dp")]).toEqual([1, null]);
+    off();
     await shut();
   });
 });

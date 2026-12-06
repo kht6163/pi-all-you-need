@@ -496,6 +496,7 @@
     "changes.open": "Changes", // SHORT
     "changes.openCount": "{count, plural, one {Changes: # changed file} other {Changes: # changed files}}",
     "changes.title": "Changes",
+    "changes.tab": "Changes", // SHORT (Stage 9.9b: #aside's tab)
     "changes.close": "Close", // SHORT
     "changes.refresh": "Refresh",
     "changes.back": "Back to the list",

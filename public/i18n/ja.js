@@ -495,6 +495,7 @@
     "changes.open": "変更", // SHORT
     "changes.openCount": "{count, plural, other {変更: 変更されたファイル # 件}}",
     "changes.title": "変更",
+    "changes.tab": "変更", // SHORT (Stage 9.9b: #aside's tab)
     "changes.close": "閉じる", // SHORT
     "changes.refresh": "更新",
     "changes.back": "一覧に戻る",
