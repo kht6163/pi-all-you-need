@@ -95,5 +95,7 @@ export function useFootPrimary(id: string, want: number): boolean {
   const primary = useSyncExternalStore(subscribeWants, () => footPrimary(), () => footPrimary());
   return want > 0 && primary === id;
 }
+/** (Stage 10.1r, review R100 fix 3) Whether the band shows a primary button now: the composer's Send is outlined then. */
+export const useFootHasPrimary = (): boolean => useSyncExternalStore(subscribeWants, () => footPrimary() !== null, () => false);
 /** Test only: no decorators, no wants. */
 export function resetChangesSlots(): void { decorators.clear(); wants.clear(); wantsChanged(); }

@@ -12,6 +12,7 @@ import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { parseShell } from "../../lib/shell.ts";
+import { useFootHasPrimary } from "../changes/slots.ts";
 
 /** The page's composer actions (app.js made them; a test sets its own: web/core/composer.ts setPageComposer). */
 const actions = (): Composer | undefined => (globalThis as unknown as { __piaynPageComposer?: Composer }).__piaynPageComposer;
@@ -64,7 +65,9 @@ export function SendStop(): ReactNode {
   const gate = useStore(stores().composer, (s) => s.gate);
   // (Stage 9.9c, D466; review R98) while an action card with its own main button waits in the log (an Ask card: the
   // session asks), Send is not filled (.quiet: outlined, sends as ever): one filled button on the screen
-  const asking = useStore(stores().session, (s) => { const a = (s.state as { asks?: unknown } | null)?.asks; return Array.isArray(a) && a.length > 0; });
+  // (Stage 10.1r, review R100 fix 3) so too while the Changes tab's band shows its primary button (Commit, Send n comments)
+  const asks = useStore(stores().session, (s) => { const a = (s.state as { asks?: unknown } | null)?.asks; return Array.isArray(a) && a.length > 0; });
+  const asking = useFootHasPrimary() || asks;
   const has = value.trim() !== "" || gate.done;
   // Stop holds every queued message for the person to send (Stage 5.0d): say so while there are some
   const stopLabel = t(queued ? "stop.withQueue" : "stop");

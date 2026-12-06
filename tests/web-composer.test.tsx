@@ -167,6 +167,25 @@ describe("the send and stop buttons (Stage 9.9c, D466)", () => {
     const all = cssParts(readFileSync(new URL("../web/features/composer/composer.css", import.meta.url), "utf8")).filter((r: any) => !("text" in r)) as { sel: string; body: string }[];
     expect(all.filter((r) => r.sel.trim() === ".composer-row" && /display:\s*contents/.test(r.body)).length).toBe(0);
   });
+  test("(Stage 10.1r, review R100 fix 3) while the Changes band shows its primary button (Commit, Send n comments: useFootPrimary), Send is outlined; a band button that does not want it, or none, Send is filled", async () => {
+    const slots = await import("../web/features/changes/slots.ts");
+    slots.resetChangesSlots();
+    const p = page();
+    act(() => { stores().session.setState({ sid: "s1", busy: false, state: { asks: [] } as any }); });
+    await p.type("a draft");
+    function Band({ want }: { want: number }) { const on = slots.useFootPrimary("commit", want); return <button type="button" className={on ? "btn btn-primary" : "btn"}>Commit</button>; }
+    const host = document.createElement("div");
+    document.body.append(host);
+    const band = render(<Band want={0} />, { container: host });
+    expect(p.q("#send").className).toBe("send");
+    band.rerender(<Band want={20} />);
+    await p.settle();
+    expect([host.querySelector("button")!.className, p.q("#send").className]).toEqual(["btn btn-primary", "send quiet"]);
+    band.unmount();
+    await p.settle();
+    expect(p.q("#send").className).toBe("send");
+    slots.resetChangesSlots();
+  });
 });
 
 describe("the send", () => {
