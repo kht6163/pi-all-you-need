@@ -257,7 +257,9 @@ describe("the home menu's looks (moved from tests/ui-home-menu.test.ts)", () => 
   test("shown only with no session open (#title-btn disabled exactly then); first row on a phone; a 44 px touch area; its name names the keys in every locale", () => {
     const css = cssSource();
     expect(css).toContain(".topbar:not(:has(#title-btn:disabled)) > .home-menu{ display:none; }");
-    expect(css).toContain("@media (max-width: 899px){ .topbar > .home-menu{ order:-2; } }");
+    // (Stage 10.1a, D472, F28) a phone's top bar is one row: the home menu at its right end, as on a desktop (no order)
+    expect(css).not.toContain(".home-menu{ order:");
+    expect(css).toContain(".topbar > :not(#menu, .title, .status-pill, .home-menu, #top-more-host){ display:none; }");
     expect(css).toContain("@media (hover: none), (pointer: coarse){ .home-menu{ position:relative; } .home-menu::before{ content:\"\"; position:absolute; inset:-4px; } }");
     for (const l of I18N_LOCALES) {
       const v = g.PiaynLocales[l]?.["home.menu"];

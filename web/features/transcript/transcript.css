@@ -225,6 +225,12 @@
 .jump-latest:hover{ background:var(--hover); }
 .jump-latest .i{ width:14px; height:14px; }
 .jump-latest[hidden]{ display:none; }
+/* (Stage 10.1a, D472, F7) a phone: the log's small controls are 44 to the touch, their rows as tall as before */
+@media (max-width: 599px){
+  .ans-copy, .ans-fork, .msg-edit, .msg-resend, .note-retry{ height:44px; min-width:44px; justify-content:center; margin-block:-8px; }
+  .tool-group-head{ min-height:44px; margin-block:-9px; }
+  .jump-latest{ height:44px; }
+}
 :root[data-density=compact] .bubble{ padding:6px 12px; }
 :root[data-density=compact] .tool summary{ min-height:22px; padding:2px 0; }
 /* A run that ended without an answer (Stage 4.7l, D224; public/app.d/run-failure.js): the transcript's last line, why,

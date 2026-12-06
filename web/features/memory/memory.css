@@ -15,7 +15,6 @@
 .mem-chip{ display:inline-flex; align-items:center; gap:4px; flex:none; cursor:pointer; color:var(--fg); }
 .mem-chip .i{ width:12px; height:12px; flex:none; }
 .mem-chip:hover, .mem-chip:focus-visible{ color:var(--fg); }
-@media (max-width: 599px){ .mem-chip-text{ display:none; } .mem-chip{ padding:4px 6px; } }
 /* Stage 3.2f: a change proposed to a note in force (the tab: the note as it is struck through, then the new text), and
    the part of the agent's remember card under the call (the proposal and Approve / Edit / Reject while it waits, then
    what became of it) with the badge on the card's line. */

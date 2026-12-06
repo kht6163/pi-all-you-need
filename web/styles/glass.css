@@ -56,7 +56,6 @@
 }
 @media (max-width: 899px){
   .sidebar.glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--bg-sidebar); box-shadow:var(--shadow-pop); }
-  .topbar.glass{ border-radius:var(--r-lg); }
 }
 
 /* (D461) the edge refraction (web/features/glass/refract.ts, Chromium on a real screen: html[data-refract], each glass's

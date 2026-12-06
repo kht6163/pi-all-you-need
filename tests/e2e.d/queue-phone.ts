@@ -70,7 +70,8 @@ export default [
         // a tall phone and a desktop: the field as before (the draft's eight lines up to 200 px), the bar one line
         await size(page, 390, 844, true);
         const tall = await page.eval<any>(MEASURE);
-        expect([tall.field >= 190, tall.wrapped, tall.spread <= 4, tall.over, tall.bar > 56, tall.meter, tall.chip]).toEqual([true, [], true, 0, true, true, true]);
+        // (Stage 10.1a, D472, F28) the top bar one row at any height now: the ring is the overview's
+        expect([tall.field >= 190, tall.wrapped, tall.spread <= 4, tall.over, tall.bar <= 56, tall.meter, tall.chip]).toEqual([true, [], true, 0, true, false, true]);
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await page.send("Emulation.setUserAgentOverride", { userAgent: "" });

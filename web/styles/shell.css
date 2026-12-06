@@ -22,8 +22,7 @@
   #col > [data-key], #hist > [data-key]{ content-visibility:auto; contain-intrinsic-size:auto 120px; overflow-clip-margin:8px; }
   #log.log-drawn :is(#col, #hist) > [data-key]{ content-visibility:visible; }
 }
-.side-foot{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-3) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)) var(--s-4); border-top:1px solid var(--border); }
-.side-foot{ gap:var(--s-2); justify-content:flex-end; }
+.side-foot{ display:flex; align-items:center; justify-content:flex-end; gap:var(--s-2); padding:var(--s-3) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)) var(--s-4); border-top:1px solid var(--border); }
 .scrim{ display:none; }
 
 /* ---------- the floating frame (Stage 9.8d, D459) ----------
@@ -58,7 +57,7 @@
 .composer-wrap > *{ pointer-events:auto; }
 .composer{ position:relative; max-width:var(--col); margin:0 auto; border-radius:var(--r-composer); padding:var(--s-3) var(--s-3) var(--s-2) var(--s-4); }
 .composer:focus-within{ outline:1px solid var(--border-strong); outline-offset:-1px; }
-.composer textarea{ display:block; width:100%; border:0; outline:0; resize:none; background:transparent; color:var(--fg); font:16px/1.5 var(--font-sans); min-height:24px; max-height:200px; max-height:min(200px, 28dvh); padding:2px 0; }
+.composer textarea{ display:block; width:100%; border:0; outline:0; resize:none; background:transparent; color:var(--fg); font:16px/1.5 var(--font-sans); min-height:24px; max-height:min(200px, 28dvh); padding:2px 0; }
 /* (Stage 4.8i) at most 28% of the visible height: with a phone's keyboard up (interactive-widget=resizes-content) a
    200 px box, the two-row top bar and the composer's rows were taller than the screen, and the page scrolled */
 .composer textarea::placeholder{ color:var(--fg-subtle); }
@@ -84,20 +83,19 @@
 @media (max-width: 899px){
   .app{ grid-template-columns:minmax(0,1fr); }
   .sidebar{ position:fixed; inset:0 auto 0 0; width:min(85vw, 320px); z-index:20; transform:translateX(-100%);
-    transition:transform var(--dur-base) var(--ease-out); padding-top:env(safe-area-inset-top); box-shadow:var(--shadow-pop); }
+    transition:transform var(--dur-base) var(--ease-out); padding:env(safe-area-inset-top) 0 0 env(safe-area-inset-left); box-shadow:var(--shadow-pop); }
   .drawer-open .sidebar{ transform:none; }
   .scrim{ display:block; position:fixed; inset:0; background:var(--scrim); z-index:10; opacity:0; pointer-events:none; transition:opacity var(--dur-base) var(--ease-out); }
   .drawer-open .scrim{ opacity:1; pointer-events:auto; }
-  .topbar{ top:calc(env(safe-area-inset-top) + 6px); left:6px; right:6px; padding:0 var(--s-2); border-radius:var(--r-lg); }
-  /* the session title keeps its room (Stage 3.6e): the menu, project chip, title, status and + stay on the first row
-     and the pills, meter and Changes wrap to rows below it (one row was too narrow: the title shrank to ~1 px at 390 px) */
-  .topbar{ flex-wrap:wrap; row-gap:0; height:auto; min-height:var(--top-h); padding-top:var(--s-1); padding-bottom:var(--s-1); }
-  .main > .find-bar{ left:6px; right:6px; }
-  .topbar::after{ content:""; flex-basis:100%; order:-1; }
-  .topbar > :is(#menu, .title, .status-pill, #new-top), #proj-chip-host > #proj-chip{ order:-2; }
+  /* (Stage 10.1a, D472, F28; mock p1) one row, a pill: ☰, the title, the state and its clock, ⋯ (the home: the
+     launcher's). The project, the branch, the ring, Changes and the pills are the overview's (⋯ > Overview), +
+     the drawer's and the launcher's: the title keeps its room (Stage 3.6e's second row is gone) */
+  .topbar{ top:calc(env(safe-area-inset-top) + 8px); gap:2px; padding:0 calc(2px + env(safe-area-inset-right)) 0 calc(2px + env(safe-area-inset-left)); }
+  .topbar > :not(#menu, .title, .status-pill, .home-menu, #top-more-host){ display:none; }
+  .main > .find-bar{ left:8px; right:8px; }
   .col{ padding:var(--s-5) var(--s-4) var(--s-4); }
-  .composer-wrap{ padding:var(--s-2) var(--s-3) calc(var(--s-3) + env(safe-area-inset-bottom)); }
-  .composer{ border-radius:var(--r-composer); padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); }
+  .composer-wrap{ padding:var(--s-2) calc(var(--s-3) + env(safe-area-inset-right)) calc(var(--s-3) + env(safe-area-inset-bottom)) calc(var(--s-3) + env(safe-area-inset-left)); }
+  .composer{ padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); }
   .composer textarea{ padding:6px 0; } /* (Stage 9.9c, D466; review R98) the text field the row's whole width, the tools' row under it (mock p1) */
   :root[data-view=empty] .composer-wrap{ padding-bottom:calc(var(--s-3) + env(safe-area-inset-bottom)); }
 }
@@ -109,11 +107,6 @@
   .app.side-collapsed .sidebar, .app.side-collapsed .scrim{ display:none; }
   .app.side-collapsed #menu{ display:inline-grid; }
 }
-@media (max-width: 899px){
-  .topbar{ padding-left:calc(var(--s-2) + env(safe-area-inset-left)); padding-right:calc(var(--s-2) + env(safe-area-inset-right)); }
-  .composer-wrap{ padding-left:calc(var(--s-3) + env(safe-area-inset-left)); padding-right:calc(var(--s-3) + env(safe-area-inset-right)); }
-  .sidebar{ padding-left:env(safe-area-inset-left); }
-}
 /* (Stage 5.8n, D317) a low screen (a phone's keyboard up): the text field shows two lines at most (the rest scrolls inside
    it) and the composer's spacing is tighter, so the log keeps its room while the agent works with messages queued (at
    360 x 320 it had none); a taller screen as before (28% / 200 px). After the phone blocks above (their paddings) */
@@ -123,10 +116,6 @@
 @media (max-height: 480px) and (max-width: 899px){
   .composer-wrap{ padding-top:var(--s-1); padding-bottom:calc(var(--s-2) + env(safe-area-inset-bottom)); }
   .composer{ padding-top:var(--s-1); padding-bottom:var(--s-1); row-gap:var(--s-1); }
-  /* (Stage 5.8w, D318; user's decision) the top bar is one row: its first row's parts only (the menu, the project, the
-     title, the state, +); the row below it (the meter, Changes, PiP, the work and schedule chips, the pills) waits until
-     the keyboard goes down: each has another way in (the session menu, the launcher, Alt+A, /compact) */
-  .topbar::after, .topbar > :not(:is(#menu, #proj-chip-host, .title, .status-pill, #new-top, .home-menu)){ display:none; }
   /* (Stage 7.3b, D382) the drawer's search with the keyboard up (app.js .side-search: its focus, kept after a tap in the
      drawer until the keyboard is down): the head (the brand, Running now, close), the view tabs and the foot (settings)
      wait, New session and the search stay; the list has the room (360 x 320: 65 px and no row whole before, now about

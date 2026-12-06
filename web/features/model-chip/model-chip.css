@@ -42,7 +42,7 @@
 .mm-foot{ display:flex; justify-content:flex-end; }
 .mm-foot:has(> [hidden]:only-child){ display:none; }
 @media (max-width: 899px){
-  .model-chip{ height:36px; max-width:44vw; }
+  .model-chip{ height:max(36px, var(--control-h)); max-width:44vw; }
   .model-menu{ width:calc(100% - 2 * var(--s-3)); max-height:min(65dvh, 520px); }
   .mm-opt{ min-height:44px; }
   .mm-star{ width:44px; }

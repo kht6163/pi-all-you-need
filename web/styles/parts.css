@@ -141,7 +141,7 @@
   .only-mobile{ display:inline-grid; }
   .hide-mobile{ display:none; }
   .seg-btn{ min-height:32px; padding:6px 14px; }
-  .link-btn{ display:inline-flex; align-items:center; min-height:36px; padding:0 var(--s-2); }
+  .link-btn{ display:inline-flex; align-items:center; min-height:44px; padding:0 var(--s-2); }
 }
 .pv-col{ max-width:var(--col); margin:0 auto; padding:var(--s-5) var(--s-5) calc(var(--s-7) + env(safe-area-inset-bottom)); display:flex; flex-direction:column; gap:var(--s-4); }
 .pv-lede{ margin:0; color:var(--fg-muted); font-size:14px; }
@@ -345,11 +345,11 @@
   .btn, .chip-btn{ min-height:36px; }
   .icon-btn{ min-width:36px; min-height:36px; }
 }
-/* (9.8c) a phone keeps its buttons' old 36 until the phone track (10.1a, F7) lays its bars out for --control-h 44: at
-   44 the drawer's head and foot grew and hid a row under the keyboard (e2e phone-keyboard 7.1a) */
+/* (Stage 10.1a, D472, F7) a phone's buttons are --control-h, 44 both ways (sheet s3 Target size) */
 @media (max-width: 599px){
-  .btn, .chip-btn{ height:36px; }
-  .icon-btn{ width:36px; height:36px; }
+  .btn{ min-width:44px; }
+  .btn-sm{ height:var(--control-h); }
+  .cb-copy{ height:44px; margin-block:-8px; }
 }
 /* touch: 44px targets */
 @media (hover: none), (pointer: coarse){

@@ -3,7 +3,7 @@
 .row-push{ margin-right:auto; } /* (Stage 9.8d, F3) the key hint's place: the tools left, Stop and Send right */
 /* (Stage 9.9c, D466) Send: the one filled button (↑), disabled = no fill (a faint face, faint arrow); Stop: an outlined
    circle with a square, never filled (design sheet s4 Composer) */
-.send, .stop{ display:inline-grid; place-items:center; flex:none; width:36px; height:36px; border-radius:var(--r-full); }
+.send, .stop{ display:inline-grid; place-items:center; flex:none; width:max(36px, var(--send)); height:max(36px, var(--send)); border-radius:var(--r-full); }
 .send{ background:var(--primary); color:var(--primary-fg); }
 .send:not(:disabled):hover{ background:var(--primary-hover); }
 .send:not(:disabled):active{ background:var(--primary-active); }
@@ -37,10 +37,10 @@
 .paste-hint{ margin:2px 0 0; font-size:12px; color:var(--fg-muted); }
 /* touch targets next to each other (retry beside remove, the segment group beside "cancel all"): about 36px each */
 @media (max-width: 899px){
-  .att-chip .icon-btn{ width:36px; height:36px; }
+  .att-chip .icon-btn{ width:max(36px, var(--control-h)); height:max(36px, var(--control-h)); }
   .composer-row{ margin-top:0; }
   .attachments{ flex-basis:100%; margin-bottom:0; }
-  .attach{ margin-left:0; }
+  .attach{ margin-left:0; flex:none; }
 }
 /* slash commands (#cmd shares the popup's look): /name, its argument hint, what it does */
 .cmd-name{ flex:none; font:13px/1.4 var(--font-mono); white-space:nowrap; }

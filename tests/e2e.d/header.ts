@@ -1,6 +1,6 @@
-// Stage 3.6e: the phone header keeps the session title readable. Below 900 px the menu, project chip, title, status and
-// + stay on the first row and the pills, meter and Changes wrap to rows below it (app.css; before, one row squeezed the
-// title to ~1 px at 390 px). The header's optional parts are shown here as a session with all of them would show them
+// Stage 3.6e: the phone header keeps the session title readable (one row squeezed the title to ~1 px at 390 px). Stage
+// 10.1a (D472, F28; mock p1): below 900 px it is one row, a pill no taller than 56 px: the menu, the title, the state and
+// ⋯; the project chip, the pills, the meter, Changes and + are not shown there (the overview, ⋯ and the drawer have them). The header's optional parts are shown here as a session with all of them would show them
 // (hidden flags off, sample text), then put back; the width is back to the desktop at the end.
 import { expect } from "bun:test";
 import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
@@ -17,7 +17,8 @@ const MEASURE = `(() => {
   const shown = [...bar.children].flatMap((e) => e.classList.contains("host-part") ? [...e.children] : [e]).filter((e) => !e.hidden && e.getClientRects().length && getComputedStyle(e).display !== "none");
   const bad = shown.filter((e) => { const r = e.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     return r.width < 1 || r.left < 0 || r.right > innerWidth + 0.5 || !hit || !(e === hit || e.contains(hit)); }).map((e) => e.id || e.className);
-  return { gone: ${JSON.stringify(GONE)}.filter((id) => getComputedStyle(document.getElementById(id)).display !== "none"), title: Math.round(t.width), firstRow: [row("menu"), row("title-btn"), row("new-top")], belowTitle: row("wt-pill") > row("title-btn"),
+  return { gone: ${JSON.stringify(GONE)}.filter((id) => getComputedStyle(document.getElementById(id)).display !== "none"), title: Math.round(t.width), firstRow: [row("menu"), row("title-btn"), row("top-more")], height: Math.round(bar.getBoundingClientRect().height),
+    phoneHidden: ${JSON.stringify([...PARTS, "new-top"])}.filter((id) => getComputedStyle(document.getElementById(id)).display !== "none" && document.getElementById(id).getClientRects().length > 0),
     overflow: bar.scrollWidth > bar.clientWidth + 1, bad };
 })()`;
 
@@ -49,10 +50,10 @@ export default [
           await page.until(`innerWidth === ${width} && document.getElementById("sidebar").inert`, `${width} px, the phone layout`);
           // (Stage 3.8l: the parts are shown and measured in one evaluation: the new session's first state can land after
           // freshSession and draw its own title ("New session", ~46 px) and hidden flags over parts shown earlier)
-          const m = await page.eval<{ gone: string[]; title: number; firstRow: number[]; belowTitle: boolean; overflow: boolean; bad: string[] }>(`(() => { ${SHOW}; return ${MEASURE}; })()`);
+          const m = await page.eval<{ gone: string[]; title: number; firstRow: number[]; height: number; phoneHidden: string[]; overflow: boolean; bad: string[] }>(`(() => { ${SHOW}; return ${MEASURE}; })()`);
           expect(m.title).toBeGreaterThanOrEqual(min);
-          expect(Math.max(...m.firstRow) - Math.min(...m.firstRow)).toBeLessThanOrEqual(2); // menu, title and + on one row
-          expect(m.belowTitle).toBe(true);
+          expect(Math.max(...m.firstRow) - Math.min(...m.firstRow)).toBeLessThanOrEqual(2); // menu, title and ⋯ on one row
+          expect([m.height <= 56, m.phoneHidden]).toEqual([true, []]); // (Stage 10.1a) one row: no second row
           expect(m.overflow).toBe(false);
           expect(m.bad).toEqual([]);
           expect(m.gone).toEqual([]);

@@ -89,7 +89,7 @@ describe("Stage 8.2e: memory (React)", () => {
     expect(regs.map(([h, o]) => `${h} ${o}`).sort()).toEqual(["headMenu 22", "sessionClose 157", "sessionOpen 193", "sessionOpen 195", "state 155", "toolCard 53"]);
     expect(sses.map(([e, o, s]) => `${e} ${o} ${s}`)).toEqual(["extensions 83 both"]);
     const css = cssSource();
-    for (const s of [".sme-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }", "@media (max-width: 599px){ .mem-chip-text{ display:none; }", ".mem-call{ display:flex;", '.mem-call-badge[data-state="waiting"]', ".mem-call-host{ display:contents; }"]) expect([s, css.includes(s)]).toEqual([s, true]);
+    for (const s of [".sme-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }", ".mem-call{ display:flex;", '.mem-call-badge[data-state="waiting"]', ".mem-call-host{ display:contents; }"]) expect([s, css.includes(s)]).toEqual([s, true]);
     const src = readdirSync(join(ROOT, "web/features/memory")).map((f) => readFileSync(join(ROOT, "web/features/memory", f), "utf8")).join("\n");
     expect(src).toContain("adapted from pi-pocket (MIT)");
     expect(src).not.toMatch(/\.style\.|setAttribute\("style"|innerHTML/);

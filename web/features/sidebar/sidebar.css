@@ -30,9 +30,10 @@
 .s-more:focus-visible{ opacity:1; outline:2px solid var(--ring); outline-offset:0; }
 .s-row:hover .session, .s-row:focus-within .session, .s-row.active .session{ padding-right:36px; }
 @media (hover: none), (pointer: coarse){
-  .s-more{ opacity:1; width:36px; height:36px; }
+  .s-more{ opacity:1; width:max(36px, var(--control-h)); height:max(36px, var(--control-h)); }
   .s-row .session{ padding-right:44px; }
 }
+@media (max-width: 599px){ .side-seg .seg-btn, .session{ min-height:44px; } .session{ justify-content:center; } } /* (Stage 10.1a, D472, F7) */
 .s-rename{ flex:1; min-width:0; margin:3px 40px 3px var(--s-1); padding:5px var(--s-2); font:inherit; font-size:14px; border:1px solid var(--border-strong); border-radius:var(--r-sm); background:var(--surface); color:var(--fg); }
 .proj-warn{ color:var(--fg-muted); width:14px; height:14px; }
 /* sidebar: "New session" + chooser chevron, the Recent | Projects | Archived switch */

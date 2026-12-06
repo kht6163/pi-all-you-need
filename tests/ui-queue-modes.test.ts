@@ -17,9 +17,9 @@ describe("send modes (Stage 3.8b)", () => {
 });
 describe("a queued message's row (Stage 3.8c)", () => {
   // (Stage 9.9q) the row is the chip's menu in the composer, web/features/queue Chips.tsx (tests/web-queue.test.tsx:
-  // Interrupt asks first, aria-disabled, Esc); the chip stays 24 high, its buttons are 44 to a finger (sheet s4)
+  // Interrupt asks first, aria-disabled, Esc); the chip stays 24 high, its buttons are 44 to a finger both ways (sheet s4; Stage 10.1a: 44 x 44, the x is 28 wide)
   test("touch 44px", () => {
-    expect(cssSource()).toMatch(/@media \(hover: none\), \(pointer: coarse\)\{\s*\.q-mode::after, \.q-chip-x::after\{[^}]*height:44px;[^}]*\}\s*\.q-opt\{ min-height:44px; \}/);
+    expect(cssSource()).toMatch(/@media \(hover: none\), \(pointer: coarse\)\{\s*\.q-mode::after, \.q-chip-x::after\{[^}]*inset:calc\(50% - 22px\);[^}]*\}\s*\.q-opt\{ min-height:44px; \}/);
   });
   test("its error codes have texts", () => {
     expect(libSource()).toContain('queue_already_sent: "queue.moveGone", queue_changing: "queue.moveChanging", queue_not_movable: "queue.moveNotMovable", bad_queue_move: "queue.moveBad",');

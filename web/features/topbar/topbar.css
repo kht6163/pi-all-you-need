@@ -18,16 +18,13 @@
 .topbar > #design-btn, .topbar > .pip-btn-slot{ display:none; }
 @media (max-width: 899px){
   .status-pill{ border:0; padding:4px 6px; } /* the token text is hidden (hide-mobile): bar + % only, numbers in the tooltip */
-  .title{ font-size:15px; }
+  .title-btn{ line-height:44px; } /* (Stage 10.1a, D472, F7) the title to rename is 44 high */
 }
-/* topbar chip: the square and the name (square only below 600px) */
+/* topbar chip: the square and the name (not on a phone's one row, Stage 10.1a) */
 .proj-chip{ display:inline-flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; max-width:32%; height:28px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); font-size:13px; color:var(--fg-muted); }
 .proj-chip:hover{ background:var(--hover); color:var(--fg); }
 .proj-chip.warn{ border-color:color-mix(in srgb, var(--border-strong) 50%, var(--border)); }
 .proj-chip-name{ white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
-@media (max-width: 599px){
- .proj-chip{ padding:0; width:32px; height:32px; justify-content:center; flex:none; } .proj-chip-name{ display:none; }
-}
 /* the session's git worktree (Stage 2.3b): its branch in the header, a small branch mark in its sidebar row */
 .wt-pill{ display:inline-flex; align-items:center; gap:4px; min-width:0; max-width:28%; font-family:var(--font-mono); }
 .wt-pill .i{ width:12px; height:12px; }
