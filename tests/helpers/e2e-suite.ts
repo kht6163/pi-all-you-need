@@ -32,7 +32,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "archify-card": 5700, ask: 1100, attachments: 1500, "aux-streams": 300, background: 9400, "boot-preload": 1900,
   cleanup: 1200, "composer-ime": 800, "composer-send": 1400, "context-panel": 500, "core-menus": 1700, design: 4700,
   "design-archify": 3100, "design-phone": 1200, "design-system": 3000, "design-tool": 3300, "device-cache": 8200,
-  endpoints: 600, "ext-switches": 1000, files: 1900, "find-empty": 600, "fork-menu": 1100, "group-fold": 200,
+  endpoints: 600, "ext-switches": 1000, files: 1900, "find-empty": 600, "fork-menu": 1100, glass: 1900, "group-fold": 200,
   header: 500, held: 500, "home-menu": 300, "html-preview": 2100, icons: 100, incoming: 1300, "lang-load": 1400,
   limits: 800, "log-visibility": 4600, mcp: 6100, "mcp-remote": 3300, "memory-call": 1600, "new-busy": 1500,
   "no-progress": 400, "one-root": 200, "page-scroll": 2600, peek: 3200, "phone-keyboard": 14000, pip: 15000,

@@ -59,6 +59,13 @@
   .topbar.glass{ border-radius:var(--r-lg); }
 }
 
+/* (D461) the edge refraction (web/features/glass/refract.ts, Chromium on a real screen: html[data-refract], each glass's
+   --lg its own SVG filter); a filled face of the content layer under a glass fades (web/core/under-glass.ts) */
+@media (min-width: 900px){
+  html[data-refract] .glass{ -webkit-backdrop-filter:blur(var(--glass-blur)) var(--lg, saturate(1)) saturate(var(--glass-sat)); backdrop-filter:blur(var(--glass-blur)) var(--lg, saturate(1)) saturate(var(--glass-sat)); }
+}
+.under-glass{ opacity:var(--glass-under); }
+
 /* opaque again: the OS's reduced transparency, Settings' "Reduce" */
 @media (prefers-reduced-transparency: reduce){
   .glass{ -webkit-backdrop-filter:none; backdrop-filter:none; background:var(--glass-solid); }
