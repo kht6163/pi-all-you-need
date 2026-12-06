@@ -18,10 +18,8 @@
 .rn-tab:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .rn-tab-n{ min-width:18px; padding:0 5px; border-radius:var(--r-full); background:var(--fg-muted); color:var(--bg); font:600 11px/18px var(--font-sans); text-align:center; font-variant-numeric:tabular-nums; }
 .rn-tab[data-tab="subagents"] .rn-tab-n{ background:var(--surface-2); color:var(--danger); }
-.rn-tab-n[hidden]{ display:none; }
 .rn-close{ flex:none; margin-bottom:var(--s-2); }
 .rn-pane{ flex:1; min-height:0; display:flex; flex-direction:column; }
-.rn-pane[hidden]{ display:none; }
 .rn-sub{ margin:0; padding:var(--s-2) var(--s-4) 0; font-size:12px; color:var(--fg-muted); font-variant-numeric:tabular-nums; flex:none; }
 .rn-sub:empty{ display:none; }
 .rn-body{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:var(--s-3); padding:var(--s-3) var(--s-4) var(--s-4); }
@@ -32,7 +30,6 @@
 
 /* Coming up: what goes out next, the axis, a lane per session */
 .rn-tl{ flex:none; border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); padding:var(--s-2) var(--s-3) var(--s-3); }
-.rn-tl[hidden]{ display:none; }
 .rn-tl-head{ display:flex; align-items:baseline; gap:var(--s-3); min-width:0; margin-bottom:var(--s-2); }
 .rn-tl-title{ margin:0; font-size:13px; font-weight:650; flex:none; }
 .rn-tl-next{ margin:0; min-width:0; flex:1; font-size:12px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -116,7 +113,6 @@
 .rn-btn-slot{ display:contents; } /* (Stage 8.4b) the React island's place: no box of its own */
 .side-head .rn-btn{ position:relative; margin-left:auto; margin-right:2px; }
 .rn-btn-count{ position:absolute; top:1px; right:-1px; min-width:16px; padding:0 4px; border-radius:var(--r-full); background:var(--fg-muted); color:var(--bg); font:600 10px/16px var(--font-sans); text-align:center; font-variant-numeric:tabular-nums; }
-.rn-btn-count[hidden]{ display:none; }
 
 /* between a phone and a wide screen: who and the message on the left, the schedules on the right */
 @media (min-width: 700px) and (max-width: 979px){
@@ -210,7 +206,6 @@
    one column on a phone (Needs you first, the card a bar at the bottom). State colors: data-state (no inline styles:
    CSP); the bar's widths in 5 % steps (data-w). */
 .sb-pane{ flex:1; min-height:0; display:flex; flex-direction:column; }
-.sb-pane[hidden]{ display:none; }
 .sb-head{ display:flex; align-items:center; gap:var(--s-3); padding:var(--s-2) var(--s-3) var(--s-2) var(--s-4); flex:none; }
 .sb-sub{ margin:0; flex:1; min-width:0; font-size:12px; color:var(--fg-muted); }
 .sb-search{ width:min(320px, 40%); }

@@ -3,7 +3,6 @@
    at a time on a phone), the row and folded-group mark, the transcript card, the limit stepper on the switch's card. Tone
    colors: data-tone / data-status (no inline styles: CSP). */
 .bg-pill{ display:flex; align-items:center; gap:6px; max-width:var(--col); margin:6px auto 0; min-height:28px; padding:2px 10px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg-muted); font-size:12px; cursor:pointer; }
-.bg-pill[hidden]{ display:none; }
 .bg-pill:hover, .bg-pill:focus-visible{ color:var(--fg); background:var(--hover); }
 .bg-pill .i{ width:14px; height:14px; color:var(--fg); flex:none; }
 .bg-pill-dot{ width:7px; height:7px; border-radius:50%; background:var(--success, var(--fg-muted)); flex:none; animation:bg-pulse 1.6s ease-in-out infinite; }
@@ -44,7 +43,6 @@
 .bg-stop{ flex:none; display:inline-flex; align-items:center; gap:6px; }
 .bg-stop .i, .bg-copy .i, .bg-jump .i{ width:13px; height:13px; }
 .bg-out{ position:relative; display:flex; flex-direction:column; min-width:0; min-height:0; }
-.bg-out[hidden]{ display:none; }
 .bg-out-head{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-2) var(--s-3); border-bottom:1px solid var(--border); flex:none; min-width:0; }
 .bg-back{ display:none; flex:none; }
 .bg-out-title{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
@@ -52,11 +50,9 @@
 .bg-out-meta{ font-size:12px; color:var(--fg-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .bg-copy{ flex:none; display:inline-flex; align-items:center; gap:6px; }
 .bg-trim{ margin:0; padding:4px var(--s-3); font-size:12px; color:var(--fg-muted); background:var(--surface); border-bottom:1px solid var(--border); flex:none; }
-.bg-trim[hidden]{ display:none; }
 .bg-pre{ flex:1; min-height:0; margin:0; overflow:auto; overscroll-behavior:contain; padding:var(--s-3); font:12.5px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; border-radius:0; }
 .bg-wait{ color:var(--fg-muted); }
 .bg-jump{ position:absolute; right:var(--s-3); bottom:var(--s-3); display:inline-flex; align-items:center; gap:6px; box-shadow:var(--shadow-pop); }
-.bg-jump[hidden]{ display:none; }
 .bg-msg{ margin:0; padding:6px var(--s-4); border-top:1px solid var(--border); font-size:13px; color:var(--fg); flex:none; }
 .bg-msg:empty{ display:none; }
 
@@ -103,7 +99,6 @@
 .bg-group-head .ti{ width:14px; height:14px; color:var(--fg-subtle); flex:none; }
 .bg-group-title{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .bg-group-head .badge{ flex:none; }
-.bg-group-head[hidden]{ display:none; }
 @media (max-width: 600px){ .tool.bg-card .bg-card-ms{ display:none; } }
 
 /* Settings > Extensions: the running tasks per session */

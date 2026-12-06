@@ -23,7 +23,7 @@ const { setApi } = await import("../web/core/api.ts");
 const { stores } = await import("../web/core/store.ts");
 const { domUnmountAll } = await import("../web/core/dom-root.ts");
 await import("../web/features/queue/index.ts");
-const { QueueBar } = await import("../web/features/queue/QueueBar.tsx");
+const { QueueBar, QueueChipsPart } = await import("../web/features/queue/QueueBar.tsx");
 const Q = await import("../web/features/queue/store.ts");
 const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
 const { itemView } = await import("../web/features/transcript/items.tsx");
@@ -52,13 +52,24 @@ function bar() {
 }
 
 describe("the queue bar's row", () => {
-  test("(Stage 9.9c, D466, Q5) only while something is queued: the count and Cancel all; no send-mode buttons (Settings > General's row)", async () => {
+  test("(Stage 9.9c, D466, Q5) only while something is queued: the count and Cancel all; no send-mode buttons (Settings > General's row); (Stage 10.1r, review R100 fix 4) in the composer's glass above the chips, not the bar over the log", async () => {
     act(() => { stores().session.setState({ sid: "s1", busy: true, queuedCount: 0 }); });
     const b = bar();
-    expect([b.q("#queue-row").hidden, b.host.querySelectorAll(".seg, [data-mode]").length, b.host.firstElementChild!.id]).toEqual([true, 0, "held-group"]);
+    const form = document.createElement("form"), chips = document.createElement("div");
+    form.id = "form";
+    chips.id = "queue-chips";
+    chips.className = "q-chips";
+    form.append(chips);
+    document.body.append(form);
+    render(<QueueChipsPart />, { container: chips });
+    await tick();
+    const row = () => document.getElementById("queue-row");
+    expect([row()?.hidden ?? true, b.host.querySelector("#queue-row"), b.host.querySelectorAll(".seg, [data-mode]").length, b.host.firstElementChild!.id]).toEqual([true, null, 0, "held-group"]);
     await act(() => { stores().session.setState({ busy: false, queuedCount: 2 }); });
-    expect([b.q("#queue-row").hidden, b.q("#queue-count").textContent, b.q("#withdraw-all").hidden]).toEqual([false, T("queue.count", { count: 2 }), false]);
-    await act(async () => { fireEvent.click(b.q("#withdraw-all")); });
+    await tick();
+    expect([!!row()?.closest("#form > #queue-chips"), chips.firstElementChild === row(), row()!.hidden, document.getElementById("queue-count")!.textContent, document.getElementById("withdraw-all")!.hidden])
+      .toEqual([true, true, false, T("queue.count", { count: 2 }), false]);
+    await act(async () => { fireEvent.click(document.getElementById("withdraw-all")!); });
     await tick();
     expect([calls, rec.notices]).toEqual([[["DELETE", "/api/sessions/s1/queue", null]], []]);
   });

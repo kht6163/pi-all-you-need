@@ -14,7 +14,6 @@
 .tag-filter-btn[data-state=on]{ color:var(--fg); font-weight:500; }
 .tag-filter-count{ font-size:12px; font-weight:600; }
 .tag-filter{ display:flex; flex-wrap:wrap; gap:4px; padding:var(--s-1) 0; max-height:30vh; overflow-y:auto; }
-.tag-filter[hidden]{ display:none; }
 .tag-pick, .tag-clear{ display:inline-flex; align-items:center; height:26px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .tag-pick:hover, .tag-clear:hover{ background:var(--hover); color:var(--fg); }
 .tag-pick[aria-pressed=true]{ background:var(--active); border-color:var(--border-strong); color:var(--fg); font-weight:600; }

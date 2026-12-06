@@ -1,6 +1,5 @@
 /* "!cmd" (Stage 3.1c, public/app.d/shell.js): the running bar above the composer, the composer's hint, the command card */
 .shell-bar{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; align-items:center; gap:var(--s-2); padding:6px var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); font-size:13px; color:var(--fg-muted); min-width:0; }
-.shell-bar[hidden]{ display:none; }
 .shell-bar .shell-spin{ width:15px; height:15px; color:var(--fg); flex:none; animation:spin 1s linear infinite; }
 .shell-bar-label{ flex:none; }
 .shell-bar-cmd{ font:13px/1.4 var(--font-mono); color:var(--fg); min-width:0; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -8,7 +7,6 @@
 .shell-bar .shell-stop{ flex:none; display:inline-flex; align-items:center; gap:6px; }
 .shell-bar .shell-stop .i{ width:13px; height:13px; }
 .shell-hint{ margin:2px 0 0; font-size:12px; color:var(--fg-muted); }
-.shell-hint[hidden]{ display:none; }
 .tool.shell .shell-bang{ font:600 13px/1 var(--font-mono); color:var(--fg); flex:none; }
 .tool.shell .shell-ms{ font-size:12px; color:var(--fg-subtle); flex:none; }
 .tool.shell .shell-local{ font-family:inherit; }

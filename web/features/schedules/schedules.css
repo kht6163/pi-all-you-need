@@ -59,7 +59,6 @@
 .sch-ed-preview{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .sch-ed-preview.bad{ color:var(--fg-muted); }
 .sch-ed-warn{ margin:0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
-.sch-ed-warn[hidden]{ display:none; }
 .sch-ed-acts{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); }
 .sch-ed-gap{ flex:1; }
 .sch-danger{ border-color:var(--danger); color:var(--danger); }

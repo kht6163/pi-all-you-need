@@ -69,6 +69,12 @@ export default [
       await page.until(`${CHIP("m1")} && ${CHIP("m2")} && document.querySelectorAll("#form #queue-chips .q-chip").length === 2`, "two chips in the composer");
       expect(await page.eval<string[]>(`[...document.querySelectorAll("#queue-chips .q-chip")].map((c) => c.querySelector(".q-mode").textContent + "|" + c.querySelector(".q-text").textContent)`)).toEqual([`${await tr(page, "queue.after")}|m1`, `${await tr(page, "queue.after")}|m2`]);
       expect(await page.eval<number>(`document.querySelectorAll("#col .msg-user.queued").length + [...document.querySelectorAll("#col .msg-user .bubble")].filter((b) => /^m[12]$/.test(b.textContent)).length`)).toBe(0);
+      // (Stage 10.1r, review R100 fix 4) the count and Cancel all are in the composer's glass, over no log words (they were
+      // above it, bare, over the log's last message's actions): the log at its end, its last item ends above them
+      await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = l.scrollHeight; })()`);
+      await page.until(`(() => { const r = document.getElementById("queue-row"), f = document.getElementById("form").getBoundingClientRect(), b = r.getBoundingClientRect();
+        const last = [...document.querySelectorAll("#col > [data-key]")].at(-1).getBoundingClientRect();
+        return !r.hidden && !!r.closest("#form") && b.top >= f.top && b.bottom <= f.bottom && last.bottom <= b.top; })()`, "the queue's row in the composer, under the log's end");
       await page.eval(`${CHIP("m1")}.querySelector(".q-mode").click()`);
       await page.until(`${OPT("m1", "steer")} && document.activeElement === ${OPT("m1", "followUp")}`, "the menu opens on its mode");
       expect(await page.eval<string>(`${CHIP("m1")}.querySelector(".q-mode").getAttribute("aria-expanded")`)).toBe("true");

@@ -20,7 +20,6 @@
 /* ---- design mode's canvas (Stage 4.0b, D189; web/features/design). From 900 px the main column is chat | grip | canvas
    (a grid: the top bar over all three, the chat's parts in the first column); below, the canvas covers the chat. The
    split and a frame's scale are whole percents in data attributes, one rule per step (the app's CSP: no inline style). */
-.dsn[hidden], .dsn-grip[hidden]{ display:none; }
 .dsn-pill{ display:inline-flex; align-items:center; gap:4px; }
 .dsn-pill .i{ width:13px; height:13px; }
 .dsn-pill[aria-pressed=true]{ background:var(--active); color:var(--fg); font-weight:500; }
@@ -35,7 +34,6 @@
 .dsn-tool .st-seg .seg-btn{ padding:4px 10px; }
 .dsn-grow{ flex:1; }
 .dsn-chip{ display:inline-flex; align-items:center; height:26px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); font:12px var(--font-mono); color:var(--fg-muted); white-space:nowrap; }
-.dsn-chip[hidden]{ display:none; }
 .dsn-check[data-status=pass]{ color:var(--success); border-color:var(--success); }
 .dsn-check[data-status=fail]{ color:var(--danger); border-color:var(--danger); }
 .dsn-stage{ position:relative; flex:1; display:grid; grid-template-columns:minmax(0, 1fr) 300px; min-height:0; }
@@ -65,10 +63,8 @@
 .main.dsn-dragging{ cursor:col-resize; user-select:none; }
 .main.dsn-dragging .dsn-frame{ pointer-events:none; }
 .fv-design{ flex:none; white-space:nowrap; }
-.fv-design[hidden]{ display:none; }
 /* the page's note (moved by itself, or the bridge blocked by its own CSP) over the frame */
 .dsn-note{ position:absolute; z-index:1; left:var(--s-3); right:var(--s-3); bottom:var(--s-3); display:flex; align-items:center; gap:var(--s-2); padding:6px 10px; border-radius:var(--r-md); background:var(--surface-2); color:var(--fg-muted); font-size:12px; }
-.dsn-note[hidden]{ display:none; }
 /* the Comments tab (Stage 4.0c) */
 .dsn-comments{ display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-2) var(--s-3) var(--s-3); min-height:0; }
 .dsn-hint{ margin:0; font-size:12px; color:var(--fg-muted); }
@@ -92,12 +88,10 @@
 .dsn-send{ justify-content:center; }
 /* Text mode's bar: the edits waiting, Apply, Discard (Stage 4.0f) */
 .dsn-edits{ flex:none; display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); padding:6px var(--s-3); border-bottom:1px solid var(--border); background:var(--surface-2); font-size:13px; }
-.dsn-edits[hidden]{ display:none; }
 .dsn-edits-n{ font-weight:600; }
 .dsn-edits .dsn-hint{ margin:0; }
 /* the version row, compare and its changes (Stage 4.0d) */
 .dsn-versions{ flex:none; border-top:1px solid var(--border); }
-.dsn-versions[hidden]{ display:none; }
 .dsn-vlist{ display:flex; align-items:center; gap:var(--s-2); padding:var(--s-2) var(--s-3); overflow-x:auto; }
 .dsn-vlist.vertical{ flex-direction:column; align-items:stretch; overflow:visible; padding:var(--s-2) var(--s-3) var(--s-3); }
 .dsn-vlbl{ flex:none; font-size:12px; color:var(--fg-muted); }

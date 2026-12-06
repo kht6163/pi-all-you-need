@@ -2,7 +2,6 @@
    itself when tall, never over the composer), the questions with their answers as buttons and a line for own words, the
    call's card (waiting / the answers), and the list row's "asking" mark. */
 .ask-dock{ max-width:var(--col); margin:0 auto var(--s-2); display:flex; flex-direction:column; gap:var(--s-2); max-height:min(52vh, 560px); overflow-y:auto; overscroll-behavior:contain; }
-.ask-dock[hidden]{ display:none; }
 /* (Stage 9.8e, D462) an action card (sheet s4): a hairline, --r-lg, the head, the questions, the .card-f band at the
    foot with one main button; the question mark is the one amber (--attn: waiting for you) */
 .ask-card{ display:flex; flex-direction:column; gap:var(--s-3); padding:14px 16px 0; border-radius:var(--r-lg); background:var(--surface); box-shadow:inset 0 0 0 1px var(--border); color:var(--fg); overflow:hidden; flex:none; }

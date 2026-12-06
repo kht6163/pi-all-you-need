@@ -9,7 +9,6 @@
 @media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }
 .pip-btn-slot, .pip-host{ display:contents; } /* (Stage 8.3a) the React islands' places: no box of their own */
 .pip-btn{ position:relative; }
-.pip-btn[hidden]{ display:none; }
 .pip-dot{ position:absolute; top:7px; right:7px; width:7px; height:7px; border-radius:50%; background:var(--fg-muted); display:none; }
 .pip-btn[data-state=unread] .pip-dot{ display:block; }
 .pip-btn[data-state=busy] .pip-dot{ display:block; box-shadow:0 0 0 0 var(--fg-subtle); animation:pulse 1.8s var(--ease-out) infinite; }
@@ -128,16 +127,13 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 .pip-form .icon-btn{ flex:none; }
 .pip-send:not(:disabled){ color:var(--fg); }
 .pip-send:disabled{ opacity:.5; }
-.pip-form .icon-btn[hidden]{ display:none; }
 /* images for PiP (Stage 3.5f, web/features/pip): the composer's chips (.attachments, .att-chip) above PiP's box, wrapping
    inside the panel (no sideways scroll at 390px); thumbnails under a bubble; an image's drag over the panel marks it */
 .pip-atts{ flex:none; margin:0; padding:var(--s-2) var(--s-2) 0; max-height:132px; overflow-y:auto; border-top:1px solid var(--border); }
-.pip-atts[hidden]{ display:none; }
 .pip-atts:not([hidden]) + .pip-form{ border-top:none; }
 /* (Stage 5.0u; 5.6n, D296) PiP's quotes over the chips and the box: the composer's strips (web/features/quote-reply/quote-reply.css .qr-strip,
    .qr-from "#12 “title”" over each session's run, .qr-clear), stacked, scrolling past a few */
 .pip-quote{ flex:none; display:flex; flex-direction:column; gap:4px; margin:var(--s-2) var(--s-2) 0; min-width:0; }
-.pip-quote[hidden]{ display:none; }
 .pip-quotes{ display:flex; flex-direction:column; gap:4px; min-width:0; max-height:min(176px, 30vh); overflow-y:auto; }
 .pip .att-chip{ max-width:100%; min-width:0; }
 .pip-thumbs{ display:flex; flex-wrap:wrap; justify-content:flex-end; gap:var(--s-1); max-width:88%; }
@@ -184,7 +180,6 @@ body.pip-dragging:is([data-pip-drag=ne], [data-pip-drag=sw]){ cursor:nesw-resize
 /* PiP's context (Stage 3.4p, web/features/pip): the meter at the foot's right end is its compact button (the percentage
    coloured by the main meter's levels); a compaction's outcome is a muted line where errors show */
 .pip-meter{ display:inline-flex; align-items:center; gap:4px; flex:none; margin-left:auto; height:24px; padding:0 var(--s-2); border-radius:var(--r-full); color:var(--fg-muted); font-size:12px; font-variant-numeric:tabular-nums; }
-.pip-meter[hidden], .pip-meter-pct[hidden]{ display:none; }
 .pip-meter:hover{ background:var(--hover); color:var(--fg); }
 .pip-meter:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .pip-meter .i{ width:12px; height:12px; flex:none; }

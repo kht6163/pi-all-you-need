@@ -6,7 +6,6 @@
 .earlier-btn:hover:not(:disabled){ background:var(--hover); color:var(--fg); }
 .earlier-btn:disabled{ opacity:.6; cursor:default; }
 .earlier-btn .i{ width:14px; height:14px; }
-.forked[hidden]{ display:none; }
 .forked{ gap:0; }
 .forked-line{ align-self:center; display:inline-flex; align-items:center; gap:6px; max-width:100%; font-size:13px; color:var(--fg-muted); }
 .forked-line .i{ width:14px; height:14px; flex:none; }
@@ -125,7 +124,6 @@
 .tool-body > .codeblock.script + .calls{ border-top:1px solid var(--border); }
 .tool-body > .codeblock.script ~ .term{ border-top:1px solid var(--border); }
 .calls{ list-style:none; margin:0; padding:var(--s-1) 0; }
-.calls[hidden]{ display:none; }
 .call{ margin:0 var(--s-3); padding-left:var(--s-2); border-left:2px solid var(--border); min-width:0; }
 .call-row{ display:flex; align-items:center; gap:var(--s-2); min-height:30px; font-size:13px; min-width:0; }
 .call .cst, .call .cti{ width:14px; height:14px; flex:none; }
@@ -170,7 +168,6 @@
 /* the run's newest answer's speed (Stage 2.5o): after the elapsed time, same quiet mono */
 .thinking .live-speed{ color:var(--fg-subtle); font:12px var(--font-mono); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .thinking .live-time:not([hidden]) + .live-speed:not([hidden])::before, .thinking .live-wait:not([hidden]) + .live-time[hidden] + .live-speed:not([hidden])::before{ content:"· "; }
-.thinking [hidden]{ display:none; }
 @media (max-width: 899px){
   .bubble{ max-width:88%; }
   .attach-row{ max-width:88%; }

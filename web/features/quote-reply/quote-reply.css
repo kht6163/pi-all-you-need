@@ -8,7 +8,6 @@
 .qr-offers:has(> .qr-offer[hidden]:first-child){ display:none; }
 /* (Stage 5.0t) the strips stacked, scrolling past a few; "Remove all" under them from two on */
 .qr-strips{ display:flex; flex-direction:column; gap:4px; width:100%; min-width:0; max-height:min(176px, 30vh); overflow-y:auto; }
-.qr-strips[hidden], .qr-clear[hidden]{ display:none; }
 .qr-clear{ align-self:flex-end; min-height:24px; padding:2px 8px; border:0; border-radius:var(--r-sm); background:none; color:var(--fg-muted); font-size:12px; }
 .qr-clear:hover:not(:disabled){ color:var(--fg); background:var(--hover); }
 .qr-clear:disabled, .qr-remove:disabled, .qr-act:disabled{ opacity:.5; }
@@ -17,7 +16,6 @@
 .qr-acts:not(:has(> :not([hidden]))){ display:none; }
 .qr-act{ min-height:24px; padding:2px 8px; border:1px solid var(--border); border-radius:var(--r-sm); background:none; color:var(--fg-muted); font-size:12px; }
 .qr-act:hover:not(:disabled){ color:var(--fg); background:var(--hover); }
-.qr-act[hidden]{ display:none; }
 /* (Stage 5.6n) PiP's quotes: where a run of them comes from ("#12 “title”"), over its strips */
 .qr-from{ flex:none; margin-top:2px; font-size:12px; color:var(--fg); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
 .qr-offer{ display:inline-flex; align-items:center; gap:6px; min-height:28px; padding:4px 12px; border:1px solid var(--border-strong); border-radius:var(--r-full); background:var(--surface-2); color:var(--fg); font-size:12.5px; }

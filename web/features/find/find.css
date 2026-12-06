@@ -10,7 +10,6 @@
 .find-count{ flex:none; font-size:12px; color:var(--fg-muted); white-space:nowrap; font-variant-numeric:tabular-nums; }
 .find-bar .icon-btn[disabled]{ opacity:.4; pointer-events:none; }
 .find-snip{ max-width:var(--col); margin:2px auto 0; font-size:12px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.find-snip[hidden]{ display:none; }
 .find-who{ font-weight:600; color:var(--fg); margin-right:var(--s-1); }
 .find-snip mark{ background:var(--find-bg); color:inherit; text-decoration:underline 1px; text-underline-offset:3px; border-radius:2px; }
 .find-error{ color:var(--danger); }

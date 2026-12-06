@@ -4,13 +4,11 @@
 .meter{ display:inline-flex; align-items:center; gap:var(--s-2); font:12px/1 var(--font-mono); color:var(--fg-muted); white-space:nowrap; flex:none; padding:4px 6px; margin:0 -6px; border-radius:var(--r-sm); cursor:pointer; }
 .meter[hidden]{ display:none; }
 .meter:hover, .meter:focus-visible{ background:var(--hover); color:var(--fg); }
-.meter[aria-expanded=true]{ background:var(--active); color:var(--fg); } /* (Stage 9.9a) the overview it opened shows (mock d5) */
 .meter-ctx{ display:inline-flex; align-items:center; gap:6px; }
 .meter-ring{ width:14px; height:14px; flex:none; display:block; }
 .meter-track{ fill:none; stroke:var(--border-strong); stroke-width:2.5; }
 .meter-fill{ fill:none; stroke:var(--fg-muted); stroke-width:2.5; transition:stroke-dasharray var(--dur-fast) var(--ease-out); }
 .meter-word{ font-family:var(--font-sans); color:var(--fg-muted); }
-.meter-word[hidden]{ display:none; }
 .meter[data-level=warn] .meter-fill{ stroke:var(--fg); }
 .meter[data-level=warn] .meter-pct{ color:var(--fg); }
 .meter[data-level=high] .meter-fill{ stroke:var(--danger); }
@@ -23,7 +21,6 @@
 /* the session's context dialog (#ctx-dialog): #confirm's modal with a text field and a neutral top border */
 .cx-panel{ width:min(560px, 100%); border-top-color:var(--border-strong); }
 .cx-label{ font-size:13px; font-weight:600; color:var(--fg); }
-.cx-label[hidden], .cx-text[hidden], .cx-foot[hidden]{ display:none; }
 .cx-text{ width:100%; min-height:120px; max-height:50vh; resize:vertical; padding:var(--s-2) var(--s-3); border:1px solid var(--border-strong); border-radius:var(--r-md); background:var(--surface); color:var(--fg); font:14px/1.5 var(--font-mono); }
 .cx-text:focus-visible{ outline:2px solid var(--ring); outline-offset:1px; }
 .cx-opt{ display:flex; align-items:center; gap:var(--s-2); font-size:13px; color:var(--fg); cursor:pointer; }
@@ -35,11 +32,10 @@
 /* (the "done when" goal's header part is the work chip's since Stage 5.6i: web/features/progress/progress.css) */
 /* a list the #ctx-dialog's opener gives (Stage 2.5k; the scheduled messages had it until Stage 5.0m: web/features/schedules/schedules.css) */
 .cx-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); max-height:40vh; overflow-y:auto; }
-.cx-list[hidden]{ display:none; }
 .cx-list li{ display:flex; align-items:flex-start; gap:var(--s-2); padding:var(--s-2) var(--s-3); border:1px solid var(--border); border-radius:var(--r-md); background:var(--surface); }
 /* ---- context panel (Stage 3.9i, D171; web/features/ctx, Stage 8.7e): the top-bar meter's detail. A popover under the top bar
    from 900 px; below (the header wraps) a bottom sheet over a scrim. The bars are SVG rects coloured by class. */
-.meter[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); }
+.meter[aria-expanded=true]{ background:var(--surface-2); color:var(--fg); } /* (and the overview it opened, Stage 9.9a; one rule since 10.1r) */
 .cxp-wrap[hidden]{ display:none; }
 .cxp-scrim{ display:none; }
 .cxp{ position:fixed; z-index:45; top:calc(var(--top-h) + 6px); right:var(--s-4); width:440px; max-width:calc(100vw - 2 * var(--s-4)); max-height:min(680px, calc(100dvh - var(--top-h) - 24px));
@@ -105,7 +101,6 @@ button.cxp-row:focus-visible{ box-shadow:0 0 0 2px var(--ring); }
 .cxp-grid span{ color:var(--fg-muted); }
 .cxp-grid b{ font:500 13px var(--font-mono); font-variant-numeric:tabular-nums; }
 .cxp-hint{ margin:var(--s-1) 0 0; font-size:12px; color:var(--fg-subtle); }
-.cxp-usage[hidden]{ display:none; }
 
 .cxp-foot{ display:flex; flex-wrap:wrap; gap:var(--s-2); padding:var(--s-3) var(--s-4); border-top:1px solid var(--border); }
 .cxp-foot .btn{ white-space:nowrap; }

@@ -194,10 +194,10 @@ export function showBoardView(on: boolean): void {
   if (bvStore.getState().on === on) return;
   // (Stage 10.1r, review R100 fix 2) the board needs the main place's whole width: a right panel open (the open
   // session's overview or Changes) closes, the focus staying where it is (the Board tab), not going back to the panel's opener
-  if (on && asideOpen() !== null) {
-    const at = document.activeElement;
+  if (on && asideOpen()) {
+    const at = document.activeElement as HTMLElement | null;
     closeAside();
-    if (at instanceof HTMLElement && at.isConnected && document.activeElement !== at) at.focus({ preventScroll: true });
+    at?.focus({ preventScroll: true });
   }
   bvStore.setState({ on });
 }

@@ -10,14 +10,12 @@
 .peek-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .peek-state{ flex:none; font-size:12px; color:var(--fg-muted); white-space:nowrap; }
 .peek-state[data-busy]{ color:var(--fg); }
-.peek-state[hidden]{ display:none; }
 .peek-go{ flex:none; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; text-decoration:none; }
 .peek-go .i{ width:14px; height:14px; }
 .peek-close{ flex:none; }
 .peek-log{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) var(--s-4); font-size:14px; }
 .peek-log:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .peek-line{ flex:none; margin:0; padding:6px var(--s-4); border-top:1px solid var(--border); font-size:13px; color:var(--danger); }
-.peek-line[hidden]{ display:none; }
 .peek-form{ flex:none; display:flex; align-items:flex-end; gap:var(--s-2); padding:var(--s-2) var(--s-3) var(--s-3) var(--s-4); border-top:1px solid var(--border); }
 .peek-text{ flex:1; min-width:0; min-height:44px; max-height:min(160px, 24dvh); resize:none; padding:8px 10px; border:1px solid var(--border); border-radius:var(--r-lg); background:var(--surface); color:var(--fg); font:15px/1.45 var(--font-sans); }
 .peek-text:focus{ outline:2px solid var(--ring); outline-offset:-1px; border-color:transparent; }

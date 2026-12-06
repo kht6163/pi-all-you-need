@@ -7,7 +7,6 @@
 .bp-title .i{ width:16px; height:16px; color:var(--fg-muted); flex:none; }
 .bp-close{ flex:none; }
 .bp-warn{ display:flex; flex-direction:column; gap:4px; padding:var(--s-2) var(--s-4); border-bottom:1px solid var(--border); font-size:12px; color:var(--fg-muted); }
-.bp-warn[hidden]{ display:none; }
 .bp-warn p{ margin:0; overflow-wrap:anywhere; }
 .bp-warn .bp-shared, .bp-warn .bp-dirty, .bp-warn .bp-busy{ color:var(--fg-muted); }
 .bp-name{ font-family:var(--font-mono); }
@@ -18,5 +17,4 @@
 .bp-opt.bp-create .ln-label{ color:var(--fg); }
 .bp-list[aria-busy=true]{ opacity:.6; pointer-events:none; }
 .bp-msg{ margin:0; padding:var(--s-2) var(--s-4); border-top:1px solid var(--border); font-size:13px; color:var(--danger); overflow-wrap:anywhere; }
-.bp-msg[hidden]{ display:none; }
 @media (max-width: 599px){ .bp-head{ padding-left:var(--s-3); } .bp-warn, .bp-msg{ padding-left:var(--s-3); padding-right:var(--s-3); } }

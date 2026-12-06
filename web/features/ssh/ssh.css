@@ -57,7 +57,6 @@
 .ssh-grid > .ssh-field:first-child{ grid-column:1 / -1; }
 .ssh-adv{ align-self:flex-start; }
 .ssh-aliases{ display:flex; flex-wrap:wrap; gap:6px; margin-top:-6px; }
-.ssh-aliases[hidden]{ display:none; }
 .ssh-alias{ font:500 12px var(--font-mono); overflow-wrap:anywhere; }
 
 /* the dialogs in #confirm (confirmDanger): the resolve summary and the host keys as label / value rows in two columns */
@@ -84,7 +83,6 @@
 .proj-remote, .sp-remote{ flex:none; width:13px; height:13px; color:var(--fg-muted); }
 .sp-remote{ margin-right:4px; vertical-align:-2px; }
 .ssh-proj-note{ display:flex; align-items:center; gap:6px; flex-wrap:wrap; margin:0; }
-.ssh-proj-note[hidden]{ display:none; }
 .ssh-proj-note .i{ width:14px; height:14px; flex:none; }
 
 /* phones (390px): one column, the buttons wrap under the text, 44px touch targets */
