@@ -16,8 +16,14 @@
 // tests/fixtures/fake-agy) with its models, a mode picked saved at once, Approve, the worker's Install showing its hook
 // commands first, Remove; then a run's card on the antigravity call's tool card (a card for each run, on by default):
 // Allow starts it. Everything goes back to its default (also when the step fails).
+// Stage 9.9x: the sheet's buttons are pressed once enabled (press). An action (Approve, Install, Remove) shows its
+// answer at once but keeps the sheet busy, every button disabled, until the view and the spec are read again
+// (set-store.ts workerAct, approve); the step clicked Remove as soon as "installed" showed, and a click on a disabled
+// button does nothing: under load the two GETs outlasted the round trip and the step waited 8 s for "removed" (9.8c,
+// 9.8d, 9.9b at load 15-33; forced: 2 of 6 runs pinned to two CPUs with four busy loops, Remove disabled at the click
+// in both). The step holds Install's GET /spec back (holdRequests) so that window is always there.
 import { expect } from "bun:test";
-import type { Page } from "../helpers/browser.ts";
+import { holdRequests, type Page } from "../helpers/browser.ts";
 import { agyEnv } from "../helpers/agy.ts";
 import { freshSession, layers, postFromPage, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
@@ -126,6 +132,11 @@ export default [
       const sid = await freshSession(ctx);
       const view = () => page.eval<any>(`fetch("/api/antigravity").then((r) => r.json())`);
       const sheet = `document.getElementById("agy-set")`;
+      const btn = (cls: string) => `document.querySelector("#agy-set .${cls}")`;
+      const press = async (cls: string) => {
+        await page.until(`${btn(cls)} && !${btn(cls)}.disabled`, `${cls} enabled`);
+        await page.eval(`${btn(cls)}.click()`);
+      };
       expect(await postFromPage(page, "/api/extensions", { id: "antigravity", on: true })).toBe(200);
       try {
         await page.eval(`__piayn.openSettings("extensions")`);
@@ -140,15 +151,23 @@ export default [
         await page.until(`document.querySelector("#agy-set .agy-set-argv").textContent.includes("accept-edits")`, "the spec read again");
         expect((await view()).settings.mode).toBe("accept-edits");
         // Approve: the spec shown
-        await page.eval(`document.querySelector("#agy-set .agy-set-approve").click()`);
+        await press("agy-set-approve");
         await page.until(`document.querySelector("#agy-set .agy-set-spec").dataset.approval === "approved"`, "approved");
         expect((await view()).approval).toBe("approved");
         // the worker: Install shows what it writes first; then Remove
-        await page.eval(`document.querySelector("#agy-set .agy-set-install").click()`);
+        await press("agy-set-install");
         await page.until(`document.querySelectorAll("#agy-set .agy-set-confirm .agy-set-hooks li").length === 3`, "the confirm window with its hook commands");
-        await page.eval(`document.querySelector("#agy-set .agy-set-install-ok").click()`);
-        await page.until(`document.querySelector("#agy-set .agy-set-worker").dataset.state === "installed"`, "installed");
-        await page.eval(`document.querySelector("#agy-set .agy-set-remove").click()`);
+        // (Install's GET /spec held back: "installed" shows while the sheet is still busy, Remove disabled)
+        const hold = await holdRequests(page, "*/api/antigravity/spec*");
+        try {
+          await press("agy-set-install-ok");
+          await page.until(`document.querySelector("#agy-set .agy-set-worker").dataset.state === "installed"`, "installed");
+          await hold.paused();
+          expect(await page.eval<boolean>(`${btn("agy-set-remove")}.disabled`)).toBe(true);
+          const removing = press("agy-set-remove");
+          await hold.release();
+          await removing;
+        } finally { await hold.release(); }
         await page.until(`document.querySelector("#agy-set .agy-set-worker").dataset.state === "none"`, "removed");
         await page.key("Escape", "Escape", 27);
         await page.until(`${sheet}.hidden`, "the sheet closed");
