@@ -326,7 +326,10 @@ describe("Stage 8.8w (D432): a feature's lazy stylesheet", () => {
       expect([f, (await serve(new Request(`http://x/assets/web/${n}`), `/assets/web/${n}`)!.text()).length > 0]).toEqual([f, true]);
     }
     // pane and sheet-body classes the first screen never draws
-    for (const c of ["smc-add-btn", "sme-list"]) expect([c, new RegExp(`\\.${c}(?![\\w-])`).test(first)]).toEqual([c, false]);
+    // (Stage 10.0z) and the design canvas's and its System view's: each its own lazy chunk with its stylesheet (the
+    // canvas's chunk holds the design feature's code only — the System view is not in it)
+    for (const c of ["smc-add-btn", "sme-list", "dsn-top", "dsn-board", "dsn-cmp", "dss-badge", "dss-rs-list", "dss-sample"]) expect([c, new RegExp(`\\.${c}(?![\\w-])`).test(first)]).toEqual([c, false]);
+    for (const f of ["design", "design-system"]) expect([f, b.css.features[f]]).toEqual([f, expect.stringMatching(new RegExp(`^css-${f}-[0-9a-z]+\\.css$`))]);
     const page = await serve(new Request("http://x/"), "/")!.text();
     expect([...page.matchAll(/rel="stylesheet"/g)].length).toBe(1); // (the page links the first one only)
   });

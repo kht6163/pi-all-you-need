@@ -5,6 +5,9 @@
 // restyles another's part does so with a longer selector (".st-seg .seg-btn"), not a second ".seg-btn" rule that wins
 // by its file's place in the order; (2) shell.css's rules are the frame's: the first class each one names (its owner)
 // is in FRAME_CLASSES, or one of the few rules kept there for their place in the cascade (CASCADE_KEPT).
+// (Stage 10.0z) (3) every class and id a stylesheet's selector names is named by code: a word of web/'s TS / TSX / HTML,
+// public/'s page and scripts or a test, or one such a word ending in "-" begins (`x-${state}`) — a rule no markup can
+// meet is bytes on the first screen (UNUSED_KEPT: the few known ones).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -20,6 +23,10 @@ const FRAME_CLASSES = new Set(["app", "brand", "col", "composer", "composer-wrap
  * ".tool-group-earlier" before the phone's ".link-btn" (padding: the button is both).
  */
 const CASCADE_KEPT = new Set(["earlier", "forked", "tool-group-earlier"]);
+/**
+ * (Stage 10.0z) Names no code here writes that keep their rules: "katex-display" (KaTeX's own markup, web/features/rich).
+ */
+const UNUSED_KEPT = new Set(["katex-display"]);
 
 const rel = (f: string) => f.slice(ROOT.length + 1);
 const sources = cssFiles(ROOT).map((s) => ({ file: rel(s.file), parts: cssParts(readFileSync(s.file, "utf8")) }));
@@ -62,5 +69,24 @@ describe("stylesheet owners (Stage 9.8b, D457)", () => {
     // (the frame's own rules are there: the list is not stale)
     expect([...FRAME_CLASSES].filter((c) => !owners.has(c)).sort()).toEqual([]);
     expect(readFileSync(join(ROOT, "web/styles/shell.css"), "utf8").length).toBeLessThan(20_000);
+  });
+
+  test("(Stage 10.0z) every class and id a stylesheet names is used: web/'s code, the page, a test (UNUSED_KEPT aside)", () => {
+    const self = "tests/web-css-owners.test.ts";
+    const code = ["web/**/*.{ts,tsx,html}", "public/**/*.{html,js}", "tests/**/*.{ts,tsx}"].flatMap((g) => [...new Bun.Glob(g).scanSync({ cwd: ROOT, onlyFiles: true })]).filter((f) => f !== self);
+    expect(code.length).toBeGreaterThan(500);
+    const words = new Set(code.flatMap((f) => readFileSync(join(ROOT, f), "utf8").split(/[^\w-]+/)).filter(Boolean));
+    const prefixes = [...words].filter((w) => w.length >= 3 && /^[A-Za-z][\w-]*-$/.test(w));
+    const unused: string[] = [];
+    for (const s of sources) for (const r of rules(s.parts)) {
+      for (const m of r.sel.replace(/\[[^\]]*\]/g, "").matchAll(/[.#](-?[A-Za-z_][\w-]*)/g)) {
+        const n = m[1]!;
+        if (!words.has(n) && !UNUSED_KEPT.has(n) && !prefixes.some((p) => n.startsWith(p))) unused.push(`${s.file}: ${m[0]}`);
+      }
+    }
+    expect([...new Set(unused)]).toEqual([]);
+    // (the kept ones are still in a stylesheet and still unused: the list is not stale)
+    const named = new Set(sources.flatMap((s) => rules(s.parts).flatMap((r) => [...r.sel.matchAll(/\.(-?[A-Za-z_][\w-]*)/g)].map((m) => m[1]!))));
+    expect([...UNUSED_KEPT].filter((n) => !named.has(n) || words.has(n))).toEqual([]);
   });
 });

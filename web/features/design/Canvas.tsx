@@ -13,18 +13,21 @@
 // it; compare: each cell's version under `cmp/…`), and the board's children before it (the label, the note) have fixed
 // keys, so drawing again never moves or remakes the frame (a moved <iframe> loads again); only its size attributes
 // change. The System view (web/features/design-system's View) takes the board's place.
-import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon, UiSeg } from "../../ui/controls.tsx";
-import SystemView from "../design-system/View.tsx";
-import { dssClear, dssOptions } from "../design-system/store.ts";
+import { dssClear, dssOptions, systemView } from "../design-system/store.ts";
 import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { click, current, focusNext, frameLoad, gripDown, gripKey, modesOf, pick, rowsOf, sandboxOf, sentBefore, setMode, sizeKey, syncPins } from "./actions.ts";
 import { cv, dz, isMobile, look, memOf, read, render, write, type Canvas as Cv } from "./store.ts";
 import { formatBytes } from "../../lib/core-errors.ts";
 import { designCheck, designFit, designNewest, designOptions, designOrigin, designPageUrl, designSizeChoice, designSizeKeys, designTargetLabel, designTime, designVersionLine } from "../../lib/design.ts";
 import { DESIGN_SYSTEM_ROW } from "../../lib/design-system.ts";
+
+// (Stage 10.0z) the System view's chunk and stylesheet: started as the canvas loads, drawn in a Suspense
+const SystemView = lazy(systemView);
+void systemView();
 
 /** A button of the canvas: its icon, text, data-act and label (data-cid / data-n for a row's). */
 function Btn({ cls, icon, text, act, label, cid, n, disabled, pressed, expanded }: { cls: string; icon?: string; text?: string; act: string; label?: string; cid?: string; n?: number; disabled?: boolean; pressed?: boolean; expanded?: boolean }) {
@@ -172,7 +175,7 @@ function Board({ c, d, v, size, sysOn, switchOn, fit, boardRef }: { c: Cv; d: an
   let kids: ReactNode;
   if (sysOn) {
     c.frameKey = "";
-    kids = <SystemView key="sys" sid={c.sid} on={switchOn} />;
+    kids = <Suspense key="sys" fallback={null}><SystemView sid={c.sid} on={switchOn} /></Suspense>;
   } else if (d && v && c.compare) {
     // two versions side by side (a phone: one over the other, Q8); no bridge in them
     const key = `cmp/${c.sid}/${d.id}/${c.compare.a}/${c.compare.b}`;

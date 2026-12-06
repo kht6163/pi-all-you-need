@@ -7,6 +7,8 @@
 // the picker's rows, the sheet's clearing.
 // (Stage 9.1g, D442) No request here: dssLoad is ./actions.ts's (the canvas's actions, a lazy chunk, read it with the list).
 import { createStore } from "zustand/vanilla";
+import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 import { designOptions } from "../../lib/design-first.ts";
 import { designSystemOption, designSystemSheet } from "../../lib/design-system-first.ts";
 
@@ -34,6 +36,12 @@ export function memOf(sid: string): Mem {
 }
 /** The view draws again (an edit or the memory changed in place). */
 export const bump = (): void => dss.setState((s) => ({ tick: s.tick + 1 }));
+/**
+ * (Stage 10.0z) The System view (./View.tsx, a lazy chunk of its own with its stylesheet): the canvas (a lazy chunk
+ * too) draws it in a Suspense and starts it as it loads. Here, in the first chunk, so the canvas's chunk holds the
+ * design feature's code only and its rules leave the first stylesheet (src/web-build.ts seenBy), as this view's do.
+ */
+export const systemView = () => chunk(withCss("design-system", import("./View.tsx")));
 /** (Stage 8.3l) The canvas's draw and close (web/features/design/index.ts sets them; a test its own). */
 export const canvas = { render: (): void => {}, close: (_refocus: boolean): void => {} };
 
