@@ -39,7 +39,7 @@
  * Nothing here imports src/server.ts, src/agent.ts or the store's writers.
  */
 import { randomBytes } from "node:crypto";
-import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
@@ -147,9 +147,21 @@ export const unpinnedRunner = (s: McpServer): string | undefined => {
   const st = s.stdio!;
   return st.launch.kind === "npm" ? st.resolved.npx : st.launch.kind === "pypi" ? st.resolved.uvx : undefined;
 };
+/**
+ * (Stage 10.4u, SR4 S3) The files an unpinned server's approval pins, as an SSH host's (remote-env.ts remotePinPaths):
+ * npx and node (npm's npx-cli.js runs by it), uvx and the uv beside it (what uvx runs) — their approved realpaths.
+ */
+export const unpinnedPinPaths = (s: McpServer): string[] => {
+  const st = s.stdio!;
+  const r = st.launch.kind === "npm" ? [st.resolved.npx, st.resolved.node] : st.launch.kind === "pypi" ? [st.resolved.uvx, st.resolved.uv] : [];
+  return r.filter((p): p is string => !!p);
+};
 /** Whether install.json is an unpinned server's runner pin for its current approval (seq and approval hash). */
 const unpinnedKeyed = (s: McpServer, rec: Record<string, any> | undefined): boolean =>
   !!rec && rec.unpinned === true && rec.kind === s.stdio?.launch.kind && rec.seq === s.install.seq && typeof rec.approval === "string" && rec.approval === s.approval?.hash && Array.isArray(rec.files);
+/** (SR4 S3) Whether the record pins every file unpinnedPinPaths names (10.4c's pinned npx / uvx alone: not, a pin_changed to trust). */
+const unpinnedCovers = (s: McpServer, rec: Record<string, any>): boolean =>
+  unpinnedPinPaths(s).every((p) => rec.files.some((f: any) => f && f.asWritten === p));
 /**
  * The runner pin of an npm / PyPI server without an exact version (as the command kind's, src/mcp/host.ts commandPin):
  * with no record for the current approval and the server approved, npx / uvx (its realpath, sha256 and identity) is
@@ -160,6 +172,7 @@ const unpinnedKeyed = (s: McpServer, rec: Record<string, any> | undefined): bool
 export function unpinnedPin(s: McpServer, mp: McpPaths, now = Date.now()): "pin_changed" | null {
   const rec = readInstall(mp, s.id);
   if (unpinnedKeyed(s, rec)) {
+    if (!unpinnedCovers(s, rec!)) return "pin_changed";
     const checked = checkPinnedFiles(rec!.files);
     if (checked === "pin_changed") return checked;
     if (checked.moved) { try { writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(rec, null, 2)}\n`); } catch {} }
@@ -167,11 +180,14 @@ export function unpinnedPin(s: McpServer, mp: McpPaths, now = Date.now()): "pin_
   }
   const runner = unpinnedRunner(s);
   if (!isApproved(s) || !runner) return null;
-  let real = "";
-  try { real = realpathSync(runner); } catch {}
-  const identity = real ? fileIdentity(real) : null;
-  if (!identity) return null;
-  const files: PinnedFile[] = [{ asWritten: runner, path: real, identity, sha256: fileSha(real) }];
+  const files: PinnedFile[] = [];
+  for (const p of unpinnedPinPaths(s)) {
+    let real = "";
+    try { real = realpathSync(p); } catch {}
+    const identity = real ? fileIdentity(real) : null;
+    if (!identity) return null; // (not there: nothing pinned; the start answers mcp_runtime_missing)
+    files.push({ asWritten: p, path: real, identity, sha256: fileSha(real) });
+  }
   ownDir(mp.pkgs); ownDir(join(mp.pkgs, s.id));
   writeFileAtomic(installFile(mp, s.id), `${JSON.stringify({ seq: s.install.seq, approval: s.approval!.hash, kind: s.stdio!.launch.kind, unpinned: true, files, at: now }, null, 2)}\n`);
   return null;
@@ -186,7 +202,8 @@ function unpinnedArgv(s: McpServer, mp: McpPaths, args: string[]): PackageLaunch
   const runtime = l.kind === "npm" ? "npx" : "uvx";
   const runner = unpinnedRunner(s);
   if (!runner || !executable(runner)) throw refuse("mcp_runtime_missing", `${runtime} is not there`, { runtime });
-  if (!unpinnedKeyed(s, readInstall(mp, s.id))) throw refuse("mcp_pin_changed", "the program to run is not the approved file");
+  const rec = readInstall(mp, s.id);
+  if (!unpinnedKeyed(s, rec) || !unpinnedCovers(s, rec!)) throw refuse("mcp_pin_changed", "the program to run is not the approved file");
   const pkgBin = [dirname(runner)];
   if (l.kind === "npm") {
     let pre = [runner];
@@ -439,6 +456,39 @@ export function pruneInstalls(mp: McpPaths, id: string, keep: readonly string[] 
     if (!INSTALL_DIR.test(n) || p === cur || keep.includes(p)) continue;
     try { if (statSync(p).isDirectory()) rmSync(p, { recursive: true, force: true }); } catch {}
   }
+}
+
+/** npx's folders in npm's cache: npm's hash of the packages (16 hex today; the SSH helper's NPX_HASH). */
+const NPX_HASH = /^[0-9a-f]{8,64}$/;
+/**
+ * (Stage 10.4u, SR4 O5) npx's folders (mcp/cache/npm/_npx/<hash>) no server here runs any more, removed — as an SSH
+ * host's tidy does (D406, src/ssh/remote-mcp.ts mcpTidy): one whose recorded packages (its package.json `_npx.packages`)
+ * are none of `used` (the npm specs of this computer's servers); one with no readable record is kept (npx may be
+ * writing it), a link is never followed (one goes as a link). The caller keeps everything while a command server is
+ * there (it may run npx itself) or a run of an older config is up. Answers how many went.
+ */
+export function pruneNpx(mp: McpPaths, used: readonly string[]): number {
+  const npx = join(mp.npmCache, "_npx");
+  try { if (!lstatSync(mp.npmCache).isDirectory() || !lstatSync(npx).isDirectory()) return 0; } catch { return 0; }
+  const keep = new Set(used);
+  let names: string[] = [];
+  try { names = readdirSync(npx); } catch { return 0; }
+  let n = 0;
+  for (const name of names) {
+    if (!NPX_HASH.test(name)) continue;
+    const d = join(npx, name);
+    let pkgs: unknown;
+    try {
+      if (!lstatSync(d).isDirectory()) continue;
+      const f = join(d, "package.json");
+      const st = lstatSync(f);
+      if (!st.isFile() || st.size > 256 * 1024) continue;
+      pkgs = JSON.parse(readFileSync(f, "utf8"))?._npx?.packages;
+    } catch { continue; }
+    if (!Array.isArray(pkgs) || !pkgs.length || !pkgs.every((x) => typeof x === "string") || pkgs.some((x) => keep.has(x))) continue;
+    try { rmSync(d, { recursive: true, force: true }); n++; } catch {}
+  }
+  return n;
 }
 
 /**

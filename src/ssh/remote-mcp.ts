@@ -40,7 +40,7 @@ import {
   unlinkSync, writeFileSync, type BigIntStats,
 } from "node:fs";
 import { isIP } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { CONTAINER_LABEL, CONTAINER_SCOPE_LABEL, containerName, containerNameRe, containerTagOk, containerTail, dockerTrouble } from "../docker-names.ts";
 import { userInfo } from "node:os";
 import { absoluteWin32Path, absoluteWin32PathEntries, ownCommandEnv, winProgramName } from "../search-path.ts";
@@ -799,7 +799,9 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
 
   let cwd: string;
   try {
-    if (p.cwd.kind === "neutral") cwd = ownDirs(home, p.serverId, [["mcp", "cwd", p.cwd.id]])[0]!;
+    // (Stage 10.4u, SR4 S2) with an empty node_modules of its own: npm's local prefix (whose .npmrc it reads) stops there,
+    // never climbing to ~ (this computer's src/mcp/host.ts neutralCwd)
+    if (p.cwd.kind === "neutral") cwd = dirname(ownDirs(home, p.serverId, [["mcp", "cwd", p.cwd.id, "node_modules"]])[0]!);
     else {
       const state = rootState(p.cwd.root, flavor);
       if (state !== "ok") return refuseEarly(state, `the project folder is ${state === "project_missing" ? "gone" : "not the one that was added"}`);

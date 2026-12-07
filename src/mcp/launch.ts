@@ -20,7 +20,7 @@
  * spec at every start. A version that is no such word is refused (mcp_bad_command).
  */
 import {
-  NPM_EXACT, NPM_LOOSE, NPM_NAME, PEP440_EXACT, PYPI_LOOSE, PYPI_NAME, PYPI_WITH, DOCKER_BOOL_FLAGS, DOCKER_DIGEST, DOCKER_IMAGE, DOCKER_TAG, DOCKER_VALUE_FLAGS, refuse,
+  NPM_EXACT, NPM_FILE_LIKE, NPM_NAME, npmVersionOk, PEP440_EXACT, PYPI_NAME, pypiVersionOk, PYPI_WITH, DOCKER_BOOL_FLAGS, DOCKER_DIGEST, DOCKER_IMAGE, DOCKER_TAG, DOCKER_VALUE_FLAGS, refuse,
 } from "./config.ts";
 import { MCP_PROJECT_PLACEHOLDER, type LaunchSpec } from "./types.ts";
 
@@ -83,8 +83,9 @@ function npmSpec(spec: string): { name: string; version: string; needed: boolean
   const name = at > 0 ? spec.slice(0, at) : spec;
   const ver = at > 0 ? spec.slice(at + 1) : "";
   if (!NPM_NAME.test(name)) throw refuse("mcp_unpinnable", "not an npm package name (a GitHub user/repo or a path cannot be pinned)");
-  if (ver && SPEC_UNPINNABLE.test(ver)) throw refuse("mcp_unpinnable", "only registry packages can be pinned (no git, URL, file or path spec)");
-  if (ver && !NPM_EXACT.test(ver) && !NPM_LOOSE.test(ver)) throw notVersion();
+  // (Stage 10.4u, SR4 F1) a version npm reads as a folder or a tarball (`pkg@..`, `pkg@x.tgz`) is a path spec
+  if (ver && (SPEC_UNPINNABLE.test(ver) || NPM_FILE_LIKE.test(ver))) throw refuse("mcp_unpinnable", "only registry packages can be pinned (no git, URL, file or path spec)");
+  if (ver && !npmVersionOk(ver)) throw notVersion();
   return { name, version: ver, needed: !NPM_EXACT.test(ver) };
 }
 /** name[==ver] / name@ver / name<specifier> (pypi): exact as the version, `==x.*` and specifiers with their operator, `@tag` the tag. */
@@ -93,7 +94,7 @@ function pypiSpec(spec: string): { name: string; version: string; needed: boolea
   const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[A-Za-z0-9._,-]+\])?(?:(==|@)(.+)|([<>=!~].*))?$/.exec(spec);
   if (!m || !PYPI_NAME.test(m[1]!)) throw refuse("mcp_unpinnable", "not a PyPI package name");
   const ver = m[4] !== undefined ? (PEP440_EXACT.test(m[4]) || m[3] === "@" ? m[4] : `==${m[4]}`) : m[5] ?? "";
-  if (ver && !PEP440_EXACT.test(ver) && !PYPI_LOOSE.test(ver)) throw notVersion();
+  if (ver && !pypiVersionOk(ver)) throw notVersion();
   return { name: m[1]!, version: ver, needed: !PEP440_EXACT.test(ver) };
 }
 

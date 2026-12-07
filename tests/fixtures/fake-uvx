@@ -4,6 +4,8 @@
 # with what follows the command: `uvx --from <pkg>==<version> [--with <x>]... [--python <p>] <command> <args>`. The
 # test copies this file into the host's PATH as `uvx`.
 if [ -n "$FAKE_UVX_LOG" ]; then (IFS='	'; printf '%s\n' "$*") >> "$FAKE_UVX_LOG"; fi
+# (Stage 10.4u, SR4 S1 S2) $FAKE_RUN_LOG: as fake-npx's
+if [ -n "$FAKE_RUN_LOG" ]; then printf '%s\t%s\t%s\t%s\n' "$(pwd -P)" "${npm_config_ignore_scripts-}" "${UV_NO_BUILD-}" "$([ -d node_modules ] && echo node_modules)" >> "$FAKE_RUN_LOG"; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --from|--with|--python) shift 2 ;;

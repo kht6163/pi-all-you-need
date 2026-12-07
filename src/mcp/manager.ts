@@ -55,10 +55,10 @@ import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
-import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, packagePinned, refuse, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
+import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, npmSpecOf, packagePinned, refuse, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
 import type { McpStore } from "./store.ts";
 import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
-import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash, unpinnedPin } from "./install.ts";
+import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, pruneNpx, reapContainers, runtimesOf, runtimeUsable, specHash, unpinnedPin } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { installRemoteDocker, remoteImageOf } from "./remote-docker.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
@@ -844,6 +844,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!MCP_ID.test(id)) return;
       for (const p of [join(mp.pkgs, id), join(mp.cwds, id), join(mp.logs, `${id}.log`), join(mp.logs, `${id}.log.1`)]) rmSync(p, { recursive: true, force: true });
       cache.forget(id);
+      tidyNpx();
     },
   };
 
@@ -1307,8 +1308,26 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   }
   /** (Stage 3.7d) An instance went: install folders but the recorded one go (an update's old version), unless a job runs. */
   function pruneAfter(id: string): void {
+    tidyNpx();
     if (job?.id === id || insts.has(id)) return;
     try { pruneInstalls(mp, id); } catch {}
+  }
+  /**
+   * (Stage 10.4u, SR4 O5) npx's folders of npm specs no server of this computer runs (a deleted server's, an old
+   * version's) go after a server is deleted or an instance ends (install.ts pruneNpx). Nothing goes while a command
+   * server is there (it may run npx itself with the same cache), a run of an older config (or of a server gone) is up
+   * (its spec is not the list's), or the config cannot be read.
+   */
+  function tidyNpx(): void {
+    try {
+      if (!a) return;
+      const local = a.store.list().filter((s) => !s.remote && s.transport === "stdio" && !!s.stdio);
+      if (local.some((s) => s.stdio!.launch.kind === "command")) return;
+      for (const i of insts.values()) { const s = a.store.get(i.id); if (!s || launchHash(s) !== i.hash) return; }
+      const used = local.flatMap((s) => { const l = s.stdio!.launch; return l.kind === "npm" ? [npmSpecOf(l)] : []; });
+      const n = pruneNpx(mp, used);
+      if (n) o.log(`mcp: ${n} npx folder(s) no server runs removed`);
+    } catch {}
   }
   return self;
 }

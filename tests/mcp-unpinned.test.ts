@@ -6,7 +6,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applySecrets, buildServer, launchHash, McpRefused, validateLaunch, type ValidateCtx } from "../src/mcp/config.ts";
+import { applySecrets, buildServer, launchHash, McpRefused, validateLaunch, versionOk, type ValidateCtx } from "../src/mcp/config.ts";
 import { readInstall, mcpPaths } from "../src/mcp/host.ts";
 import { parseLaunch } from "../src/mcp/launch.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
@@ -24,7 +24,10 @@ mkdirSync(fakeHome, { recursive: true });
 symlinkSync(MCP_TEST_BUN, join(bin, "node"));
 copyFileSync(fakeBin("npx"), join(bin, "npx"));
 copyFileSync(fakeBin("uvx"), join(bin, "uvx"));
-const NPX = join(bin, "npx"), UVX = join(bin, "uvx");
+// (SR4 S3) the uv uvx runs: the one beside it
+copyFileSync(fakeBin("uv"), join(bin, "uv"));
+const NPX = join(bin, "npx"), UVX = join(bin, "uvx"), UV = join(bin, "uv");
+const RUN_LOG = join(tmp, "run.log");
 const NPX_LOG = join(tmp, "npx.log"), UVX_LOG = join(tmp, "uvx.log");
 
 // npx and uvx are found on the PATH (its first folder: the test's, never the host's npx / uvx)
@@ -80,6 +83,19 @@ describe("the spec as written", () => {
     for (const v of ["-x", "1 2", "a;b", "$(x)", "x".repeat(65)]) expect([v, n(v), y(v)]).toEqual([v, "bad_mcp", "bad_mcp"]);
   });
 
+  test("SR4 F1: a version npm or uv would read as a local folder or file is refused — the line, validateLaunch (store, edit) and the update route's check alike", () => {
+    // npm-package-arg: a spec that starts with "." is a folder, one that ends .tgz / .tar / .tar.gz a tarball
+    for (const l of ["npx -y pkg@..", "npx pkg@.", "npx pkg@evil.tgz", "npx pkg@x.tar", "npx -y pkg@x.TAR.GZ", "npx @s/pkg@.hidden"]) expect([l, codeOf(() => parseLaunch(l))]).toEqual([l, "mcp_unpinnable"]);
+    // uv: a word after @ that is not "latest" or a version is a PEP 508 URL, a path from the folder it runs in
+    for (const l of ["uvx pkg@src", "uvx pkg@dist.whl", "uv tool run pkg@next"]) expect([l, codeOf(() => parseLaunch(l))]).toEqual([l, "mcp_bad_command"]);
+    const n = (version: string) => codeOf(() => validateLaunch({ kind: "npm", package: "pkg", version, args: [] }));
+    const y = (version: string) => codeOf(() => validateLaunch({ kind: "pypi", package: "pkg", version, with: [], args: [] }));
+    const bad = ["..", ".", ".x", "evil.tgz", "x.tar", "x.tar.gz", "1.2.3-a.tgz"];
+    expect([bad.map(n), bad.map((v) => versionOk("npm", v))]).toEqual([bad.map(() => "bad_mcp"), bad.map(() => false)]);
+    expect([["src", "dist.whl", "next", "Latest"].map(y), ["src", "next"].map((v) => versionOk("pypi", v))]).toEqual([["bad_mcp", "bad_mcp", "bad_mcp", "bad_mcp"], [false, false]]);
+    expect([n("latest"), n("next"), n("1.x"), y("latest"), y("==1.*")]).toEqual(["ok", "ok", "ok", "ok", "ok"]);
+  });
+
   test("an SSH host's argv: npx / uvx with the spec as written (only an exact version adds @ver / ==ver)", () => {
     const srv = (launch: any) => ({ id: "mremote0001", scope: "host", stdio: { launch, env: [], passEnv: [], cwd: "neutral", resolved: { npx: "/h/bin/npx", node: "/h/bin/node", uvx: "/h/bin/uvx" } } }) as unknown as McpServer;
     expect(remoteLaunch(srv({ kind: "npm", package: "pkg", version: "", args: ["-a"] }), null)).toEqual(["/h/bin/npx", "--yes", "--", "pkg", "-a"]);
@@ -98,7 +114,7 @@ describe("this computer", () => {
     expect([s.stdio!.resolved.npx, s.stdio!.resolved.node, t.status(s.id)]).toEqual([NPX, realpathSync(MCP_TEST_BUN), "needs_approval"]);
     t.approve(s.id);
     expect(t.status(s.id)).toBe("ok");
-    expect(readInstall(t.mp, s.id)).toMatchObject({ kind: "npm", unpinned: true, seq: 0, approval: launchHash(t.store.get(s.id)!), files: [{ asWritten: NPX }] });
+    expect(readInstall(t.mp, s.id)).toMatchObject({ kind: "npm", unpinned: true, seq: 0, approval: launchHash(t.store.get(s.id)!), files: [{ asWritten: NPX }, { asWritten: realpathSync(MCP_TEST_BUN) }] });
     const r = await t.m.test(s.id);
     expect([r.ok, r.serverInfo?.name]).toEqual([true, "anpx"]);
     expect(lines(NPX_LOG).at(-1)).toEqual(["--yes", "--", "@piayn-test/fake-mcp", "--name", "anpx"]);
@@ -122,4 +138,69 @@ describe("this computer", () => {
     t.approve(x.id);
     expect(t.status(x.id)).toBe("needs_install");
   }, 30_000);
+
+  test("SR4 S1, S2: npx / uvx get the opt-ins (scripts, builds off unless allowed) and run in a neutral folder with its own node_modules (npm's local prefix stops there)", async () => {
+    const t = rig("optins");
+    const env = (log: string, v: string) => [...fakeEnv(log, v), { name: "FAKE_RUN_LOG", secret: false, value: RUN_LOG }];
+    const npm = (name: string, allowInstallScripts: boolean) => t.add({ name, stdio: { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version: "latest", args: ["--name", name] }, env: env(NPX_LOG, "FAKE_NPX_LOG"), allowInstallScripts } });
+    const py = (name: string, allowBuild: boolean) => t.add({ name, stdio: { launch: { kind: "pypi", package: "mcp-x", version: "", with: [], args: ["--name", name] }, env: env(UVX_LOG, "FAKE_UVX_LOG"), allowBuild } });
+    const servers = [npm("snone", false), npm("sscripts", true), py("pnone", false), py("pbuild", true)];
+    for (const s of servers) {
+      t.approve(s.id);
+      const r = await t.m.test(s.id);
+      expect([s.stdio!.launch.kind, r.ok]).toEqual([s.stdio!.launch.kind, true]);
+      await t.m.stop(s.id);
+    }
+    const cwd = (s: McpServer) => join(t.mp.cwds, s.id);
+    expect(lines(RUN_LOG)).toEqual([
+      [cwd(servers[0]!), "true", "1", "node_modules"], [cwd(servers[1]!), "", "1", "node_modules"],
+      [cwd(servers[2]!), "true", "1", "node_modules"], [cwd(servers[3]!), "true", "", "node_modules"],
+    ]);
+  }, 30_000);
+
+  test("SR4 S3: the approval pins npx and node, uvx and the uv beside it; uv changed or a record of the runner alone (10.4c's) is pin_changed", () => {
+    const t = rig("pins");
+    const p = t.add({ name: "puv", stdio: { launch: { kind: "pypi", package: "mcp-x", version: "", with: [], args: [] } } });
+    expect([p.stdio!.resolved.uvx, p.stdio!.resolved.uv]).toEqual([UVX, UV]);
+    t.approve(p.id);
+    expect(t.status(p.id)).toBe("ok");
+    expect(readInstall(t.mp, p.id)?.files?.map((f: any) => f.asWritten)).toEqual([UVX, UV]);
+    const uv = readFileSync(UV, "utf8");
+    writeFileSync(UV, `${uv}\n# changed\n`);
+    expect(t.status(p.id)).toBe("pin_changed");
+    writeFileSync(UV, uv);
+    expect(t.status(p.id)).toBe("ok");
+    const n = t.add({ name: "nold", stdio: { launch: { kind: "npm", package: "pkg", version: "", args: [] } } });
+    t.approve(n.id);
+    expect(t.status(n.id)).toBe("ok");
+    const rec = readInstall(t.mp, n.id)!;
+    writeFileSync(join(t.mp.pkgs, n.id, "install.json"), JSON.stringify({ ...rec, files: rec.files!.slice(0, 1) }));
+    expect(t.status(n.id)).toBe("pin_changed");
+  });
+
+  test("SR4 O5: a deleted server's npx folder goes (_npx/<hash> whose recorded packages no server runs); one in use or unknown stays; none while a command server may run npx", async () => {
+    const t = rig("npxtidy");
+    const npx = join(t.mp.npmCache, "_npx");
+    const folder = (hash: string, packages?: string[]) => {
+      mkdirSync(join(npx, hash, "node_modules"), { recursive: true });
+      if (packages) writeFileSync(join(npx, hash, "package.json"), JSON.stringify({ _npx: { packages } }));
+    };
+    folder("aaaaaaaaaaaaaaaa", ["gone-pkg@^1"]);
+    folder("bbbbbbbbbbbbbbbb", ["kept-pkg"]);
+    folder("cccccccccccccccc");
+    const a = t.add({ name: "gone", stdio: { launch: { kind: "npm", package: "gone-pkg", version: "^1", args: [] } } });
+    t.add({ name: "kept", stdio: { launch: { kind: "npm", package: "kept-pkg", version: "", args: [] } } });
+    t.store.remove(a.id);
+    await t.m.forget(a.id);
+    expect(["aaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbb", "cccccccccccccccc"].map((h) => existsSync(join(npx, h)))).toEqual([false, true, true]);
+    folder("dddddddddddddddd", ["other-pkg"]);
+    const c = t.add({ name: "cmd", stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [] } } });
+    const k = t.add({ name: "k2", stdio: { launch: { kind: "npm", package: "k2", version: "", args: [] } } });
+    t.store.remove(k.id);
+    await t.m.forget(k.id);
+    expect(existsSync(join(npx, "dddddddddddddddd"))).toBe(true);
+    t.store.remove(c.id);
+    await t.m.forget(c.id);
+    expect(existsSync(join(npx, "dddddddddddddddd"))).toBe(false);
+  });
 });

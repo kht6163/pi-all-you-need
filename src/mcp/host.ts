@@ -19,7 +19,7 @@ import { fileURLToPath } from "node:url";
 import { fileIdentity, holds, sensitiveHostPaths, type GuardedProject } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { ProjectStore } from "../projects.ts";
-import { canonicalJson, configWarnings, DOCKER_FIXED_ENV, isApproved, launchTokens, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
+import { canonicalJson, configWarnings, DOCKER_FIXED_ENV, isApproved, launchTokens, packagePinned, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
 import { MCP_PROJECT_PLACEHOLDER, type McpServer, type McpWarning } from "./types.ts";
 
 // ---- folders (§2.3)
@@ -61,11 +61,18 @@ export function ensureMcpDirs(mp: McpPaths): void {
   for (const d of [mp.mcp, mp.pkgs, dirname(mp.npmCache), mp.npmCache, mp.uvCache, mp.python, mp.runMcp, mp.cwds, mp.runs, mp.pgids, mp.logs]) ownDir(d);
   for (const f of [mp.npmrc, mp.npmrcGlobal]) if (!existsSync(f)) writeFileSync(f, "", { mode: 0o600 });
 }
-/** The server's neutral working folder data/run/mcp/cwd/<id> (700, empty at first, a link refused; §3.6). */
+/**
+ * The server's neutral working folder data/run/mcp/cwd/<id> (700, a link refused; §3.6). (Stage 10.4u, SR4 S2) It holds
+ * an empty node_modules of its own: npm takes the first folder up from where it runs that has a package.json or a
+ * node_modules as the project (its local prefix) and reads that folder's .npmrc over the managed one — without one here
+ * an npx run would climb to ~ when ~ has a node_modules and read ~/.npmrc (registry, token, script-shell), and run a
+ * package found in that node_modules. The SSH helper's neutral folder has one too (src/ssh/remote-mcp.ts mcpSpawn).
+ */
 export function neutralCwd(mp: McpPaths, id: string): string {
   const d = join(mp.cwds, id);
   ownDir(mp.cwds);
   ownDir(d);
+  ownDir(join(d, "node_modules"));
   return d;
 }
 
@@ -139,6 +146,12 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
     UV_NO_CONFIG: "1", UV_CACHE_DIR: o.mp.uvCache, UV_PYTHON_INSTALL_DIR: o.mp.python,
     PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", PYTHONUNBUFFERED: "1",
   });
+  // (Stage 10.4u, SR4 S1) npx / uvx install at every start of a package without an exact version: the opt-ins hold as
+  // they do for an install job and on an SSH host (src/mcp/remote-env.ts) — no lifecycle script, no sdist build unless allowed
+  if ((st.launch.kind === "npm" || st.launch.kind === "pypi") && !packagePinned(st.launch)) {
+    if (!st.allowInstallScripts) env.npm_config_ignore_scripts = "true";
+    if (!st.allowBuild) env.UV_NO_BUILD = "1";
+  }
   if (!st.allowRepoHooks) Object.assign(env, { GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null" });
   // (Stage 3.7d) docker's daemon and config come from piayn's environment only (DOCKER_PASSED): `docker run`, the
   // install's pull and inspect, the close's rm and the boot reap all see the same ones, never a server entry's

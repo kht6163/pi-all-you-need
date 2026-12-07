@@ -20,7 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isIP } from "node:net";
-import { delimiter, isAbsolute } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { maskAll, maskSecrets, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
 import { addressClass, refreshOwnAddresses } from "../addresses.ts";
 import {
@@ -107,11 +107,21 @@ export const PEP440_EXACT = /^\d{1,9}(\.\d{1,9}){0,5}((a|b|rc)\d{1,9})?(\.post\d
  * specifier (`>=1,<2`, `==1.*`, `~=1.2`) or tag (`latest`): run as written at every start, never installed or pinned.
  * One word: no space, never a leading `-`, no shell syntax (piayn runs no shell; it is one argv word anyway).
  */
-export const NPM_LOOSE = /^[0-9A-Za-z.^~<>=*|+_][0-9A-Za-z.^~<>=*|+_-]{0,63}$/;
-export const PYPI_LOOSE = /^([<>=!~][0-9A-Za-z.*+!,<>=~-]{1,63}|[A-Za-z][A-Za-z0-9._-]{0,63})$/;
+export const NPM_LOOSE = /^[0-9A-Za-z^~<>=*|+_][0-9A-Za-z.^~<>=*|+_-]{0,63}$/;
+/** (Stage 10.4u, SR4 F1) A PyPI tag is `latest` only: uv reads `<pkg>@<other word>` as a PEP 508 URL, a path from its folder. */
+export const PYPI_LOOSE = /^([<>=!~][0-9A-Za-z.*+!,<>=~-]{1,63}|latest)$/;
+/**
+ * (Stage 10.4u, SR4 F1) What npm reads as a local folder or file in the version's place (npm-package-arg, which npx
+ * uses): a spec that starts with "." (`pkg@..`, `pkg@.` — a folder from where it runs) or ends .tgz / .tar / .tar.gz (a
+ * tarball there). Never a version, exact or not.
+ */
+export const NPM_FILE_LIKE = /^\.|\.(tgz|tar|tar\.gz)$/i;
+/** An npm version word: exact, or a tag / range — never one npm reads as a path (one check for the line, the store, the edit and update). */
+export const npmVersionOk = (v: string): boolean => !NPM_FILE_LIKE.test(v) && (NPM_EXACT.test(v) || NPM_LOOSE.test(v));
+export const pypiVersionOk = (v: string): boolean => PEP440_EXACT.test(v) || PYPI_LOOSE.test(v);
 /** A package version as a launch may hold it: "" (none), exact (pinned by an install), or a tag / range (run as written). */
 export const versionOk = (kind: "npm" | "pypi", v: string): boolean =>
-  v === "" || (kind === "npm" ? NPM_EXACT.test(v) || NPM_LOOSE.test(v) : PEP440_EXACT.test(v) || PYPI_LOOSE.test(v));
+  v === "" || (kind === "npm" ? npmVersionOk(v) : pypiVersionOk(v));
 /**
  * (Stage 10.4c, D500) Whether a launch is pinned: an npm / PyPI one by its exact version (an install job, a pin), the
  * other kinds always (docker by its pulled digest, a command by its file). An unpinned package runs `npx` / `uvx` with
@@ -197,7 +207,12 @@ export function resolvedFor(launch: LaunchSpec, o: { env: Record<string, string 
   const set = (k: keyof ResolvedPaths, v: string | undefined) => { if (v) out[k] = v; };
   // (Stage 10.4c, D500) without an exact version: node and npx, or uvx (no install, so no npm or uv)
   if (launch.kind === "npm" && !packagePinned(launch)) { set("node", rt("node")); set("npx", resolveRunner("npx", o)); }
-  else if (launch.kind === "pypi" && !packagePinned(launch)) set("uvx", resolveRunner("uvx", o));
+  else if (launch.kind === "pypi" && !packagePinned(launch)) {
+    const uvx = resolveRunner("uvx", o);
+    set("uvx", uvx);
+    // (Stage 10.4u, SR4 S3) the uv uvx runs: the one beside its realpath (pinned with it at the approval)
+    if (uvx) { const uv = join(dirname(uvx), "uv"); set("uv", executable(uv) ? realOr(uv) : undefined); }
+  }
   else if (launch.kind === "npm") { set("node", rt("node")); set("npm", rt("npm")); }
   else if (launch.kind === "pypi") set("uv", rt("uv"));
   else if (launch.kind === "docker") set("docker", rt("docker"));
