@@ -12,7 +12,7 @@ import { deflateSync } from "node:zlib";
 import type { ImageLimits, ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { ServerImages } from "../src/image-processor.ts";
-import { createReadImages, imageHeaderSize, READ_IMAGE_MAX_PIXELS, readCodingTools, resultImagesExtension } from "../src/read-images.ts";
+import { createReadImages, createResultImages, imageHeaderSize, READ_IMAGE_MAX_PIXELS, readCodingTools, resultImagesExtension } from "../src/read-images.ts";
 import { MODEL_IMAGE_MAX_B64 } from "../src/upload.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
@@ -104,7 +104,8 @@ describe("createReadImages", () => {
       { prepare: () => new Promise(() => {}) }, // never answers
       { prepare: async (_b, mimeType) => ({ data: "CC==", mimeType }) },
     ];
-    const p = createReadImages({ processor: async () => procs[made++]!, timeoutMs: 100, log: (l) => logs.push(l), wording: "result" });
+    // (Stage 10.4v) createResultImages: a conversation's processor, a long budget; the stuck image keeps its place
+    const p = createResultImages({ processor: async () => procs[made++]!, timeoutMs: 100, log: (l) => logs.push(l) }).processor("A", Date.now() + 60_000, 60_000);
     const refusal = async (x: Promise<unknown>) => { try { await x; return ""; } catch (e) { return (e as Error).message; } };
     expect(await refusal(p.prepare(png(9000, 9000, true), "image/png", LIMITS))).toBe(`This image is 9000x9000 (81.0 megapixels), over the ${READ_IMAGE_MAX_PIXELS / 1e6} megapixels piayn decodes`);
     expect(await refusal(p.prepare(Buffer.alloc(12), "image/png", LIMITS))).toBe("This image's size cannot be read from its header (image/png), so it is not decoded");
@@ -136,6 +137,69 @@ describe("createReadImages", () => {
     expect(read(readCodingTools({ log: () => {} })).description).toContain("jpg, png, gif, webp, bmp");
     expect(read(CodingTools).description).not.toContain("bmp");
   });
+});
+
+// (Stage 10.4v, SR4 S4) results' images per conversation: the extension's afterTool called as pi-durable would (no
+// model in the snapshot: the default limits), a processor that answers by the image's width — HANG never (or when
+// let go), SLOW after 120 ms, FAST at once (new bytes: the image counts as fitted)
+describe("results' images: each conversation its own line and pause, two decodes in the server, one budget per result", () => {
+  const [HANG, SLOW, FAST] = [7, 5, 4].map((w) => png(w, 4, true).toString("base64"));
+  const pool = () => {
+    const held: (() => void)[] = [];
+    let running = 0, most = 0;
+    const proc: ImageProcessor = {
+      prepare: async (bytes, mimeType) => {
+        running++; most = Math.max(most, running);
+        try {
+          const w = imageHeaderSize(bytes, mimeType)!.width;
+          if (w === 7) await new Promise<void>((r) => held.push(r));
+          if (w === 5) await Bun.sleep(120);
+          return { data: "QUJD", mimeType };
+        } finally { running--; }
+      },
+    };
+    return { proc, held, most: () => most, running: () => running };
+  };
+  const after = (ext: any) => ext.hooks[0].handlers.afterTool as (call: unknown, result: unknown, api: unknown, context: unknown) => Promise<any>;
+  const api = (conversationId: string) => ({ conversationId, snapshot: async () => undefined, models: { getModel: () => undefined } });
+  const shot = (...data: string[]) => ({ output: [{ type: "text", text: "shot" }, ...data.map((d) => ({ type: "image", data: d, mimeType: "image/png" }))] });
+  const fitted = (r: any) => (r?.output ?? []).filter((p: any) => p.type === "image" && p.data === "QUJD").length;
+  const notes = (r: any) => (r?.diagnostics ?? []).map((d: any) => d.message).join("\n");
+
+  test("one conversation's slow image holds up no other conversation's, and its time-out pauses only its own", async () => {
+    const p = pool();
+    const fit = after(resultImagesExtension({ images: p.proc, log: () => {}, timeoutMs: 200 } as any));
+    const a = fit({}, shot(HANG), api("A"), undefined);
+    await Bun.sleep(20);
+    const t0 = performance.now();
+    expect(fitted(await fit({}, shot(FAST), api("B"), undefined))).toBe(1);
+    expect(performance.now() - t0).toBeLessThan(150); // before: behind A's image until its time-out (30 s)
+    expect(notes(await a)).toContain("Preparing this image took over 0 s, so it was left");
+    expect(notes(await fit({}, shot(FAST), api("A"), undefined))).toContain("An earlier image took over 0 s to prepare");
+    expect(fitted(await fit({}, shot(FAST), api("B"), undefined))).toBe(1); // before: B paused too
+    for (const r of p.held) r();
+  }, 5_000);
+
+  test("a result's images have one time budget in all: past it the rest are left with a note", async () => {
+    const p = pool();
+    const fit = after(resultImagesExtension({ images: p.proc, log: () => {}, timeoutMs: 300 } as any));
+    const r = await fit({}, shot(SLOW, SLOW, SLOW, SLOW, SLOW), api("A"), undefined);
+    const left = notes(r).split("The images of this tool result took over 0 s in all, so this one was left").length - 1;
+    expect([fitted(r) >= 1, left >= 1, fitted(r) + left]).toEqual([true, true, 5]); // before: all five, 600 ms
+  }, 5_000);
+
+  test("at most two result images decode at once in the server, one left after its time-out counted until it ends", async () => {
+    const p = pool();
+    const fit = after(resultImagesExtension({ images: p.proc, log: () => {}, timeoutMs: 100 } as any));
+    const [a, b, c] = await Promise.all(["A", "B", "C"].map((id) => fit({}, shot(HANG), api(id), undefined)));
+    expect([notes(a), notes(b)]).toEqual([expect.stringContaining("took over 0 s, so it was left"), expect.stringContaining("took over 0 s, so it was left")]);
+    expect(notes(c)).toContain("The server was busy preparing other images, so this one was left");
+    expect([p.most(), p.running()]).toEqual([2, 2]); // A's and B's still running: no third worker started
+    expect(notes(await fit({}, shot(FAST), api("D"), undefined))).toContain("busy preparing other images");
+    for (const r of p.held) r();
+    await Bun.sleep(10);
+    expect(fitted(await fit({}, shot(FAST), api("D"), undefined))).toBe(1);
+  }, 5_000);
 });
 
 describe("over HTTP (stub server, the real pi-images worker)", () => {
