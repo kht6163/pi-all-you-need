@@ -171,9 +171,9 @@ export function groupOk(table: ProcTable, pgid: number, start: string | undefine
 /**
  * PID -> start of the group `pgid`'s members and of everything below `roots` (PID -> start) whose root is still that
  * process (its start the same), by the parent PID; never `self` (this helper), its ancestors or pid 1. The caller has
- * checked the group (groupOk).
+ * checked the group (groupOk); `pgid` may be several groups (Stage 10.5k: a reap's whole end in one look).
  */
-export function treeOf(table: ProcTable, roots: ReadonlyMap<number, string>, pgid?: number, self: number = process.pid): Map<number, string> {
+export function treeOf(table: ProcTable, roots: ReadonlyMap<number, string>, pgid?: number | readonly number[], self: number = process.pid): Map<number, string> {
   const no = guarded(table, self);
   const kids = new Map<number, number[]>();
   for (const [pid, r] of table) if (pid !== r.ppid) { const k = kids.get(r.ppid); if (k) k.push(pid); else kids.set(r.ppid, [pid]); }
@@ -181,7 +181,8 @@ export function treeOf(table: ProcTable, roots: ReadonlyMap<number, string>, pgi
   const stack: number[] = [];
   const add = (pid: number, start: string) => { if (!no.has(pid) && !out.has(pid)) { out.set(pid, start); stack.push(pid); } };
   for (const [pid, start] of roots) if (table.get(pid)?.start === start) add(pid, start);
-  if (pgid !== undefined && pgid > 1 && !no.has(pgid)) for (const [pid, r] of table) if (r.pgid === pgid) add(pid, r.start);
+  const groups = new Set((pgid === undefined ? [] : typeof pgid === "number" ? [pgid] : pgid).filter((g) => g > 1 && !no.has(g)));
+  if (groups.size) for (const [pid, r] of table) if (groups.has(r.pgid)) add(pid, r.start);
   while (stack.length) for (const c of kids.get(stack.pop()!) ?? []) add(c, table.get(c)!.start);
   return out;
 }
@@ -192,11 +193,18 @@ const send = (pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig
  * server or checked it — or `groupStart`, the leader's recorded start, with the table), the server, what was seen, what
  * carries the nonce.
  */
-export type TreeEnd = {
-  pgid?: number; leader?: { pid: number; start: string }; groupStart?: string; seen?: ReadonlyMap<number, string>; nonce?: string;
+export type TreeEnd = TreeGroup & {
+  /**
+   * (Stage 10.5k) more groups and leaders ended in the same steps: one look serves them all (a reaper ending its
+   * pidfiles one endTree each looked 3-4 times a pidfile, and a lifeline's reap of a killed server took that many ps)
+   */
+  groups?: readonly TreeGroup[];
+  seen?: ReadonlyMap<number, string>; nonce?: string;
   /** tests: this process (default process.pid), the signal sender (default process.kill; a negative PID is a group) */
   self?: number; signal?: (pid: number, sig: NodeJS.Signals) => void; passes?: number;
 };
+/** A group (and its leader) endTree ends — see TreeEnd. */
+export type TreeGroup = { pgid?: number; leader?: { pid: number; start: string }; groupStart?: string };
 /**
  * Stops everything found and looks again until a look finds nothing new (at most `passes` looks; the nonce at the
  * first and once more when the tree stopped growing), then SIGKILLs each stopped process still itself (the last found
@@ -231,37 +239,45 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
   const sig = o.signal ?? send;
   const self = o.self ?? process.pid;
   const stopped = new Map<number, string>();
+  const ends: TreeGroup[] = [o, ...(o.groups ?? [])];
+  const leaders = ends.flatMap((e): [number, string][] => (e.leader ? [[e.leader.pid, e.leader.start]] : []));
   let last: ProcTable | undefined;
-  let group = false;
+  let groups: number[] = [];
+  let settled = false;
   try {
     let table: ProcTable | undefined = yield TABLE;
     if (table) last = table;
-    group = o.pgid !== undefined && (table ? groupOk(table, o.pgid, o.leader?.start ?? o.groupStart, self) : o.leader !== undefined && o.pgid > 1 && o.pgid !== self);
-    if (group) sig(-o.pgid!, "SIGSTOP");
-    let sweeps = 0, quiet = false;
+    groups = [...new Set(ends.filter((e) => e.pgid !== undefined && (table ? groupOk(table, e.pgid, e.leader?.start ?? e.groupStart, self) : e.leader !== undefined && e.pgid > 1 && e.pgid !== self)).map((e) => e.pgid!))];
+    for (const g of groups) sig(-g, "SIGSTOP");
+    // (Stage 10.5k: each look is a ps of 25 ms idle and 100+ under load, and the kills wait for all of them) the second
+    // nonce look is read against the same table as the look that found the tree no longer growing, and a last look
+    // that stopped nothing is the table the kills check against — both had a look of their own before
+    let sweeps = 0;
     for (let pass = 0; pass < (o.passes ?? 8) && table; pass++, table = yield TABLE) {
       last = table;
-      const roots = new Map<number, string>([...(o.leader ? [[o.leader.pid, o.leader.start] as [number, string]] : []), ...(o.seen ?? []), ...stopped]);
-      const found = treeOf(table, roots, group ? o.pgid : undefined, self);
-      if (o.nonce && sweeps < 2 && (pass === 0 || quiet)) {
+      const roots = new Map<number, string>([...leaders, ...(o.seen ?? []), ...stopped]);
+      const found = treeOf(table, roots, groups, self);
+      const stop = () => { let n = 0; for (const [pid, start] of found) if (!stopped.has(pid)) { sig(pid, "SIGSTOP"); stopped.set(pid, start); n++; } return n; };
+      let fresh = pass === 0 ? 0 : stop();
+      if (o.nonce && sweeps < 2 && (pass === 0 || fresh === 0)) {
         sweeps++;
         const no = guarded(table, self);
         for (const pid of (yield o.nonce) as number[]) { const r = table.get(pid); if (r && !no.has(pid) && !found.has(pid)) found.set(pid, r.start); }
       }
-      let fresh = 0;
-      for (const [pid, start] of found) if (!stopped.has(pid)) { sig(pid, "SIGSTOP"); stopped.set(pid, start); fresh++; }
-      quiet = fresh === 0;
-      if (quiet && !(o.nonce && sweeps < 2)) break;
+      fresh += stop();
+      if (fresh === 0 && !(o.nonce && sweeps < 2)) { settled = true; break; }
     }
   } catch { /* a look that failed: what was stopped is killed all the same */ }
   let now = last;
-  try { if (stopped.size) now = (yield TABLE) ?? last; } catch {}
+  // (settled: the last look came after every SIGSTOP — a stopped process cannot become another one but by dying, which
+  // a fresh look would not rule out either)
+  try { if (stopped.size && !settled) now = (yield TABLE) ?? last; } catch {}
   let killed = 0;
   for (const [pid, start] of [...stopped].reverse()) {
     const r = now?.get(pid);
     if (!now || r?.start === start) { sig(pid, "SIGKILL"); killed++; } else if (r) sig(pid, "SIGCONT");
   }
-  if (group) sig(-o.pgid!, "SIGKILL");
+  for (const g of groups.reverse()) sig(-g, "SIGKILL");
   return { killed, looked: last !== undefined };
 }
 

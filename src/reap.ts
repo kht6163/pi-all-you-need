@@ -21,7 +21,7 @@ import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, 
 import { join } from "node:path";
 import { psBin } from "./platform/index.ts";
 import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, reapKeptLine, RUN_MARK, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
-import { endTree, parsePsTable } from "./ssh/remote-tree.ts";
+import { endTree, parsePsTable, type TreeGroup } from "./ssh/remote-tree.ts";
 
 export { groupHasMembers };
 
@@ -171,10 +171,14 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
   const killed = new Set<number>();
   const send = o.signal ?? ((pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig); } catch {} });
   const signal = (pid: number, sig: NodeJS.Signals) => { if (sig === "SIGKILL" && pid > 0) killed.add(pid); send(pid, sig); };
-  let pruned = 0;
+  // (Stage 10.5k) every pidfile's group, leader and memory and every marker in ONE endTree, its first look the table
+  // read above: an end per pidfile and per marker looked 3-4 times each, and the processes of the last end were killed
+  // only after all of them — a lifeline's reap of a killed server took 15 ps (~25 ms each idle, 70-110 ms under load:
+  // over a second); now 6.
+  const groups: TreeGroup[] = [], seenAll = new Map<number, string>(), done: string[] = [];
   for (const file of files) {
     const p = pidfileProc(file, table);
-    if (!p) { drop(file); pruned++; continue; }
+    if (!p) { done.push(file); continue; }
     const seen = readSeen(file);
     const tok = pgidToken(file);
     const leads = tok === undefined || tok === p.pid; // every leader here was spawned detached: its group is its PID
@@ -182,20 +186,27 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
     const groupLeft = leads && p.state === "gone" && [...table.values()].some((r) => r.pgid === p.pid);
     if (p.state === "same" || seenAlive || groupLeft) {
       if (o.onlyDead) continue;
-      endTree(tree, {
+      groups.push({
         ...(leads && p.state !== "other" ? { pgid: p.pid } : {}),
         ...(p.state === "same" ? { leader: { pid: p.pid, start: p.row.start } } : {}),
-        seen, signal, ...(o.self ? { self: o.self } : {}),
       });
+      // (a PID in two memories: the one still that process wins)
+      for (const [pid, s] of seen) if (!seenAll.has(pid) || table.get(pid)?.start === s) seenAll.set(pid, s);
     }
-    drop(file);
-    pruned++;
+    done.push(file);
   }
-  // (Stage 10.5e) every marker in one end: one ps environment table a look for all of them (a server killed outright is
-  // answered within ms; a sweep per marker read that table, the biggest, again and again)
+  // (Stage 10.5e) every marker in the same end: one ps environment table a look for all of them (a sweep per marker read
+  // that table, the biggest, again and again)
   const all: Mark[] = [...nonces.map((nonce) => ({ mark: RUN_MARK, nonce })), ...marks];
-  if (all.length) endTree(markedTree(tree, all, o), { nonce: "*", signal, ...(o.self ? { self: o.self } : {}) });
-  return { killed: [...killed], pruned };
+  if (groups.length || all.length) {
+    const marked = markedTree(tree, all, o);
+    let first: ProcTable | undefined = table;
+    const once: TreeOs = { table: () => { const t = first ?? tree.table(); first = undefined; return t; }, marked: (n) => marked.marked(n) };
+    const [g, ...more] = groups;
+    endTree(once, { ...g, groups: more, seen: seenAll, ...(all.length ? { nonce: "*" } : {}), signal, ...(o.self ? { self: o.self } : {}) });
+  }
+  for (const file of done) drop(file);
+  return { killed: [...killed], pruned: done.length };
 }
 /**
  * A tree whose marked() is every process carrying one of `all` (whatever nonce endTree passes): a tree given (tests)

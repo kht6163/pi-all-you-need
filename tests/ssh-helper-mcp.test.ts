@@ -526,7 +526,7 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
     endTree(tree, { pgid: 200, leader: { pid: 200, start: "s" }, nonce: "0".repeat(32), self: 99, signal: (pid, s) => signals.push(`${s} ${pid}`) });
     // the nonce once more when the tree stopped growing; the deepest killed first, the group last
     expect(signals).toEqual(["SIGSTOP -200", "SIGSTOP 200", "SIGSTOP 300", "SIGSTOP 210", "SIGKILL 210", "SIGKILL 300", "SIGKILL 200", "SIGKILL -200"]);
-    expect(i).toBeGreaterThanOrEqual(4);
+    expect(i).toBe(3); // (Stage 10.5k) the third look stopped nothing: the kills check against it, no fourth
   });
 
   test("endTree: after the server's exit its group only while no other process holds its PID; one stopped that is another process at the end is continued; no table: the group only with a leader", () => {
@@ -541,8 +541,10 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
     expect(run([new Map([[200, row(1, 200, "t")], [201, row(1, 200)]])], { pgid: 200, groupStart: "s" }).signals).toEqual([]);
     // nobody holds 200: its group is still its own (a member keeps the id)
     expect(run([new Map([[201, row(1, 200)]])], { pgid: 200, groupStart: "s" }).signals).toEqual(["SIGSTOP -200", "SIGSTOP 201", "SIGKILL 201", "SIGKILL -200"]);
-    // a seen process whose PID is another process at the end: stopped by mistake, continued
-    expect(run([new Map([[300, row(1, 300)]]), new Map([[300, row(1, 300)]]), new Map([[300, row(1, 300, "u")]])], { seen: new Map([[300, "s"]]) }))
+    // a seen process whose PID is another process at the last look: stopped by mistake, continued
+    // (and when the looks ran out before one stopped nothing: one more look before the kills)
+    expect(run([new Map([[300, row(1, 300)]]), new Map([[300, row(1, 300, "u")]])], { seen: new Map([[300, "s"]]), passes: 1 }).signals).toEqual(["SIGSTOP 300", "SIGCONT 300"]);
+    expect(run([new Map([[300, row(1, 300)]]), new Map([[300, row(1, 300, "u")]])], { seen: new Map([[300, "s"]]) }))
       .toEqual({ signals: ["SIGSTOP 300", "SIGCONT 300"], killed: 0, looked: true });
     // no table at all: nothing looked; the group only when the caller holds its leader
     expect(run([undefined], { pgid: 200, groupStart: "s" })).toEqual({ signals: [], killed: 0, looked: false });

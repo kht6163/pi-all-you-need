@@ -34,6 +34,15 @@ function pidsOf(want: string): number[] {
   const r = spawnSync("/bin/ps", ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8" });
   return r.stdout.split("\n").map((l) => /^\s*(\d+)\s(.*)$/.exec(l)).filter((m) => m && m[2] === want).map((m) => Number(m![1]));
 }
+/**
+ * Which of `want` (exact command lines) still run: one ps for all of them. (A ps per name made each look of 1 four ps —
+ * under load more of the 1 s than the lifeline's reap, and the timeout's "last" a later ps than the look it judged.)
+ */
+function left(want: readonly string[]): string[] {
+  const r = spawnSync("/bin/ps", ["-A", "-ww", "-o", "args="], { encoding: "utf8" });
+  const live = new Set(r.stdout.split("\n").map((l) => l.trim()));
+  return want.filter((m) => live.has(m));
+}
 const marks: string[] = [];
 const sleeper = (n: number) => { const m = `sleep ${n}.${TAG}`; marks.push(m); return m; };
 afterAll(() => { for (const m of marks) for (const pid of pidsOf(m)) try { process.kill(pid, "SIGKILL"); } catch {} });
@@ -77,7 +86,8 @@ describe("a server that dies (1, 3: its lifeline)", () => {
     const all = await leaveFour(s.c, s.sid, 1);
     process.kill(srv.pid, "SIGKILL");
     const at = Date.now();
-    await poll("nothing left", () => all.every((m) => pidsOf(m).length === 0), { ms: 1000, every: 20, last: () => all.filter((m) => pidsOf(m).length) });
+    let rest: string[] = all;
+    await poll("nothing left", () => (rest = left(all)).length === 0, { ms: 1000, every: 20, last: () => rest });
     expect(Date.now() - at).toBeLessThan(1500);
     srv = undefined;
   }, 60_000);
@@ -100,7 +110,8 @@ describe("a server and its lifeline killed together (2)", () => {
     srv = await startServer({ home, args: CODE_OFF });
     const n = Number(/startup: reaped (\d+) leftover/.exec(await waitLog(srv, /startup: reaped \d+ leftover/))?.[1]);
     expect(n).toBeGreaterThanOrEqual(1);
-    await poll("nothing left", () => all.every((m) => pidsOf(m).length === 0), { ms: 3000, last: () => all.filter((m) => pidsOf(m).length) });
+    let rest: string[] = all;
+    await poll("nothing left", () => (rest = left(all)).length === 0, { ms: 3000, last: () => rest });
   }, 60_000);
 });
 
@@ -157,6 +168,37 @@ describe("the reaper (4, 5)", () => {
     expect(killed.sort((a, b) => a - b)).toEqual([-500, -300, 300, 301, 501]);
     expect(sent.filter((s) => /^-?(1|400|800|900) /.test(s))).toEqual([]);
     expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 501], 6]);
+  });
+
+  // (Stage 10.5k) 1's second: a lifeline's reap is ps after ps (no /proc), so it ends every pidfile and every marker in
+  // ONE endTree whose first look is the table it read anyway, and that end looks no more than it must (the second
+  // marker read against the look that found nothing new, which the kills check against). An end per pidfile and per
+  // marker looked 3-4 times each and killed only after all its looks: 15 ps for 1's four sleeps (~25 ms each idle,
+  // 100-150 ms under load: over 1 s); now 4 (2 tables, 2 environment tables).
+  test("1: one end for all: three pidfiles and two markers take 2 looks, every SIGKILL after the last", () => {
+    const root = join(tmp, "one-end"), dir = join(root, "host", "p1");
+    const table: ProcTable = new Map([
+      [1, { ppid: 0, pgid: 1, uid: 1000, start: lstart(T0 - 86_400_000) }],
+      [900, { ppid: 1, pgid: 900, uid: 1000, start: lstart(T0 - 50_000) }],
+      [300, { ppid: 1, pgid: 300, uid: 1000, start: lstart(T0) }], // a shell, alive
+      [301, { ppid: 300, pgid: 301, uid: 1000, start: lstart(T0 + 1000) }], // what left its group below it
+      [601, { ppid: 1, pgid: 600, uid: 1000, start: lstart(T0) }], // the group of a shell that ended
+      [700, { ppid: 1, pgid: 700, uid: 1000, start: lstart(T0) }], // another shell, alive
+      [710, { ppid: 1, pgid: 710, uid: 1000, start: lstart(T0 + 500) }], // what it saw (.seen), orphaned
+      [650, { ppid: 1, pgid: 650, uid: 1000, start: lstart(T0 + 800) }], // carries a marker only (setsid)
+    ]);
+    pidfile(dir, 300, T0 + 200);
+    pidfile(dir, 600, T0 + 200);
+    const f = pidfile(dir, 700, T0 + 200);
+    writeFileSync(`${f}${SEEN}`, `710\t${lstart(T0 + 500)}\n`);
+    const steps: string[] = [];
+    const tree: TreeOs = { table: () => { steps.push("look"); return table; }, marked: (n) => { steps.push("marks"); return n === "a".repeat(32) ? [650] : []; } };
+    const r = reapAll(root, { tree, self: 900, nonces: ["a".repeat(32), "b".repeat(32)], signal: (pid, sig) => { if (sig === "SIGKILL") steps.push(`kill ${pid}`); } });
+    expect([steps.filter((s) => s === "look").length, steps.filter((s) => s === "marks").length]).toEqual([2, 4]); // (a tree given: one read a marker)
+    const lastLook = steps.lastIndexOf("look");
+    expect(steps.findIndex((s) => s.startsWith("kill"))).toBeGreaterThan(lastLook);
+    expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 601, 650, 700, 710], 3]);
+    expect(steps.filter((s) => /^kill -/.test(s)).sort()).toEqual(["kill -300", "kill -600", "kill -700"]);
   });
 });
 
