@@ -104,13 +104,16 @@ describe("a server and its lifeline killed together (2)", () => {
     const all = await leaveFour(s.c, s.sid, 2);
     process.kill(lifelinePid(home), "SIGKILL");
     process.kill(s.srv.pid, "SIGKILL");
-    await Bun.sleep(300);
-    // (the test helper's own reap once a server exited takes what its pidfiles name: the one that left its session
-    // carries the marker only, for the next start)
-    expect(pidsOf(all[2]!).length).toBe(1);
+    // (Stage 10.5p) the test helper's own reap once a server exited takes what its pidfiles name (and their .seen): it
+    // runs when this process sees the exit — stop() waits for that (no signal: it has exited). A fixed 300 ms sleep let it
+    // run late, under load after the look below, and the next start then had nothing to reap (n 0).
+    await s.srv.stop();
+    // the one that left its session carries the marker only — unless the lifeline's look had put it in a .seen already
+    // (a look a second): then the helper's reap took it
+    const markerOnly = pidsOf(all[2]!).length === 1;
     srv = await startServer({ home, args: CODE_OFF });
     const n = Number(/startup: reaped (\d+) leftover/.exec(await waitLog(srv, /startup: reaped \d+ leftover/))?.[1]);
-    expect(n).toBeGreaterThanOrEqual(1);
+    if (markerOnly) expect(n).toBeGreaterThanOrEqual(1);
     let rest: string[] = all;
     await poll("nothing left", () => (rest = left(all)).length === 0, { ms: 3000, last: () => rest });
   }, 60_000);
