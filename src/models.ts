@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
 import { calculateCost, createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import type { PriceSource, Rates } from "./prices.ts";
 export type { PriceSource } from "./prices.ts";
 
@@ -178,7 +179,7 @@ export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
     } as Model<any>;
   });
   const apiKeyRef = p.apiKey;
-  return createProvider({
+  const provider: any = createProvider({
     id: PROVIDER_ID,
     name: p.name ?? "CLIProxyAPI",
     baseUrl: p.baseUrl,
@@ -195,6 +196,50 @@ export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
       "openai-completions": openAICompletionsApi(),
     } as any,
   });
+  // (Stage 10.4p, D503) a passing stream drop the proxy relays is retried by pi-durable's generation, as other drops are
+  return { ...provider, stream: retryingStream(provider.stream), streamSimple: retryingStream(provider.streamSimple) };
+}
+
+/**
+ * (Stage 10.4p, D503) Stream drops CLIProxyAPI relays when its upstream connection broke mid-answer, which pi-ai 1.8's
+ * isRetryableAssistantError (what pi-durable's generation retry asks) reads as final. From
+ * @router-for-me/pi-cliproxyapi-provider 1.5.1 extensions/retry.ts (TRANSIENT_STREAM_ERROR_PATTERN, the
+ * "network error:" prefix; Copyright (c) 2026 Router-For.ME, MIT License, its notice in src/prices.ts).
+ */
+const STREAM_DROP = /\bclosed network connection\b|\bstream disconnected before completion: stream closed before response\.completed\b|\binvalid SSE data JSON\b/i;
+/** An error message that is such a drop and not retryable yet, as "network error: <its text>" (retryable); else the same object. */
+export function retryableStreamError<T extends { stopReason?: string; errorMessage?: string }>(message: T): T {
+  if (message?.stopReason !== "error" || !message.errorMessage || !STREAM_DROP.test(message.errorMessage) || isRetryableAssistantError(message as any)) return message;
+  return { ...message, errorMessage: `network error: ${message.errorMessage}` };
+}
+/** A stream verb whose error event and result carry retryableStreamError's text (the request itself is unchanged). */
+function retryingStream(inner: (...a: any[]) => any) {
+  return (...a: any[]) => {
+    const s = inner(...a);
+    const out = createAssistantMessageEventStream();
+    // one object for the error event and result() when the provider gave one (as pi-ai does)
+    const made = new WeakMap<object, any>();
+    const fix = (m: any) => {
+      if (!m || typeof m !== "object") return m;
+      if (!made.has(m)) made.set(m, retryableStreamError(m));
+      return made.get(m);
+    };
+    (async () => {
+      let finished = false;
+      try {
+        for await (const event of s) {
+          if (event.type === "error" || event.type === "done") finished = true;
+          out.push(event.type === "error" ? { ...event, error: fix(event.error) } : event);
+        }
+        out.end(fix(await s.result()));
+      } catch (e) {
+        const msg = errorMessageFor(e);
+        if (!finished) out.push({ type: "error", reason: "error", error: msg } as any);
+        out.end(msg);
+      }
+    })();
+    return out;
+  };
 }
 
 export function createCliproxyModels() {
