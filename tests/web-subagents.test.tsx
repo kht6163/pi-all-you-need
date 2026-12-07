@@ -128,9 +128,10 @@ describe("registrations (index.ts)", () => {
     expect(rec.overlays.map(([n, , c]) => [n, c])).toEqual([["subagents", { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 }]]);
     // the parent line in the log (place log.afterForked: after #forked, a sibling of #col), the panel #app's last column,
     // the line before #queue-bar (place composer.beforeQueue); Stage 8.9h: their places, tests/web-app-root.test.tsx
-    // (Stage 10.0d, F26) no third column #lp, no line #lp-line: the overview's Agents group (slot "overview") and a phone's sheet
-    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, document.getElementById("lp"), document.getElementById("lp-line"), beforeQueue.children.length, $("lp-sheet").hidden, slotList("overview").map((c) => [c.id, c.order])])
-      .toEqual([true, "col forked sa-parent", true, null, null, 0, true, [["agents", 10]]]);
+    // (Stage 10.0d, F26) the overview's Agents group (slot "overview") and a phone's sheet; (Stage 10.4m, D502) again the
+    // third column #lp at #app's end and the line #lp-line right before #queue-bar, both hidden with nothing to list
+    expect([$("sa-parent").parentElement === log, $("sa-parent").className, $("sa-parent").hidden, app.lastElementChild?.id, $("lp").hidden, $("lp-line").parentElement === beforeQueue && beforeQueue.nextElementSibling === bar, $("lp-line").hidden, $("lp-sheet").hidden, slotList("overview").map((c) => [c.id, c.order])])
+      .toEqual([true, "col forked sa-parent", true, "lp", true, true, true, true, [["agents", 10]]]);
   });
 
   test("the entries (the launcher's, the open session's menu, the project header's) while it has live linked sessions; deleteConfirm 22: its live subagents, not its team", async () => {
@@ -362,7 +363,7 @@ describe("the overview's Agents group (Stage 10.0d, D471, F26; the area of Stage
       expect(rec.menus).toEqual([[{ archived: false, rowless: true, id: "11", title: "n11" }, rows[1]!.querySelector(".sa-row-more")]]);
       await act(async () => { hookFn("sessionClose", 159)(); });
       expect(v.box.querySelector("#ov-agents")).toBeNull();
-    } finally { Aside.closeAside(); v.done(); }
+    } finally { await act(async () => { Aside.closeAside(); }); v.done(); } // (Stage 10.4m: the third column hears it)
   });
 
   test("a phone: Subagents opens the sheet with the body (one layer, its row focused), the group's body leaves the overview meanwhile; a row's ⋯ closes it quietly and opens the menu at the top's ⋯; Esc closes it", async () => {
@@ -384,7 +385,7 @@ describe("the overview's Agents group (Stage 10.0d, D471, F26; the area of Stage
       await act(async () => { S.openSubagents(); });
       expect($("lp-sheet").hidden).toBe(false);
       await act(async () => { fireEvent.keyDown($("sa-close"), { key: "Escape" }); });
-      expect([$("lp-sheet").hidden, v.box.contains($("lp-body")), rec.stack]).toEqual([true, true, []]);
+      expect([$("lp-sheet").hidden, !!v.box.querySelector("#lp-body"), rec.stack]).toEqual([true, true, []]); // (Stage 10.4m: the third column has one too)
     } finally { g.matchMedia = mm; top.remove(); v.done(); }
   });
 });
@@ -416,5 +417,80 @@ describe("the child's parent line (#sa-parent)", () => {
     expect([box.querySelector(".sa-parent-line")!.getAttribute("data-kind"), box.querySelector(".sa-parent-line use")!.getAttribute("href"), [...box.querySelectorAll(".tm-peer")].map((a) => a.textContent), box.querySelector(".tm-peer-more")!.textContent]).toEqual(["team", "#i-users", ["a", "b", "c"], T("team.more", { count: 1 })]);
     await sync({ subagents: [kid("11", "idle")] });
     expect([box.hidden, box.children.length]).toEqual([true, 0]);
+  });
+});
+
+describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)", () => {
+  const B = () => import("../web/features/background/store.ts");
+  /** The open session's background tasks as its state brings them (web/features/background bgFromState). */
+  const tasks = async (list: Record<string, unknown>[]) => { const m = await B(); await act(async () => { m.bgFromState({ background: { running: list.filter((x) => x.status === "running").length, tasks: list as any } }); }); };
+  /** The panel's body once the area's chunk drew it. */
+  const drawn = async (f: () => boolean) => { for (let i = 0; i < 200 && !f(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 5)); }); };
+
+  test("none without; the linked sessions: the panel (its title, its rows), the fold to a rail kept per browser with how many work; the overview open: no rows of its own (one #sa-rows)", async () => {
+    await fresh();
+    await tasks([]);
+    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+    await sync({ subagents: [kid("11", "working"), kid("12", "idle")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 1, max: 20 } } });
+    await drawn(() => !!document.querySelector("#lp #sa-rows"));
+    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp, $("lp").getAttribute("aria-label"), $("lp-title").textContent, document.querySelectorAll("#lp #sa-rows .sa-row-link").length]).toEqual([false, false, S.saFolded() ? "closed" : "open", T("lp.title"), T("lp.title"), 3]);
+    const A = await import("../web/features/subagents/Area.tsx");
+    await act(async () => { A.saFold(false, false); });
+    expect([app.dataset.lp, $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual(["open", "true", "1"]);
+    await act(async () => { $("lp-fold").click(); });
+    expect([app.dataset.lp, localStorage.getItem("piayn.linkedPanel"), $("lp-fold").getAttribute("aria-expanded"), $("lp-fold").title, document.activeElement === $("lp-fold")]).toEqual(["closed", "closed", "false", T("sa.panelShow"), true]);
+    await act(async () => { $("lp-fold").click(); });
+    const v = await overview();
+    try {
+      await act(async () => { Aside.openAside("overview"); });
+      expect([document.querySelectorAll("#sa-rows").length, !!v.box.querySelector("#sa-rows"), !!$("lp").querySelector("#sa-rows")]).toEqual([1, true, false]);
+      await act(async () => { Aside.closeAside(); });
+      // (here the slot's box stays drawn; the app's overview tab is gone once closed)
+      expect([document.querySelectorAll("#sa-rows").length, !!$("lp").querySelector("#sa-rows")]).toEqual([2, true]);
+    } finally { await act(async () => { Aside.closeAside(); }); v.done(); } // (Stage 10.4m: the third column hears it)
+    await act(async () => { hookFn("sessionClose", 159)(); });
+    expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+  });
+
+  test("the running commands in one group: the agent's background tasks (a row opens its output) and a \"!cmd\" (its row: Stop), with no linked session too; the line counts them", async () => {
+    await fresh();
+    const stop = document.createElement("button");
+    stop.id = "shell-stop";
+    document.body.append(stop);
+    W.fakeApi({});
+    try {
+      await tasks([{ id: "bg1", command: "bun run dev", status: "running", startedAt: Date.now() - 65_000 }, { id: "bg2", command: "old", status: "exited" }]);
+      await sync({ shell: { running: { command: "sleep 30", at: Date.now() - 5_000, id: "s1", context: true } } });
+      await drawn(() => !!document.querySelector("#lp #lp-cmds"));
+      expect([$("lp").hidden, app.dataset.lp !== undefined, document.querySelector("#lp #sa-rows"), $("lp-cmds-h").textContent, [...document.querySelectorAll("#lp .lp-cmd")].map((r) => [(r as HTMLElement).dataset.kind, r.querySelector(".lp-cmd-text")!.textContent])])
+        .toEqual([false, true, null, T("lp.cmds"), [["shell", "!sleep 30"], ["bg", "bun run dev"]]]);
+      expect([$("lp-line").hidden, $("lp-line").querySelector(".lp-line-text")!.textContent, $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual([false, T("lp.cmdCount", { count: 2 }), "2"]);
+      fireEvent.click(document.querySelector('#lp .lp-cmd[data-kind="shell"] button')!);
+      expect(document.activeElement === stop).toBe(true);
+      const m = await B();
+      await act(async () => { fireEvent.click(document.querySelector('#lp .lp-cmd[data-kind="bg"] button')!); });
+      expect([m.panel.getState().open, m.panel.getState().selected]).toEqual([true, "bg1"]);
+      await act(async () => { m.closeBg(); });
+      // a phone's line opens the sheet with the commands
+      const mm = g.matchMedia;
+      g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
+      try {
+        await act(async () => { $("lp-line").click(); });
+        await drawn(() => !!document.querySelector("#lp-sheet #lp-cmds"));
+        expect([$("lp-sheet").hidden, !!$("lp-sheet").querySelector("#lp-cmds"), !!$("lp").querySelector("#lp-cmds"), $("lp-sheet-title").textContent, $("lp-line").getAttribute("aria-expanded")]).toEqual([false, true, false, T("lp.title"), "true"]);
+        await act(async () => { fireEvent.keyDown($("sa-close"), { key: "Escape" }); });
+      } finally { g.matchMedia = mm; }
+      // done: none
+      await tasks([]);
+      await sync({});
+      expect([$("lp").hidden, $("lp-line").hidden, app.dataset.lp]).toEqual([true, true, undefined]);
+    } finally { stop.remove(); }
+  });
+
+  test("the rules: the panel #app's last column (a rail folded; none under an open right panel), the line a phone's (no pill under the composer: Stage 10.4m); a preview a modal in the middle on every screen", () => {
+    const src = require("node:fs").readFileSync(new URL("../web/features/subagents/subagents.css", import.meta.url), "utf8") as string;
+    const peek = require("node:fs").readFileSync(new URL("../web/features/peek/peek.css", import.meta.url), "utf8") as string;
+    expect([/\.app\[data-lp\]:has\(> \.lp-pn\)\{ grid-template-columns:var\(--sb-w\) minmax\(0,1fr\) var\(--lp-w/.test(src), src.includes('.app[data-lp="closed"]:has(> .lp-pn){ --lp-w:'), src.includes(".app[data-lp]:has(> .lp-pn):has(> #aside:not([hidden])){ --lp-w:0px; }"), src.includes(".lp-ln:not([hidden]){ position:relative; display:flex;")]).toEqual([true, true, true, true]);
+    expect([peek.includes(".peek{ place-items:center; }"), /place-items:stretch end/.test(peek)]).toEqual([true, false]);
   });
 });

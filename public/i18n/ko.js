@@ -404,8 +404,6 @@
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
-    "bg.pill": "백그라운드 {count}개",
-    "bg.pillTitle": "백그라운드 작업 보기",
     "bg.rowMark": "백그라운드에서 {count}개 실행 중",
     "bg.title": "백그라운드 작업",
     "bg.viewSession": "이 세션", // SHORT
@@ -4081,6 +4079,11 @@
     "sa.verb": "맡김", // SHORT
     "sa.reportVerb": "보고", // SHORT
     "sa.ovGroup": "에이전트", // SHORT
+    "lp.title": "실행 중", // SHORT
+    "lp.cmds": "명령", // SHORT
+    "lp.cmdCount": "{count, plural, other {명령 #개}}",
+    "lp.shellTitle": "지금 도는 명령 — 입력창 위 막대의 중지로",
+    "lp.bgTitle": "출력 보기",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

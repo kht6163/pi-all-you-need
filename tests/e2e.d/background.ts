@@ -1,7 +1,7 @@
 // Stage 3.9v (D180): background tasks in the browser (public/app.d/background.js). The stub model starts a task with the
 // background tool (from a codemode script, 4.1j); "N in background" shows under the composer and the session row gets
-// its mark; the pill opens the panel, whose list shows the task; choosing it shows its output growing while the command prints (live: the session's
-// `bg-output` events), Stop ends it (the pill goes); "Running now" lists every session's running tasks; on a 360 px phone
+// its mark; (Stage 10.4m, D502: no pill) the third column's row opens the panel, whose list shows the task; choosing it shows its output growing while the command prints (live: the session's
+// `bg-output` events), Stop ends it (the row goes); "Running now" lists every session's running tasks; on a 360 px phone
 // the output takes the panel and Back returns to the list; a task that ends by itself is a card in the transcript; two
 // that end together are one message, a card each in one group (Stage 4.3a), under a title line with how many ended and
 // a badge with how many failed (Stage 4.6f, D217; the first card in its box). Runs on the fragment server (its seeded
@@ -24,15 +24,15 @@ let sid = "";
 
 export default [
   {
-    name: "background (Stage 3.9v): the pill, the panel's list, live output while it prints, Stop",
+    name: "background (Stage 3.9v; Stage 10.4m: the third column's row, no pill): the panel's list, live output while it prints, Stop",
     timeout: 60000,
     async run(ctx) {
       sid = await freshSession(ctx);
       const { page } = ctx;
       await submit(page, START("for i in $(seq 1 200); do echo tick$i; sleep 0.1; done"));
-      await page.until(`!document.getElementById("bg-pill").hidden && /1/.test(document.getElementById("bg-pill").textContent)`, "the pill", 20000);
+      await page.until(`document.querySelector('#lp .lp-cmd[data-kind="bg"]') && !document.getElementById("bg-pill")`, "the third column's row (no pill)", 20000);
       await page.until(`document.querySelector('#sessions .s-row[data-id="${sid}"] .s-bg')`, "the row's mark");
-      await page.eval(`document.getElementById("bg-pill").click()`);
+      await page.eval(`document.querySelector('#lp .lp-cmd[data-kind="bg"] button').click()`);
       await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.querySelector("#bg-list .bg-row-main")`, "the panel with the task");
       expect(await page.eval<string>(`document.querySelector("#bg-list .bg-row-cmd").textContent`)).toContain("echo tick$i");
       expect(await page.eval<string>(`document.querySelector("#bg-list .bg-row").dataset.tone`)).toBe("running");
@@ -50,7 +50,7 @@ export default [
       await page.until(`!document.getElementById("bg-out").hidden`, "back to the session's view");
       await page.eval(`document.getElementById("bg-out-stop").click()`);
       await page.until(`document.querySelector("#bg-list .bg-row") && document.querySelector("#bg-list .bg-row").dataset.tone === "interrupted"`, "stopped");
-      await page.until(`document.getElementById("bg-pill").hidden`, "the pill gone");
+      await page.until(`!document.querySelector('#lp .lp-cmd[data-kind="bg"]')`, "the row gone");
       await page.until(`!document.querySelector('#sessions .s-row[data-id="${sid}"] .s-bg')`, "the row's mark gone");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
@@ -66,10 +66,10 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       await submit(page, START("echo card-line; sleep 1.5; exit 2"));
-      await page.until(`!document.getElementById("bg-pill").hidden`, "the pill");
+      await page.until(`document.querySelector('#lp .lp-cmd[data-kind="bg"]')`, "the row");
       try {
         await viewport(page, { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
-        await page.eval(`document.getElementById("bg-pill").click()`);
+        await page.eval(`__piayn.openBg("session")`);
         await page.until(`!document.getElementById("bg-panel").hidden && document.querySelector("#bg-list .bg-row-main")`, "the panel");
         // the panel fits the phone's width; the list shows, the output does not
         expect(await page.eval<number[]>(`(() => { const r = document.querySelector("#bg-panel .bg-pnl").getBoundingClientRect(); return [Math.round(r.left), Math.round(r.right)]; })()`)).toEqual([0, 360]);
@@ -167,8 +167,8 @@ export default [
         const hash = await page.eval<string>(`fetch("/api/antigravity").then((r) => r.json()).then((v) => v.hash)`);
         expect(await postFromPage(page, "/api/antigravity/approve", { hash })).toBe(200);
         await submit(page, `STUB_TOOL:antigravity ${JSON.stringify({ action: "start", task: "Look around. [fake:slow]" })}`);
-        await page.until(`!document.getElementById("bg-pill").hidden`, "the pill", 20000);
-        await page.eval(`document.getElementById("bg-pill").click()`);
+        await page.until(`document.querySelector('#lp .lp-cmd[data-kind="bg"]')`, "the third column's row", 20000);
+        await page.eval(`__piayn.openBg("session")`);
         await page.until(`document.querySelector("#bg-list .bg-agy-open")`, "the run's View steps");
         await page.eval(`document.querySelector("#bg-list .bg-agy-open").click()`);
         await page.until(`${view} && !${view}.hidden && document.getElementById("bg-panel").hidden && ${layers(1)} && document.querySelectorAll("#agy-run .agy-step").length >= 4`, "the run view with its steps", 20000);
@@ -186,6 +186,38 @@ export default [
         await postFromPage(page, "/api/antigravity/settings", { approveEachRun: true });
         await postFromPage(page, "/api/extensions", { id: "antigravity", on: null });
       }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "background (Stage 10.4m, D502): the third column lists a running task (no pill under the composer), its row opens its output; a phone's line counts it and opens the sheet with it",
+    timeout: 60000,
+    async run(ctx) {
+      const own = await freshSession(ctx); // (its own session: the steps before count their cards)
+      const { page } = ctx;
+      await page.eval(`localStorage.setItem("piayn.linkedPanel", "open")`);
+      await submit(page, START("for i in $(seq 1 200); do echo col$i; sleep 0.1; done"));
+      await page.until(`!document.getElementById("lp").hidden && document.querySelector('#lp .lp-cmd[data-kind="bg"]')`, "the third column's row", 20000);
+      await page.until(`getComputedStyle(document.getElementById("lp")).display === "flex" && document.getElementById("app").dataset.lp === "open"`, "the column open");
+      // the column on the right beside the composer
+      expect(await page.eval(`(() => { const l = document.getElementById("lp").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [f.right <= l.left, document.getElementById("bg-pill"), document.querySelector('#lp .lp-cmd[data-kind="bg"] .lp-cmd-text').textContent.includes("echo col"), document.getElementById("lp-cmds-h").textContent]; })()`)).toEqual([true, null, true, await tr(page, "lp.cmds")]);
+      await page.eval(`document.querySelector('#lp .lp-cmd[data-kind="bg"] button').click()`);
+      await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.getElementById("bg-out") && !document.getElementById("bg-out").hidden && /col\\d/.test(document.getElementById("bg-pre").textContent)`, "its output");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
+      try {
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await page.until(`innerWidth === 390 && getComputedStyle(document.getElementById("lp-line")).display === "flex"`, "a phone's line");
+        expect(await page.eval(`document.querySelector("#lp-line .lp-line-text").textContent`)).toBe(await tr(page, "lp.cmdCount", { count: 1 }));
+        await page.eval(`document.getElementById("lp-line").click()`);
+        await page.until(`!document.getElementById("lp-sheet").hidden && ${layers(1)} && document.querySelector('#lp-sheet .lp-cmd[data-kind="bg"]')`, "the sheet with the task");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)}`, "the sheet closed");
+      } finally { await viewport(page, null); }
+      await page.until(`innerWidth > 899`, "the desktop size");
+      await postFromPage(page, `/api/sessions/${own}/background/stop`, { id: await page.eval<string>(`document.querySelector('#lp .lp-cmd[data-kind="bg"]').dataset.task`) });
+      await page.until(`document.getElementById("lp").hidden && !document.getElementById("app").dataset.lp`, "none once it stopped", 20000);
+      await page.eval(`localStorage.removeItem("piayn.linkedPanel")`);
       expect(page.errors).toEqual([]);
     },
   },

@@ -1,5 +1,5 @@
 // Background tasks' parts in the first chunk (Stage 3.9v, D180; React since Stage 8.2l): the panel's frame (#bg-panel,
-// D418; its inside the lazy BgBody), the pill under the composer (#bg-pill, its host made by index.ts), and the
+// D418; its inside the lazy BgBody), and the
 // transcript card (item "background": a log row view since Stage 8.6l, was a vanilla fold card with this inside as an
 // island) with the group's title line (Stage 4.3a, 4.6f, D217).
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -10,7 +10,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
 import { cardChoice } from "../transcript/folds.ts";
 import type { RowView } from "../transcript/rows.tsx";
-import { bg, closeBg, openBg, panel, pillCount } from "./store.ts";
+import { bg, closeBg, openBg, panel } from "./store.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
@@ -28,20 +28,6 @@ export function BgSheet() {
       <Suspense fallback={null}><Body /></Suspense>
     </Sheet>
   );
-}
-
-/** "N in background" under the composer while the open session has running tasks; a tap opens the panel. */
-export function BgPill({ host }: { host: HTMLElement }) {
-  const t = useT();
-  const n = useStore(bg, (d) => pillCount(d, page.currentSession() || ""));
-  const text = n ? t("bg.pill", { count: n }) : "";
-  useLayoutEffect(() => {
-    host.hidden = !n;
-    if (!n) return;
-    host.title = t("bg.pillTitle");
-    host.setAttribute("aria-label", `${text} · ${t("bg.pillTitle")}`);
-  }, [host, n, text, t]);
-  return <><Icon name="terminal" /><span className="bg-pill-dot" /><span className="bg-pill-text">{text}</span></>;
 }
 
 type CardItem = { command?: string; ms?: number; output?: string; clipped?: boolean; at?: number; task?: string; group?: number; gi?: number; status?: string; [k: string]: unknown };

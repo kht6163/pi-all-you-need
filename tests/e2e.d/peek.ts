@@ -162,27 +162,39 @@ export default [
     },
   },
   {
-    name: "peek (Stage 5.8v, D321; Stage 10.0d, D471, F26): the agents: none without subagents; a wide screen's overview group (no third column), a row's preview in the overview panel's place; a phone's Subagents opens the sheet, a row's preview over it",
+    name: "peek (Stage 5.8v, D321; Stage 10.0d, D471, F26; Stage 10.4m, D502): the agents: none without subagents; a wide screen's overview group (the third column gives way to it), a row's preview a modal in the middle; the overview closed: the third column's row, its preview in the middle too; a phone's Subagents opens the sheet, a row's preview over it",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       const psid = await freshSession(ctx);
-      const none = `[document.getElementById("lp"), document.getElementById("lp-line"), !!document.getElementById("ov-agents"), document.getElementById("app").dataset.lp || ""]`;
-      expect(await page.eval(none)).toEqual([null, null, false, ""]);
+      const none = `[document.getElementById("lp").hidden, document.getElementById("lp-line").hidden, !!document.getElementById("ov-agents"), document.getElementById("app").dataset.lp || ""]`;
+      expect(await page.eval(none)).toEqual([true, true, false, ""]);
+      /** (Stage 10.4m) The preview's box in the middle of the screen (both ways, a pixel's rounding). */
+      const middle = `(() => { const p = document.querySelector("#peek .peek-panel").getBoundingClientRect(); return [Math.abs((p.left + p.right) / 2 - innerWidth / 2) <= 1, Math.abs((p.top + p.bottom) / 2 - innerHeight / 2) <= 1]; })()`;
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-area", message: "hi" })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
       await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report")`, "the card, the report");
       // a wide screen: Subagents opens the overview (beside the chat: the composer left of it) on its group, the row focused
       await page.eval(`__piayn.openSubagents()`);
       await page.until(`document.querySelector("#ov-agents #sa-rows .sa-row-link") && document.activeElement && document.activeElement.classList.contains("sa-row-link") && ${layers(0)}`, "the overview's group, its row focused");
-      expect(await page.eval(`(() => { const a = document.getElementById("aside").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [f.width > 200 && f.right <= a.left, document.getElementById("app").dataset.lp || ""]; })()`)).toEqual([true, ""]);
-      // a row's preview: in the overview panel's place (the right edge, the chat's left part in sight), one layer
+      // (Stage 10.4m) the third column gives way to the open right panel: no column, no rows of its own (one #sa-rows)
+      expect(await page.eval(`(() => { const a = document.getElementById("aside").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [f.width > 200 && f.right <= a.left, !!document.getElementById("app").dataset.lp, getComputedStyle(document.getElementById("lp")).display, document.querySelectorAll("#sa-rows").length]; })()`)).toEqual([true, true, "none", 1]);
+      // a row's preview: a modal in the middle (Stage 10.4m, D502), one layer
       await page.eval(`document.querySelector("#sa-rows .sa-row-link").click()`);
       await page.until(`${SHOWN} && ${layers(1)}`, "the row's preview");
-      expect(await page.eval(`(() => { const p = document.querySelector("#peek .peek-panel").getBoundingClientRect(); return [Math.round(innerWidth - p.right) <= 8, p.left > innerWidth / 2]; })()`)).toEqual([true, true]);
+      expect(await page.eval(middle)).toEqual([true, true]);
       await page.key("Escape", "Escape", 27);
       await page.until(`!${SHOWN} && ${layers(0)}`, "Esc: the preview closed");
       await page.eval(`document.querySelector("#aside .ph-close").click()`);
+      // (Stage 10.4m) the overview closed: the third column on the right with the row; its preview in the middle too
+      await page.eval(`localStorage.removeItem("piayn.linkedPanel")`);
+      await page.until(`document.getElementById("aside").hidden && getComputedStyle(document.getElementById("lp")).display === "flex" && document.querySelector("#lp #sa-rows .sa-row-link")`, "the third column with the row");
+      expect(await page.eval(`(() => { const l = document.getElementById("lp").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [Math.round(innerWidth - l.right) <= 8, f.right <= l.left, document.getElementById("bg-pill")]; })()`)).toEqual([true, true, null]);
+      await page.eval(`document.querySelector("#lp #sa-rows .sa-row-link").click()`);
+      await page.until(`${SHOWN} && ${layers(1)}`, "the column row's preview");
+      expect(await page.eval(middle)).toEqual([true, true]);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`!${SHOWN} && ${layers(0)}`, "Esc: closed again");
       // a phone: Subagents opens the sheet from the bottom with the rows; a row's preview over it
       try {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });

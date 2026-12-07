@@ -1,6 +1,5 @@
 // Background tasks (Stage 3.9v, D180; adapted from pi-pocket (MIT) 0.24.0–0.26.0; React since Stage 8.2l): the
-// commands the agent runs in the background with its `background` tool (src/background.ts). Registers: the pill under
-// the composer (#bg-pill), the panel (#bg-panel, its inside a lazy chunk) with its layer's occasions, the transcript
+// commands the agent runs in the background with its `background` tool (src/background.ts). Registers: the panel (#bg-panel, its inside a lazy chunk) with its layer's occasions, the transcript
 // card (item "background": a log row view, Stage 8.6l), a session row's mark (the sessionRow slot 23) and a folded project group's (the list's
 // MutationObserver), Settings > Extensions' limit on the background switch's card (hook extCard 13), the launcher's
 // entry (73), the streams' events (background 153, open 173, bg-output 163) and the open session's state (state 193,
@@ -8,14 +7,14 @@
 import { hook } from "../../core/hub.ts";
 import { sse } from "../../core/sse.ts";
 import { overlay } from "../../core/layers.ts";
-import { hostPart, part } from "../../core/places.tsx";
+import { part } from "../../core/places.tsx";
 import { expose } from "../../core/test-window.ts";
 import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { contribute } from "../../core/slots.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
-import { BgPill, BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
+import { BgRow, BgRowMark, BgSheet } from "./BgParts.tsx";
 import { bg, bgClosed, bgFromState, bgLoadCounts, bgLoadOutput, bgOpened, closeBg, onBgEvent, onBgOutput, openBg, panel, withReq } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { icon as libIcon } from "../../lib/core-markdown.ts";
@@ -24,8 +23,8 @@ part("layers", BgSheet, { order: 20 }); // (Stage 8.9g, D438)
 registerTranscriptView("background", BgRow);
 expose("openBg", openBg); // (window.__piayn.openBg)
 
-// ---- the pill under the composer (Stage 8.9g, D438: place composer.afterForm, right after #form)
-hostPart("composer.afterForm", { tag: "button", id: "bg-pill", className: "bg-pill", type: "button", hidden: true, "aria-haspopup": "dialog", onClick: () => openBg("session") }, BgPill);
+// (Stage 10.4m, D502) no pill under the composer (#bg-pill): the open session's running tasks are rows of the third
+// column #lp and a phone's line #lp-line (web/features/subagents), a row opens its output here
 
 // ---- a session row's mark, a folded project group's
 function bgMark(count: number): HTMLElement {

@@ -4,7 +4,7 @@
 // a line for what went wrong, and a box that sends the session a message as its own composer does: while it works, as
 // the app's busy mode says (steer by default; ⌘/Ctrl+Shift+Enter the other one), one request id per message until it is
 // taken (lib.d/send-id.js). A deleted session says so and takes no message.
-// (Stage 10.0d, D471; sheet s6 Peek) A wide screen shows it in the overview panel's place (opaque, on the right); its
+// (Stage 10.0d, D471; sheet s6 Peek; Stage 10.4m, D502: a modal in the middle on every screen again) its
 // head has the child's model chip (another model than the parent's) and its read-only chip (the subagents' store).
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { api } from "../../core/api.ts";

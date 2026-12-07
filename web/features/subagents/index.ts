@@ -3,7 +3,8 @@
 // here: the chat's items (a spawn's card "subagent" / "team-member", the reports "subagent-report", the parent's message
 // in a child "subagent-message": log row views since Stage 8.6l, Cards.tsx), the child's line
 // under the header (#sa-parent, after #forked), the area (Stage 10.0d, D471: the overview's Agents group — slot
-// "overview" — and a phone's sheet #lp-sheet; the third column #lp and the line #lp-line went),
+// "overview" — and a phone's sheet #lp-sheet; Stage 10.4m, D502: again the third column #lp in #app and the line
+// #lp-line before #queue-bar, with the running commands too),
 // the hooks as before (state 189, sessionOpen 189, sessionClose 159, deleteConfirm 22, launcher 69, sessionMenu 69,
 // headMenu 19; relocalize 279 gone: useT), the sheet's overlay (orders ending in 9) and what window.__piayn reads.
 // Children are not in the session list (the server leaves them out), so the header takes a child's own title (its
@@ -22,10 +23,11 @@ import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { contribute } from "../../core/slots.ts";
-import { LpSheet, OvAgents } from "./LpSheet.tsx";
+import { Line, LpSheet, OvAgents, Panel } from "./LpSheet.tsx";
+import { bg } from "../background/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
 import {
-  hasSubagents, openSubagents, saChildren, saClear, saGroupCards, saIcon, saSheetClose, saSyncCards,
+  hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saGroupCards, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
   saSyncParent, saTeam, saTitleKey, saUnfolded, setSaChildren, syncSubagents,
 } from "./store.ts";
 import { subagentCounts } from "../../lib/subagents.ts";
@@ -49,6 +51,10 @@ registerTranscriptView("subagent-message", SaMessageRow);
 hostPart("log.afterForked", { tag: "div", id: "sa-parent", className: "col forked sa-parent", hidden: true }, ParentLine);
 // (Stage 10.0d, F26) the overview's Agents group (web/features/overview Body's slot), after its "now" group
 contribute("overview", { order: 10, id: "agents", Component: OvAgents });
+// (Stage 10.4m, D502) the area again: the panel #app's last column, the line above the composer (their class names
+// .lp-pn / .lp-ln come with the area's chunk, so their rules load with it)
+hostPart("app.end", { tag: "aside", id: "lp", hidden: true }, Panel, { order: 40 });
+hostPart("composer.beforeQueue", { tag: "button", id: "lp-line", className: "glass", type: "button", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: () => saSheetOpen() }, Line);
 part("layers", LpSheet, { order: 150 });
 // window.__piayn (e2e): the children (a step sets made-up ones), the cards' grouping and drawing, the parent line, the fold
 expose("subagents", {
@@ -59,6 +65,8 @@ expose("subagents", {
 if (page.has("on")) {
   overlay("subagents", () => saSheetClose(), { login: 59, hashchange: 29, "open:overlay": 19, "open:launcher": 39, "open:settings": 39 });
   matchMedia("(max-width: 899px)").addEventListener("change", (e) => { if (!e.matches) saSheetClose(false); }); // (a phone's sheet only)
+  lpRoomy.addEventListener("change", () => { saSyncArea(); saStore.setState((s) => ({ fold: s.fold + 1 })); }); // (folded or not by the width, while this browser chose neither)
+  bg.subscribe((d, was) => { if (d.session !== was.session) saSyncArea(); }); // (its running tasks: after this state's hook, background's is 193)
   onState(189, syncSubagents);
   onOpen(189, saClear);
   onClose(159, saClear);

@@ -5,7 +5,17 @@
 // progress line (5.2c: turn, what it does, its time ticking), the model and read-only chips; a row's link previews its
 // session, its ⋯ is its session menu; the board's link at its end. A phone's sheet (#lp-sheet, LpSheet.tsx) draws the
 // same body (Subagents in the menus). A session with none: no group. ↑ ↓ move between the rows' links.
-import { type KeyboardEvent, type MouseEvent } from "react";
+// (Stage 10.4m, D502; the user, 2026-12-07: "as before, the right's third column") the third column again: a wide
+// screen's panel #lp (#app's last column; its button folds it to a rail with how many work) and a phone's line #lp-line
+// above the composer (the counts; it opens the sheet), each listing the same body and, under it, the running commands
+// (Cmds: the agent's background tasks — a row opens its output in #bg-panel — and a "!cmd" — its row goes to Stop).
+// While the overview shows (its Agents group draws the body) the panel draws no body of its own (one #sa-rows).
+import { useLayoutEffect, useSyncExternalStore, type KeyboardEvent, type MouseEvent } from "react";
+import { flushSync } from "react-dom";
+import { asideOpen, subscribeAside } from "../aside/aside.ts";
+import { bg, openBg } from "../background/store.ts";
+import { useNow } from "../../core/tick.ts";
+import { fmtElapsed } from "../../lib/core-tools.ts";
 import { page } from "../../core/page-ref.ts";
 import { teamResume } from "../teams/Team.tsx";
 import { useT } from "../../core/i18n.ts";
@@ -14,7 +24,7 @@ import { Icon } from "../../ui/controls.tsx";
 import { openBoard } from "../running/store.ts";
 import { wf, wfListGroups } from "../workflows/store.ts";
 import { Badge, ModelChip, MoreButton, Progress, ReadOnlyChip } from "./Cards.tsx";
-import { saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
+import { LP_KEY, lpCmdCount, saFolded, saIcon, saSheetClose, saStore, saTeam, saTitleKey, sheetStore, type Child } from "./store.ts";
 import { subagentCounts, subagentGroupCounts, subagentGroupText } from "../../lib/subagents.ts";
 
 const cur = (): string => stores().session.getState().sid || "";
@@ -101,6 +111,118 @@ export function Body() {
       </button>
     </div>
   );
+}
+
+type Task = { id: string; command?: string; status?: string; startedAt?: number };
+/** (Stage 10.4m) The open session's running background tasks (its state's, web/features/background). */
+export function lpTasks(): Task[] {
+  const s = cur() ? bg.getState().session : null;
+  return s && Array.isArray(s.tasks) ? (s.tasks as Task[]).filter((x) => x && (x.status === "running" || x.status === "starting")) : [];
+}
+/** Folds the panel to its rail (or unfolds it), this browser's choice from now on; `by`: a person's (the focus stays on the button). */
+export function saFold(folded: boolean, by: boolean): void {
+  try { localStorage.setItem(LP_KEY, folded ? "closed" : "open"); } catch {}
+  const app = document.getElementById("app");
+  if (app && app.dataset.lp) app.dataset.lp = folded ? "closed" : "open";
+  flushSync(() => saStore.setState((s) => ({ fold: s.fold + 1 })));
+  if (by) document.getElementById("lp-fold")?.focus();
+}
+
+/** (Stage 10.4m) The open session's running commands: its "!cmd" (its row: the focus to the bar's Stop) and the agent's
+ *  background tasks (a row opens #bg-panel on its output); none: nothing. */
+export function Cmds() {
+  const t = useT();
+  useStore(bg, (d) => d.session);
+  const shell = useStore(saStore, (s) => s.shell);
+  const tasks = lpTasks();
+  const now = useNow();
+  if (!shell && !tasks.length) return null;
+  const ago = (at?: number) => (Number(at) > 0 ? fmtElapsed(now - Number(at)) : "");
+  return (
+    <section className="lp-cmds" id="lp-cmds" aria-labelledby="lp-cmds-h">
+      <h3 className="sa-group lp-cmds-h" id="lp-cmds-h">{t("lp.cmds")}</h3>
+      <ul className="ln-list lp-cmd-rows">
+        {shell ? (
+          <li className="lp-cmd" data-kind="shell">
+            <button className="ln-opt lp-cmd-btn" type="button" title={t("lp.shellTitle")} onClick={() => document.getElementById("shell-stop")?.focus()}>
+              <Icon name="terminal" cls="lp-ci" /><code className="lp-cmd-text">{`!${shell.command}`}</code><span className="lp-cmd-time">{ago(shell.at)}</span>
+            </button>
+          </li>
+        ) : null}
+        {tasks.map((x) => (
+          <li className="lp-cmd" data-kind="bg" data-task={x.id} key={x.id}>
+            <button className="ln-opt lp-cmd-btn" type="button" title={t("lp.bgTitle")} onClick={() => { saSheetClose(false); openBg("session", cur() || undefined, x.id); }}>
+              <Icon name="terminal" cls="lp-ci" /><code className="lp-cmd-text">{x.command || x.id}</code><span className="lp-cmd-time">{ago(x.startedAt)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** How many work: the live linked sessions at work and the running commands. */
+function useWorking(): number {
+  const children = useStore(saStore, (s) => s.children);
+  useStore(saStore, (s) => s.shell);
+  useStore(bg, (d) => d.session);
+  const n = cur() ? subagentCounts(children) : null;
+  return (n ? n.working : 0) + lpCmdCount();
+}
+
+/** (Stage 10.4m) The panel (#lp, its host made by index.ts in #app): its title, its fold, the body (not while the overview
+ *  or a phone's sheet shows it), the running commands. */
+export function Panel({ host }: { host: HTMLElement }) {
+  const t = useT();
+  const children = useStore(saStore, (s) => s.children);
+  useStore(saStore, (s) => s.fold);
+  const sheet = useStore(sheetStore, (s) => s.open);
+  const over = useSyncExternalStore(subscribeAside, () => asideOpen() === "overview");
+  const working = useWorking();
+  const agents = !!(cur() && subagentCounts(children));
+  const has = agents || lpCmdCount() > 0;
+  useLayoutEffect(() => {
+    host.classList.add("lp-pn");
+    host.hidden = !has;
+    host.setAttribute("aria-label", t("lp.title"));
+  }, [host, has, t]);
+  const folded = saFolded();
+  const fold = t(folded ? "sa.panelShow" : "sa.panelHide");
+  return (
+    <>
+      <div className="lp-head">
+        <h2 className="lp-title" id="lp-title"><Icon name="activity" cls="lp-ti" /><span className="lp-title-text">{t("lp.title")}</span></h2>
+        <button className="icon-btn lp-fold" id="lp-fold" type="button" aria-expanded={String(!folded) as "true" | "false"} aria-controls="lp-in" title={fold} aria-label={fold} onClick={() => saFold(!saFolded(), true)}>
+          <Icon name="panel" /><span className="lp-badge" hidden={!working}>{working ? String(working) : ""}</span>
+        </button>
+      </div>
+      <div className="lp-in" id="lp-in">
+        {agents && !sheet && !over ? <Body /> : null}
+        {sheet ? null : <Cmds />}
+      </div>
+    </>
+  );
+}
+
+/** (Stage 10.4m) A phone's line above the composer (#lp-line, its host made by index.ts): the counts; it opens the sheet. */
+export function Line({ host }: { host: HTMLButtonElement }) {
+  const t = useT();
+  const children = useStore(saStore, (s) => s.children);
+  const open = useStore(sheetStore, (s) => s.open);
+  useStore(saStore, (s) => s.shell);
+  useStore(bg, (d) => d.session);
+  const n = cur() ? subagentCounts(children) : null;
+  const k = lpCmdCount();
+  const words = [n ? subagentGroupText(subagentGroupCounts(children)) || t("sa.chipWorking", { working: n.working, count: n.count }) : "", k ? t("lp.cmdCount", { count: k }) : ""].filter(Boolean).join(" · ");
+  useLayoutEffect(() => {
+    host.classList.add("lp-ln");
+    host.hidden = !words;
+    host.setAttribute("aria-expanded", String(open));
+    if (!words) return;
+    host.setAttribute("aria-label", `${t("lp.title")}: ${words}`);
+    host.title = t("sa.lineTitle");
+  }, [host, words, open, t]);
+  return <><Icon name={n ? saIcon(saTitleKey(children) !== "sa.list") : "terminal"} cls="lp-li" /><span className="lp-line-text">{words}</span><Icon name="chevron" cls="lp-li lp-line-chev" /></>;
 }
 
 /** (Stage 10.0d, F26) The overview's "Agents" group: its head (how many rows: Stage 10.1c), the body; none without a live one. */

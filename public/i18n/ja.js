@@ -381,8 +381,6 @@
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
-    "bg.pill": "バックグラウンド {count} 件",
-    "bg.pillTitle": "バックグラウンドタスクを表示",
     "bg.rowMark": "バックグラウンドで {count} 件実行中",
     "bg.title": "バックグラウンドタスク",
     "bg.viewSession": "このセッション", // SHORT
@@ -4057,6 +4055,11 @@
     "sa.verb": "依頼", // SHORT
     "sa.reportVerb": "報告", // SHORT
     "sa.ovGroup": "エージェント", // SHORT
+    "lp.title": "実行中", // SHORT
+    "lp.cmds": "コマンド", // SHORT
+    "lp.cmdCount": "{count, plural, other {コマンド #件}}",
+    "lp.shellTitle": "実行中のコマンド — 入力欄の上のバーの停止へ",
+    "lp.bgTitle": "出力を表示",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

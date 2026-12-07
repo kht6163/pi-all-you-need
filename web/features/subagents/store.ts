@@ -1,13 +1,17 @@
 // The open session's linked sessions (Stage 3.2h; teams 3.3g, D97; the area 5.8v, D321; React since Stage 8.4c): its
 // children (state.subagents) and its team (state.team, kind "team"), their progress (state.linkedProgress, 5.2c), the
-// child's own parent line (state.subagentOf / a member's lead) and a phone's sheet of the overview's Agents group
-// (Stage 10.0d, D471: the third column and its fold went).
+// child's own parent line (state.subagentOf / a member's lead), a phone's sheet of the overview's Agents group
+// (Stage 10.0d, D471) and (Stage 10.4m, D502: back, D471 in part undone) the third column #lp and its fold (this
+// browser's: localStorage piayn.linkedPanel "closed" / "open"; with no choice folded below 1200 px), which also lists
+// the open session's running commands: the agent's background tasks (web/features/background's store) and a "!cmd"
+// (state.shell.running).
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { asideOpen, openAside } from "../aside/aside.ts";
+import { bg, pillCount } from "../background/store.ts";
 import { liveShown } from "../transcript/shown.ts";
 import { linkedProgressOf, subagentCounts, subagentGroupCounts, subagentGroupText, subagentList, subagentParent, subagentRunFold } from "../../lib/subagents.ts";
 import { teamMembers, teamOf, teamParent } from "../../lib/teams.ts";
@@ -23,10 +27,14 @@ export type SaState = {
   parent: any;
   /** The open lead's relay count ({sent, max, paused}), or null. */
   relay: { sent: number; max: number; paused?: boolean } | null;
+  /** (Stage 10.4m) The open session's running "!cmd" (state.shell.running), or null. */
+  shell: { command: string; at?: number; id?: string; context?: boolean } | null;
+  /** Counts the fold's changes (the fold itself is read from the storage and the screen's width). */
+  fold: number;
   /** The chat's cards' groups by their row's key (saSyncCards: a new object on each sync, so every card draws again). */
   runs: Record<string, { run: SaRun | null; fold: boolean }>;
 };
-export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, runs: {} }));
+export const saStore = createStore<SaState>(() => ({ children: [], progress: {}, parent: null, relay: null, shell: null, fold: 0, runs: {} }));
 const get = () => saStore.getState();
 /** A phone's sheet of the area. */
 export const sheetStore = createStore<SheetState>(() => sheetClosed());
@@ -47,10 +55,27 @@ const cur = (): string => stores().session.getState().sid || "";
 export const hasSubagents = (): boolean => !!cur() && !!subagentCounts(get().children);
 
 const mobile = () => typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches;
-/** No live linked session: a phone's sheet of them closes. */
-export function saSyncArea(): void {
-  if (!(cur() ? subagentCounts(get().children) : null)) saSheetClose(false);
+/** (Stage 10.4m) How many commands run in the open session: its background tasks (web/features/background) and its "!cmd". */
+export const lpCmdCount = (): number => (cur() ? pillCount(bg.getState(), cur()) + (get().shell ? 1 : 0) : 0);
+/** (Stage 10.4m) The column has something: a live linked session or a running command. */
+export const lpHas = (): boolean => hasSubagents() || lpCmdCount() > 0;
+
+export const LP_KEY = "piayn.linkedPanel";
+/** A screen wide enough for the panel beside the sidebar and a chat whose header stays one row (else it starts folded). */
+export const lpRoomy = typeof matchMedia === "function" ? matchMedia("(min-width: 1200px)") : ({ matches: true, addEventListener() {} } as unknown as MediaQueryList);
+/** Whether the panel is folded to its rail: this browser's choice, else folded below 1200 px. */
+export function saFolded(): boolean {
+  let v: string | null = null;
+  try { v = localStorage.getItem(LP_KEY); } catch {}
+  return v === "closed" || (v !== "open" && !lpRoomy.matches);
 }
+/** #app's column for the panel: open, closed (its rail), none (nothing to list: a phone's sheet closes too). */
+export function saSyncArea(): void {
+  const app = typeof document === "undefined" ? null : document.getElementById("app");
+  if (!lpHas()) { if (app) delete app.dataset.lp; saSheetClose(false); return; }
+  if (app) app.dataset.lp = saFolded() ? "closed" : "open";
+}
+
 /** The first row's link (else `or`) takes the focus. */
 const focusFirst = (or: string) => ((document.querySelector("#sa-rows a[href]") || document.getElementById(or)) as HTMLElement | null)?.focus();
 /** The first row's link takes the focus once the overview (a lazy tab, its group a lazy part) has drawn it (a few frames
@@ -73,7 +98,7 @@ export function openSubagents(): void {
 }
 /** A phone's sheet: the area's body in it while it shows. */
 export function saSheetOpen(): void {
-  if (sheetStore.getState().open || !hasSubagents()) return;
+  if (sheetStore.getState().open || !lpHas()) return;
   flushSync(() => { openSheet(sheetStore); });
   focusFirst("sa-close");
 }
@@ -89,7 +114,9 @@ export function syncSubagents(state: unknown): void {
   const children: Child[] = on ? [...subagentList(state), ...teamMembers(state)] : [];
   const progress = on ? linkedProgressOf(state) : {};
   const tm = on && state ? teamOf(state) : null;
-  flushSync(() => saStore.setState({ children, progress, relay: tm && tm.role === "lead" ? tm.relay : null }));
+  const run = on && state ? (state as { shell?: { running?: SaState["shell"] } }).shell?.running : null;
+  const shell = run && typeof run.command === "string" ? run : null;
+  flushSync(() => saStore.setState({ children, progress, shell, relay: tm && tm.role === "lead" ? tm.relay : null }));
   saSyncCards(on ? state : null);
   saSyncArea();
   saSyncParent(state);
@@ -97,7 +124,7 @@ export function syncSubagents(state: unknown): void {
 /** A session opened or closed: none yet. */
 export function saClear(): void {
   shownState = null;
-  flushSync(() => saStore.setState({ children: [], progress: {}, relay: null, runs: {} }));
+  flushSync(() => saStore.setState({ children: [], progress: {}, relay: null, shell: null, runs: {} }));
   saSyncArea();
   saSyncParent(null);
 }

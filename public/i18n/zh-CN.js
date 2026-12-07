@@ -382,8 +382,6 @@
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
-    "bg.pill": "后台 {count} 个",
-    "bg.pillTitle": "显示后台任务",
     "bg.rowMark": "后台有 {count} 个正在运行",
     "bg.title": "后台任务",
     "bg.viewSession": "此会话", // SHORT
@@ -4058,6 +4056,11 @@
     "sa.verb": "委派", // SHORT
     "sa.reportVerb": "报告", // SHORT
     "sa.ovGroup": "代理", // SHORT
+    "lp.title": "运行中", // SHORT
+    "lp.cmds": "命令", // SHORT
+    "lp.cmdCount": "{count, plural, other {# 个命令}}",
+    "lp.shellTitle": "正在运行的命令 — 转到输入框上方栏的停止",
+    "lp.bgTitle": "查看输出",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

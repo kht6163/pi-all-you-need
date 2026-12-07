@@ -382,8 +382,6 @@
 
     // ---- background
     // background tasks (Stage 3.9v, D180): the pill under the composer, the panel and live output, the row mark, the card, the switch and its limit
-    "bg.pill": "{count} in background",
-    "bg.pillTitle": "Show the background tasks",
     "bg.rowMark": "{count} running in the background",
     "bg.title": "Background tasks",
     "bg.viewSession": "This session", // SHORT
@@ -4061,6 +4059,11 @@
     "sa.verb": "Asked", // SHORT
     "sa.reportVerb": "Report", // SHORT
     "sa.ovGroup": "Agents", // SHORT
+    "lp.title": "Running", // SHORT
+    "lp.cmds": "Commands", // SHORT
+    "lp.cmdCount": "{count, plural, one {# command} other {# commands}}",
+    "lp.shellTitle": "The command running now — to Stop on the bar above the composer",
+    "lp.bgTitle": "Show its output",
 
     // ---- subagents-board
     // The subagents board (Stage 3.8i): every session's subagents on one page (launcher, Alt+B, the session menu, the list)

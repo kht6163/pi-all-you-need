@@ -47,7 +47,7 @@ setPage({
 });
 afterAll(() => { setPage(null); });
 await act(async () => { await import("../web/features/background/index.ts"); });
-await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers", the pill of composer.afterForm)
+await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 await W.partsKept("composer.afterForm");
 // (Stage 9.1g: the requests are ./requests.ts, a lazy chunk — imported first, so they run as they did, in the act they start in)
 const S = { ...(await import("../web/features/background/store.ts")), ...(await import("../web/features/background/requests.ts")) };
@@ -84,8 +84,8 @@ describe("background tasks (React)", () => {
     expect(page.sse).toEqual([["background", "both", 153], ["open", "both", 173], ["bg-output", "session", 163]]);
     expect(page.overlays).toEqual([["background", { login: 83, hashchange: 43, "open:overlay": 43, "open:launcher": 53, "open:settings": 63, settings: 53 }]]);
     expect(typeof TW.exposed().openBg).toBe("function"); // (window.__piayn.openBg)
-    // (Stage 8.9g, D438: the pill is the one part of place composer.afterForm, right after #form in the frame)
-    expect([partsOf("composer.afterForm").length, $("bg-pill").hidden, $("bg-pill").getAttribute("aria-haspopup"), $("bg-panel").hidden]).toEqual([1, true, "dialog", true]);
+    // (Stage 10.4m, D502: no pill under the composer — the third column lists the running tasks, web/features/subagents)
+    expect([partsOf("composer.afterForm").length, document.getElementById("bg-pill"), $("bg-panel").hidden]).toEqual([0, null, true]);
   });
 
   test("the counts: GET /api/background answered after a `background` event keeps the event's count; answers in the order asked; the open session's state wins", async () => {
@@ -113,23 +113,23 @@ describe("background tasks (React)", () => {
     page.current = "5";
   });
 
-  test("the pill: \"N in background\" for the open session (its state), named for screen readers; a session row's mark; a tap opens the panel", async () => {
+  test("the open session's tasks (its state; the third column lists them, Stage 10.4m); a session row's mark; openBg opens the panel", async () => {
     holdApi(() => ({ tasks: [], enabled: true, limit: 4 }));
     act(() => { page.fns.get("state")!({ background: { running: 2, tasks: [task("a"), task("b")] } }); });
-    expect([$("bg-pill").hidden, q("#bg-pill .bg-pill-text").textContent, $("bg-pill").getAttribute("aria-label")]).toEqual([false, tt("bg.pill", { count: 2 }), `${tt("bg.pill", { count: 2 })} · ${tt("bg.pillTitle")}`]);
+    expect([S.pillCount(S.bg.getState(), "5"), S.bg.getState().session!.tasks.length]).toEqual([2, 2]);
     // (Stage 8.5d) the row's mark: the sessionRow slot's part at 23 (the list's row draws it with the row's session)
     const Mark = (await import("../web/core/slots.ts")).list<{ args: unknown[] }>("sessionRow").find((c) => c.order === 23)!.Component;
     const line = W.render(<Mark args={[{ id: "5" }]} />).container;
     expect([line.querySelector(".s-bg-n")!.textContent, line.querySelector(".s-bg")!.getAttribute("aria-label")]).toEqual(["2", tt("bg.rowMark", { count: 2 })]);
     const none = W.render(<Mark args={[{ id: "99" }]} />).container;
     expect(none.childNodes.length).toBe(0);
-    await act(async () => { $("bg-pill").click(); });
+    await act(async () => { S.openBg("session"); });
     expect([S.panel.getState().open, S.panel.getState().view]).toEqual([true, "session"]);
     close();
     act(() => { page.fns.get("sessionClose")!("5"); });
     page.current = "";
     act(() => { S.bg.setState({}); });
-    expect($("bg-pill").hidden).toBe(true);
+    expect(S.pillCount(S.bg.getState(), "")).toBe(0);
     page.current = "5";
   });
 
@@ -230,13 +230,13 @@ describe("background tasks (React)", () => {
     off();
   });
 
-  test("a language switch redraws the pill and the panel (no relocalize handler); no vanilla fragment; text only", async () => {
+  test("a language switch redraws the panel (no relocalize handler); no vanilla fragment; text only", async () => {
     const prev = W.I18N.locale();
     try {
       act(() => { W.I18N.setLocale("en", { persist: false }); page.fns.get("state")!({ background: { running: 1, tasks: [task("a")] } }); });
       holdApi(() => ({ tasks: [task("a")], enabled: true, limit: 4 }));
       await act(async () => { S.openBg("session"); });
-      expect([q("#bg-pill .bg-pill-text").textContent, q('#bg-panel [data-bg-view="all"]').textContent]).toEqual(["1 in background", tt("bg.viewAll")]);
+      expect(q('#bg-panel [data-bg-view="all"]').textContent).toBe(tt("bg.viewAll"));
       act(() => { W.I18N.setLocale("ko", { persist: false }); });
       expect(q("#bg-title .bg-title-text").textContent).toBe(tt("bg.title"));
       close();

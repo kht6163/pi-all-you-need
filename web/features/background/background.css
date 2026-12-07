@@ -1,13 +1,7 @@
-/* ---- background tasks (Stage 3.9v, D180; public/app.d/background.js): the "N in background" pill under the composer,
-   the panel (#confirm's scaffolding: .confirm, .cf-backdrop, .cf-panel) with the task list beside the live output (one
+/* ---- background tasks (Stage 3.9v, D180; public/app.d/background.js): the panel (#confirm's scaffolding: .confirm, .cf-backdrop, .cf-panel) with the task list beside the live output (one
    at a time on a phone), the row and folded-group mark, the transcript card, the limit stepper on the switch's card. Tone
    colors: data-tone / data-status (no inline styles: CSP). */
-.bg-pill{ display:flex; align-items:center; gap:6px; max-width:var(--col); margin:6px auto 0; min-height:28px; padding:2px 10px; border:1px solid var(--border); border-radius:var(--r-full); background:var(--surface); color:var(--fg-muted); font-size:12px; cursor:pointer; }
-.bg-pill:hover, .bg-pill:focus-visible{ color:var(--fg); background:var(--hover); }
-.bg-pill .i{ width:14px; height:14px; color:var(--fg); flex:none; }
-.bg-pill-dot{ width:7px; height:7px; border-radius:50%; background:var(--success, var(--fg-muted)); flex:none; animation:bg-pulse 1.6s ease-in-out infinite; }
 @keyframes bg-pulse{ 50%{ opacity:.35; } }
-@media (prefers-reduced-motion: reduce){ .bg-pill-dot{ animation:none; } }
 
 /* the row mark and a folded project group's header */
 .s-bg{ display:inline-flex; align-items:center; gap:2px; flex:none; color:var(--fg); font:500 11px/1 var(--font-mono); }
@@ -73,7 +67,7 @@
   .bg-copy, .bg-out-head .bg-stop{ min-height:36px; }
 }
 @media (hover: none), (pointer: coarse){
-  .bg-row .bg-stop, .bg-copy, .bg-out-head .bg-stop, .bg-back, .bg-close, .bg-limit-step, .bg-pill{ min-height:44px; }
+  .bg-row .bg-stop, .bg-copy, .bg-out-head .bg-stop, .bg-back, .bg-close, .bg-limit-step{ min-height:44px; }
   .bg-back, .bg-close, .bg-limit-step{ min-width:44px; }
 }
 
