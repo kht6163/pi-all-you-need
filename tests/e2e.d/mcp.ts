@@ -298,9 +298,15 @@ export default [
         // never its "· host" part), its chevron on screen, no sideways page scroll — at 390 px, then at 360 px where the
         // 20-character server's badge has to give way
         /** [summary within its width, chevron on screen, the badge (if any) on screen with its "· host" tail whole, page]. */
-        const fits = (n: string) => page.eval(`(() => { const n = ${n}, s = n.querySelector("summary"), ch = s.querySelector(".chev").getBoundingClientRect(), p = n.querySelector(".smc-tc");
+        // (Stage 10.5m) measured once the card's own transitions have ended: a call that turns done closes its card, and
+        // the chevron turns back from 90° for 120 ms (transcript.css .chev) — the turning icon's box (up to 14√2 px) is in
+        // the summary's scrollable overflow, so under load a measure inside that turn read scrollWidth 360 > 358
+        const fits = async (n: string) => {
+          await page.until(`!(${n}).getAnimations({ subtree: true }).length`, "the card's transitions ended");
+          return page.eval(`(() => { const n = ${n}, s = n.querySelector("summary"), ch = s.querySelector(".chev").getBoundingClientRect(), p = n.querySelector(".smc-tc");
           const tail = p && p.querySelector(".smc-tc-b"), pr = p && p.getBoundingClientRect(), tr = tail && tail.getBoundingClientRect();
           return [s.scrollWidth <= s.clientWidth, ch.right <= innerWidth + 0.5, !p || (pr.right <= innerWidth && pr.width > 20 && !!tail && tr.right <= pr.right + 0.5 && tail.scrollWidth <= Math.ceil(tr.width) && p.textContent.endsWith(tail.textContent)), document.documentElement.scrollWidth <= innerWidth]; })()`);
+        };
         const ok = [true, true, true, true];
         const phone = async (width: number) => {
           await viewport(page, { width, height: 844, deviceScaleFactor: 1, mobile: true });
