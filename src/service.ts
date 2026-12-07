@@ -364,7 +364,7 @@ export function checkServe(values: Map<string, string>, env: Record<string, stri
 }
 
 /** A path as serve would take it from here (home.ts initHome: ~ expanded, a relative one from this folder). */
-function absolute(p: string, o: { cwd: string; home: string }): string {
+export function absolute(p: string, o: { cwd: string; home: string }): string {
   return resolve(o.cwd, p === "~" ? o.home : p.startsWith("~/") ? join(o.home, p.slice(2)) : p);
 }
 
@@ -409,6 +409,8 @@ export type ServiceIo = {
   err: (text: string) => void;
   /** (Stage 10.5a) process.platform (tests: another OS) */
   platform?: string;
+  /** (Stage 10.5i) process.getuid() (tests: another; macOS's launchd domain gui/<uid>) */
+  uid?: number;
 };
 
 const lstatMaybe = (f: string) => { try { return lstatSync(f); } catch { return undefined; } };
@@ -435,11 +437,12 @@ export function serviceLookMs(env: Record<string, string | undefined>): number {
 /** `piayn service ...`: the exit code (0 done, 1 refused or failed, 2 usage). */
 export async function serviceCommand(args: readonly string[], io: ServiceIo): Promise<number> {
   const say = (t: string) => io.out(`${t}\n`), complain = (t: string) => io.err(`piayn: ${t}\n`);
-  // (Stage 10.5a, D510) a systemd user service is Linux's: elsewhere (macOS: a launchd agent, a later stage) nothing
-  // is written or run
+  // (Stage 10.5a, D510) a systemd user service is Linux's; (Stage 10.5i, D516) macOS's is a launchd agent
+  // (src/service-launchd.ts); elsewhere nothing is written or run
   const os = io.platform ?? process.platform;
+  if (hostOs(os) === "darwin") return (await import("./service-launchd.ts")).launchdCommand(args, io);
   if (hostOs(os) !== "linux") {
-    complain(`piayn service runs piayn as a systemd user service, which ${os} does not have; nothing was written. Run \`piayn serve ...\` instead (in tmux or a terminal); a launchd service for macOS is planned.`);
+    complain(`piayn service runs piayn as a systemd user service (Linux) or a launchd agent (macOS), which ${os} has neither of; nothing was written. Run \`piayn serve ...\` instead (in tmux or a terminal).`);
     return 2;
   }
   let p: ServiceArgs;
@@ -607,8 +610,8 @@ async function servedBy(unit: string, env: Record<string, string | undefined>, f
 }
 
 /** `<this bun> <this checkout>/bin/piayn.ts`, for the commands piayn prints. */
-const selfOf = (io: ServiceIo) => `${shellWord(io.exec)} ${shellWord(join(io.repo, "bin", "piayn.ts"))}`;
-const address = (host: string, port: number) => `http://${host.includes(":") ? `[${host}]` : host}:${port}/`;
+export const selfOf = (io: ServiceIo) => `${shellWord(io.exec)} ${shellWord(join(io.repo, "bin", "piayn.ts"))}`;
+export const address = (host: string, port: number) => `http://${host.includes(":") ? `[${host}]` : host}:${port}/`;
 const lastLines = (t: string) => t.trim().split("\n").slice(-3).join(" / ");
 
 /**

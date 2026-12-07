@@ -1,0 +1,61 @@
+gui/501/local.piayn-test-ab12 = {
+	active count = 1
+	path = /Users/someone/work/.mac-smoke/agents/local.piayn-test-ab12.plist
+	type = LaunchAgent
+	state = running
+
+	program = /Users/someone/.bun/bin/bun
+	arguments = {
+		/Users/someone/.bun/bin/bun
+		/Users/someone/project/piayn/bin/piayn.ts
+		serve
+		--supervise
+		--host
+		127.0.0.1
+		--port
+		48231
+	}
+
+	working directory = /Users/someone/project/piayn
+
+	stdout path = /Users/someone/work/.mac-smoke/home/logs/service.log
+	stderr path = /Users/someone/work/.mac-smoke/home/logs/service.log
+	inherited environment = {
+		SSH_AUTH_SOCK => /private/tmp/com.apple.launchd.AbCdEf1234/Listeners
+	}
+
+	default environment = {
+		PATH => /usr/bin:/bin:/usr/sbin:/sbin
+	}
+
+	domain = gui/501 [100005]
+	asid = 100005
+	minimum runtime = 10
+	exit timeout = 30
+	runs = 2
+	pid = 48812
+	immediate reason = speculative
+	forks = 3
+	execs = 1
+	initialized = 1
+	trampolined = 1
+	started suspended = 0
+	proxy started suspended = 0
+	last exit code = 0
+
+	spawn type = interactive (4)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	submitted job. ignore execute allowed
+	jetsam thread limit = 32
+	cpumon = default
+	job state = running
+	probabilistic guard malloc policy = {
+		activation rate = 1/1000
+		sample rate = 1/0
+	}
+
+	properties = keepalive | runatload | inferred program
+}

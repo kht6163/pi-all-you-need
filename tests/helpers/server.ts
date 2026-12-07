@@ -209,6 +209,8 @@ export const NO_SSH = {
  * NO_SESSION, so even the real systemctl could not reach the user manager.)
  */
 export const NO_SYSTEMCTL = { PIAYN_SYSTEMCTL: "/nonexistent/piayn-test-systemctl", PIAYN_JOURNALCTL: "/nonexistent/piayn-test-journalctl", PIAYN_SERVICE_UNIT: undefined } as const;
+/** (Stage 10.5i, D516) macOS's the same way: no launchctl (tests/helpers/launchctl.ts gives the fake's), no check's label or agents folder. */
+export const NO_LAUNCHCTL = { PIAYN_LAUNCHCTL: "/nonexistent/piayn-test-launchctl", PIAYN_SERVICE_LABEL: undefined, PIAYN_LAUNCH_AGENTS_DIR: undefined } as const;
 /**
  * (Stage 9.7a, D454) Every test server's and CLI run's dependency install unless the test gives its own: none (a start
  * or restart whose node_modules differ from bun.lock says so instead of running the real `bun install`). A test of the
@@ -247,7 +249,7 @@ export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || 
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -340,7 +342,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
   const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 }

@@ -113,12 +113,12 @@ test("(Stage 7.8d, D409) the wait's look interval: PIAYN_SERVICE_LOOK_MS only un
   expect(SERVICE_ENV as readonly string[]).not.toContain("PIAYN_SERVICE_LOOK_MS"); // (never copied into the unit)
 });
 
-test("(Stage 10.5a, D510) another OS than Linux (macOS): piayn service says so and exits 2; nothing is written or run", async () => {
+test("(Stage 10.5a, D510; 10.5i: macOS has launchd, tests/service-launchd.test.ts) another OS than Linux and macOS: piayn service says so and exits 2; nothing is written or run", async () => {
   const w = world();
   for (const sub of ["install", "print", "status", "uninstall"]) {
     let out = "", err = "";
-    const code = await serviceCommand([sub, ...SERVE], { exec: BUN, repo: ROOT, env: { PATH: w.path, HOME: w.home, ...w.sd.env }, cwd: w.home, out: (t) => { out += t; }, err: (t) => { err += t; }, platform: "darwin" });
-    expect([sub, code, out, err]).toEqual([sub, 2, "", "piayn: piayn service runs piayn as a systemd user service, which darwin does not have; nothing was written. Run `piayn serve ...` instead (in tmux or a terminal); a launchd service for macOS is planned.\n"]);
+    const code = await serviceCommand([sub, ...SERVE], { exec: BUN, repo: ROOT, env: { PATH: w.path, HOME: w.home, ...w.sd.env }, cwd: w.home, out: (t) => { out += t; }, err: (t) => { err += t; }, platform: "freebsd" });
+    expect([sub, code, out, err]).toEqual([sub, 2, "", "piayn: piayn service runs piayn as a systemd user service (Linux) or a launchd agent (macOS), which freebsd has neither of; nothing was written. Run `piayn serve ...` instead (in tmux or a terminal).\n"]);
   }
   expect([existsSync(w.unit), untouched(w)]).toEqual([false, true]);
 });

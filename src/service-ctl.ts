@@ -19,6 +19,12 @@
 //   cannot, which is what a test's cleaned environment relies on), the account, the locale and the terminal.
 // - cwd /, stdin none, a time limit (the job verbs wait for systemd's job), output captured (capped) or, for what the
 //   user reads in their terminal (status, logs), inherited.
+// (Stage 10.5i, D516) And launchctl, macOS's: `piayn service ...` there (src/service-launchd.ts) and the supervisor's
+// kickstart of its own job. The same rules: argv built here (launchctlArgs: a verb of a fixed list, the domain
+// gui/<uid>, a label of LAUNCHD_LABEL_RE, a plist path that is absolute and ends in .plist), the program /bin/launchctl
+// (LAUNCHCTL: where macOS has it; never PATH's), PIAYN_LAUNCHCTL (absolute) for the CLI only (tests: the fake,
+// tests/fixtures/fake-launchctl through tests/helpers/launchctl.ts; every test server and CLI run of the helpers has a
+// /nonexistent one, NO_LAUNCHCTL), the supervisor's kickstart (kickstartOwnJob) never (D371's reason), ctlEnv.
 // A leaf module: node:fs, node:path and src/service-cgroup.ts (its unit pattern) only.
 import { statSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
@@ -33,6 +39,13 @@ export const CTL_DIRS = ["/usr/bin", "/bin"] as const;
 export type CtlProgram = "systemctl" | "journalctl";
 /** The variable that names another program (an absolute path; tests: the fake). */
 export const CTL_OVERRIDE: Record<CtlProgram, string> = { systemctl: "PIAYN_SYSTEMCTL", journalctl: "PIAYN_JOURNALCTL" };
+/** (Stage 10.5i) macOS's launchctl: there, and nowhere else. */
+export const LAUNCHCTL = "/bin/launchctl";
+/** The CLI's variable that names another launchctl (an absolute path; tests: the fake). */
+export const LAUNCHCTL_OVERRIDE = "PIAYN_LAUNCHCTL";
+/** The launchd agent `piayn service install` writes on macOS, and the labels piayn's side ever acts on. */
+export const LAUNCHD_LABEL = "local.piayn";
+export const LAUNCHD_LABEL_RE = /^local\.piayn(-[A-Za-z0-9_.-]+)?$/;
 /** The variables passed on from the caller's environment (PATH is always /usr/bin:/bin). */
 export const CTL_ENV_PASS = ["HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES", "TZ", "TERM", "COLORTERM", "NO_COLOR", "SYSTEMD_COLORS", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"] as const;
 /** A query's limit and a job's (start, stop, restart, enable --now ...: systemctl waits for systemd's job). */
@@ -103,6 +116,49 @@ export function systemctlArgs(c: SystemctlCall): string[] {
   throw new CtlError(`systemctl ${String((c as any)?.verb).slice(0, 40)} is not one piayn runs`);
 }
 
+/**
+ * (Stage 10.5i) A launchctl call: always in the user's GUI domain gui/<uid> (a LaunchAgent's: never system/), a label
+ * of LAUNCHD_LABEL_RE. print without a label prints the domain (does it exist: a screen login).
+ */
+export type LaunchctlCall =
+  | { verb: "print"; uid: number; label?: string }
+  | { verb: "enable" | "disable" | "bootout"; uid: number; label: string }
+  | { verb: "kickstart"; uid: number; label: string; kill?: boolean }
+  | { verb: "bootstrap"; uid: number; plist: string };
+
+function domainOf(uid: number): string {
+  if (!Number.isSafeInteger(uid) || uid < 0) throw new CtlError(`not a uid: ${uid}`);
+  return `gui/${uid}`;
+}
+function labelOf(l: string): string {
+  if (!LAUNCHD_LABEL_RE.test(l)) throw new CtlError(`not a piayn label: ${JSON.stringify(String(l).slice(0, 60))}`);
+  return l;
+}
+
+/** launchctl's argv for a call: the only shapes piayn runs. */
+export function launchctlArgs(c: LaunchctlCall): string[] {
+  switch (c.verb) {
+    case "print": return ["print", c.label === undefined ? domainOf(c.uid) : `${domainOf(c.uid)}/${labelOf(c.label)}`];
+    case "enable": case "disable": case "bootout": return [c.verb, `${domainOf(c.uid)}/${labelOf(c.label)}`];
+    case "kickstart": return ["kickstart", ...(c.kill ? ["-k"] : []), `${domainOf(c.uid)}/${labelOf(c.label)}`];
+    case "bootstrap": {
+      if (!isAbsolute(c.plist) || CONTROL.test(c.plist) || !c.plist.endsWith(".plist")) throw new CtlError(`not a plist path: ${JSON.stringify(c.plist.slice(0, 80))}`);
+      return ["bootstrap", domainOf(c.uid), c.plist];
+    }
+  }
+  throw new CtlError(`launchctl ${String((c as any)?.verb).slice(0, 40)} is not one piayn runs`);
+}
+
+/** The launchctl the CLI runs: PIAYN_LAUNCHCTL (absolute) when set, else /bin/launchctl when there, else undefined. */
+export function launchctlProgram(env: Record<string, string | undefined>): string | undefined {
+  const named = env[LAUNCHCTL_OVERRIDE];
+  if (named !== undefined && named !== "") {
+    if (!isAbsolute(named) || CONTROL.test(named)) throw new CtlError(`${LAUNCHCTL_OVERRIDE} must be an absolute path`);
+    return named;
+  }
+  return isFile(LAUNCHCTL) ? LAUNCHCTL : undefined;
+}
+
 export type JournalctlCall = { unit: string; lines: number; follow?: boolean };
 
 /** journalctl's argv: the unit's lines of the user's journal, the last `lines`, then (follow) what comes. */
@@ -167,6 +223,10 @@ async function run(p: CtlProgram, argv: string[], o: CtlOptions, dirs?: readonly
   let file: string | undefined;
   try { file = dirs ? installed(p, dirs) : ctlProgram(p, o.env); } catch (e: any) { return { code: 127, out: "", err: e.message, missing: true }; }
   if (!file) return { code: 127, out: "", err: `${p} is not in ${(dirs ?? CTL_DIRS).join(" or ")}: is this a systemd system?`, missing: true };
+  return runFile(file, argv, o);
+}
+
+async function runFile(file: string, argv: string[], o: CtlOptions): Promise<CtlResult> {
   let proc: ReturnType<typeof Bun.spawn>;
   try {
     // (Stage 6.9k) what piayn reads has no colours, whatever SYSTEMD_COLORS the terminal's user set
@@ -204,6 +264,14 @@ export function runSystemctl(c: SystemctlCall, o: CtlOptions): Promise<CtlResult
 export async function restartOwnUnit(unit: string, o: { env: Record<string, string | undefined>; dirs?: readonly string[] }): Promise<{ ok: true } | { ok: false; why: string }> {
   const r = await run("systemctl", systemctlArgs({ verb: "restart", unit, noBlock: true }), { env: o.env }, o.dirs ?? CTL_DIRS);
   return r.code === 0 ? { ok: true } : { ok: false, why: r.missing ? r.err : `systemctl exit ${r.code}${r.err.trim() ? `: ${r.err.trim().split("\n").at(-1)}` : ""}` };
+}
+
+/** (Stage 10.5i) Runs launchctl (launchctlProgram: the CLI's) with the call's argv (launchctlArgs). */
+export async function runLaunchctl(c: LaunchctlCall, o: CtlOptions): Promise<CtlResult> {
+  let file: string | undefined, argv: string[];
+  try { argv = launchctlArgs(c); file = launchctlProgram(o.env); } catch (e: any) { return { code: 127, out: "", err: e.message, missing: true }; }
+  if (!file) return { code: 127, out: "", err: `launchctl is not at ${LAUNCHCTL}: is this macOS?`, missing: true };
+  return runFile(file, argv, o);
 }
 
 /** Runs journalctl with the call's argv (journalctlArgs). */

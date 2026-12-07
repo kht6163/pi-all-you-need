@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# A fake launchctl for piayn's macOS service tests (Stage 10.5i, D516): it never reaches launchd (Linux has none, and a
+# Mac's real one is never run by a test). Run through the wrapper tests/helpers/launchctl.ts fakeLaunchd writes
+# (PIAYN_LAUNCHCTL names it: the environment piayn gives the program, src/service-ctl.ts ctlEnv, has none of a test's
+# variables), which runs
+#   FAKE_LAUNCHD=<state folder> fake-launchctl <arguments>
+# The state folder ($S) is a pretend launchd:
+#   gui                     there: the GUI domain gui/<uid> exists (a screen login); its text is the uid
+#   jobs/<label>.path       a loaded job: its plist's path (bootstrap reads the label from the plist)
+#   jobs/<label>.pid        its pretend server's pid while it runs (see server-lock)
+#   jobs/<label>.state      running | not running (none: not running)
+#   jobs/<label>.exit       its last exit code (none: "(never exited)")
+#   jobs/<label>.runs       how many times it was started
+#   disabled/<label>        there: disabled (launchctl disable; enable removes it; bootstrap of a disabled one: 5)
+#   start-exit              a start leaves the job not running with this last exit code (a server that exits at once)
+#   server-lock             a lock file: a start runs a pretend server (tests/fixtures/hold-lock.ts in a session of its
+#                           own, the job's pid) that holds the lock as piayn's does; bootout and kickstart -k end it
+#                           (it ends by itself after 30 s; tests/helpers/launchctl.ts end() ends it too)
+#   bun                     the bun that runs the pretend server (fakeLaunchd writes it)
+#   fail/<verb>             that verb fails: the file's text on stderr, exit fail/<verb>.code (default 1)
+# Every call is recorded in $S/calls with one write: its arguments, 0x1e between them, then 0x1d and its PATH, then 0x1f
+# and a newline.
+S="${FAKE_LAUNCHD:?fake-launchctl: FAKE_LAUNCHD is not set}"
+f="%s"; for _ in "$@"; do f="$f\\036%s"; done
+printf "$f\\035%s\\037\\n" "launchctl" "$@" "${PATH-<unset>}" >> "$S/calls"
+mkdir -p "$S/jobs" "$S/disabled"
+verb="$1"; shift
+if [ -f "$S/fail/$verb" ]; then cat "$S/fail/$verb" >&2; exit "$(cat "$S/fail/$verb.code" 2>/dev/null || echo 1)"; fi
+uid="$(cat "$S/gui" 2>/dev/null)"
+
+# gui/<uid>/<label> → the label (exit 64 for another domain)
+label_of() {
+  case $1 in "gui/$uid/"*) printf '%s' "${1#gui/$uid/}";; *) echo "fake launchctl: not in gui/$uid: $1" >&2; exit 64;; esac
+}
+stop_server() {
+  local J="$S/jobs/$1"
+  [ -f "$J.pid" ] || return 0
+  local pid; pid=$(cat "$J.pid"); rm -f "$J.pid"
+  kill -- "-$pid" 2>/dev/null
+  for _ in $(seq 1 200); do kill -0 -- "-$pid" 2>/dev/null || break; sleep 0.01; done
+  kill -9 -- "-$pid" 2>/dev/null
+  for _ in $(seq 1 200); do kill -0 -- "-$pid" 2>/dev/null || return 0; sleep 0.01; done
+}
+start_job() {
+  local J="$S/jobs/$1"
+  stop_server "$1"
+  echo $(( $(cat "$J.runs" 2>/dev/null || echo 0) + 1 )) > "$J.runs"
+  if [ -f "$S/start-exit" ]; then echo "not running" > "$J.state"; cat "$S/start-exit" > "$J.exit"; return; fi
+  echo running > "$J.state"
+  if [ -f "$S/server-lock" ]; then
+    # (setsid: not a group leader here, so no fork — its pid is the job's)
+    nohup setsid "$(cat "$S/bun" 2>/dev/null || echo /usr/local/bin/bun)" --no-env-file "$(dirname "$0")/hold-lock.ts" "$(cat "$S/server-lock")" >/dev/null 2>&1 &
+    echo $! > "$J.pid"
+  else
+    echo $(( 50000 + $(cat "$J.runs") )) > "$J.pid"
+  fi
+}
+not_found() { echo "Could not find service \"$1\" in domain for user gui: $uid" >&2; exit 113; }
+
+[ -n "$uid" ] || { case $verb in print|bootstrap|kickstart|bootout) echo "Bad request." >&2; echo "Could not find domain for user gui: ${1#gui/}" >&2; exit 113;; esac; }
+case $verb in
+  print)
+    [ "$1" = "gui/$uid" ] && { printf 'gui/%s = {\n\ttype = user\n\thandle = %s\n\tactive count = 1\n}\n' "$uid" "$uid"; exit 0; }
+    l=$(label_of "$1") || exit 64; J="$S/jobs/$l"
+    [ -f "$J.path" ] || not_found "$l"
+    state=$(cat "$J.state" 2>/dev/null || echo "not running")
+    printf '%s = {\n\tactive count = %s\n\tpath = %s\n\ttype = LaunchAgent\n\tstate = %s\n\n\tprogram = /usr/local/bin/bun\n\targuments = {\n\t\t/usr/local/bin/bun\n\t\tserve\n\t\tpid = 1\n\t}\n\n\tdefault environment = {\n\t\tPATH => /usr/bin:/bin:/usr/sbin:/sbin\n\t}\n\n\tdomain = gui/%s [100005]\n\truns = %s\n' \
+      "$1" "$([ "$state" = running ] && echo 1 || echo 0)" "$(cat "$J.path")" "$state" "$uid" "$(cat "$J.runs" 2>/dev/null || echo 0)"
+    [ "$state" = running ] && printf '\tpid = %s\n' "$(cat "$J.pid")"
+    printf '\tlast exit code = %s\n\n\tspawn type = interactive (4)\n\tproperties = keepalive | runatload\n}\n' "$(cat "$J.exit" 2>/dev/null || echo "(never exited)")"
+    exit 0;;
+  enable|disable)
+    l=$(label_of "$1") || exit 64
+    if [ "$verb" = enable ]; then rm -f "$S/disabled/$l"; else touch "$S/disabled/$l"; fi
+    exit 0;;
+  bootstrap)
+    [ "$1" = "gui/$uid" ] || { echo "fake launchctl: bootstrap into $1" >&2; exit 64; }
+    plist="$2"
+    [ -f "$plist" ] || { echo "Bootstrap failed: 2: No such file or directory" >&2; exit 2; }
+    l=$(grep -A1 '<key>Label</key>' "$plist" | sed -n 's:.*<string>\(.*\)</string>.*:\1:p')
+    [ -n "$l" ] || { echo "Bootstrap failed: 22: Invalid argument" >&2; exit 22; }
+    J="$S/jobs/$l"
+    if [ -f "$J.path" ] || [ -f "$S/disabled/$l" ]; then echo "Bootstrap failed: 5: Input/output error" >&2; exit 5; fi
+    echo "$plist" > "$J.path"
+    start_job "$l"
+    exit 0;;
+  bootout)
+    l=$(label_of "$1") || exit 64; J="$S/jobs/$l"
+    [ -f "$J.path" ] || { echo "Boot-out failed: 3: No such process" >&2; exit 3; }
+    stop_server "$l"
+    rm -f "$J.path" "$J.state"
+    exit 0;;
+  kickstart)
+    k=; [ "$1" = -k ] && { k=1; shift; }
+    l=$(label_of "$1") || exit 64; J="$S/jobs/$l"
+    [ -f "$J.path" ] || not_found "$l"
+    if [ "$(cat "$J.state" 2>/dev/null)" = running ] && [ -z "$k" ]; then exit 0; fi
+    start_job "$l"
+    exit 0;;
+  *) echo "fake launchctl: unknown verb $verb" >&2; exit 64;;
+esac
