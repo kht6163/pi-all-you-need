@@ -511,11 +511,10 @@ describe("the project chooser (web/features/menus/ProjectMenu.tsx, Stage 8.5i)",
   beforeEach(async () => {
     await act(() => { M.closeChooser(false); });
     pageStores().list.setState({ projects: P as any });
-    pageStores().ui.setState({ ownWorktree: false } as any);
     SW.sshWarmedAt.clear();
   });
 
-  test("in #sidebar, hidden while closed; the chevron opens it over the \"open:menu\" overlays: a row per project (the target checked and focused, one on its way busy, an unavailable one disabled with why), the worktree option, Add project; a layer; a fresher project list asked", async () => {
+  test("in #sidebar, hidden while closed; the chevron opens it over the \"open:menu\" overlays: a row per project (the target checked and focused, one on its way busy, an unavailable one disabled with why), Add project (no worktree option: a project's own setting since Stage 10.3d); a layer; a fresher project list asked", async () => {
     expect([chooser().parentElement, chooser().hidden, chooser().className, chooser().getAttribute("aria-label")]).toEqual([side, true, "menu proj-menu", tt("project.choose")]);
     await openIt();
     expect([chooser().hidden, page.occasions, pick().getAttribute("aria-expanded"), page.layers, page.log.includes("fetchProjects")]).toEqual([false, ["open:menu"], "true", ["project-menu"], true]);
@@ -523,24 +522,17 @@ describe("the project chooser (web/features/menus/ProjectMenu.tsx, Stage 8.5i)",
     expect(rows.map((b) => [b.dataset.project, b.querySelector(".proj-opt-name")!.textContent, b.getAttribute("aria-disabled"), b.getAttribute("aria-busy"), !!b.querySelector(".proj-opt-check"), !!b.querySelector(".proj-warn")])).toEqual([
       ["p1", "app", null, null, false, false], ["p2", "web", null, null, true, false], ["p3", "api", null, "true", false, false], ["p4", "gone", "true", null, false, true]]);
     expect([rows[0]!.querySelector(".proj-opt-path bdi")!.textContent, rows[0]!.querySelector(".proj-opt-path")!.className, rows[0]!.querySelector(".proj-sq")!.getAttribute("data-color"), rows[1]!.title, rows[3]!.title.length > 0]).toEqual(["~/app", "proj-opt-path path-tail", g.PiaynLib.projectColor(P[0]), tt("project.newSession", { name: "web" }), true]);
-    expect([document.activeElement === rows[1], [...chooser().children].slice(-3).map((n) => n.className || (n as HTMLElement).dataset.act)]).toEqual([true, ["menu-sep", "wt-opt", "add"]]);
-    const wt = chooser().querySelector<HTMLElement>('[data-act="worktree"]')!;
-    expect([wt.getAttribute("role"), wt.getAttribute("aria-checked"), wt.title, wt.textContent]).toEqual(["menuitemcheckbox", "false", tt("worktree.optionHint"), tt("worktree.option")]);
+    expect([document.activeElement === rows[1], [...chooser().children].slice(-2).map((n) => n.className || (n as HTMLElement).dataset.act), chooser().querySelector('[data-act="worktree"], [role="menuitemcheckbox"]')]).toEqual([true, ["menu-sep", "add"], null]);
     // the chevron again: closed, the focus on it
     await openIt();
     expect([chooser().hidden, document.activeElement === pick(), pick().getAttribute("aria-expanded"), page.layers]).toEqual([true, true, "false", []]);
   });
 
-  test("a project starts a session there; an unavailable one does nothing; the worktree option toggles, is remembered and keeps the menu open; Add project opens the picker; ↑ ↓ and Esc as in the other menus", async () => {
+  test("a project starts a session there; an unavailable one does nothing; Add project opens the picker; ↑ ↓ and Esc as in the other menus", async () => {
     await openIt();
     await act(() => { (chooser().querySelector('[data-project="p4"]') as HTMLElement).click(); });
     await act(() => { (chooser().querySelector('[data-project="p1"]') as HTMLElement).click(); });
     expect(page.log.filter((x) => x.startsWith("new "))).toEqual(["new p1"]);
-    const wt = () => chooser().querySelector<HTMLElement>('[data-act="worktree"]')!;
-    await act(() => { wt().click(); });
-    expect([wt().getAttribute("aria-checked"), localStorage.getItem("piayn.ownWorktree"), chooser().hidden, page.log.at(-1)]).toEqual(["true", "1", false, "syncNewTarget"]);
-    await act(() => { wt().click(); });
-    expect([wt().getAttribute("aria-checked"), localStorage.getItem("piayn.ownWorktree")]).toEqual(["false", "0"]);
     (chooser().querySelector('[data-project="p2"]') as HTMLElement).focus();
     fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
     expect((document.activeElement as HTMLElement).dataset.project).toBe("p3");

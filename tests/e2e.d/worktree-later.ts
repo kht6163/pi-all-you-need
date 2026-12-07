@@ -5,12 +5,16 @@
 // the project folder's branch); a message sent meanwhile is held by the server and the notice says it starts once the
 // folder is ready; then event: worktree: the pill shows the session's branch, the message runs. A second one fails: the
 // page leaves the session and the notice says why; the list drops it. Its last step removes the project (rule 11).
+// (Stage 10.3d, D484: no browser-wide option any more — the first New asks for the worktree through the home's env
+// pick for that project, __piayn.homeEnv, used up by that session; the second through the project's own setting, set
+// in Settings > Projects > Worktree against the server's Stage 10.3a routes.)
 import { expect } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValue, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
-let made: { pid: string; gate: string; was: boolean } | undefined;
+let made: { pid: string; gate: string } | undefined;
+const WORKTREE = (pid: string) => `(__piayn.homeEnv = { pid: ${JSON.stringify(pid)}, env: "worktree" }, true)`;
 const H = (base: string) => ({ origin: base, "content-type": "application/json" });
 const PILL = `document.getElementById("wt-pill")`, BRANCH = `document.getElementById("wt-branch")`;
 const NOTICE = `document.getElementById("notice")`;
@@ -48,8 +52,9 @@ export default [
       git("config", "filter.gate.required", "true");
       const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
       const pid = String(p.project?.id ?? p.id);
-      made = { pid, gate, was: await page.eval<boolean>(`__piayn.ownWorktree`) };
-      await page.eval(`(__piayn.ownWorktree = true, __piayn.loadProjects())`);
+      made = { pid, gate };
+      await page.eval(`__piayn.loadProjects()`);
+      await page.eval(WORKTREE(pid));
       await page.eval(NEW(pid));
       await page.until(`!!window.__wlId`, "the new session open");
       const id = await page.eval<string>(`window.__wlId`);
@@ -80,6 +85,19 @@ export default [
       if (!made) throw new Error("no project from the step before");
       const { pid, gate } = made;
       for (const f of ["entered", "open"]) await Bun.file(join(gate, f)).delete().catch(() => {});
+      // (Stage 10.3d, D484) this time the project's own setting: Settings > Projects > its Worktree group, New session
+      // = New worktree, saved at once (the server's settings, the page's row); New then follows it with no pick
+      await page.eval(`__piayn.openSettings("projects")`);
+      const row = `.sp-row[data-project="${pid}"]`;
+      await page.until(`!!document.querySelector('${row} [data-act="worktree"]')`, "the project's row");
+      await page.eval(`document.querySelector('${row} [data-act="worktree"]').click()`);
+      await page.until(`!!document.querySelector('${row} .wts-group [data-wt="env"]') && !document.querySelector('${row} [data-wt="env"]').disabled`, "its Worktree group");
+      await page.eval(setValue(`${row} [data-wt="env"]`, "worktree", { events: ["change"] }));
+      await page.until(`(__piayn.projects.find((p) => p.id === ${JSON.stringify(pid)}).worktree || {}).env === "worktree" && !!document.querySelector('${row} .sp-wtenv')`, "saved: the row says New worktree");
+      const got = await (await fetch(`${ctx.fragSrv.base}/api/projects/${pid}/worktree`, { headers: H(ctx.fragSrv.base) })).json() as any;
+      expect([got.settings.env, got.support.ok]).toEqual(["worktree", true]);
+      await page.eval(`__piayn.closeSettings()`);
+      await page.until(`__piayn.homeEnv === null`, "no home pick");
       await page.eval(NEW(pid));
       await page.until(`!!window.__wlId`, "the new session open");
       const id = await page.eval<string>(`window.__wlId`);
@@ -97,9 +115,9 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       if (!made) return;
-      const { pid, gate, was } = made;
+      const { pid, gate } = made;
       writeFileSync(join(gate, "fail"), ""); // (a checkout still waiting ends)
-      await page.eval(`(__piayn.ownWorktree = ${was}, true)`);
+      await page.eval(`(__piayn.homeEnv = null, true)`);
       const base = ctx.fragSrv.base;
       await page.until(`!__piayn.busy && !__piayn.sending`, "the page idle");
       // the page leaves the project's sessions first (their requests would 404 once they go): a new one elsewhere

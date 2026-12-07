@@ -53,7 +53,7 @@ export const STORE_VARS: Record<string, [string, string]> = {
   marked: ["list", "marked"],
   since: ["list", "since"],
   pk: ["ui", "picker"],
-  ownWorktree: ["ui", "ownWorktree"],
+  homeEnv: ["ui", "homeEnv"],
   lastState: ["session", "state"],
   busy: ["session", "busy"],
   compacting: ["session", "compacting"],

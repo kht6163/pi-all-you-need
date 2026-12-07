@@ -26,29 +26,57 @@ const running = new Map<string, Promise<string | undefined>>();
 export const NEW_SAY_MS = 1000;
 export const newBusy = (pid: string): boolean => running.has(pid);
 
-// ---- "Own git worktree" (Stage 2.3b; the project chooser's checkbox, remembered): every new session gets a git
-// worktree and branch of its own where the project can have one; elsewhere a normal session (postSession)
-/** Read once at load (app.js's store-backed `ownWorktree` is ui.ownWorktree). */
-export function loadOwnWorktree(): void {
-  let on = false;
-  try { on = localStorage.getItem("piayn.ownWorktree") === "1"; } catch {}
-  stores().ui.setState({ ownWorktree: on });
+// ---- What a new session starts in (Stage 10.3d, D484; was the browser-wide "Own git worktree", Stage 2.3b): each
+// project's own (its worktree settings' env, in its list row: here | worktree | ask), the home's chip choosing for this
+// tab's next session in a project (ui.homeEnv). "ask" opens the new-worktree sheet from Stage 10.3e; until then: here.
+type Env = "here" | "worktree" | "ask";
+/** A project's env from its list row (a server before Stage 10.3a has none: here). */
+export function projectEnv(pid: string | null | undefined): Env {
+  const p = pid ? stores().list.getState().projects.find((y) => y.id === pid) as { worktree?: { env?: string } } | undefined : undefined;
+  const e = p?.worktree?.env;
+  return e === "worktree" || e === "ask" ? e : "here";
 }
-const ownWorktree = () => stores().ui.getState().ownWorktree;
-/** (Stage 6.8k, D365: background) the server answers once the session exists; its worktree is made after (event: worktree). */
-export const newSessionBody = (pid: string, worktree = ownWorktree()): string => JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : { projectId: pid });
+/** What this tab's next session in `pid` starts in: the home's pick for that project, else the project's own. */
+export function envFor(pid: string | null | undefined): Env {
+  const h = stores().ui.getState().homeEnv;
+  return h && pid && h.pid === pid ? h.env : projectEnv(pid);
+}
+/**
+ * (Stage 10.3d, the owner's answer 4) The old browser-wide option is dropped, not carried over: its key goes; where it
+ * was on, one info line once the projects are known says where the choice is now (each project's settings).
+ */
+export function dropOldOption(): void {
+  let was: string | null = null;
+  try { was = localStorage.getItem("piayn.ownWorktree"); localStorage.removeItem("piayn.ownWorktree"); } catch {}
+  if (was !== "1") return;
+  const say = () => page.notice(() => t("worktree.moved"), "info");
+  if (stores().list.getState().projectsLoaded) { say(); return; }
+  const off = stores().list.subscribe((s) => { if (s.projectsLoaded) { off(); say(); } });
+}
+/**
+ * (Stage 6.8k, D365: background) the server answers once the session exists; its worktree is made after (event:
+ * worktree). The web says which (Stage 10.3d): a worktree, or worktree false where the server's default (the
+ * project's env) would be one; nothing more where it would not (as a server before Stage 10.3a takes it).
+ */
+export const newSessionBody = (pid: string, worktree = envFor(pid) === "worktree"): string =>
+  JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : projectEnv(pid) === "worktree" ? { projectId: pid, worktree: false } : { projectId: pid });
 
 /**
- * POST /api/sessions for project `pid`. With the worktree option on, a project that cannot have a worktree (400
- * worktree_unavailable) gets a normal session instead, and an info notice says why. Any other failure throws.
+ * POST /api/sessions for project `pid`, in what envFor says (the home's pick then used up). With a worktree, a project
+ * that cannot have one (400 worktree_unavailable) gets a normal session instead, and an info notice says why. Any
+ * other failure throws.
  */
 export async function postSession(pid: string): Promise<Row> {
-  try { return await api("/api/sessions", { method: "POST", body: newSessionBody(pid) }) as Row; } catch (e) {
+  const wt = envFor(pid) === "worktree";
+  let r: Row;
+  try { r = await api("/api/sessions", { method: "POST", body: newSessionBody(pid, wt) }) as Row; } catch (e) {
     const err = e as ApiError;
-    if (!ownWorktree() || err.code !== "worktree_unavailable") throw err;
+    if (!wt || err.code !== "worktree_unavailable") throw err;
     page.notice(() => t("worktree.fallback", { error: errText(err) }), "info");
-    return await api("/api/sessions", { method: "POST", body: newSessionBody(pid, false) }) as Row;
+    r = await api("/api/sessions", { method: "POST", body: newSessionBody(pid, false) }) as Row;
   }
+  if (stores().ui.getState().homeEnv?.pid === pid) stores().ui.setState({ homeEnv: null });
+  return r;
 }
 
 /**
@@ -177,11 +205,13 @@ export async function newSession(projectId?: string): Promise<string | undefined
   }
 }
 
-/** The new-session buttons name their target project in the tooltip (and the remembered worktree option). */
+/**
+ * The new-session buttons name their target project in the tooltip. (Stage 10.3d: no worktree word any more — the
+ * browser-wide option went; what a project's sessions start in is its settings' row.)
+ */
 export function syncNewTarget(): void {
   const id = newTarget(), p = id ? stores().list.getState().projects.find((y) => y.id === id) : undefined;
-  const base = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
-  const label = ownWorktree() ? `${base} · ${t("worktree.option")}` : base;
+  const label = p ? t("project.newSessionIn", { name: projectLabel(p) }) : t("session.new");
   const nb = $("new"), top = $("new-top");
   if (nb && top && nb.title !== label) { nb.title = label; top.title = label; top.setAttribute("aria-label", label); }
   const on = !!p && running.has(p.id); // (Stage 6.8h) its target has a session on its way

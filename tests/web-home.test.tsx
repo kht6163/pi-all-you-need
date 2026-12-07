@@ -123,7 +123,7 @@ describe("the home (Stage 10.0b, D469)", () => {
 
   test("the composer's row (F25, Q10): the project the message starts in and its environment, each a menu; the session's target follows", async () => {
     await list(ROWS);
-    await act(async () => { stores().ui.setState({ ownWorktree: false, homeProject: undefined } as never); });
+    await act(async () => { stores().ui.setState({ homeEnv: null, homeProject: undefined } as never); });
     const proj = () => document.getElementById("hm-proj")!, env = () => document.getElementById("hm-env")!;
     await W.waitFor(() => expect(proj()).not.toBeNull());
     // the target: the project used last (lib newSessionTarget) — web-app's row is the newest
@@ -133,16 +133,20 @@ describe("the home (Stage 10.0b, D469)", () => {
     expect([document.getElementById("hm-proj-menu")!.hidden, items().map((n) => [n.textContent, n.getAttribute("aria-checked")])]).toEqual([false, [["api-server", "false"], ["web-app", "true"]]]);
     await click(items()[0]!);
     expect([document.getElementById("hm-proj-menu")!.hidden, proj().textContent, model.newTarget(), (stores().ui.getState() as any).homeProject]).toEqual([true, "api-server", "pa", "pa"]);
-    // the environment: the remembered "Own git worktree" (the sidebar's project menu has it too)
+    // (Stage 10.3d, D484) the environment: the project's own (its settings), a pick for this tab's next session there only
     expect(env().textContent).toBe(tt("home.envHere"));
     await click(env());
     await click(document.querySelector('#hm-env-menu [data-key="worktree"]')!);
-    expect([env().textContent, (stores().ui.getState() as any).ownWorktree, localStorage.getItem("piayn.ownWorktree")]).toEqual([tt("home.envWorktree"), true, "1"]);
+    expect([env().textContent, (stores().ui.getState() as any).homeEnv, localStorage.getItem("piayn.ownWorktree")]).toEqual([tt("home.envWorktree"), { pid: "pa", env: "worktree" }, null]);
+    await click(proj());
+    await click($$("#hm-proj-menu [role=menuitemradio]")[1]!);
+    expect(env().textContent).toBe(tt("home.envHere")); // (another project: its own)
+    await act(async () => { stores().list.setState({ projects: (stores().list.getState().projects as any[]).map((p) => (p.id === "pw" ? { ...p, worktree: { env: "worktree", set: true } } : p)) } as never); });
+    expect(env().textContent).toBe(tt("home.envWorktree"));
     // a session open: neither shows, and the target is that session's (the pick is the home's only)
     await act(async () => { stores().session.setState({ sid: "1" } as never); });
     expect([document.getElementById("hm-proj"), document.getElementById("hm-env")]).toEqual([null, null]);
-    await act(async () => { stores().session.setState({ sid: null } as never); stores().ui.setState({ ownWorktree: false, homeProject: undefined } as never); });
-    localStorage.removeItem("piayn.ownWorktree");
+    await act(async () => { stores().session.setState({ sid: null } as never); stores().ui.setState({ homeEnv: null, homeProject: undefined } as never); });
   });
 
   test("(Stage 10.1c, R100 small 10) the board: no session or nothing waiting, one quiet line in Waiting for you", async () => {

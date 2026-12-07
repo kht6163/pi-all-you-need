@@ -6,7 +6,7 @@
 import { api as coreApi } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { pageStores } from "../../core/stores.ts";
+import { projectEnv } from "../new-session/model.ts";
 import { setFork } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -81,7 +81,7 @@ export function resendNotice(sid: string, body: Parameters<typeof resendFrom>[1]
 
 /**
  * Edit: the message's text in #ctx-dialog; its send makes the new session with the edited text (resendFrom). The
- * dialog's option is "Own git worktree" for this edit (starts as the new-session option, ownWorktree, as the menus).
+ * dialog's option is "Own git worktree" for this edit (starts on when the session's project gives its new sessions a worktree, Stage 10.3d, as the menu).
  */
 export function editAndResend(sid: string | null, entryId: unknown, text: string): void {
   if (!sid || typeof entryId !== "number") return;
@@ -91,7 +91,7 @@ export function editAndResend(sid: string | null, entryId: unknown, text: string
     label: () => t("resend.edit"),
     ok: () => t("resend.editSend"),
     max: 200000, text: text || "",
-    option: { label: () => t("fork.worktree"), hint: () => t("fork.worktreeHint"), checked: !!pageStores().ui.getState().ownWorktree },
+    option: { label: () => t("fork.worktree"), hint: () => t("fork.worktreeHint"), checked: projectEnv(page.sessionProjects?.[sid]) === "worktree" },
     submit: async (value: string, worktree: boolean) => {
       try { await resendFrom(sid, { entryId, text: value }, worktree); } catch (err) { return () => errText(err); }
       return undefined;

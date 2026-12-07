@@ -10,10 +10,10 @@
 .proj-opt-check{ color:var(--fg); }
 .proj-menu [aria-disabled=true]{ opacity:.55; cursor:not-allowed; }
 /* the "Own git worktree" option (menuitemcheckbox): a box that is ticked while on */
-.fork-menu .wt-opt .wt-box, .proj-menu .wt-opt .wt-box{ display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; flex:none; border:1.5px solid var(--fg-muted); border-radius:4px; }
-.fork-menu .wt-opt .wt-box .i, .proj-menu .wt-opt .wt-box .i{ width:12px; height:12px; stroke-width:3; visibility:hidden; }
-.fork-menu .wt-opt[aria-checked=true] .wt-box, .proj-menu .wt-opt[aria-checked=true] .wt-box{ background:var(--primary); border-color:var(--primary); color:var(--primary-fg); }
-.fork-menu .wt-opt[aria-checked=true] .wt-box .i, .proj-menu .wt-opt[aria-checked=true] .wt-box .i{ visibility:visible; }
+.fork-menu .wt-opt .wt-box{ display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; flex:none; border:1.5px solid var(--fg-muted); border-radius:4px; }
+.fork-menu .wt-opt .wt-box .i{ width:12px; height:12px; stroke-width:3; visibility:hidden; }
+.fork-menu .wt-opt[aria-checked=true] .wt-box{ background:var(--primary); border-color:var(--primary); color:var(--primary-fg); }
+.fork-menu .wt-opt[aria-checked=true] .wt-box .i{ visibility:visible; }
 /* the resend menu's model list (#fork-menu, "Another model…"): the menu scrolls */
 .fork-menu{ max-height:min(70vh, 480px); overflow:auto; max-width:min(360px, calc(100vw - 16px)); }
 .fork-menu .rs-model{ justify-content:space-between; }

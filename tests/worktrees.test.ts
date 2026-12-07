@@ -109,7 +109,8 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(css).toContain(".wt-pill{");
     expect(css).toContain(".s-wt{");
     expect(css).not.toMatch(/\.wt-branch\{ display:none/); // the branch shows on phones too (a title is not reachable by touch)
-    expect(css).toContain(".proj-menu .wt-opt[aria-checked=true] .wt-box{");
+    expect(css).not.toContain(".proj-menu .wt-opt"); // (Stage 10.3d: no worktree option in the project chooser; the fork menu's stays)
+    expect(css).toContain(".fork-menu .wt-opt[aria-checked=true] .wt-box{");
   });
 
   test("app.js: every new session goes through the option; the chooser's checkbox; row mark; menu item only with a worktree; remove", () => {
@@ -135,7 +136,8 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
   test("error texts and keys in every locale", () => {
     expect(withLocale("en", () => UI.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }))).toBe("This project can't have a worktree: Not a git repository");
     expect(withLocale("en", () => UI.requestErrorText("session_busy", "x"))).toBe("The session is working: stop it first");
-    const keys = ["menu.removeWorktree", "worktree.option", "worktree.optionHint", "worktree.pillTitle", "worktree.removeTitle", "worktree.removeYes", "worktree.removeConfirm", "worktree.removed", "worktree.removeFailed", "worktree.skipped", "worktree.fallback",
+    for (const l of I18N_LOCALES) withLocale(l, () => { for (const k of ["worktree.option", "worktree.optionHint", "err.bad_worktree_settings"]) expect([l, k, I18N.has(k)]).toEqual([l, k, false]); }); // (Stage 10.3d: gone with the option; a refused setting: the group's own words)
+    const keys = ["menu.removeWorktree", "worktree.moved", "settings.projects.wt.bad", "settings.projects.wt.title", "worktree.pillTitle", "worktree.removeTitle", "worktree.removeYes", "worktree.removeConfirm", "worktree.removed", "worktree.removeFailed", "worktree.skipped", "worktree.fallback",
       "note.worktree_created", "note.worktree_created_skipped", "note.worktree_removed", "err.worktree_unavailable", "err.worktree_failed", "err.worktree_remove_failed", "err.no_worktree", "err.session_busy", "err.bad_worktree",
       "deny.not_git", "deny.not_toplevel", "deny.not_main", "deny.no_commits"];
     for (const l of I18N_LOCALES) withLocale(l, () => { for (const k of keys) expect([l, k, I18N.has(k)]).toEqual([l, k, true]); });

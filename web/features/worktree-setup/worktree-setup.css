@@ -1,0 +1,23 @@
+/* A project's Worktree group (Stage 10.3d, D484; design .wt/notes/10.3/design/01-choice-ui.md §4): the lazy stylesheet
+   of web/features/worktree-setup (withCss("worktree-setup", …) in ./lazy.ts). The settings' row form (10.2b, D483,
+   sheet s5): a name (500) and its hint (muted) at the left, the control at the right, a hairline between rows; a text
+   field's row has its control under the name; on a narrow pane every control wraps under its name. No painted face
+   (the window is glass). */
+.wts-group{ display:flex; flex-direction:column; padding-left:calc(12px + var(--s-3)); min-width:0; }
+.wts-h{ margin:var(--s-1) 0 0; font-size:13px; font-weight:500; color:var(--fg-muted); }
+.wts-why{ margin:var(--s-1) 0 0; font-size:12.5px; color:var(--fg-muted); }
+.wts-row{ display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--s-2) var(--s-4); min-height:44px; padding:var(--s-2) 0; border-bottom:1px solid var(--border); }
+.wts-row:last-child{ border-bottom:0; }
+.wts-text{ display:flex; flex-direction:column; gap:2px; flex:1 1 220px; min-width:0; }
+.wts-name{ font-size:14px; font-weight:500; color:var(--fg); }
+.wts-text .field-hint{ margin:0; max-width:60ch; }
+.wts-row > .ui-select, .wts-row > .ui-check{ flex:none; }
+.wts-row > .ui-check{ min-width:32px; justify-content:flex-end; }
+.wts-group .smc-select{ min-width:200px; }
+.wts-field{ width:200px; height:32px; font-family:var(--font-mono); font-size:13px; }
+.wts-wide > .wts-area{ flex:1 1 100%; }
+.wts-area{ width:100%; min-height:56px; padding:var(--s-2); font:12.5px/1.5 var(--font-mono); resize:vertical; }
+@media (max-width: 599px){
+  .wts-group{ padding-left:0; }
+  .wts-field{ width:100%; }
+}

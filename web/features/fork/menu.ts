@@ -2,7 +2,7 @@
 // Stage 2.3e–f). An answer's Fork opens it with "Fork from here" and "Own git worktree"; a message's Resend and a note's
 // Retry with this model, "Another model…" (not while the model is pinned) and the option. The same button again closes
 // it (a toggle); opening closes the page's "open:overlay" overlays first.
-import { pageStores } from "../../core/stores.ts";
+import { projectEnv } from "../new-session/model.ts"; // (Stage 10.3d: the option starts as the session's project's new sessions)
 import { current, forkMenu, nextN, now, type ForkMenuState } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 
@@ -25,7 +25,7 @@ function open(kind: ForkMenuState["kind"], btn: HTMLElement, entryId: unknown, r
   page.closeOverlays("open:overlay");
   const sid = current();
   if (!sid || typeof entryId !== "number") return;
-  now(() => forkMenu.setState({ menu: { kind, retry, btn, sid, entryId, worktree: !!pageStores().ui.getState().ownWorktree, models: false, n: nextN() } }));
+  now(() => forkMenu.setState({ menu: { kind, retry, btn, sid, entryId, worktree: projectEnv(page.sessionProjects?.[sid]) === "worktree", models: false, n: nextN() } }));
   expanded(btn, true);
   if (kind === "resend") page.loadModels()?.catch(() => {}); // the list "Another model…" shows (cached 30 s)
 }

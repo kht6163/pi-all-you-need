@@ -37,7 +37,7 @@ describe("Stage 8.1d: stores", () => {
     const s = W.stores();
     expect(s.me.getState()).toEqual(S.meInitial()); // (Stage 8.7d: with the model list's fields, web/core/models.ts)
     expect(s.me.getState().me).toBe(null);
-    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false, themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false, occasion: { name: "", n: 0 } });
+    expect(s.ui.getState()).toEqual({ page: "chat", settingsTab: "providers", tabShown: 0, picker: false, homeEnv: null, themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false, occasion: { name: "", n: 0 } });
     let renders = 0;
     function Tab() { renders++; return <i id="tab">{S.useStore(S.stores().ui, (u) => u.settingsTab)}</i>; }
     render(<Tab />);

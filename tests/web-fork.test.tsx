@@ -60,6 +60,7 @@ setPage(legacy);
 afterAll(() => { setPage(null); });
 
 const { pageStores } = await import("../web/core/stores.ts");
+const { setStores } = await import("../web/core/store.ts");
 const modelKey = g.PiaynLib.modelKey as (p: string, id: string) => string;
 legacy.favoritesState = [modelKey("q", "c")];
 await act(async () => { await import("../web/features/fork/index.ts"); });
@@ -84,18 +85,20 @@ const click = async (n: Element) => { await act(() => { fireEvent.click(n); }); 
 beforeEach(async () => {
   page.layers = []; page.occasions = []; page.log = []; page.posts = []; page.answers = {}; page.rows = []; page.dialog = null;
   page.chip = { ref: { provider: "p", modelId: "a" }, pinned: false };
+  setStores(pageStores()); // (Stage 10.3d: the worktree option reads the project's env from the list, web/features/new-session projectEnv)
   await act(() => {
     provided.forkClose!(false);
     pageStores().session.setState({ sid: "7", state: null });
-    pageStores().ui.setState({ ownWorktree: false });
+    pageStores().list.setState({ projects: [{ id: "pw", path: "/w", worktree: { env: "here", set: false } }] as never });
+    page.sessionProjects = { 7: "pw" };
     forks.setState({ of: {} });
   });
   page.layers = []; page.log = [];
 });
 
 describe("the menu", () => {
-  test("an answer's Fork: Fork from here, a line, Own git worktree (as the new-session option); focus on the first; its button expanded; a layer; the same button again closes it", async () => {
-    await act(() => { pageStores().ui.setState({ ownWorktree: true }); });
+  test("an answer's Fork: Fork from here, a line, Own git worktree (on when the session's project gives new sessions a worktree, Stage 10.3d); focus on the first; its button expanded; a layer; the same button again closes it", async () => {
+    await act(() => { pageStores().list.setState({ projects: [{ id: "pw", path: "/w", worktree: { env: "worktree", set: true } }] as never }); });
     await act(() => { provided.forkOpen!($("fk"), 12); });
     expect([menu().hidden, menu().parentElement!.id, menu().getAttribute("role"), menu().className, menu().getAttribute("aria-label")]).toEqual([false, "app", "menu", "menu fork-menu", tt("fork.menu")]);
     expect(acts()).toEqual(["fork", "menu-sep", "worktree"]);
@@ -115,7 +118,7 @@ describe("the menu", () => {
     await act(() => { fireEvent.keyDown(menu().querySelector('[data-act="fork"]')!, { key: "ArrowDown" }); });
     expect(document.activeElement === menu().querySelector('[data-act="worktree"]')).toBe(true);
     await click(menu().querySelector('[data-act="worktree"]')!);
-    expect([menu().hidden, menu().querySelector('[data-act="worktree"]')!.getAttribute("aria-checked"), pageStores().ui.getState().ownWorktree]).toEqual([false, "true", false]);
+    expect([menu().hidden, menu().querySelector('[data-act="worktree"]')!.getAttribute("aria-checked"), (pageStores().list.getState().projects as any[])[0].worktree.env]).toEqual([false, "true", "here"]);
     await act(() => { fireEvent.keyDown(menu().querySelector('[data-act="worktree"]')!, { key: "Escape" }); });
     expect([menu().hidden, document.activeElement === $("fk")]).toEqual([true, true]);
     await act(() => { provided.forkOpen!($("fk"), 12); });
@@ -172,8 +175,8 @@ describe("the actions", () => {
     expect(page.log.filter((l) => !l.startsWith("place"))).toEqual(["drawer false", "leaveSettings", "open 10 -", `notice info ${tt("resend.opened")}`, "refresh"]);
   });
 
-  test("Edit: #ctx-dialog with the text and the option (as the new-session one); its send posts /resend with the edited text", async () => {
-    await act(() => { pageStores().ui.setState({ ownWorktree: true }); });
+  test("Edit: #ctx-dialog with the text and the option (as the session's project's new sessions); its send posts /resend with the edited text", async () => {
+    await act(() => { pageStores().list.setState({ projects: [{ id: "pw", path: "/w", worktree: { env: "worktree", set: true } }] as never }); });
     page.answers["/api/sessions/7/resend"] = { id: 11 };
     await act(() => { provided.editResend!("7", 3, "hello"); });
     await settle();

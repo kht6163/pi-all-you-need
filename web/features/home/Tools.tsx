@@ -1,6 +1,7 @@
 // The home's composer row (Stage 10.0b, D469; F25, Q10, mock d2): with no session open, beside "+" and before the model
-// chip, the project the message starts its session in and its environment — "This folder" or "New worktree" (the same
-// remembered "Own git worktree" as the sidebar's project menu: Q10 keeps both). Each a text button opening a small menu
+// chip, the project the message starts its session in and its environment — "This folder" or "New worktree" (Stage
+// 10.3d, D484: the project's own, from its worktree settings; a pick is this tab's next session in that project only,
+// ui.homeEnv — another project shows its own). Each a text button opening a small menu
 // above it (menuitemradio; ↑ ↓ Home End, Esc and Tab close it with the focus back, a pointer down outside closes it).
 // The project picked is ui.homeProject (this tab): web/features/new-session newTarget takes it while no session is open.
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -10,6 +11,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { menuKeys } from "../../ui/menu-keys.ts";
 import { projectColor, projectLabel } from "../../lib/core-sessions.ts";
+import { envFor } from "../new-session/model.ts";
 
 type Item = { key: string; label: ReactNode; on: boolean; pick: () => void };
 
@@ -36,9 +38,9 @@ function Pick({ id, cls, label, title, items }: { id: string; cls: string; label
   </span>;
 }
 
-const own = (on: boolean) => {
-  stores().ui.setState({ ownWorktree: on } as never);
-  try { localStorage.setItem("piayn.ownWorktree", on ? "1" : "0"); } catch {}
+const own = (pid: string | null, on: boolean) => {
+  if (!pid) return;
+  stores().ui.setState({ homeEnv: { pid, env: on ? "worktree" : "here" } } as never);
   page.syncNewTarget();
 };
 
@@ -46,17 +48,17 @@ export function Tools(): ReactNode {
   const t = useT();
   const sid = useStore(stores().session, (s) => s.sid);
   const projects = useStore(stores().list, (s) => s.projects) as any[];
-  const wt = useStore(stores().ui, (s) => !!(s as { ownWorktree?: boolean }).ownWorktree);
+  useStore(stores().ui, (s) => (s as { homeEnv?: unknown }).homeEnv);
   useStore(stores().ui, (s) => (s as { homeProject?: string }).homeProject);
   useStore(stores().list, (s) => s.sessions); // (the target without a pick: the project used last)
   if (sid) return null;
   const usable = projects.filter((p) => p && p.available !== false);
-  const target = page.newTarget() ?? null, p = usable.find((x) => x.id === target);
+  const target = page.newTarget() ?? null, p = usable.find((x) => x.id === target), wt = envFor(target) === "worktree";
   const dot = (x: any) => <span className="hm-dot" data-color={projectColor(x)} aria-hidden="true" />;
   return <>
     {usable.length ? <Pick id="hm-proj" cls="hm-proj" title={t("home.project")} label={p ? <>{dot(p)}<span className="hm-pl">{projectLabel(p)}</span></> : t("home.project")}
       items={usable.map((x) => ({ key: x.id, label: <>{dot(x)}{projectLabel(x)}</>, on: x.id === target, pick: () => { stores().ui.setState({ homeProject: x.id } as never); page.syncNewTarget(); } }))} /> : null}
     <Pick id="hm-env" cls="hm-env" title={t("home.env")} label={<><Icon name={wt ? "git-branch" : "folder"} cls="hm-env-i" /><span className="hm-el">{t(wt ? "home.envWorktree" : "home.envHere")}</span></>}
-      items={[{ key: "here", label: t("home.envHere"), on: !wt, pick: () => own(false) }, { key: "worktree", label: t("home.envWorktree"), on: wt, pick: () => own(true) }]} />
+      items={[{ key: "here", label: t("home.envHere"), on: !wt, pick: () => own(target, false) }, { key: "worktree", label: t("home.envWorktree"), on: wt, pick: () => own(target, true) }]} />
   </>;
 }

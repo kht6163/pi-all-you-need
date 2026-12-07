@@ -3,8 +3,10 @@
 // SSH's line before the list, order < 20; the cleanup card after it), and one row per project: its color, name (a
 // click renames it in place: Enter saves, Esc cancels, an emptied field goes back to the automatic name), path,
 // session counts and status, default model; a color palette (arrows move, a click or Space chooses), the model list
-// (arrows move between the rows without choosing; a choice saves at once; locked under --model), delete.
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+// (arrows move between the rows without choosing; a choice saves at once; locked under --model), delete. (Stage 10.3d,
+// D484) A Worktree button opens the project's worktree group under the row (web/features/worktree-setup, a lazy chunk:
+// what a new session starts in and how a new worktree is made, saved at once); the row says when it is not this folder.
+import { Suspense, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
@@ -13,7 +15,8 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { openPicker } from "../picker/store.ts"; // (Stage 8.9h: a feature imports another, D438)
-import { deleteProject, loadSettingsProjects, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
+import { WorktreePanel } from "../worktree-setup/lazy.ts";
+import { deleteProject, loadSettingsProjects, patchProject, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
 import { filterModelRows, groupModelRows, modelKey, modelRefLabel, projectModelText, thinkingLabel } from "../../lib/core-models.ts";
 import { normalizeTitle, PROJECT_COLORS, projectColor, projectLabel, projectPlace, projectReasonText } from "../../lib/core-sessions.ts";
 
@@ -118,20 +121,22 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
   const st = p.defaultModel && p.defaultModelState && p.defaultModelState !== "ok";
   const colorName = p.colorAuto ? `${t("color.auto")} (${t(`color.${projectColor(p)}`)})` : t(`color.${projectColor(p)}`);
   const act = (a: string) => {
-    if (a === "rename") { sp.setState({ color: null, model: null, edit: p.id }); setSpMsg(null); } // (an earlier "Saved" must not stay next to this edit)
-    else if (a === "color") { const open = s.color === p.id ? null : p.id; sp.setState({ model: null, color: open }); spFocus(p.id, open ? `c:${p.colorAuto ? "" : p.color}` : "color"); }
+    if (a === "rename") { sp.setState({ color: null, model: null, wt: null, edit: p.id }); setSpMsg(null); } // (an earlier "Saved" must not stay next to this edit)
+    else if (a === "worktree") { const open = s.wt === p.id ? null : p.id; sp.setState({ color: null, model: null, wt: open }); if (!open) spFocus(p.id, "worktree"); }
+    else if (a === "color") { const open = s.color === p.id ? null : p.id; sp.setState({ model: null, wt: null, color: open }); spFocus(p.id, open ? `c:${p.colorAuto ? "" : p.color}` : "color"); }
     else if (a === "model") {
       const open = s.model === p.id ? null : p.id;
-      sp.setState({ color: null, model: open });
+      sp.setState({ color: null, wt: null, model: open });
       setQuery("");
       spFocus(p.id, open ? "m:" : "model");
       if (open) page.loadModels().then(() => { if (sp.getState().model === p.id) spFocus(p.id, "m:"); }).catch(() => {});
-    } else if (a === "remove") { sp.setState({ color: null, model: null }); void deleteProject(p, "settings"); }
+    } else if (a === "remove") { sp.setState({ color: null, model: null, wt: null }); void deleteProject(p, "settings"); }
   };
   const btn = (cls: string, icon: string, label: string, a: string, more: Record<string, unknown> = {}) => (
     <button type="button" className={cls} data-act={a} title={label} aria-label={label} onClick={() => act(a)} {...more}><Icon name={icon} /></button>
   );
   const colors: (string | null)[] = [null, ...PROJECT_COLORS];
+  const env = (p.worktree as { env?: string } | undefined)?.env;
   return (
     <div className={down ? "sp-row unavailable" : "sp-row"} role="listitem" data-project={p.id}>
       <div className="sp-main">
@@ -145,12 +150,14 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
             <span className={down ? "sp-status bad" : "sp-status ok"}>{down ? projectReasonText(p) : t("settings.projects.available")}</span>
           </span>
           <span className={st ? "sp-model warn" : "sp-model"}>{t("project.model.current", { model: projectModelText(p, page.modelRows) })}</span>
+          {env === "worktree" || env === "ask" ? <span className="sp-model sp-wtenv">{t("settings.projects.wt.meta", { env: t(env === "ask" ? "settings.projects.wt.envAsk" : "settings.projects.wt.envWorktree") })}</span> : null}
         </div>
         <div className="sp-actions">
           <button type="button" className="btn btn-sm btn-ghost sp-color" data-act="color" aria-expanded={s.color === p.id} title={t("settings.projects.colorOf", { color: colorName })} aria-label={t("settings.projects.colorOf", { color: colorName })} onClick={() => act("color")}>
             <Sq p={p} /><span className="sp-color-name">{t("settings.projects.color")}</span>
           </button>
           {btn("icon-btn sp-mbtn", "sparkle", t("project.model.label"), "model", { "aria-expanded": s.model === p.id })}
+          {btn("icon-btn sp-mbtn sp-wbtn", "git-branch", t("settings.projects.wt.title"), "worktree", { "aria-expanded": s.wt === p.id })}
           {btn("icon-btn", "pencil", t("settings.projects.rename"), "rename")}
           {btn("icon-btn sp-remove", "trash", t("project.delete"), "remove")}
         </div>
@@ -169,6 +176,7 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
         </div>
       ) : null}
       {s.model === p.id ? <ModelPanel p={p} query={query} setQuery={setQuery} /> : null}
+      {s.wt === p.id ? <Suspense fallback={null}><WorktreePanel p={p} say={setSpMsg} saved={(w) => patchProject({ id: p.id, worktree: { env: w.env, set: true } })} /></Suspense> : null}
     </div>
   );
 }
@@ -213,11 +221,11 @@ export default function ProjectsPane() {
   const keyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.key !== "Escape" || e.nativeEvent.isComposing || e.keyCode === 229) return;
     const r = (e.target as HTMLElement).closest<HTMLElement>(".sp-row"), st = sp.getState();
-    if (!r || !(st.color || st.model)) return;
+    if (!r || !(st.color || st.model || st.wt)) return;
     e.preventDefault(); e.stopPropagation();
     if ((e.target as HTMLElement).dataset.mq && st.query) { setQuery(""); return; }
-    const was = st.model ? "model" : "color";
-    sp.setState({ color: null, model: null });
+    const was = st.model ? "model" : st.wt ? "worktree" : "color";
+    sp.setState({ color: null, model: null, wt: null });
     spFocus(r.dataset.project!, was);
   };
   return (

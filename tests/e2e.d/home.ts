@@ -43,12 +43,11 @@ export default [
     },
   },
   {
-    name: "home (Stage 10.0b, F25, Q10): the composer's row has the project and the environment before the model chip; each a menu above it, Esc gives the focus back; New worktree is the project menu's option too",
+    name: "home (Stage 10.0b, F25, Q10): the composer's row has the project and the environment before the model chip; each a menu above it, Esc gives the focus back; New worktree for this tab's next session there only (Stage 10.3d: no project-menu option)",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx);
-      const was = await page.eval<boolean>(`__piayn.ownWorktree`);
       try {
         expect(await page.eval<boolean>(`!document.getElementById("hm-proj") && !document.getElementById("hm-env")`)).toBe(true); // (a session open: none)
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
@@ -60,10 +59,11 @@ export default [
         await page.until(`!document.getElementById("hm-env-menu").hidden && document.activeElement && document.activeElement.closest("#hm-env-menu")`, "the environment's menu, focused");
         expect(await page.eval<boolean>(`document.getElementById("hm-env-menu").getBoundingClientRect().bottom <= document.getElementById("hm-env").getBoundingClientRect().top`)).toBe(true);
         await page.eval(`document.querySelector('#hm-env-menu [data-key="worktree"]').click()`);
-        await page.until(`__piayn.ownWorktree === true && document.getElementById("hm-env").textContent === PiaynI18n.t("home.envWorktree") && document.activeElement === document.getElementById("hm-env")`, "New worktree, the focus back");
-        // the sidebar's project menu says the same
+        await page.until(`__piayn.homeEnv && __piayn.homeEnv.env === "worktree" && document.getElementById("hm-env").textContent === PiaynI18n.t("home.envWorktree") && document.activeElement === document.getElementById("hm-env")`, "New worktree, the focus back");
+        expect(await page.eval<boolean>(`localStorage.getItem("piayn.ownWorktree") === null`)).toBe(true);
+        // the sidebar's project menu has no worktree option any more (each project's setting)
         await page.eval(`document.getElementById("new-pick").click()`);
-        await page.until(`!document.getElementById("project-menu").hidden && document.querySelector('#project-menu [data-act="worktree"]').getAttribute("aria-checked") === "true"`, "the project menu's option checked");
+        await page.until(`!document.getElementById("project-menu").hidden && !document.querySelector('#project-menu [data-act="worktree"]')`, "the project menu, no option");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("project-menu").hidden`, "the project menu closed");
         await page.eval(`document.getElementById("hm-proj").click()`);
@@ -71,7 +71,7 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("hm-proj-menu").hidden && document.activeElement === document.getElementById("hm-proj")`, "Esc: closed, the focus back");
       } finally {
-        await page.eval(`(() => { if (__piayn.ownWorktree !== ${was}) { localStorage.setItem("piayn.ownWorktree", ${was} ? "1" : "0"); __piayn.ownWorktree = ${was}; } })()`);
+        await page.eval(`(__piayn.homeEnv = null, true)`);
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
       expect(page.errors).toEqual([]);

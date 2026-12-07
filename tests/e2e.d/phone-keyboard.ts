@@ -308,13 +308,17 @@ export default [
           await tap(page, kb, `#session-menu [data-act="e2e"]`);
           await page.until(`document.getElementById("session-menu").hidden && e2eFragment.ran.includes("menu:${sid}")`, "the row menu's item ran");
         }
-        // the project chooser: its "Own git worktree" item flips under a tap (twice: back as it was), the menu stays
+        // the project chooser: its "Add project…" item runs under a tap (the folder picker; its × closes it) — Stage 10.3d:
+        // its "Own git worktree" checkbox (flipped here before) went, a project's own setting now
         await drawerTyping(page, kb);
         found["the project chooser"] = await openTyped(page, kb, "project-menu", "#new-pick", "the project chooser");
         if (!(await page.eval<boolean>(`document.getElementById("project-menu").hidden`))) {
-          for (let i = 0; i < 2; i++) await flip(page, kb, `#project-menu [data-act="worktree"]`, "project-menu");
-          await page.key("Escape", "Escape", 27);
-          await page.until(`document.getElementById("project-menu").hidden`, "the project chooser closed");
+          await tap(page, kb, `#project-menu [data-act="add"]`);
+          await page.until(`document.getElementById("project-menu").hidden && !document.getElementById("picker").hidden && !!document.getElementById("pk-close")`, "the chooser's item ran: the folder picker");
+          await page.eval(`document.getElementById("pk-close").click()`);
+          await page.until(`document.getElementById("picker").hidden`, "the folder picker closed");
+          await tap(page, kb, "#menu"); // (the picker closed the drawer: open again, the keyboard down)
+          await page.until(`document.body.classList.contains("drawer-open") && !document.getElementById("sidebar").inert && !document.getElementById("sidebar").getAnimations().length`, "the drawer open again");
         }
         // a project header's ⋯ in the Projects view: its (the e2e fragment's) item runs under a tap
         await tap(page, kb, `#side-view [data-side="projects"]`);

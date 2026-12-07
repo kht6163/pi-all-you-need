@@ -1,9 +1,9 @@
 // The project chooser (Stage 8.5i; was app.js openProjectMenu / closeProjectMenu / placeProjectMenu / followProjectMenu,
 // Stage 2.4b, 5.5t, 6.8h, 6.8i, 7.1b): #project-menu, a portal into #sidebar (its place in index.html: inert with a closed
 // drawer), always in the page and hidden while closed. A row per project (a click starts a session there; an unavailable
-// one says why and does nothing; the target has a check; one with a session on its way is aria-busy), "Own git worktree"
-// (a checkbox item: a click toggles it and keeps the menu open, remembered in this browser) and "Add project…" (the
-// folder picker). Under the New row, at least 260 px wide; ↑ ↓ Home End move, Esc and Tab close it with the focus on the
+// one says why and does nothing; the target has a check; one with a session on its way is aria-busy) and "Add project…"
+// (the folder picker). (Stage 10.3d, D484: the "Own git worktree" checkbox went — what a new session starts in is each
+// project's, Settings > Projects > Worktree.) Under the New row, at least 260 px wide; ↑ ↓ Home End move, Esc and Tab close it with the focus on the
 // chevron (web/ui/menu-keys.ts menuKeys); a pointer down outside, a list scroll or a resize close it (on a touch screen the scroll and
 // the keyboard move it under the New row again: D378). A back-stack layer "project-menu"; a language switch closes it.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
@@ -12,14 +12,13 @@ import { page } from "../../core/page-ref.ts";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useLayer } from "../../core/layers.ts";
 import { chooserStore, closeChooser } from "../../core/menus.ts";
-import { pageStores } from "../../core/stores.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { projectColor, projectLabel, projectReasonText } from "../../lib/core-sessions.ts";
 
 type Project = { id: string; name?: string; path?: string; display?: string; available?: boolean; [k: string]: unknown };
-const ITEMS = '[role="menuitem"], [role="menuitemcheckbox"]';
+const ITEMS = '[role="menuitem"]';
 const items = (box: Element | null) => (box ? [...box.querySelectorAll<HTMLElement>(ITEMS)] : []);
 
 /** Under the New row, at least 260 px wide (inside the window's margins). */
@@ -57,7 +56,6 @@ export function ProjectMenu(): ReactNode {
   const t = useT();
   const loc = useLocale();
   const c = useStore(chooserStore, (s) => s.chooser);
-  const own = useStore(pageStores().ui, (s) => !!(s as { ownWorktree?: boolean }).ownWorktree);
   const ref = useRef<HTMLDivElement>(null);
   const focused = useRef(0);
   useEffect(listen, []);
@@ -77,13 +75,6 @@ export function ProjectMenu(): ReactNode {
   const click = (e: MouseEvent<HTMLDivElement>) => {
     const b = (e.target as Element).closest<HTMLElement>(ITEMS);
     if (!b || b.getAttribute("aria-disabled") === "true") return;
-    if (b.dataset.act === "worktree") {
-      const on = !pageStores().ui.getState().ownWorktree;
-      pageStores().ui.setState({ ownWorktree: on } as never);
-      try { localStorage.setItem("piayn.ownWorktree", on ? "1" : "0"); } catch {}
-      page.syncNewTarget();
-      return;
-    }
     if (b.dataset.act === "add") { closeChooser(false); page.setDrawer(false); page.openPicker("new"); return; }
     if (b.dataset.project) page.newSession(b.dataset.project);
   };
@@ -105,9 +96,6 @@ export function ProjectMenu(): ReactNode {
             );
           })}
           {ps.length ? <div className="menu-sep" /> : null}
-          <button type="button" className="wt-opt" role="menuitemcheckbox" aria-checked={own} data-act="worktree" title={t("worktree.optionHint")}>
-            <span className="wt-box"><Icon name="check" /></span><span>{t("worktree.option")}</span>
-          </button>
           <button type="button" role="menuitem" data-act="add"><Icon name="folder-plus" /><span>{t("project.add")}</span></button>
         </>
       ) : null}

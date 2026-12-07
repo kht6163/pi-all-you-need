@@ -33,12 +33,14 @@ export type SpState = {
   edit: string | null;
   color: string | null;
   model: string | null;
+  /** (Stage 10.3d) The project whose Worktree group is open (web/features/worktree-setup). */
+  wt: string | null;
   modelBusy: boolean;
   /** The open model list's search. */
   query: string;
   focus: SpFocus | null;
 };
-export const sp = createStore<SpState>(() => ({ rows: null, complete: true, msg: null, edit: null, color: null, model: null, modelBusy: false, query: "", focus: null }));
+export const sp = createStore<SpState>(() => ({ rows: null, complete: true, msg: null, edit: null, color: null, model: null, wt: null, modelBusy: false, query: "", focus: null }));
 
 export const pkErr = (err: ApiError): string => requestErrorText(err.code || "", err.message, err.params);
 const shownHere = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "projects"; };

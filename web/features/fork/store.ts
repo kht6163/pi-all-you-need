@@ -14,7 +14,7 @@ export type ForkMenuState = {
   /** The session and the entry it was opened at. */
   sid: string;
   entryId: number;
-  /** "Own git worktree" for this fork only (starts as the new-session option, ownWorktree). */
+  /** "Own git worktree" for this fork only (starts on when the session's project gives its new sessions a worktree, Stage 10.3d). */
   worktree: boolean;
   /** "Another model…" expanded in place (the list shows once the models are in). */
   models: boolean;

@@ -60,6 +60,7 @@ const testWindow = {
   get earlier() { return P().earlier; },
   get events() { return P().hub.session; }, // (Stage 8.5c: the SSE hub's streams)
   get find() { return pv().find.state; }, // (web/features/find since Stage 8.6i: the one object, changed in place)
+  get homeEnv() { return P().homeEnv; }, set homeEnv(v) { P().homeEnv = v; }, // (Stage 10.3d: the home's env pick, ui.homeEnv)
   get knownSessions() { return P().knownSessions; },
   get lastMe() { return P().lastMe; }, set lastMe(v) { P().lastMe = v; },
   get lastState() { return P().lastState; },
@@ -79,7 +80,6 @@ const testWindow = {
   get newSession() { return P().newSession; },
   get openSession() { return P().openSession; },
   get openSettings() { return P().openSettings; },
-  get ownWorktree() { return P().ownWorktree; }, set ownWorktree(v) { P().ownWorktree = v; },
   get projectById() { return P().projectById; },
   get projectLabel() { return P().projectLabel; },
   get projectOfSession() { return P().projectOfSession; },

@@ -71,39 +71,63 @@ beforeEach(() => {
   answers = []; posts = []; picker.length = 0;
   Object.assign(page, { log: [], current: "", pid: "", noticeMsg: "", sending: false, sendHold: null, sessionsLoading: null, loadProjects: async () => {}, sessionProjects: {}, sessionWorktrees: {}, sessionPrepares: new Set(), wtHeard: new Map() });
   L().setState({ projects: [{ id: "pA", path: "/a", name: "Alpha" }, { id: "pB", path: "/b", name: "Beta" }] as never, projectsLoaded: true, loaded: true, sessions: [], projectsUnreadable: false });
-  pageStores().ui.setState({ ownWorktree: false });
+  pageStores().ui.setState({ homeEnv: null } as never);
 });
 
 describe("Stage 8.5l: a new session (web/features/new-session)", () => {
-  test("the hub and what it lends: event worktree on both streams at 183, composeText 13; the page's names; the option read from storage", () => {
+  test("the hub and what it lends: event worktree on both streams at 183, composeText 13; the page's names; no remembered option", () => {
     expect(regs.sort()).toEqual(["on composeText 13", "sse worktree 183 both"]);
     for (const n of ["newSession", "postSession", "newOnce", "tookSession", "targetReady", "newTarget", "askForProject", "syncNewTarget", "newBusy"]) expect([n, typeof P[n]]).toEqual([n, "function"]);
-    localStorage.setItem("piayn.ownWorktree", "1");
-    M.loadOwnWorktree();
-    expect(pageStores().ui.getState().ownWorktree).toBe(true);
-    localStorage.removeItem("piayn.ownWorktree");
+    expect(["ownWorktree" in pageStores().ui.getState(), "loadOwnWorktree" in M]).toEqual([false, false]);
   });
 
-  test("newSession: POST with the project (the option asks for a worktree in the background), the drawer closed in the task that opens it, its id; sessionCreated; skipped files said", async () => {
+  test("(Stage 10.3d, D484, the owner's answer 4) the old browser-wide option is dropped: its key goes; where it was on, one line once the projects are known says where the choice is now", () => {
+    L().setState({ projectsLoaded: false });
+    localStorage.setItem("piayn.ownWorktree", "1");
+    M.dropOldOption();
+    expect([localStorage.getItem("piayn.ownWorktree"), page.log]).toEqual([null, []]);
+    L().setState({ projectsLoaded: true });
+    L().setState({ rev: 1 });
+    expect(page.log).toEqual([["notice", tt("worktree.moved"), "info"]]);
+    page.log = [];
+    localStorage.setItem("piayn.ownWorktree", "0");
+    M.dropOldOption();
+    M.dropOldOption();
+    expect([localStorage.getItem("piayn.ownWorktree"), page.log]).toEqual([null, []]);
+  });
+
+  test("newSession: POST with the project (a project whose new sessions get a worktree asks for one in the background), the drawer closed in the task that opens it, its id; sessionCreated; skipped files said", async () => {
     answers = [() => ({ id: 7, projectId: "pA" })];
     expect(await M.newSession("pA")).toBe("7");
     expect(posts).toEqual([["/api/sessions", { projectId: "pA" }]]);
     expect(page.log.filter((x) => x[0] !== "notice")).toEqual([["leaveSettings"], ["closeProjectMenu", false], ["emit", "sessionCreated", "7"], ["drawer", false], ["open", "7", tt("session.new")], ["refreshSessions"]]);
     expect([page.sessionProjects["7"], document.activeElement?.id]).toEqual(["pA", "text"]);
-    // the option: worktree + background; a project that cannot have one: a normal session, and why
-    pageStores().ui.setState({ ownWorktree: true });
+    // (Stage 10.3d, D484) the project's env: worktree + background; a project that cannot have one: a normal session, and why
+    L().setState({ projects: [{ id: "pA", path: "/a", name: "Alpha", worktree: { env: "ask", set: true } }, { id: "pB", path: "/b", name: "Beta", worktree: { env: "worktree", set: true } }] as never });
     posts = []; page.log = [];
     answers = [() => coded("worktree_unavailable", { reason: "not_git" }), () => ({ id: 8, skipped: ["big.bin"] })];
     expect(await M.newSession("pB")).toBe("8");
-    expect(posts).toEqual([["/api/sessions", { projectId: "pB", worktree: true, background: true }], ["/api/sessions", { projectId: "pB" }]]);
+    expect(posts).toEqual([["/api/sessions", { projectId: "pB", worktree: true, background: true }], ["/api/sessions", { projectId: "pB", worktree: false }]]);
     expect(page.log.filter((x) => x[0] === "notice")).toEqual([
       ["notice", tt("worktree.fallback", { error: g.PiaynLib.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }) }), "info"],
       ["notice", tt("worktree.skipped", { count: 1 }), "info"],
     ]);
-    // the tooltip names the target and the remembered option
+    // the tooltip names the target (no worktree word: the browser-wide option went)
     page.current = "8"; page.pid = "pB";
     M.syncNewTarget();
-    expect(document.getElementById("new-top")!.getAttribute("aria-label")).toBe(`${tt("project.newSessionIn", { name: "Beta" })} · ${tt("worktree.option")}`);
+    expect(document.getElementById("new-top")!.getAttribute("aria-label")).toBe(tt("project.newSessionIn", { name: "Beta" }));
+    // "ask" (the sheet is Stage 10.3e's): this folder for now, nothing more sent
+    posts = [];
+    answers = [() => ({ id: 9 })];
+    expect(await M.newSession("pA")).toBe("9");
+    expect(posts).toEqual([["/api/sessions", { projectId: "pA" }]]);
+    // the home's chip: this tab's next session in that project only; another project's keeps its own
+    pageStores().ui.setState({ homeEnv: { pid: "pB", env: "here" } } as never);
+    expect([M.envFor("pA"), M.envFor("pB")]).toEqual(["ask", "here"]);
+    posts = [];
+    answers = [() => ({ id: 10 })];
+    expect(await M.newSession("pB")).toBe("10");
+    expect([posts, (pageStores().ui.getState() as any).homeEnv, M.envFor("pB")]).toEqual([[["/api/sessions", { projectId: "pB", worktree: false }]], null, "worktree"]);
   });
 
   test("no project named: the target after the lists (targetReady waits for both requests, a repeated call meanwhile dropped); none usable: the picker asks; unreadable: a notice only", async () => {

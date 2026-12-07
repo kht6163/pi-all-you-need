@@ -40,8 +40,9 @@ export type UiState = {
   tabShown: number;
   /** (Stage 8.5j) The folder picker is open (web/features/picker; app.js's store-backed `pk`). */
   picker: boolean;
-  /** (Stage 8.5l) "Own git worktree" for new sessions (web/features/new-session; app.js's store-backed `ownWorktree`). */
-  ownWorktree: boolean;
+  /** (Stage 10.3d, D484) The home's environment chip: this tab's next session in project `pid` starts there (null: each
+   *  project's own, its worktree settings' env; web/features/new-session envFor). Was the browser-wide ownWorktree. */
+  homeEnv: { pid: string; env: "here" | "worktree" } | null;
   /** (Stage 8.7g) Settings > General's choices, this browser's (app.js sets them: setTheme, setShowThinking,
    *  setFoldActivity, setAppearance — store-backed [themePref] [showThinking] [foldActivity] [appearance]). */
   themePref: string;
@@ -213,7 +214,7 @@ export const meInitial = (): MeState => ({
   chip: { c: { ref: null, level: "", own: false, pinned: false, project: false }, warn: false, def: null, follow: null, rev: 0 }, modelMsg: null,
 });
 export const uiInitial = (): UiState => ({
-  page: "chat", settingsTab: "providers", tabShown: 0, picker: false, ownWorktree: false,
+  page: "chat", settingsTab: "providers", tabShown: 0, picker: false, homeEnv: null,
   themePref: "dark", showThinking: true, foldActivity: false, appearance: {}, drawer: false, occasion: { name: "", n: 0 },
 });
 export const listInitial = (): ListState => ({
