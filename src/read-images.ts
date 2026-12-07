@@ -14,7 +14,7 @@
 // no read. No new host execution, no egress, no switch.
 // (Stage 10.4h, D491) Every tool result's images too (resultImagesExtension: pi-durable's fit-images, an afterTool hook
 // selected before piayn's, whose masking then sees what it wrote): an MCP tool's, a codemode script's (its image() and
-// its nested calls' images), the design tool's screenshots. The input is bytes an MCP server or a page chose, so the same
+// its nested calls' images). The input is bytes an MCP server or a page chose, so the same
 // five bounds hold, on a processor of their own (a worker apart from read's: a server's slow image does not hold up a
 // session's read), worded for a note ("... was left out: <why>.").
 // (Stage 10.4v, SR4 S4) Results' images per conversation (createResultImages): each conversation's images one at a

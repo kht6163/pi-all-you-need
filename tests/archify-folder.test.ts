@@ -5,7 +5,7 @@
 // folder and the folder's scratch HOME (a link in it keeps its target), and a folder Stage 3.8p made inside the
 // project, and leaves the others.
 // No prompt section names the folder: two sessions of a project get the same system prompt (the provider's shared
-// prompt-cache prefix), a fork too. Stub server, real finalize, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "", a
+// prompt-cache prefix), a fork too. Stub server, real finalize, no browser (Stage 10.5h: Archify never starts one, a
 // finalize skips its browser check; tests/archify-tool.test.ts has the one with it). Run: bun test tests/archify-folder.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -34,7 +34,7 @@ describe("the session's Archify folder", () => {
     git("init", "-q");
     git("add", "-A");
     git("commit", "-qm", "init");
-    s = await startServer({ home: HOME, env: { HOME: join(tmp, "fake-home"), PIAYN_ARCHIFY_CHROME: "" } });
+    s = await startServer({ home: HOME, env: { HOME: join(tmp, "fake-home") } });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;

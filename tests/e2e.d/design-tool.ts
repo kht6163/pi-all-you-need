@@ -5,12 +5,30 @@
 // session's state offers it, the tab claims it and measures the page in a hidden sandboxed frame) — the test's Chrome is
 // the user's browser; a page that is too wide, throws and loads an outside image fails with each item, by name. Runs on
 // the main server (ctx.srv); the switch is turned off again at the end.
+// Stage 10.5h c2: the design system's colors (MEASURE's `system`, Stage 4.2c D202 / 4.6d D215) measured in this tab —
+// the server's tests had them through its Chrome until c1.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { freshSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const PAGE = `<!doctype html><html><head><title>Plans</title><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="hero-title">Plans</h1></body></html>`;
 const BAD = `<!doctype html><html><head><title>Bad</title><style>body{margin:0;color:#111;background:#fff}.wide{width:900px;height:20px}</style></head><body><h1 data-pid="t">Bad</h1><div class="wide" data-pid="wide">wide</div><img src="https://example.com/x.png" alt=""><script>throw new Error("boom")</script></body></html>`;
 const card = `document.querySelectorAll("#col details.tool .dsg-call")`;
+
+/** The folder of session `sid`'s project on the main server. */
+async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
+  const base = ctx.srv.base;
+  const s = ((await (await fetch(`${base}/api/sessions?all=1`)).json()) as { sessions: { id: string; projectId: string }[] }).sessions.find((x) => String(x.id) === sid);
+  const proj = ((await (await fetch(`${base}/api/projects`)).json()) as { projects: { id: string; path: string }[] }).projects.find((x) => x.id === s?.projectId);
+  if (!proj) throw new Error(`design-tool: no project folder for session ${sid}`);
+  return proj.path;
+}
+
+// a system whose colors include those inside its composites: a border's color, a gradient's stops (one through a reference)
+const TOKENS = { color: { $type: "color", text: { $value: "#111111" }, a: { $value: "#00ff00" } }, line: { thin: { $type: "border", $value: { width: "2px", color: "#0000ff" } } }, grad: { brand: { $type: "gradient", $value: [{ color: "{color.a}", position: 0 }, { color: "#ff00ff", position: 1 }] } } };
+// the system's text color, border and gradient, and one gradient of its own whose first stop (#ff0000) is no system color
+const THEMED = `<!doctype html><html><head><meta charset="utf-8"><title>T</title><link rel="stylesheet" href="ds/tokens.css"><style>body{margin:0;font:16px sans-serif;color:var(--color-text);background:transparent}.b{border:var(--line-thin)}.g{height:20px;background-image:var(--grad-brand)}.h{height:20px;background-image:linear-gradient(#ff0000, #ff00ff)}</style></head><body><p data-pid="p" class="b">Text</p><div data-pid="g" class="g"></div><div data-pid="h" class="h"></div></body></html>`;
 
 export default [
   {
@@ -42,6 +60,32 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: false })).toBe(200);
+      }
+    },
+  },
+  {
+    name: "design-tool (Stage 10.5h): the design system's colors are measured in this tab: a color the page shows that the system lacks, by name",
+    timeout: 90000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx, ctx.srv);
+      const dir = join(await projectOf(ctx, sid), ".pi", "design"), tokens = join(dir, "tokens.json");
+      const kept = existsSync(tokens) ? readFileSync(tokens, "utf8") : undefined;
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(tokens, JSON.stringify(TOKENS));
+      expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+      try {
+        await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "themed", html: THEMED, viewports: ["phone"] })}`);
+        await page.until(`${card}.length === 1 && ["pass", "fail"].includes(${card}[0].dataset.state)`, "the design card, checked", 60000);
+        const r = await page.eval(`fetch("/api/sessions/${sid}/design/h-themed/v/1/check").then((r) => r.json())`) as any;
+        expect([r.status, r.viewports.map((v: any) => v.size)]).toEqual(["pass", ["390x844"]]); // (a note, not a failure)
+        const sys = r.viewports[0].system;
+        // the border's color and the system gradient's stops are the system's (rgb(0, 0, 255), rgb(0, 255, 0), rgb(255, 0, 255))
+        expect([sys.offColors, sys.first, sys.colors >= 4]).toEqual([1, ['rgb(255, 0, 0) (1×, e.g. div[data-pid="h"] background-image)'], true]);
+        expect(page.errors).toEqual([]);
+      } finally {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: false })).toBe(200);
+        if (kept === undefined) rmSync(tokens, { force: true }); else writeFileSync(tokens, kept);
       }
     },
   },

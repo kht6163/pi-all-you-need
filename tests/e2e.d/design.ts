@@ -17,7 +17,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freshSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
-export const serverEnv = { PIAYN_ARCHIFY_CHROME: "" };
+export const serverEnv = {};
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;

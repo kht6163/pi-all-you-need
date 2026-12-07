@@ -24,7 +24,7 @@ const BAD = `<!doctype html><html><head><title>Bad</title><style>body{margin:0}.
 
 describe("the design tool over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "", sid = "";
-  // (Stage 7.9e) a second server without Chrome (PIAYN_ARCHIFY_CHROME "": every check skipped at once), same project
+  // (Stage 7.9e) a second server (no piayn tab: every check skipped at once, Stage 10.5h), same project
   // folder, design on and its session opened: the steps that assert no check's outcome (plan mode's check, the design
   // system's save, a save from a file) run there, not through a Chrome check of about 1.5 s each
   let s2: Srv, c2: ReturnType<typeof client>, sid2 = "";
@@ -40,7 +40,7 @@ describe("the design tool over HTTP", () => {
     writeFileSync(join(P, "pages", "good.html"), GOOD);
     [s, s2] = await Promise.all([
       startServer({ home: HOME, env: { HOME: join(tmp, "fake-home") } }),
-      startServer({ home: HOME2, env: { HOME: join(tmp, "fake-home2"), PIAYN_ARCHIFY_CHROME: "" } }),
+      startServer({ home: HOME2, env: { HOME: join(tmp, "fake-home2") } }),
     ]);
     c = client(s.base);
     c2 = client(s2.base);

@@ -174,7 +174,7 @@ export function designChecker(deps: DesignCheckerDeps) {
         const asked = [...new Set(viewports.filter(isViewport))].map((k) => VIEWPORTS[k]);
         const result = await offer(c, id, n, asked.length ? asked : DEFAULT_VIEWPORTS.map((k) => VIEWPORTS[k]), signal);
         if (result.status !== "skipped" || result.reason !== NO_TAB) deps.log(`design check of session ${c} ${id} v${n}: ${result.status}${result.reason ? ` (${result.reason})` : ""}`);
-        const version = await deps.store.saveCheck(c, id, n, result, []);
+        const version = await deps.store.saveCheck(c, id, n, result);
         return { result, ...(version ? { version } : {}) };
       });
     },

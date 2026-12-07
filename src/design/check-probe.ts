@@ -1,5 +1,5 @@
-// The design check's measuring script (Stage 10.5h, D521; until then src/design/runner/check-runner.mjs evaluated
-// MEASURE over CDP in the server's headless Chrome). The check now runs in the user's piayn tab
+// The design check's measuring script (Stage 10.5h, D521; until then the server's own runner evaluated MEASURE over
+// CDP in a Chrome of the server's). The check now runs in the user's piayn tab
 // (web/features/design/check-run.ts): the tab frames GET …/design/<did>/v/<n>/check-page in a hidden
 // sandbox="allow-scripts" iframe (an opaque origin, the canvas's headers: src/design/inspector.ts DESIGN_PAGE_HEADERS),
 // and the server puts probeScript first in that page (withCheckProbe). The probe collects console.error /

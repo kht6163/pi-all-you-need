@@ -5,7 +5,7 @@
 // the Changes view, a worktree session, uploads; the project row's reason following the host's state; the host down:
 // clean ssh_<reason> tool errors; and the fail-safe: this machine's folder of the remote path is never touched.
 // Archify (Stage 3.9m) runs on this server for a remote session: its artifact in $PIAYN_HOME/data/archify, never on the host
-// (no Chrome here, Stage 5.4e: PIAYN_ARCHIFY_CHROME "", its browser check skipped; tests/archify-tool.test.ts has it).
+// (no browser, Stage 10.5h: its browser check skipped; tests/archify-tool.test.ts has it).
 // Run:
 //   bun test tests/ssh-remote.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -55,7 +55,7 @@ beforeAll(async () => {
   writeFileSync(join(home, SSH_PATHS.projects), JSON.stringify({ v: 1, projects: [{ id: "pnohost0001", host: "hnosuchhost", path: "/home/u/p", name: "", color: null, createdAt: 2, lastUsed: 2 }] }), { mode: 0o600 });
   rust = rustRelease(tmp);
   // code mode off: the stub model calls lsp directly (with code mode on, the default, it is for scripts only: Stage 4.1j, D198)
-  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_ARCHIFY_CHROME: "", PIAYN_STUB_SECRET: SECRET }, seedProject: true, args: ["--code-mode", "off"] });
+  srv = await startServer({ home, env: { ...sshEnv(f), ...lspEnv(lspFixture(tmp)), ...rust.env, PIAYN_STUB_SECRET: SECRET }, seedProject: true, args: ["--code-mode", "off"] });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });

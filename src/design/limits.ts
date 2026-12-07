@@ -37,5 +37,3 @@ export const VIEWPORTS = { phone: "390x844", tablet: "820x1180", desktop: "1280x
 export type Viewport = keyof typeof VIEWPORTS;
 export const DEFAULT_VIEWPORTS: readonly Viewport[] = ["phone", "desktop"];
 export const isViewport = (v: unknown): v is Viewport => typeof v === "string" && Object.hasOwn(VIEWPORTS, v);
-/** A check's screenshot names (<w>x<h>.png). */
-export const SHOT_NAMES: readonly string[] = Object.values(VIEWPORTS).map((s) => `${s}.png`);

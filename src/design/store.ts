@@ -85,7 +85,7 @@ const CANDIDATES: readonly CandidateFile[] = ["candidate.json", "candidate.archi
 export function readInside(dir: string, path: string, max: number): string | undefined {
   return readInsideBytes(dir, path, max)?.toString("utf8");
 }
-/** readInside's bytes (a check's screenshot, Stage 4.0e). */
+/** readInside's bytes. */
 export function readInsideBytes(dir: string, path: string, max: number): Buffer | undefined {
   let fd: number | undefined;
   try {
@@ -298,29 +298,11 @@ export function designStore(deps: DesignStoreDeps) {
       return { design: d, version, html };
     },
     /**
-     * A fresh run folder for a check (Stage 4.0e, src/design/check.ts): work/run emptied and made again (each folder a
-     * real one), the page written there as page.html. The only folder of the session a check run writes is work/.
+     * A version's check result (Stage 4.0e): check/<id>/v<n>/result.json (the files of an earlier check of that version
+     * replaced: an old check's screenshots too, none since Stage 10.5h), and the version's `check` ({status, at}) in the
+     * index. undefined when the version is gone.
      */
-    startRun(cid: string, page: string): { work: string; dir: string; page: string } {
-      if (!cidOk(cid)) throw new DesignError(404, "no_such_design", "no such session");
-      const work = join(folderOf(cid), "work"), dir = join(work, "run");
-      ensureDir(work);
-      rmSync(dir, { recursive: true, force: true });
-      ensureDir(dir);
-      writeNew(join(dir, "page.html"), page);
-      return { work, dir, page: join(dir, "page.html") };
-    },
-    /** Empties work/ after a check (rm never follows a link inside). */
-    endRun(cid: string): void {
-      if (!cidOk(cid)) return;
-      try { rmSync(join(folderOf(cid), "work", "run"), { recursive: true, force: true }); } catch {}
-    },
-    /**
-     * A version's check result (Stage 4.0e): check/<id>/v<n>/result.json and its screenshots (the files of an earlier
-     * check of that version replaced), and the version's `check` ({status, at}) in the index. undefined when the
-     * version is gone.
-     */
-    saveCheck(cid: string, id: string, n: number, result: { status: "pass" | "fail" | "skipped" } & Record<string, unknown>, shots: { name: string; bytes: Uint8Array }[]): Promise<DesignVersion | undefined> {
+    saveCheck(cid: string, id: string, n: number, result: { status: "pass" | "fail" | "skipped" } & Record<string, unknown>): Promise<DesignVersion | undefined> {
       if (!cidOk(cid) || !parseDesignId(id)) return Promise.resolve(undefined);
       return locked(cid, () => {
         const idx = readIndex(cid);
@@ -330,7 +312,6 @@ export function designStore(deps: DesignStoreDeps) {
         const dir = join(folderOf(cid), "check", d.id, `v${n}`);
         rmSync(dir, { recursive: true, force: true });
         ensureDir(dir);
-        for (const s of shots) if (/^\d{2,4}x\d{2,4}\.png$/.test(s.name)) writeNew(join(dir, s.name), s.bytes);
         const at = Date.now();
         writeNew(join(dir, "result.json"), JSON.stringify({ ...result, at }));
         v.check = { status: result.status, at };
@@ -346,12 +327,6 @@ export function designStore(deps: DesignStoreDeps) {
       const t = readIn(cid, join(folderOf(cid), "check", id, `v${n}`, "result.json"), 1024 * 1024);
       if (t === undefined) return undefined;
       try { const j = JSON.parse(t); return j && typeof j === "object" && !Array.isArray(j) ? j : undefined; } catch { return undefined; }
-    },
-    /** A screenshot of a version's last check (<w>x<h>.png), or undefined. */
-    async readShot(cid: string, id: string, n: number, name: string): Promise<Buffer | undefined> {
-      if (!cidOk(cid) || !parseDesignId(id) || !Number.isSafeInteger(n) || !/^\d{2,4}x\d{2,4}\.png$/.test(name)) return undefined;
-      for (const d of [top, folderOf(cid)]) { try { const st = lstatSync(d); if (!st.isDirectory() || st.isSymbolicLink()) return undefined; } catch { return undefined; } }
-      return readInsideBytes(folderOf(cid), join(folderOf(cid), "check", id, `v${n}`, name), 16 * 1024 * 1024);
     },
     /** Removes a design: its versions, their check results and its comments. */
     remove(cid: string, id: string): Promise<boolean> {

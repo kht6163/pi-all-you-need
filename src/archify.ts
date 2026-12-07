@@ -31,15 +31,6 @@ registerExtension(ARCHIFY_ID, { order: 48, default: true });
 export const ARCHIFY_MOUNT = "/run/piayn/archify";
 /** The package on the host (PIAYN_ARCHIFY_DIR: another copy, tests). */
 export const archifyDir = (): string => resolve(process.env.PIAYN_ARCHIFY_DIR ?? join(import.meta.dir, "..", "vendor", "archify"));
-/**
- * The host's Chrome; PIAYN_ARCHIFY_CHROME: another folder ("" for none). (Stage 10.5h, D521) Only src/host-chrome.ts
- * reads it, and nothing runs that any more: Stage 10.5h c2 removes both.
- */
-export const chromeDir = (): string | undefined => {
-  const d = process.env.PIAYN_ARCHIFY_CHROME ?? "/opt/google/chrome";
-  return d && existsSync(join(d, "chrome")) ? d : undefined;
-};
-
 /** The package's real path, when it is there (a checkout without vendor/ offers nothing). */
 export function archifyReal(): string | undefined {
   try { const d = realpathSync(archifyDir()); return existsSync(join(d, "SKILL.md")) ? d : undefined; } catch { return undefined; }

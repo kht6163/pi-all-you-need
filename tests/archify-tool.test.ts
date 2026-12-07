@@ -8,7 +8,7 @@
 // Explicit only (Stage 3.9h, D170): the tool refuses in a session whose user has not sent /skill:archify (a fork that
 // keeps the history keeps it); since Stage 4.1j (D198) it is deferred: not offered to the model until then (the
 // tool's own refusal, NOT_INVOKED, stays behind that). Stub server, real finalize on the host, never a browser (Stage
-// 10.5h, D521: ARCHIFY_CHROME "" always — the second server has no PIAYN_ARCHIFY_CHROME and its finalize still skips
+// 10.5h, D521: ARCHIFY_CHROME "" always — the second server's finalize too skips
 // the browser gate where the host has Chrome): a finalize delivers with every gate but the browser's, its status
 // "skipped", the item done (geometry only: not a repair request).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -24,7 +24,7 @@ cleanEnv();
 const tmp = tmpHome("piayn-archify-tool-");
 const P = join(tmp, "proj"), OUT = join(tmp, "outside");
 const EXAMPLE = join(import.meta.dir, "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json");
-/** A finalize that delivered on the server without Chrome (PIAYN_ARCHIFY_CHROME ""): every gate but the browser's passed. */
+/** A finalize that delivered on the server without a browser: every gate but the browser's passed. */
 const DELIVERED = { validate: "pass", deliver: "pass", check: "pass", "browser-check": "skipped" };
 
 describe("archifyCall", () => {
@@ -62,11 +62,11 @@ describe("finalizeOutput (a finalize without a receipt)", () => {
 
 describe("the archify tool over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, sid = "", folder = "", pid = "";
-  let sc: Srv | undefined, cc: ReturnType<typeof client>, csid = ""; // (the server without PIAYN_ARCHIFY_CHROME: the host's Chrome, when there, is not used)
+  let sc: Srv | undefined, cc: ReturnType<typeof client>, csid = ""; // (the second server: the host's Chrome, when there, is not used)
   beforeAll(async () => {
     mkdirSync(P, { recursive: true });
     [s, sc] = await Promise.all([
-      startServer({ home: join(tmp, "home"), env: { HOME: join(tmp, "fake-home"), PIAYN_ARCHIFY_CHROME: "" } }),
+      startServer({ home: join(tmp, "home"), env: { HOME: join(tmp, "fake-home") } }),
       startServer({ home: join(tmp, "home-chrome"), env: { HOME: join(tmp, "fake-home") } }),
     ]);
     c = client(s.base);
@@ -112,7 +112,7 @@ describe("the archify tool over HTTP", () => {
   }, 30000);
 
   test("a candidate passed in the call: written to <name>/candidate.json, finalize delivers (no browser gate, even where the host has Chrome), the item's archify holds the card", async () => {
-    // (on the server without PIAYN_ARCHIFY_CHROME, in the user's /skill:archify message there)
+    // (on the second server, in the user's /skill:archify message there)
     const args = { type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") };
     const [t] = await runTools(cc, csid, `/skill:archify STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000);
     // (Stage 9.3n) a failure shows the tool's output and the server's chrome lines (its sandbox probe's answer)

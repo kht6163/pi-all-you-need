@@ -1,20 +1,17 @@
 // The server's own programs on this computer (Stage 6.3f, D349; src/host-launch.ts): hostSpawn / hostRun give exactly
 // the environment they are given (nothing of the server's), no setpriv (Stage 10.5e, D515: what ends it with the server
-// is the lifeline, tests/lifeline-marks.test.ts), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
+// is the lifeline, tests/lifeline-marks.test.ts; Stage 10.5h c2, D521: the server's Chrome and its probe are gone), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
 // group a dead server left), a group kill on its time limit, an abort, and when the leader exits (what it left behind),
 // its output capped. Then a stub server on this computer: a local project's tools run on the host (push's jail steps,
 // Archify and design on the host are asserted in their own files since Stage 7.8e). (Until Stage 7.1j it was given a fake bwrap through PIAYN_BWRAP, which nothing
 // has read since Stage 7.0c, D376.)
 // Run: bun test tests/host-launch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createSocket } from "node:dgram";
-import type { AddressInfo } from "node:net";
 import { ARCHIFY_GIT_ENV, archifyRunEnv } from "../src/archify.ts";
 import { writeRequestFile } from "../src/features/archify.ts";
-import { CHROME_WRAPPER, chromeSandbox, chromeTmp, chromeWrapper, dropChromeTmp, hostChrome } from "../src/host-chrome.ts";
-import { hostArgv, hostRun, hostSpawn, pdeathArgs, SETPRIV } from "../src/host-launch.ts";
+import { hostArgv, hostRun, hostSpawn } from "../src/host-launch.ts";
 import { reapProcessGroups } from "../src/reap.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gitIn } from "./helpers/git-remote.ts";
@@ -45,7 +42,6 @@ describe("hostSpawn and hostRun", () => {
     } finally { delete process.env.PIAYN_T1_SENTINEL; }
     expect(files()).toEqual([]);
     expect(hostArgv({ argv: ["/bin/true"], prefix: ["/usr/bin/prlimit", "--nofile=64", "--"] })).toEqual(["/usr/bin/prlimit", "--nofile=64", "--", "/bin/true"]);
-    expect(pdeathArgs().length).toBe(existsSync(SETPRIV) ? 4 : 0);
     const big = await hostRun({ ...base, argv: ["/bin/sh", "-c", "head -c 100000 /dev/zero; head -c 5 /dev/zero >&2"], timeoutMs: 10_000, maxBytes: 1000 });
     expect([big.code, big.stdout.length, big.stderr.length, big.truncated]).toEqual([0, 1000, 5, true]);
   });
@@ -66,18 +62,6 @@ describe("hostSpawn and hostRun", () => {
     await gone(Number(readFileSync(`${pidFile}.2`, "utf8")));
     expect(files()).toEqual([]);
     await expect(hostRun({ ...base, argv: ["/bin/true"], timeoutMs: 1000, maxBytes: 10, signal: AbortSignal.abort() })).rejects.toThrow("aborted");
-  });
-
-  // (Stage 9.3o) a run whose answer is its output: once `until` holds on what it printed, its group is killed (a
-  // program that hangs after printing it is not waited for to its time limit); one that ends by itself keeps its code
-  test("until: the group killed once the output holds the answer (answered, no code); a run that ends first keeps its code", async () => {
-    const pidFile = join(tmp, "until-pid");
-    const r = await hostRun({ ...base, argv: ["/bin/sh", "-c", `sleep 30 & echo $! > ${pidFile}; echo part; echo DONE; sleep 30`], timeoutMs: 20_000, maxBytes: 1024, until: (out) => out.includes("DONE") });
-    expect([r.code, r.timedOut, r.answered, r.stdout]).toEqual([null, false, true, "part\nDONE\n"]);
-    await gone(Number(readFileSync(pidFile, "utf8")));
-    const e = await hostRun({ ...base, argv: ["/bin/sh", "-c", "echo DO; exit 3"], timeoutMs: 10_000, maxBytes: 1024, until: (out) => out.includes("DONE") });
-    expect([e.code, e.timedOut, e.answered, e.stdout]).toEqual([3, false, false, "DO\n"]);
-    expect(files()).toEqual([]);
   });
 
   test("refused before a spawn: a relative program, a bad variable name, a bad tag; a group file the boot reap reads", async () => {
@@ -109,164 +93,6 @@ describe("hostSpawn and hostRun", () => {
     await gone(pid);
     expect(existsSync(join(pgids, `orphan-${pid}`))).toBe(false);
   });
-});
-
-const CHROME = existsSync("/opt/google/chrome/chrome");
-
-describe("Chrome for the checks (Stage 6.3g, src/host-chrome.ts)", () => {
-  const run = join(tmp, "chrome-run");
-  mkdirSync(run, { recursive: true });
-  test("the wrapper: setpriv, the Chrome, its network flags, then the caller's arguments; written again only when it changes; a short private TMPDIR", () => {
-    const w = chromeWrapper(run, "/opt/x y/chrome");
-    expect(w).toBe(join(run, CHROME_WRAPPER));
-    expect(readFileSync(w, "utf8")).toBe(`#!/bin/sh\n# Generated by piayn (src/host-chrome.ts): the host's Chrome with no network, dying with whoever started it.\nexec ${existsSync(SETPRIV) ? `'${SETPRIV}' '--pdeathsig' 'KILL' '--' ` : ""}'/opt/x y/chrome' '--proxy-server=piayn-no-network.invalid:9' '--proxy-bypass-list=<-loopback>' '--host-resolver-rules=MAP * ~NOTFOUND' '--webrtc-ip-handling-policy=disable_non_proxied_udp' '--disable-breakpad' '--disable-features=MediaRouter,DialMediaRouteProvider' "$@"\n`);
-    expect(statSync(w).mode & 0o777).toBe(0o700);
-    const ino = statSync(w).ino;
-    chromeWrapper(run, "/opt/x y/chrome");
-    expect(statSync(w).ino).toBe(ino);
-    chromeWrapper(run, "/opt/other/chrome");
-    expect([statSync(w).ino !== ino, readFileSync(w, "utf8").includes("'/opt/other/chrome'")]).toEqual([true, true]);
-    const t = chromeTmp("probe");
-    try { expect([t.startsWith("/tmp/piayn-host-probe-"), t.length < 40, statSync(t).mode & 0o777]).toEqual([true, true, 0o700]); } finally { rmSync(t, { recursive: true }); }
-  });
-
-  const fake = (name: string, body: string) => { const p = join(tmp, "fakes", name); mkdirSync(join(tmp, "fakes"), { recursive: true }); writeFileSync(p, `#!/bin/sh\necho "$*" >> ${p}.log\n${body}\n`); chmodSync(p, 0o755); return p; };
-  const html = 'echo "<html><head></head><body></body></html>"';
-  test("the sandbox probe: yes when Chrome starts without --no-sandbox; no only when it fails so and starts with it; not known (no browser, asked again later) when it fails either way or is not there; asked once per wrapper", async () => {
-    const good = fake("good", html);
-    const bad = fake("bad", `case "$*" in *--no-sandbox*) ${html};; *) echo "No usable sandbox!" >&2; exit 1;; esac`);
-    const broken = fake("broken", 'echo "No usable sandbox!" >&2; echo "crashed" >&2; exit 1');
-    const logs: string[] = [];
-    const log = (l: string) => logs.push(l);
-    const [a, b, c] = await Promise.all([chromeSandbox(good, { pgids, log }), chromeSandbox(bad, { pgids, log }), chromeSandbox(broken, { pgids, log, retryMs: 100 })]);
-    expect([a, b, c, await chromeSandbox(good, { pgids }), await chromeSandbox(bad, { pgids }), await chromeSandbox(broken, { pgids })]).toEqual([true, false, undefined, true, false, undefined]);
-    const runs = (f: string) => readFileSync(`${f}.log`, "utf8").trim().split("\n");
-    expect([runs(good).length, runs(bad).length, runs(broken).length]).toEqual([1, 2, 2]); // (once each; the second without the sandbox)
-    expect([runs(good)[0]!.includes("--no-sandbox"), runs(bad)[1]!.startsWith("--no-sandbox --headless=new")]).toEqual([false, true]);
-    expect(logs.sort()).toEqual([
-      "chrome: its own sandbox does not start here (exit 1; without it Chrome starts): the server's checks run it with --no-sandbox, still without network",
-      "chrome: its own sandbox starts here (the server's checks use it)",
-      "chrome: its sandbox probe gave no answer (exit 1, and exit 1 without its sandbox): the server's checks run no browser for now",
-    ]);
-    // not known stands for retryMs, then a check asks again
-    await poll("the broken Chrome asked again", async () => (await chromeSandbox(broken, { pgids }), runs(broken).length === 4), { ms: 5000 });
-    // nothing to run (the spawn fails: Stage 10.5e, no setpriv in front to exit 127)
-    expect(await chromeSandbox(join(tmp, "fakes", "missing"), { pgids, log })).toBeUndefined();
-    expect(logs.at(-1)).toBe("chrome: its sandbox probe gave no answer (ENOENT): the server's checks run no browser for now");
-    // hostChrome: no Chrome is "none"; an aborted wait is "unknown"
-    const was = process.env.PIAYN_ARCHIFY_CHROME;
-    try {
-      process.env.PIAYN_ARCHIFY_CHROME = "";
-      expect(await hostChrome({ runDir: run, pgids })).toBe("none");
-      if (CHROME) { delete process.env.PIAYN_ARCHIFY_CHROME; expect(await hostChrome({ runDir: run, pgids, signal: AbortSignal.abort() })).toBe("unknown"); }
-    } finally { if (was === undefined) delete process.env.PIAYN_ARCHIFY_CHROME; else process.env.PIAYN_ARCHIFY_CHROME = was; }
-  });
-
-  // (Stage 9.3o: a probe that printed the whole page and then hung on its way out stood to its 30 s limit and was "not
-  // known" — the checks ran no browser. Now the page printed is the answer and that Chrome's group is killed; with the
-  // limit at 20 s here, the old probe answered nothing (it waited for the exit) and these were undefined)
-  test("the sandbox probe answers once the page is printed, a Chrome that hangs after it killed with its group: with its sandbox, and when only --no-sandbox prints it", async () => {
-    const hang = (name: string, page: string) => fake(name, `echo $$ >> ${join(tmp, "fakes", name)}.pids; sleep 30 & echo $! >> ${join(tmp, "fakes", name)}.pids\n${page}`);
-    const good = hang("good-hangs", `${html}; wait`);
-    const bad = hang("bad-hangs", `case "$*" in *--no-sandbox*) ${html}; wait;; *) echo "No usable sandbox!" >&2; exit 1;; esac`);
-    const logs: string[] = [];
-    const log = (l: string) => logs.push(l);
-    const [a, b] = await Promise.all([chromeSandbox(good, { pgids, log, timeoutMs: 20_000 }), chromeSandbox(bad, { pgids, log, timeoutMs: 20_000 })]);
-    expect([a, b]).toEqual([true, false]);
-    expect(logs.sort()).toEqual([
-      "chrome: its own sandbox does not start here (exit 1; without it Chrome starts): the server's checks run it with --no-sandbox, still without network",
-      "chrome: its own sandbox starts here (the server's checks use it)",
-    ]);
-    // (nothing of theirs left: the shell that printed and the child it waited for, and no group file of theirs; the
-    // real Chrome's probe the test above left running may still have its own)
-    const pids = [good, bad].flatMap((f) => readFileSync(`${f}.pids`, "utf8").trim().split("\n"));
-    expect(pids.length).toBe(6); // (good once, bad twice: a leader and its sleep each)
-    for (const p of pids) await gone(Number(p));
-    expect(pids.filter((p) => existsSync(join(pgids, `chrome-${p}`)))).toEqual([]);
-  }, 30_000);
-
-  // (Stage 9.4a, D446: the old probe tried --no-sandbox after any failed first run, so one start that failed for another
-  // reason — a crash, a profile it could not take (exit 21) — ran every check of that server run without Chrome's
-  // sandbox, and the line kept nothing of what it said; these were false, run twice, with no stderr in the line)
-  test("a first run that fails without saying its sandbox did not start: not known, --no-sandbox never tried, what it said in the line", async () => {
-    const crashes = fake("crashes", `case "$*" in *--no-sandbox*) ${html};; *) echo "[1:1:FATAL:chrome/browser/x.cc:9] Check failed: started, ${`ghp_${"c3D4".repeat(9)}`}" >&2; exit 133;; esac`);
-    const singleton = fake("singleton", `case "$*" in *--no-sandbox*) ${html};; *) echo "Failed to create a ProcessSingleton for your profile directory. Aborting now" >&2; exit 21;; esac`);
-    const logs: string[] = [];
-    const log = (l: string) => logs.push(l);
-    expect(await Promise.all([chromeSandbox(crashes, { pgids, log }), chromeSandbox(singleton, { pgids, log })])).toEqual([undefined, undefined]);
-    const runs = (f: string) => readFileSync(`${f}.log`, "utf8").trim().split("\n");
-    expect([runs(crashes).length, runs(singleton).length, [...runs(crashes), ...runs(singleton)].some((l) => l.includes("--no-sandbox"))]).toEqual([1, 1, false]);
-    expect(logs.sort()).toEqual([
-      "chrome: its sandbox probe gave no answer (exit 133, not its sandbox): the server's checks run no browser for now; its stderr ended: [1:1:FATAL:chrome/browser/x.cc:9] Check failed: started, [REDACTED]",
-      "chrome: its sandbox probe gave no answer (exit 21, not its sandbox): the server's checks run no browser for now; its stderr ended: Failed to create a ProcessSingleton for your profile directory. Aborting now",
-    ]);
-  });
-
-  // (Stage 9.3o: a probe that prints nothing and hangs cannot be answered; what its Chrome said on stderr goes in the
-  // log line, masked and cut to its end — before, the line said "timed out" only. Stage 9.4a: and what was in its group
-  // at the time limit, each process's --type (or name), state and kernel wait — a Chrome whose zygote is stopped hangs
-  // so, printing nothing (seen with a real Chrome: 40 s, no page); before, nothing in the line said which)
-  test("a probe that hangs before the page: not known, and the log line names its processes then and ends with its Chrome's stderr, masked, its end kept", async () => {
-    const token = `ghp_${"a1B2".repeat(9)}`;
-    const stalls = fake("stalls", `echo "${"x".repeat(400)} [zygote] waiting for the renderer, ${token}" >&2; sleep 30`);
-    const quiet = fake("quiet", `sh -c 'kill -STOP $$' zygote --type=zygote --user-data-dir=/secret/path &\nsleep 30`);
-    const logs: string[] = [];
-    const log = (l: string) => logs.push(l);
-    expect([await chromeSandbox(stalls, { pgids, log, timeoutMs: 300 }), await chromeSandbox(quiet, { pgids, log, timeoutMs: 1000 })]).toEqual([undefined, undefined]);
-    const [s, q] = logs;
-    expect(s!).toMatch(/^chrome: its sandbox probe gave no answer \(timed out\): the server's checks run no browser for now; its processes then: stalls S\/\w+, sleep S\/\w+; its stderr ended: /);
-    expect([s!.includes("[zygote] waiting for the renderer, [REDACTED"), s!.includes(token), s!.includes("x".repeat(400)), s!.includes("\n")]).toEqual([true, false, false, false]);
-    expect(q).toMatch(/^chrome: its sandbox probe gave no answer \(timed out\): the server's checks run no browser for now; its processes then: quiet S\/\w+, zygote T\/\w+, sleep S\/\w+; its stderr was empty$/);
-    expect(q!.includes("secret")).toBe(false);
-  }, 30_000);
-
-  test("a run's TMPDIR is removed, and again when something writes in it after (a Chrome ending after its runner)", async () => {
-    const t = chromeTmp("droptest");
-    writeFileSync(join(t, "a"), "x");
-    const late = setTimeout(() => { try { mkdirSync(t); writeFileSync(join(t, "late"), "x"); } catch {} }, 100);
-    dropChromeTmp(t);
-    expect(existsSync(t)).toBe(false);
-    await poll("the late write", () => existsSync(join(t, "late")), { ms: 3000 });
-    await poll("the late write removed (the retry at 500 ms)", () => !existsSync(t), { ms: 3000 });
-    clearTimeout(late);
-  });
-
-  // (a page's fetch, image, navigation and a WebRTC STUN request to loopback: through the wrapper none arrives; the
-  // same page in Chrome without the flags reaches the server four ways, so the page did ask)
-  test.skipIf(!CHROME)("the wrapper's Chrome reaches no network: nothing of a page's fetch, image, navigation or STUN arrives (without the flags all do)", async () => {
-    const hits: string[] = [];
-    const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch(req) { hits.push(new URL(req.url).pathname); return new Response("ok"); } });
-    const udp = createSocket("udp4");
-    await new Promise<void>((r) => udp.bind(0, "127.0.0.1", () => r()));
-    udp.on("message", () => hits.push("/udp"));
-    const uport = (udp.address() as AddressInfo).port;
-    const wrapper = chromeWrapper(run, "/opt/google/chrome/chrome");
-    const open = async (how: "wrapper" | "raw") => {
-      const t = chromeTmp("nettest");
-      writeFileSync(join(t, "p.html"), `<html><body><script>
-        fetch("http://127.0.0.1:${srv.port}/${how}-fetch").catch(() => {});
-        new Image().src = "http://localhost:${srv.port}/${how}-img";
-        const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${uport}" }] });
-        pc.createDataChannel("x"); pc.createOffer().then((o) => pc.setLocalDescription(o));
-        setTimeout(() => { location.href = "http://127.0.0.1:${srv.port}/${how}-nav"; }, 300);
-      </script></body></html>`);
-      const h = hostSpawn({ argv: [how === "wrapper" ? wrapper : "/opt/google/chrome/chrome", "--headless=new", "--disable-gpu", "--no-first-run", `--user-data-dir=${join(t, "profile")}`, `file://${join(t, "p.html")}`], env: { PATH: "/usr/bin:/bin", HOME: t, TMPDIR: t }, cwd: t, pgids, tag: "nettest" });
-      return { h, t };
-    };
-    const runs = [await open("raw"), await open("wrapper")];
-    try {
-      await poll("the raw Chrome's four requests", () => ["/raw-fetch", "/raw-img", "/raw-nav", "/udp"].every((x) => hits.includes(x)), { ms: 15_000 });
-      await Bun.sleep(1000); // (a negative check: the wrapper's Chrome ran the same page as long)
-      expect(hits.filter((x) => x.startsWith("/wrapper"))).toEqual([]);
-      const udpBefore = hits.filter((x) => x === "/udp").length;
-      for (const r of runs.slice(0, 1)) { r.h.kill(); await r.h.proc.exited; }
-      await Bun.sleep(500);
-      expect(hits.filter((x) => x === "/udp").length).toBe(udpBefore); // (the STUN requests were the raw Chrome's)
-    } finally {
-      for (const r of runs) { r.h.kill(); await r.h.proc.exited; r.h.release(); rmSync(r.t, { recursive: true, force: true }); }
-      srv.stop(true); udp.close();
-    }
-  }, 30_000);
 });
 
 describe("an Archify request's file, written by the server (Stage 6.3g, src/features/archify.ts writeRequestFile)", () => {

@@ -30,7 +30,7 @@ function fakeChecker(o: { seen?: boolean; leaseMs?: number; deadlineMs?: number 
   let ch: ReturnType<typeof designChecker>;
   const store: any = {
     readVersion: async () => ({ design: { source: "html" }, html: "<p>x</p>" }),
-    saveCheck: async (_c: string, _i: string, _n: number, r: any, shots: unknown[]) => { saved.push({ r, shots }); return undefined; },
+    saveCheck: async (_c: string, _i: string, _n: number, r: any, ...more: unknown[]) => { saved.push({ r, more }); return undefined; },
     touch: (cid: string) => { touches++; if (o.seen) ch.offered(cid); },
   };
   ch = designChecker({ store, log: () => {}, ...(o.leaseMs ? { leaseMs: () => o.leaseMs! } : {}), ...(o.deadlineMs ? { deadlineMs: o.deadlineMs } : {}) });
@@ -43,7 +43,7 @@ describe("the checker (src/design/check.ts)", () => {
     const { ch, saved } = fakeChecker();
     const t0 = Date.now();
     const r = await ch.check("7", "h-a", 1);
-    expect([r?.result, Date.now() - t0 < 500, saved.length, saved[0].shots]).toEqual([{ status: "skipped", reason: NO_TAB, viewports: [] }, true, 1, []]);
+    expect([r?.result, Date.now() - t0 < 500, saved.length, saved[0].more]).toEqual([{ status: "skipped", reason: NO_TAB, viewports: [] }, true, 1, []]); // (no screenshots)
     const text = checkText(r!.result);
     expect(text).toBe("Not checked: no piayn tab has this session open; the user sees the design when they open the canvas.");
     expect(text).not.toMatch(/fix|error|fail|skipped/i);
@@ -109,19 +109,19 @@ describe("no browser on the server (Stage 10.5h)", () => {
     expect([env.ARCHIFY_CHROME, "ARCHIFY_CHROME_NO_SANDBOX" in env, env.BUN_RUNTIME_TRANSPILER_CACHE_PATH, env.TMPDIR]).toEqual(["", false, "/c", "/t"]);
   });
 
-  test("src never starts a browser: no --remote-debugging-pipe or --headless, no import of host-chrome.ts (but the two files c2 removes)", () => {
+  // (Stage 10.5h c2: src/host-chrome.ts and src/design/runner/check-runner.mjs removed; nothing names them any more)
+  test("src never starts a browser: no --remote-debugging-pipe or --headless, no host-chrome or check-runner, no Chrome env", () => {
     const root = join(import.meta.dir, "..");
-    const left = new Set(["src/host-chrome.ts", "src/design/runner/check-runner.mjs"]);
     const bad: string[] = [];
     const walk = (dir: string) => {
       for (const n of readdirSync(dir)) {
         const p = join(dir, n);
         if (statSync(p).isDirectory()) { walk(p); continue; }
         const rel = relative(root, p);
-        if (!/\.(ts|tsx|mjs|js)$/.test(n) || left.has(rel)) continue;
+        if (!/\.(ts|tsx|mjs|js)$/.test(n)) continue;
         const s = readFileSync(p, "utf8");
         // (src/mcp/fetch.ts only reads the --remote-debugging-port of browsers that run, to refuse those ports)
-        if (/--remote-debugging-pipe|--headless/.test(s) || /from "[^"]*host-chrome(\.ts)?"/.test(s)) bad.push(rel);
+        if (/--remote-debugging-pipe|--headless|host-chrome|check-runner|PIAYN_ARCHIFY_CHROME|DESIGN_CHROME|ARCHIFY_CHROME_NO_SANDBOX/.test(s)) bad.push(rel);
       }
     };
     for (const d of ["src", "bin", "web"]) walk(join(root, d));

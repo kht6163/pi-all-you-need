@@ -5,7 +5,7 @@
 // label edit is written into the candidate and finalized again without the model (no new model call), a label that
 // does not deliver is 422 gate_failed with no version and the folder's candidate put back; refusals (400 bad_edit,
 // 409 edit_conflict, edit_unavailable, design_off, 403 without Origin, 422 secret). Stub server, real finalize on
-// the host, no Chrome (Stage 5.4e: PIAYN_ARCHIFY_CHROME "", a finalize skips its browser check; a version is kept
+// the host, no browser (Stage 10.5h: Archify never starts one, a finalize skips its browser check; a version is kept
 // when it delivers). Run: bun test tests/design-edit.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -107,7 +107,7 @@ describe("POST /design/<did>/edit", () => {
   beforeAll(async () => {
     mkdirSync(P, { recursive: true });
     writeFileSync(join(P, "landing.html"), `<!doctype html><h1 data-pid="hero">Hello</h1><p data-pid="lede">Old <b>lede</b></p>`);
-    s = await startServer({ home: HOME, env: { HOME: join(tmp, "fake-home"), PIAYN_STUB_SECRET: SECRET, PIAYN_ARCHIFY_CHROME: "" } });
+    s = await startServer({ home: HOME, env: { HOME: join(tmp, "fake-home"), PIAYN_STUB_SECRET: SECRET } });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;

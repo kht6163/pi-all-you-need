@@ -56,7 +56,7 @@ async function settle(page: Page) {
 const itemsOf = async (ctx: E2ECtx, sid: string) => (((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/state`)).json()) as any).items ?? []).length;
 const versionsOf = async (ctx: E2ECtx, sid: string, did: string) => (((await (await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/design`)).json()) as any).designs.find((d: any) => d.id === did)?.versions ?? []).map((v: any) => [v.n, v.origin, v.from ?? null]);
 
-export const serverEnv = { PIAYN_ARCHIFY_CHROME: "" };
+export const serverEnv = {};
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;
