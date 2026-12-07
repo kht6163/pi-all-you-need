@@ -154,6 +154,11 @@ export type ReapOptions = PsOpts & {
    * src/reap-async.ts sends the options to its worker (structured clone).
    */
   marks?: readonly Mark[];
+  /**
+   * (Stage 10.5t, SR5 F2) Pidfiles written at or after this time (ms) are left for the next look: the table was read
+   * before their processes could be in it (the prune reads it without blocking, the file list first).
+   */
+  writtenBefore?: number;
   /** tests: the tree (its table, its marked processes), the signal sender, this process */
   tree?: TreeOs; signal?: (pid: number, sig: NodeJS.Signals) => void; self?: number;
 };
@@ -211,6 +216,7 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
   const boot = bootOf(table);
   for (const file of files) {
     const f = readPidfile(file);
+    if (f && o.writtenBefore !== undefined && f.mtimeMs >= o.writtenBefore) continue; // (kept: the next look's)
     const p = pidfileProc(file, table);
     if (!p) { done.push(file); continue; }
     // (Stage 10.5t) written before this boot: whatever holds its PID or its group id now is not what it named
@@ -267,9 +273,12 @@ function markedTree(tree: TreeOs, all: readonly Mark[], o: ReapOptions): TreeOs 
     },
   };
 }
-/** Every pidfile under the pgids folder (reapFiles), and the .seen files whose pidfile is gone. */
-export function reapAll(root: string, o: ReapOptions = {}): Reaped {
-  const r = reapFiles(pidfiles(root), o);
+/**
+ * Every pidfile under the pgids folder (reapFiles), and the .seen files whose pidfile is gone. `files`: the pidfiles
+ * listed already (src/reap-async.ts pruneDeadAsync: before its table).
+ */
+export function reapAll(root: string, o: ReapOptions = {}, files: readonly string[] = pidfiles(root)): Reaped {
+  const r = reapFiles(files, o);
   if (!r.kept) {
     for (const dir of [root, ...entries(join(root, "host")).filter((e) => e.isDirectory()).map((e) => join(root, "host", e.name))]) {
       const names = new Set(entries(dir).map((e) => e.name));

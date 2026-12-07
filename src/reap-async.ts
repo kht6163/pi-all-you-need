@@ -4,9 +4,12 @@
 // - release / stop: the same reapHostSessions / reapAll in a worker (src/reap-worker.ts) — nothing of them is copied, a
 //   change there holds here; a worker that cannot start: on the loop (a reap is not skipped).
 // - the prune (onlyDead): kills nothing and reads the table once — read without blocking (src/platform/proc.ts
-//   psTableAsync) and given to reapProcessGroups as its tree; no pidfile: no ps at all (as before).
-import { psTableAsync, type ProcTable } from "./platform/proc.ts";
-import { pidfiles, reapAll, reapHostSessions, reapProcessGroups, type Reaped, type ReapOptions } from "./reap.ts";
+//   psTableAsync) and given to reapAll as its tree; no pidfile: no ps at all (as before). (Stage 10.5t, SR5 F2) The
+//   pidfiles judged are the ones listed BEFORE the table was asked for, and one written since (a PID's name taken again)
+//   waits for the next prune: a list read after the table took a command started meanwhile for gone and dropped its
+//   pidfile (the synchronous prune listed first, then read the table).
+import { psTableAsync, type ProcTable, type PsAsyncOpts } from "./platform/proc.ts";
+import { pidfiles, reapAll, reapHostSessions, type Reaped, type ReapOptions } from "./reap.ts";
 import type { ReapJob } from "./reap-worker.ts";
 
 const WORKER = new URL("./reap-worker.ts", import.meta.url).href;
@@ -35,10 +38,12 @@ function offLoop(job: ReapJob): Promise<Reaped> {
 export const reapAllAsync = (root: string, o: ReapOptions = {}): Promise<Reaped> => offLoop({ kind: "all", root, o });
 /** reapHostSessions (src/reap.ts) off the event loop. */
 export const reapHostSessionsAsync = (root: string, o: ReapOptions & { one?: boolean } = {}): Promise<Reaped> => offLoop({ kind: "host", root, o });
-/** The 60 s prune (reapProcessGroups with onlyDead) on a table read without blocking. */
-export async function pruneDeadAsync(pgidDir: string): Promise<Reaped> {
-  if (!pidfiles(pgidDir).length) return { killed: [], pruned: 0 };
-  const r = await psTableAsync();
+/** The 60 s prune (reapProcessGroups with onlyDead) on a table read without blocking. `o`: tests (a fake ps). */
+export async function pruneDeadAsync(pgidDir: string, o?: PsAsyncOpts): Promise<Reaped> {
+  const files = pidfiles(pgidDir);
+  if (!files.length) return { killed: [], pruned: 0 };
+  const asked = Date.now();
+  const r = await psTableAsync(o);
   const table: ProcTable | undefined = "table" in r ? r.table : undefined;
-  return reapProcessGroups(pgidDir, true, { tree: { table: () => table, marked: () => [] } });
+  return reapAll(pgidDir, { onlyDead: true, writtenBefore: asked, tree: { table: () => table, marked: () => [] } }, files);
 }

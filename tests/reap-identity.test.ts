@@ -1,14 +1,17 @@
-// (Stage 10.5t, security review SR5 F1) What a reaper may take for ours.
+// (Stage 10.5t, security review SR5 F1, F2) What a reaper may take for ours.
 //  F1: a pidfile whose leader is gone names its group only while a member is known to be ours — in its .seen with the
 //      exact start, carrying our marker, or started within the pidfile's window; a pidfile written before this boot names
 //      nothing. Before, any group whose id was the gone leader's PID was ended: a stale pidfile (a server and its lifeline
 //      killed together, a reboot) ended someone else's orphaned group that got the same id (SR5's R1, reproduced here
 //      with a real group).
+//  F2: the 60 s prune judges the pidfiles listed before its table was asked for; one written since waits (SR5's R2: a
+//      command started while ps ran was taken for gone and its pidfile dropped).
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProcTable, TreeOs } from "../src/platform/proc.ts";
 import { reapAll, SEEN } from "../src/reap.ts";
+import { pruneDeadAsync } from "../src/reap-async.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -93,5 +96,22 @@ describe("F1: a gone leader's group", () => {
     const sent: string[] = [];
     const r = reapAll(join(tmp, "boot"), { tree: { table: () => table, marked: () => [] }, self: 900, signal: (pid, sig) => { if (sig !== "SIGCONT") sent.push(`${pid} ${sig}`); } });
     expect([sent, r.pruned, existsSync(f), existsSync(`${f}${SEEN}`)]).toEqual([[], 1, false, false]);
+  });
+});
+
+describe("F2: the prune's list comes before its table", () => {
+  test("a pidfile written while ps ran stays (and one whose mtime is after the ask); a gone one goes", async () => {
+    const root = join(tmp, "f2"), dir = join(root, "host", "p1");
+    const gone = pidfile(dir, 4242, Date.now() - 10_000);
+    const later = pidfile(dir, 4244, Date.now() + 30_000); // listed, but written (again) after the table was asked for
+    let during = "";
+    const table = [`    1     0     1     0 ${lstart(Date.now() - 86_400_000)}`, `  900     1   900  1000 ${lstart(Date.now() - 50_000)}`].join("\n");
+    const r = await pruneDeadAsync(root, {
+      runAsync: async () => {
+        during = pidfile(dir, 4243, Date.now()); // a command started meanwhile: not in the table
+        return { status: 0, stdout: `${table}\n` };
+      },
+    });
+    expect([existsSync(gone), existsSync(during), existsSync(later), r.pruned]).toEqual([false, true, true, 1]);
   });
 });
