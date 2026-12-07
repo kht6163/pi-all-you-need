@@ -131,6 +131,12 @@ export type SshTransport = {
    * before it can name a helper command); throws the same refusals (ssh_off, no_such_host, ssh_<reason>).
    */
   ready(hostId: string, o?: { interactive?: boolean }): Promise<void>;
+  /**
+   * (Stage 10.3x) Whether a request now finds the host connected (ready, its master up): what no person asked for (a
+   * run end's recount, src/features/changes.ts) goes on only then, and never starts the master (ready() would: a start
+   * that fails leaves the host failed, its backoff refusing every request on it).
+   */
+  live(hostId: string): boolean;
   /** A host's state (undefined: no such host). */
   state(hostId: string): SshHostStatus | undefined;
   /** Every listed host's state: the SSE `event: ssh` payload (rev: the host list's, SshHosts.rev; Stage 6.6x: a failed or latched host's params, raw: sshEventText masks them). */
@@ -602,6 +608,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const transport: SshTransport = {
     channels,
     ready: async (id, ro = {}) => { await ensureReady(id, ro); },
+    live: (id) => { const c = conns.get(id); return !closed && o.enabled() && stateOf(id).state === "ready" && !!c?.master && !c.master.done(); },
     state: (id) => {
       if (!o.hosts.get(id)) return undefined;
       stateOf(id);

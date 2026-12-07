@@ -4,7 +4,7 @@
  * with src/server.ts sessionRoute where the handler was.
  */
 import { getSession, noteRevert, SessionGone, sessionEdits, sessionOccupied, sessionProject, sessionWorktree, withSessionLock, type Agent } from "../agent.ts";
-import type { Backends } from "../backend.ts";
+import type { Backends, ProjectBackend } from "../backend.ts";
 import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "../changes.ts";
 import { maskAll, maskAllClipped } from "../mask.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
@@ -15,6 +15,8 @@ import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 export type ChangesRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
   projects: Pick<ProjectStore, "resolveFor">; backends: Pick<Backends, "get">;
+  /** An SSH host connected now (src/ssh/transport.ts live; false without the SSH feature): a run end's recount only then. */
+  hostLive: (hostId: string) => boolean;
   /** src/server.ts folderOf: the session's folder (its worktree, else the project root) and its backend. */
   folderOf: (conv: any) => Promise<BranchFolder>;
   /** src/server.ts folderSessions (features/branches.ts folderSharing): the other sessions working in that folder. */
@@ -46,17 +48,35 @@ export const diffOfChanges = (c: Changes): [number, number] | undefined => {
   return [a, r];
 };
 
-export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }: ChangesRouteDeps): void {
+/**
+ * (Stage 10.3x) A backend whose commands (run, batch) go on only while `live()`: each looks first, in the same turn as
+ * the call's own wait for the host (no await between), so a host disconnected or gone meanwhile is never started again
+ * by it — the call fails ssh_unreachable instead and the host's state stays as it is. What changesIn calls only.
+ */
+export function standingBackend(b: ProjectBackend, live: () => boolean): ProjectBackend {
+  const down = () => Object.assign(new Error("ssh_unreachable: the host is not connected (not started for a recount)"), { code: "ssh_unreachable" });
+  const gate = <F extends (...a: any[]) => Promise<any>>(f: F): F => ((...a: any[]) => (live() ? f(...a) : Promise.reject(down()))) as F;
+  const batch = b.batch && Object.fromEntries(Object.entries(b.batch).map(([k, f]) => [k, typeof f === "function" ? gate((f as any).bind(b.batch)) : f]));
+  return Object.assign(Object.create(b), { run: gate(b.run.bind(b)), ...(batch ? { batch } : {}) });
+}
+
+export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, hostLive, folderOf, folderSessions }: ChangesRouteDeps): void {
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
   // One look per session at a time (a second request shares it); (Stage 10.0e) its lines go to the list rows
-  // (agent.activity.setDiff: a `sessions` event when they changed).
-  const lookFor = async (conv: any, id: string): Promise<Changes> => {
+  // (agent.activity.setDiff: a `sessions` event when they changed). `quiet` (a run end's recount, no person asked):
+  // an SSH project's host is used only while it is ready, never started (undefined: not looked at). (Stage 10.3x) A
+  // recount that started the master of a host the owner had just disconnected, or that had gone down, failed it
+  // unreachable with its backoff: the project's new sessions and every request on the host were refused until then.
+  const lookFor = async (conv: any, id: string, quiet = false): Promise<Changes | undefined> => {
     let look = changesLooks.get(id);
     if (!look) {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-      const target = { runner: backends.get(p), root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
+      if (quiet && p.host && !hostLive(p.host)) { log(`session ${id}: its changed lines not counted again (its host is not connected)`); return undefined; }
+      const standing = quiet && !!p.host;
+      const runner = standing ? standingBackend(backends.get(p), () => hostLive(p.host!)) : backends.get(p);
+      const target = { runner, root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
       look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
-      changesLooks.set(id, look);
+      if (!standing) changesLooks.set(id, look); // (a person's look never shares one that would not start the host)
       look.then((c) => agent.activity?.setDiff(id, diffOfChanges(c)), () => {});
       look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
     }
@@ -67,7 +87,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
   agent.activity?.onChange((e) => {
     for (const id of Object.keys(e.ended)) {
       if (!agent.activity.hasDiff(id)) continue;
-      void getSession(agent, id).then((conv) => conv && lookFor(conv, id)).catch(() => {});
+      void getSession(agent, id).then((conv) => conv && lookFor(conv, id, true)).catch(() => {});
     }
   });
   // The Changes view (Stage 2.5a, src/changes.ts): the session folder's uncommitted changes (git through the project's

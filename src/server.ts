@@ -1067,7 +1067,7 @@ export async function serve(opts: ServeOptions) {
     return { pid: p.id, runner: backends.get(p), root: p.path, cwd: wt?.path ?? p.path, worktree: !!wt, ...(wt?.owner ? { owner: wt.owner } : {}) };
   };
   const folderSessions = folderSharing(agent, sharedProjects);
-  registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, folderOf, folderSessions }); // the Changes view (Stage 5.7s12: src/features/changes.ts)
+  registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, hostLive: (h) => ssh.transport.live(h), folderOf, folderSessions }); // the Changes view (Stage 5.7s12: src/features/changes.ts)
   registerCommitRoutes({ sessionRoute, json, log, agent, codedError, projects, folderOf, folderSessions, dataDir: paths.data }); // the Changes view's commit (Stage 9.9e, D474-D476: src/features/commit.ts)
   registerChangeCommentRoutes({ sessionRoute, json, log, agent, registerState: sessionState.register, refreshState }); // the Changes view's line comments (Stage 9.9g, D479-D480: src/features/change-comments.ts)
   // Earlier items than the state holds (agent.ts historyItems): ?before=<entryId> (items of older entries; omitted:

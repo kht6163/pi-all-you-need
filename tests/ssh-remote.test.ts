@@ -18,6 +18,7 @@ import { SSH_PATHS } from "../src/ssh/types.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { gate } from "./helpers/gate.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 
 cleanEnv();
@@ -293,8 +294,19 @@ describe("a remote project", () => {
     writeFileSync(join(rhome, "projb", "AGENTS.md"), `projb-${TAG}\n`);
     const pb = (await c.post("/api/projects", { host: hostId, path: "~/projb" })).j.id;
     const sb2 = String((await c.post("/api/sessions", { projectId: pb })).j.id);
+    // (Stage 10.3x) a run that ends while the host is down (held open from before: its prompt read on the host): its
+    // session's changed lines (known: the Changes view above) are counted again only over a connected host. The recount
+    // (Stage 10.0e) started the host's master itself, which failed unreachable with its backoff, and the project's next
+    // new session was refused 409 ssh_unreachable — under load the previous test's run ended just after the disconnect
+    // (s3 below: its messages 404; the next test's project refused too)
+    const g = gate(tmp, "run-end-down");
+    expect((await c.post(`/api/sessions/${sid}/messages`, { text: g.hold })).status).toBe(202);
+    await poll("the held answer", async () => { const st = (await c.get(`/api/sessions/${sid}/state`)).j; return st.busy && (st.items ?? []).some((x: any) => x.type === "assistant" && x.live); }, { ms: 30_000 });
     f.fail("unreachable");
     expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+    g.open(); // (its end not waited for by /state: the branch label's read would start the host's master itself)
+    await poll("the run end's recount", async () => (await hostState()) === "failed" || srv.log().includes(`session ${sid}: its changed lines not counted again`), { ms: 15_000 });
+    expect(await hostState()).toBe("idle");
     // the review I1 regression: the folder at the remote path (here the same folder: the fake's host is this machine)
     // changes while the host is down; the remote sessions' prompt keeps the last text read on the host, never this
     // machine's file
