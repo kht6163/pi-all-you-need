@@ -27,6 +27,7 @@ import { installFile, readInstall, type McpPaths } from "./host.ts";
 import { DOCKER_INSPECT_FORMAT, INSTALL_TIMEOUT_MS, repoDigestOf, specHash } from "./install.ts";
 import { newNonce } from "./procs.ts";
 import { remoteMcpEnv, sshRefusal, type RemoteImage, type RemotePrep } from "./remote-env.ts";
+import { pinNow, runtimesOnHost } from "./remote-runtimes.ts";
 import type { McpServer } from "./types.ts";
 
 export { remoteImageOf, type RemoteImage } from "./remote-env.ts";
@@ -73,10 +74,13 @@ export async function installRemoteDocker(j: RemoteDockerJob): Promise<RemoteIma
   const now = j.now ?? Date.now;
   j.recheck();
   const rec = readInstall(j.mp, s.id);
-  const pin = rec?.remote === true && rec.seq === s.install.seq && rec.approval === s.approval?.hash ? dockerPinOf(rec) : undefined;
-  if (!pin) throw refuse("mcp_not_installed", "the docker program on the SSH host is not pinned: approve the server again");
-  const docker = st.resolved.docker;
-  if (!docker) throw refuse("mcp_runtime_missing", "docker is not known on the SSH host", { runtime: "docker" });
+  if (!(rec?.remote === true && rec.seq === s.install.seq && rec.approval === s.approval?.hash)) throw refuse("mcp_not_installed", "the docker program on the SSH host is not pinned: approve the server again");
+  // (Stage 10.5v, D522) the host's docker as it is now (an update since the approval asks for none), its pin taken now:
+  // each step runs exactly that file
+  const found = await runtimesOnHost(j.host, s);
+  const [pin] = await pinNow(j.host, found.server, found.win);
+  const docker = found.server.stdio!.resolved.docker;
+  if (!docker || !pin) throw refuse("mcp_runtime_missing", "docker is not known on the SSH host", { runtime: "docker" });
   let info: Awaited<ReturnType<McpHost["info"]>>, prep: Awaited<ReturnType<McpHost["prep"]>>;
   try { info = await j.host.info(); prep = await j.host.prep(s.id); } catch (e) { throw sshRefusal(e, "docker"); }
   const win = info.platform?.os === "windows";
@@ -93,16 +97,14 @@ export async function installRemoteDocker(j: RemoteDockerJob): Promise<RemoteIma
     j.recheck();
     if (j.signal.aborted) throw cancelled();
     const nonce = newNonce();
-    const env = remoteDockerEnv({ server: s, login: info.env, prep, nonce, win });
+    const env = remoteDockerEnv({ server: found.server, login: info.env, prep, nonce, win });
     j.line(maskClip(`$ docker ${args.join(" ")}`, 2000));
     let proc: McpProc;
     try {
       proc = await j.host.spawn({ argv: [docker, ...args], cwd: { kind: "neutral", id: s.id }, env, pin: [pin], nonce, id: s.id, termMs: 2000 }, { signal: j.signal });
     } catch (e) {
       if (j.signal.aborted) throw cancelled();
-      const r = sshRefusal(e, "docker");
-      if (r.code === "mcp_pin_changed") j.notePin?.(true);
-      throw r;
+      throw sshRefusal(e, "docker"); // ((Stage 10.5v) a pin_changed: the file changed during this install only)
     }
     let kept = "", seen = "", timedOut = false;
     const read = async (stream: ReadableStream<Uint8Array>, out: boolean) => {

@@ -94,7 +94,7 @@ describe("a docker MCP server of an SSH host", () => {
   test("saved with the host's docker, approved with it pinned, installed there (pull, the repo digest), run as this computer's docker kind; its container gone when it stops", async () => {
     id = await createDocker("rdock", "mcp/fake");
     const spec = (await c.get(`/api/mcp/${id}/approve`)).j.spec;
-    expect([spec.remote.hostId, spec.stdio.launch.kind, spec.stdio.resolved]).toEqual([hostId, "docker", { docker: realpathSync(docker) }]);
+    expect([spec.remote.hostId, spec.stdio.launch.kind, spec.stdio.resolved]).toEqual([hostId, "docker", {}]); // (Stage 10.5v, D522: found at every start, not approved)
     await approveForTest(srv.base, id);
     const pin = JSON.parse(readFileSync(join(home, "mcp", "pkgs", id, "install.json"), "utf8"));
     expect([pin.remote, pin.files.map((x: any) => x.path), pin.docker]).toEqual([true, [realpathSync(docker)], undefined]);
@@ -117,7 +117,7 @@ describe("a docker MCP server of an SSH host", () => {
     // (and the scope of the host account's pidfiles: its sweeps take only its own runs' containers)
     scope = run.argv[run.argv.indexOf(`piayn.mcp=${homeId}`) + 2]!.replace(/^piayn\.mcp\.scope=/, "");
     expect(scope).toMatch(/^[0-9a-f]{16}$/);
-    expect(run.argv).toEqual(["run", "-i", "--rm", "-e", "API_TOKEN", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${homeId}`, "--label", `piayn.mcp.scope=${scope}`, rec.docker.ref, "--name", "rdock"]);
+    expect(run.argv).toEqual(["run", "-i", "--rm", "-e", "API_TOKEN", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${homeId}`, "--label", `piayn.mcp.scope=${scope}`, "mcp/fake:1", "--name", "rdock"]); // (Stage 10.5v: a tag image as its tag)
     expect([run.env.includes("API_TOKEN"), run.argv.some((a) => a.includes(SECRET))]).toEqual([true, false]);
     // a sweep before every docker start: this home's label only
     expect(calls().some((x) => x.argv.join(" ") === `ps -aq --filter label=piayn.mcp=${homeId}`)).toBe(true);
@@ -162,19 +162,17 @@ describe("a docker MCP server of an SSH host", () => {
     expect((await c.post(`/api/mcp/${id}/stop`, {})).status).toBe(200);
   }, 60_000);
 
-  test("the docker CLI changed on the host: pin_changed; [Trust the current file] and a new approval keep the image (no new pull); [Reinstall] pulls again", async () => {
+  test("(Stage 10.5v, D522) the docker CLI changed on the host (an update): no pin_changed, the next start runs it, no new pull; [Check for updates] pulls the tag again; [Reinstall] pulls again", async () => {
     appendFileSync(docker, "\n// changed on the host\n");
-    const t = await test1(id);
-    expect([t.status, t.j.code]).toEqual([409, "mcp_pin_changed"]);
-    expect((await serverOf(id)).status.config).toBe("pin_changed");
-    expect((await c.post(`/api/mcp/${id}/trust`, {})).status).toBe(200);
-    await approveForTest(srv.base, id);
     const pulls = () => calls().filter((x) => x.argv[0] === "pull").length;
     const before = pulls();
-    expect((await serverOf(id)).status.config).toBe("ok");
-    expect((await test1(id)).j.ok).toBe(true);
-    expect(pulls()).toBe(before);
+    const t = await test1(id);
+    expect([t.status, t.j.ok ?? t.j]).toEqual([200, true]);
+    expect([(await serverOf(id)).status.config, pulls()]).toEqual(["ok", before]);
     expect((await c.post(`/api/mcp/${id}/stop`, {})).status).toBe(200);
+    expect((await c.post(`/api/mcp/${id}/check`, {})).j.pulling).toBe(true);
+    await poll("the new pull", async () => (await serverOf(id)).install.state === "installed" && pulls() === before + 1, { ms: 20_000, every: 100 });
+    expect((await serverOf(id)).status.config).toBe("ok");
     expect((await c.post(`/api/mcp/${id}/reinstall`, {})).status).toBe(200);
     await approveForTest(srv.base, id);
     expect((await serverOf(id)).status.config).toBe("needs_install");
@@ -185,7 +183,7 @@ describe("a docker MCP server of an SSH host", () => {
       expect(v.install.error).toContain("changed on the SSH host during the install");
     } finally { rmSync(join(dock(), "fake-docker.retag"), { force: true }); }
     await install(id, "installed");
-    expect(pulls()).toBe(before + 2);
+    expect(pulls()).toBe(before + 3);
   }, 60_000);
 
   test("a remote project's docker server naming `${project}` (cwd neutral): its folder there checked at the start — replaced by a link, refused", async () => {

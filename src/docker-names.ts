@@ -17,12 +17,15 @@ export const CONTAINER_LABEL = "piayn.mcp";
 export const CONTAINER_SCOPE_LABEL = "piayn.mcp.scope";
 const TAG = /^[0-9a-f]{8,64}$/;
 const SCOPE = /^[0-9a-f]{16}$/;
-/** An image pinned by its digest (src/mcp/config.ts DOCKER_IMAGE starts with a letter or digit: never an option). */
-const DIGEST_REF = /^[a-z0-9][^@\s]*@sha256:[0-9a-f]{64}$/;
+/**
+ * An image pinned by its digest, or (Stage 10.5v, D522) written with a tag and run as that tag from what the host pulled
+ * (src/mcp/config.ts DOCKER_IMAGE starts with a letter or digit: never an option; DOCKER_TAG).
+ */
+const DIGEST_REF = /^[a-z0-9][^@\s]*(@sha256:[0-9a-f]{64}|:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})$/;
 export const scopeOk = (s: unknown): s is string => typeof s === "string" && SCOPE.test(s);
 /**
  * Whether `argv` (`<docker> run ...`) has piayn's tail before its image: `--pull=never --name <name> --label
- * piayn.mcp=<tag> --label piayn.mcp.scope=<scope> <image@sha256:...>` (src/mcp/remote-env.ts remoteLaunch) — `scope`
+ * piayn.mcp=<tag> --label piayn.mcp.scope=<scope> <image@sha256:... | image:tag>` (src/mcp/remote-env.ts remoteLaunch) — `scope`
  * undefined: any scope.
  */
 export function containerTail(argv: readonly string[], name: string, tag: string, scope?: string): boolean {

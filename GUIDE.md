@@ -1079,17 +1079,17 @@ that means:
 - **Docker images** (since Stage 7.7) run on a host as they run on this computer, with that host's own `docker`: when
   you save, the host finds `docker` on the account's login `PATH`, else where it is usually installed (Linux
   `/usr/bin`, `/usr/local/bin`; macOS Docker Desktop's `/usr/local/bin`, Homebrew's `/opt/homebrew/bin`,
-  `~/.docker/bin` and `Docker.app`; Windows Docker Desktop's `docker.exe` under Program Files), and the approval shows
-  and pins that program file (SHA-256) on the host (a snap's `docker` is snapd itself and is refused; a wrapper
-  script named `docker`, such as podman's, is pinned as the script only). After the approval, **Install** runs `docker pull` there (its
-  output in the server's log) and pins the image's registry digest; every start then runs
-  `docker run -i --rm --pull=never --name piayn-mcp-… --label piayn.mcp=<this home's id on the host> <image>@sha256:…`,
-  never pulling again, never a local build. Its `-e NAME` values come from the server's env entries; `DOCKER_HOST`,
+  `~/.docker/bin` and `Docker.app`; Windows Docker Desktop's `docker.exe` under Program Files; a snap's `docker` is
+  snapd itself and is refused). Since Stage 10.5v it is found that way again at every start and install, and `npx`,
+  `node`, `uvx` and `uv` too: none of them is pinned or part of the approval, so updating Docker Desktop or node on the
+  host needs no new approval (only a `command` server's own file stays pinned). After the approval, **Install** runs
+  `docker pull` there (its output in the server's log); every start then runs
+  `docker run -i --rm --pull=never --name piayn-mcp-… --label piayn.mcp=<this home's id on the host> <image>` — the
+  `@sha256:` digest when you wrote one, else `<image>:<tag>` as the host pulled it last (a new pull only when you press
+  **Check for updates**) — never a local build. Its `-e NAME` values come from the server's env entries; `DOCKER_HOST`,
   `DOCKER_CONTEXT` and `DOCKER_CONFIG` come from the account's login environment there (else `~/.docker`), never from a
   server's entry. The same flags are taken as here, with the same warnings (`--privileged`, a host folder mounted,
-  docker's socket or Windows' engine pipe, `--network host`): they give the container that host's rights. Docker
-  Desktop updates its `docker` program: the next start then stops with "installed files changed" until you trust the
-  current file and approve again (the image stays pinned; **Reinstall** pulls the tag again). If the host's docker
+  docker's socket or Windows' engine pipe, `--network host`): they give the container that host's rights. If the host's docker
   cannot reach its daemon (Docker Desktop not running, an account not allowed to use docker), starting and installing
   say so. The container goes when the server stops — also when the SSH connection drops (piayn's helper on the host
   removes it). What a run left anyway (its helper killed) is removed at the host's next connection and before every

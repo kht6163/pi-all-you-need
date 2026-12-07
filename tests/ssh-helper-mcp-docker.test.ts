@@ -178,7 +178,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
       ["no --name of it", tail((a) => a.filter((_, i) => i !== 5 && i !== 6))],
       ["another label", { argv: runArgv(FAKE_DOCKER, name, w.scope(), OTHER) }],
       ["no scope label", tail((a) => a.filter((_, i) => i !== 9 && i !== 10))],
-      ["a tag, not a digest", { argv: runArgv(FAKE_DOCKER, name, w.scope(), TAG, "mcp/fake:1") }],
+      // ((Stage 10.5v, D522) a tag is taken now: an image written with a tag runs as that tag)
       ["no --pull=never", tail((a) => a.filter((_, i) => i !== 4))],
       ["the name only among its args", tail((a) => [...a.filter((_, i) => i < 5 || i > 6), "--name", name])],
       ["a name that is no string", { container: 7 }],

@@ -1865,7 +1865,7 @@
     "mcp.approve.remoteHttp": "此地址经由 {name}({dest})连接:地址中的 localhost 是 {name} 本身。地址类型是从 {name} 看到的。",
     "mcp.approve.remoteNoLock": "无锁定:软件包的依赖在首次运行时于 {name} 上获取。",
     "mcp.approve.unpinned": "不固定版本:每次启动时运行当时的最新版,新版本也无需再次批准就会运行。",
-    "mcp.approve.remoteDocker": "用 {name} 的 docker({docker})运行容器。这个 docker 程序文件(sha256)现在被固定;镜像在“安装”时于 {name} 上拉取并按 digest 固定。",
+    "mcp.approve.remoteDocker": "用 {name} 的 docker 运行容器(每次启动时在 {name} 上查找 docker —— 更新后无需重新批准)。镜像在“安装”时于 {name} 上拉取:写成 @sha256 的镜像运行该 digest,写成标签的镜像只在“检查更新”时重新拉取。",
     "mcp.ap.projectId": "项目 id",
     "mcp.ap.seq": "安装轮次",
     "mcp.ap.l.kind": "类型",

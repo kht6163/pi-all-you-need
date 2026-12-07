@@ -36,7 +36,7 @@ import { CONTAINER_LABEL, CONTAINER_SCOPE_LABEL } from "../docker-names.ts";
 import { dockerCandidates, dockerProgram } from "./docker-paths.ts";
 import { DOCKER_DIGEST, dockerFixedEnv, McpRefused, npmSpecOf, passEnvDenied, pypiSpecOf, refuse, type SecretRow } from "./config.ts";
 import { installFile, ownDir, PASSED, readInstall, RUN_MARK, substitute, type McpPaths } from "./host.ts";
-import { dockerRunFlags, specHash } from "./install.ts";
+import { dockerRunFlags, specKeyed } from "./install.ts";
 import type { LaunchSpec, McpServer, ResolvedPaths } from "./types.ts";
 
 /** MCP's folders on the host (src/ssh/helper-client.ts McpPrep); `home`: the account's home there (the helper's). */
@@ -162,7 +162,7 @@ export type RemoteImage = { seq: number; hostId: string; specHash: string; image
 export function remoteImageOf(s: McpServer, rec: Record<string, any> | undefined): RemoteImage | undefined {
   const l = s.stdio?.launch;
   const d = rec?.remote === true ? rec.docker : undefined;
-  if (!d || typeof d !== "object" || l?.kind !== "docker" || !s.remote || d.seq !== s.install.seq || d.hostId !== s.remote.hostId || d.specHash !== specHash(s)) return undefined;
+  if (!d || typeof d !== "object" || l?.kind !== "docker" || !s.remote || d.seq !== s.install.seq || d.hostId !== s.remote.hostId || !specKeyed(s, d.specHash)) return undefined;
   if (typeof d.digest !== "string" || !DOCKER_DIGEST.test(d.digest) || d.ref !== `${l.image}@${d.digest}`) return undefined;
   return { seq: d.seq, hostId: d.hostId, specHash: d.specHash, image: l.image, tag: l.tag, digest: d.digest, ref: d.ref, at: typeof d.at === "number" ? d.at : 0 };
 }

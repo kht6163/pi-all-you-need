@@ -1866,7 +1866,7 @@
     "mcp.approve.remoteHttp": "This address is reached through {name} ({dest}): its localhost is {name} itself. The address class is as {name} sees it.",
     "mcp.approve.remoteNoLock": "No lock: the package's dependencies are fetched on {name} when it first runs.",
     "mcp.approve.unpinned": "The version is not pinned: the newest runs at every start, a new release too, without a new approval.",
-    "mcp.approve.remoteDocker": "Its container runs with {name}'s docker ({docker}). That docker program file (sha256) is pinned now; the image is pulled on {name} and pinned by its digest when you install it.",
+    "mcp.approve.remoteDocker": "Its container runs with {name}'s docker (found on {name} at every start — an update needs no new approval). The image is pulled on {name} when you install it: one written @sha256 runs that digest, one written with a tag gets a new pull only at Check for updates.",
     "mcp.ap.projectId": "Project id",
     "mcp.ap.seq": "Install round",
     "mcp.ap.l.kind": "Kind",

@@ -1864,7 +1864,7 @@
     "mcp.approve.remoteHttp": "このアドレスには {name}({dest})を経由して接続します。アドレスの localhost は {name} 自身です。アドレスの種類は {name} から見たものです。",
     "mcp.approve.remoteNoLock": "ロックなし: パッケージの依存関係は初回実行時に {name} で取得されます。",
     "mcp.approve.unpinned": "バージョンを固定しません — 起動のたびにその時点の最新が動きます。新しいバージョンも再承認なしで実行されます。",
-    "mcp.approve.remoteDocker": "{name} の docker({docker})でコンテナーを実行します。この docker プログラムファイル(sha256)を今固定し、イメージは「インストール」時に {name} で取得して digest で固定します。",
+    "mcp.approve.remoteDocker": "{name} の docker でコンテナーを実行します(起動のたびに {name} で docker を探します — 更新しても再承認は不要です)。イメージは「インストール」時に {name} で取得します。@sha256 で書いたイメージはその digest、タグで書いたイメージは「更新を確認」のときだけ取得し直します。",
     "mcp.ap.projectId": "プロジェクト id",
     "mcp.ap.seq": "インストール回",
     "mcp.ap.l.kind": "種類",

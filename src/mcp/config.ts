@@ -282,7 +282,7 @@ export function approvalSpec(s: McpServer, o: { older?: boolean } = {}): Record<
     const resolved: Record<string, string> = {};
     // (Stage 10.5v, D522) a command server's own realpaths only: an npm, PyPI or docker server's runtimes are found at
     // every start (runtimesNow), so their update or move keeps the approval (the dialog says "on the PATH")
-    if (st.launch.kind === "command" || s.remote || o.older) for (const k of RESOLVED_KEYS) if (st.resolved[k]) resolved[k] = st.resolved[k]!;
+    if (st.launch.kind === "command" || o.older) for (const k of RESOLVED_KEYS) if (st.resolved[k]) resolved[k] = st.resolved[k]!;
     spec.stdio = {
       launch: launchOf(st.launch),
       env: [...st.env].sort(byName).map((e) => (e.secret ? { name: e.name, secret: true } : { name: e.name, secret: false, value: e.value })),
@@ -307,7 +307,7 @@ export const launchHash = (s: McpServer) => sha256hex(canonicalJson(approvalSpec
  */
 export const olderLaunchHash = (s: McpServer) => sha256hex(canonicalJson(approvalSpec(s, { older: true })));
 /** Approved: the recorded hash is the current one, or (Stage 10.5v) the one an older piayn recorded for the same spec. */
-export const isApproved = (s: McpServer) => !!s.approval && (s.approval.hash === launchHash(s) || (!!s.stdio && !s.remote && s.stdio.launch.kind !== "command" && s.approval.hash === olderLaunchHash(s)));
+export const isApproved = (s: McpServer) => !!s.approval && (s.approval.hash === launchHash(s) || (!!s.stdio && s.stdio.launch.kind !== "command" && s.approval.hash === olderLaunchHash(s)));
 
 // ---- scope merge (§2.7)
 

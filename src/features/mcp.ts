@@ -47,6 +47,7 @@ import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidat
 import { carryRemoteImage, pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
 import { dockerPinOf, remoteDockerEnv, type DockerPin } from "../mcp/remote-docker.ts";
 import { createRemoteTidy, type RemoteTidy } from "../mcp/remote-tidy.ts";
+import { resolvedOnHost, runtimesOnHost } from "../mcp/remote-runtimes.ts";
 import { dockerOnly } from "../mcp/install.ts";
 import { newNonce } from "../mcp/procs.ts";
 import { writeFileAtomic } from "../home.ts";
@@ -141,15 +142,19 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         const prep = await mh.prep();
         const win = info.platform?.os === "windows";
         const removed: string[] = [], retry: string[] = [];
-        for (const pin of pins) {
+        for (const was of pins) {
           try {
+            // (Stage 10.5v, D522) that docker as it is now (an update since the approval: its file now), never a stale pin
+            const got = (await mh.pin([was.path], { optional: true }))[0];
+            if (!got) continue;
+            const pin: DockerPin = { path: was.path, real: got.real, sha256: got.sha256, identity: got.identity };
             const r = await mh.containers({ docker: pin, env: remoteDockerEnv({ server: dockerOnly(pin.path), login: info.env, prep, nonce: newNonce(), win }), keep: [] }, { connected: true });
             if (!r) return undefined;
             removed.push(...r.removed);
           } catch (e) {
             const code = sshRefusal(e, "docker").code;
-            if (code !== "mcp_pin_changed") retry.push(pin.real);
-            log(`mcp: SSH host ${hid}: the sweep of its containers by ${pin.path.slice(0, 200)} failed (${code})`);
+            if (code !== "mcp_pin_changed") retry.push(was.real);
+            log(`mcp: SSH host ${hid}: the sweep of its containers by ${was.path.slice(0, 200)} failed (${code})`);
           }
         }
         return { removed, retry };
@@ -347,19 +352,8 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       found = await mh.which(names);
     } catch (e) { throw sshRefusal(e); } // (a host's code: 409)
     // (Stage 7.6h, D401) a Windows host: no batch file is started there; npm's npx.cmd is what it runs (node, npx-cli.js)
-    if (win) { try { return await windowsResolved(l as LaunchSpec, found, (n) => mh.which(n)); } catch (e) { throw sshRefusal(e); } }
-    if (l.kind === "command") {
-      const c = found[names[0]!];
-      if (!c) throw refuse("mcp_bad_command", `${String(l.command).slice(0, 200)} is not a program on the SSH host's PATH`);
-      return { command: c };
-    }
-    if (l.kind === "npm") {
-      if (!found.npx || !found.node) throw refuse("mcp_bad_command", "npx and node are not both on the SSH host's PATH");
-      return { npx: found.npx, node: found.node };
-    }
-    if (l.kind === "docker") return remoteDockerResolved(names, found);
-    if (!found.uvx) throw refuse("mcp_bad_command", "uvx is not on the SSH host's PATH");
-    return { uvx: found.uvx, ...(found.uv ? { uv: found.uv } : {}) };
+    // ((Stage 10.5v) src/mcp/remote-runtimes.ts resolvedOnHost: a start finds them the same way)
+    try { return await resolvedOnHost(l as LaunchSpec, names, found, win, (n) => mh.which(n)); } catch (e) { throw sshRefusal(e); }
   };
   /**
    * (Stage 7.6d, D396) A stdio server of an SSH host's pin, taken on the host as it is approved (a person waits): the
@@ -378,9 +372,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       // (Stage 7.6h) a Windows host's paths and its node-run scripts by its platform
       const win = typeof mh.info === "function" && (await mh.info()).platform?.os === "windows";
       const cwd = s.stdio!.cwd === "project" && project ? project : prep.cwd!;
-      const paths = remotePinPaths(s, project, cwd, win);
+      // (Stage 10.5v, D522) an npm / PyPI / docker server: its runtimes as the host has them now (the record keys the
+      // approval; every start finds and pins them again: ssh-stdio.ts)
+      const now = s.stdio!.launch.kind === "command" || typeof mh.which !== "function" ? s : (await runtimesOnHost(mh, s)).server;
+      const paths = remotePinPaths(now, project, cwd, win);
       if (!paths.length) throw refuse("mcp_runtime_missing", "the program's path on the SSH host is not known", { runtime: runtimeOf(s) });
-      files = pinnedOf(s, await mh.pin(paths, { optional: true }), win);
+      files = pinnedOf(now, await mh.pin(paths, { optional: true }), win);
     } catch (e) { throw sshRefusal(e, runtimeOf(s)); }
     writeRemotePin(mp, s, hash, files); // (this computer's own write: its error is not the host's)
   };

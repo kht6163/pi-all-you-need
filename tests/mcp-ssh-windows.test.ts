@@ -192,7 +192,8 @@ describe("a Windows host's stdio server through the routes (a fake host side)", 
     const c = await r.create({ launch: { kind: "npm", package: "@x/srv", version: "1.2.3", args: [] } });
     expect([c.status, c.j.code ?? null]).toEqual([201, null]);
     const a = await r.approve(c.j.server.id);
-    expect([a.status, a.spec.stdio.resolved]).toEqual([200, { npx: W.cli, node: W.node }]); // (the node beside npx.cmd, as npx.cmd runs it)
+    // (Stage 10.5v, D522: the save's lookup, kept; not in the approval)
+    expect([a.status, a.spec.stdio.resolved, r.store.get(c.j.server.id)!.stdio!.resolved]).toEqual([200, {}, { npx: W.cli, node: W.node }]); // (the node beside npx.cmd, as npx.cmd runs it)
     expect(r.pinned(c.j.server.id).files.map((x: any) => x.path)).toEqual([W.node, W.cli]);
     expect(r.m.statusOf({ ...r.store.get(c.j.server.id)!, enabled: true }).config).toBe("ok"); // (turned on, without a start here)
   });
@@ -200,7 +201,8 @@ describe("a Windows host's stdio server through the routes (a fake host side)", 
   test("npm: npx.exe (Volta) as it is; npx.cmd without npm beside it, a node that is a batch file: 400 mcp_bad_command", async () => {
     const v = rig("volta", { npx: W.volta, node: W.node }, ALL);
     const c = await v.create({ launch: { kind: "npm", package: "p", version: "1.0.0", args: [] } });
-    expect((await v.approve(c.j.server.id)).spec.stdio.resolved).toEqual({ npx: W.volta, node: W.node });
+    await v.approve(c.j.server.id);
+    expect(v.store.get(c.j.server.id)!.stdio!.resolved).toEqual({ npx: W.volta, node: W.node });
     expect(v.pinned(c.j.server.id).files.map((x: any) => x.path)).toEqual([W.volta, W.node]);
     const lone = rig("lone", { npx: "C:\\shims\\npx.cmd", node: W.node }, ["C:\\shims\\npx.cmd", W.node]);
     const l = await lone.create({ launch: { kind: "npm", package: "p", version: "1.0.0", args: [] } });
@@ -229,7 +231,8 @@ describe("a Windows host's stdio server through the routes (a fake host side)", 
       expect([command, x.status, x.j.code]).toEqual([command, 400, "mcp_bad_command"]);
     }
     const py = await r.create({ launch: { kind: "pypi", package: "mcp-x", version: "0.4.0", with: [], args: [] } });
-    expect((await r.approve(py.j.server.id)).spec.stdio.resolved).toEqual({ uvx: W.uvx, uv: W.uv });
+    await r.approve(py.j.server.id);
+    expect(r.store.get(py.j.server.id)!.stdio!.resolved).toEqual({ uvx: W.uvx, uv: W.uv });
     const r2 = rig("uvx-cmd", { uvx: "C:\\py\\uvx.cmd" }, ["C:\\py\\uvx.cmd"]);
     const bad = await r2.create({ launch: { kind: "pypi", package: "mcp-x", version: "0.4.0", with: [], args: [] } });
     expect([bad.status, bad.j.code]).toEqual([400, "mcp_bad_command"]);

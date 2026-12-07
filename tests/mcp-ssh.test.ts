@@ -147,7 +147,7 @@ describe("a stdio MCP server of an SSH host", () => {
     for (const [name, line, logVar, tool] of kinds) {
       const sid = await create({ name, scope: "host", hostId, stdio: { line, env: [{ name: "FAKE_MCP", secret: false, value: FAKE_MCP }, { name: logVar, secret: false, value: logs[tool] }] } });
       const spec = (await c.get(`/api/mcp/${sid}/approve`)).j.spec;
-      expect(spec.stdio.resolved).toMatchObject(tool === "npx" ? { npx: join(rbin, "npx"), node: realpathSync(BUN) } : { uvx: join(rbin, "uvx") });
+      expect(spec.stdio.resolved).toEqual({}); // (Stage 10.5v, D522: found on the host at every start, not approved)
       await approveForTest(srv.base, sid);
       const t = await test1(sid);
       expect([name, t.status, t.j.ok]).toEqual([name, 200, true]);

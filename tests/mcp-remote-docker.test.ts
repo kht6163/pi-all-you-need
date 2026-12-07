@@ -152,8 +152,10 @@ describe("the pin: the docker CLI at the approval, the image at the install", ()
     expect(remoteImageOf(next, readInstall(mp, s.id))).toEqual({ ...image, seq: 2 });
     writeRemotePin(mp, next, "c".repeat(64), [f("/usr/bin/docker")], 5);
     expect(remoteImageOf(next, readInstall(mp, s.id))).toEqual({ ...image, seq: 2 });
-    // another tag, another docker, another host: none (and an approval of it drops it: the next install pulls)
-    const others = [{ ...next, stdio: { ...next.stdio!, launch: { ...DK, tag: "2" } } }, { ...next, stdio: { ...next.stdio!, resolved: { docker: "/usr/local/bin/docker" } } }, { ...next, remote: { hostId: "hother00001", dest: "x" } }] as McpServer[];
+    // (Stage 10.5v, D522) another docker found on the host (an update or move): the image kept
+    expect(remoteImageOf({ ...next, stdio: { ...next.stdio!, resolved: { docker: "/usr/local/bin/docker" } } } as McpServer, readInstall(mp, s.id))).toEqual({ ...image, seq: 2 });
+    // another tag, another host: none (and an approval of it drops it: the next install pulls)
+    const others = [{ ...next, stdio: { ...next.stdio!, launch: { ...DK, tag: "2" } } }, { ...next, remote: { hostId: "hother00001", dest: "x" } }] as McpServer[];
     for (const other of others) {
       expect(remoteImageOf(other, readInstall(mp, s.id))).toBeUndefined();
       writeRemotePin(mp, other, "d".repeat(64), [f("/usr/bin/docker")], 6);

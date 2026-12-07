@@ -42,6 +42,8 @@ import { registerTransport, type HostContext } from "./manager.ts";
 import { newNonce } from "./procs.ts";
 import { remoteImageOf, remoteLaunch, remoteMcpEnv, runtimeOf, sshRefusal } from "./remote-env.ts";
 import { remoteDockerEnv } from "./remote-docker.ts";
+import { pinNow, runtimesOnHost } from "./remote-runtimes.ts";
+import { dockerRef } from "./install.ts";
 import { containerName, scopeOk } from "../docker-names.ts";
 import { LineSplitter, LineTooLong, SEND_MAX, stderrLine } from "./stdio.ts";
 import { MCP_PROJECT_PLACEHOLDER, type McpServer } from "./types.ts";
@@ -102,7 +104,10 @@ export class SshStdioTransport implements Transport {
    */
   async open(): Promise<void> {
     const { s, h, mh } = this;
-    const server = s.server, st = server.stdio!;
+    let server = s.server;
+    const st = server.stdio!;
+    // (Stage 10.5v, D522) an npm / PyPI / docker server: its runtimes as the host has them now, their pin taken now
+    const runtimeKind = st.launch.kind !== "command";
     const stopped = () => { if (this.closing) throw refuse("mcp_spawn_failed", "the MCP server was stopped while it started"); };
     h.recheck();
     let info: Awaited<ReturnType<McpHost["info"]>>, prep: Awaited<ReturnType<McpHost["prep"]>>;
@@ -111,6 +116,7 @@ export class SshStdioTransport implements Transport {
     // (Stage 7.6h) a Windows host's environment by its rules (any spelling, PATH by ";", what its runtimes need), npm's
     // npx-cli.js run by node
     const win = info.platform?.os === "windows";
+    if (runtimeKind) { server = (await runtimesOnHost(mh, server)).server; stopped(); }
     const env = remoteMcpEnv({ server, secrets: s.secrets, login: info.env, nonce: s.nonce, prep, project: s.project, win });
     // (Stage 7.7e, D407) a docker server: the image its install pinned, the container named for this home and this run
     let box: { ref: string; name: string; tag: string; scope: string } | undefined;
@@ -121,7 +127,7 @@ export class SshStdioTransport implements Transport {
       // (the review) the scope of the host account's pidfiles: its sweep takes only its own runs' containers
       const scope = (prep as { scope?: unknown }).scope;
       if (!scopeOk(scope)) throw refuse("mcp_spawn_failed", "the SSH host's helper gave no scope for the container");
-      box = { ref: image.ref, name: containerName(tag, server.id, s.nonce), tag, scope };
+      box = { ref: dockerRef(st.launch, image.ref), name: containerName(tag, server.id, s.nonce), tag, scope };
     }
     const argv = remoteLaunch(server, s.project, win, box);
     // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
@@ -131,6 +137,8 @@ export class SshStdioTransport implements Transport {
     const rec = readInstall(h.mp, server.id);
     const files: any[] = rec?.remote === true && rec.seq === server.install.seq && rec.approval === server.approval?.hash && Array.isArray(rec.files) ? rec.files : [];
     if (!files.length) throw refuse("mcp_not_installed", "the program on the SSH host is not pinned: approve the server again");
+    // (Stage 10.5v, D522) the runtime files found now, never the approval's: the helper starts what was found
+    if (runtimeKind) { files.splice(0, files.length, ...(await pinNow(mh, server, win))); stopped(); }
     const pin = files.map((f) => ({ path: String(f.path), real: String(f.real), sha256: String(f.sha256), identity: String(f.identity) }));
     if (box) {
       // (Stage 7.7e) what runs that are gone left in the host's docker, by the pinned docker; its daemon's state
@@ -140,7 +148,7 @@ export class SshStdioTransport implements Transport {
       } catch (e) {
         stopped();
         const r = sshRefusal(e, "docker");
-        if (r.code === "mcp_pin_changed") h.notePin?.(true);
+        if (r.code === "mcp_pin_changed" && !runtimeKind) h.notePin?.(true);
         // (the docker file or its daemon: the run would fail the same way; anything else — a slow sweep, a busy host — is
         // the spawn's to say, the leftovers the next sweep's)
         if (r.code === "mcp_pin_changed" || r.code === "mcp_docker_unavailable") throw r;
@@ -161,13 +169,14 @@ export class SshStdioTransport implements Transport {
     } catch (e) {
       stopped();
       const r = sshRefusal(e, runtimeOf(server));
-      if (r.code === "mcp_pin_changed") h.notePin?.(true);
+      // (a runtime's file that changed between its pin now and the spawn: this start only, never the server's state)
+      if (r.code === "mcp_pin_changed" && !runtimeKind) h.notePin?.(true);
       throw r;
     }
     this.proc = proc;
     if (this.closing) { proc.kill(); stopped(); } // (closed while the spawn answered: the channel cut ends it)
     h.notePin?.(false);
-    if (proc.moved.length) {
+    if (proc.moved.length && !runtimeKind) {
       // the same bytes under a new identity (a copy, a touch): recorded, so the next start does not hash them again —
       // only into the record this start read (an approval meanwhile wrote a newer one: it stays)
       const now = readInstall(h.mp, server.id);

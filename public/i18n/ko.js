@@ -1887,7 +1887,7 @@
     "mcp.approve.remoteHttp": "이 주소는 {name}({dest})을(를) 거쳐 연결돼요. 주소의 localhost는 {name} 자신이에요. 주소 종류는 {name}에서 본 것이에요.",
     "mcp.approve.remoteNoLock": "잠금 없음: 패키지의 의존성은 처음 실행 때 {name}에서 받아요.",
     "mcp.approve.unpinned": "버전을 고정하지 않아요 — 켤 때마다 그때 최신이 돌아요. 새 버전도 다시 승인 없이 실행돼요.",
-    "mcp.approve.remoteDocker": "{name}의 docker({docker})로 컨테이너를 실행해요. 이 docker 프로그램 파일(sha256)이 지금 고정되고, 이미지는 [설치] 때 {name}에서 받아 digest로 고정해요.",
+    "mcp.approve.remoteDocker": "{name}의 docker로 컨테이너를 실행해요(켤 때마다 {name}에서 docker를 찾아요 — 업데이트해도 다시 승인하지 않아요). 이미지는 [설치] 때 {name}에서 받아요: @sha256으로 적은 이미지는 그 digest로, 태그로 적은 이미지는 [업데이트 확인] 때만 새로 받아요.",
     "mcp.ap.projectId": "프로젝트 id",
     "mcp.ap.seq": "설치 차례",
     "mcp.ap.l.kind": "종류",

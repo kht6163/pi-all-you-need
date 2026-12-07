@@ -100,7 +100,7 @@ export function specHash(s: McpServer, older = false): string {
   if (l.kind === "pypi") Object.assign(fields, { package: l.package, version: l.version, bin: l.bin ?? null, with: [...l.with], python: l.python ?? null, build: st.allowBuild });
   if (l.kind === "docker") Object.assign(fields, { image: l.image, tag: l.tag, digest: l.digest ?? null });
   // (Stage 10.5v, D522) no runtime realpath: an install outlives an update or move of node, npm, uv or docker
-  if (!older && !s.remote) delete fields.runtimes;
+  if (!older) delete fields.runtimes;
   return sha256hex(canonicalJson(fields));
 }
 /** (Stage 10.5v) Whether a record's specHash is this server's — now, or as an older piayn computed it (the runtimes' realpaths in it). */
