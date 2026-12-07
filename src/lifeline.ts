@@ -19,7 +19,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
-import { pidfileProc, psTable } from "./platform/proc.ts";
+import { PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psTable, readPidfile } from "./platform/proc.ts";
 import { mcpRunMarks, pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
 import { groupOk, treeOf } from "./ssh/remote-tree.ts";
 
@@ -101,14 +101,29 @@ export function writeSeen(file: string, seen: ReadonlyMap<number, string>, betwe
   if (!existsSync(file)) rmSync(`${file}${SEEN}`, { force: true });
 }
 
-/** A look: what is below each pidfile's process now, remembered in <pidfile>.seen. */
-type Tracked = { pid: number; start: string; seen: Map<number, string> };
+/**
+ * A look: what is below each pidfile's process now, remembered in <pidfile>.seen; `leads`: the last look found the
+ * pidfile's process itself (its start).
+ */
+type Tracked = { pid: number; start: string; seen: Map<number, string>; leads: boolean };
+/**
+ * (Stage 10.5u) How old what the lifeline knows may be to be held (SIGSTOPped) before any table when its server dies: a
+ * PID is not given to another process within 5 s (src/platform/proc.ts samePidfile's premise) — and the first table then
+ * continues what is not ours after all.
+ */
+const HOLD_MS = PIDFILE_BEFORE_MS;
+/** A pidfile's group (its second token when there is one; every leader here was spawned detached: its PID). */
+function pidfileGroup(file: string, pid: number): number | undefined {
+  try { const t = readFileSync(file, "utf8").trim().split(/\s+/)[1]; return t === undefined || Number(t) === pid ? pid : undefined; } catch { return undefined; }
+}
 /** How many processes a pidfile's memory keeps. */
 const SEEN_MAX = 512;
 
 function lifeline(pgids: string, dir: string): void {
   const tracked = new Map<string, Tracked>();
   let lastNew = 0, lastLook = 0, done = false;
+  // (Stage 10.5u, monotonic) when the last look read its table
+  let lookAt = -Infinity;
   const note = (line: string) => {
     try {
       const f = join(dir, "log");
@@ -119,17 +134,20 @@ function lifeline(pgids: string, dir: string): void {
   };
   const look = (files: string[]) => {
     lastLook = Date.now();
+    const at = performance.now();
     const r = psTable();
     if (!("table" in r)) return;
     const table = r.table;
+    lookAt = at;
     for (const f of files) {
       let t = tracked.get(f);
       if (!t) {
         const p = pidfileProc(f, table);
         if (!p) continue;
-        t = { pid: p.pid, start: p.state === "same" ? p.row.start : "", seen: readSeen(f) };
+        t = { pid: p.pid, start: p.state === "same" ? p.row.start : "", seen: readSeen(f), leads: false };
         tracked.set(f, t);
       }
+      t.leads = t.start !== "" && table.get(t.pid)?.start === t.start;
       let changed = false;
       for (const [pid, s] of t.seen) if (table.get(pid)?.start !== s) { t.seen.delete(pid); changed = true; }
       const found = treeOf(table, new Map([[t.pid, t.start], ...t.seen]), groupOk(table, t.pid, t.start || undefined) ? t.pid : undefined);
@@ -148,12 +166,42 @@ function lifeline(pgids: string, dir: string): void {
     if (files.length && now - lastLook >= (now - lastNew < 10_000 ? 1000 : 5000)) look(files);
     setTimeout(tick, 1000);
   };
+  /**
+   * (Stage 10.5u) What is held the moment the server's pipe ends, before any table: each pidfile written at most HOLD_MS
+   * ago (its process, a leader: confirmed by the table's pidfile check, and its group), and what the last
+   * look — at most HOLD_MS ago — found (a pidfile's process by its start, its group, what was below it). Stopped, nothing
+   * of it forks any more: the first table of the reap shows all below it, and what is still itself is killed right
+   * after that table, not after the looks that follow (src/ssh/remote-tree.ts TreeEnd's held). Never this process or
+   * its parent.
+   */
+  const hold = (): { pids: Map<number, string | undefined>; groups: number[] } => {
+    const now = performance.now(), pids = new Map<number, string | undefined>(), groups = new Set<number>();
+    const ok = (pid: number) => Number.isSafeInteger(pid) && pid > 1 && pid !== process.pid && pid !== process.ppid;
+    for (const f of pidfiles(pgids)) {
+      const t = now - lookAt <= HOLD_MS ? tracked.get(f) : undefined;
+      const p = readPidfile(f), age = p ? Date.now() - p.mtimeMs : Infinity;
+      if (p && age >= -PIDFILE_AFTER_MS && age <= HOLD_MS && ok(p.pid)) { pids.set(p.pid, undefined); const g = pidfileGroup(f, p.pid); if (g !== undefined) groups.add(g); }
+      if (!t) continue;
+      for (const [pid, s] of t.seen) if (ok(pid)) pids.set(pid, s);
+      if (t.leads && ok(t.pid)) { pids.set(t.pid, t.start); const g = pidfileGroup(f, t.pid); if (g !== undefined) groups.add(g); }
+    }
+    return { pids, groups: [...groups] };
+  };
   const end = (why: string) => {
     if (done) return;
     done = true;
     if (why !== "bye") {
+      // (Stage 10.5u) what it knew, stopped at once: killed after the reap's first table (TreeEnd's held), continued when
+      // that table says it is not ours or ps could not be used
+      const held = hold();
+      for (const g of held.groups) { try { process.kill(-g, "SIGSTOP"); } catch {} }
+      for (const pid of held.pids.keys()) { try { process.kill(pid, "SIGSTOP"); } catch {} }
       const marks = process.env[NO_MARKS] !== "1";
-      const r = reapAll(pgids, marks ? { nonces: readNonces(dir), marks: mcpRunMarks(mcpRunsOf(dir)) } : {});
+      const r = reapAll(pgids, { ...(marks ? { nonces: readNonces(dir), marks: mcpRunMarks(mcpRunsOf(dir)) } : {}), held });
+      if (r.kept) {
+        for (const g of held.groups) { try { process.kill(-g, "SIGCONT"); } catch {} }
+        for (const pid of held.pids.keys()) { try { process.kill(pid, "SIGCONT"); } catch {} }
+      }
       note(`${why}: reaped ${r.killed.length} process(es) ${JSON.stringify(r.killed)}, pruned ${r.pruned} pidfile(s)${r.kept ? `; ${r.kept}` : ""}`);
     }
     process.exit(0);

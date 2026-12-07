@@ -104,6 +104,40 @@ export function hostTree(o: PsOpts & { mark?: string } = {}): TreeOs {
     },
   };
 }
+/** ps' table with each process' environment after its arguments: Linux procps `e`, macOS `-E`. */
+const bothArgs = (os: Os | undefined) =>
+  os === "darwin" ? ["-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,uid=,lstart=,command="] : ["-A", "-ww", "-o", "pid=,ppid=,pgid=,uid=,lstart=,args=", "e"];
+const BOTH_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})(?:\s(.*))?$/;
+/**
+ * (Stage 10.5u) psTable and hostTree's marked() for every one of `marks` from ONE ps — the environment table with the
+ * table's columns (a reap's look took the two one after the other: 4 ps of 25-35 ms idle, 150-350 ms under load, before
+ * a server's lifeline killed anything). The table is the same as psTable's (lstart is the fixed 24 characters of the C
+ * locale's %c: a line that does not read so makes it a partial table, `{ why }`); marked: this uid's PIDs whose
+ * environment has one of the marks as a word of its own (parsePsMarked's rule), never this process.
+ */
+export function psTableMarked(marks: readonly { mark: string; nonce: string }[], o?: PsOpts): { table: ProcTable; marked: number[] } | { why: string } {
+  const r = ps(bothArgs(o?.os ?? hostOs()), o, 64 * 1024 * 1024);
+  if ("why" in r) return r;
+  const uid = process.getuid?.();
+  const entries = new Set(marks.filter((m) => /^[0-9a-f]{32}$/.test(m.nonce) && /^[A-Z_][A-Z0-9_]*$/.test(m.mark)).map((m) => `${m.mark}=${m.nonce}`));
+  const table: ProcTable = new Map(), marked: number[] = [];
+  let lines = 0;
+  for (const line of r.out.split("\n")) {
+    if (!line.trim()) continue;
+    lines++;
+    const m = BOTH_LINE.exec(line);
+    if (!m) continue;
+    const pid = Number(m[1]), row: ProcRow = { ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), start: m[5]! };
+    table.set(pid, row);
+    if (uid !== undefined && row.uid === uid && pid !== process.pid && entries.size && (m[6] ?? "").split(/\s+/).some((w) => entries.has(w))) marked.push(pid);
+  }
+  if (!table.size) return { why: "ps printed no process" };
+  if (lines !== table.size) return { why: `ps printed ${lines - table.size} line(s) it could not read (a partial table)` };
+  const caller = o?.caller ?? (o?.run ? undefined : process.pid);
+  if (caller !== undefined && !table.has(caller)) return { why: `ps printed a partial table (pid ${caller}, which ran it, is not in it)` };
+  return { table, marked };
+}
+
 /**
  * Ends every process of this uid whose environment carries `mark`=<nonce> and what is below it (endTree: stopped first,
  * then killed while still itself). looked false: the table could not be read.

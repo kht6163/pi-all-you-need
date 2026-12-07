@@ -22,8 +22,8 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { psBin } from "./platform/index.ts";
-import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, readPidfile, reapKeptLine, RUN_MARK, type ProcRow, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
-import { endTree, parsePsTable, type TreeGroup } from "./ssh/remote-tree.ts";
+import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, psTableMarked, readPidfile, reapKeptLine, RUN_MARK, type ProcRow, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
+import { endTree, parsePsTable, type TreeEnd, type TreeGroup } from "./ssh/remote-tree.ts";
 
 export { groupHasMembers };
 
@@ -159,6 +159,8 @@ export type ReapOptions = PsOpts & {
    * before their processes could be in it (the prune reads it without blocking, the file list first).
    */
   writtenBefore?: number;
+  /** (Stage 10.5u) what the caller stopped before the table (the lifeline's, src/ssh/remote-tree.ts TreeEnd's held) */
+  held?: TreeEnd["held"];
   /** tests: the tree (its table, its marked processes), the signal sender, this process */
   tree?: TreeOs; signal?: (pid: number, sig: NodeJS.Signals) => void; self?: number;
 };
@@ -195,22 +197,30 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
   const marks = o.onlyDead ? [] : (o.marks ?? []).filter((m) => NONCE.test(m.nonce) && /^[A-Z_][A-Z0-9_]*$/.test(m.mark));
   if (!files.length && !nonces.length && !marks.length) return { killed: [], pruned: 0 };
   let table: ProcTable | undefined, why = "the table could not be read";
+  const all: Mark[] = [...nonces.map((nonce) => ({ mark: RUN_MARK, nonce })), ...marks];
+  // (Stage 10.5u) with markers to sweep, each look is ONE ps for the table and the markers (psTableMarked)
+  let both = !o.tree && all.length > 0, markedLast: number[] | undefined;
   if (o.tree) table = o.tree.table();
-  else { const r = psTable(o); if ("table" in r) table = r.table; else why = r.why; }
+  else {
+    const c = both ? psTableMarked(all, o) : undefined;
+    if (c && "table" in c) { table = c.table; markedLast = c.marked; }
+    else { both = false; const r = psTable(o); if ("table" in r) table = r.table; else why = r.why; }
+  }
   if (!table) return { killed: [], pruned: 0, kept: reapKeptLine(why, files.length) };
-  const tree = o.tree ?? hostTree(o);
+  const tree: TreeOs = both
+    ? { table: () => { const c = psTableMarked(all, o); if ("table" in c) { markedLast = c.marked; return c.table; } markedLast = []; return undefined; }, marked: () => markedLast ?? [] }
+    : o.tree ?? hostTree(o);
   const killed = new Set<number>();
   const send = o.signal ?? ((pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig); } catch {} });
   const signal = (pid: number, sig: NodeJS.Signals) => { if (sig === "SIGKILL" && pid > 0) killed.add(pid); send(pid, sig); };
   // (Stage 10.5k) every pidfile's group, leader and memory and every marker in ONE endTree, its first look the table
   // read above: an end per pidfile and per marker looked 3-4 times each, and the processes of the last end were killed
   // only after all of them — a lifeline's reap of a killed server took 15 ps (~25 ms each idle, 70-110 ms under load:
-  // over a second); now 6.
+  // over a second); now 4 (Stage 10.5u: 2, each look one ps for the table and the markers).
   const groups: TreeGroup[] = [], seenAll = new Map<number, string>(), done: string[] = [];
   // (Stage 10.5t) the marked processes, read before the end only when a gone leader's group needs them — then given to
-  // the end's first marker look (no ps more than before)
-  const all: Mark[] = [...nonces.map((nonce) => ({ mark: RUN_MARK, nonce })), ...marks];
-  const marking = all.length ? markedTree(tree, all, o) : undefined;
+  // the end's first marker look (no ps more than before; Stage 10.5u: one ps for both, the marked of the table above)
+  const marking = all.length ? (both ? tree : markedTree(tree, all, o)) : undefined;
   let markedFirst: number[] | undefined;
   const markedNow = () => (marking ? (markedFirst ??= marking.marked("*")) : []);
   const boot = bootOf(table);
@@ -240,7 +250,7 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
   }
   // (Stage 10.5e) every marker in the same end: one ps environment table a look for all of them (a sweep per marker read
   // that table, the biggest, again and again)
-  if (groups.length || all.length) {
+  if (groups.length || all.length || o.held) {
     const marked = marking ?? markedTree(tree, all, o);
     let first: ProcTable | undefined = table;
     const once: TreeOs = {
@@ -248,7 +258,7 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
       marked: (n) => { if (markedFirst) { const m = markedFirst; markedFirst = undefined; return m; } return marked.marked(n); },
     };
     const [g, ...more] = groups;
-    endTree(once, { ...g, groups: more, seen: seenAll, ...(all.length ? { nonce: "*" } : {}), signal, ...(o.self ? { self: o.self } : {}) });
+    endTree(once, { ...g, groups: more, seen: seenAll, ...(all.length ? { nonce: "*" } : {}), ...(o.held ? { held: o.held } : {}), signal, ...(o.self ? { self: o.self } : {}) });
   }
   for (const file of done) drop(file);
   return { killed: [...killed], pruned: done.length };

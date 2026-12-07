@@ -85,10 +85,18 @@ describe("a server that dies (1, 3: its lifeline)", () => {
     await poll("another lifeline", () => { const p = lifelinePid(home); return p !== first && alive(p) ? p : undefined; }, { ms: 5000 });
     await waitLog(srv, `lifeline ${first} ended`);
     const all = await leaveFour(s.c, s.sid, 1);
+    const pid = new Map(all.map((m) => [m, pidsOf(m)[0]!]));
     process.kill(srv.pid, "SIGKILL");
     const at = Date.now();
-    let rest: string[] = all;
-    await poll("nothing left", () => (rest = left(all)).length === 0, { ms: 1000, every: 20, last: () => rest });
+    let rest: string[] = all, psAt = 0;
+    // (Stage 10.5u) a signal 0 a look, ps only when one still answers (a killed orphan is a zombie until its new parent
+    // reaps it) and at most every 200 ms: a ps every 20 ms took the one core of a loaded run from the lifeline's reap
+    const gone = () => {
+      const up = all.filter((m) => alive(pid.get(m)!));
+      if (up.length && Date.now() - psAt >= 200) { psAt = Date.now(); rest = left(up); } else rest = up;
+      return rest.length === 0;
+    };
+    await poll("nothing left", gone, { ms: 1000, every: 20, last: () => rest });
     expect(Date.now() - at).toBeLessThan(1500);
     srv = undefined;
   }, 60_000);
@@ -218,6 +226,37 @@ describe("the reaper (4, 5)", () => {
     expect(steps.findIndex((s) => s.startsWith("kill"))).toBeGreaterThan(lastLook);
     expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 601, 650, 700, 710], 3]);
     expect(steps.filter((s) => /^kill -/.test(s)).sort()).toEqual(["kill -300", "kill -600", "kill -700"]);
+  });
+
+  // (Stage 10.5u) a lifeline's reap under load: 4 ps (table, environment, table, environment) of 150-450 ms each on a
+  // loaded core came before its first SIGKILL. Now one ps a look reads both, and what the lifeline held (stopped) the
+  // moment its server died is killed right after the first — only while that table says it is ours
+  test("1: one ps a look for the table and the markers; what was held is killed after the first, what is not ours continued", () => {
+    const root = join(tmp, "held"), dir = join(root, "host", "p1");
+    const N = "c".repeat(32), uid = process.getuid!();
+    const rows: [number, number, number, number, string, string][] = [
+      [1, 0, 1, 0, lstart(T0 - 86_400_000), "/sbin/init"],
+      [900, 1, 900, uid, lstart(T0 - 50_000), "bun lifeline.js"],
+      [300, 1, 300, uid, lstart(T0), "bash entry-host.sh"], // a shell, alive (held: its pidfile)
+      [301, 300, 301, uid, lstart(T0 + 1000), "timeout 600 sleep 1"], // below it, left its group: found by the first table
+      [700, 1, 700, uid, lstart(T0), "bash entry-host.sh"], // another, held by its start
+      [650, 1, 650, uid, lstart(T0 + 800), `sleep 2 PIAYN_RUN=${N}`], // a marker only: found by the first table
+      [999, 1, 999, uid, lstart(T0 + 3000), "vim"], // held by a start it no longer has: someone else's now
+      [555, 1, 555, uid, lstart(T0 - 40_000), "another group"],
+    ];
+    pidfile(dir, 300, T0 + 200);
+    pidfile(dir, 700, T0 + 200);
+    const out = rows.map(([p, pp, g, u, s, a]) => `${String(p).padStart(7)} ${String(pp).padStart(7)} ${String(g).padStart(7)} ${String(u).padStart(5)} ${s} ${a}`).join("\n") + "\n";
+    const steps: string[] = [];
+    const run = (_f: string, a: string[]) => { steps.push(a.includes("e") && a.join(" ").includes("lstart") ? "ps both" : `ps ${a.join(" ")}`); return { status: 0, stdout: out }; };
+    const held = { pids: new Map<number, string | undefined>([[300, undefined], [700, lstart(T0)], [999, lstart(T0 + 1)]]), groups: [300, 700, 555] };
+    const r = reapAll(root, { run, ps: "/bin/ps", os: "linux", self: 900, nonces: [N], held, signal: (pid, sig) => steps.push(`${sig} ${pid}`) });
+    expect(steps.filter((s) => s.startsWith("ps"))).toEqual(["ps both", "ps both"]);
+    const second = steps.lastIndexOf("ps both");
+    for (const k of ["SIGKILL 300", "SIGKILL 700", "SIGKILL -300", "SIGKILL -700"]) expect(steps.indexOf(k)).toBeLessThan(second);
+    for (const k of ["SIGKILL 301", "SIGKILL 650"]) expect(steps.indexOf(k)).toBeGreaterThan(second); // (found by a table: after the next)
+    expect(steps.filter((s) => / (999|-555)$/.test(s))).toEqual(["SIGCONT -555", "SIGCONT 999"]);
+    expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 650, 700], 2]);
   });
 });
 

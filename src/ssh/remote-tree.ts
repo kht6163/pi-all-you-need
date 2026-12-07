@@ -200,6 +200,14 @@ export type TreeEnd = TreeGroup & {
    */
   groups?: readonly TreeGroup[];
   seen?: ReadonlyMap<number, string>; nonce?: string;
+  /**
+   * (Stage 10.5u) What the caller SIGSTOPped before the first look (the lifeline the moment its server's pipe ended: the
+   * processes and groups it knew — src/lifeline.ts): PID -> its start (undefined: a leader, confirmed when it is one of
+   * the leaders here, by its start in the table), and groups. Stopped before the first look, they cannot have forked
+   * since: that look shows all that is below them, so each still itself is killed right after it (the rest after the
+   * look that finds nothing new) — one that is not (its start, or a group not ours by that look) is continued.
+   */
+  held?: { pids: ReadonlyMap<number, string | undefined>; groups: readonly number[] };
   /** tests: this process (default process.pid), the signal sender (default process.kill; a negative PID is a group) */
   self?: number; signal?: (pid: number, sig: NodeJS.Signals) => void; passes?: number;
 };
@@ -244,11 +252,24 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
   let last: ProcTable | undefined;
   let groups: number[] = [];
   let settled = false;
+  // (what was killed after the first look: a zombie a later table may still show is not stopped again)
+  const held = new Map<number, string>(), heldGroups: number[] = [], gone = new Set<number>();
   try {
     let table: ProcTable | undefined = yield TABLE;
     if (table) last = table;
     groups = [...new Set(ends.filter((e) => e.pgid !== undefined && (table ? groupOk(table, e.pgid, e.leader?.start ?? e.groupStart, self) : e.leader !== undefined && e.pgid > 1 && e.pgid !== self)).map((e) => e.pgid!))];
     for (const g of groups) sig(-g, "SIGSTOP");
+    // (Stage 10.5u) what was held: kept stopped while this look says it is ours, continued else (no table: continued —
+    // nothing is killed on a guess)
+    if (o.held) {
+      const lead = new Map(leaders), no = table ? guarded(table, self) : undefined;
+      for (const g of o.held.groups) if (groups.includes(g) && table) heldGroups.push(g); else sig(-g, "SIGCONT");
+      for (const [pid, s] of o.held.pids) {
+        const want = s ?? lead.get(pid), r = table?.get(pid);
+        if (r && want !== undefined && r.start === want && !no!.has(pid)) { held.set(pid, want); stopped.set(pid, want); }
+        else if (r || !table) sig(pid, "SIGCONT");
+      }
+    }
     // (Stage 10.5k: each look is a ps of 25 ms idle and 100+ under load, and the kills wait for all of them) the second
     // nonce look is read against the same table as the look that found the tree no longer growing, and a last look
     // that stopped nothing is the table the kills check against — both had a look of their own before
@@ -257,7 +278,7 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
       last = table;
       const roots = new Map<number, string>([...leaders, ...(o.seen ?? []), ...stopped]);
       const found = treeOf(table, roots, groups, self);
-      const stop = () => { let n = 0; for (const [pid, start] of found) if (!stopped.has(pid)) { sig(pid, "SIGSTOP"); stopped.set(pid, start); n++; } return n; };
+      const stop = () => { let n = 0; for (const [pid, start] of found) if (!stopped.has(pid) && !gone.has(pid)) { sig(pid, "SIGSTOP"); stopped.set(pid, start); n++; } return n; };
       let fresh = pass === 0 ? 0 : stop();
       if (o.nonce && sweeps < 2 && (pass === 0 || fresh === 0)) {
         sweeps++;
@@ -265,6 +286,11 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
         for (const pid of (yield o.nonce) as number[]) { const r = table.get(pid); if (r && !no.has(pid) && !found.has(pid)) found.set(pid, r.start); }
       }
       fresh += stop();
+      // (Stage 10.5u) held since before this look: everything below them is stopped now — killed at once
+      if (pass === 0 && (held.size || heldGroups.length)) {
+        for (const [pid] of [...held].reverse()) { stopped.delete(pid); gone.add(pid); sig(pid, "SIGKILL"); }
+        for (const g of heldGroups) { sig(-g, "SIGKILL"); groups.splice(groups.indexOf(g), 1); }
+      }
       if (fresh === 0 && !(o.nonce && sweeps < 2)) { settled = true; break; }
     }
   } catch { /* a look that failed: what was stopped is killed all the same */ }
@@ -278,7 +304,7 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
     if (!now || r?.start === start) { sig(pid, "SIGKILL"); killed++; } else if (r) sig(pid, "SIGCONT");
   }
   for (const g of groups.reverse()) sig(-g, "SIGKILL");
-  return { killed, looked: last !== undefined };
+  return { killed: killed + gone.size, looked: last !== undefined };
 }
 
 /** What trackTree gives back: stop() ends its looks; `seen` is what it saw below the root (PID -> start). */
