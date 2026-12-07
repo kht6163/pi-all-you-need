@@ -136,8 +136,14 @@ const lower = (v: unknown): string => (typeof v === "string" && v.length <= 64 ?
  * (Stage 10.4p, D503) The other spellings are those @router-for-me/pi-cliproxyapi-provider 1.5.1 lib.ts toPiModel reads; the
  * first one present wins. A model with supports_decisions: true answers the decisions API only (upstream registers it as a
  * classifier; piayn uses none, codemode.ts models: false): it is left out (`decisions` counts them), not offered as a chat model.
+ * (Stage 10.4r, D506) A pure Codex model - owned by "openai" and the rich list names service tiers for it (CPA lists
+ * `service_tiers: []` for every model it does not send to Codex itself, internal/client/codex/models/models.go; an
+ * approximation) - is marked `codex: true` and goes out as openai-responses (<base>/v1/responses) unless
+ * keep.responses is false (Settings > Providers' "Send GPT through Responses", on by default); its
+ * supports_reasoning_effort_updates: true becomes compat.supportsMidConvoEffort (configuration_update items; an older
+ * proxy that does not say so keeps the effort in reasoning.effort).
  */
-export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: string, keep: { headers?: Record<string, string> } = {}) {
+export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: string, keep: { headers?: Record<string, string>; responses?: boolean } = {}) {
   const richBySlug = new Map<string, any>();
   for (const r of Array.isArray(rich?.models) ? rich.models.slice(0, MAX_MODELS) : []) {
     const slug = typeof r?.slug === "string" ? r.slug : r?.id;
@@ -156,6 +162,7 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
     if (r?.supports_decisions === true) { decisions++; continue; }
     if (r) enriched++;
     const anthropic = ownedBy === "anthropic" || id.startsWith("claude");
+    const codex = !anthropic && ownedBy === "openai" && Array.isArray(r?.service_tiers) && r.service_tiers.length > 0;
     const label = [r?.display_name, r?.name].find((x) => typeof x === "string" && x.trim() && x.length <= 200);
     const name = label ? label.trim() : id;
     const contextWindow = posInt(r?.context_window, 10_000_000) ?? posInt(r?.max_context_window, 10_000_000) ?? 128000;
@@ -166,7 +173,7 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
     const reasoning = efforts.size > 0;
     const out: any = {
       id, name,
-      api: anthropic ? "anthropic-messages" : "openai-completions",
+      api: anthropic ? "anthropic-messages" : codex && keep.responses !== false ? "openai-responses" : "openai-completions",
       baseUrl: anthropic ? base : `${base}/v1`,
       reasoning,
       input: mods.includes("image") ? ["text", "image"] : ["text"],
@@ -184,6 +191,10 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
       const def = lower(r?.default_reasoning_level);
       if (typeof def === "string" && efforts.has(def) && ([...THINK_LEVELS, "xhigh", "max"] as string[]).includes(def)) out.defaultThinking = def;
       if (anthropic) out.compat = { forceAdaptiveThinking: true };
+    }
+    if (codex) {
+      out.codex = true;
+      if (r.supports_reasoning_effort_updates === true) out.compat = { ...(out.compat ?? {}), supportsMidConvoEffort: true };
     }
     if (lower(r?.visibility) === "hide") out.hidden = true;
     if (isToolMode(r?.tool_mode)) out.toolMode = r.tool_mode;
@@ -205,7 +216,8 @@ export type DefaultModel = { provider: string; modelId: string; thinkingLevel?: 
 // favorites: the starred models of every model menu (Stage 2.5s), "provider/modelId" keys; only a non-empty list is stored.
 // subagentModels: the models subagents and team members may run on besides their session's own (Stage 3.4r, D111),
 // "provider/modelId" keys; only a non-empty list is stored.
-type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode; autoTitles?: true; favorites?: string[]; subagentModels?: string[] };
+// gptResponses: Settings > Providers' "Send GPT through Responses" (Stage 10.4r, D506); only `false` is stored (absent = on).
+type Settings = { v: 1; baseUrl?: string; model: string | null; defaultModel?: DefaultModel; fetchedAt?: number; modelCount?: number; metadata?: "rich" | "basic"; codeMode?: CodeMode; autoTitles?: true; favorites?: string[]; subagentModels?: string[]; gptResponses?: false };
 export type ModelRef = { provider: string; modelId: string };
 export type ModelSource = "flag" | "env" | "saved" | "default";
 type Registry = { setProvider(p: any): void; deleteProvider(id: string): void; getModel(provider: string, id: string): any; getProvider?(id: string): any };
@@ -327,6 +339,7 @@ export class ProviderStore {
         ...(s?.autoTitles === true ? { autoTitles: true as const } : {}),
         ...(favorites.length ? { favorites } : {}),
         ...(subagentModels.length ? { subagentModels } : {}),
+        ...(s?.gptResponses === false ? { gptResponses: false as const } : {}),
       };
     } catch { return { v: 1, model: null }; }
   }
@@ -486,7 +499,7 @@ export class ProviderStore {
       const cat = await fetchCatalog(base, key);
       registerSecret(key, "provider API key");
       // provider-level headers of the current file (env references or harmless literals) stay, for the same address only
-      const mapped = mapCatalog(cat.plain, cat.rich, base, keyRef, { headers: this.currentBase() === base ? this.raw?.headers : undefined });
+      const mapped = mapCatalog(cat.plain, cat.rich, base, keyRef, { headers: this.currentBase() === base ? this.raw?.headers : undefined, responses: this.responses() });
       // what this fetch changed, against the list in use (none before: no counts); for the page's "2 added, 1 removed"
       const changes = listChanges(this.raw?.models.map((m) => m.id), mapped.json.providers[PROVIDER_ID].models.map((m: { id: string }) => m.id));
       try {
@@ -619,6 +632,42 @@ export class ProviderStore {
     return this.codeMode();
   }
 
+  /** Settings > Providers' "Send GPT through Responses" (Stage 10.4r, D506): on unless turned off. */
+  responses(): boolean { return this.settings.gptResponses !== false; }
+  /**
+   * The switch (POST /api/provider/responses {on}): stored, and a generated models.json's pure Codex models (`codex`)
+   * get openai-responses (on) or openai-completions (off) in place, the registry swapped (the next request of a running
+   * session goes the new way; what was answered the other way is replayed without its thinking, pi-ai
+   * transform-messages). A hand-written models.json is left as it is (its `api` is the owner's). Errors: bad_responses
+   * 400, managed_externally 409, busy 409, fs 500.
+   */
+  setResponses(on: unknown): boolean {
+    if (typeof on !== "boolean") throw new ProviderError("bad_responses", 400, "on must be true or false");
+    this.guard();
+    const { gptResponses: _old, ...rest } = this.readSettings();
+    this.settings = { ...rest, ...(on ? {} : { gptResponses: false as const }) };
+    let n = 0;
+    try {
+      this.writeSettings();
+      const f = this.opts.modelsJson;
+      const file = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : undefined;
+      const p = file?.providers?.[PROVIDER_ID];
+      if (p?.piaynGenerated && Array.isArray(p.models)) {
+        const api = on ? "openai-responses" : "openai-completions";
+        for (const m of p.models) if (m?.codex === true && m.api !== api) { m.api = api; n++; }
+        if (n) writeFileAtomic(f, `${JSON.stringify(file, null, 2)}\n`);
+      }
+    } catch (e: any) {
+      this.opts.log(`provider responses switch failed: ${maskAll(String(e?.message ?? e))}`);
+      throw new ProviderError("fs", 500, "could not save the settings (see the server log)");
+    }
+    if (n) this.load();
+    this.opts.log(`GPT through Responses: ${on ? "on" : "off"} (${this.codexCount()} model${this.codexCount() === 1 ? "" : "s"})`);
+    return this.responses();
+  }
+  /** The pure Codex models of the list in use (the ones the switch turns over). */
+  private codexCount(): number { return (this.raw?.models ?? []).filter((m) => m.codex === true).length; }
+
   /** Model-written session titles (Stage 2.5r): the saved setting, off unless turned on. */
   autoTitles(): boolean { return this.settings.autoTitles === true; }
   /** Settings -> Models' session titles (POST /api/settings/titles {on}). Errors: bad_auto_titles 400, fs 500. */
@@ -723,9 +772,13 @@ export class ProviderStore {
         id: String(m.id), name: typeof m.name === "string" ? m.name : String(m.id), ownedBy: typeof m.ownedBy === "string" ? m.ownedBy : "",
         api: m.api ?? raw!.api, reasoning: m.reasoning === true, vision: Array.isArray(m.input) && m.input.includes("image"),
         contextWindow: Number(m.contextWindow) || 0, hidden: m.hidden === true, ...(isToolMode(m.toolMode) ? { toolMode: m.toolMode } : {}),
+        ...(m.codex === true ? { codex: true } : {}),
       })),
       managedExternally: this.opts.managedExternally,
       busy: this.busy,
+      // (Stage 10.4r, D506) Settings > Providers' "Send GPT through Responses" and the models it turns over
+      responses: this.responses(),
+      codexCount: this.codexCount(),
     };
   }
 }

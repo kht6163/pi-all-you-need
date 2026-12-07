@@ -138,12 +138,15 @@ export function registerProviderRoutes({ route, json, log, codedError, agent, di
       throw e;
     };
     if (sub === "" && req.method === "GET") return json(200, status());
-    if (req.method !== "POST" || !["", "/refresh", "/model"].includes(sub)) return json(sub === "" || sub === "/refresh" || sub === "/model" ? 405 : 404, { error: sub === "" || sub === "/refresh" || sub === "/model" ? "method not allowed" : "not found" });
+    // /responses (Stage 10.4r, D506): Settings > Providers' "Send GPT through Responses" {on}
+    const SUBS = ["", "/refresh", "/model", "/responses"];
+    if (req.method !== "POST" || !SUBS.includes(sub)) return json(SUBS.includes(sub) ? 405 : 404, { error: SUBS.includes(sub) ? "method not allowed" : "not found" });
     const { body, error } = await smallJson(sub === "" ? 4096 : 1024);
     if (error) return error;
     try {
       if (sub === "") { const r = await provider.save({ baseUrl: body?.baseUrl, apiKey: body?.apiKey }); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
       if (sub === "/refresh") { const r = await provider.refresh(); directory.invalidate(); return json(200, { ok: true, ...status(), ...r }); }
+      if (sub === "/responses") { provider.setResponses(body?.on); directory.invalidate(); return json(200, { ok: true, ...status() }); }
       if (!body || !("model" in body)) return json(400, { error: "model is required", code: "unknown_model" });
       const r = await provider.setModel(body.model);
       return json(200, { ok: true, model: provider.modelRef()?.modelId ?? null, ...r });

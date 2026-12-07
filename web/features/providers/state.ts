@@ -36,6 +36,9 @@ export type PvState = {
   /** a save or refresh (and the button that runs it) */
   busy: "" | "save" | "refresh";
   modelBusy: boolean;
+  /** (Stage 10.4r, D506) "Send GPT through Responses" being saved, and its message line */
+  respBusy?: boolean;
+  respMsg?: { text: string; kind: string } | null;
   /** the field the keyboard should go to after a save or refresh (an id, or "model") */
   refocus: string | null;
   /** the address typed (not yet saved); null: the server's */

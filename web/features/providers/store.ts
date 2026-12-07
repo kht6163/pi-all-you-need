@@ -109,6 +109,24 @@ export async function chooseModel(id: string): Promise<void> {
   }
 }
 
+/**
+ * (Stage 10.4r, D506) "Send GPT through Responses" switched: the pure Codex models of a generated list go out as
+ * openai-responses (on) or openai-completions (off) from the next request; the card shows the server's answer.
+ */
+export async function setResponses(on: boolean): Promise<void> {
+  if (get().respBusy || get().busy) return;
+  const p0 = get().provider;
+  set({ respBusy: true, respMsg: null, provider: p0 ? { ...p0, responses: on } : p0 });
+  try {
+    const res: any = await api("/api/provider/responses", { method: "POST", body: JSON.stringify({ on }) });
+    set({ provider: res, respBusy: false, respMsg: { text: t(res.responses ? "pv.responsesOn" : "pv.responsesOff", { count: Number(res.codexCount) || 0 }), kind: "ok" } });
+    page.modelsStale();
+  } catch (err) {
+    const p = get().provider;
+    set({ respBusy: false, provider: p ? { ...p, responses: !on } : p, respMsg: { text: pvErrText(err as ApiError), kind: "error" } });
+  }
+}
+
 // -- the built-in providers
 export async function checkAll(): Promise<void> {
   if (get().checking) return;

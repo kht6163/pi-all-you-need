@@ -138,6 +138,38 @@ describe("masking levels (execution vs display)", () => {
     expect(b.content[0].thinking).not.toContain("thinking-known-secret");
     expect(b.content[0].thinkingSignature).toBeUndefined();
   });
+  // (Stage 10.4r, D506, design 10.4 §3.6) a Responses answer's thinking carries the reasoning item (with its encrypted
+  // content) as its signature: a known secret in the summary drops it, so the item is not sent again (no 400 there,
+  // unlike Anthropic: the loop keeps its thinking level); the text's own signature (id, phase) stays
+  test("a Responses reasoning summary with a known secret: masked, its item not replayed, the thinking level kept", async () => {
+    const { createModels } = await import("@earendil-works/pi-ai/models");
+    const { buildCliproxyProvider } = await import("../src/models.ts");
+    const { scriptedModels, responsesStream } = await import("./helpers/request-bytes.ts");
+    registerSecret("responses-known-secret-44556677");
+    const item = { type: "reasoning", id: "rs_1", summary: [{ type: "summary_text", text: "the key is responses-known-secret-44556677" }], encrypted_content: "gAAAA-ENC" };
+    const answer: any = { role: "assistant", api: "openai-responses", provider: "cliproxyapi", model: "gpt-codex", stopReason: "toolUse", usage: {}, timestamp: 2, content: [
+      { type: "thinking", thinking: "the key is responses-known-secret-44556677", thinkingSignature: JSON.stringify(item) },
+      { type: "text", text: "Reading.", textSignature: JSON.stringify({ v: 1, id: "msg_1" }) },
+      { type: "toolCall", id: "call_1|fc_1", name: "read", arguments: { path: "a.txt" } },
+    ] };
+    const masked: any = maskMessage(answer);
+    expect([masked.content[0].thinkingSignature, masked.content[0].thinking.includes("responses-known-secret"), masked.content[1].textSignature]).toEqual([undefined, false, answer.content[1].textSignature]);
+    const srv = scriptedModels();
+    process.env.PIAYN_MASK_RS_KEY = "mask-responses-test-key-0123456789";
+    try {
+      const reg: any = createModels();
+      reg.setProvider(buildCliproxyProvider({ baseUrl: `${srv.base}/v1`, api: "openai-completions", apiKey: "$PIAYN_MASK_RS_KEY", models: [{ id: "gpt-codex", ownedBy: "openai", codex: true, api: "openai-responses", reasoning: true }] }) as any);
+      const calls: any[] = [];
+      const wrapped: any = maskingModels({ streamSimple: (...a: any[]) => { calls.push(a); return reg.streamSimple(...a); } });
+      srv.queue.push(responsesStream([{ text: "ok" }]));
+      const s = wrapped.streamSimple(reg.getModel("cliproxyapi", "gpt-codex"), { messages: [{ role: "user", content: "go", timestamp: 1 }, masked, { role: "toolResult", toolCallId: "call_1|fc_1", toolName: "read", content: [{ type: "text", text: "hi" }], isError: false, timestamp: 3 }] }, { reasoning: "high", sessionId: "s-mask" });
+      for await (const _ of s) { /* drain */ }
+      expect((await s.result()).stopReason).toBe("stop");
+      const body = srv.bodies[0]!.body;
+      expect([calls[0][2].reasoning, body.includes('"type":"reasoning"'), body.includes("gAAAA-ENC"), body.includes("responses-known-secret"), body.includes('"call_id":"call_1"')]).toEqual(["high", false, false, false, true]);
+      expect(needsThinkingOff({ messages: [masked] })).toBe(true); // Anthropic's guard; maskingModels applies it to anthropic-messages only
+    } finally { srv.stop(); delete process.env.PIAYN_MASK_RS_KEY; }
+  });
   test("after a signature is dropped, the next request in that tool loop runs with thinking off (no Anthropic 400)", () => {
     registerSecret("thinking-known-secret-99887766");
     const leaked: any = maskMessage({ role: "assistant", content: [{ type: "thinking", thinking: "the key is thinking-known-secret-99887766", thinkingSignature: "SIG" }, { type: "toolCall", id: "t1", name: "bash", arguments: { command: "ls" } }] } as any);

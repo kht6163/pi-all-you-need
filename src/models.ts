@@ -7,6 +7,7 @@ import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/e
 import { calculateCost, createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import type { PriceSource, Rates } from "./prices.ts";
 export type { PriceSource } from "./prices.ts";
@@ -156,9 +157,10 @@ export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
   const urls = providerBaseUrls(p);
   const models = p.models.map((m) => {
     const api = m.api ?? p.api;
-    // Claude models: anthropic-messages (/v1/messages, baseUrl without /v1); others: openai-completions (/v1/chat/completions).
-    // ownedBy / hidden: piayn's own fields (provider page grouping), not pi-ai's.
-    const { apiKey: _drop, headers, ownedBy: _o, hidden: _h, ...rest } = m;
+    // Claude models: anthropic-messages (/v1/messages, baseUrl without /v1); pure Codex models while Settings > Providers'
+    // "Send GPT through Responses" is on (Stage 10.4r, D506): openai-responses (/v1/responses); others: openai-completions
+    // (/v1/chat/completions). ownedBy / hidden / codex: piayn's own fields (provider page grouping, the switch), not pi-ai's.
+    const { apiKey: _drop, headers, ownedBy: _o, hidden: _h, codex: _c, ...rest } = m;
     const h = { ...(resolveHeaders(p.headers, "provider") ?? {}), ...(resolveHeaders(headers, `model ${m.id}`) ?? {}) };
     // (Stage 5.8b, D312) pi-ai 1.6 gives a reasoning openai-completions model's system prompt the "developer" role only
     // on api.openai.com (1.5: on every host it did not know as non-standard, CLIProxyAPI's too): CLIProxyAPI's models keep
@@ -199,6 +201,7 @@ export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
     api: {
       "anthropic-messages": anthropicMessagesApi(),
       "openai-completions": openAICompletionsApi(),
+      "openai-responses": openAIResponsesApi(),
     } as any,
   });
   // (Stage 10.4p, D503) a passing stream drop the proxy relays is retried by pi-durable's generation, as other drops are

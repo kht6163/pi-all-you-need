@@ -7,13 +7,13 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { stores, useStore } from "../../core/store.ts";
-import { Icon } from "../../ui/controls.tsx";
+import { Icon, UiCheck } from "../../ui/controls.tsx";
 import EndpointsCard from "../endpoints/EndpointsCard.tsx";
 import { LimitsCard } from "../limits/SettingsCard.tsx";
 import { closeSettings } from "../settings/frame.ts";
 import { FlowCard } from "./Flow.tsx";
 import {
-  checkAll, chooseModel, focused, loadProvider, localError, logoutProvider, pv, pvRequest, rowsLocked, selectedModel, startFlow,
+  checkAll, chooseModel, focused, loadProvider, localError, logoutProvider, pv, pvRequest, rowsLocked, selectedModel, setResponses, startFlow,
   txt, typeKey, typeUrl, type PvState,
 } from "./store.ts";
 import { filterModels, filterProviders, groupModels, lockText, modelLabel, modelTags, normalizeBaseUrl, providerErrorText, providerRowStatus, providerStatus, signInText, sortProviders } from "../../lib/core-pane-providers.ts";
@@ -63,7 +63,7 @@ function ModelList({ s, q }: { s: PvState; q: string }) {
   };
   const row = (m: any) => (
     <label key={m.id} className={`pv-model${m.id === sel ? " selected" : ""}${locked ? " locked" : ""}`} data-id={m.id} hidden={!keep.has(m.id)}
-      title={m.api === "anthropic-messages" ? "Anthropic Messages API" : "OpenAI Chat Completions API"}>
+      title={m.api === "anthropic-messages" ? "Anthropic Messages API" : m.api === "openai-responses" ? "OpenAI Responses API" : "OpenAI Chat Completions API"}>
       <input type="radio" name="pv-model" value={m.id} checked={m.id === sel} aria-disabled={locked ? "true" : undefined}
         onChange={() => { if (!rowsLocked()) void chooseModel(m.id); }} />
       <span className="pv-text"><span className="pv-name">{m.name || m.id}</span><span className="pv-id">{m.id}</span></span>
@@ -181,6 +181,12 @@ function CustomCard({ s, custom, hidden }: { s: PvState; custom: any; hidden: bo
           <Search id="pv-q" cls="pv-search" value={q} set={setQ} label={t("pv.searchLabel")} placeholder={t("pv.searchPlaceholder")} />
           <ModelList s={s} q={q} />
           <p id="pv-empty" className="pv-empty" hidden={!!models.length && !!keep.size}>{!models.length ? t("pv.emptyList") : !keep.size ? t("pv.noMatch", { query: q.trim() }) : ""}</p>
+        </section>
+        {/* (Stage 10.4r, D506) pure Codex models through the Responses API; off: Chat Completions as before */}
+        <section className="card pv-sub" id="pv-responses-card" hidden={!models.length}>
+          <UiCheck uiKey="pv-responses" label={t("pv.responses")} hint={t(p.codexCount ? "pv.responsesHint" : "pv.responsesNone")}
+            checked={p.responses !== false} disabled={!!s.respBusy || !!s.busy || locked} onChange={(on) => void setResponses(on)} />
+          <p id="pv-responses-msg" className={`pv-meta ${s.respMsg ? s.respMsg.kind : ""}`.trim()} role="status" hidden={!s.respMsg}>{s.respMsg ? s.respMsg.text : ""}</p>
         </section>
         <details className="pv-help card pv-sub"><summary>{t("pv.help.summary")}</summary>
           <p>{p1a}{p1b !== undefined ? <><code>$PIAYN_HOME/data/provider-key</code>{p1b}</> : null}</p>

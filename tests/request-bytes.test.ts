@@ -9,6 +9,9 @@
 // (Stage 9.6b, D452) pi-ai, chord and pi-durable 1.8.0 change none of the 26.
 // (Stage 10.4r, D504) one case more, the 26 unchanged: a GPT model (owned by "openai") sent as openai-completions carries
 // its conversation's prompt_cache_key (+58 B for a uuidv7), none for a title (cacheRetention "none").
+// (Stage 10.4r, D506, D507) four cases more, the 26 unchanged: pure Codex models on openai-responses (the request preceded
+// by "POST <path>" and its session headers) - the encrypted reasoning replayed in a tool loop, configuration_update for
+// a mid-conversation effort, a chat completions turn sent on as Responses, a Responses turn sent back on chat (off).
 //   bun test tests/request-bytes.test.ts
 import { afterAll, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

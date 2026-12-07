@@ -53,6 +53,7 @@ beforeEach(() => {
     if (path === "/api/provider" && c.method === "GET") return provider;
     if (path === "/api/provider") { provider = { ...provider, baseUrl: c.body.baseUrl, keyStored: true, modelCount: 3, models: provider.models, added: 2, removed: 1 }; return provider; }
     if (path === "/api/provider/model") return { model: c.body.model };
+    if (path === "/api/provider/responses") { provider = { ...provider, responses: c.body.on, codexCount: 1, models: provider.models.map((m: any) => (m.codex ? { ...m, api: c.body.on ? "openai-responses" : "openai-completions" } : m)) }; return provider; }
     if (path === "/api/providers") return { providers: rows };
     if (path === "/api/providers/check") return { providers: rows, sweep: {} };
     if (path === "/api/limits" && c.method === "GET") return { hours: 6 };
@@ -104,6 +105,25 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     expect([key.value, $("pv-meta").textContent!.startsWith(`${t("pv.loaded", { count: 3, model: "A" })} · ${t("pv.changes", { added: 2, removed: 1 })}`), did.includes("stale")]).toEqual(["", true, true]);
     expect(document.body.outerHTML).not.toContain(KEY);
     expect(JSON.stringify(P.pv.getState(), (_k, v) => (v instanceof Map ? [...v] : v))).not.toContain(KEY);
+  });
+
+  // (Stage 10.4r, D506) the switch back for pure Codex models: on by default; off posts {on: false}, the rows' api follows
+  test("'Send GPT through Responses': on by default, a change posts it and says so; the row's title names the api; locked while managed elsewhere", async () => {
+    provider = { ...provider, responses: true, codexCount: 1, models: [model("a"), model("b"), model("cx", { ownedBy: "openai", codex: true, api: "openai-responses" })] };
+    P.pv.setState({ respBusy: false, respMsg: null });
+    await pane();
+    const box = () => q<HTMLInputElement>('#pv-responses-card input[data-ui-key="pv-responses"]')!;
+    const title = () => q('#pv-models label[data-id="cx"]')!.getAttribute("title");
+    expect([box().checked, box().disabled, $("pv-responses-card").textContent!.includes(t("pv.responsesHint")), title(), $("pv-responses-msg").hidden]).toEqual([true, false, true, "OpenAI Responses API", true]);
+    await act(async () => { fireEvent.click(box()); });
+    await waitFor(() => expect($("pv-responses-msg").hidden).toBe(false));
+    expect(calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body])).toEqual([["/api/provider/responses", { on: false }]]);
+    expect([box().checked, $("pv-responses-msg").textContent, title(), did.includes("stale")]).toEqual([false, t("pv.responsesOff", { count: 1 }), "OpenAI Chat Completions API", true]);
+    await act(async () => { fireEvent.click(box()); });
+    await waitFor(() => expect($("pv-responses-msg").textContent).toBe(t("pv.responsesOn", { count: 1 })));
+    expect([box().checked, title()]).toEqual([true, "OpenAI Responses API"]);
+    act(() => { P.pv.setState({ provider: { ...P.pv.getState().provider, managedExternally: true, codexCount: 0 } }); });
+    expect([box().disabled, $("pv-responses-card").textContent!.includes(t("pv.responsesNone"))]).toEqual([true, true]);
   });
 
   test("the model list: by owner, names as text, the non-chat models folded; a choice saves (a hidden one asked first); arrows only move; locked while pinned", async () => {

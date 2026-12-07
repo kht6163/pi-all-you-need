@@ -864,3 +864,37 @@ describe("a conversation's failure backs off alone (Stage 6.0b, D329)", () => {
     for (const odd of ["__proto__", "constructor", 5, undefined]) expect(withLocale("en", () => line(odd))).toBe("Waiting for Claude's rate limit");
   });
 });
+
+// ---- Stage 10.4r (D506, design 10.4 §3.6): CLIProxyAPI's pure Codex models on openai-responses ----------------------
+// What pi-ai 1.8's Responses stream makes of the proxy's failures (a response.failed event: "<code>: <message>"; an HTTP
+// 429 with retry-after; a stream cut before its terminal event), classified as the gate does.
+describe("CLIProxyAPI Responses errors (Stage 10.4r)", () => {
+  test("usage_limit_reached waits for the plan, a 429 until its retry-after, a cut stream is retried by the generation (no limit)", async () => {
+    const { createModels } = await import("@earendil-works/pi-ai/models");
+    const { buildCliproxyProvider } = await import("../src/models.ts");
+    const ev = (type: string, d: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...d })}\n\n`;
+    let answer: () => Response = () => new Response("");
+    const srv = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => answer() });
+    process.env.PIAYN_LIMITS_RS_KEY = "limits-responses-test-key-0123456789";
+    try {
+      const reg: any = createModels();
+      reg.setProvider(buildCliproxyProvider({ baseUrl: `http://127.0.0.1:${srv.port}/v1`, api: "openai-completions", apiKey: "$PIAYN_LIMITS_RS_KEY", models: [{ id: "gpt-codex", ownedBy: "openai", codex: true, api: "openai-responses", reasoning: true }] }) as any);
+      const failed = async () => {
+        const r = await reg.streamSimple(reg.getModel("cliproxyapi", "gpt-codex"), { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, { sessionId: "s-lim" }).result();
+        return { text: String(r.errorMessage), retryable: isRetryableAssistantError(r) };
+      };
+      const sse = (body: string) => () => new Response(body, { headers: { "content-type": "text/event-stream" } });
+      answer = sse(ev("response.created", { response: { id: "r1", status: "in_progress" } }) + ev("response.failed", { response: { id: "r1", status: "failed", error: { code: "usage_limit_reached", message: "The usage limit has been reached" } } }));
+      const usage = await failed();
+      expect(usage.text).toBe("usage_limit_reached: The usage limit has been reached");
+      expect(real(usage.text, undefined, {}, "cliproxyapi")).toMatchObject({ type: "limit", subscription: true });
+      answer = () => Response.json({ error: { message: "Rate limit reached", type: "rate_limit_error" } }, { status: 429, headers: { "retry-after": "30" } });
+      const rate = await failed();
+      expect(rate.text).toContain("429");
+      expect(real(rate.text, 429, { "retry-after": "30" }, "cliproxyapi")).toMatchObject({ type: "limit", resetAt: now0 + 30_000 });
+      answer = sse(ev("response.created", { response: { id: "r1", status: "in_progress" } }));
+      const cut = await failed();
+      expect([cut.text, cut.retryable, real(cut.text, undefined, {}, "cliproxyapi").type]).toEqual(["OpenAI Responses stream ended before a terminal response event", true, "other"]);
+    } finally { srv.stop(true); delete process.env.PIAYN_LIMITS_RS_KEY; }
+  });
+});

@@ -182,6 +182,30 @@ describe("Stage 2.2 provider", () => {
     expect(r.metadata).toBe("rich");
   });
 
+  // (Stage 10.4r, D506) a pure Codex model (owned by "openai", the rich list names its service tiers) goes out as
+  // openai-responses while Settings > Providers' "Send GPT through Responses" is on (the default); off: as before
+  test("mapCatalog: pure Codex models are marked and sent as openai-responses (mid-conversation effort when the proxy says so); off, Claude and the rest as before", async () => {
+    const { mapCatalog } = await import("../src/provider.ts");
+    const plain = { data: [["gpt-5.5", "openai"], ["gpt-6", "openai"], ["gpt-copilot", "openai"], ["gpt-bare", "openai"], ["gemini-3", "google"], ["claude-z", "anthropic"]].map(([id, owned_by]) => ({ id, owned_by })) };
+    const rich = { models: [
+      { slug: "gpt-5.5", service_tiers: [{ id: "priority" }], supports_reasoning_effort_updates: false, supported_reasoning_levels: ["low", "high"] },
+      { slug: "gpt-6", service_tiers: ["priority", "ultrafast"], supports_reasoning_effort_updates: true, supported_reasoning_levels: ["low", "high"] },
+      { slug: "gpt-copilot", service_tiers: [], supports_reasoning_effort_updates: false },
+      { slug: "gemini-3", service_tiers: ["priority"], supports_reasoning_effort_updates: true },
+      { slug: "claude-z", service_tiers: ["priority"], supports_reasoning_effort_updates: true, supported_reasoning_levels: ["high"] },
+    ] };
+    const models = (keep?: { responses?: boolean }) => {
+      const ms: any[] = (mapCatalog(plain, rich, "http://h:1", "$K", keep).json as any).providers.cliproxyapi.models;
+      return Object.fromEntries(ms.map((m) => [m.id, [m.api, m.baseUrl, m.codex === true, m.compat?.supportsMidConvoEffort === true]]));
+    };
+    const R = "openai-responses", C = "openai-completions";
+    const on = { "gpt-5.5": [R, "http://h:1/v1", true, false], "gpt-6": [R, "http://h:1/v1", true, true], "gpt-copilot": [C, "http://h:1/v1", false, false], "gpt-bare": [C, "http://h:1/v1", false, false], "gemini-3": [C, "http://h:1/v1", false, false], "claude-z": ["anthropic-messages", "http://h:1", false, false] };
+    expect(models()).toEqual(on);
+    expect(models({ responses: true })).toEqual(on);
+    // off: the marker stays (the switch can turn it on again without a fetch), the api is the chat one
+    expect(models({ responses: false })).toEqual({ ...on, "gpt-5.5": [C, "http://h:1/v1", true, false], "gpt-6": [C, "http://h:1/v1", true, true] });
+  });
+
   // (Stage 7.9c) listed only when the samples are there (not a skip in every other run)
   if (samples && existsSync(join(samples, "models-pi.json"))) test("mapCatalog on the saved CLIProxyAPI samples: 109 models, small output, lib groups", async () => {
     const { mapCatalog } = await import("../src/provider.ts");
@@ -297,6 +321,46 @@ describe("Stage 2.2 provider", () => {
       expect([pinned.modelRef()?.modelId, pinned.modelSource(), await err(pinned.setModel("fb-1"))]).toEqual(["x-pinned", "env", "model_pinned/409"]);
     } finally { a.stop(); b.stop(); }
   }, 30000);
+
+  // (Stage 10.4r, D506) the switch back: off rewrites the generated models.json's marked models to the chat api and swaps
+  // the registry (the next request goes as before); on again: Responses; a refresh keeps the choice
+  test("ProviderStore: 'Send GPT through Responses' turns the marked models' api over in models.json and the registry; stored only when off", async () => {
+    const { ProviderStore, ProviderError } = await import("../src/provider.ts");
+    const { createModels } = await import("@earendil-works/pi-ai/models");
+    const dir = join(tmp, "s104r-store"); mkdirSync(join(dir, "data"), { recursive: true, mode: 0o700 });
+    const a = fake("R", [{ id: "gpt-5.5", owned_by: "openai" }, { id: "gemini-3", owned_by: "google" }]);
+    a.rich = { models: [{ slug: "gpt-5.5", service_tiers: ["priority"], supports_reasoning_effort_updates: true }, { slug: "gemini-3", service_tiers: [] }] };
+    try {
+      const logs: string[] = [];
+      const st = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: (...x) => logs.push(x.join(" ")), managedExternally: false });
+      st.load();
+      const reg = createModels();
+      st.attach(reg as any);
+      await st.save({ baseUrl: a.url, apiKey: DUMMY });
+      const apis = () => {
+        const file = JSON.parse(readFileSync(join(dir, "models.json"), "utf8")).providers.cliproxyapi.models;
+        return [file.find((m: any) => m.id === "gpt-5.5").api, file.find((m: any) => m.id === "gemini-3").api, reg.getModel("cliproxyapi", "gpt-5.5")?.api, reg.getModel("cliproxyapi", "gemini-3")?.api, st.publicStatus().responses];
+      };
+      const stored = () => JSON.parse(readFileSync(join(dir, "data", "provider.json"), "utf8")).gptResponses;
+      expect([...apis(), stored()]).toEqual(["openai-responses", "openai-completions", "openai-responses", "openai-completions", true, undefined]);
+      expect(st.publicStatus().models.find((m: any) => m.id === "gpt-5.5")).toMatchObject({ api: "openai-responses", codex: true });
+      expect(st.setResponses(false)).toBe(false);
+      expect([...apis(), stored()]).toEqual(["openai-completions", "openai-completions", "openai-completions", "openai-completions", false, false]);
+      // the compat for Responses stays on the model (pi-ai's completions ignores it), so on again needs no fetch
+      expect(reg.getModel("cliproxyapi", "gpt-5.5")?.compat?.supportsMidConvoEffort).toBe(true);
+      await st.refresh();
+      expect([...apis(), stored()]).toEqual(["openai-completions", "openai-completions", "openai-completions", "openai-completions", false, false]);
+      expect(st.setResponses(true)).toBe(true);
+      expect([...apis(), stored()]).toEqual(["openai-responses", "openai-completions", "openai-responses", "openai-completions", true, undefined]);
+      expect(logs.filter((l) => l.startsWith("GPT through Responses"))).toEqual(["GPT through Responses: off (1 model)", "GPT through Responses: on (1 model)"]);
+      const err = (f: () => unknown) => { try { f(); return "ok"; } catch (e: any) { return e instanceof ProviderError ? `${e.code}/${e.status}` : String(e); } };
+      expect(err(() => st.setResponses("yes"))).toBe("bad_responses/400");
+      const ext = new ProviderStore({ dataDir: join(dir, "data"), modelsJson: join(dir, "models.json"), log: () => {}, managedExternally: true });
+      ext.load();
+      expect(err(() => ext.setResponses(false))).toBe("managed_externally/409");
+      expect(JSON.stringify(st.publicStatus())).not.toContain(DUMMY);
+    } finally { a.stop(); }
+  });
 
   test("fetchCatalog: one deadline for both requests (a slow detailed list cannot double the stated timeout)", async () => {
     const { fetchCatalog } = await import("../src/provider.ts");
