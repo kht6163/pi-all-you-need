@@ -72,6 +72,7 @@ import { AGY_EXTENSION, AgyAllow, agyCardId, agySlots, type AgyAllowValue, type 
 import { askingOf } from "../ask.ts";
 import { BACKGROUND_EXTENSION, BG_KEY, BgRefused, bgDuration, bgLive, bgOutcome, READ_CHARS, registerBgKind, type BgRecord } from "../background.ts";
 import { ONE_LINE, QUOTED, quote } from "../fence.ts";
+import { fileIdentity } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { hostRun } from "../host-launch.ts";
 import { hostToolEnv } from "../host-shell.ts";
@@ -129,7 +130,18 @@ export function agyModeOf(reported: string): string | undefined {
   return undefined;
 }
 
-type AgyFile = { settings: AgySettings; approved?: { hash: string; at: number }; worker?: { hash: string; at: number } };
+/** (Stage 10.5r, SR5 O9) The agy file an approval pinned: the path run, its realpath, identity (src/github.ts fileIdentity) and sha256. */
+type AgyBinPin = { path: string; real: string; identity: string; sha256: string };
+type AgyFile = { settings: AgySettings; approved?: { hash: string; at: number; bin?: AgyBinPin }; worker?: { hash: string; at: number } };
+/** The pin of agy's file now (undefined: no such file). */
+function agyBinPin(path: string): AgyBinPin | undefined {
+  let real = "";
+  try { real = realpathSync(path); } catch { return undefined; }
+  const identity = fileIdentity(real);
+  if (!identity) return undefined;
+  try { return { path, real, identity, sha256: createHash("sha256").update(readFileSync(real)).digest("hex") }; } catch { return undefined; }
+}
+const isBinPin = (b: any): b is AgyBinPin => !!b && ["path", "real", "identity"].every((k) => typeof b[k] === "string" && b[k]) && typeof b.sha256 === "string" && HASH.test(b.sha256);
 /** Why a run cannot be steered now (the route's 409 reason). */
 export type AgySteerWhy = "off" | "ended" | "no_conversation" | "not_worker" | "no_worker";
 const STEER_WHY: Record<AgySteerWhy, (id: string) => string> = {
@@ -194,7 +206,7 @@ export class AntigravityService {
     const w = raw?.worker;
     this.data = {
       settings,
-      ...(a && typeof a.hash === "string" && HASH.test(a.hash) && Number.isFinite(a.at) ? { approved: { hash: a.hash, at: a.at } } : {}),
+      ...(a && typeof a.hash === "string" && HASH.test(a.hash) && Number.isFinite(a.at) ? { approved: { hash: a.hash, at: a.at, ...(isBinPin(a.bin) ? { bin: { path: a.bin.path, real: a.bin.real, identity: a.bin.identity, sha256: a.bin.sha256 } } : {}) } } : {}),
       ...(w && typeof w.hash === "string" && HASH.test(w.hash) && Number.isFinite(w.at) ? { worker: { hash: w.hash, at: w.at } } : {}),
     };
     current = this;
@@ -203,7 +215,39 @@ export class AntigravityService {
   // ---- settings and approval ----
   get settings(): AgySettings { return this.data.settings; }
   hash(): string { return agySpecHash(this.data.settings); }
-  approval(): AgyApproval { return !this.data.approved ? "none" : this.data.approved.hash === this.hash() ? "approved" : "changed"; }
+  /**
+   * (Stage 10.5r, SR5 O9) "changed" also when agy's file is not the one the approval pinned (another path, realpath or
+   * sha256 — the owner's settings named a path, and a user-writable agy could be swapped): approving again trusts the
+   * file there now. An approval without a pin (an older piayn's, or agy not there when approved) pins it here.
+   */
+  approval(): AgyApproval {
+    const a = this.data.approved;
+    if (!a) return "none";
+    if (a.hash !== this.hash()) return "changed";
+    return this.binChanged() ? "changed" : "approved";
+  }
+  /** Whether agy's file (when there is one) is not the approved one; a missing pin is taken now, a moved identity with the same bytes updated. */
+  private binChanged(): boolean {
+    const a = this.data.approved, bin = this.binary();
+    if (!a || !bin) return false; // (no agy: a run answers "not found")
+    if (!a.bin) {
+      const pin = agyBinPin(bin);
+      if (pin) { this.data = { ...this.data, approved: { ...a, bin: pin } }; try { this.saveFile(); } catch {} }
+      return false;
+    }
+    let real = "";
+    try { real = realpathSync(bin); } catch { return true; }
+    if (bin !== a.bin.path || real !== a.bin.real) return true;
+    const identity = fileIdentity(real);
+    if (!identity) return true;
+    if (identity === a.bin.identity) return false;
+    let sha = "";
+    try { sha = createHash("sha256").update(readFileSync(real)).digest("hex"); } catch { return true; }
+    if (sha !== a.bin.sha256) return true;
+    this.data = { ...this.data, approved: { ...a, bin: { ...a.bin, identity } } };
+    try { this.saveFile(); } catch {}
+    return false;
+  }
   enabled(): boolean { return this.deps.extensions.isEnabled(AGY_EXTENSION) && this.deps.extensions.isEnabled(BACKGROUND_EXTENSION); }
   private saveFile(): void { writeFileAtomic(this.file, JSON.stringify(this.data)); }
   /** Changes the settings (what `raw` does not give stays); throws AgySettingError. */
@@ -215,7 +259,8 @@ export class AntigravityService {
   approve(hash: string | null): boolean {
     if (hash === null) { const { approved: _, ...rest } = this.data; this.data = rest; this.saveFile(); return true; }
     if (hash !== this.hash()) return false;
-    this.data = { ...this.data, approved: { hash, at: Date.now() } };
+    const bin = this.binary(), pin = bin ? agyBinPin(bin) : undefined;
+    this.data = { ...this.data, approved: { hash, at: Date.now(), ...(pin ? { bin: pin } : {}) } };
     this.saveFile();
     return true;
   }
@@ -491,6 +536,7 @@ export class AntigravityService {
     if (!this.enabled()) return "Antigravity is off (Settings > Extensions: Antigravity, and Background tasks).";
     const a = this.approval();
     if (a === "none") return "The owner has not approved how piayn runs Antigravity yet (Settings > Extensions > Antigravity). Do not try again until they have.";
+    if (a === "changed" && this.data.approved?.hash === this.hash()) return "The Antigravity CLI's file is not the one the owner approved (agy_pin_changed): the owner approves again (Settings > Extensions > Antigravity) to trust the file there now. Do not try again until they have.";
     if (a === "changed") return "Antigravity's settings changed since the owner approved them: the owner approves them again (Settings > Extensions > Antigravity) before a run.";
     if (!this.binary()) return "The Antigravity CLI was not found on this computer (Settings > Extensions > Antigravity: its path).";
     const why = agyTextRefusal(args.task, "task");

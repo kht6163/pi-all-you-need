@@ -47,7 +47,7 @@ import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidat
 import { carryRemoteImage, pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
 import { dockerPinOf, remoteDockerEnv, type DockerPin } from "../mcp/remote-docker.ts";
 import { createRemoteTidy, type RemoteTidy } from "../mcp/remote-tidy.ts";
-import { dockerOnly } from "../mcp/install.ts";
+import { dockerOnly, trustDockerFile } from "../mcp/install.ts";
 import { newNonce } from "../mcp/procs.ts";
 import { writeFileAtomic } from "../home.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
@@ -829,8 +829,10 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           // Trust keeps it (a new approval pins the docker CLI again; the image is the same spec's)
           if (s.remote && verb === "reinstall" && l?.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed", { what: "install" });
           // (Stage 10.4c, D500) a package without an exact version is never installed: its npx / uvx pin is trusted again
+          // (Stage 10.5r, SR5 S1) a docker server's docker program is pinned too: Trust keeps its image, pins the CLI again
           const filePin = !!l && (l.kind === "command" || !packagePinned(l));
-          if (!l || (!s.remote && (verb === "trust") !== filePin)) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files (or npx / uvx) are trusted" : "only npm, PyPI and docker servers with an exact version are installed", { field: "kind" });
+          const allowed = !!l && (verb === "trust" ? filePin || l.kind === "docker" : !filePin);
+          if (!l || (!s.remote && !allowed)) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files (npx / uvx, docker) are trusted" : "only npm, PyPI and docker servers with an exact version are installed", { field: "kind" });
           const before = structuredClone(s);
           s.install.seq++;
           store.replace(bump(s));
@@ -842,6 +844,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
               if (verb === "reinstall" && rec?.remote === true && rec.docker) { const { docker: _image, ...rest } = rec; writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(rest, null, 2)}\n`); }
               if (verb === "trust") carryRemoteImage(mp, before, s.install.seq);
             } catch (e) { log(`mcp ${id} (${s.name}): its pinned image could not be ${verb === "trust" ? "kept" : "dropped"} (${errLine(e, 120)})`); }
+          }
+          if (!s.remote && l.kind === "docker" && verb === "trust") {
+            try { trustDockerFile(mp, s.id, s.install.seq); } catch (e) { log(`mcp ${id} (${s.name}): its pinned image could not be kept (${errLine(e, 120)})`); }
           }
           log(`mcp ${id} (${s.name}): ${verb}, needs approval (launch)`);
           return ok(200, answer(s));

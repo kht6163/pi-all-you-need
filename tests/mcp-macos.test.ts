@@ -5,7 +5,8 @@
 //     is trackPid's "<pid> <pid>", gone at its stop;
 //  2. the `mcp` switch has no platforms: turned on with darwin given;
 //  3. docker by the PATH, else darwin's places (src/mcp/docker-paths.ts, an SSH host's list too): ~/.docker/bin found;
-//  4. a docker server's PATH has docker's own folder first (its credential helpers sit there on macOS);
+//  4. a docker server's PATH has docker's own folder last (its credential helpers sit there on macOS; Stage 10.5r, SR5
+//     S1: after the server's PATH, so no other `ssh` or tool of a PATH name is found there first);
 //  5. no setpriv, /proc or synchronous ps in MCP's files;
 //  6. a stdio server with a setsid'd grandchild, the process that ran it SIGKILLed with the lifeline's marker sweep off
 //     (PIAYN_LIFELINE_NO_MARKS=1: macOS hides a hardened program's environment from ps) — within 2 s neither is left.
@@ -117,11 +118,11 @@ describe("macOS (2-4)", () => {
     expect(resolveRuntime("docker", { env, projectPaths: [], os: "linux" } as any)).toBe(null); // (Linux: by the PATH only)
     expect(resolveRuntime("node", { env, projectPaths: [], os: "darwin" } as any)).toBe(null);
   });
-  test("4: a docker server's PATH has docker's own folder first (credsStore desktop / osxkeychain helpers sit beside it)", () => {
+  test("4: a docker server's PATH has docker's own folder after the server's (credsStore desktop / osxkeychain helpers sit beside it; SR5 S1: never ahead of the PATH)", () => {
     const mp = mcpPaths({ root: join(tmp, "env"), run: join(tmp, "env", "run"), logs: join(tmp, "env", "logs") });
     const docker = "/Applications/Docker.app/Contents/Resources/bin/docker";
     const { env } = mcpEnv({ server: dockerOnly(docker), secrets: undefined, from: { PATH: "/usr/bin:/bin", HOME: "/Users/someone" }, nonce: "a".repeat(32), mp, projectPaths: [], project: null });
-    expect(env.PATH!.split(":")).toEqual(["/Applications/Docker.app/Contents/Resources/bin", "/usr/bin", "/bin"]);
+    expect(env.PATH!.split(":")).toEqual(["/usr/bin", "/bin", "/Applications/Docker.app/Contents/Resources/bin"]);
     expect(env.DOCKER_CONFIG).toBe("/Users/someone/.docker");
   });
 });

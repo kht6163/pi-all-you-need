@@ -137,9 +137,13 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
   const searched = searchPath(o.from.PATH, o.projectPaths).split(delimiter).filter(Boolean);
   const dropped = (o.from.PATH ?? "").split(delimiter).filter((d) => d && !searched.includes(d));
   // (Stage 10.5f, D518) docker's own folder too: the credential helpers its config names (macOS: credsStore desktop or
-  // osxkeychain) sit beside the CLI's realpath (Docker Desktop's Contents/Resources/bin), not always on the PATH
-  const runtimeDirs = [st.resolved.node, st.resolved.uv, st.launch.kind === "docker" ? st.resolved.docker : undefined].filter((p): p is string => !!p).map((p) => dirname(p));
-  env.PATH = [...new Set([...(o.pkgBin ?? []), ...runtimeDirs, ...searched])].join(delimiter);
+  // osxkeychain) sit beside the CLI's realpath (Docker Desktop's Contents/Resources/bin), not always on the PATH.
+  // (Stage 10.5r, SR5 S1) after the server's PATH, not first: only what the PATH lacks is found there (a helper), never
+  // another `ssh` (DOCKER_HOST=ssh://) or tool of the same name ahead of the PATH's; node's and uv's folders stay first
+  // (a package's `#!/usr/bin/env node` gets the approved node)
+  const runtimeDirs = [st.resolved.node, st.resolved.uv].filter((p): p is string => !!p).map((p) => dirname(p));
+  const dockerDir = st.launch.kind === "docker" && st.resolved.docker ? [dirname(st.resolved.docker)] : [];
+  env.PATH = [...new Set([...(o.pkgBin ?? []), ...runtimeDirs, ...searched, ...dockerDir])].join(delimiter);
   Object.assign(env, {
     NO_COLOR: "1", TERM: "dumb", NO_UPDATE_NOTIFIER: "1", NPM_CONFIG_UPDATE_NOTIFIER: "false",
     NPM_CONFIG_USERCONFIG: o.mp.npmrc, NPM_CONFIG_GLOBALCONFIG: o.mp.npmrcGlobal, npm_config_cache: o.mp.npmCache,

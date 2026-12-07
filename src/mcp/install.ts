@@ -19,7 +19,8 @@
  *   docker: `docker pull` then `docker image inspect` for the repo digest (image@sha256:...). Only images a registry
  *   serves are installed (user decision 2026-10-22, Stage 3.7m): a pull that fails, or a pulled image with no digest of
  *   its repo, is mcp_install_failed {pull: <image:tag>} ("must be pullable from a registry"); a local build's image id
- *   is never pinned.
+ *   is never pinned. (Stage 10.5r, SR5 S1) The docker program's own file is pinned by the job too (its `files`), and
+ *   checked before every start, close rm and boot reap (dockerFilePin, dockerPinned).
  * - mcp/pkgs/<id>/install.json (the pin's only record, outside the hash, written by the job only) is keyed on
  *   (install.seq, specHash): specHash covers the install's fields only (kind, package, version, bin, with, python,
  *   image, tag, digest, the opt-in of the kind, the runtimes' realpaths), so an env or argument edit needs a new
@@ -131,7 +132,7 @@ export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_c
   if (!packagePinned(s.stdio!.launch)) return unpinnedPin(s, mp); // (Stage 10.4c, D500) no install: the runner's pin
   const rec = readInstall(mp, s.id);
   if (!packageKeyed(s, rec)) return "needs_install";
-  if (rec.kind === "docker") return typeof rec.ref === "string" && /^[^@\s]+@sha256:[0-9a-f]{64}$/.test(rec.ref) ? null : "needs_install";
+  if (rec.kind === "docker") return typeof rec.ref === "string" && /^[^@\s]+@sha256:[0-9a-f]{64}$/.test(rec.ref) ? dockerFilePin(s, mp, rec) : "needs_install";
   if (!Array.isArray(rec.files) || !rec.files.length) return "needs_install";
   const checked = checkPinnedFiles(rec.files);
   if (checked === "pin_changed") return checked;
@@ -139,6 +140,51 @@ export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_c
     try { writeFileAtomic(installFile(mp, s.id), `${JSON.stringify({ ...rec, entryIdentity: rec.files[0]!.identity }, null, 2)}\n`); } catch {}
   }
   return null;
+}
+
+// ---- (Stage 10.5r, SR5 S1) the docker program's own file: pinned like a command's, checked before every docker call
+
+/** Whether a docker record's `files` pin its docker (runtime.path) and that file is still the pinned one (sha256). */
+export function dockerPinned(rec: Record<string, any> | undefined): boolean {
+  const docker = rec?.runtime?.path;
+  if (!rec || rec.kind !== "docker" || typeof docker !== "string" || !Array.isArray(rec.files)) return false;
+  if (!rec.files.some((f: any) => f && f.asWritten === docker)) return false;
+  return checkPinnedFiles(rec.files) !== "pin_changed";
+}
+/**
+ * The docker program of a local docker server (Stage 10.5r, SR5 S1): its realpath alone was approved, and on macOS the
+ * candidates (/usr/local/bin, /opt/homebrew/bin, ~/.docker/bin) are the user's own files — anything running as the user
+ * could put other bytes there and the next start, close, install or boot reap ran them. So the install job pins it
+ * (realpath, identity, sha256 in install.json `files`) and this checks it: another file or other bytes is pin_changed
+ * until [Trust the current file] (install seq + 1, the image kept: trustDockerFile) and a new approval. A record with no
+ * `files` (an older piayn's install, or a trusted one) pins the file there now, once the server is approved.
+ */
+function dockerFilePin(s: McpServer, mp: McpPaths, rec: PackageRecord): "pin_changed" | null {
+  const docker = rec.runtime?.path;
+  if (Array.isArray(rec.files) && rec.files.length) {
+    if (!rec.files.some((f) => f && f.asWritten === docker)) return "pin_changed";
+    const checked = checkPinnedFiles(rec.files);
+    if (checked === "pin_changed") return checked;
+    if (checked.moved) { try { writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(rec, null, 2)}\n`); } catch {} }
+    return null;
+  }
+  if (!isApproved(s) || typeof docker !== "string") return null;
+  let real = "";
+  try { real = realpathSync(docker); } catch {}
+  const identity = real ? fileIdentity(real) : null;
+  if (!identity) return null; // (not there: nothing pinned; the start answers mcp_runtime_missing)
+  writeFileAtomic(installFile(mp, s.id), `${JSON.stringify({ ...rec, files: [{ asWritten: docker, path: real, identity, sha256: fileSha(real) }] }, null, 2)}\n`);
+  return null;
+}
+/**
+ * [Trust the current file] of a local docker server (its install seq already + 1): the image record is carried to the
+ * new seq (no new pull: the same spec's digest) without its docker pin, so the next approval pins the file there now.
+ */
+export function trustDockerFile(mp: McpPaths, id: string, seq: number): void {
+  const rec = readInstall(mp, id);
+  if (!rec || rec.remote === true || rec.kind !== "docker") return;
+  const { files: _files, ...rest } = rec;
+  writeFileAtomic(installFile(mp, id), `${JSON.stringify({ ...rest, seq }, null, 2)}\n`);
 }
 
 // ---- (Stage 10.4c, D500) npm / PyPI without an exact version: npx / uvx at every start, their file pinned at the approval
@@ -282,6 +328,8 @@ export function packageLaunch(s: McpServer, mp: McpPaths, project: string | null
   }
   if (l.kind !== "docker" || !rec.ref) throw refuse("mcp_not_installed", "this MCP server is not installed");
   if (!executable(rec.runtime.path)) throw missing("docker");
+  // (Stage 10.5r, SR5 S1) right before the spawn: the docker program is still the pinned file
+  if (!dockerPinned(rec)) throw refuse("mcp_pin_changed", "the docker program is not the approved file");
   const name = containerName(tag, s.id, nonce);
   const flags = dockerRunFlags(l.flags.map((f) => substitute(f, project)));
   return {
@@ -577,6 +625,12 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
     } else {
       if (l.kind !== "docker") throw failed("not an installable kind");
       const docker = st.resolved.docker!;
+      // (Stage 10.5r, SR5 S1) the docker program pinned before its first run, and still that file at the end
+      let dockerReal = "";
+      try { dockerReal = realpathSync(docker); } catch {}
+      const dockerIdentity = dockerReal ? fileIdentity(dockerReal) : null;
+      if (!dockerIdentity) throw refuse("mcp_runtime_missing", "docker is not there", { runtime: "docker" });
+      const dockerFile: PinnedFile = { asWritten: docker, path: dockerReal, identity: dockerIdentity, sha256: fileSha(dockerReal) };
       const cwd = join(j.mp.cwds, s.id);
       ownDir(j.mp.cwds);
       ownDir(cwd);
@@ -589,7 +643,8 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
       if (!("ref" in pinned)) throw notPullable(`gave no registry digest${pinned.localId ? " (only a local image id)" : ""} for`); // never its image id (Stage 3.7m)
       const { digest, ref } = pinned;
       j.recheck();
-      rec = { ...base, kind: "docker", at: now(), runtime: { name: "docker", path: docker, version: null }, image: l.image, tag: l.tag, digest, ref };
+      if (checkPinnedFiles([dockerFile]) === "pin_changed") throw failed("the docker program changed during the install");
+      rec = { ...base, kind: "docker", at: now(), runtime: { name: "docker", path: docker, version: null }, image: l.image, tag: l.tag, digest, ref, files: [dockerFile] };
     }
     ownDir(j.mp.pkgs);
     ownDir(join(j.mp.pkgs, s.id));
@@ -682,13 +737,19 @@ export async function latestVersion(l: LaunchSpec, env: Record<string, string | 
 
 /** `docker rm -f <name>` with the recorded docker (a container's close, §3.2 step 5). Errors are ignored. */
 export async function dockerRm(o: { docker: string; name: string; mp: McpPaths; from: Record<string, string | undefined>; projectPaths: readonly string[]; id: string }): Promise<boolean> {
+  // (Stage 10.5r, SR5 S1) only a docker an install record pins, as that file (else the container's own --rm is left)
+  if (!recordedDockers(o.mp).includes(o.docker)) return false;
   const nonce = newNonce();
   try {
     const r = await runHost({ argv: [o.docker, "rm", "-f", o.name], cwd: o.mp.runMcp, env: toolEnv({ server: dockerOnly(o.docker), mp: o.mp, from: o.from, projectPaths: o.projectPaths, nonce }), nonce, mp: o.mp, id: o.id, timeoutMs: DOCKER_CALL_MS, runtime: "docker" });
     return r.code === 0;
   } catch { return false; }
 }
-/** The docker binaries install records name (the only ones the reap runs; §3.4, T16). */
+/**
+ * The docker binaries install records name (the only ones the reap and a close's rm run; §3.4, T16) — (Stage 10.5r, SR5
+ * S1) each pinned by its record and still that file (dockerPinned; an older record without a pin: not until a status
+ * check of its approved server pins it).
+ */
 export function recordedDockers(mp: McpPaths): string[] {
   let ids: string[] = [];
   try { ids = readdirSync(mp.pkgs); } catch { return []; }
@@ -697,7 +758,7 @@ export function recordedDockers(mp: McpPaths): string[] {
     if (!MCP_ID.test(id)) continue;
     const r = readInstall(mp, id);
     // (wave 7.6) a server of an SSH host's pin record names the host's files, never a program here
-    if (r?.remote !== true && r?.kind === "docker" && typeof r.runtime?.path === "string" && isAbsolute(r.runtime.path)) out.add(r.runtime.path);
+    if (r?.remote !== true && r?.kind === "docker" && typeof r.runtime?.path === "string" && isAbsolute(r.runtime.path) && dockerPinned(r)) out.add(r.runtime.path);
   }
   return [...out];
 }
