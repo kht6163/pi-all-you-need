@@ -85,12 +85,16 @@ const hasEntry = (env: Buffer, entry: Buffer): boolean => {
 /**
  * Kills (SIGKILL) every process of this uid (but this one) whose environment carries PIAYN_MCP_RUN=<one of nonces>,
  * up to `passes` times (a process may fork between two reads); stops after a pass that finds none. Returns the pids.
+ * (Stage 10.3x) A process a pass signalled is not signalled or counted again (same pid and start time): a SIGKILL takes
+ * effect when the process next runs, so under load it may still be in /proc, its environment readable, at the next
+ * pass (reapRuns said killed 2 for one process). `kill`: the signal (a test leaves it pending).
  */
-export function sweepByNonce(nonces: Iterable<string>, passes = 3): number[] {
+export function sweepByNonce(nonces: Iterable<string>, passes = 3, kill: (pid: number) => void = (pid) => process.kill(pid, "SIGKILL")): number[] {
   const marks = [...new Set(nonces)].filter((n) => NONCE.test(n)).map((n) => Buffer.from(`PIAYN_MCP_RUN=${n}\0`));
   if (!marks.length) return [];
   const uid = process.getuid?.();
   const killed: number[] = [];
+  const sent = new Map<number, string | undefined>(); // pid -> its start time when signalled
   for (let pass = 0; pass < passes; pass++) {
     let found = 0;
     let names: string[] = [];
@@ -99,10 +103,12 @@ export function sweepByNonce(nonces: Iterable<string>, passes = 3): number[] {
       if (!/^[0-9]+$/.test(name)) continue;
       const pid = Number(name);
       if (pid === process.pid) continue;
+      if (sent.has(pid) && procStat(pid)?.start === sent.get(pid)) continue;
       try { if (uid !== undefined && statSync(`/proc/${name}`).uid !== uid) continue; } catch { continue; }
       const env = environ(pid);
       if (!env || !marks.some((m) => hasEntry(env, m))) continue;
-      try { process.kill(pid, "SIGKILL"); found++; killed.push(pid); } catch {}
+      const start = procStat(pid)?.start;
+      try { kill(pid); found++; killed.push(pid); sent.set(pid, start); } catch {}
     }
     if (!found) break;
   }

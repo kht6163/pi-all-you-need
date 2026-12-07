@@ -319,6 +319,17 @@ describe("pure parts", () => {
     expect(reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)
     await c.exited;
     expect(readdirSync(mp.runs)).toEqual([]);
+    // (Stage 10.3x) a process the first pass killed but that has not died yet (a SIGKILL takes effect when the process
+    // next runs: under load, or a busy CPU, it is still in /proc at the next pass) is neither killed nor counted again.
+    // The kill here leaves the first signal pending as such a process would (it sends none); the next pass saw it
+    // again: reapRuns said killed 2 for one process (the full run's flake, load 15-18; forced: a SCHED_IDLE sleeper
+    // on a CPU with a busy loop, 8/10)
+    const d = sleeper(n2), sent: number[] = [];
+    await waitFor(() => readFileSync(`/proc/${d.pid}/environ`, "latin1").includes(n2));
+    expect(sweepByNonce([n2], 3, (pid) => { sent.push(pid); if (sent.length > 1) process.kill(pid, "SIGKILL"); })).toEqual([d.pid]);
+    expect([sent, alive(d.pid)]).toEqual([[d.pid], true]);
+    process.kill(d.pid, "SIGKILL");
+    await d.exited;
   });
 });
 
