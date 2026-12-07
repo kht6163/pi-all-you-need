@@ -5,9 +5,9 @@
 // Run: bun test tests/unit-fs-helper.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and project).
 import { describe, expect, test } from "bun:test";
-import { readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT as ctx, withAbortSignal } from "@earendil-works/chord/context";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { buildFsHelper, HELPER_ENV, hostHelper, hostHelperPool } from "../src/fs-pool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -270,5 +270,20 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     const p = hostHelper(probe, HELPER_ENV);
     await p.exited;
     expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ execArgv: ["--no-env-file"], argv: ["/"], cwd: "/" });
+  });
+  // (Stage 10.4e, D496: pi-durable's env conformance suite found it) the helper's calls take no context: one whose
+  // context is already aborted is not sent and answers "aborted", as pi-durable's NodeExecutionEnv does
+  test("a file call or a binary reader call with an aborted context answers aborted (nothing sent)", async () => {
+    const env: any = createConfinedEnv(ws, sh, { fs: fsPool });
+    writeFileSync(join(ws, "abort.txt"), "hello");
+    const c = new AbortController(); c.abort();
+    const aborted = withAbortSignal(c.signal, ctx);
+    const code = (r: any) => (r.ok ? undefined : r.error.code);
+    expect([code(await env.readTextFile("abort.txt", aborted)), code(await env.writeFile("abort2.txt", "x", aborted)), code(await env.openBinaryReader("abort.txt", undefined, aborted))]).toEqual(["aborted", "aborted", "aborted"]);
+    expect(existsSync(join(ws, "abort2.txt"))).toBe(false);
+    const reader = (await env.openBinaryReader("abort.txt", undefined, ctx)).value;
+    expect([code(await reader.read(0, 1, aborted)), code(await reader.info(aborted)), code(await reader.scanLines({ startLine: 0 }, aborted))]).toEqual(["aborted", "aborted", "aborted"]);
+    expect(new TextDecoder().decode((await reader.read(0, 5, ctx)).value)).toBe("hello");
+    await reader.close(ctx);
   });
 });

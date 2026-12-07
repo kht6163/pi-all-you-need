@@ -144,6 +144,7 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
           let s: string;
           try { s = await safe(path); } catch (e) { return denied(path, e); }
           if (!fs) return value.call(target, s, ...rest);
+          if (abortedNow(rest.at(-1))) return abortedFile(path);
           return toResult(await fs.call(name, [s, ...rest.slice(0, -1)]));
         };
       }
@@ -152,14 +153,16 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
           let s: string;
           try { s = await safe(path); } catch (e) { return denied(path, e); }
           if (!fs) return value.call(target, s, options, context);
+          if (abortedNow(context)) return abortedFile(path);
           const r = await fs.openReader(s, options);
           if (!r.ok) return toResult(r);
           const { lease } = r;
           const h = lease.handle;
+          // (Stage 10.4e) a call whose context is already aborted is not sent (pi-durable's env contract, as its reader)
           return ok({
-            info: async () => toResult(await lease.call("r.info", [h])),
-            read: async (offset: number, length: number) => toResult(await lease.call("r.read", [h, offset, length])),
-            scanLines: async (o: unknown) => toResult(await lease.call("r.scanLines", [h, o])),
+            info: async (c?: unknown) => abortedNow(c) ? abortedFile(path) : toResult(await lease.call("r.info", [h])),
+            read: async (offset: number, length: number, c?: unknown) => abortedNow(c) ? abortedFile(path) : toResult(await lease.call("r.read", [h, offset, length])),
+            scanLines: async (o: unknown, c?: unknown) => abortedNow(c) ? abortedFile(path) : toResult(await lease.call("r.scanLines", [h, o])),
             close: async () => { await lease.close(); },
           });
         };
@@ -200,6 +203,13 @@ export function createConfinedEnv(root: string, shellPath: string, opts: { fs?: 
       return value.bind(target);
   }
 }
+
+/**
+ * (Stage 10.4e, D496: found by pi-durable's env conformance suite) Whether a call's context is already aborted: the file
+ * helper's calls take no context, so they are not sent then and answer "aborted" as pi-durable's NodeExecutionEnv does.
+ */
+const abortedNow = (context: unknown) => (context as any)?.abortSignal?.aborted === true;
+const abortedFile = (path: string) => err(new FileError("aborted", "aborted", path));
 
 /**
  * A local project's path check (Stage 4.7c for a host-mode project; Stage 6.4a, D351, every local project's): none — the path as the user means it, absolute ("~" the user's HOME,
