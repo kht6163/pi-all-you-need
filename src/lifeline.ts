@@ -16,7 +16,7 @@
 // (and PIAYN_LIFELINE_NO_MARKS=1 when the server has it — tests: no marker sweep, as on macOS where a hardened
 // program's environment is hidden from ps; the pidfiles and their .seen must then do) and --no-env-file; a lifeline that dies alone is started again by the server (it reads the pidfiles anew).
 // The process part (import.meta.main) imports Node built-ins, src/reap.ts and what that imports only.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
 import { pidfileProc, psTable } from "./platform/proc.ts";
@@ -85,6 +85,20 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
 
 // ---- the process ------------------------------------------------------------------------------------------------------
 
+/**
+ * (Stage 10.5k) Writes pidfile `file`'s memory while the pidfile is there, and takes it back when the pidfile went
+ * meanwhile: a release (src/reap.ts trackPid's, reapFiles' drop) removes the pidfile, then its .seen — one that came
+ * between this check and the write left a .seen nothing removes until the 60 s prune (MX2b: push-http's
+ * `push-<pid>.seen` under load). Checked again after the write, every order of the two ends with no .seen.
+ * `between`: tests (what happens after the check, before the write).
+ */
+export function writeSeen(file: string, seen: ReadonlyMap<number, string>, between?: () => void): void {
+  if (!existsSync(file)) return;
+  between?.();
+  try { writeFileSync(`${file}${SEEN}`, seenText(seen), { mode: 0o600 }); } catch { return; }
+  if (!existsSync(file)) rmSync(`${file}${SEEN}`, { force: true });
+}
+
 /** A look: what is below each pidfile's process now, remembered in <pidfile>.seen. */
 type Tracked = { pid: number; start: string; seen: Map<number, string> };
 /** How many processes a pidfile's memory keeps. */
@@ -119,7 +133,7 @@ function lifeline(pgids: string, dir: string): void {
       const found = treeOf(table, new Map([[t.pid, t.start], ...t.seen]), groupOk(table, t.pid, t.start || undefined) ? t.pid : undefined);
       found.delete(t.pid);
       for (const [pid, s] of found) if (!t.seen.has(pid) && t.seen.size < SEEN_MAX) { t.seen.set(pid, s); changed = true; }
-      if (changed && existsSync(f)) { try { writeFileSync(`${f}${SEEN}`, seenText(t.seen), { mode: 0o600 }); } catch {} }
+      if (changed) writeSeen(f, t.seen);
     }
   };
   const tick = () => {

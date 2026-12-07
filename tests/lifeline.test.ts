@@ -14,9 +14,10 @@
 // Run:
 //   bun test tests/lifeline.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
+import { writeSeen } from "../src/lifeline.ts";
 import { ProjectRunners, run, spawnLong, type ProjectRunner } from "../src/project-runner.ts";
 import type { ProcTable, TreeOs } from "../src/platform/proc.ts";
 import { reapAll, SEEN } from "../src/reap.ts";
@@ -131,6 +132,21 @@ function pidfile(dir: string, pid: number, ms: number, name = String(pid)): stri
 }
 
 describe("the reaper (4, 5)", () => {
+  // (Stage 10.5k, MX2b) the lifeline's look checks the pidfile, then writes its .seen: a release between the two (the
+  // pidfile, then its .seen removed) left the .seen (push-http's push-<pid>.seen under load)
+  test("a release between the lifeline's check and its .seen write leaves no .seen; with the pidfile there, it is written", () => {
+    const dir = join(tmp, "seen-race");
+    const f = pidfile(dir, 4300, Date.now(), "push-4300");
+    const release = () => { rmSync(f, { force: true }); rmSync(`${f}${SEEN}`, { force: true }); };
+    writeSeen(f, new Map([[4301, "Mon Dec  7 08:00:00 2026"]]), release);
+    expect([existsSync(f), existsSync(`${f}${SEEN}`)]).toEqual([false, false]);
+    const g = pidfile(dir, 4302, Date.now(), "push-4302");
+    writeSeen(g, new Map([[4303, "Mon Dec  7 08:00:00 2026"]]));
+    expect(readFileSync(`${g}${SEEN}`, "utf8")).toBe("4303\tMon Dec  7 08:00:00 2026\n");
+    writeSeen(f, new Map([[4301, "x"]])); // its pidfile gone: nothing written
+    expect(existsSync(`${f}${SEEN}`)).toBe(false);
+  });
+
   test("4: a ps that cannot be used keeps every pidfile and its .seen, and says why", () => {
     const root = join(tmp, "four");
     const f = pidfile(join(root, "host", "p1"), 4242, Date.now());
