@@ -71,6 +71,19 @@ describe("parsers and piEdits (unit)", () => {
     ], docs: {} } as any, {} as any);
     expect(s.items.map((i: any) => [i.type, i.code, i.params, i.entryId])).toEqual([["note", "file_reverted", { path: "a.txt" }, 9], ["note", "file_reverted_deleted", { path: "n.txt" }, 10]]);
   });
+  test("(Stage 10.4x) a look whose git could not run (a recount refused across a disconnect) leaves the row's lines; git's own 'not a repository' clears them", async () => {
+    // (the load flake of tests/ssh-remote.test.ts "the host down": the previous test's run-end recount, refused by
+    // standingBackend after the disconnect, answered git: false and dropped the lines, so the held run's end was not
+    // counted again and "the run end's recount" waited 15 s)
+    const { lookChanges, standingBackend } = await import("../src/features/changes.ts");
+    const notRepo = { run: async () => ({ code: 128, stdout: "", stderr: "fatal: not a git repository", truncated: false, timedOut: false }) } as any;
+    const said: unknown[] = [];
+    const look = (runner: any) => lookChanges({ runner, root: "/r" }, [], (d) => said.push(d));
+    expect((await look(standingBackend(notRepo, () => false))).git).toBe(false); // (the refusal: as changesIn reads it)
+    expect(said).toEqual([]);
+    expect((await look(notRepo)).git).toBe(false);
+    expect(said).toEqual([undefined]);
+  });
 });
 
 describe("GET /changes, /changes/diff, POST /changes/revert", () => {

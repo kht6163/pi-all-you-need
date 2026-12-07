@@ -5,7 +5,7 @@
  */
 import { getSession, noteRevert, SessionGone, sessionEdits, sessionOccupied, sessionProject, sessionWorktree, withSessionLock, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
-import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes } from "../changes.ts";
+import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes, type ChangesTarget } from "../changes.ts";
 import { maskAll, maskAllClipped } from "../mask.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { refusalBody } from "../refusal.ts";
@@ -60,6 +60,26 @@ export function standingBackend(b: ProjectBackend, live: () => boolean): Project
   return Object.assign(Object.create(b), { run: gate(b.run.bind(b)), ...(batch ? { batch } : {}) });
 }
 
+/**
+ * (Stage 10.4x) One look at a session's changes: the answer, and its lines to `setDiff` (the sidebar row) only when no
+ * command of the look threw. changesIn reads a git that could not run as "not a repository" (src/changes.ts repoOf), so
+ * a look that could not reach the host would have dropped the row's lines (a run end's recount across a disconnect:
+ * standingBackend refused it) — and with them the next run end's recount (only a session whose lines are known is
+ * counted again). Such a look leaves the lines as they were, as a failed look does.
+ */
+export async function lookChanges(target: ChangesTarget, edits: Parameters<typeof changesIn>[1], setDiff: (d: [number, number] | undefined) => void): Promise<Changes> {
+  let threw = false;
+  const b = target.runner;
+  const note = <F extends (...a: any[]) => Promise<any>>(f: F): F => ((...a: any[]) => {
+    try { return f(...a).catch((e: unknown) => { threw = true; throw e; }); } catch (e) { threw = true; throw e; }
+  }) as F;
+  const batch = b.batch && Object.fromEntries(Object.entries(b.batch).map(([k, f]) => [k, typeof f === "function" ? note((f as any).bind(b.batch)) : f]));
+  const runner: ProjectBackend = Object.assign(Object.create(b), { run: note(b.run.bind(b)), ...(batch ? { batch } : {}) });
+  const c = maskChanges(await changesIn({ ...target, runner }, edits));
+  if (!threw) setDiff(diffOfChanges(c));
+  return c;
+}
+
 export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, hostLive, folderOf, folderSessions }: ChangesRouteDeps): void {
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
   // One look per session at a time (a second request shares it); (Stage 10.0e) its lines go to the list rows
@@ -75,9 +95,8 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
       const standing = quiet && !!p.host;
       const runner = standing ? standingBackend(backends.get(p), () => hostLive(p.host!)) : backends.get(p);
       const target = { runner, root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
-      look = (async () => maskChanges(await changesIn(target, await sessionEdits(conv))))();
+      look = (async () => lookChanges(target, await sessionEdits(conv), (d) => agent.activity?.setDiff(id, d)))();
       if (!standing) changesLooks.set(id, look); // (a person's look never shares one that would not start the host)
-      look.then((c) => agent.activity?.setDiff(id, diffOfChanges(c)), () => {});
       look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
     }
     return look;
