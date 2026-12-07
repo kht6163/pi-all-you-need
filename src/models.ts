@@ -10,6 +10,7 @@ import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completio
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { isRetryableAssistantError } from "@earendil-works/pi-ai/utils/retry";
 import type { PriceSource, Rates } from "./prices.ts";
+import { fastRates, isTier, watchTier, type Tier } from "./fast.ts";
 export type { PriceSource } from "./prices.ts";
 
 export const PROVIDER_ID = "cliproxyapi";
@@ -434,7 +435,7 @@ export function observingModels<M extends object>(models: M, observe: (r: ModelR
  * arrived (absent: none came, e.g. an error before any), when the stream ended. Plain numbers (Date.now ms), so it
  * survives pi-durable's JSON copy into the pi.assistant entry; maskMessage's `{...message}` spread keeps it.
  */
-export type StreamTiming = { startedAt: number; endedAt: number; firstTokenAt?: number };
+export type StreamTiming = { startedAt: number; endedAt: number; firstTokenAt?: number; tier?: Tier };
 export const TIMING_FIELD = "piaynTiming";
 /** Shortest first-token-to-end window a tokens/s figure is computed over: a buffered flush would read as thousands. */
 export const MIN_STREAM_WINDOW_MS = 250;
@@ -450,20 +451,22 @@ export const MIN_STREAM_WINDOW_MS = 250;
 export function timingModels<M extends object>(models: M, now: () => number = Date.now): M {
   return new Proxy(models, {
     get(target: any, prop, receiver) {
-      if (prop === "streamSimple" || prop === "stream") return (model: any, ...rest: any[]) => forwardMeasured(model, target[prop](model, ...rest), now);
+      // (Stage 10.4s, D505) the body's service_tier as it went out (src/fast.ts watchTier) is stamped too
+      if (prop === "streamSimple" || prop === "stream") return (model: any, ctx: any, options?: any) => { const [o, tier] = watchTier(options); return forwardMeasured(model, target[prop](model, ctx, o), now, tier); };
       const v = Reflect.get(target, prop, receiver);
       return typeof v === "function" ? v.bind(target) : v;
     },
   });
 }
 
-function forwardMeasured(model: any, inner: any, now: () => number) {
+function forwardMeasured(model: any, inner: any, now: () => number, tierOf: () => Tier | undefined = () => undefined) {
   const out = createAssistantMessageEventStream();
   const startedAt = now();
   let firstTokenAt: number | undefined;
   const stamp = (m: any) => {
     if (!m || typeof m !== "object" || m[TIMING_FIELD]) return m;
-    m[TIMING_FIELD] = { startedAt, endedAt: now(), ...(firstTokenAt !== undefined ? { firstTokenAt } : {}) } satisfies StreamTiming;
+    const tier = tierOf();
+    m[TIMING_FIELD] = { startedAt, endedAt: now(), ...(firstTokenAt !== undefined ? { firstTokenAt } : {}), ...(tier ? { tier } : {}) } satisfies StreamTiming;
     return m;
   };
   (async () => {
@@ -489,8 +492,8 @@ function forwardMeasured(model: any, inner: any, now: () => number) {
   return out;
 }
 
-/** A response's speed for the browser (numbers only): time to first token, and output tokens a second after it. */
-export type ResponseSpeed = { ttftMs?: number; tokensPerSec?: number; output?: number };
+/** A response's speed for the browser (numbers only): time to first token, and output tokens a second after it; `fast`: the tier it was asked with (D505). */
+export type ResponseSpeed = { ttftMs?: number; tokensPerSec?: number; output?: number; fast?: Tier };
 /**
  * The speed of a stored assistant message (its TIMING_FIELD and usage.output), or undefined: no stamp (older entries,
  * a partial converted after a restart), an error / aborted response, no first token. tokensPerSec only over a window of
@@ -508,6 +511,7 @@ export function responseSpeed(message: any): ResponseSpeed | undefined {
     ttftMs: Math.max(0, Math.round(first - start)),
     ...(win >= MIN_STREAM_WINDOW_MS && out > 0 ? { tokensPerSec: Math.round((out / (win / 1000)) * 10) / 10 } : {}),
     ...(out > 0 ? { output: out } : {}),
+    ...(isTier(t.tier) ? { fast: t.tier } : {}),
   };
 }
 
@@ -519,7 +523,7 @@ export function responseSpeed(message: any): ResponseSpeed | undefined {
  * list price was used, how: the candidate rule that found it), "catalog" (the model's own price, pi-ai computed it),
  * "none" (no price known: its tokens stay at $0). Absent: the switch was off, or an older response.
  */
-export type PriceStamp = { src: "models.dev"; key: string; how: string } | { src: "catalog" } | { src: "none" };
+export type PriceStamp = { src: "models.dev"; key: string; how: string; tier?: Tier; fast?: string } | { src: "catalog" } | { src: "none" };
 export const PRICE_FIELD = "piaynPrice";
 
 /** Whether a model's catalog cost has no positive rate (pi-ai's cost; absent counts as zero). */
@@ -547,18 +551,23 @@ export function zeroCost(cost: any): boolean {
 export function pricingModels<M extends object>(models: M, book?: PriceSource): M {
   if (!book) return models;
   /** The stamp and the rates for a request to `model` (rates only for a zero-cost model the book knows). */
-  const rate = (model: any): [PriceStamp, Rates | undefined] => {
+  const rate = (model: any, tier?: Tier): [PriceStamp, Rates | undefined] => {
     // (Stage 5.0e, D264) the owner's own price, or "free" (an endpoint's model: piaynFree): no models.dev estimate
     if (!zeroCost(model?.cost) || model?.piaynFree === true) return [{ src: "catalog" }, undefined];
     const m = book.priceFor(String(model?.provider ?? ""), String(model?.id ?? ""));
-    return [m ? { src: "models.dev", key: m.key, how: m.how } : { src: "none" }, m?.cost];
+    if (!m) return [{ src: "none" }, undefined];
+    // (Stage 10.4s, D505) a Fast / Ultra Fast request (the tier its body went out with): src/fast.ts fastRates
+    if (tier) { const f = fastRates(m, tier); return [{ src: "models.dev", key: m.key, how: m.how, tier, fast: f.label }, f.cost]; }
+    return [{ src: "models.dev", key: m.key, how: m.how }, m.cost];
   };
   return new Proxy(models, {
     get(target: any, prop, receiver) {
       if (prop === "streamSimple" || prop === "stream") {
-        return (model: any, ...rest: any[]) => {
-          const inner = target[prop](model, ...rest);
-          return book.isOn() ? forwardPriced(inner, ...rate(model)) : inner;
+        return (model: any, ctx: any, options?: any) => {
+          if (!book.isOn()) return target[prop](model, ctx, options);
+          const [o, tier] = watchTier(options);
+          let got: [PriceStamp, Rates | undefined] | undefined; // (asked once, at the first terminal message)
+          return forwardPriced(target[prop](model, ctx, o), () => (got ??= rate(model, tier())));
         };
       }
       if (prop === "completeSimple" || prop === "complete") {
@@ -591,16 +600,17 @@ export function priceMessage(m: any, stamp: PriceStamp, cost?: Rates): any {
   return m;
 }
 
-function forwardPriced(inner: any, stamp: PriceStamp, cost?: Rates) {
+/** `rated`: the stamp and rates, asked at the terminal message (the body's tier is known by then). */
+function forwardPriced(inner: any, rated: () => [PriceStamp, Rates | undefined]) {
   const out = createAssistantMessageEventStream();
   (async () => {
     try {
       for await (const event of inner) {
-        if (event?.type === "done") priceMessage(event.message, stamp, cost);
-        else if (event?.type === "error") priceMessage(event.error, stamp, cost);
+        if (event?.type === "done") priceMessage(event.message, ...rated());
+        else if (event?.type === "error") priceMessage(event.error, ...rated());
         out.push(event);
       }
-      out.end(priceMessage(await inner.result(), stamp, cost));
+      out.end(priceMessage(await inner.result(), ...rated()));
     } catch (e) {
       // timingModels' stream never throws (it ends with an error message); a stream used without it still ends
       const msg = { role: "assistant", content: [], api: "unknown", provider: "unknown", model: "unknown", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "error", errorMessage: maskExec(String((e as any)?.message ?? e)), timestamp: Date.now() };

@@ -18,10 +18,13 @@ import { useLayer } from "../../core/layers.ts";
 import { stores, useStore } from "../../core/store.ts";
 import type { ChipRef } from "../../core/stores.ts";
 import { Icon } from "../../ui/controls.tsx";
+import { lazyPart } from "../../core/lazy-part.tsx";
 import { Tags } from "../../ui/model-rows.tsx";
 import { chipMenus, closeModelMenu, focusModelMenu, models, openModelMenu } from "./menu.ts";
 import { filterModelRows, groupModelRows, modelKey, modelRefLabel, modelRowText, stepIndex, thinkingLabel } from "../../lib/core-models.ts";
 
+/** (Stage 10.4s, D505) the speed row under a Fast model's thinking row: its own chunk (./Speed.tsx). */
+const SpeedRow = lazyPart(() => import("./Speed.tsx").then((m) => m.default));
 const sameRef = (a: { provider: string; modelId: string } | null, b: { provider: string; modelId: string } | null) => !!a && !!b && a.provider === b.provider && a.modelId === b.modelId;
 /** The chip's model's row (undefined: not in the list, or no list yet). */
 const rowOf = (rows: any[] | null, c: ChipRef): any => (c.ref && rows ? rows.find((m) => m.provider === c.ref!.provider && m.id === c.ref!.modelId) : undefined);
@@ -113,6 +116,7 @@ function List({ c, q, rows }: { c: ChipRef; q: string; rows: any[] }): ReactNode
                   {levels.map((lv) => <button key={lv} type="button" className="seg-btn mm-level" data-level={lv} aria-pressed={lv === (c.level || "off")} disabled={locked}>{thinkingLabel(lv)}</button>)}
                 </div>
               ) : null}
+              {k === curKey && m.fast ? <SpeedRow locked={locked} /> : null}
             </Fragment>
           );
         })}

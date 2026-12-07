@@ -60,7 +60,7 @@ export function Panel(): ReactNode {
         <>
           <div className="cxp-top">
             <div className="cxp-big"><b className="cxp-total">{v.total}</b><span className="cxp-of">{v.window ? t("cxp.ofWindow", { window: v.window }) : t("cxp.tokens")}</span>
-              <span className="cxp-model">{[v.model, v.windowShort].filter(Boolean).join(" · ")}</span></div>
+              <span className="cxp-model">{[v.model, s.data.speed === "ultrafast" ? "Ultra Fast" : s.data.speed === "fast" ? "Fast" : "", v.windowShort].filter(Boolean).join(" · ")}</span></div>
             <Bar cls="cxp-bar" parts={v.rows.map((r: any) => ({ frac: r.frac, cls: `cxp-c-${r.kind}` }))} marks={v.marks} />
             {v.marks.length ? <div className="cxp-legend">{v.marks.map((m: any) => <span key={m.kind}><i className={`cxp-lg cxp-lg-${m.kind}`} />{m.text}</span>)}</div> : null}
             <p className="cxp-est">{v.estimate}</p>

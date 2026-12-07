@@ -103,8 +103,8 @@ export function MsgTime({ at }: { at: unknown }): ReactNode {
 }
 /** An answer's speed (Stage 2.5o: TTFT and tokens/s of its model call), every figure in the tooltip. */
 function Speed({ speed }: { speed: unknown }): ReactNode {
-  const v = speedView(speed);
-  return v ? <span className="msg-speed" title={v.title}>{v.text}</span> : null;
+  const v = speedView(speed), f = (speed as any)?.fast; // (Stage 10.4s, D505) the tier it was asked with
+  return v ? <span className="msg-speed" title={v.title}>{v.text}{f && <> <span className="tag">{f == "ultrafast" && "Ultra "}Fast</span></>}</span> : null;
 }
 
 // ---- a user message (stored): its attachments, bubble (or the typed command), Edit / Resend and its time

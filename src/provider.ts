@@ -123,7 +123,8 @@ const lower = (v: unknown): string => (typeof v === "string" && v.length <= 64 ?
  * has the same slug. Only these rich fields are read: slug (or id), display_name (or name), context_window (or
  * max_context_window), max_tokens (or max_output_tokens, max_completion_tokens), input_modalities (any case),
  * supported_reasoning_levels ([{effort}] or [string], any case), default_reasoning_level, visibility (any case),
- * supports_decisions, tool_mode ("code_mode" / "code_mode_only" -> toolMode, a hint
+ * supports_decisions, service_tiers (not empty -> fast: true, Stage 10.4s D505: the session's Fast / Ultra Fast, src/fast.ts),
+ * tool_mode ("code_mode" / "code_mode_only" -> toolMode, a hint
  * code mode "auto" follows; other values are dropped); everything else (base_instructions, model_messages, ...) is
  * dropped.
  * api per model: anthropic-messages for owned_by "anthropic" or ids starting with "claude" (baseUrl without /v1),
@@ -198,6 +199,7 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
     }
     if (lower(r?.visibility) === "hide") out.hidden = true;
     if (isToolMode(r?.tool_mode)) out.toolMode = r.tool_mode;
+    if (Array.isArray(r?.service_tiers) && r.service_tiers.length > 0) out.fast = true; // (Stage 10.4s, D505: src/fast.ts)
     models.push(out);
   }
   models.sort((a, b) => (a.ownedBy < b.ownedBy ? -1 : a.ownedBy > b.ownedBy ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));

@@ -230,7 +230,8 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
   test("wiring: the answer bar and the working row show it; CSS", () => {
     const css = cssSource();
     // (Stage 8.6e) the answer's bar is React (web/features/transcript/items.tsx): its speed beside its time
-    expect(itemsSource()).toContain('return v ? <span className="msg-speed" title={v.title}>{v.text}</span> : null;');
+    // (Stage 10.4s, D505) a Fast / Ultra Fast answer's tag after its speed
+    expect(itemsSource()).toContain('return v ? <span className="msg-speed" title={v.title}>{v.text}{f && <> <span className="tag">{f == "ultrafast" && "Ultra "}Fast</span></>}</span> : null;');
     expect(itemsSource()).toContain("<Speed speed={item.speed} />");
     expect(readFileSync(join(ROOT, "web/features/transcript/more.tsx"), "utf8")).toContain('<span className="live-speed" hidden={!speed} title={v.speed ? v.speed.title : ""}>{speed}</span>'); // (Stage 8.6f)
     expect(css).toMatch(/\.msg-speed\{/);

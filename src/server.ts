@@ -82,6 +82,7 @@ import { registerDeleted } from "./features/deleted.ts";
 import { designArchifyDelivered, registerDesignRoutes } from "./features/design.ts";
 import { registerEndpointRoutes } from "./features/endpoints.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
+import { registerFastRoutes } from "./features/fast.ts";
 import { registerFilesRoutes } from "./features/files.ts";
 import { registerFilesTreeRoutes } from "./features/files-tree.ts";
 import { registerForkRoutes } from "./features/fork.ts";
@@ -1215,6 +1216,7 @@ export async function serve(opts: ServeOptions) {
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
   registerDesignRoutes({ sessionRoute, json, log, codedError, store: designs, checker: designCheck, extensions, registerState: sessionState.register, archifyFolder: (cid) => archify.folderOf(cid), archifyJail: (cid) => archify.jail(cid), viewTarget: async (conv) => { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); return { runner: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) }; } }); // design mode (Stage 4.0a, D189)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
+  registerFastRoutes({ sessionRoute, json, log, agent }); // a session's Fast / Ultra Fast (Stage 10.4s, D505)
   registerAskRoutes({ sessionRoute, json, log, agent, extensions, registerState: sessionState.register, refreshState }); // the Ask card (Stage 4.1d, D192)
   registerPriority({ agent, log }); // the list rows' failed runs and failed subagents (Stage 4.1e, D193)
   registerRunningRoutes({ route, json, agent, folderOf: shownFolder }); // GET /api/running: the Running now board (Stage 4.5a, D208)

@@ -62,12 +62,12 @@ export const PRICE_ID = /^[A-Za-z0-9][A-Za-z0-9._:@+/-]{0,127}$/;
 export type Tier = { input: number; output: number; cacheRead: number; cacheWrite: number; inputTokensAbove: number };
 /** pi-ai's Model.cost shape ($ per million tokens; calculateCost takes it as is). */
 export type Rates = { input: number; output: number; cacheRead: number; cacheWrite: number; tiers?: Tier[] };
-/** One priced model: the standard rates and, when models.dev lists one, the fast mode's (kept, not used yet). */
+/** One priced model: the standard rates and, when models.dev lists one, the fast mode's (Stage 10.4s, D505: src/fast.ts fastRates). */
 export type PriceEntry = { s: Rates; f?: Rates };
 /** provider -> model id -> entry (ids as models.dev spells them). */
 export type PriceTable = Map<string, Map<string, PriceEntry>>;
-/** A price found for a model: the rates, the models.dev key "<provider>/<model>" and how the id was matched. */
-export type PriceMatch = { cost: Rates; key: string; how: string };
+/** A price found for a model: the rates, the models.dev key "<provider>/<model>" and how the id was matched; `fast`: its fast mode's rates when listed. */
+export type PriceMatch = { cost: Rates; key: string; how: string; fast?: Rates };
 
 // ---- parsing (numbers and ids only) ---------------------------------------------------------------------------------
 
@@ -274,14 +274,14 @@ export function indexTable(table: PriceTable): Map<string, Hit[]> {
  */
 export function matchPrice(table: PriceTable, idx: Map<string, Hit[]>, provider: string, modelId: string): PriceMatch | undefined {
   const direct = table.get(provider)?.get(modelId);
-  if (direct) return { cost: direct.s, key: `${provider}/${modelId}`, how: "exact" };
+  if (direct) return { cost: direct.s, key: `${provider}/${modelId}`, how: "exact", ...(direct.f ? { fast: direct.f } : {}) };
   for (const [c, how] of candidates(modelId)) {
     const vendors = vendorsFor(c);
     if (!vendors.length) continue;
     for (const k of new Set([c, stripNamespace(c)])) {
       const hits = idx.get(k);
       if (!hits) continue;
-      for (const v of vendors) { const h = hits.find((x) => x.p === v); if (h) return { cost: h.e.s, key: `${h.p}/${h.m}`, how }; }
+      for (const v of vendors) { const h = hits.find((x) => x.p === v); if (h) return { cost: h.e.s, key: `${h.p}/${h.m}`, how, ...(h.e.f ? { fast: h.e.f } : {}) }; }
     }
   }
   return undefined;

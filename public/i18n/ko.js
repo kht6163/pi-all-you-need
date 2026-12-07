@@ -2325,6 +2325,9 @@
     "model.manage": "프로바이더 관리",
     "model.load_failed": "모델 목록을 불러오지 못했어요: {error}",
     "model.change_failed": "모델을 바꾸지 못했어요: {error}",
+    "fast.speed": "속도",
+    "fast.standard": "표준",
+    "fast.hint": "{speed}는 더 빨리 답하는 대신 비용이 더 들어요(토큰 가격의 약 두 배). 이 세션에만 적용돼요.",
     "model.choose": "기본 모델이 없어요. 쓸 모델을 고르세요.",
     "model.choose_link": "모델 고르기", // SHORT
     "model.sign_in_link": "다시 로그인", // SHORT

@@ -310,6 +310,8 @@ export type ModelRow = {
   contextWindow: number; thinkingLevels: string[]; needsSignIn: boolean;
   /** CLIProxyAPI's tool_mode hint (code mode "auto" follows it); absent for every other model. */
   toolMode?: "code_mode" | "code_mode_only";
+  /** (Stage 10.4s, D505) CLIProxyAPI's model takes Fast / Ultra Fast (src/fast.ts); absent for every other model. */
+  fast?: true;
 };
 export type SweepStatus = { at: number | null; running: boolean; timedOut?: boolean };
 
@@ -569,6 +571,7 @@ export class ProviderDirectory {
       reasoning: !!m.reasoning, vision: Array.isArray(m.input) && m.input.includes("image"), contextWindow: m.contextWindow ?? 0,
       thinkingLevels: getSupportedThinkingLevels(m), needsSignIn: this.needsSignIn(m.provider),
       ...(m.toolMode === "code_mode" || m.toolMode === "code_mode_only" ? { toolMode: m.toolMode } : {}),
+      ...(m.fast === true ? { fast: true as const } : {}),
     }));
     this.available = { at: this.now(), value };
     return value;

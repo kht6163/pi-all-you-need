@@ -13,6 +13,7 @@ import { DESIGN_EXTENSION } from "./design/limits.ts"; // design mode's switch (
 import { createDesignTool, DESIGN_TOOL, type DesignToolDeps } from "./design/tool.ts"; // the design tool (Stage 4.0e, D189)
 import { CODEMODE_TOOL_NAME, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
+import { tierRequest } from "./fast.ts";
 import { containsKnownSecretDeep, cutTail, errLine, lineCut, maskClip, maskAll, maskExec, maskExecDeep } from "./mask.ts";
 import { DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, timingModels } from "./models.ts";
 import { createStubModels, createStubProviders, stubThinkingOn } from "./stub-models.ts"; // the tests' stub model and providers (Stage 9.0f, D440)
@@ -1232,6 +1233,7 @@ export async function openAgent(opts: AgentOptions) {
         return (call?.name === "bash" ? keepOutput(result, masked) : masked) as any;
       },
     }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return goalYield(answer, api, hookCtx); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
+    hook(GenerationTask, { beforeProviderRequest: ((request: any, api: any) => tierRequest(request, () => api.snapshot(SessionMeta, api.conversationId, context))) as any }), // (Stage 10.4s, D505) the session's Fast / Ultra Fast: src/fast.ts
     cacheKeeper.hook], // (Stage 3.9w) which conversation a provider session id belongs to
     // the system prompt's sections: the table above, in order (src/features/sections.ts)
     sections: prompt.sections(),

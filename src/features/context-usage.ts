@@ -8,9 +8,10 @@
  *   is not there.
  * Nothing here imports src/server.ts.
  */
-import { context, mcpCardFor, SessionGone, usageSummary, type Agent } from "../agent.ts";
+import { context, mcpCardFor, SessionGone, SessionMeta, usageSummary, type Agent } from "../agent.ts";
 import { viewOnce } from "../durable-views.ts";
 import { contextBreakdown } from "../context-usage.ts";
+import { speedFor } from "../fast.ts";
 import { maskClip } from "../mask.ts";
 import type { Json, SessionRouteFn } from "./route.ts";
 
@@ -28,9 +29,12 @@ export function registerContextUsageRoutes({ sessionRoute, json, agent }: Contex
   async function read(conv: any): Promise<Response> {
     const view = await viewOnce(conv, context);
     const meter = usageSummary(view, { contextWindow: agent.contextWindow, compaction: agent.compaction });
-    const model = String(view?.docs?.["pi.agent"]?.model?.modelId ?? "");
+    const ref = view?.docs?.["pi.agent"]?.model, model = String(ref?.modelId ?? "");
+    // (Stage 10.4s, D505) the session's Fast / Ultra Fast while its model takes it: the overview's model line says so
+    let speed: string | undefined;
+    try { speed = speedFor(await agent.harness.snapshot(SessionMeta, conv.id, context), ref && agent.registry.getModel(ref.provider, ref.modelId)); } catch { speed = undefined; }
     const [ctx, card] = await Promise.all([conv.context(context), mcpCardFor(agent, conv)]);
     const out = contextBreakdown(ctx, meter, (tool) => card?.(tool)?.mcp?.server);
-    return json(200, { model: maskClip(model, 200), ...out });
+    return json(200, { model: maskClip(model, 200), ...(speed ? { speed } : {}), ...out });
   }
 }

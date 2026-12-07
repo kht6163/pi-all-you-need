@@ -214,6 +214,36 @@ describe("the model menu", () => {
     expect([$("model-menu").hidden, $("model-msg").hidden, $("model-msg").className]).toEqual([false, false, "mm-note error"]);
   });
 
+  test("(Stage 10.4s, D505) a Fast model with a session open: the speed row under its thinking row (its own chunk), the session's speed read and set, the cost said; none for another model", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    setApi(api);
+    try {
+      const fastRows = [{ ...ROWS[0], fast: true }, ...ROWS.slice(1)];
+      page.answers["/api/models"] = modelsAnswer(fastRows);
+      await put(S.me, { models: fastRows });
+      await put(S.session, { sid: "s1" });
+      page.answers["/api/sessions/s1/speed"] = (b: any) => (b ? { ok: true, speed: b.speed } : { speed: "standard" });
+      let cur = { provider: "p", modelId: "a" };
+      page.answers["/api/sessions/s1/model"] = (b: any) => { if (b) cur = { provider: b.provider, modelId: b.modelId }; return { model: cur, thinkingLevel: "low", modelSet: true, follows: "global" }; };
+      await click($("model-chip"));
+      let row: HTMLElement | null = null;
+      for (let i = 0; i < 50 && !(row = $("model-list").querySelector<HTMLElement>(".mm-speed")); i++) await settle();
+      for (let i = 0; i < 50 && row!.querySelector("[aria-pressed=true]") === null; i++) await settle();
+      const btn = (s: string) => $("model-list").querySelector<HTMLButtonElement>(`.mm-speed-btn[data-speed="${s}"]`)!;
+      expect([row!.previousElementSibling?.className, row!.getAttribute("aria-label"), [...row!.querySelectorAll("button")].map((b) => b.textContent), btn("standard").getAttribute("aria-pressed")])
+        .toEqual(["mm-think", tt("fast.speed"), [tt("fast.standard"), "Fast", "Ultra Fast"], "true"]);
+      await click(btn("fast"));
+      expect([page.posts.at(-1), btn("fast").getAttribute("aria-pressed"), $("model-menu").hidden, $("model-msg").textContent]).toEqual([{ path: "/api/sessions/s1/speed", body: { speed: "fast" } }, "true", false, tt("fast.hint", { speed: "Fast" })]);
+      // a model without tiers: no row
+      await click(opts().find((o) => o.dataset.key === "p/b")!);
+      await click($("model-chip"));
+      await settle();
+      expect($("model-list").querySelector(".mm-speed")).toBeNull();
+      await act(() => { provided.modelMenuClose!(false); });
+      await settle();
+    } finally { setApi(null); }
+  });
+
   test("pinned (--model): the lock line, no picks, no Make default; Make default saves this session's model and keeps the keyboard in", async () => {
     await put(S.session, { sid: "s1" });
     page.answers["/api/models/default"] = { default: { provider: "p", modelId: "a" } };

@@ -107,6 +107,9 @@ export const context = BACKGROUND_CONTEXT;
 // - writes: a subagent its spawn gave writes (Stage 5.6j, D293, src/subagents.ts) {globs (normalizeGlob's, from its
 //   folder), root (that folder)}: the "writes" tool guard keeps its write and edit inside them, as a workflow node's
 //   (meta.workflow.writes). Never changed; a fork starts without (forkSession copies only its own fields).
+// - speed: Fast / Ultra Fast (Stage 10.4s, D505, src/fast.ts), set by POST /api/sessions/:id/speed; only a model with
+//   fast: true takes it (a run's requests get service_tier). A fork, a resend, a subagent and a team member start without.
+//   Absent: standard.
 export type OwnModel = { provider: string; modelId: string; thinkingLevel?: string };
 /**
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
@@ -114,7 +117,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string; copied?: { path: string; size: number; mtimeMs: number }[] };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; worktreeClaim?: string; setupPending?: { command: string; at: number }; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string } }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; worktreeClaim?: string; setupPending?: { command: string; at: number }; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string }; speed?: "fast" | "ultrafast" }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",
