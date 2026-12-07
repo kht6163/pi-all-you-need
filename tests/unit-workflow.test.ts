@@ -7,6 +7,7 @@ import {
   nodeFingerprint, normalizeGlob, writesOverlap,
 } from "../src/workflow-graph.ts";
 import { blockedWrite } from "../src/workflows.ts";
+import * as Workflows from "../src/workflows.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "../src/workflow-guide.ts";
 
 const levels = ["off", "low", "medium", "high"];
@@ -146,6 +147,24 @@ describe("Stage 5.2f workflow definitions", () => {
     for (const path of ["src/a.ts", "/w/proj2/notes/a.md", "notes/../src/a.ts", "/etc/passwd", ""]) expect(blockedWrite("write", { path }, sub)).toBe(`You are subagent docs: you change only your writes (notes/**, README.md), from your folder. ${path || "That path"} is not one of them; leave it as it is and say in your answer what else should change.`);
     expect(blockedWrite("write", { path: "x" }, { ...sub, workflow: meta.workflow })).toStartWith("This is node out of workflow wf2:");
     expect(blockedWrite("write", { path: "x" }, { writes: { globs: "nope" } })).toBeUndefined();
+  });
+
+  test("(10.4g, D495) wakeWorkflows: the tick goes up and the parent's own sleeping scheduler is woken under the key it sleeps on", async () => {
+    const wake = (Workflows as any).wakeWorkflows as (tx: any, parentId: any) => Promise<boolean>;
+    const run = async (doc: any, task: any) => {
+      const sent: unknown[] = [], reads: unknown[] = [];
+      const tx = { doc: async (_d: any, id: any) => { reads.push(id); return doc; }, task: async (id: any) => (reads.push(`task ${id}`), task), signal: async (id: any, token: any, key: string, value: unknown) => { sent.push([id, token?.name, key, value]); return "delivered"; } };
+      const woke = await wake(tx, 7);
+      return { woke, sent, reads, tick: doc.tick };
+    };
+    const sleeping = (over: any = {}) => ({ id: 41, conversationId: 7, kind: "piayn.workflow-scheduler", state: { status: "sleeping", signals: [{ signal: "pi.other", key: "x" }, { signal: "piayn.workflow-wake", key: "tick:3:99" }], until: 1 }, ...over });
+    expect(await run({ tick: 3, scheduler: 41, runs: {} }, sleeping())).toEqual({ woke: true, sent: [[41, "piayn.workflow-wake", "tick:3:99", {}]], reads: [7, "task 41"], tick: 4 });
+    // about to admit (pending, running): its commit reads the new tick; no signal
+    for (const status of ["pending", "running"]) expect(await run({ tick: 3, scheduler: 41, runs: {} }, sleeping({ state: { status } }))).toEqual({ woke: false, sent: [], reads: [7, "task 41"], tick: 4 });
+    // only the scheduler of that parent, of that kind
+    for (const other of [sleeping({ conversationId: 8 }), sleeping({ kind: "piayn.workflow-node" }), undefined]) expect((await run({ tick: 3, scheduler: 41, runs: {} }, other)).sent).toEqual([]);
+    // no scheduler: nothing read or written
+    expect(await run({ tick: 3, runs: {} }, sleeping())).toEqual({ woke: false, sent: [], reads: [7], tick: 3 });
   });
 
   test("(5.2j) the workflow guide: compact, the brief's five parts, the definition, the operations", () => {

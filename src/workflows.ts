@@ -19,7 +19,9 @@
  * Tasks (background tasks of the parent conversation, always installed with the subagents' tasks):
  * - piayn.workflow-scheduler, one per parent while a run is active: its `admit` commit decides what starts, creates
  *   those children (conversation, configuration, meta, record, node task) and puts a run's report in the outbox; it
- *   submits nothing (pi-durable takes one submit per commit, Stage 5.0d). Its `wait` phase watches the documents.
+ *   submits nothing (pi-durable takes one submit per commit, Stage 5.0d). (Stage 10.4g, D495) Between two passes it
+ *   sleeps, no invocation: woken (WorkflowWake) by what changes what it admits by (wakeWorkflows), else after
+ *   WAKE_POLL_MS. Its `wait` phase (a watch of the documents until 10.4g) is left for a task made before: it admits.
  * - piayn.workflow-node, one per node attempt: checks that its dependencies' files are there, sends the brief (one
  *   submit, in its own commit), waits for the answer, writes the file (masked, at most 1 MB, overwritten) and records
  *   the outcome (ignored when a retry or an amendment replaced that attempt). Every phase may run again after a restart.
@@ -27,14 +29,13 @@
  * Nothing here imports src/subagents.ts or src/agent.ts (they import this): what it needs comes in WorkflowDeps.
  */
 import { defineDoc, defineTask, LiveDoc, SubmissionSettled } from "@earendil-works/pi-durable";
-import { onDocValue } from "./durable-views.ts";
-import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, WorkflowWake, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { pathsOf } from "./path-flavor.ts";
 import type { ProjectBackend } from "./backend.ts";
-import type { ChildRecord, PendingReport, SubagentsState } from "./subagents.ts";
+import type { PendingReport, SubagentsState } from "./subagents.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "./workflow-guide.ts";
 import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
 import { ONE_LINE, oneLine } from "./fence.ts";
@@ -366,10 +367,39 @@ export type WorkflowDeps = {
 };
 
 
-/** What the scheduler's wait watches, as one value: the tick, the children's records, the parent's plan mode and life. */
-function wakeKey(doc: any, sa: any, meta: any): string {
-  const kids = Object.entries((sa?.agents ?? {}) as Record<string, ChildRecord>).map(([n, r]) => `${n}:${r.sessionId}:${r.deletedAt ? 1 : 0}`).join(",");
-  return JSON.stringify([doc?.tick ?? 0, kids, meta?.plan?.on === true, !!meta?.deletedAt]);
+// ---- (Stage 10.4g, D495) the scheduler's wake ----
+/**
+ * The longest a scheduler sleeps without a wake: one lost, a parent deleted or put in plan mode (nothing wakes it for
+ * those: its next pass reads them), and a piayn rolled back to one whose scheduler waits by a watch (its pass then).
+ */
+export const WAKE_POLL_MS = 120_000;
+const SCHEDULER_KIND = "piayn.workflow-scheduler";
+const LIVE_TASK = ["pending", "running", "waiting", "sleeping"];
+/** The scheduler `doc` names, when it is a live scheduler of conversation `parentId` (a table read). */
+const liveScheduler = async (tx: any, parentId: any, doc: WorkflowsState): Promise<any> => {
+  const t = doc.scheduler !== undefined ? await tx.task(doc.scheduler) : undefined;
+  return t && t.kind === SCHEDULER_KIND && String(t.conversationId) === String(parentId) && LIVE_TASK.includes(t.state?.status) ? t : undefined;
+};
+/**
+ * Something parent `parentId`'s scheduler admits by changed (inside commit `tx`, before its first table write): the tick
+ * goes up and, when the scheduler `doc` names is that parent's and sleeps, it is woken under the key it sleeps on. One
+ * about to admit (pending, running) reads the change in its pass's commit.
+ */
+const wakeDoc = async (tx: any, parentId: any, doc: WorkflowsState): Promise<{ live: boolean; woke: boolean }> => {
+  doc.tick++;
+  const t = await liveScheduler(tx, parentId, doc);
+  const key = t?.state.status === "sleeping" ? (t.state.signals ?? []).find((s: any) => s?.signal === WorkflowWake.name)?.key : undefined;
+  if (typeof key === "string") await tx.signal(doc.scheduler, WorkflowWake, key, {});
+  return { live: !!t, woke: typeof key === "string" };
+};
+/**
+ * (Stage 10.4g, D495) Wakes parent `parentId`'s scheduler, if it has one (inside commit `tx`, before its first table
+ * write): a child's record marked deleted or back (src/features/subagents.ts), plan mode changed (src/features/plan.ts).
+ * Whether it was asleep and woken.
+ */
+export async function wakeWorkflows(tx: any, parentId: any): Promise<boolean> {
+  const doc: WorkflowsState = await tx.doc(WorkflowDoc, parentId);
+  return doc.scheduler !== undefined && (await wakeDoc(tx, parentId, doc)).woke;
 }
 
 /** The node task's input. */
@@ -458,7 +488,7 @@ export function createWorkflows(deps: WorkflowDeps) {
         if (o.answerId !== undefined && !rec.reported.includes(o.answerId)) rec.reported = [...rec.reported, o.answerId].slice(-50);
         if (o.status === "failed") rec.error = n.error; else delete rec.error;
       }
-      doc.tick++;
+      await wakeDoc(tx, parentId, doc);
       wrote = true;
       return terminal;
     }, context);
@@ -471,7 +501,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     const n = own(own(doc.runs, input.run)?.nodes, input.node);
     if (!n || n.attempt !== input.attempt || n.sessionId !== input.sessionId || n.state !== "held") return undefined;
     n.state = "running";
-    doc.tick++;
+    await wakeDoc(tx, runtime.conversationId, doc);
     return undefined;
   }, context);
   /** An outcome recorded (a terminal end of the task). */
@@ -517,7 +547,7 @@ export function createWorkflows(deps: WorkflowDeps) {
         await runtime.commit(async (tx: any) => {
           const doc: WorkflowsState = await tx.doc(WorkflowDoc, runtime.conversationId);
           const n = own(own(doc.runs, input.run)?.nodes, input.node);
-          if (n && n.attempt === input.attempt && n.sessionId === input.sessionId && n.state === "running") { n.state = "held"; doc.tick++; }
+          if (n && n.attempt === input.attempt && n.sessionId === input.sessionId && n.state === "running") { n.state = "held"; await wakeDoc(tx, runtime.conversationId, doc); }
           return heldOn(w.requestId);
         }, context);
         changed(runtime.conversationId);
@@ -587,31 +617,10 @@ export function createWorkflows(deps: WorkflowDeps) {
   });
 
   // ---- the scheduler: one per parent while a run is active ----
+  // ("wait": a scheduler made before 10.4g, between two passes; its key is not read any more)
   type SchedulerCheckpoint = { phase: "admit" } | { phase: "wait"; key: string };
-  /** Waits until the watched value (wakeKey) is not `key` any more. */
-  const untilWoken = async (runtime: any, context: any, key: string) => {
-    const pid = runtime.conversationId;
-    const watches = [
-      await runtime.watchDoc(WorkflowDoc, pid, context),
-      await runtime.watchDoc(deps.subagentsDoc, pid, context),
-      await runtime.watchDoc(deps.meta, pid, context),
-    ];
-    try {
-      const vals = watches.map((w: any) => w?.value);
-      if (wakeKey(vals[0], vals[1], vals[2]) !== key) return;
-      await new Promise<void>((resolve, reject) => {
-        watches.forEach((w: any, i: number) => {
-          if (!w) return;
-          w.start(onDocValue((v: any) => { vals[i] = v; if (wakeKey(vals[0], vals[1], vals[2]) !== key) resolve(); }));
-          void w.closed.then(() => reject(new Error("a workflow watch ended")), reject);
-        });
-        const signal = signalOf(runtime, context);
-        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
-      });
-    } finally { for (const w of watches) await w?.stop().catch(() => {}); }
-  };
   const Scheduler = defineTask<null, SchedulerCheckpoint, null>({
-    name: "piayn.workflow-scheduler",
+    name: SCHEDULER_KIND,
     version: 1,
     initial: () => ({ phase: "admit" }),
     phases: {
@@ -690,16 +699,16 @@ export function createWorkflows(deps: WorkflowDeps) {
           }
           touched = started.length > 0 || reports.length > 0 || JSON.stringify(doc.runs) !== before;
           if (!Object.values(doc.runs).some(runActive)) { delete doc.scheduler; return terminal; }
-          return { status: "running", checkpoint: { phase: "wait", key: wakeKey(doc, sa, meta) } };
+          // (Stage 10.4g, D495) asleep until a wake (wakeDoc reads this key from the state) or WAKE_POLL_MS: a key per
+          // sleep (a key serves one wait, and one a sleep's deadline passed is closed), the tick and the time
+          const now = runtime.now();
+          return { status: "sleeping", checkpoint: { phase: "admit" }, signals: [WorkflowWake.key(`tick:${doc.tick}:${now}`)], until: now + WAKE_POLL_MS };
         }, context);
         if (started.length) deps.log(`session ${parentId}: workflow nodes started: ${started.join(", ")}`);
         if (touched) changed(parentId);
       },
-      wait: async (task, runtime, context) => {
-        const { key } = task.state.checkpoint as { key: string };
-        await untilWoken(runtime, context, key);
-        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "admit" } }), context);
-      },
+      // (Stage 10.4g) a scheduler made before, waiting: it admits now
+      wait: (_task, runtime, context) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "admit" } }), context),
     },
     // stopped with its conversation (a background abort): the next start (or retry) makes another
     abort: (_t, runtime, context) => runtime.commit(async (tx: any) => {
@@ -707,11 +716,12 @@ export function createWorkflows(deps: WorkflowDeps) {
       return { status: "terminal", outcome: { status: "aborted" } };
     }, context),
   });
-  /** Makes sure a scheduler runs for the parent (inside commit `tx`; reads its task first: a table read). */
-  const ensureScheduler = async (tx: any, parentId: any, doc: WorkflowsState) => {
-    const t = doc.scheduler !== undefined ? await tx.task(doc.scheduler) : undefined;
-    const st = t?.state?.status;
-    if (!(st === "pending" || st === "running" || st === "waiting" || st === "sleeping")) doc.scheduler = Number(await tx.createTask(Scheduler, null, BACKGROUND(parentId)));
+  /**
+   * A change of plan (a start, retry, cancel, send, amend; inside commit `tx`, before its first table write): the
+   * parent's scheduler woken (wakeDoc), or made when it has none live.
+   */
+  const poke = async (tx: any, parentId: any, doc: WorkflowsState) => {
+    if (!(await wakeDoc(tx, parentId, doc)).live) doc.scheduler = Number(await tx.createTask(Scheduler, null, BACKGROUND(parentId)));
   };
 
   // ---- the operations (the tool's, and a person's through the routes) ----
@@ -778,7 +788,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
       const defs: WorkflowDefs = await tx.doc(WorkflowDefsDoc, io.parentId);
       if (Object.values(doc.runs).filter(runActive).length >= MAX_ACTIVE_WORKFLOWS) return "";
-      await ensureScheduler(tx, io.parentId, doc);
+      await poke(tx, io.parentId, doc);
       const k = (doc.next ?? 0) + 1;
       doc.next = k;
       const id = `wf${k}`;
@@ -791,7 +801,6 @@ export function createWorkflows(deps: WorkflowDeps) {
       // the oldest ended runs beyond the kept ones go (their files stay)
       const ended = runOrder(Object.keys(doc.runs)).filter((x) => !runActive(doc.runs[x]!));
       for (const x of ended.slice(0, Math.max(0, ended.length - MAX_ENDED_WORKFLOWS))) { delete doc.runs[x]; delete defs.runs[x]; }
-      doc.tick++;
       return id;
     });
     if (!rid) return refused("too_many_workflows", 409, `too_many_workflows: ${MAX_ACTIVE_WORKFLOWS} workflows of yours are not over yet, the most at once: wait for one, or cancel one.`);
@@ -840,13 +849,12 @@ export function createWorkflows(deps: WorkflowDeps) {
         if (!n) { out = noNode(rid, id); return; }
         if (!["failed", "stopped", "cancelled", "skipped"].includes(n.state)) { out = refused("node_not_retryable", 409, `node_not_retryable: node ${id} is ${n.state}; only failed, stopped, cancelled or skipped nodes are retried${n.state === "completed" ? " (send it more work, or amend it)" : ""}.`); return; }
       }
-      await ensureScheduler(tx, io.parentId, doc);
+      await poke(tx, io.parentId, doc);
       const now = Date.now();
       for (const id of pick) restart(run.nodes[id]!, now);
       for (const id of downstream(graphOf(d.def), pick)) if (!pick.includes(id) && run.nodes[id]?.state === "skipped") restart(run.nodes[id]!, now);
       reopen(run);
       if (by) note(run, `retried by the user: ${pick.join(", ")}`);
-      doc.tick++;
       out = done(`Retrying ${pick.join(", ")} of ${rid}${by ? "" : ": each in a new session"}. The report comes by itself when the run ends or stops; do not poll.`);
     });
     if (out.ok) { changed(io.parentId); deps.log(`session ${io.parentId}: workflow ${rid} retry${by ? " by the user" : ""}`); }
@@ -869,7 +877,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (!runActive(run)) { out = refused("workflow_ended", 409, `workflow_ended: ${rid} is over (${run.status}).`); return; }
       const ids = list ?? Object.keys(run.nodes);
       for (const id of ids) if (!own(run.nodes, id)) { out = noNode(rid, id); return; }
-      await ensureScheduler(tx, io.parentId, doc);
+      await poke(tx, io.parentId, doc);
       const now = Date.now();
       const hit: string[] = [];
       for (const id of ids) {
@@ -883,7 +891,6 @@ export function createWorkflows(deps: WorkflowDeps) {
       }
       if (!list) run.cancelled = true;
       if (by) note(run, `cancelled by the user: ${list ? hit.join(", ") || "nothing left to cancel" : "the whole workflow"}`);
-      doc.tick++;
       out = done(list ? `Cancelled ${hit.join(", ") || "nothing (those nodes had ended)"} of ${rid}. The nodes after them will be skipped; the report comes by itself.` : `Cancelled workflow ${rid}${stop.length ? `; ${stop.length} node${stop.length === 1 ? "" : "s"} at work stopped` : ""}. Finished nodes keep their results; the report comes by itself.`);
     });
     for (const sid of stop) await deps.stop(sid).catch((e: any) => deps.log(`workflow ${rid}: session ${sid} not stopped: ${errLine(e)}`));
@@ -933,13 +940,12 @@ export function createWorkflows(deps: WorkflowDeps) {
         if (!r2 || !d || !m) return;
         if (m.state !== n.state || m.attempt !== n.attempt) { out = refused("node_not_retryable", 409, `Node ${id} changed meanwhile (${m.state}): look at op status and send again.`); return; }
         if (usedAfter(r2, d.def, id)) { out = refused("node_has_dependents", 409, `node_has_dependents: nodes after ${id} already used its result. Amend the workflow instead (the changed node and those after it run again).`); return; }
-        await ensureScheduler(tx, io.parentId, doc2);
+        await poke(tx, io.parentId, doc2);
         const now = Date.now();
         restart(m, now);
         m.revive = message;
         for (const x of downstream(graphOf(d.def), [id])) if (x !== id && r2.nodes[x]?.state === "skipped") restart(r2.nodes[x]!, now);
         reopen(r2);
-        doc2.tick++;
         out = done(`Node ${id} of ${rid} starts again in its session (${m.sessionId ? `session ${m.sessionId}` : "a new one"}) with your message as its work. The run's report comes by itself.`);
       });
       if (out.ok) changed(io.parentId);
@@ -977,7 +983,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (d.gen !== old.gen) { out = refused("bad_workflow", 409, `${rid} was amended meanwhile: look at op status and amend again.`); return; }
       const busy = [...scope, ...diff.removed].filter((id) => run.nodes[id]?.state === "running" || run.nodes[id]?.state === "held");
       if (busy.length) { out = refused("amend_running_node", 409, `amend_running_node: ${busy.join(", ")} ${busy.length === 1 ? "is" : "are"} at work and would change. Wait for ${busy.length === 1 ? "it" : "them"}, or cancel ${busy.length === 1 ? "it" : "them"} first.`); return; }
-      await ensureScheduler(tx, io.parentId, doc);
+      await poke(tx, io.parentId, doc);
       const models: Record<string, NodeModel> = {};
       for (const n of g.nodes) models[n.id] = own(fresh.models, n.id) ?? own(d.models, n.id)!;
       defs.runs[rid] = { gen: d.gen + 1, def: { ...(g.name ? { name: g.name } : {}), nodes: g.nodes }, fp: g.fp, models };
@@ -995,7 +1001,6 @@ export function createWorkflows(deps: WorkflowDeps) {
       run.gen++;
       if (g.name) run.name = g.name;
       reopen(run);
-      doc.tick++;
       const kept = g.nodes.length - scope.length;
       out = done(`Amended ${rid}: ${scope.length ? `${scope.join(", ")} run${scope.length === 1 ? "s" : ""} again` : "nothing runs again"}${diff.removed.length ? `; removed ${diff.removed.join(", ")}` : ""}; ${kept} unchanged node${kept === 1 ? " keeps its" : "s keep their"} state. The report comes by itself; do not poll.`);
     });

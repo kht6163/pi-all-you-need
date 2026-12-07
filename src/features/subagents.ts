@@ -34,6 +34,7 @@ import { runProgress, type RunProgress } from "../live-now.ts";
 import { errLine, maskAll, maskClip } from "../mask.ts";
 import { childQueued, childStatus, SubagentsDoc, type ChildRecord } from "../subagents.ts";
 import { TeamDoc, type TeamMember } from "../teams.ts";
+import { wakeWorkflows } from "../workflows.ts";
 import { busyTouches, deleteLinked } from "./linked.ts";
 import type { Log } from "./route.ts";
 import type { RefreshStateFn, RegisterStateFn } from "./state.ts";
@@ -186,7 +187,8 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
       await pconv?.commit(async (tx: any) => {
         const doc = await tx.doc(SubagentsDoc, pconv.id);
         const r = Object.hasOwn(doc.agents, link.name) ? doc.agents[link.name] : undefined;
-        if (r && r.sessionId === String(Number(cid))) r.deletedAt = Date.now();
+        // (Stage 10.4g, D495) its slot is free: the parent's workflow scheduler, asleep, passes again
+        if (r && r.sessionId === String(Number(cid))) { r.deletedAt = Date.now(); await wakeWorkflows(tx, pconv.id); }
       }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${errLine(e)}`));
       changed(link.sessionId);
     }
@@ -199,7 +201,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
     await pconv?.commit(async (tx: any) => {
       const doc = await tx.doc(SubagentsDoc, pconv.id);
       const r = Object.hasOwn(doc.agents, link.name) ? doc.agents[link.name] : undefined;
-      if (r && r.sessionId === String(Number(cid))) delete r.deletedAt;
+      if (r && r.sessionId === String(Number(cid))) { delete r.deletedAt; await wakeWorkflows(tx, pconv.id); }
     }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${errLine(e)}`));
     changed(link.sessionId);
   });

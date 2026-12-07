@@ -456,6 +456,54 @@ describe("Stage 5.2l: Running now, the board, Priority", () => {
   }, 60_000);
 });
 
+describe("Stage 10.4g (D495): the scheduler sleeps between its passes; what frees a slot or ends plan mode wakes it", () => {
+  /** The live tasks of `kind` in `parent` (the stub's debug route: state, checkpoint, wake keys, ownership). */
+  const records = async (kind: string, parent: string) => ((await c.get(`/api/debug/tasks?kind=${kind}`)).j.records ?? []).filter((r: any) => String(r.conversationId) === parent);
+  const asleep = (parent: string) => poll("the scheduler asleep", async () => (await records("piayn.workflow-scheduler", parent)).find((r: any) => r.status === "sleeping"), { ms: 10_000, every: 50 });
+
+  test("no invocation while it waits: sleeping on one wake key, 120 s at most, owned as before; a plain child deleted lets the queued node start at once", async () => {
+    const parent = await newSession(c);
+    const names = Array.from({ length: 8 }, (_, i) => `p${i}`);
+    await send(c, parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", { action: "spawn", name: n, message: `job ${n}` }]))}`);
+    const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 8 && s.subagents.every((x: any) => x.status === "idle") && s, 30_000);
+    const one = gate(folder(), "wake-one");
+    await call(parent, wf("start", { nodes: [{ id: "one", brief: one.hold, toolset: "read-only" }] }));
+    expect((await call(parent, wf("status", { run: "wf1" }))).output).toContain("- one: queued");
+    const t0 = Date.now();
+    let s = await asleep(parent);
+    expect([s.checkpoint, s.signals.map((k: any) => k.signal), s.background, s.owner]).toEqual([{ phase: "admit" }, ["piayn.workflow-wake"], true, undefined]);
+    expect(s.until).toBeGreaterThan(t0 - 5_000);
+    expect(s.until).toBeLessThanOrEqual(Date.now() + 120_000);
+    // a plain child goes: its slot is the node's now (a wake, not the 120 s)
+    expect((await c.post(`/api/sessions/${kid(st, "p0").id}/delete`, {})).status).toBe(200);
+    await until(parent, (x) => kid(x, "wf1-one")?.id, 10_000);
+    s = await asleep(parent);
+    expect(s.signals.map((k: any) => k.signal)).toEqual(["piayn.workflow-wake"]);
+    // the node's task as before: a background task of the parent, no owner (Stop and cancel stop its session)
+    const node = await poll("the node's task", async () => (await records("piayn.workflow-node", parent))[0], { every: 50 });
+    expect([node.background, node.owner]).toEqual([true, undefined]);
+    one.open();
+    const end = await until(parent, (x) => !x.busy && wfReports(x).length === 1 && x, 30_000);
+    expect(wfReports(end)[0]).toStartWith("[workflow wf1 completed: 1/1 nodes");
+    await poll("no scheduler once the run is over", async () => (await records("piayn.workflow-scheduler", parent)).length === 0, { every: 50 });
+  }, 90_000);
+
+  test("plan mode going off wakes it: a writing node held for the plan starts at once", async () => {
+    const parent = await newSession(c);
+    const a = gate(folder(), "wake-plan-a");
+    await call(parent, wf("start", { nodes: [{ id: "a", brief: a.hold, toolset: "read-only" }, { id: "b", brief: "after the plan", dependsOn: ["a"], writes: ["scratch/**"] }] }));
+    await until(parent, (s) => kid(s, "wf1-a") && !s.busy);
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
+    a.open();
+    const node = (s: any, id: string) => s.workflows?.find((r: any) => r.id === "wf1")?.nodes.find((n: any) => n.id === id);
+    await until(parent, (s) => node(s, "a")?.state === "completed" && node(s, "b")?.waitsFor === "plan", 20_000);
+    await asleep(parent);
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: false })).status).toBe(200);
+    const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 20_000);
+    expect(wfReports(st)[0]).toStartWith("[workflow wf1 completed: 2/2 nodes");
+  }, 60_000);
+});
+
 describe("a restart while a node works", () => {
   test("the run goes on after the restart: each node once, one report", async () => {
     const h2 = join(tmp, "home-restart");

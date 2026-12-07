@@ -98,6 +98,11 @@ export const MessageGone = defineSignal({ name: "piayn.message-gone", version: 1
  * again listens (a workflow node held by a Stop: its node runs again); the others wake at its settle.
  */
 export const HeldSent = defineSignal({ name: "piayn.held-sent", version: 1, schema: obj({}) });
+/**
+ * (Stage 10.4g, D495) A workflow scheduler's wake: what it admits by changed (src/workflows.ts wakeWorkflows; told under
+ * the key it sleeps on, only to the scheduler its parent's WorkflowDoc names).
+ */
+export const WorkflowWake = defineSignal({ name: "piayn.workflow-wake", version: 1, schema: obj({}) });
 /** The notify a message this task sends carries: keyed by the message's request id (unique in the session it goes to). */
 export const notifyFor = (runtime: any, requestId: string): Notify => ({ taskId: Number(runtime.taskId), key: requestId });
 /** A task's sleep until the message under request id `key` settles or is gone (no `until`: nothing expires, D284 aside). */

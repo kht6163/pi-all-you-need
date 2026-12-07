@@ -2,7 +2,9 @@
  * Plan mode's session route (Stage 2.5f, src/plan.ts; moved out of src/server.ts in Stage 3.0m, unchanged).
  * POST /api/sessions/<id>/plan, registered by registerPlanRoutes with src/server.ts sessionRoute.
  */
-import { clearGoal, QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setGoal, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
+import { clearGoal, context, QueueFull, SendRefused, SessionGone, sendMessage, sessionPlan, sessionWorking, setGoal, setPlanMode, submittedRequest, type Agent } from "../agent.ts";
+import { errLine } from "../mask.ts";
+import { wakeWorkflows } from "../workflows.ts";
 import { goalCommand, GoalRefused } from "../goals.ts";
 import { personRequest } from "../mcp/tools.ts";
 import { PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../plan.ts";
@@ -23,6 +25,9 @@ export type PlanRouteDeps = {
 export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, registerState, refreshState, extensions }: PlanRouteDeps): void {
   // /state and the SSE state: {plan: {on, at}} while plan mode is on (Stage 3.0w order 40, after the branch).
   registerState("plan", { order: 40, hub: true, load: (conv) => sessionPlan(agent, conv) });
+  // (Stage 10.4g, D495) plan mode changed: the session's workflow scheduler, asleep, passes again (writing nodes wait
+  // for the plan's approval); a failure only delays it (its sleep's end)
+  const wakeScheduler = (conv: any) => conv.commit((tx: any) => wakeWorkflows(tx, conv.id), context).catch((e: any) => log(`session ${conv.id}: its workflows not woken: ${errLine(e)}`));
   // Plan mode (Stage 2.5f, plan.ts; pi-pocket's setPlan / approvePlan): POST, 4 KB body.
   // - {on: true|false} -> 200 {ok, on, changed, session (the list row), plan?}; the same value again changes nothing.
   // - {approve: true, requestId?} -> plan mode goes off and PLAN_APPROVED is sent as the user's message (the send
@@ -54,7 +59,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       }
       if (!approve) {
         const r = await setPlanMode(conv, body.on, agent);
-        if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await pushPlan(); }
+        if (r.changed) { log(`session ${id} plan mode ${body.on ? "on" : "off"}`); await wakeScheduler(conv); await pushPlan(); }
         return json(200, { ok: true, on: body.on, changed: r.changed, session: r.row, ...(r.plan ? { plan: r.plan } : {}) });
       }
       const requestId = looseRequestId(body.requestId);
@@ -72,6 +77,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       if (g.refuse) return g.refuse;
       const off = await setPlanMode(conv, false, agent);
       if (!off.changed) return await planOff(); // a second approval raced this one
+      await wakeScheduler(conv);
       await pushPlan();
       // (Stage 5.6h) the goal before the approval goes: the run it starts is checked after its final answer
       const set = goal !== undefined ? await setGoal(conv, goal, agent) : undefined;
@@ -82,7 +88,7 @@ export function registerPlanRoutes({ sessionRoute, json, log, agent, modelGate, 
       catch (e) {
         // the plan mode it was, with its time (a new one would hide the plan answered before it: planProposed)
         const back = await setPlanMode(conv, true, agent, prev.at).catch(() => undefined);
-        if (back?.plan) await pushPlan();
+        if (back?.plan) { await wakeScheduler(conv); await pushPlan(); }
         // the goal it set dropped (only that one), the one it replaced set again
         if (set?.goal) {
           const off = await clearGoal(conv, agent, false, set.goal.at).catch(() => undefined);
