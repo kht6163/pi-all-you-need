@@ -1,7 +1,7 @@
 // The bun processes the server starts for itself on this computer read no .env of the folder they start in (Stage
 // 7.4g, D386; D381's and D383's rule for the language servers and the helpers): bun fills the variables it was not
 // given from .env, .env.<NODE_ENV> and .env.local there, and a tool's environment is the server's own making (the
-// askpass's token, design mode's and Archify's Chrome without its sandbox only when the server says so).
+// askpass's token; Archify's ARCHIFY_CHROME always "").
 // - the ssh askpass (src/ssh/askpass.ts, run by ssh in data/run/ssh): a .env there with an attempt's token, ssh's env
 //   without one — the question reaches nobody, the askpass exits 1;
 // - lint: every argv in src/ and bin/ that starts this bun (process.execPath in an array) has the no-.env argument

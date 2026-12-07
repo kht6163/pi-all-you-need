@@ -6,7 +6,7 @@
 // wide fails with each item — Stage 10.5h, D521: measured in a piayn tab, so here, with no tab on the session's stream,
 // "Not checked"; the measuring is tests/design-check.test.ts's and the e2e's); the same page again is not saved again; check: a saved version again; the card's item.design. Plan mode:
 // save blocked, check allowed. The routes: POST <did>/check, GET v/<n>/check and its screenshots, open {design}.
-// The built-in /skill:design is listed while the switch is on. Stub server, real check on the host (Chrome when present).
+// The built-in /skill:design is listed while the switch is on. Stub server; no piayn tab, so every check is skipped.
 // Run: bun test tests/design-tool.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -26,9 +26,9 @@ describe("the design tool over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, pid = "", sid = "";
   // (Stage 7.9e) a second server (no piayn tab: every check skipped at once, Stage 10.5h), same project
   // folder, design on and its session opened: the steps that assert no check's outcome (plan mode's check, the design
-  // system's save, a save from a file) run there, not through a Chrome check of about 1.5 s each
+  // system's save, a save from a file) run there
   let s2: Srv, c2: ReturnType<typeof client>, sid2 = "";
-  const HOME2 = join(tmp, "home-nochrome");
+  const HOME2 = join(tmp, "home-2");
   const folderOf = (id: string, home = HOME) => join(home, "data", "design", id);
   const call2 = async (args: unknown) => (await runTools(c2, sid2, `STUB_TOOL:design ${JSON.stringify(args)}`, 120_000))[0];
   const ext = (on: boolean | null) => c.post("/api/extensions", { id: "design", on });
@@ -105,7 +105,7 @@ describe("the design tool over HTTP", () => {
     expect([same.status, same.output.split("\n")[0], same.design?.added]).toEqual(["done", `The page is the same as v1 of design "plans": not saved again.`, false]);
     const again = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["tablet"] });
     expect([again.status, again.output.split("\n")[0], again.design?.action]).toEqual(["done", `Design "plans" v1:`, "check"]);
-    const fromFile = await call2({ action: "save", name: "from-file", htmlPath: "pages/good.html" }); // (Chrome off: what is asserted is the file read)
+    const fromFile = await call2({ action: "save", name: "from-file", htmlPath: "pages/good.html" }); // (what is asserted is the file read)
     expect([fromFile.status, fromFile.design?.version]).toEqual(["done", 1]);
     expect(readFileSync(join(folderOf(sid2, HOME2), "html", "from-file", "v1.html"), "utf8")).toBe(GOOD);
     const bad = await call(sid, { action: "save", name: "plans", html: BAD });
@@ -132,7 +132,7 @@ describe("the design tool over HTTP", () => {
   }, 120000);
 
   test("plan mode: save is blocked, check runs", async () => {
-    // (Stage 7.9e: on the server without Chrome: the check's outcome is not this test's)
+    // (Stage 7.9e: on the second server: the check's outcome is not this test's)
     expect((await c2.post(`/api/sessions/${sid2}/plan`, { on: true })).status).toBe(200);
     const blocked = await call2({ action: "save", name: "planned", html: GOOD });
     expect([blocked.status, String(blocked.output)]).toEqual(["error", expect.stringContaining("Plan mode is on: The design tool can change things")]);
@@ -143,7 +143,7 @@ describe("the design tool over HTTP", () => {
   }, 120000);
 
   test("the design system (Stage 4.2b, D200): action system reads .pi/design/ of the session's folder; a page linking ds/tokens.css gets its CSS when saved", async () => {
-    // (Stage 7.9e: on the server without Chrome, the same project folder: the save's check is not this test's)
+    // (Stage 7.9e: on the second server, the same project folder: the save's check is not this test's)
     const call = (_: string, args: unknown) => call2(args), sid = sid2, c = c2, folderOf = (id: string) => join(HOME2, "data", "design", id);
     const none = await call(sid, { action: "system" });
     expect([none.status, String(none.output)]).toEqual(["done", expect.stringContaining("No design system: .pi/design/tokens.json is not in this session's folder.")]);

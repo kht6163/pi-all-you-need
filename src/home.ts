@@ -11,8 +11,9 @@
 //                             (and purge-running/failed.json, compact-request.json, purge-backup.json with
 //                             piayn.sqlite.before-purge for 7 days): the deleted sessions' rows (Stage 9.5g2, src/purge.ts)
 //   $PIAYN_HOME/logs/         server.log
-//   $PIAYN_HOME/homes/<id>/   the HOME of an Archify or design check run (archify-<session>, design-<session>: 700, made on
-//                             first use); until Stage 6.4 also each project's sandbox HOME (homes/<project id>: nothing
+//   $PIAYN_HOME/homes/<id>/   the HOME of an Archify run (archify-<session>: 700, made on first use); design-<session>
+//                             only from before Stage 10.5h (the design check's, removed with the session:
+//                             src/features/archify.ts); until Stage 6.4 also each project's sandbox HOME (homes/<project id>: nothing
 //                             makes or reads it now; Settings' clean-up of those went in Stage 7.0d, D377)
 //   $PIAYN_HOME/data/cache/bun-transpiler/  bun's transpiler cache of those runs, shared by every session (Stage 7.9h,
 //                             D413; 700, made and capped at each server start: prepareTranspilerCache)

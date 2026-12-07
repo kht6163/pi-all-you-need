@@ -8,8 +8,7 @@
 // Explicit only (Stage 3.9h, D170): the tool refuses in a session whose user has not sent /skill:archify (a fork that
 // keeps the history keeps it); since Stage 4.1j (D198) it is deferred: not offered to the model until then (the
 // tool's own refusal, NOT_INVOKED, stays behind that). Stub server, real finalize on the host, never a browser (Stage
-// 10.5h, D521: ARCHIFY_CHROME "" always — the second server's finalize too skips
-// the browser gate where the host has Chrome): a finalize delivers with every gate but the browser's, its status
+// 10.5h, D521: ARCHIFY_CHROME "" always): a finalize delivers with every gate but the browser's, its status
 // "skipped", the item done (geometry only: not a repair request).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
@@ -62,12 +61,12 @@ describe("finalizeOutput (a finalize without a receipt)", () => {
 
 describe("the archify tool over HTTP", () => {
   let s: Srv, c: ReturnType<typeof client>, sid = "", folder = "", pid = "";
-  let sc: Srv | undefined, cc: ReturnType<typeof client>, csid = ""; // (the second server: the host's Chrome, when there, is not used)
+  let sc: Srv | undefined, cc: ReturnType<typeof client>, csid = ""; // (the second server: a HOME of its own for the host finalize's checks)
   beforeAll(async () => {
     mkdirSync(P, { recursive: true });
     [s, sc] = await Promise.all([
       startServer({ home: join(tmp, "home"), env: { HOME: join(tmp, "fake-home") } }),
-      startServer({ home: join(tmp, "home-chrome"), env: { HOME: join(tmp, "fake-home") } }),
+      startServer({ home: join(tmp, "home-2"), env: { HOME: join(tmp, "fake-home") } }),
     ]);
     c = client(s.base);
     cc = client(sc.base);
@@ -115,9 +114,8 @@ describe("the archify tool over HTTP", () => {
     // (on the second server, in the user's /skill:archify message there)
     const args = { type: "workflow", name: "workflow-demo-20261025-120000", candidate: readFileSync(EXAMPLE, "utf8") };
     const [t] = await runTools(cc, csid, `/skill:archify STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000);
-    // (Stage 9.3n) a failure shows the tool's output and the server's chrome lines (its sandbox probe's answer)
-    expect({ status: t.status, ...(t.status === "done" ? {} : { output: t.output, chrome: sc!.log().split("\n").filter((l) => l.includes("chrome:")) }) }).toEqual({ status: "done" });
-    const dir = join(tmp, "home-chrome", "data", "archify", csid, "workflow-demo-20261025-120000"), artifact = join(dir, "workflow-demo-20261025-120000.html");
+    expect({ status: t.status, ...(t.status === "done" ? {} : { output: t.output }) }).toEqual({ status: "done" }); // (a failure shows the tool's output)
+    const dir = join(tmp, "home-2", "data", "archify", csid, "workflow-demo-20261025-120000"), artifact = join(dir, "workflow-demo-20261025-120000.html");
     expect(t.archify).toEqual({ status: "skipped", type: "workflow", artifact, gates: DELIVERED, diagnostics: 1 }); // (the one: the browser gate skipped)
     expect(t.output).toStartWith(`finalize workflow: skipped (validate pass, deliver pass, check pass, browser-check skipped). Candidate: ${join(dir, "candidate.json")}. Artifact: ${artifact}. The card shows the user a preview`);
     expect(t.output).toContain("Receipt:\n{");
@@ -125,15 +123,14 @@ describe("the archify tool over HTTP", () => {
     expect(readFileSync(artifact, "utf8")).toContain("<html");
     // (Stage 6.3g, moved from tests/host-launch.test.ts in Stage 7.8e) the finalize ran on the host: its bun wrote to
     // homes/archify-<id>, never the server's HOME (there only the server's own bun cache); nothing of it still runs in
-    // the session's folder. (Stage 10.5h) No Chrome of the server's: no sandbox probe in its log
-    expect(sc!.log()).not.toContain("chrome:");
+    // the session's folder.
     expect(existsSync(join(tmp, "fake-home")) ? readdirSync(join(tmp, "fake-home")).filter((n) => n !== ".bun") : []).toEqual([]);
-    expect((statSync(join(tmp, "home-chrome", "homes", `archify-${csid}`)).mode & 0o777).toString(8)).toBe("700"); // (its HOME; Chrome's files no longer land there)
+    expect((statSync(join(tmp, "home-2", "homes", `archify-${csid}`)).mode & 0o777).toString(8)).toBe("700"); // (its HOME)
     // (Stage 7.9h, D413) its bun's transpiler cache is the server's one shared folder (700, made at start), not the
     // session's HOME: a later session's first finalize starts warm
-    const cache = join(tmp, "home-chrome", "data", "cache", "bun-transpiler");
-    expect([(statSync(cache).mode & 0o777).toString(8), readdirSync(cache).length > 0, existsSync(join(tmp, "home-chrome", "homes", `archify-${csid}`, ".bun"))]).toEqual(["700", true, false]);
-    const folder = join(tmp, "home-chrome", "data", "archify", csid);
+    const cache = join(tmp, "home-2", "data", "cache", "bun-transpiler");
+    expect([(statSync(cache).mode & 0o777).toString(8), readdirSync(cache).length > 0, existsSync(join(tmp, "home-2", "homes", `archify-${csid}`, ".bun"))]).toEqual(["700", true, false]);
+    const folder = join(tmp, "home-2", "data", "archify", csid);
     const inFolder = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readlinkSync(`/proc/${p}/cwd`).startsWith(folder); } catch { return false; } });
     expect(inFolder()).toEqual([]);
   }, 130000);

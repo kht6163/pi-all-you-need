@@ -14,7 +14,7 @@
  *      a link left there is replaced, never followed);
  *    - `archify(args)`: Archify's CLI (its package's bin/archify.mjs, from its host folder) with the server's bun, in the
  *      folder, through src/host-launch.ts hostRun (its own process group, killed on its time limit, an abort and when
- *      it ends; setpriv: it dies with the server), with archifyRunEnv as its whole environment: HOME
+ *      it ends; the lifeline ends it with the server, Stage 10.5e), with archifyRunEnv as its whole environment: HOME
  *      homes/archify-<id>, a TMPDIR of its own for each run (piayn-host-archify-XXXXXX in the system's temporary
  *      folder, 700; removed after), the update check off, no browser (Stage 10.5h, D521: ARCHIFY_CHROME "", the
  *      geometry checks only). A repository
@@ -96,7 +96,7 @@ export function writeRequestFile(dir: string, name: string, file: string, text: 
   }
 }
 
-export function archifyFolders(deps: { dataDir: string; homesDir: string; transpilerCache: string; runDir: string; pgids: string; projects: ProjectStore; runners: ProjectRunners; log: Log }) {
+export function archifyFolders(deps: { dataDir: string; homesDir: string; transpilerCache: string; pgids: string; projects: ProjectStore; runners: ProjectRunners; log: Log }) {
   const top = join(deps.dataDir, ARCHIFY_DATA);
   const folderOf = (conversationId: string) => join(top, String(Number(conversationId)));
 
@@ -105,6 +105,9 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; transp
     try {
       if (existsSync(dir)) { rmSync(dir, { recursive: true, force: true }); deps.log(`archify folder of session ${cid} removed (session deleted)`); }
       rmSync(join(deps.homesDir, id), { recursive: true, force: true });
+      // (Stage 10.5n) the design check's HOME of a version before 10.5h (it ran on the server then; nothing makes it
+      // now): an upgraded $PIAYN_HOME still has one for each session checked before, removed with it as it was
+      rmSync(join(deps.homesDir, `design-${Number(cid)}`), { recursive: true, force: true });
     } catch (e: any) { deps.log(`archify folder of session ${cid}: ${maskAll(String(e?.message ?? e))}`); }
     // Stage 3.8p's folders inside the projects
     for (const p of deps.projects.list()) {

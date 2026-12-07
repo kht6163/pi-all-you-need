@@ -10,7 +10,7 @@
 // shells share the cgroup: nothing is ever stopped there, and outside a service the server's own reapers stay what
 // they were (src/reap.ts). Each pid is checked against its /proc/<pid>/cgroup right before its signal (a pid that came
 // round again in another cgroup is left alone). Nothing the server starts is meant to outlive it (background tasks,
-// MCP, LSP, Chrome, push, SSH masters end with it or at its next start); a command added to the unit (ExecStartPost=)
+// MCP, LSP, push, SSH masters end with it or at its next start); a command added to the unit (ExecStartPost=)
 // runs in the cgroup too and is stopped with the rest.
 // A leaf module: node:fs and node:path only (the supervisor loads it, not the server's modules).
 import { existsSync, readdirSync, readFileSync } from "node:fs";

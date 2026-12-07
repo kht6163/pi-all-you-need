@@ -356,9 +356,9 @@ export async function serve(opts: ServeOptions) {
     try { b = backends.get(p); } catch { return { realpath: async () => undefined, isDir: async () => false }; }
     return { realpath: (x) => b.realpath(x), isDir: async (x) => (await b.pathKind(x, { follow: true })) === "dir" };
   };
-  const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, transpilerCache: paths.transpilerCache, runDir: paths.run, pgids: paths.pgids, projects, runners, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m); its finalize on the host (6.3g)
+  const archify = archifyFolders({ dataDir: paths.data, homesDir: paths.homes, transpilerCache: paths.transpilerCache, pgids: paths.pgids, projects, runners, log }); // each session's Archify folder on the server, removed with it (Stage 3.8p, 3.9m); its finalize on the host (6.3g)
   const designs = designStore({ dataDir: paths.data, log, changed: (cid) => { void refreshState(cid, "design").catch(() => {}); } }); // each session's designs on the server (Stage 4.0a, D189; refreshState is defined below, called only later)
-  const designCheck = designChecker({ store: designs, homesDir: paths.homes, transpilerCache: paths.transpilerCache, runDir: paths.run, pgids: paths.pgids, log }); // an HTML design's self-check on the host (Stage 4.0e, D189; 6.3h)
+  const designCheck = designChecker({ store: designs, log }); // an HTML design's self-check (Stage 4.0e, D189), measured in the user's piayn tab (10.5h, D521)
   const headFresh = headFreshMs(!!opts.stub); // HEAD_FRESH_MS; a stub server's PIAYN_HEAD_FRESH_MS (Stage 7.8d, D409)
   const heads = new HeadCache(undefined, undefined, headFresh); // the header's branch (src/branch.ts): /state and the SSE state
   // GET /state's fields after the summary, and the SSE state's after the branch (Stage 3.0w, src/features/state.ts):

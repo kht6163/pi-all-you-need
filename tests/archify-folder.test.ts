@@ -98,10 +98,13 @@ describe("the session's Archify folder", () => {
     mkdirSync(legacy, { recursive: true });
     writeFileSync(join(legacy, "old.json"), "{}");
     expect(existsSync(join(HOME, "homes", `archify-${a}`))).toBe(true);
+    // (Stage 10.5n) a design check's HOME a version before 10.5h left: removed with its session too
+    for (const x of [a, b]) mkdirSync(join(HOME, "homes", `design-${x}`), { recursive: true });
     expect((await c.post(`/api/sessions/${a}/delete`, {})).status).toBe(200);
     expect(existsSync(folderOf(a))).toBe(true); // (Stage 9.5g1: in the trash it stays; it goes once deleted for good)
     expect((await c.post(`/api/trash/${a}/purge`, {})).status).toBe(200);
     expect([existsSync(folderOf(a)), existsSync(join(HOME, "homes", `archify-${a}`)), existsSync(legacy), existsSync(folderOf(b))]).toEqual([false, false, false, true]);
+    expect([existsSync(join(HOME, "homes", `design-${a}`)), existsSync(join(HOME, "homes", `design-${b}`))]).toEqual([false, true]);
     expect(readFileSync(join(OUT, "keep.txt"), "utf8")).toBe("outside\n");
     await waitLog(s, `archify folder of session ${a} removed (session deleted)`);
     // a session that never had a folder: nothing to remove, no error

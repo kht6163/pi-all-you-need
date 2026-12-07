@@ -14,7 +14,7 @@
 // <name>/<name>.html by running
 //   bun <archify's package>/bin/archify.mjs finalize <type> <candidate> <name>/<name>.html --quality <q> --json [--repo-root r] [--out-dir <name>/d]
 // as an argv (no shell parsing) in the folder, on the host (Stage 6.3g, D349: src/features/archify.ts jail's archify:
-// src/host-launch.ts, a HOME and TMPDIR of its own, Chrome without network; until then the folder's own sandbox; a
+// src/host-launch.ts, a HOME and TMPDIR of its own, no browser since Stage 10.5h; until then the folder's own sandbox; a
 // local project's repository for --repo-root, which a remote project cannot use). Its answer to the model
 // names the candidate's and the artifact's absolute paths, then the receipt (exec-masked, cut); details.archify
 // (archifyCall) is what the card shows. Installed while the archify switch is on (agent.ts, as memory's tool).

@@ -89,13 +89,11 @@ type Pending = {
 };
 
 /**
- * `store` (its touch: the session's state loaded again), and for tests the lease and the whole check's time limit. The
- * other fields are the old runner's (Stage 6.3h; src/server.ts still passes them: unused, c2 drops them).
+ * `store` (its touch: the session's state loaded again), and for tests the lease and the whole check's time limit.
  */
 export type DesignCheckerDeps = {
   store: Pick<DesignStore, "readVersion" | "saveCheck" | "touch">; log: (...a: unknown[]) => void;
   leaseMs?: (viewports: number) => number; deadlineMs?: number;
-  homesDir?: string; transpilerCache?: string; runDir?: string; pgids?: string;
 };
 
 export function designChecker(deps: DesignCheckerDeps) {
