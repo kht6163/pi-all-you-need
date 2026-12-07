@@ -206,3 +206,7 @@ bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
 
 테스트는 스텁 모델과 임시 홈 폴더를 쓰기 때문에 키도 네트워크도 필요 없어요. 파일마다 무엇을 다루는지는 가이드의
 [Tests(영어)](GUIDE.md#tests)를 보세요.
+
+## 라이선스
+
+MIT — [LICENSE](LICENSE)를 보세요. 제3자 코드와 자산의 고지는 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)에 있어요.

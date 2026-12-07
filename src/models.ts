@@ -213,7 +213,7 @@ export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
  * (Stage 10.4p, D503) Stream drops CLIProxyAPI relays when its upstream connection broke mid-answer, which pi-ai 1.8's
  * isRetryableAssistantError (what pi-durable's generation retry asks) reads as final. From
  * @router-for-me/pi-cliproxyapi-provider 1.5.1 extensions/retry.ts (TRANSIENT_STREAM_ERROR_PATTERN, the
- * "network error:" prefix; Copyright (c) 2026 Router-For.ME, MIT License, its notice in src/prices.ts).
+ * "network error:" prefix; Copyright (c) 2026 Router-For.ME, MIT License, its notice in THIRD_PARTY_NOTICES.md).
  */
 const STREAM_DROP = /\bclosed network connection\b|\bstream disconnected before completion: stream closed before response\.completed\b|\binvalid SSE data JSON\b/i;
 /** An error message that is such a drop and not retryable yet, as "network error: <its text>" (retryable); else the same object. */

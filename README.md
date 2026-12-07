@@ -217,3 +217,7 @@ bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
 
 Tests use a stub model and temporary homes, so they need no keys and no network. See [Tests](GUIDE.md#tests) in the
 guide for what each file covers.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Third-party code and assets are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

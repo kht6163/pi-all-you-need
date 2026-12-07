@@ -16,18 +16,8 @@
  * The cost parser and the matcher (namespace strip, vendor preferences, candidate selection) are adapted from
  * @router-for-me/pi-cliproxyapi-provider 1.4.21 extensions/lib.ts (parseModelsDevCost, normalizeModelKey,
  * selectModelsDevEntry, MODEL_PROVIDER_PREFERENCES) and 1.5.1 (MODEL_PRICE_ALIASES -> ALIASES, Stage 10.4p; its
- * extensions/retry.ts pattern in src/models.ts retryableStreamError), Copyright (c) 2026 Router-For.ME, MIT License:
- *
- *   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
- *   documentation files (the "Software"), to deal in the Software without restriction, including without limitation
- *   the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
- *   permit persons to whom the Software is furnished to do so, subject to the following conditions:
- *   The above copyright notice and this permission notice shall be included in all copies or substantial portions of
- *   the Software.
- *   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
- *   WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS
- *   OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
- *   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+ * extensions/retry.ts pattern in src/models.ts retryableStreamError), Copyright (c) 2026 Router-For.ME, MIT License
+ * (its full notice is in THIRD_PARTY_NOTICES.md).
  *
  * piayn's changes: vendor-only selection (never a reseller's price, never "the only entry"), the router-prefix /
  * legacy model_* / effort / -1m / date / digit-dash-digit / -preview candidates, range checks, the cache and the fetch.

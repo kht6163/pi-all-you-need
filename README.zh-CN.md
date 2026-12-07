@@ -157,3 +157,7 @@ bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
 ```
 
 测试使用桩模型和临时 home 目录，因此不需要任何密钥，也不需要网络。各测试文件覆盖的内容见指南中的[测试](GUIDE.md#tests)（英文）一节。
+
+## 许可证
+
+MIT — 参见 [LICENSE](LICENSE)。第三方代码和素材的声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。

@@ -1,4 +1,4 @@
-// maskSecrets copied from /workspace/archive/pi-pocket-wiki/wiki.ts (Secrets section), plus exact-value masking of
+// maskSecrets adapted from pi-pocket (MIT; its wiki's Secrets section, notice in THIRD_PARTY_NOTICES.md), plus exact-value masking of
 // secrets this server knows about (the CLIProxyAPI key, header env values, the login token).
 //
 // Two levels:

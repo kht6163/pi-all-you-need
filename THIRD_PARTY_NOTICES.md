@@ -1,0 +1,82 @@
+# Third-party notices
+
+piayn is licensed under the MIT License (see [LICENSE](LICENSE)). It includes or adapts the third-party material
+below.
+
+## pi-pocket
+
+Portions of this software are adapted from pi-pocket (https://github.com/TannerMidd/pi-pocket). Source files that
+carry such code say "adapted from pi-pocket (MIT)" or similar in their comments; this includes the secret-masking
+patterns in `src/mask.ts`, which come from pi-pocket's wiki material.
+
+```
+MIT License
+
+Copyright (c) 2026 Tanner Middleton
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## @router-for-me/pi-cliproxyapi-provider
+
+The models.dev price parser and model matcher in `src/prices.ts`, and the stream-drop retry pattern in
+`src/models.ts`, are adapted from @router-for-me/pi-cliproxyapi-provider
+(https://github.com/router-for-me/pi-cliproxyapi-provider).
+
+```
+MIT License
+
+Copyright (c) 2026 Router-For.ME
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Archify (vendor/archify)
+
+`vendor/archify` is a vendored copy of Archify (MIT). Its license is in [vendor/archify/LICENSE](vendor/archify/LICENSE)
+and its own third-party notices, including the individual licenses of the bundled Simple Icons brand marks (for
+example the Vue.js mark under CC BY-NC-SA 4.0), the JetBrains Mono font (SIL OFL 1.1) and Pele (MIT), are in
+[vendor/archify/THIRD_PARTY_NOTICES.md](vendor/archify/THIRD_PARTY_NOTICES.md). piayn's changes to it are listed in
+[vendor/archify/PIAYN.md](vendor/archify/PIAYN.md).
+
+## oh-my-openagent (ideas only)
+
+Some workflow, progress and subagent features take ideas from oh-my-openagent. No code from it is copied; its code is
+under the Sustainable Use License (SUL-1.0).
+
+## npm dependencies
+
+Packages installed from npm at install time (for example pi-durable and pi-ai) are not part of this repository and are
+used under their own licenses.

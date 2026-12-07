@@ -157,3 +157,7 @@ bun test tests/e2e -t '<module>:'   # one browser module of tests/e2e.d/
 ```
 
 テストはスタブのモデルと一時的なホームフォルダーを使うので、キーもネットワークも不要です。各テストファイルが何を扱うかは、ガイドの [テスト (英語)](GUIDE.md#tests) を参照してください。
+
+## ライセンス
+
+MIT — [LICENSE](LICENSE) を参照してください。サードパーティのコードと素材の表示は [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) にあります。
