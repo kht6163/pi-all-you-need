@@ -503,7 +503,9 @@ export function createStubProviders(): Provider[] {
  */
 function stubCacheProvider(ttlSeconds: number): Provider {
   const id = "stub-cache";
-  const cost = { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 };
+  // (Stage 10.4e, D492) a hundred times Sonnet's rates: pi-ai's warming wants a refresh to save $0.05 at least, which at
+  // Sonnet's rates takes a 15,878-token prompt; at these a stub session's prompt of a few hundred tokens is warmed
+  const cost = { input: 300, output: 1500, cacheRead: 30, cacheWrite: 375 };
   const core = createFauxCore({ provider: id, api: `${id}-api`, models: [{ id: `${id}-model`, name: "Stub Cache model", reasoning: false, input: ["text"], cost }], tokensPerSecond: 2000 });
   const models = core.models.map((m: any) => ({ ...m, promptCache: { short: ttlSeconds, long: 3600 } }));
   const textOf = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");

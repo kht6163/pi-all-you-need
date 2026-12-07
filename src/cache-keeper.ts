@@ -9,11 +9,16 @@
  * (src/models.ts pricingModels: a zero-cost model from the price list).
  *
  * When: only after a real request that ended in a tool call (stopReason "toolUse": another request follows when the
- * tool ends), never in an idle session. At each refresh point it warms when `hazard * missCost > warmCost` (decide):
+ * tool ends), never in an idle session (pi-ai's "idle" phase is not used). At each refresh point pi-ai's
+ * `evaluateCacheWarming(model, promptTokens, "streaming")` decides (Stage 10.4e, D492; before, piayn's own copy of it with
+ * a 0.9 hazard and any saving): warm when `missCost - warmCost` is at least $0.05 (CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS):
  *   - warmCost  a cache read of the whole prompt plus one output token;
- *   - missCost  what the next real request pays more without the entry: a cache write instead of a read;
- *   - hazard    the chance that the run's next request comes in the next interval (TOOL_HAZARD).
- * A model whose price is unknown is never warmed (nothing says a refresh is cheaper).
+ *   - missCost  what the next real request pays more without the entry: a cache write (or input) instead of a read.
+ * (Sonnet 4.x: 15,878 prompt tokens and up; Opus 4.5: 9,529; Haiku 4.5: 47,624.) pi-ai reads the model's `cost` and
+ * `promptCache`; warmingModel gives it piayn's (the price list's rates for a zero-cost model, Anthropic's lifetimes for
+ * an anthropic-messages model without any). A model whose price is unknown is never warmed. The refresh delay, the
+ * replay check and the refresh's options are pi-ai's too (getCacheWarmingDelayMs, isCacheWarmingReplayable,
+ * getCacheWarmingRequestOptions); the age cap stays piayn's 30 minutes, not CACHE_WARMING_MAX_AGE_MS (60).
  * Stops: a new real request under the same provider session (it replaces the entry), the run ending or stopped (its
  * LiveDoc.run gone or another run's task; checked before each refresh and on every activity change, recheck), the age
  * cap (MAX_AGE_MS, 30 minutes after the real request), a refresh whose final payload differs from the cached request
@@ -37,6 +42,7 @@
  */
 import { createHash } from "node:crypto";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { evaluateCacheWarming, getCacheWarmingDelayMs, getCacheWarmingRequestOptions, getPromptCacheTtlMs, isCacheWarmingReplayable } from "@earendil-works/pi-ai";
 import { GenerationTask, hook, LiveDoc, ProviderDoc, UsageDoc } from "@earendil-works/pi-durable";
 import { registerExtension } from "./features/extensions.ts";
 import { errLine } from "./mask.ts";
@@ -51,44 +57,40 @@ export const envOff = (env: Record<string, string | undefined> = process.env): b
 
 const context = BACKGROUND_CONTEXT;
 
-/** Warming never goes on past this long after the real request that started it. */
+/** Warming never goes on past this long after the real request that started it (the owner's choice: not pi-ai's 60 minutes). */
 export const MAX_AGE_MS = 30 * 60_000;
-/** Chance of a real request in the next interval after a tool call: the run goes on when the tool ends. */
-export const TOOL_HAZARD = 0.9;
 /** Anthropic's prompt cache lifetimes (seconds), for an anthropic-messages model the catalog gives none. */
 export const ANTHROPIC_PROMPT_CACHE = { short: 300, long: 3600 } as const;
 /** At most this many conversations wait to have their provider session id read (saw). */
 const MAX_PENDING = 500;
 
-/** Refresh at 90% of the lifetime, and never closer than 10 seconds to its end; none for a lifetime of 10 s or less. */
-export function refreshDelayMs(ttlMs: number): number | undefined {
-  return ttlMs <= 10_000 ? undefined : Math.max(1, Math.floor(Math.min(ttlMs * 0.9, ttlMs - 10_000)));
+type Env = Record<string, string | undefined>;
+/** The model's cache lifetimes: its own (pi-ai's catalog), Anthropic's for an anthropic-messages model without any. */
+const lifetimesOf = (model: any) => model?.promptCache ?? (model?.api === "anthropic-messages" ? ANTHROPIC_PROMPT_CACHE : undefined);
+
+/**
+ * The cache lifetime a request to `model` with `options` gets (ms), or undefined: not cached, or not known. pi-ai's
+ * getPromptCacheTtlMs over lifetimesOf; `env` (the keeper's, default the server's) under the request's own `options.env`
+ * for PI_CACHE_RETENTION. A lifetime that is not a positive number counts as none.
+ */
+export function ttlOf(model: any, options: any, env: Env = process.env): number | undefined {
+  const ms = getPromptCacheTtlMs({ ...model, promptCache: lifetimesOf(model) }, { ...options, env: { ...env, ...options?.env } });
+  return typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? ms : undefined;
 }
 
-export type Decision = { action: "warm" | "stop"; warmCost: number; missCost: number; hazard: number; expectedSavings: number };
-/** Dollars. `rates` are per million tokens (pi-ai Model.cost); a write rate of 0 counts as the input rate. */
-export function decide(input: { promptTokens: number; rates: Pick<Rates, "output" | "cacheRead" | "cacheWrite" | "input">; hazard: number }): Decision {
-  const { promptTokens, rates, hazard } = input;
-  const writeRate = rates.cacheWrite || rates.input;
-  const warmCost = (promptTokens * rates.cacheRead + rates.output) / 1e6;
-  const missCost = (promptTokens * (writeRate - rates.cacheRead)) / 1e6;
-  const expectedSavings = hazard * missCost - warmCost;
-  return { action: expectedSavings > 0 ? "warm" : "stop", warmCost, missCost, hazard, expectedSavings };
+/**
+ * The model pi-ai's warming decision reads (`cost` and `promptCache`) for a `promptTokens`-token prompt: its rates at
+ * that size (ratesFor: its own tier, or the price list's for a zero-cost model; one tier, so pi-ai prices at those) and
+ * lifetimesOf; undefined when the price is not known (never warmed).
+ */
+export function warmingModel(model: any, prices: PriceSource | undefined, promptTokens: number): any | undefined {
+  const rates = ratesFor(model, prices, promptTokens);
+  return rates ? { ...model, cost: rates, promptCache: lifetimesOf(model) } : undefined;
 }
-
-/** Whether a one-token replay leaves the cache entry alone: Anthropic's budget-based thinking would change budget_tokens. */
-export function isReplayable(model: any, options: any): boolean {
-  if (!options?.reasoning || model?.api !== "anthropic-messages") return true;
-  return model?.compat?.forceAdaptiveThinking === true;
-}
-
-/** The cache lifetime a request to `model` with `options` gets (ms), or undefined: not cached, or not known. */
-export function ttlMsOf(model: any, options: any, env: Record<string, string | undefined> = process.env): number | undefined {
-  if (options?.cacheRetention === "none") return undefined;
-  const long = options?.cacheRetention === "long" || (options?.cacheRetention === undefined && (options?.env?.PI_CACHE_RETENTION ?? env.PI_CACHE_RETENTION) === "long");
-  const pc = model?.promptCache ?? (model?.api === "anthropic-messages" ? ANTHROPIC_PROMPT_CACHE : undefined);
-  const s = pc?.[long ? "long" : "short"];
-  return typeof s === "number" && Number.isFinite(s) && s > 0 ? s * 1000 : undefined;
+/** Whether a refresh of a `promptTokens`-token prompt pays (pi-ai evaluateCacheWarming, "streaming": the run goes on). */
+function pays(model: any, prices: PriceSource | undefined, promptTokens: number): boolean {
+  const m = warmingModel(model, prices, promptTokens);
+  return m !== undefined && evaluateCacheWarming(m, promptTokens, "streaming").action === "warm";
 }
 
 /**
@@ -230,12 +232,12 @@ export class CacheKeeper {
   #stream(model: any, ctx: any, options: any): Stream {
     const under = this.#underlying!;
     const key = typeof options?.sessionId === "string" ? options.sessionId : undefined;
-    const ttlMs = ttlMsOf(model, options, this.#d.env);
+    const ttlMs = ttlOf(model, options, this.#d.env);
     if (key === undefined || ttlMs === undefined) return under(model, ctx, options);
     // a real request writes the cache again: the old entry's warming stops
     this.#drop(key);
-    const delay = refreshDelayMs(ttlMs);
-    const eligible = this.#on() && isReplayable(model, options) && delay !== undefined && delay < MAX_AGE_MS;
+    const delay = getCacheWarmingDelayMs(ttlMs);
+    const eligible = this.#on() && isCacheWarmingReplayable(model, options) && delay !== undefined && delay < MAX_AGE_MS;
     if (!eligible) { this.#requests.delete(key); return under(model, ctx, options); }
     const request = {};
     this.#requests.set(key, request);
@@ -268,8 +270,7 @@ export class CacheKeeper {
     const u = cleanUsage(message.usage);
     const promptTokens = u.input + u.cacheRead + u.cacheWrite;
     if (promptTokens === 0) return;
-    const rates = ratesFor(model, this.#d.prices, promptTokens);
-    if (!rates || decide({ promptTokens, rates, hazard: TOOL_HAZARD }).action === "stop") return;
+    if (!pays(model, this.#d.prices, promptTokens)) return;
     const now = this.#d.now();
     const entry: Entry = { model, context: ctx, options, promptTokens, ttlMs, delay, payloadHash: fingerprint, replaced, conversationId: cid, runId: run, endedAt: now, dueAt: now + delay, warms: 0, spent: 0 };
     this.#entries.set(key, entry);
@@ -294,8 +295,7 @@ export class CacheKeeper {
     // a timer that fired late (the machine slept) would send its refresh after the entry expired
     const slack = (entry.ttlMs - entry.delay) / 2;
     if (!this.#on() || now - entry.endedAt >= MAX_AGE_MS || now > entry.dueAt + slack) return this.#drop(key);
-    const rates = ratesFor(entry.model, this.#d.prices, entry.promptTokens);
-    if (!rates || decide({ promptTokens: entry.promptTokens, rates, hazard: TOOL_HAZARD }).action === "stop") return this.#drop(key);
+    if (!pays(entry.model, this.#d.prices, entry.promptTokens)) return this.#drop(key);
     if (this.#d.allowed && !this.#d.allowed(entry.conversationId)) return this.#drop(key, "a token limit is reached");
     const run = await this.#d.runOf(entry.conversationId).catch(() => undefined);
     if (this.#entries.get(key) !== entry) return;
@@ -305,13 +305,11 @@ export class CacheKeeper {
     entry.abort = abort;
     let matched = false;
     const options = {
-      ...rest,
-      maxTokens: 1,
-      maxRetries: 0,
-      // (Stage 4.9a, after pi-pocket (MIT) 0.28.2 e8d2b314) Pi 1.5.1 continues Anthropic conversations as message
-      // threads: a refresh that joined the thread would reset it, so the next real request would start a new one
-      disableContinuation: true,
-      signal: abort.signal,
+      // pi-ai's refresh options: maxTokens 1, maxRetries 0, the signal, and disableContinuation (Stage 4.9a, after
+      // pi-pocket (MIT) 0.28.2 e8d2b314: Pi 1.5.1 continues Anthropic conversations as message threads; a refresh that
+      // joined the thread would reset it, so the next real request would start a new one). `rest` has none of the real
+      // request's signal, telemetry or onPayload.
+      ...getCacheWarmingRequestOptions(rest, abort.signal),
       onPayload: async (payload: unknown, m: any) => {
         abort.signal.throwIfAborted();
         // (Stage 4.7j) pi-durable 1.5's own onPayload runs the run's beforeProviderRequest hooks through the request's

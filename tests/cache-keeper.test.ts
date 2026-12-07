@@ -7,7 +7,8 @@
 // Run: bun test tests/cache-keeper.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { addUsageTo, ANTHROPIC_PROMPT_CACHE, CACHE_KEEPER_EXTENSION, CacheKeeper, decide, envOff, isReplayable, MAX_AGE_MS, payloadHash, ratesFor, refreshDelayMs, spendAllows, TOOL_HAZARD, ttlMsOf, type KeeperDeps } from "../src/cache-keeper.ts";
+import { evaluateCacheWarming, getCacheWarmingDelayMs } from "@earendil-works/pi-ai";
+import { addUsageTo, ANTHROPIC_PROMPT_CACHE, CACHE_KEEPER_EXTENSION, CacheKeeper, envOff, MAX_AGE_MS, payloadHash, ratesFor, spendAllows, ttlOf, warmingModel, type KeeperDeps } from "../src/cache-keeper.ts";
 import { extensions } from "../src/features/extensions.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
@@ -23,26 +24,29 @@ describe("helpers", () => {
     expect([envOff({}), envOff({ PIAYN_CACHE_KEEPER: "off" }), envOff({ PIAYN_CACHE_KEEPER: "on" })]).toEqual([false, true, false]);
     expect(NO_CACHE_KEEPER).toEqual({ PIAYN_CACHE_KEEPER: "off" });
   });
-  test("refresh delay: 90% of the lifetime, at least 10 s before its end; none for 10 s or less", () => {
-    expect([refreshDelayMs(300_000), refreshDelayMs(3_600_000), refreshDelayMs(12_000), refreshDelayMs(10_500), refreshDelayMs(10_000), refreshDelayMs(5_000)]).toEqual([270_000, 3_240_000, 2_000, 500, undefined, undefined]);
-    expect(refreshDelayMs(3_600_000)! >= MAX_AGE_MS).toBe(true); // the 1h tier is never started
+  test("(pi-ai's) refresh delay: 90% of the lifetime, at least 10 s before its end; the 1h tier falls after the 30-minute cap", () => {
+    expect([getCacheWarmingDelayMs(300_000), getCacheWarmingDelayMs(10_500), getCacheWarmingDelayMs(10_000)]).toEqual([270_000, 500, undefined]);
+    expect(getCacheWarmingDelayMs(3_600_000)! >= MAX_AGE_MS).toBe(true); // the 1h tier is never started
+    expect(MAX_AGE_MS).toBe(30 * 60_000);
   });
-  test("decide: warm when hazard x (write - read) beats a read of the prompt plus one output token", () => {
-    const big = decide({ promptTokens: 100_000, rates: SONNET, hazard: TOOL_HAZARD });
-    expect(big.action).toBe("warm");
-    expect(big.warmCost).toBeCloseTo((100_000 * 0.3 + 15) / 1e6, 12);
-    expect(big.missCost).toBeCloseTo((100_000 * 3.45) / 1e6, 12);
-    expect(big.expectedSavings).toBeCloseTo(0.9 * big.missCost - big.warmCost, 12);
-    expect(decide({ promptTokens: 1, rates: SONNET, hazard: TOOL_HAZARD }).action).toBe("stop"); // the output token costs more
-    expect(decide({ promptTokens: 100_000, rates: { ...SONNET, cacheWrite: 0.3 }, hazard: TOOL_HAZARD }).action).toBe("stop"); // a write as cheap as a read
-    expect(decide({ promptTokens: 100_000, rates: { ...SONNET, cacheWrite: 0 }, hazard: TOOL_HAZARD }).missCost).toBeCloseTo((100_000 * 2.7) / 1e6, 12); // no write rate: the input rate
-    expect(decide({ promptTokens: 100_000, rates: SONNET, hazard: 0 }).action).toBe("stop");
+  test("warmingModel: what pi-ai's decision reads — the rates at the prompt's size (or the price list's), the lifetimes; none without a price", () => {
+    const tiered = { id: "m", api: "anthropic-messages", cost: { ...SONNET, tiers: [{ inputTokensAbove: 200_000, input: 6, output: 22.5, cacheRead: 0.6, cacheWrite: 7.5 }] } };
+    expect(warmingModel(tiered, undefined, 1000)).toMatchObject({ id: "m", cost: SONNET, promptCache: ANTHROPIC_PROMPT_CACHE });
+    expect(warmingModel(tiered, undefined, 250_000).cost).toEqual({ input: 6, output: 22.5, cacheRead: 0.6, cacheWrite: 7.5 });
+    expect(warmingModel({ cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }, undefined, 10)).toBeUndefined();
+    // pi-ai's numbers over it: the warm costs a read and one output token; a miss, a write instead of a read
+    const d = evaluateCacheWarming(warmingModel(tiered, undefined, 100_000), 100_000, "streaming");
+    expect(d.warmCost).toBeCloseTo((100_000 * 0.3 + 15) / 1e6, 12);
+    expect(d.missCost).toBeCloseTo((100_000 * 3.45) / 1e6, 12);
+    expect([d.continuationProbability, d.action]).toEqual([1, "warm"]);
+    expect(evaluateCacheWarming(warmingModel({ cost: { ...SONNET, cacheWrite: 0 } }, undefined, 100_000), 100_000, "streaming").missCost).toBeCloseTo((100_000 * 2.7) / 1e6, 12); // no write rate: the input rate
   });
-  test("lifetimes: the model's promptCache, Anthropic's for an anthropic-messages model without one, none otherwise", () => {
+  test("lifetimes (ttlOf): the model's promptCache, Anthropic's for an anthropic-messages model without one, none otherwise; the request's env over the keeper's", () => {
     const pc = { api: "x", promptCache: { short: 300, long: 3600 } };
-    expect([ttlMsOf(pc, {}, {}), ttlMsOf(pc, { cacheRetention: "long" }, {}), ttlMsOf(pc, {}, { PI_CACHE_RETENTION: "long" }), ttlMsOf(pc, { cacheRetention: "short" }, { PI_CACHE_RETENTION: "long" }), ttlMsOf(pc, { cacheRetention: "none" }, {})]).toEqual([300_000, 3_600_000, 3_600_000, 300_000, undefined]);
-    expect(ttlMsOf({ api: "anthropic-messages" }, {}, {})).toBe(ANTHROPIC_PROMPT_CACHE.short * 1000); // CLIProxyAPI's Claude models
-    expect([ttlMsOf({ api: "openai-completions" }, {}, {}), ttlMsOf({ api: "piayn-stub-api" }, {}, {}), ttlMsOf({ promptCache: { short: 0 } }, {}, {})]).toEqual([undefined, undefined, undefined]);
+    expect([ttlOf(pc, {}, {}), ttlOf(pc, { cacheRetention: "long" }, {}), ttlOf(pc, {}, { PI_CACHE_RETENTION: "long" }), ttlOf(pc, { cacheRetention: "short" }, { PI_CACHE_RETENTION: "long" }), ttlOf(pc, { cacheRetention: "none" }, {})]).toEqual([300_000, 3_600_000, 3_600_000, 300_000, undefined]);
+    expect([ttlOf(pc, { env: { PI_CACHE_RETENTION: "long" } }, {}), ttlOf(pc, { env: { PI_CACHE_RETENTION: "short" } }, { PI_CACHE_RETENTION: "long" })]).toEqual([3_600_000, 300_000]);
+    expect(ttlOf({ api: "anthropic-messages" }, {}, {})).toBe(ANTHROPIC_PROMPT_CACHE.short * 1000); // CLIProxyAPI's Claude models
+    expect([ttlOf({ api: "openai-completions" }, {}, {}), ttlOf({ api: "piayn-stub-api" }, {}, {}), ttlOf({ promptCache: { short: 0 } }, {}, {})]).toEqual([undefined, undefined, undefined]);
   });
   test("rates: the model's own (its tier by prompt size), else the price list's for a zero-cost model, else none", () => {
     const tiered = { cost: { ...SONNET, tiers: [{ inputTokensAbove: 200_000, input: 6, output: 22.5, cacheRead: 0.6, cacheWrite: 7.5 }] } };
@@ -61,9 +65,6 @@ describe("helpers", () => {
     expect(payloadHash({ model: "m", max_tokens: 1, messages: [{ role: "user", content: "hi" }], system: "s", extra: undefined })).toBe(a);
     const loop: any = {}; loop.self = loop;
     expect(() => payloadHash(loop)).toThrow();
-  });
-  test("replayable: not Anthropic's budget thinking (max_tokens 1 would change budget_tokens); adaptive thinking is", () => {
-    expect([isReplayable({ api: "anthropic-messages" }, {}), isReplayable({ api: "anthropic-messages" }, { reasoning: "high" }), isReplayable({ api: "anthropic-messages", compat: { forceAdaptiveThinking: true } }, { reasoning: "high" }), isReplayable({ api: "openai-completions" }, { reasoning: "high" })]).toEqual([true, false, true, true]);
   });
   test("addUsageTo: adds as pi-durable's recordUsage does (numbers only, own keys, optional counters)", () => {
     const totals: Record<string, any> = {};
@@ -130,7 +131,7 @@ const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(
 function fakeModels() {
   const calls: { options: any; payload?: any }[] = [];
   let stop: string = "toolUse", extra = "";
-  const prompt = 100_000;
+  let prompt = 100_000;
   const models = {
     streamSimple(model: any, context: any, options: any) {
       const call: { options: any; payload?: any } = { options };
@@ -148,7 +149,7 @@ function fakeModels() {
       return { result: () => result, async *[Symbol.asyncIterator]() {} } as any;
     },
   };
-  return { models, calls, warms: () => calls.filter((c) => c.options?.maxTokens === 1), set: (o: { stop?: string; extra?: string }) => { if (o.stop) stop = o.stop; if (o.extra !== undefined) extra = o.extra; } };
+  return { models, calls, warms: () => calls.filter((c) => c.options?.maxTokens === 1), set: (o: { stop?: string; extra?: string; prompt?: number }) => { if (o.stop) stop = o.stop; if (o.extra !== undefined) extra = o.extra; if (o.prompt !== undefined) prompt = o.prompt; } };
 }
 
 const MODEL = { id: "claude-fake", provider: "fake", api: "anthropic-messages", cost: SONNET, promptCache: { short: 300, long: 3600 } };
@@ -288,6 +289,35 @@ describe("the keeper (fake clock, fake model)", () => {
     expect([c.k.status().warming, c.clock.pending()]).toEqual([0, 0]);
     await c.request();
     expect(c.k.status().warming).toBe(0);
+  });
+  // (Stage 10.4e, D492) pi-ai's cache-warming decides: a refresh goes out when it is expected to save at least $0.05
+  // (CACHE_WARMING_MINIMUM_EXPECTED_SAVINGS) with the next request certain ("streaming"); piayn keeps its 30-minute cap
+  // (not pi-ai's 60), warms only after a tool call and never an idle session
+  test("pi-ai's decision: $0.05 at least (Sonnet: 15,878 prompt tokens), a 10k prompt is not warmed, 20k is", async () => {
+    // (the fake request's prompt: its cache write plus 10 input tokens)
+    const at = async (promptTokens: number) => { const s = setup(); s.fm.set({ prompt: promptTokens - 10 }); await s.request(); await s.clock.advance(270_000); return s.fm.warms().length; };
+    // (P x (3.75 - 0.30) - (P x 0.30 + 15)) / 1e6 >= 0.05  <=>  P >= 15,877.8
+    expect([await at(10_000), await at(15_877), await at(15_878), await at(20_000)]).toEqual([0, 0, 1, 1]);
+  });
+  test("a CLIProxyAPI Claude model (cost 0, no promptCache) is priced from the list and gets Anthropic's 5 minutes; a model without lifetimes is never warmed", async () => {
+    const book = { isOn: () => true, priceFor: (p: string, m: string) => (p === "cliproxyapi" && m === "claude-x" ? { cost: SONNET, key: "anthropic/claude-x", how: "exact" } : undefined) };
+    const zero = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const go = async (model: any) => {
+      const s = setup({ prices: book as any }); s.fm.set({ prompt: 20_000 });
+      await (s.k.wrap(s.fm.models) as any).streamSimple(model, CTX, { sessionId: "sess-1" }).result(); await settle();
+      await s.clock.advance(269_999); const before = s.fm.warms().length;
+      await s.clock.advance(1); return [before, s.fm.warms().length];
+    };
+    expect(await go({ id: "claude-x", provider: "cliproxyapi", api: "anthropic-messages", cost: zero })).toEqual([0, 1]);
+    expect(await go({ id: "gpt-x", provider: "openai", api: "openai-completions", cost: SONNET })).toEqual([0, 0]);
+  });
+  test("at most 6 refreshes in 30 minutes (a 5-minute cache), none after: not pi-ai's 60-minute cap", async () => {
+    const s = setup();
+    await s.request();
+    await s.clock.advance(31.5 * 60_000);
+    expect(s.fm.warms().length).toBe(6);
+    await s.clock.advance(30 * 60_000);
+    expect([s.fm.warms().length, s.k.status().warming]).toEqual([6, 0]);
   });
   test("a refresh that fails stops the warming; its usage is still counted when the provider reported some", async () => {
     const s = setup();
