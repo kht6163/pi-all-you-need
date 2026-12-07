@@ -14,6 +14,8 @@
  * as if it ended in `/**`): `src/*.ts` and `src/x/a.ts` do not overlap, `src/a` and `src/a/b.ts` do.
  */
 import { createHash } from "node:crypto";
+import { hostOs } from "./platform/index.ts";
+import { sameKey, type KeyOs } from "./platform/path-key.ts";
 
 /** Most nodes in one definition. */
 export const MAX_WORKFLOW_NODES = 32;
@@ -76,14 +78,14 @@ const shown = (v: unknown) => JSON.stringify(short(String(v)).replace(/[\u0000-\
  * (absolute, "~", "..", braces, brackets, "!", a backslash, a control character, or inside .piayn/ where the server
  * keeps the workflow's own files).
  */
-export function normalizeGlob(p: unknown): string | undefined {
+export function normalizeGlob(p: unknown, os: KeyOs = hostOs()): string | undefined {
   if (typeof p !== "string") return undefined;
   const t = p.trim();
   if (!t || t.length > MAX_GLOB) return undefined;
   if (/[\u0000-\u001f\u007f\\{}[\]!]/.test(t) || t.startsWith("/") || t.startsWith("~") || /^[A-Za-z]:/.test(t)) return undefined;
   const segs = t.split("/").filter((s) => s !== "" && s !== ".");
   if (!segs.length || segs.includes("..")) return undefined;
-  if (segs[0] === ".piayn") return undefined;
+  if (sameKey(os, segs[0]!, ".piayn")) return undefined; // (D514: ".Piayn/x" on macOS)
   // "**" only as a whole segment
   if (segs.some((s) => s !== "**" && s.includes("**"))) return undefined;
   return segs.join("/");

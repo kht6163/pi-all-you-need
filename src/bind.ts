@@ -133,14 +133,40 @@ export function listenError(e: any, host: string, port: number): Error {
   if (e?.code === "EADDRINUSE") return new PortInUse(`port ${port} on ${host} is already in use (is piayn already running? pick another with --port)`);
   return new Error(`could not listen on ${host}:${port}: ${[e?.code, e?.message ?? String(e)].filter(Boolean).join(" ")}`);
 }
+// ---- the listen registry (Stage 10.5c, D514; plan A §1.2, inventory B9)
+// The TCP ports this process listens on, as the code that listens says so: what a remote MCP server or an
+// OpenAI-compatible endpoint may never be (src/mcp/fetch.ts ownListenPorts -> selfTargets, mcp_self_target /
+// ep_self_target). It replaced reading Linux's per-process socket table (macOS has none, so piayn's own
+// port was not refused there). Every TCP listen in src/ registers here (tests/bounds-c2.test.ts reads src/ for them):
+// the server's own port through checkPort, which src/server.ts calls with the port it hands Bun.serve next; others
+// with registerListen right after their listen. A listen inside a library of this process is not seen (none today).
+const listening = new Map<number, number>();
+/** Records a port this process listens on; the function returned forgets it again (call it when the socket closes). */
+export function registerListen(port: number): () => void {
+  if (!(Number.isInteger(port) && port > 0 && port < 65536)) return () => {};
+  listening.set(port, (listening.get(port) ?? 0) + 1);
+  let done = false;
+  return () => {
+    if (done) return;
+    done = true;
+    const n = (listening.get(port) ?? 1) - 1;
+    if (n > 0) listening.set(port, n); else listening.delete(port);
+  };
+}
+/** The ports this process listens on (registerListen's, checkPort's). */
+export const listenPorts = (): number[] => [...listening.keys()];
+
 /**
  * Bind host:port once and let go at once: run before the agent opens and resumes interrupted work (as pi-pocket binds
  * before opening its database, src/server/main.ts), so a server that cannot serve never starts resumed tool calls.
- * Bun.serve's own failure (the port taken in between) is turned into the same error.
+ * Bun.serve's own failure (the port taken in between) is turned into the same error. The port is recorded as this
+ * process's (registerListen, kept for the process' life: the server listens on it next and never moves). Port 0 (any
+ * free port) records nothing: such a server answers every request 421 (its Host allowlist names port 0).
  */
 export function checkPort(host: string, port: number) {
   if (!port) return; // 0: any free port
   let l: { stop: (force?: boolean) => void };
   try { l = Bun.listen({ hostname: host, port, socket: { data() {} } }); } catch (e) { throw listenError(e, host, port); }
   l.stop(true);
+  registerListen(port);
 }

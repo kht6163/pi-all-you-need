@@ -8,6 +8,8 @@
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { closeSync, constants, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, unlinkSync, writeSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
+import { hostOs } from "./platform/index.ts";
+import { sameKey, type KeyOs } from "./platform/path-key.ts";
 
 /** The single read/edit size cap (also the upload cap; src/view.ts and src/upload.ts keep theirs equal). */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -139,6 +141,15 @@ export function sameOpened(fd: number, path: string, root: string, made = false)
 export type CopyIntoAnswer = { copied: { path: string; size: number; mtimeMs: number }[]; skipped: { path: string; why: "link" | "exists" | "size" | "not_file" | "outside" | "failed" }[]; more: boolean };
 
 /**
+ * A relative path copyIntoSync never copies: an empty, "." or ".." part, a ".git" part, under ".piayn/" — the names
+ * compared by `os`'s path key (Stage 10.5c, D514: on macOS ".GIT/config" is the repository's own).
+ */
+export function notCopied(f: string, os: KeyOs = hostOs()): boolean {
+  const parts = f.split("/");
+  return parts.some((x) => x === "" || x === "." || x === ".." || sameKey(os, x, ".git")) || sameKey(os, parts[0]!, ".piayn");
+}
+
+/**
  * (Stage 10.3b, D486) Files of the checkout `from` (relative paths git listed there) copied into the new worktree `into`,
  * confined: the source a regular file (lstat: no link, device or folder) whose real path is inside `from`; each parent
  * folder of the target a real folder inside `into` (one that is a link, or not a folder, skips the file: a base
@@ -163,8 +174,8 @@ export function copyIntoSync(o: { from: unknown; into: unknown; files: unknown; 
   let total = 0;
   for (const f of Array.isArray(o.files) ? o.files : []) {
     if (typeof f !== "string" || !f || f.includes("\0") || f.startsWith("/")) continue;
+    if (notCopied(f)) continue;
     const parts = f.split("/");
-    if (parts.some((x) => x === "" || x === "." || x === ".." || x === ".git") || parts[0] === ".piayn") continue;
     if (out.copied.length >= maxFiles) { out.more = true; break; }
     const skip = (why: CopyIntoAnswer["skipped"][number]["why"]) => { out.skipped.push({ path: f, why }); };
     let src: number | undefined, dst: number | undefined, made = "";

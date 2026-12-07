@@ -1,0 +1,190 @@
+// (Stage 10.5c c2, D514; plan A §1.2, §1.5, inventory B9·B10·G4) The bounds the macOS port keeps without /proc:
+// - piayn's own ports come from src/bind.ts's listen registry: every TCP listen in src/ and bin/ goes through it (the
+//   table below names each one and why), src/mcp/fetch.ts reads no /proc, pi-ai's fixed sign-in callback ports (a
+//   library's listen in this process) are refused by number. The server's own port refused for a remote MCP server and
+//   an endpoint over HTTP: tests/mcp-remote.test.ts "piayn's own port is never a target", tests/endpoints.test.ts.
+// - DevTools ports from ps' argument lines (Linux procps and macOS print the same "args").
+// - The refusals compare by pathKey (src/platform/path-key.ts): NFC + lower case on macOS, the string on Linux; macOS
+//   is given as the `os` argument so that Linux runs it.
+// - A switch of a feature the first stage leaves to the second (MCP, SSH, push, Archify, design, Antigravity) reads off
+//   on macOS, and turning it on is 409 platform_unsupported (English).
+// Run:
+//   bun test tests/bounds-c2.test.ts
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import * as bind from "../src/bind.ts";
+import * as fetchMod from "../src/mcp/fetch.ts";
+import * as ext from "../src/features/extensions.ts";
+import * as fsOps from "../src/fs-ops.ts";
+import { checkCommentPath } from "../src/change-comments.ts";
+import { normalizeGlob } from "../src/workflow-graph.ts";
+import { piaynHomeOf } from "../src/projects.ts";
+import { pathKey, sameKey, withinKey } from "../src/platform/path-key.ts";
+// the six switches' registrations
+import "../src/mcp/manager.ts";
+import "../src/agy-tool.ts";
+import "../src/archify.ts";
+import "../src/features/ssh.ts";
+import "../src/features/push.ts";
+import "../src/features/design.ts";
+import "../src/lsp/tool.ts";
+import "../src/pr-comment.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+
+cleanEnv();
+const ROOT = join(import.meta.dir, "..");
+const tmp = tmpHome("piayn-bounds2-");
+const read = (rel: string) => readFileSync(join(ROOT, rel), "utf8");
+const files = (dir: string): string[] => readdirSync(join(ROOT, dir)).flatMap((n) => {
+  const rel = `${dir}/${n}`;
+  return statSync(join(ROOT, rel)).isDirectory() ? files(rel) : /\.(ts|tsx|js)$/.test(n) ? [rel] : [];
+});
+
+describe("the listen registry (B9)", () => {
+  test("registerListen counts a port until each registration is forgotten; checkPort records the server's port", () => {
+    expect(typeof bind.registerListen).toBe("function");
+    const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    const port = l.port;
+    l.stop(true);
+    const a = bind.registerListen(port), b = bind.registerListen(port);
+    expect(fetchMod.ownListenPorts()).toContain(port);
+    a(); a();
+    expect(bind.listenPorts()).toContain(port);
+    b();
+    expect(bind.listenPorts()).not.toContain(port);
+    for (const bad of [0, -1, 70000, 1.5]) { bind.registerListen(bad)(); expect(bind.listenPorts()).not.toContain(bad); }
+    bind.checkPort("127.0.0.1", port);
+    expect(fetchMod.serviceTargets().ports.has(port)).toBe(true);
+  });
+
+  // Every TCP listen of src/ and bin/: where, and how its port reaches the registry (or why it needs not). A new one
+  // fails here until it registers (src/bind.ts registerListen) and is added with its reason.
+  const LISTENS: Record<string, { n: number; why: string; check?: (text: string) => boolean }> = {
+    "src/server.ts": {
+      n: 1, why: "the server: checkPort(opts.host, opts.port) records the port it hands Bun.serve next",
+      check: (t) => t.indexOf("checkPort(opts.host, opts.port)") >= 0 && t.indexOf("checkPort(opts.host, opts.port)") < t.indexOf("Bun.serve(")
+        && /Bun\.serve\(\{\s*hostname: opts\.host,\s*port: opts\.port,/.test(t),
+    },
+    "src/bind.ts": { n: 1, why: "checkPort's probe, closed at once; it registers the port", check: (t) => /l\.stop\(true\);\s*registerListen\(port\);/.test(t) },
+    "src/stub-models.ts": { n: 1, why: "the stub sign-in's callback port", check: (t) => /Bun\.listen\([^\n]*\n\s*const forget = registerListen\(server\.port\)/.test(t) },
+    "src/ssh/relay-client.ts": { n: 2, why: "a unix socket (createServer + listen(sock)), no TCP port", check: (t) => t.includes("server!.listen(sock,") },
+    "src/mcp/manager.ts": { n: 1, why: "an MCP client's subscription (client.listen), no socket", check: (t) => t.includes("(client as any).listen({ toolsListChanged: true }") },
+  };
+  test("every listen in src/ and bin/ is in the table and registers", () => {
+    const found: Record<string, number> = {};
+    for (const f of [...files("src"), ...files("bin")]) {
+      const n = (read(f).match(/Bun\.serve\(|Bun\.listen\(|createServer\(|\.listen\(/g) ?? []).length;
+      if (n) found[f] = n;
+    }
+    expect(found).toEqual(Object.fromEntries(Object.entries(LISTENS).map(([f, v]) => [f, v.n])));
+    for (const [f, v] of Object.entries(LISTENS)) expect([f, v.check?.(read(f)) ?? true]).toEqual([f, true]);
+  });
+
+  test("src/mcp/fetch.ts and src/bind.ts read no /proc", () => {
+    for (const f of ["src/mcp/fetch.ts", "src/bind.ts", "src/platform/path-key.ts"]) expect([f, /(?<![\w.])\/proc(?![\w.])/.test(read(f))]).toEqual([f, false]); // (src/platform/proc.ts is a module, not /proc)
+  });
+
+  test("pi-ai's fixed sign-in callback ports are refused (a library's listen the registry does not see)", () => {
+    const dir = join(ROOT, "node_modules/@earendil-works/pi-ai/dist/auth/oauth");
+    const fixed = new Set<number>();
+    for (const n of readdirSync(dir).filter((x) => x.endsWith(".js"))) {
+      const t = readFileSync(join(dir, n), "utf8");
+      for (const m of t.matchAll(/CALLBACK_PORT\s*=\s*(\d+)|\bport:\s*(\d+)|https?:\/\/(?:localhost|127\.0\.0\.1):(\d+)/g)) {
+        const p = Number(m[1] ?? m[2] ?? m[3]);
+        if (p) fixed.add(p);
+      }
+    }
+    expect(fixed.size).toBeGreaterThan(0);
+    const st = fetchMod.serviceTargets();
+    for (const p of fixed) expect([p, fetchMod.OAUTH_CALLBACK_PORTS.includes(p), st.ports.has(p)]).toEqual([p, true, true]);
+  });
+});
+
+describe("DevTools from ps (B10)", () => {
+  test("ports from argument lines, Linux's and macOS' alike", () => {
+    expect(typeof fetchMod.devtoolsPortsIn).toBe("function");
+    const lines = [
+      "/opt/google/chrome/chrome --headless --remote-debugging-port=9333 --user-data-dir=/tmp/x",
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --remote-debugging-port 41001 --no-first-run",
+      "node app.js --remote-debugging-port=123456", // six digits: not a port
+      "bash -c read x --remote-debugging-port=0",
+      "vim notes.txt",
+    ].join("\n");
+    expect(fetchMod.devtoolsPortsIn(lines)).toEqual([9333, 41001]);
+  });
+  test("devtoolsPorts runs `ps -A -ww -o args=`; no ps or a failed one is none", () => {
+    const calls: string[][] = [];
+    const run = (file: string, args: string[]) => { calls.push([file, ...args]); return { status: 0, stdout: "chrome --remote-debugging-port=9444\n" }; };
+    expect(fetchMod.devtoolsPorts({ run, ps: "/bin/ps" })).toEqual([9444]);
+    expect(calls).toEqual([["/bin/ps", "-A", "-ww", "-o", "args="]]);
+    expect(fetchMod.devtoolsPorts({ run, ps: null })).toEqual([]);
+    expect(fetchMod.devtoolsPorts({ run: () => ({ status: 1, stdout: "x --remote-debugging-port=9555" }), ps: "/bin/ps" })).toEqual([]);
+    expect(fetchMod.devtoolsPorts({ run: () => { throw new Error("no"); }, ps: "/bin/ps" })).toEqual([]);
+  });
+  test("a running --remote-debugging-port is found through the real ps", async () => {
+    const port = 42000 + (process.pid % 1000);
+    const p = Bun.spawn(["/bin/bash", "-c", "read", "x", `--remote-debugging-port=${port}`], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+    try {
+      let seen = false;
+      for (let i = 0; i < 100 && !seen; i++) { seen = fetchMod.devtoolsPorts().includes(port); if (!seen) await Bun.sleep(20); }
+      expect(seen).toBe(true);
+    } finally { p.kill(); await p.exited; }
+  });
+});
+
+describe("pathKey (G4)", () => {
+  test("macOS: NFC and lower case; Linux: the string", () => {
+    const nfd = "Cafe\u0301/.PIAYN";
+    expect(pathKey("darwin", nfd)).toBe("caf\u00e9/.piayn");
+    expect(pathKey("linux", nfd)).toBe(nfd);
+    expect([sameKey("darwin", "/U/A/.Git", "/U/a/.git"), sameKey("linux", "/U/A/.Git", "/U/a/.git")]).toEqual([true, false]);
+    expect([withinKey("darwin", "/H/.PIAYN/data/x", "/H/.piayn/data"), withinKey("darwin", "/H/.piayn/database", "/H/.piayn/data"), withinKey("linux", "/H/.PIAYN/data", "/H/.piayn/data")]).toEqual([true, false, false]);
+  });
+  test("the refusals: $PIAYN_HOME, .git / .piayn copies, comment paths, write globs", () => {
+    const home = join(tmp, "h", ".piayn");
+    mkdirSync(join(home, "data"), { recursive: true });
+    const upper = join(tmp, "h", ".PIAYN");
+    expect([piaynHomeOf(join(upper, "data"), home, "darwin"), piaynHomeOf(upper, home, "darwin"), piaynHomeOf(join(tmp, "H"), home, "darwin")]).toEqual(["inside", "inside", "holds"]);
+    expect([piaynHomeOf(join(upper, "data"), home, "linux"), piaynHomeOf(join(home, "data"), home, "linux"), piaynHomeOf(join(tmp, "H"), home, "linux")]).toEqual([undefined, "inside", undefined]);
+    expect(typeof fsOps.notCopied).toBe("function");
+    expect([".GIT/config", "a/.Git/HEAD", ".Piayn/x", "ok/.piaynx"].map((f) => fsOps.notCopied(f, "darwin"))).toEqual([true, true, true, false]);
+    expect([".GIT/config", ".Piayn/x", ".git/config", ".piayn/x"].map((f) => fsOps.notCopied(f, "linux"))).toEqual([false, false, true, true]);
+    expect([checkCommentPath("a/.Piayn/x", "darwin") !== undefined, checkCommentPath("a/.Piayn/x", "linux")]).toEqual([true, undefined]);
+    expect([normalizeGlob(".PIAYN/**", "darwin"), normalizeGlob(".PIAYN/**", "linux"), normalizeGlob(".piayn/**", "linux")]).toEqual([undefined, ".PIAYN/**", undefined]);
+  });
+  test("the callers compare their refusals by the key (and their allowing checks by the string)", () => {
+    for (const f of ["src/projects.ts", "src/fs-ops.ts", "src/tree.ts", "src/change-comments.ts", "src/workflow-graph.ts", "src/session-folder.ts"]) {
+      expect([f, read(f).includes("./platform/path-key.ts")]).toEqual([f, true]);
+    }
+    // fs-browse's within (the picker's display, the lookups that allow) stays the string comparison
+    expect(read("src/fs-browse.ts").includes("path-key")).toBe(false);
+  });
+});
+
+describe("platform_unsupported (plan A §1.5)", () => {
+  const SECOND = ["antigravity", "archify", "design", "mcp", "push", "ssh"];
+  test("the second stage's switches are Linux only; the others run everywhere", () => {
+    const linuxOnly = ext.extensions.list().filter((s: any) => s.platforms).map((s) => s.id).sort();
+    expect(linuxOnly).toEqual(SECOND);
+    for (const id of SECOND) expect([id, (ext.extensions.get(id) as any).platforms]).toEqual([id, ["linux"]]);
+  });
+  test("on macOS: off whatever was chosen, 409 platform_unsupported to turn on, English; Linux unchanged", () => {
+    const file = join(tmp, "ext-mac.json");
+    require("node:fs").writeFileSync(file, JSON.stringify({ version: 1, on: { mcp: true, ssh: true } }));
+    const mac = ext.extensionSettings({ file, os: "darwin" } as any);
+    for (const id of SECOND) expect([id, mac.isEnabled(id)]).toEqual([id, false]);
+    expect(mac.list().find((v) => v.id === "archify")).toEqual({ id: "archify", on: false, default: true, set: false, unsupported: true });
+    expect(mac.list().find((v) => v.id === "mcp")).toEqual({ id: "mcp", on: false, default: false, set: true, unsupported: true });
+    expect(mac.isEnabled("lsp")).toBe(true);
+    let err: any;
+    try { mac.set("ssh", true); } catch (e) { err = e; }
+    expect([err?.constructor?.name, err?.status, err?.code]).toEqual(["ExtensionRefused", 409, "platform_unsupported"]);
+    expect(err.message).toMatch(/^[\x20-\x7e]+$/);
+    expect(err.message).toContain("macOS");
+    expect(mac.set("ssh", false).on).toBe(false); // off and "follow the default" stay allowed
+    expect(mac.set("pr-comment", true).on).toBe(true); // PR comments run on macOS (gh runner, plan A §8)
+    const linux = ext.extensionSettings({ file: join(tmp, "ext-linux.json"), os: "linux" } as any);
+    expect([linux.set("ssh", true).on, linux.isEnabled("archify"), linux.list().some((v) => "unsupported" in v)]).toEqual([true, true, false]);
+  });
+});

@@ -49,7 +49,7 @@ describe("the route's source", () => {
     expect(server).toContain("registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners,");
     expect(server).toContain("prWatch: prWatchOptions({ gh: ghRunners.gh })");
     // the switch: order 37, off by default
-    expect(src).toContain('registerExtension(PUSH_EXTENSION, { order: 37, default: false });');
+    expect(src).toContain('registerExtension(PUSH_EXTENSION, { order: 37, default: false, platforms: LINUX_ONLY });'); // (Linux only: Stage 10.5c)
   });
 });
 

@@ -20,6 +20,8 @@ import { confinedPath } from "./view.ts";
 import { git } from "./project-runner.ts";
 import { WALK_SKIP } from "./files.ts";
 import { Refusal } from "./refusal.ts";
+import { hostOs } from "./platform/index.ts";
+import { sameKey } from "./platform/path-key.ts";
 
 /** The most entries of one folder sent (after hiding); the rest: truncated. */
 export const TREE_ENTRIES = 1000;
@@ -103,7 +105,8 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
   const atTop = real === rootReal;
   const ignored = raw.length ? await ignoredNames(o.runner, at(real), raw.map((e) => (e.dir ? `${e.name}/` : e.name))) : undefined;
   const gitRules = ignored !== undefined;
-  const hide = (e: TreeEntry) => e.name === ".git" || (atTop && e.name === ".piayn")
+  // (Stage 10.5c, D514) piayn's and git's own folders by the path key: ".GIT" is ".git" on macOS
+  const hide = (e: TreeEntry) => sameKey(hostOs(), e.name, ".git") || (atTop && sameKey(hostOs(), e.name, ".piayn"))
     || (gitRules ? ignored!.has(e.name) : e.name.startsWith(".") || (e.dir && WALK_SKIP.has(e.name)));
   const out: TreeEntry[] = [];
   let hidden = 0;

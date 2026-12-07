@@ -30,6 +30,8 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { CONTROL, displayPath, normalizeInputPath, ProjectError, realOr, within } from "./fs-browse.ts";
+import { sameKey, withinKey, type KeyOs } from "./platform/path-key.ts";
+import { hostOs } from "./platform/index.ts";
 import { writeFileAtomic } from "./home.ts";
 import { errLine, maskAll, scanExhausted } from "./mask.ts";
 import { readDefaultModel, type DefaultModel } from "./provider.ts";
@@ -127,13 +129,14 @@ export const PIAYN_OWN = ["data", "logs", "homes", "mcp", "models.json"] as cons
  * PIAYN_OWN entries as written and as their realpaths: "inside" (it is $PIAYN_HOME, or one of those entries or inside
  * one), "holds" ($PIAYN_HOME or one of those entries is inside it: ~, /, the disk a linked data/ lives on), undefined
  * (neither: also any other folder inside $PIAYN_HOME, the old default project's workspace or the owner's own; a
- * $PIAYN_HOME of ~ refuses none of ~'s projects that way).
+ * $PIAYN_HOME of ~ refuses none of ~'s projects that way). Both are refusals: compared by the OS's path key (Stage
+ * 10.5c, D514 — on macOS ~/.PIAYN/data is ~/.piayn/data).
  */
-export function piaynHomeOf(path: string, home: string): "inside" | "holds" | undefined {
+export function piaynHomeOf(path: string, home: string, os: KeyOs = hostOs()): "inside" | "holds" | undefined {
   const homes = [...new Set([resolve(home), realOr(home)])];
   const own = [...new Set(homes.flatMap((h) => PIAYN_OWN.flatMap((n) => [join(h, n), realOr(join(h, n))])))];
-  if (homes.includes(path) || own.some((d) => within(path, d))) return "inside";
-  return [...homes, ...own].some((d) => within(d, path)) ? "holds" : undefined;
+  if (homes.some((h) => sameKey(os, path, h)) || own.some((d) => withinKey(os, path, d))) return "inside";
+  return [...homes, ...own].some((d) => withinKey(os, d, path)) ? "holds" : undefined;
 }
 /** An SSH host id (src/ssh/types.ts SSH_HOST_ID; the store keeps no import of the SSH contract). */
 const HOST_ID = /^h[a-z0-9]{10}$/;
@@ -388,7 +391,8 @@ export class ProjectStore {
       const name = input.name === undefined ? "" : normalizeProjectName(input.name);
       const color = input.color === undefined ? null : normalizeColor(input.color);
       const real = normalizeInputPath(input.path);
-      const dup = this.list().find((p) => p.path === real); // (a local folder: the local projects only)
+      // (a local folder: the local projects only; by the path key, D514: on macOS /x/Repo is /x/repo)
+      const dup = this.list().find((p) => sameKey(hostOs(), p.path, real));
       if (dup) throw new ProjectError(409, "project_exists", "that folder is already a project", { id: dup.id });
       const near = this.nearHome(real);
       if (near === "inside") throw new ProjectError(400, "project_in_piayn_home", "piayn's own data folder ($PIAYN_HOME) and its folders there (data, logs, homes, mcp) cannot be a project");

@@ -21,11 +21,11 @@
 // src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here).
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { registerExtension } from "./features/extensions.ts";
+import { LINUX_ONLY, registerExtension } from "./features/extensions.ts";
 import type { BuiltinSkill } from "./prompts.ts";
 
 export const ARCHIFY_ID = "archify";
-registerExtension(ARCHIFY_ID, { order: 48, default: true });
+registerExtension(ARCHIFY_ID, { order: 48, default: true, platforms: LINUX_ONLY });
 
 /** Where the skill names the package (the file tools read it there from the host copy: src/confined-env.ts builtinPath). */
 export const ARCHIFY_MOUNT = "/run/piayn/archify";

@@ -18,14 +18,14 @@
 import { Type } from "./schema.ts";
 import { defineSignal, defineTool, type SignalToken } from "@earendil-works/pi-durable";
 import { parkingTool } from "./codemode.ts";
-import { registerExtension } from "./features/extensions.ts";
+import { LINUX_ONLY, registerExtension } from "./features/extensions.ts";
 import { askingSignals } from "./ask.ts";
 import { AGY_MAX_STEER, AGY_MAX_TASK } from "./agy.ts";
 import { errLine } from "./mask.ts";
 
 export const AGY_TOOL = "antigravity";
 export const AGY_EXTENSION = "antigravity";
-registerExtension(AGY_EXTENSION, { order: 54, default: false });
+registerExtension(AGY_EXTENSION, { order: 54, default: false, platforms: LINUX_ONLY });
 /** The call's memo of what it gives back (a run started, a card declined, a read): returned again, never done twice. */
 export const AGY_MEMO = "piayn.antigravity";
 

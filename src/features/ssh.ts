@@ -55,12 +55,12 @@ import { remoteHelperBundle } from "../ssh/helper-client.ts";
 import { createSshRemote, type SshRemote } from "../ssh/remote.ts";
 import { createSshTransport, sshEventText, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
-import { registerExtension, type ExtensionSettings } from "./extensions.ts";
+import { LINUX_ONLY, registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import { HEX64 } from "../ids.ts";
 
 export const SSH_EXTENSION = "ssh";
-registerExtension(SSH_EXTENSION, { order: 49, default: false });
+registerExtension(SSH_EXTENSION, { order: 49, default: false, platforms: LINUX_ONLY });
 
 export type SshRouteDeps = {
   route: RouteFn; json: Json; log: Log;

@@ -30,7 +30,7 @@
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import { lookup as dnsLookup } from "node:dns/promises";
-import { readdirSync, readFileSync, readlinkSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import { join, resolve } from "node:path";
 import { classifyHost, egressHeaders, isSelfTarget, isSelfTargetVia, normIp, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "../egress.ts";
@@ -40,6 +40,9 @@ import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from
 import { checkUrl, McpRefused, refuse } from "./config.ts";
 import { MCP_LIMITS, type McpErrorCode, type McpNet } from "./types.ts";
 import { RollingWindow } from "../rate.ts";
+import { listenPorts } from "../bind.ts";
+import { psBin } from "../platform/index.ts";
+import { psRun, type PsOpts } from "../platform/proc.ts";
 
 const KiB = 1024, MiB = 1024 * KiB;
 /** §1.4 / §4.3's caps (tests pass smaller ones). */
@@ -100,41 +103,39 @@ export { isSelfTarget, type SelfTargets } from "../egress.ts";
 const SERVICE_HOSTS = ["100.100.100.100", "fd7a:115c:a1e0::53", "fd00:ec2::254", "100.100.100.200"];
 const CDP_PORTS = [9222, 9223, 9224, 9225, 9226, 9227, 9228, 9229];
 const DOCKER_PORTS = [2375, 2376];
+/**
+ * (Stage 10.5c, D514) The fixed callback ports of pi-ai's sign-in flows (anthropic 53692, openai-chatgpt / codex 1455,
+ * radius 1456): a listen of a library in this process, which src/bind.ts's registry does not see (tests/bounds-c2.test.ts
+ * reads pi-ai for them). A flow that falls back to a free port (anthropic when 53692 is taken, openrouter) is not
+ * covered: it lives only while the owner signs in, and its callback checks the flow's state.
+ */
+export const OAUTH_CALLBACK_PORTS = [1455, 1456, 53692];
 
-/** This process's listening TCP ports (/proc/self/fd sockets in /proc/net/tcp{,6} state LISTEN): piayn's own port(s). */
+/**
+ * This process's listening TCP ports: piayn's own port(s), as src/bind.ts's listen registry has them (Stage 10.5c,
+ * D514: every listen in src/ registers there; it was Linux's per-process socket table, which macOS has not).
+ */
 export function ownListenPorts(): number[] {
-  const inodes = new Set<string>();
-  try {
-    for (const fd of readdirSync("/proc/self/fd")) {
-      try { const m = /^socket:\[(\d+)\]$/.exec(readlinkSync(`/proc/self/fd/${fd}`)); if (m) inodes.add(m[1]!); } catch {}
-    }
-  } catch { return []; }
-  const ports: number[] = [];
-  for (const f of ["/proc/net/tcp", "/proc/net/tcp6"]) {
-    let text = "";
-    try { text = readFileSync(f, "latin1"); } catch { continue; }
-    for (const line of text.split("\n").slice(1)) {
-      const p = line.trim().split(/\s+/);
-      if (p.length < 10 || p[3] !== "0A" || !inodes.has(p[9]!)) continue;
-      const port = parseInt(p[1]!.split(":")[1] ?? "", 16);
-      if (port > 0) ports.push(port);
-    }
-  }
-  return ports;
+  return listenPorts();
 }
 
-/** The --remote-debugging-port of every process this user can read (/proc/<pid>/cmdline): running DevTools. */
-export function devtoolsPorts(): number[] {
+/** The --remote-debugging-port values in ps' argument lines ("--remote-debugging-port=9333" or "... 9333"). */
+export function devtoolsPortsIn(args: string): number[] {
   const out: number[] = [];
-  let pids: string[] = [];
-  try { pids = readdirSync("/proc").filter((p) => /^\d+$/.test(p)); } catch { return out; }
-  for (const pid of pids) {
-    let c = "";
-    try { c = readFileSync(`/proc/${pid}/cmdline`, "latin1"); } catch { continue; }
-    if (!c.includes("remote-debugging-port")) continue;
-    for (const m of c.matchAll(/--remote-debugging-port[=\0](\d{1,5})/g)) out.push(Number(m[1]));
-  }
+  for (const m of args.matchAll(/--remote-debugging-port(?:=|\s+)(\d{1,5})(?!\d)/g)) { const p = Number(m[1]); if (p > 0 && p < 65536) out.push(p); }
   return out;
+}
+/**
+ * The --remote-debugging-port of every running process (`ps -A -ww -o args=`, the platform layer's ps on Linux and
+ * macOS alike, Stage 10.5c; it was Linux's per-process command lines): running DevTools. ps unusable: none (9222-9229 stay refused).
+ */
+export function devtoolsPorts(o: PsOpts = {}): number[] {
+  const bin = o.ps === undefined ? psBin() : o.ps ?? undefined;
+  if (!bin) return [];
+  try {
+    const r = (o.run ?? psRun)(bin, ["-A", "-ww", "-o", "args="], { maxBuffer: 64 * MiB });
+    return r.status === 0 ? devtoolsPortsIn(r.stdout) : [];
+  } catch { return []; }
 }
 
 /** Every provider base URL piayn knows (data/provider.json, models.json): the URL strings only, nothing else is read. */
@@ -179,13 +180,13 @@ export function selfTargets(o: { root: string; data: string; env?: Record<string
  * OpenAI-compatible endpoints refuse these (Stage 4.7q, src/endpoints.ts: a local model server is a provider port).
  */
 export function serviceTargets(): SelfTargets {
-  return { ports: new Set<number>([...ownListenPorts(), ...CDP_PORTS, ...devtoolsPorts(), ...DOCKER_PORTS]), hosts: new Set(SERVICE_HOSTS.map(normIp)) };
+  return { ports: new Set<number>([...ownListenPorts(), ...OAUTH_CALLBACK_PORTS, ...CDP_PORTS, ...devtoolsPorts(), ...DOCKER_PORTS]), hosts: new Set(SERVICE_HOSTS.map(normIp)) };
 }
 let ownAt = 0;
 /** This box's own addresses (src/addresses.ts's set, loopback class) read again at most every 2 s. */
 const refreshOwn = () => { if (Date.now() - ownAt > 2000) { ownAt = Date.now(); try { refreshOwnAddresses(); } catch {} } };
 
-/** selfTargets for one home, computed at most every 2 s (the /proc scans take ~20 ms). */
+/** selfTargets for one home, computed at most every 2 s (ps' table for DevTools takes ~20 ms). */
 function cachedSelfTargets(o: { root: string; data: string }): () => SelfTargets {
   let at = 0, t: SelfTargets | undefined;
   return () => {

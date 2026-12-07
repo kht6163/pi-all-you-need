@@ -50,7 +50,7 @@ import type { Client, Transport } from "@modelcontextprotocol/client";
 import type { McpHost } from "../ssh/remote.ts";
 import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { registerExtension } from "../features/extensions.ts";
+import { LINUX_ONLY, registerExtension } from "../features/extensions.ts";
 import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
@@ -70,7 +70,7 @@ import {
 
 /** The switch (Settings > Extensions): MCP runs nothing while it is off; config can still be edited. */
 export const MCP_EXTENSION = "mcp";
-registerExtension(MCP_EXTENSION, { order: 47, default: false });
+registerExtension(MCP_EXTENSION, { order: 47, default: false, platforms: LINUX_ONLY });
 
 /**
  * A transport kind: this computer's "stdio" / "http", and (wave 7.6) a server of an SSH host's "ssh-stdio" / "ssh-http"

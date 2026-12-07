@@ -63,7 +63,7 @@ describe("the skill in the command finder", () => {
   const on = (yes: boolean) => () => archifySkills((id) => id === ARCHIFY_ID && yes);
 
   test("switch archify registered on by default; on: listed after the project's skills, before the global ones, named at the mount; a command only", () => {
-    expect(extensions.get(ARCHIFY_ID)).toEqual({ id: ARCHIFY_ID, order: 48, default: true });
+    expect(extensions.get(ARCHIFY_ID)).toEqual({ id: ARCHIFY_ID, order: 48, default: true, platforms: ["linux"] }); // (Linux only: Stage 10.5c)
     const home = join(tmp, "home1");
     mkdirSync(join(home, "skills", "g"), { recursive: true });
     writeFileSync(join(home, "skills", "g", "SKILL.md"), "---\ndescription: global\n---\nG");

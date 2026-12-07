@@ -16,6 +16,8 @@
  * - A fork starts empty (its diff is its own); the session's delete takes the document with it.
  */
 import { defineDoc } from "@earendil-works/pi-durable";
+import { hostOs } from "./platform/index.ts";
+import { sameKey, type KeyOs } from "./platform/path-key.ts";
 
 export const COMMENTS_MAX = 200;
 export const COMMENTS_UNSENT_MAX = 100;
@@ -60,12 +62,12 @@ const TEXT_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 const QUOTE_HIDDEN = /(?![\t\r])\p{Cc}|[\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/u;
 
 /** A path as the Changes list names it (relative, inside the folder, never piayn's own folder), or a refusal's words. */
-export function checkCommentPath(v: unknown): string | undefined {
+export function checkCommentPath(v: unknown, os: KeyOs = hostOs()): string | undefined {
   if (typeof v !== "string" || !v || v.length > COMMENT_PATH_MAX) return `a path is 1 to ${COMMENT_PATH_MAX} characters`;
   if (CONTROL.test(v)) return "a path has no control characters";
   if (v.startsWith("/")) return "a path is relative to the session's folder";
   const parts = v.split("/");
-  if (parts.some((p) => p === ".." || p === ".piayn")) return "a path stays inside the session's folder (no .. or .piayn)";
+  if (parts.some((p) => p === ".." || sameKey(os, p, ".piayn"))) return "a path stays inside the session's folder (no .. or .piayn)";
   return undefined;
 }
 

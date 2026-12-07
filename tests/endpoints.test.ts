@@ -253,6 +253,11 @@ describe("routes (stub server)", () => {
   beforeAll(async () => { srv = await startServer({ home: join(tmp, "home"), seedProject: true }); }, 30_000);
   afterAll(async () => { await srv?.stop(); });
 
+  test("the server's own port is never an endpoint (Stage 10.5c: src/bind.ts's listen registry, no /proc)", async () => {
+    const r = await client(srv.base).post("/api/endpoints", { name: "Self", baseUrl: `${srv.base}/v1`, noKey: true, models: ["m"], allowLocal: true });
+    expect([r.status, r.j.code]).toEqual([400, "ep_self_target"]);
+  });
+
   test("add, list, providers row, models, a message answered by the endpoint, remove; the key never answered", async () => {
     const c = client(srv.base);
     expect((await c.post("/api/endpoints/check", { baseUrl: `${fake.base}/v1/` })).j).toEqual({ ok: true, net: "loopback", confirm: true });

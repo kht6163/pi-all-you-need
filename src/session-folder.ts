@@ -5,6 +5,8 @@ import { callPath, CODEMODE_TOOL_NAME } from "./codemode.ts";
 import { maskAllClipped, maskExec } from "./mask.ts";
 import type { PathFlavor } from "./path-flavor.ts";
 import { within } from "./projects.ts";
+import { hostOs } from "./platform/index.ts";
+import { withinKey } from "./platform/path-key.ts";
 import { type ChildRecord, SubagentsDoc } from "./subagents.ts";
 import { TeamDoc, type TeamMember } from "./teams.ts";
 import { SHELL_ENTRY_KIND, type ShellData, shellMessage } from "./shell.ts";
@@ -66,7 +68,10 @@ export async function sessionFolder(agent: Agent, conv: any, root: string, remot
   // (an SSH remote project's path flavor: Windows paths on a Windows host, Stage 3.9e2; a local project's: posix as always)
   const P = typeof remote === "object" && remote.flavor === "win32" ? remote : undefined;
   const inside = P ? (p: string, d: string) => P.within(p, d) : within, joined = P ? P.join(root, ".piayn") : join(root, ".piayn");
-  if (typeof own !== "string" || own === top || !inside(own, top) || (!wt && inside(own, joined))) return wt;
+  // (Stage 10.5c, D514) a cwd in piayn's own folder is refused by the path key here (<root>/.PIAYN on macOS); a
+  // remote project's by its flavor's rule, as before
+  const ownDir = remote ? inside : (p: string, d: string) => withinKey(hostOs(), p, d);
+  if (typeof own !== "string" || own === top || !inside(own, top) || (!wt && ownDir(own, joined))) return wt;
   // an SSH remote project (Stage 3.9e1): the folder is on its host, never this machine's of the same path; a gone one
   // falls back there (the helper takes the first existing folder of [cwd, worktree top, root], §6.4)
   if (remote) return own;

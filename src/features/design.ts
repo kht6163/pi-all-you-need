@@ -81,13 +81,13 @@ import { pathsOf } from "../path-flavor.ts";
 import { b64Bytes, sniffImage } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
 import type { ArchifyJail } from "./archify.ts";
-import { registerExtension, type ExtensionSettings } from "./extensions.ts";
+import { LINUX_ONLY, registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
 import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 import { NUM_ID } from "../ids.ts";
 
-registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
+registerExtension(DESIGN_EXTENSION, { order: 51, default: false, platforms: LINUX_ONLY });
 
 /** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
 export const DESIGN_SUB = /^(?:open|system(?:\/resync)?|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;

@@ -61,6 +61,7 @@
 
 import { existsSync } from "node:fs";
 import { registerSecret } from "./mask.ts";
+import { registerListen } from "./bind.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { createFauxCore, fauxAssistantMessage, fauxProvider, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { calculateCost, createModels } from "@earendil-works/pi-ai/models";
@@ -465,6 +466,7 @@ export function createStubProviders(): Provider[] {
         name: "Stub callback port",
         login: async (i) => {
           const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+          const forget = registerListen(server.port); // (Stage 10.5c: a port of this process, never an egress target)
           try {
             i.notify({ type: "progress", message: `callback port ${server.port}` });
             await new Promise<never>((_, rej) => {
@@ -472,7 +474,7 @@ export function createStubProviders(): Provider[] {
               i.signal.addEventListener("abort", () => rej(i.signal.reason), { once: true });
             });
             throw new Error("unreachable");
-          } finally { server.stop(true); }
+          } finally { server.stop(true); forget(); }
         },
         refresh: async () => tokens(),
         toAuth,

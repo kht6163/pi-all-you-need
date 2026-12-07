@@ -53,6 +53,7 @@ import { writeFileAtomic } from "../home.ts";
 import { errLine } from "../mask.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import { isJsonObject, Refusal, refusalBody } from "../refusal.ts";
+import { hostOs, type Os } from "../platform/index.ts";
 
 /** An id: lower case, digits and "-", at most 40 characters (the i18n keys and the stored file use it). */
 export const EXTENSION_ID = /^[a-z][a-z0-9-]{0,39}$/;
@@ -62,7 +63,18 @@ export type ExtensionOpts = {
   order: number;
   /** On or off until the owner chooses (the feature's behaviour before the switch existed, for an existing one). */
   default: boolean;
+  /**
+   * (Stage 10.5c, D514) The OSes the feature runs on (absent: every one). On another the switch reads off whatever was
+   * chosen, and turning it on is 409 platform_unsupported: the first stage of the macOS port (plan A §1.5) leaves MCP,
+   * SSH, push, Archify, the design check and Antigravity to the second (LINUX_ONLY).
+   */
+  platforms?: readonly Os[];
 };
+/** A feature the first stage of the macOS port does not carry yet (plan A §1.5): Linux only. */
+export const LINUX_ONLY: readonly Os[] = ["linux"];
+/** The refusal's words (English: a server string; the browser shows them as sent while it has no err.platform_unsupported). */
+export const platformUnsupported = (os: string | undefined) =>
+  `this feature does not run on ${os === "darwin" ? "macOS" : os ?? "this OS"} yet (it comes in the second stage of the macOS port)`;
 export type ExtensionSpec = { id: string } & ExtensionOpts;
 /** Registers a switch (throws on a bad id, or an id or an order taken twice). */
 export type RegisterExtensionFn = (id: string, opts: ExtensionOpts) => void;
@@ -74,7 +86,7 @@ export function extensionTable(): { register: RegisterExtensionFn; list: () => r
     if (!EXTENSION_ID.test(id)) throw new Error(`extension ${id}: invalid id`);
     if (typeof opts.default !== "boolean" || !Number.isFinite(opts.order)) throw new Error(`extension ${id}: order and default are required`);
     if (all.some((e) => e.id === id || e.order === opts.order)) throw new Error(`extension ${id}: id or order ${opts.order} registered twice`);
-    all.push({ id, order: opts.order, default: opts.default });
+    all.push({ id, order: opts.order, default: opts.default, ...(opts.platforms ? { platforms: opts.platforms } : {}) });
     all.sort((x, y) => x.order - y.order);
   };
   return { register, list: () => all, get: (id) => all.find((e) => e.id === id) };
@@ -84,8 +96,11 @@ export function extensionTable(): { register: RegisterExtensionFn; list: () => r
 export const extensions = extensionTable();
 export const registerExtension: RegisterExtensionFn = (id, opts) => extensions.register(id, opts);
 
-/** What GET /api/extensions lists: `on` in effect, the feature's `default`, `set`: the owner chose (else it follows the default). */
-export type ExtensionView = { id: string; on: boolean; default: boolean; set: boolean };
+/**
+ * What GET /api/extensions lists: `on` in effect, the feature's `default`, `set`: the owner chose (else it follows the
+ * default); `unsupported` (Stage 10.5c): the feature does not run on this OS (`on` false).
+ */
+export type ExtensionView = { id: string; on: boolean; default: boolean; set: boolean; unsupported?: true };
 export type ExtensionSettings = {
   /** Whether the switch is on (the owner's choice, else its default). An unregistered id throws (a typo, not "off"). */
   isEnabled: (id: string, sessionId?: string) => boolean;
@@ -115,7 +130,7 @@ export class ExtensionRefused extends Refusal {
  * malformed one is logged (masked) and read as none, and the next choice replaces it. Choices of ids no switch has
  * now (a feature not in this build) are kept in the file.
  */
-export function extensionSettings({ file, log, table = extensions }: { file: string; log?: Log; table?: ReturnType<typeof extensionTable> }): ExtensionSettings {
+export function extensionSettings({ file, log, table = extensions, os = hostOs() }: { file: string; log?: Log; table?: ReturnType<typeof extensionTable>; os?: Os }): ExtensionSettings {
   const chosen = new Map<string, boolean>();
   if (existsSync(file)) {
     try {
@@ -132,7 +147,10 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
     if (!s) throw new ExtensionRefused("no such extension", "unknown_extension", 404);
     return s;
   };
-  const view = (s: ExtensionSpec): ExtensionView => ({ id: s.id, on: chosen.get(s.id) ?? s.default, default: s.default, set: chosen.has(s.id) });
+  const runs = (s: ExtensionSpec) => !s.platforms || (os !== undefined && s.platforms.includes(os));
+  const view = (s: ExtensionSpec): ExtensionView => runs(s)
+    ? { id: s.id, on: chosen.get(s.id) ?? s.default, default: s.default, set: chosen.has(s.id) }
+    : { id: s.id, on: false, default: s.default, set: chosen.has(s.id), unsupported: true };
   const listeners = new Set<(v: ExtensionView) => void>();
   let rev = 1;
   const boot = randomUUID();
@@ -140,6 +158,7 @@ export function extensionSettings({ file, log, table = extensions }: { file: str
     isEnabled: (id) => view(spec(id)).on,
     set: (id, on) => {
       const s = spec(id);
+      if (on === true && !runs(s)) throw new ExtensionRefused(platformUnsupported(os), "platform_unsupported", 409);
       const changed = on === null ? chosen.has(id) : chosen.get(id) !== on;
       const next = new Map(chosen);
       if (on === null) next.delete(id); else next.set(id, on);
@@ -165,7 +184,8 @@ export const extensionDefaults: Pick<ExtensionSettings, "isEnabled"> = {
   isEnabled: (id) => {
     const s = extensions.get(id);
     if (!s) throw new ExtensionRefused("no such extension", "unknown_extension", 404);
-    return s.default;
+    const os = hostOs();
+    return s.default && (!s.platforms || (os !== undefined && s.platforms.includes(os)));
   },
 };
 
