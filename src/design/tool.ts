@@ -30,7 +30,7 @@ import { Type } from "../schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { errLine, maskClip, maskExec } from "../mask.ts";
 import { registerReadOnlyCheck } from "../plan.ts";
-import { NO_TAB, type CheckRun, type DesignChecker } from "./check.ts";
+import { NO_TAB, TAB_DECLINED, type CheckRun, type DesignChecker } from "./check.ts";
 import { scanHtml } from "./ids.ts";
 import { DEFAULT_VIEWPORTS, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
 import { DesignError, type DesignStore } from "./store.ts";
@@ -106,6 +106,8 @@ export function checkText(run: CheckRun["result"]): string {
   const sizes = run.viewports.map((v) => sizeName(v.size).trim()).join(", ");
   // (Stage 10.5h) no tab: nothing is wrong and nothing is to be fixed — the canvas draws the page whenever it is opened
   if (run.status === "skipped" && run.reason === NO_TAB) return "Not checked: no piayn tab has this session open; the user sees the design when they open the canvas.";
+  // (Stage 10.5s, SR5 S3) the tabs there would not run the page unattended now (hidden, or a browser that runs a frame in the tab's own process)
+  if (run.status === "skipped" && run.reason === TAB_DECLINED) return "Not checked: the piayn tab that has this session open is in the background or runs pages in its own process; the user sees the design when they open the canvas.";
   if (run.status === "skipped") return `Check: skipped (${run.reason ?? "no browser"}). The page was not rendered; read it over for errors yourself.`;
   const head = [`Check (${sizes}): ${run.status}.`];
   const groups: { summary: string; items: string[]; more: number }[] = [];

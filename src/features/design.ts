@@ -38,11 +38,12 @@
  * - GET  /design/<did>/v/<n>/check -> its last check result (result.json, display-masked); 404 when not checked. (No
  *   screenshots since Stage 10.5h, D521.)
  * - (Stage 10.5h, D521: the check runs in a piayn tab, src/design/check.ts) the state's design.check offers a check to
- *   the session's open tabs; POST /design/checks/<id>/claim {tab} -> {token, did, n, viewports} (the first claim; 409
- *   taken, 404 none); GET /design/<did>/v/<n>/check-page?size=<w>x<h>&t=<token> -> the claimed version's page with the
+ *   the session's open tabs; POST /design/checks/<id>/claim {tab} -> {token, key, did, n, viewports} (the first claim; 409
+ *   taken, 404 none, 400 not a tab id); POST /design/checks/<id>/decline {tab} -> {ok} (Stage 10.5s: a tab that will not
+ *   run the page now; with no claim soon the check is skipped, tab_declined); GET /design/<did>/v/<n>/check-page?size=<w>x<h>&t=<token> -> the claimed version's page with the
  *   probe first (src/design/check-probe.ts), as a frame of this site only, under the canvas's headers
  *   (DESIGN_PAGE_HEADERS "html": allow-scripts only, no network); 404 for any other token; POST
- *   /design/checks/<id>/result {token, viewports} (256 KB) -> {ok} (403 another token, 400 not a result).
+ *   /design/checks/<id>/result {token, tab, viewports} (256 KB) -> {ok} (403 another token or tab, 400 not a result).
  * - GET  /design/<did>/comments -> {comments} (the design's, every version's); POST {version, target, text} (8 KB; target
  *   checked again: src/design/target.ts, 400 bad_target) -> {comment}; PATCH /comments/<id> {text?, resolved?, sent?:
  *   true} -> {comment}; DELETE /comments/<id> (Stage 4.0c). Writes 409 design_off while the switch is off; a comment of
@@ -97,7 +98,7 @@ import { NUM_ID } from "../ids.ts";
 registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
 /** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, <did>/check; 10.5h: check-page, checks/<id>/claim | result). */
-export const DESIGN_SUB = /^(?:open|system(?:\/resync)?|checks\/[0-9a-f]{32}\/(?:claim|result)|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check|check-page)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
+export const DESIGN_SUB = /^(?:open|system(?:\/resync)?|checks\/[0-9a-f]{32}\/(?:claim|decline|result)|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check|check-page)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -110,7 +111,7 @@ export type DesignRouteDeps = {
   /** The session's Archify folder on the server (src/features/archify.ts folderOf). */
   archifyFolder: (cid: string) => string;
   /** An HTML design's self-check (Stage 4.0e, src/design/check.ts). Absent (tests): POST <did>/check is 404. */
-  checker?: Pick<DesignChecker, "check" | "offered" | "claim" | "claimedPage" | "result">;
+  checker?: Pick<DesignChecker, "check" | "offered" | "claim" | "decline" | "claimedPage" | "result">;
   /** The session's Archify folder and its finalize (src/features/archify.ts jail): an Archify version's restore finalizes there (Stage 4.0d). */
   archifyJail?: (cid: string) => Promise<ArchifyJail | undefined>;
 };
@@ -585,18 +586,25 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         return await refinalize(cid, v, r.text, "edit", body.version);
       }
       // checks/<id>/claim | result (Stage 10.5h, D521): a tab takes the check on offer and gives its measurements
-      const ck = /^checks\/([0-9a-f]{32})\/(claim|result)$/.exec(sub);
+      const ck = /^checks\/([0-9a-f]{32})\/(claim|decline|result)$/.exec(sub);
       if (ck) {
         if (req.method !== "POST") return;
         if (!deps.checker) return json(404, { error: "no such check", code: "no_such_check" });
-        const { body, error } = await smallJson(ck[2] === "claim" ? 1024 : RESULT_BYTES);
+        const { body, error } = await smallJson(ck[2] === "result" ? RESULT_BYTES : 1024);
         if (error) return error;
         if (!isJsonObject(body)) return json(400, objectRequired("bad_check"));
         if (ck[2] === "claim") {
           const r = deps.checker.claim(cid, ck[1], body.tab);
           if (r.status === 404) return json(404, { error: "no such check", code: "no_such_check" });
+          if (r.status === 400) return json(400, { error: "tab is a tab's id", code: "bad_check" });
           if (r.status === 409) return json(409, { error: "another tab took this check", code: "check_taken" });
-          return json(200, { token: r.token, did: r.did, n: r.n, viewports: r.viewports });
+          return json(200, { token: r.token, key: r.key, did: r.did, n: r.n, viewports: r.viewports });
+        }
+        if (ck[2] === "decline") {
+          const r = deps.checker.decline(cid, ck[1], body.tab);
+          if (r.status === 404) return json(404, { error: "no such check", code: "no_such_check" });
+          if (r.status === 400) return json(400, { error: "tab is a tab's id", code: "bad_check" });
+          return json(200, { ok: true });
         }
         const r = deps.checker.result(cid, ck[1], body);
         if (r.status === 404) return json(404, { error: "no such check", code: "no_such_check" });
@@ -642,14 +650,14 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
       // (Stage 10.5h) only the page of the check a tab claimed, for its token
       // (and one of its sizes: the width its probe waits for, Stage 10.5o)
       const token = what === "check-page" ? url.searchParams.get("t") : null;
-      const width = what === "check-page" && !did!.startsWith("a-") ? deps.checker?.claimedPage(cid, did!, Number(nStr), token, url.searchParams.get("size")) : undefined;
-      if (what === "check-page" && !width) return json(404, { error: "no such check", code: "no_such_check" });
+      const claimed = what === "check-page" && !did!.startsWith("a-") ? deps.checker?.claimedPage(cid, did!, Number(nStr), token, url.searchParams.get("size")) : undefined;
+      if (what === "check-page" && !claimed) return json(404, { error: "no such check", code: "no_such_check" });
       const v = await store.readVersion(cid, did!, Number(nStr));
       if (!v) return json(404, { error: "no such design version", code: "no_such_design" });
       if (what === "page" || what === "check-page") {
         // (refused at save; a secret registered since then keeps the page from being served as it is)
         if (containsKnownSecret(v.html)) return json(422, { error: "the page holds a known secret", code: "secret_in_file" });
-        return new Response(what === "page" ? withInspector(v.html) : withCheckProbe(v.html, token!, width!), { status: 200, headers: DESIGN_PAGE_HEADERS(v.design.source) });
+        return new Response(what === "page" ? withInspector(v.html) : withCheckProbe(v.html, claimed!.key, claimed!.width), { status: 200, headers: DESIGN_PAGE_HEADERS(v.design.source) });
       }
       return json(200, {
         text: maskAll(v.html), lang: "html",

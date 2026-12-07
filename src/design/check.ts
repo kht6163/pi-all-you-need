@@ -20,6 +20,16 @@
 //     the version (store.saveCheck; no screenshots since Stage 10.5h: the user sees the page in the canvas).
 //  4. The whole check ends by deadlineMs (45 s: skipped "no piayn tab answered") or with the caller's abort ("stopped").
 // One check at a time per session.
+// (Stage 10.5s, SR5 S3 / O6) The page is the model's and runs unattended in the user's tab: only a visible tab of a
+// browser that runs a sandboxed frame in a process of its own claims it (check-run.ts framesApart: elsewhere one
+// `while(true){}` stops the whole tab, its 12 s timer with it); any other tab declines (POST …/checks/<id>/decline
+// {tab}) and with no claim within DECLINE_GRACE_MS the check is skipped, reason TAB_DECLINED (neutral, as NO_TAB). A
+// claim is bound to its tab (TAB_ID): the result counts only from that tab with the claim's token, a tab whose lease ran
+// out does not take the same check again, and a check is claimed at most MAX_CLAIMS times (a client of the session
+// claiming and keeping silent each round no longer holds it for the whole deadline). The probe's message carries a key
+// of its own (`key`, given with the claim, only in the probe's script, which removes itself first): the page's URL
+// carries the token, not the key. Still a check the page could fool (its scripts share the document; an empty list at
+// the asked width passes) — a quality check the model reads, not a boundary.
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { maskClip } from "../mask.ts";
 import { DEFAULT_VIEWPORTS, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
@@ -29,7 +39,15 @@ export const CHECK_TIMEOUT_MS = 60_000;
 /** The reason of a check no tab could take (a neutral one: the tool says so without asking for a fix). */
 export const NO_TAB = "no_tab";
 export const NO_ANSWER = "no piayn tab answered";
+/** (Stage 10.5s) The reason of a check the session's tabs declined (hidden, or a browser without frames apart): neutral. */
+export const TAB_DECLINED = "tab_declined";
 const DEADLINE_MS = 45_000;
+/** How long after a tab's decline another tab may still claim the check. */
+const DECLINE_GRACE_MS = 2_000;
+/** The claims a check takes at most (a lease that runs out after the last ends it: NO_ANSWER). */
+export const MAX_CLAIMS = 2;
+/** A tab's id (web/features/design/check-run.ts TAB: 16 random hex digits). */
+const TAB_ID = /^[A-Za-z0-9_-]{8,40}$/;
 const leaseFor = (viewports: number) => 5_000 + 12_000 * viewports;
 /** The page's tallest measured height kept (as the old screenshots' cap). */
 const MAX_HEIGHT = 4000;
@@ -91,7 +109,9 @@ export function readTabResult(body: unknown, sizes: readonly string[]): CheckRes
 
 type Pending = {
   id: string; cid: string; did: string; n: number; sizes: string[]; round: number; seen: boolean; listening?: boolean;
-  claim?: { tab: string; token: string; lease: ReturnType<typeof setTimeout> };
+  claim?: { tab: string; token: string; key: string; lease: ReturnType<typeof setTimeout> };
+  /** (Stage 10.5s) claims so far, the tabs whose lease ran out, a decline's grace */
+  claims: number; lapsed: Set<string>; grace?: ReturnType<typeof setTimeout>;
   finish: (r: CheckResult) => void;
 };
 
@@ -100,7 +120,7 @@ type Pending = {
  */
 export type DesignCheckerDeps = {
   store: Pick<DesignStore, "readVersion" | "saveCheck" | "touch">; log: (...a: unknown[]) => void;
-  leaseMs?: (viewports: number) => number; deadlineMs?: number;
+  leaseMs?: (viewports: number) => number; deadlineMs?: number; graceMs?: number;
 };
 
 export function designChecker(deps: DesignCheckerDeps) {
@@ -137,11 +157,12 @@ export function designChecker(deps: DesignCheckerDeps) {
     let done = false;
     const onAbort = () => p.finish({ status: "skipped", reason: "stopped", viewports: [] });
     const p: Pending = {
-      id: randomBytes(16).toString("hex"), cid, did, n, sizes, round: 0, seen: false,
+      id: randomBytes(16).toString("hex"), cid, did, n, sizes, round: 0, seen: false, claims: 0, lapsed: new Set(),
       finish: (r) => {
         if (done) return;
         done = true;
         clearTimeout(deadline);
+        clearTimeout(p.grace);
         if (p.claim) clearTimeout(p.claim.lease);
         signal?.removeEventListener("abort", onAbort);
         byId.delete(p.id);
@@ -178,7 +199,7 @@ export function designChecker(deps: DesignCheckerDeps) {
         if (!v || v.design.source !== "html") return undefined;
         const asked = [...new Set(viewports.filter(isViewport))].map((k) => VIEWPORTS[k]);
         const result = await offer(c, id, n, asked.length ? asked : DEFAULT_VIEWPORTS.map((k) => VIEWPORTS[k]), signal);
-        if (result.status !== "skipped" || result.reason !== NO_TAB) deps.log(`design check of session ${c} ${id} v${n}: ${result.status}${result.reason ? ` (${result.reason})` : ""}`);
+        if (result.status !== "skipped" || (result.reason !== NO_TAB && result.reason !== TAB_DECLINED)) deps.log(`design check of session ${c} ${id} v${n}: ${result.status}${result.reason ? ` (${result.reason})` : ""}`);
         const version = await deps.store.saveCheck(c, id, n, result);
         return { result, ...(version ? { version } : {}) };
       });
@@ -190,39 +211,70 @@ export function designChecker(deps: DesignCheckerDeps) {
       if (p.listening) p.seen = true;
       return { id: p.id, did: p.did, n: p.n, viewports: p.sizes, round: p.round };
     },
-    /** A tab's claim: the first wins (token, its viewports); 404 no such check of this session, 409 taken. */
-    claim(cid: string, id: unknown, tab: unknown): { status: 200; token: string; did: string; n: number; viewports: string[] } | { status: 404 | 409 } {
+    /**
+     * A tab's claim: the first wins (token, the probe's key, its viewports); 404 no such check of this session, 400 not a
+     * tab id, 409 taken (or this tab's lease ran out on it before, or MAX_CLAIMS reached).
+     */
+    claim(cid: string, id: unknown, tab: unknown): { status: 200; token: string; key: string; did: string; n: number; viewports: string[] } | { status: 400 | 404 | 409 } {
       const p = live(cid, id);
       if (!p) return { status: 404 };
-      if (p.claim) return { status: 409 };
-      const token = randomBytes(16).toString("hex");
-      const t = typeof tab === "string" ? tab.slice(0, 40) : "";
+      if (typeof tab !== "string" || !TAB_ID.test(tab)) return { status: 400 };
+      if (p.claim || p.lapsed.has(tab) || p.claims >= MAX_CLAIMS) return { status: 409 };
+      const token = randomBytes(16).toString("hex"), key = randomBytes(16).toString("hex");
+      p.claims++;
+      clearTimeout(p.grace);
+      p.grace = undefined;
       p.claim = {
-        tab: t, token,
+        tab, token, key,
         lease: setTimeout(() => {
           if (byId.get(p.id) !== p) return;
-          deps.log(`design check of session ${p.cid}: the tab that took it did not answer; offered again`);
+          p.lapsed.add(tab);
           p.claim = undefined;
+          if (p.claims >= MAX_CLAIMS) {
+            deps.log(`design check of session ${p.cid}: the tab that took it did not answer; claimed ${p.claims} times, not offered again`);
+            return p.finish({ status: "skipped", reason: NO_ANSWER, viewports: [] });
+          }
+          deps.log(`design check of session ${p.cid}: the tab that took it did not answer; offered again`);
           p.round++;
           void announce(p, NO_ANSWER);
         }, lease(p.sizes.length)),
       };
-      return { status: 200, token, did: p.did, n: p.n, viewports: p.sizes };
+      return { status: 200, token, key, did: p.did, n: p.n, viewports: p.sizes };
+    },
+    /**
+     * (Stage 10.5s, SR5 S3) A tab that will not run the page now (hidden, or no frames apart): unless another claims it
+     * within the grace, the check ends skipped, TAB_DECLINED. 404 no such check, 400 not a tab id, 200 otherwise.
+     */
+    decline(cid: string, id: unknown, tab: unknown): { status: 200 | 400 | 404 } {
+      const p = live(cid, id);
+      if (!p) return { status: 404 };
+      if (typeof tab !== "string" || !TAB_ID.test(tab)) return { status: 400 };
+      if (!p.claim && !p.grace) {
+        p.grace = setTimeout(() => {
+          p.grace = undefined;
+          if (byId.get(p.id) === p && !p.claim) p.finish({ status: "skipped", reason: TAB_DECLINED, viewports: [] });
+        }, deps.graceMs ?? DECLINE_GRACE_MS);
+      }
+      return { status: 200 };
     },
     /**
      * The claimed check's page for `token` at one of its sizes (src/features/design.ts check-page): the width the probe
-     * waits for; undefined for any other.
+     * waits for and the key its message carries (Stage 10.5s: not the token, which the page's URL shows it); undefined
+     * for any other.
      */
-    claimedPage(cid: string, did: string, n: number, token: unknown, size: unknown): number | undefined {
+    claimedPage(cid: string, did: string, n: number, token: unknown, size: unknown): { width: number; key: string } | undefined {
       const p = bySession.get(String(Number(cid)));
       if (!p || p.did !== did || p.n !== n || typeof size !== "string" || !p.sizes.includes(size) || !sameToken(p, token)) return undefined;
-      return Number(size.split("x")[0]);
+      return { width: Number(size.split("x")[0]), key: p.claim!.key };
     },
-    /** A tab's result: 200 stored, 404 no such check, 403 not the claim's token, 400 not a result (with why). */
+    /**
+     * A tab's result: 200 stored, 404 no such check, 403 not the claim's token or not the tab that claimed it (Stage
+     * 10.5s), 400 not a result (with why).
+     */
     result(cid: string, id: unknown, body: unknown): { status: 200 | 403 | 404 } | { status: 400; error: string } {
       const p = live(cid, id);
       if (!p) return { status: 404 };
-      if (!sameToken(p, (body as any)?.token)) return { status: 403 };
+      if (!sameToken(p, (body as any)?.token) || (body as any)?.tab !== p.claim!.tab) return { status: 403 };
       const r = readTabResult(body, p.sizes);
       if (typeof r === "string") return { status: 400, error: r };
       p.finish(r);

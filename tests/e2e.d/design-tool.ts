@@ -113,4 +113,25 @@ export default [
       }
     },
   },
+  {
+    // (Stage 10.5s, SR5 O6) the probe's script removed itself before the page's own scripts ran: its message key is in
+    // no script and nowhere in the markup the page can read (before, the probe stayed first in <html> with its token)
+    name: "design-tool (Stage 10.5s): the page's scripts do not find the probe or its key",
+    timeout: 90000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx, ctx.srv);
+      expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+      const LOOK = `<!doctype html><html><head><title>L</title><script>const w = "piayn" + "Check"; console.error("probe scripts: " + [...document.scripts].filter((s) => s.textContent.includes(w)).length + ", in the markup: " + document.documentElement.outerHTML.includes(w))</script></head><body><h1 data-pid="t">L</h1></body></html>`;
+      try {
+        await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "look", html: LOOK, viewports: ["phone"] })}`);
+        await page.until(`${card}.length === 1 && ["pass", "fail", "skipped"].includes(${card}[0].dataset.state)`, "the design card, checked", 60000);
+        const r = await page.eval(`fetch("/api/sessions/${sid}/design/h-look/v/1/check").then((r) => r.json())`) as any;
+        expect([r.status, r.viewports[0]?.errors]).toEqual(["fail", ["console.error: probe scripts: 0, in the markup: false"]]);
+        expect(page.errors).toEqual([]);
+      } finally {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: false })).toBe(200);
+      }
+    },
+  },
 ] satisfies E2EStep[];

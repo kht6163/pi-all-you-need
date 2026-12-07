@@ -5,7 +5,10 @@
 // and the server puts probeScript first in that page (withCheckProbe). The probe collects console.error /
 // console.assert, uncaught errors and rejections and the loads the CSP blocked (securitypolicyviolation: what the canvas
 // blocks), then — after load, the fonts, 300 ms and the frame at the asked width — runs MEASURE and posts it all to the
-// parent with the check's token and the width it measured at.
+// parent with the claim's key and the width it measured at.
+// (Stage 10.5s, SR5 O6) The key is the claim's own (not the token of the page's URL, which the page's scripts can read
+// in location): it is only in the probe's script, and the script removes its own element before anything else runs, so
+// the key lives only in the probe's closure (no page script finds it in document.scripts or the markup).
 // (Stage 10.5o) The frame is out of process (an opaque origin): its size comes from the tab's renderer, and while the
 // tab's main thread is busy (a tab just loaded) the page loads and its 300 ms pass at 0×0 — innerWidth and scrollWidth 0,
 // so nothing was wider than the viewport and a 900 px page passed (the Mac smoke's step 16, a first check). So the probe
@@ -119,14 +122,16 @@ export const MEASURE = `(() => {
 export const WAIT_MS = 5000;
 
 /**
- * The probe of a check whose token is `token` (hex only: it goes into the script as it is), measuring at `width` px
- * (it waits for the frame to be that wide).
+ * The probe of a claim whose message key is `key` (hex only: it goes into the script as it is), measuring at `width` px
+ * (it waits for the frame to be that wide). The script removes its own element first.
  */
-export function probeScript(token: string, width: number): string {
-  if (!/^[0-9a-f]{16,64}$/.test(token)) throw new Error("a check token is hex");
+export function probeScript(key: string, width: number): string {
+  if (!/^[0-9a-f]{16,64}$/.test(key)) throw new Error("a check key is hex");
   if (!Number.isSafeInteger(width) || width < 1 || width > 9999) throw new Error("a check width is a count of px");
   return `<script>(() => {
-  const T = "${token}", WANT = ${width}, P = window.parent, errors = [], blocked = [];
+  const me = document.currentScript;
+  if (me) me.remove();
+  const T = "${key}", WANT = ${width}, P = window.parent, errors = [], blocked = [];
   const cut = (s) => String(s ?? "").replace(/\\s+/g, " ").trim().slice(0, 300);
   const add = (l, v) => { if (l.length < 20) l.push(cut(v)); };
   const str = (a) => { try { return typeof a === "string" ? a : a instanceof Error ? String(a) : (JSON.stringify(a) ?? String(a)); } catch { return String(a); } };
@@ -151,8 +156,8 @@ export function probeScript(token: string, width: number): string {
 }
 
 /** The page with the probe first (placed as src/design/inspector.ts withInspector places the inspector). */
-export function withCheckProbe(html: string, token: string, width: number): string {
-  const tag = probeScript(token, width);
+export function withCheckProbe(html: string, key: string, width: number): string {
+  const tag = probeScript(key, width);
   let done = false;
   return new HTMLRewriter()
     .on("*", { element(e) { if (done) return; done = true; if (e.tagName === "html") e.prepend(tag, { html: true }); else e.before(tag, { html: true }); } })

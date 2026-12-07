@@ -8,7 +8,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { archifyRunEnv } from "../src/archify.ts";
-import { designChecker, NO_ANSWER, NO_TAB, readTabResult, type CheckOffer } from "../src/design/check.ts";
+import { designChecker, MAX_CLAIMS, NO_ANSWER, NO_TAB, readTabResult, TAB_DECLINED, type CheckOffer } from "../src/design/check.ts";
+import { framesApart } from "../web/features/design/check-run.ts";
 import { MEASURE, probeScript, withCheckProbe } from "../src/design/check-probe.ts";
 import { CHECK_TEXT_MAX, checkText, PAGE_CHARS, PAGE_ITEMS, PAGE_TEXT_NOTE } from "../src/design/tool.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -24,7 +25,7 @@ const SIZES = ["390x844", "1280x800"];
 const vp = (size: string, more: Record<string, unknown> = {}) => ({ size, width: Number(size.split("x")[0]), errors: [], blocked: [], overflow: [], pids: 1, duplicatePids: [], lowContrast: 0, ...more });
 
 /** A checker over a fake store: `seen` marks the offer as loaded by an open stream (the state contributor's call). */
-function fakeChecker(o: { seen?: boolean; leaseMs?: number; deadlineMs?: number } = {}) {
+function fakeChecker(o: { seen?: boolean; leaseMs?: number; deadlineMs?: number; graceMs?: number } = {}) {
   const saved: any[] = [];
   let touches = 0;
   let ch: ReturnType<typeof designChecker>;
@@ -33,7 +34,7 @@ function fakeChecker(o: { seen?: boolean; leaseMs?: number; deadlineMs?: number 
     saveCheck: async (_c: string, _i: string, _n: number, r: any, ...more: unknown[]) => { saved.push({ r, more }); return undefined; },
     touch: (cid: string) => { touches++; if (o.seen) ch.offered(cid); },
   };
-  ch = designChecker({ store, log: () => {}, ...(o.leaseMs ? { leaseMs: () => o.leaseMs! } : {}), ...(o.deadlineMs ? { deadlineMs: o.deadlineMs } : {}) });
+  ch = designChecker({ store, log: () => {}, ...(o.leaseMs ? { leaseMs: () => o.leaseMs! } : {}), ...(o.deadlineMs ? { deadlineMs: o.deadlineMs } : {}), ...(o.graceMs ? { graceMs: o.graceMs } : {}) });
   return { ch, saved, touches: () => touches };
 }
 const until = <T>(f: () => T | undefined): Promise<T> => poll("the checker", f, { ms: 3000, every: 5 }) as Promise<T>;
@@ -55,21 +56,77 @@ describe("the checker (src/design/check.ts)", () => {
     const run = ch.check("7", "h-a", 2, ["phone", "desktop"]);
     const off = await until<CheckOffer>(() => ch.offered("7"));
     expect([off.did, off.n, off.viewports, off.round]).toEqual(["h-a", 2, SIZES, 0]);
-    const a = ch.claim("7", off.id, "tab-a"), b = ch.claim("7", off.id, "tab-b");
+    const a = ch.claim("7", off.id, "tab-aaaa"), b = ch.claim("7", off.id, "tab-bbbb");
     expect([a.status, b.status, ch.claim("8", off.id, "x").status, ch.claim("7", "f".repeat(32), "x").status]).toEqual([200, 409, 404, 404]);
     // tab a says nothing: offered again (round 1); its token no longer counts
     const again = await until(() => { const x = ch.offered("7"); return x && x.round === 1 ? x : undefined; });
-    const c = ch.claim("7", again.id, "tab-b");
+    const c = ch.claim("7", again.id, "tab-bbbb");
     expect(c.status).toBe(200);
-    expect(ch.result("7", off.id, { token: (a as any).token, viewports: [vp("390x844"), vp("1280x800")] }).status).toBe(403);
+    expect(ch.result("7", off.id, { token: (a as any).token, tab: "tab-aaaa", viewports: [vp("390x844"), vp("1280x800")] }).status).toBe(403);
     const tc = (c as any).token, ta = (a as any).token;
     // (Stage 10.5o) at one of the claim's sizes: its width, which the probe waits for
-    expect([ch.claimedPage("7", "h-a", 2, tc, "390x844"), ch.claimedPage("7", "h-a", 2, tc, "1280x800"), ch.claimedPage("7", "h-a", 2, tc, "820x1180"), ch.claimedPage("7", "h-a", 2, tc, null), ch.claimedPage("7", "h-a", 1, tc, "390x844"), ch.claimedPage("7", "h-a", 2, ta, "390x844")]).toEqual([390, 1280, undefined, undefined, undefined, undefined]);
-    expect(ch.result("7", off.id, { token: (c as any).token, viewports: [vp("1280x800", { height: 9000 }), vp("390x844", { overflow: ["div.wide (right edge 900 px)"] })] }).status).toBe(200);
+    expect([ch.claimedPage("7", "h-a", 2, tc, "390x844"), ch.claimedPage("7", "h-a", 2, tc, "1280x800"), ch.claimedPage("7", "h-a", 2, tc, "820x1180"), ch.claimedPage("7", "h-a", 2, tc, null), ch.claimedPage("7", "h-a", 1, tc, "390x844"), ch.claimedPage("7", "h-a", 2, ta, "390x844")]).toEqual([{ width: 390, key: (c as any).key }, { width: 1280, key: (c as any).key }, undefined, undefined, undefined, undefined]);
+    // (Stage 10.5s) the probe's key is not the token (which the page's URL shows), new for each claim
+    expect([(c as any).key === tc, (c as any).key === (a as any).key, /^[0-9a-f]{32}$/.test((c as any).key)]).toEqual([false, false, true]);
+    // (Stage 10.5s) only from the tab that claimed it
+    expect(ch.result("7", off.id, { token: tc, tab: "tab-aaaa", viewports: [vp("1280x800"), vp("390x844")] }).status).toBe(403);
+    expect(ch.result("7", off.id, { token: tc, tab: "tab-bbbb", viewports: [vp("1280x800", { height: 9000 }), vp("390x844", { overflow: ["div.wide (right edge 900 px)"] })] }).status).toBe(200);
     const r = await run;
     expect(r?.result).toEqual({ status: "fail", viewports: [vp("390x844", { overflow: ["div.wide (right edge 900 px)"] }), vp("1280x800", { height: 4000 })] });
     expect(saved[0].r.status).toBe("fail");
     expect(ch.offered("7")).toBeUndefined();
+  });
+
+  // (Stage 10.5s, SR5 O6) a client of the session could claim each round and say nothing until the deadline
+  test("a claim is its tab's: a tab id, the result only from it, a lapsed tab not again, at most MAX_CLAIMS claims", async () => {
+    const { ch } = fakeChecker({ seen: true, leaseMs: 40 });
+    const run = ch.check("7", "h-a", 1, ["phone"]);
+    const off = await until<CheckOffer>(() => ch.offered("7"));
+    expect([undefined, 5, "", "short", "x".repeat(41), "tab id!"].map((t) => ch.claim("7", off.id, t).status)).toEqual([400, 400, 400, 400, 400, 400]);
+    expect(ch.claim("7", off.id, "tab-aaaa").status).toBe(200);
+    await until(() => { const x = ch.offered("7"); return x && x.round === 1 ? x : undefined; });
+    expect(ch.claim("7", off.id, "tab-aaaa").status).toBe(409); // (its lease ran out: not again)
+    expect(ch.claim("7", off.id, "tab-bbbb").status).toBe(200);
+    // the second claim's lease runs out too: not offered a third time, ended now (not at the 45 s deadline)
+    const t0 = Date.now();
+    expect((await run)?.result).toEqual({ status: "skipped", reason: NO_ANSWER, viewports: [] });
+    expect([MAX_CLAIMS, Date.now() - t0 < 1000, ch.offered("7")]).toEqual([2, true, undefined]);
+  });
+
+  // (Stage 10.5s, SR5 S3) a hidden tab, or a browser that runs the frame in the tab's own process, does not run the page
+  test("a decline with no claim after it: skipped, tab_declined, said neutrally; a claim within the grace still takes it", async () => {
+    const { ch, saved } = fakeChecker({ seen: true, graceMs: 50 });
+    const run = ch.check("7", "h-a", 1, ["phone"]);
+    const off = await until<CheckOffer>(() => ch.offered("7"));
+    expect([ch.decline("7", off.id, "no").status, ch.decline("8", off.id, "tab-aaaa").status, ch.decline("7", off.id, "tab-aaaa").status, ch.decline("7", off.id, "tab-bbbb").status]).toEqual([400, 404, 200, 200]);
+    const r = (await run)!.result;
+    expect([r, saved[0].r.reason]).toEqual([{ status: "skipped", reason: TAB_DECLINED, viewports: [] }, TAB_DECLINED]);
+    expect(checkText(r)).toStartWith("Not checked: ");
+    expect(checkText(r)).not.toMatch(/fix|error|fail|skipped/i);
+    // a visible tab claims within the grace: its check
+    const run2 = ch.check("7", "h-a", 1, ["phone"]);
+    const o2 = await until<CheckOffer>(() => ch.offered("7"));
+    ch.decline("7", o2.id, "tab-aaaa");
+    const c = ch.claim("7", o2.id, "tab-bbbb") as any;
+    await Bun.sleep(100);
+    expect(ch.result("7", o2.id, { token: c.token, tab: "tab-bbbb", viewports: [vp("390x844")] }).status).toBe(200);
+    expect((await run2)?.result.status).toBe("pass");
+  });
+
+  test("framesApart: desktop Chromium (and its headless) claims; Firefox, Safari, phones and old Chromium decline", () => {
+    const ua = (s: string) => `Mozilla/5.0 ${s}`;
+    expect([
+      ua("(X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"),
+      ua("(Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/143.0.0.0 Safari/537.36"),
+      ua("(Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36 Edg/140.0.0.0"),
+    ].map(framesApart)).toEqual([true, true, true]);
+    expect([
+      ua("(X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0"),
+      ua("(Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"),
+      ua("(Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36"),
+      ua("(iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/143.0 Mobile/15E148 Safari/604.1"),
+      ua("(X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"),
+    ].map(framesApart)).toEqual([false, false, false, false, false]);
   });
 
   test("no tab answers by the deadline: skipped, not checked again; an abort stops it", async () => {
@@ -146,6 +203,8 @@ describe("the checker (src/design/check.ts)", () => {
     expect(() => probeScript("0123456789abcdef", "390;alert(1)" as any)).toThrow();
     const tok = "0123456789abcdef0123456789abcdef";
     expect(probeScript(tok, 390)).toContain("WANT = 390,");
+    // (Stage 10.5s) its own element goes before anything else: the key only in its closure
+    expect(probeScript(tok, 390)).toStartWith("<script>(() => {\n  const me = document.currentScript;\n  if (me) me.remove();\n  const T = ");
     const page = withCheckProbe("<!doctype html><html><head><script>window.mine=1</script></head><body>x</body></html>", tok, 390);
     expect(page.indexOf(`const T = "${tok}"`)).toBeGreaterThan(0);
     expect(page.indexOf(`const T = "${tok}"`)).toBeLessThan(page.indexOf("window.mine"));
@@ -213,14 +272,17 @@ describe("the routes, a fake tab on the session's stream", () => {
       const st = await tab.until((x) => x?.design?.check);
       const off = st.design.check;
       expect([off.did, off.n, off.viewports, off.round]).toEqual(["h-good", 1, SIZES, 0]);
-      const claim = await c.post(`/api/sessions/${sid}/design/checks/${off.id}/claim`, { tab: "a" });
-      expect([claim.status, claim.j.did, claim.j.viewports, typeof claim.j.token]).toEqual([200, "h-good", SIZES, "string"]);
-      expect((await c.post(`/api/sessions/${sid}/design/checks/${off.id}/claim`, { tab: "b" })).j.code).toBe("check_taken");
+      expect((await c.post(`/api/sessions/${sid}/design/checks/${off.id}/claim`, { tab: "a" })).j.code).toBe("bad_check"); // (Stage 10.5s: a tab's id)
+      const claim = await c.post(`/api/sessions/${sid}/design/checks/${off.id}/claim`, { tab: "tab-aaaa" });
+      expect([claim.status, claim.j.did, claim.j.viewports, typeof claim.j.token, typeof claim.j.key]).toEqual([200, "h-good", SIZES, "string", "string"]);
+      expect((await c.post(`/api/sessions/${sid}/design/checks/${off.id}/claim`, { tab: "tab-bbbb" })).j.code).toBe("check_taken");
+      // (Stage 10.5s) a decline once claimed changes nothing
+      expect((await c.post(`/api/sessions/${sid}/design/checks/${off.id}/decline`, { tab: "tab-cccc" })).j).toEqual({ ok: true });
       // the page: only for the claim's token, only as a frame, with the canvas's headers and the probe first
       const page = (t: string, dest = "iframe") => fetch(`${s.base}/api/sessions/${sid}/design/h-good/v/1/check-page?size=390x844&t=${t}`, { headers: { "sec-fetch-dest": dest, "sec-fetch-site": "same-origin" } });
       const ok = await page(claim.j.token);
       const html = await ok.text();
-      expect([ok.status, ok.headers.get("content-security-policy")?.startsWith("sandbox allow-scripts;"), html.indexOf(`const T = "${claim.j.token}"`) < html.indexOf("<title>"), html.includes(GOOD.slice(-40))]).toEqual([200, true, true, true]);
+      expect([ok.status, ok.headers.get("content-security-policy")?.startsWith("sandbox allow-scripts;"), html.indexOf(`const T = "${claim.j.key}"`) > 0, html.indexOf(`const T = "${claim.j.key}"`) < html.indexOf("<title>"), html.includes(GOOD.slice(-40)), html.includes(claim.j.token)]).toEqual([200, true, true, true, true, false]);
       expect([(await page("0".repeat(32))).status, (await page(claim.j.token, "document")).status]).toEqual([404, 400]);
       // (Stage 10.5o) only at one of the claim's sizes, whose width the probe waits for
       expect(html).toContain("WANT = 390,");
@@ -228,9 +290,10 @@ describe("the routes, a fake tab on the session's stream", () => {
       expect([(await at("820x1180")).status, (await at("1280x800").then((r) => r.text())).includes("WANT = 1280,")]).toEqual([404, true]);
       const result = (body: unknown) => c.post(`/api/sessions/${sid}/design/checks/${off.id}/result`, body);
       expect((await result({ token: "0".repeat(32), viewports: [] })).j.code).toBe("bad_check_token");
-      expect((await result({ token: claim.j.token, viewports: [vp("390x844", { pids: "1" })] })).j.code).toBe("bad_check");
-      expect((await result({ token: claim.j.token, viewports: [vp("390x844", { errors: ["x".repeat(300 * 1024)] })] })).status).toBe(413);
-      expect((await result({ token: claim.j.token, viewports: [vp("390x844", { errors: [`console.error: ${SECRET}`] }), vp("1280x800")] })).j).toEqual({ ok: true });
+      expect((await result({ token: claim.j.token, tab: "tab-bbbb", viewports: [vp("390x844"), vp("1280x800")] })).j.code).toBe("bad_check_token");
+      expect((await result({ token: claim.j.token, tab: "tab-aaaa", viewports: [vp("390x844", { pids: "1" })] })).j.code).toBe("bad_check");
+      expect((await result({ token: claim.j.token, tab: "tab-aaaa", viewports: [vp("390x844", { errors: ["x".repeat(300 * 1024)] })] })).status).toBe(413);
+      expect((await result({ token: claim.j.token, tab: "tab-aaaa", viewports: [vp("390x844", { errors: [`console.error: ${SECRET}`] }), vp("1280x800")] })).j).toEqual({ ok: true });
       const r = await run;
       expect([r.status, r.j.check.status, r.j.check.viewports[0].errors, r.j.check.viewports[1]]).toEqual([200, "fail", [expect.stringContaining("console.error: ")], vp("1280x800")]);
       expect(JSON.stringify(r.j).includes(SECRET)).toBe(false);
@@ -238,6 +301,21 @@ describe("the routes, a fake tab on the session's stream", () => {
       // the offer has gone from the state; the page with it
       await tab.until((x) => x?.design && !x.design.check);
       expect((await page(claim.j.token)).status).toBe(404);
+    } finally { tab.close(); }
+  }, 60_000);
+
+  // (Stage 10.5s, SR5 S3) a hidden tab (or one of a browser without frames apart) declines: skipped soon, neutrally
+  test("a tab on the stream that declines: the check is skipped (tab_declined) within the grace, no wait for the deadline", async () => {
+    const tab = await sseState(s.base, sid);
+    try {
+      const t0 = Date.now();
+      const run = c.post(`/api/sessions/${sid}/design/h-good/check`, { viewports: ["phone"] });
+      const off = (await tab.until((x) => x?.design?.check)).design.check;
+      expect((await c.post(`/api/sessions/${sid}/design/checks/${off.id}/decline`, { tab: 1 })).j.code).toBe("bad_check");
+      expect((await c.post(`/api/sessions/${sid}/design/checks/${off.id}/decline`, { tab: "tab-aaaa" })).j).toEqual({ ok: true });
+      const r = await run;
+      expect([r.status, r.j.check.status, r.j.check.reason, Date.now() - t0 < 10_000]).toEqual([200, "skipped", TAB_DECLINED, true]);
+      expect((await c.post(`/api/sessions/${sid}/design/checks/${off.id}/decline`, { tab: "tab-aaaa" })).status).toBe(404);
     } finally { tab.close(); }
   }, 60_000);
 });
