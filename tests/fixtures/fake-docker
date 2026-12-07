@@ -8,6 +8,8 @@
 //   (<dir>/fake-docker.retag: another one — the tag moved between the pull and the inspect).
 // - `image inspect --format F REF`: `<RepoDigests JSON>|<Id>`: ["<repo>@sha256:<sha256 of repo:tag>"] (REF's own digest
 //   when it has one) and an id; an image whose name holds "local" or "nodigest" has no repo digest ([] and its id).
+// - (Stage 10.5x) <dir>/fake-docker.moved: a tag points at another image (a new release, or a retag on this daemon):
+//   its pull and its inspect both give the digest sha256 of `moved:<repo:tag>` (the one .retag's pull prints).
 // - `run [flags] IMAGE [args]`: records the container <dir>/fake-docker/containers/<--name>.json {name, id, labels,
 //   image, args} and runs $FAKE_MCP (default tests/fixtures/fake-mcp.ts beside this file) with the args (stdio
 //   inherited); --rm drops the record at its end (a run killed before it ends leaves it: a container still running).
@@ -51,7 +53,8 @@ if (argv[0] === "pull") {
   if (ref.includes("local")) die(`Error response from daemon: pull access denied for ${ref.replace(/:[^/:]+$/, "")}, repository does not exist or may require 'docker login': denied: requested access to the resource is denied`);
   if (here && existsSync(join(here, "fake-docker.fail"))) die(readFileSync(join(here, "fake-docker.fail"), "utf8").trim());
   const at = ref.indexOf("@");
-  console.log(`Digest: ${here && existsSync(join(here, "fake-docker.retag")) ? `sha256:${sha(`moved:${ref}`)}` : at >= 0 ? ref.slice(at + 1) : `sha256:${sha(ref)}`}`);
+  const moved = here && existsSync(join(here, "fake-docker.moved"));
+  console.log(`Digest: ${here && existsSync(join(here, "fake-docker.retag")) ? `sha256:${sha(`moved:${ref}`)}` : at >= 0 ? ref.slice(at + 1) : moved ? `sha256:${sha(`moved:${ref}`)}` : `sha256:${sha(ref)}`}`);
   console.log(`Status: Downloaded newer image for ${ref}`);
   process.exit(0);
 }
@@ -59,7 +62,7 @@ if (argv[0] === "image" && argv[1] === "inspect") {
   const ref = argv[argv.length - 1]!;
   const at = ref.indexOf("@");
   const repo = at >= 0 ? ref.slice(0, at) : ref.replace(/:[^/:]+$/, "");
-  const digest = at >= 0 ? ref.slice(at + 1) : `sha256:${sha(ref)}`;
+  const digest = at >= 0 ? ref.slice(at + 1) : here && existsSync(join(here, "fake-docker.moved")) ? `sha256:${sha(`moved:${ref}`)}` : `sha256:${sha(ref)}`;
   const digests = repo.includes("local") || repo.includes("nodigest") ? [] : [`${repo}@${digest}`];
   console.log(`${JSON.stringify(digests)}|sha256:${sha(`id:${ref}`)}`);
   process.exit(0);

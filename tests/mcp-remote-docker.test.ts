@@ -115,6 +115,9 @@ describe("its environment and argv", () => {
       "/usr/bin/docker", "run", "-i", "-e", "API_TOKEN", "-v", "/home/u/proj/data:/data", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${TAG}`, "--label", `piayn.mcp.scope=${scope}`, REF, "--root", "/home/u/proj",
     ]);
     expect(containerTail(argv, name, TAG, scope)).toBe(true); // (what the helper checks)
+    // (Stage 10.5x, SR5b F1) a tag image runs as the digest its install recorded: the helper takes image@sha256 only
+    const tagged = remoteLaunch(server(DK, {}, { project: true }), "/home/u/proj", false, { ref: "mcp/fake:1", name, tag: TAG, scope });
+    expect(containerTail(tagged, name, TAG, scope)).toBe(false);
     const plain: LaunchSpec = { ...DK, flags: [], args: [] };
     expect(code(() => remoteLaunch(server(plain), null))).toEqual(["mcp_not_installed", null]);
     expect(code(() => remoteLaunch(server(plain, { resolved: {} }), null, false, { ref: REF, name, tag: TAG, scope }))).toEqual(["mcp_runtime_missing", { runtime: "docker" }]);

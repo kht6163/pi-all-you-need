@@ -2184,8 +2184,9 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   used to sweep any detached descendants on stop and at boot. `npm` and `pypi` servers with an exact version, and
   `docker` servers, are installed once by an approved install job into `$PIAYN_HOME/mcp/pkgs/<id>/` (`--ignore-scripts`
   and `UV_NO_BUILD=1` unless opted in; a Docker image written `@sha256:` runs that digest, one written with a tag —
-  `mcp/fetch`, `mcp/fetch:1` — is pulled once and then runs as that tag from the image this computer has
-  (`--pull=never`), a new one only when you press **Check for updates** on its card, with no new approval) and started
+  `mcp/fetch`, `mcp/fetch:1` — is pulled once and then runs as the digest that pull got (`image@sha256:…`,
+  `--pull=never`: a local build or another pull that moves the tag changes nothing), a new one only when you press
+  **Check for updates** on its card, with no new approval) and started
   from `install.json`; `command` servers pin the executable and script SHA-256 and file identity at approval time
   (changed: **Trust the current file**). Since Stage 10.5v the runtimes themselves — `docker`, `node`, `npm`, `uv`,
   `npx`, `uvx` — are not pinned and not part of the approval: they are found again at every start, install and close

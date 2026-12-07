@@ -19,10 +19,13 @@
  *   docker: `docker pull` then `docker image inspect` for the repo digest (image@sha256:...). Only images a registry
  *   serves are installed (user decision 2026-10-22, Stage 3.7m): a pull that fails, or a pulled image with no digest of
  *   its repo, is mcp_install_failed {pull: <image:tag>} ("must be pullable from a registry"); a local build's image id
- *   is never pinned. (Stage 10.5v, D522, user decision 2026-12-07) An image written with a tag (no @sha256) runs as
- *   `image:tag` from what this computer has (--pull=never): its first pull is the install, a new one only at [Check for
- *   updates] (refresh: the same job again, no new approval); the digest recorded is what was pulled, never compared. An
- *   image written @sha256 runs that digest. The runtimes (node, npm, uv, docker) are found when the job, a start or a
+ *   is never pinned. (Stage 10.5v, D522, user decision 2026-12-07) An image written with a tag (no @sha256) runs from
+ *   what this computer has (--pull=never): its first pull is the install, a new one only at [Check for updates]
+ *   (refresh: the same job again, no new approval). (Stage 10.5x, SR5b F1) It runs as the repo digest that pull recorded
+ *   (image@<digest>, the record's ref) — never as `image:tag`, which would run whatever the tag names on this daemon now
+ *   (a local build tagged so, a pull by hand, another account of a shared daemon): the refresh records the new digest,
+ *   so the user's "the image I have, a new one only at [Check for updates]" holds without trusting the tag. An image
+ *   written @sha256 runs that digest. The runtimes (node, npm, uv, docker) are found when the job, a start or a
  *   close runs (config.ts runtimesNow), never pinned (10.5r's docker file pin is gone).
  * - mcp/pkgs/<id>/install.json (the pin's only record, outside the hash, written by the job only) is keyed on
  *   (install.seq, specHash): specHash covers the install's fields only (kind, package, version, bin, with, python,
@@ -130,6 +133,15 @@ export function packageKeyed(s: McpServer, rec: Record<string, any> | undefined)
   return !!rec && !!l && rec.kind === l.kind && isPackageKind(rec.kind) && rec.seq === s.install.seq && specKeyed(s, rec.specHash);
 }
 /**
+ * (Stage 10.5x, SR5b F1) A docker install record's image: its repo digest and the reference run, image@<that digest> —
+ * what every install and [Check for updates] since Stage 3.7m wrote (a tag image's too: the digest its pull got), so a
+ * record of an older piayn is read as it is.
+ */
+export const dockerRecorded = (s: McpServer, rec: Record<string, any>): boolean => {
+  const l = s.stdio?.launch;
+  return l?.kind === "docker" && typeof rec.digest === "string" && DOCKER_DIGEST.test(rec.digest) && rec.ref === `${l.image}@${rec.digest}`;
+};
+/**
  * The pin of an npm / pypi / docker server (§3.7): needs_install without a record for its seq and specHash; pin_changed
  * when a recorded file is gone, its link points elsewhere, or its sha256 differs (an identity that moved with the same
  * sha256 is updated); null when it is in place. A docker image is pinned by its repo digest (`docker run` gets
@@ -140,7 +152,7 @@ export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_c
   if (!packagePinned(s.stdio!.launch)) return null;
   const rec = readInstall(mp, s.id);
   if (!packageKeyed(s, rec)) return "needs_install";
-  if (rec.kind === "docker") return typeof rec.ref === "string" && /^[^@\s]+@sha256:[0-9a-f]{64}$/.test(rec.ref) ? null : "needs_install";
+  if (rec.kind === "docker") return dockerRecorded(s, rec) ? null : "needs_install";
   if (!Array.isArray(rec.files) || !rec.files.length) return "needs_install";
   const checked = checkPinnedFiles(rec.files);
   if (checked === "pin_changed") return checked;
@@ -184,11 +196,6 @@ function unpinnedArgv(s: McpServer, args: string[]): PackageLaunch {
 
 // ---- the start's argv
 
-/**
- * (Stage 10.5v, D522) The image reference a docker server runs: one written @sha256, that digest (the install's ref);
- * one written with a tag, `image:tag` (what this computer pulled last).
- */
-export const dockerRef = (l: { image: string; tag: string; digest?: string }, ref: string): string => (l.digest ? ref : `${l.image}:${l.tag}`);
 /** A JS file node runs (§3.7.2: `[node, entry]`): a .js / .cjs / .mjs name, or a shebang that names node. */
 export function isNodeScript(p: string): boolean {
   if (/\.(c|m)?js$/i.test(p)) return true;
@@ -250,16 +257,16 @@ export function packageLaunch(s: McpServer, mp: McpPaths, project: string | null
     if (!link || !rec.dir || !existsSync(link)) throw refuse("mcp_pin_changed", "the installed files changed");
     return { argv: [link, ...args], pkgBin: [join(rec.dir, "bin")] };
   }
-  if (l.kind !== "docker" || !rec.ref) throw refuse("mcp_not_installed", "this MCP server is not installed");
-  // (Stage 10.5v, D522) the docker found now (runtimesNow), never a pinned file; an image written with a tag runs as
-  // that tag from what this computer has (pulled by the install or the last [Check for updates]), one written @sha256 that
-  // digest
+  if (l.kind !== "docker" || !dockerRecorded(s, rec)) throw refuse("mcp_not_installed", "this MCP server is not installed");
+  // (Stage 10.5v, D522) the docker found now (runtimesNow), never a pinned file; (Stage 10.5x, SR5b F1) the image as the
+  // record's ref, image@<digest>: one written @sha256 that digest, one written with a tag the digest its install or the
+  // last [Check for updates] pulled (packagePin: a record without one is needs_install) — never the tag itself
   const docker = s.stdio!.resolved.docker ?? rec.runtime.path;
   if (!executable(docker)) throw missing("docker");
   const name = containerName(tag, s.id, nonce);
   const flags = dockerRunFlags(l.flags.map((f) => substitute(f, project)));
   return {
-    argv: [docker, "run", ...flags, "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${tag}`, dockerRef(l, rec.ref), ...args],
+    argv: [docker, "run", ...flags, "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${tag}`, rec.ref, ...args],
     pkgBin: [], container: { name, docker },
   };
 }

@@ -117,7 +117,7 @@ describe("a docker MCP server of an SSH host", () => {
     // (and the scope of the host account's pidfiles: its sweeps take only its own runs' containers)
     scope = run.argv[run.argv.indexOf(`piayn.mcp=${homeId}`) + 2]!.replace(/^piayn\.mcp\.scope=/, "");
     expect(scope).toMatch(/^[0-9a-f]{16}$/);
-    expect(run.argv).toEqual(["run", "-i", "--rm", "-e", "API_TOKEN", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${homeId}`, "--label", `piayn.mcp.scope=${scope}`, "mcp/fake:1", "--name", "rdock"]); // (Stage 10.5v: a tag image as its tag)
+    expect(run.argv).toEqual(["run", "-i", "--rm", "-e", "API_TOKEN", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${homeId}`, "--label", `piayn.mcp.scope=${scope}`, rec.docker.ref, "--name", "rdock"]); // (Stage 10.5x, SR5b F1: a tag image as the digest its install pulled)
     expect([run.env.includes("API_TOKEN"), run.argv.some((a) => a.includes(SECRET))]).toEqual([true, false]);
     // a sweep before every docker start: this home's label only
     expect(calls().some((x) => x.argv.join(" ") === `ps -aq --filter label=piayn.mcp=${homeId}`)).toBe(true);
@@ -170,9 +170,25 @@ describe("a docker MCP server of an SSH host", () => {
     expect([t.status, t.j.ok ?? t.j]).toEqual([200, true]);
     expect([(await serverOf(id)).status.config, pulls()]).toEqual(["ok", before]);
     expect((await c.post(`/api/mcp/${id}/stop`, {})).status).toBe(200);
-    expect((await c.post(`/api/mcp/${id}/check`, {})).j.pulling).toBe(true);
-    await poll("the new pull", async () => (await serverOf(id)).install.state === "installed" && pulls() === before + 1, { ms: 20_000, every: 100 });
-    expect((await serverOf(id)).status.config).toBe("ok");
+    // (Stage 10.5x, SR5b F1) the tag moved on the host's daemon (a build there, a pull by hand, another account): the next
+    // start runs the digest the install recorded; [Check for updates] records the new one, and the start after runs it
+    const recOf = () => JSON.parse(readFileSync(join(home, "mcp", "pkgs", id, "install.json"), "utf8")).docker;
+    const lastRun = () => calls().filter((x) => x.argv[0] === "run").at(-1)!.argv;
+    const was = recOf();
+    writeFileSync(join(dock(), "fake-docker.moved"), "");
+    try {
+      const m = await test1(id);
+      expect([m.status, m.j.ok ?? m.j, lastRun().at(-3)]).toEqual([200, true, was.ref]);
+      expect((await c.post(`/api/mcp/${id}/stop`, {})).status).toBe(200);
+      expect((await c.post(`/api/mcp/${id}/check`, {})).j.pulling).toBe(true);
+      await poll("the new pull", async () => (await serverOf(id)).install.state === "installed" && pulls() === before + 1, { ms: 20_000, every: 100 });
+      expect((await serverOf(id)).status.config).toBe("ok");
+      const now = recOf();
+      expect([now.digest === was.digest, now.ref]).toEqual([false, `mcp/fake@${now.digest}`]);
+      const n = await test1(id);
+      expect([n.status, n.j.ok ?? n.j, lastRun().at(-3)]).toEqual([200, true, now.ref]);
+      expect((await c.post(`/api/mcp/${id}/stop`, {})).status).toBe(200);
+    } finally { rmSync(join(dock(), "fake-docker.moved"), { force: true }); }
     expect((await c.post(`/api/mcp/${id}/reinstall`, {})).status).toBe(200);
     await approveForTest(srv.base, id);
     expect((await serverOf(id)).status.config).toBe("needs_install");

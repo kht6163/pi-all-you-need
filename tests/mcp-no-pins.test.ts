@@ -2,8 +2,9 @@
 // server of this computer runs with — docker's CLI, npx, uvx, node — are found at every start (PIAYN_MCP_* for the
 // tests' fakes, else the PATH's absolute entries) and neither their bytes nor their realpaths are approved: an update of
 // Docker Desktop, node or uv needs no new approval. An approval an older piayn recorded (its runtimes' realpaths in the
-// hash) still holds. A docker image written with a tag runs as `image:tag` from what the install pulled
-// (--pull=never); [Check for updates] pulls it again. What stays pinned: a command server's own files, an exact npm /
+// hash) still holds. A docker image written with a tag runs as the digest its install pulled (image@<recorded digest>,
+// --pull=never; Stage 10.5x, SR5b F1: never whatever the tag points at now on this daemon); [Check for updates] pulls it
+// again and records the new digest. What stays pinned: a command server's own files, an exact npm /
 // PyPI version's install, an image written @sha256. Only the committed fakes run (fake-npx, fake-uvx, fake-docker
 // behind a wrapper found by a test folder's PATH; bun linked as node); nothing reaches a registry or a daemon.
 // Run: bun test tests/mcp-no-pins.test.ts
@@ -66,7 +67,7 @@ function rig(name: string, bin: string) {
     await waitFor(() => m.installView(store.get(id)!).state !== "installing", 20_000, "the install's end");
     return m.installView(store.get(id)!);
   };
-  return { root, env, store, m, add, status, mp, dockerCalls, install };
+  return { root, env, store, m, add, status, mp, dockerCalls, install, cacheDir };
 }
 const fake = (name: string) => [{ name: "FAKE_MCP", secret: false, value: FAKE_MCP }, { name: "FAKE_NAME", secret: false, value: name }];
 /** The approval hash an older piayn recorded: its spec with every resolved runtime realpath (approvalSpec before 10.5v). */
@@ -96,7 +97,7 @@ describe("runtimes found at every start, never pinned", () => {
     }
   }, 60_000);
 
-  test("docker: its CLI changed or moved — no pin_changed, the start, close and boot reap run the docker found now; a tag image runs as image:tag (--pull=never), [Check for updates] pulls it again; @sha256 stays pinned", async () => {
+  test("docker: its CLI changed or moved — no pin_changed, the start, close and boot reap run the docker found now; a tag image runs as the digest its install pulled (--pull=never), its tag moved on the daemon changes nothing, [Check for updates] pulls it again and runs the new digest; @sha256 stays pinned", async () => {
     const a = binDir("dk-a"), b = binDir("dk-b");
     const t = rig("docker", a);
     const s = t.add({ name: "dk", stdio: { launch: { kind: "docker", image: "mcp/fake", tag: "1", flags: [], args: ["--name", "dk"] }, env: fake("dk") } });
@@ -104,7 +105,15 @@ describe("runtimes found at every start, never pinned", () => {
     expect((await t.install(s.id)).state).toBe("installed");
     expect((await t.m.test(s.id)).ok).toBe(true);
     const run = () => t.dockerCalls().filter((c) => c[0] === "run").at(-1)!;
-    expect([run().slice(-3), run().includes("--pull=never"), run().some((x) => x.includes("@sha256:"))]).toEqual([["mcp/fake:1", "--name", "dk"], true, false]);
+    const first = readInstall(t.mp, s.id)!;
+    expect([first.ref, first.digest]).toEqual([`mcp/fake@${first.digest}`, expect.stringMatching(/^sha256:[0-9a-f]{64}$/)]);
+    expect([run().slice(-3), run().includes("--pull=never")]).toEqual([[first.ref, "--name", "dk"], true]);
+    await t.m.stop(s.id);
+    // (Stage 10.5x, SR5b F1) the tag moves on this daemon (a local build tagged so, a pull by hand, another account): the
+    // next start still runs the image the install pulled
+    writeFileSync(join(t.cacheDir, "fake-docker.moved"), "");
+    expect((await t.m.test(s.id)).ok).toBe(true);
+    expect(run().slice(-3)).toEqual([first.ref, "--name", "dk"]);
     await t.m.stop(s.id);
     // the CLI changes (an update of Docker Desktop), then moves: still ok, runs
     writeFileSync(join(a, "docker"), `#!/bin/sh\n# updated\nexec ${fakeBin("docker")} "$@"\n`);
@@ -121,6 +130,13 @@ describe("runtimes found at every start, never pinned", () => {
     await t.m.check(s.id);
     await waitFor(() => t.m.installView(t.store.get(s.id)!).state === "installed" && pulls() === before + 1, 20_000, "the new pull");
     expect([t.store.get(s.id)!.install.seq, t.status(s.id)]).toEqual([seq, "ok"]);
+    // the new pull's digest is recorded, and the next start runs it
+    const next = readInstall(t.mp, s.id)!;
+    expect([next.digest === first.digest, next.ref]).toEqual([false, `mcp/fake@${next.digest}`]);
+    expect((await t.m.test(s.id)).ok).toBe(true);
+    expect(run().slice(-3)).toEqual([next.ref, "--name", "dk"]);
+    await t.m.stop(s.id);
+    rmSync(join(t.cacheDir, "fake-docker.moved"), { force: true });
     // @sha256: runs that digest
     const d = `sha256:${"a".repeat(64)}`;
     const x = t.add({ name: "dg", stdio: { launch: { kind: "docker", image: "mcp/fake", tag: "1", digest: d, flags: [], args: ["--name", "dg"] }, env: fake("dg") } });

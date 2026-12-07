@@ -43,7 +43,6 @@ import { newNonce } from "./procs.ts";
 import { remoteImageOf, remoteLaunch, remoteMcpEnv, runtimeOf, sshRefusal } from "./remote-env.ts";
 import { remoteDockerEnv } from "./remote-docker.ts";
 import { pinNow, runtimesOnHost } from "./remote-runtimes.ts";
-import { dockerRef } from "./install.ts";
 import { containerName, scopeOk } from "../docker-names.ts";
 import { LineSplitter, LineTooLong, SEND_MAX, stderrLine } from "./stdio.ts";
 import { MCP_PROJECT_PLACEHOLDER, type McpServer } from "./types.ts";
@@ -127,7 +126,9 @@ export class SshStdioTransport implements Transport {
       // (the review) the scope of the host account's pidfiles: its sweep takes only its own runs' containers
       const scope = (prep as { scope?: unknown }).scope;
       if (!scopeOk(scope)) throw refuse("mcp_spawn_failed", "the SSH host's helper gave no scope for the container");
-      box = { ref: dockerRef(st.launch, image.ref), name: containerName(tag, server.id, s.nonce), tag, scope };
+      // (Stage 10.5x, SR5b F1) the digest its install or the last [Check for updates] pulled there (image@<digest>), a tag
+      // image's too: never whatever the tag names on the host's daemon now
+      box = { ref: image.ref, name: containerName(tag, server.id, s.nonce), tag, scope };
     }
     const argv = remoteLaunch(server, s.project, win, box);
     // a value registered as a secret since the save (another server's, a provider key) is never passed in argv

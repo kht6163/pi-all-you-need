@@ -495,7 +495,7 @@ describe("docker", () => {
     const run = t.calls("docker").find((c) => c.argv[0] === "run")!;
     const name = run.argv[run.argv.indexOf("--name") + 1]!;
     expect(containerNameRe(tag).test(name) && name.includes(s.id)).toBe(true);
-    expect(run.argv).toEqual(["run", "-i", "-e", "API_TOKEN", "--rm", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${tag}`, "mcp/fake:1", "--name", "dk"]); // (Stage 10.5v: a tag image as its tag)
+    expect(run.argv).toEqual(["run", "-i", "-e", "API_TOKEN", "--rm", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${tag}`, rec.ref, "--name", "dk"]); // (Stage 10.5x, SR5b F1: a tag image as the digest its install pulled)
     expect([run.env.includes("API_TOKEN"), run.argv.some((a) => a.includes(SECRET))]).toEqual([true, false]);
     // the run record carries the container while it runs; the close removes it with the recorded docker
     expect(readdirSync(t.mp.runs).map((f) => JSON.parse(readFileSync(join(t.mp.runs, f), "utf8")).container).filter(Boolean)).toEqual([name]);
