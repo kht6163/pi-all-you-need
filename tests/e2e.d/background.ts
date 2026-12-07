@@ -201,8 +201,18 @@ export default [
       await page.until(`getComputedStyle(document.getElementById("lp")).display === "flex" && document.getElementById("app").dataset.lp === "open"`, "the column open");
       // the column on the right beside the composer
       expect(await page.eval(`(() => { const l = document.getElementById("lp").getBoundingClientRect(), f = document.getElementById("form").getBoundingClientRect(); return [f.right <= l.left, document.getElementById("bg-pill"), document.querySelector('#lp .lp-cmd[data-kind="bg"] .lp-cmd-text').textContent.includes("echo col"), document.getElementById("lp-cmds-h").textContent]; })()`)).toEqual([true, null, true, await tr(page, "lp.cmds")]);
+      // (Stage 10.4n) the "Commands" head (an h3) looks as the column's other group heads (li.sa-group in its #sa-rows:
+      // "Subagents", "Team"), not as a browser's h3 — 10.4m's first pictures had it large and bold: its own rule had no
+      // font; a group head of the column measured beside it (added and taken away in one go)
+      const heads = `(() => { const body = document.createElement("div"), ul = document.createElement("ul"), li = document.createElement("li"); body.className = "lp-body"; ul.className = "ln-list sa-rows"; li.className = "sa-group"; li.textContent = "x"; ul.append(li); body.append(ul); document.getElementById("lp-in").append(body);
+        const look = (e) => { const s = getComputedStyle(e); return [s.fontSize, s.fontWeight, s.fontStyle, s.lineHeight, s.color, s.paddingLeft, s.marginTop]; };
+        try { return [look(document.getElementById("lp-cmds-h")), look(li)]; } finally { body.remove(); } })()`;
+      const [cmdsHead, groupHead] = await page.eval<string[][]>(heads);
+      expect(cmdsHead).toEqual(groupHead);
+      expect(cmdsHead.slice(0, 2)).toEqual(["12px", "600"]);
       await page.eval(`document.querySelector('#lp .lp-cmd[data-kind="bg"] button').click()`);
       await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.getElementById("bg-out") && !document.getElementById("bg-out").hidden && /col\\d/.test(document.getElementById("bg-pre").textContent)`, "its output");
+      expect(await page.eval<string[][]>(heads)).toEqual([cmdsHead, groupHead]); // (a modal open over it: the same)
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "the panel closed");
       try {
