@@ -17,7 +17,7 @@
  * A deleted session's command is killed before its worktree goes (onSessionDeleted).
  * GET /api/sessions/<id>/shell/<entryId>: the whole stored output of one command (display-masked) -> {entryId, text,
  * truncated}; 404 when that is not one of the session's command entries.
- * State (/state and the SSE state, order 64, hub): {shell: {running: {id, command, context, at}}} while one runs.
+ * State (/state and the SSE state, order 64, hub): {shell: {running: {id, command, context, at, origin?}}} while one runs (origin "setup": a new worktree's setup command, Stage 10.4a).
  * The command text is never logged (only its length and the outcome).
  * requestId (Stage 5.0v, D248 in addition; 1-100 characters, else 400 bad_request_id): a retry of the same command whose
  * answer was lost runs it once: still running -> 202 {ok, repeat: true, run}; already ended -> 200 {ok, repeat: true}
@@ -66,6 +66,8 @@ let stopFor: ((key: string) => boolean) | undefined;
 /** A command running in a session (in memory: a restart kills it with the project runners and writes no entry). */
 type Running = {
   id: string; command: string; context: boolean; at: number; ac: AbortController; stopped: boolean; requestId?: string;
+  /** (Stage 10.4a) "setup": a new worktree's setup command (the running bar says so) */
+  origin?: "setup";
   /** Settles once it has ended and its outcome is recorded (or dropped); `ended` settles it. */
   done: Promise<void>; ended: () => void;
 };
@@ -87,7 +89,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     order: 64, hub: true,
     load: async (conv) => {
       const r = running.get(String(conv.id));
-      return r ? { shell: { running: { id: r.id, command: maskAll(r.command), context: r.context, at: r.at } } } : {};
+      return r ? { shell: { running: { id: r.id, command: maskAll(r.command), context: r.context, at: r.at, ...(r.origin ? { origin: r.origin } : {}) } } } : {};
     },
   });
   const push = (id: unknown) => refreshState(String(id), "shell").catch(() => {});
@@ -135,7 +137,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     const key = String(conv.id);
     let ended!: () => void;
     const done = new Promise<void>((resolve) => { ended = resolve; });
-    const r: Running = { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, command, context: true, at: Date.now(), ac: new AbortController(), stopped: false, done, ended };
+    const r: Running = { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, command, context: true, at: Date.now(), ac: new AbortController(), stopped: false, done, ended, origin: "setup" };
     running.set(key, r);
     await push(key);
     log(`session ${key} worktree setup command started (${command.length} characters)`);

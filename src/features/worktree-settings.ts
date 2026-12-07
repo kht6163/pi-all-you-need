@@ -2,7 +2,9 @@
  * A project's worktree settings and branches (Stage 10.3a, D484, D485; design .wt/notes/10.3/design/02-settings-api.md
  * §2). /api/projects is src/features/projects.ts's tree route: it hands these paths here first (its `worktree` dep).
  * - GET /api/projects/:id/worktree -> {settings (defaults filled), support {ok} | {ok: false, reason}, head?,
- *   defaultBranch?, remotes, include (.worktreeinclude there), copyPreview (null until Stage 10.3b)}. Local git only.
+ *   defaultBranch?, remotes, include (.worktreeinclude there), copyPreview}. Local git only. copyPreview (Stage 10.4a,
+ *   D490): src/worktrees.ts previewCopy under the project's copy rule (custom: its patterns; off or auto: auto, what
+ *   the sheet's copy box turns on), null when it cannot tell in time (or the project cannot have a worktree).
  * - POST /api/projects/:id/worktree {partial settings; null = the default} -> {settings}; 400 bad_worktree_settings
  *   {field}. The log names the fields changed and the peer, never the setup command's text (its length).
  * - GET /api/projects/:id/branches?q= -> {head?, local, remote, more}: local refs only (D89), names masked; one whose
@@ -14,7 +16,7 @@ import { projectBranches } from "../branches.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { PROJECT_ID, type Project, type ProjectStore } from "../projects.ts";
 import { git } from "../project-runner.ts";
-import { checkWorktreeSupport, WorktreeError } from "../worktrees.ts";
+import { checkWorktreeSupport, previewCopy, WorktreeError } from "../worktrees.ts";
 import { fullWorktreeSettings, REMOTE_NAME, settingsChangeText } from "../worktree-settings.ts";
 import type { Json, Log, RouteContext } from "./route.ts";
 
@@ -52,16 +54,18 @@ export function worktreeSettingsRoutes({ json, log, projects, backends }: Worktr
       if (e instanceof WorktreeError && e.code === "worktree_unavailable") return json(200, { settings, support: { ok: false, reason: e.params?.reason }, remotes: [], include: false, copyPreview: null });
       throw e;
     }
-    const [branch, sha, remoteList, kind] = await Promise.all([
+    const copy = fullWorktreeSettings(p.worktree).copy;
+    const [branch, sha, remoteList, kind, copyPreview] = await Promise.all([
       short(b, p.path, ["symbolic-ref", "-q", "--short", "HEAD"]),
       short(b, p.path, ["rev-parse", "--verify", "--quiet", "HEAD"]),
       short(b, p.path, ["remote"]),
       b.pathKind((b.path?.join ?? ((...x: string[]) => x.join("/")))(p.path, ".worktreeinclude")),
+      previewCopy(b, p.path, copy.use === "custom" ? { use: "custom", patterns: copy.patterns } : { use: "auto", patterns: [] }).catch(() => undefined),
     ]);
     const remotes = remoteList.split("\n").map((x) => x.trim()).filter((x) => REMOTE_NAME.test(x));
     const headOf = async (r: string) => (await short(b, p.path, ["symbolic-ref", "-q", `refs/remotes/${r}/HEAD`])).replace(/^refs\/remotes\//, "");
     const defaultBranch = (remotes.includes("origin") ? await headOf("origin") : "") || (remotes.length === 1 ? await headOf(remotes[0]!) : "");
     const head = branch ? { branch } : sha ? { detached: sha.slice(0, 7) } : undefined;
-    return json(200, maskDeep({ settings, support: { ok: true }, ...(head ? { head } : {}), ...(defaultBranch ? { defaultBranch } : {}), remotes, include: kind === "file", copyPreview: null }));
+    return json(200, maskDeep({ settings, support: { ok: true }, ...(head ? { head } : {}), ...(defaultBranch ? { defaultBranch } : {}), remotes, include: kind === "file", copyPreview: copyPreview ?? null }));
   };
 }

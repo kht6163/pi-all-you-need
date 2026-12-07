@@ -109,6 +109,19 @@ describe("Stage 10.3d: a project's worktree settings", () => {
     expect(field<HTMLTextAreaElement>("setup").maxLength).toBe(4000);
   });
 
+  test("Stage 10.4a (D490): the copy's preview under the copy row (not while off); a change to the copy asks again", async () => {
+    await openGroup({ ...LOOK, copyPreview: { use: "auto", count: 2, bytes: 10, files: [{ path: ".env", size: 6 }, { path: "a/.env", size: 4 }] } });
+    expect(row().querySelector(".wts-prev")).toBe(null);
+    answers["/api/projects/p1/worktree"] = { ...LOOK, settings: { ...SETTINGS, copy: { use: "auto", patterns: [] } }, copyPreview: { use: "auto", count: 2, bytes: 10, files: [{ path: ".env", size: 6 }, { path: "a/.env", size: 4 }] } };
+    const asked = calls.filter((c) => c.path === "/api/projects/p1/worktree" && c.method === "GET").length;
+    await change(field<HTMLSelectElement>("copy"), "auto");
+    await flush();
+    expect(calls.filter((c) => c.path === "/api/projects/p1/worktree" && c.method === "GET").length).toBe(asked + 1);
+    const prev = row().querySelector("details.wts-prev")!;
+    expect([prev.querySelector("summary")!.textContent, [...prev.querySelectorAll("li")].map((l) => l.textContent), !!prev.querySelector(".wts-prev-rest")])
+      .toEqual([tt("worktree.copy.preview", { count: 2, size: "10 B" }), [".env · 6 B", "a/.env · 4 B"], false]);
+  });
+
   test("each change saved at once: the env (the page's row follows), the base (fetch only from a remote one, carry only from HEAD), fetch, copying with its patterns, the setup command, the prefix; a refusal says why", async () => {
     await openGroup();
     await change(field<HTMLSelectElement>("env"), "worktree");

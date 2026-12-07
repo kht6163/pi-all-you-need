@@ -196,6 +196,35 @@ describe("security review SR3 (Stage 10.3s)", () => {
   }, 60_000);
 });
 
+describe("the copy's preview (Stage 10.4a, D490)", () => {
+  const preview = async () => { const r = await c.get(`/api/projects/${pid}/worktree`); expect(r.status).toBe(200); return r.j.copyPreview; };
+  test("GET …/worktree's copyPreview: the copy's own candidates (auto for an off project: the sheet's copy box), sizes, the first 20, more", async () => {
+    await setCopy(null);
+    expect(await preview()).toEqual({ use: "auto", count: 1, bytes: 2, files: [{ path: "big/a.dat", size: 2 }] }); // (.worktreeinclude: big/*.dat, !big/skip.dat)
+    await setCopy({ use: "custom", patterns: ["many/*"] });
+    const m = await preview();
+    expect([m.use, m.count, m.bytes, m.more, m.files.length, m.files[0]]).toEqual(["custom", 1000, 2000, true, 20, { path: "many/0000.txt", size: 2 }]);
+    await setCopy({ use: "custom", patterns: [] });
+    expect(await preview()).toEqual({ use: "custom", count: 0, bytes: 0, files: [] });
+    await setCopy(null);
+  }, 30_000);
+
+  test("the files it names are the ones a new worktree gets; a file it cannot read is still counted (sizes only, never contents)", async () => {
+    put("noread.env", "SECRET=1\n");
+    chmodSync(join(P, "noread.env"), 0);
+    try {
+      await setCopy({ use: "custom", patterns: ["/.env", "api/.env", "prod.env", "/noread.env"] });
+      const p = await preview();
+      expect([p.count, p.files.map((f: any) => f.path).sort()]).toEqual([4, [".env", "api/.env", "noread.env", "prod.env"]]);
+      expect(p.files.find((f: any) => f.path === "noread.env").size).toBe(9);
+      chmodSync(join(P, "noread.env"), 0o600);
+      const r = await make();
+      expect(r.copied).toEqual({ count: 4, skipped: 0 });
+      for (const f of p.files) expect([f.path, has(r.id, f.path)]).toEqual([f.path, true]);
+    } finally { unlinkSync(join(P, "noread.env")); await setCopy(null); }
+  }, 30_000);
+});
+
 describe("the new branch's name (Stage 10.3b, D488)", () => {
   test("the project's prefix; a name asked for; branch_exists and bad_branch before any session", async () => {
     expect((await c.post(`/api/projects/${pid}/worktree`, { branchPrefix: "wip/" })).status).toBe(200);

@@ -23,7 +23,7 @@ import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
-import { checkWorktreeSupport, createWorktree, planWorktree, statsText, WORKTREES_DIR, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
+import { checkWorktreeSupport, createWorktree, planWorktree, previewCopy, statsText, WORKTREES_DIR, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { lagRelay, type LagRelay } from "./helpers/lag-relay.ts";
@@ -290,6 +290,8 @@ const LAG_MS = process.env.PIAYN_BENCH === "1" ? 25 : 5;
       const pid = `pwtplan000${n}`;
       const b0 = project(pid, root, id), b = w === "one" ? oneByOne(b0) : b0;
       const plan = { ...await planWorktree(b, root, { base: { kind: "ref", ref: "refs/heads/other" }, fetch: false, carry: false }), copy: { use: "auto" as const, patterns: [] } };
+      // (Stage 10.4a, D490) the copy's preview on the host: the same files, by the remote fs (fileInfo, no contents)
+      expect([w, await previewCopy(b, root, plan.copy)]).toEqual([w, { use: "auto", count: 1, bytes: 6, files: [{ path: ".env", size: 6 }] }]);
       const m = await createWorktree(b, root, "51", root, { checked: await checkWorktreeSupport(b, root), plan });
       expect([hostGit(m.worktree.path, ["rev-parse", "HEAD"]).trim(), readFileSync(join(m.worktree.path, "a.txt"), "utf8"), existsSync(join(m.worktree.path, "new.txt")), readFileSync(join(m.worktree.path, ".env"), "utf8")]).toEqual([at, "one\n", false, "KEY=1\n"]);
       got.push({ path: m.worktree.path.slice(root.length), branch: m.worktree.branch, skipped: m.skipped, base: m.base, copied: m.copied, files: m.copiedFiles?.map((f) => [f.path, f.size]), calls: w === "batch" ? names(m.stats) : undefined });

@@ -14,7 +14,8 @@ import { useT, t } from "../../core/i18n.ts";
 import { PartSelect } from "../../ui/select.tsx";
 import { Icon } from "../../ui/controls.tsx";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { baseOf, baseValue, loadBranches, loadLook, remoteBase, saveSettings, shortRef, type WtBranches, type WtLook, type WtSettings } from "./api.ts";
+import { baseOf, baseValue, loadBranches, loadLook, remoteBase, saveSettings, type WtBranches, type WtLook, type WtSettings } from "./api.ts";
+import { BasePick, CopyPreview } from "./Pick.tsx";
 
 type Say = (fn: (() => string) | null, kind?: string) => void;
 /** The parts' check box (web/styles/parts.css .ui-check): the native box hidden, its face drawn. */
@@ -55,6 +56,8 @@ export default function Panel({ p, say, saved }: { p: { id: string }; say: Say; 
       const r = await saveSettings(p.id, patch);
       setLook((l) => (l ? { ...l, settings: r.settings } : l));
       saved(r.settings);
+      // (Stage 10.4a, D490) a change to the copy: its preview asked again
+      if ("copy" in patch) loadLook(p.id).then((l) => setLook((x) => (x ? { ...x, copyPreview: l.copyPreview } : x)), () => {});
       say(() => t("settings.projects.saved"), "ok");
     } catch (err) { if (!loggedOut(err)) say(() => errText(err as ApiError), "error"); }
   };
@@ -66,10 +69,6 @@ export default function Panel({ p, say, saved }: { p: { id: string }; say: Say; 
   };
   const enter = (e: KeyboardEvent<HTMLInputElement>, run: () => void) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && e.keyCode !== 229) { e.preventDefault(); run(); } };
   const id = (k: string) => `wts-${p.id}-${k}`;
-  const head = look.head?.branch || look.head?.detached;
-  const refOpt = (b: { name: string; ref: string }) => <option key={b.ref} value={`ref:${b.ref}`}>{b.name}</option>;
-  const pickable = (l: WtBranches["local"] | undefined) => (l ?? []).filter((b) => !b.masked);
-  const listed = [...pickable(br?.local), ...pickable(br?.remote)].some((b) => s.base.kind === "ref" && b.ref === s.base.ref);
   const patterns = s.copy.patterns.join("\n"), command = s.setup?.command ?? "";
   const keepTimeout = s.setup?.timeoutS && s.setup.timeoutS !== 600 ? { timeoutS: s.setup.timeoutS } : {};
   const title = tr("settings.projects.wt.title");
@@ -85,15 +84,7 @@ export default function Panel({ p, say, saved }: { p: { id: string }; say: Say; 
         </PartSelect>
       </Row>
       <Row id={id("base")} name={tr("settings.projects.wt.base")}>
-        <PartSelect name={tr("settings.projects.wt.base")}>
-          <select id={id("base")} className="input" data-wt="base" value={baseValue(s.base)} disabled={off} onChange={(e) => void save({ base: baseOf(e.currentTarget.value) })}>
-            <option value="head">{head ? tr("settings.projects.wt.baseHead", { branch: head }) : "HEAD"}</option>
-            {look.defaultBranch || s.base.kind === "default" ? <option value="default">{tr("settings.projects.wt.baseDefault", { branch: look.defaultBranch || "origin/HEAD" })}</option> : null}
-            {pickable(br?.local).length ? <optgroup label={tr("settings.projects.wt.local")}>{pickable(br?.local).map(refOpt)}</optgroup> : null}
-            {pickable(br?.remote).length ? <optgroup label={tr("settings.projects.wt.remote")}>{pickable(br?.remote).map(refOpt)}</optgroup> : null}
-            {s.base.kind === "ref" && !listed ? refOpt({ name: shortRef(s.base.ref), ref: s.base.ref }) : null}
-          </select>
-        </PartSelect>
+        <BasePick id={id("base")} name={tr("settings.projects.wt.base")} wt="base" value={baseValue(s.base)} onPick={(v) => void save({ base: baseOf(v) })} disabled={off} look={look} br={br} pid={p.id} />
       </Row>
       <Row id={id("fetch")} name={tr("settings.projects.wt.fetch")} hint={tr("settings.projects.wt.fetchHint")}>
         <Check id={id("fetch")} k="fetch" on={s.fetch} off={off || !remoteBase(s.base)} set={(v) => void save({ fetch: v })} />
@@ -110,6 +101,7 @@ export default function Panel({ p, say, saved }: { p: { id: string }; say: Say; 
           </select>
         </PartSelect>
       </Row>
+      {s.copy.use !== "off" ? <CopyPreview p={look.copyPreview} /> : null}
       {s.copy.use === "custom" ? (
         <Row id={id("patterns")} name={tr("settings.projects.wt.patterns")} hint={tr("settings.projects.wt.patternsHint")} wide>
           <textarea key={patterns} id={id("patterns")} className="input wts-area" data-wt="patterns" rows={3} spellCheck={false} defaultValue={patterns} disabled={off}

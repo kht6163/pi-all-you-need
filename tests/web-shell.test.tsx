@@ -86,6 +86,9 @@ describe("the running bar", () => {
     expect([bar().hidden, bar().querySelector(".shell-bar-cmd")!.textContent, bar().querySelector(".shell-bar-label")!.textContent]).toEqual([false, "sleep 9", T("shell.runningLocal")]);
     await act(async () => { (document.getElementById("shell-stop") as HTMLButtonElement).click(); });
     expect(calls.at(-1)).toEqual(["/api/sessions/7/shell/stop", { id: "r9" }]);
+    // (Stage 10.4a) a new worktree's setup command (origin setup): "Setup command", not "Running"
+    act(() => { stores().session.setState({ state: { shell: { running: { id: "r10", command: "bun i", context: true, at: Date.now(), origin: "setup" } } } as any }); });
+    expect(bar().querySelector(".shell-bar-label")!.textContent).toBe(T("shell.setup"));
     act(() => { stores().session.setState({ state: null }); });
     expect(bar().hidden).toBe(true);
   });

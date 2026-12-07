@@ -148,6 +148,58 @@ describe("the sheet", () => {
     expect(sessionPosts()).toEqual([{ projectId: "p1", worktree: true, background: true, base: "head", fetch: false, carry: false, copy: true, setup: false }]);
   });
 
+  test("Stage 10.4a: more than 9 branches: a search list (combobox + listbox); typing narrows it, arrows and Enter pick, Esc closes only the list", async () => {
+    const many = Array.from({ length: 12 }, (_, i) => ({ name: `topic-${i}`, ref: `refs/heads/topic-${i}` }));
+    answers["/api/projects/p1/branches"] = { head: "main", local: many, remote: [], more: false };
+    await opened();
+    const btn = $("wts-base");
+    expect([btn.tagName, btn.getAttribute("aria-haspopup"), btn.getAttribute("aria-expanded"), document.activeElement === btn]).toEqual(["BUTTON", "listbox", "false", true]);
+    expect(btn.textContent).toBe(tt("settings.projects.wt.baseHead", { branch: "main" }));
+    await act(async () => { fireEvent.click(btn); });
+    const box = $<HTMLInputElement>("wts-base-q");
+    expect([box.getAttribute("role"), box.getAttribute("aria-controls"), $("wts-base-lb").getAttribute("role"), document.activeElement === box, btn.getAttribute("aria-expanded")]).toEqual(["combobox", "wts-base-lb", "listbox", true, "true"]);
+    expect(document.querySelectorAll("#wts-base-lb [role=option]").length).toBe(14); // (HEAD, origin's default, 12)
+    await act(async () => { fireEvent.change(box, { target: { value: "topic-1" } }); });
+    const shown = () => [...document.querySelectorAll("#wts-base-lb [role=option]")].map((o) => o.textContent);
+    expect(shown()).toEqual(["topic-1", "topic-10", "topic-11"]);
+    expect(box.getAttribute("aria-activedescendant")).toBe(document.querySelector("#wts-base-lb [role=option]")!.id);
+    await act(async () => { fireEvent.keyDown(box, { key: "ArrowDown" }); });
+    await act(async () => { fireEvent.keyDown(box, { key: "Enter" }); });
+    expect([!!$("wts-base-q"), btn.textContent, document.activeElement === btn, sessionPosts()]).toEqual([false, "topic-10", true, []]);
+    await act(async () => { fireEvent.click(btn); });
+    await act(async () => { fireEvent.keyDown($("wts-base-q"), { key: "Escape" }); });
+    expect([!!$("wts-base-q"), S.wtSheet.getState().open]).toEqual([false, true]);
+    await act(async () => { fireEvent.click(btn); });
+    await act(async () => { fireEvent.change($("wts-base-q"), { target: { value: "nothing-like-it" } }); });
+    expect([shown(), document.querySelector("#wts-base-lb .wts-none")!.textContent]).toEqual([[], tt("worktree.base.none")]);
+    await act(async () => { fireEvent.keyDown($("wts-base-q"), { key: "Escape" }); });
+    await act(async () => { fireEvent.click($("wts-go")); });
+    await flush();
+    expect(sessionPosts()[0].base).toEqual({ ref: "refs/heads/topic-10" });
+  });
+
+  test("Stage 10.4a (D490): the copy's preview under the copy row while it is on: how many, their size, the names (a click opens them), the last filter's line", async () => {
+    const files = [{ path: ".env", size: 1024 }, { path: "api/.env", size: 1000 }, { path: "prod.env", size: 24 }];
+    await opened({ ...LOOK(), copyPreview: { use: "auto", count: 25, bytes: 4096, files } } as any);
+    expect(document.querySelector("#wts-sheet .wts-prev")).toBe(null); // (copying off)
+    await act(async () => { fireEvent.click($("wts-copy")); });
+    const prev = document.querySelector("#wts-sheet details.wts-prev")!;
+    expect(prev.querySelector("summary")!.textContent).toBe(tt("worktree.copy.preview", { count: 25, size: "4.0 KB" }));
+    expect([...prev.querySelectorAll("li")].map((l) => l.textContent)).toEqual([".env · 1.0 KB", "api/.env · 1000 B", "prod.env · 24 B"]);
+    expect([prev.querySelector(".wts-prev-rest")!.textContent, prev.querySelector(".wts-prev-note")!.textContent]).toEqual([tt("worktree.copy.rest", { count: 22 }), tt("worktree.copy.note")]);
+    await act(async () => { fireEvent.click($("wts-copy")); });
+    expect(document.querySelector("#wts-sheet .wts-prev")).toBe(null);
+    // none to copy; none known (an old SSH helper, too slow): no line
+    act(() => S.closeWorktreeSheet(false));
+    await flush();
+    await opened({ ...LOOK({ copy: { use: "auto", patterns: [] } }), copyPreview: { use: "auto", count: 0, bytes: 0, files: [] } } as any);
+    expect(document.querySelector("#wts-sheet .wts-prev")!.textContent).toBe(tt("worktree.copy.none"));
+    act(() => S.closeWorktreeSheet(false));
+    await flush();
+    await opened({ ...LOOK({ copy: { use: "auto", patterns: [] } }), copyPreview: null } as any);
+    expect(document.querySelector("#wts-sheet .wts-prev")).toBe(null);
+  });
+
   test("a refusal stays in the sheet, in its words (409 branch_exists, 400 bad_worktree {reason}); Esc closes it", async () => {
     answers["POST /api/sessions"] = coded("branch_exists");
     await opened();

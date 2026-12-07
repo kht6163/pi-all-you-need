@@ -60,6 +60,7 @@ describe("a new worktree's setup command (Stage 10.3b, D487)", () => {
     const id = r.j.id;
     const st0 = await pollState(c, id, (st) => st.worktreeStep === "setup" && st, { ms: 10_000, every: 20, what: "the setup step" });
     expect(st0.shell?.running?.command).toContain("setup-ran.txt");
+    expect(st0.shell?.running?.origin).toBe("setup"); // (Stage 10.4a: the running bar says "Setup command")
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "hello" })).status).toBe(202);
     const st = await settled(id, (x) => x.items?.some((i: any) => i.type === "assistant"));
     expect(readFileSync(join(wtPath(id), "setup-ran.txt"), "utf8").trim()).toBe(wtPath(id));

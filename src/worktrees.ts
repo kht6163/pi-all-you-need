@@ -377,37 +377,9 @@ const zList = (r: { stdout: string; truncated?: boolean }) => {
 async function copyIgnoredFiles(runner: WtBackend, from: string, into: string, plan: WorktreeCopyPlan): Promise<{ copied: CopiedSummary; copiedFiles: CopiedFile[] }> {
   const failed = (why: string) => ({ copied: { count: 0, skipped: 0, failed: why }, copiedFiles: [] });
   try {
-    const opts = { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES };
-    const P = runner.path ?? POSIX_PATHS;
-    let listed: { list: string[]; cut: boolean }, fromStandard = false;
-    if (plan.use === "custom" && !plan.patterns.length) return { copied: { count: 0, skipped: 0 }, copiedFiles: [] };
-    // (Stage 10.3s, SR3 S1) the source's .worktreeinclude as the SSH helper reads it: a regular file of at most 64 KB,
-    // its lines each an --exclude= (never --exclude-from: git would read a file of any size, under the lock)
-    const patterns = plan.use === "custom" ? plan.patterns : await includeOf(runner, P.join(from, ".worktreeinclude"));
-    if (patterns) {
-      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", ...patterns.map((p) => `--exclude=${p}`)], opts);
-      if (r.code !== 0) return failed("list_failed");
-      listed = zList(r);
-    } else {
-      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...ENV_PATHSPECS], { ...opts, env: { GIT_LITERAL_PATHSPECS: "0" } });
-      if (r.code !== 0) return failed("list_failed");
-      listed = zList(r);
-      listed.list = listed.list.filter((p) => isEnvFile(p.slice(p.lastIndexOf("/") + 1)));
-      fromStandard = true;
-    }
-    let files = listed.list.filter((p) => !p.startsWith(".piayn/") && !p.split("/").includes(".git"));
-    let more = listed.cut || files.length > COPY_LIST_MAX;
-    files = files.slice(0, COPY_LIST_MAX);
-    if (!fromStandard && files.length) {
-      // the ones the standard rules ignore too (literal pathspecs: git()'s own; SR3 O4: in pieces, never past ARG_MAX)
-      const ok = new Set<string>();
-      for (const chunk of argChunks(files)) {
-        const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...chunk], opts);
-        if (r.code !== 0) return failed("list_failed");
-        for (const p of zList(r).list) ok.add(p);
-      }
-      files = files.filter((p) => ok.has(p));
-    }
+    const c = await copyCandidates(runner, from, plan);
+    if ("failed" in c) return failed(c.failed);
+    let files = c.files, more = c.more;
     if (!files.length) return { copied: { count: 0, skipped: 0, ...(more ? { more: true as const } : {}) }, copiedFiles: [] };
     if (!runner.fs) return failed("not_supported");
     // (Stage 10.3s, SR3 F1) ignored in the new worktree too: its .gitignore files are the base's, which may not ignore
@@ -425,6 +397,84 @@ async function copyIgnoredFiles(runner: WtBackend, from: string, into: string, p
     return { copied: { count: copiedFiles.length, skipped: notIgnored + (Array.isArray(v.skipped) ? v.skipped.length : 0), ...(more ? { more: true as const } : {}) }, copiedFiles };
   } catch { return failed("copy_failed"); }
 }
+
+/**
+ * (Stage 10.4a, D490) The files a copy would take from the checkout `from` (copyIgnoredFiles' list step, the one function
+ * both use): ignored there by the plan's rule and the standard rules, .piayn/ and .git left out, COPY_LIST_MAX at most
+ * (`more`: some left out). Local git only (no network), no file's contents read. Not yet the last filter: whether the
+ * new worktree's base ignores them too (ignoredIn) can only be asked of the worktree once it is there.
+ */
+async function copyCandidates(runner: WtBackend, from: string, plan: WorktreeCopyPlan): Promise<{ files: string[]; more: boolean } | { failed: string }> {
+  const failed = (why: string) => ({ failed: why });
+  const opts = { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES };
+  const P = runner.path ?? POSIX_PATHS;
+  let listed: { list: string[]; cut: boolean }, fromStandard = false;
+  if (plan.use === "custom" && !plan.patterns.length) return { files: [], more: false };
+  // (Stage 10.3s, SR3 S1) the source's .worktreeinclude as the SSH helper reads it: a regular file of at most 64 KB,
+  // its lines each an --exclude= (never --exclude-from: git would read a file of any size, under the lock)
+  const patterns = plan.use === "custom" ? plan.patterns : await includeOf(runner, P.join(from, ".worktreeinclude"));
+  if (patterns) {
+    const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", ...patterns.map((p) => `--exclude=${p}`)], opts);
+    if (r.code !== 0) return failed("list_failed");
+    listed = zList(r);
+  } else {
+    const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...ENV_PATHSPECS], { ...opts, env: { GIT_LITERAL_PATHSPECS: "0" } });
+    if (r.code !== 0) return failed("list_failed");
+    listed = zList(r);
+    listed.list = listed.list.filter((p) => isEnvFile(p.slice(p.lastIndexOf("/") + 1)));
+    fromStandard = true;
+  }
+  let files = listed.list.filter((p) => !p.startsWith(".piayn/") && !p.split("/").includes(".git"));
+  let more = listed.cut || files.length > COPY_LIST_MAX;
+  files = files.slice(0, COPY_LIST_MAX);
+  if (!fromStandard && files.length) {
+    // the ones the standard rules ignore too (literal pathspecs: git()'s own; SR3 O4: in pieces, never past ARG_MAX)
+    const ok = new Set<string>();
+    for (const chunk of argChunks(files)) {
+      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...chunk], opts);
+      if (r.code !== 0) return failed("list_failed");
+      for (const p of zList(r).list) ok.add(p);
+    }
+    files = files.filter((p) => ok.has(p));
+  }
+  return { files, more };
+}
+
+/** (Stage 10.4a, D490) GET /api/projects/:id/worktree's copyPreview: the copy's candidates, their sizes, the first COPY_PREVIEW_FILES. */
+export type CopyPreview = { use: "auto" | "custom"; count: number; bytes: number; more?: true; over?: true; files: { path: string; size: number }[] };
+export const COPY_PREVIEW_FILES = 20;
+/**
+ * (Stage 10.4a, D490) What a new worktree's copy would take from `root` now: copyCandidates (the copy's own list step),
+ * each file's size by the backend's fileInfo (an lstat: never its contents; a link or a folder is not a file the copy
+ * takes, it is left out), at most COPY_PREVIEW_MS in all — else undefined (no preview), as when git or the backend
+ * cannot tell. `over`: past MAX_COPIED_BYTES (the copy stops there). The last filter (the base's own ignores) is not in it.
+ */
+export async function previewCopy(runner: WtBackend, root: string, plan: WorktreeCopyPlan, ms = COPY_PREVIEW_MS): Promise<CopyPreview | undefined> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); });
+  const work = (async (): Promise<CopyPreview | undefined> => {
+    const c = await copyCandidates(runner, root, plan).catch(() => ({ failed: "list_failed" }));
+    if ("failed" in c) return undefined;
+    if (c.files.length && !runner.fs) return undefined;
+    // (the copy takes COPY_LIST_MAX - 1 at most: copyInto's maxFiles)
+    if (c.files.length >= COPY_LIST_MAX) { c.files = c.files.slice(0, COPY_LIST_MAX - 1); c.more = true; }
+    const P = runner.path ?? POSIX_PATHS;
+    const sizes = new Array<number>(c.files.length).fill(-1);
+    let next = 0;
+    const one = async () => {
+      for (let i = next++; i < c.files.length; i = next++) {
+        const r: any = await runner.fs!.call("fileInfo", [P.join(root, c.files[i]!)]).catch(() => undefined);
+        if (r?.ok === true && r.value?.kind === "file" && Number.isFinite(Number(r.value.size))) sizes[i] = Number(r.value.size);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(16, c.files.length) }, one));
+    const files = c.files.map((path, i) => ({ path, size: sizes[i]! })).filter((f) => f.size >= 0);
+    const bytes = files.reduce((n, f) => n + f.size, 0);
+    return { use: plan.use, count: files.length, bytes, ...(c.more ? { more: true as const } : {}), ...(bytes > MAX_COPIED_BYTES ? { over: true as const } : {}), files: files.slice(0, COPY_PREVIEW_FILES) };
+  })();
+  try { return await Promise.race([work, late]); } finally { clearTimeout(timer); }
+}
+export const COPY_PREVIEW_MS = Number(process.env.PIAYN_COPY_PREVIEW_MS) > 0 ? Number(process.env.PIAYN_COPY_PREVIEW_MS) : 5_000;
 
 /** (Stage 10.3s, SR3 S1) A .worktreeinclude's patterns (src/git-safe.ts includeLines): a regular file of at most 64 KB, else undefined. */
 async function includeOf(runner: WtBackend, at: string): Promise<string[] | undefined> {

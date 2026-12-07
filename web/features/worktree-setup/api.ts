@@ -16,15 +16,18 @@ export type WtSettings = {
 export type WtLook = {
   settings: WtSettings; support: { ok: boolean; reason?: string };
   head?: { branch?: string; detached?: string }; defaultBranch?: string; remotes?: string[]; include?: boolean;
+  /** (Stage 10.4a, D490) what a copy would take now (the server's src/worktrees.ts previewCopy); null: not known */
+  copyPreview?: WtCopyPreview | null;
 };
+export type WtCopyPreview = { use: "auto" | "custom"; count: number; bytes: number; more?: boolean; over?: boolean; files: { path: string; size: number }[] };
 export type WtBranch = { name: string; ref: string; masked?: boolean };
 export type WtBranches = { head?: string; local: WtBranch[]; remote: WtBranch[]; more?: boolean };
 
 const at = (pid: string, what: string) => `/api/projects/${encodeURIComponent(pid)}/${what}`;
 /** GET /api/projects/:id/worktree. */
 export const loadLook = (pid: string): Promise<WtLook> => api(at(pid, "worktree")) as Promise<WtLook>;
-/** GET /api/projects/:id/branches. */
-export const loadBranches = (pid: string): Promise<WtBranches> => api(at(pid, "branches")) as Promise<WtBranches>;
+/** GET /api/projects/:id/branches[?q=] (q: the names that hold it, Stage 10.4a's search when the list was cut). */
+export const loadBranches = (pid: string, q = ""): Promise<WtBranches> => api(at(pid, q ? `branches?q=${encodeURIComponent(q)}` : "branches")) as Promise<WtBranches>;
 /** POST /api/projects/:id/worktree {a field or more; null = its default} -> the settings now. */
 export const saveSettings = (pid: string, patch: Record<string, unknown>): Promise<{ settings: WtSettings }> =>
   api(at(pid, "worktree"), { method: "POST", body: JSON.stringify(patch) }) as Promise<{ settings: WtSettings }>;

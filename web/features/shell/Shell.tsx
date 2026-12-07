@@ -105,7 +105,7 @@ export function ShellBar(): ReactNode {
   return (
     <div id="shell-bar" className="shell-bar" role="status" hidden={!run}>
       <Icon name="loader" cls="shell-spin" />
-      <span className="shell-bar-label">{run ? tt(run.context ? "shell.running" : "shell.runningLocal") : ""}</span>
+      <span className="shell-bar-label">{run ? tt(run.origin === "setup" ? "shell.setup" : run.context ? "shell.running" : "shell.runningLocal") : ""}</span>
       <code className="shell-bar-cmd" title={run ? run.command : undefined}>{run ? run.command : ""}</code>
       <span className="shell-bar-time">{run ? fmtElapsed(now - (Number(run.at) || now)) : ""}</span>
       <button type="button" id="shell-stop" className="btn btn-outline btn-sm shell-stop" disabled={busy} title={tt("shell.stopTitle")} aria-label={tt("shell.stopTitle")} onClick={() => void stop()}>

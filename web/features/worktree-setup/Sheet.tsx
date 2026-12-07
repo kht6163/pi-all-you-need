@@ -20,7 +20,8 @@ import { Icon } from "../../ui/controls.tsx";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { projectLabel } from "../../lib/core-sessions.ts";
 import { newWorktreeSession } from "../new-session/model.ts";
-import { baseOf, baseValue, loadBranches, loadLook, remoteBase, shortRef, type WtBranches, type WtLook } from "./api.ts";
+import { baseOf, baseValue, loadBranches, loadLook, remoteBase, type WtBranches, type WtLook } from "./api.ts";
+import { BasePick, CopyPreview } from "./Pick.tsx";
 import { closeWorktreeSheet, wtSheet, type WtOpts } from "./store.ts";
 
 /** A bad_worktree's reasons the sheet says in its own words (the rest: the page's request errors). */
@@ -96,10 +97,6 @@ function Body(): ReactNode {
     e.preventDefault();
     void go();
   };
-  const pick = (l: WtBranches["local"] | undefined) => (l ?? []).filter((x) => !x.masked);
-  const opt = (x: { name: string; ref: string }) => <option key={x.ref} value={`ref:${x.ref}`}>{x.name}</option>;
-  const listed = [...pick(br?.local), ...pick(br?.remote)].some((x) => base === `ref:${x.ref}`);
-  const headName = look?.head?.branch || look?.head?.detached;
   return (
     <div className="wts-sheet-body" onKeyDown={key}>
       <div className="wts-head"><h2 id="wts-title" className="cf-title">{tr("worktree.sheet.title")}</h2>
@@ -114,15 +111,7 @@ function Body(): ReactNode {
         </Row>
         {look && !ok ? <p className="wts-why">{requestErrorText("worktree_unavailable", "", { reason: look.support?.reason })}</p> : null}
         <Row id="wts-base" name={tr("settings.projects.wt.base")}>
-          <PartSelect name={tr("settings.projects.wt.base")}>
-            <select id="wts-base" className="input" value={base} disabled={!ok} onChange={(e) => setBase(e.currentTarget.value)}>
-              <option value="head">{headName ? tr("settings.projects.wt.baseHead", { branch: headName }) : "HEAD"}</option>
-              {look?.defaultBranch || base === "default" ? <option value="default">{tr("settings.projects.wt.baseDefault", { branch: look?.defaultBranch || "origin/HEAD" })}</option> : null}
-              {pick(br?.local).length ? <optgroup label={tr("settings.projects.wt.local")}>{pick(br?.local).map(opt)}</optgroup> : null}
-              {pick(br?.remote).length ? <optgroup label={tr("settings.projects.wt.remote")}>{pick(br?.remote).map(opt)}</optgroup> : null}
-              {b.kind === "ref" && !listed ? opt({ name: shortRef(b.ref), ref: b.ref }) : null}
-            </select>
-          </PartSelect>
+          <BasePick id="wts-base" name={tr("settings.projects.wt.base")} value={base} onPick={setBase} disabled={!ok} look={look} br={br} pid={pid} />
         </Row>
         {remote ? <Row id="wts-fetch" name={tr("settings.projects.wt.fetch")}><Check id="wts-fetch" on={fetch} off={!ok} set={setFetch} /></Row> : null}
         <Row id="wts-carry" name={tr("settings.projects.wt.carry")} hint={tr("settings.projects.wt.carryHint")}>
@@ -131,6 +120,7 @@ function Body(): ReactNode {
         <Row id="wts-copy" name={tr("settings.projects.wt.copy")} hint={s?.copy.use === "custom" ? tr("worktree.sheet.copyCustom", { count: s.copy.patterns.length }) : tr(look?.include ? "settings.projects.wt.copyAutoInclude" : "settings.projects.wt.copyAutoEnv")}>
           <Check id="wts-copy" on={copy} off={!ok} set={setCopy} />
         </Row>
+        {copy ? <CopyPreview p={look?.copyPreview} /> : null}
         {s?.setup ? (
           <Row id="wts-setup" name={tr("settings.projects.wt.setup")} hint={<code className="wts-cmd">{s.setup.command}</code>}>
             <Check id="wts-setup" on={setup} off={!ok} set={setSetup} />
