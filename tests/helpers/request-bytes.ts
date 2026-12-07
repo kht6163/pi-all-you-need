@@ -112,6 +112,8 @@ export async function requestBytes(keyEnv: string): Promise<Record<string, strin
         { id: "gpt-thinker", reasoning: true, contextWindow: 200000, maxTokens: 32000 },
         { id: "gpt-plain", input: ["text", "image"] },
         { id: "claude-thinker", api: "anthropic-messages", baseUrl: srv.base, reasoning: true, input: ["text", "image"], contextWindow: 200000, maxTokens: 64000 },
+        // (Stage 10.4r, D504) a GPT model the proxy lists as owned by "openai": its conversation's prompt_cache_key
+        { id: "gpt-5.5", ownedBy: "openai", reasoning: true, contextWindow: 400000, maxTokens: 128000 },
       ],
     }) as any);
     const store = new EndpointStore({ dataDir: "/nonexistent-request-bytes", log: () => {}, deps: { env: {}, self: () => ({ ports: new Set<number>(), hosts: new Set<string>() }) } });
@@ -216,6 +218,16 @@ export async function requestBytes(keyEnv: string): Promise<Record<string, strin
       await run("endpoint plain: an image, a tool call and its result", "ep-bytes", "ep-plain", [
         () => ({ messages: m0, options: o(undefined, "s-ep-2"), answer: openaiStream([{ role: "assistant", content: "" }, callDelta("call_4", "note", '{"text":"n"}')], "tool_calls") }),
         (a) => ({ messages: [...m0, a[0], result("call_4", "note", [{ type: "text", text: "kept" }])], options: o(undefined, "s-ep-2"), answer: openaiStream([{ role: "assistant", content: "Kept." }]) }),
+      ]);
+    }
+
+    // (Stage 10.4r, D504) a GPT model sent as openai-completions: the conversation's prompt_cache_key; none for a title
+    {
+      const m0 = [system(), user("Read a.txt.")];
+      await run("cliproxy openai gpt: the conversation's prompt cache key, none for a title", C, "gpt-5.5", [
+        () => ({ messages: m0, options: o("high", "019af000-0000-7000-8000-0000000c4c4e"), answer: openaiStream([{ role: "assistant", reasoning_content: "I should read it." }, callDelta("call_5", "read", '{"path":"a.txt"}')], "tool_calls") }),
+        (a) => ({ messages: [...m0, a[0], result("call_5", "read", [{ type: "text", text: "hello" }])], options: o("high", "019af000-0000-7000-8000-0000000c4c4e"), answer: openaiStream([{ role: "assistant", content: "It says hello." }]) }),
+        () => ({ messages: [user("Title for: Read a.txt.")], options: o(undefined, "019af000-0000-7000-8000-0000000c4c4e", { cacheRetention: "none" }), answer: openaiStream([{ role: "assistant", content: "Reading a file" }]) }),
       ]);
     }
     return out;

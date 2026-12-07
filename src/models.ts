@@ -163,10 +163,15 @@ export function buildCliproxyProvider(p: RawProvider, keyPath?: string) {
     // (Stage 5.8b, D312) pi-ai 1.6 gives a reasoning openai-completions model's system prompt the "developer" role only
     // on api.openai.com (1.5: on every host it did not know as non-standard, CLIProxyAPI's too): CLIProxyAPI's models keep
     // "developer", what the proxy took until now; models.json's own compat.supportsDeveloperRole wins
-    const role = api === "openai-completions" && rest.compat?.supportsDeveloperRole === undefined ? { compat: { ...(rest.compat ?? {}), supportsDeveloperRole: true } } : {};
+    const role = api === "openai-completions" && rest.compat?.supportsDeveloperRole === undefined ? { supportsDeveloperRole: true } : {};
+    // (Stage 10.4r, D504) a GPT model (owned by "openai") sent as openai-completions carries its conversation's own
+    // prompt_cache_key (pi-ai: the request's sessionId, pi-durable's conversation id; none with cacheRetention "none").
+    // pi-ai sends it to api.openai.com only, so the proxy derived one of its own (older proxies: one for the API key).
+    const keyed = api === "openai-completions" && m.ownedBy === "openai" && rest.compat?.promptCacheKeyMode === undefined ? { promptCacheKeyMode: "enabled" } : {};
+    const compat = { ...role, ...keyed };
     return {
       ...rest,
-      ...role,
+      ...(Object.keys(compat).length ? { compat: { ...(rest.compat ?? {}), ...compat } } : {}),
       ...(Object.keys(h).length ? { headers: h } : {}),
       api,
       provider: PROVIDER_ID,
