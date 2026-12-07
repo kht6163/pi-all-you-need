@@ -21,6 +21,7 @@ import { REMOTE_NAME, refNameOk, refShape, type WorktreeBase } from "./worktree-
 import { ENV_PATHSPECS, isEnvFile } from "./worktree-loss.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
+import { anyPartKey, projectKeyOs, topIsKey } from "./platform/path-key.ts";
 import { errLine, maskAll, maskClip } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
@@ -425,7 +426,9 @@ async function copyCandidates(runner: WtBackend, from: string, plan: WorktreeCop
     listed.list = listed.list.filter((p) => isEnvFile(p.slice(p.lastIndexOf("/") + 1)));
     fromStandard = true;
   }
-  let files = listed.list.filter((p) => !p.startsWith(".piayn/") && !p.split("/").includes(".git"));
+  // (Stage 10.5s, SR5 S5) by the project's path key: `.Piayn/…` and `.GIT/…` are piayn's and git's own on macOS
+  const os = projectKeyOs(runner.kind);
+  let files = listed.list.filter((p) => !(p.includes("/") && topIsKey(os, p, ".piayn")) && !anyPartKey(os, p, ".git"));
   let more = listed.cut || files.length > COPY_LIST_MAX;
   files = files.slice(0, COPY_LIST_MAX);
   if (!fromStandard && files.length) {

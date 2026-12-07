@@ -17,6 +17,8 @@ import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-runner.ts";
 import { Refusal } from "./refusal.ts";
+import { hostOs } from "./platform/index.ts";
+import { projectKeyOs, topIsKey, type KeyOs } from "./platform/path-key.ts";
 
 /** How git sees a change: M modified, A added (in the index, not in HEAD), D deleted, R renamed / copied, ?? untracked. */
 export type ChangeStatus = "M" | "A" | "D" | "R" | "??";
@@ -71,8 +73,11 @@ const MAX_COUNTED_BYTES = 2_000_000;
 export const CHANGE_PATH_MAX = 4096;
 const GIT_MS = 15_000;
 const LIST_BYTES = 8 * 1024 * 1024;
-/** piayn's data folder inside a project (uploads, worktrees): never listed. */
-const DATA_DIR = ".piayn/";
+/**
+ * piayn's data folder inside a project (uploads, worktrees): never listed. (Stage 10.5s, SR5 S5) Compared by the
+ * project's path key (src/platform/path-key.ts: on macOS `.Piayn/x` is in it); a file named .piayn is not in it.
+ */
+export const inDataDir = (os: KeyOs, rel: string) => rel.includes("/") && topIsKey(os, rel, ".piayn");
 /**
  * Diffs as the viewer reads them, whatever the repository's config says: no external diff program or text conversion,
  * no colors, git's usual a/ and b/ prefixes (diff.mnemonicPrefix / diff.noprefix change them).
@@ -120,12 +125,12 @@ export function parseNumstat(output: string): Map<string, { added?: number; remo
  * the project, the scratch HOME) or under .piayn/ is left out (changesIn first gives a local project's edits that are
  * outside by their letters their parent folder's real path: realEdits).
  */
-export function piEdits(edits: readonly Edit[], folder: string): Map<string, number> {
+export function piEdits(edits: readonly Edit[], folder: string, os: KeyOs = hostOs()): Map<string, number> {
   const out = new Map<string, number>();
   for (const e of edits) {
     if (typeof e.path !== "string" || !e.path || e.path.includes("\0") || e.path.startsWith("~")) continue;
     const rel = relOf(resolve(folder, e.path), folder);
-    if (outside(rel) || `${rel}/`.startsWith(DATA_DIR)) continue;
+    if (outside(rel) || topIsKey(os, rel, ".piayn")) continue;
     out.delete(rel); // newest last (Map order): the list shows the agent's files in the order it last touched them
     out.set(rel, e.entryId);
   }
@@ -179,8 +184,11 @@ async function repoOf(o: ChangesTarget): Promise<{ head: boolean } | undefined> 
 export async function statusList(o: ChangesTarget) {
   const r = await gitIn(o, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
   if (r.code !== 0) throw failed("status", r);
-  return parseStatus(records(r)).filter((c) => !c.path.startsWith(DATA_DIR) && !(c.from ?? "").startsWith(DATA_DIR));
+  return withoutData(parseStatus(records(r)), projectKeyOs(o.runner.kind));
 }
+/** Status entries neither of whose paths is under .piayn/ on `os`. */
+export const withoutData = <T extends { path: string; from?: string }>(list: T[], os: KeyOs): T[] =>
+  list.filter((c) => !inDataDir(os, c.path) && !(c.from !== undefined && inDataDir(os, c.from)));
 
 /**
  * Counts of untracked files: one script in the folder runs `git diff --no-index --numstat` against /dev/null for each
@@ -218,7 +226,7 @@ async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, 
 /** What changed in the session's folder (see Changes); `edits`: the agent's (agent.ts sessionEdits). */
 export async function changesIn(o: ChangesTarget, edits: readonly Edit[]): Promise<Changes> {
   const folder = o.cwd ?? o.root;
-  const mine = piEdits(o.runner.kind === "local" ? await realEdits(o.runner, folder, edits) : edits, folder);
+  const mine = piEdits(o.runner.kind === "local" ? await realEdits(o.runner, folder, edits) : edits, folder, projectKeyOs(o.runner.kind));
   const repo = await repoOf(o);
   if (!repo) return { git: false, files: [], more: 0, piOnly: [...mine].map(([path, entryId]) => ({ path, entryId })) };
   const changed = await statusList(o);

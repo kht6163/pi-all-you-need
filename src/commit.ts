@@ -268,7 +268,8 @@ async function prepare(o: CommitTarget, body: any): Promise<CommitPreview & { re
   const names = files.flatMap((f) => (f.from !== undefined ? [f.from, f.path] : [f.path]));
   // (SR1 F3) a checked path is a literal pathspec, which also takes what is under it: a file that became a folder would
   // bring the folder's files (not shown, not checked for a filter). Another listed change under a checked path is
-  // refused here; the temporary index's paths are checked again after write-tree (what the list leaves out, .piayn/).
+  // refused here; the temporary index's paths are checked again after write-tree (what the list leaves out: .piayn/ by
+  // the project's path key, changes.ts withoutData — Stage 10.5s, `.Piayn/` on macOS).
   const checked = new Set(names);
   const outside = (p: string) => !checked.has(p) && names.some((n) => p.startsWith(`${n}/`));
   for (const c of listed) for (const p of [c.path, ...(c.from !== undefined ? [c.from] : [])]) {

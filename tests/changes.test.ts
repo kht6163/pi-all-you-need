@@ -8,7 +8,9 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseNumstat, parseStatus, piEdits } from "../src/changes.ts";
+import { parseNumstat, parseStatus, piEdits, withoutData } from "../src/changes.ts";
+import { keepPath } from "../src/files.ts";
+import { anyPartKey, projectKeyOs, topIsKey } from "../src/platform/path-key.ts";
 import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -46,6 +48,20 @@ describe("parsers and piEdits (unit)", () => {
       { path: ".piayn/uploads/1/a.png", entryId: 3 }, { path: "", entryId: 3 }, { path: "/p", entryId: 3 },
     ], "/p");
     expect([...m]).toEqual([["src/b.ts", 2], ["a.txt", 5]]);
+  });
+  // (Stage 10.5s, SR5 S5) the hiding rules compare by the path key: on macOS (darwin injected) `.Piayn/` and `.GIT/` are
+  // piayn's and git's own; on Linux the names as they are
+  test("hiding .piayn/ and .git by the path key: darwin folds case, linux does not", () => {
+    const edits = [{ path: ".Piayn/uploads/1/a.png", entryId: 1 }, { path: ".PIAYN", entryId: 2 }, { path: "src/.piayn/x", entryId: 3 }, { path: ".piayn-notes.md", entryId: 4 }];
+    expect([...piEdits(edits, "/p", "darwin").keys()]).toEqual(["src/.piayn/x", ".piayn-notes.md"]);
+    expect([...piEdits(edits, "/p", "linux").keys()]).toEqual([".Piayn/uploads/1/a.png", ".PIAYN", "src/.piayn/x", ".piayn-notes.md"]);
+    const st = [{ code: "??", path: ".Piayn/worktrees/9/a" }, { code: "R ", path: "a.txt", from: ".PIAYN/a.txt" }, { code: " M", path: "b.txt" }];
+    expect([withoutData(st, "darwin").map((c) => c.path), withoutData(st, "linux").map((c) => c.path)]).toEqual([["b.txt"], [".Piayn/worktrees/9/a", "a.txt", "b.txt"]]);
+    expect([[".Piayn/x", "src/.Piayn", ""].map((p) => keepPath("darwin", p)), keepPath("linux", ".Piayn/x")]).toEqual([[false, true, false], true]);
+    // (src/worktrees.ts's carry list: a name that is .git anywhere, .piayn at the top)
+    expect([anyPartKey("darwin", "sub/.GIT/config", ".git"), anyPartKey("linux", "sub/.GIT/config", ".git"), topIsKey("darwin", ".PIAYN", ".piayn"), topIsKey("darwin", "a/.piayn", ".piayn")]).toEqual([true, false, true, false]);
+    // an SSH project's names fold (its OS is the helper's to know: hiding more, never less)
+    expect([projectKeyOs("ssh") === "linux", topIsKey(projectKeyOs("ssh"), ".Piayn/x", ".piayn")]).toEqual([false, true]);
   });
   test("sessionEdits: write / edit calls with a good result, codemode script calls (ok), inherited order", async () => {
     const entries = [

@@ -20,6 +20,22 @@ export function pathKey(os: KeyOs, p: string): string {
 }
 /** `a` and `b` name the same file on `os` (for a refusal). */
 export const sameKey = (os: KeyOs, a: string, b: string) => pathKey(os, a) === pathKey(os, b);
+/**
+ * (Stage 10.5s, SR5 S5) A project's path relative to its folder ("/" between names, as git lists it) is the folder
+ * `name` at its top or inside it, on `os` (a hiding rule: `.Piayn/uploads/x` is piayn's `.piayn/` on macOS).
+ */
+export function topIsKey(os: KeyOs, rel: string, name: string): boolean {
+  const i = rel.indexOf("/");
+  return sameKey(os, i < 0 ? rel : rel.slice(0, i), name);
+}
+/** Some name of `rel` ("/" between names) is `name` on `os` (a hiding rule: `.GIT/config`). */
+export const anyPartKey = (os: KeyOs, rel: string, name: string) => rel.split("/").some((x) => sameKey(os, x, name));
+/**
+ * The OS whose names a project's files are compared by: a local project's this computer's, an SSH project's folded (its
+ * host's OS is the helper's to know; folding hides more, never less).
+ */
+export const projectKeyOs = (kind: string | undefined): KeyOs => (kind === "ssh" ? "remote" : hostOs());
+
 /** `p` is `d` or inside it on `os` (both canonical; for a refusal — never for an allowing check). */
 export function withinKey(os: KeyOs, p: string, d: string): boolean {
   const kp = pathKey(os, p), kd = pathKey(os, d);

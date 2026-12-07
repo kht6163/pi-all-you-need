@@ -14,6 +14,7 @@ import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { mapInto, POSIX_PATHS } from "./path-flavor.ts";
 import { git } from "./project-runner.ts";
+import { projectKeyOs, topIsKey, type KeyOs } from "./platform/path-key.ts";
 
 /** The most files a list holds. Past it, the files nearest the folder's top are kept. */
 export const MAX_FILES = 50_000;
@@ -35,7 +36,6 @@ const SKIP = new Set(["node_modules", "__pycache__", "bower_components", "venv",
 /** (Stage 3.1d: the Files tree hides them by default outside git: src/tree.ts.) */
 export const WALK_SKIP: ReadonlySet<string> = SKIP;
 /** piayn's data folder inside a project (uploads, worktrees): never listed. */
-const DATA_DIR = ".piayn/";
 
 export type FileList = {
   /** Paths relative to the session's folder, with "/" between parts. */
@@ -50,11 +50,15 @@ export type FileList = {
 /** runner: the project's backend; root: the project's path; cwd: the session's folder (its worktree), if not the root. */
 export type FilesTarget = { runner: ProjectBackend; root: string; cwd?: string };
 
-/** Paths worth listing: not empty, not under .piayn/, no known secret in them. */
-const keep = (p: string) => p !== "" && !p.startsWith(DATA_DIR) && maskAll(p) === p;
+/**
+ * Paths worth listing: not empty, not under .piayn/ (Stage 10.5s, SR5 S5: by `os`'s path key, `.Piayn/x` on macOS),
+ * no known secret in them.
+ */
+export const keepPath = (os: KeyOs, p: string) => p !== "" && !(p.includes("/") && topIsKey(os, p, ".piayn")) && maskAll(p) === p;
 
 /** The files git lists in `cwd` (a real path), or undefined when it is not a repository there (or git failed). */
 async function gitFiles(runner: ProjectBackend, cwd: string): Promise<{ files: string[]; truncated: boolean } | undefined> {
+  const os = projectKeyOs(runner.kind);
   let r;
   try { r = await git(runner, cwd, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { timeoutMs: GIT_MS, maxBytes: GIT_BYTES }); } catch { return undefined; }
   if (r.code !== 0) return undefined;
@@ -62,13 +66,13 @@ async function gitFiles(runner: ProjectBackend, cwd: string): Promise<{ files: s
   // the last part is "" after a whole list; cut short, it is a partial path
   parts.pop();
   // (a conflicted file is listed once per stage)
-  const files = [...new Set(parts)].filter(keep);
+  const files = [...new Set(parts)].filter((p) => keepPath(os, p));
   // a folder git ignores entirely, inside a repository, is still worth a walk
   return files.length ? { files, truncated: r.truncated } : undefined;
 }
 
 /** The files under `cwd` (a real path), nearest folders first: at most `max`, found within `ms`. */
-async function walkFiles(fs: ProjectBackend["fs"], at: (real: string) => string, cwd: string, max: number, ms: number): Promise<{ files: string[]; truncated: boolean }> {
+async function walkFiles(fs: ProjectBackend["fs"], at: (real: string) => string, cwd: string, max: number, ms: number, os: KeyOs): Promise<{ files: string[]; truncated: boolean }> {
   const deadline = Date.now() + ms;
   const files: string[] = [];
   const queue = [""];
@@ -86,7 +90,7 @@ async function walkFiles(fs: ProjectBackend["fs"], at: (real: string) => string,
       // linked folders are not followed (kind "symlink": listed as a file): they can lead back up
       if (e.kind === "directory") {
         if (!e.name.startsWith(".") && !SKIP.has(e.name) && queue.length - i <= max) queue.push(path);
-      } else if (!keep(path)) continue;
+      } else if (!keepPath(os, path)) continue;
       else if (files.length < max) files.push(path);
       else return { files, truncated: true };
     }
@@ -112,7 +116,7 @@ export async function listFiles(o: FilesTarget, max = MAX_FILES): Promise<FileLi
   const listed = await gitFiles(o.runner, at(cwd));
   let source: FileList["source"] = "git", got: { files: string[]; truncated: boolean };
   if (listed) { const n = nearest(listed.files, max); got = { files: n.files, truncated: n.truncated || listed.truncated }; }
-  else { source = "walk"; got = await walkFiles(o.runner.fs, at, cwd, Math.min(max, WALK_FILES), WALK_MS); }
+  else { source = "walk"; got = await walkFiles(o.runner.fs, at, cwd, Math.min(max, WALK_FILES), WALK_MS, projectKeyOs(o.runner.kind)); }
   const version = createHash("sha1").update(got.files.join("\0")).update(got.truncated ? "+" : "").digest("base64url").slice(0, 16);
   return { ...got, version, source };
 }
