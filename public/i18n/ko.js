@@ -342,7 +342,7 @@
     "archify.card.failed": "{gate} 검사를 통과하지 못했어요",
     "archify.card.notDone": "끝나지 않았어요 ({status})",
     "archify.card.gates": "검사 단계",
-    "archify.card.noBrowser": "브라우저 검사는 건너뛰었어요(Chrome 없음)",
+    "archify.card.noBrowser": "브라우저 검사 없이 도형 검사만 했어요",
     "archify.card.preview": "미리보기", // SHORT
 
     // ---- aside

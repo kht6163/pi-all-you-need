@@ -169,9 +169,9 @@ describe("the design system (src/design/system.ts)", () => {
       .toEqual(["1px solid #000", undefined, "var(--d) solid var(--c)", "linear-gradient(to right, var(--c) 25%, #fff 100%)"]);
   });
 
-  test("(Stage 4.6d) the check runner's page script keeps its regular expressions (a template literal: backslashes doubled)", () => {
-    const src = readFileSync(join(import.meta.dir, "..", "src", "design", "runner", "check-runner.mjs"), "utf8");
-    const measure = new Function(`return \`${/const MEASURE = `([\s\S]*?)`;\n/.exec(src)![1]}\`;`)() as string;
+  test("(Stage 4.6d) the check's page script keeps its regular expressions (a template literal: backslashes doubled; Stage 10.5h: src/design/check-probe.ts)", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "src", "design", "check-probe.ts"), "utf8");
+    const measure = new Function(`return \`${/export const MEASURE = `([\s\S]*?)`;\n/.exec(src)![1]}\`;`)() as string;
     expect(measure).toContain("v.match(/rgba?\\([^)]*\\)/g)");
     expect(measure).toContain('probe("borderTop", "borderTopColor", n)');
     expect(measure).toContain('for (const v of colorsIn(st.backgroundImage)) shown.push(["background-image", v]);');

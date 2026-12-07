@@ -15,9 +15,9 @@
  *    - `archify(args)`: Archify's CLI (its package's bin/archify.mjs, from its host folder) with the server's bun, in the
  *      folder, through src/host-launch.ts hostRun (its own process group, killed on its time limit, an abort and when
  *      it ends; setpriv: it dies with the server), with archifyRunEnv as its whole environment: HOME
- *      homes/archify-<id>, a TMPDIR of its own for each run (src/host-chrome.ts chromeTmp, /tmp/piayn-host-archify-XXXXXX,
- *      700: short for Chrome's socket; removed after), the update check off, Chrome
- *      through src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here) or none. A repository
+ *      homes/archify-<id>, a TMPDIR of its own for each run (piayn-host-archify-XXXXXX in the system's temporary
+ *      folder, 700; removed after), the update check off, no browser (Stage 10.5h, D521: ARCHIFY_CHROME "", the
+ *      geometry checks only). A repository
  *      the call names (--repo-root) is read where it is (Archify's own code reads it).
  *  - `viewTarget(conversationId, path)`: the viewer's target (src/view.ts) for an absolute path inside the session's
  *    folder (the card's Preview, a Markdown link to the artifact): the server's file helpers read it (Stage 6.4b,
@@ -29,12 +29,12 @@
  *    session's uploads are kept on purpose (agent.ts): those are the user's files, these are Archify's working copies.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, constants, existsSync, lstatSync, mkdirSync, openSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, realpathSync, renameSync, rmSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { onSessionDeleted } from "../agent.ts";
 import { archifyReal, archifyRunEnv } from "../archify.ts";
 import { NO_ENV_FILE } from "../bun-env.ts";
-import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
 import { hostRun, type HostRunResult } from "../host-launch.ts";
 import { maskAll, maskClip } from "../mask.ts";
 import { localLocate, run as projectRun, type ProjectRunners } from "../project-runner.ts";
@@ -126,16 +126,14 @@ export function archifyFolders(deps: { dataDir: string; homesDir: string; transp
     if (!pkg) throw new Error("Archify's package is not there");
     const home = join(deps.homesDir, archifyHomeId(conversationId));
     mkdirSync(home, { recursive: true, mode: 0o700 });
-    const tmp = chromeTmp("archify");
+    const tmp = mkdtempSync(join(tmpdir(), "piayn-host-archify-"));
     try {
-      // (no browser, or Chrome's own sandbox not known yet: Archify's browser check is skipped)
-      const chrome = await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l), ...(o.signal ? { signal: o.signal } : {}) });
       return await hostRun({
-        // (Stage 7.4g, D386: no .env of the session's folder, which could fill ARCHIFY_CHROME_NO_SANDBOX)
-        argv: [process.execPath, NO_ENV_FILE, join(pkg, "bin", "archify.mjs"), ...args], env: archifyRunEnv(home, tmp, typeof chrome === "object" ? chrome : undefined, deps.transpilerCache), cwd: dir,
+        // (Stage 7.4g, D386: no .env of the session's folder, which could fill ARCHIFY_CHROME)
+        argv: [process.execPath, NO_ENV_FILE, join(pkg, "bin", "archify.mjs"), ...args], env: archifyRunEnv(home, tmp, deps.transpilerCache), cwd: dir,
         pgids: deps.pgids, tag: "archify", timeoutMs: o.timeoutMs ?? 60_000, maxBytes: o.maxBytes ?? 1024 * 1024, ...(o.signal ? { signal: o.signal } : {}),
       });
-    } finally { dropChromeTmp(tmp); }
+    } finally { try { rmSync(tmp, { recursive: true, force: true }); } catch {} }
   };
 
   return {

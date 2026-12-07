@@ -1,104 +1,102 @@
 // Design mode's self-check (Stage 4.0e, D189; spec §12): an HTML design's version rendered at phone and desktop sizes
-// (tablet when asked) in a private headless Chrome that gets only the page.
+// (tablet when asked) and measured. Since Stage 10.5h (D521; the user 2026-12-07: "it runs in a browser anyway, no
+// Chrome in the background is needed") it runs in the user's piayn tab, not in a headless Chrome of the server:
 //
-//  - Where (Stage 6.3h, D349; until then a bwrap sandbox of its own, design-<session id>, its only read-write folder
-//    the session's design work/ folder, no network): on the host through src/host-launch.ts hostRun, the runner's host
-//    copy with the server's bun, in the session's design work/ folder, its own process group (setpriv: it dies with
-//    the server; killed with its Chrome on the time limit, an abort and when it ends), src/design/mounts.ts
-//    designRunEnv as its whole environment: HOME homes/design-<id>, a TMPDIR of its own per run (src/host-chrome.ts
-//    chromeTmp, /tmp/piayn-host-design-XXXXXX: Chrome's profile and singleton socket; removed after), Chrome through
-//    src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here). 60 s, 1 MiB of output. The runner
-//    lets the page's own file:// URL through and fails every other request Chrome makes, of every target (CDP Fetch
-//    on the browser): no other file, no address, whatever the page does (it is the model's or the user's HTML).
-//    Nothing of the project, the app, its cookies or tokens is given: the page is copied in by the server.
-//  - The page: the version's HTML with the canvas's CSP put first as a <meta> (CHECK_CSP: what a meta may carry of the
-//    canvas's header, src/view.ts HTML_PREVIEW_HEADERS), so it renders under the same rules as in the canvas (inline
-//    only, no outside address), written to work/run/page.html (src/design/store.ts startRun).
-//  - The runner (src/design/runner/check-runner.mjs) prints one JSON result; its screenshots are read back from
-//    work/run/out by the server (store.ts readInsideBytes: not a link, the opened file inside the session's folder — not
-//    "inside out/", a folder the runner could have swapped for a link; a PNG by its signature, sniffImage)
-//    and stored with the version (check/<id>/v<n>/ by store.saveCheck, which also sets the version's check {status, at}).
-//    Every string of the result is cut and masked; the run folder's path (and its TMPDIR's) is taken out of it.
-//  - status: pass (no console error or uncaught exception, no blocked request, nothing wider than the viewport), fail,
-//    or skipped (no Chrome on the host: PIAYN_ARCHIFY_CHROME, src/archify.ts chromeDir; the browser could not run; the
-//    run timed out).
-//  - One check at a time per session. A deleted session's HOME is removed (its folder goes with the design store's own
-//    hook, src/features/design.ts).
-import { mkdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { onSessionDeleted } from "../agent.ts";
-import { NO_ENV_FILE } from "../bun-env.ts";
-import { chromeTmp, dropChromeTmp, hostChrome } from "../host-chrome.ts";
-import { hostRun } from "../host-launch.ts";
+//  1. check(cid, did, n, viewports) makes a check (id, its viewports, a round) and offers it in the session's state
+//     (src/features/design.ts: the hub contributor "design" carries {check: {id, did, n, viewports, round}}; the store's
+//     touch makes src/server.ts refreshState load it again for the session's open streams). No tab has the session's
+//     stream open (refreshState did not load the contributor: announce): skipped at once, reason NO_TAB — not a
+//     failure (the user, 2026-12-07: the page is HTML, the canvas draws it whenever it is opened); no wait, no later
+//     check.
+//  2. A tab claims it (POST …/design/checks/<id>/claim {tab}): the first claim wins (a later one 409) and gets a token
+//     (16 random bytes, new for each claim) and a lease (leaseMs: 5 s + 12 s per viewport); a lease run out offers it
+//     again (round + 1) to the tabs, none: skipped "no piayn tab answered".
+//  3. The tab (web/features/design/check-run.ts) frames GET …/design/<did>/v/<n>/check-page?size=&t=<token> for each
+//     viewport (page(): only the claimed check's page, with src/design/check-probe.ts's probe first, under the canvas's
+//     headers) and posts {token, viewports} to …/checks/<id>/result: readTabResult keeps only known fields, every
+//     string cut and masked, the sizes asked for, and gives its own verdict (pass: no console error or uncaught
+//     exception, no blocked request, nothing wider than the viewport, every viewport there). The result is stored with
+//     the version (store.saveCheck; no screenshots since Stage 10.5h: the user sees the page in the canvas).
+//  4. The whole check ends by deadlineMs (45 s: skipped "no piayn tab answered") or with the caller's abort ("stopped").
+// One check at a time per session.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { maskClip } from "../mask.ts";
-import { sniffImage } from "../upload.ts";
 import { DEFAULT_VIEWPORTS, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
-import { designRunEnv, designRunnerDir } from "./mounts.ts";
-import { readInsideBytes, type DesignStore, type DesignVersion } from "./store.ts";
+import type { DesignStore, DesignVersion } from "./store.ts";
 
 export const CHECK_TIMEOUT_MS = 60_000;
-const OUTPUT_MAX = 1024 * 1024;
-const SHOT_MAX = 16 * 1024 * 1024;
-export const designHomeId = (cid: string) => `design-${Number(cid)}`;
-
-/** The canvas's CSP as a <meta> can carry it (no sandbox, frame-ancestors: header-only). */
-export const CHECK_CSP = "default-src 'none'; script-src 'unsafe-inline' blob:; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; worker-src blob:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'";
-const META = `<meta http-equiv="Content-Security-Policy" content="${CHECK_CSP}">`;
-
-/** The page with CHECK_CSP's <meta> first (placed as src/design/inspector.ts withInspector places the inspector). */
-export function withCheckCsp(html: string): string {
-  let done = false;
-  return new HTMLRewriter()
-    .on("*", { element(e) { if (done) return; done = true; if (e.tagName === "html") e.prepend(META, { html: true }); else e.before(META, { html: true }); } })
-    .onDocument({ end(d) { if (!done) d.append(META, { html: true }); } })
-    .transform(html);
-}
+/** The reason of a check no tab could take (a neutral one: the tool says so without asking for a fix). */
+export const NO_TAB = "no_tab";
+export const NO_ANSWER = "no piayn tab answered";
+const DEADLINE_MS = 45_000;
+const leaseFor = (viewports: number) => 5_000 + 12_000 * viewports;
+/** The page's tallest measured height kept (as the old screenshots' cap). */
+const MAX_HEIGHT = 4000;
+/** A result body's bytes at most (src/features/design.ts reads it with smallJson). */
+export const RESULT_BYTES = 256 * 1024;
 
 export type ViewportCheck = {
-  size: string; shot?: string; errors: string[]; blocked: string[]; overflow: string[];
+  size: string; errors: string[]; blocked: string[]; overflow: string[];
   pids: number; duplicatePids: string[]; lowContrast: number; height?: number;
   /** (Stage 4.2c, D202) a page carrying the project's design system: its colors, and the colors shown outside them. */
   system?: { colors: number; offColors: number; first: string[] };
 };
 export type CheckResult = { status: "pass" | "fail" | "skipped"; reason?: string; viewports: ViewportCheck[] };
-export type CheckRun = { result: CheckResult; shots: { name: string; bytes: Uint8Array }[]; version?: DesignVersion };
+export type CheckRun = { result: CheckResult; version?: DesignVersion };
+/** What the session's state offers the tabs. */
+export type CheckOffer = { id: string; did: string; n: number; viewports: string[]; round: number };
 
-const strList = (v: unknown, clean: (s: string) => string, max = 20): string[] => Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, max).map(clean) : [];
-const count = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : 0;
+const isCount = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
+const strings = (v: unknown, max: number): string[] | undefined =>
+  Array.isArray(v) && v.length <= 200 && v.every((x) => typeof x === "string") ? v.slice(0, max).map((s) => maskClip(s.replace(/\s+/g, " ").trim(), 300)) : undefined;
 
 /**
- * The runner's output as a CheckResult: only known fields, every string cut and masked, only the sizes asked for; the
- * run folder's path taken out (and `tmp`'s, the run's TMPDIR, when given).
+ * A tab's result as a CheckResult: only known fields of the sizes asked for, lists cut (20; overflow and a system's
+ * first colors 5), every string cut to 300 characters and masked; the server's own verdict. A string: why it is
+ * refused (a wrong type anywhere, an unknown or repeated size).
  */
-export function readRunnerOutput(stdout: string, sizes: readonly string[], runDir: string, tmp?: string): CheckResult | undefined {
-  const at = stdout.indexOf("{");
-  let j: any;
-  try { j = at >= 0 ? JSON.parse(stdout.slice(at)) : undefined; } catch { return undefined; }
-  if (!j || typeof j !== "object") return undefined;
-  // (Chrome names files by their URL, percent-encoded: a home with a space or non-ASCII letters too)
-  const enc = `${pathToFileURL(runDir).href}/`;
-  const clean = (s: string) => maskClip((tmp ? s.split(`${tmp}/`).join("") : s).split(enc).join("").split(`file://${runDir}/`).join("").split(`${runDir}/`).join(""), 300);
-  const viewports: ViewportCheck[] = [];
-  for (const size of sizes) {
-    const v = Array.isArray(j.viewports) ? j.viewports.find((x: any) => x?.size === size) : undefined;
-    if (!v) continue;
-    viewports.push({
-      size, ...(v.shot === `${size}.png` ? { shot: v.shot } : {}),
-      errors: strList(v.errors, clean), blocked: strList(v.blocked, clean), overflow: strList(v.overflow, clean, 5),
-      pids: count(v.pids), duplicatePids: strList(v.duplicatePids, clean), lowContrast: count(v.lowContrast),
-      ...(count(v.height) ? { height: count(v.height) } : {}),
-      ...(v.system && typeof v.system === "object" ? { system: { colors: count(v.system.colors), offColors: count(v.system.offColors), first: strList(v.system.first, clean, 5) } } : {}),
+export function readTabResult(body: unknown, sizes: readonly string[]): CheckResult | string {
+  const vs = (body as any)?.viewports;
+  if (!Array.isArray(vs) || vs.length > sizes.length) return "viewports are the sizes asked for";
+  const out: ViewportCheck[] = [];
+  for (const v of vs) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) return "a viewport is an object";
+    if (!sizes.includes(v.size) || out.some((o) => o.size === v.size)) return "a viewport's size is one asked for, once";
+    const errors = strings(v.errors, 20), blocked = strings(v.blocked, 20), overflow = strings(v.overflow, 5), duplicatePids = strings(v.duplicatePids, 20);
+    if (!errors || !blocked || !overflow || !duplicatePids) return "errors, blocked, overflow and duplicatePids are lists of texts";
+    if (!isCount(v.pids) || !isCount(v.lowContrast) || (v.height !== undefined && !isCount(v.height))) return "pids, lowContrast and height are counts";
+    let system: ViewportCheck["system"];
+    if (v.system !== undefined && v.system !== null) {
+      const first = strings(v.system?.first, 5);
+      if (typeof v.system !== "object" || !isCount(v.system.colors) || !isCount(v.system.offColors) || !first) return "system is {colors, offColors, first}";
+      system = { colors: v.system.colors, offColors: v.system.offColors, first };
+    }
+    const [, h] = String(v.size).split("x").map(Number);
+    out.push({
+      size: v.size, errors, blocked, overflow, pids: v.pids, duplicatePids, lowContrast: v.lowContrast,
+      ...(v.height ? { height: Math.min(MAX_HEIGHT, Math.max(h!, v.height)) } : {}), ...(system ? { system } : {}),
     });
   }
-  if (j.status === "skipped") return { status: "skipped", reason: typeof j.reason === "string" ? clean(j.reason) : "skipped", viewports };
-  if (j.status !== "pass" && j.status !== "fail") return undefined;
-  // (the server's own verdict over what it kept, not the runner's word)
-  const bad = viewports.length < sizes.length || viewports.some((v) => v.errors.length || v.blocked.length || v.overflow.length);
-  return { status: bad ? "fail" : "pass", viewports };
+  out.sort((a, b) => sizes.indexOf(a.size) - sizes.indexOf(b.size));
+  const bad = out.length < sizes.length || out.some((v) => v.errors.length || v.blocked.length || v.overflow.length);
+  return { status: bad ? "fail" : "pass", viewports: out };
 }
 
-export type DesignCheckerDeps = { store: DesignStore; homesDir: string; transpilerCache: string; runDir: string; pgids: string; log: (...a: unknown[]) => void };
+type Pending = {
+  id: string; cid: string; did: string; n: number; sizes: string[]; round: number; seen: boolean; listening?: boolean;
+  claim?: { tab: string; token: string; lease: ReturnType<typeof setTimeout> };
+  finish: (r: CheckResult) => void;
+};
+
+/**
+ * `store` (its touch: the session's state loaded again), and for tests the lease and the whole check's time limit. The
+ * other fields are the old runner's (Stage 6.3h; src/server.ts still passes them: unused, c2 drops them).
+ */
+export type DesignCheckerDeps = {
+  store: Pick<DesignStore, "readVersion" | "saveCheck" | "touch">; log: (...a: unknown[]) => void;
+  leaseMs?: (viewports: number) => number; deadlineMs?: number;
+  homesDir?: string; transpilerCache?: string; runDir?: string; pgids?: string;
+};
 
 export function designChecker(deps: DesignCheckerDeps) {
   const chains = new Map<string, Promise<unknown>>();
@@ -110,62 +108,116 @@ export function designChecker(deps: DesignCheckerDeps) {
     void tail.then(() => { if (chains.get(cid) === tail) chains.delete(cid); });
     return next;
   };
+  const byId = new Map<string, Pending>(), bySession = new Map<string, Pending>();
+  const lease = deps.leaseMs ?? leaseFor;
 
-  onSessionDeleted(async (cid) => {
-    try { rmSync(join(deps.homesDir, designHomeId(cid)), { recursive: true, force: true }); } catch {}
+  /**
+   * Offers `p` (again) to the session's open streams; none loaded it: it ends with `none`. The store's touch runs
+   * src/server.ts refreshState(cid, "design"), which loads the contributor for each open hub of the session within a
+   * few microtasks (its hub promise is settled); only a load in that window counts (`listening`) — not GET /state's,
+   * which loads every contributor whenever it is asked (a poll is not a tab), nor a hub still opening (it gets the
+   * offer in its first state, but too late for this one: the user's choice, no wait).
+   */
+  const announce = async (p: Pending, none: string) => {
+    p.seen = false;
+    p.listening = true;
+    try { deps.store.touch(p.cid); } catch {}
+    for (let i = 0; i < 50 && !p.seen; i++) await Promise.resolve();
+    p.listening = false;
+    if (!p.seen && !p.claim && byId.get(p.id) === p) p.finish({ status: "skipped", reason: none, viewports: [] });
+  };
+
+  const offer = (cid: string, did: string, n: number, sizes: string[], signal?: AbortSignal): Promise<CheckResult> => new Promise((resolve) => {
+    if (signal?.aborted) return resolve({ status: "skipped", reason: "stopped", viewports: [] });
+    let done = false;
+    const onAbort = () => p.finish({ status: "skipped", reason: "stopped", viewports: [] });
+    const p: Pending = {
+      id: randomBytes(16).toString("hex"), cid, did, n, sizes, round: 0, seen: false,
+      finish: (r) => {
+        if (done) return;
+        done = true;
+        clearTimeout(deadline);
+        if (p.claim) clearTimeout(p.claim.lease);
+        signal?.removeEventListener("abort", onAbort);
+        byId.delete(p.id);
+        if (bySession.get(cid) === p) bySession.delete(cid);
+        try { deps.store.touch(cid); } catch {} // (the state's offer goes)
+        resolve(r);
+      },
+    };
+    const deadline = setTimeout(() => p.finish({ status: "skipped", reason: NO_ANSWER, viewports: [] }), deps.deadlineMs ?? DEADLINE_MS);
+    signal?.addEventListener("abort", onAbort, { once: true });
+    byId.set(p.id, p);
+    bySession.set(cid, p);
+    void announce(p, NO_TAB);
   });
 
-  /** Renders the page (an HTML design's version `n`) on the host (see the head of this file); no store write. */
-  const render = async (cid: string, html: string, sizes: readonly string[], signal?: AbortSignal): Promise<{ result: CheckResult; shots: { name: string; bytes: Uint8Array }[] }> => {
-    const runner = designRunnerDir();
-    const chrome = runner ? await hostChrome({ runDir: deps.runDir, pgids: deps.pgids, log: (l) => deps.log(l), ...(signal ? { signal } : {}) }) : "none";
-    if (signal?.aborted) return { result: { status: "skipped", reason: "stopped", viewports: [] }, shots: [] };
-    if (chrome === "none") return { result: { status: "skipped", reason: "no browser", viewports: [] }, shots: [] };
-    if (chrome === "unknown") return { result: { status: "skipped", reason: "the browser's own sandbox could not be checked", viewports: [] }, shots: [] };
-    const run = deps.store.startRun(cid, withCheckCsp(html));
-    let tmp: string | undefined;
-    try {
-      const home = join(deps.homesDir, designHomeId(cid));
-      mkdirSync(home, { recursive: true, mode: 0o700 });
-      tmp = chromeTmp("design");
-      // (Stage 7.4g, D386: no .env of the folder, which could fill DESIGN_CHROME_NO_SANDBOX)
-      const argv = [process.execPath, NO_ENV_FILE, join(runner, "check-runner.mjs"), "--page", "run/page.html", "--out", "run/out", "--viewports", sizes.join(",")];
-      const r = await hostRun({ argv, env: designRunEnv(home, tmp, chrome, deps.transpilerCache), cwd: run.work, pgids: deps.pgids, tag: "design", timeoutMs: CHECK_TIMEOUT_MS, maxBytes: OUTPUT_MAX, ...(signal ? { signal } : {}) });
-      if (r.timedOut) return { result: { status: "skipped", reason: `the check did not finish in ${CHECK_TIMEOUT_MS / 1000} s`, viewports: [] }, shots: [] };
-      if (r.code === null) return { result: { status: "skipped", reason: "stopped", viewports: [] }, shots: [] };
-      const result = readRunnerOutput(r.stdout, sizes, run.dir, tmp);
-      if (!result) {
-        deps.log(`design check of session ${cid}: no result (exit ${r.code}): ${maskClip(r.stderr, 300, { end: true, ...(r.truncated ? { cut: "end" as const } : {}) })}`);
-        return { result: { status: "skipped", reason: "the check gave no result", viewports: [] }, shots: [] };
-      }
-      const shots: { name: string; bytes: Uint8Array }[] = [];
-      for (const v of result.viewports) {
-        if (!v.shot) continue;
-        // (base: the session's folder — not run/ or out/, which the runner could have made links)
-        const b = readInsideBytes(deps.store.folderOf(cid), join(run.dir, "out", v.shot), SHOT_MAX);
-        if (b && sniffImage(b) === "image/png") shots.push({ name: v.shot, bytes: b }); else delete v.shot;
-      }
-      return { result, shots };
-    } finally {
-      if (tmp) dropChromeTmp(tmp);
-      deps.store.endRun(cid);
-    }
+  const live = (cid: string, id: unknown) => {
+    const p = typeof id === "string" ? byId.get(id) : undefined;
+    return p && p.cid === String(Number(cid)) ? p : undefined;
+  };
+  const sameToken = (p: Pending, token: unknown) => {
+    if (!p.claim || typeof token !== "string" || token.length !== p.claim.token.length) return false;
+    return timingSafeEqual(Buffer.from(token), Buffer.from(p.claim.token));
   };
 
   return {
     /**
-     * Checks version `n` of the HTML design `id` and stores the result with it. undefined: no such version (or not an
-     * HTML design).
+     * Checks version `n` of the HTML design `id` in a piayn tab and stores the result with it. undefined: no such
+     * version (or not an HTML design).
      */
     check(cid: string, id: string, n: number, viewports: readonly Viewport[] = DEFAULT_VIEWPORTS, signal?: AbortSignal): Promise<CheckRun | undefined> {
-      return locked(String(Number(cid)), async () => {
-        const v = await deps.store.readVersion(cid, id, n);
+      const c = String(Number(cid));
+      return locked(c, async () => {
+        const v = await deps.store.readVersion(c, id, n);
         if (!v || v.design.source !== "html") return undefined;
-        const sizes = [...new Set(viewports.filter(isViewport))].map((k) => VIEWPORTS[k]);
-        const { result, shots } = await render(cid, v.html, sizes.length ? sizes : DEFAULT_VIEWPORTS.map((k) => VIEWPORTS[k]), signal);
-        const version = await deps.store.saveCheck(cid, id, n, result, shots);
-        return { result, shots, ...(version ? { version } : {}) };
+        const asked = [...new Set(viewports.filter(isViewport))].map((k) => VIEWPORTS[k]);
+        const result = await offer(c, id, n, asked.length ? asked : DEFAULT_VIEWPORTS.map((k) => VIEWPORTS[k]), signal);
+        if (result.status !== "skipped" || result.reason !== NO_TAB) deps.log(`design check of session ${c} ${id} v${n}: ${result.status}${result.reason ? ` (${result.reason})` : ""}`);
+        const version = await deps.store.saveCheck(c, id, n, result, []);
+        return { result, ...(version ? { version } : {}) };
       });
+    },
+    /** The session's check on offer (the state contributor's load: a call marks it seen by an open stream). */
+    offered(cid: string): CheckOffer | undefined {
+      const p = bySession.get(String(Number(cid)));
+      if (!p) return undefined;
+      if (p.listening) p.seen = true;
+      return { id: p.id, did: p.did, n: p.n, viewports: p.sizes, round: p.round };
+    },
+    /** A tab's claim: the first wins (token, its viewports); 404 no such check of this session, 409 taken. */
+    claim(cid: string, id: unknown, tab: unknown): { status: 200; token: string; did: string; n: number; viewports: string[] } | { status: 404 | 409 } {
+      const p = live(cid, id);
+      if (!p) return { status: 404 };
+      if (p.claim) return { status: 409 };
+      const token = randomBytes(16).toString("hex");
+      const t = typeof tab === "string" ? tab.slice(0, 40) : "";
+      p.claim = {
+        tab: t, token,
+        lease: setTimeout(() => {
+          if (byId.get(p.id) !== p) return;
+          deps.log(`design check of session ${p.cid}: the tab that took it did not answer; offered again`);
+          p.claim = undefined;
+          p.round++;
+          void announce(p, NO_ANSWER);
+        }, lease(p.sizes.length)),
+      };
+      return { status: 200, token, did: p.did, n: p.n, viewports: p.sizes };
+    },
+    /** The claimed check's page for `token` (src/features/design.ts check-page); undefined for any other. */
+    claimedPage(cid: string, did: string, n: number, token: unknown): boolean {
+      const p = bySession.get(String(Number(cid)));
+      return !!p && p.did === did && p.n === n && sameToken(p, token);
+    },
+    /** A tab's result: 200 stored, 404 no such check, 403 not the claim's token, 400 not a result (with why). */
+    result(cid: string, id: unknown, body: unknown): { status: 200 | 403 | 404 } | { status: 400; error: string } {
+      const p = live(cid, id);
+      if (!p) return { status: 404 };
+      if (!sameToken(p, (body as any)?.token)) return { status: 403 };
+      const r = readTabResult(body, p.sizes);
+      if (typeof r === "string") return { status: 400, error: r };
+      p.finish(r);
+      return { status: 200 };
     },
   };
 }

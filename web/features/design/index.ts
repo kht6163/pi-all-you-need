@@ -69,6 +69,9 @@ function designState(state: { design?: { count?: unknown; rev?: unknown } } | nu
     cv.rev = s.rev;
   }
   render();
+  // (Stage 10.5h, D521) a check on offer: measured in this tab (a lazy chunk; it claims it first)
+  const ck = state && state.design && (state.design as { check?: unknown }).check;
+  if (ck) void chunk(import("./check-run.ts")).then((m) => m.runCheck(sid, ck));
 }
 
 /** The switch from a list of switches ({extensions: [{id, on}]}: an event's or GET /api/extensions'). */

@@ -1,7 +1,7 @@
 ---
 name: design
 disable-model-invocation: true
-description: "Design an HTML screen, mock-up or one-page site in piayn's design canvas: one self-contained HTML file saved with the design tool, checked in a real browser at phone and desktop sizes, then reviewed by the user with pinned comments."
+description: "Design an HTML screen, mock-up or one-page site in piayn's design canvas: one self-contained HTML file saved with the design tool, checked in the user's browser at phone and desktop sizes, then reviewed by the user with pinned comments."
 ---
 
 # Design mode
@@ -23,8 +23,8 @@ sends them back to you.
 4. Save it: `design({action: "save", name: "<kebab-name>", title: "<short title>", html: "<the whole page>"})`
    (or `htmlPath` for a file of the project you wrote). The same `name` again makes the next version of the same design.
 5. Read the check in the tool's answer (console errors, blocked requests, anything wider than the screen, low contrast,
-   duplicate `data-pid`) and the screenshots. Fix what it found and save again with the same name. Stop when it passes,
-   or say why a remaining warning is fine.
+   duplicate `data-pid`). Fix what it found and save again with the same name. Stop when it passes, or say why a
+   remaining warning is fine. "Not checked" (no piayn tab open) is not a problem: go on.
 6. Answer briefly: what you made, the choices that matter, what to look at. The card under the call opens the canvas.
 
 ## A screen that exists

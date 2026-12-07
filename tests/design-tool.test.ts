@@ -3,15 +3,14 @@
 // prompt); it runs only in a session where design mode was opened (/skill:design sets meta.design, as POST /design/open
 // does), elsewhere it refuses before anything is written (NOT_OPENED). save: a new version of the HTML design on the
 // server, checked right away by the design check (phone and desktop: a page that throws, fetches outside or is too
-// wide fails with each item; screenshots stored with the version and given to the model as images; Chrome absent:
-// skipped); the same page again is not saved again; check: a saved version again; the card's item.design. Plan mode:
+// wide fails with each item — Stage 10.5h, D521: measured in a piayn tab, so here, with no tab on the session's stream,
+// "Not checked"; the measuring is tests/design-check.test.ts's and the e2e's); the same page again is not saved again; check: a saved version again; the card's item.design. Plan mode:
 // save blocked, check allowed. The routes: POST <did>/check, GET v/<n>/check and its screenshots, open {design}.
 // The built-in /skill:design is listed while the switch is on. Stub server, real check on the host (Chrome when present).
 // Run: bun test tests/design-tool.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { chromeDir } from "../src/archify.ts";
 import { NOT_OPENED } from "../src/design/tool.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, runTools, stubTools, waitReply } from "./helpers/http.ts";
@@ -20,7 +19,6 @@ import { startServer, type Srv } from "./helpers/server.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-design-tool-");
 const P = join(tmp, "proj"), HOME = join(tmp, "home");
-const CHROME = !!chromeDir();
 const GOOD = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Plans</title><style>body{margin:0;font:16px sans-serif;color:#111;background:#fff}</style></head><body><h1 data-pid="hero-title">Plans</h1><p data-pid="hero-text">Pick one.</p></body></html>`;
 const BAD = `<!doctype html><html><head><title>Bad</title><style>body{margin:0}.wide{width:900px;height:20px;background:#eee}</style></head><body><h1 data-pid="t">Bad</h1><div class="wide" data-pid="wide">wide</div><img src="https://example.com/x.png" alt=""><script>fetch("https://example.com/").catch(()=>{});throw new Error("boom")</script></body></html>`;
 
@@ -87,12 +85,12 @@ describe("the design tool over HTTP", () => {
     const [t] = await runTools(c, sid, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", title: "Plans", html: GOOD })}`, 120_000);
     expect(t.status).toBe("done");
     expect(t.output).toStartWith(`Saved design "plans" v1 (`);
-    expect(t.output).toContain(CHROME ? "Check (phone 390x844, desktop 1280x800): pass." : "Check: skipped (no browser)");
-    expect(t.design).toEqual({ action: "save", design: "h-plans", name: "plans", version: 1, added: true, check: { status: CHROME ? "pass" : "skipped", errors: 0, blocked: 0, overflow: 0 } });
-    expect(t.images ?? 0).toBe(CHROME ? 2 : 0);
+    expect(t.output).toContain("Not checked: no piayn tab has this session open");
+    expect(t.design).toEqual({ action: "save", design: "h-plans", name: "plans", version: 1, added: true, check: { status: "skipped", errors: 0, blocked: 0, overflow: 0 } });
+    expect(t.images ?? 0).toBe(0); // (no screenshots since Stage 10.5h)
     expect(readFileSync(join(folderOf(sid), "html", "plans", "v1.html"), "utf8")).toBe(GOOD);
     const l = (await c.get(`/api/sessions/${sid}/design`)).j;
-    expect([l.designs[0].id, l.designs[0].title, l.designs[0].versions[0].origin, l.designs[0].versions[0].check?.status]).toEqual(["h-plans", "Plans", "pi", CHROME ? "pass" : "skipped"]);
+    expect([l.designs[0].id, l.designs[0].title, l.designs[0].versions[0].origin, l.designs[0].versions[0].check?.status]).toEqual(["h-plans", "Plans", "pi", "skipped"]);
     expect(existsSync(join(folderOf(sid), "work", "run"))).toBe(false); // (the run folder is emptied)
     // the design skill's references read at its mount (Stage 6.3h, moved from tests/host-launch.test.ts in Stage 7.8e)
     const [ref] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: "/run/piayn/design-skill/references/design-system.md" })}`);
@@ -102,35 +100,20 @@ describe("the design tool over HTTP", () => {
     expect((await call(other, { action: "check", name: "plans" })).output).toBe(NOT_OPENED);
   }, 200000);
 
-  test("the same page again is not saved again; check: a version again; htmlPath; a bad page fails with each item", async () => {
+  test("the same page again is not saved again; check: a version again; htmlPath; a bad page's outside addresses; no screenshot route (Stage 10.5h)", async () => {
     const same = await call(sid, { action: "save", name: "plans", html: GOOD });
     expect([same.status, same.output.split("\n")[0], same.design?.added]).toEqual(["done", `The page is the same as v1 of design "plans": not saved again.`, false]);
     const again = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["tablet"] });
     expect([again.status, again.output.split("\n")[0], again.design?.action]).toEqual(["done", `Design "plans" v1:`, "check"]);
-    if (CHROME) expect(again.output).toContain("Check (tablet 820x1180): pass.");
     const fromFile = await call2({ action: "save", name: "from-file", htmlPath: "pages/good.html" }); // (Chrome off: what is asserted is the file read)
     expect([fromFile.status, fromFile.design?.version]).toEqual(["done", 1]);
     expect(readFileSync(join(folderOf(sid2, HOME2), "html", "from-file", "v1.html"), "utf8")).toBe(GOOD);
     const bad = await call(sid, { action: "save", name: "plans", html: BAD });
     expect([bad.status, bad.design?.version, bad.design?.added]).toEqual(["done", 2, true]);
     expect(bad.output).toContain("Outside addresses: 1 blocked in the canvas (https://example.com/x.png).");
-    if (CHROME) {
-      expect(bad.design.check.status).toBe("fail");
-      expect(bad.output).toContain("Check (phone 390x844, desktop 1280x800): fail.");
-      expect(bad.output).toContain("wider than the screen: div[data-pid=\"wide\"]");
-      expect(bad.output).toContain("error: uncaught: Error: boom");
-      expect(bad.output).toContain("blocked: Connecting to 'https://example.com/'");
-      expect(bad.output).toContain('Next: fix what the check found and save again with name "plans".');
-      expect(bad.output).not.toContain(folderOf(sid)); // (the run folder's path is taken out)
-      // stored with the version: the result and the screenshots (GET routes)
-      const r = (await c.get(`/api/sessions/${sid}/design/h-plans/v/2/check`)).j;
-      expect([r.status, r.viewports.map((v: any) => v.size), r.viewports[0].overflow.length]).toEqual(["fail", ["390x844", "1280x800"], 1]);
-      const shot = await fetch(`${s.base}/api/sessions/${sid}/design/h-plans/v/2/check/390x844`);
-      const b = new Uint8Array(await shot.arrayBuffer());
-      expect([shot.status, shot.headers.get("content-type"), shot.headers.get("x-content-type-options"), b[1], b[2], b[3]]).toEqual([200, "image/png", "nosniff", 0x50, 0x4e, 0x47]);
-    }
     expect((await fetch(`${s.base}/api/sessions/${sid}/design/h-plans/v/9/check`)).status).toBe(404);
     expect((await fetch(`${s.base}/api/sessions/${sid}/design/h-plans/v/2/check/100x100`)).status).toBe(404);
+    expect((await fetch(`${s.base}/api/sessions/${sid}/design/h-plans/v/2/check/390x844`)).status).toBe(404);
   }, 300000);
 
   test("bad arguments: refused before anything is written", async () => {
@@ -185,36 +168,6 @@ describe("the design tool over HTTP", () => {
     expect((await c.post(`/api/sessions/${sid}/plan`, { on: false })).status).toBe(200);
   }, 120000);
 
-  test("the check against the design system (Stage 4.2c, D202): the colors a page shows that the system does not have", async () => {
-    // (the system of the step above: color.text #111111, dark #eeeeee)
-    const page = (bg: string) => `<!doctype html><html><head><meta charset="utf-8"><title>T</title><link rel="stylesheet" href="ds/tokens.css"><style>body{margin:0;font:16px sans-serif;color:var(--color-text);background:${bg}}.b{border:1px solid #ff0000}</style></head><body><h1 data-pid="t">Title</h1><p data-pid="p" class="b">Text</p></body></html>`;
-    const off = await call(sid, { action: "save", name: "themed-check", html: page("#ffffff"), viewports: ["phone"] });
-    const text = String(off.output);
-    if (!CHROME) { expect(text).toContain("Check: skipped"); return; }
-    expect(text).toContain("outside the design system: 2 colors");
-    expect(text).toContain("  not a system color: rgb(255, 255, 255) (1×, e.g. body background-color)");
-    expect(text).toContain('  not a system color: rgb(255, 0, 0) (1×, e.g. p[data-pid="p"] border-top-color)');
-    expect(off.design?.check?.status).toBe("pass"); // (a note, not a failure)
-    // a page whose colors are all the system's (here: only the text color, on a transparent ground)
-    const all = await call(sid, { action: "save", name: "themed-check", html: page("transparent").replace(".b{border:1px solid #ff0000}", ""), viewports: ["phone"] });
-    expect(String(all.output)).toContain("colors: all from the design system (1)");
-    // (Stage 4.6d, D215) the colors inside composites are the system's: a border's color, a gradient's stops (one through
-    // a reference); a gradient the page shows counts its stops
-    const tokensPath = join(P, ".pi", "design", "tokens.json"), kept = readFileSync(tokensPath, "utf8");
-    writeFileSync(tokensPath, JSON.stringify({ color: { $type: "color", text: { $value: "#111111" }, a: { $value: "#00ff00" } }, line: { thin: { $type: "border", $value: { width: "2px", color: "#0000ff" } } }, grad: { brand: { $type: "gradient", $value: [{ color: "{color.a}", position: 0 }, { color: "#ff00ff", position: 1 }] } } }));
-    try {
-      const comp = `<!doctype html><html><head><meta charset="utf-8"><title>T</title><link rel="stylesheet" href="ds/tokens.css"><style>body{margin:0;font:16px sans-serif;color:var(--color-text);background:transparent}.b{border:var(--line-thin)}.g{height:20px;background-image:var(--grad-brand)}.h{height:20px;background-image:linear-gradient(#ff0000, #ff00ff)}</style></head><body><p data-pid="p" class="b">Text</p><div data-pid="g" class="g"></div><div data-pid="h" class="h"></div></body></html>`;
-      const out = String((await call(sid, { action: "save", name: "composite-check", html: comp, viewports: ["phone"] })).output);
-      expect(out).toContain("outside the design system: 1 color");
-      expect(out).toContain('  not a system color: rgb(255, 0, 0) (1×, e.g. div[data-pid="h"] background-image)');
-      expect(out).not.toContain("rgb(0, 0, 255) ("); // (the border's color)
-      expect(out).not.toContain("rgb(255, 0, 255) ("); // (a stop of the system's gradient, shown in both)
-    } finally { writeFileSync(tokensPath, kept); }
-    // a page without the system: no such note
-    const plain = await call(sid, { action: "check", name: "plans", version: 1, viewports: ["phone"] });
-    expect(String(plain.output)).not.toContain("design system");
-  }, 120000);
-
   test("action scan (Stage 4.4a, D207): a draft from the project's stylesheets through the session's env, nothing written; plan mode allows it", async () => {
     // (the folder: pages/good.html with its <style>, the system of the steps above, and a stylesheet with a dark mode)
     mkdirSync(join(P, "src"), { recursive: true });
@@ -239,7 +192,7 @@ describe("the design tool over HTTP", () => {
 
   test("routes: POST <did>/check (off: 409), open {design} marks the session and answers the newest version", async () => {
     const r = await c.post(`/api/sessions/${sid}/design/h-plans/check`, { version: 1, viewports: ["phone"] });
-    expect([r.status, r.j.version, r.j.check.status]).toEqual([200, 1, CHROME ? "pass" : "skipped"]);
+    expect([r.status, r.j.version, r.j.check.status]).toEqual([200, 1, "skipped"]);
     expect((await c.post(`/api/sessions/${sid}/design/h-plans/check`, { version: 7 })).status).toBe(404);
     expect((await c.post(`/api/sessions/${sid}/design/h-plans/check`, { viewports: ["watch"] })).status).toBe(400);
     expect((await c.post(`/api/sessions/${sid}/design/a-plans/check`, {})).status).toBe(404); // (an Archify diagram: not this route)

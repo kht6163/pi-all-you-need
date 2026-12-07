@@ -320,7 +320,7 @@
     "archify.card.failed": "The {gate} check did not pass",
     "archify.card.notDone": "Not finished ({status})",
     "archify.card.gates": "Check stages",
-    "archify.card.noBrowser": "The browser check was skipped (no Chrome)",
+    "archify.card.noBrowser": "Geometry checks only (no browser check)",
     "archify.card.preview": "Preview", // SHORT
 
     // ---- aside

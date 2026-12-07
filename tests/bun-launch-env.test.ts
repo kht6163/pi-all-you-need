@@ -105,7 +105,8 @@ test("lint: every launch of this bun in src/ and bin/ loads no .env (NO_ENV_FILE
     for (const l of r.bad) bad.push(`${dir}/${f}:${l}`);
   }
   expect(bad).toEqual([]);
-  // (the lint sees them: the supervisor's server, the file helpers, design mode's check, Archify, the askpass; a new
+  // (the lint sees them: the supervisor's server, the file helpers, Archify, the askpass — design mode's check runs in a
+  // piayn tab since Stage 10.5h; a new
   // one is checked too)
-  expect(found).toEqual(expect.arrayContaining(["bin/piayn.ts", "src/design/check.ts", "src/features/archify.ts", "src/fs-pool.ts", "src/ssh/askpass.ts"]));
+  expect(found).toEqual(expect.arrayContaining(["bin/piayn.ts", "src/features/archify.ts", "src/fs-pool.ts", "src/ssh/askpass.ts"]));
 });

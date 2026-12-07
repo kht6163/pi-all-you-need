@@ -35,8 +35,14 @@
  * - POST /design/<h-did>/check {version?, viewports?} (1 KB; Stage 4.0e) -> {version, check}: the version (default the
  *   newest) checked again (src/design/check.ts) and stored with it; 409 design_off, 409 session_busy while the session
  *   works (Q4: the model may be saving), 404 for an Archify diagram (its gates are Archify's own).
- * - GET  /design/<did>/v/<n>/check -> its last check result (result.json, display-masked); /check/<w>x<h> -> that
- *   screenshot (a PNG by signature, nosniff, no-store); 404 when not checked.
+ * - GET  /design/<did>/v/<n>/check -> its last check result (result.json, display-masked); 404 when not checked. (No
+ *   screenshots since Stage 10.5h, D521.)
+ * - (Stage 10.5h, D521: the check runs in a piayn tab, src/design/check.ts) the state's design.check offers a check to
+ *   the session's open tabs; POST /design/checks/<id>/claim {tab} -> {token, did, n, viewports} (the first claim; 409
+ *   taken, 404 none); GET /design/<did>/v/<n>/check-page?size=<w>x<h>&t=<token> -> the claimed version's page with the
+ *   probe first (src/design/check-probe.ts), as a frame of this site only, under the canvas's headers
+ *   (DESIGN_PAGE_HEADERS "html": allow-scripts only, no network); 404 for any other token; POST
+ *   /design/checks/<id>/result {token, viewports} (256 KB) -> {ok} (403 another token, 400 not a result).
  * - GET  /design/<did>/comments -> {comments} (the design's, every version's); POST {version, target, text} (8 KB; target
  *   checked again: src/design/target.ts, 400 bad_target) -> {comment}; PATCH /comments/<id> {text?, resolved?, sent?:
  *   true} -> {comment}; DELETE /comments/<id> (Stage 4.0c). Writes 409 design_off while the switch is off; a comment of
@@ -65,7 +71,8 @@ import { lstatSync } from "node:fs";
 import { basename, join } from "node:path";
 import { markDesignOpened, onSessionDeleted, SessionGone, sessionOccupied, sessionWorking, withSessionLock } from "../agent.ts";
 import { ARCHIFY_TYPES, candidateFile, gateWords, runFinalize, writeCandidate, type ArchifyToolDeps } from "../archify-tool.ts";
-import type { DesignChecker } from "../design/check.ts";
+import { RESULT_BYTES, type DesignChecker } from "../design/check.ts";
+import { withCheckProbe } from "../design/check-probe.ts";
 import { DESIGN_PAGE_HEADERS, withInspector } from "../design/inspector.ts";
 import { DESIGN_EXTENSION, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, parseDesignId, type Viewport } from "../design/limits.ts";
 import { applyLabelEdits, LABEL_MAX, type LabelEdit } from "../design/archify-edit.ts";
@@ -78,19 +85,19 @@ import { applySystemEdits, applySystemOps, hasToken, memoryFs, newErrors, readSy
 import { checkTarget } from "../design/target.ts";
 import { containsKnownSecret, containsKnownSecretDeep, maskAll, maskClip, maskDeep } from "../mask.ts";
 import { pathsOf } from "../path-flavor.ts";
-import { b64Bytes, sniffImage } from "../upload.ts";
+import { b64Bytes } from "../upload.ts";
 import { htmlFileText, ViewError, type ViewTarget } from "../view.ts";
 import type { ArchifyJail } from "./archify.ts";
-import { LINUX_ONLY, registerExtension, type ExtensionSettings } from "./extensions.ts";
+import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
 import type { RegisterStateFn } from "./state.ts";
 import { isJsonObject, objectRequired, refusalBody } from "../refusal.ts";
 import { NUM_ID } from "../ids.ts";
 
-registerExtension(DESIGN_EXTENSION, { order: 51, default: false, platforms: LINUX_ONLY });
+registerExtension(DESIGN_EXTENSION, { order: 51, default: false });
 
-/** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, check/<w>x<h>, <did>/check). */
-export const DESIGN_SUB = /^(?:open|system(?:\/resync)?|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check(?:\/(?:390x844|820x1180|1280x800))?)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
+/** The trailing segments the design verb takes (Stage 4.0a; 4.0e: check, <did>/check; 10.5h: check-page, checks/<id>/claim | result). */
+export const DESIGN_SUB = /^(?:open|system(?:\/resync)?|checks\/[0-9a-f]{32}\/(?:claim|result)|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/v\/[1-9]\d{0,5}\/(?:page|source|check|check-page)|h-[a-z0-9][a-z0-9._-]{0,99}\/check|[ha]-[a-z0-9][a-z0-9._-]{0,99}\/(?:comments(?:\/[1-9]\d{0,8})?|restore|edit))$/;
 
 export type DesignRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; codedError: CodedError;
@@ -103,7 +110,7 @@ export type DesignRouteDeps = {
   /** The session's Archify folder on the server (src/features/archify.ts folderOf). */
   archifyFolder: (cid: string) => string;
   /** An HTML design's self-check (Stage 4.0e, src/design/check.ts). Absent (tests): POST <did>/check is 404. */
-  checker?: Pick<DesignChecker, "check">;
+  checker?: Pick<DesignChecker, "check" | "offered" | "claim" | "claimedPage" | "result">;
   /** The session's Archify folder and its finalize (src/features/archify.ts jail): an Archify version's restore finalizes there (Stage 4.0d). */
   archifyJail?: (cid: string) => Promise<ArchifyJail | undefined>;
 };
@@ -303,7 +310,9 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
   };
 
   // {design: {count, rev}} once the session has (had) a design (see the head of this file)
-  deps.registerState("design", { order: 61, hub: true, load: async (conv) => { const s = await store.summary(String(conv.id)); return s.count || s.rev ? { design: s } : {}; } });
+  // (Stage 10.5h, D521) and the check on offer to the session's tabs, {check: {id, did, n, viewports, round}}
+  // (src/design/check.ts: this load, called for an open stream, is how it knows a tab is there — first, before any await)
+  deps.registerState("design", { order: 61, hub: true, load: async (conv) => { const check = deps.checker?.offered(String(conv.id)); const s = await store.summary(String(conv.id)); return s.count || s.rev ? { design: { ...s, ...(check ? { check } : {}) } } : {}; } });
   // (Stage 9.5g1) once the deleted session is finished, not while it is in the trash (a restore wants its designs)
   onSessionDeleted(async (cid) => { try { await store.removeSession(cid); } catch (e: any) { log(`design folder of session ${cid}: ${maskAll(String(e?.message ?? e))}`); } }, { final: true });
   store.sweep();
@@ -414,7 +423,7 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
     } finally { refinalizing.delete(cid); }
   };
 
-  sessionRoute("design", { sub: DESIGN_SUB }, async ({ req, smallJson, conv, id, sub, gone }) => {
+  sessionRoute("design", { sub: DESIGN_SUB }, async ({ req, url, smallJson, conv, id, sub, gone }) => {
     const cid = String(Number(conv.id));
     try {
       if (sub === undefined) {
@@ -575,6 +584,26 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         if ("conflict" in r) return json(409, { error: "the diagram changed under these edits", code: "edit_conflict", params: { ids: r.conflict } });
         return await refinalize(cid, v, r.text, "edit", body.version);
       }
+      // checks/<id>/claim | result (Stage 10.5h, D521): a tab takes the check on offer and gives its measurements
+      const ck = /^checks\/([0-9a-f]{32})\/(claim|result)$/.exec(sub);
+      if (ck) {
+        if (req.method !== "POST") return;
+        if (!deps.checker) return json(404, { error: "no such check", code: "no_such_check" });
+        const { body, error } = await smallJson(ck[2] === "claim" ? 1024 : RESULT_BYTES);
+        if (error) return error;
+        if (!isJsonObject(body)) return json(400, objectRequired("bad_check"));
+        if (ck[2] === "claim") {
+          const r = deps.checker.claim(cid, ck[1], body.tab);
+          if (r.status === 404) return json(404, { error: "no such check", code: "no_such_check" });
+          if (r.status === 409) return json(409, { error: "another tab took this check", code: "check_taken" });
+          return json(200, { token: r.token, did: r.did, n: r.n, viewports: r.viewports });
+        }
+        const r = deps.checker.result(cid, ck[1], body);
+        if (r.status === 404) return json(404, { error: "no such check", code: "no_such_check" });
+        if (r.status === 403) return json(403, { error: "not this check's token", code: "bad_check_token" });
+        if (r.status === 400) return json(400, { error: r.error, code: "bad_check" });
+        return json(200, { ok: true });
+      }
       // <did>/check {version?, viewports?} (Stage 4.0e): an HTML design's version checked again (a person's Check again)
       if (/^h-[^/]+\/check$/.test(sub)) {
         if (req.method !== "POST") return;
@@ -597,30 +626,28 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
       }
       // <did>/v/<n>/page | source | check | check/<w>x<h>
       if (req.method !== "GET") return;
-      const [did, , nStr, what, shot] = sub.split("/");
+      const [did, , nStr, what] = sub.split("/");
       const parsed = parseDesignId(did);
       if (!parsed) return json(404, { error: "no such design", code: "no_such_design" });
-      if (what === "page") {
+      if (what === "page" || what === "check-page") {
         if (req.headers.get("sec-fetch-dest") !== "iframe") return json(400, { error: "a design page opens only in the canvas", code: "not_a_frame" });
         const sfs = req.headers.get("sec-fetch-site");
         if (sfs !== null && sfs !== "same-origin") return json(403, { error: "cross-site design request" });
       }
       if (what === "check") {
-        // a version's last check (Stage 4.0e): result.json, or one screenshot (a PNG by its signature)
-        if (!shot) {
-          const r = await store.readCheck(cid, did!, Number(nStr));
-          return r ? json(200, maskDeep(r)) : json(404, { error: "this version has not been checked", code: "no_such_design" });
-        }
-        const b = await store.readShot(cid, did!, Number(nStr), `${shot}.png`);
-        if (!b || sniffImage(b) !== "image/png") return json(404, { error: "no such screenshot", code: "no_such_design" });
-        return new Response(b, { status: 200, headers: { "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "private, no-store", "cross-origin-resource-policy": "same-origin", "content-security-policy": "default-src 'none'" } });
+        // a version's last check (Stage 4.0e): result.json
+        const r = await store.readCheck(cid, did!, Number(nStr));
+        return r ? json(200, maskDeep(r)) : json(404, { error: "this version has not been checked", code: "no_such_design" });
       }
+      // (Stage 10.5h) only the page of the check a tab claimed, for its token
+      const token = what === "check-page" ? url.searchParams.get("t") : null;
+      if (what === "check-page" && (did!.startsWith("a-") || !deps.checker?.claimedPage(cid, did!, Number(nStr), token))) return json(404, { error: "no such check", code: "no_such_check" });
       const v = await store.readVersion(cid, did!, Number(nStr));
       if (!v) return json(404, { error: "no such design version", code: "no_such_design" });
-      if (what === "page") {
+      if (what === "page" || what === "check-page") {
         // (refused at save; a secret registered since then keeps the page from being served as it is)
         if (containsKnownSecret(v.html)) return json(422, { error: "the page holds a known secret", code: "secret_in_file" });
-        return new Response(withInspector(v.html), { status: 200, headers: DESIGN_PAGE_HEADERS(v.design.source) });
+        return new Response(what === "page" ? withInspector(v.html) : withCheckProbe(v.html, token!), { status: 200, headers: DESIGN_PAGE_HEADERS(v.design.source) });
       }
       return json(200, {
         text: maskAll(v.html), lang: "html",

@@ -2,8 +2,8 @@
 // the outcome line, the gate marks and Preview, which opens the delivered diagram in the file viewer's sandboxed preview.
 // The stub model calls the tool with a real candidate (the vendored example); the tool writes it into the new session's
 // Archify folder on the server (Stage 3.9m), in the user's /skill:archify message (Stage 3.9h, D170: the tool runs only
-// then). Runs on the main server (ctx.srv, Stage 5.4e): it has the host's Chrome, so the finalize passes with its
-// browser check (the fragment server has none, design-archify.ts).
+// then). Runs on the main server (ctx.srv, Stage 5.4e). (Stage 10.5h, D521) Never a browser check: the finalize delivers
+// with the geometry gates, its status "skipped", and the card says it is ready.
 import { expect } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

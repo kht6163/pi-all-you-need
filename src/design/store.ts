@@ -279,6 +279,8 @@ export function designStore(deps: DesignStoreDeps) {
         return { design: d, version, added: true };
       });
     },
+    /** (Stage 10.5h) The session's state loaded again for its open streams (src/design/check.ts: a check offered or ended). */
+    touch(cid: string): void { if (cidOk(cid)) changed(cid); },
     /** A version's page (and an Archify version's candidate); undefined when it is not there. */
     async readVersion(cid: string, id: string, n: number): Promise<VersionRead | undefined> {
       if (!cidOk(cid) || !Number.isSafeInteger(n)) return undefined;

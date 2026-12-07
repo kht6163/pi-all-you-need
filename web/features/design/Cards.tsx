@@ -24,7 +24,8 @@ export function ArchifyCard({ host, item }: { host: HTMLElement; item: ArcItem }
   const t = useT();
   const on = useStore(dz, (s) => s.on);
   const a = item.archify!;
-  const ok = a.status === "pass";
+  // (Stage 10.5h, D521) no browser on the server: delivered with every other gate passed and the browser gate skipped is done
+  const ok = a.status === "pass" || (a.status === "skipped" && !!a.artifact && ["validate", "deliver", "check"].every((g) => a.gates[g] === "pass"));
   useLayoutEffect(() => { host.dataset.state = ok ? "pass" : "fail"; });
   const failed = ARC_GATES.find((g) => a.gates[g] && a.gates[g] !== "pass" && a.gates[g] !== "skipped");
   const name: string = a.artifact ? designArchifyName(a.artifact) : "";

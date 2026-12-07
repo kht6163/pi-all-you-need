@@ -115,7 +115,10 @@ export async function runFinalize(jail: ArchifyJail, o: { type: string; name: st
   const status = word(receipt.status) ?? (receipt.ok ? "pass" : "fail");
   const gates = receipt.gates && typeof receipt.gates === "object" ? receipt.gates : {};
   const artifact = typeof receipt.artifact?.path === "string" ? receipt.artifact.path : undefined;
-  return { r, receipt, status, gates, ...(artifact ? { artifact } : {}), passed: status === "pass" && r.code === 0 };
+  // (Stage 10.5h, D521) no browser on the server: a finalize whose every other gate passed and whose browser gate was
+  // skipped is delivered (status "skipped") — a pass, not a repair request (the geometry checks are the gate now)
+  const geometryOnly = status === "skipped" && !!artifact && ["validate", "deliver", "check"].every((g) => word(gates[g]) === "pass") && word(gates["browser-check"]) === "skipped";
+  return { r, receipt, status, gates, ...(artifact ? { artifact } : {}), passed: (status === "pass" && r.code === 0) || geometryOnly };
 }
 /**
  * (Stage 6.2j, D345) A finalize's output for its failure message: the last `max` characters of stdout, a line break and

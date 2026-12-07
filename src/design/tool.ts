@@ -2,9 +2,10 @@
 //  - save: the page (`html`, or `htmlPath`: a file of the session's project read through its env, as the archify tool's
 //    candidatePath) becomes the next version of the HTML design `name` (src/design/store.ts, $PIAYN_HOME/data/design/
 //    <session>/, on the server), then the version is checked right away (src/design/check.ts: phone and desktop by
-//    default) and the answer carries the check (errors, blocked requests, overflow, data-pid and contrast notes, the
-//    outside addresses the canvas blocks) and the screenshots as images, so the model fixes what it found and saves
-//    again under the same name. The same page as the newest version is not saved again (replay-safe).
+//    default, in a piayn tab that has the session open, Stage 10.5h) and the answer carries the check as text (errors,
+//    blocked requests, overflow, data-pid and contrast notes, the outside addresses the canvas blocks; no screenshots
+//    since Stage 10.5h, D521), so the model fixes what it found and saves again under the same name. No tab open: not
+//    checked, said neutrally (nothing to fix: the user sees the page when they open the canvas). The same page as the newest version is not saved again (replay-safe).
 //  - check: an already saved version checked again (the newest one by default).
 //  - system (Stage 4.2b, D200): the project's design system (src/design/system.ts: .pi/design/ of the session's folder,
 //    read through its env) checked and summed up. A saved page that links ds/tokens.css gets the system's compiled CSS
@@ -29,7 +30,7 @@ import { Type } from "../schema.ts";
 import { defineTool } from "@earendil-works/pi-durable";
 import { errLine, maskClip, maskExec } from "../mask.ts";
 import { registerReadOnlyCheck } from "../plan.ts";
-import type { CheckRun, DesignChecker } from "./check.ts";
+import { NO_TAB, type CheckRun, type DesignChecker } from "./check.ts";
 import { scanHtml } from "./ids.ts";
 import { DEFAULT_VIEWPORTS, DESIGN_VERSION_BYTES, designId, designNameOk, isViewport, VIEWPORTS, type Viewport } from "./limits.ts";
 import { DesignError, type DesignStore } from "./store.ts";
@@ -42,15 +43,13 @@ export const DESIGN_TOOL = "design";
 const b64Bytes = (v: any) => (v && typeof v.__b64 === "string" ? new Uint8Array(Buffer.from(v.__b64, "base64")) : v instanceof Uint8Array ? v : undefined);
 // plan mode / a read-only session: a check changes nothing of the project (a save is blocked as any write)
 registerReadOnlyCheck((tool, _meta, args) => tool === DESIGN_TOOL && (args?.action === "check" || args?.action === "system" || args?.action === "scan" || args?.action === "resync"));
-/** Bytes of one screenshot the answer carries as an image (a bigger one is only stored). */
-const IMAGE_MAX = 4 * 1024 * 1024;
 
 const GUIDE = [
-  "Saves an HTML design to the design canvas beside the chat (design mode) and checks it in a real browser.",
+  "Saves an HTML design to the design canvas beside the chat (design mode) and checks it in the user's browser.",
   "action save: one self-contained HTML file (html, or htmlPath for a project file) becomes the next version of the design",
   "`name` (the same name again: the same design's next version); it is rendered right away at phone (390 px) and desktop",
   "(1280 px) sizes and the answer lists console errors, blocked requests, anything wider than the screen and other notes,",
-  "with screenshots: fix what it found and save again with the same name. action check: check a saved version again.",
+  "fix what it found and save again with the same name. action check: check a saved version again.",
   "action system: the project's design system (.pi/design/tokens.json, W3C design tokens) checked, with its CSS variables;",
   "a page that links ds/tokens.css gets that CSS when saved. action scan: a draft of that system from the project's",
   "stylesheets and Figma .fig files (nothing is written). action resync: that scan compared with the existing system (what",
@@ -92,6 +91,8 @@ const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? o
 /** The check's lines of the answer. */
 export function checkText(run: CheckRun["result"]): string {
   const sizes = run.viewports.map((v) => sizeName(v.size).trim()).join(", ");
+  // (Stage 10.5h) no tab: nothing is wrong and nothing is to be fixed — the canvas draws the page whenever it is opened
+  if (run.status === "skipped" && run.reason === NO_TAB) return "Not checked: no piayn tab has this session open; the user sees the design when they open the canvas.";
   if (run.status === "skipped") return `Check: skipped (${run.reason ?? "no browser"}). The page was not rendered; read it over for errors yourself.`;
   const lines = [`Check (${sizes}): ${run.status}.`];
   for (const v of run.viewports) {
@@ -255,7 +256,7 @@ export function createDesignTool(deps: DesignToolDeps) {
         head = `Design "${name}" v${version}:`;
       }
       const read = await deps.store.readVersion(cid, did, version!);
-      const run = await deps.checker.check(cid, did, version!, viewports, signal).catch((e: any) => ({ result: { status: "skipped" as const, reason: errLine(e, 200, { exec: true }), viewports: [] }, shots: [] }));
+      const run: CheckRun | undefined = await deps.checker.check(cid, did, version!, viewports, signal).catch((e: any) => ({ result: { status: "skipped" as const, reason: errLine(e, 200, { exec: true }), viewports: [] } }));
       if (!run) return fail(`Not run: version ${version} of design "${name}" is not there any more.`);
       const result = run.result;
       const ext = read ? scanHtml(read.html).external : { count: 0, first: [] };
@@ -264,9 +265,8 @@ export function createDesignTool(deps: DesignToolDeps) {
       parts.push(result.status === "fail" ? `Next: fix what the check found and save again with name "${name}".`
         : "The card shows the user the design with Open in Design; say briefly what you made.");
       const sum = (k: "errors" | "blocked" | "overflow") => result.viewports.reduce((s, v) => s + v[k].length, 0);
-      const images = run.shots.filter((s) => s.bytes.length <= IMAGE_MAX).map((s) => ({ type: "image" as const, data: Buffer.from(s.bytes).toString("base64"), mimeType: "image/png" }));
       const details = { design: { action, design: did, name, version, ...(added !== undefined ? { added } : {}), check: { status: result.status, errors: sum("errors"), blocked: sum("blocked"), overflow: sum("overflow") } } };
-      return { output: [{ type: "text" as const, text: maskExec(parts.join("\n")) }, ...images], details };
+      return { output: [{ type: "text" as const, text: maskExec(parts.join("\n")) }], details };
     },
   });
 }

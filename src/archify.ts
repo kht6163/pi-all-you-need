@@ -17,23 +17,23 @@
 // The switch only decides whether sessions are offered the skill. Switch: archify, order 48, on by default.
 //
 // The archify tool's own finalize (Stage 6.3g, D349: src/features/archify.ts) runs on the host instead, through
-// src/host-launch.ts with archifyRunEnv: the package from its host folder, a HOME and TMPDIR of its own, Chrome through
-// src/host-chrome.ts's wrapper (no network; its own sandbox when it starts here).
+// src/host-launch.ts with archifyRunEnv: the package from its host folder, a HOME and TMPDIR of its own, and no browser
+// (Stage 10.5h, D521: its geometry checks only; the browser gate is skipped).
 import { existsSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { LINUX_ONLY, registerExtension } from "./features/extensions.ts";
+import { registerExtension } from "./features/extensions.ts";
 import type { BuiltinSkill } from "./prompts.ts";
 
 export const ARCHIFY_ID = "archify";
-registerExtension(ARCHIFY_ID, { order: 48, default: true, platforms: LINUX_ONLY });
+registerExtension(ARCHIFY_ID, { order: 48, default: true });
 
 /** Where the skill names the package (the file tools read it there from the host copy: src/confined-env.ts builtinPath). */
 export const ARCHIFY_MOUNT = "/run/piayn/archify";
 /** The package on the host (PIAYN_ARCHIFY_DIR: another copy, tests). */
 export const archifyDir = (): string => resolve(process.env.PIAYN_ARCHIFY_DIR ?? join(import.meta.dir, "..", "vendor", "archify"));
 /**
- * The host's Chrome (the checks run it through src/host-chrome.ts's wrapper); PIAYN_ARCHIFY_CHROME: another folder ("" for none). Design
- * mode's self-check (Stage 4.0e, src/design/check.ts) uses the same one.
+ * The host's Chrome; PIAYN_ARCHIFY_CHROME: another folder ("" for none). (Stage 10.5h, D521) Only src/host-chrome.ts
+ * reads it, and nothing runs that any more: Stage 10.5h c2 removes both.
  */
 export const chromeDir = (): string | undefined => {
   const d = process.env.PIAYN_ARCHIFY_CHROME ?? "/opt/google/chrome";
@@ -53,19 +53,18 @@ export function archifySkills(isEnabled: (id: string) => boolean): BuiltinSkill[
 /**
  * The whole environment of the server's own Archify run (Stage 6.3g, D349: the archify tool's finalize on the host,
  * src/features/archify.ts): the project commands' tool environment with `home` as HOME and `tmp` as TMPDIR, the update
- * check off, and ARCHIFY_CHROME the wrapper (src/host-chrome.ts) or "" when there is no browser (Archify would look for
- * one of its own otherwise: then the check is skipped); ARCHIFY_CHROME_NO_SANDBOX only when Chrome's own sandbox did
- * not start here. ARCHIFY_GIT_ENV for the git Archify runs in a --repo-root repository (explainer/sources.mjs sets
+ * check off, and ARCHIFY_CHROME always "" (Stage 10.5h, D521, a security pin: with it unset Archify's findChrome would
+ * look for a Chrome of its own — /opt/google/chrome, /Applications/Google Chrome.app — and start it with the host's
+ * network; "" skips its browser gate, the geometry checks stay). ARCHIFY_GIT_ENV for the git Archify runs in a --repo-root repository (explainer/sources.mjs sets
  * none of its own): the repository's config is the agent's to write, and in the sandbox that git had no network.
  * (Stage 7.9h, D413) BUN_RUNTIME_TRANSPILER_CACHE_PATH `cache`, the server's one shared folder (absolute;
  * home.ts prepareTranspilerCache), so that a session's first finalize does not transpile Archify again in a new HOME.
  */
-export function archifyRunEnv(home: string, tmp: string, chrome: { path: string; sandbox: boolean } | undefined, cache: string): Record<string, string> {
+export function archifyRunEnv(home: string, tmp: string, cache: string): Record<string, string> {
   return {
     PATH: "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", HOME: home, LANG: "C.UTF-8", TERM: "dumb", TZ: process.env.TZ ?? "Asia/Seoul", TMPDIR: tmp,
     BUN_RUNTIME_TRANSPILER_CACHE_PATH: cache,
-    ARCHIFY_UPDATE_CHECK_DISABLED: "1", ARCHIFY_CHROME: chrome?.path ?? "",
-    ...(chrome && !chrome.sandbox ? { ARCHIFY_CHROME_NO_SANDBOX: "1" } : {}),
+    ARCHIFY_UPDATE_CHECK_DISABLED: "1", ARCHIFY_CHROME: "",
     ...ARCHIFY_GIT_ENV,
   };
 }

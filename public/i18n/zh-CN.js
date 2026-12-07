@@ -321,7 +321,7 @@
     "archify.card.failed": "{gate} 检查未通过",
     "archify.card.notDone": "未完成 ({status})",
     "archify.card.gates": "检查阶段",
-    "archify.card.noBrowser": "已跳过浏览器检查(没有 Chrome)",
+    "archify.card.noBrowser": "仅几何检查(无浏览器检查)",
     "archify.card.preview": "预览", // SHORT
 
     // ---- aside

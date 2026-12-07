@@ -320,7 +320,7 @@
     "archify.card.failed": "{gate} チェックを通りませんでした",
     "archify.card.notDone": "完了していません ({status})",
     "archify.card.gates": "チェックの段階",
-    "archify.card.noBrowser": "ブラウザーチェックは省略しました (Chrome なし)",
+    "archify.card.noBrowser": "図形チェックのみ (ブラウザーチェックなし)",
     "archify.card.preview": "プレビュー", // SHORT
 
     // ---- aside
