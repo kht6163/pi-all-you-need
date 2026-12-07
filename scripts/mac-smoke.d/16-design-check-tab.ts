@@ -62,11 +62,8 @@ export default {
         const r = await save(`warm-${++i}`, PAGE, i === 1);
         return r.c.status === "pass" ? r : r.c.status === "skipped" ? undefined : (() => { throw new Fail(`a plain page's check: ${JSON.stringify(r.c).slice(0, 300)}`); })();
       }, 60_000, 500);
-      // (a Linux full run once had the wide page's first check pass with no overflow, not seen again in 8 runs of the
-      // step: the second save is judged then, and the note says so — .wt/notes/10.5/MS.md "3차 끝난 뒤")
-      let bad = await save("wide", WIDE);
-      const firstWide = bad.c.status;
-      if (firstWide === "pass") { bad = await save("wide2", WIDE); }
+      // (the first check judged: until Stage 10.5o a check while the tab was busy measured the frame at 0×0 and passed)
+      const bad = await save("wide", WIDE);
       must(bad.c.status === "fail", `the wide page: ${JSON.stringify(bad.c).slice(0, 300)}`);
       const over = JSON.stringify(bad.c.viewports?.[0]?.overflow ?? []);
       must(over.includes('div[data-pid=\\"wide\\"]'), `the overflow without the element by name: ${over.slice(0, 200)}`);
@@ -80,7 +77,7 @@ export default {
       must(gone.c.status === "skipped" && gone.c.reason === "no_tab", `no tab: ${JSON.stringify(gone.c).slice(0, 300)}`);
       must(/no piayn tab/i.test(toolOut(gone.t)) && !/\b(fix|repair)\b/i.test(toolOut(gone.t)), `the tool's words: ${toolOut(gone.t).slice(0, 200)}`);
       must(ms < 10_000, `the save without a tab took ${ms} ms`);
-      return `warm-up saves ${i} (${warm.c.status}); wide ${firstWide === "pass" ? "FIRST CHECK PASSED, again " : ""}fail, fixed pass; no tab skipped in ${ms} ms`;
+      return `warm-up saves ${i} (${warm.c.status}); wide fail, fixed pass; no tab skipped in ${ms} ms`;
     } finally { await tab.close(); }
   },
 } satisfies Step;

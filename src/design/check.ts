@@ -15,7 +15,8 @@
 //     viewport (page(): only the claimed check's page, with src/design/check-probe.ts's probe first, under the canvas's
 //     headers) and posts {token, viewports} to …/checks/<id>/result: readTabResult keeps only known fields, every
 //     string cut and masked, the sizes asked for, and gives its own verdict (pass: no console error or uncaught
-//     exception, no blocked request, nothing wider than the viewport, every viewport there). The result is stored with
+//     exception, no blocked request, nothing wider than the viewport, every viewport there; Stage 10.5o: a viewport the
+//     tab did not measure at the asked width — its `width` — is no verdict at all: skipped, never pass). The result is stored with
 //     the version (store.saveCheck; no screenshots since Stage 10.5h: the user sees the page in the canvas).
 //  4. The whole check ends by deadlineMs (45 s: skipped "no piayn tab answered") or with the caller's abort ("stopped").
 // One check at a time per session.
@@ -36,7 +37,8 @@ const MAX_HEIGHT = 4000;
 export const RESULT_BYTES = 256 * 1024;
 
 export type ViewportCheck = {
-  size: string; errors: string[]; blocked: string[]; overflow: string[];
+  /** (Stage 10.5o) the width the tab measured at (the size's own, or the check is no pass). */
+  size: string; width?: number; errors: string[]; blocked: string[]; overflow: string[];
   pids: number; duplicatePids: string[]; lowContrast: number; height?: number;
   /** (Stage 4.2c, D202) a page carrying the project's design system: its colors, and the colors shown outside them. */
   system?: { colors: number; offColors: number; first: string[] };
@@ -59,27 +61,32 @@ export function readTabResult(body: unknown, sizes: readonly string[]): CheckRes
   const vs = (body as any)?.viewports;
   if (!Array.isArray(vs) || vs.length > sizes.length) return "viewports are the sizes asked for";
   const out: ViewportCheck[] = [];
+  let wrong = "";
   for (const v of vs) {
     if (!v || typeof v !== "object" || Array.isArray(v)) return "a viewport is an object";
     if (!sizes.includes(v.size) || out.some((o) => o.size === v.size)) return "a viewport's size is one asked for, once";
     const errors = strings(v.errors, 20), blocked = strings(v.blocked, 20), overflow = strings(v.overflow, 5), duplicatePids = strings(v.duplicatePids, 20);
     if (!errors || !blocked || !overflow || !duplicatePids) return "errors, blocked, overflow and duplicatePids are lists of texts";
-    if (!isCount(v.pids) || !isCount(v.lowContrast) || (v.height !== undefined && !isCount(v.height))) return "pids, lowContrast and height are counts";
+    if (!isCount(v.pids) || !isCount(v.lowContrast) || (v.height !== undefined && !isCount(v.height)) || (v.width !== undefined && !isCount(v.width))) return "pids, lowContrast, height and width are counts";
     let system: ViewportCheck["system"];
     if (v.system !== undefined && v.system !== null) {
       const first = strings(v.system?.first, 5);
       if (typeof v.system !== "object" || !isCount(v.system.colors) || !isCount(v.system.offColors) || !first) return "system is {colors, offColors, first}";
       system = { colors: v.system.colors, offColors: v.system.offColors, first };
     }
-    const [, h] = String(v.size).split("x").map(Number);
+    const [w, h] = String(v.size).split("x").map(Number);
+    // (Stage 10.5o) measured in a frame of another width (0 while the tab's renderer had not sized it): its overflow
+    // says nothing and is not kept (an error or a blocked load is one at any width); a tab of before 10.5o sends no width
+    const sized = v.width === w;
+    if (!sized && !wrong) wrong = `the tab measured ${v.size} at ${v.width === undefined ? "an unknown width" : `${v.width} px wide`}`;
     out.push({
-      size: v.size, errors, blocked, overflow, pids: v.pids, duplicatePids, lowContrast: v.lowContrast,
+      size: v.size, ...(v.width !== undefined ? { width: v.width } : {}), errors, blocked, overflow: sized ? overflow : [], pids: v.pids, duplicatePids, lowContrast: v.lowContrast,
       ...(v.height ? { height: Math.min(MAX_HEIGHT, Math.max(h!, v.height)) } : {}), ...(system ? { system } : {}),
     });
   }
   out.sort((a, b) => sizes.indexOf(a.size) - sizes.indexOf(b.size));
   const bad = out.length < sizes.length || out.some((v) => v.errors.length || v.blocked.length || v.overflow.length);
-  return { status: bad ? "fail" : "pass", viewports: out };
+  return bad ? { status: "fail", viewports: out } : wrong ? { status: "skipped", reason: wrong, viewports: out } : { status: "pass", viewports: out };
 }
 
 type Pending = {
@@ -202,10 +209,14 @@ export function designChecker(deps: DesignCheckerDeps) {
       };
       return { status: 200, token, did: p.did, n: p.n, viewports: p.sizes };
     },
-    /** The claimed check's page for `token` (src/features/design.ts check-page); undefined for any other. */
-    claimedPage(cid: string, did: string, n: number, token: unknown): boolean {
+    /**
+     * The claimed check's page for `token` at one of its sizes (src/features/design.ts check-page): the width the probe
+     * waits for; undefined for any other.
+     */
+    claimedPage(cid: string, did: string, n: number, token: unknown, size: unknown): number | undefined {
       const p = bySession.get(String(Number(cid)));
-      return !!p && p.did === did && p.n === n && sameToken(p, token);
+      if (!p || p.did !== did || p.n !== n || typeof size !== "string" || !p.sizes.includes(size) || !sameToken(p, token)) return undefined;
+      return Number(size.split("x")[0]);
     },
     /** A tab's result: 200 stored, 404 no such check, 403 not the claim's token, 400 not a result (with why). */
     result(cid: string, id: unknown, body: unknown): { status: 200 | 403 | 404 } | { status: 400; error: string } {

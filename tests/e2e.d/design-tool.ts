@@ -89,4 +89,28 @@ export default [
       }
     },
   },
+  {
+    // (Stage 10.5o) the measuring frame is out of process (an opaque origin): its size comes from this tab's renderer, and
+    // while this tab's main thread is busy (a tab just loaded) the page loads, waits its 300 ms and is measured at 0×0 —
+    // scrollWidth 0 too, so a page 900 px wide passed with no overflow (the Mac smoke's step 16, its first check). The
+    // probe now waits for the asked width and says the width it measured at; the server takes no other.
+    name: "design-tool (Stage 10.5o): a check measured while the tab is busy still sees the page at the asked width",
+    timeout: 90000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx, ctx.srv);
+      expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
+      // the tab's main thread busy for 1.5 s right after it puts the frame in (once)
+      await page.eval(`(() => { const o = new MutationObserver(() => { if (!document.querySelector("iframe.dsn-check-frame")) return; o.disconnect(); const t = Date.now(); while (Date.now() - t < 1500); }); o.observe(document.body, { childList: true }); })()`);
+      try {
+        await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "busy", html: BAD.replace(/<img[^>]*>|<script>.*?<\/script>/g, ""), viewports: ["phone"] })}`);
+        await page.until(`${card}.length === 1 && ["pass", "fail", "skipped"].includes(${card}[0].dataset.state)`, "the design card, checked", 60000);
+        const r = await page.eval(`fetch("/api/sessions/${sid}/design/h-busy/v/1/check").then((r) => r.json())`) as any;
+        expect([r.status, r.viewports[0]?.overflow]).toEqual(["fail", [expect.stringMatching(/^div\[data-pid="wide"\] \(right edge 9\d\d px\)$/)]]);
+        expect(page.errors).toEqual([]);
+      } finally {
+        expect(await postFromPage(page, "/api/extensions", { id: "design", on: false })).toBe(200);
+      }
+    },
+  },
 ] satisfies E2EStep[];

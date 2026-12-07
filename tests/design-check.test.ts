@@ -21,7 +21,7 @@ cleanEnv();
 const tmp = tmpHome("piayn-design-check-");
 const SECRET = "design-check-stub-secret-0123456789abcdef";
 const SIZES = ["390x844", "1280x800"];
-const vp = (size: string, more: Record<string, unknown> = {}) => ({ size, errors: [], blocked: [], overflow: [], pids: 1, duplicatePids: [], lowContrast: 0, ...more });
+const vp = (size: string, more: Record<string, unknown> = {}) => ({ size, width: Number(size.split("x")[0]), errors: [], blocked: [], overflow: [], pids: 1, duplicatePids: [], lowContrast: 0, ...more });
 
 /** A checker over a fake store: `seen` marks the offer as loaded by an open stream (the state contributor's call). */
 function fakeChecker(o: { seen?: boolean; leaseMs?: number; deadlineMs?: number } = {}) {
@@ -62,7 +62,9 @@ describe("the checker (src/design/check.ts)", () => {
     const c = ch.claim("7", again.id, "tab-b");
     expect(c.status).toBe(200);
     expect(ch.result("7", off.id, { token: (a as any).token, viewports: [vp("390x844"), vp("1280x800")] }).status).toBe(403);
-    expect([ch.claimedPage("7", "h-a", 2, (c as any).token), ch.claimedPage("7", "h-a", 1, (c as any).token), ch.claimedPage("7", "h-a", 2, (a as any).token)]).toEqual([true, false, false]);
+    const tc = (c as any).token, ta = (a as any).token;
+    // (Stage 10.5o) at one of the claim's sizes: its width, which the probe waits for
+    expect([ch.claimedPage("7", "h-a", 2, tc, "390x844"), ch.claimedPage("7", "h-a", 2, tc, "1280x800"), ch.claimedPage("7", "h-a", 2, tc, "820x1180"), ch.claimedPage("7", "h-a", 2, tc, null), ch.claimedPage("7", "h-a", 1, tc, "390x844"), ch.claimedPage("7", "h-a", 2, ta, "390x844")]).toEqual([390, 1280, undefined, undefined, undefined, undefined]);
     expect(ch.result("7", off.id, { token: (c as any).token, viewports: [vp("1280x800", { height: 9000 }), vp("390x844", { overflow: ["div.wide (right edge 900 px)"] })] }).status).toBe(200);
     const r = await run;
     expect(r?.result).toEqual({ status: "fail", viewports: [vp("390x844", { overflow: ["div.wide (right edge 900 px)"] }), vp("1280x800", { height: 4000 })] });
@@ -92,14 +94,33 @@ describe("the checker (src/design/check.ts)", () => {
     expect(readTabResult({ viewports: [vp("390x844"), vp("1280x800", { system: { colors: 3, offColors: 0, first: [] } })] }, SIZES)).toEqual({ status: "pass", viewports: [vp("390x844"), vp("1280x800", { system: { colors: 3, offColors: 0, first: [] } })] });
   });
 
-  test("the probe: first in the page, the token only as hex, MEASURE in it", () => {
-    expect(() => probeScript("x\"</script>")).toThrow();
+  // (Stage 10.5o) the Mac smoke's step 16: a 900 px page's first check passed with no overflow — the frame was measured
+  // before the tab's renderer had sized it (0×0: innerWidth and scrollWidth 0, so nothing was wider than it)
+  test("a viewport measured at another width than its size's (or with none) is never a pass: skipped, its overflow not kept", () => {
+    for (const width of [0, 1280, 389, undefined]) {
+      const r = readTabResult({ viewports: [vp("390x844", { width }), vp("1280x800")] }, SIZES) as any;
+      expect([r.status, r.reason]).toEqual(["skipped", `the tab measured 390x844 at ${width === undefined ? "an unknown width" : `${width} px wide`}`]);
+    }
+    // an overflow seen at the wrong width says nothing (not kept, no fail on it); an error or a blocked load is one at any width
+    const o = readTabResult({ viewports: [vp("390x844", { width: 0, overflow: ["h1 (right edge 40 px)"] })] }, ["390x844"]) as any;
+    expect([o.status, o.viewports[0].overflow, o.viewports[0].width]).toEqual(["skipped", [], 0]);
+    expect((readTabResult({ viewports: [vp("390x844", { width: 0, errors: ["uncaught: boom"] })] }, ["390x844"]) as any).status).toBe("fail");
+    expect(typeof readTabResult({ viewports: [vp("390x844", { width: -1 })] }, SIZES)).toBe("string");
+    // at the asked width: the verdict as before
+    expect((readTabResult({ viewports: [vp("390x844", { overflow: ["div (right edge 900 px)"] })] }, ["390x844"]) as any).status).toBe("fail");
+  });
+
+  test("the probe: first in the page, the token only as hex, MEASURE in it, the asked width awaited", () => {
+    expect(() => probeScript("x\"</script>", 390)).toThrow();
+    expect(() => probeScript("0123456789abcdef", 0)).toThrow();
+    expect(() => probeScript("0123456789abcdef", "390;alert(1)" as any)).toThrow();
     const tok = "0123456789abcdef0123456789abcdef";
-    const page = withCheckProbe("<!doctype html><html><head><script>window.mine=1</script></head><body>x</body></html>", tok);
+    expect(probeScript(tok, 390)).toContain("WANT = 390,");
+    const page = withCheckProbe("<!doctype html><html><head><script>window.mine=1</script></head><body>x</body></html>", tok, 390);
     expect(page.indexOf(`const T = "${tok}"`)).toBeGreaterThan(0);
     expect(page.indexOf(`const T = "${tok}"`)).toBeLessThan(page.indexOf("window.mine"));
     expect(page).toContain(MEASURE);
-    new Function(probeScript(tok).replace(/^<script>/, "").replace(/<\/script>$/, "")); // (it parses)
+    new Function(probeScript(tok, 390).replace(/^<script>/, "").replace(/<\/script>$/, "")); // (it parses)
   });
 });
 
@@ -171,6 +192,10 @@ describe("the routes, a fake tab on the session's stream", () => {
       const html = await ok.text();
       expect([ok.status, ok.headers.get("content-security-policy")?.startsWith("sandbox allow-scripts;"), html.indexOf(`const T = "${claim.j.token}"`) < html.indexOf("<title>"), html.includes(GOOD.slice(-40))]).toEqual([200, true, true, true]);
       expect([(await page("0".repeat(32))).status, (await page(claim.j.token, "document")).status]).toEqual([404, 400]);
+      // (Stage 10.5o) only at one of the claim's sizes, whose width the probe waits for
+      expect(html).toContain("WANT = 390,");
+      const at = (size: string) => fetch(`${s.base}/api/sessions/${sid}/design/h-good/v/1/check-page?size=${size}&t=${claim.j.token}`, { headers: { "sec-fetch-dest": "iframe", "sec-fetch-site": "same-origin" } });
+      expect([(await at("820x1180")).status, (await at("1280x800").then((r) => r.text())).includes("WANT = 1280,")]).toEqual([404, true]);
       const result = (body: unknown) => c.post(`/api/sessions/${sid}/design/checks/${off.id}/result`, body);
       expect((await result({ token: "0".repeat(32), viewports: [] })).j.code).toBe("bad_check_token");
       expect((await result({ token: claim.j.token, viewports: [vp("390x844", { pids: "1" })] })).j.code).toBe("bad_check");

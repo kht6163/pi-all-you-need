@@ -4,7 +4,9 @@
 //    tab waits 2 s first, so that a visible one is the one that takes it.
 //  - Each viewport in turn: a hidden iframe (sandbox="allow-scripts", never allow-same-origin: the canvas's frame) of
 //    that size, off the screen (laid out: not display:none, not 0 px), framing GET …/v/<n>/check-page?size=&t=<token>,
-//    whose probe (src/design/check-probe.ts) posts its measurements. Only a message from that frame's window, from an
+//    whose probe (src/design/check-probe.ts) posts its measurements and the width it measured at (Stage 10.5o: the frame
+//    is out of process and sized by this tab's renderer, 0×0 while this tab is busy; the probe waits for the asked width,
+//    the server takes no other). Only a message from that frame's window, from an
 //    opaque origin ("null"), with the token and at most 64 KiB is taken; a second load of the frame (the page went
 //    somewhere else) is a blocked item; no answer in 12 s an error. The frame is removed after.
 //  - The results go to …/checks/<id>/result {token, viewports} (the server types, cuts and masks them again).
@@ -17,13 +19,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const texts = (v: unknown, max: number): string[] => (Array.isArray(v) ? v.filter((x) => typeof x === "string").slice(0, max).map((s) => s.slice(0, 300)) : []);
 const count = (v: unknown): number => (Number.isSafeInteger(v) && (v as number) >= 0 ? (v as number) : 0);
 
-type Measured = { size: string; errors: string[]; blocked: string[]; overflow: string[]; pids: number; duplicatePids: string[]; lowContrast: number; height?: number; system?: { colors: number; offColors: number; first: string[] } };
+type Measured = { size: string; width?: number; errors: string[]; blocked: string[]; overflow: string[]; pids: number; duplicatePids: string[]; lowContrast: number; height?: number; system?: { colors: number; offColors: number; first: string[] } };
 const empty = (size: string, more: Partial<Measured>): Measured => ({ size, errors: [], blocked: [], overflow: [], pids: 0, duplicatePids: [], lowContrast: 0, ...more });
 
 /** The probe's message as the server takes it (a page could post anything: only the known fields, typed). */
 function measured(size: string, d: any): Measured {
   const s = d.system && typeof d.system === "object" ? { colors: count(d.system.colors), offColors: count(d.system.offColors), first: texts(d.system.first, 5) } : undefined;
-  return { size, errors: texts(d.errors, 20), blocked: texts(d.blocked, 20), overflow: texts(d.overflow, 5), pids: count(d.pids), duplicatePids: texts(d.duplicatePids, 20), lowContrast: count(d.lowContrast), ...(count(Math.ceil(Number(d.height) || 0)) ? { height: Math.ceil(Number(d.height)) } : {}), ...(s ? { system: s } : {}) };
+  return { size, ...(Number.isSafeInteger(d.width) && d.width >= 0 ? { width: d.width } : {}), errors: texts(d.errors, 20), blocked: texts(d.blocked, 20), overflow: texts(d.overflow, 5), pids: count(d.pids), duplicatePids: texts(d.duplicatePids, 20), lowContrast: count(d.lowContrast), ...(count(Math.ceil(Number(d.height) || 0)) ? { height: Math.ceil(Number(d.height)) } : {}), ...(s ? { system: s } : {}) };
 }
 
 function measure(src: string, size: string, token: string): Promise<Measured> {

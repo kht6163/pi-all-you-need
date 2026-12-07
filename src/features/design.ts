@@ -640,14 +640,16 @@ export function registerDesignRoutes(deps: DesignRouteDeps): void {
         return r ? json(200, maskDeep(r)) : json(404, { error: "this version has not been checked", code: "no_such_design" });
       }
       // (Stage 10.5h) only the page of the check a tab claimed, for its token
+      // (and one of its sizes: the width its probe waits for, Stage 10.5o)
       const token = what === "check-page" ? url.searchParams.get("t") : null;
-      if (what === "check-page" && (did!.startsWith("a-") || !deps.checker?.claimedPage(cid, did!, Number(nStr), token))) return json(404, { error: "no such check", code: "no_such_check" });
+      const width = what === "check-page" && !did!.startsWith("a-") ? deps.checker?.claimedPage(cid, did!, Number(nStr), token, url.searchParams.get("size")) : undefined;
+      if (what === "check-page" && !width) return json(404, { error: "no such check", code: "no_such_check" });
       const v = await store.readVersion(cid, did!, Number(nStr));
       if (!v) return json(404, { error: "no such design version", code: "no_such_design" });
       if (what === "page" || what === "check-page") {
         // (refused at save; a secret registered since then keeps the page from being served as it is)
         if (containsKnownSecret(v.html)) return json(422, { error: "the page holds a known secret", code: "secret_in_file" });
-        return new Response(what === "page" ? withInspector(v.html) : withCheckProbe(v.html, token!), { status: 200, headers: DESIGN_PAGE_HEADERS(v.design.source) });
+        return new Response(what === "page" ? withInspector(v.html) : withCheckProbe(v.html, token!, width!), { status: 200, headers: DESIGN_PAGE_HEADERS(v.design.source) });
       }
       return json(200, {
         text: maskAll(v.html), lang: "html",

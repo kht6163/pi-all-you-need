@@ -4,7 +4,12 @@
 // sandbox="allow-scripts" iframe (an opaque origin, the canvas's headers: src/design/inspector.ts DESIGN_PAGE_HEADERS),
 // and the server puts probeScript first in that page (withCheckProbe). The probe collects console.error /
 // console.assert, uncaught errors and rejections and the loads the CSP blocked (securitypolicyviolation: what the canvas
-// blocks), then — after load, the fonts and 300 ms — runs MEASURE and posts it all to the parent with the check's token.
+// blocks), then — after load, the fonts, 300 ms and the frame at the asked width — runs MEASURE and posts it all to the
+// parent with the check's token and the width it measured at.
+// (Stage 10.5o) The frame is out of process (an opaque origin): its size comes from the tab's renderer, and while the
+// tab's main thread is busy (a tab just loaded) the page loads and its 300 ms pass at 0×0 — innerWidth and scrollWidth 0,
+// so nothing was wider than the viewport and a 900 px page passed (the Mac smoke's step 16, a first check). So the probe
+// waits (WAIT_MS at most) until innerWidth is the asked width, and src/design/check.ts takes no result measured at another.
 // Nothing of it is trusted: the page's own scripts run in the same document and could change any of it (a quality
 // check the model reads, not a boundary; src/design/check.ts readTabResult types, cuts and masks what comes back).
 
@@ -110,11 +115,18 @@ export const MEASURE = `(() => {
   };
 })()`;
 
-/** The probe of a check whose token is `token` (hex only: it goes into the script as it is). */
-export function probeScript(token: string): string {
+/** How long the probe waits for the frame to be the asked width (the tab gives a viewport 12 s). */
+export const WAIT_MS = 5000;
+
+/**
+ * The probe of a check whose token is `token` (hex only: it goes into the script as it is), measuring at `width` px
+ * (it waits for the frame to be that wide).
+ */
+export function probeScript(token: string, width: number): string {
   if (!/^[0-9a-f]{16,64}$/.test(token)) throw new Error("a check token is hex");
+  if (!Number.isSafeInteger(width) || width < 1 || width > 9999) throw new Error("a check width is a count of px");
   return `<script>(() => {
-  const T = "${token}", P = window.parent, errors = [], blocked = [];
+  const T = "${token}", WANT = ${width}, P = window.parent, errors = [], blocked = [];
   const cut = (s) => String(s ?? "").replace(/\\s+/g, " ").trim().slice(0, 300);
   const add = (l, v) => { if (l.length < 20) l.push(cut(v)); };
   const str = (a) => { try { return typeof a === "string" ? a : a instanceof Error ? String(a) : (JSON.stringify(a) ?? String(a)); } catch { return String(a); } };
@@ -124,18 +136,23 @@ export function probeScript(token: string): string {
   addEventListener("error", (e) => { if (e instanceof ErrorEvent) add(errors, "uncaught: " + (e.error ? str(e.error) : e.message)); }, true);
   addEventListener("unhandledrejection", (e) => add(errors, "uncaught (in promise): " + str(e.reason)));
   document.addEventListener("securitypolicyviolation", (e) => add(blocked, (e.blockedURI || "inline") + ": blocked (" + e.effectiveDirective + ")"), true);
+  const sized = (then) => {
+    const t0 = Date.now();
+    const go = () => { if (window.innerWidth === WANT || Date.now() - t0 >= ${WAIT_MS}) then(); else setTimeout(go, 25); };
+    go();
+  };
   const done = () => {
     let m = {};
     try { m = ${MEASURE}; } catch (e) { add(errors, "measure: " + str(e)); }
     P.postMessage({ ...m, piaynCheck: T, errors, blocked }, "*");
   };
-  addEventListener("load", () => { const f = document.fonts ? document.fonts.ready : Promise.resolve(); f.then(() => setTimeout(done, 300), () => setTimeout(done, 300)); }, { once: true });
+  addEventListener("load", () => { const f = document.fonts ? document.fonts.ready : Promise.resolve(); const later = () => setTimeout(() => sized(done), 300); f.then(later, later); }, { once: true });
 })();</script>`;
 }
 
 /** The page with the probe first (placed as src/design/inspector.ts withInspector places the inspector). */
-export function withCheckProbe(html: string, token: string): string {
-  const tag = probeScript(token);
+export function withCheckProbe(html: string, token: string, width: number): string {
+  const tag = probeScript(token, width);
   let done = false;
   return new HTMLRewriter()
     .on("*", { element(e) { if (done) return; done = true; if (e.tagName === "html") e.prepend(tag, { html: true }); else e.before(tag, { html: true }); } })
