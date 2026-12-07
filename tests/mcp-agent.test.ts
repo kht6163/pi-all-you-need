@@ -219,6 +219,22 @@ describe("MCP tools in the agent: which sessions get what", () => {
     expect((await c.agent(ctx)).extensions.map((e: any) => e.name)).not.toContain(`piayn-mcp:${P}`);
     expect(await tools(c)).toContain("mcp__cm__echo");
     expect((await c.agent(ctx)).extensions.map((e: any) => e.name)).toContain(`piayn-mcp:${P}`);
+    // (Stage 10.4j, D498) the server's extension (its code mode namespace) ahead of the project's
+    const mine = async () => { const a = await c.agent(ctx); return [a.extensions.map((e: any) => e.name).filter((x: string) => x.startsWith(`piayn-mcp:${P}`)), a.tools.map((t: any) => t.name).filter((x: string) => /^mcp__.*__echo$/.test(x))]; };
+    expect(await mine()).toEqual([[`piayn-mcp:${P}:cm`, `piayn-mcp:${P}`], ["mcp__cm__echo"]]);
+    // a session selecting the project's extension alone (its selection before 10.4j: a run under way when piayn was
+    // updated) keeps the tools with no send; a server added since its last send: its tools at once (no header yet)
+    await c.configure({ extensions: { add: [{ name: `piayn-mcp:${P}` }] } }, ctx);
+    expect(await mine()).toEqual([[`piayn-mcp:${P}`], ["mcp__cm__echo"]]);
+    await fx.add(server("cm2", { scope: "project", projectId: P }));
+    agent.mcp!.sync(P);
+    expect(await mine()).toEqual([[`piayn-mcp:${P}`], ["mcp__cm__echo", "mcp__cm2__echo"]]);
+    // its next send selects the servers' extensions
+    expect((await tools(c)).filter((x) => x.endsWith("__echo"))).toEqual(["mcp__cm__echo", "mcp__cm2__echo"]);
+    expect(await mine()).toEqual([[`piayn-mcp:${P}:cm`, `piayn-mcp:${P}:cm2`, `piayn-mcp:${P}`], ["mcp__cm__echo", "mcp__cm2__echo"]]);
+    // a rollback: an older piayn installs no server's extension; a selection naming them gets the project's alone
+    await c.configure({ extensions: { add: [{ name: `piayn-mcp:${P}:gone` }, { name: `piayn-mcp:${P}` }] } }, ctx);
+    expect(await mine()).toEqual([[`piayn-mcp:${P}`], ["mcp__cm__echo", "mcp__cm2__echo"]]);
     try {
       mode = "on";
       const on = stubTools(lastText(await run(c, "STUB_TOOLS")));

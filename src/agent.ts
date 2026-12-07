@@ -36,7 +36,7 @@ import { viewOnce } from "./durable-views.ts"; // a view read once (pi-durable 1
 import { createDurableWake } from "./durable-wake.ts"; // sleeping tasks woken by piayn's timer (Stage 5.4h, D284)
 import { blockedInPlanMode, blockedReadOnly, PLANNING, READ_ONLY, registerReadOnlyCheck } from "./plan.ts";
 import { allDone, createProgressTool, messageText, parseChecklist, PROGRESS_EXTENSION, ProgressDoc, progressRow, shownList, type ProgressRow, type StepList } from "./progress.ts"; // plan progress (Stage 5.2d, D274; its tool 5.2e, D275)
-import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, mcpExtensionName, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
+import { createMcpTools, GATE_UNREADABLE, gateOf, MCP_PROJECT, type McpGate, type McpTools, type McpToolSource } from "./mcp/tools.ts"; // MCP servers' tools (Stage 3.7f; the unattended gate, 3.7g)
 import { checkTail, CHECK_TIMEOUT_MS, COUNTED, CUT_OFF_TAIL, GOAL_ENTRY_KIND, goalContinue, goalEntryText, goalSection, MAX_CHECKS, type GoalCheck, type GoalEnd, type GoalEvent, type GoalState } from "./goals.ts";
 import { createScheduleTask, SCHEDULE_ENTRY_KIND, SCHEDULE_GUIDE, ScheduleDoc, scheduleKind, ScheduleLate, type ScheduleItem, type SendOutcome } from "./schedules.ts";
 import { ScheduleStale } from "./schedules.ts"; // edit, pause (Stage 5.0l)
@@ -417,9 +417,9 @@ export async function openAgent(opts: AgentOptions) {
   if (fitImages) registry.install(fitImages);
   // Code mode (codemode.ts): one sandbox per process; its extension is installed last but NOT in the default selection
   // (settings.extensions below), so a session runs without it until a send applies "on" / "only" (selectionChange).
-  // (namespaces: the MCP servers' tool groups for scripts, Stage 3.7f; read at each section render and script start)
+  // (Stage 10.4j, D498: the MCP servers' code mode namespaces are their extensions', src/mcp/tools.ts)
   let mcpTools: McpTools | undefined;
-  const codemode = createCodemodeRuntime({ ...opts.codemode, log: opts.log, namespaces: () => mcpTools?.namespaces() ?? [] });
+  const codemode = createCodemodeRuntime({ ...opts.codemode, log: opts.log });
   const maxNested = opts.codemode?.maxNestedCalls ?? MAX_NESTED_CALLS;
   const ct = new Map<string, any>(codingTools.tools!.map((t: any) => [t.name, t]));
   const contextFiles = createContextFiles();
@@ -1158,6 +1158,7 @@ export async function openAgent(opts: AgentOptions) {
   // Not in the default selection (settings.extensions is every session's): each project's tools are one extension of
   // its own, `piayn-mcp:<projectId>`, which a session of that project selects once (createSession; chooseNext for older
   // sessions) and keeps; an extension that is not installed is skipped, so PiP and sessions in no project never get one.
+  // (Stage 10.4j, D498) ahead of it, one extension per server (its code mode namespace), selected the same way.
   // The tools come from the manager's cache (no server starts to be listed) and are rebuilt when the config, a tool
   // list or a switch changes; a call starts its server lazily. The results are fenced data (the `mcp` section says so).
   mcpTools = opts.mcp ? createMcpTools({ source: opts.mcp, registry, log: (l) => opts.log(l), wrap: (t) => lockedTool(t, "shared"), syncMs: opts.mcpSyncMs, gates: mcpGates }) : undefined;
@@ -1398,8 +1399,11 @@ export async function openAgent(opts: AgentOptions) {
     try { m = ref ? (models as any).getModel(ref.provider, ref.modelId) : undefined; } catch { m = undefined; }
     return resolveCodeMode(codeModeSetting(), m);
   };
-  /** The project's MCP extension for a selection (a placeholder by name: it may not be installed now). */
-  const mcpSelection = (pid?: string): any[] => (mcpTools && pid && MCP_PROJECT.test(pid) ? [{ name: mcpExtensionName(pid) }] : []);
+  /**
+   * The project's MCP extensions for a selection (placeholders by name: they may not be installed now): each server's
+   * (Stage 10.4j, D498: its code mode namespace), then the project's (every tool; alone while it has none).
+   */
+  const mcpSelection = (pid?: string): any[] => (mcpTools && pid && MCP_PROJECT.test(pid) ? mcpTools.selection(pid).map((name) => ({ name })) : []);
   /**
    * The agent change that sets `mode` and keeps the project's MCP extension selected (Stage 3.7f): extensions are the
    * default selection plus code mode and MCP; modelTools for "only": codemode and the tools scripts cannot call
@@ -1432,7 +1436,10 @@ export async function openAgent(opts: AgentOptions) {
     // the project's MCP tools (Stage 3.7f): an older session (made before its project had any) selects them once
     const pid = mcpTools && meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) : undefined;
     const modeChanged = !!cur && currentCodeMode(cur) !== codeMode;
-    const mcpMissing = !!cur && !!pid && mcpTools!.installed(pid) && !(cur.extensions ?? []).some((e: any) => e?.name === mcpExtensionName(pid));
+    // (Stage 10.4j, D498) also a server's extension it does not select yet (added since its last send; a session an older
+    // piayn made, which selects the project's alone)
+    const selected = new Set((cur?.extensions ?? []).map((e: any) => e?.name));
+    const mcpMissing = !!cur && !!pid && mcpTools!.installed(pid) && mcpTools!.selection(pid).some((name) => !selected.has(name));
     // (Stage 4.1j, D198) the offered tools as the mode and /skill:archify want them (an older session: once)
     const archify = meta?.archify === true;
     const toolsOff = !!cur && !modeChanged && !offeredAsWanted(cur, codeMode, archify);
