@@ -26,7 +26,7 @@ import { GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./git-safe.ts";
 import { hostPidDir, hostShellScript, hostToolEnv, writeHostFiles } from "./host-shell.ts";
 import { newNonce } from "./mcp/procs.ts";
 import { groupHasMembersAsync, psTableAsync, RUN_MARK, type ProcTable } from "./platform/proc.ts";
-import { reapAllAsync, reapHostSessionsAsync } from "./reap-async.ts";
+import { reapHostSessionsAsync } from "./reap-async.ts";
 import { endTreeAsync } from "./ssh/remote-tree.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
@@ -227,8 +227,10 @@ export class ProjectRunners {
     this.fs.stop();
     // every command the projects' shells still run ends with the server: their groups, what is below them, what carries
     // the marker (src/reap.ts; the lifeline would do it too once the server's pipe ends) — off the event loop (Stage
-    // 10.5l, src/reap-async.ts)
-    const r = await reapAllAsync(join(this.o.pgids, "host"), { nonces: [this.nonce] });
+    // 10.5l, src/reap-async.ts). (Stage 10.5p) Their pidfiles are data/run/pgids/host/<project id>/<pid>: reapHostSessions
+    // reads that layout (reapAll of pgids/host looked for pgids/host/host and found none — only the marker was swept, and
+    // on macOS ps does not show a hardened program's environment: a `sleep &` whose shell had ended stayed)
+    const r = await reapHostSessionsAsync(join(this.o.pgids, "host"), { nonces: [this.nonce] });
     if (r.kept) this.o.log?.(r.kept);
   }
   /** Whether an entry currently exists for the id (tests). */

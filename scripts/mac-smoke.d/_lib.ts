@@ -239,10 +239,11 @@ export async function startMarkers(sid: string): Promise<number> {
   const m = await until("the marker sleeps", () => { const x = markers(); const kinds = new Set(x.map((p) => /\b(60\d\d)[.-]/.exec(p.args)![1])); return kinds.size >= want ? x : undefined; }, 10_000);
   return m.length;
 }
-/** Polls `ms` for no marker; the count left (they are ended then). */
+/** Polls `ms` for no marker; the count left (they are ended then; their pid, parent and arguments go to steps.jsonl). */
 export async function markersGone(ms: number): Promise<number> {
   const end = Date.now() + ms;
   while (Date.now() < end) { if (!markers().length) return 0; await sleep(50); }
+  note("markers left", markers());
   return endMarkers();
 }
 /** The lifeline's pid (data/run/lifeline/pid's first word) of `home`, or 0. */

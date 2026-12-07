@@ -42,7 +42,7 @@ beforeAll(async () => {
   runners = new ProjectRunners({ runDir, pgids, helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
   runner = runners.get(proj);
 });
-afterAll(() => { runners?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
+afterAll(() => { runners?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41.", "47."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
 
 describe("a project's entry", () => {
   test("run(): on this computer (our pid namespace), in the folder, exactly the project's environment (HOME the given one, none of the server's), umask 022; the shell script names no bwrap", async () => {
@@ -331,6 +331,25 @@ describe("a project's entry", () => {
     await runners.release(proj.id);
     expect(await p).toMatchObject({ code: null, timedOut: false });
     runner = runners.get(proj);
+  });
+
+  test("(Stage 10.5p) stop() ends what the projects' shells run by their pidfiles, not the marker alone: a background child whose environment ps does not show (a hardened program on macOS) too", async () => {
+    // (the old stop() reaped data/run/pgids/host as if it were data/run/pgids: no pidfile found, the marker sweep only —
+    // on macOS ps -E hides /bin/sleep's environment, and the Mac smoke's step 8 kept `sleep 6011 &`)
+    const runDir2 = join(tmp, "run-stop"), pgids2 = join(runDir2, "pgids");
+    mkdirSync(pgids2, { recursive: true });
+    const rs = new ProjectRunners({ runDir: runDir2, pgids: pgids2, helperJs: join(runDir, "fs-helper.js"), hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+    const r2 = rs.get(proj);
+    const env: any = createConfinedEnv(proj.path, r2.shellPath, { fs: r2.fs, homePath: r2.homePath, unconfined: true });
+    const out = join(P, "hidden");
+    rmSync(out, { force: true });
+    // env -u: the child carries no PIAYN_RUN, as the marker sweep sees a hidden environment; the shell ends at once (the
+    // child's parent is init then: nothing marked is above it), the child stays in its group
+    await env.exec(`env -u PIAYN_RUN sleep 47.${TAG} > /dev/null 2>&1 & echo $! > ${out}`, {}, { abortSignal: new AbortController().signal });
+    const child = Number(readFileSync(out, "utf8"));
+    expect(alive(child)).toBe(true);
+    await rs.stop();
+    await until(() => !alive(child), 3000, "the child without the marker killed by stop()");
   });
 
   test("a session whose leader is gone: kept by the periodic prune, killed by the startup reaper; another process's pid is left alone", async () => {
