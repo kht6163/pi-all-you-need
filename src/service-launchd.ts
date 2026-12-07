@@ -599,7 +599,8 @@ export type LeftReaped = { termed: number; killed: number; left: number[] };
 /**
  * What a server that ended left, stopped as the next server's start stops it (src/reap.ts reapAll over <run>/pgids:
  * the recorded process groups, the projects' command sessions, what the lifeline saw below them, and every process of
- * this uid carrying a marker of data/run/lifeline/nonces), after the server's lifeline (data/run/lifeline/pid's first
+ * this uid carrying a marker of data/run/lifeline/nonces or, Stage 10.5e c2, an MCP run's of data/run/mcp/runs — the
+ * marks the lifeline sweeps), after the server's lifeline (data/run/lifeline/pid's first
  * word; it reaps the same when the server's pipe closes) has ended or LIFELINE_WAIT_MS passed. A ps that cannot be
  * used throws its line (nothing is removed then). `reap`: a test's.
  */
@@ -615,9 +616,9 @@ export async function reapLeft(run: string, o: { reap?: (pgids: string) => { kil
   }
   let reap = o.reap;
   if (!reap) {
-    const [{ reapAll }, { lifelineDir, readNonces }] = await Promise.all([import("./reap.ts"), import("./lifeline.ts")]);
-    const nonces = readNonces(lifelineDir(run));
-    reap = (pgids) => { const r = reapAll(pgids, { nonces }); if (r.kept) throw new Error(r.kept); return r; };
+    const [{ mcpRunMarks, reapAll }, { lifelineDir, mcpRunsOf, readNonces }] = await Promise.all([import("./reap.ts"), import("./lifeline.ts")]);
+    const dir = lifelineDir(run), nonces = readNonces(dir), marks = mcpRunMarks(mcpRunsOf(dir));
+    reap = (pgids) => { const r = reapAll(pgids, { nonces, marks }); if (r.kept) throw new Error(r.kept); return r; };
   }
   const r = reap(join(run, "pgids"));
   return { termed: 0, killed: r.killed.length, left: [] };

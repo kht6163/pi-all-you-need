@@ -345,7 +345,7 @@ describe("(c2) the supervisor as the launchd agent's main process", () => {
     expect(await launchdService({ env: { XPC_SERVICE_NAME: "local.piayn" }, ppid: 1, uid: 501 })).toBeUndefined();
   });
 
-  test("a server that crashed: what it left (a recorded group, a detached sleep; reapAll) is reaped before it starts again, and said so; not without the agent", async () => {
+  test("a server that crashed: what it left (a recorded group, a detached sleep, an MCP run's process; reapAll) is reaped before it starts again, and said so; not without the agent", async () => {
     const kid = join(tmp, "ld-kid.ts");
     writeFileSync(kid, `
 import { spawn } from "node:child_process";
@@ -363,7 +363,10 @@ if (n === 1) {
   // (and one with no pidfile, a command's marker only: PIAYN_RUN=<this run's nonce>)
   const m = spawn("sleep", ["60.32"], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH, PIAYN_RUN: readFileSync(join(run, "lifeline", "nonces"), "utf8").trim() } });
   m.unref();
-  writeFileSync(seen + ".pid", d.pid + " " + m.pid);
+  // (Stage 10.5e c2) an MCP server's, by its run's marker only: PIAYN_MCP_RUN=<the nonce of a data/run/mcp/runs/<nonce>.json>
+  const r = spawn("sleep", ["60.33"], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH, PIAYN_MCP_RUN: "cd".repeat(16) } });
+  r.unref();
+  writeFileSync(seen + ".pid", d.pid + " " + m.pid + " " + r.pid);
   setTimeout(() => process.kill(process.pid, "SIGKILL"), 100);
 } else {
   const alive = readFileSync(seen + ".pid", "utf8").split(" ").map((p) => { try { process.kill(Number(p), 0); return "alive"; } catch { return "gone"; } });
@@ -375,6 +378,8 @@ if (n === 1) {
       const run = join(tmp, `${name}-run`), count = join(tmp, `${name}-count`), seen = join(tmp, `${name}-seen`), lines: string[] = [];
       mkdirSync(join(run, "lifeline"), { recursive: true });
       writeFileSync(join(run, "lifeline", "nonces"), `${"ab".repeat(16)}\n`);
+      mkdirSync(join(run, "mcp", "runs"), { recursive: true });
+      writeFileSync(join(run, "mcp", "runs", `${"cd".repeat(16)}.json`), "{}"); // (its name is read, never what it says)
       const sup = await launchdSupervision({ run, log: join(tmp, `${name}.log`), probe: { ...yes, pid: process.pid, print: async () => PRINT(process.pid), ...(inAgent ? {} : { ppid: 999 }) } });
       expect(!!sup).toBe(inAgent);
       const exit = await supervise({ cmd: [BUN, kid, run, count, seen], base: 10, log: (l) => lines.push(l.replace(/pid \d+/, "pid N")), cgroup: sup });
@@ -383,16 +388,16 @@ if (n === 1) {
       return r;
     };
     const r = await go("agent", true);
-    expect([r.exit, r.seen]).toEqual([0, "gone gone"]);
+    expect([r.exit, r.seen]).toEqual([0, "gone gone gone"]);
     expect(r.lines).toEqual([
       "running as the launchd agent local.piayn: what a server leaves (its recorded process groups) is stopped before it starts again",
-      "stopped 2 processes the server left (the launchd agent local.piayn: its recorded process groups, SIGKILL)",
+      "stopped 3 processes the server left (the launchd agent local.piayn: its recorded process groups, SIGKILL)",
       "the server stopped (SIGKILL); starting it again in 0.01 s",
       "server up again (pid N)",
       "the server stopped (code 0); exiting",
     ]);
     const out = await go("plain", false);
-    expect([out.exit, out.seen]).toEqual([0, "alive alive"]);
+    expect([out.exit, out.seen]).toEqual([0, "alive alive alive"]);
   }, 20_000);
 
   test("reapLeft waits for the old server's lifeline (data/run/lifeline/pid) first, at most LIFELINE_WAIT_MS", async () => {
