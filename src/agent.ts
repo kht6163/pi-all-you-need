@@ -1,4 +1,4 @@
-import { createRegistry, defineExtension, GenerationTask, Harness, hook, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
+import { createRegistry, defineExtension, defineTask, GenerationTask, Harness, hook, hookTask, LiveDoc, ProviderDoc, ToolTask, type Extension } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { type ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { ARCHIFY_ID } from "./archify.ts";
@@ -565,21 +565,16 @@ export async function openAgent(opts: AgentOptions) {
   // ---- "done when" goals (Stage 2.5j, goals.ts; adapted from pi-pocket (MIT) extensions/goals.ts onYield) ----
   // The harness is opened below (the extension must exist first); the hook only runs once it is.
   let harnessRef: any;
-  /** The goal checks running now, by session: Stop (cancelGoalCheck) kills one at once. */
-  const goalChecks = new Map<string, AbortController>();
   const goalTimeout = opts.goalTimeoutMs ?? CHECK_TIMEOUT_MS;
-  // the server is shutting down (closeGoals): a check its runners' stop killed is no result
+  // the server is shutting down (closeGoals): a check its runners' stop killed is no result (GoalCheckTask's run)
   let goalsClosing = false;
-  class GoalShutdownCut extends Error {}
   /**
-   * A check killed by the shutdown: wait (at most 10 s) until the harness closing aborts the hook, then throw. A phase
-   * that throws while the harness closes leaves its task as it was (pi-durable scheduler #run), so after the restart the
-   * hook runs again and finds the started memo: the check is cut off, not run again, and not counted as a failure.
+   * (Stage 10.4i, D499) This process, in a running check's checkpoint: a check task that finds another one's was cut off
+   * by a restart (pi-durable's task.restarts does not count a close). A check cut off is not run again (it may have done
+   * part of its work) and is counted, with a message that says so.
    */
-  const shutdownCut = async (signal: AbortSignal | undefined): Promise<never> => {
-    if (signal && !signal.aborted) await new Promise<void>((r) => { const t = setTimeout(r, 10_000); signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
-    throw new GoalShutdownCut("goal check cut off by the server's shutdown");
-  };
+  const goalProc = crypto.randomUUID();
+  const goalCut = (command: string): GoalCheck => ({ command, passed: false, code: -1, tail: CUT_OFF_TAIL, cutOff: true });
   /** Change a session's goal in one commit (not under the session lock: the hook runs inside a run, which a locked action may be waiting for). */
   const goalCommit = async <T>(id: string, change: (m: any) => T): Promise<T | undefined> => {
     const conv = await harnessRef.conversation(id as any, context).catch(() => undefined);
@@ -590,90 +585,120 @@ export async function openAgent(opts: AgentOptions) {
       return change(m);
     }, context);
   };
-  /** One check, run (or, after a restart that cut one off, not run again). undefined: Stop cancelled it. */
-  const runGoal = async (id: string, meta: any, command: string, signal: AbortSignal | undefined): Promise<GoalCheck | undefined> => {
-    const ac = new AbortController();
-    const abort = () => ac.abort();
-    signal?.addEventListener("abort", abort);
-    goalChecks.get(id)?.abort();
-    goalChecks.set(id, ac);
+  /** One check, run. undefined: its task was aborted (Stop) or the harness closes. */
+  const runGoal = async (id: string, meta: any, command: string, signal: AbortSignal): Promise<GoalCheck | undefined> => {
     const started = Date.now();
     await goalCommit(id, (m) => { if (m.goal?.command === command) m.goal.checking = started; });
     opts.onGoal?.(id);
     try {
-      if (signal?.aborted) return undefined;
-      if (goalsClosing) return await shutdownCut(signal);
-      const r = await opts.runGoalCheck!({ conversationId: id, projectId: meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) || null : undefined, cwd: meta?.worktree?.path }, command, { signal: ac.signal, timeoutMs: goalTimeout });
-      if (goalsClosing) return await shutdownCut(signal);
-      if (ac.signal.aborted) return undefined;
+      if (signal.aborted) return undefined;
+      const r = await opts.runGoalCheck!({ conversationId: id, projectId: meta?.createdAt ? projectOf(meta, opts.legacyProject?.()) || null : undefined, cwd: meta?.worktree?.path }, command, { signal, timeoutMs: goalTimeout });
+      if (signal.aborted) return undefined;
       const why = r.timedOut ? `It did not finish within ${goalTimeout >= 60_000 ? `${Math.round(goalTimeout / 60_000)} minute(s)` : `${Math.round(goalTimeout / 1000)} second(s)`}.` : "";
       return { command, passed: r.code === 0, code: r.code ?? -1, tail: checkTail(r.output, why) };
     } catch (e: any) {
-      // shutdownCut's throw (above) must reach the harness: its wait ends with the hook's abort, which also aborted ac
-      if (e instanceof GoalShutdownCut) throw e;
-      if (goalsClosing) return await shutdownCut(signal);
-      if (ac.signal.aborted) return undefined;
+      if (signal.aborted) return undefined;
       return { command, passed: false, code: -1, tail: checkTail("", `The check could not run: ${errLine(e, 300, { exec: true })}`) };
     } finally {
-      signal?.removeEventListener("abort", abort);
-      if (goalChecks.get(id) === ac) goalChecks.delete(id);
       await goalCommit(id, (m) => { if (m.goal?.checking === started) delete m.goal.checking; }).catch(() => {});
       opts.onGoal?.(id);
     }
   };
   /**
-   * After a final answer: run the goal's check and say how it went. Counted once per answer (the generation task):
-   * a restart that runs the hook again finds the check in the task's memo; one cut off by the restart (the started
-   * memo without a result) is not run again. Plan mode skips it (the agent only proposes; the check waits until the
-   * plan is approved). Returns the next user message while the check fails and checks are left (an onYield result is
-   * tagged since pi-durable 1.6.1: kind "continue").
+   * Count a check, once per answer (`gen`, its generation's id), and end its task in the same commit: with the next
+   * user message while the check fails and checks are left (pi-durable's yield phase takes it as the hook's `continue`
+   * was: same parts, same concludeAnswer), else with none (the answer stands). Met or given up: its note, placed after
+   * the answer when the run ends (as the write submitted from the hook was). A goal dropped or replaced meanwhile is
+   * left alone.
    */
-  const goalYield = async (_answer: any, api: any, hookCtx: any): Promise<{ kind: "continue"; continue: { type: "text"; text: string }[] } | undefined> => {
+  const goalCount = async (rt: any, c: any, gen: string, check: GoalCheck): Promise<void> => {
+    const id = String(rt.conversationId);
+    const conv = await rt.conversation(rt.conversationId, c).catch(() => undefined);
+    let now = undefined as { fresh: boolean; tries: number; max: number; event?: GoalEvent } | undefined;
+    await rt.commit(async (tx: any) => {
+      now = undefined;
+      const m = await tx.doc(SessionMeta, rt.conversationId);
+      const g: GoalState | undefined = m.createdAt && !m.deletedAt ? m.goal : undefined;
+      if (g?.command === check.command) {
+        delete g.checking; // (also one a restart left behind)
+        const fresh = !(g.counted ?? []).includes(gen);
+        if (fresh) {
+          g.counted = [...(g.counted ?? []), gen].slice(-COUNTED);
+          g.tries = (Number(g.tries) || 0) + 1;
+        }
+        const tries = g.tries, max = Number(g.max) || MAX_CHECKS;
+        const event: GoalEvent | undefined = check.passed ? "met" : tries >= max ? "gave_up" : undefined;
+        // (Stage 5.6h, D292) how it ended stays, for the work chip, until the person's next message
+        if (event) { delete m.goal; m.goalEnd = { event: event as GoalEnd["event"], at: Date.now(), tries, max }; }
+        now = { fresh, tries, max, event };
+        if (event && fresh) {
+          const text = goalEntryText(event, check.command, tries, max, check.code);
+          try { await conv?.admit(tx, { type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event, command: maskExec(check.command), tries, max, code: check.code, ...(event === "gave_up" && check.tail ? { tail: check.tail } : {}), at: Date.now() }, model: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] } }); }
+          catch (e: any) { opts.log(`session ${id}: goal note not written: ${maskAll(String(e?.message ?? e))}`); }
+        }
+      }
+      // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
+      const result = now && !now.event ? { continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] } : null;
+      return { status: "terminal", outcome: { status: "completed", result } };
+    }, c);
+    opts.onGoal?.(id);
+    if (!now?.fresh) return;
+    if (now.event) opts.log(`session ${id} goal ${now.event === "met" ? "met" : "given up"} after ${now.tries} check(s)`);
+    else opts.log(`session ${id} goal check ${now.tries} of ${now.max} failed (exit code ${check.code})`);
+  };
+  type GoalCheckInput = { command: string; gen: string; check?: GoalCheck };
+  /**
+   * (Stage 10.4i, D499) A goal's check after a final answer: a child of the generation (pi-durable onYield tasks), so
+   * the answer is stored first and the run stays busy until the task ends; Stop's abort reaches it; a restart runs it
+   * again, not the model's request. `run` (this process's token) runs the check, then counts it; `count` (an older
+   * process's check, from the generation's memos) only counts. Added in Stage 10.4i: a piayn from before it has no
+   * definition and leaves a live one blocked (missing_task), its session busy until Stop (rollback note).
+   */
+  const GoalCheckTask = defineTask<GoalCheckInput, { phase: "run"; proc: string } | { phase: "count"; check: GoalCheck }, { continue: { type: "text"; text: string }[] } | null>({
+    name: "piayn.goal-check",
+    version: 1,
+    // (runs once, in the hook: pi-durable prepareHookTasks)
+    initial: (i) => i.check ? { phase: "count", check: i.check } : { phase: "run", proc: goalProc },
+    phases: {
+      run: (async (task: any, rt: any, c: any) => {
+        const { command, gen } = task.input as GoalCheckInput;
+        let check: GoalCheck | undefined = goalCut(command);
+        if (task.state.checkpoint.proc === goalProc) {
+          const meta: any = await rt.snapshot(SessionMeta, rt.conversationId, c).catch(() => undefined);
+          check = await runGoal(String(rt.conversationId), meta, command, rt.signal);
+          // The server's shutdown killed it: no result. Wait (at most 10 s) for the harness closing, then throw: a phase
+          // that throws while it closes leaves its task as it was, so the next start cuts it off. (Not counted as cut
+          // off now: the run would take that message at once and send a request the closing then breaks.)
+          if (goalsClosing && !rt.signal.aborted) await new Promise<void>((r) => { const t = setTimeout(r, 10_000); rt.signal.addEventListener("abort", () => { clearTimeout(t); r(); }, { once: true }); });
+          // aborted: Stop (the abort handler ends it, no next message) or the harness closing (it stays)
+          if (goalsClosing || !check) throw new Error("goal check stopped");
+        }
+        await goalCount(rt, c, gen, check);
+      }) as any,
+      count: (async (task: any, rt: any, c: any) => goalCount(rt, c, task.input.gen, task.state.checkpoint.check)) as any,
+    },
+    abort: async (_task: any, rt: any, c: any) => {
+      await rt.commit(async (tx: any) => {
+        const m = await tx.doc(SessionMeta, rt.conversationId);
+        if (m.createdAt && m.goal?.checking) delete m.goal.checking;
+        return { status: "terminal", outcome: { status: "aborted" } };
+      }, c);
+      opts.onGoal?.(String(rt.conversationId));
+    },
+  });
+  /**
+   * After a final answer: the goal's check, as a task (above). Plan mode skips it (the agent only proposes; the check
+   * waits until the plan is approved). (one release, Stage 10.4i) An older process ran the check in this hook and kept
+   * it in the generation's memos; a restart during it runs the request again and finds them: its result is counted, a
+   * started check without one is cut off.
+   */
+  const goalYield = async (_answer: any, api: any, hookCtx: any): Promise<{ kind: "tasks"; tasks: any[] } | undefined> => {
     if (!opts.runGoalCheck || !harnessRef) return undefined;
-    const id = String(api.conversationId);
     const meta: any = await api.snapshot(SessionMeta, api.conversationId, context).catch(() => undefined);
     const goal: GoalState | undefined = meta?.goal;
     if (!meta?.createdAt || meta.deletedAt || !goal?.command || meta.plan?.on === true) return undefined;
-    let check = await api.memo(GOAL_CHECK_MEMO, hookCtx) as GoalCheck | undefined;
-    if (check === undefined) {
-      const started = (await api.memo(GOAL_STARTED_MEMO, hookCtx)) === true;
-      if (!started) await api.memo(GOAL_STARTED_MEMO, true, hookCtx);
-      const ran = started ? { command: goal.command, passed: false, code: -1, tail: CUT_OFF_TAIL, cutOff: true as const } : await runGoal(id, meta, goal.command, hookCtx?.abortSignal);
-      if (!ran) return undefined; // stopped: nothing counted, no next message
-      check = await api.memo(GOAL_CHECK_MEMO, ran, hookCtx) as GoalCheck;
-    }
-    // count it (once per answer) and see where the goal stands; a goal dropped or replaced meanwhile is left alone
-    const task = String(api.taskId);
-    const now = await goalCommit(id, (m) => {
-      const g: GoalState | undefined = m.goal;
-      if (!g || g.command !== check!.command) return undefined;
-      delete g.checking; // (also one a restart left behind)
-      const fresh = !(g.counted ?? []).includes(task);
-      if (fresh) {
-        g.counted = [...(g.counted ?? []), task].slice(-COUNTED);
-        g.tries = (Number(g.tries) || 0) + 1;
-      }
-      const tries = g.tries, max = Number(g.max) || MAX_CHECKS;
-      const event: GoalEvent | undefined = check!.passed ? "met" : tries >= max ? "gave_up" : undefined;
-      // (Stage 5.6h, D292) how it ended stays, for the work chip, until the person's next message
-      if (event) { delete m.goal; m.goalEnd = { event: event as GoalEnd["event"], at: Date.now(), tries, max }; }
-      return { fresh, tries, max, event };
-    }).catch(() => undefined);
-    opts.onGoal?.(id);
-    if (!now) return undefined;
-    if (now.event) {
-      // the note, after the answer: a write with a model message waits for the run's final boundary (pi-durable inbox)
-      if (now.fresh) {
-        const text = goalEntryText(now.event, check.command, now.tries, now.max, check.code);
-        const conv = await harnessRef.conversation(api.conversationId, context).catch(() => undefined);
-        await conv?.submit({ type: "write", entry: { kind: GOAL_ENTRY_KIND, data: { event: now.event, command: maskExec(check.command), tries: now.tries, max: now.max, code: check.code, ...(now.event === "gave_up" && check.tail ? { tail: check.tail } : {}), at: Date.now() }, model: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] } }, context).catch((e: any) => opts.log(`session ${id}: goal note not written: ${maskAll(String(e?.message ?? e))}`));
-        opts.log(`session ${id} goal ${now.event === "met" ? "met" : "given up"} after ${now.tries} check(s)`);
-      }
-      return undefined;
-    }
-    if (now.fresh) opts.log(`session ${id} goal check ${now.tries} of ${now.max} failed (exit code ${check.code})`);
-    // as content parts: a typed pi.user message is plain text (sendMessage), so the transcript can tell them apart (viewItems)
-    return { kind: "continue", continue: [{ type: "text", text: goalContinue(check, now.tries, now.max) }] };
+    const old = (await api.memo(GOAL_CHECK_MEMO, hookCtx) as GoalCheck | undefined) ?? ((await api.memo(GOAL_STARTED_MEMO, hookCtx)) === true ? goalCut(goal.command) : undefined);
+    return { kind: "tasks", tasks: [hookTask(GoalCheckTask, { command: goal.command, gen: String(api.taskId), ...(old ? { check: old } : {}) })] };
   };
   // (Stage 5.6h, D292) a person's next message clears how the last goal ended (as a finished progress list): one read,
   // a commit only when there is one
@@ -1159,7 +1184,7 @@ export async function openAgent(opts: AgentOptions) {
   const lspChecked = <T extends { name: string; execute: (...a: any[]) => any }>(tool: T): T => withLspCheck(tool, lspTools, () => ext.isEnabled(LSP_EXTENSION));
   const piayn = defineExtension({
     name: "piayn",
-    tasks: [scheduleTask as any, queueMove.task as any],
+    tasks: [scheduleTask as any, queueMove.task as any, GoalCheckTask as any],
     // Same names: they replace CodingTools' tools. Each runs behind the session's read/write lock (codemode.ts): a
     // script's nested calls may run in parallel, and bash / write / edit must never race another tool (read is shared).
     tools: [lockedTool(ct.get("read"), "shared"), lockedTool(lspChecked(ct.get("write")), "exclusive"), lockedTool(lspChecked(ct.get("edit")), "exclusive"),
@@ -1430,9 +1455,7 @@ export async function openAgent(opts: AgentOptions) {
     /** Which sessions work and when each last finished (activity.ts): list rows' busy / endedAt. The server follows the
      * task graph (activity.follow); until then every row is idle. */
     activity,
-    /** Kill the session's running goal check, if one runs (Stop): its run then ends without a next message. */
-    cancelGoalCheck: (id: string): boolean => { const ac = goalChecks.get(String(id)); ac?.abort(); return !!ac; },
-    /** The server shuts down (before it stops the runners): a check killed now is cut off, not a result (shutdownCut). */
+    /** The server shuts down (before it stops the runners): a check killed now is cut off, not a result (GoalCheckTask). */
     closeGoals: (): void => { goalsClosing = true; },
     /** The durable task behind each schedule (addSchedule creates one per schedule). */
     scheduleTask,
@@ -1486,7 +1509,10 @@ export async function openAgent(opts: AgentOptions) {
     rowTags: (m: any): { tags?: string[] } => (ext.isEnabled(SESSION_TAGS_EXTENSION) ? tagsField(m) : {}),
   };
 }
-/** The goal hook's memos in the generation task (pi-pocket's CHECK_MEMO / STARTED_MEMO): a restart never runs it twice. */
+/**
+ * The goal hook's memos in the generation task (pi-pocket's CHECK_MEMO / STARTED_MEMO) until Stage 10.4i, read only now
+ * (goalYield): an older process's check, kept one release.
+ */
 const GOAL_CHECK_MEMO = "piayn.goal-check";
 const GOAL_STARTED_MEMO = "piayn.goal-check-started";
 

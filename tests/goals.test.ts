@@ -5,6 +5,7 @@
 // answers any text; no network. Run:
 //   bun test tests/goals.test.ts
 import { describe, expect, test } from "bun:test";
+import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
@@ -72,7 +73,7 @@ describe("the goal hook in the agent", () => {
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const notes = (s: any) => s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
 
-  async function withAgent(name: string, results: (n: number, command: string) => { code: number | null; output: string; timedOut?: boolean } | Promise<any>, fn: (agent: Opened, c: any, calls: string[], changed: string[]) => Promise<void>) {
+  async function withAgent(name: string, results: (n: number, command: string) => { code: number | null; output: string; timedOut?: boolean } | Promise<any>, fn: (agent: Opened, c: any, calls: string[], changed: string[]) => Promise<void>, extra: Partial<Parameters<typeof A.openAgent>[0]> = {}) {
     const dir = join(tmp, name);
     mkdirSync(dir, { recursive: true });
     const calls: string[] = [], changed: string[] = [];
@@ -85,6 +86,7 @@ describe("the goal hook in the agent", () => {
         return { timedOut: false, ...await Promise.race([results(calls.length, command), killed]) };
       },
       onGoal: (id) => changed.push(id),
+      ...extra,
     });
     agent.harness.resume();
     try {
@@ -215,7 +217,28 @@ describe("the goal hook in the agent", () => {
     });
   }, 60000);
 
-  test("Stop during a check: the check is killed, no next message", async () => {
+  test("an older process's memos in the generation (kept one release): its result is used, a started check is cut off; neither runs", async () => {
+    // (Stage 10.4i, D499) before it, the hook ran the check itself and kept it in the generation's memos; a restart
+    // during that check runs the request again, and the new hook takes them over
+    let n = 0;
+    const oldMemos = defineExtension({ name: "old-goal-memos", hooks: [hook(GenerationTask, { beforeRequest: (async (_r: any, api: any, c: any) => {
+      n++;
+      if (n === 1) await api.memo("piayn.goal-check", { command: "check", passed: false, code: 3, tail: "old run" }, c);
+      if (n === 2) await api.memo("piayn.goal-check-started", true, c);
+      return undefined;
+    }) as any })] });
+    await withAgent("memos", () => ({ code: 0, output: "" }), async (agent, c, calls) => {
+      await A.setGoal(c, "check", agent);
+      const s = await run(agent, c, "go");
+      expect(calls).toEqual(["check"]);
+      const ns = notes(s);
+      expect(ns.map((x: any) => x.code)).toEqual(["goal_set", "goal_failed", "goal_cut_off", "goal_met"]);
+      expect([ns[1].params, ns[1].output]).toEqual([{ command: "check", code: 3, tries: 1, max: 5 }, "old run"]);
+      expect((await A.sessionGoal(agent, c)).goalEnd).toMatchObject({ event: "met", tries: 3 });
+    }, { extraExtensions: [oldMemos] });
+  }, 60000);
+
+  test("Stop during a check: the answer is in already, the check (the generation's child task) is killed, no next message", async () => {
     let started!: () => void;
     const begun = new Promise<void>((r) => { started = r; });
     await withAgent("stop", (_n) => new Promise((resolve) => { started(); setTimeout(() => resolve({ code: 1, output: "late" }), 20000); }), async (agent, c, calls) => {
@@ -223,8 +246,14 @@ describe("the goal hook in the agent", () => {
       await send(agent, c, "go");
       await begun;
       expect((await A.sessionGoal(agent, c)).goal?.checking).toBeNumber();
+      // (Stage 10.4i, D499) the answer is stored before its check, which is a task the generation owns (pi-durable onYield tasks)
+      expect((await state(c)).items.filter((i: any) => i.type === "assistant").length).toBe(1);
+      const tasks = (await agent.harness.inspect(ctx)).tasks.map((t: any) => t.record);
+      const checks = tasks.filter((t: any) => t.kind === "piayn.goal-check");
+      expect(checks.map((t: any) => [t.input.command, tasks.find((o: any) => o.id === t.owner)?.kind])).toEqual([["slow", GenerationTask.definition.name]]);
       const t0 = Date.now();
-      await A.stopSession(c, () => { agent.cancelGoalCheck(String(c.id)); });
+      // (no cancelGoalCheck: the abort of the run reaches its child)
+      await A.stopSession(c);
       await c.waitForIdle(ctx);
       expect(Date.now() - t0).toBeLessThan(10000);
       const s = await state(c);
@@ -243,8 +272,11 @@ describe("a restart during a check", () => {
     const calls: string[] = [];
     let started!: () => void;
     const begun = new Promise<void>((r) => { started = r; });
+    // the model's answers, in both processes
+    let answers = 0;
+    const counter = defineExtension({ name: "count-answers", hooks: [hook(GenerationTask, { afterResponse: (() => { answers++; }) as any })] });
     const open = (slow: boolean) => A.openAgent({
-      stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {},
+      stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, extraExtensions: [counter],
       runGoalCheck: async (_t, command, o) => {
         calls.push(command);
         if (!slow) return { code: 0, output: "", timedOut: false };
@@ -271,7 +303,63 @@ describe("a restart during a check", () => {
       // the cut-off check counted as check 1; the next answer's check passed
       expect(calls).toEqual(["check", "check"]);
       expect(codes).toEqual(["goal_set", "goal_cut_off", "goal_met"]);
+      // (Stage 10.4i, D499) the answer was stored before its check: the restart runs the check's task again, not the
+      // model's request (no second answer to the first message, no aborted one)
+      expect(answers).toBe(2);
+      expect(s.items.map((i: any) => i.type === "note" ? i.code : i.type)).toEqual(["goal_set", "user", "assistant", "goal_cut_off", "assistant", "goal_met"]);
+      expect((await agent.harness.inspect(ctx)).tasks.filter((t: any) => t.record.kind === "piayn.goal-check")).toEqual([]);
       expect(await A.sessionGoal(agent, c)).toEqual({ goalEnd: { event: "met", at: expect.any(Number), tries: 2, max: 5 } }); // (Stage 5.6h)
+    } finally {
+      await agent.harness.close(ctx).catch(() => {});
+      await agent.codemode.close().catch(() => {});
+    }
+  }, 60000);
+});
+
+describe("the server's shutdown during a check", () => {
+  test("closeGoals, then the runners' stop kills it: no result, no new request; the next start cuts it off", async () => {
+    const dir = join(tmp, "shutdown");
+    mkdirSync(dir, { recursive: true });
+    const calls: string[] = [];
+    let started!: () => void, kill!: () => void, answers = 0;
+    const begun = new Promise<void>((r) => { started = r; });
+    const counter = defineExtension({ name: "count-answers", hooks: [hook(GenerationTask, { afterResponse: (() => { answers++; }) as any })] });
+    const open = (slow: boolean) => A.openAgent({
+      stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, extraExtensions: [counter],
+      runGoalCheck: async (_t, command) => {
+        calls.push(command);
+        if (!slow) return { code: 0, output: "", timedOut: false };
+        started();
+        return new Promise((res) => { kill = () => res({ code: null, output: "", timedOut: false }); });
+      },
+    });
+    const checks = async (agent: any) => (await agent.harness.inspect(ctx)).tasks.filter((t: any) => t.record.kind === "piayn.goal-check");
+    let agent = await open(true);
+    agent.harness.resume();
+    const c0: any = await A.createSession(agent, dir);
+    const id = String(c0.id);
+    await A.setGoal(c0, "check", agent);
+    await A.sendMessage(c0, "go", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await begun;
+    expect((await checks(agent)).length).toBe(1);
+    agent.closeGoals();
+    kill(); // (as the server's runners.stop() kills the check's process)
+    // the killed check is no result: its task waits for the harness to close (no count, no next message, no request)
+    await new Promise((r) => setTimeout(r, 300));
+    expect([(await checks(agent)).map((t: any) => t.record.state.checkpoint.phase), calls.length, answers]).toEqual([["run"], 1, 1]);
+    expect((await A.sessionGoal(agent, c0)).goal).toMatchObject({ tries: 0 });
+    await agent.harness.close(ctx).catch(() => {});
+    await agent.codemode.close().catch(() => {});
+    agent = await open(false);
+    agent.harness.resume();
+    try {
+      const c: any = await A.getSession(agent, id);
+      await c.waitForIdle(ctx);
+      const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.();
+      expect([calls, answers]).toEqual([["check", "check"], 2]);
+      expect(s.items.map((i: any) => i.type === "note" ? i.code : i.type)).toEqual(["goal_set", "user", "assistant", "goal_cut_off", "assistant", "goal_met"]);
+      expect((await A.sessionGoal(agent, c)).goalEnd).toMatchObject({ event: "met", tries: 2 });
+      expect(await checks(agent)).toEqual([]);
     } finally {
       await agent.harness.close(ctx).catch(() => {});
       await agent.codemode.close().catch(() => {});

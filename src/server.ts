@@ -951,7 +951,6 @@ export async function serve(opts: ServeOptions) {
     let ran = false;
     await stopSession(conv, async (task) => {
       ran = true;
-      agent.cancelGoalCheck(String(conv.id));
       for (const [k, p] of hubs) if (Number(k) === Number(conv.id)) (await p.catch(() => undefined))?.stopped.add(task);
     }, o.only);
     if (ran) {
@@ -1267,7 +1266,7 @@ export async function serve(opts: ServeOptions) {
     hostKeys.close();
     flows.close();
     if (started) server.stop(true);
-    agent.closeGoals(); // (a goal check the runners' stop kills is cut off, not counted: agent.ts shutdownCut)
+    agent.closeGoals(); // (a goal check the runners' stop kills is cut off: agent.ts GoalCheckTask)
     agent.closeTitles(); // (a title request still out is dropped; the session keeps its first-message title)
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
