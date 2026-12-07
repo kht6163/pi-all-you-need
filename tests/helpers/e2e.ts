@@ -112,11 +112,13 @@ export async function tabStaysIn(page: Page, panel: string): Promise<void> {
 /**
  * The tab's session history emptied (Page.resetNavigationHistory, Stage 4.0b). Chrome refuses while a history
  * traversal is under way, a pending entry ("History cannot be pruned": a step that closed an overlay by its Back just
- * before it ended, e2e progress once in a full run, Stage 5.4p): tried again until that is done (at most 5 s).
+ * before it ended, e2e progress once in a full run, Stage 5.4p): tried again until that is done (at most 5 s). (Stage
+ * 10.6b) Chrome 158 may answer "Not attached to an active page" in that moment instead (GitHub's runner, the test's
+ * held Back): the same, tried again.
  */
 export async function pruneHistory(page: Page): Promise<void> {
   await poll("the navigation history pruned", () => page.send("Page.resetNavigationHistory", {}).then(() => true, (e) => {
-    if (!/History cannot be pruned/.test(String(e))) throw e;
+    if (!/History cannot be pruned|Not attached to an active page/.test(String(e))) throw e;
     return false;
   }), { ms: 5000, every: 50 });
 }

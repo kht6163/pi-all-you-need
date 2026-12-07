@@ -147,7 +147,12 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
   // the caller's, which Chrome would take instead of HOME's .config and .cache)
   const env: Record<string, string | undefined> = { ...process.env, HOME: home, ...(longTmp ? { TMPDIR: "/tmp" } : {}) };
   for (const k of ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) delete env[k];
-  const proc = Bun.spawn([chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore", env });
+  // (Stage 10.6b) no core dumps: `ulimit -c 0`, then Chrome by exec (the same process). GitHub's runner has no core
+  // limit and pipes cores to apport: a renderer that crashed (page.events' Page.crash) stayed in the kernel's exit while
+  // its core was taken (ps: state I, wchan do_exit), Chrome told nothing of the crash for over a minute (no
+  // Inspector.targetCrashed; "Render process gone" only when the test closed Chrome) and the next test met a dead page.
+  // A developer's login has `ulimit -c 0` already.
+  const proc = Bun.spawn(["/bin/sh", "-c", 'ulimit -c 0 && exec "$@"', "sh", chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore", env });
   let ws: WebSocket | null = null, page: Page | null = null;
   // Browser.close shuts Chrome down with its helper processes (a SIGTERM to the browser alone leaves the network
   // process writing into the profile after it is removed); SIGTERM, then SIGKILL, when that does not end it

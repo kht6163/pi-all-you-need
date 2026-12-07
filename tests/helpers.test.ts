@@ -804,9 +804,12 @@ describe("browser (Stage 3.0g)", () => {
     // back/forward cache for it: an unload handler; no-store). It raced a same-document Back to the call before, and
     // with this file's Chrome on bound cores busy with other work no try of ten met it once in 15 runs (refused 0). No
     // favicon (its request, made after a load, went out after the step's about:blank, from an opaque origin to loopback:
-    // a console error that the later tests' checks met).
+    // a console error that the later tests' checks met). (Stage 10.6b) Chrome 158 allows no unload handler unless the
+    // document's Permissions-Policy does ("Permissions policy violation: unload is not allowed in this document", a
+    // console line the later tests' checks met; the handler ignored, the page went into the cache and Back made no
+    // request): the documents allow it for themselves.
     let hold = false, held = false, release = () => {};
-    const doc = (s: string) => new Response(`<link rel="icon" href="data:,"><p>${s}</p><script>addEventListener("unload", () => {})</script>`, { headers: { "content-type": "text/html", "cache-control": "no-store" } });
+    const doc = (s: string) => new Response(`<link rel="icon" href="data:,"><p>${s}</p><script>addEventListener("unload", () => {})</script>`, { headers: { "content-type": "text/html", "cache-control": "no-store", "permissions-policy": "unload=(self)" } });
     const srv = Bun.serve({
       hostname: "127.0.0.1", port: 0,
       fetch: async (req) => {
