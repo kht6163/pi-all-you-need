@@ -102,6 +102,28 @@ const HEADER_VALUE_OK = /^[\t\x20-\x7e\x80-\xff]+$/;
 export const NPM_EXACT = /^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?$/;
 /** An exact PEP 440 version (public, no range). */
 export const PEP440_EXACT = /^\d{1,9}(\.\d{1,9}){0,5}((a|b|rc)\d{1,9})?(\.post\d{1,9})?(\.dev\d{1,9})?$/;
+/**
+ * (Stage 10.4c, D500) A version written that is not exact — an npm tag or range (`latest`, `^1.2.0`, `>=1`), a PyPI
+ * specifier (`>=1,<2`, `==1.*`, `~=1.2`) or tag (`latest`): run as written at every start, never installed or pinned.
+ * One word: no space, never a leading `-`, no shell syntax (piayn runs no shell; it is one argv word anyway).
+ */
+export const NPM_LOOSE = /^[0-9A-Za-z.^~<>=*|+_][0-9A-Za-z.^~<>=*|+_-]{0,63}$/;
+export const PYPI_LOOSE = /^([<>=!~][0-9A-Za-z.*+!,<>=~-]{1,63}|[A-Za-z][A-Za-z0-9._-]{0,63})$/;
+/** A package version as a launch may hold it: "" (none), exact (pinned by an install), or a tag / range (run as written). */
+export const versionOk = (kind: "npm" | "pypi", v: string): boolean =>
+  v === "" || (kind === "npm" ? NPM_EXACT.test(v) || NPM_LOOSE.test(v) : PEP440_EXACT.test(v) || PYPI_LOOSE.test(v));
+/**
+ * (Stage 10.4c, D500) Whether a launch is pinned: an npm / PyPI one by its exact version (an install job, a pin), the
+ * other kinds always (docker by its pulled digest, a command by its file). An unpinned package runs `npx` / `uvx` with
+ * its spec as written at every start (src/mcp/install.ts packageLaunch, src/mcp/remote-env.ts remoteLaunch).
+ */
+export const packagePinned = (l: LaunchSpec): boolean =>
+  l.kind === "npm" ? NPM_EXACT.test(l.version) : l.kind === "pypi" ? PEP440_EXACT.test(l.version) : true;
+/** The npm spec npx is given: <package>, or <package>@<version as written>. */
+export const npmSpecOf = (l: { package: string; version: string }) => (l.version ? `${l.package}@${l.version}` : l.package);
+/** The PyPI requirement uvx --from is given: <package>, <package>==<exact>, <package><specifier>, <package>@<tag>. */
+export const pypiSpecOf = (l: { package: string; version: string }) =>
+  !l.version ? l.package : PEP440_EXACT.test(l.version) ? `${l.package}==${l.version}` : /^[<>=!~]/.test(l.version) ? `${l.package}${l.version}` : `${l.package}@${l.version}`;
 export const NPM_NAME = /^(@[a-z0-9-~][a-z0-9-._~]{0,100}\/)?[a-z0-9-~][a-z0-9-._~]{0,100}$/;
 export const PYPI_NAME = /^[A-Za-z0-9]([A-Za-z0-9._-]{0,98}[A-Za-z0-9])?$/;
 /** A pypi requirement as `--with` takes it: a name, an optional exact `==version` (extras allowed). */
@@ -157,12 +179,26 @@ export function whichCommand(name: string, o: { env: Record<string, string | und
   const found = Bun.which(name, { PATH: searchPath(o.env.PATH, o.projectPaths), cwd: "/" });
   return found && isAbsolute(found) ? found : null;
 }
+/**
+ * (Stage 10.4c, D500) npx or uvx on this computer, for an npm / PyPI server without an exact version: PIAYN_MCP_NPX /
+ * PIAYN_MCP_UVX (tests and the owner; set but unusable = missing), else the PATH's absolute entries. Its realpath (npm's
+ * npx is npx-cli.js, run by the approved node). Nothing is executed.
+ */
+export function resolveRunner(name: "npx" | "uvx", o: { env: Record<string, string | undefined>; projectPaths: readonly string[] }): string | undefined {
+  const fromEnv = o.env[`PIAYN_MCP_${name.toUpperCase()}`];
+  if (fromEnv !== undefined) return isAbsolute(fromEnv) && executable(fromEnv) ? realOr(fromEnv) : undefined;
+  const found = Bun.which(name, { PATH: searchPath(o.env.PATH, o.projectPaths), cwd: "/" });
+  return found && isAbsolute(found) && executable(found) ? realOr(found) : undefined;
+}
 /** stdio.resolved for a launch: the realpaths the server would run (in the hash; never searched again at check time). */
 export function resolvedFor(launch: LaunchSpec, o: { env: Record<string, string | undefined>; runtimes?: McpDoc["runtimes"]; projectPaths: readonly string[] }): ResolvedPaths {
   const rt = (n: McpRuntimeName) => resolveRuntime(n, o)?.path;
   const out: ResolvedPaths = {};
   const set = (k: keyof ResolvedPaths, v: string | undefined) => { if (v) out[k] = v; };
-  if (launch.kind === "npm") { set("node", rt("node")); set("npm", rt("npm")); }
+  // (Stage 10.4c, D500) without an exact version: node and npx, or uvx (no install, so no npm or uv)
+  if (launch.kind === "npm" && !packagePinned(launch)) { set("node", rt("node")); set("npx", resolveRunner("npx", o)); }
+  else if (launch.kind === "pypi" && !packagePinned(launch)) set("uvx", resolveRunner("uvx", o));
+  else if (launch.kind === "npm") { set("node", rt("node")); set("npm", rt("npm")); }
   else if (launch.kind === "pypi") set("uv", rt("uv"));
   else if (launch.kind === "docker") set("docker", rt("docker"));
   else set("command", realOr(launch.command));
@@ -477,12 +513,12 @@ export function validateLaunch(x: unknown): LaunchSpec {
   switch (x.kind as LaunchSpec["kind"]) {
     case "npm": {
       if (typeof x.package !== "string" || !NPM_NAME.test(x.package)) throw refuse("mcp_unpinnable", "an npm package name (no git, URL, file or path spec)");
-      if (typeof x.version !== "string" || !NPM_EXACT.test(x.version)) throw refuse("mcp_version_needed", "an exact package version is needed (no tag or range)");
+      if (typeof x.version !== "string" || !versionOk("npm", x.version)) throw bad("launch.version", "launch.version: none, an exact version, a tag or a range (one word)");
       return { kind: "npm", package: x.package, version: x.version, ...(optBin(x.bin) ? { bin: x.bin } : {}), args };
     }
     case "pypi": {
       if (typeof x.package !== "string" || !PYPI_NAME.test(x.package)) throw refuse("mcp_unpinnable", "a PyPI package name (no git, URL or path spec)");
-      if (typeof x.version !== "string" || !PEP440_EXACT.test(x.version)) throw refuse("mcp_version_needed", "an exact package version is needed (no range)");
+      if (typeof x.version !== "string" || !versionOk("pypi", x.version)) throw bad("launch.version", "launch.version: none, an exact version, a specifier or a tag (one word)");
       const w = strArr(x.with, "launch.with", 16);
       if (w.some((s) => !PYPI_WITH.test(s))) throw refuse("mcp_unpinnable", "--with takes package names, optionally ==version (no git, URL or path spec)");
       if (x.python !== undefined && x.python !== null && x.python !== "" && (typeof x.python !== "string" || !PYTHON_VERSION.test(x.python))) throw bad("launch.python");

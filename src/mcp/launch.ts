@@ -15,10 +15,12 @@
  *   unknown flag must be written `--flag=value`; `-t` is dropped from `-it`; `--name`, `-d`, `--detach` are refused;
  *   `-e K=V` becomes `-e K` plus env K. The flag tables are config.ts's (checkDockerFlags reads saved flags with them).
  * - command: an absolute path, a name on the PATH (made absolute when saved), `node|python3|bun /abs/script`.
- * A version that is not exact (none, a tag, a range) leaves `versionNeeded` (the version is then "").
+ * (Stage 10.4c, D500) The version is kept as written: "" (none), exact (installed and pinned), or a tag / range (npm's
+ * `latest`, `^1`; PyPI's `>=1,<2`, `==1.*`, `@latest` kept as `latest`) — `unpinned` then: no install, npx / uvx run the
+ * spec at every start. A version that is no such word is refused (mcp_bad_command).
  */
 import {
-  NPM_EXACT, NPM_NAME, PEP440_EXACT, PYPI_NAME, PYPI_WITH, DOCKER_BOOL_FLAGS, DOCKER_DIGEST, DOCKER_IMAGE, DOCKER_TAG, DOCKER_VALUE_FLAGS, refuse,
+  NPM_EXACT, NPM_LOOSE, NPM_NAME, PEP440_EXACT, PYPI_LOOSE, PYPI_NAME, PYPI_WITH, DOCKER_BOOL_FLAGS, DOCKER_DIGEST, DOCKER_IMAGE, DOCKER_TAG, DOCKER_VALUE_FLAGS, refuse,
 } from "./config.ts";
 import { MCP_PROJECT_PLACEHOLDER, type LaunchSpec } from "./types.ts";
 
@@ -26,7 +28,8 @@ export type ParsedLaunch = {
   launch: LaunchSpec;
   /** K=V words before the command and docker `-e K=V` values (the caller decides plain or secret). */
   env: { name: string; value: string | null }[];
-  versionNeeded: boolean;
+  /** (Stage 10.4c, D500) An npm / PyPI launch without an exact version: it runs as written at every start. */
+  unpinned: boolean;
   /** Notes for the person: "shell_syntax" (a $VAR, ~ or ${PWD} piayn will not expand). */
   warnings: string[];
 };
@@ -72,7 +75,8 @@ export function shellSyntax(word: string): boolean {
 }
 
 const SPEC_UNPINNABLE = /^(git\+|git:|github:|gitlab:|bitbucket:|https?:|file:|link:|workspace:|npm:|\.{0,2}\/|~)/i;
-/** pkg[@ver] (npm): the name and the version (exact or "" when it is none, a tag or a range). */
+const notVersion = () => refuse("mcp_bad_command", "not a version, a tag or a range (one word)");
+/** pkg[@ver] (npm): the name and the version as written ("" for none). */
 function npmSpec(spec: string): { name: string; version: string; needed: boolean } {
   if (SPEC_UNPINNABLE.test(spec)) throw refuse("mcp_unpinnable", "only registry packages can be pinned (no git, URL, file or path spec)");
   const at = spec.startsWith("@") ? spec.indexOf("@", 1) : spec.indexOf("@");
@@ -80,15 +84,17 @@ function npmSpec(spec: string): { name: string; version: string; needed: boolean
   const ver = at > 0 ? spec.slice(at + 1) : "";
   if (!NPM_NAME.test(name)) throw refuse("mcp_unpinnable", "not an npm package name (a GitHub user/repo or a path cannot be pinned)");
   if (ver && SPEC_UNPINNABLE.test(ver)) throw refuse("mcp_unpinnable", "only registry packages can be pinned (no git, URL, file or path spec)");
-  return NPM_EXACT.test(ver) ? { name, version: ver, needed: false } : { name, version: "", needed: true };
+  if (ver && !NPM_EXACT.test(ver) && !NPM_LOOSE.test(ver)) throw notVersion();
+  return { name, version: ver, needed: !NPM_EXACT.test(ver) };
 }
-/** name[==ver] / name@ver (pypi). */
+/** name[==ver] / name@ver / name<specifier> (pypi): exact as the version, `==x.*` and specifiers with their operator, `@tag` the tag. */
 function pypiSpec(spec: string): { name: string; version: string; needed: boolean } {
   if (SPEC_UNPINNABLE.test(spec) || /\s@\s|:\/\//.test(spec)) throw refuse("mcp_unpinnable", "only PyPI packages can be pinned (no git, URL or path spec)");
   const m = /^([A-Za-z0-9][A-Za-z0-9._-]*)(\[[A-Za-z0-9._,-]+\])?(?:(==|@)(.+)|([<>=!~].*))?$/.exec(spec);
   if (!m || !PYPI_NAME.test(m[1]!)) throw refuse("mcp_unpinnable", "not a PyPI package name");
-  const ver = m[4] ?? "";
-  return PEP440_EXACT.test(ver) ? { name: m[1]!, version: ver, needed: false } : { name: m[1]!, version: "", needed: true };
+  const ver = m[4] !== undefined ? (PEP440_EXACT.test(m[4]) || m[3] === "@" ? m[4] : `==${m[4]}`) : m[5] ?? "";
+  if (ver && !PEP440_EXACT.test(ver) && !PYPI_LOOSE.test(ver)) throw notVersion();
+  return { name: m[1]!, version: ver, needed: !PEP440_EXACT.test(ver) };
 }
 
 function parseDocker(argv: string[], env: ParsedLaunch["env"]): LaunchSpec {
@@ -233,10 +239,10 @@ export function parseLaunch(input: string | string[]): ParsedLaunch {
   if (!words.length) throw refuse("mcp_bad_command", "no command");
   const cmd = words[0]!, base = cmd.split("/").pop()!;
   const warnings = new Set<string>();
-  const finish = (launch: LaunchSpec, versionNeeded: boolean): ParsedLaunch => {
+  const finish = (launch: LaunchSpec, unpinned: boolean): ParsedLaunch => {
     const tokens = launch.kind === "docker" ? [...launch.flags, ...launch.args] : launch.kind === "pypi" ? [...launch.args, ...launch.with] : launch.args;
     if ([...tokens, ...env.map((e) => e.value ?? "")].some(shellSyntax)) warnings.add("shell_syntax");
-    return { launch, env, versionNeeded, warnings: [...warnings] };
+    return { launch, env, unpinned, warnings: [...warnings] };
   };
 
   // npm: npx / bunx / pnpm dlx

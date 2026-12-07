@@ -18,7 +18,9 @@
  *   against the recorded start time) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); a docker
  *   server's container removed (`docker rm -f`, Stage 3.7d); the pgid file and the run record removed; onclose once.
  * - What runs (Stage 3.7d): the command kind its approved file; npm, pypi and docker what their install recorded
- *   (src/mcp/install.ts packageLaunch: no npx / uvx / unpinned image at start), their bin folder first on the PATH.
+ *   (src/mcp/install.ts packageLaunch: no npx / uvx / unpinned image at start), their bin folder first on the PATH;
+ *   (Stage 10.4c, D500) an npm / PyPI one without an exact version: the approved npx / uvx with the spec as written, its
+ *   folder first on the PATH.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";

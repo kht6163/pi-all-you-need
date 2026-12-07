@@ -9,8 +9,9 @@
  *   ~/.npmrc registry or token), npm's scripts and uv's builds off unless allowed (no install job there: by the
  *   environment), passEnv from the login environment, the server's entries (`${project}` the remote project's path,
  *   secret values), PIAYN_MCP_RUN last. The helper puts ownCommandEnv over it (piayn's own command, D380-D390).
- * - remoteLaunch: the argv — the command kind its recorded realpath on the host; npm `npx --yes` with the exact
- *   version, pypi `uvx --from <pkg>==<version>` (D400: no lock, the dependencies resolve at the first run there).
+ * - remoteLaunch: the argv — the command kind its recorded realpath on the host; npm `npx --yes` with the version as
+ *   written, pypi `uvx --from <requirement>` (D400: no lock, the dependencies resolve at the first run there; Stage
+ *   10.4c, D500: no version, a tag or a range runs as written, the newest that fits at every start).
  * - remotePinPaths / pinnedOf: what the approval pins on the host (the command and what its arguments name that is a
  *   script or an executable file, as commandFiles here; npx and node; uvx and uv) and the record of it
  *   (mcp/pkgs/<id>/install.json {remote: true, seq, approval, files, at}: the manager's installStatus reads it).
@@ -32,7 +33,7 @@ import { errLine } from "../mask.ts";
 import { absolutePathEntries, absoluteWin32Path, absoluteWin32PathEntries, envPath, winProgramName } from "../search-path.ts";
 import { SSH_MCP_LIMITS } from "../ssh/types.ts";
 import { CONTAINER_LABEL, CONTAINER_SCOPE_LABEL } from "../docker-names.ts";
-import { DOCKER_DIGEST, dockerFixedEnv, McpRefused, passEnvDenied, refuse, type SecretRow } from "./config.ts";
+import { DOCKER_DIGEST, dockerFixedEnv, McpRefused, npmSpecOf, passEnvDenied, pypiSpecOf, refuse, type SecretRow } from "./config.ts";
 import { installFile, ownDir, PASSED, readInstall, RUN_MARK, substitute, type McpPaths } from "./host.ts";
 import { dockerRunFlags, specHash } from "./install.ts";
 import type { LaunchSpec, McpServer, ResolvedPaths } from "./types.ts";
@@ -218,12 +219,12 @@ export function remoteLaunch(s: McpServer, project: string | null, win = false, 
   if (l.kind === "npm") {
     if (!r.npx) throw refuse("mcp_runtime_missing", "npx is not known on the SSH host", { runtime: "node" });
     const npx = nodeScript(r.npx, win) ? withNode(r.npx) : [r.npx];
-    const spec = `${l.package}@${l.version}`;
+    const spec = npmSpecOf(l); // (Stage 10.4c, D500: the version as written; none, a tag or a range runs the newest that fits)
     return l.bin ? [...npx, "--yes", `--package=${spec}`, "--", l.bin, ...args] : [...npx, "--yes", "--", spec, ...args];
   }
   if (l.kind === "pypi") {
     if (!r.uvx) throw refuse("mcp_runtime_missing", "uvx is not known on the SSH host", { runtime: "uv" });
-    return [r.uvx, "--from", `${l.package}==${l.version}`, ...l.with.flatMap((w) => ["--with", w]), ...(l.python ? ["--python", l.python] : []), l.bin ?? l.package, ...args];
+    return [r.uvx, "--from", pypiSpecOf(l), ...l.with.flatMap((w) => ["--with", w]), ...(l.python ? ["--python", l.python] : []), l.bin ?? l.package, ...args];
   }
   // (Stage 7.7e, D407) docker: as this computer's (install.ts packageLaunch) — no -t, attached, removed at its end, never
   // a pull at a start, piayn's name and label, the pinned image

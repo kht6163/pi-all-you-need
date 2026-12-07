@@ -442,7 +442,8 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_MCP (Stage 3.7a): every test server's MCP runtimes do not exist, remote MCP is loopback only, no registry; a test names only /usr/local/bin/bun or a committed fake, loopback, off or a loopback http: registry", () => {
     expect(NO_MCP).toEqual({
       PIAYN_MCP_NODE: "/nonexistent/piayn-test-mcp-node", PIAYN_MCP_NPM: "/nonexistent/piayn-test-mcp-npm", PIAYN_MCP_UV: "/nonexistent/piayn-test-mcp-uv",
-      PIAYN_MCP_DOCKER: "/nonexistent/piayn-test-mcp-docker", PIAYN_MCP_NET: "loopback", PIAYN_MCP_REGISTRY: "off",
+      PIAYN_MCP_DOCKER: "/nonexistent/piayn-test-mcp-docker", PIAYN_MCP_NPX: "/nonexistent/piayn-test-mcp-npx", PIAYN_MCP_UVX: "/nonexistent/piayn-test-mcp-uvx",
+      PIAYN_MCP_NET: "loopback", PIAYN_MCP_REGISTRY: "off",
     });
     // every value a test file or shared helper gives a PIAYN_MCP_* setting (object key or assignment). Never undefined:
     // in startServer / spawnServe it unsets the variable, i.e. drops NO_MCP (the server would then find the host's node /
@@ -454,7 +455,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     // one call when a terminator follows it, on that line or a later one (the source's end counts: no `m` flag); anything else
     // (`"off" || "https://..."`, also with the `||` on the next line) is read up to the next , ; ) } across lines and fails.
     // The key may be bracketed (env["PIAYN_MCP_NODE"] = ...).
-    const values = (src: string) => [...src.matchAll(/PIAYN_MCP_(NODE|NPM|UV|DOCKER|NET|REGISTRY)["']?\]?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\3)[^\\\n])*\3|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}]+)/g)].map((m) => [m[1]!, m[2]!.trim()] as const);
+    const values = (src: string) => [...src.matchAll(/PIAYN_MCP_(NODE|NPM|UVX|UV|NPX|DOCKER|NET|REGISTRY)["']?\]?\s*(?:[:=](?!=)|,)\s*((?:(["'])(?:\\.|(?!\3)[^\\\n])*\3|`(?:\$\{[^}]*\}|[^`\\])*`|[\w.]+\([^()\n]*\))(?=\s*(?:[,;)}\]]|$))|[^,;)}]+)/g)].map((m) => [m[1]!, m[2]!.trim()] as const);
     const ok = ([k, v]: readonly [string, string]) =>
       k === "NET" ? /^(["'`])loopback\1$/.test(v)
       : k === "REGISTRY" ? /^(?:(["'`])off\1|(["'`])http:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(?:\d+|\$\{[\w.]+\}))?\/[^"'`@\s$]*\2)$/.test(v)

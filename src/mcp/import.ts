@@ -10,11 +10,11 @@
  * '<json>'`, `code --add-mcp '<json>'`; any other such line is the blocking issue client_install_line, never a host
  * command).
  * Two steps (POST /api/mcp/import): apply:false answers the candidates without any secret value (names, whether each
- * env / header entry is secret and has a value, versionNeeded, issues, warnings); apply:true parses the same text again
+ * env / header entry is secret and has a value, unpinned, issues, warnings); apply:true parses the same text again
  * and builds the picked ones (src/features/mcp.ts creates them disabled and unapproved).
  * Nothing here logs the text.
  */
-import { dockerFixedEnv, envMustBePlain, envReserved, ENV_NAME, McpRefused, refuse } from "./config.ts";
+import { dockerFixedEnv, envMustBePlain, envReserved, ENV_NAME, McpRefused, npmSpecOf, PEP440_EXACT, pypiSpecOf, refuse } from "./config.ts";
 import { clientInstallLine, parseLaunch, shellSyntax, splitLine } from "./launch.ts";
 import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type LaunchSpec, type McpErrorCode } from "./types.ts";
 import { maskAll, maskSecrets } from "../mask.ts";
@@ -30,7 +30,8 @@ export type ImportCandidate = {
   url?: string;
   bearer?: string | null;
   headers: { name: string; value: string | null }[];
-  versionNeeded: boolean;
+  /** (Stage 10.4c, D500) An npm / PyPI launch without an exact version: it runs as written (no install). */
+  unpinned: boolean;
   /** Blocking: the candidate is not created. */
   issues: ImportIssue[];
   warnings: string[];
@@ -43,7 +44,7 @@ export type ImportPreview = {
   env: { name: string; secret: boolean; set: boolean }[];
   headers: { name: string; set: boolean }[];
   bearer?: { set: boolean };
-  versionNeeded: boolean; issues: ImportIssue[]; warnings: string[];
+  unpinned: boolean; issues: ImportIssue[]; warnings: string[];
 };
 
 /** A placeholder a README leaves for the person: <YOUR_TOKEN>, YOUR_API_KEY, ${input:x}, "...". */
@@ -132,11 +133,11 @@ function fromObject(key: string, o: Record<string, any>, scope: "global" | "proj
       }
     }
     if (!url) issues.push({ code: "mcp_bad_url" });
-    return { name, transport: "http", env: [], url: url || undefined, ...(bearer !== undefined ? { bearer } : {}), headers, versionNeeded: false, issues, warnings: [...warnings] };
+    return { name, transport: "http", env: [], url: url || undefined, ...(bearer !== undefined ? { bearer } : {}), headers, unpinned: false, issues, warnings: [...warnings] };
   }
   if (typeof o.command !== "string" || !o.command) {
     issues.push({ code: "mcp_bad_command" });
-    return { name, transport: "stdio", env: [], headers: [], versionNeeded: false, issues, warnings: [...warnings] };
+    return { name, transport: "stdio", env: [], headers: [], unpinned: false, issues, warnings: [...warnings] };
   }
   const args = Array.isArray(o.args) ? o.args.filter((a: unknown) => typeof a === "string") : [];
   if (Array.isArray(o.args) && args.length !== o.args.length) issues.push({ code: "mcp_bad_args", params: { max: MCP_LIMITS.args } });
@@ -147,11 +148,11 @@ function fromObject(key: string, o: Record<string, any>, scope: "global" | "proj
 
 function fromLaunch(name: string, words: string | string[], envObj: Record<string, unknown>, scope: "global" | "project", issues: ImportIssue[], warnings: Set<string>): ImportCandidate {
   const env: ImportCandidate["env"] = [];
-  let launch: LaunchSpec | undefined, versionNeeded = false;
+  let launch: LaunchSpec | undefined, unpinned = false;
   try {
     const p = parseLaunch(words);
     launch = p.launch;
-    versionNeeded = p.versionNeeded;
+    unpinned = p.unpinned;
     for (const w of p.warnings) warnings.add(w);
     for (const e of p.env) { const x = envEntry(e.name, e.value, scope, issues, warnings); if (x && !env.some((y) => y.name === x.name)) env.push(x); }
   } catch (e) { issues.push(issueOf(e)); }
@@ -171,7 +172,7 @@ function fromLaunch(name: string, words: string | string[], envObj: Record<strin
     if (scope === "global" && tokens.some((t) => t.includes("${project}"))) issues.push({ code: "mcp_project_only" });
     if (tokens.length > MCP_LIMITS.args || tokens.some((t) => t.length > MCP_LIMITS.argChars)) issues.push({ code: "mcp_bad_args", params: { max: MCP_LIMITS.args } });
   }
-  return { name, transport: "stdio", ...(launch ? { launch } : {}), env, headers: [], versionNeeded, issues, warnings: [...warnings] };
+  return { name, transport: "stdio", ...(launch ? { launch } : {}), env, headers: [], unpinned, issues, warnings: [...warnings] };
 }
 
 /**
@@ -203,7 +204,7 @@ function fromJson(j: unknown, scope: "global" | "project"): ImportCandidate[] {
   if (!isObj(j)) throw refuse("mcp_import_empty", "no server in the text");
   const map = isObj(j.mcpServers) ? j.mcpServers : isObj(j.servers) ? j.servers : null;
   if (map) {
-    return Object.entries(map).map(([k, v]) => (isObj(v) ? fromObject(k, v, scope) : { name: nameOf(k), transport: "stdio" as const, env: [], headers: [], versionNeeded: false, issues: [{ code: "bad_mcp" as const, params: { field: "server" } }], warnings: [] }));
+    return Object.entries(map).map(([k, v]) => (isObj(v) ? fromObject(k, v, scope) : { name: nameOf(k), transport: "stdio" as const, env: [], headers: [], unpinned: false, issues: [{ code: "bad_mcp" as const, params: { field: "server" } }], warnings: [] }));
   }
   if (typeof j.command === "string" || urlOf(j) !== undefined) {
     const key = typeof j.name === "string" ? j.name : defaultName({ ...j, url: urlOf(j) });
@@ -239,7 +240,7 @@ function fromLine(t: string, scope: "global" | "project"): ImportCandidate[] {
 /** Another client's install line (clientInstallLine) -> the server it adds, or a candidate with client_install_line. */
 function fromClientLine(words: string[], scope: "global" | "project"): ImportCandidate {
   const base = words[0]!.split("/").pop()!;
-  const blocked = (): ImportCandidate => ({ name: nameOf(base) || "server", transport: "stdio", env: [], headers: [], versionNeeded: false, issues: [{ code: "client_install_line", params: { client: base } }], warnings: [] });
+  const blocked = (): ImportCandidate => ({ name: nameOf(base) || "server", transport: "stdio", env: [], headers: [], unpinned: false, issues: [{ code: "client_install_line", params: { client: base } }], warnings: [] });
   const json = (raw: string | undefined): Record<string, any> | undefined => {
     try { const j = JSON.parse(raw ?? ""); return isObj(j) ? j : undefined; } catch { return undefined; }
   };
@@ -357,8 +358,9 @@ function defaultName(o: { line?: string; command?: string; args?: unknown; url?:
 /** The display of a launch (no secret: args are checked before a save, env values never shown). */
 export function launchDisplay(l: LaunchSpec): string {
   const q = (s: string) => (/^[A-Za-z0-9_@%+=:,./${}-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
-  const words = l.kind === "npm" ? ["npx", ...(l.bin ? ["-p", `${l.package}@${l.version || "?"}`, l.bin] : [`${l.package}@${l.version || "?"}`]), ...l.args]
-    : l.kind === "pypi" ? ["uvx", ...(l.python ? ["--python", l.python] : []), ...l.with.flatMap((w) => ["--with", w]), ...(l.bin ? ["--from", `${l.package}==${l.version || "?"}`, l.bin] : [`${l.package}@${l.version || "?"}`]), ...l.args]
+  // (Stage 10.4c, D500) the version as written: none shows the bare package (npx / uvx run the newest at every start)
+  const words = l.kind === "npm" ? ["npx", ...(l.bin ? ["-p", npmSpecOf(l), l.bin] : [npmSpecOf(l)]), ...l.args]
+    : l.kind === "pypi" ? ["uvx", ...(l.python ? ["--python", l.python] : []), ...l.with.flatMap((w) => ["--with", w]), ...(l.bin || (l.version && !PEP440_EXACT.test(l.version)) ? ["--from", pypiSpecOf(l), l.bin ?? l.package] : [l.version ? `${l.package}@${l.version}` : l.package]), ...l.args]
     : l.kind === "docker" ? ["docker", "run", ...l.flags, `${l.image}:${l.tag}${l.digest ? `@${l.digest}` : ""}`, ...l.args]
     : [l.command, ...l.args];
   return words.map(q).join(" ");
@@ -377,6 +379,6 @@ export function previewOf(c: ImportCandidate): ImportPreview {
     env: c.env.map((e) => ({ name: e.name, secret: e.secret, set: e.value !== null })),
     headers: c.headers.map((h) => ({ name: h.name, set: h.value !== null })),
     ...(c.bearer !== undefined ? { bearer: { set: c.bearer !== null } } : {}),
-    versionNeeded: c.versionNeeded, issues: c.issues, warnings: c.warnings,
+    unpinned: c.unpinned, issues: c.issues, warnings: c.warnings,
   };
 }

@@ -162,8 +162,8 @@ describe("auth off", () => {
     expect((await c.post(`/api/mcp/${n.id}/check`, {})).j.code).toBe("mcp_installer_missing");
     expect((await c.post(`/api/mcp/${n.id}/test`, {})).j.code).toBe("mcp_not_installed");
     // update / reinstall bump the install seq: the approval is needed again ("changed": its record is for the old seq)
-    let r = await c.post(`/api/mcp/${n.id}/update`, { version: "latest" });
-    expect(r.j.code).toBe("mcp_version_needed");
+    let r = await c.post(`/api/mcp/${n.id}/update`, { version: "-latest" });
+    expect([r.j.code, r.j.params]).toEqual(["bad_mcp", { field: "version" }]);
     r = await c.post(`/api/mcp/${n.id}/update`, { version: "0.0.2" });
     expect([r.status, r.j.server.launch.version, r.j.server.approval.state, diskServer(n.id).install.seq]).toEqual([200, "0.0.2", "changed", 1]);
     expect((await c.post(`/api/mcp/${n.id}/trust`, {})).j.code).toBe("bad_mcp"); // trust is for command servers
@@ -256,7 +256,7 @@ describe("auth off", () => {
       shared: { command: MCP_TEST_BUN, args: [FAKE_MCP] },
     } });
     const pre = await c.post("/api/mcp/import", { text, scope: "global", apply: false });
-    expect([pre.status, pre.j.candidates.map((x: any) => [x.name, x.versionNeeded, x.issues])]).toEqual([200, [["one", false, []], ["two", true, []], ["alpha2", false, []], ["shared", false, []]]]);
+    expect([pre.status, pre.j.candidates.map((x: any) => [x.name, x.unpinned, x.issues])]).toEqual([200, [["one", false, []], ["two", true, []], ["alpha2", false, []], ["shared", false, []]]]);
     expect(pre.j.candidates[0].env).toEqual([{ name: "API_KEY", secret: true, set: true }]);
     for (const v of [SECRET, SECRET2, URL_PATH, URL_QUERY]) expect([v, JSON.stringify(pre.j).includes(v)]).toEqual([v, false]);
     const r = await c.post("/api/mcp/import", { text, scope: "global", apply: true, pick: ["one", "two", "alpha2", "shared"], values: { two: { version: "1.0.0" } } });
@@ -276,11 +276,14 @@ describe("auth off", () => {
     // a one-line create through stdio.line
     const l = await c.post("/api/mcp", { name: "liner", scope: "global", transport: "stdio", stdio: { line: `MODE=fast ${MCP_TEST_BUN} ${FAKE_MCP} --name liner` } });
     expect([l.status, l.j.server.launch.args, l.j.server.env]).toEqual([201, [FAKE_MCP, "--name", "liner"], [{ name: "MODE", value: "fast" }]]);
-    expect((await c.post("/api/mcp", { name: "liner2", scope: "global", transport: "stdio", stdio: { line: "npx -y pkg" } })).j.code).toBe("mcp_version_needed");
-    // (Stage 3.7r) a pinned package takes the preview's version (typed or [Find latest version]); one not exact is refused
+    // (Stage 10.4c, D500) a package without a version is saved as written (it runs `npx -y pkg` at every start)
+    const l2 = await c.post("/api/mcp", { name: "liner2", scope: "global", transport: "stdio", stdio: { line: "npx -y pkg" } });
+    expect([l2.status, l2.j.server.launch.version, l2.j.server.launch.display]).toEqual([201, "", "npx pkg"]);
+    expect((await fetch(`${srv.base}/api/mcp/${l2.j.server.id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
+    // (Stage 3.7r) a pinned package takes the preview's version (typed or [Find latest version]); one that is no version is refused
     const pin = await c.post("/api/mcp/import", { text: "npx -y pkg-pin@0.0.40 --x", scope: "global", apply: true, pick: ["pkg-pin"], values: { "pkg-pin": { version: "0.0.41" } } });
     expect(pin.j.created.map((x: any) => [x.name, x.launch.version])).toEqual([["pkg-pin", "0.0.41"]]);
-    expect((await c.post("/api/mcp/import", { text: "npx -y pkg-pin2@0.0.40", scope: "global", apply: true, pick: ["pkg-pin2"], values: { "pkg-pin2": { version: "latest" } } })).j.skipped).toEqual([{ name: "pkg-pin2", code: "mcp_version_needed" }]);
+    expect((await c.post("/api/mcp/import", { text: "npx -y pkg-pin2@0.0.40", scope: "global", apply: true, pick: ["pkg-pin2"], values: { "pkg-pin2": { version: "-x" } } })).j.skipped).toEqual([{ name: "pkg-pin2", code: "bad_mcp", params: { field: "launch.version" } }]);
     expect((await fetch(`${srv.base}/api/mcp/${pin.j.created[0].id}`, { method: "DELETE", headers: { origin: srv.base, "content-type": "application/json" } })).status).toBe(200);
     // (Stage 3.7r) a structured launch that installs into another client is refused like its line (the edit too)
     const inst = await c.post("/api/mcp", { name: "inst", scope: "global", transport: "stdio", stdio: { launch: { kind: "npm", package: "@smithery/cli", version: "1.0.0", args: ["install", "@upstash/context7-mcp", "--client", "claude"] } } });

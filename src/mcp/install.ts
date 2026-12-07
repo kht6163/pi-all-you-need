@@ -1,7 +1,11 @@
 /**
  * Installs and pins (Stage 3.7d, D138; docs/mcp-design.md §3.7, §3.4 docker): the npm, PyPI and docker kinds of a stdio
  * MCP server are installed once, at an exact version, by an approved install job, and started from what that job
- * recorded — never `npx -y` / `uvx` / `docker run IMAGE:tag` at start.
+ * recorded — never `npx -y` / `uvx` / `docker run IMAGE:tag` at start. (Stage 10.4c, D500, a user decision of 2026-12-07
+ * that partly reverses D138: an npm / PyPI server written WITHOUT an exact version — none, a tag or a range — is never
+ * installed: every start runs the approved npx / uvx with the spec as written (unpinnedArgv), so the newest release that
+ * fits runs without a new approval, as other MCP clients do; only the npx / uvx file is pinned at the approval,
+ * unpinnedPin. An exact version keeps everything below.)
  *
  * - The job (the manager's install(), one at a time server-wide) runs only while the server's current launch hash is
  *   approved and its state is needs_install; the gate and the guards are checked again right before every spawn. It
@@ -36,11 +40,11 @@
  */
 import { randomBytes } from "node:crypto";
 import { accessSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, forcedCut, maskClip } from "../mask.ts";
-import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, PEP440_EXACT, refuse, sha256hex, McpRefused } from "./config.ts";
+import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, isApproved, NPM_EXACT, npmSpecOf, packagePinned, PEP440_EXACT, pypiSpecOf, refuse, sha256hex, McpRefused } from "./config.ts";
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
 import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
 import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
@@ -123,6 +127,7 @@ export function packageKeyed(s: McpServer, rec: Record<string, any> | undefined)
  * image@sha256:... and --pull=never): nothing to check on disk; a record without one (an image id) is no pin (Stage 3.7m).
  */
 export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_changed" | null {
+  if (!packagePinned(s.stdio!.launch)) return unpinnedPin(s, mp); // (Stage 10.4c, D500) no install: the runner's pin
   const rec = readInstall(mp, s.id);
   if (!packageKeyed(s, rec)) return "needs_install";
   if (rec.kind === "docker") return typeof rec.ref === "string" && /^[^@\s]+@sha256:[0-9a-f]{64}$/.test(rec.ref) ? null : "needs_install";
@@ -133,6 +138,67 @@ export function packagePin(s: McpServer, mp: McpPaths): "needs_install" | "pin_c
     try { writeFileAtomic(installFile(mp, s.id), `${JSON.stringify({ ...rec, entryIdentity: rec.files[0]!.identity }, null, 2)}\n`); } catch {}
   }
   return null;
+}
+
+// ---- (Stage 10.4c, D500) npm / PyPI without an exact version: npx / uvx at every start, their file pinned at the approval
+
+/** The runner of an unpinned npm / PyPI server (its approved realpath: stdio.resolved.npx / uvx). */
+export const unpinnedRunner = (s: McpServer): string | undefined => {
+  const st = s.stdio!;
+  return st.launch.kind === "npm" ? st.resolved.npx : st.launch.kind === "pypi" ? st.resolved.uvx : undefined;
+};
+/** Whether install.json is an unpinned server's runner pin for its current approval (seq and approval hash). */
+const unpinnedKeyed = (s: McpServer, rec: Record<string, any> | undefined): boolean =>
+  !!rec && rec.unpinned === true && rec.kind === s.stdio?.launch.kind && rec.seq === s.install.seq && typeof rec.approval === "string" && rec.approval === s.approval?.hash && Array.isArray(rec.files);
+/**
+ * The runner pin of an npm / PyPI server without an exact version (as the command kind's, src/mcp/host.ts commandPin):
+ * with no record for the current approval and the server approved, npx / uvx (its realpath, sha256 and identity) is
+ * recorded in mcp/pkgs/<id>/install.json {unpinned: true}; with one, that file is checked (checkPinnedFiles): another
+ * file or other bytes is pin_changed until [Trust the current file] (install seq + 1) and a new approval. Not there at
+ * the approval: nothing to pin (the start answers mcp_runtime_missing). The package itself is never pinned (D500).
+ */
+export function unpinnedPin(s: McpServer, mp: McpPaths, now = Date.now()): "pin_changed" | null {
+  const rec = readInstall(mp, s.id);
+  if (unpinnedKeyed(s, rec)) {
+    const checked = checkPinnedFiles(rec!.files);
+    if (checked === "pin_changed") return checked;
+    if (checked.moved) { try { writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(rec, null, 2)}\n`); } catch {} }
+    return null;
+  }
+  const runner = unpinnedRunner(s);
+  if (!isApproved(s) || !runner) return null;
+  let real = "";
+  try { real = realpathSync(runner); } catch {}
+  const identity = real ? fileIdentity(real) : null;
+  if (!identity) return null;
+  const files: PinnedFile[] = [{ asWritten: runner, path: real, identity, sha256: fileSha(real) }];
+  ownDir(mp.pkgs); ownDir(join(mp.pkgs, s.id));
+  writeFileAtomic(installFile(mp, s.id), `${JSON.stringify({ seq: s.install.seq, approval: s.approval!.hash, kind: s.stdio!.launch.kind, unpinned: true, files, at: now }, null, 2)}\n`);
+  return null;
+}
+/**
+ * The argv of an unpinned npm / PyPI server (as an SSH host's, src/mcp/remote-env.ts remoteLaunch): npm
+ * `[node?, npx, --yes, --, <pkg>[@<version>], ...args]` (with a bin: `--package=<spec> -- <bin>`; npm's npx-cli.js is
+ * run by the approved node), PyPI `[uvx, --from, <requirement>, --with..., --python..., <bin or package>, ...args]`.
+ */
+function unpinnedArgv(s: McpServer, mp: McpPaths, args: string[]): PackageLaunch {
+  const l = s.stdio!.launch, st = s.stdio!;
+  const runtime = l.kind === "npm" ? "npx" : "uvx";
+  const runner = unpinnedRunner(s);
+  if (!runner || !executable(runner)) throw refuse("mcp_runtime_missing", `${runtime} is not there`, { runtime });
+  if (!unpinnedKeyed(s, readInstall(mp, s.id))) throw refuse("mcp_pin_changed", "the program to run is not the approved file");
+  const pkgBin = [dirname(runner)];
+  if (l.kind === "npm") {
+    let pre = [runner];
+    if (isNodeScript(runner)) {
+      if (!executable(st.resolved.node)) throw refuse("mcp_runtime_missing", "node is not there", { runtime: "node" });
+      pre = [st.resolved.node!, runner];
+    }
+    const spec = npmSpecOf(l);
+    return { argv: l.bin ? [...pre, "--yes", `--package=${spec}`, "--", l.bin, ...args] : [...pre, "--yes", "--", spec, ...args], pkgBin };
+  }
+  if (l.kind !== "pypi") throw refuse("mcp_not_installed", "this MCP server is not installed");
+  return { argv: [runner, "--from", pypiSpecOf(l), ...l.with.flatMap((w) => ["--with", w]), ...(l.python ? ["--python", l.python] : []), l.bin ?? l.package, ...args], pkgBin };
 }
 
 // ---- the start's argv
@@ -178,9 +244,10 @@ export type PackageLaunch = { argv: string[]; pkgBin: string[]; container?: { na
  */
 export function packageLaunch(s: McpServer, mp: McpPaths, project: string | null, nonce: string, tag: string): PackageLaunch {
   const l = s.stdio!.launch;
+  const args = l.args.map((a) => substitute(a, project));
+  if (!packagePinned(l)) return unpinnedArgv(s, mp, args);
   const rec = readInstall(mp, s.id);
   if (!packageKeyed(s, rec)) throw refuse("mcp_not_installed", "this MCP server is not installed");
-  const args = l.args.map((a) => substitute(a, project));
   const missing = (runtime: string) => refuse("mcp_runtime_missing", `${runtime} is not there any more (install it again)`, { runtime });
   if (rec.kind === "npm") {
     if (!rec.entry || !rec.dir || !existsSync(rec.entry)) throw refuse("mcp_pin_changed", "the installed files changed");

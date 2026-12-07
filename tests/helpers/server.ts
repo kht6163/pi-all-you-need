@@ -140,6 +140,9 @@ export const NO_MCP = {
   PIAYN_MCP_NPM: "/nonexistent/piayn-test-mcp-npm",
   PIAYN_MCP_UV: "/nonexistent/piayn-test-mcp-uv",
   PIAYN_MCP_DOCKER: "/nonexistent/piayn-test-mcp-docker",
+  // (Stage 10.4c, D500) an npm / PyPI server without an exact version runs npx / uvx: never the host's
+  PIAYN_MCP_NPX: "/nonexistent/piayn-test-mcp-npx",
+  PIAYN_MCP_UVX: "/nonexistent/piayn-test-mcp-uvx",
   PIAYN_MCP_NET: "loopback",
   PIAYN_MCP_REGISTRY: "off",
 } as const;

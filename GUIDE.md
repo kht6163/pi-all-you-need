@@ -1021,6 +1021,8 @@ that means:
 - **npm and PyPI packages have no lock there**: the host runs `npx --yes <package>@<version>` or
   `uvx --from <package>==<version>` with the exact version you approved, but their dependencies are fetched on the
   host, from its registry, when it first runs (the approval dialog says so). There is no install job for them on a host.
+  A package written without a version (or with a tag or range) runs as written there too: `npx --yes <package>`,
+  `uvx --from <package> <package>` (since Stage 10.4c; see [MCP servers](#mcp-servers)).
 - **Docker images** (since Stage 7.7) run on a host as they run on this computer, with that host's own `docker`: when
   you save, the host finds `docker` on the account's login `PATH`, else where it is usually installed (Linux
   `/usr/bin`, `/usr/local/bin`; macOS Docker Desktop's `/usr/local/bin`, Homebrew's `/opt/homebrew/bin`,
@@ -2092,16 +2094,27 @@ or per project (an enabled project server shadows a global one of the same name)
 a `mcpServers` JSON fragment, a remote URL, or a README command line:
 - **Approval (`launchHash`)**: every stdio server and every non-public HTTP server requires approval in a confirmation
   dialog showing its canonical launch specification (command realpath, arguments, environment names and plain values,
-  secret names, package name and exact version, runtime paths, opt-ins, or HTTP origin and address class). Editing
+  secret names, package name and version as written, runtime paths, opt-ins, or HTTP origin and address class). Editing
   `data/mcp.json` or `data/mcp-secrets.json` outside the server sets `configChanged`, blocking starts and edits until
   acknowledged (`POST /api/mcp/ack`), which clears all approvals.
 - **Host stdio (`command`, `npm`, `pypi`, `docker`)**: approved stdio servers run on the host as the server user under
   `setpriv --pdeathsig KILL` in their own process group, in an empty working directory (`data/run/mcp/cwd/<id>` unless
   `cwd: "project"` is opted into and approved), with a built environment (never inherited) and a `PIAYN_MCP_RUN` nonce
-  used to sweep any detached descendants on stop and at boot. `npm`, `pypi` and `docker` servers are installed once by
-  an approved install job into `$PIAYN_HOME/mcp/pkgs/<id>/` (`--ignore-scripts` and `UV_NO_BUILD=1` unless opted in;
-  Docker images are pulled and pinned by `@sha256:` registry digest) and started from the pinned `install.json`;
-  `command` servers pin the executable and script SHA-256 and file identity at approval time. Every start and call passes
+  used to sweep any detached descendants on stop and at boot. `npm` and `pypi` servers with an exact version, and
+  `docker` servers, are installed once by an approved install job into `$PIAYN_HOME/mcp/pkgs/<id>/` (`--ignore-scripts`
+  and `UV_NO_BUILD=1` unless opted in; Docker images are pulled and pinned by `@sha256:` registry digest) and started
+  from the pinned `install.json`; `command` servers pin the executable and script SHA-256 and file identity at approval
+  time.
+- **Packages without a version (since Stage 10.4c)**: an `npm` or PyPI server written without a version (`npx -y pkg`,
+  `uvx mcp-atlassian`), or with a tag or range (`pkg@latest`, `^1`, `>=1,<2`), is not installed: like other MCP
+  clients, every start runs this computer's `npx --yes -- <pkg>[@<tag or range>]` (npm's `npx-cli.js` with the approved
+  `node`) or `uvx --from <requirement> <command>` (found on the server's `PATH`, or `PIAYN_MCP_NPX` / `PIAYN_MCP_UVX`)
+  in the same working directory and built environment, so the newest release that fits runs, fetched from the registry
+  at that start and **without a new approval** (the confirmation dialog says so). The `npx` / `uvx` file itself is
+  pinned at approval (SHA-256 and identity; a changed one stops it until you trust it again). An exact version is
+  pinned as before; editing the version between none and exact needs a new approval. Settings > MCP shows "newest at
+  every start" instead of Check updates; [Find latest version] in the add form fills an exact version when you want one
+  pinned. Git, URL and path specs are still refused. Every start and call passes
   an argument guard (refusing paths inside `$PIAYN_HOME`, `gh` config or runtime sockets unless `reachesHome` is
   approved). (Until Stage 6.5k they also stopped while a registered project held `$PIAYN_HOME`, the home's config
   folders or a server's program folder, and the PATH left out the entries a project held.)
@@ -2208,7 +2221,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | `GET /api/pip`, `POST /api/pip/open`, `POST /api/pip/limits` | PiP assistant session status, create/open (`{id}`), and reset PiP's turn/send limits |
 | `GET` / `POST /api/mcp`, `POST /api/mcp/import`, `POST /api/mcp/latest`, `POST /api/mcp/runtimes`, `POST /api/mcp/ack` | list and create MCP servers, parse/apply pasted configs, check the latest `npm`/PyPI version before adding, set runtime paths, or acknowledge external config changes (clearing all approvals) |
 | `POST` / `DELETE /api/mcp/:id`, `GET` / `POST /api/mcp/:id/approve` `{hash \| null}`, `POST /api/mcp/:id/enable` `{on}`, `POST /api/mcp/:id/project` `{projectId, on}` | edit or delete an MCP server, inspect or approve/revoke its `launchHash`, toggle it globally or per project (turning the switch on, enabling or approving an `ok` server, or turning a global server on in a project starts it once to list its tools) |
-| `POST /api/mcp/:id/test`, `start`, `stop`, `restart`, `install`, `check`, `update`, `reinstall`, `trust`, `tools`, `GET /api/mcp/:id/logs` | test, run or stop an MCP server instance, run or update its pinned package install, re-pin a moved `command` binary, filter its tools (`disabled`, `readOnly`), or read its masked stderr log |
+| `POST /api/mcp/:id/test`, `start`, `stop`, `restart`, `install`, `check`, `update` `{version}`, `reinstall`, `trust`, `tools`, `GET /api/mcp/:id/logs` | test, run or stop an MCP server instance, run its pinned package install, change its version (`""`, a tag or a range: run as written at every start, no install; exact: pinned and installed), re-pin a moved `command` binary or `npx` / `uvx`, filter its tools (`disabled`, `readOnly`), or read its masked stderr log |
 
 ### Sessions
 

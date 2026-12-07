@@ -348,7 +348,7 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     const created = view({ name: "e2e" });
     const h = setup((path, o) => {
       const body = o.body ? JSON.parse(o.body) : null;
-      if (path === "/api/mcp/import" && body && !body.apply) return { ok: true, candidates: [{ name: "fake-mcp", transport: "stdio", launch: { kind: "command", display: "/opt/fake-mcp.ts --name e2e", package: null, version: null, image: null }, env: [{ name: "API_TOKEN", secret: true, set: false }], headers: [], versionNeeded: false, issues: [], warnings: [] }] };
+      if (path === "/api/mcp/import" && body && !body.apply) return { ok: true, candidates: [{ name: "fake-mcp", transport: "stdio", launch: { kind: "command", display: "/opt/fake-mcp.ts --name e2e", package: null, version: null, image: null }, env: [{ name: "API_TOKEN", secret: true, set: false }], headers: [], unpinned: false, issues: [], warnings: [] }] };
       if (path === "/api/mcp/import") return { ok: true, created: [created], skipped: [], rev: 6 };
       return path === "/api/mcp" ? list([created]) : { ok: true };
     });
@@ -425,7 +425,7 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     await run(() => S.load());
     act(() => A.addOpen());
     S.get().add.text = "claude mcp list";
-    answer = { ok: true, candidates: [{ name: "claude", transport: "stdio", env: [], headers: [], versionNeeded: false, issues: [{ code: "client_install_line", params: { client: "claude" } }], warnings: [] }] };
+    answer = { ok: true, candidates: [{ name: "claude", transport: "stdio", env: [], headers: [], unpinned: false, issues: [{ code: "client_install_line", params: { client: "claude" } }], warnings: [] }] };
     await run(() => A.addParse());
     expect([$("smc-msg").className, $("smc-msg").textContent]).toEqual(["pv-meta warn", T("mcp.parsedBlocked", { count: 1 })]);
     expect($("smc-add").textContent).toContain(T("err.mcp_client_install_line", { client: "claude" }));
@@ -444,7 +444,7 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     }
     act(() => A.addOpen());
     S.get().add.text = "https://mcp.example.com/mcp";
-    answer = { ok: true, candidates: [{ name: "wiki", transport: "http", origin: "https://mcp.example.com", env: [], headers: [], versionNeeded: false, issues: [], warnings: [] }] };
+    answer = { ok: true, candidates: [{ name: "wiki", transport: "http", origin: "https://mcp.example.com", env: [], headers: [], unpinned: false, issues: [], warnings: [] }] };
     await run(() => A.addParse());
     expect($("smc-msg").className).toBe("pv-meta ok");
     await run(() => A.addSubmit());
@@ -454,10 +454,10 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect([S.get().msg, $("smc-msg").hidden]).toEqual([null, true]);
   });
 
-  test("Stage 3.7r: the add preview — the name's hint follows the typing and says when a server here has it; the version's warning goes once exact; [Find latest version] fills it", async () => {
+  test("Stage 3.7r: the add preview — the name's hint follows the typing and says when a server here has it; the version's hint says unpinned until exact (Stage 10.4c, D500: no warning); [Find latest version] fills it", async () => {
     const h = setup((path, o) => {
       const body = o.body ? JSON.parse(o.body) : null;
-      if (path === "/api/mcp/import") return { ok: true, candidates: [{ name: "playwright", transport: "stdio", launch: { kind: "npm", display: "npx @playwright/mcp@?", package: "@playwright/mcp", version: null, image: null }, env: [], headers: [], versionNeeded: true, issues: [], warnings: [] }] };
+      if (path === "/api/mcp/import") return { ok: true, candidates: [{ name: "playwright", transport: "stdio", launch: { kind: "npm", display: "npx @playwright/mcp", package: "@playwright/mcp", version: null, image: null }, env: [], headers: [], unpinned: true, issues: [], warnings: [] }] };
       if (path === "/api/mcp/latest") return body.package === "@playwright/mcp" ? { ok: true, latest: "0.0.83" } : fail("bad_mcp");
       return list([view({ name: "taken" })]);
     });
@@ -468,7 +468,7 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     await click("a:parse");
     const nameIn = () => key("a:0:name")!, verIn = () => key("a:0:version")!;
     const warned = (n: HTMLElement) => n.parentElement!.className.includes("ui-input-warn");
-    expect([hintOf(nameIn()).textContent, hintOf(verIn()).textContent, warned(verIn())]).toEqual([T("mcp.nameHint", { name: "playwright" }), T("mcp.versionNeeded"), true]);
+    expect([hintOf(nameIn()).textContent, hintOf(verIn()).textContent, warned(verIn()), verIn().getAttribute("placeholder")]).toEqual([T("mcp.nameHint", { name: "playwright" }), T("mcp.versionUnpinned"), false, T("mcp.unpinned")]);
     type("a:0:name", "taken");
     expect([hintOf(nameIn()).textContent, hintOf(nameIn()).className, warned(nameIn())]).toEqual([T("mcp.nameTaken"), "field-hint smc-hint-warn", true]);
     type("a:0:name", "pw-x");

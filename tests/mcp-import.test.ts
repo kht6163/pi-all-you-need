@@ -24,25 +24,25 @@ describe("launch lines (src/mcp/launch.ts)", () => {
     for (const l of ["a | b", "a; b", "a && b", "a > f", "a < f", "echo $(id)", "echo `id`", `a "$(id)"`, "a\nb", "a 'open"]) expect([l, code(() => splitLine(l))]).toEqual([l, "400 mcp_shell_syntax"]);
   });
 
-  test("npm: npx -y @scope/pkg@1.2.3 --flag, npx -y -p pkg cmd, bunx, pnpm dlx, a tag or no version: versionNeeded; unpinnable specs refused", () => {
-    expect(parseLaunch("npx -y @scope/pkg@1.2.3 --flag")).toEqual({ launch: { kind: "npm", package: "@scope/pkg", version: "1.2.3", args: ["--flag"] }, env: [], versionNeeded: false, warnings: [] });
+  test("npm: npx -y @scope/pkg@1.2.3 --flag, npx -y -p pkg cmd, bunx, pnpm dlx, a tag or no version: unpinned, kept as written (Stage 10.4c, D500); unpinnable specs refused", () => {
+    expect(parseLaunch("npx -y @scope/pkg@1.2.3 --flag")).toEqual({ launch: { kind: "npm", package: "@scope/pkg", version: "1.2.3", args: ["--flag"] }, env: [], unpinned: false, warnings: [] });
     expect(parseLaunch("npx -y -p pkg@2.0.0 cmd --x").launch).toEqual({ kind: "npm", package: "pkg", version: "2.0.0", bin: "cmd", args: ["--x"] });
-    expect(parseLaunch("npx --yes --package=pkg cmd")).toMatchObject({ launch: { package: "pkg", version: "", bin: "cmd" }, versionNeeded: true });
+    expect(parseLaunch("npx --yes --package=pkg cmd")).toMatchObject({ launch: { package: "pkg", version: "", bin: "cmd" }, unpinned: true });
     expect(parseLaunch("bunx pkg@0.1.0").launch).toEqual({ kind: "npm", package: "pkg", version: "0.1.0", args: [] });
     expect(parseLaunch("pnpm dlx pkg@1.0.0 a").launch).toEqual({ kind: "npm", package: "pkg", version: "1.0.0", args: ["a"] });
-    for (const l of ["npx -y pkg", "npx pkg@latest", "npx pkg@^1.2.0"]) expect([l, parseLaunch(l).versionNeeded, parseLaunch(l).launch]).toEqual([l, true, { kind: "npm", package: "pkg", version: "", args: [] }]);
+    for (const [l, v] of [["npx -y pkg", ""], ["npx pkg@latest", "latest"], ["npx pkg@^1.2.0", "^1.2.0"]]) expect([l, parseLaunch(l!).unpinned, parseLaunch(l!).launch]).toEqual([l, true, { kind: "npm", package: "pkg", version: v, args: [] }]);
     for (const l of ["npx -y git+https://github.com/a/b.git", "npx github:a/b", "npx a/b", "npx ./local", "npx /abs/pkg", "npx file:../x", "npx https://x.example/p.tgz", "npx pkg@git+ssh://x"]) {
       expect([l, code(() => parseLaunch(l))]).toEqual([l, "400 mcp_unpinnable"]);
     }
     expect(code(() => parseLaunch("npx --registry=x pkg"))).toBe("400 mcp_bad_command");
   });
 
-  test("pypi: uvx --from pkg==1.0 cmd, uvx pkg@1.0, --with, --python; ranges need a version; git and URL refused", () => {
+  test("pypi: uvx --from pkg==1.0 cmd, uvx pkg@1.0, --with, --python; no version or a range: unpinned (Stage 10.4c); git and URL refused", () => {
     expect(parseLaunch("uvx --from pkg==1.0 cmd --a").launch).toEqual({ kind: "pypi", package: "pkg", version: "1.0", bin: "cmd", with: [], args: ["--a"] });
     expect(parseLaunch("uvx pkg@1.0").launch).toEqual({ kind: "pypi", package: "pkg", version: "1.0", with: [], args: [] });
     expect(parseLaunch("uv tool run --with extra==2.0 --python 3.12 mcp-server-x@0.3.1 x").launch).toEqual({ kind: "pypi", package: "mcp-server-x", version: "0.3.1", with: ["extra==2.0"], python: "3.12", args: ["x"] });
-    expect(parseLaunch("uvx mcp-server-fetch")).toMatchObject({ launch: { package: "mcp-server-fetch", version: "" }, versionNeeded: true });
-    expect(parseLaunch("uvx --from 'pkg>=1' cmd").versionNeeded).toBe(true);
+    expect(parseLaunch("uvx mcp-server-fetch")).toMatchObject({ launch: { package: "mcp-server-fetch", version: "" }, unpinned: true });
+    expect(parseLaunch("uvx --from 'pkg>=1' cmd")).toMatchObject({ launch: { version: ">=1" }, unpinned: true });
     for (const l of ["uvx --from git+https://github.com/a/b cmd", "uvx --from ./local cmd", "uvx --with https://x.example/w.whl pkg@1.0"]) expect([l, code(() => parseLaunch(l))]).toEqual([l, "400 mcp_unpinnable"]);
   });
 
@@ -89,12 +89,12 @@ describe("pasted text (src/mcp/import.ts)", () => {
     const prev = JSON.stringify(c.map(previewOf));
     for (const v of [SECRET, "key=abc", "example.com/mcp", "org1", "info"]) expect([v, prev.includes(v)]).toEqual([v, false]);
     expect(previewOf(c[1]!)).toMatchObject({ origin: "https://mcp.example.com", bearer: { set: true }, headers: [{ name: "X-Org", set: true }] });
-    expect(previewOf(c[0]!)).toMatchObject({ env: [{ name: "GITHUB_PERSONAL_ACCESS_TOKEN", secret: true, set: false }, { name: "LOG_LEVEL", secret: false, set: true }], versionNeeded: false });
+    expect(previewOf(c[0]!)).toMatchObject({ env: [{ name: "GITHUB_PERSONAL_ACCESS_TOKEN", secret: true, set: false }, { name: "LOG_LEVEL", secret: false, set: true }], unpinned: false });
   });
 
-  test("VS Code servers + inputs (${input:x} needs a value), one server object, one line; versionNeeded; docker -e becomes a secret entry", () => {
+  test("VS Code servers + inputs (${input:x} needs a value), one server object, one line; unpinned; docker -e becomes a secret entry", () => {
     const vs = parseImport(JSON.stringify({ inputs: [{ id: "tok", type: "promptString", password: true }], servers: { fs: { type: "stdio", command: "npx", args: ["-y", "pkg"], env: { API_TOKEN: "${input:tok}" } } } }), "global");
-    expect(vs.map((x) => [x.name, x.versionNeeded, x.env])).toEqual([["fs", true, [{ name: "API_TOKEN", secret: true, value: null }]]]);
+    expect(vs.map((x) => [x.name, x.unpinned, x.env])).toEqual([["fs", true, [{ name: "API_TOKEN", secret: true, value: null }]]]);
     const one = parseImport(JSON.stringify({ command: "uvx", args: ["mcp-server-fetch@1.0.0"] }), "global");
     expect(one.map((x) => [x.name, x.launch])).toEqual([["fetch", { kind: "pypi", package: "mcp-server-fetch", version: "1.0.0", with: [], args: [] }]]);
     const line = parseImport(`docker run -i --rm -e API_KEY=${SECRET} -e MODE=fast mcp/thing:1`, "global");
@@ -155,7 +155,7 @@ describe("pasted text (src/mcp/import.ts)", () => {
     expect(one("claude mcp add --transport sse old https://mcp.example.com/sse").warnings).toEqual(["legacy_sse"]);
     const pw = one(`claude mcp add pw -e API_KEY=${SECRET} -- npx @playwright/mcp@0.0.83 --headless`);
     expect([pw.name, pw.launch, pw.env, pw.issues]).toEqual(["pw", { kind: "npm", package: "@playwright/mcp", version: "0.0.83", args: ["--headless"] }, [{ name: "API_KEY", secret: true, value: SECRET }], []]);
-    expect([one("gemini mcp add fs npx -y pkg@1.0.0").launch, one("codex mcp add fs npx pkg@latest").versionNeeded]).toEqual([{ kind: "npm", package: "pkg", version: "1.0.0", args: [] }, true]);
+    expect([one("gemini mcp add fs npx -y pkg@1.0.0").launch, one("codex mcp add fs npx pkg@latest").unpinned]).toEqual([{ kind: "npm", package: "pkg", version: "1.0.0", args: [] }, true]);
     expect(brief(one(`claude mcp add-json wiki '{"type":"http","url":"https://mcp.example.com/mcp"}' -s user`))).toEqual(["wiki", "http", [], "https://mcp.example.com/mcp"]);
     expect(brief(one(`code --add-mcp '{"name":"wiki","url":"https://mcp.example.com/mcp"}'`))).toEqual(["wiki", "http", [], "https://mcp.example.com/mcp"]);
     expect(one(`code-insiders --add-mcp '{"name":"fs","command":"npx","args":["pkg@1.0.0"]}'`).launch).toEqual({ kind: "npm", package: "pkg", version: "1.0.0", args: [] });

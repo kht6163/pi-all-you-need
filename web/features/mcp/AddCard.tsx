@@ -112,10 +112,11 @@ function Candidate({ a, c, i, st, options }: { a: any; c: any; i: number; st: Mc
           </Field>
         ) : null}
         {pkg ? (
-          // (Stage 3.7r) the warning follows the typed version (exact: gone); [Find latest version] fills it from the registry
-          <Field label={t("mcp.version")} hint={exact ? t("mcp.versionHint") : t("mcp.versionNeeded")} hintKind={exact ? "" : "warn"}>
+          // (Stage 3.7r) the hint follows the typed version; (Stage 10.4c, D500) empty, a tag or a range runs as written at
+          // every start (no pin); [Find latest version] fills an exact one from the registry for those who want it pinned
+          <Field label={t("mcp.version")} hint={exact ? t("mcp.versionHint") : t("mcp.versionUnpinned")}>
             <div className="smc-inline">
-              <UiInput uiKey={`a:${i}:version`} value={p.version} mono warn={!exact} placeholder="1.2.3" label={t("mcp.version")} onInput={(v) => ch(() => { p.version = v; })} disabled={busy} />
+              <UiInput uiKey={`a:${i}:version`} value={p.version} mono placeholder={t("mcp.unpinned")} label={t("mcp.version")} onInput={(v) => ch(() => { p.version = v; })} disabled={busy} />
               <Btn k={`a:${i}:latest`} text={t("mcp.findLatest")} cls="btn-ghost" icon="search" run={() => A.findLatest(a, c, i)} busy={busy} />
             </div>
           </Field>

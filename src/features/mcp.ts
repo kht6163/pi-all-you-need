@@ -39,7 +39,7 @@
 import { errLine, maskDeep } from "../mask.ts";
 import {
   applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused,
-  NPM_EXACT, PEP440_EXACT, refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, type ValidateCtx,
+  refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
 } from "../mcp/config.ts";
 import { McpStore } from "../mcp/store.ts";
 import { installFile, mcpPaths, readInstall, warningsOf } from "../mcp/host.ts";
@@ -490,14 +490,13 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     return s;
   };
   /**
-   * A stdio line (stdio.line) as a launch (no versionless package), its leading K=V words and docker -e K=V values as
+   * A stdio line (stdio.line) as a launch (Stage 10.4c, D500: a package without an exact version too), its leading K=V words and docker -e K=V values as
    * env entries classified as import does (classifyEnv: a credential name or value, or a placeholder, is a secret entry).
    */
   const lineToLaunch = (body: Record<string, any>, scope: unknown) => {
     if (!isObj(body.stdio) || body.stdio.line === undefined) return;
     if (typeof body.stdio.line !== "string" || body.stdio.launch !== undefined) throw refuse("bad_mcp", "stdio.line is one command line (instead of stdio.launch)", { field: "stdio.line" });
     const p = parseLaunch(body.stdio.line);
-    if (p.versionNeeded) throw refuse("mcp_version_needed", "an exact package version is needed (no tag or range)");
     const { line: _line, ...rest } = body.stdio;
     const sc = scope === "project" ? "project" : "global";
     const env = rest.env === undefined ? p.env.map((e) => classifyEnv(e.name, e.value, sc)).map((e) => (e.secret ? (e.value === null ? { name: e.name, secret: true } : { name: e.name, secret: true, value: e.value }) : { name: e.name, secret: false, value: e.value })) : [];
@@ -543,9 +542,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       } };
     }
     const launch: any = { ...c.launch };
-    // a package's version from values: the one a versionless line needs, or (Stage 3.7r) one typed or found ([Find latest
-    // version]) over the text's own pin; the save checks it is exact (mcp_version_needed)
-    if ((launch.kind === "npm" || launch.kind === "pypi") && typeof v.version === "string" && (c.versionNeeded || v.version.trim())) launch.version = v.version.trim();
+    // a package's version from values: (Stage 3.7r) one typed or found ([Find latest version]) over the text's own; empty
+    // keeps the text's (Stage 10.4c, D500: none runs as written); the save checks it is a version, a tag or a range
+    if ((launch.kind === "npm" || launch.kind === "pypi") && typeof v.version === "string" && v.version.trim()) launch.version = v.version.trim();
     return { ...base, stdio: {
       launch,
       env: c.env.map((e) => {
@@ -812,7 +811,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         case "update": {
           const l = s.stdio?.launch;
           if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse("bad_mcp", "only npm and PyPI servers take a version", { field: "kind" });
-          if (typeof b.version !== "string" || !(l.kind === "npm" ? NPM_EXACT : PEP440_EXACT).test(b.version)) throw refuse("mcp_version_needed", "an exact package version is needed (no tag or range)");
+          // (Stage 10.4c, D500) an exact version pins it (an install); "", a tag or a range runs as written
+          if (typeof b.version !== "string" || !versionOk(l.kind, b.version.trim())) throw refuse("bad_mcp", "version: none, an exact version, a tag or a range", { field: "version" });
+          b.version = b.version.trim();
           l.version = b.version;
           s.install.seq++;
           store.replace(bump(s));
@@ -826,7 +827,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           // 7.7e, D407) a docker server's image is installed there: Reinstall drops its pin (the next install pulls),
           // Trust keeps it (a new approval pins the docker CLI again; the image is the same spec's)
           if (s.remote && verb === "reinstall" && l?.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed", { what: "install" });
-          if (!l || (!s.remote && (verb === "trust") !== (l.kind === "command"))) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers are installed", { field: "kind" });
+          // (Stage 10.4c, D500) a package without an exact version is never installed: its npx / uvx pin is trusted again
+          const filePin = !!l && (l.kind === "command" || !packagePinned(l));
+          if (!l || (!s.remote && (verb === "trust") !== filePin)) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files (or npx / uvx) are trusted" : "only npm, PyPI and docker servers with an exact version are installed", { field: "kind" });
           const before = structuredClone(s);
           s.install.seq++;
           store.replace(bump(s));

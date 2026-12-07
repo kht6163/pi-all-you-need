@@ -28,6 +28,7 @@
  * Nothing here imports the SSH side (types only).
  */
 import { errLine } from "../mask.ts";
+import { npmSpecOf } from "./config.ts";
 import type { McpContainersParams, McpTidyParams, McpTidyResult } from "../ssh/helper-mcp.ts";
 import type { McpServer } from "./types.ts";
 
@@ -40,7 +41,7 @@ export function tidyParams(servers: readonly McpServer[], hostId: string, o: { s
   const kinds = new Set(mine.map((s) => s.stdio!.launch.kind));
   const whole = o.stale === true || kinds.has("command");
   const npm = whole ? true as const
-    : [...new Set(mine.flatMap((s) => (s.stdio!.launch.kind === "npm" ? [`${s.stdio!.launch.package}@${s.stdio!.launch.version}`] : [])))].sort();
+    : [...new Set(mine.flatMap((s) => { const l = s.stdio!.launch; return l.kind === "npm" ? [npmSpecOf(l)] : []; }))].sort();
   return { keep: mine.map((s) => s.id).sort(), npm, uv: whole || kinds.has("pypi") };
 }
 

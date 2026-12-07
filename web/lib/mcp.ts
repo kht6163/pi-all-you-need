@@ -332,6 +332,9 @@ export function mcpInstallLine(s: any) {
   else if (i.state === "failed" && i.params && typeof i.params.pull === "string" && i.params.pull) text = t("mcp.inst.failed", { error: t("mcp.inst.notPullable", { image: mcpVisible(i.params.pull) }) });
   else if (i.state === "failed") text = t("mcp.inst.failed", { error: i.error || "" });
   else if (i.state === "needed") text = t("mcp.inst.needed");
+  // (Stage 10.4c, D500) a package without an exact version: no pin, the newest (that fits its tag or range) at every start
+  // (nothing to check or update to: its [Find latest version] / an edit pins one)
+  else if ((l.kind === "npm" || l.kind === "pypi") && !mcpVersionExact(l.kind, l.version)) return { text: l.version ? t("mcp.inst.unpinnedSpec", { version: l.version }) : t("mcp.unpinned"), latest: null, update: false };
   else if (i.state === "installed") {
     const when = i.at ? day(i.at) : "";
     if (l.kind === "docker") text = t("mcp.inst.docker", { image: l.image || "", digest: i.digest12 || "" });
@@ -435,6 +438,9 @@ export function mcpApprovalBody(spec: any, notes: any, hash: any) {
     const rd = isObj(sp.stdio) && isObj(sp.stdio.resolved) ? str(sp.stdio.resolved.docker) : "";
     if (kind === "docker") warn(t("mcp.approve.remoteDocker", { ...hn, docker: rd ? mcpVisible(rd) : "?" }));
   } else warn(t(sp.transport === "http" ? "mcp.ap.remote" : "mcp.ap.host"));
+  // (Stage 10.4c, D500) no exact version: the newest runs at every start, a new release without a new approval
+  const sl = isObj(sp.stdio) && isObj(sp.stdio.launch) ? sp.stdio.launch : null;
+  if (sl && (sl.kind === "npm" || sl.kind === "pypi") && !mcpVersionExact(sl.kind, sl.version)) warn(t("mcp.approve.unpinned"));
   // (Stage 3.7u) what the approval sets off: a server that is on starts (connects) once now to list its tools
   note(t(sp.transport === "http" ? "mcp.ap.listsNowRemote" : "mcp.ap.listsNow"));
   const unknown = (path: any, v: any) => {
@@ -457,6 +463,7 @@ export function mcpApprovalBody(spec: any, notes: any, hash: any) {
           for (const lk of ordered(x, LAUNCH_ORDER)) {
             const y = x[lk];
             if (Array.isArray(y)) list(t(`mcp.ap.l.${lk}`), y, true);
+            else if (lk === "version" && y === "") kv(t("mcp.ap.l.version"), t("mcp.unpinned"));
             else if (["kind", "package", "version", "bin", "python", "image", "tag", "digest", "command"].includes(lk)) kv(t(`mcp.ap.l.${lk}`), leafText(y), lk !== "kind");
             else unknown(`stdio.launch.${lk}`, y);
           }

@@ -486,6 +486,11 @@ describe("lib.d/mcp.js: pure helpers", () => {
       expect(UI.mcpInstallLine(npm({ install: { state: "installed", version: "1.2.3", check: { latest: "1.3.0", at: 1, error: null } } }))).toEqual({ text: "Pinned to 1.2.3 · latest 1.3.0", latest: "1.3.0", update: true });
       expect(UI.mcpInstallLine(npm({ install: { state: "installed", version: "1.2.3", check: { latest: "1.2.3", at: 1, error: null } } })).text).toBe("Pinned to 1.2.3 · up to date");
       expect(UI.mcpInstallLine(npm({ install: { state: "failed", error: "E404" } })).text).toBe("Install failed: E404");
+      // (Stage 10.4c, D500) no exact version: no pin, nothing to update to (a check's answer is not offered)
+      const loose = (version: string) => list([view({ launch: { ...view().launch, kind: "npm", package: "@s/p", version }, install: { state: "none", check: { latest: "1.3.0", at: 1, error: null } } })]).servers[0];
+      expect([UI.mcpInstallLine(loose("")), UI.mcpInstallLine(loose("^1")).text]).toEqual([{ text: "newest at every start", latest: null, update: false }, "the newest matching ^1 at every start"]);
+      const ap = (version: string) => UI.mcpApprovalBody({ transport: "stdio", scope: "global", stdio: { launch: { kind: "pypi", package: "mcp-atlassian", version, with: [], args: [] } } }, {}, "0".repeat(64)).map((r: string[]) => r[1]);
+      expect([ap("").includes(I18N.t("mcp.approve.unpinned")), ap("").includes("newest at every start"), ap("1.2.0").includes(I18N.t("mcp.approve.unpinned"))]).toEqual([true, true, false]);
     });
   });
 });

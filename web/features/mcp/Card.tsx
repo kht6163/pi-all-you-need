@@ -11,7 +11,7 @@ import * as A from "./actions.ts";
 import { Btn, Field, hostInstalls, Pill, scopeText, transportText } from "./parts.tsx";
 import { get, loadLog, redraw, scopeNow, type McpState } from "./store.ts";
 import { fullTime } from "../../lib/core-sessions.ts";
-import { mcpNeedsReapproval, MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPending, mcpClip, mcpEffectiveText, mcpErrorText, mcpInstallLine, mcpSecretsLine, mcpStatus, mcpToolPattern, mcpToolPlain, mcpVisible, mcpWhere } from "../../lib/mcp.ts";
+import { mcpNeedsReapproval, MCP_LIMIT_RANGES, mcpApprovalLine, mcpApprovalPending, mcpClip, mcpEffectiveText, mcpErrorText, mcpInstallLine, mcpSecretsLine, mcpStatus, mcpToolPattern, mcpToolPlain, mcpVersionExact, mcpVisible, mcpWhere } from "../../lib/mcp.ts";
 
 const enc = encodeURIComponent;
 const on = (v: boolean) => [[true, t("mcp.on")], [false, t("mcp.offWord")]] as [boolean, string][];
@@ -141,8 +141,9 @@ function Actions({ s, inst, status, st }: { s: any; inst: any; status: any; st: 
         onPick={(v) => A.change(`/api/mcp/${id}/enable`, "POST", { on: v }, () => t(v ? "mcp.turnedOn" : "mcp.turnedOff", { name: s.name }))} />
       <span className="smc-spacer" />
       {more}
-      {/* (npm and PyPI: their registries answer a newest version; docker has no lookup) */}
-      {!needs && s.launch && ["npm", "pypi"].includes(s.launch.kind) ? <Btn k={`check:${s.id}`} text={t("mcp.check")} cls="btn-outline" run={() => A.checkUpdate(s)} busy={busy} /> : null}
+      {/* (npm and PyPI: their registries answer a newest version; docker has no lookup; Stage 10.4c, D500: one without an
+          exact version runs the newest at every start, nothing to check — its install line says so) */}
+      {!needs && s.launch && ["npm", "pypi"].includes(s.launch.kind) && mcpVersionExact(s.launch.kind, s.launch.version) ? <Btn k={`check:${s.id}`} text={t("mcp.check")} cls="btn-outline" run={() => A.checkUpdate(s)} busy={busy} /> : null}
       <Btn k={`edit:${s.id}`} text={t("mcp.edit")} cls="btn-outline" run={() => A.startEdit(s)} busy={busy} />
       {needs ? <Btn k={`approve:${s.id}`} text={t(s.enabled ? "mcp.approve" : "mcp.approveOn")} cls="btn-primary" run={() => A.approve(s, !s.enabled)} busy={busy} /> : null}
       <button type="button" className="icon-btn smc-more" data-ui-key={`more:${s.id}`} aria-expanded={String(isOpen) as "true" | "false"} aria-label={t("mcp.more", { name: s.name })} title={t("mcp.moreTitle")}
@@ -173,8 +174,10 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
   const ap = mcpApprovalLine(s);
   // (wave 7.6) a server of an SSH host: its program pin is trusted again, also when it has none; (Stage 7.7e) a docker
   // one's needs_install is its image's (Install), its docker program's change is pin_changed
-  const trust = s.launch && (s.host ? (hostInstalls(s) ? ["pin_changed"] : ["pin_changed", "needs_install"]).includes(s.status.config) : s.launch.kind === "command" && s.status.config === "pin_changed");
-  const reinstall = s.launch && ["npm", "pypi", "docker"].includes(s.launch.kind) && (!s.host || hostInstalls(s));
+  // (Stage 10.4c, D500) an npm / PyPI server without an exact version: no install, its npx / uvx pin is trusted like a command's
+  const loose = s.launch && ["npm", "pypi"].includes(s.launch.kind) && !mcpVersionExact(s.launch.kind, s.launch.version);
+  const trust = s.launch && (s.host ? (hostInstalls(s) ? ["pin_changed"] : ["pin_changed", "needs_install"]).includes(s.status.config) : (s.launch.kind === "command" || loose) && s.status.config === "pin_changed");
+  const reinstall = s.launch && ["npm", "pypi", "docker"].includes(s.launch.kind) && !loose && (!s.host || hostInstalls(s));
   const save = (field: string, v: boolean | string) => A.change(`/api/mcp/${id}`, "POST", { rev: s.rev, [field]: v }, () => t("mcp.saved", { name: s.name }));
   return (
     <div className="smc-detail">

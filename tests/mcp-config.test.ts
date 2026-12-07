@@ -72,9 +72,10 @@ describe("validation (§2.4, §2.5, §2.11 config codes)", () => {
       [code(() => build(stdioBody({ scope: "project", projectId: "pnosuchproj" }))), "404 mcp_no_project"],
       [code(() => build(stdioBody({ projectId: P1 }))), "400 mcp_project_only"],
       [L({ kind: "npm", package: "git+https://x/y.git", version: "1.0.0", args: [] }), "400 mcp_unpinnable"],
-      [L({ kind: "npm", package: "@scope/pkg", version: "latest", args: [] }), "400 mcp_version_needed"],
-      [L({ kind: "npm", package: "@scope/pkg", version: "^1.2.0", args: [] }), "400 mcp_version_needed"],
-      [L({ kind: "pypi", package: "mcp-server-x", version: ">=1", with: [], args: [] }), "400 mcp_version_needed"],
+      // (Stage 10.4c, D500) a tag or a range is kept (it runs as written); a version is one word, never an option
+      [L({ kind: "npm", package: "@scope/pkg", version: "-x", args: [] }), '400 bad_mcp {"field":"launch.version"}'],
+      [L({ kind: "npm", package: "@scope/pkg", version: "1 2", args: [] }), '400 bad_mcp {"field":"launch.version"}'],
+      [L({ kind: "pypi", package: "mcp-server-x", version: ">=1;x", with: [], args: [] }), '400 bad_mcp {"field":"launch.version"}'],
       [L({ kind: "pypi", package: "x", version: "1.0", with: ["git+https://x/y"], args: [] }), "400 mcp_unpinnable"],
       [L({ kind: "docker", image: "Bad Image", tag: "1", flags: [], args: [] }), '400 bad_mcp {"field":"launch.image"}'],
       [L({ kind: "docker", image: "mcp/x", tag: "1", flags: ["--name", "n"], args: [] }), "400 mcp_bad_command"],

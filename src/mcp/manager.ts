@@ -55,10 +55,10 @@ import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
-import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, refuse, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
+import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, packagePinned, refuse, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
 import type { McpStore } from "./store.ts";
 import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
-import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
+import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, reapContainers, runtimesOf, runtimeUsable, specHash, unpinnedPin } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { installRemoteDocker, remoteImageOf } from "./remote-docker.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
@@ -547,6 +547,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // the server's own switch or the guards say; installStatus below checks it
       // (a server of an SSH host: its pin is the host's file, never this computer's, wave 7.6)
       if (server.stdio?.launch.kind === "command" && !server.remote && isApproved(server)) { try { commandPin(server, mp, projectPathOf(server)); } catch {} }
+      // (Stage 10.4c, D500) so is an unpinned npm / PyPI server's npx / uvx
+      if (server.stdio && !server.remote && !packagePinned(server.stdio.launch) && isApproved(server)) { try { unpinnedPin(server, mp); } catch {} }
       return configStatus(server, {
         switchOn: enabled(), fileUnusable: !!store.problem, configChanged: !!store.configChanged,
         missing: (s) => store.missing(s), guard: (s) => self.guard(s), moved: commandMoved, install: (s) => self.installStatus(s),
@@ -596,6 +598,13 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       }
       const l = s.stdio?.launch;
       if (!l || !isPackageKind(l.kind)) return { state: "none", version: null, digest12: null, at: null, error: null, check: null };
+      if (!packagePinned(l)) {
+        // (Stage 10.4c, D500) no install: the version as written ("" = the newest at every start), the runner's pin
+        const r = readInstall(mp, s.id);
+        const pinned = isApproved(s) && !!r && r.unpinned === true && r.seq === s.install.seq && r.approval === s.approval?.hash && Array.isArray(r.files);
+        const sha = pinned && typeof r!.files[0]?.sha256 === "string" ? String(r!.files[0].sha256).slice(0, 12) : null;
+        return { state: "none", version: l.kind === "npm" || l.kind === "pypi" ? l.version : null, digest12: sha, at: pinned && typeof r!.at === "number" ? r!.at : null, error: null, check: checks.get(s.id) ?? null };
+      }
       // npm, pypi, docker (Stage 3.7d): the job running, the record for this seq and specHash, or a failure for them
       const rec = readInstall(mp, s.id);
       const keyed = packageKeyed(s, rec);
@@ -694,6 +703,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const l = s.stdio?.launch;
       if (!l || !isPackageKind(l.kind)) throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
       // (Stage 7.7e, D407) on an SSH host a docker server only (its image pulled there); npm and PyPI run unlocked (D400)
+      // (Stage 10.4c, D500) an npm / PyPI server without an exact version is never installed: npx / uvx run it as written
+      if (!s.remote && !packagePinned(l)) throw refuse("bad_mcp", "a package without an exact version is not installed: it runs as written at every start", { field: "version" });
       if (s.remote && l.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed (its package runs by its exact version)", { what: "install" });
       if (job) throw refuse("mcp_installing", job.id === id ? "this MCP server is being installed" : "another MCP server is being installed (one at a time)");
       const st = self.statusOf(s);
