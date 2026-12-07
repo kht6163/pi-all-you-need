@@ -3,7 +3,7 @@
 // model's tool calls, marker processes and ps. The steps are scripts/mac-smoke.d/NN-<name>.ts; the runner is
 // scripts/mac-smoke.ts (run by scripts/mac-smoke.sh, which sets the environment).
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const ROOT = resolve(import.meta.dir, "..", "..");
@@ -251,9 +251,13 @@ export function lifelinePid(home = H): number {
   const r = run(["/bin/sh", "-c", `cat '${join(home, "data", "run", "lifeline", "pid")}' 2>/dev/null`]);
   return Number(r.out.trim().split(/\s+/)[0]) || 0;
 }
-/** A home under /tmp of exactly `len` bytes (SSH's sockets; the work folder's home is too long on macOS), not made. */
+/**
+ * A home under /tmp of exactly `len` bytes (SSH's sockets; the work folder's home is too long on macOS), not made. Its
+ * path is /tmp's real one: piayn takes its home's realpath (src/home.ts), and on macOS /tmp is a link to /private/tmp
+ * (8 bytes more — an 86-byte ControlPath counted from /tmp was 94 and socket_path_long).
+ */
 export function shortHome(len: number, kind: string): string {
-  const base = `/tmp/pms-${TAG}-${kind}-`;
+  const base = `${realpathSync("/tmp")}/pms-${TAG}-${kind}-`;
   must(len >= base.length + 1, `a home of ${len} bytes is shorter than ${base}`);
   return base + "x".repeat(len - base.length);
 }

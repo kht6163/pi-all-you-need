@@ -6,17 +6,20 @@
 //    never with client_missing / client_too_old.
 // A private sshd (a remote project over real ssh) is not run here: tests/helpers/sshd.ts needs the test runner.
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { BUN, DARWIN, FIX, W, below, freePort, get, goneWithin, must, post, procs, run, serve, shortHome, stop, switchOn, until, PIAYN, type Server, type Step } from "./_lib.ts";
+import { dirname, join } from "node:path";
+import { BUN, DARWIN, FIX, W, below, freePort, get, goneWithin, must, post, procs, run, serve, shortHome, stop, stopAll, switchOn, until, PIAYN, type Server, type Step } from "./_lib.ts";
 
-/** A fake ssh: its wrapper (FAKE_SSH_DIR set, this bun runs the fixture), its config with one host "smkbox". */
+/**
+ * A fake ssh: its wrapper (FAKE_SSH_DIR set, this bun runs the fixture; the remote PATH has this bun's folder first —
+ * the fake's default /usr/local/bin:/usr/bin:/bin has no bun on a Mac: runtime_missing), its config with one host "smkbox".
+ */
 function fake(): { bin: string; config: string; dir: string } {
   const dir = join(W, "fake-ssh");
   for (const d of ["bin", "client", "remote"]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
   const config = join(dir, "config");
   writeFileSync(config, "# piayn test ssh config (tests/helpers/ssh.ts)\nHost smkbox\n  HostName 192.0.2.77\n", { mode: 0o600 });
   const bin = join(dir, "bin", "ssh");
-  writeFileSync(bin, `#!/bin/sh\n# piayn fake ssh wrapper (tests/helpers/ssh.ts)\nFAKE_SSH_DIR='${dir}'; export FAKE_SSH_DIR\nexec '${BUN}' '${join(FIX, "fake-ssh")}' "$@"\n`, { mode: 0o700 });
+  writeFileSync(bin, `#!/bin/sh\n# piayn fake ssh wrapper (tests/helpers/ssh.ts)\nFAKE_SSH_DIR='${dir}'; export FAKE_SSH_DIR\nFAKE_SSH_PATH='${dirname(BUN)}:/usr/bin:/bin'; export FAKE_SSH_PATH\nexec '${BUN}' '${join(FIX, "fake-ssh")}' "$@"\n`, { mode: 0o700 });
   return { bin, config, dir };
 }
 
@@ -79,6 +82,7 @@ export default {
       notes.push("private sshd: not run");
       return notes.join("; ");
     } finally {
+      await stopAll(); // (a failed check left its server on the home removed next: its own writes then failed in its log)
       for (const h of homes) rmSync(h, { recursive: true, force: true });
     }
   },
