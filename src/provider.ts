@@ -115,11 +115,15 @@ export async function fetchCatalog(base: string, key: string, opts: { timeoutMs?
 
 const posInt = (v: unknown, max: number) => (typeof v === "number" && Number.isInteger(v) && v > 0 && v <= max ? v : undefined);
 const THINK_LEVELS = ["minimal", "low", "medium", "high"] as const;
+/** A rich-list word in lower case (the proxy may send "HIGH", "Image"); not a string: "". */
+const lower = (v: unknown): string => (typeof v === "string" && v.length <= 64 ? v.trim().toLowerCase() : "");
 
 /**
  * Every model of the plain list (no curation; ids validated, duplicates dropped), enriched from the rich list where it
- * has the same slug. Only these rich fields are read: display_name, context_window, max_tokens, input_modalities,
- * supported_reasoning_levels[].effort, default_reasoning_level, visibility, tool_mode ("code_mode" / "code_mode_only" -> toolMode, a hint
+ * has the same slug. Only these rich fields are read: slug (or id), display_name (or name), context_window (or
+ * max_context_window), max_tokens (or max_output_tokens, max_completion_tokens), input_modalities (any case),
+ * supported_reasoning_levels ([{effort}] or [string], any case), default_reasoning_level, visibility (any case),
+ * supports_decisions, tool_mode ("code_mode" / "code_mode_only" -> toolMode, a hint
  * code mode "auto" follows; other values are dropped); everything else (base_instructions, model_messages, ...) is
  * dropped.
  * api per model: anthropic-messages for owned_by "anthropic" or ids starting with "claude" (baseUrl without /v1),
@@ -129,13 +133,19 @@ const THINK_LEVELS = ["minimal", "low", "medium", "high"] as const;
  * its default_reasoning_level is kept as defaultThinking (registry.ts resolveThinking runs "off" at it on a model
  * without "off"). Claude models get compat.forceAdaptiveThinking: their level goes out as an effort, as the proxy
  * lists it, not as a token budget. An effort pi-ai has no level for ("ultra") is not offered.
+ * (Stage 10.4p, D503) The other spellings are those @router-for-me/pi-cliproxyapi-provider 1.5.1 lib.ts toPiModel reads; the
+ * first one present wins. A model with supports_decisions: true answers the decisions API only (upstream registers it as a
+ * classifier; piayn uses none, codemode.ts models: false): it is left out (`decisions` counts them), not offered as a chat model.
  */
 export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: string, keep: { headers?: Record<string, string> } = {}) {
   const richBySlug = new Map<string, any>();
-  for (const r of Array.isArray(rich?.models) ? rich.models.slice(0, MAX_MODELS) : []) if (typeof r?.slug === "string" && !richBySlug.has(r.slug)) richBySlug.set(r.slug, r);
+  for (const r of Array.isArray(rich?.models) ? rich.models.slice(0, MAX_MODELS) : []) {
+    const slug = typeof r?.slug === "string" ? r.slug : r?.id;
+    if (typeof slug === "string" && !richBySlug.has(slug)) richBySlug.set(slug, r);
+  }
   const seen = new Set<string>();
   const models: any[] = [];
-  let skipped = 0, enriched = 0;
+  let skipped = 0, enriched = 0, decisions = 0;
   for (const m of Array.isArray(plain?.data) ? plain.data.slice(0, MAX_MODELS) : []) {
     const id = m?.id;
     if (typeof id !== "string" || !MODEL_ID.test(id)) { skipped++; continue; }
@@ -143,13 +153,15 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
     seen.add(id);
     const ownedBy = typeof m.owned_by === "string" && m.owned_by.length > 0 && m.owned_by.length <= 64 ? m.owned_by : "unknown";
     const r = richBySlug.get(id);
+    if (r?.supports_decisions === true) { decisions++; continue; }
     if (r) enriched++;
     const anthropic = ownedBy === "anthropic" || id.startsWith("claude");
-    const name = typeof r?.display_name === "string" && r.display_name.trim() && r.display_name.length <= 200 ? r.display_name.trim() : id;
-    const contextWindow = posInt(r?.context_window, 10_000_000) ?? 128000;
-    const maxTokens = Math.min(posInt(r?.max_tokens, 10_000_000) ?? 16000, contextWindow);
-    const mods = Array.isArray(r?.input_modalities) ? r.input_modalities : [];
-    const efforts = new Set<string>((Array.isArray(r?.supported_reasoning_levels) ? r.supported_reasoning_levels : []).map((x: any) => x?.effort).filter((x: unknown) => typeof x === "string"));
+    const label = [r?.display_name, r?.name].find((x) => typeof x === "string" && x.trim() && x.length <= 200);
+    const name = label ? label.trim() : id;
+    const contextWindow = posInt(r?.context_window, 10_000_000) ?? posInt(r?.max_context_window, 10_000_000) ?? 128000;
+    const maxTokens = Math.min(posInt(r?.max_tokens, 10_000_000) ?? posInt(r?.max_output_tokens, 10_000_000) ?? posInt(r?.max_completion_tokens, 10_000_000) ?? 16000, contextWindow);
+    const mods = (Array.isArray(r?.input_modalities) ? r.input_modalities : []).map(lower);
+    const efforts = new Set<string>((Array.isArray(r?.supported_reasoning_levels) ? r.supported_reasoning_levels : []).map((x: any) => lower(typeof x === "string" ? x : x?.effort)).filter(Boolean));
     const offOk = efforts.delete("none");
     const reasoning = efforts.size > 0;
     const out: any = {
@@ -169,11 +181,11 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
       for (const l of THINK_LEVELS) if (!efforts.has(l)) map[l] = null;
       for (const l of ["xhigh", "max"]) if (efforts.has(l)) map[l] = l;
       if (Object.keys(map).length) out.thinkingLevelMap = map;
-      const def = r?.default_reasoning_level;
+      const def = lower(r?.default_reasoning_level);
       if (typeof def === "string" && efforts.has(def) && ([...THINK_LEVELS, "xhigh", "max"] as string[]).includes(def)) out.defaultThinking = def;
       if (anthropic) out.compat = { forceAdaptiveThinking: true };
     }
-    if (r?.visibility === "hide") out.hidden = true;
+    if (lower(r?.visibility) === "hide") out.hidden = true;
     if (isToolMode(r?.tool_mode)) out.toolMode = r.tool_mode;
     models.push(out);
   }
@@ -182,7 +194,7 @@ export function mapCatalog(plain: any, rich: any, base: string, apiKeyRef: strin
   if (keep.headers && Object.keys(keep.headers).length) provider.headers = keep.headers;
   provider.piaynGenerated = { at: Date.now(), source: base };
   provider.models = models;
-  return { json: { providers: { [PROVIDER_ID]: provider } }, count: models.length, skipped, metadata: (enriched > 0 ? "rich" : "basic") as "rich" | "basic" };
+  return { json: { providers: { [PROVIDER_ID]: provider } }, count: models.length, skipped, decisions, metadata: (enriched > 0 ? "rich" : "basic") as "rich" | "basic" };
 }
 
 /** The saved default model. thinkingLevel: the level chosen with it (undefined: the server's --thinking). */
@@ -490,7 +502,7 @@ export class ProviderStore {
       this.lastError = undefined;
       const r = this.load();
       if (r.fatal || this.status !== "ready") this.opts.log(`provider reload after save: ${maskAll(String(r.fatal ?? this.error ?? this.status))}`);
-      this.opts.log(`provider saved: ${base}, ${mapped.count} models (${mapped.metadata}${cat.richError ? `, details unavailable: ${cat.richError}` : ""}${mapped.skipped ? `, ${mapped.skipped} invalid ids skipped` : ""}${changes ? `, ${changes.added} added, ${changes.removed} removed` : ""})`);
+      this.opts.log(`provider saved: ${base}, ${mapped.count} models (${mapped.metadata}${cat.richError ? `, details unavailable: ${cat.richError}` : ""}${mapped.skipped ? `, ${mapped.skipped} invalid ids skipped` : ""}${mapped.decisions ? `, ${mapped.decisions} decisions-only left out` : ""}${changes ? `, ${changes.added} added, ${changes.removed} removed` : ""})`);
       return {
         ...changes,
         ...(newKey && key.length < MIN_SECRET_LENGTH

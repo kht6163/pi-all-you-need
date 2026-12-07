@@ -153,6 +153,35 @@ describe("Stage 2.2 provider", () => {
     expect([basic.metadata, (basic.json as any).providers.cliproxyapi.apiKey, (basic.json as any).providers.cliproxyapi.headers]).toEqual(["basic", "$K", { "X-Title": "piayn" }]);
   });
 
+  // (Stage 10.4p, D503) the rich list's other spellings, as @router-for-me/pi-cliproxyapi-provider 1.5.1 lib.ts toPiModel reads
+  // them; a decisions-only model (supports_decisions, a classifier upstream) is no chat model: left out
+  test("mapCatalog: id / name / max_context_window / max_output_tokens / max_completion_tokens, string and upper-case efforts, upper-case modalities; decisions-only models left out", async () => {
+    const { mapCatalog } = await import("../src/provider.ts");
+    const plain = { data: ["a", "b", "c", "d", "e", "dec", "dec-chat"].map((id) => ({ id, owned_by: "openai" })) };
+    const rich = { models: [
+      { id: "a", name: "Model A", max_context_window: 400000, max_output_tokens: 128000, input_modalities: ["TEXT", "Image"], supported_reasoning_levels: ["Low", "HIGH", "xhigh"], default_reasoning_level: "HIGH", visibility: "Hide" },
+      { slug: "b", max_completion_tokens: 32000, context_window: 200000, supported_reasoning_levels: [{ effort: "MEDIUM" }, "none"] },
+      // the first spelling wins: slug over id, display_name over name, context_window over max_context_window, max_tokens first
+      { slug: "c", id: "ignored", display_name: "C", name: "not C", context_window: 100000, max_context_window: 900000, max_tokens: 1000, max_output_tokens: 2000 },
+      { slug: "d", max_output_tokens: 900000, context_window: 50000 },
+      { slug: "e", max_tokens: "8000", max_output_tokens: 8000, supported_reasoning_levels: [42, null, "", { effort: 7 }] },
+      { slug: "dec", supports_decisions: true, visibility: "hide" },
+      { slug: "dec-chat", supports_decisions: false, display_name: "Chat" },
+    ] };
+    const r = mapCatalog(plain, rich, "http://h:1", "$K");
+    const ms: any[] = (r.json as any).providers.cliproxyapi.models;
+    const by = (id: string) => ms.find((m) => m.id === id);
+    expect([r.count, r.skipped, r.decisions, ms.map((m) => m.id)]).toEqual([6, 0, 1, ["a", "b", "c", "d", "dec-chat", "e"]]);
+    expect(by("a")).toMatchObject({ name: "Model A", contextWindow: 400000, maxTokens: 128000, input: ["text", "image"], reasoning: true, thinkingLevelMap: { off: null, minimal: null, medium: null, xhigh: "xhigh" }, defaultThinking: "high", hidden: true });
+    expect(by("b")).toMatchObject({ contextWindow: 200000, maxTokens: 32000, reasoning: true, thinkingLevelMap: { minimal: null, low: null, high: null } });
+    expect(by("b").thinkingLevelMap.off).toBeUndefined();
+    expect(by("c")).toMatchObject({ name: "C", contextWindow: 100000, maxTokens: 1000 });
+    expect(by("d")).toMatchObject({ contextWindow: 50000, maxTokens: 50000 });
+    expect(by("e")).toMatchObject({ maxTokens: 8000, reasoning: false });
+    expect(by("dec-chat")).toMatchObject({ name: "Chat" });
+    expect(r.metadata).toBe("rich");
+  });
+
   // (Stage 7.9c) listed only when the samples are there (not a skip in every other run)
   if (samples && existsSync(join(samples, "models-pi.json"))) test("mapCatalog on the saved CLIProxyAPI samples: 109 models, small output, lib groups", async () => {
     const { mapCatalog } = await import("../src/provider.ts");

@@ -15,7 +15,8 @@
  *
  * The cost parser and the matcher (namespace strip, vendor preferences, candidate selection) are adapted from
  * @router-for-me/pi-cliproxyapi-provider 1.4.21 extensions/lib.ts (parseModelsDevCost, normalizeModelKey,
- * selectModelsDevEntry, MODEL_PROVIDER_PREFERENCES), Copyright (c) 2026 Router-For.ME, MIT License:
+ * selectModelsDevEntry, MODEL_PROVIDER_PREFERENCES) and 1.5.1 (MODEL_PRICE_ALIASES -> ALIASES, Stage 10.4p; its
+ * extensions/retry.ts pattern in src/models.ts retryableStreamError), Copyright (c) 2026 Router-For.ME, MIT License:
  *
  *   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
  *   documentation files (the "Software"), to deal in the Software without restriction, including without limitation
@@ -207,6 +208,15 @@ const LEGACY: Record<string, string> = {
   model_chat_gpt_4_1_2025_04_14: "gpt-4.1-2025-04-14",
   model_google_gemini_3_0_flash: "gemini-3-flash",
 };
+/** (Stage 10.4p, D503) The proxy's own ids whose billable model is known -> that model's id (tried before the strips). */
+const ALIASES: Record<string, string[]> = {
+  "gemini-pro-agent": ["gemini-3.1-pro-preview"],
+  "gemini-3.1-pro-low": ["gemini-3.1-pro-preview"],
+  "gemini-3.6-flash-high": ["gemini-3.6-flash"],
+  "gemini-3-flash-agent": ["gemini-3.5-flash"],
+  "grok-composer-2.5-fast": ["grok-4.3"],
+  "grok-3-mini": ["xai/grok-3-mini"],
+};
 const SUFFIXES: Array<[RegExp, string]> = [[/-(?:minimal|low|medium|high|xhigh|max)$/, "effort"], [/-1m$/, "1m"], [/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/, "date"]];
 
 export const stripNamespace = (id: string) => id.trim().toLowerCase().replace(NAMESPACE, "");
@@ -219,7 +229,7 @@ export function vendorsFor(id: string): string[] {
 
 /**
  * The ids to look up for a model id, in order, each with how it was derived: the id; without a router prefix
- * ("devin/…", not a vendor namespace); a legacy model_* name; then cumulatively without an effort, a "-1m" and a date
+ * ("devin/…", not a vendor namespace); a legacy model_* name; an alias's model (ALIASES); then cumulatively without an effort, a "-1m" and a date
  * suffix; for non-claude ids digit-dash-digit as a dot ("gpt-5-6-sol" -> "gpt-5.6-sol", after the strips); and each
  * with "-preview". `-1m` / an effort map to the base model's price: models.dev's tiers carry long-context rates, and
  * an effort level does not change the per-token rate.
@@ -233,6 +243,7 @@ export function candidates(id0: string): Array<[string, string]> {
   const router = /^([a-z0-9-]+)\/(.+)$/.exec(id);
   if (router && !NAMESPACE.test(id)) { id = router[2]!; tag.push("router"); push(id, tag.join("+")); }
   if (Object.prototype.hasOwnProperty.call(LEGACY, id)) { id = LEGACY[id]!; tag.push("legacy"); push(id, tag.join("+")); }
+  if (Object.prototype.hasOwnProperty.call(ALIASES, id)) for (const a of ALIASES[id]!) push(a, [...tag, "alias"].join("+"));
   let base = id;
   for (const [re, why] of SUFFIXES) {
     const n = base.replace(re, "");

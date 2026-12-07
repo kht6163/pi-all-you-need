@@ -85,7 +85,8 @@ describe("the matcher: candidates, vendor-only", () => {
       ["devin/claude-sonnet-4-6-1m", ["anthropic/claude-sonnet-4-6", "router+1m"]],
       ["devin/model_claude_4_5_opus", ["anthropic/claude-opus-4-5", "router+legacy"]],
       ["devin/model_chat_gpt_4_1_2025_04_14", ["openai/gpt-4.1-2025-04-14", "router+legacy"]],
-      ["gemini-3.6-flash-high", ["google/gemini-3.6-flash", "effort"]],
+      ["gemini-3.6-flash-high", ["google/gemini-3.6-flash", "alias"]], // (Stage 10.4p: the alias table names it; before, "effort")
+      ["gemini-3.6-flash-low", ["google/gemini-3.6-flash", "effort"]],
       ["gpt-5.2-20251201", ["openai/gpt-5.2", "date"]],
       ["devin/gemini-3-1-pro", ["google/gemini-3.1-pro-preview", "router+dot+preview"]],
       ["gemini-3-flash", ["google/gemini-3-flash-preview", "preview"]],
@@ -114,6 +115,24 @@ describe("the matcher: candidates, vendor-only", () => {
       ["gpt-5.6-sol", "router+effort+dot"], ["gpt-5-6-sol-preview", "router+effort+preview"], ["gpt-5.6-sol-preview", "router+effort+dot+preview"],
     ]);
     expect(candidates("claude-sonnet-4-6").map(([c]) => c)).not.toContain("claude-sonnet-4.6"); // claude ids keep their dashes
+  });
+
+  // (Stage 10.4p, D503) the proxy's own ids whose billable model is known (pi-cliproxyapi-provider lib.ts MODEL_PRICE_ALIASES)
+  test("the alias table: -agent and composer ids get their base model's price; an exact entry still wins", () => {
+    const cost = (input: number) => ({ cost: { input, output: input * 2 } });
+    const t = extractPrices({
+      google: { models: { "gemini-3.1-pro-preview": cost(2), "gemini-3.5-flash": cost(0.5), "gemini-3.6-flash": cost(0.4) } },
+      xai: { models: { "grok-4.3": cost(3), "grok-3-mini": cost(0.3) } },
+    }).table;
+    const ix = indexTable(t);
+    const m = (id: string) => { const r = matchPrice(t, ix, "cliproxyapi", id); return r && [r.key, r.how]; };
+    expect(["gemini-pro-agent", "gemini-3-flash-agent", "grok-composer-2.5-fast", "devin/gemini-pro-agent", "gemini-3.1-pro-low", "gemini-3.6-flash-high", "grok-3-mini", "GEMINI-PRO-AGENT"].map(m)).toEqual([
+      ["google/gemini-3.1-pro-preview", "alias"], ["google/gemini-3.5-flash", "alias"], ["xai/grok-4.3", "alias"], ["google/gemini-3.1-pro-preview", "router+alias"],
+      ["google/gemini-3.1-pro-preview", "alias"], ["google/gemini-3.6-flash", "alias"], ["xai/grok-3-mini", "exact"], ["google/gemini-3.1-pro-preview", "alias"],
+    ]);
+    // only a vendor's price, as for every candidate
+    const r = extractPrices({ frogbot: { models: { "grok-4.3": cost(9) } } }).table;
+    expect(matchPrice(r, indexTable(r), "cliproxyapi", "grok-composer-2.5-fast")).toBeUndefined();
   });
 });
 
