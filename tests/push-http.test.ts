@@ -11,7 +11,8 @@
 //   data/push.json; a cancel; a second push as a fast-forward with no target check; two pushes with one token (one
 //   lands, the twin 409 push_running); a cancel with the switch off still drops the mirror's refs;
 // - the request's signal (review B3): a preview whose remote hangs, aborted by the browser, kills the host git's group
-//   (its pgid file goes); the handler has no idle timeout (a source pin: no 70 s wait);
+//   (its pgid file goes, and the .seen the lifeline wrote while it ran: waited for first — Stage 10.5e c2, what loaded
+//   lanes hit by chance); the handler has no idle timeout (a source pin: no 70 s wait);
 // - PiP's conversation 409 project_unavailable, a subagent's session (GET refused, POST 409 push_subagent), a busy
 //   session 409 push_busy;
 // - a removed project's mirrors and record go; the start sweep (an unknown project's mirror and data/push/tmp go, none
@@ -196,6 +197,9 @@ describe.skipIf(!HTTP_BACKEND)("push over HTTP (fake gh, loopback git-http-backe
     const pending = fetch(`${s.base}/api/sessions/${id}/push`, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: JSON.stringify({ action: "preview" }), signal: ac.signal }).catch((e) => e);
     try {
       await poll("a host git waiting on the remote", () => pgidFiles().length > 0, { ms: 15_000 });
+      // (Stage 10.5e c2) the lifeline saw the git's children first (push-<pid>.seen): what a loaded lane did by chance —
+      // a launch's release that left the .seen (before trackPid, Stage 10.5e) left it here for good
+      await poll("the lifeline's look below the host git", () => pgidFiles().some((f) => f.endsWith(".seen")), { ms: 15_000 });
       ac.abort();
       await pending;
       await poll("the host git's group killed", () => pgidFiles().length === 0, { ms: 5_000 });
