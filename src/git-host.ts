@@ -69,14 +69,18 @@ export const GIT_MIN_VERSION: readonly [number, number] = [2, 38];
 const SH = "/bin/sh";
 /**
  * (Stage 10.5e c2, D520) The prefix every host and jail git runs under: `/bin/sh -c <script> <hard|soft> <git> <args…>`.
- * The numbers are in the script (never the environment); POSIX ulimit counts -f in 512-byte blocks (dash and bash
- * --posix alike: `ulimit -f 8` lets 4096 bytes be written, the 4097th is SIGXFSZ) and -v in KiB; `exec` keeps the PID
- * and start time the pidfile names. Linux is `hard` (a limit that cannot be set: git does not run); macOS `soft` (it
- * does not enforce an address space: -v may fail there, git runs with the other two). `fsize` must be whole blocks.
+ * The numbers are in the script (never the environment); -v counts KiB; `exec` keeps the PID and start time the
+ * pidfile names. Linux is `hard` (a limit that cannot be set: git does not run); macOS `soft` (it does not enforce an
+ * address space: -v may fail there, git runs with the other two). `fsize` must be whole KiB.
+ * -f's block is the shell's (Stage 10.5p): POSIX says 512 bytes and dash, zsh and bash 5 in POSIX mode count so (`ulimit
+ * -f 8` lets 4096 bytes be written, the 4097th is SIGXFSZ), but bash out of POSIX mode counts 1024 — and macOS's /bin/sh,
+ * bash 3.2, does in POSIX mode too (measured on a Mac: `/bin/sh -c 'ulimit -f 8'` let 8192 bytes be written, so the
+ * mirror's 2 GiB was 4 GiB there). The script picks the block: 1024 in a bash out of POSIX mode or older than 5, else 512.
  */
 export function ulimitPrefix(os: Os | undefined, fsize = PUSH_MIRROR_MAX, as = GIT_HOST_AS): string[] {
-  if (!Number.isSafeInteger(fsize) || fsize <= 0 || fsize % 512 || !Number.isSafeInteger(as) || as <= 0 || as % 1024) throw new Error("ulimitPrefix: not whole blocks");
-  return [SH, "-c", `ulimit -f ${fsize / 512} && ulimit -n 256 && { ulimit -v ${as / 1024} || [ "$0" = soft ]; } && exec "$@"`, os === "darwin" ? "soft" : "hard"];
+  if (!Number.isSafeInteger(fsize) || fsize <= 0 || fsize % 1024 || !Number.isSafeInteger(as) || as <= 0 || as % 1024) throw new Error("ulimitPrefix: not whole blocks");
+  const block = 'b=512; if [ -n "${BASH_VERSION-}" ]; then case ":$SHELLOPTS:" in *:posix:*) case "${BASH_VERSINFO-0}" in [1-4]) b=1024;; esac;; *) b=1024;; esac; fi';
+  return [SH, "-c", `${block}; ulimit -f $((${fsize} / b)) && ulimit -n 256 && { ulimit -v ${as / 1024} || [ "$0" = soft ]; } && exec "$@"`, os === "darwin" ? "soft" : "hard"];
 }
 
 /** A push refusal: the HTTP status, the code the page shows, an English message, params (never a path or git's words). */

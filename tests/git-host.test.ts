@@ -298,19 +298,29 @@ describe("the prefix and the environments", () => {
     expect(gitHostPath({ PATH: "/usr/bin:/bin" }, { os: "linux" })?.real.startsWith("/usr/")).toBe(true);
   });
 
-  test("(Stage 10.5e c2, D520) the host git's limits: /bin/sh's ulimit, -f in 512-byte blocks (4096 bytes written, the 4097th SIGXFSZ), -n 256, -v in KiB; Linux hard, macOS soft (no memory cap there)", () => {
-    const SH = 'ulimit -f 4194304 && ulimit -n 256 && { ulimit -v 2097152 || [ "$0" = soft ]; } && exec "$@"';
-    expect(ulimitPrefix("linux")).toEqual(["/bin/sh", "-c", SH, "hard"]);
-    expect(ulimitPrefix("darwin")).toEqual(["/bin/sh", "-c", SH, "soft"]);
-    for (const bad of [1000, 0, -512, 1.5 * 512]) expect(() => ulimitPrefix("linux", bad)).toThrow();
+  test("(Stage 10.5e c2, D520) the host git's limits: /bin/sh's ulimit, -f in the shell's blocks (4096 bytes written, the 4097th SIGXFSZ), -n 256, -v in KiB; Linux hard, macOS soft (no memory cap there)", () => {
+    const [sh, c, script, how] = ulimitPrefix("linux");
+    expect([sh, c, how, ulimitPrefix("darwin")[3]]).toEqual(["/bin/sh", "-c", "hard", "soft"]);
+    expect(script).toContain('ulimit -f $((2147483648 / b)) && ulimit -n 256 && { ulimit -v 2097152 || [ "$0" = soft ]; } && exec "$@"');
+    expect(ulimitPrefix("darwin")[2]).toBe(script);
+    for (const bad of [1000, 0, -512, 1.5 * 512, 512]) expect(() => ulimitPrefix("linux", bad)).toThrow();
     const out = join(tmp, "fsize");
-    const write = (n: number) => {
+    // `shell`: the one the prefix runs in. (Stage 10.5p) bash out of POSIX mode counts -f in 1024-byte blocks, as macOS's
+    // /bin/sh (bash 3.2) does in POSIX mode too: the old script's `ulimit -f 8` let 8192 bytes be written there. (This
+    // OS's prefix: on macOS -v is not set, `soft`, and reads unlimited.)
+    const mac = process.platform === "darwin";
+    const write = (n: number, shell = "/bin/sh") => {
       rmSync(out, { force: true });
-      const r = Bun.spawnSync([...ulimitPrefix("linux", 4096), "/bin/sh", "-c", 'ulimit -c 0; head -c "$2" /dev/zero > "$1"; echo "$? $(ulimit -f) $(ulimit -n) $(ulimit -v)"', "sh", out, String(n)], { cwd: tmp });
+      const pre = ulimitPrefix(mac ? "darwin" : "linux", 4096);
+      const r = Bun.spawnSync([shell, ...pre.slice(1), "/bin/sh", "-c", 'ulimit -c 0; head -c "$2" /dev/zero > "$1"; echo "$? $(ulimit -f) $(ulimit -n) $(ulimit -v)"', "sh", out, String(n)], { cwd: tmp });
       return [r.stdout.toString().trim(), readFileSync(out).length];
     };
-    expect(write(4096)).toEqual(["0 8 256 2097152", 4096]);
-    expect(write(4097)).toEqual(["153 8 256 2097152", 4096]); // (128 + SIGXFSZ 25)
+    for (const shell of ["/bin/sh", "/bin/bash"]) {
+      // (the inner /bin/sh reads -f in its own blocks: macOS's bash 3.2 4 KiB, dash 8 × 512)
+      const [f, v] = mac ? ["4", "unlimited"] : ["8", "2097152"];
+      expect([shell, write(4096, shell)]).toEqual([shell, [`0 ${f} 256 ${v}`, 4096]]);
+      expect([shell, write(4097, shell)]).toEqual([shell, [`153 ${f} 256 ${v}`, 4096]]); // (128 + SIGXFSZ 25)
+    }
   });
 });
 
@@ -479,8 +489,9 @@ describe("the runner", () => {
     expect(mirrorState(mirror).problem).toBeUndefined();
     const s = spawns.at(-1)!;
     expect(s.where).toBe("host");
-    // (Stage 10.5e c2, D520: no prlimit or setpriv — /bin/sh's ulimit, the same values, -f in 512-byte blocks, -v in KiB)
-    expect(s.argv.slice(0, 5)).toEqual(["/bin/sh", "-c", `ulimit -f ${2 * 1024 ** 3 / 512} && ulimit -n 256 && { ulimit -v ${2 * 1024 ** 2} || [ "$0" = soft ]; } && exec "$@"`, "hard", gitHostPath({ PATH: "/usr/bin:/bin" })!.real]);
+    // (Stage 10.5e c2, D520: no prlimit or setpriv — /bin/sh's ulimit, the same values, -f in the shell's blocks, -v in KiB)
+    expect(s.argv.slice(0, 5)).toEqual([...ulimitPrefix("linux"), gitHostPath({ PATH: "/usr/bin:/bin" })!.real]);
+    expect(s.argv[2]).toContain(`ulimit -f $((${2 * 1024 ** 3} / b)) && ulimit -n 256 && { ulimit -v ${2 * 1024 ** 2} || [ "$0" = soft ]; } && exec "$@"`);
     expect(s.env.HOME).toBe(host.homeDir);
     expect(s.env.GH_TOKEN).toBeUndefined(); // (init has no remote)
     expect(readdirSync(join(runDir, "pgids")).filter((n) => n.startsWith("push-"))).toEqual([]); // removed after it ended
