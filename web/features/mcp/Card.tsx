@@ -328,7 +328,18 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
           <Field label={t("mcp.line")} hint={t("mcp.lineHint")} wide>
             <UiInput uiKey="e:line" label={t("mcp.line")} value={d.line} mono lead="terminal" onInput={(v) => ch(() => { d.line = v; })} disabled={busy} />
           </Field>
-        ) : (
+        ) : null}
+        {s.transport === "stdio" && A.versioned(s) && typeof d.version === "string" ? (
+          // (Stage 10.4n) the add form's version field: empty = the newest at every start, an exact one pinned (a change:
+          // approval again); [Find latest version] the saved package's newest
+          <Field label={t("mcp.version")} hint={mcpVersionExact(s.launch.kind, d.version.trim()) ? t("mcp.versionHint") : t("mcp.versionUnpinned")}>
+            <div className="smc-inline">
+              <UiInput uiKey="e:version" label={t("mcp.version")} value={d.version} mono placeholder={t("mcp.unpinned")} onInput={(v) => ch(() => { d.version = v; })} disabled={busy} />
+              <Btn k="e:latest" text={t("mcp.findLatest")} cls="btn-ghost" icon="search" run={() => A.findLatestEdit(s)} busy={busy} />
+            </div>
+          </Field>
+        ) : null}
+        {s.transport === "stdio" ? null : (
           <Field label={t("mcp.url")} hint={t("mcp.urlHint", { origin: s.http ? s.http.origin : "" })} wide>
             <UiInput uiKey="e:url" label={t("mcp.url")} value={d.url} mono lead="globe" placeholder={t("mcp.urlKeep")} onInput={(v) => ch(() => { d.url = v; })} disabled={busy} />
           </Field>
@@ -377,7 +388,7 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
           })}
         </div>
       </DetailsBox>
-      <p id="smc-reapprove" className="pv-banner error smc-reapprove" hidden={!mcpNeedsReapproval(s, d)}>{t("mcp.reapprove")}</p>
+      <p id="smc-reapprove" className="pv-banner error smc-reapprove" hidden={!mcpNeedsReapproval(s, d) && A.versionChange(s, d) === null}>{t("mcp.reapprove")}</p>
       <div className="smc-actions">
         <span className="smc-spacer" />
         <Btn k="e:cancel" text={t("mcp.cancel")} cls="btn-ghost" run={A.cancelEdit} busy={busy} />

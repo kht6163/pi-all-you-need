@@ -480,6 +480,54 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect([S.get().add.parsed.picks[0].version, (verIn() as HTMLInputElement).value, $("smc-msg").textContent]).toEqual(["0.0.83", "0.0.83", T("mcp.latestFilled", { version: "0.0.83" })]);
   });
 
+  test("Stage 10.4n: an npm / PyPI server's edit form has the version field — empty: the newest at every start, exact: pinned; a change goes by update {version} (after the edit's own fields), needs approval again; the approve dialog says it as for an add", async () => {
+    const NPM = "mnpmaaaaaaa", PY = "mpypiaaaaaa", HTTP = "mhttpaaaaaa";
+    const npm = view({ id: NPM, name: "pw", launch: { kind: "npm", display: "npx -y @playwright/mcp@1.2.3", package: "@playwright/mcp", version: "1.2.3", image: null, args: [], cwd: "neutral", flags: [] }, secrets: { env: [], headers: [] }, env: [], ...ready });
+    const py = view({ id: PY, name: "fetch", launch: { kind: "pypi", display: "uvx mcp-server-fetch", package: "mcp-server-fetch", version: "", image: null, args: [], cwd: "neutral", flags: [] }, secrets: { env: [], headers: [] }, env: [], ...ready });
+    const http = view({ id: HTTP, name: "remote", transport: "http", launch: null, http: { origin: "https://mcp.example.com" }, secrets: { env: [], headers: [], bearer: null }, env: [], ...ready });
+    const h = setup((path, o) => {
+      const body = o.body ? JSON.parse(o.body) : null;
+      if (path === "/api/mcp/latest") return body.package === "mcp-server-fetch" ? { ok: true, latest: "2025.4.7" } : fail("bad_mcp");
+      if (path.endsWith("/approve") && o.method !== "POST") return { hash: HASH, spec: { transport: "stdio", stdio: { launch: { kind: "pypi", package: "mcp-server-fetch", version: "" } } }, notes: {} };
+      if (o.method === "POST") return { ok: true };
+      return list([npm, py, view({ ...ready }), http]);
+    });
+    pane();
+    await run(() => S.load());
+    // a command server and an http one: no version field
+    await click(`edit:${ID}`);
+    expect(has("e:version")).toBe(false);
+    await click("e:cancel");
+    await click(`edit:${HTTP}`);
+    expect(has("e:version")).toBe(false);
+    await click("e:cancel");
+    // npm pinned at 1.2.3: the field holds it, the hint says pinned; emptied: unpinned, approval again
+    await click(`edit:${NPM}`);
+    const ver = () => key("e:version") as HTMLInputElement;
+    expect([ver().value, hintOf(ver()).textContent, ver().getAttribute("placeholder"), $("smc-reapprove").hidden]).toEqual(["1.2.3", T("mcp.versionHint"), T("mcp.unpinned"), true]);
+    type("e:version", " 1.2.3 ");
+    expect($("smc-reapprove").hidden).toBe(true); // (the same version)
+    type("e:version", "");
+    expect([hintOf(ver()).textContent, $("smc-reapprove").hidden]).toEqual([T("mcp.versionUnpinned"), false]);
+    let before = h.posts().length;
+    await click("e:save");
+    expect(h.posts().slice(before)).toEqual([{ path: `/api/mcp/${NPM}/update`, method: "POST", body: { version: "" } }]);
+    expect([S.get().draft, $("smc-msg").textContent]).toEqual([null, T("mcp.saved", { name: "pw" })]);
+    // PyPI without a version: [Find latest version] pins one; with a new name: the edit first, then the version
+    await click(`edit:${PY}`);
+    expect([ver().value, hintOf(ver()).textContent]).toEqual(["", T("mcp.versionUnpinned")]);
+    await click("e:latest");
+    expect(h.posts().at(-1)).toEqual({ path: "/api/mcp/latest", method: "POST", body: { kind: "pypi", package: "mcp-server-fetch" } });
+    expect([ver().value, hintOf(ver()).textContent, $("smc-reapprove").hidden, S.get().draft?.id]).toEqual(["2025.4.7", T("mcp.versionHint"), false, PY]);
+    type("e:name", "fetch2");
+    before = h.posts().length;
+    await click("e:save");
+    expect(h.posts().slice(before)).toEqual([{ path: `/api/mcp/${PY}`, method: "POST", body: { rev: 3, name: "fetch2" } }, { path: `/api/mcp/${PY}/update`, method: "POST", body: { version: "2025.4.7" } }]);
+    // the approve dialog (the card's Approve) is the add's: a server without a version says it runs the newest
+    await run(() => A.approve(py, false));
+    expect(JSON.stringify(h.confirms.at(-1)!.body)).toContain(JSON.stringify(T("mcp.approve.unpinned")));
+  });
+
   test("Stage 3.7r: a refused direct line is said under the line (the field marked; typing clears it); a limit out of range is said under its field and nothing is sent; the limits carry their range", async () => {
     const h = setup((path, o) => {
       if (path === "/api/mcp" && o.method === "POST") return fail("mcp_version_needed");

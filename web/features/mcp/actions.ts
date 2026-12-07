@@ -156,9 +156,17 @@ export function toolFilter(s: any, x: any, field: "readOnly" | "disabled", on: b
 }
 
 // ---- the edit form
+/** (Stage 10.4n) An npm / PyPI server's package: its version is the edit form's field ("" = the newest at every start). */
+export const versioned = (s: any): boolean => !!(s.launch && (s.launch.kind === "npm" || s.launch.kind === "pypi") && s.launch.package);
+/** (Stage 10.4n) The version typed when it differs from the saved one (trimmed; null: no change, or no field). */
+export function versionChange(s: any, d: any): string | null {
+  if (!versioned(s) || typeof d.version !== "string") return null;
+  const v = d.version.trim();
+  return v === (s.launch.version || "") ? null : v;
+}
 export function startEdit(s: any): void {
   get().open.delete(s.id);
-  set({ draft: mcpDraftOf(s) });
+  set({ draft: { ...mcpDraftOf(s), version: versioned(s) ? s.launch.version || "" : null } });
   focusNext(q("e:name"));
 }
 export function cancelEdit(): void {
@@ -186,9 +194,17 @@ export async function saveEdit(s: any): Promise<void> {
   for (const k of Object.keys(MCP_LIMIT_RANGES)) { const e = mcpLimitError(k, d.limits[k]); if (e) { d.limitErr = e; break; } }
   if (d.limitErr) { limitShow(s, d); return; }
   const body = mcpDraftBody(d, s);
-  if (Object.keys(body).length === 1) { cancelEdit(); return; }
+  // (Stage 10.4n) a new version goes by POST /update {version} after the other fields (the server bumps the install's
+  // seq: approval again, as for an add; "" runs the newest at every start, an exact one is pinned by an install)
+  const version = versionChange(s, d);
+  if (Object.keys(body).length === 1 && version === null) { cancelEdit(); return; }
   if (body.name !== undefined && !body.name) { setMsg(() => t("err.mcp_bad_name", { max: 20 }), "error"); return; }
-  const r = await change(`/api/mcp/${enc(s.id)}`, "POST", body, () => t("mcp.saved", { name: body.name || s.name }), { keepDraft: true });
+  const saved = () => t("mcp.saved", { name: body.name || s.name });
+  let r: any = Object.keys(body).length === 1 ? {} : await change(`/api/mcp/${enc(s.id)}`, "POST", body, version === null ? saved : null, { keepDraft: true, noReload: version !== null });
+  if (r && version !== null) {
+    r = await change(`/api/mcp/${enc(s.id)}/update`, "POST", { version }, saved, { keepDraft: true, noReload: true });
+    if (!r && get().draft === d && Object.keys(body).length > 1) { set({ draft: null }); await fetchList(); return; } // (the rest was saved: the card as it is now)
+  }
   if (!r) {
     if (failCode === "no_such_mcp") { set({ draft: null }); void fetchList(); }
     // (the server refused a limit: under its field too)
@@ -260,6 +276,16 @@ export async function findLatest(a: any, c: any, i: number): Promise<void> {
   if (!r || get().add !== a || typeof r.latest !== "string") return;
   p.version = r.latest;
   a.dirty = true;
+  setMsg(() => t("mcp.latestFilled", { version: r.latest }), "ok");
+  redraw();
+}
+/** (Stage 10.4n) The edit form's [Find latest version]: the saved package's newest exact version into the field. */
+export async function findLatestEdit(s: any): Promise<void> {
+  const d = get().draft;
+  if (!d || d.id !== s.id || !versioned(s)) return;
+  const r = await change("/api/mcp/latest", "POST", { kind: s.launch.kind, package: s.launch.package }, null, { noReload: true, keepDraft: true });
+  if (!r || get().draft !== d || typeof r.latest !== "string") return;
+  d.version = r.latest;
   setMsg(() => t("mcp.latestFilled", { version: r.latest }), "ok");
   redraw();
 }
