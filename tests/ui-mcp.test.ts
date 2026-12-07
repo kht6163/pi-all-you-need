@@ -12,6 +12,8 @@
 import { describe, expect, test } from "bun:test";
 import { MCP_ERRORS, MCP_LIMIT_RANGES } from "../src/mcp/types.ts";
 import { NPM_EXACT, PEP440_EXACT } from "../src/mcp/config.ts";
+import { launchDisplay } from "../src/mcp/import.ts";
+import type { LaunchSpec } from "../src/mcp/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
@@ -551,6 +553,20 @@ describe("lib.d/mcp.js: what the tab's checks also asked of the lib (Stage 3.7k,
     expect([UI.mcpLimitError("idleMin", "0"), UI.mcpLimitError("idleMin", ""), UI.mcpLimitError("callSec", "1.5"), UI.mcpLimitError("outputKiB", "513")]).toEqual([null, null, { field: "callSec", min: 1, max: 1800 }, { field: "outputKiB", min: 8, max: 512 }]);
     const lib = libSource();
     for (const [name, re] of [["NPM_EXACT", NPM_EXACT], ["PEP440_EXACT", PEP440_EXACT]] as const) expect(lib).toContain(`const ${name} = ${re.toString()};`);
+  });
+
+  test("Stage 10.4u (SR4 O1): mcpLaunchLine is src/mcp/import.ts launchDisplay with another version (npm, PyPI with bin / with / python), the display for another kind", () => {
+    const launches: LaunchSpec[] = [
+      { kind: "npm", package: "@playwright/mcp", version: "0.0.40", args: ["--headless", "a b"] },
+      { kind: "npm", package: "pkg", version: "", bin: "srv", args: [] },
+      { kind: "pypi", package: "mcp-atlassian", version: "1.0", with: [], args: ["--x"] },
+      { kind: "pypi", package: "p", version: "", bin: "cmd", with: ["extra==2.0"], python: "3.12", args: [] },
+    ];
+    for (const l of launches) for (const v of ["", "1.2.3", " latest ", "^1", ">=1,<2", "==1.*", "it's"]) {
+      const view = { kind: l.kind, display: launchDisplay(l), package: (l as any).package, version: (l as any).version, args: l.args, bin: (l as any).bin ?? null, with: (l as any).with ?? [], python: (l as any).python ?? null };
+      expect([l.kind, v, UI.mcpLaunchLine(view, v)]).toEqual([l.kind, v, launchDisplay({ ...l, version: v.trim() } as LaunchSpec)]);
+    }
+    expect(UI.mcpLaunchLine({ kind: "command", display: "/bin/x --a", package: null }, "1")).toBe("/bin/x --a");
   });
 
   test("Stage 3.7u: the approve dialog says a server that is on starts (or connects) once now to list its tools", () => {

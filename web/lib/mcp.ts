@@ -232,6 +232,25 @@ const NPM_EXACT = /^\d{1,9}\.\d{1,9}\.\d{1,9}(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-
 const PEP440_EXACT = /^\d{1,9}(\.\d{1,9}){0,5}((a|b|rc)\d{1,9})?(\.post\d{1,9})?(\.dev\d{1,9})?$/;
 export const mcpVersionExact = (kind: any, v: any) => (kind === "npm" ? NPM_EXACT : kind === "pypi" ? PEP440_EXACT : null)?.test(String(v == null ? "" : v).trim()) ?? false;
 /**
+ * (Stage 10.4u, SR4 O1) The line an npm / PyPI server shows with another version (src/mcp/import.ts launchDisplay with
+ * the view's launch and `version`, trimmed): the edit form's line follows its version field, so it shows what runs
+ * after the save. Another kind (or no package): its display as it is.
+ */
+export function mcpLaunchLine(l: any, version: any): string {
+  if (!l || (l.kind !== "npm" && l.kind !== "pypi") || !l.package) return l ? l.display : "";
+  const v = String(version == null ? "" : version).trim();
+  const q = (s: string) => (/^[A-Za-z0-9_@%+=:,./${}-]+$/.test(s) ? s : `'${s.replace(/'/g, "'\\''")}'`);
+  const args: string[] = l.args || [];
+  if (l.kind === "npm") {
+    const spec = v ? `${l.package}@${v}` : l.package;
+    return ["npx", ...(l.bin ? ["-p", spec, l.bin] : [spec]), ...args].map(q).join(" ");
+  }
+  const exact = PEP440_EXACT.test(v);
+  const req = !v ? l.package : exact ? `${l.package}==${v}` : /^[<>=!~]/.test(v) ? `${l.package}${v}` : `${l.package}@${v}`;
+  const run = l.bin || (v && !exact) ? ["--from", req, l.bin || l.package] : [v ? `${l.package}@${v}` : l.package];
+  return ["uvx", ...(l.python ? ["--python", l.python] : []), ...(l.with || []).flatMap((w: string) => ["--with", w]), ...run, ...args].map(q).join(" ");
+}
+/**
  * (wave 7.6) Where a server runs, for its pills: null for this computer's; else {host} (its SSH host's name, its
  * destination when the host is gone) and the host's state from the list when that is not one a request starts from.
  */
@@ -690,6 +709,6 @@ export function install(r: any): void {
     mcpToolBadge,
     mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,
     mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, MCP_ERROR_CODES,
-    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact, mcpWhere,
+    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact, mcpLaunchLine, mcpWhere,
   });
 }

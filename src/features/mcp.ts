@@ -446,6 +446,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         kind: l.kind, display: launchDisplay(l), package: l.kind === "npm" || l.kind === "pypi" ? l.package : null,
         version: l.kind === "npm" || l.kind === "pypi" ? l.version : null, image: l.kind === "docker" ? l.image : null,
         args: [...l.args], cwd: s.stdio!.cwd, flags: l.kind === "docker" ? [...l.flags] : [],
+        bin: (l.kind === "npm" || l.kind === "pypi") && l.bin ? l.bin : null, with: l.kind === "pypi" ? [...l.with] : [], python: l.kind === "pypi" && l.python ? l.python : null,
       } } : {}),
       ...(s.http ? { http: { origin: s.http.origin, net: s.http.net, cleartext: s.http.net === "private" && s.http.origin.startsWith("http:"), auth: s.http.auth } } : {}),
       secrets: {

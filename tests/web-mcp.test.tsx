@@ -528,6 +528,38 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect(JSON.stringify(h.confirms.at(-1)!.body)).toContain(JSON.stringify(T("mcp.approve.unpinned")));
   });
 
+  test("SR4 O1 (Stage 10.4u): the edit form's line follows the version field — the line that runs after the save; typed in, it is the person's line (sent, the version after it)", async () => {
+    const NPM = "mnpmbbbbbbb", PY = "mpypibbbbbb";
+    const base = { image: null, cwd: "neutral", flags: [], bin: null, with: [], python: null };
+    const npm = view({ id: NPM, name: "pw", launch: { ...base, kind: "npm", display: "npx @playwright/mcp@0.0.40 --headless", package: "@playwright/mcp", version: "0.0.40", args: ["--headless"] }, secrets: { env: [], headers: [] }, env: [], ...ready });
+    const py = view({ id: PY, name: "atl", launch: { ...base, kind: "pypi", display: "uvx mcp-atlassian@1.0", package: "mcp-atlassian", version: "1.0", args: [] }, secrets: { env: [], headers: [] }, env: [], ...ready });
+    const h = setup((_path, o) => (o.method === "POST" ? { ok: true } : list([npm, py])));
+    pane();
+    await run(() => S.load());
+    await click(`edit:${NPM}`);
+    const line = () => (key("e:line") as HTMLInputElement).value;
+    const shown: string[] = [line()];
+    for (const v of ["", "^1", " 0.0.40 ", "latest"]) { type("e:version", v); shown.push(line()); }
+    expect(shown).toEqual(["npx @playwright/mcp@0.0.40 --headless", "npx @playwright/mcp --headless", "npx '@playwright/mcp@^1' --headless", "npx @playwright/mcp@0.0.40 --headless", "npx @playwright/mcp@latest --headless"]);
+    // the shown line is not sent (it is the saved one's): only the version
+    let before = h.posts().length;
+    await click("e:save");
+    expect(h.posts().slice(before)).toEqual([{ path: `/api/mcp/${NPM}/update`, method: "POST", body: { version: "latest" } }]);
+    // typed in: the person's line goes first, the version after it
+    await click(`edit:${NPM}`);
+    type("e:version", "");
+    type("e:line", "npx @playwright/mcp --headless --isolated");
+    expect(line()).toBe("npx @playwright/mcp --headless --isolated");
+    before = h.posts().length;
+    await click("e:save");
+    expect(h.posts().slice(before).map((p: any) => [p.path, p.body.stdio?.line ?? p.body.version])).toEqual([[`/api/mcp/${NPM}`, "npx @playwright/mcp --headless --isolated"], [`/api/mcp/${NPM}/update`, ""]]);
+    // PyPI: a range runs by --from
+    await click(`edit:${PY}`);
+    type("e:version", ">=1,<2");
+    expect(line()).toBe("uvx --from 'mcp-atlassian>=1,<2' mcp-atlassian");
+    await click("e:cancel");
+  });
+
   test("Stage 3.7r: a refused direct line is said under the line (the field marked; typing clears it); a limit out of range is said under its field and nothing is sent; the limits carry their range", async () => {
     const h = setup((path, o) => {
       if (path === "/api/mcp" && o.method === "POST") return fail("mcp_version_needed");

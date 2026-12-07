@@ -326,7 +326,7 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
         </Field>
         {s.transport === "stdio" ? (
           <Field label={t("mcp.line")} hint={t("mcp.lineHint")} wide>
-            <UiInput uiKey="e:line" label={t("mcp.line")} value={d.line} mono lead="terminal" onInput={(v) => ch(() => { d.line = v; })} disabled={busy} />
+            <UiInput uiKey="e:line" label={t("mcp.line")} value={A.shownLine(s, d)} mono lead="terminal" onInput={(v) => ch(() => { d.line = v; })} disabled={busy} />
           </Field>
         ) : null}
         {s.transport === "stdio" && A.versioned(s) && typeof d.version === "string" ? (

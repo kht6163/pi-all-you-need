@@ -8,7 +8,7 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bumpSeq, fetchList, get, hostName, isHost, load, projectOf, projects, redraw, scopeNow, set, setMsg, shown } from "./store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { mcpDraftBody, mcpDraftOf, mcpPastedSecrets, MCP_LIMIT_RANGES, mcpAckBody, mcpApprovalBody, mcpLimitError, mcpToolList, mcpToolPlain, mcpView } from "../../lib/mcp.ts";
+import { mcpDraftBody, mcpDraftOf, mcpLaunchLine, mcpPastedSecrets, MCP_LIMIT_RANGES, mcpAckBody, mcpApprovalBody, mcpLimitError, mcpToolList, mcpToolPlain, mcpView } from "../../lib/mcp.ts";
 
 const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
 const enc = encodeURIComponent;
@@ -163,6 +163,14 @@ export function versionChange(s: any, d: any): string | null {
   if (!versioned(s) || typeof d.version !== "string") return null;
   const v = d.version.trim();
   return v === (s.launch.version || "") ? null : v;
+}
+/**
+ * (Stage 10.4u, SR4 O1) The edit form's line: while it is the saved one and the version field differs, the line that
+ * version makes (mcpLaunchLine) — what runs after the save (the version is sent after the other fields, so it wins).
+ * Typing in it makes it the person's line (sent as the line; the version still goes after).
+ */
+export function shownLine(s: any, d: any): string {
+  return s.launch && d.line === s.launch.display && versionChange(s, d) !== null ? mcpLaunchLine(s.launch, d.version) : d.line;
 }
 export function startEdit(s: any): void {
   get().open.delete(s.id);

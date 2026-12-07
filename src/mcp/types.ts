@@ -322,6 +322,13 @@ export type McpView = {
     args: string[];
     cwd: "neutral" | "project";
     flags: string[];
+    /**
+     * (Stage 10.4u, SR4 O1) npm / PyPI: the bin, `--with` and `--python` (else null, [], null) — the edit form shows the
+     * line a typed version makes (web/lib/mcp.ts mcpLaunchLine, as src/mcp/import.ts launchDisplay).
+     */
+    bin: string | null;
+    with: string[];
+    python: string | null;
   };
   http?: { origin: string; net: McpNet; cleartext: boolean; auth: "none" | "bearer" };
   secrets: { env: SecretRef[]; headers: SecretRef[]; bearer?: SecretRef };
