@@ -15,7 +15,7 @@
 // named in a claim (claimPath), and dropClaim removes what a claim names and nothing else, when git says it is so.
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
-import type { ProjectBackend, RemoteWorktreeAdd } from "./backend.ts";
+import type { ProjectBackend, RemoteWorktreeAdd, RemoteWorktreePlan } from "./backend.ts";
 import { GIT_SAFE_ENV, GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
 import { REMOTE_NAME, refNameOk, refShape, type WorktreeBase } from "./worktree-settings.ts";
 import { ENV_PATHSPECS, isEnvFile } from "./worktree-loss.ts";
@@ -605,24 +605,11 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
 async function makeWorktree(runner: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, plan: WorktreePlan, fetchFailed?: (line: string) => void, claim?: string, died?: () => void): Promise<WorktreeMade> {
   // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (6.8e: a fork's source too); a
   // posix host (undefined: it cannot, the steps one by one below; a Windows host's steps stay one by one, D369 — see
-  // src/ssh/remote-worktree.ts). (Stage 10.3a) Only the default plan there: the helper knows no base yet (Stage 10.3c).
-  const plain = plan.base.kind === "head" && plan.carry && !plan.fetch;
-  if (plain && runner.batch?.worktreeAdd && (runner.path ?? POSIX_PATHS) === POSIX_PATHS) {
-    stats.checksMs += lap();
-    let out: RemoteWorktreeAdd | undefined;
-    try { out = await runner.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES, ...(claim ? { claim } : {}) }); }
-    catch (e) { died?.(); throw e; }
-    if (out) return remoteMade(out, root, sessionId, fromCwd !== root ? undefined : rootTop, stats, lap());
-  }
-  // the source: a folder inside the project; its own top level (the root, or a worktree of it)
-  let source = rootTop;
-  if (fromCwd !== root) {
-    const top = await git(runner, fromCwd, ["rev-parse", "--show-toplevel"]);
-    if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
-    source = top.stdout.trim();
-  }
+  // src/ssh/remote-worktree.ts).
   // (Stage 10.3a, D485) the base: fetched first when asked (a failure is not the make's: the cached ref), then its
-  // commit, which git worktree add gets (no name git could read as an option, no upstream set)
+  // commit, which git worktree add gets (no name git could read as an option, no upstream set). (Stage 10.3c) Before
+  // the host's helper too: the fetch is a run with the network (net: true; the helper's steps have none), the commit
+  // the server's to fix.
   let at = "HEAD", fetched: WorktreeMade["fetched"];
   if (plan.base.kind === "ref") {
     if (plan.fetch) {
@@ -633,6 +620,33 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     const sha = v.stdout.trim();
     if (v.code !== 0 || !SHA.test(sha)) throw new WorktreeError(500, "worktree_failed", "there is no such base branch here", { reason: "no_such_base" });
     at = sha;
+  }
+  const extra = { ...(plan.base.kind === "ref" ? { base: plan.base.name } : {}), ...(fetched ? { fetched } : {}) };
+  if (runner.batch?.worktreeAdd && (runner.path ?? POSIX_PATHS) === POSIX_PATHS) {
+    stats.checksMs += lap();
+    // (Stage 10.3c) any plan: the base's commit, no carry and the ignored files copied are the helper's too (a helper
+    // that does not know them answers not_supported: the steps one by one below); custom without patterns: nothing
+    const copy = plan.copy;
+    const include = !copy ? undefined : copy.use === "auto" ? { use: "auto" as const } : copy.patterns.length ? { use: "custom" as const, patterns: copy.patterns } : undefined;
+    const asked: RemoteWorktreePlan = { ...(at !== "HEAD" ? { at } : {}), ...(plan.carry ? {} : { carry: false as const }), ...(include ? { include } : {}) };
+    let out: RemoteWorktreeAdd | undefined;
+    try { out = await runner.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES, ...(claim ? { claim } : {}), ...asked }); }
+    catch (e) { died?.(); throw e; }
+    if (out) {
+      const made = remoteMade(out, root, sessionId, fromCwd !== root ? undefined : rootTop, stats, lap(), asked);
+      const inc = "made" in out ? out.made.include : undefined;
+      // (the copy's answer as copyIgnoredFiles gives it)
+      const copied: Pick<WorktreeMade, "copied" | "copiedFiles"> = !copy ? {} : !inc ? { copied: { count: 0, skipped: 0 }, copiedFiles: [] }
+        : { copied: { count: inc.copied.length, skipped: inc.skipped, ...(inc.more ? { more: true as const } : {}), ...(inc.failed ? { failed: inc.failed } : {}) }, copiedFiles: inc.copied };
+      return { ...made, ...extra, ...copied };
+    }
+  }
+  // the source: a folder inside the project; its own top level (the root, or a worktree of it)
+  let source = rootTop;
+  if (fromCwd !== root) {
+    const top = await git(runner, fromCwd, ["rev-parse", "--show-toplevel"]);
+    if (top.code !== 0) throw new WorktreeError(400, "worktree_unavailable", "the source folder is not in the repository", { reason: "not_git" });
+    source = top.stdout.trim();
   }
   stats.checksMs += lap();
   // (Stage 6.8c) at once: none of the four waits for another's answer (an SSH host: one command's round trip for them
@@ -657,7 +671,6 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
-  const extra = { ...(plan.base.kind === "ref" ? { base: plan.base.name } : {}), ...(fetched ? { fetched } : {}) };
   // (Stage 10.3b, D486) the ignored files asked for, after the carry (other files: those are not ignored); never fatal
   const copyIgnored = async () => plan.copy ? copyIgnoredFiles(runner, source, path, plan.copy) : {};
   if (!plan.carry) return { worktree, skipped: [], stats, ...extra, ...await copyIgnored() }; // (the source's changes stay there)
@@ -689,7 +702,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
  * what was made), git worktree add's as worktree_failed, a refusal (`error`) or an fs step's message as such.
  * `ms`: the call's time; the carry's part is the host's.
  */
-function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, source: string | undefined, stats: WorktreeStats, ms: number): { worktree: Worktree; skipped: string[]; stats: WorktreeStats } {
+function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, source: string | undefined, stats: WorktreeStats, ms: number, asked: RemoteWorktreePlan = {}): { worktree: Worktree; skipped: string[]; stats: WorktreeStats } {
   stats.host = out.steps;
   stats.carryMs = Math.min(Math.max(0, Math.round(out.carryMs)), ms);
   stats.addMs = ms - stats.carryMs;
@@ -701,6 +714,8 @@ function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, sou
     const ours = (name: string) => name === sessionId || (name.startsWith(`${sessionId}-`) && /^([2-9]|[1-9]\d)$/.test(name.slice(sessionId.length + 1)));
     const name = path.slice(join(root, WORKTREES_DIR).length + 1);
     if (path !== join(root, WORKTREES_DIR, name) || !ours(name) || !branch.startsWith("piayn/") || !ours(branch.slice(6))) throw fail("the host's helper answered another worktree than the one asked for");
+    // (Stage 10.3c) the plan as asked (a helper that ignored one made another worktree: failed, its claim dropped)
+    if (out.made.at !== asked.at || out.made.carry !== asked.carry || (out.made.include === undefined) !== (asked.include === undefined)) throw fail("the host's helper made the worktree with another plan than the one asked for");
     return { worktree: { path, branch, source: out.made.source }, skipped, stats };
   }
   const { failed, r, error, message } = out;

@@ -23,7 +23,7 @@ import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
-import { checkWorktreeSupport, createWorktree, statsText, WORKTREES_DIR, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
+import { checkWorktreeSupport, createWorktree, planWorktree, statsText, WORKTREES_DIR, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { lagRelay, type LagRelay } from "./helpers/lag-relay.ts";
@@ -269,6 +269,59 @@ const LAG_MS = process.env.PIAYN_BENCH === "1" ? 25 : 5;
     ]);
     expect((got[2] as any).error[3]).toStartWith("git worktree add failed: ");
     expect((got[3] as any).error[3]).toStartWith("git stash create failed: ");
+  }, 120_000);
+
+  test("(Stage 10.3c) a base other than HEAD without the carry: one worktreeAdd too, its answer the steps one by one's; the owner's fetch has the network (net: true), the other steps not", async () => {
+    const id = await connected();
+    const oneByOne = (b: ProjectBackend): ProjectBackend => ({ ...b, path: b.path, batch: { ...b.batch!, worktreeAdd: undefined, worktreeCheck: undefined } });
+    /** a repository with a branch `other` one commit past HEAD (the same files) */
+    const based = (dir: string) => {
+      const root = repo(dir);
+      const at = hostGit(root, ["commit-tree", "HEAD^{tree}", "-p", "HEAD", "-m", "other"]).trim();
+      hostGit(root, ["update-ref", "refs/heads/other", at]);
+      // an ignored env file (Stage 10.3b's copy: auto, the env rule)
+      writeFileSync(join(root, ".env"), "KEY=1\n");
+      appendFileSync(join(root, ".git", "info", "exclude"), ".env\n");
+      return { root, at };
+    };
+    const got: unknown[] = [];
+    for (const [w, n] of [["one", 1], ["batch", 2]] as const) {
+      const { root, at } = based(join(d.home, "plan", w));
+      const pid = `pwtplan000${n}`;
+      const b0 = project(pid, root, id), b = w === "one" ? oneByOne(b0) : b0;
+      const plan = { ...await planWorktree(b, root, { base: { kind: "ref", ref: "refs/heads/other" }, fetch: false, carry: false }), copy: { use: "auto" as const, patterns: [] } };
+      const m = await createWorktree(b, root, "51", root, { checked: await checkWorktreeSupport(b, root), plan });
+      expect([hostGit(m.worktree.path, ["rev-parse", "HEAD"]).trim(), readFileSync(join(m.worktree.path, "a.txt"), "utf8"), existsSync(join(m.worktree.path, "new.txt")), readFileSync(join(m.worktree.path, ".env"), "utf8")]).toEqual([at, "one\n", false, "KEY=1\n"]);
+      got.push({ path: m.worktree.path.slice(root.length), branch: m.worktree.branch, skipped: m.skipped, base: m.base, copied: m.copied, files: m.copiedFiles?.map((f) => [f.path, f.size]), calls: w === "batch" ? names(m.stats) : undefined });
+      r.release(pid);
+    }
+    expect(got).toEqual([
+      { path: "/.piayn/worktrees/51", branch: "piayn/51", skipped: [], base: "other", copied: { count: 1, skipped: 0 }, files: [[".env", 6]], calls: undefined },
+      // (the base's commit asked of git on the server's side first: the sha the helper gets)
+      { path: "/.piayn/worktrees/51", branch: "piayn/51", skipped: [], base: "other", copied: { count: 1, skipped: 0 }, files: [[".env", 6]], calls: ["git rev-parse --verify --quiet --end-of-options refs/heads/other^{commit}", ...REMOTE].sort() },
+    ]);
+
+    // the fetch: a remote at a local path on the host (no network needed, but protocol.allow=never refuses it: only a
+    // run with net: true reaches it)
+    const root = repo(join(d.home, "plan", "fetch")), bare = join(d.home, "plan", "origin.git"), other = join(d.home, "plan", "other");
+    hostGit(join(d.home, "plan"), ["init", "-q", "--bare", bare]);
+    hostGit(root, ["remote", "add", "origin", bare]);
+    hostGit(root, ["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    hostGit(root, ["fetch", "-q", "origin"]);
+    hostGit(join(d.home, "plan"), ["clone", "-q", bare, other]);
+    writeFileSync(join(other, "c.txt"), "later\n");
+    hostGit(other, ["add", "c.txt"]);
+    hostGit(other, ["commit", "-q", "-m", "later"]);
+    hostGit(other, ["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    const later = hostGit(other, ["rev-parse", "HEAD"]).trim();
+    const b = project("pwtplanfetch", root, id);
+    const plain = await b.run(["git", "fetch", "origin"], { cwd: root });
+    expect([plain.code === 0, plain.stderr]).toEqual([false, expect.stringContaining("not allowed")]);
+    const plan = await planWorktree(b, root, { base: { kind: "ref", ref: "refs/remotes/origin/main" }, fetch: true, carry: false });
+    const m = await createWorktree(b, root, "52", root, { checked: await checkWorktreeSupport(b, root), plan });
+    expect([hostGit(m.worktree.path, ["rev-parse", "HEAD"]).trim(), readFileSync(join(m.worktree.path, "c.txt"), "utf8"), m.fetched, m.base]).toEqual([later, "later\n", undefined, "origin/main"]);
+    expect(names(m.stats).map((x) => x.split(" ").slice(0, 2).join(" "))).toEqual(["git fetch", "git rev-parse", ...REMOTE].sort());
+    r.release("pwtplanfetch");
   }, 120_000);
 
   test("(Stage 6.8d) a project's worktrees one at a time on its host: a file call meanwhile is not kept waiting", async () => {

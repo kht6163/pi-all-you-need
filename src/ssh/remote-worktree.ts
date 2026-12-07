@@ -31,6 +31,7 @@
 // not known (D369).
 import { randomBytes } from "node:crypto";
 import { GIT_REMOTE_ARGS, GIT_REMOTE_ENV, GIT_SAFE_ARGS, GIT_SAFE_ENV, GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "../git-safe.ts";
+import type { CopyIntoAnswer } from "../fs-ops.ts";
 import { NUM_ID } from "../ids.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import type { OsAdapter } from "./remote-os.ts";
@@ -61,6 +62,8 @@ export type WorktreeFs = {
   repoAbove(): Promise<boolean>;
   appendExclude(): Promise<unknown>;
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
+  /** (Stage 10.3c) files copied never under a link or over a file there (src/ssh/remote-fs.ts copyInto) */
+  copyInto(o: { from: string; into: string; files: string[]; max: number; maxFiles?: number }): Promise<CopyIntoAnswer>;
   /** a new file inside the root, its folders made (O_EXCL, no link followed) */
   newFile(path: string, text: string): Promise<void>;
   /** a small regular file's text (no link followed), else undefined; a file removed (a link: itself) */
@@ -99,6 +102,26 @@ const OBJECT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 /** What a worktreeAdd answer holds beside its list of new files left out (its steps, the path, the branch). */
 const ANSWER_ROOM = 64 * 1024;
 const invalid = (message: string) => Object.assign(new Error(message), { code: "invalid" });
+/**
+ * (Stage 10.3c) worktreeAdd's parameters: one it does not know is refused as not_supported, so a server newer than
+ * this helper makes the worktree with its steps one by one instead of a worktree without what it asked for.
+ */
+const ADD_KEYS = new Set(["source", "from", "sessionId", "max", "claim", "env", "serverId", "__budgetMs", "at", "carry", "include"]);
+/** (Stage 10.3c) The ignored files copied: their count at most, a .worktreeinclude's size and lines at most, the patterns (src/worktree-settings.ts). */
+export const INCLUDE_LIMITS = { files: 1000, fileBytes: 64 * 1024, lines: 1000, patterns: 20, patternChars: 200, argBytes: 64 * 1024 } as const;
+/**
+ * (Stage 10.3c) The env files' rule of src/worktree-loss.ts (its pathspecs and isEnvFile, kept the same here: this
+ * bundle cannot import that file; tests/ssh-worktree.test.ts compares them).
+ */
+export const ENV_PATHSPECS = [":(glob,icase)**/.env", ":(glob,icase)**/.env.*", ":(glob,icase)**/*.env", ":(exclude,glob)**/node_modules/**"];
+export function isEnvFile(name: string): boolean {
+  const lower = name.toLowerCase();
+  if (lower === ".env") return true;
+  if (lower.startsWith(".env.")) return !/^\.env\.(example|sample|template|dist|defaults)$/.test(lower);
+  return lower.length > 4 && lower.endsWith(".env");
+}
+/** A gitignore pattern as the settings take one (src/worktree-settings.ts checkField copy): no control character, no "\". */
+const patternOk = (p: unknown): p is string => typeof p === "string" && p.trim() !== "" && p.length <= INCLUDE_LIMITS.patternChars && !/[\x00-\x1f\x7f\\]/.test(p);
 const clamp = (v: unknown, lo: number, hi: number, d: number) => { const n = Math.floor(Number(v)); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : d; };
 
 /** The run mode's io in this process: the output kept, the exit (or the refusal) answered once. */
@@ -189,8 +212,19 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     const sessionId = o.sessionId;
     if (typeof sessionId !== "string" || !NUM_ID.test(sessionId)) throw invalid("invalid sessionId");
     if (o.from !== undefined ? typeof o.from !== "string" || o.source !== undefined : typeof o.source !== "string") throw invalid("invalid source");
+    // (Stage 10.3c) the plan: the base's commit (an object id: nothing git could read as an option or a name), no carry,
+    // the ignored files copied
+    if (o.at !== undefined && (typeof o.at !== "string" || !OBJECT_ID.test(o.at))) throw invalid("invalid at");
+    if (o.carry !== undefined && typeof o.carry !== "boolean") throw invalid("invalid carry");
+    const inc = o.include;
+    if (inc !== undefined && !(inc && typeof inc === "object" && !Array.isArray(inc) && (
+      (inc.use === "auto" && Object.keys(inc).length === 1)
+      || (inc.use === "custom" && Object.keys(inc).length === 2 && Array.isArray(inc.patterns) && inc.patterns.length > 0 && inc.patterns.length <= INCLUDE_LIMITS.patterns && inc.patterns.every(patternOk))))) throw invalid("invalid include");
     if (o.source !== undefined) await t.dirIn(o.source); // a folder inside the root (each step confines its cwd again)
-    return { sessionId, source: o.source as string | undefined, from: o.from as string | undefined, max: clamp(o.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024), ctx };
+    return {
+      sessionId, source: o.source as string | undefined, from: o.from as string | undefined, max: clamp(o.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024), ctx,
+      at: o.at as string | undefined, carry: o.carry !== false, include: inc as { use: "auto" } | { use: "custom"; patterns: string[] } | undefined,
+    };
   }
 
   /**
@@ -227,7 +261,9 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
   async function worktreeAdd(o: any) {
     // (a Windows host: the server's steps one by one, D369 — see the head of this file)
     if (t.flavor.name !== "posix") throw Object.assign(new Error("worktreeAdd needs a posix host"), { code: "not_supported" });
-    const { sessionId, from, max, ctx, source: given } = await inputs(o);
+    const unknown = o && typeof o === "object" ? Object.keys(o).find((k) => !ADD_KEYS.has(k)) : undefined;
+    if (unknown !== undefined) throw Object.assign(new Error(`worktreeAdd does not know ${unknown.slice(0, 40)}`), { code: "not_supported" });
+    const { sessionId, from, max, ctx, source: given, at, carry, include } = await inputs(o);
     let source = given ?? ""; // (a fork's: git's answer, below)
     const root = t.root;
     const steps: { what: string; ms: number }[] = [];
@@ -315,12 +351,74 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       if (!ctx.claim) return true;
       try { return JSON.parse((await t.smallFile(claimAt, 4096)) ?? "null")?.nonce === ctx.claim; } catch { return false; }
     };
-    const add = await timed("git worktree add", () => git(ctx, source, ["worktree", "add", "-q", "-b", branch, path, "HEAD"], { timeoutMs: WORKTREE_SLOW_MS }));
+    const add = await timed("git worktree add", () => git(ctx, source, ["worktree", "add", "-q", "-b", branch, path, at ?? "HEAD"], { timeoutMs: WORKTREE_SLOW_MS }));
     if ("refused" in add || add.code !== 0) return failed("add", add);
+    // (Stage 10.3c) the plan echoed: the server checks it is the one it asked for
+    const echo = { ...(at !== undefined ? { at } : {}), ...(carry ? {} : { carry: false }) };
+
+    /**
+     * (Stage 10.3c, design 10.3 03 §3) The source's ignored files copied: listed by git there (the patterns of its
+     * .worktreeinclude read here — a regular file, no link — or the custom ones, of what the standard rules ignore too;
+     * else the env files' rule), never .piayn/ or a .git; copyInto's rules (no link followed, nothing overwritten).
+     */
+    const included = async (): Promise<Included> => {
+      const lit = { GIT_LITERAL_PATHSPECS: "0" };
+      const failedCopy = (why: string): Included => ({ copied: [], skipped: 0, more: false, failed: why });
+      let more = false;
+      const listed = async (args: string[]) => {
+        const r = await git(ctx, source, ["ls-files", "-z", "--others", "--ignored", ...args], { env: lit, timeoutMs: WORKTREE_SLOW_MS, maxBytes: WORKTREE_LIST_BYTES });
+        if ("refused" in r || r.code !== 0) throw Object.assign(new Error("list"), { why: "list_failed" });
+        const l = r.stdout.split("\0");
+        if (r.truncated || l.pop()) more = true; // (a cut list: its last piece left out)
+        return l.filter((f) => f && f.split("/")[0] !== ".piayn" && !f.split("/").includes(".git"));
+      };
+      try { return await includedFiles(listed, () => more); }
+      catch (e: any) { return failedCopy(e?.why ?? "copy_failed"); }
+    };
+    const includedFiles = async (listed: (args: string[]) => Promise<string[]>, cut: () => boolean): Promise<Included> => {
+      let patterns: string[] | undefined = include!.use === "custom" ? include!.patterns : undefined;
+      if (!patterns) {
+        const text = await t.smallFile(P.join(source, ".worktreeinclude"), INCLUDE_LIMITS.fileBytes);
+        const lines = text?.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith("#") && !l.includes("\0")).slice(0, INCLUDE_LIMITS.lines);
+        if (lines?.length) patterns = lines;
+      }
+      let files: string[];
+      if (!patterns) files = (await listed(["--exclude-standard", "--", ...ENV_PATHSPECS])).filter((f) => isEnvFile(f.slice(f.lastIndexOf("/") + 1)));
+      else {
+        // ("=": a pattern is never read as an option) the patterns' files, then those the standard rules ignore too:
+        // the same list with --exclude-standard over those paths (literal pathspecs, the steps' own), as the server's
+        // copyIgnoredFiles does
+        const cand = (await listed([...patterns.map((p) => `--exclude=${p}`), "--", ":(exclude).piayn"])).slice(0, INCLUDE_LIMITS.files + 1);
+        files = [];
+        for (let i = 0; i < cand.length;) {
+          const chunk: string[] = [];
+          for (let bytes = 0; i < cand.length && (bytes += cand[i]!.length + 1) <= INCLUDE_LIMITS.argBytes; i++) chunk.push(cand[i]!);
+          if (!chunk.length) { i++; continue; } // (a name over the cap alone: left)
+          const r = await git(ctx, source, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...chunk], { timeoutMs: WORKTREE_SLOW_MS, maxBytes: WORKTREE_LIST_BYTES });
+          if ("refused" in r || r.code !== 0 || r.truncated) throw Object.assign(new Error("check"), { why: "list_failed" });
+          const asked = new Set(chunk);
+          files.push(...r.stdout.split("\0").filter((f) => asked.has(f)));
+        }
+      }
+      const a = await t.copyInto({ from: source, into: path, files, max, maxFiles: INCLUDE_LIMITS.files });
+      return { copied: a.copied, skipped: a.skipped.length, more: a.more || cut() };
+    };
 
     // ---- the carry: the new files' list beside the stash; a failure removes the folder and the branch
     const c0 = performance.now();
-    const listed = timed("git ls-files --others", () => git(ctx, source, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: WORKTREE_SLOW_MS, maxBytes: WORKTREE_LIST_BYTES }));
+    /** (Stage 10.3c) the answer, the ignored files copied first when asked (a failure: as the carry's) */
+    const madeWith = async (skipped: string[]) => {
+      let inc: Included | undefined;
+      if (include) {
+        // (never fatal: a failure is the answer's `failed`, the worktree stays — as the server's copyIgnoredFiles)
+        inc = await timed("include", included);
+        if (JSON.stringify([skipped, inc.copied]).length > SSH_LIMITS.lineBytes - ANSWER_ROOM) inc = { copied: [], skipped: inc.skipped + inc.copied.length, more: inc.more, failed: "copy_failed" };
+      }
+      carryMs = Math.round(performance.now() - c0);
+      return done({ made: { path, branch, skipped, source, ...echo, ...(inc ? { include: inc } : {}) } });
+    };
+    // (Stage 10.3c: no carry, no list)
+    const listed = carry ? timed("git ls-files --others", () => git(ctx, source, ["ls-files", "--others", "--exclude-standard", "-z"], { timeoutMs: WORKTREE_SLOW_MS, maxBytes: WORKTREE_LIST_BYTES })) : Promise.resolve(undefined);
     listed.catch(() => undefined);
     const discard = async () => {
       // worktrees.ts discardWorktree: removeWorktree (its errors dropped), then the branch — also while the helper ends
@@ -342,6 +440,7 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       carryMs = Math.round(performance.now() - c0);
       return failed(step, s, message);
     };
+    if (!carry) return madeWith([]); // (the source's changes stay there)
     const stash = await timed("git stash create", () => git(ctx, source, ["stash", "create"], { env: GIT_STASH_IDENTITY, timeoutMs: WORKTREE_SLOW_MS }));
     if ("refused" in stash || stash.code !== 0) return carryFailed("stash", stash);
     const changes = stash.stdout.trim();
@@ -352,7 +451,7 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       if ("refused" in apply || apply.code !== 0) return carryFailed("apply", apply);
     }
     let l: StepOut;
-    try { l = await listed; } catch (e) { return carryFailed("list", undefined, msgOf(e)); }
+    try { l = (await listed)!; } catch (e) { return carryFailed("list", undefined, msgOf(e)); }
     if ("refused" in l || l.code !== 0 || l.truncated) return carryFailed("list", l);
     let skipped: string[];
     try { skipped = (await timed("copyNew", () => t.copyNew({ from: source, into: path, files: l.stdout.split("\0").filter(Boolean), max }))).skipped; }
@@ -360,8 +459,7 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     // an answer over the line cap would reach the server as an error after the worktree was made: removed now, the
     // copy's failure with the words the cap's own error has (the steps one by one: copyNew's answer, the same cap)
     if (JSON.stringify(skipped).length > SSH_LIMITS.lineBytes - ANSWER_ROOM) return carryFailed("copy", undefined, "the answer is over the helper's line limit");
-    carryMs = Math.round(performance.now() - c0);
-    return done({ made: { path, branch, skipped, source } });
+    return madeWith(skipped);
   }
 
   return { worktreeAdd: tracked, worktreeCheck };
@@ -371,3 +469,5 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
  * claim (Stage 6.9a) and the steps run so far (their pidfiles' nonces).
  */
 type Ctx = { env: Record<string, string>; serverId: string; deadline: number; claim?: string; steps: number };
+/** (Stage 10.3c) The ignored files a worktreeAdd copied: each one as the worktree has it, how many skipped, `more`, `failed`. */
+type Included = { copied: CopyIntoAnswer["copied"]; skipped: number; more: boolean; failed?: string };

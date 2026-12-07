@@ -81,7 +81,7 @@ export type RemoteBatch = {
    * (src/ssh/remote-worktree.ts); undefined when the host cannot (not_supported: the steps one by one). Absent: none.
    * `claim` (Stage 6.9a, D368): the helper writes the make's claim before git makes anything (src/worktrees.ts claimPath).
    */
-  worktreeAdd?(o: ({ source: string } | { from: string }) & { sessionId: string; max: number; claim?: string }): Promise<RemoteWorktreeAdd | undefined>;
+  worktreeAdd?(o: ({ source: string } | { from: string }) & { sessionId: string; max: number; claim?: string } & RemoteWorktreePlan): Promise<RemoteWorktreeAdd | undefined>;
   /**
    * (Stage 6.9a) Kills the steps a worktreeAdd with this claim left running on the host when its helper died (their
    * pidfiles: their nonces start with the claim), before src/worktrees.ts dropClaim removes what they made.
@@ -94,6 +94,14 @@ export type RemoteBatch = {
    */
   worktreeCheck?(): Promise<RemoteWorktreeCheck | undefined>;
 };
+/**
+ * (Stage 10.3c) A remote worktreeAdd's plan beyond the defaults (absent: HEAD, the carry, nothing copied): `at` the
+ * base's commit (an object id the server resolved), `carry` false (the source's changes stay), `include` the ignored
+ * files copied into the new worktree (auto: the source's .worktreeinclude, else the env files; custom: these
+ * gitignore patterns), never under a link or over a file there (src/ssh/remote-fs.ts copyInto). The answer echoes
+ * them (`made.at`, `made.carry`, `made.include`): a helper that ignored one is not taken at its word.
+ */
+export type RemoteWorktreePlan = { at?: string; carry?: false; include?: { use: "auto" } | { use: "custom"; patterns: string[] } };
 export type RemoteWorktreeCheck = { dotGit: PathKind; above: boolean; r?: RunResult; error?: Error };
 /**
  * A remote worktreeAdd's answer: the worktree made (`source`: the folder it was made from, a fork's as git answered
@@ -102,7 +110,7 @@ export type RemoteWorktreeCheck = { dotGit: PathKind; above: boolean; r?: RunRes
  * removed the folder and the branch. `steps`: each step's time on the host; `carryMs`: the carry's there.
  */
 export type RemoteWorktreeAdd = { steps: { what: string; ms: number }[]; carryMs: number } & (
-  | { made: { path: string; branch: string; skipped: string[]; source: string } }
+  | { made: { path: string; branch: string; skipped: string[]; source: string; at?: string; carry?: false; include?: { copied: { path: string; size: number; mtimeMs: number }[]; skipped: number; more: boolean; failed?: string } } }
   | { failed: SshWorktreeStep; r?: RunResult; error?: Error; message?: string });
 /** The argv of a shell command with stderr into stdout: the backend's, else a local project's bash. */
 export const shellArgv = (b: Pick<ProjectBackend, "shell">, command: string): string[] => b.shell ? b.shell(command) : ["/bin/bash", "-c", `exec 2>&1\n${command}`];

@@ -13,10 +13,10 @@
 //   SIGTERM / SIGHUP (each after its worktree steps' end, Stage 6.8d), or on a line over SSH_LIMITS.lineBytes. An
 //   answer longer than that line cap is replaced by an error answer.
 // Answers carry RAW file text: the server masks what it shows or puts in a prompt.
-import { appendFileSync, chmodSync, closeSync, constants, copyFileSync, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, utimesSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, constants, existsSync, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { createFsOps, MAX_FILE_BYTES } from "../fs-ops.ts";
+import { COPY_MAX_FILES, createFsOps, MAX_FILE_BYTES, type CopyIntoAnswer } from "../fs-ops.ts";
 import { confineWith, folderOf, POSIX, WIN32, type ConfineFlavor, type ConfineIo } from "./confine.ts";
 
 /** The path flavor of the OS the helper runs on (Windows: Stage 3.9d2, §6.9). */
@@ -56,6 +56,8 @@ export type FsTools = {
   repoAbove(): Promise<boolean>;
   appendExclude(): Promise<unknown>;
   copyNew(o: { from: string; into: string; files: string[]; max: number }): Promise<{ skipped: string[] }>;
+  /** (Stage 10.3c) files of one checkout copied into another, never under a link or over a file there (copyInto) */
+  copyInto(o: { from: string; into: string; files: string[]; max: number; maxFiles?: number }): Promise<CopyIntoAnswer>;
   /** (Stage 6.9a) a new file inside the root (never over anything: O_EXCL, no link followed), its folders made */
   newFile(path: string, text: string): Promise<void>;
   /** (Stage 6.9a) a small regular file inside the root (no link followed): its text, else undefined; removed (a link: itself) */
@@ -149,6 +151,8 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     // ---- what replaces the server's small bash scripts for a remote project (Stage 3.9d2, §7.7; Windows may have no bash)
     /** worktrees.ts copyNewFiles: the new files git listed (the server ran ls-files) copied from one checkout into another. */
     copyNew: async (o) => copyNew(o),
+    /** (Stage 10.3c) worktrees.ts copyIgnoredFiles: the local helper's copyInto (src/fs-ops.ts), here for the host's flavor. */
+    copyInto: async (o) => copyInto(o),
     /** worktrees.ts excludeDataFolder: "/.piayn/" once in <root>/.git/info/exclude. */
     appendExclude: async () => appendExclude(),
     /** changes.ts countNew: the lines of new files (all added), binary ones (a NUL in the first 8000 bytes) without counts. */
@@ -162,27 +166,90 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     if (!statSync(real).isDirectory()) throw Object.assign(new Error(`not a folder: ${p}`), { code: "ENOTDIR" });
     return real;
   };
-  async function copyNew(o: any) {
+  /** worktrees.ts copyNewFiles: copyInto's rules (Stage 10.3c), its answer the files left out for size. */
+  async function copyNew(o: any) { return { skipped: (await copyInto({ ...o, maxFiles: 100_000 })).skipped.filter((s) => s.why === "size").map((s) => s.path) }; }
+  /**
+   * (Stage 10.3c, design 10.3 03 §3) Files of one checkout copied into another (a new worktree's ignored files, the
+   * carry's new files), safe when the two trees differ (a base branch other than the source's HEAD may track a link
+   * where the source has a folder): a source that is a regular file whose real path is inside `from`; the target's
+   * folders walked one by one — a link or anything but a folder there: the file is not copied (its folders are never
+   * followed), a missing one made alone (a recursive mkdir follows links); the file made new (O_EXCL, no link
+   * followed; a file there stays: the base's tracked one wins) and checked on its descriptor to be inside `into`;
+   * its mode and times kept (cp -p). `max`: the bytes copied at most (a file past them: skipped "size"), `maxFiles` the
+   * files (`more`: some not looked at). The answer is src/fs-ops.ts copyIntoSync's (the local helper's copyInto, Stage
+   * 10.3b), for either path flavor of the host.
+   */
+  async function copyInto(o: any): Promise<CopyIntoAnswer> {
     const from = await dirIn(o?.from), into = await dirIn(o?.into);
-    const max = clamp(o?.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024);
+    const max = clamp(o?.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024), maxFiles = clamp(o?.maxFiles, 0, 100_000, COPY_MAX_FILES);
     const files: unknown[] = Array.isArray(o?.files) ? o.files.slice(0, 100_000) : [];
-    const skipped: string[] = [];
+    const answer: CopyIntoAnswer = { copied: [], skipped: [], more: false };
+    const skip = (path: string, why: CopyIntoAnswer["skipped"][number]["why"]) => { answer.skipped.push({ path, why }); };
     let total = 0;
+    const NOFOLLOW = constants.O_NOFOLLOW ?? 0;
+    /** the target's folder for `parts`, each one a real folder (made when missing), else undefined */
+    const folderFor = (parts: string[]): string | undefined => {
+      let d = into;
+      for (const part of parts) {
+        d = P.join(d, part);
+        let st: import("node:fs").Stats | undefined;
+        try { st = lstatSync(d); } catch {}
+        if (!st) {
+          try { mkdirSync(d); } catch (e: any) { if (e?.code !== "EEXIST") return undefined; }
+          try { st = lstatSync(d); } catch { return undefined; }
+        }
+        if (!st.isDirectory()) return undefined; // (a link, a file: never followed)
+      }
+      return d;
+    };
     for (const f of files) {
       if (!relOk(f)) continue;
+      const parts = f.split(/[\\/]/).filter(Boolean);
+      if (parts.includes(".git") || parts[0] === ".piayn") continue;
+      if (answer.copied.length >= maxFiles) { answer.more = true; break; }
       const at = P.join(from, f);
       let st: import("node:fs").Stats;
-      try { st = lstatSync(at); } catch { continue; }
-      if (!st.isFile()) continue; // regular files only: no links, no devices (as the script's [ -f ] && [ ! -L ])
-      let src: string, dst: string;
-      try { src = await confine(at, undefined); dst = await confine(P.join(into, f), undefined); } catch { continue; }
-      if (total + st.size > max) { skipped.push(f); continue; }
-      mkdirSync(P.dirname(dst), { recursive: true });
-      copyFileSync(src, dst);
-      try { chmodSync(dst, st.mode & 0o7777); utimesSync(dst, st.atimeMs / 1000, st.mtimeMs / 1000); } catch { /* cp -p keeps what it can */ }
-      total += st.size;
+      try { st = lstatSync(at); } catch { skip(f, "not_file"); continue; }
+      if (!st.isFile()) { skip(f, "not_file"); continue; } // regular files only: no links, no devices
+      try { if (!flavor.inside(await confine(at, undefined), from)) { skip(f, "outside"); continue; } } catch { skip(f, "outside"); continue; }
+      if (total + st.size > max) { skip(f, "size"); continue; }
+      const dir = folderFor(parts.slice(0, -1));
+      if (dir === undefined) { skip(f, "link"); continue; }
+      const dst = P.join(dir, parts.at(-1)!);
+      try { lstatSync(dst); skip(f, "exists"); continue; } catch { /* free */ }
+      let out: number;
+      try { out = openSync(dst, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW, st.mode & 0o777); } catch { skip(f, "exists"); continue; }
+      let ok = false, size = 0;
+      try {
+        let viaFd: string | undefined;
+        try { viaFd = realpathSync(`/proc/self/fd/${out}`); } catch { /* no /proc (macOS): the walked folders stand */ }
+        if (viaFd !== undefined && !flavor.inside(viaFd, into)) continue;
+        const src = openSync(at, constants.O_RDONLY | NOFOLLOW | (constants.O_NONBLOCK ?? 0));
+        try {
+          if (!fstatSync(src).isFile()) continue;
+          const buf = Buffer.alloc(64 * 1024);
+          let pos = 0;
+          for (;;) {
+            const n = readSync(src, buf, 0, buf.length, pos);
+            if (n <= 0) break;
+            for (let w = 0; w < n;) w += writeSync(out, buf, w, n - w);
+            pos += n;
+            if (total + pos > max) throw Object.assign(new Error("grew"), { code: "GREW" });
+          }
+          size = pos;
+        } finally { closeSync(src); }
+        try { fchmodSync(out, st.mode & 0o7777); futimesSync(out, st.atimeMs / 1000, st.mtimeMs / 1000); } catch { /* cp -p keeps what it can */ }
+        const dt = fstatSync(out);
+        answer.copied.push({ path: f, size: dt.size, mtimeMs: dt.mtimeMs });
+        ok = true;
+      } catch (e: any) { skip(f, e?.code === "GREW" ? "size" : "failed"); } finally {
+        closeSync(out);
+        if (!ok) try { unlinkSync(dst); } catch {}
+      }
+      if (ok) total += size;
+      else if (!answer.skipped.length || answer.skipped.at(-1)!.path !== f) skip(f, "outside");
     }
-    return { skipped };
+    return answer;
   }
   /**
    * A worktree make's claim (src/ssh/remote-worktree.ts, Stage 6.9a): a new file inside the root, its folders made;
@@ -379,7 +446,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     return readSmall(P.join(P.resolve(folderReal, gitDir), "HEAD"));
   }
 
-  if (more) Object.assign(BATCH, more({ root, flavor, dirIn, kind: (o) => BATCH.kind!(o, undefined) as Promise<string>, repoAbove: () => BATCH.repoAbove!({}, undefined) as Promise<boolean>, appendExclude, copyNew, newFile, smallFile, removeFile }));
+  if (more) Object.assign(BATCH, more({ root, flavor, dirIn, kind: (o) => BATCH.kind!(o, undefined) as Promise<string>, repoAbove: () => BATCH.repoAbove!({}, undefined) as Promise<boolean>, appendExclude, copyNew, copyInto, newFile, smallFile, removeFile }));
   return { call, readers: () => ops.readers };
 }
 

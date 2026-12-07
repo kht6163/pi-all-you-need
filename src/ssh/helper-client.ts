@@ -630,6 +630,8 @@ export const str = (v: unknown): v is string => typeof v === "string";
 const nothing = (v: unknown) => v === undefined || v === null;
 /** worktreeAdd's step times (Stage 6.8d): at most 16 of {what, ms}. */
 const worktreeSteps = (v: unknown) => Array.isArray(v) && v.length <= 16 && v.every((s: any) => plainObj(s) && str(s.what) && s.what.length <= 64 && num(s.ms) && Object.keys(s).length === 2);
+/** (Stage 10.3c) The files a copyInto copied: each {path, size, mtimeMs}. */
+const copiedFiles = (v: unknown) => Array.isArray(v) && v.every((x: any) => plainObj(x) && str(x.path) && num(x.size) && num(x.mtimeMs) && Object.keys(x).length === 3);
 /** A message in a worktreeAdd answer: at most SSH_LIMITS.worktree.messageChars. */
 const said = (v: unknown) => str(v) && v.length <= SSH_LIMITS.worktree.messageChars;
 /** run()'s RunResult (src/project-runner.ts) in an answer. */
@@ -670,11 +672,19 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     walk: (v) => plainObj(v) && Array.isArray(v.files) && v.files.every(str) && typeof v.truncated === "boolean" && Object.keys(v).length === 2,
     head: (v) => plainObj(v) && (v.text === null || (str(v.text) && v.text.length <= 4096)) && Object.keys(v).length === 1,
     copyNew: (v) => plainObj(v) && Array.isArray(v.skipped) && v.skipped.every(str) && Object.keys(v).length === 1,
+    // (Stage 10.3c) src/fs-ops.ts copyIntoSync's answer (remote-fs.ts copyInto)
+    copyInto: (v) => plainObj(v) && copiedFiles(v.copied) && typeof v.more === "boolean" && Object.keys(v).length === 3 && Array.isArray(v.skipped)
+      && v.skipped.every((s: any) => plainObj(s) && str(s.path) && ["link", "exists", "size", "not_file", "outside", "failed"].includes(s.why) && Object.keys(s).length === 2),
     appendExclude: (v) => plainObj(v) && typeof v.changed === "boolean" && Object.keys(v).length === 1,
     countNew: (v) => Array.isArray(v) && v.length <= 200 && v.every((x: any) => plainObj(x) && str(x.path) && (
       (Number.isInteger(x.added) && x.added >= 0 && x.removed === 0 && Object.keys(x).length === 3) || (x.binary === true && Object.keys(x).length === 2))),
     worktreeAdd: (v) => plainObj(v) && worktreeSteps(v.steps) && num(v.carryMs) && (
-      (plainObj(v.made) && inRoot(v.made.path) && str(v.made.branch) && Array.isArray(v.made.skipped) && v.made.skipped.every(str) && inRoot(v.made.source) && Object.keys(v.made).length === 4 && Object.keys(v).length === 3)
+      (plainObj(v.made) && inRoot(v.made.path) && str(v.made.branch) && Array.isArray(v.made.skipped) && v.made.skipped.every(str) && inRoot(v.made.source)
+        // (Stage 10.3c) the plan echoed: the base commit, no carry, the ignored files copied (their count, those left out)
+        && (v.made.at === undefined || (str(v.made.at) && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v.made.at))) && (v.made.carry === undefined || v.made.carry === false)
+        && (v.made.include === undefined || (plainObj(v.made.include) && copiedFiles(v.made.include.copied) && Number.isInteger(v.made.include.skipped) && v.made.include.skipped >= 0 && typeof v.made.include.more === "boolean"
+          && (v.made.include.failed === undefined || (str(v.made.include.failed) && /^[a-z_]{1,40}$/.test(v.made.include.failed))) && Object.keys(v.made.include).every((k) => ["copied", "skipped", "more", "failed"].includes(k))))
+        && Object.keys(v.made).every((k) => ["path", "branch", "skipped", "source", "at", "carry", "include"].includes(k)) && Object.keys(v).length === 3)
       || ((SSH_WORKTREE_STEPS as readonly unknown[]).includes(v.failed) && Object.keys(v).every((k) => ["failed", "r", "refused", "message", "steps", "carryMs"].includes(k))
         && (v.r === undefined || stepResult(v.r)) && (v.refused === undefined || refusal(v.refused)) && (v.message === undefined || said(v.message)))),
     // (Stage 6.8e) the check's look: the .git's kind, whether a folder above has one, git's whole result or its refusal

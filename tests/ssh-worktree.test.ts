@@ -14,13 +14,14 @@
 // tests/worktree-calls.test.ts compares its answers with the steps one by one over the private sshd.
 // Run: bun test tests/ssh-worktree.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_REMOTE_ARGS, GIT_SAFE_ARGS, WORKTREE_SLOW_MS } from "../src/git-safe.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS } from "../src/project-runner.ts";
 import { buildRemoteHelper, ensureHelper, fsAnswerCheck, reapRemote, remoteFsPool, remoteFsSpawn, type HelperBundle, type HelperHost } from "../src/ssh/helper-client.ts";
 import { WORKTREE_CALL_MS } from "../src/ssh/remote.ts";
-import { STEP_DEFAULTS, WORKTREES_SUBDIR } from "../src/ssh/remote-worktree.ts";
+import { ENV_PATHSPECS, isEnvFile, STEP_DEFAULTS, WORKTREES_SUBDIR } from "../src/ssh/remote-worktree.ts";
+import { isEnvFile as serverIsEnvFile } from "../src/worktree-loss.ts";
 import { WORKTREES_DIR } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -234,6 +235,107 @@ describe("worktreeAdd on the host's helper", () => {
   }, helpers(5));
 });
 
+/**
+ * (Stage 10.3c) A repository with a base branch `other` beside main: other's commit has b.txt, a tracked link `config`
+ * to a folder outside the project and a tracked (forced) keep.env; main has a real folder config/ with an ignored
+ * config/.env, ignored env files (.env, keep.env, api/.env), ones that are not copied (.env.example, node_modules/x/.env,
+ * a .piayn file), the uncommitted change and the new file. Answers the root and other's commit.
+ */
+function based(dir: string, outside: string): { root: string; at: string } {
+  mkdirSync(dir, { recursive: true });
+  mkdirSync(outside, { recursive: true });
+  hostGit(dir, ["init", "-q"]);
+  writeFileSync(join(dir, "a.txt"), "one\n");
+  writeFileSync(join(dir, ".gitignore"), "ignored.txt\n*.env\n.env\n.env.*\nnode_modules/\n");
+  hostGit(dir, ["add", "-A"]);
+  hostGit(dir, ["commit", "-q", "-m", "first"]);
+  hostGit(dir, ["checkout", "-q", "-b", "other"]);
+  writeFileSync(join(dir, "b.txt"), "base\n");
+  symlinkSync(outside, join(dir, "config"));
+  writeFileSync(join(dir, "keep.env"), "tracked\n");
+  hostGit(dir, ["add", "-f", "b.txt", "config", "keep.env"]);
+  hostGit(dir, ["commit", "-q", "-m", "other"]);
+  const at = hostGit(dir, ["rev-parse", "HEAD"]).trim();
+  hostGit(dir, ["checkout", "-q", "main"]);
+  for (const d of ["config", "api", "node_modules/x", ".piayn/uploads"]) mkdirSync(join(dir, d), { recursive: true });
+  const files: [string, string][] = [
+    ["a.txt", "one\ntwo\n"], ["new.txt", "new\n"], [".env", "root\n"], ["keep.env", "mine\n"], ["api/.env", "api\n"], ["config/.env", "secret\n"],
+    [".env.example", "x\n"], ["node_modules/x/.env", "x\n"], [".piayn/uploads/.env", "x\n"], ["ignored.txt", "ignored\n"],
+  ];
+  for (const [f, text] of files) writeFileSync(join(dir, f), text);
+  return { root: realpathSync(dir), at };
+}
+
+describe("(Stage 10.3c) worktreeAdd's plan: a base commit, no carry, the ignored files copied", () => {
+  test("at a base commit without the carry: the worktree at that commit, the source's changes left there, the plan echoed; git worktree add gets the commit", async () => {
+    const a = await host("plan");
+    const { root, at } = based(join(a.home, "proj"), join(a.home, "outside"));
+    const bin = join(a.home, "bin"), log = join(a.home, "git.log");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${Bun.which("git")}' "$@"\n`, { mode: 0o755 });
+    const fs = pool(a.c, root);
+    try {
+      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "31", max: 1000, at, carry: false, env: loginEnv(a.home, { PATH: `${bin}:/usr/bin:/bin` }), serverId: "srv-wt" }], [root]);
+      const path = join(root, WORKTREES_DIR, "31");
+      expect(r).toMatchObject({ ok: true, value: { made: { path, branch: "piayn/31", skipped: [], source: root, at, carry: false } } });
+      expect(r.value.steps.map((s: any) => s.what).sort()).toEqual(["appendExclude", "git show-ref --verify", "git worktree add", "git worktree prune", "kind"]);
+      expect([hostGit(path, ["rev-parse", "HEAD"]).trim(), readFileSync(join(path, "a.txt"), "utf8"), readFileSync(join(path, "b.txt"), "utf8"), existsSync(join(path, "new.txt"))]).toEqual([at, "one\n", "base\n", false]);
+      // no upstream; the source untouched
+      expect([Bun.spawnSync(["git", "-C", path, "rev-parse", "--abbrev-ref", "@{u}"]).exitCode !== 0, readFileSync(join(root, "a.txt"), "utf8")]).toEqual([true, "one\ntwo\n"]);
+      const adds = readFileSync(log, "utf8").split("\n").filter((l) => l.includes(" worktree add "));
+      expect(adds.map((l) => l.slice(l.indexOf("worktree add ")))).toEqual([`worktree add -q -b piayn/31 ${path} ${at}`]);
+    } finally { fs.stop(); }
+  }, helpers(2));
+
+  test("the ignored files copied (auto: the env files; .worktreeinclude; custom patterns): regular files only, never under a link, never over a file there", async () => {
+    const a = await host("include");
+    const outside = join(a.home, "outside");
+    const { root, at } = based(join(a.home, "proj"), outside);
+    const fs = pool(a.c, root);
+    const env = loginEnv(a.home);
+    const make = (sessionId: string, more: Record<string, unknown>) => fs.call("worktreeAdd", [{ source: root, sessionId, max: 1_000_000, at, carry: false, env, serverId: "srv-wt", ...more }], [root]);
+    const inc = (r: any) => { const i = r?.value?.made?.include; return i && { ...i, copied: i.copied.map((c: any) => c.path).sort() }; };
+    const tree = (p: string) => (Bun.spawnSync(["find", ".", "-name", ".git", "-prune", "-o", "-type", "f", "-print"], { cwd: p }).stdout.toString().split("\n").filter(Boolean).map((x) => x.slice(2)).sort());
+    try {
+      // auto, no .worktreeinclude: the env rule — not .env.example, node_modules, .piayn; config/.env not through other's link
+      const auto = await make("32", { include: { use: "auto" } });
+      const p32 = join(root, WORKTREES_DIR, "32");
+      // (keep.env: the base's tracked one stays; config/.env: under other's link, not copied)
+      expect([auto.value?.made?.path, inc(auto)]).toEqual([p32, { copied: [".env", "api/.env"], skipped: 2, more: false }]);
+      expect(auto.value.made.include.copied[0]).toEqual({ path: ".env", size: 5, mtimeMs: expect.any(Number) });
+      expect(tree(p32)).toEqual([".env", ".gitignore", "a.txt", "api/.env", "b.txt", "keep.env"]);
+      expect([readFileSync(join(p32, ".env"), "utf8"), readFileSync(join(p32, "keep.env"), "utf8"), readdirSync(outside)]).toEqual(["root\n", "tracked\n", []]);
+      // custom patterns (gitignore syntax): only what they match and the standard rules ignore too
+      const custom = await make("33", { include: { use: "custom", patterns: ["api/", "ignored.txt", "new.txt"] } });
+      expect(inc(custom)).toEqual({ copied: ["api/.env", "ignored.txt"], skipped: 0, more: false });
+      expect(tree(join(root, WORKTREES_DIR, "33"))).toEqual([".gitignore", "a.txt", "api/.env", "b.txt", "ignored.txt", "keep.env"]);
+      // .worktreeinclude wins over the env rule (its "!" too); a size over the cap: left out, said
+      writeFileSync(join(root, ".worktreeinclude"), "*.env\n.env\n!api/.env\nignored.txt\n");
+      const capped = await fs.call("worktreeAdd", [{ source: root, sessionId: "34", max: 5, at, carry: false, env, serverId: "srv-wt", include: { use: "auto" } }], [root]);
+      // (.env copied; config/.env, ignored.txt, keep.env and node_modules/x/.env past the 5 bytes)
+      expect(inc(capped)).toEqual({ copied: [".env"], skipped: 4, more: false });
+      expect(tree(join(root, WORKTREES_DIR, "34"))).toEqual([".env", ".gitignore", "a.txt", "b.txt", "keep.env"]);
+      expect(readdirSync(outside)).toEqual([]);
+    } finally { fs.stop(); }
+  }, helpers(2));
+
+  test("the plan's inputs are checked (nothing made); a parameter the helper does not know: not_supported (the server's steps one by one)", async () => {
+    const a = await host("plan-inputs");
+    const root = repo(join(a.home, "proj"));
+    const fs = pool(a.c, root);
+    try {
+      const good = { source: root, sessionId: "35", max: 0, env: loginEnv(a.home), serverId: "srv-wt" };
+      const code = async (o: Record<string, unknown>) => (await fs.call("worktreeAdd", [o], [root]))?.error?.code;
+      expect(await Promise.all([
+        code({ ...good, at: "HEAD" }), code({ ...good, at: "--orphan" }), code({ ...good, at: "a".repeat(39) }), code({ ...good, carry: "no" }),
+        code({ ...good, include: { use: "off" } }), code({ ...good, include: { use: "custom" } }), code({ ...good, include: { use: "custom", patterns: ["a\\b"] } }),
+        code({ ...good, include: { use: "auto", more: 1 } }), code({ ...good, copy: true }),
+      ])).toEqual(["invalid", "invalid", "invalid", "invalid", "invalid", "invalid", "invalid", "invalid", "not_supported"]);
+      expect([branches(root), folders(root)]).toEqual([[], []]);
+    } finally { fs.stop(); }
+  }, helpers(2));
+});
+
 describe("the server's side of worktreeAdd", () => {
   test("the answer's shape: the worktree inside the root, or a failed step with git's result or a refusal", () => {
     const check = fsAnswerCheck("/p");
@@ -249,7 +351,11 @@ describe("the server's side of worktreeAdd", () => {
       check("worktreeAdd", { ok: false, error: { code: "not_supported", message: "posix only" } }),
       check("worktreeCheck", { ok: true, value: { dotGit: "dir", above: false, r: { ...r, stdout: "x".repeat(100_000) } } }),
       check("worktreeCheck", { ok: true, value: { dotGit: "missing", above: true, refused: { code: "project_missing", message: "gone" } } }),
-    ]).toEqual([true, true, true, true, true, true, true, true]);
+      // (Stage 10.3c) the plan echoed: the base commit, no carry, the ignored files copied
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p", at: "a".repeat(40), carry: false, include: { copied: [{ path: ".env", size: 5, mtimeMs: 1 }], skipped: 2, more: false } }, steps, carryMs: 0 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p", include: { copied: [], skipped: 0, more: false, failed: "list_failed" } }, steps, carryMs: 0 }),
+      check("copyInto", { ok: true, value: { copied: [{ path: "a", size: 1, mtimeMs: 2 }], skipped: [{ path: "b", why: "link" }], more: false } }),
+    ]).toEqual([true, true, true, true, true, true, true, true, true, true, true]);
     expect([
       ok({ made: { path: "/elsewhere/5", branch: "piayn/5", skipped: [], source: "/p" }, steps, carryMs: 3 }),
       ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p" }, steps, carryMs: 3, extra: 1 }),
@@ -267,11 +373,20 @@ describe("the server's side of worktreeAdd", () => {
       ok({ failed: "add", refused: { code: "Bad Code", message: "x" }, steps, carryMs: 0 }),
       ok({ failed: "add", r, steps: [{ what: "x", ms: "1" }], carryMs: 0 }),
       ok({ failed: "add", r, steps, carryMs: 0, path: "/p" }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p", at: "HEAD" }, steps, carryMs: 0 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p", carry: true }, steps, carryMs: 0 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p", include: { copied: 2, skipped: 0, more: false } }, steps, carryMs: 0 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p", include: { copied: [{ path: "x", size: 1 }], skipped: 0, more: false } }, steps, carryMs: 0 }),
+      ok({ made: { path: "/p/.piayn/worktrees/5", branch: "piayn/5", skipped: [], source: "/p", include: { copied: [], skipped: ["x"], more: false } }, steps, carryMs: 0 }),
     ].filter((x) => x !== false)).toEqual([]);
   });
 
   test("the steps' limits are the server's; the call's deadline is longer than the slow steps in a row", () => {
     expect([STEP_DEFAULTS.timeoutMs, STEP_DEFAULTS.maxBytes, WORKTREES_SUBDIR]).toEqual([RUN_TIMEOUT_MS, RUN_MAX_BYTES, WORKTREES_DIR]);
     expect(WORKTREE_CALL_MS).toBeGreaterThan(4 * WORKTREE_SLOW_MS + 10 * RUN_TIMEOUT_MS);
+    // (Stage 10.3c) the helper's env files' rule is the server's (src/worktree-loss.ts)
+    const names = [".env", ".ENV", ".env.local", ".env.example", ".env.Sample", "prod.env", ".envrc", "x.env.bak", "a.env", ".env.", "env"];
+    expect(names.map(isEnvFile)).toEqual(names.map(serverIsEnvFile));
+    expect(/const ENV_PATHSPECS = (\[.*\]);/.exec(readFileSync(join(import.meta.dir, "..", "src", "worktree-loss.ts"), "utf8"))?.[1]).toBe(`[${ENV_PATHSPECS.map((s) => JSON.stringify(s)).join(", ")}]`);
   });
 });
