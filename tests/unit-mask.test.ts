@@ -170,6 +170,34 @@ describe("masking levels (execution vs display)", () => {
       expect(needsThinkingOff({ messages: [masked] })).toBe(true); // Anthropic's guard; maskingModels applies it to anthropic-messages only
     } finally { srv.stop(); delete process.env.PIAYN_MASK_RS_KEY; }
   });
+  // (Stage 10.4v, SR4 O2; design 10.4 §6-3) the stored and resent reasoning item: over 256 KB it is not kept (the
+  // summary is); a known secret anywhere in it (its reasoning text, a later summary part), not only in the thinking
+  // pi-ai shows (the summary), drops it; a streamed partial carries no signature (only the final message is stored)
+  test("a Responses reasoning item over 256 KB is stored without it (not sent again), its summary kept; one under it as it is", () => {
+    const item = (n: number) => JSON.stringify({ type: "reasoning", id: "rs_big", summary: [{ type: "summary_text", text: "plan" }], encrypted_content: "g".repeat(n) });
+    const msg = (sig: string): any => ({ role: "assistant", content: [{ type: "thinking", thinking: "plan", thinkingSignature: sig }, { type: "text", text: "ok" }] });
+    const big = maskMessage(msg(item(300 * 1024))) as any;
+    expect([big.content[0].thinkingSignature, big.content[0].thinking, big.content[1].text]).toEqual([undefined, "plan", "ok"]);
+    const under = msg(item(200 * 1024));
+    expect(maskMessage(under)).toEqual(under);
+    expect((maskMessage(msg("S".repeat(257 * 1024))) as any).content[0].thinkingSignature).toBeUndefined(); // any provider's
+  });
+  test("masking reads inside the reasoning item: a known secret in its reasoning text or a later summary part drops it; a streamed partial carries none", () => {
+    registerSecret("responses-item-secret-11223344");
+    const sig = (extra: object) => JSON.stringify({ type: "reasoning", id: "rs_2", summary: [{ type: "summary_text", text: "plan" }], encrypted_content: "gAAAA-ENC", ...extra });
+    const thinking = (s: string): any => ({ role: "assistant", content: [{ type: "thinking", thinking: "plan", thinkingSignature: s }] });
+    for (const s of [
+      sig({ content: [{ type: "reasoning_text", text: "the key is responses-item-secret-11223344" }] }),
+      sig({ summary: [{ type: "summary_text", text: "plan" }, { type: "summary_text", text: "then responses-item-secret-11223344" }] }),
+    ]) {
+      const m = maskMessage(thinking(s)) as any;
+      expect([m.content[0].thinkingSignature, m.content[0].thinking]).toEqual([undefined, "plan"]);
+    }
+    const clean = thinking(sig({}));
+    expect(maskMessage(clean)).toEqual(clean);
+    const partial = maskMessage(clean, true) as any;
+    expect([partial.content[0].type, partial.content[0].thinkingSignature]).toEqual(["thinking", undefined]);
+  });
   test("after a signature is dropped, the next request in that tool loop runs with thinking off (no Anthropic 400)", () => {
     registerSecret("thinking-known-secret-99887766");
     const leaked: any = maskMessage({ role: "assistant", content: [{ type: "thinking", thinking: "the key is thinking-known-secret-99887766", thinkingSignature: "SIG" }, { type: "toolCall", id: "t1", name: "bash", arguments: { command: "ls" } }] } as any);

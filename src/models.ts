@@ -267,18 +267,35 @@ export function createCliproxyModels() {
 // execute, so only exact secret values the server knows are replaced; vendor patterns and heuristics are display-only.
 // `prefix` (streaming only): the block's incremental masker, so each partial masks only the newly released text.
 const streamed = (text: string, prefix?: StreamingPrefix) => (prefix ? prefix.get(text) : maskedStreamingPrefix(text));
+/**
+ * (Stage 10.4v, SR4 O2; design 10.4 §6-3) The largest thinking signature stored and sent again: a Responses reasoning
+ * item (its encrypted content, its summary) is a proxy's opaque blob; past this it is dropped (the thinking text stays,
+ * and is sent as such), so a bad answer cannot make every later request of the conversation carry it.
+ */
+export const REASONING_SIGNATURE_MAX = 256 * 1024;
+/** (Stage 10.4v) A known secret in a signature: a JSON one (a Responses reasoning item) read value by value, else as text. */
+const signatureHasSecret = (sig: string) => {
+  if (containsKnownSecret(sig)) return true;
+  try { return containsKnownSecretDeep(JSON.parse(sig)); } catch { return false; }
+};
 const maskContent = (part: any, streaming: boolean, prefix?: StreamingPrefix) => {
   if (part?.type === "text") return { ...part, text: streaming ? streamed(part.text ?? "", prefix) : maskExec(part.text) };
   if (part?.type === "thinking") {
-    // While streaming, a secret could arrive split across chunks: release only the safe prefix (as for text).
-    if (streaming && !part.redacted) return { ...part, thinking: streamed(part.thinking ?? "", prefix) };
+    const { thinkingSignature: sig, ...unsigned } = part;
+    // While streaming, a secret could arrive split across chunks: release only the safe prefix (as for text). (Stage
+    // 10.4v) No signature: only the final message is stored and sent again, and a signature holds the summary unmasked.
+    if (streaming && !part.redacted) return { ...unsigned, thinking: streamed(part.thinking ?? "", prefix) };
     // Signed thinking is stored and resent verbatim (masking would break the provider's signature). Exception: an
     // exact known secret (API key, token, header value) is masked and the signature dropped, so pi-ai replays the
     // block as plain text instead of a signed thinking block (see thinkingGuard: the next request then runs without
     // thinking, because Anthropic rejects a thinking-enabled tool loop whose last assistant turn lacks a signed block).
-    if (part.redacted || !containsKnownSecret(part.thinking ?? "")) return part;
-    const { thinkingSignature: _sig, ...rest } = part;
-    return { ...rest, thinking: maskExec(part.thinking) };
+    // (Stage 10.4v) The secret looked for in the signature too (a Responses item's reasoning text and every summary
+    // part: pi-ai's thinking is the summary, or the reasoning text when there is none), and one over
+    // REASONING_SIGNATURE_MAX dropped the same way. Anthropic's redacted thinking (the signature is the block) as it is.
+    if (part.redacted) return part;
+    const over = typeof sig === "string" && Buffer.byteLength(sig) > REASONING_SIGNATURE_MAX;
+    if (!over && !containsKnownSecret(part.thinking ?? "") && !(typeof sig === "string" && signatureHasSecret(sig))) return part;
+    return { ...unsigned, thinking: typeof part.thinking === "string" ? maskExec(part.thinking) : part.thinking };
   }
   if (part?.type === "toolCall") {
     // Partial arguments are parsed from incomplete JSON and could hold a secret's prefix: they are not streamed at all
