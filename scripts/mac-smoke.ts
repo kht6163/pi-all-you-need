@@ -1,5 +1,5 @@
 // The macOS server smoke's runner (Stage 10.5d, D517; plan .wt/notes/10.5/design/plan-A.md §5.1, stage-2-3.md §7): a
-// black-box run of `bin/piayn.ts serve` over HTTP only, the same on macOS (the-mac, over ssh by the integrator) and
+// black-box run of `bin/piayn.ts serve` over HTTP only, the same on macOS (the Mac over ssh, by the integrator) and
 // Linux (so it does not rot). Run by scripts/mac-smoke.sh, which sets the environment (the test servers' NO_* values,
 // PIAYN_STUB=1, a HOME, TMPDIR and caches under the work folder) and tars the logs; not on its own:
 //   bash scripts/mac-smoke.sh [--work <folder>] [--keep] [--fixture] [--only 13,16]

@@ -9,7 +9,7 @@ import { join, resolve } from "node:path";
 export const ROOT = resolve(import.meta.dir, "..", "..");
 export const W = process.env.MAC_SMOKE_WORK ?? "";
 if (!W || !existsSync(W)) { console.error("mac-smoke: run it with scripts/mac-smoke.sh (MAC_SMOKE_WORK is not a folder)"); process.exit(2); }
-/** The home most steps use (60 characters on the-mac: too long for SSH's ControlPath, step 14 has short ones). */
+/** The home most steps use (60 characters on the Mac over ssh: too long for SSH's ControlPath, step 14 has short ones). */
 export const H = join(W, "home");
 export const LOGS = join(W, "logs");
 export const DARWIN = process.platform === "darwin";

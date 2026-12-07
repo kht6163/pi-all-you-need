@@ -7,7 +7,7 @@ import { freshSession, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 // (Stage 6.8i) the header's geometry: the path on a line of its own under the name, from the folder to the row's end;
 // a path too long for it shows its end (the first character cut, the last one inside), its text whole and in order
-const LONG = "/home/someone/work/clients/acme/a-rather-long-folder-name/nova-intelli";
+const LONG = "/home/someone/work/clients/acme/a-rather-long-folder-name/nova-intelli-web";
 const HEAD_GEOMETRY = `(() => {
   let head = document.querySelector("#sessions .s-row.active"); while (head && !head.classList.contains("proj-head")) head = head.previousElementSibling;
   const path = head.querySelector(":scope > .proj-path"), bdi = path.querySelector("bdi"), text = bdi.firstChild;
