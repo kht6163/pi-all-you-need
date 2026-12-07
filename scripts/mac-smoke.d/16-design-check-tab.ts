@@ -28,6 +28,10 @@ export function openChrome(chrome: string, url: string, profile = join(W, "chrom
     "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--disable-background-networking", "--disable-sync", "--disable-component-update",
     "--mute-audio", "--window-size=1280,900"];
   if (process.getuid?.() === 0) flags.push("--no-sandbox");
+  // macOS: Chrome keeps its cookie key in the keychain (--password-store is Linux's); with HOME this profile's own folder
+  // it waited on a keychain that is not there and never loaded the page (an empty document for a minute, no request
+  // reached the server). The mock keychain, as headless test drivers use on macOS: the user's keychain is never asked.
+  if (DARWIN) flags.push("--use-mock-keychain");
   const p = spawn(chrome, [...flags, url], { stdio: "ignore", env: { ...process.env, HOME: home, TMPDIR: tmp } });
   const close = async () => {
     try { p.kill("SIGTERM"); } catch {}
@@ -59,6 +63,8 @@ export default {
       // the tab loads the app and opens the session: until a save's check is taken by it (not skipped)
       let i = 0;
       const warm = await until("the tab takes a check", async () => {
+        // (a session keeps 50 designs: the 51st save is refused, and that made the wait look like a save that hung)
+        if (i >= 40) throw new Fail(`no check taken by the tab in ${i} saves (its page did not load?)`);
         const r = await save(`warm-${++i}`, PAGE, i === 1);
         return r.c.status === "pass" ? r : r.c.status === "skipped" ? undefined : (() => { throw new Fail(`a plain page's check: ${JSON.stringify(r.c).slice(0, 300)}`); })();
       }, 60_000, 500);
