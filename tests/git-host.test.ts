@@ -10,7 +10,7 @@
 // - isPushBranch, the version check, gitHostPath (only under /usr);
 // - the mirror and quarantine allowlists (lstat: links, planted files, a changed config);
 // - the runner: refusals without a spawn (allowlist, gh's config with http_unix_socket, no git; Stage 6.5j, D354: no
-//   project list), prlimit + setpriv on every spawn, a pgid file while a git runs,
+//   project list), prlimit on every spawn (setpriv until Stage 10.5e), a pgid file while a git runs,
 //   a jail step on the host (Stage 6.3f, D349: no bwrap, none needed: the jail's environment as the whole environment,
 //   the quarantine repository as cwd, the mirror untouched through the alternate, killed with its group), and
 //   (git-http-backend behind a loopback server) gh's credential helper as the only credential: a ~/.netrc in the
@@ -375,7 +375,7 @@ describe("the runner", () => {
     // the host step runs the real file, never the link (the jail did already)
     const h1 = make({ git: found });
     expect((await h1.host("init", gitHostArgs.init(m("a")), {})).code).toBe(0);
-    expect(spawns.at(-1)!.argv[9]).toBe(real);
+    expect(spawns.at(-1)!.argv[5]).toBe(real); // (after the prefix: Stage 10.5e, no setpriv)
     // the link repointed (by an agent that could write its folder): never run, with no project there now
     const n0 = spawns.length;
     mkdirSync(join(tmp, "linked", "evil"), { recursive: true });
@@ -390,7 +390,7 @@ describe("the runner", () => {
     expect(spawns.length).toBe(n0 + 1);
   });
 
-  test("a host step: prlimit and setpriv, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step on the host (Stage 6.3f): no bwrap, the jail's environment only, the mirror untouched, killed with its group", async () => {
+  test("a host step: prlimit, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step on the host (Stage 6.3f): no bwrap, the jail's environment only, the mirror untouched, killed with its group", async () => {
     mkdirSync(join(host.pushDir, "pabcdefghij"), { recursive: true });
     const r = await host.host("init", gitHostArgs.init(mirror), {});
     expect(r.code).toBe(0);
@@ -398,7 +398,7 @@ describe("the runner", () => {
     expect(mirrorState(mirror).problem).toBeUndefined();
     const s = spawns.at(-1)!;
     expect(s.where).toBe("host");
-    expect(s.argv.slice(0, 9)).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", "/usr/bin/setpriv", "--pdeathsig", "KILL", "--"]);
+    expect(s.argv.slice(0, 6)).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", gitHostPath({ PATH: "/usr/bin:/bin" })!.real]); // (no setpriv: Stage 10.5e, D515)
     expect(s.env.HOME).toBe(host.homeDir);
     expect(s.env.GH_TOKEN).toBeUndefined(); // (init has no remote)
     expect(readdirSync(join(runDir, "pgids")).filter((n) => n.startsWith("push-"))).toEqual([]); // removed after it ended
@@ -420,7 +420,7 @@ describe("the runner", () => {
     expect(js.where).toBe("jail");
     // the whole environment: the jail's (no gh, no token, no D-Bus, nothing of the server's), the mirror as the alternate
     expect(js.env).toEqual(gitJailEnv("none", q, mirror));
-    expect(js.argv).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", "/usr/bin/setpriv", "--pdeathsig", "KILL", "--",
+    expect(js.argv).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--",
       gitHostPath({ PATH: "/usr/bin:/bin" })!.real, ...gitHostPrefix(q, "none", host.remote), ...gitHostArgs.revParse(sha)]);
     expect(mirrorState(mirror)).toEqual(before);
     // a jail step leads its own group with its group file (seen when it was spawned: not reaped before this process's

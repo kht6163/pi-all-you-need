@@ -1,4 +1,4 @@
-// The reapers (Stage 6.3m, D348; Stage 10.5b, D512: no /proc — the same code on Linux and macOS, the wave 10.5 design,
+// The reapers (Stage 6.3m, D348; Stage 10.5b, D512: no procfs — the same code on Linux and macOS, the wave 10.5 design,
 // plan A §1.3–1.4). What the server started and may have left behind is named by pidfiles under data/run/pgids:
 //  - its own files: MCP's (mcp-<pid>), the host launches' (<tag>-<pid>) — "pid pgid start";
 //  - host/<project id>/<pid>: a local project's shell (src/host-shell.ts hostShellScript writes "<pid>" itself, within
@@ -10,18 +10,33 @@
 // everything below the leader while the leader is that process; the group's members while no process holds its PID (a
 // group id is not reused while it has a member); what was seen, each still with its start time — then every process of
 // this uid carrying one of `nonces` (PIAYN_RUN=<nonce>, the commands' marker: what left the group and its parent, a setsid
-// daemon too). src/ssh/remote-tree.ts endTree does the ending (stopped first, then killed while still itself; never
+// daemon too) and one of `marks` (Stage 10.5e, D515: another variable's name, PIAYN_MCP_RUN=<an MCP run's nonce>). src/ssh/remote-tree.ts endTree does the ending (stopped first, then killed while still itself; never
 // this process, its ancestors, pid 1 or a group it is in). Fail safe: a table ps cannot give keeps every pidfile
 // (reapKeptLine). The server runs reapAll at its start (the previous run's nonces too), ProjectRunners at release /
 // stop, the 60 s prune with onlyDead, and the lifeline when the server's pipe ends (a server killed outright).
+// The server's own launches outside a shell (Stage 10.5e, D515: src/host-launch.ts, MCP, SSH — no kernel parent-death signal any more)
+// name themselves with trackPid, the moment the spawn returns.
 // Node built-ins only (and the platform layer, the SSH helper's tree): the lifeline bundles this file.
-import { readdirSync, readFileSync, rmSync, type Dirent } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { psBin } from "./platform/index.ts";
-import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, reapKeptLine, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
+import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, reapKeptLine, RUN_MARK, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
 import { endTree, parsePsTable } from "./ssh/remote-tree.ts";
 
 export { groupHasMembers };
+
+/**
+ * (Stage 10.5e, FX5) Whether group `pgid` still has a process while none holds its leader's PID — two signal 0s, no ps
+ * (groupHasMembers asks a table when the PID is held). A group id is not reused while it has a member, so such a
+ * group is still the one whose leader was `pgid`; a PID held again (perhaps by another process): false, nothing is sent.
+ * For a caller that spawned the leader and saw it reaped (src/host-launch.ts, MCP's killGroup).
+ */
+export function groupOrphaned(pgid: number): boolean {
+  if (!(Number.isSafeInteger(pgid) && pgid > 1)) return false;
+  const probe = (t: number) => { try { process.kill(t, 0); return "ok"; } catch (e) { return (e as NodeJS.ErrnoException).code ?? "E"; } };
+  const g = probe(-pgid);
+  return (g === "ok" || g === "EPERM") && probe(pgid) === "ESRCH";
+}
 
 /** What a pidfile's tracker memory is named after it. */
 export const SEEN = ".seen";
@@ -29,7 +44,7 @@ const NONCE = /^[0-9a-f]{32}$/;
 
 /**
  * A process' group and start time — the start as one word, the seconds of ps' lstart since the epoch (the "pid pgid
- * start" files of MCP, the host launches and the SSH masters hold it; an older version's /proc ticks then read as another
+ * start" files of MCP, the host launches and the SSH masters hold it; an older version's procfs ticks then read as another
  * process: nothing is killed on them). undefined: gone, or ps cannot tell.
  */
 export function procStat(pid: number, o?: PsOpts): { pgid: number; start: string } | undefined {
@@ -45,7 +60,7 @@ export function procStat(pid: number, o?: PsOpts): { pgid: number; start: string
 }
 /**
  * This process's group: ps is asked once (it does not change). A ps per call stalled the event loop 20–50 ms each time
- * (procps reads all of /proc even for -p): an SSH short call asked it on its every end.
+ * (procps reads all of procfs even for -p): an SSH short call asked it on its every end.
  */
 let selfGroup: number | undefined;
 export const ownPgid = (): number | undefined => (selfGroup ??= procStat(process.pid)?.pgid);
@@ -84,6 +99,44 @@ export function readSeen(file: string): Map<number, string> {
 }
 export const seenText = (seen: ReadonlyMap<number, string>) => [...seen].map(([p, s]) => `${p}\t${s}\n`).join("");
 const drop = (file: string) => { rmSync(file, { force: true }); rmSync(`${file}${SEEN}`, { force: true }); };
+
+/** What a tracked launch's pidfile is named after (<pgids>/<tag>-<pid>). */
+const TRACK_TAG = /^[a-z]{1,20}$/;
+/**
+ * (Stage 10.5e, D515) Names a process this one spawned detached a moment ago (its group is its PID) for the lifeline and
+ * the next start's reap: <pgids>/<tag>-<pid>, "<pid> <pid>", written once now — its mtime names the process
+ * (src/platform/proc.ts samePidfile), so no ps is asked here (a synchronous ps stalls the loop 20-50 ms). Returns the
+ * release: once the launch is over, the file and its .seen go — only while the file is still the one written here (the
+ * same text and mtime: a PID taken again by a later launch keeps that one's). A write that failed leaves nothing to
+ * release (the launch runs; a marker or the service's cgroup may still catch what it leaves). Throws on a bad tag or PID.
+ */
+export function trackPid(pgids: string, tag: string, pid: number): () => void {
+  if (!TRACK_TAG.test(tag) || !(Number.isSafeInteger(pid) && pid > 1)) throw new Error(`trackPid: invalid ${TRACK_TAG.test(tag) ? "pid" : "tag"}`);
+  const file = join(pgids, `${tag}-${pid}`), text = `${pid} ${pid}\n`;
+  let mtimeMs: number | undefined;
+  try {
+    mkdirSync(pgids, { recursive: true, mode: 0o700 });
+    writeFileSync(file, text, { mode: 0o600 });
+    mtimeMs = statSync(file).mtimeMs;
+  } catch {}
+  return () => {
+    if (mtimeMs === undefined) return;
+    try { if (statSync(file).mtimeMs !== mtimeMs || readFileSync(file, "utf8") !== text) return; } catch { return; }
+    mtimeMs = undefined;
+    drop(file);
+  };
+}
+
+/** The MCP servers' marker (src/mcp/procs.ts; src/mcp/stdio.ts and install.ts put it in what they start). */
+export const MCP_MARK = "PIAYN_MCP_RUN";
+export type Mark = { mark: string; nonce: string };
+/**
+ * (Stage 10.5e, D515) The marks of the MCP runs recorded in `runs` (data/run/mcp/runs/<nonce>.json): the nonce of each
+ * file's NAME — what a record says is not read (a forged record names a nonce: only processes carrying it are ended).
+ */
+export function mcpRunMarks(runs: string): Mark[] {
+  return entries(runs).filter((e) => e.isFile() && /^[0-9a-f]{32}\.json$/.test(e.name)).map((e) => ({ mark: MCP_MARK, nonce: e.name.slice(0, 32) }));
+}
 /** The second token of a pidfile ("pid pgid ..."), when there is one. */
 const pgidToken = (file: string): number | undefined => {
   try { const t = readFileSync(file, "utf8").trim().split(/\s+/)[1]; return t === undefined ? undefined : Number(t); } catch { return undefined; }
@@ -94,6 +147,8 @@ export type ReapOptions = PsOpts & {
   onlyDead?: boolean;
   /** The commands' markers to sweep (PIAYN_RUN=<nonce>; not with onlyDead). */
   nonces?: readonly string[];
+  /** (Stage 10.5e) Other markers to sweep (<mark>=<nonce>: the MCP runs', mcpRunMarks; not with onlyDead). */
+  marks?: readonly Mark[];
   /** tests: the tree (its table, its marked processes), the signal sender, this process */
   tree?: TreeOs; signal?: (pid: number, sig: NodeJS.Signals) => void; self?: number;
 };
@@ -103,7 +158,8 @@ export type Reaped = { killed: number[]; pruned: number; kept?: string };
 /** reapAll over a list of pidfiles (see the head of this file). */
 export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped {
   const nonces = o.onlyDead ? [] : [...new Set(o.nonces ?? [])].filter((n) => NONCE.test(n));
-  if (!files.length && !nonces.length) return { killed: [], pruned: 0 };
+  const marks = o.onlyDead ? [] : (o.marks ?? []).filter((m) => NONCE.test(m.nonce) && /^[A-Z_][A-Z0-9_]*$/.test(m.mark));
+  if (!files.length && !nonces.length && !marks.length) return { killed: [], pruned: 0 };
   let table: ProcTable | undefined, why = "the table could not be read";
   if (o.tree) table = o.tree.table();
   else { const r = psTable(o); if ("table" in r) table = r.table; else why = r.why; }
@@ -132,8 +188,31 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
     drop(file);
     pruned++;
   }
-  for (const nonce of nonces) endTree(tree, { nonce, signal, ...(o.self ? { self: o.self } : {}) });
+  // (Stage 10.5e) every marker in one end: one ps environment table a look for all of them (a server killed outright is
+  // answered within ms; a sweep per marker read that table, the biggest, again and again)
+  const all: Mark[] = [...nonces.map((nonce) => ({ mark: RUN_MARK, nonce })), ...marks];
+  if (all.length) endTree(markedTree(tree, all, o), { nonce: "*", signal, ...(o.self ? { self: o.self } : {}) });
   return { killed: [...killed], pruned };
+}
+/**
+ * A tree whose marked() is every process carrying one of `all` (whatever nonce endTree passes): a tree given (tests)
+ * is asked per marker; else one ps environment table a call, read for each mark (hostTree's, with its run kept for
+ * that call).
+ */
+function markedTree(tree: TreeOs, all: readonly Mark[], o: ReapOptions): TreeOs {
+  if (o.tree) return { table: () => tree.table(), marked: () => [...new Set(all.flatMap((m) => o.tree!.marked(m.nonce)))] };
+  return {
+    table: () => tree.table(),
+    marked: () => {
+      const run = o.run ?? psRun;
+      let env: ReturnType<typeof run> | undefined;
+      // (the environment table is the call with "e" / "-E": the same for every mark of this call)
+      const once: typeof run = (f, a, x) => (a.includes("e") || a.includes("-E") ? (env ??= run(f, a, x)) : run(f, a, x));
+      const found = new Set<number>();
+      for (const m of all) for (const pid of hostTree({ ...o, run: once, mark: m.mark }).marked(m.nonce)) found.add(pid);
+      return [...found];
+    },
+  };
 }
 /** Every pidfile under the pgids folder (reapFiles), and the .seen files whose pidfile is gone. */
 export function reapAll(root: string, o: ReapOptions = {}): Reaped {

@@ -107,7 +107,7 @@ async function dumpBlank(wrapper: string, pgids: string, extra: readonly string[
   try {
     const r = await hostRun({
       argv: [wrapper, ...extra, "--headless=new", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-background-networking", `--user-data-dir=${join(dir, "profile")}`, "--dump-dom", "about:blank"],
-      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, LANG: "C.UTF-8" }, cwd: dir, pgids, tag: "chrome", timeoutMs, maxBytes: 64 * 1024, requirePdeath: true,
+      env: { PATH: "/usr/bin:/bin", HOME: dir, TMPDIR: dir, LANG: "C.UTF-8" }, cwd: dir, pgids, tag: "chrome", timeoutMs, maxBytes: 64 * 1024,
       until: (out) => PAGE_PRINTED.test(out), snapshot: true,
     });
     return { ok: (r.code === 0 || r.answered === true) && r.stdout.includes("<html"), code: r.code, timedOut: r.timedOut, stderr: r.stderr, cut: r.truncated, ...(r.stuck ? { stuck: r.stuck } : {}) };

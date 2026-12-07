@@ -374,8 +374,8 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   };
   const readers = Promise.all([lines(proc.stdout as ReadableStream<Uint8Array>, true), lines(proc.stderr as ReadableStream<Uint8Array>, false)]);
   const stop = () => {
-    if (!start || !killGroup(pid, start, "SIGTERM")) { try { proc.kill("SIGTERM"); } catch {} }
-    const t = setTimeout(() => { if (!start || !killGroup(pid, start, "SIGKILL")) { try { proc.kill("SIGKILL"); } catch {} } }, 2000);
+    if (!start || !killGroup(pid, start, "SIGTERM", proc)) { try { proc.kill("SIGTERM"); } catch {} }
+    const t = setTimeout(() => { if (!start || !killGroup(pid, start, "SIGKILL", proc)) { try { proc.kill("SIGKILL"); } catch {} } }, 2000);
     (t as any).unref?.();
   };
   const timer = setTimeout(() => { timedOut = true; stop(); }, o.timeoutMs);
@@ -387,8 +387,8 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener("abort", onAbort);
-    if (start) killGroup(pid, start, "SIGKILL"); // what the leader left in its group
-    sweepByNonce([o.nonce]); // and what left the group (setsid)
+    if (start) killGroup(pid, start, "SIGKILL", proc); // what the leader left in its group (no ps: Stage 10.5e)
+    await sweepByNonce([o.nonce]); // and what left the group (setsid)
     await Promise.race([readers, Bun.sleep(2000)]);
     removePgid(o.mp, pid);
     removeRun(o.mp, o.nonce);

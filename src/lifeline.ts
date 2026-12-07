@@ -1,8 +1,10 @@
 // The lifeline (Stage 10.5b, D512; the wave 10.5 design, plan A §1.4): one bun process per server, the same code on
-// Linux and macOS (no setpriv's parent-death signal, no /proc). Its stdin is a pipe from the server; when that pipe
+// Linux and macOS (no kernel parent-death signal, no procfs). Its stdin is a pipe from the server; when that pipe
 // ends without "bye" — the server died, SIGKILL and OOM included — it ends, within ms, what the server's commands left:
 // src/reap.ts reapAll over data/run/pgids (each pidfile's group, what is below its process, what it saw) and every
-// process carrying one of the markers in data/run/lifeline/nonces (PIAYN_RUN=<nonce>), then it exits. The next start
+// process carrying one of the markers in data/run/lifeline/nonces (PIAYN_RUN=<nonce>) or (Stage 10.5e, D515) an MCP
+// run's (PIAYN_MCP_RUN=<the nonce a data/run/mcp/runs/<nonce>.json file is named after>; the records stay: the next
+// start's docker reap reads them), then it exits. The next start
 // runs the same reapAll (a server and its lifeline killed together: nothing ends them until then, but a service's
 // cgroup). "bye" (a server stopping: it has reaped already) ends it at once.
 // While it runs it looks at the pidfiles (every second for 10 s after a new one, else every 5 s, only while there is
@@ -11,18 +13,23 @@
 // Files (data/run/lifeline, 700): lifeline.js (this file, bundled at each start like fs-helper.js), pid ("<lifeline
 // pid> <server pid>": scripts/mac-smoke.ts reads its first word), nonces, log (what each end reaped, last lines).
 // It is spawned detached (a terminal's Ctrl-C to the server's group leaves it to clean up) with PATH, LC_ALL and TZ only
-// and --no-env-file; a lifeline that dies alone is started again by the server (it reads the pidfiles anew).
+// (and PIAYN_LIFELINE_NO_MARKS=1 when the server has it — tests: no marker sweep, as on macOS where a hardened
+// program's environment is hidden from ps; the pidfiles and their .seen must then do) and --no-env-file; a lifeline that dies alone is started again by the server (it reads the pidfiles anew).
 // The process part (import.meta.main) imports Node built-ins, src/reap.ts and what that imports only.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
 import { pidfileProc, psTable } from "./platform/proc.ts";
-import { pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
+import { mcpRunMarks, pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
 import { groupOk, treeOf } from "./ssh/remote-tree.ts";
 
 const NONCE = /^[0-9a-f]{32}$/;
 /** data/run/lifeline */
 export const lifelineDir = (run: string) => join(run, "lifeline");
+/** data/run/mcp/runs from data/run/lifeline (src/mcp/host.ts mcpPaths' runs: the server is not asked). */
+export const mcpRunsOf = (dir: string) => join(dirname(dir), "mcp", "runs");
+/** The test switch the server passes on to its lifeline (no marker sweep). */
+const NO_MARKS = "PIAYN_LIFELINE_NO_MARKS";
 /** The markers not swept yet (this run's and a previous run's that died). */
 export function readNonces(dir: string): string[] {
   try { return readFileSync(join(dir, "nonces"), "utf8").split("\n").filter((n) => NONCE.test(n)); } catch { return []; }
@@ -53,7 +60,7 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
     starts.push(now);
     const p = Bun.spawn([process.execPath, NO_ENV_FILE, o.js, o.pgids, o.dir], {
       stdin: "pipe", stdout: "ignore", stderr: "ignore", detached: true,
-      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0" },
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0", ...(process.env[NO_MARKS] === "1" ? { [NO_MARKS]: "1" } : {}) },
     });
     proc = p;
     try { writeFileSync(join(o.dir, "pid"), `${p.pid} ${process.pid}\n`, { mode: 0o600 }); } catch {}
@@ -129,7 +136,8 @@ function lifeline(pgids: string, dir: string): void {
     if (done) return;
     done = true;
     if (why !== "bye") {
-      const r = reapAll(pgids, { nonces: readNonces(dir) });
+      const marks = process.env[NO_MARKS] !== "1";
+      const r = reapAll(pgids, marks ? { nonces: readNonces(dir), marks: mcpRunMarks(mcpRunsOf(dir)) } : {});
       note(`${why}: reaped ${r.killed.length} process(es) ${JSON.stringify(r.killed)}, pruned ${r.pruned} pidfile(s)${r.kept ? `; ${r.kept}` : ""}`);
     }
     process.exit(0);

@@ -42,6 +42,8 @@ afterAll(async () => {
   await Promise.all(managers.map((m) => m.close().catch(() => {})));
   for (const p of strays) { try { process.kill(p, "SIGKILL"); } catch {} }
 });
+/** A process' command line and environment as ps prints them (Linux procps `e`). */
+const psEnv = (pid: number) => Bun.spawnSync(["/bin/ps", "-ww", "-o", "args=", "e", "-p", String(pid)]).stdout.toString();
 /** Alive: /proc/<pid> exists and is not a zombie. */
 const alive = (pid: number) => { try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2, s.lastIndexOf(")") + 3) !== "Z"; } catch { return false; } };
 const code = async (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof McpRefused ? e.code : `throw ${String(e?.message ?? e)}`));
@@ -308,8 +310,8 @@ describe("pure parts", () => {
     await a.exited;
     const n1 = newNonce(), n2 = newNonce();
     const b = sleeper(n1), c = sleeper(n2);
-    await waitFor(() => readFileSync(`/proc/${c.pid}/environ`, "latin1").includes(n2));
-    expect(sweepByNonce([n1, "not-a-nonce"])).toEqual([b.pid]);
+    await waitFor(() => psEnv(b.pid).includes(n1) && psEnv(c.pid).includes(n2)); // (exec'd: the marker is in its environment)
+    expect(await sweepByNonce([n1, "not-a-nonce"])).toEqual([b.pid]); // (Stage 10.5e: from ps' environment output, not /proc)
     await b.exited;
     expect(alive(c.pid)).toBe(true);
     const mp = mcpPaths({ root: join(tmp, "reap-root"), run: join(tmp, "reap-root", "run"), logs: join(tmp, "reap-root", "logs") });
@@ -318,17 +320,16 @@ describe("pure parts", () => {
     expect([mp.npmrc !== mp.npmrcGlobal, statSync(mp.npmrc).mode & 0o777, statSync(mp.npmrcGlobal).mode & 0o777, readFileSync(mp.npmrcGlobal, "utf8")]).toEqual([true, 0o600, 0o600, ""]);
     writeRun(mp, n2, { id: "mreaptest01", createdAt: 1, pid: c.pid });
     writeFileSync(join(mp.runs, `${"f".repeat(32)}.json`), "{}"); // a forged record: kills nothing that does not carry it
-    expect(reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)
+    expect(await reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)
     await c.exited;
     expect(readdirSync(mp.runs)).toEqual([]);
     // (Stage 10.3x) a process the first pass killed but that has not died yet (a SIGKILL takes effect when the process
-    // next runs: under load, or a busy CPU, it is still in /proc at the next pass) is neither killed nor counted again.
-    // The kill here leaves the first signal pending as such a process would (it sends none); the next pass saw it
-    // again: reapRuns said killed 2 for one process (the full run's flake, load 15-18; forced: a SCHED_IDLE sleeper
-    // on a CPU with a busy loop, 8/10)
+    // next runs: under load it is still in the table at the next look) is neither killed nor counted again. The signal
+    // here sends no SIGKILL (the process stays, stopped) as such a process would look: reapRuns said killed 2 for one
+    // process (the full run's flake, load 15-18). (Stage 10.5e) The sweep stops what it finds first, then kills.
     const d = sleeper(n2), sent: number[] = [];
-    await waitFor(() => readFileSync(`/proc/${d.pid}/environ`, "latin1").includes(n2));
-    expect(sweepByNonce([n2], 3, (pid) => { sent.push(pid); if (sent.length > 1) process.kill(pid, "SIGKILL"); })).toEqual([d.pid]);
+    await waitFor(() => psEnv(d.pid).includes(n2));
+    expect(await sweepByNonce([n2], { signal: (pid, sig) => { if (sig === "SIGKILL") sent.push(pid); else process.kill(pid, sig); } })).toEqual([d.pid]);
     expect([sent, alive(d.pid)]).toEqual([[d.pid], true]);
     process.kill(d.pid, "SIGKILL");
     await d.exited;

@@ -543,7 +543,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
   const spawnRead = async (step: GitStep, args: string[], cwd: string, env: Record<string, string>, r: GitRun) => {
     const s = GIT_STEPS[step];
     const stdin = r.stdin === undefined ? "ignore" : typeof r.stdin === "string" ? new TextEncoder().encode(r.stdin) : r.stdin;
-    const launch = { argv: [git!.real, ...args], env, cwd, pgids, tag: "push", prefix: [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--"], requirePdeath: true, stdin };
+    const launch = { argv: [git!.real, ...args], env, cwd, pgids, tag: "push", prefix: [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--"], stdin };
     let h: HostProc;
     try { h = hostSpawn(launch); }
     catch (e: any) { throw new PushError(503, "push_git_missing", `git could not start: ${errLine(e)}`); }

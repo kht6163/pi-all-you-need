@@ -3,7 +3,7 @@
  * builds what is run, src/agy-tool.ts is the tool). A user-approved exception (D451, like D133's MCP) to "no new host
  * execution": the server runs the owner's agy with a fixed argv (src/agy.ts agyRunArgv: no shell reads a value) through
  * the background tasks (src/features/background.ts startArgv: the session's folder or one inside it, the project's
- * environment plus agyRunEnv's names, setpriv pdeathsig, its own process group), only when
+ * environment plus agyRunEnv's names, its own process group, ended with the server by its lifeline), only when
  *  - the switches "antigravity" (off by default) and "background" are on;
  *  - the owner approved the run spec on Settings (POST /api/antigravity/approve {hash}: agySpecHash of the settings that
  *    decide what agy may do — path, mode, sandbox, approveEachRun, agent, useWorker, autoResume — and the argv's shape
@@ -51,7 +51,7 @@
  * The lookups (Stage 9.5k, D451's second part; design §5): `agy models | agents | --version` run only when the settings
  * sheet asks (never at boot, from the tool or before a run, never while the switch is off), through hostRun
  * (src/host-launch.ts: the project environment (hostToolEnv of the commands' HOME) and agyQueryEnv only, an empty
- * neutral cwd data/run/antigravity-cwd, setpriv pdeathsig, its own group killed at AGY_LOOKUP_MS, AGY_LOOKUP_BYTES of
+ * neutral cwd data/run/antigravity-cwd, its own group killed at AGY_LOOKUP_MS or by the lifeline, AGY_LOOKUP_BYTES of
  * output at most), one at a time per lookup, kept AGY_LOOKUP_KEEP_MS in memory (per agy binary and its mtime). What
  * agy prints is parsed and masked (src/agy.ts parseAgyModels...), never logged.
  *  - state (order 74, hub): {agyAsks: [card]} while the session's run cards wait (masked: display).

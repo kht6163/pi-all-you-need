@@ -3,17 +3,22 @@
  * written before the spawn), the process-group files (data/run/pgids/mcp-<pid>, src/reap.ts's "pid pgid start" format:
  * the boot reap and the 60 s prune in src/server.ts read them too), a group kill that first checks the leader is still
  * the recorded process, and the nonce sweep: every process of this uid whose environment carries
- * PIAYN_MCP_RUN=<nonce> (a server's descendants that left its group with setsid) is killed.
+ * PIAYN_MCP_RUN=<nonce> (a server's descendants that left its group with setsid) is killed. (Stage 10.5e, D515) The
+ * sweep reads ps' environment output (Linux `e`, macOS `-E`), asynchronously, the same on both; the
+ * lifeline sweeps the recorded runs' nonces too when the server dies (src/reap.ts mcpRunMarks). macOS hides a hardened
+ * program's environment (nvm's node, /bin/*): there the pidfile's group and the lifeline's .seen catch it.
  *
  * reapLeftovers (boot) trusts no record: a forged run file names a nonce, and only processes that carry that nonce in
  * their own environment (this uid) are killed. Docker containers: src/mcp/install.ts reapContainers (Stage 3.7d).
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import { randomBytes } from "node:crypto";
-import { closeSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
-import { ownPgid, procStat as reapProcStat, sameStart } from "../reap.ts";
+import { hostOs, psBin, type Os } from "../platform/index.ts";
+import { groupOrphaned, MCP_MARK, ownPgid, procStat as reapProcStat, sameStart } from "../reap.ts";
+import { endTreeAsync, parsePsMarked, parsePsTable, PS_ENV } from "../ssh/remote-tree.ts";
 import type { McpPaths } from "./host.ts";
 
 /** A run's nonce: 16 random bytes, hex. */
@@ -39,14 +44,16 @@ export function removePgid(mp: McpPaths, pid: number): void {
 }
 
 /**
- * A process's group and start time (undefined: gone). (Stage 10.5b, D512) From ps, not /proc/<pid>/stat: src/reap.ts
+ * A process's group and start time (undefined: gone). (Stage 10.5b, D512) From ps, not procfs: src/reap.ts
  * procStat, the start as the seconds of its lstart — one word, so the "pid pgid start" files read as before; the boot
  * reap names a pgid file's process by its mtime (src/platform/proc.ts samePidfile), whatever its start says.
+ * A synchronous ps (20-50 ms of a stalled event loop): tests and leaderIs's no-handle path only.
  */
 export const procStat = (pid: number) => reapProcStat(pid);
 /**
  * Whether the group's leader is still the recorded process (its pid leads the group and started when recorded: the same
- * start, or one src/reap.ts spawnStart took at its spawn — sameStart).
+ * start, or one src/reap.ts spawnStart took at its spawn — sameStart). A synchronous ps: for a caller with no handle on
+ * the process (the SSH masters' until 10.5g); MCP's killGroup calls give theirs and ask no ps.
  */
 export function leaderIs(pgid: number, start: string): boolean {
   const s = procStat(pgid);
@@ -54,74 +61,69 @@ export function leaderIs(pgid: number, start: string): boolean {
   const own = ownPgid();
   return own !== undefined && pgid !== own;
 }
+/** What killGroup needs of a process this one spawned: whether it was reaped (Bun's Subprocess). */
+export type Spawned = { exitCode: number | null; signalCode: unknown };
 /**
- * Signals a process group, only while its leader is the recorded process (a leader gone means the group id may be
- * reused: then nothing is sent and the nonce sweep catches what is left). True when the signal went.
+ * Signals a process group, only while it is still the recorded process's (True when the signal went). (Stage 10.5e,
+ * FX5) With `proc`, the leader this process spawned detached, no ps is asked: not reaped yet, its PID and group are
+ * still ours; reaped, the group's members only while no process holds the leader's PID (src/reap.ts groupOrphaned: a
+ * group id is not reused while it has a member) — a PID taken again is never signalled. Without it (leaderIs): a
+ * synchronous ps. A leader gone and its group empty or its PID reused: nothing is sent; the nonce sweep catches the rest.
  */
-export function killGroup(pgid: number, start: string, signal: NodeJS.Signals): boolean {
-  if (!leaderIs(pgid, start)) return false;
+export function killGroup(pgid: number, start: string, signal: NodeJS.Signals, proc?: Spawned): boolean {
+  if (proc) {
+    if (!(pgid > 1)) return false;
+    const reaped = proc.exitCode !== null || proc.signalCode !== null;
+    if (reaped && !groupOrphaned(pgid)) return false;
+  } else if (!leaderIs(pgid, start)) return false;
   try { process.kill(-pgid, signal); return true; } catch { return false; }
 }
 
-const ENVIRON_MAX = 256 * 1024;
-/** The first ENVIRON_MAX bytes of /proc/<pid>/environ (undefined: unreadable). */
-function environ(pid: number): Buffer | undefined {
-  let fd: number | undefined;
-  try {
-    fd = openSync(`/proc/${pid}/environ`, "r");
-    const buf = Buffer.alloc(ENVIRON_MAX);
-    let n = 0;
-    for (let r = 1; r > 0 && n < ENVIRON_MAX; n += r) r = readSync(fd, buf, n, ENVIRON_MAX - n, null);
-    return buf.subarray(0, n);
-  } catch {
-    return undefined;
-  } finally {
-    if (fd !== undefined) { try { closeSync(fd); } catch {} }
-  }
-}
-/** Whether an environment block holds NAME=value as one whole entry. */
-const hasEntry = (env: Buffer, entry: Buffer): boolean => {
-  for (let i = env.indexOf(entry); i >= 0; i = env.indexOf(entry, i + 1)) if (i === 0 || env[i - 1] === 0) return true;
-  return false;
+/** How ps is run here: asynchronously (tests give a fake; `ps` null: none). */
+export type PsAsync = { run?: (file: string, args: readonly string[]) => Promise<{ status: number | null; stdout: string }>; ps?: string | null; os?: Os };
+const PS_TIMEOUT_MS = 5000;
+const psSpawn = async (file: string, args: readonly string[]) => {
+  const p = Bun.spawn([file, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...PS_ENV, PATH: "/usr/bin:/bin" }, timeout: PS_TIMEOUT_MS });
+  const [stdout, status] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+  return { status, stdout };
 };
+/** ps' output for `args` without blocking the event loop, undefined when it cannot be had. */
+async function psOut(args: readonly string[], o: PsAsync): Promise<string | undefined> {
+  const bin = o.ps === undefined ? psBin() : o.ps ?? undefined;
+  if (!bin) return undefined;
+  try { const r = await (o.run ?? psSpawn)(bin, args); return r.status === 0 ? r.stdout : undefined; } catch { return undefined; }
+}
 /**
- * Kills (SIGKILL) every process of this uid (but this one) whose environment carries PIAYN_MCP_RUN=<one of nonces>,
- * up to `passes` times (a process may fork between two reads); stops after a pass that finds none. Returns the pids.
- * (Stage 10.3x) A process a pass signalled is not signalled or counted again (same pid and start time): a SIGKILL takes
- * effect when the process next runs, so under load it may still be in /proc, its environment readable, at the next
- * pass (reapRuns said killed 2 for one process). `kill`: the signal (a test leaves it pending).
+ * Ends every process of this uid (but this one, its ancestors and its group) whose environment carries
+ * PIAYN_MCP_RUN=<one of nonces>, and what is below it: src/ssh/remote-tree.ts endTreeAsync over ps run asynchronously
+ * (Stage 10.5e, FX5: an MCP server's stop and an install's end are on request paths — no synchronous ps) — the table
+ * (`-A -o pid=,ppid=,pgid=,uid=,lstart=`) and the environment output (Linux `e`, macOS `-E`), what is found stopped and
+ * looked for again until nothing new, then killed while still itself. Returns the PIDs SIGKILLed, each once (Stage
+ * 10.3x: a process killed but not dead yet is not counted twice). `o`: ps (tests: a fake), the signal.
  */
-export function sweepByNonce(nonces: Iterable<string>, passes = 3, kill: (pid: number) => void = (pid) => process.kill(pid, "SIGKILL")): number[] {
-  const marks = [...new Set(nonces)].filter((n) => NONCE.test(n)).map((n) => Buffer.from(`PIAYN_MCP_RUN=${n}\0`));
-  if (!marks.length) return [];
+export async function sweepByNonce(nonces: Iterable<string>, o: PsAsync & { signal?: (pid: number, sig: NodeJS.Signals) => void } = {}): Promise<number[]> {
+  const killed = new Set<number>();
+  const send = o.signal ?? ((pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig); } catch {} });
+  const signal = (pid: number, sig: NodeJS.Signals) => { if (sig === "SIGKILL" && pid > 0) killed.add(pid); send(pid, sig); };
   const uid = process.getuid?.();
-  const killed: number[] = [];
-  const sent = new Map<number, string | undefined>(); // pid -> its start time when signalled
-  for (let pass = 0; pass < passes; pass++) {
-    let found = 0;
-    let names: string[] = [];
-    try { names = readdirSync("/proc"); } catch { return killed; }
-    for (const name of names) {
-      if (!/^[0-9]+$/.test(name)) continue;
-      const pid = Number(name);
-      if (pid === process.pid) continue;
-      if (sent.has(pid) && procStat(pid)?.start === sent.get(pid)) continue;
-      try { if (uid !== undefined && statSync(`/proc/${name}`).uid !== uid) continue; } catch { continue; }
-      const env = environ(pid);
-      if (!env || !marks.some((m) => hasEntry(env, m))) continue;
-      const start = procStat(pid)?.start;
-      try { kill(pid); found++; killed.push(pid); sent.set(pid, start); } catch {}
-    }
-    if (!found) break;
-  }
-  return killed;
+  const darwin = (o.os ?? hostOs()) === "darwin";
+  const tree = {
+    table: async () => { const out = await psOut(["-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], o); const t = out === undefined ? undefined : parsePsTable(out); return t?.size ? t : undefined; },
+    marked: async (nonce: string) => {
+      if (uid === undefined) return [];
+      const out = await psOut(darwin ? ["-A", "-E", "-ww", "-o", "pid=,uid=,command="] : ["-A", "-ww", "-o", "pid=,uid=,args=", "e"], o);
+      return out === undefined ? [] : parsePsMarked(out, nonce, uid, MCP_MARK).filter((p) => p !== process.pid);
+    },
+  };
+  for (const n of new Set(nonces)) if (NONCE.test(n)) await endTreeAsync(tree, { nonce: n, signal });
+  return [...killed];
 }
 /**
  * Boot (src/server.ts, after reapProcessGroups; whether MCP is on or not): every run record's nonce is swept, then the
  * records go. Returns how many processes were killed, and (Stage 3.7d) the container names the records gave — data
  * for the docker reap, which checks each name's form and its label before removing anything.
  */
-export function reapRuns(mp: McpPaths): { killed: number; records: number; containers: string[] } {
+export async function reapRuns(mp: McpPaths): Promise<{ killed: number; records: number; containers: string[] }> {
   let names: string[] = [];
   try { names = readdirSync(mp.runs); } catch { return { killed: 0, records: 0, containers: [] }; }
   const nonces = names.filter((n) => /^[0-9a-f]{32}\.json$/.test(n)).map((n) => n.slice(0, 32));
@@ -132,7 +134,7 @@ export function reapRuns(mp: McpPaths): { killed: number; records: number; conta
       if (typeof r?.container === "string" && r.container.length <= 128) containers.push(r.container);
     } catch {}
   }
-  const killed = sweepByNonce(nonces).length;
+  const killed = (await sweepByNonce(nonces)).length;
   for (const n of names) rmSync(join(mp.runs, n), { force: true });
   return { killed, records: nonces.length, containers };
 }

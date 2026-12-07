@@ -1,6 +1,6 @@
 // The server's own programs on this computer (Stage 6.3f, D349; src/host-launch.ts): hostSpawn / hostRun give exactly
-// the environment they are given (nothing of the server's), setpriv --pdeathsig KILL first (the program dies with the
-// server), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
+// the environment they are given (nothing of the server's), no setpriv (Stage 10.5e, D515: what ends it with the server
+// is the lifeline, tests/lifeline-marks.test.ts), its own process group with a group file data/run/pgids/<tag>-<pid> while it runs (the boot reap kills a
 // group a dead server left), a group kill on its time limit, an abort, and when the leader exits (what it left behind),
 // its output capped. Then a stub server on this computer: a local project's tools run on the host (push's jail steps,
 // Archify and design on the host are asserted in their own files since Stage 7.8e). (Until Stage 7.1j it was given a fake bwrap through PIAYN_BWRAP, which nothing
@@ -32,7 +32,7 @@ const base = { env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" }, cwd: tmp, pgids,
 const files = () => readdirSync(pgids).filter((n) => n.startsWith("testrun-"));
 
 describe("hostSpawn and hostRun", () => {
-  test("exactly the environment given, setpriv first, its own session and group with a group file while it runs; the output capped", async () => {
+  test("exactly the environment given, the program first (no setpriv), its own session and group with a group file while it runs; the output capped", async () => {
     process.env.PIAYN_T1_SENTINEL = "server-only";
     try {
       const r = await hostRun({ ...base, argv: ["/bin/sh", "-c", 'env; ps -o pid=,pgid=,sid= -p $$; ls "$0"', join(pgids)], timeoutMs: 10_000, maxBytes: 64 * 1024 });
@@ -44,7 +44,7 @@ describe("hostSpawn and hostRun", () => {
       expect(lines.at(-1)).toBe(`testrun-${pid}`); // (its group file, while it ran)
     } finally { delete process.env.PIAYN_T1_SENTINEL; }
     expect(files()).toEqual([]);
-    expect(hostArgv({ argv: ["/bin/true"], prefix: ["/usr/bin/prlimit", "--nofile=64", "--"] })).toEqual(["/usr/bin/prlimit", "--nofile=64", "--", ...(existsSync(SETPRIV) ? [SETPRIV, "--pdeathsig", "KILL", "--"] : []), "/bin/true"]);
+    expect(hostArgv({ argv: ["/bin/true"], prefix: ["/usr/bin/prlimit", "--nofile=64", "--"] })).toEqual(["/usr/bin/prlimit", "--nofile=64", "--", "/bin/true"]);
     expect(pdeathArgs().length).toBe(existsSync(SETPRIV) ? 4 : 0);
     const big = await hostRun({ ...base, argv: ["/bin/sh", "-c", "head -c 100000 /dev/zero; head -c 5 /dev/zero >&2"], timeoutMs: 10_000, maxBytes: 1000 });
     expect([big.code, big.stdout.length, big.stderr.length, big.truncated]).toEqual([0, 1000, 5, true]);
@@ -92,7 +92,7 @@ describe("hostSpawn and hostRun", () => {
     expect(files()).toEqual([]);
   });
 
-  test.skipIf(!existsSync(SETPRIV))("the program dies with the process that started it (setpriv --pdeathsig KILL)", async () => {
+  test("a program whose starter was killed outright: its group file names it and the reap ends it (Stage 10.5e: no setpriv)", async () => {
     const script = `const { hostSpawn } = await import(${JSON.stringify(join(ROOT, "src", "host-launch.ts"))});
       const h = hostSpawn({ argv: ["/bin/sleep", "30"], env: { PATH: "/usr/bin:/bin" }, cwd: ${JSON.stringify(tmp)}, pgids: ${JSON.stringify(pgids)}, tag: "orphan" });
       console.log(h.proc.pid); await Bun.sleep(30000);`;
@@ -101,11 +101,13 @@ describe("hostSpawn and hostRun", () => {
     let out = "";
     while (!out.includes("\n")) { const { value, done } = await reader.read(); if (done) break; out += new TextDecoder().decode(value); }
     const pid = Number(out.trim());
-    // (setpriv has armed the signal once it has exec'd the program)
-    await poll("sleep running", () => { try { return readFileSync(`/proc/${pid}/comm`, "utf8") === "sleep\n"; } catch { return false; } });
+    expect(readFileSync(join(pgids, `orphan-${pid}`), "utf8")).toBe(`${pid} ${pid}\n`);
     parent.kill("SIGKILL");
+    await parent.exited;
+    expect(alive(pid)).toBe(true); // (nothing but the lifeline or the reap ends it now)
+    expect(reapProcessGroups(pgids).killed).toContain(pid);
     await gone(pid);
-    reapProcessGroups(pgids); // (its group file, left by the killed parent)
+    expect(existsSync(join(pgids, `orphan-${pid}`))).toBe(false);
   });
 });
 
@@ -148,9 +150,9 @@ describe("Chrome for the checks (Stage 6.3g, src/host-chrome.ts)", () => {
     ]);
     // not known stands for retryMs, then a check asks again
     await poll("the broken Chrome asked again", async () => (await chromeSandbox(broken, { pgids }), runs(broken).length === 4), { ms: 5000 });
-    // nothing to run (setpriv's 127)
+    // nothing to run (the spawn fails: Stage 10.5e, no setpriv in front to exit 127)
     expect(await chromeSandbox(join(tmp, "fakes", "missing"), { pgids, log })).toBeUndefined();
-    expect(logs.at(-1)).toBe("chrome: its sandbox probe gave no answer (exit 127): the server's checks run no browser for now");
+    expect(logs.at(-1)).toBe("chrome: its sandbox probe gave no answer (ENOENT): the server's checks run no browser for now");
     // hostChrome: no Chrome is "none"; an aborted wait is "unknown"
     const was = process.env.PIAYN_ARCHIFY_CHROME;
     try {

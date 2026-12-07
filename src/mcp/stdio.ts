@@ -177,7 +177,7 @@ export class HostStdioTransport implements Transport {
     if (!this.why) this.why = reason;
     this.h.stderr(`piayn: ${text}`);
     this.onerror?.(refuse(reason!, text));
-    if (!(this.pid && this.start0 && killGroup(this.pid, this.start0, "SIGKILL"))) { try { this.proc?.kill("SIGKILL"); } catch {} }
+    if (!(this.pid && this.start0 && this.proc && killGroup(this.pid, this.start0, "SIGKILL", this.proc))) { try { this.proc?.kill("SIGKILL"); } catch {} }
   }
 
   private async readOut(): Promise<void> {
@@ -263,16 +263,16 @@ export class HostStdioTransport implements Transport {
       if (p && !this.exitedFlag) {
         try { this.stdinOpen = false; (p.stdin as any)?.end?.(); } catch {}
         if (!(await waitExit(grace.stdinMs)) && this.start0) {
-          killGroup(this.pid, this.start0, "SIGTERM");
+          killGroup(this.pid, this.start0, "SIGTERM", p);
           if (!(await waitExit(grace.termMs))) {
-            if (!killGroup(this.pid, this.start0, "SIGKILL")) { try { p.kill("SIGKILL"); } catch {} }
+            if (!killGroup(this.pid, this.start0, "SIGKILL", p)) { try { p.kill("SIGKILL"); } catch {} }
             await waitExit(2000);
           }
         } else if (!this.exitedFlag) { try { p.kill("SIGKILL"); } catch {} await waitExit(2000); }
       }
       // the leader is gone: a group member left (same group) is killed only while the group id is still the leader's
-      if (this.pid && this.start0) killGroup(this.pid, this.start0, "SIGKILL");
-      sweepByNonce([this.s.nonce]);
+      if (this.pid && this.start0 && p) killGroup(this.pid, this.start0, "SIGKILL", p);
+      await sweepByNonce([this.s.nonce]);
       // (Stage 3.7d) a docker server's container lives in the daemon: removed with the recorded docker (§3.2 step 5)
       // (Stage 6.5k, D354: whatever folders a project holds; with -i, the closed stdin normally ends it anyway)
       const c = this.s.container;

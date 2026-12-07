@@ -163,7 +163,7 @@ describe("pathKey (G4)", () => {
 });
 
 describe("platform_unsupported (plan A §1.5)", () => {
-  const SECOND = ["antigravity", "mcp", "push", "ssh"]; // (Stage 10.5h, D521: design and archify run everywhere — no server Chrome)
+  const SECOND = ["mcp", "push", "ssh"]; // (Stage 10.5h, D521: design and archify run everywhere — no server Chrome; Stage 10.5e: antigravity too)
   test("the second stage's switches are Linux only; the others run everywhere", () => {
     const linuxOnly = ext.extensions.list().filter((s: any) => s.platforms).map((s) => s.id).sort();
     expect(linuxOnly).toEqual(SECOND);

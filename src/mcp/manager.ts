@@ -822,11 +822,14 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       a?.store.close?.();
     },
     reapLeftovers() {
-      const r = reapRuns(mp);
-      if (r.records) o.log(`mcp: ${r.records} run record(s) left by an earlier process: ${r.killed} process(es) stopped`);
+      // (Stage 10.5e: the sweep reads ps asynchronously; the records it reads are named now, before any start)
+      const runs = reapRuns(mp);
       // (Stage 3.7d) leftover containers: only with a docker install record, its docker, piayn's names and label
       // a start waits for it (startInst): `docker ps --filter label=` would list a container this process just started
-      return (reaping = reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), setpriv, log: o.log })
+      return (reaping = runs.then((r) => {
+        if (r.records) o.log(`mcp: ${r.records} run record(s) left by an earlier process: ${r.killed} process(es) stopped`);
+        return reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), setpriv, log: o.log });
+      })
         .then(() => {}, (e) => o.log(`mcp: the container reap failed (${errLine(e, 120)})`)));
     },
     async forget(id) {
