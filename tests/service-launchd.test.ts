@@ -5,12 +5,13 @@
 // 127.0.0.1 listener answers its address. Run:
 //   bun test tests/service-launchd.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SERVE_PORT, serviceCommand, SERVICE_ENV } from "../src/service.ts";
-import { agentsDir, launchdLabel, launchdService, launchdSupervision, LIFELINE_WAIT_MS, LOG_KEEP, LOG_MAX, parsePrint, PLIST_HEADER, plistServe, plistText, readPlist, reapLeft, rotateLog, shownPlistDiff, xmlText } from "../src/service-launchd.ts";
+import { agentsDir, launchdLabel, launchdService, launchdSupervision, LIFELINE_WAIT_MS, LOG_KEEP, LOG_MAX, openOwnLog, parsePrint, PLIST_HEADER, plistServe, plistText, readPlist, reapLeft, rotateLog, shownPlistDiff, xmlText } from "../src/service-launchd.ts";
 import { ROTATE_MS, supervise } from "../src/supervise.ts";
 import { LAUNCHCTL, launchctlArgs, launchctlProgram } from "../src/service-ctl.ts";
+import { acquireLock } from "../src/lock.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { fakeLaunchd, type FakeLaunchd } from "./helpers/launchctl.ts";
 import { NO_SYSTEMCTL } from "./helpers/server.ts";
@@ -216,6 +217,43 @@ describe("piayn service on macOS (the fake launchctl)", () => {
     const un2 = await run(w, ["uninstall"]);
     expect([un2.code, un2.out]).toEqual([0, `no agent at ${w.plist} and none loaded as gui/501/local.piayn: nothing to remove\n`]);
     expect((await run(w, ["status"])).code).toBe(1);
+  }, 30_000);
+
+  // (Stage 10.5r, SR5 O4) launchd has no cgroup: a bootout ends the job's group only, so what the server left outside it
+  // (a recorded group) stayed until the next start — or for good after an uninstall
+  test("(SR5 O4) stop and uninstall reap what the agent's server left (its home's recorded groups) once after the bootout; not while another piayn holds the home", async () => {
+    const w = world();
+    expect((await run(w, ["install", ...LIVE(w)])).code).toBe(0);
+    const pgids = join(w.serverHome, "data", "run", "pgids");
+    mkdirSync(pgids, { recursive: true });
+    const left = () => {
+      const p = Bun.spawn(["sleep", "60.41"], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
+      writeFileSync(join(pgids, `t-${p.pid}`), `${p.pid} ${p.pid}\n`); // (src/reap.ts: the pid, its group; the mtime names it)
+      return p;
+    };
+    const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+    const a = left();
+    const stop = await run(w, ["stop"]);
+    expect([stop.code, stop.err]).toEqual([0, ""]);
+    expect(stop.out).toContain("stopped 1 process the agent's server left");
+    await a.exited;
+    expect(alive(a.pid)).toBe(false);
+    expect((await run(w, ["start"])).code).toBe(0);
+    const b = left();
+    const un = await run(w, ["uninstall"]);
+    expect([un.code, un.err, un.out.includes("stopped 1 process the agent's server left"), existsSync(w.plist)]).toEqual([0, "", true, false]);
+    await b.exited;
+    // another piayn holds the home after the bootout (here: this process; the pretend server locks another file): its
+    // processes are its own — nothing is reaped
+    w.ld.set("server-lock", join(w.dir, "elsewhere.lock"));
+    expect((await run(w, ["install", ...LIVE(w)], { PIAYN_SERVICE_WAIT_MS: "300" })).code).toBe(1); // (loaded; not "up": the home's lock is not its)
+    const again = acquireLock(join(w.serverHome, "data", "piayn.lock"));
+    try {
+      const c = left();
+      const un2 = await run(w, ["uninstall"]);
+      expect([un2.code, un2.out.includes("is in use by another piayn"), alive(c.pid)]).toEqual([0, true, true]);
+      c.kill("SIGKILL");
+    } finally { again.release(); }
   }, 30_000);
 
   test("print shows the plist; a check's label (PIAYN_SERVICE_LABEL) is its own plist and job", async () => {
@@ -445,6 +483,20 @@ if (n === 1) {
     expect(rotateLog(log, 100, 6)).toBe(true);
     expect([readFileSync(log, "utf8"), readFileSync(`${log}.1`, "utf8"), statSync(`${log}.1`).mode & 0o777]).toEqual(["", "tail-1", 0o600]);
     expect(rotateLog(join(tmp, "none.log"))).toBe(false);
+    // (Stage 10.5r, SR5 S4) a link put in the log's place: never followed — the file it points at is neither cut nor
+    // re-moded; the link goes and a new log is made (0600); a log launchd made with its umask is made 0600 again
+    const victim = join(tmp, "victim.txt");
+    writeFileSync(victim, `${"v".repeat(200)}\n`, { mode: 0o644 });
+    rmSync(log, { force: true });
+    symlinkSync(victim, log);
+    expect(rotateLog(log, 100, 6)).toBe(false);
+    expect([readFileSync(victim, "utf8").length, statSync(victim).mode & 0o777, lstatSync(log).isSymbolicLink(), lstatSync(log).isFile(), statSync(log).mode & 0o777, readFileSync(log, "utf8")]).toEqual([201, 0o644, false, true, 0o600, ""]);
+    chmodSync(log, 0o644);
+    expect([rotateLog(log, 100, 6), statSync(log).mode & 0o777]).toEqual([false, 0o600]);
+    rmSync(log);
+    symlinkSync(victim, log);
+    closeSync(openOwnLog(log)); // (install's open of the log)
+    expect([readFileSync(victim, "utf8").length, statSync(victim).mode & 0o777, lstatSync(log).isFile(), statSync(log).mode & 0o777]).toEqual([201, 0o644, true, 0o600]);
     let turns = 0;
     const kid = join(tmp, "rot-kid.ts");
     writeFileSync(kid, "process.send?.({ type: \"ready\" }); setTimeout(() => process.exit(0), 20);\n");

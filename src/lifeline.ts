@@ -71,6 +71,8 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
     });
   };
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
+  // (Stage 10.5r, SR5 O8) a tests' switch read from the server's own environment: said at the start, never silent
+  if (process.env[NO_MARKS] === "1") o.log(`lifeline: ${NO_MARKS}=1 (a tests' switch) is set: the marker sweep is off, what the server leaves is found by its pidfiles only; unset it unless this is a test`);
   spawn();
   return {
     get pid() { return proc?.pid; },

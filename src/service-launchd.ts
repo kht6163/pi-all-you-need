@@ -21,7 +21,7 @@
 //   pid and last exit code and whether the address answers; logs [-f] [-n N]: service.log's last lines (follow: polled).
 // - TCC: what launchd starts cannot ask for ~/Documents, ~/Desktop, ~/Downloads or iCloud Drive: install says which
 //   projects are there.
-import { chmodSync, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, constants as fsc, fchmodSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { lockHolder } from "./lock.ts";
 import { parentPid } from "./platform/proc.ts";
@@ -357,6 +357,21 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
     return undefined;
   };
   const served = (t: string | undefined) => (t === undefined ? undefined : plistServe(t, home));
+  /**
+   * (Stage 10.5r, SR5 O4) After a stop's or an uninstall's bootout: launchd has no cgroup, and its bootout ends the job's
+   * process group only (after ExitTimeOut) — what the server's commands, MCP servers and SSH masters left outside it (a
+   * lifeline that was killed with it, a process past ExitTimeOut) stayed until the next start, or for good after an
+   * uninstall. So the agent's home is reaped once here as its supervisor does (reapLeft: the recorded groups, the
+   * lifeline's nonces and the MCP runs' marks) — not while another piayn holds that home (its processes are its own).
+   */
+  const reapAfter = async (sv: { home: string } | undefined): Promise<void> => {
+    const h = sv?.home ?? join(home, ".piayn");
+    if (lockHolder(join(h, "data", "piayn.lock"))) { say(`the home ${h} is in use by another piayn: what the agent's server left is not looked for here`); return; }
+    try {
+      const r = await reapLeft(join(h, "data", "run"));
+      if (r.killed) say(`stopped ${r.killed} process${r.killed === 1 ? "" : "es"} the agent's server left`);
+    } catch (e: any) { complain(`could not look for what the agent's server left (${e?.message ?? e}): the next start of piayn on ${h} stops it`); }
+  };
   const ours = (t: string | undefined) => t !== undefined && t.split("\n")[2] === PLIST_HEADER;
   const st = lstatMaybe(file);
   if (st?.isDirectory()) { complain(`${file} is a folder: not touched`); return 1; }
@@ -367,7 +382,11 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
   if (p.sub === "uninstall") {
     if (!st && !now.job) { say(`no agent at ${file} and none loaded as ${target}: nothing to remove`); return 0; }
     if (st && !ours(old) && !p.force) { complain(`${file}${st.isSymbolicLink() ? " (a link)" : " (piayn did not write it)"}: not removed (--force removes it)`); return 1; }
-    if (now.job) { const r = await bootout(`${file} is still there.`); if (r !== undefined) return r; }
+    if (now.job) {
+      const r = await bootout(`${file} is still there.`);
+      if (r !== undefined) return r;
+      await reapAfter(served(old ?? (now.job.path ? readMaybe(now.job.path) : undefined)));
+    }
     if (st) { rmSync(file, { force: true }); say(`removed ${file}`); }
     say(`piayn's launchd agent is gone: nothing of it runs, or starts at login. Run piayn again with \`${self} serve ...\`, or as a service with \`${self} service install ...\`.`);
     return 0;
@@ -411,8 +430,7 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
     const log = serviceLog(serveHome);
     try {
       mkdirSync(join(serveHome, "logs"), { recursive: true, mode: 0o700 });
-      closeSync(openSync(log, "a", 0o600));
-      chmodSync(log, 0o600);
+      closeSync(openOwnLog(log));
     } catch (e: any) { complain(`could not make ${log}: ${e?.code ?? e?.message ?? e}`); return 1; }
     const after = `The agent is at ${file}; nothing more was done.`;
     const running = now.job?.state === "running";
@@ -477,6 +495,7 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
     if (!now.job) { say(`${target} is not loaded: nothing runs`); return 0; }
     const r = await bootout("");
     if (r !== undefined) return r;
+    await reapAfter(s);
     say(`${label} is stopped; ${file} loads it again at your next login: \`${self} service uninstall\` removes it`);
     return 0;
   }
@@ -570,28 +589,57 @@ export async function launchdService(p: { env?: Record<string, string | undefine
   return { label, uid };
 }
 
+/** (Stage 10.5r, SR5 S4) The service log's descriptor, its own regular file only: a link is never followed (O_NOFOLLOW). */
+const noFollow = (flags: number) => flags | (fsc.O_NOFOLLOW ?? 0);
+/** Throws unless the descriptor is a regular file of this uid; then makes it 0600 (launchd makes a missing log with its umask). */
+function ownFile(fd: number, file: string): ReturnType<typeof fstatSync> {
+  const st = fstatSync(fd);
+  const uid = process.getuid?.();
+  if (!st.isFile() || (uid !== undefined && st.uid !== uid)) throw Object.assign(new Error(`${file} is not this user's own file`), { code: "ENOTOWN" });
+  if ((st.mode & 0o777) !== 0o600) fchmodSync(fd, 0o600);
+  return st;
+}
+/**
+ * (Stage 10.5r, SR5 S4) Opens the service log to append, made 0600 when it is not there: a link left there is removed
+ * and a new file made (never followed: another file's mode or contents are not touched); a file that is not this
+ * user's own regular file throws. The descriptor is the caller's.
+ */
+export function openOwnLog(file: string): number {
+  const st = lstatMaybe(file);
+  if (st?.isSymbolicLink()) rmSync(file, { force: true });
+  const fd = openSync(file, noFollow(fsc.O_WRONLY | fsc.O_APPEND | fsc.O_CREAT), 0o600);
+  try { ownFile(fd, file); } catch (e) { closeSync(fd); throw e; }
+  return fd;
+}
 /**
  * Cuts service.log when it is over `max`: its last `keep` bytes to <file>.1 (0600, replacing the one before), the log
- * emptied in place (launchd's descriptor appends: what comes next lands at its new end). True when it cut.
+ * emptied in place (launchd's descriptor appends: what comes next lands at its new end). True when it cut. (Stage 10.5r,
+ * SR5 S4) Everything through one descriptor opened with O_NOFOLLOW: a link put in the log's place is removed and a new
+ * log made (never the file it points at cut), a file not this user's own is left alone, the log kept 0600.
  */
 export function rotateLog(file: string, max = LOG_MAX, keep = LOG_KEEP): boolean {
-  const size = sizeOf(file);
-  if (size === undefined || size <= max) return false;
-  const fd = openSync(file, "r");
+  let fd: number;
+  try { fd = openSync(file, noFollow(fsc.O_RDWR)); } catch (e: any) {
+    if (e?.code === "ELOOP" || e?.code === "EMLINK") { try { closeSync(openOwnLog(file)); } catch {} }
+    return false;
+  }
   let tail: Buffer;
   try {
+    let size: number;
+    try { size = ownFile(fd, file).size; } catch { return false; }
+    if (size <= max) return false;
     tail = Buffer.alloc(Math.min(keep, size));
     let got = 0;
     while (got < tail.length) { const r = readSync(fd, tail, got, tail.length - got, size - tail.length + got); if (r <= 0) break; got += r; }
     tail = tail.subarray(0, got);
+    const old = `${file}.1`, tmp = `${file}.1.${process.pid}.tmp`;
+    rmSync(tmp, { force: true });
+    const out = openSync(tmp, "wx", 0o600);
+    try { writeSync(out, tail); } finally { closeSync(out); }
+    renameSync(tmp, old);
+    ftruncateSync(fd, 0);
+    return true;
   } finally { closeSync(fd); }
-  const old = `${file}.1`, tmp = `${file}.1.${process.pid}.tmp`;
-  rmSync(tmp, { force: true });
-  const out = openSync(tmp, "wx", 0o600);
-  try { writeSync(out, tail); } finally { closeSync(out); }
-  renameSync(tmp, old);
-  truncateSync(file, 0);
-  return true;
 }
 
 export type LeftReaped = { termed: number; killed: number; left: number[] };

@@ -184,3 +184,25 @@ describe("the floor's parts (3-7)", () => {
     expect(mac.list().find((v) => v.id === "antigravity")).toEqual({ id: "antigravity", on: true, default: false, set: true });
   });
 });
+
+describe("(SR5 O8) the tests' switch in the server's own environment", () => {
+  test("PIAYN_LIFELINE_NO_MARKS=1 is said at the lifeline's start (never silent); unset, nothing is said", async () => {
+    const { startLifeline } = await import("../src/lifeline.ts");
+    const js = join(tmp, "o8-life.js");
+    writeFileSync(js, "await Bun.stdin.text();\n");
+    const said = (on: boolean) => {
+      const lines: string[] = [];
+      const was = process.env.PIAYN_LIFELINE_NO_MARKS;
+      if (on) process.env.PIAYN_LIFELINE_NO_MARKS = "1"; else delete process.env.PIAYN_LIFELINE_NO_MARKS;
+      try {
+        const dir = join(tmp, `o8-${on}`);
+        const l = startLifeline({ js, dir, pgids: join(dir, "pgids"), log: (x) => lines.push(x) });
+        if (l.pid) procs.push(l.pid);
+        l.stop();
+      } finally { if (was === undefined) delete process.env.PIAYN_LIFELINE_NO_MARKS; else process.env.PIAYN_LIFELINE_NO_MARKS = was; }
+      return lines.filter((x) => x.includes("PIAYN_LIFELINE_NO_MARKS"));
+    };
+    expect(said(true)).toEqual([expect.stringContaining("PIAYN_LIFELINE_NO_MARKS=1 (a tests' switch) is set: the marker sweep is off")]);
+    expect(said(false)).toEqual([]);
+  });
+});
