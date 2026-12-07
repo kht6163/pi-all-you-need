@@ -97,7 +97,7 @@ const MASK_MARGIN = 512;
  * Reads at most `max` bytes (plus a masking margin) of the file at `real` (BOM stripped, secrets masked), cut on a
  * character boundary. Opened without following a final link and without blocking (a FIFO swapped in), then checked on
  * the fd: a regular file that is still the one at `real`, inside the project (src/fs-ops.ts sameOpened: dev / ino, Stage
- * 10.5c, D514 — before, the fd's /proc path, which macOS has not: no context file was read there); otherwise undefined. Only the
+ * 10.5c, D514 — Linux and macOS alike); otherwise undefined. Only the
  * bytes needed are read, whatever the file's size.
  */
 export function readCapped(real: string, rootReal: string, max: number): { text: string; truncated: boolean; used: number } | undefined {

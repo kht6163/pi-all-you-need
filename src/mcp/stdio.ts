@@ -162,7 +162,7 @@ export class HostStdioTransport implements Transport {
     // process by its mtime (detached: its own session, so its group is its PID); no ps
     try { this.untrack = trackPid(mp.pgids, "mcp", this.pid); } catch {}
     // (Stage 10.5j) its start from the clock, not a synchronous ps (20-50 ms of a stalled event loop on every server's
-    // start): killGroup's leaderIs takes ps' lstart within the pidfile window around it (src/reap.ts sameStart)
+    // start): the run record's start; killGroup goes by the spawn's handle, not by it
     this.start0 = spawnStart();
     try { writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), pid: this.pid, start: this.start0, ...(container ? { container } : {}) }); } catch {}
     void this.readOut();

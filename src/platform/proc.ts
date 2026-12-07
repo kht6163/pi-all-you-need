@@ -41,7 +41,7 @@ export const psRun: OsRun = (file, args, o) => {
 };
 
 /** How a caller reaches ps: the runner and the program (tests give fakes; `ps` null: there is none). */
-export type PsOpts = { run?: OsRun; ps?: string | null; os?: Os };
+export type PsOpts = { run?: OsRun; ps?: string | null; os?: Os; caller?: number };
 const prog = (o: PsOpts | undefined) => (o?.ps === undefined ? psBin() : o.ps ?? undefined);
 /** Runs ps with `args`: its output, or why not. */
 function ps(args: string[], o: PsOpts | undefined, maxBuffer?: number): { out: string } | { why: string } {
@@ -53,12 +53,26 @@ function ps(args: string[], o: PsOpts | undefined, maxBuffer?: number): { out: s
   return { out: r.stdout };
 }
 
+/**
+ * ps' table, only when it is whole (Stage 10.5d c2; pi-pocket's "an inconclusive lookup does not finish a watch"): no
+ * process, a line that does not read (cut short), or the process that ran ps missing (`ps -A` always lists it: a table
+ * without it was cut) is why, never a table — a reaper that read a partial one would take a living group for gone and
+ * drop its pidfile. The caller: `caller`, else this process with the real ps (a fake `run`'s table is taken as given).
+ */
+function wholeTable(out: string, o: { caller?: number; run?: unknown; runAsync?: unknown } | undefined): { table: ProcTable } | { why: string } {
+  const table = parsePsTable(out);
+  if (!table.size) return { why: "ps printed no process" };
+  const lines = out.split("\n").filter((l) => l.trim()).length;
+  if (lines !== table.size) return { why: `ps printed ${lines - table.size} line(s) it could not read (a partial table)` };
+  const caller = o?.caller ?? (o?.run || o?.runAsync ? undefined : process.pid);
+  if (caller !== undefined && !table.has(caller)) return { why: `ps printed a partial table (pid ${caller}, which ran it, is not in it)` };
+  return { table };
+}
 /** Every process now (pid -> parent, group, owner, lstart), or why it could not be read. */
 export function psTable(o?: PsOpts): { table: ProcTable } | { why: string } {
   const r = ps(["-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], o);
   if ("why" in r) return r;
-  const table = parsePsTable(r.out);
-  return table.size ? { table } : { why: "ps printed no process" };
+  return wholeTable(r.out, o);
 }
 /** Why ps cannot be used here, undefined when it can (the server's start-up check). */
 export function psProblem(o?: PsOpts): string | undefined {
@@ -223,7 +237,7 @@ export const psRunAsync: OsRunAsync = (file, args, o) =>
     } catch { resolve({ status: null, stdout: "" }); }
   });
 /** How a caller reaches ps without blocking (tests give a fake `runAsync`). */
-export type PsAsyncOpts = { runAsync?: OsRunAsync; ps?: string | null };
+export type PsAsyncOpts = { runAsync?: OsRunAsync; ps?: string | null; caller?: number };
 /** Runs ps with `args` without blocking: its output, or why not. */
 export async function psAsync(args: string[], o?: PsAsyncOpts, maxBuffer?: number): Promise<{ out: string } | { why: string }> {
   const bin = prog(o);
@@ -237,8 +251,7 @@ export async function psAsync(args: string[], o?: PsAsyncOpts, maxBuffer?: numbe
 export async function psTableAsync(o?: PsAsyncOpts): Promise<{ table: ProcTable } | { why: string }> {
   const r = await psAsync(["-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], o);
   if ("why" in r) return r;
-  const table = parsePsTable(r.out);
-  return table.size ? { table } : { why: "ps printed no process" };
+  return wholeTable(r.out, o);
 }
 /** groupHasMembers without blocking: the signals at once, the table (only when the leader's PID is held) asynchronously. */
 export async function groupHasMembersAsync(pgid: number, o?: PsAsyncOpts): Promise<boolean> {

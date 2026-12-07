@@ -16,7 +16,7 @@ import { McpStore } from "../src/mcp/store.ts";
 import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, runHost, specHash } from "../src/mcp/install.ts";
 import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";
-import { killGroup, newNonce, writeRun } from "../src/mcp/procs.ts";
+import { newNonce, writeRun } from "../src/mcp/procs.ts";
 import * as platformProc from "../src/platform/proc.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
@@ -174,11 +174,11 @@ describe("pure parts", () => {
     expect(lines.at(-1)).toEndWith("[REDACTED] tail");
   }, 30_000);
 
-  test("(Stage 10.5j, 10.5f) runHost asks ps nothing at the start (a synchronous ps stalled the event loop): the pidfile is trackPid's, the run record holds the clock's start, and the stop's killGroup matches the process by it", async () => {
+  test("(Stage 10.5j, 10.5f) runHost asks ps nothing at the start (a synchronous ps stalled the event loop): the pidfile is trackPid's, and the run record holds the clock's start", async () => {
     const root = join(tmp, "nops"), mp = mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), nonce = newNonce();
     const ps = spyOn(platformProc, "psRun");
     const ac = new AbortController();
-    let seen: { asked: number; pgid: string[]; run: any; same?: boolean; other?: boolean } | undefined;
+    let seen: { asked: number; pgid: string[]; run: any } | undefined;
     try {
       const r = await runHost({ argv: [BUN, "-e", `console.log("up"); setTimeout(() => {}, 60000)`], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce, id: "nops", mp, timeoutMs: 20_000, signal: ac.signal, runtime: "bun",
         line: () => {
@@ -187,14 +187,12 @@ describe("pure parts", () => {
           const name = readdirSync(mp.pgids).find((n) => n.startsWith("mcp-"))!;
           const pgid = readFileSync(join(mp.pgids, name), "utf8").trim().split(" ");
           seen = { asked, pgid, run: JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8")) };
-          seen.same = killGroup(Number(pgid[0]), seen.run.start, "SIGCONT");
-          seen.other = killGroup(Number(pgid[0]), String(Number(seen.run.start) - 60), "SIGCONT");
           ac.abort();
         } });
       expect(r.aborted).toBe(true);
     } finally { ps.mockRestore(); }
-    const { asked, pgid, run, same, other } = seen!;
-    expect([asked, pgid.length, pgid[0] === pgid[1], /^\d+$/.test(run.start), run.pid, same, other]).toEqual([0, 2, true, true, Number(pgid[0]), true, false]);
+    const { asked, pgid, run } = seen!;
+    expect([asked, pgid.length, pgid[0] === pgid[1], /^\d+$/.test(run.start), run.pid]).toEqual([0, 2, true, true, Number(pgid[0])]);
     expect(readdirSync(mp.pgids)).toEqual([]);
   }, 30_000);
 

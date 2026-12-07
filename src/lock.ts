@@ -2,8 +2,8 @@
 // own, data/lock/home.db (data/lock/<name>.db for another lock file), on which the owner holds `BEGIN EXCLUSIVE` for
 // its whole life — SQLite's unix VFS takes a POSIX fcntl lock on the file, which the kernel drops when the process dies
 // (kill -9 too), so a stale file never blocks a restart and a reused PID never makes a dead owner look alive. bun:sqlite
-// on Linux (bun's own SQLite) and macOS (the system's) alike: no FFI, no C library's name, no /proc/locks, OFD lock or
-// inotify (Stage 6.7h–9.3b, D362·D443·D444, which this replaces).
+// on Linux (bun's own SQLite) and macOS (the system's) alike, with no other OS call (it replaces Stage 6.7h–9.3b's lock,
+// D362·D443·D444).
 // - A POSIX lock is the process' and is dropped when the process closes ANY descriptor of that file — so the database
 //   lives in a folder of its own and only this file opens it (SQLite itself keeps a second connection of the process
 //   from closing the first one's descriptor); nothing else in a server reads data/lock/.

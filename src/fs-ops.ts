@@ -124,8 +124,9 @@ export const COPY_MODE_BITS = 0o1777;
  * file's (dev, ino) the same as the file `path` names now (lstat of its realpath: no link followed past it), and that
  * realpath `root` itself or inside it; `made` (a file this process just created with O_EXCL): no other name for it
  * either (nlink 1: a hard link made meanwhile from outside the folder is refused). Node's own calls only, the same on
- * Linux and macOS (not the fd's /proc path). A file renamed or a folder swapped for a link between the open and this check
- * answers false; a file reached through a hard link both inside and outside answers true (/proc could not tell either).
+ * Linux and macOS (fstat and lstat of the descriptor and the path). A file renamed or a folder swapped for a link between
+ * the open and this check answers false; a file reached through a hard link both inside and outside answers true (no
+ * path of a descriptor tells that apart).
  */
 export function sameOpened(fd: number, path: string, root: string, made = false): boolean {
   try {
@@ -200,8 +201,7 @@ export function copyIntoSync(o: { from: unknown; into: unknown; files: unknown; 
       const sst = fstatSync(src);
       if (!sst.isFile()) { skip("not_file"); continue; }
       // (Stage 10.3s, SR3 S3) the source checked on its descriptor too: a parent folder swapped for a link between the
-      // realpath above and the open never copies a file from outside `from` (Stage 10.5c, D514: sameOpened, not
-      // the fd's /proc path, which macOS has not)
+      // realpath above and the open never copies a file from outside `from` (Stage 10.5c, D514: sameOpened's dev / ino)
       if (!sameOpened(src, at, from)) { skip("outside"); continue; }
       const target = `${dir}/${parts.at(-1)}`;
       try { dst = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NOCTTY, sst.mode & COPY_MODE_BITS); }

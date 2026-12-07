@@ -15,10 +15,10 @@ import { applySecrets, buildServer, configWarnings, launchHash, McpRefused, type
 import { McpStore } from "../src/mcp/store.ts";
 import { agentWritable, argPaths, commandPin, dockerConfigDir, ensureMcpDirs, mcpEnv, mcpPaths, readInstall, unsafeArg, warningsOf } from "../src/mcp/host.ts";
 import { createMcpManager, nextMcpStep, type ManagerOptions } from "../src/mcp/manager.ts";
-import { killGroup, newNonce, procStat, reapRuns, sweepByNonce, writeRun } from "../src/mcp/procs.ts";
+import { killGroup, newNonce, reapRuns, sweepByNonce, writeRun } from "../src/mcp/procs.ts";
 import { HostStdioTransport, LineSplitter, LineTooLong, stderrLine } from "../src/mcp/stdio.ts";
 import * as platformProc from "../src/platform/proc.ts";
-import { reapProcessGroups } from "../src/reap.ts";
+import { procStat, reapProcessGroups } from "../src/reap.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
@@ -302,12 +302,12 @@ describe("pure parts", () => {
     expect(pin(n)).toBe("pin_changed");
   });
 
-  test("processes: a group kill checks the leader's start time; the nonce sweep kills only its nonce; the boot reap sweeps every record", async () => {
+  test("processes: a group kill goes by the spawn's handle (reaped and its group empty: nothing sent); the nonce sweep kills only its nonce; the boot reap sweeps every record", async () => {
     const sleeper = (nonce: string) => { const p = Bun.spawn(["/usr/bin/sleep", "600"], { env: { PIAYN_MCP_RUN: nonce }, detached: true, stdio: ["ignore", "ignore", "ignore"] }); strays.push(p.pid); return p; };
-    const a = sleeper(newNonce()), start = procStat(a.pid)!.start;
-    expect([killGroup(a.pid, "1", "SIGKILL"), alive(a.pid)]).toEqual([false, true]); // another start time: the pgid may be reused
-    expect(killGroup(a.pid, start, "SIGKILL")).toBe(true);
+    const a = sleeper(newNonce());
+    expect(killGroup(a.pid, "x", "SIGKILL", a)).toBe(true);
     await a.exited;
+    expect(killGroup(a.pid, "x", "SIGKILL", a)).toBe(false); // reaped, its group empty: the PID may come round again
     const n1 = newNonce(), n2 = newNonce();
     const b = sleeper(n1), c = sleeper(n2);
     await waitFor(() => psEnv(b.pid).includes(n1) && psEnv(c.pid).includes(n2)); // (exec'd: the marker is in its environment)
@@ -438,7 +438,7 @@ describe("the host stdio transport through the manager", () => {
     await t.close();
   }, starts(2));
 
-  test("(Stage 10.5j, 10.5f) a start asks ps nothing (a synchronous ps stalled the event loop 20-50 ms): the pidfile is trackPid's, the run record holds the clock's start, killGroup matches the process by it, the boot reap by the pidfile (its older forms too)", async () => {
+  test("(Stage 10.5j, 10.5f) a start asks ps nothing (a synchronous ps stalled the event loop 20-50 ms): the pidfile is trackPid's, the run record holds the clock's start, the boot reap names the process by the pidfile (its older forms too)", async () => {
     const mpRoot = join(tmp, "nops");
     const mp = mcpPaths({ root: mpRoot, run: join(mpRoot, "run"), logs: join(mpRoot, "logs") });
     const host = { env: {}, mp, messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited() {}, grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
@@ -455,8 +455,6 @@ describe("the host stdio transport through the manager", () => {
     const run = JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8"));
     const start: string = run.start;
     expect([run.pid, /^\d+$/.test(start)]).toEqual([pid, true]);
-    expect(killGroup(pid, start!, "SIGCONT")).toBe(true); // ps' lstart within the window around the clock's second
-    expect(killGroup(pid, String(Number(start) - 60), "SIGCONT")).toBe(false); // another start: not this process
     // the boot reap names the process by the file's mtime, whatever its start says (an older version's /proc ticks)
     writeFileSync(file, `${pid} ${pid} 123456789\n`);
     expect(reapProcessGroups(mp.pgids).killed).toContain(pid);

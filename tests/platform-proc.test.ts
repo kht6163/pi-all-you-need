@@ -5,13 +5,15 @@
 // computer's ps output for processes started under `env -i` (no other environment in them). Run:
 //   bun test tests/platform-proc.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hostOs, psBin } from "../src/platform/index.ts";
 import {
-  argsOf, groupAlive, groupHasMembers, hostTree, parentPid, parseLstart, pidfileProc, psProblem, psTable, psWarning,
-  readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, sweepMarked, type OsRun,
+  argsOf, groupAlive, groupHasMembers, hostTree, parentPid, parseLstart, pidfileProc, psProblem, psTable, psTableAsync,
+  psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, sweepMarked, type OsRun,
 } from "../src/platform/proc.ts";
+import { reapFiles } from "../src/reap.ts";
+import { parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -149,6 +151,92 @@ describe("the small callers' facts from ps", () => {
   });
 });
 
+describe("macOS ps, as the Mac printed it (tests/fixtures/ps/darwin-smoke.txt: the smoke's --fixture, C locale, UTC)", () => {
+  // The Mac smoke's own processes (step 20): the server, the lifeline below it, a command's group 40422 whose shell
+  // ended (its sleeps re-parented to launchd, 1; 40426 the child of 40424). Lines end in spaces (BSD ps pads lstart).
+  const text = () => fixture("darwin-smoke.txt");
+  const S = "Mon Dec  7 12:43:45 2026";
+  test("parsePsTable and parseLstart read every line; psTable asks macOS ps the same columns", () => {
+    const t = parsePsTable(text());
+    expect([...t.keys()]).toEqual([40410, 40417, 40423, 40424, 40425, 40426, 40427]);
+    expect(t.get(40426)).toEqual({ ppid: 40424, pgid: 40422, uid: 501, start: S });
+    expect(t.get(40417)).toEqual({ ppid: 40410, pgid: 40417, uid: 501, start: S });
+    expect(parseLstart(t.get(40410)!.start)).toBe(Date.UTC(2026, 11, 7, 12, 43, 45));
+    const f = fakePs(() => ok(text()));
+    const r = psTable({ ...f.o, os: "darwin" });
+    expect("table" in r && r.table.size).toBe(7);
+    expect(f.calls).toEqual([["/bin/ps", "-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="]]);
+  });
+  test("treeOf: a group whose leader is gone (its members re-parented to 1), a root and what is below it", () => {
+    const t = parsePsTable(text()), self = 99_999_999;
+    expect([...treeOf(t, new Map(), 40422, self).keys()].sort()).toEqual([40423, 40424, 40425, 40426, 40427]);
+    expect([...treeOf(t, new Map([[40424, S]]), undefined, self).keys()].sort()).toEqual([40424, 40426]);
+    expect([...treeOf(t, new Map([[40410, S]]), undefined, self).keys()].sort()).toEqual([40410, 40417]);
+    expect(treeOf(t, new Map([[40410, "Mon Dec  7 12:43:46 2026"]]), undefined, self).size).toBe(0); // another start: not that process
+    expect([...treeOf(t, new Map([[40410, S]]), undefined, 40417).keys()]).toEqual([]); // never the caller or its ancestors
+  });
+});
+
+describe("inconclusive (PPR §6-2): nothing is killed, the pidfile and its .seen stay", () => {
+  // The 60 s prune drops a pidfile once nothing it names is alive; a reap kills what it names. A table that cannot tell
+  // (a zombie leader, a fork between two looks, ps cut short) must not read as "gone".
+  const S = "Mon Dec  7 12:43:45 2026", T = Date.UTC(2026, 11, 7, 12, 43, 45);
+  const row = (pid: number, ppid: number, pgid: number) => `${String(pid).padStart(6)} ${String(ppid).padStart(6)} ${String(pgid).padStart(6)} ${String(UID).padStart(5)} ${S}\n`;
+  const base = row(1, 0, 1) + row(40410, 1, 40410); // launchd, the caller
+  let n = 0;
+  const pidfile = (pid: number, seen?: string) => {
+    const d = join(dir, `inc-${++n}`);
+    mkdirSync(d);
+    const f = join(d, `host-${pid}`);
+    writeFileSync(f, `${pid} ${pid}\n`);
+    utimesSync(f, (T + 200) / 1000, (T + 200) / 1000);
+    if (seen !== undefined) writeFileSync(`${f}.seen`, seen);
+    return f;
+  };
+  const reap = (f: string, tables: string[], onlyDead: boolean) => {
+    const sent: string[] = [];
+    let i = 0;
+    const run: OsRun = () => ok(tables[Math.min(i++, tables.length - 1)]!);
+    const r = reapFiles([f], { run, ps: "/bin/ps", os: "linux", caller: 40410, self: 40410, onlyDead, signal: (pid, sig) => { sent.push(`${sig} ${pid}`); } });
+    return { r, sent, left: [existsSync(f), existsSync(`${f}.seen`)] };
+  };
+
+  test("a zombie leader (ps' table has no state: it reads as alive, its group with it): the prune keeps the pidfile and .seen", () => {
+    const f = pidfile(500, `501\t${S}\n`);
+    const { r, sent, left } = reap(f, [base + row(500, 40410, 500) + row(501, 1, 500)], true);
+    expect([r.pruned, r.kept, sent, left]).toEqual([0, undefined, [], [true, true]]);
+  });
+
+  test("a fork between two looks (the parent in this table, its child only in the next): kept both times, nothing sent", () => {
+    const f = pidfile(600, `601\t${S}\n`); // the leader gone; its .seen names the member that forks
+    const first = base + row(601, 1, 600), next = first + row(602, 601, 600);
+    for (const t of [first, next]) {
+      const { r, sent, left } = reap(f, [t], true);
+      expect([r.pruned, sent, left]).toEqual([0, [], [true, true]]);
+    }
+  });
+
+  test("ps cut short (a line that does not read, or the process that ran it missing): why, not a table — neither the prune nor a reap drops or kills", () => {
+    const cut = base + row(700, 1, 700) + " 40999      1    700";
+    const noCaller = row(1, 0, 1) + row(700, 1, 700).replace("700", "701"); // (the pidfile's 700 is not in it, nor the caller)
+    for (const t of [cut, noCaller]) for (const onlyDead of [true, false]) {
+      const f = pidfile(700, `701\t${S}\n`);
+      const { r, sent, left } = reap(f, [t], onlyDead);
+      expect([r.killed, r.pruned, sent, left]).toEqual([[], 0, [], [true, true]]);
+      expect(r.kept).toMatch(/^reap: ps unusable \(ps printed .*partial table.*\): 1 pidfile\(s\) kept$/);
+    }
+    expect(psTable({ ...fakePs(() => ok(cut)).o })).toEqual({ why: "ps printed 1 line(s) it could not read (a partial table)" });
+    expect(psTable({ ...fakePs(() => ok(noCaller)).o, caller: 40410 })).toEqual({ why: "ps printed a partial table (pid 40410, which ran it, is not in it)" });
+    expect("table" in psTable({ ...fakePs(() => ok(base)).o, caller: 40410 })).toBe(true);
+  });
+
+  test("psTableAsync: the same whole-table check", async () => {
+    const runAsync = async () => ok(base + " 7");
+    expect(await psTableAsync({ runAsync, ps: "/bin/ps" })).toEqual({ why: "ps printed 1 line(s) it could not read (a partial table)" });
+    expect(await psTableAsync({ runAsync: async () => ok(base), ps: "/bin/ps", caller: 3 })).toEqual({ why: "ps printed a partial table (pid 3, which ran it, is not in it)" });
+  });
+});
+
 describe.skipIf(!psBin())("this computer's ps", () => {
   test("the table holds this process with its parent and group; its lstart parses to a time before now", () => {
     const r = psTable();
@@ -198,11 +286,7 @@ describe.skipIf(!psBin())("this computer's ps", () => {
   });
 });
 
-test("the layer and its small callers read no /proc; the layer bundles with Node built-ins and the SSH helper's tree only", () => {
-  // a path that starts with /proc in a string (comments may name it)
-  const readsProc = /["'`]\/proc\b/;
-  for (const f of ["src/platform/index.ts", "src/platform/proc.ts", "src/supervise.ts", "src/lsp/manager.ts"]) expect(`${f}: ${readsProc.test(readFileSync(join(ROOT, f), "utf8"))}`).toBe(`${f}: false`);
-  expect(readFileSync(join(ROOT, "src/service.ts"), "utf8")).not.toContain("`/proc/${pid}");
+test("the layer bundles with Node built-ins and the SSH helper's tree only (no /proc anywhere: tests/platform-lint.test.ts)", () => {
   for (const f of ["src/platform/index.ts", "src/platform/proc.ts"]) {
     const src = readFileSync(join(ROOT, f), "utf8");
     const from = [...src.matchAll(/^import[^;]*? from "([^"]+)";/gm)].map((m) => m[1]!);

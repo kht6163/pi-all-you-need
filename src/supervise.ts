@@ -144,7 +144,7 @@ export function serverChildEnv(env: Record<string, string | undefined>, startup:
 }
 /**
  * The names of the environment this process was started with (what bun added since, a .env file's values, is not
- * there), or undefined. (Stage 10.5a) From ps, not /proc/self/environ: src/platform/proc.ts startupEnvNames (Linux
+ * there), or undefined. (Stage 10.5a) From ps: src/platform/proc.ts startupEnvNames (Linux
  * procps `e`, macOS `-E`; a snapshot of process.env at bin/piayn.ts's first line would hold the .env values already).
  */
 export function startupNames(): Set<string> | undefined {

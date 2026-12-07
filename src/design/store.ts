@@ -78,8 +78,8 @@ const CANDIDATES: readonly CandidateFile[] = ["candidate.json", "candidate.archi
  * A regular file's text when the file itself (not a link: O_NOFOLLOW) is inside `dir` and at most `max` bytes, read on
  * the host; undefined otherwise. Race-free against a folder a run can write (the session's Archify folder, the
  * design folder's work/): the file is opened first, then the opened file is checked to be the one `path` names now,
- * inside `dir`'s real path (src/fs-ops.ts sameOpened: dev / ino; Stage 10.5c, D514 — before, the fd's /proc path, which
- * macOS has not), and its type and size are read from the descriptor, so a link or a folder swapped in after a check
+ * inside `dir`'s real path (src/fs-ops.ts sameOpened: dev / ino; Stage 10.5c, D514 — Linux and macOS alike), and its
+ * type and size are read from the descriptor, so a link or a folder swapped in after a check
  * reaches nothing outside.
  */
 export function readInside(dir: string, path: string, max: number): string | undefined {

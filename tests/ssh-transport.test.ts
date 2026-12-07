@@ -19,7 +19,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
-import { procStat } from "../src/mcp/procs.ts";
+import { procStat } from "../src/reap.ts";
 import { allowedSshArgs, resolveArgs, scanArgs } from "../src/ssh/argv.ts";
 import { madeEnv } from "../src/ssh/binary.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";

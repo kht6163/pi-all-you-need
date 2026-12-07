@@ -167,9 +167,8 @@ describe("the floor's parts (3-7)", () => {
       expect([f, /\b(psRun|spawnSync|execFileSync|psTable|groupHasMembers|sweepMarked|hostTree)\b/.exec(t)?.[0]]).toEqual([f, undefined]);
     }
     expect(/\bprocStat\(/.test(hl)).toBe(false);
-    // procs.ts: procStat is called by leaderIs only (killGroup without a handle: the SSH masters until 10.5g)
-    expect(procs.match(/\bprocStat\(pgid\)/g)?.length).toBe(1);
-    expect(procs.replace(/reapProcStat\(pid\)/, "").match(/\bprocStat\(/g)?.length).toBe(1);
+    // procs.ts: no procStat at all (Stage 10.5d c2: leaderIs, killGroup's no-handle path, is gone)
+    expect(/\bprocStat\b|\bleaderIs\b/.test(procs)).toBe(false);
     // every killGroup of MCP's processes gives its handle (no ps): four arguments
     for (const f of ["src/mcp/stdio.ts", "src/mcp/install.ts"]) {
       const calls = [...src(f).matchAll(/\bkillGroup\(([^()]*)\)/g)].map((m) => m[1]!.split(",").length);

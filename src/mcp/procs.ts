@@ -1,8 +1,7 @@
 /**
  * MCP's host processes (Stage 3.7c, D137; docs/mcp-design.md §3.2, §3.4): the run records (data/run/mcp/runs/<nonce>.json,
- * written before the spawn), the process-group files (data/run/pgids/mcp-<pid>, src/reap.ts's "pid pgid start" format:
- * the boot reap and the 60 s prune in src/server.ts read them too), a group kill that first checks the leader is still
- * the recorded process, and the nonce sweep: every process of this uid whose environment carries
+ * written before the spawn), the process-group files (data/run/pgids/mcp-<pid>, written by src/reap.ts trackPid: the
+ * lifeline, the boot reap and the 60 s prune read them), a group kill from the spawn's handle (no ps), and the nonce sweep: every process of this uid whose environment carries
  * PIAYN_MCP_RUN=<nonce> (a server's descendants that left its group with setsid) is killed. (Stage 10.5e, D515) The
  * sweep reads ps' environment output (Linux `e`, macOS `-E`), asynchronously, the same on both; the
  * lifeline sweeps the recorded runs' nonces too when the server dies (src/reap.ts mcpRunMarks). macOS hides a hardened
@@ -13,12 +12,12 @@
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import { randomBytes } from "node:crypto";
-import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { hostOs, type Os } from "../platform/index.ts";
 import { psAsync, psTableAsync, type PsAsyncOpts } from "../platform/proc.ts";
-import { groupOrphaned, MCP_MARK, ownPgid, procStat as reapProcStat, sameStart } from "../reap.ts";
+import { groupOrphaned, MCP_MARK } from "../reap.ts";
 import { endTreeAsync, parsePsMarked } from "../ssh/remote-tree.ts";
 import type { McpPaths } from "./host.ts";
 
@@ -35,48 +34,20 @@ export function writeRun(mp: McpPaths, nonce: string, rec: RunRecord): void {
 export function removeRun(mp: McpPaths, nonce: string): void {
   rmSync(runFile(mp, nonce), { force: true });
 }
-const pgidFile = (mp: McpPaths, pid: number) => join(mp.pgids, `mcp-${pid}`);
-/** data/run/pgids/mcp-<pid>: "pid pgid start" (the format src/reap.ts reapProcessGroups reads). */
-export function writePgid(mp: McpPaths, pid: number, pgid: number, start: string): void {
-  writeFileSync(pgidFile(mp, pid), `${pid} ${pgid} ${start}\n`, { mode: 0o600 });
-}
-export function removePgid(mp: McpPaths, pid: number): void {
-  rmSync(pgidFile(mp, pid), { force: true });
-}
-
-/**
- * A process's group and start time (undefined: gone). (Stage 10.5b, D512) From ps, not procfs: src/reap.ts
- * procStat, the start as the seconds of its lstart — one word, so the "pid pgid start" files read as before; the boot
- * reap names a pgid file's process by its mtime (src/platform/proc.ts samePidfile), whatever its start says.
- * A synchronous ps (20-50 ms of a stalled event loop): tests and leaderIs's no-handle path only.
- */
-export const procStat = (pid: number) => reapProcStat(pid);
-/**
- * Whether the group's leader is still the recorded process (its pid leads the group and started when recorded: the same
- * start, or one src/reap.ts spawnStart took at its spawn — sameStart). A synchronous ps: for a caller with no handle on
- * the process (the SSH masters' until 10.5g); MCP's killGroup calls give theirs and ask no ps.
- */
-export function leaderIs(pgid: number, start: string): boolean {
-  const s = procStat(pgid);
-  if (!s || s.pgid !== pgid || !sameStart(start, s.start)) return false;
-  const own = ownPgid();
-  return own !== undefined && pgid !== own;
-}
 /** What killGroup needs of a process this one spawned: whether it was reaped (Bun's Subprocess). */
 export type Spawned = { exitCode: number | null; signalCode: unknown };
 /**
  * Signals a process group, only while it is still the recorded process's (True when the signal went). (Stage 10.5e,
- * FX5) With `proc`, the leader this process spawned detached, no ps is asked: not reaped yet, its PID and group are
+ * FX5) From `proc`, the leader this process spawned detached — no ps is asked: not reaped yet, its PID and group are
  * still ours; reaped, the group's members only while no process holds the leader's PID (src/reap.ts groupOrphaned: a
- * group id is not reused while it has a member) — a PID taken again is never signalled. Without it (leaderIs): a
- * synchronous ps. A leader gone and its group empty or its PID reused: nothing is sent; the nonce sweep catches the rest.
+ * group id is not reused while it has a member) — a PID taken again is never signalled. A leader gone and its group
+ * empty or its PID reused: nothing is sent; the nonce sweep catches the rest. (Stage 10.5d c2) The handle is required:
+ * the synchronous ps path without it had no caller left; `start` (the run record's) is not consulted.
  */
-export function killGroup(pgid: number, start: string, signal: NodeJS.Signals, proc?: Spawned): boolean {
-  if (proc) {
-    if (!(pgid > 1)) return false;
-    const reaped = proc.exitCode !== null || proc.signalCode !== null;
-    if (reaped && !groupOrphaned(pgid)) return false;
-  } else if (!leaderIs(pgid, start)) return false;
+export function killGroup(pgid: number, _start: string, signal: NodeJS.Signals, proc: Spawned): boolean {
+  if (!(pgid > 1)) return false;
+  const reaped = proc.exitCode !== null || proc.signalCode !== null;
+  if (reaped && !groupOrphaned(pgid)) return false;
   try { process.kill(-pgid, signal); return true; } catch { return false; }
 }
 
