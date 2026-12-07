@@ -40,8 +40,8 @@ import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } fr
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, type StallMark } from "./stall.ts";
 import { createCourier } from "./courier.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
-import { answerText, BACKGROUND, followHeld, notifyFor, parkUntilEnded, settleSubmission, signalOf, sleepFor, submissionOf, terminal, textOf, whileHeld, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
-import { heldCount, type HeldItem } from "./held.ts";
+import { answerText, BACKGROUND, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { heldCount } from "./held.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { activeNodes, createWorkflows, WORKFLOW_CHILD_NAME, WorkflowDoc } from "./workflows.ts";
 import { MAX_NODE_WRITES, normalizeGlob } from "./workflow-graph.ts";
@@ -373,18 +373,12 @@ export function createSubagents(deps: SubagentDeps) {
   // message goes out with a notify keyed by its request id and the reporter sleeps on it (src/durable-wait.ts
   // sleepFor); "settle" reads what woke it (a person's Stop held it: the parent is told, then it sleeps on the request id
   // the held message goes out with; an Interrupt moved it: "moved" once the interrupt task ended, then it sleeps on the
-  // new request id). "deliver" and "follow" stay, with their own waits, for a reporter made before (D266: same name,
-  // version and phases; nothing to migrate).
+  // new request id). "deliver" and "follow" stay for a reporter made before (D266: same name, version and phases;
+  // nothing to migrate); (Stage 10.4f, D494) they no longer wait: one read of the message (src/durable-wait.ts
+  // settledOnce), reported as before when it was settled, else failed (UPDATED).
   type ReporterState = { phase: "deliver" } | { phase: "follow"; key: string; request: string } | { phase: "send" } | { phase: "settle"; key: string } | { phase: "moved"; key: string };
   type Report = { status: ReportStatus; why?: string; answer?: string; answerId?: number; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" };
-  /** How submission `subId` of child `sessionId` ended: a report, or held by a person's Stop (the held item). The wait is src/durable-wait.ts's (Stage 5.3d). */
-  const outcomeOf = async (runtime: any, context: any, sessionId: string, subId: number): Promise<Report | { held: HeldItem }> => {
-    const s = await settleSubmission(deps.harness(), runtime, sessionId, subId, context);
-    if (!s) return { status: "failed", why: "the message never arrived" };
-    if (s.held) return { held: s.held };
-    return reportOf(context, sessionId, s);
-  };
-  /** The report of a settled message (settleSubmission's or, Stage 6.1n, the notify's record: src/durable-wait.ts followedOf). */
+  /** The report of a settled message (the notify's record, Stage 6.1n: src/durable-wait.ts followedOf; or an old phase's read). */
   const reportOf = async (context: any, sessionId: string, s: Settled): Promise<Report> => {
     const { settled, withdrawn } = s;
     if (settled.status === "unanswered") {
@@ -431,10 +425,14 @@ export function createSubagents(deps: SubagentDeps) {
     }, context);
     changed(runtime.conversationId);
   };
-  /** A submission's outcome reported; held: the parent told now, and the reporter follows it (phase "follow"). */
-  const report = async (runtime: any, context: any, name: string, sessionId: string, o: Report | { held: HeldItem }) => {
-    if ("held" in o) return finish(runtime, context, name, sessionId, { status: "stopped", heldAs: "waits" }, { phase: "follow", key: String(o.held.key), request: String(o.held.requestId) });
-    return finish(runtime, context, name, sessionId, o);
+  /** (Stage 10.4f, D494) An old phase's report: its message under `requestId`, read once (not settled: UPDATED). */
+  const reportOnce = async (runtime: any, context: any, name: string, sessionId: string, requestId: string) => {
+    let o: Report;
+    try {
+      const s = await settledOnce(deps.harness(), runtime, sessionId, { requestId }, context);
+      o = s ? await reportOf(context, sessionId, s) : { status: "failed", why: UPDATED };
+    } catch (e: any) { o = errorReport(e, signalOf(runtime, context)); }
+    await finish(runtime, context, name, sessionId, o);
   };
   /** (Stage 6.1n, D343) The reporter's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
   const settleOn = (key: string) => sleepFor<ReporterState>({ phase: "settle", key }, key);
@@ -491,29 +489,10 @@ export function createSubagents(deps: SubagentDeps) {
         const { name, sessionId } = reporter.input;
         await afterMove(runtime, context, name, sessionId, (reporter.state.checkpoint as { key: string }).key);
       },
-      deliver: async (reporter, runtime, context) => {
-        const { name, sessionId, message, requestId, followUp, fromAgent } = reporter.input;
-        const signal = signalOf(runtime, context);
-        let o: Report | { held: HeldItem };
-        try {
-          const entry = fromAgent ? { kind: SUBAGENT_MESSAGE_KIND, data: { fromId: String(runtime.conversationId) } } : undefined;
-          const subId = await deps.send(sessionId, message, requestId, signal, entry, followUp ? { whenBusy: "followUp" } : undefined);
-          o = subId === undefined ? { status: "stopped" } : await outcomeOf(runtime, context, sessionId, Number(subId)); // (undefined: the child was deleted)
-        } catch (e: any) { o = errorReport(e, signal); }
-        await report(runtime, context, name, sessionId, o);
-      },
-      follow: async (reporter, runtime, context) => {
-        const { name, sessionId } = reporter.input;
-        const { key, request } = reporter.state.checkpoint as { key: string; request: string };
-        const signal = signalOf(runtime, context);
-        let o: Report | { held: HeldItem };
-        try {
-          const sent = await followHeld(deps.harness(), runtime, deps.meta, sessionId, { key: String(key), request: String(request) }, context);
-          // (gone: deleted, its held list went with it)
-          o = sent === "gone" ? { status: "stopped" } : sent === "withdrawn" ? { status: "stopped", heldAs: "withdrawn" } : await outcomeOf(runtime, context, sessionId, sent);
-        } catch (e: any) { o = errorReport(e, signal); }
-        await report(runtime, context, name, sessionId, o);
-      },
+      // (Stage 10.4f, D494) a reporter made before 6.1n: its message (sent by then), read once
+      deliver: async (reporter, runtime, context) => reportOnce(runtime, context, reporter.input.name, reporter.input.sessionId, reporter.input.requestId),
+      // (Stage 10.4f, D494) a held message (Stage 5.0d) followed before 6.1n: the submission it went out as, read once
+      follow: async (reporter, runtime, context) => reportOnce(runtime, context, reporter.input.name, reporter.input.sessionId, String((reporter.state.checkpoint as { request: string }).request)),
     },
     abort: (_r, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });
@@ -548,7 +527,6 @@ export function createSubagents(deps: SubagentDeps) {
     meta: deps.meta, subagentsDoc: SubagentsDoc, log: deps.log, harness: deps.harness, projectOf: deps.projectOf,
     levels: deps.levels, models, maxChildren: MAX_CHILDREN, messageKind: SUBAGENT_MESSAGE_KIND, childInstructions,
     removeTools: () => [tool, ...(deps.removeTools?.() ?? [])], send: (id, text, requestId, signal, entry, how) => deps.send(id, text, requestId, signal, entry, how), stop: deps.stop,
-    outcomeOf: (runtime, context, sid, subId) => outcomeOf(runtime, context, sid, subId) as any, whileHeld,
     reportOf: (context, sid, s) => reportOf(context, sid, s) as any, // (Stage 6.1o: a node followed by notify)
     errorOutcome: (e, signal) => errorReport(e, signal) as any, putReports, modelFailed: MODEL_FAILED,
     ...(deps.files ? { files: deps.files } : {}), onChange: (id) => { changed(id); try { deps.onWorkflows?.(id); } catch {} },

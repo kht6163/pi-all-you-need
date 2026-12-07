@@ -1,12 +1,12 @@
 /**
  * Waiting for a message sent into another session (Stage 5.3d, review S1; D98's "extract once a third user comes"): the
- * subagents' reporter (src/subagents.ts outcomeOf), the team reporter (src/teams.ts) and PiP's follow (src/pip.ts) each
+ * subagents' reporter (src/subagents.ts), the team reporter (src/teams.ts) and PiP's follow (src/pip.ts) each
  * had a copy of this wait, and only the subagents' followed a message a person's Stop held (Stage 5.0d, D263): the team's
  * and PiP's reported "stopped" and ended, so the answer never came back once the person sent it, and the team's text
  * told the lead to send the work again. A leaf: pi-durable's LiveDoc, the held list (src/held.ts) and masking only.
  * Stage 5.5a (review S1): also the small helpers of the durable tasks that wait so (subagents, PiP, teams, workflows each
  * had its copy): `terminal`, `BACKGROUND`, `pause`, `signalOf`, and `waitWhile` (the courier's wait for its batch to
- * leave the queue and `whileHeld`, one shape).
+ * leave the queue; its held-list wait went with the old reporter phases, Stage 10.4f).
  *
  * Stage 6.1m (D343): a reporter made from then on waits without an invocation. The message goes out with pi-durable
  * 1.6's `SubmissionDraft.notify` (`notifyFor`: this task, keyed by the message's request id), the reporter sleeps on
@@ -16,27 +16,19 @@
  * task, `waitForMove`, then sleeps on the new id) and a Stop's hold (src/queue-hold.ts: the settle says {held}; the
  * person's Send admits it with the notify, a drop or an edit signals MessageGone). A queued message left in a session
  * gone idle (a failed run keeps its queue), which the wait itself used to take back, is taken back by
- * `withdrawStranded` (after the send, at each run's end and at start-up: src/features/stranded.ts). The waits above
- * stay for the reporters made before (their phases go on as they were: D266).
+ * `withdrawStranded` (after the send, at each run's end and at start-up: src/features/stranded.ts).
+ *
+ * Stage 10.4f (D494): the waits the reporters made before 6.1m–6.1q held (each its own invocation, a watch of the
+ * session it waited on and of its held list, a submission wait, the team reporter's polls) are gone. Such a task keeps
+ * its name, version and phase (a phase removed would fault it, a kind removed would leave it live for ever, D266); the
+ * phase reads its message once (`settledOnce`) and reports it as before when it was settled, else that piayn was
+ * updated while it waited (`UPDATED`). `oldPhases` counts them for the start's log.
  */
 import { defineSignal, InboxDoc, LiveDoc, SubmissionSettled } from "@earendil-works/pi-durable";
 import { lit, obj, union } from "@earendil-works/pi-schema";
 import { onDocValue } from "./durable-views.ts";
-import { HeldDoc, type HeldItem } from "./held.ts";
+import { HeldDoc } from "./held.ts";
 import { maskExec } from "./mask.ts";
-
-/**
- * (Stage 6.1m) What the waits of this module hold open now, in this process: doc watches (a reporter's watch of the
- * session it waits on and of its held list) and submission waits; the team reporter's polls for the message its call
- * sends (src/teams.ts findSent). For the test counters (src/features/debug.ts).
- */
-const open = { watches: 0, submissionWaits: 0, polls: 0 };
-export const waitStats = () => ({ ...open });
-/** Counts a poll loop of the team reporter while `f` runs (src/teams.ts findSent). */
-export async function polling<T>(f: () => Promise<T>): Promise<T> {
-  open.polls++;
-  try { return await f(); } finally { open.polls--; }
-}
 
 /** A durable task's checkpoint that ends it, completed with no result. */
 export const terminal = { status: "terminal", outcome: { status: "completed", result: null } } as const;
@@ -76,14 +68,10 @@ export const textOf = (content: any): string => typeof content === "string" ? co
 
 /**
  * How a submission ended: pi-durable's settled value; `withdrawn`: it was left queued in a session gone idle and taken
- * back here; `held`: a person's Stop took it out of the queue to hold it, its item in the session's held list (follow it
- * with followHeld). `id` (Stage 6.1k): the submission that settled, when an Interrupt moved the first one (see
- * settleSubmission).
+ * back (withdrawStranded); `id`: the submission that settled.
  */
-export type Settled = { settled: any; withdrawn: boolean; held?: HeldItem; id?: number };
+export type Settled = { settled: any; withdrawn: boolean; id?: number };
 
-/** The most Interrupts one message is followed through (each moves it once); past it, it reads as stopped. */
-export const MAX_MOVES = 1000;
 /**
  * (Stage 6.1k, D342) Where a message a person's Interrupt took out of the queue went (src/queue-move.ts
  * movedSettlement: settled unanswered/aborted, its detail the request id it goes out with again and the interrupt task
@@ -92,95 +80,6 @@ export const MAX_MOVES = 1000;
 export function movedOf(settled: any): { requestId: string; by: number } | undefined {
   const d = settled?.status === "unanswered" && settled.reason === "aborted" ? settled.detail : undefined;
   return d && typeof d === "object" && typeof d.moved === "string" && Number.isSafeInteger(d.by) ? { requestId: d.moved, by: d.by } : undefined;
-}
-
-/**
- * Waits until submission `subId` of session `sessionId` is settled. pi-durable leaves a failed run's inbox alone: a
- * message still queued once the session is idle would wait for a boundary that never comes, so it is withdrawn
- * (pi-pocket's reporter does the same). undefined: there is no such submission.
- *
- * (Stage 6.1k, D342) A person's Interrupt there takes the queued message out and queues it again under a new request
- * id: the wait goes on with the submission it went out as once its interrupt task has sent it (a message moved again
- * is followed again), so the reporter tells that one's answer. One its task never sent (the session deleted
- * meanwhile): settled as it was, aborted (stopped).
- */
-export async function settleSubmission(harness: any, runtime: any, sessionId: string | number, subId: number, context: any): Promise<Settled | undefined> {
-  let id = subId, last: Settled | undefined;
-  for (let moves = 0; ; moves++) {
-    const s = await settleOnce(harness, runtime, sessionId, id, context);
-    if (!s) return last; // (none: the first one never arrived; a later one cannot be read, as it was)
-    last = id === subId ? s : { ...s, id };
-    const moved = !s.held && !s.withdrawn && moves < MAX_MOVES ? movedOf(s.settled) : undefined;
-    const next = moved ? await movedTo(harness, runtime, sessionId, moved, context) : undefined;
-    if (next === undefined) return last;
-    id = next;
-  }
-}
-/** The submission a moved message went out as, once its interrupt task ended (undefined: it was not sent). */
-async function movedTo(harness: any, runtime: any, sessionId: string | number, moved: { requestId: string; by: number }, context: any): Promise<number | undefined> {
-  const closing = () => !!(runtime?.signal?.aborted || context?.abortSignal?.aborted);
-  try { await harness.waitForTask(moved.by, context); } catch (e) { if (closing()) throw e; } // (gone: looked for below)
-  const c: any = await harness.conversation(Number(sessionId), context).catch(() => undefined);
-  if (!c) return undefined;
-  let sent: any;
-  try { sent = await c.commit((tx: any) => tx.submissionByRequest(c.id, moved.requestId), context); } catch (e) { if (closing()) throw e; }
-  return sent === undefined ? undefined : Number(sent.id);
-}
-async function settleOnce(harness: any, runtime: any, sessionId: string | number, subId: number, context: any): Promise<Settled | undefined> {
-  const sub = await harness.submission(subId, context);
-  if (!sub) return undefined;
-  const watch: any = await runtime.watchDoc(LiveDoc, Number(sessionId) as any, context);
-  let withdrawn = false, withdrawing: Promise<unknown> = Promise.resolve();
-  let settled: any;
-  if (watch) open.watches++;
-  open.submissionWaits++;
-  try {
-    if (watch) {
-      const strand = async (live: any) => {
-        if (live !== null && live?.run === undefined) {
-          const abort = sub.abort(context);
-          withdrawing = abort;
-          if ((await abort) === "aborted") withdrawn = true;
-        }
-      };
-      await strand(watch.value);
-      watch.start(onDocValue(strand));
-    }
-    settled = await sub.wait(context);
-  } finally {
-    if (watch) open.watches--;
-    open.submissionWaits--;
-    await watch?.stop();
-    await withdrawing.catch(() => {});
-  }
-  if (idleWithdrawn(settled)) withdrawn = true; // (Stage 6.1m: withdrawStranded took it back)
-  if (settled.status === "unanswered" && !withdrawn && settled.reason === "aborted") {
-    // (Stage 5.0d) a person's Stop took it out of the queue to hold it, not to drop it
-    const held = ((await runtime.snapshot(HeldDoc, Number(sessionId), context).catch(() => undefined)) as any)?.items?.find((it: HeldItem) => it.key === String(subId));
-    if (held) return { settled, withdrawn, held: JSON.parse(JSON.stringify(held)) };
-  }
-  return { settled, withdrawn };
-}
-
-/** Waits until session `sid`'s held list no longer has `key` (sent, edited or dropped); at once when it is not there. */
-export async function whileHeld(runtime: any, sid: number, key: string, context: any): Promise<void> {
-  open.watches++;
-  try { await waitWhile(runtime, HeldDoc, sid, (v: any) => (v?.items ?? []).some((it: HeldItem) => it.key === key), context, "the held list's watch ended"); }
-  finally { open.watches--; }
-}
-
-/**
- * What a held message became once it left session `sessionId`'s held list: the submission it was sent as (found by its
- * request id), "withdrawn" (dropped or edited: none under that id), or "gone" (the session was deleted: its held list
- * went with it). `meta`: the session meta doc.
- */
-export async function followHeld(harness: any, runtime: any, meta: any, sessionId: string, held: { key: string; request: string }, context: any): Promise<number | "withdrawn" | "gone"> {
-  await whileHeld(runtime, Number(sessionId), String(held.key), context);
-  const m: any = await runtime.snapshot(meta, Number(sessionId), context).catch(() => undefined);
-  if (!m?.createdAt || m.deletedAt) return "gone";
-  const c: any = await harness.conversation(Number(sessionId), context).catch(() => undefined);
-  const sent: any = c ? await c.commit((tx: any) => tx.submissionByRequest(c.id, String(held.request)), context).catch(() => undefined) : undefined;
-  return sent === undefined ? "withdrawn" : Number(sent.id);
 }
 
 // ---- (Stage 6.1m, D343) following a message by pi-durable 1.6's notify: no invocation while it waits ----
@@ -239,6 +138,60 @@ export async function submissionOf(harness: any, sessionId: string | number, req
   const sub: any = c ? await c.commit((tx: any) => tx.submissionByRequest(c.id, requestId), context) : undefined;
   return sub === undefined ? undefined : Number(sub.id);
 }
+// ---- (Stage 10.4f, D494) the phases of a reporter made before 6.1m–6.1q: one read, no wait ----
+
+/** What an old phase reports of a message that was not settled when it read it (a failed report's why). */
+export const UPDATED = "piayn was updated while it waited; read its session";
+/**
+ * How the message of session `sessionId` under request id `requestId` (or submission `id`) ended, read once: undefined
+ * when it is not there or not settled yet, or a person's Stop holds it or an Interrupt moved it (it goes on under
+ * another request id). Only that session's submission is read. Throws only while the harness closes (the phase runs
+ * again after the restart).
+ */
+export async function settledOnce(harness: any, runtime: any, sessionId: string | number, ref: { requestId: string } | { id: number }, context: any): Promise<Settled | undefined> {
+  try {
+    const id = "id" in ref ? ref.id : await submissionOf(harness, sessionId, ref.requestId, context);
+    const sub: any = id === undefined ? undefined : await harness.submission(id, context);
+    const rec: any = sub ? await sub.status(context) : undefined;
+    // (that session's only: a submission id PiP stored names it with its session)
+    if (!rec || rec.status === "queued" || rec.status === "placed" || Number(rec.conversationId) !== Number(sessionId)) return undefined;
+    const f = followedOf(rec);
+    if (f.kind !== "settled") return undefined;
+    // (a hold before 6.1o: settled aborted, its item in the session's held list)
+    if (rec.status === "unanswered" && rec.reason === "aborted" && !f.s.withdrawn) {
+      const held: any = await harness.snapshot(HeldDoc, Number(sessionId), context).catch(() => undefined);
+      if ((held?.items ?? []).some((it: any) => it.key === String(id))) return undefined;
+    }
+    return f.s;
+  } catch (e) {
+    if (runtime?.signal?.aborted || context?.abortSignal?.aborted) throw e;
+    return undefined;
+  }
+}
+/** Whether a live task's stored state is a phase of a reporter made before 6.1m–6.1q (the ones settledOnce ends). */
+const OLD_PHASES: Record<string, (phase: string, cp: any, input: any) => boolean> = {
+  "piayn.subagent-reporter": (p) => p === "deliver" || p === "follow",
+  "piayn.workflow-node": (p) => p === "deliver" || p === "follow",
+  "piayn.pip-follow": (p, _cp, input) => p === "follow" || (p === "wait" && input?.submissionId !== undefined),
+  // (a told report with `follow` goes on to "follow")
+  "piayn.team-reporter": (p, cp) => p === "wait" || p === "follow" || ((p === "tell" || p === "held" || p === "send") && !!cp?.report?.follow),
+};
+/** The live tasks in such a phase (Harness.inspect's tasks): kind -> phase -> how many. */
+export function oldPhases(tasks: readonly any[]): Record<string, Record<string, number>> {
+  const out: Record<string, Record<string, number>> = {};
+  for (const t of tasks) {
+    const kind = String(t?.record?.kind), cp = t?.record?.state?.checkpoint, phase = String(cp?.phase);
+    if (t?.record?.state?.status === "terminal" || !Object.hasOwn(OLD_PHASES, kind) || !OLD_PHASES[kind]!(phase, cp, t?.record?.input)) continue;
+    const by = (out[kind] ??= {});
+    by[phase] = (by[phase] ?? 0) + 1;
+  }
+  return out;
+}
+/** The start's log line of oldPhases (undefined: none). */
+export const oldPhasesLine = (old: Record<string, Record<string, number>>): string | undefined => {
+  const parts = Object.entries(old).map(([k, by]) => `${k} ${Object.entries(by).map(([p, n]) => `${p} ${n}`).join(", ")}`);
+  return parts.length ? `old reporter phases at the start (each read once, D494): ${parts.join("; ")}` : undefined;
+};
 /**
  * (Stage 6.1n) The task parks (waitForMove, no invocation) until task `by` ends (an Interrupt's task that sends a moved
  * message again; the tool call that sends the message, teams and PiP), then resumes at `checkpoint`: true. A wait the

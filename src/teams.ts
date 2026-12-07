@@ -31,7 +31,7 @@ import { join, relative, resolve } from "node:path";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { Type } from "./schema.ts";
 import { defineDoc, defineExtension, defineTask, defineTool, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
-import { answerText, BACKGROUND, followHeld, parkUntilEnded, pause, polling, settleSubmission, signalOf, sleepFor, submissionOf, terminal, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { answerText, BACKGROUND, parkUntilEnded, pause, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { onDocValue } from "./durable-views.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { unfence } from "./fence.ts";
@@ -313,8 +313,6 @@ export const RELAY_WAIT_MS = 30_000;
  * restart or an update, and a new name would need the task's version 2 and a migration for no change anyone sees.
  */
 export const RELAY_HELD = "held" as const;
-/** How often a team reporter looks for the message it follows, until the call that sends it has ended. */
-const FIND_MS = 300;
 /**
  * What a team reporter tells the lead, and the key of the run's end it tells (one report per run end). `follow` (Stage
  * 5.3d): a person's Stop held the message; once told, the reporter follows it (phase "follow"). `free`: not counted
@@ -353,37 +351,11 @@ export function createTeams(deps: TeamDeps) {
   // the message, which carries this reporter's notify keyed by its request id; "sent": its submission, then a sleep on
   // it (none: the message did not go); "settle": what woke it, told through "tell" as before (a held message: told it
   // waits, then a sleep on the request id it goes out with; an Interrupt's move: "moved" once its task ended). "wait"
-  // (findSent's polls, then its own wait) and "follow" stay for a reporter made before (same name, version, phases).
+  // and "follow" stay for a reporter made before (same name, version, phases); (Stage 10.4f, D494) they read the
+  // message once instead of waiting (src/durable-wait.ts settledOnce), a told report's `follow` goes on to "follow" so.
   type ReporterState = { phase: "wait" } | { phase: "tell"; report: TeamReport } | { phase: typeof RELAY_HELD; report: TeamReport } | { phase: "send"; report: TeamReport } | { phase: "follow"; key: string; request: string }
     | { phase: "call" } | { phase: "sent" } | { phase: "settle"; key: string } | { phase: "moved"; key: string };
-  /** The submission the tool call sends under `requestId` into `memberId`: its id, or undefined once that call ended without one. */
-  const findSent = async (memberId: string, requestId: string, signal: AbortSignal | undefined, context: any): Promise<number | undefined> => {
-    const call = Number(/^team:(\d+)$/.exec(requestId)?.[1]);
-    for (;;) {
-      const got: { sub?: any; ended: boolean } = await deps.harness!().commit(async (tx: any) => {
-        const sub = await tx.submissionByRequest(Number(memberId), requestId).catch(() => undefined);
-        const task = Number.isSafeInteger(call) ? await tx.task(call).catch(() => undefined) : undefined;
-        const st = task?.state?.status;
-        return { sub: sub ? { id: Number(sub.id) } : undefined, ended: !task || st === "terminal" || st === "completing" };
-      }, context);
-      if (got.sub) return got.sub.id;
-      if (got.ended) return undefined;
-      await pause(FIND_MS, signal);
-    }
-  };
-  /**
-   * What the lead is told of submission `subId` in `memberId` once it is settled (the wait: src/durable-wait.ts, Stage
-   * 5.3d): the run's final answer, why it failed, that it was stopped, or (a person's Stop held it) that it waits there.
-   */
-  const outcome = async (runtime: any, name: string, memberId: string, subId: number, context: any): Promise<TeamReport> => {
-    const s = await settleSubmission(deps.harness!(), runtime, memberId, subId, context);
-    if (!s) return { note: "failed", key: `s${subId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: "the message never arrived" }) };
-    // (Stage 6.1k) the submission that settled: another than subId when a person's Interrupt moved the message
-    const sid = s.id ?? subId;
-    if (s.held) return { note: "stopped", key: `h${sid}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), follow: { key: String(s.held.key), request: String(s.held.requestId) }, free: true };
-    return reportFor(runtime, name, memberId, s, sid, context);
-  };
-  /** What the lead is told of a settled message (outcome's or, Stage 6.1p, the notify's record): `sid` its submission. */
+  /** What the lead is told of a settled message (the notify's record, Stage 6.1p; or an old phase's read): `sid` its submission. */
   const reportFor = async (runtime: any, name: string, memberId: string, s: Settled, sid: number, context: any): Promise<TeamReport> => {
     const { settled, withdrawn } = s;
     if (settled.status === "done") {
@@ -424,6 +396,16 @@ export function createTeams(deps: TeamDeps) {
     if (w.kind === "held") return tell(runtime, context, { note: "stopped", key: `h${w.id}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), sleep: w.requestId, free: true });
     await tell(runtime, context, await reportFor(runtime, name, memberId, w.s, Number(w.s.id), context));
   };
+  /**
+   * (Stage 10.4f, D494) An old phase's report: the message under `requestId`, read once and told as reportFor tells it;
+   * not settled: failed (UPDATED), not counted toward MAX_RELAYED. Never a `follow` or a `sleep`: told once, then the end.
+   */
+  const tellOnce = async (runtime: any, context: any, name: string, memberId: string, requestId: string) => {
+    const s = await settledOnce(deps.harness!(), runtime, memberId, { requestId }, context);
+    const report: TeamReport = s ? await reportFor(runtime, name, memberId, s, Number(s.id), context)
+      : { note: "failed", key: `u${requestId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: UPDATED }), free: true };
+    await tell(runtime, context, report);
+  };
   const TeamReporter = defineTask<ReporterInput, ReporterState, null>({
     name: "piayn.team-reporter",
     version: 1,
@@ -448,26 +430,11 @@ export function createTeams(deps: TeamDeps) {
       // (Stage 6.1p) woken: what came for the message under `key`, told through "tell"
       settle: async (task, runtime, context) => settleNow(runtime, context, task.input.name, task.input.memberId, (task.state.checkpoint as { key: string }).key),
       moved: async (task, runtime, context) => afterMove(runtime, context, task.input.name, task.input.memberId, (task.state.checkpoint as { key: string }).key),
-      wait: async (task, runtime, context) => {
-        const { name, memberId, requestId } = task.input;
-        const signal = signalOf(runtime, context);
-        const subId = await polling(() => findSent(memberId, requestId, signal, context)); // (counted: Stage 6.1m)
-        if (subId === undefined) { await runtime.commit(() => terminal, context); return; } // (the message did not go)
-        const report = await outcome(runtime, name, memberId, subId, context);
-        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
-      },
-      // (Stage 5.3d) a message a person's Stop held: once it leaves the member's held list, the submission it went out
-      // as is followed as the first was (held again: told again); dropped: the lead hears it was withdrawn
-      follow: async (task, runtime, context) => {
-        const { name, memberId } = task.input;
-        const { key, request } = task.state.checkpoint as Extract<ReporterState, { phase: "follow" }>;
-        const sent = await followHeld(deps.harness!(), runtime, deps.meta, memberId, { key, request }, context);
-        if (sent === "gone") { await runtime.commit(() => terminal, context); return; } // (the member was deleted)
-        const report: TeamReport = sent === "withdrawn"
-          ? { note: "stopped", key: `w${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "withdrawn" }), free: true }
-          : await outcome(runtime, name, memberId, sent, context);
-        await runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
-      },
+      // (Stage 10.4f, D494) a reporter made before 6.1p: the lead's message, read once
+      wait: async (task, runtime, context) => tellOnce(runtime, context, task.input.name, task.input.memberId, task.input.requestId),
+      // (Stage 10.4f, D494) a message a person's Stop held (Stage 5.3d), followed before 6.1p: the submission it went out
+      // as, read once
+      follow: async (task, runtime, context) => tellOnce(runtime, context, task.input.name, task.input.memberId, String((task.state.checkpoint as Extract<ReporterState, { phase: "follow" }>).request)),
       // counted on the lead's record with the report's key, then sent (a restart between sends it, by its request id, once)
       tell: async (task, runtime, context) => {
         const { name, memberId } = task.input;

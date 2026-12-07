@@ -40,7 +40,7 @@ import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node
 import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
 import { createCourier } from "./courier.ts";
-import { answerText, BACKGROUND, followHeld, parkUntilEnded, settleSubmission, signalOf, sleepFor, submissionOf, terminal, textOf, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { answerText, BACKGROUND, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { oneLine as fenceOneLine, lineTidy, ONE_LINE, unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
 import { clipMasked, maskAll, maskClip, maskExec } from "./mask.ts";
@@ -566,24 +566,16 @@ export function createPip(deps: PipDeps) {
   // (Stage 6.1q, D343) `requestId`: a follow made from 6.1q on for PiP's message, before the call sends it with the
   // follow's notify (keyed by that request id); it starts at "call" (a wait, no invocation, for that call), then "sent"
   // (the message's submission, slept on; none: the message did not go, the follow ends without a report), "settle"
-  // (what woke it, as awaitAnswer's outcome; held: told it waits, then a sleep on the request id it goes out with) and
+  // (what woke it, as outcomeOf tells it; held: told it waits, then a sleep on the request id it goes out with) and
   // "moved" (an Interrupt's task ended). "wait" and "follow" stay for a follow made before and for one of a session's
-  // work (session_follow: no message), with their old waits (same name, version, phases).
+  // work (session_follow: no message; its wait for the session's idle stays), same name, version, phases. (Stage 10.4f,
+  // D494) a follow of a message made before 6.1q ("wait" with a submission id, "follow") reads it once instead of
+  // waiting (src/durable-wait.ts settledOnce): reported as before when it was settled, else failed (UPDATED).
   type FollowInput = { key: string; sessionId: string; title: string; submissionId?: string; requestId?: string };
   type Outcome = { status: PipReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" };
   /** A held message the follow goes on with (Stage 5.3d): its key in the session's held list and its request id. */
   type Held = { key: string; request: string };
-  /**
-   * Waits for submission `subId` in session `sessionId` (the wait: src/durable-wait.ts, Stage 5.3d, as the subagents'
-   * reporter). `held`: a person's Stop held the message; the follow tells PiP and goes on with it.
-   */
-  const awaitAnswer = async (runtime: any, sessionId: string, subId: string, context: any): Promise<Outcome & { held?: Held }> => {
-    const s = await settleSubmission(deps.harness(), runtime, sessionId, Number(subId), context);
-    if (!s) return { status: "failed", why: "the message never arrived" };
-    if (s.held) return { status: "stopped", heldAs: "waits", held: { key: String(s.held.key), request: String(s.held.requestId) } };
-    return outcomeOf(sessionId, s, context);
-  };
-  /** The outcome of a settled message (awaitAnswer's or, Stage 6.1q, the notify's record). */
+  /** The outcome of a settled message (the notify's record, Stage 6.1q; or an old phase's read). */
   const outcomeOf = async (sessionId: string, s: Settled, context: any): Promise<Outcome> => {
     const { settled, withdrawn } = s;
     if (settled.status === "unanswered") {
@@ -601,10 +593,10 @@ export function createPip(deps: PipDeps) {
     return { status: "answered", answer: await answerText(deps.harness(), sessionId, settled, context) };
   };
   /**
-   * The report into PiP's outbox (one commit; a batch still in PiP's queue takes it too). `next`: a held message the
-   * follow goes on with (phase "follow"; the record stays open), else the follow is done.
+   * The report into PiP's outbox (one commit; a batch still in PiP's queue takes it too). `next`: the follow's sleep on
+   * a held message (the record stays open), else the follow is done.
    */
-  const place = async (runtime: any, context: any, input: FollowInput, out: Outcome, next?: Held | { status: string }) => {
+  const place = async (runtime: any, context: any, input: FollowInput, out: Outcome, next?: { status: string }) => {
     const { key, sessionId, title } = input;
     const text = reportText({ sessionId, title, ...out });
     let placed = false;
@@ -632,12 +624,15 @@ export function createPip(deps: PipDeps) {
       state.outbox = [...taken, ...(state.outbox ?? []), { sessionId, title, status: out.status, text }];
       if (!liveTask(courierTask)) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(runtime.conversationId)));
       placed = true;
-      return !next ? terminal : "status" in next ? next : { status: "running", checkpoint: { phase: "follow", ...next } };
+      return next ?? terminal;
     }, context);
     deps.log(placed ? `PiP session ${runtime.conversationId}: report on session ${sessionId} (${out.status})` : `PiP session ${runtime.conversationId}: no report on session ${sessionId} (PiP is gone, or it was reported)`);
   };
-  /** A follow's outcome with what it goes on with split off. */
-  const split = (o: Outcome & { held?: Held }): [Outcome, Held | undefined] => { const { held, ...out } = o; return [out, held]; };
+  /** (Stage 10.4f, D494) An old phase's outcome: the message read once (not settled: failed, UPDATED). */
+  const onceOutcome = async (runtime: any, sessionId: string, ref: { requestId: string } | { id: number }, context: any): Promise<Outcome> => {
+    const s = await settledOnce(deps.harness(), runtime, sessionId, ref, context);
+    return s ? outcomeOf(sessionId, s, context) : { status: "failed", why: UPDATED };
+  };
   type FollowState = { phase: "wait" } | ({ phase: "follow" } & Held) | { phase: "call" } | { phase: "sent" } | { phase: "settle"; key: string } | { phase: "moved"; key: string };
   /** (Stage 6.1q) The follow's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
   const settleOn = (key: string) => sleepFor<FollowState>({ phase: "settle", key }, key);
@@ -663,7 +658,7 @@ export function createPip(deps: PipDeps) {
     if (sub === undefined) return place(runtime, context, input, (await goneNow(runtime, input.sessionId, context)) ? { status: "gone" } : { status: "stopped" });
     await settleNow(runtime, context, input, key);
   };
-  /** (Stage 6.1q) What came for the message under `key` (nothing yet: a sleep on it), into PiP's outbox as awaitAnswer's outcome. */
+  /** (Stage 6.1q) What came for the message under `key` (nothing yet: a sleep on it), into PiP's outbox as outcomeOf tells it. */
   const settleNow = async (runtime: any, context: any, input: FollowInput, key: string): Promise<void> => {
     const { sessionId } = input;
     const signal = signalOf(runtime, context);
@@ -708,18 +703,18 @@ export function createPip(deps: PipDeps) {
         await withdrawStranded(deps.harness(), Number(sessionId), context, sub).catch((e) => { if (signalOf(runtime, context)?.aborted) throw e; });
         await settleNow(runtime, context, follow.input, requestId!); // (settled already: told now, without a sleep)
       },
-      // (Stage 6.1q) woken: what came for the message under `key`, into PiP's outbox as awaitAnswer's outcome
+      // (Stage 6.1q) woken: what came for the message under `key`, into PiP's outbox as outcomeOf tells it
       settle: async (follow, runtime, context) => settleNow(runtime, context, follow.input, (follow.state.checkpoint as { key: string }).key),
       moved: async (follow, runtime, context) => afterMove(runtime, context, follow.input, (follow.state.checkpoint as { key: string }).key),
       wait: async (follow, runtime, context) => {
         const { sessionId, submissionId } = follow.input;
         const signal = signalOf(runtime, context);
-        let out: Outcome, next: Held | undefined;
+        let out: Outcome;
         try {
           const conv = await deps.harness().conversation(Number(sessionId), context).catch(() => undefined);
           const m0: any = conv ? await metaOf(runtime, sessionId, context) : undefined;
           if (!conv || !m0?.createdAt || m0.deletedAt) out = { status: "gone" };
-          else if (submissionId !== undefined) [out, next] = split(await awaitAnswer(runtime, sessionId, submissionId, context));
+          else if (submissionId !== undefined) out = await onceOutcome(runtime, sessionId, { id: Number(submissionId) }, context);
           else {
             await conv.waitForIdle(context);
             // (Stage 4.9b, D247; after pi-pocket (MIT) 0.28.1 be7d9853) a run that failed with no answer of its own (a
@@ -729,34 +724,23 @@ export function createPip(deps: PipDeps) {
             out = failed !== undefined ? { status: "failed", why: failed } : { status: "finished", ...(words ? { answer: words } : {}) };
           }
           const m: any = await metaOf(runtime, sessionId, context);
-          if (!m?.createdAt || m.deletedAt) { out = { status: "gone" }; next = undefined; }
+          if (!m?.createdAt || m.deletedAt) out = { status: "gone" };
         } catch (e: any) {
           if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart
           out = { status: "failed", why: `could not follow it: ${whyUnanswered("error", String(e?.message ?? e))}` };
-          next = undefined;
         }
-        await place(runtime, context, follow.input, out, next);
+        await place(runtime, context, follow.input, out);
       },
-      // (Stage 5.3d) once the held message leaves the session's held list: the answer of the submission it went out as
-      // (held again: told again), or that the person withdrew it
+      // (Stage 5.3d) a held message followed before 6.1q; (Stage 10.4f, D494) the submission it went out as, read once
       follow: async (follow, runtime, context) => {
         const { sessionId } = follow.input;
-        const { key, request } = follow.state.checkpoint as Held;
-        const signal = signalOf(runtime, context);
-        let out: Outcome, next: Held | undefined;
+        const { request } = follow.state.checkpoint as Held;
+        let out: Outcome;
         try {
-          const sent = await followHeld(deps.harness(), runtime, deps.meta, sessionId, { key, request }, context);
-          if (sent === "gone") out = { status: "gone" };
-          else if (sent === "withdrawn") out = { status: "stopped", heldAs: "withdrawn" };
-          else [out, next] = split(await awaitAnswer(runtime, sessionId, String(sent), context));
-          const m: any = await metaOf(runtime, sessionId, context);
-          if (!m?.createdAt || m.deletedAt) { out = { status: "gone" }; next = undefined; }
-        } catch (e: any) {
-          if (signal?.aborted) throw e;
-          out = { status: "failed", why: `could not follow it: ${whyUnanswered("error", String(e?.message ?? e))}` };
-          next = undefined;
-        }
-        await place(runtime, context, follow.input, out, next);
+          out = await onceOutcome(runtime, sessionId, { requestId: String(request) }, context);
+          if (await goneNow(runtime, sessionId, context)) out = { status: "gone" };
+        } catch (e: any) { out = couldNot(e, runtime, context); }
+        await place(runtime, context, follow.input, out);
       },
     },
     // stopped with PiP (a background abort): the follow is done, nothing is reported

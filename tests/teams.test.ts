@@ -841,7 +841,7 @@ describe("(6.1p) the team reporter's wait", () => {
       const c4 = client(s4.base);
       expect((await c4.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
       const wait = (id: string, pick: (s: any) => any, ms = 20_000) => pollState(c4, id, pick, { ms });
-      const counts = async () => { const j = (await c4.get("/api/debug/tasks")).j; return { reporters: j.tasks["piayn.team-reporter"] ?? {}, waits: j.waits }; };
+      const counts = async () => { const j = (await c4.get("/api/debug/tasks")).j; return { reporters: j.tasks["piayn.team-reporter"] ?? {}, old: j.oldPhases }; };
       const g = gate(join(h4, "workspace"), "member-work");
       const lead = await newSession(c4);
       const call4 = async (args: unknown) => { const n = (await stateOf(c4, lead)).items.length; await send(c4, lead, toolMsg(args)); return wait(lead, (s) => !s.busy && s.items.length > n && s); };
@@ -852,7 +852,7 @@ describe("(6.1p) the team reporter's wait", () => {
       await wait(m, (s) => s.busy && tools(s).at(-1)?.status === "running");
       await call4({ action: "send", to: "sleepy", message: "after your command" });
       await wait(m, (s) => (s.items ?? []).some((x: any) => x.queued));
-      const want = JSON.stringify({ reporters: { sleeping: 1 }, waits: { watches: 0, submissionWaits: 0, polls: 0 } });
+      const want = JSON.stringify({ reporters: { sleeping: 1 }, old: {} });
       expect(await poll("the reporter asleep", counts, { ok: (v) => JSON.stringify(v) === want })).toEqual(JSON.parse(want));
       g.open();
       const done = await wait(lead, (s) => !s.busy && notes(s).length === 2 && s, 30_000);

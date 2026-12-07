@@ -114,7 +114,7 @@ import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { registerSshRoutes } from "./features/ssh.ts";
 import { registerStallWatch } from "./features/stall-watch.ts";
 import { stateTable } from "./features/state.ts";
-import { registerStranded } from "./features/stranded.ts";
+import { logOldPhases, registerStranded } from "./features/stranded.ts";
 import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
@@ -629,6 +629,7 @@ export async function serve(opts: ServeOptions) {
   // its first request (the attach starts no server and loads no SDK; with the switch off the extension is empty)
   // The sidebar's row status (Stage 2.5c, src/activity.ts): one observer of the task graph for every session.
   agent.activity.follow(await taskGraphState(agent.harness, context), (task) => agent.harness.getTask(task as any, context).then((r: any) => r?.startedAt)); // (Stage 10.0e: a resumed run's start)
+  await logOldPhases(agent, log); // the reporters still in a phase from before 6.1m–6.1q, counted before the runs go on (Stage 10.4f, D494)
   const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
 
   const serveStatic = loadStatic(paths.public, { log, web: web.bundle, webOlder: web.older });

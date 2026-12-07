@@ -628,7 +628,7 @@ describe("(6.1n) the reporter's wait", () => {
     try {
       const c3 = client(s3.base);
       const wait = (id: string, pick: (s: any) => any, ms = 20_000) => pollState(c3, id, pick, { ms });
-      const counts = async () => { const j = (await c3.get("/api/debug/tasks")).j; return { reporters: j.tasks["piayn.subagent-reporter"] ?? {}, waits: j.waits }; };
+      const counts = async () => { const j = (await c3.get("/api/debug/tasks")).j; return { reporters: j.tasks["piayn.subagent-reporter"] ?? {}, old: j.oldPhases }; };
       const g = gate(join(h3, "workspace"), "strand");
       const parent = await newSession(c3);
       const step = async (args: unknown) => { const n = (await stateOf(c3, parent)).items.length; await send(c3, parent, toolMsg(args)); await wait(parent, (s) => !s.busy && s.items.length > n); };
@@ -640,7 +640,7 @@ describe("(6.1n) the reporter's wait", () => {
       await step({ action: "message", name: "strander", message: "after the failure", followUp: true });
       await wait(kid, (s) => (s.items ?? []).filter((i: any) => i.queued).length === 2);
       // three messages followed, none of them holding anything open
-      const want = JSON.stringify({ reporters: { sleeping: 3 }, waits: { watches: 0, submissionWaits: 0, polls: 0 } });
+      const want = JSON.stringify({ reporters: { sleeping: 3 }, old: {} });
       expect(await poll("the reporters asleep", counts, { ok: (v) => JSON.stringify(v) === want })).toEqual(JSON.parse(want));
       g.open();
       const st = await wait(parent, (s) => !s.busy && reports(s).flatMap((r: any) => r.reports).length >= 3 && s, 30_000);

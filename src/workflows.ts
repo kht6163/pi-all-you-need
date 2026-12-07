@@ -28,13 +28,12 @@
  */
 import { defineDoc, defineTask, LiveDoc, SubmissionSettled } from "@earendil-works/pi-durable";
 import { onDocValue } from "./durable-views.ts";
-import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, signalOf, sleepFor, submissionOf, terminal, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
+import { BACKGROUND, HeldSent, MessageGone, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { createLinkedSession } from "./linked-session.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { errLine, maskAll, maskClip, maskExec } from "./mask.ts";
 import { pathsOf } from "./path-flavor.ts";
 import type { ProjectBackend } from "./backend.ts";
-import type { HeldItem } from "./held.ts";
 import type { ChildRecord, PendingReport, SubagentsState } from "./subagents.ts";
 import { WORKFLOW_GUIDE, WORKFLOW_GUIDE_VERSION } from "./workflow-guide.ts";
 import { compileWorkflow, diffFingerprints, downstream, globCovers, graphErrorsText, writesOverlap, type WorkflowDef, type WorkflowNodeInput } from "./workflow-graph.ts";
@@ -328,7 +327,7 @@ export function runHead(rid: string, run: WorkflowRun): string {
   return `${rid}${run.name ? ` "${oneLine(run.name, 80)}"` : ""}: ${run.status}${run.pauseWhy ? ` (${run.pauseWhy})` : ""}, wave ${currentWave(run)}/${run.waves}, ${c.completed}/${c.total} completed${parts.length ? `, ${parts.join(", ")}` : ""}`;
 }
 
-/** What a node task reports: as the subagents' reporter's outcomes (src/subagents.ts outcomeOf). */
+/** What a node task reports: as the subagents' reporter's outcomes (src/subagents.ts reportOf). */
 export type NodeOutcome = { status: "answered" | "failed" | "stopped"; why?: string; answer?: string; answerId?: number; modelFailed?: boolean };
 
 export type WorkflowDeps = {
@@ -352,12 +351,8 @@ export type WorkflowDeps = {
   stop: (id: string) => Promise<void>;
   /** src/subagents.ts SubagentDeps.send (`how.notify`, Stage 6.1o: the node task that follows it). */
   send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { notify?: Notify }) => Promise<string | undefined>;
-  /** How a submission of a child ended (src/subagents.ts outcomeOf). */
-  outcomeOf: (runtime: any, context: any, sessionId: string, subId: number) => Promise<NodeOutcome | { held: HeldItem }>;
-  /** (Stage 6.1o) The outcome of a settled message (src/subagents.ts reportOf: outcomeOf's mapping). */
+  /** (Stage 6.1o) The outcome of a settled message (src/subagents.ts reportOf). */
   reportOf: (context: any, sessionId: string, s: Settled) => Promise<NodeOutcome>;
-  /** Waits while a held message is in child `sid`'s held list (src/subagents.ts whileHeld). */
-  whileHeld: (runtime: any, sid: number, key: string, context: any) => Promise<void>;
   /** A delivery's error as an outcome (src/subagents.ts errorReport). */
   errorOutcome: (e: any, signal: AbortSignal | undefined) => NodeOutcome;
   /** Puts reports in the parent's outbox inside a commit (src/subagents.ts putReports). */
@@ -383,7 +378,8 @@ type NodeInput = { run: string; node: string; attempt: number; sessionId: string
 // id and the task sleeps on it (src/durable-wait.ts sleepFor; no invocation while the node works). "settle" reads what
 // woke it; a person's Stop held the brief: the node is held and the task sleeps on the held brief's request id in "held",
 // where the person's Send (HeldSent) makes the node run again; an Interrupt moved it: "moved" once the interrupt task
-// ended. "deliver" and "follow" stay with their old waits for a task made before (same name, version, phases).
+// ended. "deliver" and "follow" stay for a task made before (same name, version, phases); (Stage 10.4f, D494) they read
+// the brief once instead of waiting (src/durable-wait.ts settledOnce).
 type NodeCheckpoint = { phase: "deliver" } | { phase: "follow"; key: string; request: string } | { phase: "send" } | { phase: "settle"; key: string } | { phase: "moved"; key: string } | { phase: "held"; key: string };
 
 export function createWorkflows(deps: WorkflowDeps) {
@@ -478,18 +474,8 @@ export function createWorkflows(deps: WorkflowDeps) {
     doc.tick++;
     return undefined;
   }, context);
-  /** An outcome recorded (a terminal end of the task), or the node held: the follow phase next. */
-  const settle = async (runtime: any, context: any, input: NodeInput, o: NodeOutcome | { held: HeldItem }, place: Place | undefined) => {
-    if ("held" in o) {
-      await runtime.commit(async (tx: any) => {
-        const doc: WorkflowsState = await tx.doc(WorkflowDoc, runtime.conversationId);
-        const n = own(own(doc.runs, input.run)?.nodes, input.node);
-        if (n && n.attempt === input.attempt && n.sessionId === input.sessionId && n.state === "running") { n.state = "held"; doc.tick++; }
-        return { status: "running", checkpoint: { phase: "follow", key: String(o.held.key), request: String(o.held.requestId) } };
-      }, context);
-      changed(runtime.conversationId);
-      return;
-    }
+  /** An outcome recorded (a terminal end of the task). */
+  const settle = async (runtime: any, context: any, input: NodeInput, o: NodeOutcome, place: Place | undefined) => {
     let out: NodeOutcome = o;
     // (Stage 5.2i) a node whose session was deleted failed (its work is gone with it)
     const m: any = await runtime.snapshot(deps.meta, Number(input.sessionId), context).catch(() => undefined);
@@ -549,6 +535,15 @@ export function createWorkflows(deps: WorkflowDeps) {
     if (sub === undefined) return settle(runtime, context, input, { status: "stopped" }, await placeOf(runtime.conversationId, context));
     await woke(runtime, context, input, key, settleOn); // (settled already: recorded now, without a sleep)
   };
+  /** (Stage 10.4f, D494) An old phase's end: the message under `requestId`, read once (not settled: UPDATED). */
+  const settleOnce = async (runtime: any, context: any, input: NodeInput, requestId: string) => {
+    let o: NodeOutcome;
+    try {
+      const s = await settledOnce(deps.harness(), runtime, input.sessionId, { requestId }, context);
+      o = s ? await deps.reportOf(context, input.sessionId, s) : { status: "failed", why: UPDATED };
+    } catch (e: any) { o = deps.errorOutcome(e, signalOf(runtime, context)); }
+    await settle(runtime, context, input, o, await placeOf(runtime.conversationId, context));
+  };
   const NodeTask = defineTask<NodeInput, NodeCheckpoint, null>({
     name: "piayn.workflow-node",
     version: 1,
@@ -583,37 +578,10 @@ export function createWorkflows(deps: WorkflowDeps) {
         return woke(runtime, context, input, key, heldOn);
       },
       moved: async (task, runtime, context) => afterMove(runtime, context, task.input, (task.state.checkpoint as { key: string }).key),
-      deliver: async (task, runtime, context) => {
-        const input = task.input;
-        const signal = signalOf(runtime, context);
-        const place = await placeOf(runtime.conversationId, context);
-        if (!(await depsThere(runtime, context, input, place))) return;
-        let o: NodeOutcome | { held: HeldItem };
-        try {
-          const subId = await deps.send(input.sessionId, input.text, input.requestId, signal, { kind: deps.messageKind, data: { fromId: String(runtime.conversationId) } });
-          o = subId === undefined ? { status: "stopped", why: "its session was deleted" } : await deps.outcomeOf(runtime, context, input.sessionId, Number(subId));
-        } catch (e: any) { o = deps.errorOutcome(e, signal); }
-        await settle(runtime, context, input, o, place);
-      },
-      // a person's Stop held the brief in the node's session: it waits there until they send or withdraw it
-      follow: async (task, runtime, context) => {
-        const input = task.input;
-        const { key, request } = task.state.checkpoint as { key: string; request: string };
-        const signal = signalOf(runtime, context);
-        let o: NodeOutcome | { held: HeldItem };
-        try {
-          await deps.whileHeld(runtime, Number(input.sessionId), String(key), context);
-          const m: any = await runtime.snapshot(deps.meta, Number(input.sessionId), context).catch(() => undefined);
-          if (!m?.createdAt || m.deletedAt) o = { status: "stopped", why: "its session was deleted" };
-          else {
-            const c: any = await deps.harness().conversation(Number(input.sessionId), context).catch(() => undefined);
-            const sent: any = c ? await c.commit((tx: any) => tx.submissionByRequest(c.id, String(request)), context).catch(() => undefined) : undefined;
-            if (sent === undefined) o = { status: "stopped", why: "the user withdrew its brief" };
-            else { await resumed(runtime, context, input); changed(runtime.conversationId); o = await deps.outcomeOf(runtime, context, input.sessionId, Number(sent.id)); }
-          }
-        } catch (e: any) { o = deps.errorOutcome(e, signal); }
-        await settle(runtime, context, input, o, await placeOf(runtime.conversationId, context));
-      },
+      // (Stage 10.4f, D494) a node task made before 6.1o: its brief (sent by then), read once
+      deliver: async (task, runtime, context) => settleOnce(runtime, context, task.input, task.input.requestId),
+      // (Stage 10.4f, D494) a brief a person's Stop held, followed before 6.1o: the submission it went out as, read once
+      follow: async (task, runtime, context) => settleOnce(runtime, context, task.input, String((task.state.checkpoint as { request: string }).request)),
     },
     abort: (_t, runtime, context) => runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
   });

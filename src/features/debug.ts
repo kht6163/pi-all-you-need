@@ -1,7 +1,7 @@
 /**
  * Test and smoke counters, only under PIAYN_STUB: GET /api/debug/tasks (Stage 6.1m, D343: the live durable tasks by
- * kind and state, and what src/durable-wait.ts's waits hold open: how many reporters hold an invocation and watches
- * while they wait), GET /api/debug/streams (open SSE streams and session hubs: leak checks
+ * kind and state, and `oldPhases` (Stage 10.4f, D494): the live reporters still in a phase made before 6.1m–6.1q,
+ * src/durable-wait.ts oldPhases), GET /api/debug/streams (open SSE streams and session hubs: leak checks
  * in tests/unit-sessions.test.ts, tests/extensions.test.ts, scripts/qa.sh; with ?work=1 also each open hub's work, Stage
  * 5.3g: the states it made and the JSON it made of them, tests/hub-push.test.ts). (GET /api/debug/sandboxes, the sandbox
  * pools and helpers, went with the sandbox: Stage 6.4e, D351.) Moved out of src/server.ts fetch() in Stage 3.4e,
@@ -11,7 +11,7 @@
  * only read inside the handlers.
  */
 import { context, type Agent } from "../agent.ts";
-import { waitStats } from "../durable-wait.ts";
+import { oldPhases } from "../durable-wait.ts";
 import type { Json, RouteFn } from "./route.ts";
 
 export type DebugRouteDeps = {
@@ -35,10 +35,11 @@ export function registerDebugRoutes({ route, json, stub, streamCount, hubStats, 
   route("/api/debug/tasks", {}, async ({ req }) => {
     if (!stub || req.method !== "GET") return json(404, { error: "not found" });
     const tasks: Record<string, Record<string, number>> = {};
-    for (const t of (await agent.harness.inspect(context)).tasks as any[]) {
+    const all = (await agent.harness.inspect(context)).tasks as any[];
+    for (const t of all) {
       const by = (tasks[String(t.record?.kind)] ??= {});
       by[String(t.state?.kind)] = (by[String(t.state?.kind)] ?? 0) + 1;
     }
-    return json(200, { tasks, waits: waitStats() });
+    return json(200, { tasks, oldPhases: oldPhases(all) });
   });
 }
