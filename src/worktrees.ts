@@ -404,9 +404,10 @@ async function copyIgnoredFiles(runner: WtBackend, from: string, into: string, p
  * (`more`: some left out). Local git only (no network), no file's contents read. Not yet the last filter: whether the
  * new worktree's base ignores them too (ignoredIn) can only be asked of the worktree once it is there.
  */
-async function copyCandidates(runner: WtBackend, from: string, plan: WorktreeCopyPlan): Promise<{ files: string[]; more: boolean } | { failed: string }> {
+async function copyCandidates(runner: WtBackend, from: string, plan: WorktreeCopyPlan, signal?: AbortSignal): Promise<{ files: string[]; more: boolean } | { failed: string }> {
   const failed = (why: string) => ({ failed: why });
-  const opts = { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES };
+  // (Stage 10.4v) a preview's signal ends its git (a local run's and an SSH host's alike)
+  const opts = { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES, ...(signal ? { signal } : {}) };
   const P = runner.path ?? POSIX_PATHS;
   let listed: { list: string[]; cut: boolean }, fromStandard = false;
   if (plan.use === "custom" && !plan.patterns.length) return { files: [], more: false };
@@ -431,6 +432,7 @@ async function copyCandidates(runner: WtBackend, from: string, plan: WorktreeCop
     // the ones the standard rules ignore too (literal pathspecs: git()'s own; SR3 O4: in pieces, never past ARG_MAX)
     const ok = new Set<string>();
     for (const chunk of argChunks(files)) {
+      if (signal?.aborted) return failed("list_failed");
       const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...chunk], opts);
       if (r.code !== 0) return failed("list_failed");
       for (const p of zList(r).list) ok.add(p);
@@ -448,12 +450,15 @@ export const COPY_PREVIEW_FILES = 20;
  * each file's size by the backend's fileInfo (an lstat: never its contents; a link or a folder is not a file the copy
  * takes, it is left out), at most COPY_PREVIEW_MS in all — else undefined (no preview), as when git or the backend
  * cannot tell. `over`: past MAX_COPIED_BYTES (the copy stops there). The last filter (the base's own ignores) is not in it.
+ * (Stage 10.4v, SR4 S5) Past its time the work is ended, not left running: its git killed (the run's signal), no
+ * more sizes asked. GET /worktree asks through copyPreviews (overlapping asks shared, an answer kept a while).
  */
 export async function previewCopy(runner: WtBackend, root: string, plan: WorktreeCopyPlan, ms = COPY_PREVIEW_MS): Promise<CopyPreview | undefined> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms); });
+  const stop = new AbortController();
+  const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => { stop.abort(); resolve(undefined); }, ms); });
   const work = (async (): Promise<CopyPreview | undefined> => {
-    const c = await copyCandidates(runner, root, plan).catch(() => ({ failed: "list_failed" }));
+    const c = await copyCandidates(runner, root, plan, stop.signal).catch(() => ({ failed: "list_failed" }));
     if ("failed" in c) return undefined;
     if (c.files.length && !runner.fs) return undefined;
     // (the copy takes COPY_LIST_MAX - 1 at most: copyInto's maxFiles)
@@ -462,7 +467,7 @@ export async function previewCopy(runner: WtBackend, root: string, plan: Worktre
     const sizes = new Array<number>(c.files.length).fill(-1);
     let next = 0;
     const one = async () => {
-      for (let i = next++; i < c.files.length; i = next++) {
+      for (let i = next++; i < c.files.length && !stop.signal.aborted; i = next++) {
         const r: any = await runner.fs!.call("fileInfo", [P.join(root, c.files[i]!)]).catch(() => undefined);
         if (r?.ok === true && r.value?.kind === "file" && Number.isFinite(Number(r.value.size))) sizes[i] = Number(r.value.size);
       }
@@ -475,6 +480,31 @@ export async function previewCopy(runner: WtBackend, root: string, plan: Worktre
   try { return await Promise.race([work, late]); } finally { clearTimeout(timer); }
 }
 export const COPY_PREVIEW_MS = Number(process.env.PIAYN_COPY_PREVIEW_MS) > 0 ? Number(process.env.PIAYN_COPY_PREVIEW_MS) : 5_000;
+/** (Stage 10.4v) How long a finished copy preview answers again GETs for the same project and rule. */
+export const COPY_PREVIEW_KEEP_MS = 10_000;
+/** (Stage 10.4v) Previews kept at most (the oldest dropped first). */
+const COPY_PREVIEWS_KEPT = 64;
+/**
+ * (Stage 10.4v, SR4 S5) GET /worktree's copy previews (one per server): asks for the same `key` (the project), root
+ * and rule while one is running share it, and its answer (none too, when it ran out of time) is kept `keepMs` from
+ * its end — a sheet's re-renders and a second tab no longer walk the whole tree each.
+ */
+export function copyPreviews(o: { ms?: number; keepMs?: number; now?: () => number } = {}) {
+  const keepMs = o.keepMs ?? COPY_PREVIEW_KEEP_MS, now = o.now ?? Date.now;
+  const kept = new Map<string, { p: Promise<CopyPreview | undefined>; endedAt?: number }>();
+  return (key: string, runner: WtBackend, root: string, plan: WorktreeCopyPlan): Promise<CopyPreview | undefined> => {
+    const t = now();
+    for (const [k, e] of kept) if (e.endedAt !== undefined && t - e.endedAt >= keepMs) kept.delete(k);
+    const k = JSON.stringify([key, root, plan.use, plan.patterns]);
+    const had = kept.get(k);
+    if (had) return had.p;
+    if (kept.size >= COPY_PREVIEWS_KEPT) kept.delete(kept.keys().next().value!);
+    const e: { p: Promise<CopyPreview | undefined>; endedAt?: number } = { p: previewCopy(runner, root, plan, o.ms).catch(() => undefined) };
+    void e.p.then(() => { e.endedAt = now(); });
+    kept.set(k, e);
+    return e.p;
+  };
+}
 
 /** (Stage 10.3s, SR3 S1) A .worktreeinclude's patterns (src/git-safe.ts includeLines): a regular file of at most 64 KB, else undefined. */
 async function includeOf(runner: WtBackend, at: string): Promise<string[] | undefined> {
