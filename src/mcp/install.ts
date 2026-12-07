@@ -29,10 +29,11 @@
  *   close runs (config.ts runtimesNow), never pinned (10.5r's docker file pin is gone).
  * - mcp/pkgs/<id>/install.json (the pin's only record, outside the hash, written by the job only) is keyed on
  *   (install.seq, specHash): specHash covers the install's fields only (kind, package, version, bin, with, python,
- *   image, tag, digest, the opt-in of the kind, the runtimes' realpaths), so an env or argument edit needs a new
- *   approval but no new install. Its files (the entry, the lock, the package's package.json) carry a realpath, a file
+ *   image, tag, digest, the opt-in of the kind; (Stage 10.5v, D522) no runtime's realpath, though a record an older piayn
+ *   keyed with them still reads, specKeyed), so an env or argument edit needs a new approval but no new install, and an
+ *   update of node, npm, uv or docker needs neither. Its files (the entry, the lock, the package's package.json) carry a realpath, a file
  *   identity and a sha256: another sha256 is pin_changed (packagePin); [Reinstall] (seq + 1, a new approval) clears it.
- * - A start (src/mcp/stdio.ts) runs what the record says (packageLaunch): npm `[node, entry, ...args]` (a JS entry) or
+ * - A start (src/mcp/stdio.ts) runs what the record says (packageLaunch; node and docker as found now): npm `[node, entry, ...args]` (a JS entry) or
  *   `[entry, ...args]`, pypi `[<folder>/bin/<cmd>, ...args]` — no npx shim, no uvx, so nothing reads a cwd config at
  *   start — and docker `docker run <flags without -t> -i --rm --pull=never --name piayn-mcp-<homeTag>-<id>-<nonce8>
  *   --label piayn.mcp=<homeTag> <repo@sha256:...> ...args` (the container is removed at close, dockerRm).
@@ -82,7 +83,10 @@ export { containerName, containerNameRe };
 
 // ---- the pin's key
 
-/** The runtimes a kind installs and runs with (their realpaths are in stdio.resolved, hashed and approved). */
+/**
+ * The runtimes a kind installs and runs with (stdio.resolved: (Stage 10.5v, D522) as found now — runtimesNow — never
+ * hashed or approved; only specHash's older form, specKeyed, reads them).
+ */
 export function runtimesOf(s: McpServer): [McpRuntimeName, string | undefined][] {
   const st = s.stdio!;
   switch (st.launch.kind) {
@@ -93,8 +97,9 @@ export function runtimesOf(s: McpServer): [McpRuntimeName, string | undefined][]
   }
 }
 /**
- * The hash of what an install depends on (§3.7): the package spec, the kind's opt-in and the runtimes' realpaths. Not
- * the args, the env, the cwd or the other opt-ins: changing those needs a new approval, not a new install.
+ * The hash of what an install depends on (§3.7): the package spec and the kind's opt-in (`older`: with the runtimes'
+ * realpaths, as piayn computed it before Stage 10.5v — a record keyed so still reads). Not the args, the env, the cwd
+ * or the other opt-ins: changing those needs a new approval, not a new install.
  */
 export function specHash(s: McpServer, older = false): string {
   const st = s.stdio!, l = st.launch;

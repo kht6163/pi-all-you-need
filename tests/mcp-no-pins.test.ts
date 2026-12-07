@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applySecrets, approvalSpec, buildServer, canonicalJson, launchHash, McpRefused, sha256hex, type ValidateCtx } from "../src/mcp/config.ts";
+import { applySecrets, approvalSpec, buildServer, canonicalJson, launchHash, McpRefused, runtimeFound, sha256hex, type ValidateCtx } from "../src/mcp/config.ts";
 import { installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { McpStore } from "../src/mcp/store.ts";
@@ -145,6 +145,21 @@ describe("runtimes found at every start, never pinned", () => {
     expect(run().includes(`mcp/fake@${d}`)).toBe(true);
     await t.m.stop(x.id);
   }, 60_000);
+
+  test("(Stage 10.5x, SR5b S1) the approval dialog's note: the runtime a start finds now and where from — PIAYN_MCP_*, Settings > MCP's runtime, the PATH, none", () => {
+    const a = binDir("found-a"), other = binDir("found-b");
+    const o = (env: Record<string, string>, runtimes = {}) => ({ env: { PATH: `${a}:/usr/bin:/bin`, ...env }, runtimes, projectPaths: [] });
+    const dk = { kind: "docker", image: "mcp/fake", tag: "1", flags: [], args: [] } as const;
+    const npm = (version: string) => ({ kind: "npm", package: "p", version, args: [] }) as const;
+    const pypi = (version: string) => ({ kind: "pypi", package: "p", version, with: [], args: [] }) as const;
+    expect(runtimeFound(dk as any, o({}))).toEqual({ name: "docker", path: realpathSync(join(a, "docker")), source: "path" });
+    expect(runtimeFound(dk as any, o({}, { docker: join(other, "docker") }))).toEqual({ name: "docker", path: realpathSync(join(other, "docker")), source: "doc" });
+    expect(runtimeFound(dk as any, o({ PIAYN_MCP_DOCKER: fakeBin("docker") }, { docker: join(a, "docker") }))).toEqual({ name: "docker", path: realpathSync(fakeBin("docker")), source: "env" });
+    expect(runtimeFound(dk as any, o({ PATH: "/nonexistent" }))).toEqual({ name: "docker", path: null, source: null });
+    expect([runtimeFound(npm("1.2.3") as any, o({}))?.name, runtimeFound(npm("") as any, o({})), runtimeFound(pypi("1.0") as any, o({}))?.name, runtimeFound(pypi("") as any, o({ PIAYN_MCP_UVX: fakeBin("uvx") }))])
+      .toEqual(["node", { name: "npx", path: realpathSync(join(a, "npx")), source: "path" }, "uv", { name: "uvx", path: realpathSync(fakeBin("uvx")), source: "env" }]);
+    expect(runtimeFound({ kind: "command", command: "/bin/true", args: [] } as any, o({}))).toBeNull();
+  });
 
   test("a command server's own file stays pinned: other bytes are pin_changed", async () => {
     const t = rig("command", binDir("cmd-bin"));

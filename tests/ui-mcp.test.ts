@@ -493,6 +493,21 @@ describe("lib.d/mcp.js: pure helpers", () => {
       expect([UI.mcpInstallLine(loose("")), UI.mcpInstallLine(loose("^1")).text]).toEqual([{ text: "newest at every start", latest: null, update: false }, "the newest matching ^1 at every start"]);
       const ap = (version: string) => UI.mcpApprovalBody({ transport: "stdio", scope: "global", stdio: { launch: { kind: "pypi", package: "mcp-atlassian", version, with: [], args: [] } } }, {}, "0".repeat(64)).map((r: string[]) => r[1]);
       expect([ap("").includes(I18N.t("mcp.approve.unpinned")), ap("").includes("newest at every start"), ap("1.2.0").includes(I18N.t("mcp.approve.unpinned"))]).toEqual([true, true, false]);
+      // (Stage 10.5x, SR5b S1) the runtime as a start finds it now and where from (notes.runtime; never in the spec): the
+      // settings' runtime, the PATH's (found again at every start), an environment variable's, none; without the note
+      // (an older server, an SSH host's server) the PATH line as before
+      const dk = (notes: any) => UI.mcpApprovalBody({ transport: "stdio", scope: "global", stdio: { launch: { kind: "docker", image: "mcp/fake", tag: "1", flags: [], args: [] }, resolved: {} } }, notes, "0".repeat(64)).map((r: string[]) => r[1]);
+      const row = (notes: any) => dk(notes)[dk(notes).indexOf("Path (docker)") + 1];
+      expect([
+        row({ runtime: { name: "docker", path: "/opt/docker/bin/docker", source: "doc" } }),
+        row({ runtime: { name: "docker", path: "/usr/bin/docker", source: "path" } }),
+        row({ runtime: { name: "docker", path: "/x/docker", source: "env" } }),
+        row({ runtime: { name: "docker", path: null, source: null } }),
+        row({}),
+      ]).toEqual([
+        "the runtime in Settings: /opt/docker/bin/docker", "on the PATH: /usr/bin/docker (found again at every start)",
+        "the path in an environment variable: /x/docker", "not found now (looked for again at every start)", "found on the PATH (at every start)",
+      ]);
     });
   });
 });

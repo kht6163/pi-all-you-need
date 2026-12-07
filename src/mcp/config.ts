@@ -213,6 +213,23 @@ export function resolveRunner(name: "npx" | "uvx", o: { env: Record<string, stri
   return found && isAbsolute(found) && executable(found) ? realOr(found) : undefined;
 }
 /**
+ * (Stage 10.5x, SR5b S1) The runtime the approval dialog names for a server of this computer (docker; node for an
+ * exact npm version, npx without one; uv, or uvx without an exact version) as a start finds it now, and where from:
+ * PIAYN_MCP_<NAME> ("env"), Settings > MCP's runtime ("doc"), the PATH ("path"); path null when none is found. Only
+ * for the dialog's notes (never the hash: D522 found again at every start). A command server, or none: null.
+ */
+export function runtimeFound(launch: LaunchSpec, o: { env: Record<string, string | undefined>; runtimes?: McpDoc["runtimes"]; projectPaths: readonly string[] }): { name: string; path: string | null; source: McpRuntimeView["source"] | null } | null {
+  if (launch.kind === "command") return null;
+  if ((launch.kind === "npm" || launch.kind === "pypi") && !packagePinned(launch)) {
+    const name = launch.kind === "npm" ? "npx" : "uvx";
+    const path = resolveRunner(name, o) ?? null;
+    return { name, path, source: path ? (o.env[`PIAYN_MCP_${name.toUpperCase()}`] !== undefined ? "env" : "path") : null };
+  }
+  const name: McpRuntimeName = launch.kind === "npm" ? "node" : launch.kind === "pypi" ? "uv" : "docker";
+  const v = resolveRuntime(name, o);
+  return { name, path: v?.path ?? null, source: v?.source ?? null };
+}
+/**
  * stdio.resolved for a launch: the realpaths the server would run. (Stage 10.5v, D522) Only a command server's are in the
  * approval's hash (its own file, pinned); an npm, PyPI or docker server's runtimes are found again at every start, install,
  * close and reap (runtimesNow) — what a save records of them is what the dialog's PATH lookup found then, nothing more.

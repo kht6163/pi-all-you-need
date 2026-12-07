@@ -9,7 +9,7 @@
  * (the host's ops come in `mh`).
  */
 import { McpRefused, refuse } from "./config.ts";
-import { pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, sshRefusal, windowsResolved, type RemotePinned } from "./remote-env.ts";
+import { isNotOnHost, notOnHost, pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, sshRefusal, windowsResolved, type RemotePinned } from "./remote-env.ts";
 import type { LaunchSpec, McpServer, ResolvedPaths } from "./types.ts";
 
 /** The host's ops this needs (src/ssh/remote.ts McpHost's). */
@@ -22,7 +22,7 @@ export type RuntimeHost = {
 /**
  * A launch's realpaths on the host from its `which` answers (`names`: remoteRuntimeNames'): the command's, npx and node,
  * uvx (and uv when found), docker (remoteDockerResolved); a Windows host's by windowsResolved. Not found: 400
- * mcp_bad_command (a route's message).
+ * mcp_bad_command (a route's message; notOnHost, so a start says mcp_runtime_missing).
  */
 export async function resolvedOnHost(l: LaunchSpec, names: readonly string[], found: Readonly<Record<string, string | null>>, win: boolean, which: (names: string[]) => Promise<Record<string, string | null>>): Promise<ResolvedPaths> {
   if (win) return windowsResolved(l, found, which);
@@ -32,17 +32,19 @@ export async function resolvedOnHost(l: LaunchSpec, names: readonly string[], fo
     return { command: c };
   }
   if (l.kind === "npm") {
-    if (!found.npx || !found.node) throw refuse("mcp_bad_command", "npx and node are not both on the SSH host's PATH");
+    if (!found.npx || !found.node) throw notOnHost("npx and node are not both on the SSH host's PATH");
     return { npx: found.npx, node: found.node };
   }
   if (l.kind === "docker") return remoteDockerResolved(names, found);
-  if (!found.uvx) throw refuse("mcp_bad_command", "uvx is not on the SSH host's PATH");
+  if (!found.uvx) throw notOnHost("uvx is not on the SSH host's PATH");
   return { uvx: found.uvx, ...(found.uv ? { uv: found.uv } : {}) };
 }
 
 /**
  * An npm / PyPI / docker server of an SSH host with its runtimes as the host has them now (a command server as it is):
- * not found there is mcp_runtime_missing {runtime} (a start's or an install's, never a crash).
+ * not found there is mcp_runtime_missing {runtime} (a start's or an install's, never a crash). (Stage 10.5x, SR5b S2)
+ * Only a name the host's `which` did not find: one found that is not docker's own program, or on a Windows host not an
+ * .exe or .com, keeps its mcp_bad_command and its words (give docker's own path); a helper's failure keeps its code.
  */
 export async function runtimesOnHost(mh: RuntimeHost, s: McpServer): Promise<{ server: McpServer; win: boolean }> {
   const st = s.stdio!;
@@ -56,10 +58,9 @@ export async function runtimesOnHost(mh: RuntimeHost, s: McpServer): Promise<{ s
     const found = await mh.which(names);
     resolved = await resolvedOnHost(st.launch, names, found, win, (n) => mh.which(n));
   } catch (e) {
-    const r = sshRefusal(e, "command");
     // (gone from the host since the save: the runtime's own words)
-    if (r.code === "mcp_bad_command" || r.code === "mcp_spawn_failed") throw refuse("mcp_runtime_missing", `${runtimeName(st.launch)} is not on the SSH host any more`, { runtime: runtimeName(st.launch) });
-    throw r;
+    if (isNotOnHost(e)) throw refuse("mcp_runtime_missing", `${runtimeName(st.launch)} is not on the SSH host any more`, { runtime: runtimeName(st.launch) });
+    throw sshRefusal(e, runtimeName(st.launch));
   }
   return { server: { ...s, stdio: { ...st, resolved } }, win };
 }

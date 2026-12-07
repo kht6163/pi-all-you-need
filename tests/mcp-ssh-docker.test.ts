@@ -143,6 +143,22 @@ describe("a docker MCP server of an SSH host", () => {
     expect(calls().filter((x) => x.argv[0] === "rm").map((x) => x.argv[2]).filter((n) => n !== idOf(orphan) && !n!.startsWith(`piayn-mcp-${homeId}-${id}-`))).toEqual([]);
   }, 60_000);
 
+  test("(Stage 10.5x, SR5b O3) the next connection's sweep runs docker's own program only: another file at the recorded docker path is skipped, its leftovers stay till docker is back", async () => {
+    const orphan = containerName(homeId, id, "b".repeat(32));
+    box(orphan, { "piayn.mcp": homeId, "piayn.mcp.scope": scope });
+    const other = join(rbin, "not-it");
+    renameSync(docker, other);
+    symlinkSync("not-it", docker);
+    try {
+      const n = calls().length;
+      expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
+      await poll("the host not connected", async () => (await stateOf()) !== "ready", { ms: 10_000 });
+      expect((await c.post(`/api/ssh/hosts/${hostId}/test`, {})).status).toBe(200);
+      await poll("the sweep skipped", () => srv.log().includes("is not docker's own program now"), { ms: 15_000 });
+      expect([calls().slice(n).map((x) => x.argv[0]), has(orphan)]).toEqual([[], true]);
+    } finally { rmSync(docker, { force: true }); renameSync(other, docker); rmSync(join(boxes(), `${orphan}.json`), { force: true }); }
+  }, 60_000);
+
   test("its daemon down: the start and the install say so (mcp_docker_unavailable {reason: down}), never a crash; up again, it runs", async () => {
     writeFileSync(join(dock(), "fake-docker.down"), "");
     try {

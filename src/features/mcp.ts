@@ -39,8 +39,9 @@
 import { errLine, maskDeep } from "../mask.ts";
 import {
   applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused,
-  refuse, resolvedFor, resolveRuntime, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
+  refuse, resolvedFor, resolveRuntime, runtimeFound, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
 } from "../mcp/config.ts";
+import { dockerProgram } from "../mcp/docker-paths.ts";
 import { McpStore } from "../mcp/store.ts";
 import { installFile, mcpPaths, readInstall, warningsOf } from "../mcp/host.ts";
 import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidate } from "../mcp/import.ts";
@@ -147,6 +148,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
             // (Stage 10.5v, D522) that docker as it is now (an update since the approval: its file now), never a stale pin
             const got = (await mh.pin([was.path], { optional: true }))[0];
             if (!got) continue;
+            // (Stage 10.5x, SR5b O3) docker's own program, as a save requires (remoteDockerResolved): another file put at the
+            // recorded path since is not run
+            if (!dockerProgram(got.real, win)) { log(`mcp: SSH host ${hid}: ${was.path.slice(0, 200)} is not docker's own program now; its containers' sweep skipped`); continue; }
             const pin: DockerPin = { path: was.path, real: got.real, sha256: got.sha256, identity: got.identity };
             const r = await mh.containers({ docker: pin, env: remoteDockerEnv({ server: dockerOnly(pin.path), login: info.env, prep, nonce: newNonce(), win }), keep: [] }, { connected: true });
             if (!r) return undefined;
@@ -738,6 +742,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           return ok(200, { hash, spec: approvalSpec(s), notes: {
             projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null, warnings: warnings(s), needed: approvalNeeded(s),
             ...(s.remote ? { host: { name: hostOf(s.remote.hostId)?.name ?? null, dest: s.remote.dest } } : {}),
+            // (Stage 10.5x, SR5b S1) an npm, PyPI or docker server of this computer: the runtime a start would find now and
+            // where from (Settings > MCP's runtime, PIAYN_MCP_*, the PATH) — shown, never hashed (D522)
+            ...(!s.remote && s.stdio ? (() => {
+              const r = runtimeFound(s.stdio!.launch, { env, runtimes: store.doc().runtimes, projectPaths: [...projectMap().values()] });
+              return r ? { runtime: r } : {};
+            })() : {}),
           } });
         }
         if (m !== "POST") return json(405, { error: "method not allowed" });

@@ -495,7 +495,12 @@ export function mcpApprovalBody(spec: any, notes: any, hash: any) {
           const lk = isObj(v.launch) ? v.launch : {};
           const exact = (lk.kind === "npm" || lk.kind === "pypi") && mcpVersionExact(lk.kind, lk.version);
           const onPath = lk.kind === "docker" ? "docker" : lk.kind === "npm" ? (exact ? "node" : "npx") : lk.kind === "pypi" ? (exact ? "uv" : "uvx") : "";
-          if (!ks.length && onPath) kv(t("mcp.ap.resolved", { name: onPath }), t("mcp.ap.onPath"));
+          // (Stage 10.5x, SR5b S1) where a start of this computer finds it now (notes.runtime: Settings > MCP's runtime,
+          // PIAYN_MCP_*, the PATH), never hashed; an SSH host's server: its PATH there at every start
+          const rn = isObj(n.runtime) && n.runtime.name === onPath ? n.runtime : null;
+          const at = rn && typeof rn.path === "string" ? { path: rn.path } : null; // (kv shows it through mcpVisible)
+          if (!ks.length && onPath && rn) kv(t("mcp.ap.resolved", { name: onPath }), !at ? t("mcp.ap.pathNone") : rn.source === "doc" ? t("mcp.ap.fromSettings", at) : rn.source === "env" ? t("mcp.ap.fromEnv", at) : t("mcp.ap.fromPath", at), !!at);
+          else if (!ks.length && onPath) kv(t("mcp.ap.resolved", { name: onPath }), t("mcp.ap.onPath"));
           else if (!ks.length) kv(t("mcp.ap.resolvedNone"), t("mcp.ap.notFound"));
           for (const rk of ks) kv(t("mcp.ap.resolved", { name: rk }), leafText(x[rk]), true);
         } else if (sk === "env" && Array.isArray(x)) {

@@ -15,6 +15,7 @@ import { carryRemoteImage, pinnedOf, remoteDockerResolved, remoteLaunch, remoteM
 import { containerTail } from "../src/docker-names.ts";
 import { remoteDockerEnv, remoteImageOf } from "../src/mcp/remote-docker.ts";
 import { createRemoteTidy } from "../src/mcp/remote-tidy.ts";
+import { runtimesOnHost } from "../src/mcp/remote-runtimes.ts";
 import type { LaunchSpec, McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
@@ -37,6 +38,20 @@ const code = (f: () => unknown) => { try { f(); return "ok"; } catch (e) { retur
 const REF = `mcp/fake@sha256:${"d".repeat(64)}`;
 
 describe("the docker CLI on the host", () => {
+  test("(Stage 10.5x, SR5b S2) a start's lookup: a name not found is mcp_runtime_missing; one found that is not docker's own program, or on Windows not an .exe or .com, keeps its mcp_bad_command and words; a helper's failure keeps its code", async () => {
+    const host = (os: string, found: Record<string, string | null>, fail?: unknown) => ({
+      info: async () => ({ platform: { os }, env: { PATH: "/usr/bin" } }),
+      which: async (names: readonly string[]) => { if (fail) throw fail; return Object.fromEntries(names.map((n) => [n, found[n] ?? null])); },
+      pin: async () => [],
+    });
+    const start = async (h: ReturnType<typeof host>) => { try { await runtimesOnHost(h, server()); return "ok"; } catch (e) { return e instanceof McpRefused ? [e.code, e.params ?? null, e.message.includes("docker's own program") || e.message.includes(".exe or .com")] : `throw ${String(e)}`; } };
+    expect(await start(host("linux", {}))).toEqual(["mcp_runtime_missing", { runtime: "docker" }, false]);
+    expect(await start(host("linux", { docker: "/snap/bin/microk8s" }))).toEqual(["mcp_bad_command", null, true]);
+    expect(await start(host("windows", { docker: "C:\\tools\\docker.bat" }))).toEqual(["mcp_bad_command", null, true]);
+    expect(await start(host("linux", {}, Object.assign(new Error("x"), { code: "docker_failed" })))).toEqual(["mcp_spawn_failed", null, false]);
+    expect(await start(host("linux", { docker: "/usr/bin/docker" }))).toBe("ok");
+  });
+
   test("`docker` by the login PATH first, then where each OS puts it (Docker Desktop's link, Homebrew's, its own folder; Windows' Program Files .exe); the first found", () => {
     expect(remoteRuntimeNames(DK, { os: "linux", login: { HOME: "/home/u" } })).toEqual(["docker", "/usr/bin/docker", "/usr/local/bin/docker"]); // (never a snap's: snapd)
     expect(remoteRuntimeNames(DK, { os: "darwin", login: { HOME: "/Users/u" } })).toEqual(["docker", "/usr/local/bin/docker", "/opt/homebrew/bin/docker", "/Users/u/.docker/bin/docker", "/Applications/Docker.app/Contents/Resources/bin/docker"]);

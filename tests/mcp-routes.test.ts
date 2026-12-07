@@ -119,6 +119,12 @@ describe("auth off", () => {
     expect(JSON.stringify(g.j)).not.toContain(SECRET);
     const disk = diskServer(s.id);
     expect([g.j.hash, g.j.hash.slice(0, 12), g.j.notes]).toEqual([launchHash(disk), s.approval.hash12, { projectName: null, warnings: ["shared_global"], needed: true }]);
+    // (Stage 10.5x, SR5b S1) a docker server: the notes say where a start would find docker now (here NO_MCP's docker, a
+    // path that is not there: none) — the spec and its hash have no runtime
+    const dk = await create({ name: "dk-notes", scope: "global", transport: "stdio", stdio: { launch: { kind: "docker", image: "mcp/fake", tag: "1", flags: [], args: [] } } });
+    const dg = (await c.get(`/api/mcp/${dk.id}/approve`)).j;
+    expect([dg.notes.runtime, dg.spec.stdio.resolved, dg.hash]).toEqual([{ name: "docker", path: null, source: null }, {}, launchHash(diskServer(dk.id))]);
+    expect((await c.del(`/api/mcp/${dk.id}`)).status).toBe(200);
     expect(g.j.spec).toMatchObject({ transport: "stdio", scope: "global", install: { seq: 0 }, stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP] }, env: [{ name: "API_KEY", secret: true }], passEnv: ["LANG"], resolved: { command: disk.stdio.resolved.command } } });
     expect((await c.post(`/api/mcp/${s.id}/approve`, { hash: "0".repeat(64) })).j.code).toBe("mcp_approval_stale");
     expect((await c.post(`/api/mcp/${s.id}/approve`, { hash: "short" })).j.code).toBe("bad_mcp");

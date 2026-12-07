@@ -147,16 +147,26 @@ export function remoteDockerResolved(names: readonly string[], found: Readonly<R
   const ok = hits.find((p) => dockerProgram(p));
   if (ok) return { docker: ok };
   if (hits.length) throw notDocker(hits[0]!);
-  throw refuse("mcp_bad_command", "docker is not on the SSH host's PATH, nor where Docker puts it");
+  throw notOnHost("docker is not on the SSH host's PATH, nor where Docker puts it");
 }
+/**
+ * (Stage 10.5x, SR5b S2) A runtime the host's `which` did not find (its name is not on the PATH there): 400
+ * mcp_bad_command for a save, mcp_runtime_missing for a start or an install (src/mcp/remote-runtimes.ts
+ * runtimesOnHost). The lookup's other refusals — not docker's own program (notDocker), not an .exe or .com (a Windows
+ * host's notProgram) — keep their own code and words there too: the owner's fix is a path, not a reinstall.
+ */
+const NOT_ON_HOST = new WeakSet<object>();
+export const notOnHost = (message: string): McpRefused => { const e = refuse("mcp_bad_command", message); NOT_ON_HOST.add(e); return e; };
+export const isNotOnHost = (e: unknown): boolean => typeof e === "object" && e !== null && NOT_ON_HOST.has(e);
 
 /** (Stage 7.7e, D407) The image an install pinned on the host (install.json's `docker`). */
 export type RemoteImage = { seq: number; hostId: string; specHash: string; image: string; tag: string; digest: string; ref: string; at: number };
 /**
  * (Stage 7.7e, D407) The image a docker server of an SSH host runs: install.json's `docker` when it is for this server's
- * install as this computer's install record is (its install seq AND its specHash: the image, tag, digest and the docker
- * CLI's realpath — not the args or env: an approval of an edit of those keeps it), on its host, and pins a repo digest
- * (image@sha256:...). [Trust the current file] (seq + 1) carries it to the new seq explicitly (carryRemoteImage);
+ * install as this computer's install record is (its install seq AND its specHash: the image, tag and digest — (Stage
+ * 10.5v, D522) no docker CLI realpath, an older record keyed with it still reads (specKeyed); not the args or env: an
+ * approval of an edit of those keeps it), on its host, and pins a repo digest (image@sha256:...) — the reference a start
+ * runs, a tag image's too (Stage 10.5x, SR5b F1). [Trust the current file] (seq + 1) carries it to the new seq explicitly (carryRemoteImage);
  * [Reinstall] and an outside edit of the seq do not.
  */
 export function remoteImageOf(s: McpServer, rec: Record<string, any> | undefined): RemoteImage | undefined {
@@ -272,7 +282,7 @@ export async function windowsResolved(l: LaunchSpec, found: Readonly<Record<stri
   const nodeFor = async (beside: string | undefined) => {
     const got = await which([...(beside ? [beside] : []), "node"]);
     const node = (beside ? got[beside] : null) ?? got.node;
-    if (!node) throw refuse("mcp_bad_command", "node is not on the SSH host's PATH");
+    if (!node) throw notOnHost("node is not on the SSH host's PATH");
     if (!winProgram(node)) throw notProgram("node", node);
     return node;
   };
@@ -293,21 +303,21 @@ export async function windowsResolved(l: LaunchSpec, found: Readonly<Record<stri
     return { command: v.cli, node: v.node };
   }
   if (l.kind === "npm") {
-    if (!found.npx) throw refuse("mcp_bad_command", "npx and node are not both on the SSH host's PATH");
+    if (!found.npx) throw notOnHost("npx and node are not both on the SSH host's PATH");
     if (!winProgram(found.npx)) { const v = await viaNpx(found.npx, "npx"); return { npx: v.cli, node: v.node }; }
-    if (!found.node) throw refuse("mcp_bad_command", "npx and node are not both on the SSH host's PATH");
+    if (!found.node) throw notOnHost("npx and node are not both on the SSH host's PATH");
     if (!winProgram(found.node)) throw notProgram("node", found.node);
     return { npx: found.npx, node: found.node };
   }
   if (l.kind === "docker") {
     // (Stage 7.7e) the first name found (`docker` by the PATH, then Docker Desktop's folder): its docker.exe
     const d = Object.values(found).find((x): x is string => !!x);
-    if (!d) throw refuse("mcp_bad_command", "docker is not on the SSH host's PATH, nor where Docker puts it");
+    if (!d) throw notOnHost("docker is not on the SSH host's PATH, nor where Docker puts it");
     if (!winProgram(d)) throw notProgram("docker", d);
     if (!dockerProgram(d, true)) throw notDocker(d, true);
     return { docker: d };
   }
-  if (!found.uvx) throw refuse("mcp_bad_command", "uvx is not on the SSH host's PATH");
+  if (!found.uvx) throw notOnHost("uvx is not on the SSH host's PATH");
   if (!winProgram(found.uvx)) throw notProgram("uvx", found.uvx);
   return { uvx: found.uvx, ...(found.uv && winProgram(found.uv) ? { uv: found.uv } : {}) };
 }
