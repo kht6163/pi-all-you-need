@@ -91,6 +91,8 @@ export type ShellData = {
   /** Why it could not run (status "failed"), exec-masked. */
   error?: string;
   at: number;
+  /** (Stage 10.3b, D487) "setup": the project's worktree setup command, run when the session's worktree was made. */
+  origin?: "setup";
 };
 
 /**
@@ -118,7 +120,9 @@ export function shellMessage(d: ShellData, timeoutMs = SHELL_TIMEOUT_MS): string
     : d.status === "failed" ? `It could not run: ${d.error ?? "unknown error"}`
     : `Exit code ${d.code ?? "?"}.`;
   const parts = [
-    `[note] The user ran a shell command in the session's folder (typed as "!" in the composer; it took ${seconds(d.ms)}):`,
+    d.origin === "setup"
+      ? `[note] The project's worktree setup command ran in this session's new worktree before your first message (set in piayn's project settings; it took ${seconds(d.ms)}):`
+      : `[note] The user ran a shell command in the session's folder (typed as "!" in the composer; it took ${seconds(d.ms)}):`,
     fence(d.command, "sh"),
     how,
   ];

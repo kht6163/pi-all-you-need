@@ -77,7 +77,7 @@ describe("a new worktree's base (Stage 10.3a, D485)", () => {
     expect(sha(P, "refs/remotes/origin/main")).not.toBe(sha(P, "main"));
   }, 60_000);
 
-  test("refused before any session exists: not_worktree, bad_base, fetch_needs_remote, carry_needs_head, no_such_base, unsupported_option", async () => {
+  test("refused before any session exists: not_worktree, bad_base, fetch_needs_remote, carry_needs_head, no_such_base, bad_copy, bad_setup", async () => {
     const before = await count();
     const cases: [Record<string, unknown>, number, string, unknown][] = [
       [{ worktree: false, base: "default" }, 400, "bad_worktree", { reason: "not_worktree" }],
@@ -94,7 +94,7 @@ describe("a new worktree's base (Stage 10.3a, D485)", () => {
       [{ worktree: true, base: { ref: "refs/remotes/origin/nope" } }, 400, "worktree_unavailable", { reason: "no_such_base" }],
       [{ worktree: true, copy: "yes" }, 400, "bad_worktree", { reason: "bad_copy" }],
       [{ worktree: false, copy: true }, 400, "bad_worktree", { reason: "not_worktree" }],
-      [{ worktree: true, setup: false }, 400, "unsupported_option", { option: "setup" }],
+      [{ worktree: true, setup: "bun install" }, 400, "bad_worktree", { reason: "bad_setup" }],
     ];
     for (const [body, status, code, params] of cases) {
       const r = await c.post("/api/sessions", { projectId: pid, ...body });

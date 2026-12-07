@@ -477,7 +477,7 @@ export type CopiedFile = { path: string; size: number; mtimeMs: number };
 /** The copy's outcome for an answer: files copied, skipped (link, there already, size), `more` (past the cap), `failed`. */
 export type CopiedSummary = { count: number; skipped: number; more?: true; failed?: string };
 /** A make's answer beyond the worktree: the base's short name (a ref base), the fetch's failure (made from the cached ref), the copy. */
-export type WorktreeMade = { worktree: Worktree; skipped: string[]; stats: WorktreeStats; base?: string; fetched?: { failed: FetchFailure }; copied?: CopiedSummary; copiedFiles?: CopiedFile[]; branchKept?: string };
+export type WorktreeMade = { worktree: Worktree; skipped: string[]; stats: WorktreeStats; base?: string; fetched?: { failed: FetchFailure }; copied?: CopiedSummary; copiedFiles?: CopiedFile[]; branchKept?: string; setup?: { status: string; code: number | null } };
 export type FetchFailure = "fetch_failed" | "fetch_timeout" | "fetch_auth";
 /** A fetch's time (design 03 §1: 20 s; PIAYN_WORKTREE_FETCH_MS: tests' shorter one). */
 export const WORKTREE_FETCH_MS = Number(process.env.PIAYN_WORKTREE_FETCH_MS) > 0 ? Number(process.env.PIAYN_WORKTREE_FETCH_MS) : 20_000;

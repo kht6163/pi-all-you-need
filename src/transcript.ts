@@ -197,7 +197,7 @@ entryViews.register(SHELL_ENTRY_KIND, {
     items.push({
       type: "shell", command: d.command, context: d.context === true, status, code: typeof d.code === "number" ? d.code : null,
       ms: Number(d.ms) || 0, output: typeof d.output === "string" ? d.output : "", ...(d.truncated ? { truncated: true } : {}),
-      ...(typeof d.error === "string" && d.error ? { error: d.error } : {}), ...stamp(entry, message ?? d),
+      ...(typeof d.error === "string" && d.error ? { error: d.error } : {}), ...(d.origin === "setup" ? { origin: "setup" } : {}), ...stamp(entry, message ?? d),
     });
   },
 });

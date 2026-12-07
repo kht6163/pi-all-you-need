@@ -109,7 +109,7 @@ import { registerRunningRoutes } from "./features/running.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
 import { registerSessionTagRoutes } from "./features/session-tags.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
-import { registerShellRoutes } from "./features/shell.ts";
+import { registerShellRoutes, runSetupCommand, stopSessionCommand } from "./features/shell.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { registerSshRoutes } from "./features/ssh.ts";
 import { registerStallWatch } from "./features/stall-watch.ts";
@@ -748,6 +748,8 @@ export async function serve(opts: ServeOptions) {
   // send gate below, occupying: sessionOccupied — a branch switch, a Changes revert, Remove worktree and a project delete
   // refuse as for a run); a send never sees it (sendMessage asks the gates under the lock the making holds), it waits.
   const prepares = new Map<string, Promise<void>>();
+  /** (Stage 10.3b) What a worktree being made does now ("add": git and the copies, "setup": its setup command): /state's worktreeStep. */
+  const worktreeSteps = new Map<string, "add" | "setup">();
   registerSendGate((cid) => { const p = prepares.get(String(Number(cid))); return p ? new SendRefused("its worktree is being made", "worktree_preparing", 409, p) : undefined; });
   /** `event: worktree` on every open stream (Stage 6.8j): {id, branch, skipped?} once made, {id, failed: {error, code, params?}} once not. */
   const tellWorktree = (body: Record<string, unknown>) => { const d = JSON.stringify(maskDeep(body)); for (const st of streams) st.notify?.(d, "worktree"); };
@@ -758,6 +760,7 @@ export async function serve(opts: ServeOptions) {
    * when it was deleted meanwhile.
    */
   const deleteWhole = async (conv: any, id: string) => {
+    if (prepares.has(String(Number(id)))) stopSessionCommand(id); // (Stage 10.3b, D487) its setup command first: the make then ends
     await prepares.get(String(Number(id))); // (Stage 6.8j) its worktree being made: once it is
     await deleteSession(conv);
     closeStreamsOf(id);
@@ -824,9 +827,9 @@ export async function serve(opts: ServeOptions) {
    * (Stage 10.3b, D486, D488) `copy` turns the project's ignored-file copy on (auto when the project's is off) or off;
    * `branch` names the new branch (checked first: 400 bad_branch, 409 branch_exists), else the project's prefix names it.
    */
-  const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean; base?: WorktreeBase; baseName?: string; fetch?: boolean; carry?: boolean; copy?: boolean; branch?: string } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
-    let checked: WorktreeCheck | undefined, plan: WorktreePlan | undefined, set: ReturnType<typeof fullWorktreeSettings> | undefined, branch: string | undefined;
-    const asked = o.base !== undefined || o.baseName !== undefined || o.fetch !== undefined || o.carry !== undefined || o.copy !== undefined || o.branch !== undefined;
+  const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean; base?: WorktreeBase; baseName?: string; fetch?: boolean; carry?: boolean; copy?: boolean; branch?: string; setup?: boolean } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
+    let checked: WorktreeCheck | undefined, plan: WorktreePlan | undefined, set: ReturnType<typeof fullWorktreeSettings> | undefined, branch: string | undefined, setup: { command: string; timeoutS: number } | undefined;
+    const asked = o.base !== undefined || o.baseName !== undefined || o.fetch !== undefined || o.carry !== undefined || o.copy !== undefined || o.branch !== undefined || o.setup !== undefined;
     const notWorktree = () => new WorktreeError(400, "bad_worktree", "base, fetch, carry, copy and branch go with a worktree", { reason: "not_worktree" });
     if (o.worktree === false && asked) throw notWorktree();
     let worktree = o.worktree === true;
@@ -845,6 +848,9 @@ export async function serve(opts: ServeOptions) {
         const copy = copyPlan(set, o.copy);
         if (copy) plan = { ...plan, copy };
         if (o.branch !== undefined) branch = await checkNewBranch(backends.get(p), p.path, o.branch);
+        // (Stage 10.3b, D487) the project's setup command, on unless the request turns it off (on: one must be set)
+        if (o.setup === true && !set.setup) throw new WorktreeError(400, "bad_worktree", "the project has no setup command", { reason: "no_setup" });
+        if (o.setup !== false && set.setup) setup = set.setup;
       }
     }
     // (Stage 6.9a, D368) the make's claim: in the meta's first commit, so what a make that does not end in the session
@@ -862,7 +868,7 @@ export async function serve(opts: ServeOptions) {
       projects.touch(p.id);
       const sid = String(c.id);
       let ended!: () => void;
-      if (o.worktree) prepares.set(sid, new Promise<void>((r) => { ended = r; }));
+      if (o.worktree) { prepares.set(sid, new Promise<void>((r) => { ended = r; })); worktreeSteps.set(sid, "add"); }
       const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
         let made: Made | undefined;
         // (Stage 6.9a) what a make that fails left goes at once over a backend that asks nobody (an SSH host not
@@ -874,7 +880,17 @@ export async function serve(opts: ServeOptions) {
           await attachWorktree(c, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
           void releaseClaim(backends.get(p), p.path, sid, made.worktree).catch(() => {});
           const kept = await nameBranch(backends.get(p), p.path, c, made, set!, branch, log); // (Stage 10.3b, D488)
-          return kept ? { ...made, branchKept: kept } : made;
+          if (kept) made = { ...made, branchKept: kept };
+          // (Stage 10.3b, D487) the setup command, still under the lock: a message sent meanwhile waits for it; its
+          // failure, stop or timeout is its entry's, never the session's
+          if (setup) {
+            worktreeSteps.set(sid, "setup");
+            tellWorktree({ id: sid, step: "setup" });
+            void refreshState(sid, "worktree").catch(() => {});
+            const d = await runSetupCommand(c, setup.command, setup.timeoutS * 1000);
+            made = { ...made, setup: { status: d.status, code: d.code } };
+          }
+          return made;
         } catch (e: any) {
           // (a session deleted meanwhile never had it: folder and branch go, then its claim)
           const m = made;
@@ -884,7 +900,7 @@ export async function serve(opts: ServeOptions) {
           log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
           if (e instanceof WorktreeError) throw e;
           throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
-        } finally { prepares.delete(sid); ended(); } // (before the lock goes: a send then sees no gate of it)
+        } finally { prepares.delete(sid); worktreeSteps.delete(sid); ended(); } // (before the lock goes: a send then sees no gate of it)
       });
       attached?.catch(() => {}); // awaited below; never an unhandled rejection meanwhile
       return { conv: c, attached };
@@ -895,7 +911,7 @@ export async function serve(opts: ServeOptions) {
     if (o.background) {
       void attached.then((made) => {
         madeLine(made);
-        tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.base ? { base: made.base } : {}), ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
+        tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.base ? { base: made.base } : {}), ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.setup ? { setup: made.setup } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
       }, (e) => {
         tellWorktree({ id: sid, failed: e instanceof WorktreeError ? refusalBody(e, "all") : { error: "the worktree could not be made", code: "worktree_failed" } });
         closeStreamsOf(sid);
@@ -1170,7 +1186,7 @@ export async function serve(opts: ServeOptions) {
   });
   registerQueueRoutes({ sessionRoute, json, log, agent }); // withdraw, move and edit queued messages (Stage 5.7s9: src/features/queue.ts)
   registerContextOpsRoutes({ sessionRoute, json, log, agent, modelGate }); // compact, reset, instructions (Stage 5.7s10: src/features/context-ops.ts)
-  sessionState.register("worktree", { order: 20, load: async (conv) => worktreeField({ worktree: await sessionWorktree(agent, conv), worktreePending: prepares.has(String(conv.id)) }) }); // in /state; worktreePending while it is being made (Stage 6.8j)
+  sessionState.register("worktree", { order: 20, load: async (conv) => { const step = worktreeSteps.get(String(conv.id)); return { ...worktreeField({ worktree: await sessionWorktree(agent, conv), worktreePending: prepares.has(String(conv.id)) }), ...(step ? { worktreeStep: step } : {}) }; } }); // in /state; worktreePending while it is being made (Stage 6.8j)
   registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }); // remove the session's worktree (Stage 5.7s11: src/features/worktree.ts)
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
@@ -1429,7 +1445,6 @@ export async function serve(opts: ServeOptions) {
         if (typeof raw !== "string" || raw === "") return json(400, { error: "choose a project for the new session (projectId)", code: "project_required" });
         if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
         if (obj.background !== undefined && typeof obj.background !== "boolean") return json(400, { error: "background must be true or false", code: "bad_worktree" });
-        for (const k of ["setup"]) if (obj[k] !== undefined) return json(400, { error: `${k} is not supported yet`, code: "unsupported_option", params: { option: k } });
         const bw = (reason: string, error: string) => json(400, { error, code: "bad_worktree", params: { reason } });
         const b = obj.base;
         const base: WorktreeBase | undefined = b === undefined ? undefined : b === "head" || b === "default" ? { kind: b }
@@ -1438,6 +1453,8 @@ export async function serve(opts: ServeOptions) {
         if (obj.fetch !== undefined && typeof obj.fetch !== "boolean") return bw("bad_fetch", "fetch must be true or false");
         if (obj.carry !== undefined && typeof obj.carry !== "boolean") return bw("bad_carry", "carry must be true or false");
         if (obj.copy !== undefined && typeof obj.copy !== "boolean") return bw("bad_copy", "copy must be true or false");
+        // (Stage 10.3b, D487) setup: on / off only; the command's text is the project's settings', never a request's
+        if (obj.setup !== undefined && typeof obj.setup !== "boolean") return bw("bad_setup", "setup must be true or false (the command itself is set in the project's worktree settings)");
         if (obj.branch !== undefined && (typeof obj.branch !== "string" || obj.branch.length > 200)) return json(400, { error: "that is not a valid branch name", code: "bad_branch" });
         const pid = raw;
         await projects.freshen(); // (Stage 3.9o)
@@ -1445,11 +1462,11 @@ export async function serve(opts: ServeOptions) {
           // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
           // client cut off at 60 s would retry and make a second session and branch)
           if (obj.worktree !== false) srv.timeout(req, 0);
-          const { conv, made, preparing } = await newSession(pid, { worktree: obj.worktree, background: obj.background === true, base, fetch: obj.fetch, carry: obj.carry, copy: obj.copy, branch: obj.branch });
+          const { conv, made, preparing } = await newSession(pid, { worktree: obj.worktree, background: obj.background === true, base, fetch: obj.fetch, carry: obj.carry, copy: obj.copy, branch: obj.branch, setup: obj.setup });
           const sid = String(conv.id);
           if (preparing) return json(201, { id: sid, projectId: pid, worktreePending: true });
           if (!made) return json(201, { id: sid, projectId: pid });
-          return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch), ...(made.base ? { base: maskAll(made.base) } : {}) }, ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
+          return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch), ...(made.base ? { base: maskAll(made.base) } : {}) }, ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.setup ? { setup: made.setup } : {}), ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
         } catch (e) { return codedError(e); }
       }
       // Uploads (src/upload.ts): POST /api/sessions/:id/uploads {name, data(base64)} stores a new file in

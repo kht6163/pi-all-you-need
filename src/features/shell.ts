@@ -44,6 +44,22 @@ export const SHELL_REQUESTS = 8;
 /** A command's request id as its outcome entry's submission carries it (apart from the messages' ids). */
 export const shellRequest = (rid: string) => `shell:${rid}`;
 
+/**
+ * (Stage 10.3b, D487) A new worktree's setup command (the project's settings only, never a request's or the repository's
+ * files), run by the caller holding the session lock (src/server.ts newSession, after the attach): as "!" in the new
+ * worktree (the user's command: login env, its network, the last SHELL_MAX_BYTES kept), `timeoutMs` at most, shown as
+ * the session's running command (state.shell.running; POST /shell/stop stops it, a delete kills it), its outcome a
+ * command entry (origin "setup", the agent's message says so). Never throws (an outcome "failed").
+ */
+export function runSetupCommand(conv: any, command: string, timeoutMs: number): Promise<ShellData> {
+  if (!heldRun) return Promise.resolve({ command: maskExec(command), context: true, status: "failed", code: null, ms: 0, output: "", error: "no command runner", at: Date.now(), origin: "setup" });
+  return heldRun(conv, command, timeoutMs);
+}
+/** (Stage 10.3b) Stops session `id`'s running command (a delete of a session whose setup command runs): whether one ran. */
+export const stopSessionCommand = (id: string): boolean => stopFor?.(String(Number(id))) ?? false;
+let heldRun: ((conv: any, command: string, timeoutMs: number) => Promise<ShellData>) | undefined;
+let stopFor: ((key: string) => boolean) | undefined;
+
 /** A command running in a session (in memory: a restart kills it with the project runners and writes no entry). */
 type Running = {
   id: string; command: string; context: boolean; at: number; ac: AbortController; stopped: boolean; requestId?: string;
@@ -94,7 +110,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
   });
 
   /** Runs `r` through the session's project backend, in its folder; the outcome as stored. Never throws. */
-  async function execute(conv: any, r: Running): Promise<ShellData> {
+  async function execute(conv: any, r: Running, ms = timeoutMs): Promise<ShellData> {
     const t0 = Date.now();
     const base = { command: maskExec(r.command), context: r.context, at: r.at };
     try {
@@ -102,7 +118,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const p = projects.resolveFor({ conversationId: conv.id, projectId: pid || null });
       const cwd = await sessionFolder(agent, conv, p.path, p.host ? (backends.get(p).path ?? true) : false); // (its worktree, or a team member's own folder: Stage 3.8f)
       const b = backends.get(p);
-      const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal });
+      const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs: ms, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: runOutput(res), ...(res.truncated ? { truncated: true } : {}), at: r.at };
     } catch (e: any) {
@@ -111,6 +127,28 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       return { ...base, status: "failed", code: null, ms: Date.now() - t0, output: "", error: errLine(e, 500, { exec: true }) };
     }
   }
+
+  heldRun = async (conv, command, ms) => {
+    const key = String(conv.id);
+    let ended!: () => void;
+    const done = new Promise<void>((resolve) => { ended = resolve; });
+    const r: Running = { id: `${Date.now().toString(36)}${(++seq).toString(36)}`, command, context: true, at: Date.now(), ac: new AbortController(), stopped: false, done, ended };
+    running.set(key, r);
+    await push(key);
+    log(`session ${key} worktree setup command started (${command.length} characters)`);
+    try {
+      const d: ShellData = { ...(await execute(conv, r, ms)), origin: "setup" };
+      try { await noteShell(conv, d, ms); }
+      catch (e: any) { if (!(e instanceof SessionGone)) log(`session ${key} setup command outcome not recorded: ${maskAll(String(e?.message ?? e))}`); }
+      log(`session ${key} worktree setup command ${d.status === "done" ? `exited with code ${d.code}` : d.status} after ${d.ms} ms`);
+      return d;
+    } finally {
+      if (running.get(key) === r) running.delete(key);
+      r.ended();
+      await push(key);
+    }
+  };
+  stopFor = (key) => { const r = running.get(key); return r ? stop(r) : false; };
 
   sessionRoute("shell", { sub: /^(?:stop|\d{1,15})$/ }, async ({ req, smallJson, conv, id, sub, gone }) => {
     const key = String(conv.id);
