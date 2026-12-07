@@ -7,6 +7,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { FETCH_ENV, fetchArgv } from "../src/worktrees.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, type Client } from "./helpers/http.ts";
@@ -127,4 +128,27 @@ describe.skipIf(!HTTP_BACKEND)("fetch before a new worktree (Stage 10.3a, D485)"
     expect([r.status, r.j.fetched]).toEqual([201, { failed: "fetch_failed" }]);
     expect(existsSync(marker)).toBe(false);
   }, 60_000);
+});
+
+describe("(Stage 10.3s, SR3 O2a, O10) the fetch's argv", () => {
+  test("a login GIT_ALLOW_PROTOCOL (an SSH host's) never lets an ext:: transport run: env -u drops it; --no-prune", () => {
+    const Q = join(tmp, "proj-o2"), marker = join(tmp, "o2-marker");
+    mkdirSync(Q, { recursive: true });
+    gitIn(Q, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(Q, "a.txt"), "a\n");
+    gitIn(Q, ["add", "-A"]);
+    gitIn(Q, ["commit", "-q", "-m", "a"]);
+    gitIn(Q, ["remote", "add", "evil", `ext::sh -c touch% ${marker}`]);
+    gitIn(Q, ["config", "protocol.ext.allow", "always"]);
+    const argv = fetchArgv("posix", { remote: "evil", branch: "main" });
+    expect(argv.slice(0, 4)).toEqual(["env", "-u", "GIT_ALLOW_PROTOCOL", "git"]);
+    expect(argv).toContain("--no-prune");
+    expect(fetchArgv("win32", { remote: "evil", branch: "main" })[0]).toBe("git");
+    const env = { PATH: "/usr/bin:/bin", HOME: testHome, GIT_CONFIG_GLOBAL: "/dev/null", ...FETCH_ENV, GIT_ALLOW_PROTOCOL: "ext:file" };
+    const run = (a: string[]) => Bun.spawnSync(a, { cwd: Q, env, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 20_000 }).exitCode;
+    expect([run(argv) !== 0, existsSync(marker)]).toEqual([true, false]);
+    // (the same git without env -u: the login's value lets it run — what the fix is for)
+    run(argv.slice(3));
+    expect(existsSync(marker)).toBe(true);
+  }, 30_000);
 });

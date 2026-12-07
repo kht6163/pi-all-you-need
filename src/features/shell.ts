@@ -140,8 +140,14 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     await push(key);
     log(`session ${key} worktree setup command started (${command.length} characters)`);
     try {
-      await setSetupPending(conv, maskExec(command)).catch(() => {}); // (Stage 10.3f)
-      const d: ShellData = { ...(await execute(conv, r, ms, env)), origin: "setup" };
+      // (Stage 10.3s, SR3 O7) a !cmd's checks again, now: a command the settings kept (a secret registered since it was
+      // saved) is not run, and its entry says why (failed) instead of the setup going without a word
+      let refused: string | undefined;
+      try { shellCommand(command); } catch (e: any) { refused = e instanceof ShellRefused ? e.message : errLine(e, 500); }
+      if (!refused) await setSetupPending(conv, maskExec(command)).catch(() => {}); // (Stage 10.3f)
+      const d: ShellData = refused
+        ? { command: maskExec(command), context: true, status: "failed", code: null, ms: 0, output: "", error: `not run: ${refused}`, at: r.at, origin: "setup" }
+        : { ...(await execute(conv, r, ms, env)), origin: "setup" };
       try { await noteShell(conv, d, ms); await setSetupPending(conv, undefined); }
       catch (e: any) { if (!(e instanceof SessionGone)) log(`session ${key} setup command outcome not recorded: ${maskAll(String(e?.message ?? e))}`); }
       log(`session ${key} worktree setup command ${d.status === "done" ? `exited with code ${d.code}` : d.status} after ${d.ms} ms`);

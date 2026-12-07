@@ -577,6 +577,21 @@ export async function baseByName(runner: WtBackend, root: string, name: string):
   throw new WorktreeError(400, "worktree_unavailable", "there is no such base branch here", { reason: "no_such_base" });
 }
 
+/** fetchBranch's environment over the command's (a local one's is host-shell.ts hostToolEnv; an SSH host's the login's). */
+export const FETCH_ENV: Record<string, string> = { ...GIT_SAFE_ENV, GIT_NO_LAZY_FETCH: "1", SSH_ASKPASS_REQUIRE: "never" };
+/**
+ * fetchBranch's argv. (Stage 10.3s, SR3 O2a) An SSH host's login GIT_ALLOW_PROTOCOL would win over
+ * protocol.ext.allow=never (ext:... lets an ext:: transport run): `env -u` drops it (run()'s env only adds; a local
+ * command never has it, hostToolEnv; not on a Windows host, which has no env program). (SR3 O10) --no-prune, whatever
+ * fetch.prune or remote.<r>.prune say.
+ */
+export function fetchArgv(flavor: "posix" | "win32", f: { remote: string; branch: string }): string[] {
+  const { remote: r, branch: b } = f;
+  return [...(flavor === "win32" ? [] : ["env", "-u", "GIT_ALLOW_PROTOCOL"]), "git", ...GIT_SAFE_ARGS, "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never", "-c", "fetch.recurseSubmodules=false",
+    "fetch", "--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack",
+    "--end-of-options", r, `+refs/heads/${b}:refs/remotes/${r}/${b}`];
+}
+
 /**
  * (Stage 10.3a, D485; design 03 §1) The owner's fetch of one branch before a new worktree: a user command's git (the
  * owner's global config, credential helper, url.insteadOf and ssh as their own `git fetch`), never asked for input
@@ -588,12 +603,7 @@ export async function baseByName(runner: WtBackend, root: string, name: string):
  * and git's last line (masked, URLs left out: one may hold a token) for the log.
  */
 async function fetchBranch(runner: WtBackend, root: string, f: { remote: string; branch: string }): Promise<{ failed: FetchFailure; line: string } | undefined> {
-  const { remote: r, branch: b } = f;
-  const argv = ["git", ...GIT_SAFE_ARGS, "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never", "-c", "fetch.recurseSubmodules=false",
-    "fetch", "--quiet", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack",
-    "--end-of-options", r, `+refs/heads/${b}:refs/remotes/${r}/${b}`];
-  const env = { ...GIT_SAFE_ENV, GIT_NO_LAZY_FETCH: "1", SSH_ASKPASS_REQUIRE: "never" };
-  const res = await runner.run(argv, { cwd: root, env, net: true, userCommand: true, timeoutMs: WORKTREE_FETCH_MS, maxBytes: FETCH_MAX_BYTES });
+  const res = await runner.run(fetchArgv(runner.path?.flavor ?? "posix", f), { cwd: root, env: FETCH_ENV, net: true, userCommand: true, timeoutMs: WORKTREE_FETCH_MS, maxBytes: FETCH_MAX_BYTES });
   if (res.code === 0 && !res.timedOut) return undefined;
   const text = `${res.stderr}\n${res.stdout}`;
   const failed: FetchFailure = res.timedOut ? "fetch_timeout" : /authentication failed|could not read (?:username|password)|terminal prompts disabled|permission denied|\b40[13]\b/i.test(text) ? "fetch_auth" : "fetch_failed";

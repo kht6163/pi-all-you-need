@@ -8,7 +8,7 @@ import { BranchError, checkBranchName } from "./branches.ts";
 import { maskAll } from "./mask.ts";
 import { git } from "./project-runner.ts";
 import { setWorktreeBranch } from "./session-folder.ts";
-import type { FullWorktreeSettings } from "./worktree-settings.ts";
+import { ownNamespace, type FullWorktreeSettings } from "./worktree-settings.ts";
 import { renameWorktreeBranch, WorktreeError, type WorktreeCopyPlan, type WorktreeMade } from "./worktrees.ts";
 
 /** The copy a make does: the project's (off unless set), `asked` true (auto when the project's is off) or false (none). */
@@ -48,6 +48,8 @@ export function setupEnv(root: string, made: WorktreeMade, sessionId: string): R
 export async function checkNewBranch(b: ProjectBackend, root: string, name: unknown): Promise<string> {
   // (as WorktreeError: the new session's refusals, codedError answers them)
   const ok = await checkBranchName(b, root, name).catch((e) => { throw e instanceof BranchError ? new WorktreeError(e.status, e.code, e.message) : e; });
+  // (Stage 10.3s, SR3 O6) piayn/<id> are the sessions' own: one asked for would take a later session's name
+  if (ownNamespace(ok)) throw new WorktreeError(400, "bad_branch", "piayn/ names are the sessions' own: choose another name");
   const r = await git(b, root, ["show-ref", "--verify", "--quiet", `refs/heads/${ok}`]);
   if (r.code === 0) throw new WorktreeError(409, "branch_exists", "a branch with that name exists already");
   if (r.code !== 1) throw new WorktreeError(400, "bad_branch", "could not look up that branch name");

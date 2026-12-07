@@ -5,7 +5,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ProjectStore } from "../src/projects.ts";
-import { fullWorktreeSettings, mergeWorktreeSettings, readWorktreeSettings, refShape, WORKTREE_DEFAULTS } from "../src/worktree-settings.ts";
+import { registerSecret } from "../src/mask.ts";
+import { MAX_SHELL_COMMAND } from "../src/shell.ts";
+import { fullWorktreeSettings, MAX_SETUP_COMMAND, mergeWorktreeSettings, readWorktreeSettings, refShape, REMOTE_NAME, WORKTREE_DEFAULTS } from "../src/worktree-settings.ts";
 import { tmpHome } from "./helpers/env.ts";
 
 const fail = (f: () => unknown) => { try { f(); } catch (e: any) { return [e.status, e.code, e.params]; } return "no error"; };
@@ -34,6 +36,20 @@ describe("worktree settings (Stage 10.3a)", () => {
   test("refShape: full refs/heads or refs/remotes/<r>/ names git takes", () => {
     for (const ok of ["refs/heads/main", "refs/heads/feat/x", "refs/remotes/origin/main", "refs/remotes/up-1/a.b"]) expect([ok, refShape(ok)]).toEqual([ok, true]);
     for (const no of ["main", "refs/heads/", "refs/remotes/origin", "refs/heads/-x", "refs/heads/a..b", "refs/heads/a@{1}", "refs/heads/a b", "refs/heads/a:b", "refs/heads/.a", "refs/heads/a/", "refs/heads/a//b", "refs/heads/@", "refs/heads/a~1", "refs/heads/a*"]) expect([no, refShape(no)]).toEqual([no, false]);
+  });
+  test("(Stage 10.3s, SR3 O5, O6, O7) a remote name never starts with a dot; no prefix in piayn/ but piayn/; !cmd's length; a stored command with a secret registered since is kept (its run says why)", () => {
+    for (const ok of ["origin", "up-1", "a.b", "_x"]) expect([ok, REMOTE_NAME.test(ok)]).toEqual([ok, true]);
+    for (const no of [".", "..", ".x", "a..b", "-x"]) expect([no, REMOTE_NAME.test(no)]).toEqual([no, false]);
+    for (const p of ["piayn/x/", "piayn/1"]) expect([p, fail(() => mergeWorktreeSettings(undefined, { branchPrefix: p }))]).toEqual([p, [400, "bad_worktree_settings", { field: "branchPrefix" }]]);
+    expect(mergeWorktreeSettings(undefined, { branchPrefix: "piayn/" })).toBeUndefined();
+    expect(mergeWorktreeSettings(undefined, { branchPrefix: "piayn-" })).toEqual({ branchPrefix: "piayn-" });
+    expect(MAX_SETUP_COMMAND).toBe(MAX_SHELL_COMMAND);
+    expect(fail(() => mergeWorktreeSettings(undefined, { setup: { command: "x".repeat(MAX_SHELL_COMMAND + 1) } }))).toEqual([400, "bad_worktree_settings", { field: "setup" }]);
+    const secret = `sr3-o7-${"s".repeat(24)}`;
+    expect(mergeWorktreeSettings(undefined, { setup: { command: `echo ${secret}` } })).toEqual({ setup: { command: `echo ${secret}` } });
+    registerSecret(secret, "a test secret");
+    expect(fail(() => mergeWorktreeSettings(undefined, { setup: { command: `echo ${secret}` } }))).toEqual([400, "bad_worktree_settings", { field: "setup" }]);
+    expect(readWorktreeSettings({ setup: { command: `echo ${secret}` } })).toEqual({ setup: { command: `echo ${secret}` } });
   });
   test("read: broken fields dropped (logged), good ones kept", () => {
     const lines: string[] = [];

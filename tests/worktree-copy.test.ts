@@ -207,7 +207,7 @@ describe("the new branch's name (Stage 10.3b, D488)", () => {
     expect(r.worktree.branch).toBe("feat/asked");
     expect(g(wtPath(r.id), ["rev-parse", "--abbrev-ref", "HEAD"])).toBe("feat/asked");
     const before = (await c.get("/api/sessions")).j.sessions.length;
-    for (const [body, status, code] of [[{ branch: "feat/asked" }, 409, "branch_exists"], [{ branch: "-x" }, 400, "bad_branch"], [{ branch: "a..b" }, 400, "bad_branch"], [{ branch: 3 }, 400, "bad_branch"], [{ worktree: false, branch: "y" }, 400, "bad_worktree"]] as const) {
+    for (const [body, status, code] of [[{ branch: "feat/asked" }, 409, "branch_exists"], [{ branch: "-x" }, 400, "bad_branch"], [{ branch: "a..b" }, 400, "bad_branch"], [{ branch: "piayn/77" }, 400, "bad_branch"] /* (SR3 O6: the sessions' own names) */, [{ branch: 3 }, 400, "bad_branch"], [{ worktree: false, branch: "y" }, 400, "bad_worktree"]] as const) {
       const b = await c.post("/api/sessions", { projectId: pid, worktree: true, ...body });
       expect([body, b.status, b.j.code]).toEqual([body, status, code]);
     }

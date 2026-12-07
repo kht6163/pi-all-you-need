@@ -8,6 +8,7 @@
 // copy, setup and branchPrefix act from Stage 10.3b.
 import { ProjectError } from "./fs-browse.ts";
 import { checkSecrets } from "./mask.ts";
+import { MAX_SHELL_COMMAND } from "./shell.ts";
 
 export type WorktreeEnv = "here" | "worktree" | "ask";
 export type WorktreeBase = { kind: "head" } | { kind: "default" } | { kind: "ref"; ref: string };
@@ -21,7 +22,8 @@ export type FullWorktreeSettings = { env: WorktreeEnv; base: WorktreeBase; fetch
 /** The defaults (the owner's answer 3, 2026-12-07: copying ignored files is off unless a project turns it on). */
 export const WORKTREE_DEFAULTS: FullWorktreeSettings = { env: "here", base: { kind: "head" }, fetch: false, carry: true, copy: { use: "off", patterns: [] }, setup: null, branchPrefix: "piayn/" };
 export const SETUP_TIMEOUT_S = 600;
-export const MAX_SETUP_COMMAND = 4096;
+/** (Stage 10.3s, SR3 O7) as !cmd's: the setup command runs the way a !cmd does. */
+export const MAX_SETUP_COMMAND = MAX_SHELL_COMMAND;
 export const MAX_COPY_PATTERNS = 20;
 export const MAX_PATTERN = 200;
 export const MAX_BRANCH_PREFIX = 40;
@@ -51,13 +53,22 @@ export function refShape(ref: unknown): ref is string {
   return false;
 }
 /** A remote's name in a ref (refs/remotes/<r>/...) as fetch takes it. */
-export const REMOTE_NAME = /^[A-Za-z0-9._][A-Za-z0-9._-]{0,99}$/;
+export const REMOTE_NAME = /^(?!.*\.\.)[A-Za-z0-9_][A-Za-z0-9._-]{0,99}$/; // (Stage 10.3s, SR3 O5: a ref component — no "." first, no "..")
+/**
+ * (Stage 10.3s, SR3 O6) A branch name a request or a prefix may give: never in piayn/ (the sessions' own names, piayn/<id>:
+ * one asked for would take a later session's), the prefix piayn/ itself (the default) aside.
+ */
+export const ownNamespace = (name: string) => name.startsWith("piayn/");
 
 const bad = (field: string) => new ProjectError(400, "bad_worktree_settings", `the worktree setting ${field} is not valid`, { field });
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-/** One field's value checked (undefined: not valid). */
-function checkField(k: (typeof FIELDS)[number], v: unknown): unknown {
+/**
+ * One field's value checked (undefined: not valid). `read`: a stored value (Stage 10.3s, SR3 O7: the setup command's
+ * secret check is the write's and the run's — one that holds a secret registered since is kept, so its run says why it
+ * did not run instead of the command going without a word).
+ */
+function checkField(k: (typeof FIELDS)[number], v: unknown, read = false): unknown {
   switch (k) {
     case "env": return typeof v === "string" && ENVS.includes(v) ? v : undefined;
     case "fetch": case "carry": return typeof v === "boolean" ? v : undefined;
@@ -80,12 +91,13 @@ function checkField(k: (typeof FIELDS)[number], v: unknown): unknown {
       const command = v.command.trim();
       if (!command || command.length > MAX_SETUP_COMMAND || command.includes("\0")) return undefined;
       // (as !cmd: the command is shown and recorded masked, so a known secret in it would run one thing and show another)
-      if (checkSecrets(command) !== "ok") return undefined;
+      if (!read && checkSecrets(command) !== "ok") return undefined;
       if (v.timeoutS !== undefined && !(Number.isInteger(v.timeoutS) && (v.timeoutS as number) >= 10 && (v.timeoutS as number) <= 3600)) return undefined;
       return v.timeoutS === undefined ? { command } : { command, timeoutS: v.timeoutS };
     }
     case "branchPrefix": {
       if (typeof v !== "string" || v.length > MAX_BRANCH_PREFIX) return undefined;
+      if (v !== WORKTREE_DEFAULTS.branchPrefix && ownNamespace(v)) return undefined;
       return v === "" || (!v.startsWith("-") && refNameOk(`${v}1`)) ? v : undefined;
     }
   }
@@ -109,7 +121,7 @@ export function readWorktreeSettings(raw: unknown, log?: (l: string) => void): W
   const out: WorktreeSettings = {}, dropped: string[] = [];
   for (const [k, v] of Object.entries(raw)) {
     const f = (FIELDS as readonly string[]).includes(k) ? k as (typeof FIELDS)[number] : undefined;
-    const ok = f ? checkField(f, v) : undefined;
+    const ok = f ? checkField(f, v, true) : undefined;
     if (f && ok !== undefined) (out as any)[f] = ok; else dropped.push(k);
   }
   if (dropped.length) log?.(`worktree settings: dropped what is not valid (${dropped.join(", ")})`);

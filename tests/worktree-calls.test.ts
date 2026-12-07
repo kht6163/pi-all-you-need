@@ -320,7 +320,8 @@ const LAG_MS = process.env.PIAYN_BENCH === "1" ? 25 : 5;
     const plan = await planWorktree(b, root, { base: { kind: "ref", ref: "refs/remotes/origin/main" }, fetch: true, carry: false });
     const m = await createWorktree(b, root, "52", root, { checked: await checkWorktreeSupport(b, root), plan });
     expect([hostGit(m.worktree.path, ["rev-parse", "HEAD"]).trim(), readFileSync(join(m.worktree.path, "c.txt"), "utf8"), m.fetched, m.base]).toEqual([later, "later\n", undefined, "origin/main"]);
-    expect(names(m.stats).map((x) => x.split(" ").slice(0, 2).join(" "))).toEqual(["git fetch", "git rev-parse", ...REMOTE].sort());
+    // ("env": env -u GIT_ALLOW_PROTOCOL git ... fetch, Stage 10.3s SR3 O2a — the host's login value dropped)
+    expect(names(m.stats).map((x) => x.split(" ").slice(0, 2).join(" "))).toEqual(["env", "git rev-parse", ...REMOTE].sort());
     r.release("pwtplanfetch");
   }, 120_000);
 
