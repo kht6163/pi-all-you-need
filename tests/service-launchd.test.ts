@@ -359,7 +359,7 @@ describe("lint", () => {
   const files = (d: string, ext: RegExp): string[] => readdirSync(join(ROOT, d), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(`${d}/${e.name}`, ext) : ext.test(e.name) ? [`${d}/${e.name}`] : []));
   test("only tests/helpers/launchctl.ts and tests/helpers/server.ts (NO_LAUNCHCTL) give PIAYN_LAUNCHCTL a value (and this file, to launchctlProgram)", () => {
     const giving = new RegExp(`PIAYN_${"LAUNCHCTL"}\\s*[:=](?!=)|\\["PIAYN_${"LAUNCHCTL"}"\\]\\s*=(?!=)`);
-    expect(files("tests", /\.(ts|tsx)$/).filter((f) => f !== "tests/service-launchd.test.ts" && giving.test(readFileSync(join(ROOT, f), "utf8")))).toEqual(["tests/helpers/launchctl.ts", "tests/helpers/server.ts"]);
+    expect(files("tests", /\.(ts|tsx)$/).filter((f) => f !== "tests/service-launchd.test.ts" && giving.test(readFileSync(join(ROOT, f), "utf8"))).sort()).toEqual(["tests/helpers/launchctl.ts", "tests/helpers/server.ts"]);
   });
   test("in src/ and bin/ only src/service-ctl.ts names /bin/launchctl, and nothing spawns a launchctl", () => {
     const named = /["'`]\/bin\/launchctl["'`]/, spawned = /spawn(Sync)?\(\s*\[\s*["'`][^"'`]*launchctl/;

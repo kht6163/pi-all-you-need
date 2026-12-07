@@ -4,15 +4,19 @@
 // -> /api/version -> `service restart` (a new pid) -> the app's restart (POST /api/restart: the supervisor asks launchd,
 // kickstart -k: a new pid) -> `service logs -n 20` -> uninstall (print fails, no plist, no process). Whatever happens the
 // job is booted out at the end, and the account's ~/Library/LaunchAgents lists the same before and after. Needs a
-// login on the Mac's screen (launchd's gui/<uid> domain; over ssh only, install exits 2 and says so: a FAIL here).
+// login on the Mac's screen (launchd's gui/<uid> domain): without one (a Mac used over ssh only, a CI runner with no
+// login session) the step skips and says so (Stage 10.5ab; GitHub's macOS runners have the login and run it).
 // The job's environment is launchd's plus SERVICE_ENV (src/service.ts): HOME is the account's, as a real service's.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { BUN, DARWIN, PIAYN, TAG, W, freePort, must, procs, run, sleep, until, type Step } from "./_lib.ts";
 
+/** launchd has the gui/<uid> domain a LaunchAgent runs in: there is a login on the Mac's screen (macOS only). */
+const guiDomain = () => run(["/bin/launchctl", "print", `gui/${process.getuid!()}`], { ms: 20_000 }).code === 0;
+
 export default {
   n: 19, name: "launchd-service", limitMs: 240_000,
-  skip: () => (DARWIN ? undefined : "macOS only (launchd)"),
+  skip: () => (DARWIN ? (guiDomain() ? undefined : `no GUI login: launchctl print gui/${process.getuid!()} fails (a LaunchAgent runs in a login on the Mac's screen)`) : "macOS only (launchd)"),
   async run() {
     const real = process.env.MAC_SMOKE_REAL_HOME ?? "";
     must(real.startsWith("/") && real !== W, "no MAC_SMOKE_REAL_HOME (run it with scripts/mac-smoke.sh)");

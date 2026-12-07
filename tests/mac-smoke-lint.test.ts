@@ -107,7 +107,8 @@ describe("scripts/mac-smoke.d: one file per step, nothing a step must not run", 
     const ssh = readFileSync(join(STEPS, "14-ssh-pin-socket.ts"), "utf8");
     expect(ssh.slice(ssh.indexOf("if (DARWIN) {")).includes('"/usr/bin/ssh"')).toBe(true);
     expect(ssh.slice(0, ssh.indexOf("if (DARWIN) {")).split("\n").filter((l) => !/^\s*\/\//.test(l)).some((l) => l.includes("/usr/bin/ssh"))).toBe(false);
-    expect(readFileSync(join(STEPS, "19-launchd-service.ts"), "utf8")).toContain('skip: () => (DARWIN ? undefined : "macOS only (launchd)")');
+    // macOS only, and only with launchd's gui/<uid> domain (a login on the screen; Stage 10.5ab): skipped, never a FAIL, without
+    expect(readFileSync(join(STEPS, "19-launchd-service.ts"), "utf8")).toMatch(/skip: \(\) => \(DARWIN \? \(guiDomain\(\) \? undefined : `no GUI login[^`]*`\) : "macOS only \(launchd\)"\)/);
   });
 });
 

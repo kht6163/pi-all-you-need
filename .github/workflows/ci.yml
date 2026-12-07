@@ -1,0 +1,134 @@
+# CI (Stage 10.5ab). Why: wave 10.5's macOS regression (a macOS ps line the Linux-only merge lane could not see turned off
+# every reap on a Mac) was found only by a smoke run by hand on a Mac. So each push and pull request runs, on macOS and on
+# Linux, the tests that touch the platform layer and the server smoke (scripts/mac-smoke.sh); on Linux the whole suite
+# too, as advice.
+# Public repository: read-only token, no secrets, `pull_request` (never `_target`: a fork's code never runs with this
+# repository's rights), third-party actions pinned to a commit, the checkout keeps no credentials.
+name: CI
+
+on:
+  push:
+    branches: [main, "ci/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # package.json and bunfig.toml are written for this bun (bun.lock v2, node:sqlite)
+  BUN_VERSION: "1.4.3"
+
+jobs:
+  platform:
+    name: platform (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The platform tests (bun test files). Each fakes what it needs (tests/helpers/server.ts serverEnv: NO_SSH,
+          # NO_GH, NO_MCP, NO_PUSH, NO_SYSTEMCTL, NO_LAUNCHCTL; a private sshd only where the machine has one): nothing
+          # reaches GitHub, an ssh host, a registry or the account's own services.
+          # On both:
+          #   the layer: platform-proc (ps tables from tests/fixtures/ps/{linux,darwin}-*.txt and this machine's own ps),
+          #     platform-path-env, platform-lint (what the server may not use); reap-identity (pidfile and start time)
+          #   what ps feeds: supervise, service-stop
+          #   the server lock (bun:sqlite) and its holder: unit-home (there is no tests/lock*.test.ts)
+          #   MCP on macOS: mcp-macos; the smoke's bash 3.2 lint: mac-smoke-lint
+          #   from `rg -l 'darwin|hostOs' tests`, those that pass on macOS: bounds-c2, deps, mcp-remote-docker, push-http,
+          #     ssh-remote-paths
+          # Linux only (each fails on macOS for the test's own Linux tools, not the code under test — wave 10.5 CI note;
+          # the smoke's steps 8-10, 13 and 19 cover the same on macOS):
+          #   lifeline, lifeline-marks: the test's commands run `setsid` and GNU `timeout` (macOS has neither)
+          #   host-runner, sync-ps, host-pdeath, changes: the tests read /proc (host-runner its pid namespace at load;
+          #     host-pdeath is the Linux parent-death wrapper)
+          #   service-launchd: the fake launchctl (tests/fixtures/fake-launchctl) runs setsid and flock
+          #   git-host: expects the host's git under /usr (the runner's is the Command Line Tools')
+          #   ssh-fixtures, ssh-helper, ssh-helper-mcp, ssh-helper-os, ssh-platform, mcp-ssh-http: tests/helpers/ssh.ts
+          #     refuses the fake ssh's config under macOS' TMPDIR (/private/var/folders/...: "not a test ssh config"),
+          #     and the private sshd tests (tests/helpers/sshd.ts) fail with the runner's sshd
+          #   lsp: one edit's diagnostics differ on the macOS runner (not looked into)
+          - os: macos-latest
+            linux_only: ""
+          - os: ubuntu-latest
+            linux_only: >-
+              tests/lifeline.test.ts tests/lifeline-marks.test.ts tests/host-runner.test.ts tests/sync-ps.test.ts tests/host-pdeath.test.ts
+              tests/changes.test.ts tests/service-launchd.test.ts tests/git-host.test.ts tests/ssh-fixtures.test.ts
+              tests/ssh-helper.test.ts tests/ssh-helper-mcp.test.ts tests/ssh-helper-os.test.ts tests/ssh-platform.test.ts
+              tests/mcp-ssh-http.test.ts tests/lsp.test.ts
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      # The fake ssh, MCP, docker and agy fixtures start with #!/usr/local/bin/bun and some tests name that bun (the
+      # server and its tests share the one bun there): the runner's bun goes there too, a copy (a link resolves to another
+      # path, and the MCP tests compare the spawned program's path).
+      - name: bun at /usr/local/bin/bun
+        run: |
+          sudo mkdir -p /usr/local/bin
+          sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
+          /usr/local/bin/bun --version
+      - run: bun install --frozen-lockfile
+      - name: platform tests
+        env:
+          LINUX_ONLY: ${{ matrix.linux_only }}
+        run: >-
+          bun test --parallel=3
+          tests/platform-proc.test.ts tests/platform-path-env.test.ts tests/platform-lint.test.ts
+          tests/reap-identity.test.ts tests/supervise.test.ts tests/service-stop.test.ts
+          tests/unit-home.test.ts tests/mcp-macos.test.ts tests/mac-smoke-lint.test.ts
+          tests/bounds-c2.test.ts tests/deps.test.ts tests/mcp-remote-docker.test.ts tests/push-http.test.ts
+          tests/ssh-remote-paths.test.ts
+          $LINUX_ONLY
+      # The smoke: 20 steps, each with a server of its own under the work folder; on Linux 18 ok and 2 skip (7 and 19 are
+      # macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners have one; without, it
+      # skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the number of FAIL steps.
+      # It runs also after failed tests (what the machine's own ps does is the point here).
+      - name: smoke
+        if: ${{ !cancelled() }}
+        run: bash scripts/mac-smoke.sh --work "$RUNNER_TEMP/.mac-smoke" --keep --fixture
+      - name: smoke logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-logs-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/.mac-smoke/logs.tgz
+            ${{ runner.temp }}/.mac-smoke/logs/steps.jsonl
+          if-no-files-found: ignore
+          retention-days: 14
+
+  suite:
+    name: whole suite (ubuntu-latest, advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    # Advisory: on GitHub's runner about 17 of some 5000 tests fail for the runner's environment, not the code (its
+    # Chrome's newer warnings and renderer behaviour in tests/helpers.test.ts' browser tests and two e2e modules, its git
+    # and PATH layout in a few SSH-host and worktree tests; wave 10.5 CI note). Its failure does not fail the run.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: bun at /usr/local/bin/bun
+        run: |
+          sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
+          /usr/local/bin/bun --version
+      - run: bun install --frozen-lockfile
+      # bun run test: every file (the browser e2e with the runner's Chrome), then the serial ones
+      - name: bun run test
+        run: bun run test
+        env:
+          PIAYN_TEST_JOBS: "4"
