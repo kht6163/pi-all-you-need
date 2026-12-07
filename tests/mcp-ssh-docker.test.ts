@@ -133,13 +133,18 @@ describe("a docker MCP server of an SSH host", () => {
     box(otherAccount, { "piayn.mcp": homeId, "piayn.mcp.scope": "f".repeat(16) }); // (this home's host entry of another account, one daemon)
     box("my-app", { "piayn.mcp": homeId, "piayn.mcp.scope": scope });
     box("postgres", {});
+    const idOf = (n: string) => createHash("sha256").update(n).digest("hex").slice(0, 12);
+    // (Stage 10.6b) what `ps --filter label=piayn.mcp=<home>` lists: the sweep inspects each, in ps' order
+    const listed = readdirSync(boxes()).map((f) => JSON.parse(readFileSync(join(boxes(), f), "utf8"))).filter((b) => b.labels?.["piayn.mcp"] === homeId).map((b) => b.id as string);
     expect((await c.post(`/api/ssh/hosts/${hostId}/disconnect`, {})).status).toBe(200);
     await poll("the host not connected", async () => (await stateOf()) !== "ready", { ms: 10_000 });
     expect((await c.post(`/api/ssh/hosts/${hostId}/test`, {})).status).toBe(200);
     await poll("the leftover swept", () => !has(orphan), { ms: 15_000 });
+    // (Stage 10.6b) and the sweep done: the leftover can go before the others' look (GitHub's runner: one came after the
+    // next test had counted the calls)
+    await poll("the sweep's look at every container ps listed", () => listed.every((i) => calls().some((x) => x.argv[0] === "container" && x.argv.at(-1) === i)), { ms: 15_000 });
     expect([has(otherHome), has(otherAccount), has("my-app"), has("postgres")]).toEqual([true, true, true, true]);
     // removed by id (the sweep: the leftover's only) or by name (a run's own end)
-    const idOf = (n: string) => createHash("sha256").update(n).digest("hex").slice(0, 12);
     expect(calls().filter((x) => x.argv[0] === "rm").map((x) => x.argv[2]).filter((n) => n !== idOf(orphan) && !n!.startsWith(`piayn-mcp-${homeId}-${id}-`))).toEqual([]);
   }, 60_000);
 

@@ -196,8 +196,12 @@ describe("source", () => {
     const files = (readdirSync(join(ROOT, "tests"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !f.includes("node_modules"));
     expect(files.length).toBeGreaterThan(300);
     const used: string[] = [];
+    // (Stage 10.6b) only a file whose text has a name is parsed (an identifier is in the text): parsing all 480 took 6.1 s
+    // on GitHub's 4-core runner under the suite's load, past the test's 5 s
     for (const f of files) {
-      const sf = ts.createSourceFile(f, readFileSync(join(ROOT, "tests", f), "utf8"), ts.ScriptTarget.Latest, false, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const text = readFileSync(join(ROOT, "tests", f), "utf8");
+      if (!SHIMS.some((n) => text.includes(n))) continue;
+      const sf = ts.createSourceFile(f, text, ts.ScriptTarget.Latest, false, f.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
       const visit = (n: ts.Node): void => { if (ts.isIdentifier(n) && SHIMS.includes(n.text)) used.push(`${f}: ${n.text}`); ts.forEachChild(n, visit); };
       visit(sf);
     }
