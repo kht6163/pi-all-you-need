@@ -1,14 +1,15 @@
 // What the server starts for a project dies with the server (Stage 6.4a, D351; Stage 5.8g's sandbox-pdeath.test.ts for
 // the bwrap sandboxes before): every command goes through the project's shell script, and a server killed outright
 // (SIGKILL: no stop() runs) takes the command with it — run(), spawnLong() and the bash tool's shell, through the
-// server's lifeline since Stage 10.5b (D512: src/lifeline.ts; setpriv --pdeathsig before, Linux only); and (Stage 6.4b)
-// a file helper of the one pool, which starts under setpriv's parent-death signal (src/fs-pool.ts hostHelper). A stand-in server
+// server's lifeline since Stage 10.5b (D512: src/lifeline.ts; a parent-death signal before, Linux only); and (Stage 6.4b)
+// a file helper of the one pool (src/fs-pool.ts hostHelper) — since Stage 10.5b c2 one stuck so that it does not end
+// by itself (the stand-in's: deaf to the end of its input) through the lifeline's marker sweep. A stand-in server
 // (tests/fixtures/host-stand-in.ts) starts each kind the way the server does; once the command runs (whatever armed
 // the signal has run), the stand-in is SIGKILLed and the command must go too. What leaves the leader (a background
 // child, a setsid daemon) is the reapers' (src/reap.ts) and, in the service, its cgroup's (D350). Run:
 //   bun test tests/host-pdeath.test.ts
 import { afterAll, describe, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -35,7 +36,7 @@ const marks: [string, boolean][] = [];
 afterAll(() => { for (const [m, helper] of marks) { const pid = sleeping(m, helper); if (pid) try { process.kill(pid, "SIGKILL"); } catch {} } });
 
 describe("the server killed right after it starts a command", () => {
-  for (const kind of ["run", "long", "shell", "helper"]) test.skipIf(kind === "helper" && !existsSync("/usr/bin/setpriv"))(`${kind}: the command dies with it`, async () => {
+  for (const kind of ["run", "long", "shell", "helper"]) test(`${kind}: the command dies with it`, async () => {
     const runDir = join(tmp, kind, "run"), folder = join(tmp, kind, "proj");
     mkdirSync(runDir, { recursive: true });
     mkdirSync(folder, { recursive: true });

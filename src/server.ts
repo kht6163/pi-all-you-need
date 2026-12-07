@@ -323,9 +323,9 @@ export async function serve(opts: ServeOptions) {
   writeNonces(lifeDir, reaped.kept ? [...oldNonces, runNonce] : [runNonce]);
   { const why = psProblem(); if (why) log(`warning: ${psWarning(why)}`); }
   // (Stage 7.0c, D376) the kill of the sandboxes a dead server of this home left with PPID 1 (Stage 5.8h, D314) is gone,
-  // and (Stage 7.0d, D377) the removal of the files an older version's sandbox kept in data/run (Stage 6.4f, D351)
-  // (Stage 6.4i, D351; Stage 10.5b: no setsid any more) the file helpers' parent-death signal (util-linux)
-  if (!existsSync("/usr/bin/setpriv")) log("warning: no /usr/bin/setpriv: the file helpers will not die with the server");
+  // and (Stage 7.0d, D377) the removal of the files an older version's sandbox kept in data/run (Stage 6.4f, D351);
+  // (Stage 10.5b c2, D512) the warnings of the util-linux programs the commands and the file helpers needed are gone
+  // with them (the helpers end by themselves, src/fs-helper.ts; the lifeline and the marker do the rest)
   const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
   mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
   // No tool writes a spill (Stage 6.4s, D352: the envs drop pi-durable's spill); what an older version or a crash left

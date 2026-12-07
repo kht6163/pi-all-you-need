@@ -3,9 +3,9 @@
 // (run()), long (spawnLong()), shell (the bash tool's shell script, started as pi-durable's NodeExecutionEnv starts a
 // command: detached, `<shell> -c <command>`) or helper (Stage 6.4b: a file helper of the one pool, kept idle after its
 // call; a stand-in helper that answers and does not end when its input does, as one stuck in a blocking call would
-// not: only the parent-death signal ends it). The command is `sleep 600.<tag>`. Prints "started" once the spawn returned.
+// not). The command is `sleep 600.<tag>`. Prints "started" once the spawn returned.
 // (Stage 10.5b, D512) The commands die with it through its lifeline (src/lifeline.ts), started as the server starts
-// one, with its marker; the helper still through setpriv.
+// one, with its marker; (c2) the stuck helper too: it carries the marker in its env and the lifeline sweeps it.
 import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { writeFileSync } from "node:fs";

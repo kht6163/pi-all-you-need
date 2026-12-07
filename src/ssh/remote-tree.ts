@@ -204,25 +204,49 @@ export type TreeEnd = {
  * the table could be read (a reaper that could not look keeps the pidfile).
  */
 export function endTree(t: TreeOs, o: TreeEnd): { killed: number; looked: boolean } {
+  const g = endSteps(o);
+  for (let r = g.next(); ;) {
+    if (r.done) return r.value;
+    let v: ProcTable | number[] | undefined;
+    try { v = r.value === TABLE ? t.table() : t.marked(r.value); } catch (e) { r = g.throw(e); continue; }
+    r = g.next(v);
+  }
+}
+/**
+ * (Stage 10.5b c2) endTree on an OS whose looks do not block (the server's own kills: src/project-runner.ts killGroup,
+ * an asynchronous ps); the same steps. `marked` only when `o.nonce` is given.
+ */
+export async function endTreeAsync(t: { table(): Promise<ProcTable | undefined>; marked?(nonce: string): Promise<number[]> }, o: TreeEnd): Promise<{ killed: number; looked: boolean }> {
+  const g = endSteps(o);
+  for (let r = g.next(); ;) {
+    if (r.done) return r.value;
+    let v: ProcTable | number[] | undefined;
+    try { v = r.value === TABLE ? await t.table() : ((await t.marked?.(r.value)) ?? []); } catch (e) { r = g.throw(e); continue; }
+    r = g.next(v);
+  }
+}
+const TABLE = Symbol("table");
+/** endTree's steps: it yields what it wants to see (TABLE: a table; a nonce: the marked PIDs) and gets the answer. */
+function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: number; looked: boolean }, any> {
   const sig = o.signal ?? send;
   const self = o.self ?? process.pid;
   const stopped = new Map<number, string>();
   let last: ProcTable | undefined;
   let group = false;
   try {
-    let table = t.table();
+    let table: ProcTable | undefined = yield TABLE;
     if (table) last = table;
     group = o.pgid !== undefined && (table ? groupOk(table, o.pgid, o.leader?.start ?? o.groupStart, self) : o.leader !== undefined && o.pgid > 1 && o.pgid !== self);
     if (group) sig(-o.pgid!, "SIGSTOP");
     let sweeps = 0, quiet = false;
-    for (let pass = 0; pass < (o.passes ?? 8) && table; pass++, table = t.table()) {
+    for (let pass = 0; pass < (o.passes ?? 8) && table; pass++, table = yield TABLE) {
       last = table;
       const roots = new Map<number, string>([...(o.leader ? [[o.leader.pid, o.leader.start] as [number, string]] : []), ...(o.seen ?? []), ...stopped]);
       const found = treeOf(table, roots, group ? o.pgid : undefined, self);
       if (o.nonce && sweeps < 2 && (pass === 0 || quiet)) {
         sweeps++;
         const no = guarded(table, self);
-        for (const pid of t.marked(o.nonce)) { const r = table.get(pid); if (r && !no.has(pid) && !found.has(pid)) found.set(pid, r.start); }
+        for (const pid of (yield o.nonce) as number[]) { const r = table.get(pid); if (r && !no.has(pid) && !found.has(pid)) found.set(pid, r.start); }
       }
       let fresh = 0;
       for (const [pid, start] of found) if (!stopped.has(pid)) { sig(pid, "SIGSTOP"); stopped.set(pid, start); fresh++; }
@@ -231,7 +255,7 @@ export function endTree(t: TreeOs, o: TreeEnd): { killed: number; looked: boolea
     }
   } catch { /* a look that failed: what was stopped is killed all the same */ }
   let now = last;
-  try { if (stopped.size) now = t.table() ?? last; } catch {}
+  try { if (stopped.size) now = (yield TABLE) ?? last; } catch {}
   let killed = 0;
   for (const [pid, start] of [...stopped].reverse()) {
     const r = now?.get(pid);

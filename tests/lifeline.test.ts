@@ -195,6 +195,20 @@ describe("the commands' shell (6, 7)", () => {
     expect(await p).toMatchObject({ code: null, timedOut: false });
     await poll("timeout and its sleep gone", () => pidsOf(m).length === 0 && pidsOf(`timeout 600 ${m}`).length === 0, { ms: 3000 });
   });
+
+  // (Stage 10.5b c2) the kill stops what it finds and looks again until nothing new turns up (src/ssh/remote-tree.ts
+  // endTree, on an asynchronous ps): a loop that left the group and keeps starting children leaves none behind (one
+  // look and SIGKILL missed what it started between the look and the kill)
+  test("7: a kill leaves nothing of a loop that left the group and keeps forking", async () => {
+    const m = sleeper(6016);
+    const ac = new AbortController();
+    const p = run(runner, ["bash", "-c", `timeout 600 bash -c 'while :; do ${m} & sleep 0.002; done' & wait`], { signal: ac.signal });
+    await poll("the loop forking", () => pidsOf(m).length >= 3, { ms: 5000, every: 10 });
+    ac.abort();
+    expect(await p).toMatchObject({ code: null, timedOut: false });
+    await Bun.sleep(300);
+    expect(pidsOf(m).length).toBe(0);
+  });
 });
 
 describe("the bash tool and !cmd of a server (6)", () => {

@@ -2,10 +2,10 @@
 // entry per local project (Stage 6.4a, D351: every local project's tools run on this computer, the way a host-mode
 // project's did since Stage 4.7c (D220) — the bwrap sandbox is gone, D348): its bash shell script (data/run/sh/<id>,
 // 700: src/host-shell.ts hostShellScript — its own session, recorded under data/run/pgids/host/<id>, exactly hostToolEnv's
-// environment, setpriv's parent-death signal, umask 022) and run() / spawnLong() through that script (each command its
+// environment and the server's marker, umask 022) and run() / spawnLong() through that script (each command its
 // own process group, killed as a whole). Every entry's file calls go to ONE pool of file helpers on this computer
 // (Stage 6.4b, D351: ProjectRunners.fs, fs-pool.ts hostHelperPool, at most FS_HELPER_MAX = 8 helpers, 2 kept idle,
-// each under setpriv's parent-death signal; before, every project had a pool of bwrap helpers that bound its root
+// each ending by itself when the server is gone, Stage 10.5b c2; before, every project had a pool of bwrap helpers that bound its root
 // only, 32 pools of 4 under a budget of 16), shared with PiP's uploads and the Archify viewer. An entry unused for 10
 // minutes is dropped, and at most 32 exist (the least recently used idle one goes first). HOME is the user's
 // (PIAYN_HOST_HOME: another one, tests). release() (a project removed, an Archify session folder deleted) and stop() (the server stops) kill every
@@ -28,7 +28,7 @@ import { newNonce } from "./mcp/procs.ts";
 import { groupHasMembers, RUN_MARK, type ProcTable } from "./platform/proc.ts";
 import { reapAll, reapHostSessions } from "./reap.ts";
 import { psBin } from "./platform/index.ts";
-import { groupOk, parsePsTable, PS_ENV, treeOf } from "./ssh/remote-tree.ts";
+import { endTreeAsync, parsePsTable, PS_ENV } from "./ssh/remote-tree.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
 /**
@@ -426,7 +426,7 @@ export async function run(runner: ProjectRunner, argv: readonly string[], opts: 
     output.catch(() => {}); // awaited below; a read error must not be reported as unhandled meanwhile
     const code = await proc.exited;
     // killed and the leader gone: the pipes close at once unless something outside the killed group still holds them
-    // (a child that left it: setsid, a daemon); never wait for it forever. A run that ended by itself never gets here.
+    // (a child that left it: a session of its own, a daemon); never wait for it forever. A run that ended by itself never gets here.
     const late = Promise.all([killedP, proc.exited]).then(() => new Promise<"late">((r) => { grace = setTimeout(() => r("late"), RUN_KILL_GRACE_MS); }));
     if ((await Promise.race([output, late])) === "late") for (const r of readers) r.cancel().catch(() => {});
     const [stdout, stderr] = await output;
@@ -499,25 +499,29 @@ export async function spawnLong(runner: ProjectRunner, argv: readonly string[], 
  * Kills a command started through a project's shell script (Stage 4.7c): its whole process group (it leads one:
  * spawned detached), also after the leader exited (a background child it left still holds the output pipes: a run's
  * timeout then ends it), and (Stage 10.5b, D512) everything below the leader that left the group (`timeout 600 sleep`,
- * a setsid child whose parent still runs): the group is stopped at once (SIGSTOP: nothing in it forks or exits, the
- * leader keeps its children), then one look at this computer's ps (asynchronous, shared by the kills of the same moment:
- * a ps is ~20-50 ms, and many runs killed together must not hold the event loop) finds what is below the leader
- * (src/ssh/remote-tree.ts treeOf), and that, the group and the process itself are SIGKILLed. A leader that already
- * exited: its group while a member keeps its id (groupHasMembers). A child that left both the group and its parent is
- * the marker's (release() and stop() of the runners, the lifeline, the next start). `look`: tests.
+ * a child in a session of its own whose parent still runs): the group is stopped at once (SIGSTOP: nothing in it forks
+ * or exits, the leader keeps its children), then (Stage 10.5b c2) src/ssh/remote-tree.ts endTree on this computer's ps
+ * — asynchronous, a look shared by the kills of the same moment (a ps is ~20-50 ms, and many runs killed together must
+ * not hold the event loop): what is below the leader is stopped, looked at again until nothing new turns up (a loop
+ * that keeps forking outside the group leaves nothing), and SIGKILLed with the group and the process itself. A leader
+ * that already exited: its group while a member keeps its id (groupHasMembers). A child that left both the group and
+ * its parent is the marker's (release() and stop() of the runners, the lifeline, the next start). `look`: tests.
  */
 export function killGroup(proc: Subprocess, look: () => Promise<ProcTable | undefined> = sharedTable): void {
   const pid = proc.pid;
   const kill = (p: number) => { try { process.kill(p, "SIGKILL"); } catch {} };
   if (proc.exitCode !== null || proc.signalCode !== null) { if (groupHasMembers(pid)) kill(-pid); return; }
   try { process.kill(-pid, "SIGSTOP"); } catch {}
-  const end = (table: ProcTable | undefined) => {
-    const start = table?.get(pid)?.start;
-    if (table && start) for (const p of treeOf(table, new Map([[pid, start]]), groupOk(table, pid, start) ? pid : undefined).keys()) kill(p);
-    kill(-pid);
-    try { proc.kill("SIGKILL"); } catch {}
-  };
-  look().then(end, () => end(undefined));
+  const last = () => { kill(-pid); try { proc.kill("SIGKILL"); } catch {} };
+  void (async () => {
+    const first = await look().catch(() => undefined);
+    const start = first?.get(pid)?.start;
+    // our child, not reaped yet: the PID and the group are its (the first look is endTree's first)
+    if (first && start) {
+      let given = false;
+      await endTreeAsync({ table: async () => (given ? look().catch(() => undefined) : ((given = true), first)) }, { pgid: pid, leader: { pid, start } });
+    }
+  })().catch(() => {}).finally(last);
 }
 let tableBatch: Promise<ProcTable | undefined> | undefined;
 /** One ps table for the kills asked before it starts (a macrotask later). */

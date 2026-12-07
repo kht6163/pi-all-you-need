@@ -33,5 +33,12 @@ process.stdin.on("data", (chunk: string) => {
     );
   }
 });
+// (Stage 10.5b c2, D512) It ends by itself once its server is gone, on Linux and macOS alike (no parent-death signal
+// in front of it any more): at the end of its input — the server's pipe closes when the server dies, even killed
+// outright — and when its parent changes (looked at every second: a server killed while something else still holds
+// that pipe). One stuck in a blocking call does neither; it carries the server's marker (PIAYN_RUN in the env it is
+// given, src/project-runner.ts), which the lifeline and the next start sweep (src/reap.ts reapAll).
 process.stdin.on("end", () => process.exit(0));
+const parent = process.ppid;
+setInterval(() => { if (process.ppid !== parent) process.exit(0); }, 1000).unref();
 process.stdout.write(`${JSON.stringify({ ready: true })}\n`);

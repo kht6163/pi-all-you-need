@@ -266,10 +266,11 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
   test("(Stage 7.3f, D383) the helper's bun loads no .env file of its folder (/): --no-env-file", async () => {
     const out = join(tmp, "argv-probe.json");
     const probe = join(tmp, "argv-probe.js");
-    writeFileSync(probe, `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ execArgv: process.execArgv, argv: process.argv.slice(2), cwd: process.cwd() }));`);
-    const p = hostHelper(probe, HELPER_ENV);
+    writeFileSync(probe, `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ execArgv: process.execArgv, argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }));`);
+    const p = hostHelper(probe, { ...HELPER_ENV, PIAYN_RUN: "b".repeat(32) });
     await p.exited;
-    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ execArgv: ["--no-env-file"], argv: ["/"], cwd: "/" });
+    // (Stage 10.5b c2, D512) exactly the environment it is given (the spawn's env; no env -i in front any more)
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ execArgv: ["--no-env-file"], argv: ["/"], cwd: "/", env: { ...HELPER_ENV, PIAYN_RUN: "b".repeat(32) } });
   });
   // (Stage 10.4e, D496: pi-durable's env conformance suite found it) the helper's calls take no context: one whose
   // context is already aborted is not sent and answers "aborted", as pi-durable's NodeExecutionEnv does
@@ -285,5 +286,38 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     expect([code(await reader.read(0, 1, aborted)), code(await reader.info(aborted)), code(await reader.scanLines({ startLine: 0 }, aborted))]).toEqual(["aborted", "aborted", "aborted"]);
     expect(new TextDecoder().decode((await reader.read(0, 5, ctx)).value)).toBe("hello");
     await reader.close(ctx);
+  });
+});
+
+// (Stage 10.5b c2, D512) A helper ends by itself once its server is gone, with no setpriv in front of it (the same code
+// on Linux and macOS): at the end of its input (the server's pipe closes when the server dies, even killed outright),
+// and when its parent changes (within ~1 s: a server killed while something else still holds the helper's input). One
+// stuck in a blocking call is the marker's (its env carries PIAYN_RUN: the lifeline and the next start sweep it,
+// tests/host-pdeath.test.ts "helper").
+describe("a helper whose server is gone ends by itself", () => {
+  const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  test("the end of its input", async () => {
+    const p = hostHelper(helperJs, HELPER_ENV);
+    const ready = await new Response(p.stdout).body!.getReader().read();
+    expect(new TextDecoder().decode(ready.value)).toContain('"ready":true');
+    p.stdin.end?.();
+    expect(await Promise.race([p.exited, Bun.sleep(3000).then(() => "still running")])).toBe(0);
+  });
+  test("its parent gone while its input stays open (the parent changes): it ends within ~1 s", async () => {
+    // a middle process starts the helper with a pipe as its input whose other end a sleep holds (it outlives the middle
+    // one), then is SIGKILLed: no end of input, only the parent changes
+    const mid = Bun.spawn(["/bin/bash", "-c", `exec 3< <(exec sleep 30); h=$!; "$0" --no-env-file "$1" / <&3 >/dev/null 2>&1 & echo "$! $h"; wait`, process.execPath, helperJs], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: HELPER_ENV });
+    const reader = mid.stdout.getReader();
+    const [pid, holder] = new TextDecoder().decode((await reader.read()).value).trim().split(" ").map(Number) as [number, number];
+    expect([pid > 1, holder > 1]).toEqual([true, true]);
+    try {
+      await Bun.sleep(300); // the helper runs (its first parent seen)
+      expect(alive(pid)).toBe(true);
+      mid.kill("SIGKILL");
+      await mid.exited;
+      await poll("the orphaned helper gone", () => !alive(pid), { ms: 3000, every: 50 });
+    } finally {
+      for (const p of [pid, holder]) try { process.kill(p, "SIGKILL"); } catch {}
+    }
   });
 });

@@ -6,7 +6,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
-import { pdeathPrefix } from "./host-shell.ts";
 
 export const FS_CALL_TIMEOUT_MS = 30_000;
 
@@ -389,15 +388,17 @@ export class HelperPool {
 const startCode = (e: unknown) => (e instanceof HelperStartError ? e.code : "unknown");
 
 /**
- * (Stage 6.4b, D351) A file helper on this computer: fs-helper.js with the server's bun, exactly `env` (env -i: none of
- * the server's variables), in "/", under setpriv's parent-death signal (host-shell.ts pdeathPrefix: it dies with the
- * server, even one killed outright). It serves calls on any path (the file tools are not confined); it is still a
- * process of its own so a FIFO or a huge file can only hang or fill it, never the server (the per-call timeout kills it).
- * (Stage 7.3f, D383) bun with --no-env-file: no .env of "/" (the server's bun is 1.4, src/bun-env.ts).
+ * (Stage 6.4b, D351) A file helper on this computer: fs-helper.js with the server's bun, exactly `env` (the spawn's
+ * environment: none of the server's variables; the helper is piayn's own code, no shell reads it), in "/". (Stage 10.5b
+ * c2, D512: the same on Linux and macOS, no parent-death signal in front) It ends by itself when the server is gone —
+ * the end of its input, its parent changing (src/fs-helper.ts) — and one stuck in a blocking call carries the server's
+ * marker in `env` (src/project-runner.ts), which the lifeline sweeps. It serves calls on any path (the file tools are
+ * not confined); it is still a process of its own so a FIFO or a huge file can only hang or fill it, never the server
+ * (the per-call timeout kills it). (Stage 7.3f, D383) bun with --no-env-file: no .env of "/" (src/bun-env.ts).
  */
 export function hostHelper(helperJs: string, env: Record<string, string>): HelperProc {
-  return Bun.spawn([...pdeathPrefix(), "/usr/bin/env", "-i", ...Object.entries(env).map(([k, v]) => `${k}=${v}`), process.execPath, NO_ENV_FILE, helperJs, "/"], {
-    stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: "/", env: {},
+  return Bun.spawn([process.execPath, NO_ENV_FILE, helperJs, "/"], {
+    stdin: "pipe", stdout: "pipe", stderr: "ignore", cwd: "/", env: { ...env },
   }) as unknown as HelperProc;
 }
 /** The environment of hostHelperPool's helpers when none is given (tests): PATH and LANG only. */
