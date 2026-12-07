@@ -56,6 +56,9 @@ import { rotatingLog } from "./logfile.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
+import { buildLifeline, lifelineDir, readNonces, startLifeline, writeNonces } from "./lifeline.ts";
+import { newNonce } from "./mcp/procs.ts";
+import { psProblem, psWarning } from "./platform/proc.ts";
 import { loadStatic, SECURITY_HEADERS } from "./static.ts";
 import { startupClock } from "./startup-time.ts"; // the start's steps in one log line (Stage 7.9g)
 import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Uploads } from "./upload.ts";
@@ -308,14 +311,21 @@ export async function serve(opts: ServeOptions) {
   setTokenHashSource(() => auth.currentTokenHash());
   setMaskLog((l) => log(l)); // token-scan budget exhaustion notices (lengths only)
 
-  const reaped = reapProcessGroups(paths.pgids);
-  log(`startup: reaped ${reaped.killed.length} leftover process group(s) (MCP servers, host launches, an older version's sandboxes) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
+  // (Stage 10.5b, D512) what a previous run left (its commands, MCP servers, host launches: src/reap.ts reapAll over
+  // their pidfiles and the commands' markers of the runs that did not sweep them), then this run's marker and its
+  // lifeline (src/lifeline.ts: it does the same the moment this server dies)
+  const lifeDir = lifelineDir(paths.run);
+  const oldNonces = readNonces(lifeDir);
+  const reaped = reapProcessGroups(paths.pgids, false, { nonces: oldNonces });
+  log(`startup: reaped ${reaped.killed.length} leftover process(es) (commands, MCP servers, host launches) ${JSON.stringify(reaped.killed)}, pruned ${reaped.pruned} pidfile(s)`);
+  if (reaped.kept) log(`warning: ${reaped.kept}`);
+  const runNonce = newNonce();
+  writeNonces(lifeDir, reaped.kept ? [...oldNonces, runNonce] : [runNonce]);
+  { const why = psProblem(); if (why) log(`warning: ${psWarning(why)}`); }
   // (Stage 7.0c, D376) the kill of the sandboxes a dead server of this home left with PPID 1 (Stage 5.8h, D314) is gone,
   // and (Stage 7.0d, D377) the removal of the files an older version's sandbox kept in data/run (Stage 6.4f, D351)
-  // (Stage 6.4i, D351) what the projects' commands run through (util-linux): the start said "bwrap is not usable" before
-  for (const [bin, what] of [["/usr/bin/setsid", "the projects' commands cannot start (their shell script runs it)"], ["/usr/bin/setpriv", "the file helpers and the projects' commands will not die with the server"]] as const) {
-    if (!existsSync(bin)) log(`warning: no ${bin}: ${what}`);
-  }
+  // (Stage 6.4i, D351; Stage 10.5b: no setsid any more) the file helpers' parent-death signal (util-linux)
+  if (!existsSync("/usr/bin/setpriv")) log("warning: no /usr/bin/setpriv: the file helpers will not die with the server");
   const mcp = createMcpManager({ paths, log: (l) => log(l) }); // MCP servers (Stage 3.7b, src/mcp/manager.ts): the store comes with registerMcpRoutes
   mcp.reapLeftovers(); // MCP processes a previous run left (Stage 3.7c; whatever the switch says)
   // No tool writes a spill (Stage 6.4s, D352: the envs drop pi-durable's spill); what an older version or a crash left
@@ -327,9 +337,11 @@ export async function serve(opts: ServeOptions) {
   // script + helper pool) per project, created on first use (project-runner.ts; Stage 6.4a, D351: every local project
   // runs on this computer, as a host-mode project did).
   const helperJs = join(paths.run, "fs-helper.js");
-  try { await buildFsHelper(helperJs); } catch (e) { lock.release(); throw e; }
+  const lifelineJs = join(lifeDir, "lifeline.js");
+  try { await Promise.all([buildFsHelper(helperJs), buildLifeline(lifelineJs)]); } catch (e) { lock.release(); throw e; }
+  const lifeline = startLifeline({ js: lifelineJs, dir: lifeDir, pgids: paths.pgids, log: (l) => log(l) });
   const hostHome = process.env.PIAYN_HOST_HOME || homedir(); // HOME of the projects' commands (PIAYN_HOST_HOME: another one, tests)
-  const runners = new ProjectRunners({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome });
+  const runners = new ProjectRunners({ runDir: paths.run, pgids: paths.pgids, helperJs, log: (l) => log(l), hostHome, nonce: runNonce });
   // a project's folder (Stage 3.9b2, src/backend.ts): every local project's backend is its runner (project-runner.ts)
   const backends = new Backends(runners);
   let sshRemote: SshRemote | undefined; // the SSH feature's remote projects (Stage 3.9e; set where its routes are registered)
@@ -1276,6 +1288,7 @@ export async function serve(opts: ServeOptions) {
     runners.stop();
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
+    lifeline.stop(); // (Stage 10.5b) "bye": the runners' stop has reaped (a server killed now is the next start's)
     prices.close();
     limits.gate.close(); // (Stage 3.9u) the refusing gates' timers
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing

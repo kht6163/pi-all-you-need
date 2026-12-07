@@ -1,106 +1,160 @@
-// The reapers (Stage 6.3m, D348: moved out of src/sandbox.ts, gone since Stage 6.4e, D351): the process groups recorded as "pid pgid starttime" files (MCP's and the host launches'; reapProcessGroups)
-// and the local projects' sessions (src/host-shell.ts hostShellScript; reapHostSessions), a process's start time
-// (src/lock.ts) and whether a group still has members (a killed leader's group signal, src/project-runner.ts).
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+// The reapers (Stage 6.3m, D348; Stage 10.5b, D512: no /proc — the same code on Linux and macOS, the wave 10.5 design,
+// plan A §1.3–1.4). What the server started and may have left behind is named by pidfiles under data/run/pgids:
+//  - its own files: MCP's (mcp-<pid>), the host launches' (<tag>-<pid>) — "pid pgid start";
+//  - host/<project id>/<pid>: a local project's shell (src/host-shell.ts hostShellScript writes "<pid>" itself, within
+//    ms of its start; an older version wrote "pid pgid ticks" — the first token reads the same);
+//  - <pidfile>.seen: what the lifeline (src/lifeline.ts) saw below that pidfile's process ("<pid>\t<start>" lines), a
+//    process that left the group and whose parent ended since included.
+// A pidfile names its process by PID and mtime (src/platform/proc.ts samePidfile: ps' lstart within the pidfile's
+// write); every leader was spawned detached, so its group id is its PID. reapAll ends, for each pidfile: the group and
+// everything below the leader while the leader is that process; the group's members while no process holds its PID (a
+// group id is not reused while it has a member); what was seen, each still with its start time — then every process of
+// this uid carrying one of `nonces` (PIAYN_RUN=<nonce>, the commands' marker: what left the group and its parent, a setsid
+// daemon too). src/ssh/remote-tree.ts endTree does the ending (stopped first, then killed while still itself; never
+// this process, its ancestors, pid 1 or a group it is in). Fail safe: a table ps cannot give keeps every pidfile
+// (reapKeptLine). The server runs reapAll at its start (the previous run's nonces too), ProjectRunners at release /
+// stop, the 60 s prune with onlyDead, and the lifeline when the server's pipe ends (a server killed outright).
+// Node built-ins only (and the platform layer, the SSH helper's tree): the lifeline bundles this file.
+import { readdirSync, readFileSync, rmSync, type Dirent } from "node:fs";
 import { join } from "node:path";
+import { psBin } from "./platform/index.ts";
+import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, reapKeptLine, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
+import { endTree, parsePsTable } from "./ssh/remote-tree.ts";
 
-function procStat(pid: number): { pgid: number; start: string } | undefined {
-  try {
-    const s = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-    return { pgid: Number(f[2]), start: f[19] };
-  } catch {
-    return undefined;
-  }
-}
-export const processStartTime = (pid: number) => procStat(pid)?.start;
+export { groupHasMembers };
+
+/** What a pidfile's tracker memory is named after it. */
+export const SEEN = ".seen";
+const NONCE = /^[0-9a-f]{32}$/;
 
 /**
- * Kill the process groups recorded in pgidDir (MCP's, host-launch.ts's; an older version's sandboxes). With
- * onlyDead=true, only prune pidfiles of processes that are gone. A group is killed only if its leader is alive with the
- * recorded pgid and start time.
+ * A process' group and start time — the start as one word, the seconds of ps' lstart since the epoch (the "pid pgid
+ * start" files of MCP, the host launches and the SSH masters hold it; an older version's /proc ticks then read as another
+ * process: nothing is killed on them). undefined: gone, or ps cannot tell.
  */
-export function reapProcessGroups(pgidDir: string, onlyDead = false): { killed: number[]; pruned: number } {
-  const killed: number[] = [];
+export function procStat(pid: number, o?: PsOpts): { pgid: number; start: string } | undefined {
+  if (!(Number.isSafeInteger(pid) && pid > 0)) return undefined;
+  const bin = o?.ps === undefined ? psBin() : o.ps;
+  if (!bin) return undefined;
+  let out = "";
+  try { const r = (o?.run ?? psRun)(bin, ["-o", "pid=,ppid=,pgid=,uid=,lstart=", "-p", String(pid)]); if (r.status !== 0) return undefined; out = r.stdout; } catch { return undefined; }
+  const row = parsePsTable(out).get(pid);
+  if (!row) return undefined;
+  const t = parseLstart(row.start);
+  return { pgid: row.pgid, start: t === undefined ? row.start.replace(/\s+/g, "_") : String(Math.floor(t / 1000)) };
+}
+/**
+ * This process's group: ps is asked once (it does not change). A ps per call stalled the event loop 20–50 ms each time
+ * (procps reads all of /proc even for -p): an SSH short call asked it on its every end.
+ */
+let selfGroup: number | undefined;
+export const ownPgid = (): number | undefined => (selfGroup ??= procStat(process.pid)?.pgid);
+/**
+ * The start of a process this one spawned a moment ago, in procStat's form — from the clock, not ps (a synchronous ps
+ * right after every spawn stalled the loop: an SSH call or master start took 3 of them). It is the second the spawn
+ * returned; sameStart takes the process' lstart within the pidfile window around it, as a pidfile's mtime
+ * (src/platform/proc.ts samePidfile).
+ */
+export const spawnStart = (now = Date.now()): string => String(Math.floor(now / 1000));
+/** Whether procStat's `seen` start is the process recorded with `recorded` (procStat's, or spawnStart's: the window). */
+export function sameStart(recorded: string, seen: string): boolean {
+  if (recorded === seen) return true;
+  if (!/^\d{1,12}$/.test(recorded) || !/^\d{1,12}$/.test(seen)) return false;
+  const r = Number(recorded) * 1000, s = Number(seen) * 1000;
+  return s >= r - PIDFILE_BEFORE_MS && s <= r + PIDFILE_AFTER_MS;
+}
+
+const entries = (dir: string): Dirent[] => { try { return readdirSync(dir, { withFileTypes: true }); } catch { return []; } };
+/** The pidfiles directly in `dir` (not the .seen files). */
+export const dirPidfiles = (dir: string): string[] => entries(dir).filter((e) => e.isFile() && !e.name.endsWith(SEEN)).map((e) => join(dir, e.name));
+/** Every pidfile under the pgids folder: its own and host/<project id>/<pid>. */
+export function pidfiles(root: string): string[] {
+  return [...dirPidfiles(root), ...entries(join(root, "host")).filter((e) => e.isDirectory()).flatMap((e) => dirPidfiles(join(root, "host", e.name)))];
+}
+/** A pidfile's tracker memory: PID -> start (ps' lstart). */
+export function readSeen(file: string): Map<number, string> {
+  const seen = new Map<number, string>();
+  let text = "";
+  try { text = readFileSync(`${file}${SEEN}`, "utf8").slice(0, 1 << 20); } catch { return seen; }
+  for (const line of text.split("\n")) {
+    const m = /^(\d+)\t(\S.*)$/.exec(line);
+    if (m && Number(m[1]) > 1) seen.set(Number(m[1]), m[2]!);
+  }
+  return seen;
+}
+export const seenText = (seen: ReadonlyMap<number, string>) => [...seen].map(([p, s]) => `${p}\t${s}\n`).join("");
+const drop = (file: string) => { rmSync(file, { force: true }); rmSync(`${file}${SEEN}`, { force: true }); };
+/** The second token of a pidfile ("pid pgid ..."), when there is one. */
+const pgidToken = (file: string): number | undefined => {
+  try { const t = readFileSync(file, "utf8").trim().split(/\s+/)[1]; return t === undefined ? undefined : Number(t); } catch { return undefined; }
+};
+
+export type ReapOptions = PsOpts & {
+  /** The periodic prune: nothing is killed, a pidfile goes once nothing it names is alive. */
+  onlyDead?: boolean;
+  /** The commands' markers to sweep (PIAYN_RUN=<nonce>; not with onlyDead). */
+  nonces?: readonly string[];
+  /** tests: the tree (its table, its marked processes), the signal sender, this process */
+  tree?: TreeOs; signal?: (pid: number, sig: NodeJS.Signals) => void; self?: number;
+};
+/** killed: the PIDs killed (a group's last signal is not counted); pruned: pidfiles removed; kept: the line when ps could not be used. */
+export type Reaped = { killed: number[]; pruned: number; kept?: string };
+
+/** reapAll over a list of pidfiles (see the head of this file). */
+export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped {
+  const nonces = o.onlyDead ? [] : [...new Set(o.nonces ?? [])].filter((n) => NONCE.test(n));
+  if (!files.length && !nonces.length) return { killed: [], pruned: 0 };
+  let table: ProcTable | undefined, why = "the table could not be read";
+  if (o.tree) table = o.tree.table();
+  else { const r = psTable(o); if ("table" in r) table = r.table; else why = r.why; }
+  if (!table) return { killed: [], pruned: 0, kept: reapKeptLine(why, files.length) };
+  const tree = o.tree ?? hostTree(o);
+  const killed = new Set<number>();
+  const send = o.signal ?? ((pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig); } catch {} });
+  const signal = (pid: number, sig: NodeJS.Signals) => { if (sig === "SIGKILL" && pid > 0) killed.add(pid); send(pid, sig); };
   let pruned = 0;
-  if (!existsSync(pgidDir)) return { killed, pruned };
-  for (const name of readdirSync(pgidDir)) {
-    const file = join(pgidDir, name);
-    let content = "";
-    try { content = readFileSync(file, "utf8"); } catch { continue; }
-    const [pid, pgid, start] = content.trim().split(" ");
-    const live = procStat(Number(pid));
-    // Only a group whose leader is the recorded PID, with the recorded start time, and never our own group.
-    const same = live !== undefined && pgid === pid && String(live.pgid) === pgid && live.start === start && Number(pgid) !== procStat(process.pid)?.pgid;
-    if (same && onlyDead) continue;
-    if (same) {
-      try { process.kill(-Number(pgid), "SIGKILL"); killed.push(Number(pgid)); } catch {}
+  for (const file of files) {
+    const p = pidfileProc(file, table);
+    if (!p) { drop(file); pruned++; continue; }
+    const seen = readSeen(file);
+    const tok = pgidToken(file);
+    const leads = tok === undefined || tok === p.pid; // every leader here was spawned detached: its group is its PID
+    const seenAlive = [...seen].some(([pid, s]) => table!.get(pid)?.start === s);
+    const groupLeft = leads && p.state === "gone" && [...table.values()].some((r) => r.pgid === p.pid);
+    if (p.state === "same" || seenAlive || groupLeft) {
+      if (o.onlyDead) continue;
+      endTree(tree, {
+        ...(leads && p.state !== "other" ? { pgid: p.pid } : {}),
+        ...(p.state === "same" ? { leader: { pid: p.pid, start: p.row.start } } : {}),
+        seen, signal, ...(o.self ? { self: o.self } : {}),
+      });
     }
-    rmSync(file, { force: true });
+    drop(file);
     pruned++;
   }
-  // (Stage 4.7c) the host-mode projects' sessions
-  const h = reapHostSessions(join(pgidDir, "host"), { onlyDead });
-  return { killed: [...killed, ...h.killed], pruned: pruned + h.pruned };
+  for (const nonce of nonces) endTree(tree, { nonce, signal, ...(o.self ? { self: o.self } : {}) });
+  return { killed: [...killed], pruned };
 }
-
-/** Every process's pid, process group, session and start time (one /proc scan; a process gone meanwhile is skipped). */
-function procTable(): { pid: number; pgrp: number; sid: number; start: number }[] {
-  const out: { pid: number; pgrp: number; sid: number; start: number }[] = [];
-  let names: string[] = [];
-  try { names = readdirSync("/proc"); } catch { return out; }
-  for (const n of names) {
-    if (!/^\d+$/.test(n)) continue;
-    try {
-      const s = readFileSync(`/proc/${n}/stat`, "utf8");
-      const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-      out.push({ pid: Number(n), pgrp: Number(f[2]), sid: Number(f[3]), start: Number(f[19]) });
-    } catch {}
-  }
-  return out;
-}
-/** Whether a process other than `pgid` itself is in process group `pgid` (a killed leader's group signal is safe then). */
-export function groupHasMembers(pgid: number): boolean {
-  return procTable().some((p) => p.pgrp === pgid && p.pid !== pgid);
-}
-
-/**
- * The host-mode projects' sessions (Stage 4.7c, hostShellScript): `root` holds one folder per project (or is that
- * folder with `one`), each with "pid pgid starttime" files. A session's processes are those whose session id is the
- * recorded pid: the leader when it is alive with the recorded start time, and every other one that started at or after
- * it (a session id cannot be taken by a new process while one of its members lives). A leader alive with another start
- * time is another process (the pid came round again): nothing is killed. Never this server's own session or group.
- * onlyDead (the periodic prune): a file stays while its session has a process (so a later start can still reap it).
- */
-export function reapHostSessions(root: string, o: { onlyDead?: boolean; one?: boolean } = {}): { killed: number[]; pruned: number } {
-  const killed: number[] = [];
-  let pruned = 0;
-  if (!existsSync(root)) return { killed, pruned };
-  let dirs: string[];
-  try { dirs = o.one ? [root] : readdirSync(root).map((d) => join(root, d)); } catch { return { killed, pruned }; }
-  let table: ReturnType<typeof procTable> | undefined;
-  const self = procStat(process.pid);
-  let selfSid = -1;
-  try { const s = readFileSync("/proc/self/stat", "utf8"); selfSid = Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[3]); } catch {}
-  for (const dir of dirs) {
-    let names: string[];
-    try { names = readdirSync(dir); } catch { continue; }
-    for (const name of names) {
-      const file = join(dir, name);
-      let content = "";
-      try { content = readFileSync(file, "utf8"); } catch { continue; }
-      const [pidS, , startS] = content.trim().split(" ");
-      const pid = Number(pidS), start = Number(startS);
-      if (!Number.isSafeInteger(pid) || pid <= 1 || !Number.isFinite(start)) { rmSync(file, { force: true }); pruned++; continue; }
-      table ??= procTable();
-      const leader = table.find((p) => p.pid === pid);
-      const reused = leader !== undefined && leader.start !== start;
-      const members = reused ? [] : table.filter((p) => p.sid === pid && p.start >= start && p.sid !== selfSid && p.pgrp !== self?.pgid && p.pid !== process.pid);
-      if (o.onlyDead && members.length) continue;
-      if (!o.onlyDead) for (const m of members) { try { process.kill(m.pid, "SIGKILL"); killed.push(m.pid); } catch {} }
-      rmSync(file, { force: true });
-      pruned++;
+/** Every pidfile under the pgids folder (reapFiles), and the .seen files whose pidfile is gone. */
+export function reapAll(root: string, o: ReapOptions = {}): Reaped {
+  const r = reapFiles(pidfiles(root), o);
+  if (!r.kept) {
+    for (const dir of [root, ...entries(join(root, "host")).filter((e) => e.isDirectory()).map((e) => join(root, "host", e.name))]) {
+      const names = new Set(entries(dir).map((e) => e.name));
+      for (const n of names) if (n.endsWith(SEEN) && !names.has(n.slice(0, -SEEN.length))) rmSync(join(dir, n), { force: true });
     }
   }
-  return { killed, pruned };
+  return r;
+}
+/** The startup reap and the 60 s prune (onlyDead) of the pgids folder (reapAll). */
+export function reapProcessGroups(pgidDir: string, onlyDead = false, o: ReapOptions = {}): Reaped {
+  return reapAll(pgidDir, { ...o, onlyDead });
+}
+/**
+ * The local projects' shells (data/run/pgids/host: one folder per project, or that folder with `one` — a project
+ * released): reapFiles over their pidfiles (tests/helpers/server.ts too, once a test server exited).
+ */
+export function reapHostSessions(root: string, o: ReapOptions & { one?: boolean } = {}): Reaped {
+  const files = o.one ? dirPidfiles(root) : entries(root).filter((e) => e.isDirectory()).flatMap((e) => dirPidfiles(join(root, e.name)));
+  return reapFiles(files, o);
 }

@@ -13,6 +13,7 @@ import { randomBytes } from "node:crypto";
 import { closeSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
+import { ownPgid, procStat as reapProcStat, sameStart } from "../reap.ts";
 import type { McpPaths } from "./host.ts";
 
 /** A run's nonce: 16 random bytes, hex. */
@@ -37,20 +38,21 @@ export function removePgid(mp: McpPaths, pid: number): void {
   rmSync(pgidFile(mp, pid), { force: true });
 }
 
-/** A process's group and start time from /proc/<pid>/stat (undefined: gone). */
-export function procStat(pid: number): { pgid: number; start: string } | undefined {
-  try {
-    const s = readFileSync(`/proc/${pid}/stat`, "utf8");
-    const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-    return { pgid: Number(f[2]), start: f[19]! };
-  } catch {
-    return undefined;
-  }
-}
-/** Whether the group's leader is still the recorded process (its pid leads the group and started when recorded). */
+/**
+ * A process's group and start time (undefined: gone). (Stage 10.5b, D512) From ps, not /proc/<pid>/stat: src/reap.ts
+ * procStat, the start as the seconds of its lstart — one word, so the "pid pgid start" files read as before; the boot
+ * reap names a pgid file's process by its mtime (src/platform/proc.ts samePidfile), whatever its start says.
+ */
+export const procStat = (pid: number) => reapProcStat(pid);
+/**
+ * Whether the group's leader is still the recorded process (its pid leads the group and started when recorded: the same
+ * start, or one src/reap.ts spawnStart took at its spawn — sameStart).
+ */
 export function leaderIs(pgid: number, start: string): boolean {
   const s = procStat(pgid);
-  return !!s && s.pgid === pgid && s.start === start && pgid !== procStat(process.pid)?.pgid;
+  if (!s || s.pgid !== pgid || !sameStart(start, s.start)) return false;
+  const own = ownPgid();
+  return own !== undefined && pgid !== own;
 }
 /**
  * Signals a process group, only while its leader is the recorded process (a leader gone means the group id may be

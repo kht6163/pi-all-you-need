@@ -686,7 +686,8 @@ describe("test projects and fake DOM (Stage 3.0b)", () => {
       const r = h.shell('readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME"; touch ~/w && echo wrote; env | cut -d= -f1 | sort | tr "\\n" " "');
       const [ns, pwd, home, wrote, names] = r.out.split("\n");
       expect([r.code, ns, pwd, home, wrote]).toEqual([0, readlinkSync("/proc/self/ns/pid"), h.ws, `HOME=${h.hostHome}`, "wrote"]);
-      expect(names!.trim().split(" ").filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PWD", "SHLVL", "_", "OLDPWD"].includes(k))).toEqual([]);
+      // (Stage 10.5b) PIAYN_RUN: the runners' marker (src/project-runner.ts)
+      expect(names!.trim().split(" ").filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PIAYN_RUN", "PWD", "SHLVL", "_", "OLDPWD"].includes(k))).toEqual([]);
       expect((await h.run(["bash", "-c", 'echo "$HOME ${HOST_RUNNER_SECRET:-none}"'])).stdout).toBe(`${h.hostHome} none\n`);
       // the file helper on the host: no confinement, "~" is its HOME
       const env: any = h.env();

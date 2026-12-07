@@ -24,7 +24,11 @@ import { cwdInside, workspaceConfiner } from "./confined-env.ts";
 import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
 import { GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./git-safe.ts";
 import { hostPidDir, hostShellScript, hostToolEnv, writeHostFiles } from "./host-shell.ts";
-import { groupHasMembers, reapHostSessions } from "./reap.ts";
+import { newNonce } from "./mcp/procs.ts";
+import { groupHasMembers, RUN_MARK, type ProcTable } from "./platform/proc.ts";
+import { reapAll, reapHostSessions } from "./reap.ts";
+import { psBin } from "./platform/index.ts";
+import { groupOk, parsePsTable, PS_ENV, treeOf } from "./ssh/remote-tree.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
 /**
@@ -102,6 +106,11 @@ export type ProjectRunnersOptions = {
   /** An entry without use this long is dropped (default 10 min); at most maxPools entries (default 32). */
   idleMs?: number; maxPools?: number;
   timeoutMs?: number;
+  /**
+   * (Stage 10.5b, D512) The marker in every command's and helper's environment, PIAYN_RUN=<nonce> (the server's, which
+   * its lifeline and next start sweep; default a new one per ProjectRunners): stop() ends what carries it.
+   */
+  nonce?: string;
 };
 
 type Entry = { path: string; runner: ProjectRunner; written: string; lastUsed: number };
@@ -115,13 +124,16 @@ export class ProjectRunners {
   readonly fs: HelperPool;
   private hostHome: string;
   private env: Record<string, string>;
+  /** The marker's value (RUN_MARK) in this.env. */
+  readonly nonce: string;
   private timer: ReturnType<typeof setInterval>;
   private stopped = false;
   constructor(private o: ProjectRunnersOptions) {
     writeHostFiles(o.runDir, o.pgids);
     mkdirSync(join(o.runDir, "sh"), { recursive: true, mode: 0o700 });
     this.hostHome = o.hostHome ?? homedir();
-    this.env = (o.hostEnv ?? hostToolEnv)(this.hostHome);
+    this.nonce = o.nonce ?? newNonce();
+    this.env = { ...(o.hostEnv ?? hostToolEnv)(this.hostHome), [RUN_MARK]: this.nonce };
     this.fs = hostHelperPool(o.helperJs, { env: this.env, log: (l) => o.log?.(l), ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}), max: o.poolMax ?? FS_HELPER_MAX, maxIdle: o.poolIdle ?? 2 });
     this.timer = setInterval(() => this.sweep(), 60_000);
     (this.timer as any).unref?.();
@@ -212,7 +224,10 @@ export class ProjectRunners {
     for (const e of this.entries.values()) stopRunner(e.runner);
     this.entries.clear();
     this.fs.stop();
-    reapHostSessions(join(this.o.pgids, "host")); // every session the projects' shells still run ends with the server
+    // every command the projects' shells still run ends with the server: their groups, what is below them, what carries
+    // the marker (src/reap.ts; the lifeline would do it too once the server's pipe ends)
+    const r = reapAll(join(this.o.pgids, "host"), { nonces: [this.nonce] });
+    if (r.kept) this.o.log?.(r.kept);
   }
   /** Whether an entry currently exists for the id (tests). */
   has(id: string): boolean { return this.entries.has(id); }
@@ -482,15 +497,43 @@ export async function spawnLong(runner: ProjectRunner, argv: readonly string[], 
 
 /**
  * Kills a command started through a project's shell script (Stage 4.7c): its whole process group (it leads one:
- * spawned detached, its shell script checks), also after the leader exited (a background child it left still holds
- * the output pipes: a run's timeout then ends it), then the process itself in case the group signal could not be sent.
- * A child that left the group (setsid, a daemon) is not reached (release() and stop() reach its session).
+ * spawned detached), also after the leader exited (a background child it left still holds the output pipes: a run's
+ * timeout then ends it), and (Stage 10.5b, D512) everything below the leader that left the group (`timeout 600 sleep`,
+ * a setsid child whose parent still runs): the group is stopped at once (SIGSTOP: nothing in it forks or exits, the
+ * leader keeps its children), then one look at this computer's ps (asynchronous, shared by the kills of the same moment:
+ * a ps is ~20-50 ms, and many runs killed together must not hold the event loop) finds what is below the leader
+ * (src/ssh/remote-tree.ts treeOf), and that, the group and the process itself are SIGKILLed. A leader that already
+ * exited: its group while a member keeps its id (groupHasMembers). A child that left both the group and its parent is
+ * the marker's (release() and stop() of the runners, the lifeline, the next start). `look`: tests.
  */
-export function killGroup(proc: Subprocess): void {
-  // (a leader gone and its group empty: the number may lead an unrelated group by now; members keep it from reuse)
-  const exited = proc.exitCode !== null || proc.signalCode !== null;
-  if (!exited || groupHasMembers(proc.pid)) { try { process.kill(-proc.pid, "SIGKILL"); } catch {} }
-  if (!exited) { try { proc.kill("SIGKILL"); } catch {} }
+export function killGroup(proc: Subprocess, look: () => Promise<ProcTable | undefined> = sharedTable): void {
+  const pid = proc.pid;
+  const kill = (p: number) => { try { process.kill(p, "SIGKILL"); } catch {} };
+  if (proc.exitCode !== null || proc.signalCode !== null) { if (groupHasMembers(pid)) kill(-pid); return; }
+  try { process.kill(-pid, "SIGSTOP"); } catch {}
+  const end = (table: ProcTable | undefined) => {
+    const start = table?.get(pid)?.start;
+    if (table && start) for (const p of treeOf(table, new Map([[pid, start]]), groupOk(table, pid, start) ? pid : undefined).keys()) kill(p);
+    kill(-pid);
+    try { proc.kill("SIGKILL"); } catch {}
+  };
+  look().then(end, () => end(undefined));
+}
+let tableBatch: Promise<ProcTable | undefined> | undefined;
+/** One ps table for the kills asked before it starts (a macrotask later). */
+function sharedTable(): Promise<ProcTable | undefined> {
+  return (tableBatch ??= new Promise<void>((r) => setTimeout(r, 0)).then(() => { tableBatch = undefined; return psTableAsync(); }));
+}
+/** src/platform/proc.ts psTable without blocking: undefined when it cannot be read (5 s at most). */
+async function psTableAsync(): Promise<ProcTable | undefined> {
+  const bin = psBin();
+  if (!bin) return undefined;
+  try {
+    const p = Bun.spawn([bin, "-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...PS_ENV, PATH: "/usr/bin:/bin" }, timeout: 5000 });
+    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
+    const t = code === 0 ? parsePsTable(out) : undefined;
+    return t?.size ? t : undefined;
+  } catch { return undefined; }
 }
 
 /**

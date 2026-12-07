@@ -16,6 +16,7 @@ import { allowedSshArgs, type ArgvKind } from "./argv.ts";
 import { madeEnv, stillPinned, type SshBin } from "./binary.ts";
 import { SSH_LIMITS } from "./types.ts";
 import { procStat } from "../mcp/procs.ts";
+import { ownPgid, sameStart } from "../reap.ts";
 import { PIPE_GRACE_MS } from "../stream-read.ts";
 
 export type SshRunContext = {
@@ -93,20 +94,30 @@ function sessionGroupLeft(pid: number): boolean {
  * that pid now is someone else's). The leader gone: only when its group, in its session, still has a member — a member
  * keeps the id from being taken, so the group is still the one ssh led (src/host-launch.ts hostSpawn's kill, src/reap.ts
  * groupHasMembers; the session too, as src/reap.ts reapHostSessions). Never this process's own group. A child that
- * left the group (setsid, a daemon) is not reached. True when the signal went.
+ * left the group (setsid, a daemon) is not reached. True when the signal went. (Stage 10.5b) `ended` asks no ps: whether
+ * any process holds the pid is signal 0's answer — a synchronous ps on every short call's end stalled the event loop.
  */
 export function endGroup(pid: number, start: string, ended = false): boolean {
-  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || pid === procStat(process.pid)?.pgid) return false;
-  const now = procStat(pid);
-  if (now) { if (ended || now.pgid !== pid || (start !== "" && now.start !== start)) return false; }
+  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || pid === ownPgid()) return false;
+  const now = ended ? (held(pid) ? "someone's" : undefined) : procStat(pid);
+  if (now) { if (now === "someone's" || now.pgid !== pid || (start !== "" && !sameStart(start, now.start))) return false; }
   else if (!sessionGroupLeft(pid)) return false;
   try { process.kill(-pid, "SIGKILL"); return true; } catch { return false; }
 }
-/** (Stage 6.6e) Kills a detached spawn's whole group, then the process itself in case the group signal could not go. */
-export function killSpawn(p: Subprocess, start: string): void {
+/** Whether some process has `pid` (signal 0: a check only; EPERM: someone else's). */
+function held(pid: number): boolean {
+  try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; }
+}
+/**
+ * (Stage 6.6e) Kills a detached spawn's whole group, then the process itself in case the group signal could not go.
+ * (Stage 10.5b) Not reaped yet, the pid is still this spawn's (a zombie at worst) and its group id is its pid (spawned
+ * detached): no ps is asked.
+ */
+export function killSpawn(p: Subprocess): void {
   const ended = p.exitCode !== null || p.signalCode !== null;
-  endGroup(p.pid, start, ended);
-  if (!ended) { try { p.kill("SIGKILL"); } catch {} }
+  if (ended) { endGroup(p.pid, "", true); return; }
+  if (p.pid > 1 && p.pid !== process.pid && p.pid !== ownPgid()) { try { process.kill(-p.pid, "SIGKILL"); } catch {} }
+  try { p.kill("SIGKILL"); } catch {}
 }
 
 /**
@@ -118,13 +129,11 @@ export async function runShort(ctx: SshRunContext, kind: ArgvKind, argv: string[
   spawnCheck(ctx, kind, argv);
   const cmd = ctx.setpriv ? [ctx.setpriv, "--pdeathsig", "KILL", "--", ctx.ssh.real, ...argv] : [ctx.ssh.real, ...argv];
   const p = Bun.spawn(cmd, { cwd: ctx.cwd, env: { ...madeEnv(ctx.from), ...o.env }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  // (read at once: the leader is at least a zombie until this process's loop reaps it)
-  const start = procStat(p.pid)?.start ?? "";
   let timedOut = false;
-  const kill = () => killSpawn(p, start);
+  const kill = () => killSpawn(p);
   ctx.calls?.add(kill);
   const t = setTimeout(() => { timedOut = true; kill(); }, o.timeoutMs);
-  const exited = p.exited.then((c) => { if (kind !== "control" && kind !== "forward") endGroup(p.pid, start, true); return c; });
+  const exited = p.exited.then((c) => { if (kind !== "control" && kind !== "forward") endGroup(p.pid, "", true); return c; });
   try {
     const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
     const [out, err, code] = await Promise.all([readCapped(p.stdout as ReadableStream<Uint8Array>, o.outMax ?? 65_536, cut), readCapped(p.stderr as ReadableStream<Uint8Array>, SSH_LIMITS.stderrBytes, cut), exited]);

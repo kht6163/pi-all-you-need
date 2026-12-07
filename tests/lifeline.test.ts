@@ -1,0 +1,213 @@
+// The lifeline and the reap on ps (Stage 10.5b, D512·D513; the wave 10.5 design, plan A §2's pinned tests 1-7): what
+// Linux loses and keeps once the commands' shell runs without setsid, /proc or setpriv (the same code as on macOS).
+//  1. a server killed outright: within 1 s nothing of its commands is left — one in its group, one that left it
+//     (coreutils timeout), one that left its session (setsid), a background task (the old code's parent-death signal
+//     ended the leaders only);
+//  2. the server and its lifeline killed together: the next start reaps them ("startup: reaped N");
+//  3. a lifeline killed alone: the server says so and starts another, and 1 still holds;
+//  4. a ps that cannot be used: no pidfile (nor .seen) is removed, the reaper says why;
+//  5. who a pidfile names: a process whose start lies outside the pidfile's write is not killed, one inside is; this
+//     process, its ancestors and their group never;
+//  6. the shell leads its group: the bash tool, !cmd, run() and spawnLong() ($$ is its group's id), the runner's
+//     spawns are detached;
+//  7. a killed run ends what left its group below it (timeout 600 sleep).
+// Run:
+//   bun test tests/lifeline.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readFileSync, realpathSync, utimesSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
+import { ProjectRunners, run, spawnLong, type ProjectRunner } from "../src/project-runner.ts";
+import type { ProcTable, TreeOs } from "../src/platform/proc.ts";
+import { reapAll, SEEN } from "../src/reap.ts";
+import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { client, sh, tool } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
+import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-lifeline-");
+const CODE_OFF = ["--code-mode", "off"];
+
+/** The live processes whose command line is exactly `want` (ps; a zombie's is [name] <defunct>). */
+function pidsOf(want: string): number[] {
+  const r = spawnSync("/bin/ps", ["-A", "-ww", "-o", "pid=,args="], { encoding: "utf8" });
+  return r.stdout.split("\n").map((l) => /^\s*(\d+)\s(.*)$/.exec(l)).filter((m) => m && m[2] === want).map((m) => Number(m![1]));
+}
+const marks: string[] = [];
+const sleeper = (n: number) => { const m = `sleep ${n}.${TAG}`; marks.push(m); return m; };
+afterAll(() => { for (const m of marks) for (const pid of pidsOf(m)) try { process.kill(pid, "SIGKILL"); } catch {} });
+
+/** A stub server (code mode off: the background tool) with a session in its test project. */
+async function stubServer(home: string) {
+  const srv = await startServer({ home, seedProject: true, args: CODE_OFF });
+  const c = client(srv.base);
+  const s = await c.post("/api/sessions", { projectId: TEST_PROJECT });
+  expect(s.status).toBe(201);
+  return { srv, c, sid: String(s.j.id) };
+}
+const lifelinePid = (home: string) => Number(readFileSync(join(realpathSync(home), "data", "run", "lifeline", "pid"), "utf8").trim().split(/\s+/)[0]);
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+/** Starts the four kinds of 1 (sleep 60<n>1..4) and answers their command lines once all run. */
+async function leaveFour(c: ReturnType<typeof client>, sid: string, n: number): Promise<string[]> {
+  const [inGroup, leftGroup, leftSession, bg] = [1, 2, 3, 4].map((k) => sleeper(6000 + n * 10 + k));
+  const t = await sh(c, sid, `${inGroup} > /dev/null 2>&1 & timeout 600 ${leftGroup} > /dev/null 2>&1 & setsid ${leftSession} > /dev/null 2>&1 & echo started`);
+  expect([t.status, String(t.output)]).toEqual(["done", expect.stringContaining("started")]);
+  const b = await tool(c, sid, "background", { action: "start", command: bg });
+  expect(String(b.output)).toMatch(/Started bg/);
+  const all = [inGroup!, leftGroup!, leftSession!, bg!];
+  await poll("the four running", () => all.every((m) => pidsOf(m).length === 1), { ms: 10_000 });
+  return all;
+}
+
+describe("a server that dies (1, 3: its lifeline)", () => {
+  const home = join(tmp, "one", "home");
+  let srv: Srv | undefined;
+  afterAll(async () => { await srv?.stop().catch(() => {}); });
+
+  test("3: its lifeline killed alone is started again (a log line); 1: the server SIGKILLed, within 1 s nothing of its commands is left", async () => {
+    const s = await stubServer(home);
+    srv = s.srv;
+    const first = lifelinePid(home);
+    expect(alive(first)).toBe(true);
+    process.kill(first, "SIGKILL");
+    await poll("another lifeline", () => { const p = lifelinePid(home); return p !== first && alive(p) ? p : undefined; }, { ms: 5000 });
+    await waitLog(srv, `lifeline ${first} ended`);
+    const all = await leaveFour(s.c, s.sid, 1);
+    process.kill(srv.pid, "SIGKILL");
+    const at = Date.now();
+    await poll("nothing left", () => all.every((m) => pidsOf(m).length === 0), { ms: 1000, every: 20, last: () => all.filter((m) => pidsOf(m).length) });
+    expect(Date.now() - at).toBeLessThan(1500);
+    srv = undefined;
+  }, 60_000);
+});
+
+describe("a server and its lifeline killed together (2)", () => {
+  const home = join(tmp, "two", "home");
+  let srv: Srv | undefined;
+  afterAll(async () => { await srv?.stop().catch(() => {}); });
+
+  test("the next start reaps what they left (its log: reaped N)", async () => {
+    const s = await stubServer(home);
+    const all = await leaveFour(s.c, s.sid, 2);
+    process.kill(lifelinePid(home), "SIGKILL");
+    process.kill(s.srv.pid, "SIGKILL");
+    await Bun.sleep(300);
+    // (the test helper's own reap once a server exited takes what its pidfiles name: the one that left its session
+    // carries the marker only, for the next start)
+    expect(pidsOf(all[2]!).length).toBe(1);
+    srv = await startServer({ home, args: CODE_OFF });
+    const n = Number(/startup: reaped (\d+) leftover/.exec(await waitLog(srv, /startup: reaped \d+ leftover/))?.[1]);
+    expect(n).toBeGreaterThanOrEqual(1);
+    await poll("nothing left", () => all.every((m) => pidsOf(m).length === 0), { ms: 3000, last: () => all.filter((m) => pidsOf(m).length) });
+  }, 60_000);
+});
+
+// ---- the reaper itself (4, 5): pidfiles in a folder, a table of our own, the signals recorded ----------------------
+
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"], MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** ps' lstart (C locale, UTC) of a date. */
+const lstart = (ms: number) => { const d = new Date(ms); const p = (n: number) => String(n).padStart(2, "0"); return `${WD[d.getUTCDay()]} ${MON[d.getUTCMonth()]} ${String(d.getUTCDate()).padStart(2, " ")} ${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())} ${d.getUTCFullYear()}`; };
+const T0 = Date.UTC(2026, 11, 7, 8, 0, 0);
+/** A pidfile `name` holding `pid`, written at `ms`. */
+function pidfile(dir: string, pid: number, ms: number, name = String(pid)): string {
+  mkdirSync(dir, { recursive: true });
+  const f = join(dir, name);
+  writeFileSync(f, `${pid}\n`);
+  utimesSync(f, ms / 1000, ms / 1000);
+  return f;
+}
+
+describe("the reaper (4, 5)", () => {
+  test("4: a ps that cannot be used keeps every pidfile and its .seen, and says why", () => {
+    const root = join(tmp, "four");
+    const f = pidfile(join(root, "host", "p1"), 4242, Date.now());
+    writeFileSync(`${f}${SEEN}`, `4243\tMon Dec  7 08:00:00 2026\n`);
+    const g = pidfile(root, 4244, Date.now(), "mcp-4244");
+    const r = reapAll(root, { run: () => ({ status: 1, stdout: "" }), nonces: ["a".repeat(32)] });
+    expect([r.killed, r.pruned, r.kept]).toEqual([[], 0, expect.stringMatching(/^reap: ps unusable \(.*exited 1\): 2 pidfile\(s\) kept$/)]);
+    expect([existsSync(f), existsSync(`${f}${SEEN}`), existsSync(g)]).toEqual([true, true, true]);
+    expect(reapAll(root, { ps: null }).kept).toMatch(/^reap: ps unusable \(no ps in \/bin or \/usr\/bin\): 2 pidfile\(s\) kept$/);
+  });
+
+  test("5: the pidfile's mtime names the process; this process, its ancestors and their group are never signalled", () => {
+    const root = join(tmp, "five"), dir = join(root, "host", "p1");
+    // this process 900 (group 800), its parent 800, init; a command 300 (its group) with a child 301 that left it;
+    // 400: a PID whose pidfile was written an hour before its process started; 500: a group whose leader is gone
+    const table: ProcTable = new Map([
+      [1, { ppid: 0, pgid: 1, uid: 1000, start: lstart(T0 - 86_400_000) }],
+      [800, { ppid: 1, pgid: 800, uid: 1000, start: lstart(T0 - 60_000) }],
+      [900, { ppid: 800, pgid: 800, uid: 1000, start: lstart(T0 - 50_000) }],
+      [300, { ppid: 800, pgid: 300, uid: 1000, start: lstart(T0) }],
+      [301, { ppid: 300, pgid: 301, uid: 1000, start: lstart(T0 + 2000) }],
+      [400, { ppid: 1, pgid: 400, uid: 1000, start: lstart(T0) }],
+      [501, { ppid: 1, pgid: 500, uid: 1000, start: lstart(T0 + 1000) }],
+    ]);
+    pidfile(dir, 300, T0 + 200); // the same process (lstart within [mtime - 5 s, mtime + 1 s])
+    pidfile(dir, 400, T0 - 3_600_000); // another process now
+    pidfile(dir, 500, T0); // gone, its group has a member
+    pidfile(dir, 800, T0 - 60_000 + 100); // our parent, named by its own pidfile
+    pidfile(dir, 900, T0 - 50_000 + 100); // ourselves
+    pidfile(dir, 1, T0, "init"); // pid 1: not a pidfile
+    const sent: string[] = [];
+    const tree: TreeOs = { table: () => table, marked: () => [] };
+    const r = reapAll(root, { tree, self: 900, signal: (pid, sig) => { sent.push(`${pid} ${sig}`); } });
+    const killed = sent.filter((s) => s.endsWith("SIGKILL")).map((s) => Number(s.split(" ")[0]));
+    expect(killed.sort((a, b) => a - b)).toEqual([-500, -300, 300, 301, 501]);
+    expect(sent.filter((s) => /^-?(1|400|800|900) /.test(s))).toEqual([]);
+    expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 501], 6]);
+  });
+});
+
+// ---- the shell (6) and a kill (7), in this process --------------------------------------------------------------
+
+describe("the commands' shell (6, 7)", () => {
+  const runDir = join(tmp, "six", "run"), P = join(tmp, "six", "proj");
+  let runners: ProjectRunners, runner: ProjectRunner;
+  beforeAll(() => {
+    mkdirSync(P, { recursive: true });
+    runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: P, hostEnv: (h) => ({ PATH: "/usr/bin:/bin", HOME: h }) });
+    runner = runners.get({ id: "plifeline01", path: realpathSync(P) });
+  });
+  afterAll(() => runners?.stop());
+  const LEADS = 'echo "$(ps -o pgid= -p $$ | tr -d " ") $$"';
+  const leads = (out: string) => { const [g, p] = out.trim().split(" "); return g === p && Number(p) > 1; };
+
+  test("6: run(), spawnLong() and the script as pi-durable starts it lead their group; the runner's spawns are detached", async () => {
+    expect(leads((await run(runner, ["bash", "-c", LEADS])).stdout)).toBe(true);
+    const long = await spawnLong(runner, ["bash", "-c", LEADS]);
+    expect(leads(await new Response(long.stdout).text())).toBe(true);
+    await long.exited;
+    const src = readFileSync(join(ROOT, "src", "project-runner.ts"), "utf8");
+    const spawns = [...src.matchAll(/Bun\.spawn\(cmd, \{[^}]*\}/g)].map((m) => m[0]);
+    expect([spawns.length, spawns.every((s) => s.includes("detached: true"))]).toEqual([2, true]);
+    const script = readFileSync(runner.shellPath, "utf8");
+    expect(script).not.toMatch(/\/proc|setsid|setpriv/);
+  });
+
+  test("7: an aborted run ends what left its group below it (timeout 600 sleep)", async () => {
+    const m = sleeper(6015);
+    const ac = new AbortController();
+    const p = run(runner, ["bash", "-c", `timeout 600 ${m} & wait`], { signal: ac.signal });
+    await poll("the sleep", () => pidsOf(m).length === 1 && pidsOf(`timeout 600 ${m}`).length === 1, { ms: 5000 });
+    ac.abort();
+    expect(await p).toMatchObject({ code: null, timedOut: false });
+    await poll("timeout and its sleep gone", () => pidsOf(m).length === 0 && pidsOf(`timeout 600 ${m}`).length === 0, { ms: 3000 });
+  });
+});
+
+describe("the bash tool and !cmd of a server (6)", () => {
+  const home = join(tmp, "six-srv", "home");
+  let s: Awaited<ReturnType<typeof stubServer>> | undefined;
+  afterAll(async () => { await s?.srv.stop().catch(() => {}); });
+  test("$$ leads its group (pi-durable spawns the shell detached)", async () => {
+    s = await stubServer(home);
+    const t = await sh(s.c, s.sid, LEADS_CMD);
+    expect([t.status, /^(\d+) \1$/m.test(String(t.output))]).toEqual(["done", true]);
+    expect((await s.c.post(`/api/sessions/${s.sid}/shell`, { command: LEADS_CMD })).status).toBe(202);
+    const done = await poll("the !cmd", async () => ((await s!.c.get(`/api/sessions/${s!.sid}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.status !== "running"), { ms: 15_000 });
+    expect(/^(\d+) \1$/m.test(String(done.output))).toBe(true);
+  }, 40_000);
+});
+const LEADS_CMD = 'echo "$(ps -o pgid= -p $$ | tr -d " ") $$"';

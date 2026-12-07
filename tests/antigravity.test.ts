@@ -151,7 +151,8 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     expect(calls[0]!.argv).toEqual(["--output-format", "stream-json", "--disable-slash-commands", "--mode", "plan", "--sandbox", "--model", "gemini-4-flash", "--print-timeout", "30m", "-p", "Look at the notes and report."]);
     expect(calls[0]!.cwd).toBe(join(P, "sub"));
     expect(calls[0]!.env).toContain("PIAYN_AGY_INBOX");
-    expect(calls[0]!.env.filter((n: string) => /KEY|TOKEN|SECRET|^PIAYN_(?!AGY_INBOX)/.test(n))).toEqual([]);
+    // (PIAYN_RUN: the commands' marker, Stage 10.5b, src/project-runner.ts)
+    expect(calls[0]!.env.filter((n: string) => /KEY|TOKEN|SECRET|^PIAYN_(?!AGY_INBOX$|RUN$)/.test(n))).toEqual([]);
     const side = sideOf(first);
     conversation = side.conversation;
     expect(side).toMatchObject({ id: first, mode: "plan", permissionMode: "plan", ended: true, folder: "sub" });

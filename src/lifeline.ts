@@ -1,0 +1,151 @@
+// The lifeline (Stage 10.5b, D512; the wave 10.5 design, plan A §1.4): one bun process per server, the same code on
+// Linux and macOS (no setpriv's parent-death signal, no /proc). Its stdin is a pipe from the server; when that pipe
+// ends without "bye" — the server died, SIGKILL and OOM included — it ends, within ms, what the server's commands left:
+// src/reap.ts reapAll over data/run/pgids (each pidfile's group, what is below its process, what it saw) and every
+// process carrying one of the markers in data/run/lifeline/nonces (PIAYN_RUN=<nonce>), then it exits. The next start
+// runs the same reapAll (a server and its lifeline killed together: nothing ends them until then, but a service's
+// cgroup). "bye" (a server stopping: it has reaped already) ends it at once.
+// While it runs it looks at the pidfiles (every second for 10 s after a new one, else every 5 s, only while there is
+// one; one ps table a look) and remembers what it finds below each one's process in <pidfile>.seen, so a process that
+// left the group and whose parent ended since is still known (one whose environment lost the marker too).
+// Files (data/run/lifeline, 700): lifeline.js (this file, bundled at each start like fs-helper.js), pid ("<lifeline
+// pid> <server pid>": scripts/mac-smoke.ts reads its first word), nonces, log (what each end reaped, last lines).
+// It is spawned detached (a terminal's Ctrl-C to the server's group leaves it to clean up) with PATH, LC_ALL and TZ only
+// and --no-env-file; a lifeline that dies alone is started again by the server (it reads the pidfiles anew).
+// The process part (import.meta.main) imports Node built-ins, src/reap.ts and what that imports only.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { NO_ENV_FILE } from "./bun-env.ts";
+import { pidfileProc, psTable } from "./platform/proc.ts";
+import { pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
+import { groupOk, treeOf } from "./ssh/remote-tree.ts";
+
+const NONCE = /^[0-9a-f]{32}$/;
+/** data/run/lifeline */
+export const lifelineDir = (run: string) => join(run, "lifeline");
+/** The markers not swept yet (this run's and a previous run's that died). */
+export function readNonces(dir: string): string[] {
+  try { return readFileSync(join(dir, "nonces"), "utf8").split("\n").filter((n) => NONCE.test(n)); } catch { return []; }
+}
+export function writeNonces(dir: string, nonces: readonly string[]): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  writeFileSync(join(dir, "nonces"), [...new Set(nonces)].filter((n) => NONCE.test(n)).map((n) => `${n}\n`).join(""), { mode: 0o600 });
+}
+
+/** Bundles this file to `outFile` (the server, at each start). */
+export async function buildLifeline(outFile: string): Promise<void> {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, "lifeline.ts")], target: "bun", minify: { syntax: true } });
+  if (!built.success) throw new Error(`cannot bundle the lifeline: ${built.logs.map(String).join("; ")}`);
+  writeFileSync(outFile, await built.outputs[0]!.text(), { mode: 0o600 });
+}
+
+export type Lifeline = { readonly pid: number | undefined; stop(): void };
+/** How often a lifeline that died alone is started again: at most this many times a minute. */
+const RESTARTS_PER_MIN = 5;
+/** Starts the lifeline (`js`: the bundle) for the pidfiles under `pgids`; `dir` holds its files. */
+export function startLifeline(o: { js: string; dir: string; pgids: string; log: (l: string) => void }): Lifeline {
+  let proc: ReturnType<typeof Bun.spawn> | undefined, stopped = false;
+  const starts: number[] = [];
+  const spawn = () => {
+    const now = Date.now();
+    while (starts.length && now - starts[0]! > 60_000) starts.shift();
+    if (starts.length >= RESTARTS_PER_MIN) { o.log("lifeline: died too often, not started again: what the server leaves is cleaned up at its next start"); proc = undefined; return; }
+    starts.push(now);
+    const p = Bun.spawn([process.execPath, NO_ENV_FILE, o.js, o.pgids, o.dir], {
+      stdin: "pipe", stdout: "ignore", stderr: "ignore", detached: true,
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0" },
+    });
+    proc = p;
+    try { writeFileSync(join(o.dir, "pid"), `${p.pid} ${process.pid}\n`, { mode: 0o600 }); } catch {}
+    void p.exited.then((code) => {
+      if (stopped || proc !== p) return;
+      o.log(`lifeline ${p.pid} ended (${code ?? p.signalCode}): starting another`);
+      spawn();
+    });
+  };
+  mkdirSync(o.dir, { recursive: true, mode: 0o700 });
+  spawn();
+  return {
+    get pid() { return proc?.pid; },
+    stop: () => {
+      if (stopped) return;
+      stopped = true;
+      const sink = proc?.stdin as import("bun").FileSink | undefined;
+      try { sink?.write("bye\n"); sink?.flush(); sink?.end(); } catch {}
+    },
+  };
+}
+
+// ---- the process ------------------------------------------------------------------------------------------------------
+
+/** A look: what is below each pidfile's process now, remembered in <pidfile>.seen. */
+type Tracked = { pid: number; start: string; seen: Map<number, string> };
+/** How many processes a pidfile's memory keeps. */
+const SEEN_MAX = 512;
+
+function lifeline(pgids: string, dir: string): void {
+  const tracked = new Map<string, Tracked>();
+  let lastNew = 0, lastLook = 0, done = false;
+  const note = (line: string) => {
+    try {
+      const f = join(dir, "log");
+      const old = existsSync(f) && statSync(f).size > 64 * 1024 ? readFileSync(f, "utf8").split("\n").slice(-50).join("\n") : undefined;
+      if (old !== undefined) writeFileSync(f, old, { mode: 0o600 });
+      appendFileSync(f, `${new Date().toISOString()} ${line}\n`, { mode: 0o600 });
+    } catch {}
+  };
+  const look = (files: string[]) => {
+    lastLook = Date.now();
+    const r = psTable();
+    if (!("table" in r)) return;
+    const table = r.table;
+    for (const f of files) {
+      let t = tracked.get(f);
+      if (!t) {
+        const p = pidfileProc(f, table);
+        if (!p) continue;
+        t = { pid: p.pid, start: p.state === "same" ? p.row.start : "", seen: readSeen(f) };
+        tracked.set(f, t);
+      }
+      let changed = false;
+      for (const [pid, s] of t.seen) if (table.get(pid)?.start !== s) { t.seen.delete(pid); changed = true; }
+      const found = treeOf(table, new Map([[t.pid, t.start], ...t.seen]), groupOk(table, t.pid, t.start || undefined) ? t.pid : undefined);
+      found.delete(t.pid);
+      for (const [pid, s] of found) if (!t.seen.has(pid) && t.seen.size < SEEN_MAX) { t.seen.set(pid, s); changed = true; }
+      if (changed && existsSync(f)) { try { writeFileSync(`${f}${SEEN}`, seenText(t.seen), { mode: 0o600 }); } catch {} }
+    }
+  };
+  const tick = () => {
+    if (done) return;
+    const files = pidfiles(pgids);
+    const now = Date.now();
+    const live = new Set(files);
+    for (const f of tracked.keys()) if (!live.has(f)) tracked.delete(f);
+    if (files.some((f) => !tracked.has(f))) lastNew = now;
+    if (files.length && now - lastLook >= (now - lastNew < 10_000 ? 1000 : 5000)) look(files);
+    setTimeout(tick, 1000);
+  };
+  const end = (why: string) => {
+    if (done) return;
+    done = true;
+    if (why !== "bye") {
+      const r = reapAll(pgids, { nonces: readNonces(dir) });
+      note(`${why}: reaped ${r.killed.length} process(es) ${JSON.stringify(r.killed)}, pruned ${r.pruned} pidfile(s)${r.kept ? `; ${r.kept}` : ""}`);
+    }
+    process.exit(0);
+  };
+  let buf = "";
+  process.stdin.on("data", (d) => { buf += String(d); if (buf.split("\n").includes("bye")) end("bye"); buf = buf.slice(-16); });
+  process.stdin.on("end", () => end("the server's pipe ended"));
+  process.stdin.on("error", () => end("the server's pipe failed"));
+  // (a pipe whose writing end some other process still held: the parent changed — the server is gone)
+  const parent = process.ppid;
+  setInterval(() => { if (process.ppid !== parent) end("the server is gone"); }, 1000);
+  setTimeout(tick, 200);
+}
+
+if (import.meta.main) {
+  const [pgids, dir] = process.argv.slice(2);
+  if (!pgids || !dir) { console.error("usage: lifeline <pgids folder> <lifeline folder>"); process.exit(2); }
+  lifeline(pgids, dir);
+}

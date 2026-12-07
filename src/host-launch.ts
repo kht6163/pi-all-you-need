@@ -9,10 +9,10 @@
  *  - exactly the environment it is given (Bun.spawn's env is the whole environment: nothing of the server's);
  *  - `prefix` first when given (push: prlimit's limits), then util-linux `setpriv --pdeathsig KILL` when there is one,
  *    so the program dies with the server from its first instruction on;
- *  - its own session and process group (detached), recorded as "<pid> <pid> <start>" in <pgids>/<tag>-<pid> while it
- *    runs: the boot reap and the 60 s prune (src/reap.ts reapProcessGroups) kill a group a dead server left, only
- *    while its leader is the recorded process;
- *  - kill(): SIGKILL to the whole group while its leader is the recorded process (src/mcp/procs.ts killGroup), and
+ *  - its own session and process group (detached), recorded as "<pid> <pid>" in <pgids>/<tag>-<pid> while it runs
+ *    (Stage 10.5b: the file's mtime names the process): the boot reap, the lifeline and the 60 s prune (src/reap.ts)
+ *    kill a group a dead server left, only while its leader is the recorded process or its PID is free;
+ *  - kill(): SIGKILL to the whole group while the leader is not reaped yet (its PID is still ours), and
  *    after the leader exited to what is still in the group (a member keeps the group id from being reused). A child
  *    that made a session of its own (setsid) is not in the group: the programs started here keep theirs in it (Chrome's
  *    processes stay in the group of whoever started it).
@@ -23,8 +23,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
-import { killGroup, procStat } from "./mcp/procs.ts";
-import { groupHasMembers } from "./reap.ts";
+import { groupHasMembers } from "./platform/proc.ts";
 
 export const SETPRIV = "/usr/bin/setpriv";
 /** How long a run's pipes may stay open after its leader exited and its group was killed (then the rest is dropped). */
@@ -76,23 +75,22 @@ export function hostSpawn(o: HostLaunch): HostProc {
   if (o.requirePdeath && !argv.includes(SETPRIV)) throw new Error("host launch: setpriv is missing");
   const proc = Bun.spawn(argv, { cwd: o.cwd, env: { ...o.env }, stdin: o.stdin ?? "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   const pid = proc.pid;
-  // (read at once: the leader is at least a zombie until this process's loop reaps it)
-  const start = procStat(pid)?.start ?? "";
+  // (Stage 10.5b, D512) the group file at once: its mtime names the process (src/platform/proc.ts samePidfile) — no
+  // look at ps here (~20-50 ms each launch); the leader is ours while this process has not reaped it
   const file = join(o.pgids, `${o.tag}-${pid}`);
-  if (start) { try { mkdirSync(o.pgids, { recursive: true, mode: 0o700 }); writeFileSync(file, `${pid} ${pid} ${start}\n`, { mode: 0o600 }); } catch {} }
+  let written = false;
+  try { mkdirSync(o.pgids, { recursive: true, mode: 0o700 }); writeFileSync(file, `${pid} ${pid}\n`, { mode: 0o600 }); written = true; } catch {}
   const kill = () => {
     const exited = proc.exitCode !== null || proc.signalCode !== null;
     if (!exited) {
-      if (!(start && killGroup(pid, start, "SIGKILL"))) { try { proc.kill("SIGKILL"); } catch {} }
-    } else {
-      // (a leader gone: its group id cannot be taken while a member lives, so these are still its; a process that has
-      // the number now with another start time is someone else's, and so may be a group it leads)
-      const now = procStat(pid);
-      if (now && now.start !== start) return;
-      if (groupHasMembers(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
+      try { process.kill(-pid, "SIGKILL"); } catch {}
+      try { proc.kill("SIGKILL"); } catch {}
+    } else if (groupHasMembers(pid)) {
+      // (a leader gone: its group id cannot be taken while a member lives, so these are still its)
+      try { process.kill(-pid, "SIGKILL"); } catch {}
     }
   };
-  return { proc, argv, kill, release: () => { if (start) rmSync(file, { force: true }); } };
+  return { proc, argv, kill, release: () => { if (written) rmSync(file, { force: true }); } };
 }
 
 /**

@@ -16,13 +16,14 @@ cleanEnv();
 const tmp = tmpHome("piayn-service-stop-");
 
 /**
- * The process groups of the projects' commands (data/run/pgids/host/<project>/<pid>: "pid pgid starttime"): none yet
+ * The process groups of the projects' commands (data/run/pgids/host/<project>/<pid>: "pid"): none yet
  * while the folder or a file is not there or not whole (the shell writes it with printf; never a 0 or 1 to signal).
  */
 function commandGroups(home: string): number[] {
   const base = join(home, "data", "run", "pgids", "host"), out: number[] = [];
   try {
-    for (const p of readdirSync(base)) for (const f of readdirSync(join(base, p))) out.push(Number(readFileSync(join(base, p, f), "utf8").trim().split(/\s+/)[1]));
+    // (Stage 10.5b, D513: "<pid>", the shell leads its group — its PID is the group's id; <pid>.seen: the lifeline's)
+    for (const p of readdirSync(base)) for (const f of readdirSync(join(base, p))) if (!f.endsWith(".seen")) out.push(Number(readFileSync(join(base, p, f), "utf8").trim().split(/\s+/)[0]));
   } catch { return []; }
   return out.every((g) => Number.isSafeInteger(g) && g > 1) ? out : [];
 }

@@ -28,7 +28,8 @@ describe("the commands' environment", () => {
     const r = shell("env | cut -d= -f1 | sort | tr '\\n' ' '");
     if (!had) delete process.env.CLIPROXYAPI_API_KEY;
     const names = r.out.trim().split(" ");
-    for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "USER", "LOGNAME", "_", "OLDPWD"]).toContain(n);
+    // (Stage 10.5b, D512) PIAYN_RUN: the server's marker (a run id, no secret), which the reapers sweep
+    for (const n of names) expect(["HOME", "LANG", "PATH", "PWD", "SHLVL", "TERM", "TZ", "USER", "LOGNAME", "PIAYN_RUN", "_", "OLDPWD"]).toContain(n);
     expect(names).toContain("PATH");
   });
 });

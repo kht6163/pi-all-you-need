@@ -10,7 +10,7 @@
 // 4.7h). HOME is always a temporary folder: no test runs anything with the developer's real HOME. Run:
 //   bun test tests/host-runner.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, ProjectRunners, run, RUN_KILL_GRACE_MS, spawnLong, type ProjectRunner, type RunResult } from "../src/project-runner.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
@@ -49,8 +49,11 @@ describe("a project's entry", () => {
     expect(runner.env.HOME).toBe(hostHome);
     const r = await run(runner, ["bash", "-c", 'readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME LEAK=${HOSTRUN_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo new > made.txt'], { env: { EXTRA_VAR: "x y" } });
     const [ns, pwd, vars, names] = r.stdout.trim().split("\n");
-    expect([r.code, ns, pwd, vars]).toEqual([0, OUR_PIDNS, proj.path, `HOME=${hostHome} LEAK=none PIAYN=0`]);
-    expect(Object.keys(runner.env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME"].includes(k))).toEqual([]);
+    // (Stage 10.5b, D512) the one piayn variable: the server's marker, PIAYN_RUN=<nonce> (src/reap.ts sweeps it)
+    expect([r.code, ns, pwd, vars]).toEqual([0, OUR_PIDNS, proj.path, `HOME=${hostHome} LEAK=none PIAYN=1`]);
+    expect(Object.keys(runner.env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PIAYN_RUN"].includes(k))).toEqual([]);
+    expect(runner.env.PIAYN_RUN).toBe(runners.nonce);
+    expect(runners.nonce).toMatch(/^[0-9a-f]{32}$/);
     expect(names!.trim().split(" ").filter((n) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(n)).sort()).toEqual([...Object.keys(runner.env), "EXTRA_VAR"].sort());
     expect([readFileSync(join(P, "made.txt"), "utf8"), mode(join(P, "made.txt"))]).toEqual(["new\n", "644"]);
     expect(readFileSync(runner.shellPath, "utf8")).not.toContain("bwrap");
@@ -251,14 +254,16 @@ describe("a project's entry", () => {
 
   test("a process that left the group holds the output: a killed run ends RUN_KILL_GRACE_MS after its leader, not before", async () => {
     const ac = new AbortController();
-    const p = run(runner, ["bash", "-c", `setsid sleep 40.${TAG} & sleep 30`], { signal: ac.signal });
+    // (Stage 10.5b: a setsid child whose parent still runs is below the leader, and the kill ends it with the group —
+    // tests/lifeline.test.ts; this one's parent, the subshell, ended at once: out of the group and the tree)
+    const p = run(runner, ["bash", "-c", `(setsid sleep 40.${TAG} &); sleep 30`], { signal: ac.signal });
     await until(() => withMark(`40.${TAG}`).length === 1, 5000, "the setsid child");
     const at = Date.now();
     ac.abort();
     const r = await p;
     const took = Date.now() - at;
     expect([r.code, r.timedOut, took >= RUN_KILL_GRACE_MS - 50, took < RUN_KILL_GRACE_MS + 3000]).toEqual([null, false, true, true]);
-    // (a setsid child is out of the shell's session too: only the service's cgroup reaches it, D350)
+    // (out of the group and the tree: the marker's, src/reap.ts, at release() / stop() / the lifeline)
     for (const pid of withMark(`40.${TAG}`)) process.kill(pid, "SIGKILL");
   }, 20_000);
 
@@ -336,7 +341,10 @@ describe("a project's entry", () => {
     reapProcessGroups(pgids, true);
     expect(alive(child)).toBe(true);
     const other = Bun.spawn(["sleep", "30"], { detached: true } as any);
-    writeFileSync(join(hostPidDir(pgids, proj.id), String(other.pid)), `${other.pid} ${other.pid} 1\n`);
+    // (Stage 10.5b) a pidfile written long before the process started: its PID is another process's now
+    const fake = join(hostPidDir(pgids, proj.id), String(other.pid));
+    writeFileSync(fake, `${other.pid}\n`);
+    utimesSync(fake, Date.now() / 1000 - 3600, Date.now() / 1000 - 3600);
     const reaped = reapProcessGroups(pgids);
     expect([reaped.killed.includes(child), reaped.killed.includes(other.pid)]).toEqual([true, false]);
     await until(() => !alive(child), 3000, "the orphan killed");

@@ -6,7 +6,7 @@
  * - spawn: `setpriv --pdeathsig KILL --` in front when setpriv is there (the server dying kills it; src/mcp/stdio.ts),
  *   detached (its own session and process group: a ProxyCommand chain's children go with a group kill — pdeathsig does
  *   not reach them, review S12), stdin /dev/null, stdout ignored, stderr read up to SSH_LIMITS.stderrBytes (classify
- *   only). The pidfile data/run/ssh/<hostId>.pid holds "pid pgid start" (src/mcp/procs.ts's procStat).
+ *   only). The pidfile data/run/ssh/<hostId>.pid holds "pid pgid start" (the start: src/reap.ts spawnStart, read back with sameStart).
  * - ready: the control socket exists and `ssh -O check` answers 0; the master exiting first is a failure (its stderr
  *   says which); past the time it is killed (timeout).
  * - stop: `-O exit`, then SIGTERM to the group (its leader checked against the recorded start time), then SIGKILL; the
@@ -19,7 +19,8 @@
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { killGroup, procStat } from "../mcp/procs.ts";
+import { killGroup } from "../mcp/procs.ts";
+import { spawnStart } from "../reap.ts";
 import { controlArgs } from "./argv.ts";
 import { madeEnv } from "./binary.ts";
 import { endGroup, runShort, spawnCheck, type SshRunContext } from "./run.ts";
@@ -51,8 +52,8 @@ export function spawnMaster(ctx: SshRunContext, o: { hostId: string; argv: strin
   mkdirSync(run, { recursive: true, mode: 0o700 });
   const cmd = o.setpriv ? [o.setpriv, "--pdeathsig", "KILL", "--", ctx.ssh.real, ...o.argv] : [ctx.ssh.real, ...o.argv];
   const p = Bun.spawn(cmd, { cwd: run, env: { ...madeEnv(ctx.from), ...o.env }, detached: true, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
-  const st = procStat(p.pid);
-  const start = st?.start ?? "";
+  // (Stage 10.5b) its start from the clock (src/reap.ts spawnStart; checked within the pidfile window): no ps on a start
+  const start = spawnStart();
   // detached: its own session, so its group id is its pid
   try { writeFileSync(pidFile(run, o.hostId), `${p.pid} ${p.pid} ${start}\n`, { mode: 0o600 }); } catch {}
   // (Stage 6.6e, D359) once it ended (reaped: `ended`), what it started that is still in its group goes, and so does its
