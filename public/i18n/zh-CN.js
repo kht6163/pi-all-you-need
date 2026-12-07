@@ -950,7 +950,6 @@
     // ---- context-panel
     // the top-bar meter's context detail (Stage 3.9i)
     "cxp.title": "上下文",
-    "cxp.close": "关闭",
     "cxp.loading": "正在加载…",
     "cxp.failed": "无法读取上下文：{error}",
     "cxp.ofWindow": "/ {window} 个 token",
@@ -994,9 +993,6 @@
     "cxp.u.cost": "预计费用",
     "cxp.u.billed": "实际计费",
     "cxp.costHint": "费用按标价估算，与订阅计费不同。",
-    "cxp.compact": "立即压缩…",
-    "cxp.reset": "新上下文…",
-    "cxp.instructions": "指令",
     "cxp.sec.preamble": "基本指令",
     "cxp.sec.project_context": "项目指令文件（AGENTS.md）",
     "cxp.sec.plan_mode": "计划模式",
@@ -2368,6 +2364,7 @@
     "overview.none": "无",
     "overview.context": "上下文", // SHORT
     "overview.compact": "摘要", // SHORT
+    "overview.newContext": "新上下文", // SHORT
     "overview.more": "详情", // SHORT
     "overview.cost": "用量", // SHORT
     "overview.limits": "限额", // SHORT

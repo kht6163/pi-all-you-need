@@ -1,7 +1,8 @@
 // The session overview (Stage 9.9a, D464; design 9.8 §3c 9.9a, F4–F7, Q7, Q8, mock d5): the right panel's "Overview"
 // tab (web/features/overview) registered on #aside, the top bar's ring (#meter) opening and closing it, its body's three
 // groups (now, this session, settings) drawn from the stores the pills read, and its rows' buttons calling the features'
-// own openers — the context row's "Details" opens the context panel (Q8) with the focus back on it when that closes.
+// own openers; (Stage 10.4k, D501) the context's breakdown drawn under the context row from the start (read while the
+// overview shows, no Details, no panel of its own), the session's totals under the usage row.
 // Chrome: tests/e2e.d/overview.ts, context-panel.ts.
 // Run: bun test tests/web-overview.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
@@ -27,12 +28,12 @@ const { stores, setStores } = await import("../web/core/store.ts");
 const S0 = stores(); // (the page's stores the parts subscribed to; webEnv makes fresh ones after each test)
 beforeEach(() => { setStores(S0); });
 const { asideOpen, closeAside, tabs } = await import("../web/features/aside/aside.ts");
-const { cxp, closeCtxPanel } = await import("../web/features/ctx/panel.ts");
+const { cxp } = await import("../web/features/ctx/panel.ts");
 const { changes } = await import("../web/features/changes/store.ts");
 const { chip: schedChip } = await import("../web/features/schedules/store.ts");
 const { memUi } = await import("../web/features/memory/calls.ts");
 document.body.innerHTML = `<div id="app"><header><span id="goal-chip" class="work-wrap" hidden></span><button id="meter" class="meter" type="button" aria-expanded="false" hidden></button></header>
-  <div id="aside" class="aside" hidden></div><div id="cxp" hidden><div id="cxp-box" tabindex="-1"></div></div></div>`;
+  <div id="aside" class="aside" hidden></div></div>`;
 await act(async () => { await import("../web/features/aside/index.ts"); await import("../web/features/overview/index.ts"); });
 await W.partsKept("aside", $("aside"));
 await act(async () => { await import("../web/features/ctx/index.ts"); });
@@ -78,23 +79,25 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     expect([v("progress"), v("queue"), v("context"), v("cost"), v("changes"), v("branch"), v("memory"), v("instructions"), v("schedules"), v("where"), v("prw")]).toEqual([
       tt("progress.chip", { done: 3, total: 7 }), tt("overview.queued", { count: 2 }), view.pctText, view.short, tt("overview.files", { count: 3 }), "piayn/4",
       tt("mem.chip", { count: 1 }), tt("overview.instrOwn"), tt("overview.scheduled", { count: 2 }), tt("overview.local"), tt("overview.off")]);
-    expect(texts("#ov-context .ov-a")).toEqual([tt("overview.compact"), tt("overview.more")]);
-    // (Stage 10.2c, FC agents-overview; mock d5 "$0.42") usage: the bar's one word (the cost) and the tokens in its small line, not one value cut over two lines
-    expect([view.short, $("ov-cost").querySelector(".ov-v small")!.textContent]).toEqual(["≈$0.42", tt("meter.text", { input: "1.2k", output: "300" })]);
+    // (Stage 10.4k, D501) the context row: Summarize and New context (no Details); its breakdown right under it, the
+    // session's totals under the usage row (its one word, the cost; no small line with the tokens again)
+    expect(texts("#ov-context .ov-a")).toEqual([tt("overview.compact"), tt("overview.newContext")]);
+    await W.waitFor(() => expect(document.querySelector("#ov-context + #ov-cx")).not.toBeNull());
+    expect([view.short, $("ov-cost").querySelector(".ov-v small"), !!document.querySelector("#ov-cost + #cxp-usage")]).toEqual(["≈$0.42", null, true]);
     await act(async () => { closeAside(); });
   });
 
-  test("Q8: the context row's Details opens the context panel; closed, the focus comes back to it", async () => {
+  test("(D501) the context's breakdown: read when the overview opens, drawn under the context row (no Details, no layer); closed: the reads stop", async () => {
     await session({ usage: USAGE });
+    W.fakeApi({ "/api/sessions/1/context": { model: "m1", context: 76_000, contextWindow: 200_000, compactAt: 180_000, compactBackgroundAt: 150_000, measured: true,
+      system: { tokens: 6000, sections: [] }, messages: { tokens: 70_000, count: 4 }, largest: [] } });
     await click($("meter"));
-    await W.waitFor(() => expect(document.getElementById("ov-context-more")).not.toBeNull());
-    const more = $("ov-context-more");
-    more.focus();
-    await click(more);
-    expect([cxp.getState().sid, page.occasions.at(-1), page.layers]).toEqual(["1", "open:overlay", ["cxp"]]);
-    await act(async () => { closeCtxPanel(true); });
-    expect([cxp.getState().sid, document.activeElement === more]).toEqual([null, true]);
+    await W.waitFor(() => expect(document.querySelector("#ov-cx .cxp-rows")).not.toBeNull());
+    expect([W.calls.filter((c: string) => c.includes("/context")).length, cxp.getState().sid, document.getElementById("ov-context-more"), page.layers]).toEqual([1, "1", null, []]);
+    expect([...document.querySelectorAll("#ov-cx .cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))).toEqual(["system", "messages"]);
+    expect(document.getElementById("ov-context-reset")!.textContent).toBe(tt("overview.newContext"));
     await act(async () => { closeAside(); });
+    expect([cxp.getState().sid, document.getElementById("ov-cx")]).toEqual([null, null]);
   });
 
   test("the changes row's Review opens Changes on this session", async () => {

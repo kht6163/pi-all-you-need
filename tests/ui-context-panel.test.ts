@@ -86,13 +86,14 @@ describe("the panel (web/features/ctx, Stage 8.7e; was app.d/context-panel.js)",
     expect(panel).toContain('<svg className={cls} viewBox="0 0 1000 10" preserveAspectRatio="none" aria-hidden="true">');
     const css = cssSource();
     for (const k of ["system", "tools", "summary", "messages", "results", "images"]) expect(css).toContain(`.cxp-c-${k}{ fill:`);
-    expect(css).toContain(".cxp-wrap[hidden]{ display:none; }");
+    // (Stage 10.4k, D501) no panel of its own: no #cxp wrap, scrim or popover rules
+    expect(css).not.toMatch(/\.cxp-(wrap|scrim|foot|close)\b/);
   });
 
   test("its keys in every locale (real translations)", () => {
     const L = (globalThis as any).PiaynLocales;
     const keys = Object.keys(L.ko).filter((k) => k.startsWith("cxp.") || k === "meter.clickDetail");
-    expect(keys.length).toBeGreaterThanOrEqual(65);
+    expect(keys.length).toBeGreaterThanOrEqual(60); // (Stage 10.4k, D501: the panel's close, compact, new context and instructions went)
     for (const l of I18N_LOCALES) expect([l, keys.filter((k) => !(k in L[l]))]).toEqual([l, []]);
     for (const k of keys) {
       const p = { count: 2, tokens: "1k", window: "2", error: "E", name: "n", server: "s" };

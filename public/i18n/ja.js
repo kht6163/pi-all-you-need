@@ -949,7 +949,6 @@
     // ---- context-panel
     // the top-bar meter's context detail (Stage 3.9i)
     "cxp.title": "コンテキスト",
-    "cxp.close": "閉じる",
     "cxp.loading": "読み込み中…",
     "cxp.failed": "コンテキストを読み込めませんでした: {error}",
     "cxp.ofWindow": "/ {window} トークン",
@@ -993,9 +992,6 @@
     "cxp.u.cost": "推定コスト",
     "cxp.u.billed": "請求額",
     "cxp.costHint": "コストは定価ベースの推定で、サブスクリプションの料金とは異なります。",
-    "cxp.compact": "今すぐ要約…",
-    "cxp.reset": "新しいコンテキスト…",
-    "cxp.instructions": "指示",
     "cxp.sec.preamble": "基本の指示",
     "cxp.sec.project_context": "プロジェクトの指示ファイル(AGENTS.md)",
     "cxp.sec.plan_mode": "計画モード",
@@ -2367,6 +2363,7 @@
     "overview.none": "なし",
     "overview.context": "コンテキスト", // SHORT
     "overview.compact": "要約", // SHORT
+    "overview.newContext": "新しいコンテキスト", // SHORT
     "overview.more": "詳細", // SHORT
     "overview.cost": "使用量", // SHORT
     "overview.limits": "上限", // SHORT

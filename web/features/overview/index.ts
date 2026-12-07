@@ -1,9 +1,10 @@
 // The session overview (Stage 9.9a, D464; design 9.8 §3c 9.9a, F4–F7, mock d5): the right panel's "Overview" tab
 // (web/features/aside) — what the top bar's pills said, in three groups: now (what it does, the plan's progress, its
-// goal, the queue), this session (context with Summarize and Details — the context panel, Q8 —, usage and cost,
-// changes, branch) and settings (memory, instructions, schedules, where it runs, PR watch). Its body (./Body.tsx and
+// goal, the queue), this session (context with Summarize and New context, what fills it drawn under the row — Stage
+// 10.4k, D501: was Details, a panel of its own —, usage and cost with the session's totals, changes, branch) and settings (memory, instructions, schedules, where it runs, PR watch). Its body (./Body.tsx and
 // its stylesheet) is a lazy chunk fetched when the tab first opens; this file is the registration and the meter's
-// click (the ring opens and closes it). Each row's button calls the feature's own opener (no new request).
+// click (the ring opens and closes it). Each row's button calls the feature's own opener; the one request is the
+// context's breakdown, read while the body shows (web/features/ctx panel.ts watchCtx).
 import { asideOpen, asideTab, closeAside, openAside } from "../aside/aside.ts";
 import { withCss } from "../../core/css.ts";
 import { t } from "../../core/i18n.ts";

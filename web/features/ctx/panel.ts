@@ -1,10 +1,14 @@
-// The context panel (Stage 3.9i, D171; React since Stage 8.7e: was app.d/context-panel.js): a click on the top bar's
-// meter opens what fills the open session's context (./Panel.tsx draws it from this store). GET
-// /api/sessions/:id/context (src/features/context-usage.ts) is read when it opens and again after the context changes
-// while it is open (a debounce: never on every state tick; the newest read wins). Non-modal: a click outside, Esc, Back,
-// another overlay or session close it. The biggest tool outputs jump to their card in the log (earlier history loaded
-// when needed, its group opened, scrolled to, marked data-cxp-hit for a moment) — the log's folds through the bridge
-// (groupReveal, groupUnfold, landLog, loadEarlier), as find does.
+// What fills the open session's context (Stage 3.9i, D171; React since Stage 8.7e: was app.d/context-panel.js). Since
+// Stage 10.4k (D501) drawn in the session overview (web/features/overview Body.tsx) under its context row from the
+// start — no panel of its own (it was #cxp at #app's end: shown, it became a third item of .app's grid, a row that
+// halved the conversation's, and its popover covered the overview it was opened from). ./Panel.tsx draws it from this
+// store, in its own lazy chunk (drawPanel). GET /api/sessions/:id/context (src/features/context-usage.ts) is read when
+// the overview's body shows (watchCtx) and again after the context changes while it shows (state hook 191, a debounce:
+// never on every state tick, never while an answer runs; the newest read wins); the body gone (the overview closed, the
+// session changed): stopCtx, no more reads. The biggest tool outputs jump to their card in the log (earlier history
+// loaded when needed, its group opened, scrolled to, marked data-cxp-hit for a moment; under 900 px the overview covers
+// the log: it closes first) — the log's folds through the bridge (groupReveal, groupUnfold, landLog, loadEarlier), as
+// find does.
 import type { ComponentType } from "react";
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
@@ -12,18 +16,18 @@ import { api } from "../../core/api.ts";
 import { type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
-import { compactDialog, editInstructions, resetDialog } from "./flows.ts";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { oldestEntryId } from "../../lib/core-sessions.ts";
+import { closeAside } from "../aside/aside.ts";
 
 const $ = (id: string) => document.getElementById(id);
 export const CXP_REFRESH_MS = 1200, CXP_JUMP_PAGES = 25;
 
 export type CxpState = {
-  /** The session it shows (null: closed). */
+  /** The session it reads for (null: not shown). */
   sid: string | null;
   /** GET /context's answer (null: none yet). */
   data: any;
@@ -31,68 +35,41 @@ export type CxpState = {
   loading: boolean;
   /** The kinds whose parts are open. */
   open: readonly string[];
-  /** One more per opening (the box takes the focus once each). */
-  n: number;
 };
-export const cxp = createStore<CxpState>(() => ({ sid: null, data: null, error: "", loading: false, open: [], n: 0 }));
+export const cxp = createStore<CxpState>(() => ({ sid: null, data: null, error: "", loading: false, open: [] }));
 let seq = 0, readAt: number | undefined, timer: ReturnType<typeof setTimeout> | 0 = 0, jumpSeq = 0;
-/** (Stage 9.9a, D464) What had the focus when it opened (the overview's "Details", Q8): the focus goes back there. */
-let opener: HTMLElement | null = null;
 
 function now(f: () => void): void {
   try { flushSync(f); } catch { f(); }
 }
 
-/** (Stage 8.9f, D438; design 8.9 S1 §2.5) #cxp's inside once its chunk came: the part (./index.ts) draws it. */
-export const ctxPanelDrawn = createStore<{ C: ComponentType | null }>(() => ({ C: null }));
+/** (Stage 8.9f, D438) What ./Panel.tsx gave once its chunk came: C the breakdown, U the session's totals. */
+export const ctxPanelDrawn = createStore<{ C: ComponentType | null; U: ComponentType | null }>(() => ({ C: null, U: null }));
 let drawn: Promise<void> | null = null;
-/** #cxp's inside (./Panel.tsx: its own chunk, loaded at the first opening — the panel is not on the first screen). */
+/** ./Panel.tsx (its own chunk and stylesheet, loaded when the overview first draws it — not on the first screen). */
 export function drawPanel(): Promise<void> {
-  return (drawn ??= chunk(withCss("ctx", import("./Panel.tsx"))).then((m) => { now(() => ctxPanelDrawn.setState({ C: m.Panel })); }));
+  return (drawn ??= chunk(withCss("ctx", import("./Panel.tsx"))).then((m) => { now(() => ctxPanelDrawn.setState({ C: m.Panel, U: m.Usage })); }));
 }
 
-/** Opens the panel for session `sid` (open for it: closes it, the focus back where it was — else on the meter). */
-export function openCtxPanel(sid: string | null | undefined): void {
-  if (!sid) return;
-  const was = cxp.getState().sid;
-  if (was) { closeCtxPanel(true); if (was === sid) return; }
-  const a = typeof document !== "undefined" ? document.activeElement : null;
-  opener = a instanceof HTMLElement && a !== document.body ? a : null;
-  page.closeOverlays("open:overlay");
-  readAt = undefined;
-  now(() => cxp.setState((s) => ({ sid, data: null, error: "", loading: true, open: [], n: s.n + 1 })));
-  page.backStack?.open("cxp", () => closeCtxPanel(false));
-  addEventListener("pointerdown", outside, true);
-  const n = cxp.getState().n;
-  // (shown once drawn: Panel.tsx focuses its box at each opening)
-  void drawPanel().then(() => { const w = $("cxp"); if (w && cxp.getState().sid && cxp.getState().n === n) { w.hidden = false; ($("cxp-box") as HTMLElement | null)?.focus({ preventScroll: true }); } }, () => {});
+/** Reads session `sid`'s breakdown now and keeps it fresh (already for it: nothing; null: stops). */
+export function watchCtx(sid: string | null | undefined): void {
+  if (!sid) { stopCtx(); return; }
+  if (cxp.getState().sid === sid) return;
+  stopCtx();
+  now(() => cxp.setState({ sid, data: null, error: "", loading: true, open: [] }));
   void loadCtx();
 }
 
-/** Closes it (closed: nothing); `refocus`: what opened it (else the meter) gets the focus back. */
-export function closeCtxPanel(refocus = false): void {
-  if (!cxp.getState().sid) return;
+/** No more reads (an answer on its way is dropped). */
+export function stopCtx(): void {
   if (timer) clearTimeout(timer);
   timer = 0;
-  now(() => cxp.setState({ sid: null }));
-  const w = $("cxp");
-  if (w) w.hidden = true;
-  void page.backStack?.close("cxp");
-  removeEventListener("pointerdown", outside, true);
-  const m = $("meter"), o = opener;
-  opener = null;
-  if (!refocus) return;
-  if (o && o.isConnected && !o.closest("[hidden]")) o.focus({ preventScroll: true });
-  else if (m && !m.hidden) m.focus({ preventScroll: true });
+  seq++;
+  readAt = undefined;
+  if (cxp.getState().sid) now(() => cxp.setState({ sid: null, data: null, error: "", loading: false, open: [] }));
 }
 
-function outside(e: Event): void {
-  const box = $("cxp-box"), m = $("meter"), tg = e.target as Element | null;
-  // (the scrim's own click closes it on a phone; on a desktop the scrim is not shown; its opener's own click toggles it)
-  if (box && tg && !box.contains(tg) && !(m && m.contains(tg)) && !(opener && opener.contains(tg)) && !(tg.closest && tg.closest(".cxp-scrim"))) closeCtxPanel(false);
-}
-
-/** Reads the breakdown (the newest read wins; one for a closed or other session is dropped). */
+/** Reads the breakdown (the newest read wins; one for a stopped or other session is dropped). */
 export async function loadCtx(): Promise<void> {
   const sid = cxp.getState().sid;
   if (!sid) return;
@@ -125,22 +102,11 @@ export function toggleKind(kind: string): void {
   now(() => cxp.setState((s) => ({ open: s.open.includes(kind) ? s.open.filter((k) => k !== kind) : [...s.open, kind] })));
 }
 
-/** A footer button or the close button. */
-export function panelAct(act: string): void {
-  const sid = cxp.getState().sid;
-  if (!sid) return;
-  if (act === "close") { closeCtxPanel(true); return; }
-  closeCtxPanel(false);
-  if (act === "compact") compactDialog(sid);
-  else if (act === "reset") resetDialog(sid);
-  else if (act === "instructions") void editInstructions(sid);
-}
-
-/** A biggest output's row: the panel closes, its card is shown. */
+/** A biggest output's row: its card is shown (under 900 px the overview over the log closes first). */
 export function panelJump(eid: number, call: string): void {
   const sid = cxp.getState().sid;
   if (!sid) return;
-  closeCtxPanel(false);
+  if (typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) closeAside();
   void cxpJump(sid, eid, call);
 }
 
@@ -184,8 +150,8 @@ export async function cxpJump(sid: string, eid: number, call: string): Promise<v
   (sm || el).focus({ preventScroll: true });
 }
 
-/** Test only: the panel closed and its counters reset. */
+/** Test only: the reads stopped and the counters reset. */
 export function resetPanel(): void {
-  closeCtxPanel(false);
+  stopCtx();
   seq = 0; readAt = undefined; jumpSeq = 0;
 }

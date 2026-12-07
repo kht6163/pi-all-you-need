@@ -4,6 +4,9 @@
 .ov-h{ margin:18px 0 4px; font-size:var(--fs-sm); font-weight:500; color:var(--fg-subtle); }
 .ov-kv{ display:flex; align-items:baseline; gap:10px; min-height:32px; padding:6px 0; box-shadow:inset 0 -1px 0 var(--border); font-size:var(--fs-md); }
 .ov-group .ov-kv:last-child{ box-shadow:none; }
+/* (Stage 10.4k, D501) a row with its body under it (what fills the context, the session's totals: web/features/ctx): the
+   hairline after the body, not between them */
+.ov-kv:has(+ #ov-cx), .ov-kv:has(+ #cxp-usage:not([hidden])){ box-shadow:none; }
 .ov-k{ width:78px; flex:none; color:var(--fg-muted); }
 .ov-v{ flex:1; min-width:0; overflow-wrap:anywhere; }
 .ov-v small{ display:block; margin-top:2px; color:var(--fg-subtle); font-size:var(--fs-sm); }

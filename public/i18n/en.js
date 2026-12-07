@@ -951,7 +951,6 @@
     // ---- context-panel
     // the top-bar meter's context detail (Stage 3.9i)
     "cxp.title": "Context",
-    "cxp.close": "Close",
     "cxp.loading": "Loading…",
     "cxp.failed": "Could not read the context: {error}",
     "cxp.ofWindow": "/ {window} tokens",
@@ -995,9 +994,6 @@
     "cxp.u.cost": "Estimated cost",
     "cxp.u.billed": "Billed cost",
     "cxp.costHint": "The cost is an estimate at list prices; a subscription bills differently.",
-    "cxp.compact": "Compact now…",
-    "cxp.reset": "New context…",
-    "cxp.instructions": "Instructions",
     "cxp.sec.preamble": "Base instructions",
     "cxp.sec.project_context": "Project instructions (AGENTS.md)",
     "cxp.sec.plan_mode": "Plan mode",
@@ -2369,6 +2365,7 @@
     "overview.none": "None",
     "overview.context": "Context", // SHORT
     "overview.compact": "Summarize", // SHORT
+    "overview.newContext": "New context", // SHORT
     "overview.more": "Details", // SHORT
     "overview.cost": "Usage", // SHORT
     "overview.limits": "Limits", // SHORT

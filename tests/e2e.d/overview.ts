@@ -19,8 +19,8 @@ export default [
       await page.eval(`(() => { const m = document.getElementById("meter"); m.focus(); m.click(); })()`);
       await page.until(`!!${OV} && !document.getElementById("aside").hidden`, "the overview", 15000);
       expect(await page.eval(`[document.getElementById("meter").getAttribute("aria-expanded"), document.getElementById("aside-tab-overview").getAttribute("aria-selected"),
-        [...document.querySelectorAll("#ov .ov-h")].length, !!document.getElementById("ov-context-more"), !!document.getElementById("ov-changes-review")]`))
-        .toEqual(["true", "true", 3, true, true]);
+        [...document.querySelectorAll("#ov .ov-h")].length, !!document.getElementById("ov-context-compact"), !!document.getElementById("ov-changes-review"), !document.getElementById("ov-context-more")]`))
+        .toEqual(["true", "true", 3, true, true, true]); // (Stage 10.4k, D501: no Details — the context's breakdown is drawn there)
       // beside the conversation: the main column ends before the panel, the ring is not under it
       const at = await page.eval<number[]>(`(() => { const a = document.getElementById("aside").getBoundingClientRect(), m = document.querySelector(".main").getBoundingClientRect(),
         r = document.getElementById("meter").getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);

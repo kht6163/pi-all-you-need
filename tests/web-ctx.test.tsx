@@ -7,7 +7,8 @@
 // open / close): the registrations at their numbers; the dialog (focus, count over the cap, Esc / backdrop / Cancel, an IME
 // composing, Ctrl+Enter, Tab inside, an error kept open, busy, the option, an opener's list); instructions, compact
 // (its 202, the end and a failure told once from the state, Stop) and reset; the instructions chip; the meter; the panel
-// (open / toggle / Esc / outside, its rows, the focus kept, a failed read, its buttons, a tool output's card marked).
+// (Stage 10.4k, D501: the breakdown the overview draws — read when watched, reread, stopped, its rows, the focus kept,
+// a failed read, a tool output's card marked).
 // Chrome: tests/e2e.d/context-panel.ts, session-ctx.ts, pip.ts, plan (progress.ts), session-tags.ts.
 // Run: bun test tests/web-ctx.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
@@ -57,9 +58,8 @@ const fake = async (path: string, init?: RequestInit) => {
 const { stores, setStores } = await import("../web/core/store.ts");
 const S0 = stores(); // (the page's stores the parts subscribed to; webEnv makes fresh ones after each test)
 await act(async () => { await import("../web/features/ctx/index.ts"); });
-// (Stage 8.9f, D438) the places' parts in this page: the meter, the dialog's inside, #cxp at #app's end
+// (Stage 8.9f, D438) the places' parts in this page: the meter, the dialog's inside
 await W.partsKept("meter", document.getElementById("meter")!); await W.partsKept("ctx-dialog", document.getElementById("ctx-dialog")!);
-await W.partsKept("app.end", document.getElementById("app")!);
 const D = await import("../web/features/ctx/dialog.ts");
 const F = await import("../web/features/ctx/flows.ts");
 const P = await import("../web/features/ctx/panel.ts");
@@ -75,8 +75,6 @@ const click = (n: Element) => within(() => fireEvent.click(n));
 const key = (n: Element, k: string, o: Record<string, unknown> = {}) => within(() => fireEvent.keyDown(n, { key: k, ...o }));
 const type = (v: string) => within(() => { $("cx-text").value = v; fireEvent.input($("cx-text")); });
 const shown = () => !$("ctx-dialog").hidden;
-/** (Stage 9.9a, D464) The panel opened (again: closed) as the overview's Details does: from a focused button. */
-const openP = () => within(() => { $("opener").focus(); P.openCtxPanel("1"); });
 const session = (p: Record<string, unknown>) => act(() => { stores().session.setState(p as any); });
 const USAGE = { input: 1200, output: 56, cacheRead: 0, cacheWrite: 0, context: 104_300, contextWindow: 200_000, compactAt: 170_000, compactBackgroundAt: 140_000 };
 const B = {
@@ -104,12 +102,12 @@ beforeEach(async () => {
 
 describe("web/features/ctx", () => {
   test("registered at app.d's numbers; the overlays and what the page calls", async () => {
-    expect([App.orders("sessionMenu"), App.orders("launcher"), App.orders("state"), App.orders("sessionOpen"), App.orders("sessionClose")]).toEqual([[80, 120, 130], [60], [160, 191], [191], [186]]);
-    expect(Object.fromEntries(page.overlays)).toEqual({
-      "ctx-dialog": { login: 30 },
-      cxp: { login: 81, hashchange: 41, settings: 51, "open:menu": 21, "open:overlay": 41, "open:ctx-dialog": 41, "open:launcher": 41, "open:picker": 41, "open:settings": 61 },
-    });
-    for (const n of ["openCtxDialog", "closeCtxDialog", "renderCtxDialog", "cxFailed", "editInstructions", "compactDialog", "resetDialog", "runCompact", "runReset", "stopCompaction", "openCtxPanel"]) expect([n, typeof provided[n]]).toEqual([n, "function"]);
+    // (Stage 10.4k, D501) no panel of its own: no overlay "cxp", no sessionOpen 191 / sessionClose 186 (the overview's body
+    // starts and stops the reads), no #cxp at #app's end, no openCtxPanel
+    expect([App.orders("sessionMenu"), App.orders("launcher"), App.orders("state"), App.orders("sessionOpen"), App.orders("sessionClose")]).toEqual([[80, 120, 130], [60], [160, 191], [], []]);
+    expect(Object.fromEntries(page.overlays)).toEqual({ "ctx-dialog": { login: 30 } });
+    for (const n of ["openCtxDialog", "closeCtxDialog", "renderCtxDialog", "cxFailed", "editInstructions", "compactDialog", "resetDialog", "runCompact", "runReset", "stopCompaction"]) expect([n, typeof provided[n]]).toEqual([n, "function"]);
+    expect([provided.openCtxPanel, document.getElementById("cxp"), "openCtxPanel" in P, "closeCtxPanel" in P]).toEqual([undefined, null, false, false]);
     expect([provided.cxMax, (await import("../web/features/ctx/dialog.ts")).CX_MAX]).toEqual([undefined, { instructions: 8000, compact: 8000, reset: 20000 }]); // (Stage 8.9i: web/features/pip imports CX_MAX)
     expect(collect("sessionMenu", { id: "1" }).map((e: any) => [e.act, e.icon, e.label])).toEqual([["instructions", "file", "menu.instructions"], ["compact", "shrink", "menu.compact"], ["reset", "rotate-ccw", "menu.reset"]]); // (Stage 8.9c: the icons were ui-context's source check)
   });
@@ -265,63 +263,72 @@ describe("web/features/ctx", () => {
     expect($("meter").hidden).toBe(true);
   });
 
-  test("the panel: opened from a button (Stage 9.9a: the overview's Details; again: closes it, the focus back there); its rows open their parts with the focus kept; Esc, outside, a failed read", async () => {
+  // (Stage 10.4k, D501) the context's breakdown is drawn in the overview (no panel of its own): watchCtx(sid) reads it
+  // (the overview's body, when it shows), stopCtx() stops; the drawn part (./Panel.tsx, the lazy chunk) here in a root
+  /** The reread's debounce past (CXP_REFRESH_MS), then what it started. */
+  const settled = async () => { await act(async () => { await new Promise((res) => setTimeout(res, P.CXP_REFRESH_MS + 50)); }); await within(() => {}); };
+  const drawn = async () => {
+    const { createElement } = await import("react");
+    const { C, U } = P.ctxPanelDrawn.getState();
+    const r = W.render(createElement("div", { id: "ovx" }, createElement(C!), createElement(U!)));
+    return r;
+  };
+
+  test("(D501) the breakdown: read when watched, its rows open their parts with the focus kept, no close button, Esc does nothing; a failed read said; stopped: no reread", async () => {
     let gate: (v: unknown) => void = () => {};
     page.answers["/api/sessions/1/context"] = () => new Promise((r) => { gate = r; });
     await session({ state: { items: [], usage: USAGE } });
-    await openP();
-    expect([$("cxp").hidden, page.occasions, page.layers, document.activeElement === $("cxp-box"), page.gets]).toEqual([false, ["open:overlay"], ["cxp"], true, ["/api/sessions/1/context"]]);
-    expect($("cxp-box").querySelector(".cxp-msg")!.textContent).toBe(tt("cxp.loading"));
+    const r = await drawn();
+    await within(() => P.watchCtx("1"));
+    expect([page.gets, page.layers, page.occasions, document.getElementById("cxp-box")]).toEqual([["/api/sessions/1/context"], [], [], null]);
+    expect($("ov-cx").querySelector(".cxp-msg")!.textContent).toBe(tt("cxp.loading"));
     await within(() => gate(B));
-    expect([...$("cxp-box").querySelectorAll(".cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))).toEqual(["system", "tools", "messages", "results"]);
-    expect($("cxp-box").querySelectorAll("svg.cxp-bar .cxp-mark").length).toBe(2);
-    expect($("cxp-usage").hidden).toBe(false);
-    const row = $("cxp-box").querySelector<HTMLElement>('button.cxp-row[data-kind="results"]')!;
+    expect([...$("ov-cx").querySelectorAll(".cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))).toEqual(["system", "tools", "messages", "results"]);
+    expect($("ov-cx").querySelectorAll("svg.cxp-bar .cxp-mark").length).toBe(2);
+    expect([$("ov-cx").querySelector(".cxp-total")!.textContent, $("ov-cx").querySelector(".cxp-model")!.textContent]).toEqual(["104,300", "m1 · 200k"]);
+    // no close button, no footer (compact / new context are the overview row's, instructions the settings group's)
+    expect([$("ov-cx").querySelectorAll("[data-act]").length, $("ov-cx").querySelector(".cxp-close, .cxp-foot")]).toEqual([0, null]);
+    const row = $("ov-cx").querySelector<HTMLElement>('button.cxp-row[data-kind="results"]')!;
     row.focus();
     await click(row);
     expect([row.getAttribute("aria-expanded"), row.nextElementSibling!.className, document.activeElement === row]).toEqual(["true", "cxp-sub", true]);
-    expect([...$("cxp-box").querySelectorAll(".cxp-item")].map((n) => [n.tagName, n.getAttribute("data-eid")])).toEqual([["BUTTON", "14"], ["DIV", null]]);
-    await key(row, "Escape", { isComposing: true });
-    expect($("cxp").hidden).toBe(false);
+    expect([...$("ov-cx").querySelectorAll(".cxp-item")].map((n) => [n.tagName, n.getAttribute("data-eid")])).toEqual([["BUTTON", "14"], ["DIV", null]]);
     await key(row, "Escape");
-    expect([$("cxp").hidden, page.layers, document.activeElement === $("opener")]).toEqual([true, [], true]);
-    // a second click closes it; a pointer down outside closes it
+    expect(document.getElementById("ov-cx")).not.toBeNull();
+    // the session's totals: in the usage row's place (the cost pair is the row's own word: not here again)
+    expect([$("cxp-usage").hidden, [...$("cxp-usage").querySelectorAll(".cxp-grid > div > span")].map((n) => n.textContent)])
+      .toEqual([false, [tt("cxp.u.input"), tt("cxp.u.output"), tt("cxp.u.cacheRead"), tt("cxp.u.cacheWrite"), tt("cxp.u.cacheHit")]]);
+    // the context changed and settled: read again; stopped: not
     page.answers["/api/sessions/1/context"] = Object.assign(new Error("gone"), { code: "not_found" });
-    await openP();
-    expect($("cxp-box").querySelector(".cxp-error")!.textContent).toBe(tt("cxp.failed", { error: g.PiaynLib.requestErrorText("not_found", "gone") }));
-    await openP();
-    expect([$("cxp").hidden, document.activeElement === $("opener")]).toEqual([true, true]);
-    await openP();
-    await within(() => fireEvent.pointerDown($("elsewhere")));
-    expect($("cxp").hidden).toBe(true);
-    // a session opened or closed closes it
-    await openP();
-    await within(() => App.emit("sessionOpen", "2"));
-    expect($("cxp").hidden).toBe(true);
+    const at = page.gets.length;
+    await within(() => App.emit("state", { usage: { ...USAGE, context: 120_000 } }));
+    await settled();
+    expect(page.gets.length).toBe(at + 1);
+    expect($("ov-cx").querySelector(".cxp-error")!.textContent).toBe(tt("cxp.failed", { error: g.PiaynLib.requestErrorText("not_found", "gone") }));
+    await within(() => P.stopCtx());
+    await within(() => App.emit("state", { usage: { ...USAGE, context: 130_000 } }));
+    await settled();
+    expect([page.gets.length, P.cxp.getState().sid]).toEqual([at + 1, null]);
+    r.unmount();
   });
 
-  test("the panel's buttons: compact / new context / instructions in the dialog (the panel closed); a tool output's card shown and marked", async () => {
+  test("(D501) a tool output's card shown and marked (the breakdown stays); not in the log: said", async () => {
     page.answers["/api/sessions/1/context"] = B;
     await session({ state: { items: [], usage: USAGE } });
-    for (const [act, title] of [["compact", tt("ctx.compactTitle", { title: "S1" })], ["reset", tt("ctx.resetTitle", { title: "S1" })]] as const) {
-      await openP();
-      await click($("cxp-box").querySelector(`[data-act="${act}"]`)!);
-      expect([$("cxp").hidden, shown(), $("cx-title").textContent]).toEqual([true, true, title]);
-      await within(() => D.closeCtxDialog());
-    }
-    // the card in the log: its group revealed and unfolded, scrolled to, marked, focused
+    const r = await drawn();
+    await within(() => P.watchCtx("1"));
     const card = document.createElement("details");
     Object.assign(card.dataset, { eid: "14", itype: "tool" });
     (card as any).__item = { id: "c1", name: "bash" };
     card.innerHTML = "<summary>bash</summary>";
     (card as any).scrollIntoView = () => {};
     $("log").append(card);
-    await openP();
-    await click($("cxp-box").querySelector("button.cxp-item")!);
-    expect([$("cxp").hidden, card.dataset.cxpHit, card.open, page.revealed, page.unfolded, page.landed, document.activeElement === card.querySelector("summary")]).toEqual([true, "1", true, [14], 1, 1, true]);
-    // not in the log (and no earlier history to load): said
+    await click($("ov-cx").querySelector("button.cxp-item")!);
+    expect([P.cxp.getState().sid, card.dataset.cxpHit, card.open, page.revealed, page.unfolded, page.landed, document.activeElement === card.querySelector("summary")]).toEqual(["1", "1", true, [14], 1, 1, true]);
     card.remove();
     await within(() => P.cxpJump("1", 14, "c1"));
     expect(page.notices.at(-1)).toEqual([tt("cxp.notShown"), "info"]);
+    await within(() => P.stopCtx());
+    r.unmount();
   });
 });

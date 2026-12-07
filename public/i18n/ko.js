@@ -972,7 +972,6 @@
     // ---- context-panel
     // the top-bar meter's context detail (Stage 3.9i)
     "cxp.title": "컨텍스트",
-    "cxp.close": "닫기",
     "cxp.loading": "불러오는 중…",
     "cxp.failed": "컨텍스트를 읽지 못했어요: {error}",
     "cxp.ofWindow": "/ {window} 토큰",
@@ -1016,9 +1015,6 @@
     "cxp.u.cost": "예상 비용",
     "cxp.u.billed": "청구 비용",
     "cxp.costHint": "비용은 정가 기준 추정이라 구독 요금과 달라요.",
-    "cxp.compact": "지금 요약…",
-    "cxp.reset": "새 컨텍스트…",
-    "cxp.instructions": "지침",
     "cxp.sec.preamble": "기본 지침",
     "cxp.sec.project_context": "프로젝트 지침 파일(AGENTS.md)",
     "cxp.sec.plan_mode": "계획 모드",
@@ -2390,6 +2386,7 @@
     "overview.none": "없음",
     "overview.context": "컨텍스트", // SHORT
     "overview.compact": "요약하기", // SHORT
+    "overview.newContext": "새 컨텍스트", // SHORT
     "overview.more": "자세히", // SHORT
     "overview.cost": "사용량", // SHORT
     "overview.limits": "한도", // SHORT

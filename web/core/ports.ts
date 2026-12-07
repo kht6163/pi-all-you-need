@@ -61,7 +61,6 @@ export type Ports = {
   newTarget(): string | null;
   noteServerClock(at: unknown): void;
   openCtxDialog(o: unknown): void;
-  openCtxPanel(sid: string | null | undefined): void;
   openPicker(mode: string, opts?: unknown): void;
   openSettings(tab: string): void;
   openSidebar(): void;

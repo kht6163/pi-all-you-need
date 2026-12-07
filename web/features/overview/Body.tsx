@@ -1,14 +1,16 @@
 // The overview's body (Stage 9.9a, D464; mock d5): three groups of rows, each a name, a value with an optional small
 // line under it and at most two text buttons that call the feature's own opener. Drawn from the stores the top bar's
 // pills read (the session, the top bar, schedules, memory, usage, PR watch, SSH, Changes' counts) — nothing fetched
-// here. A lazy chunk (./index.ts), its rules in overview.css (withCss).
+// here — but (Stage 10.4k, D501) what fills the context: web/features/ctx reads it while the body shows (watchCtx) and
+// draws it (its own lazy chunk) under the context row, the session's totals under the usage row. A lazy chunk
+// (./index.ts), its rules in overview.css (withCss).
 import { useEffect, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { meterView } from "../../lib/core-models.ts";
 import { progressOf, workChipOf } from "../../lib/progress.ts";
-import { compactDialog, editInstructions } from "../ctx/flows.ts";
-import { openCtxPanel } from "../ctx/panel.ts";
+import { compactDialog, editInstructions, resetDialog } from "../ctx/flows.ts";
+import { ctxPanelDrawn, drawPanel, stopCtx, watchCtx } from "../ctx/panel.ts";
 import { chip as schedChip, openSchedules } from "../schedules/store.ts";
 import { currentProjectId, memUi, openMemory } from "../memory/calls.ts";
 import { cur as prwCur, openPrWatch, prw } from "../pr-watch/store.ts";
@@ -32,6 +34,18 @@ function workMore(b: HTMLButtonElement): void {
 function WorkPopBox(): ReactNode {
   useEffect(() => () => { progUi.setState({ open: false, host: null, opener: null }); }, []);
   return <div id="ov-work-pop" className="ov-work-pop" ref={(el) => { if (el && progUi.getState().host !== el) progUi.setState({ host: el }); }} />;
+}
+
+/** (Stage 10.4k, D501) What fills session `sid`'s context, read while it shows (gone or another session: stopped). */
+function CtxBox({ sid }: { sid: string }): ReactNode {
+  useEffect(() => { void drawPanel().catch(() => {}); watchCtx(sid); return () => stopCtx(); }, [sid]);
+  const C = useStore(ctxPanelDrawn, (d) => d.C);
+  return C ? <C /> : null;
+}
+/** The session's totals (web/features/ctx Panel.tsx Usage), once its chunk came. */
+function CtxUsage(): ReactNode {
+  const U = useStore(ctxPanelDrawn, (d) => d.U);
+  return U ? <U /> : null;
 }
 
 type Act = { id: string; label: string; run: (b: HTMLButtonElement) => void; expanded?: boolean };
@@ -93,9 +107,11 @@ export default function OverviewBody(): ReactNode {
       <Slot name="overview" props={{}} />
       <Group id="session" head={t("overview.session")}>
         <Row id="context" name={t("overview.context")} value={v && v.pct !== null ? v.pctText : t("overview.none")} sub={v && v.level ? t(v.level === "high" ? "meter.full" : "meter.soon") : undefined}
-          acts={[{ id: "compact", label: t("overview.compact"), run: () => compactDialog(sid) }, { id: "more", label: t("overview.more"), run: () => openCtxPanel(sid) }]} />
-        {/* (Stage 10.2c; mock d5 "$0.42") the bar's one word (the cost, else the tokens), the tokens in its small line */}
-        <Row id="cost" name={t("overview.cost")} value={v ? v.short : t("overview.none")} sub={v ? (v.text.endsWith(` · ${v.short}`) ? v.text.slice(0, -(v.short.length + 3)) : v.text) : undefined} acts={[{ id: "limits", label: t("overview.limits"), run: () => openSpendDialog(sid) }]} />
+          acts={[{ id: "compact", label: t("overview.compact"), run: () => compactDialog(sid) }, { id: "reset", label: t("overview.newContext"), run: () => resetDialog(sid) }]} />
+        <CtxBox sid={sid} />
+        {/* (Stage 10.2c; mock d5 "$0.42") the bar's one word (the cost, else the tokens); (10.4k) the tokens in the totals under it */}
+        <Row id="cost" name={t("overview.cost")} value={v ? v.short : t("overview.none")} acts={[{ id: "limits", label: t("overview.limits"), run: () => openSpendDialog(sid) }]} />
+        <CtxUsage />
         <Row id="changes" name={t("overview.changes")} value={typeof changed === "number" ? t("overview.files", { count: changed }) : t("overview.none")}
           acts={[{ id: "review", label: t("overview.review"), run: () => openChanges(sid) }]} />
         <Row id="branch" name={t("overview.branch")} value={pill ? pill.text : t("overview.none")} sub={pill ? pill.title : undefined}
