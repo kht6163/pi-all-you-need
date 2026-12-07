@@ -81,7 +81,7 @@ describe("the docker CLI on the host", () => {
 });
 
 describe("its environment and argv", () => {
-  test("docker's three from the host's login environment (DOCKER_CONFIG: its absolute one, else HOME/.docker; Windows USERPROFILE), never a server entry's or passEnv's; docker's folder first on PATH; the tool env has no entry, passEnv or secret", () => {
+  test("docker's three from the host's login environment (DOCKER_CONFIG: its absolute one, else HOME/.docker; Windows USERPROFILE), never a server entry's or passEnv's; docker's folder after the login PATH (Stage 10.5t: never an `ssh` of its own ahead of the PATH's); the tool env has no entry, passEnv or secret", () => {
     const login = { HOME: "/home/u", PATH: "/usr/bin:/bin", DOCKER_HOST: "unix:///run/user/1000/docker.sock", DOCKER_CONTEXT: "rootless", DOCKER_CERT_PATH: "/x", PASS_ME: "p" };
     const s = server(DK, {
       resolved: { docker: "/opt/docker/bin/docker" }, passEnv: ["PASS_ME", "DOCKER_CONFIG"],
@@ -89,9 +89,11 @@ describe("its environment and argv", () => {
     }, { project: true });
     const env = remoteMcpEnv({ server: s, secrets: { env: { API_TOKEN: "t0ken-value-0123" } }, login, nonce: NONCE, prep: PREP, project: "/home/u/proj" });
     expect([env.DOCKER_HOST, env.DOCKER_CONTEXT, env.DOCKER_CONFIG, env.DOCKER_CERT_PATH, env.PATH, env.API_TOKEN, env.PLAIN, env.PASS_ME]).toEqual([
-      "unix:///run/user/1000/docker.sock", "rootless", "/home/u/.docker", undefined, "/opt/docker/bin:/usr/bin:/bin", "t0ken-value-0123", "/home/u/proj/x", "p",
+      "unix:///run/user/1000/docker.sock", "rootless", "/home/u/.docker", undefined, "/usr/bin:/bin:/opt/docker/bin", "t0ken-value-0123", "/home/u/proj/x", "p",
     ]);
     expect(Object.keys(env).at(-1)).toBe("PIAYN_MCP_RUN");
+    // (already on the login PATH: it stays where the PATH has it)
+    expect(remoteMcpEnv({ server: s, secrets: undefined, login: { ...login, PATH: "/usr/bin:/opt/docker/bin:/bin" }, nonce: NONCE, prep: PREP, project: "/p" }).PATH).toBe("/usr/bin:/opt/docker/bin:/bin");
     expect(remoteMcpEnv({ server: s, secrets: undefined, login: { ...login, DOCKER_CONFIG: "/etc/docker-cli" }, nonce: NONCE, prep: PREP, project: "/p" }).DOCKER_CONFIG).toBe("/etc/docker-cli");
     expect(remoteMcpEnv({ server: s, secrets: undefined, login: { ...login, DOCKER_CONFIG: "rel" }, nonce: NONCE, prep: PREP, project: "/p" }).DOCKER_CONFIG).toBe("/home/u/.docker");
     // no login HOME: the helper's home there; none known at all: no start (the CLI would read a folder an entry may set)
@@ -100,7 +102,7 @@ describe("its environment and argv", () => {
     // (no docker kind: none of the three)
     expect(remoteMcpEnv({ server: server({ kind: "command", command: "/x", args: [] }), secrets: undefined, login, nonce: NONCE, prep: PREP, project: null }).DOCKER_HOST).toBeUndefined();
     const win = remoteMcpEnv({ server: server(DK, { resolved: { docker: "C:\\Program Files\\Docker\\Docker\\resources\\bin\\docker.exe" } }), secrets: undefined, login: { USERPROFILE: "C:\\Users\\u", Path: "C:\\Windows" }, nonce: NONCE, prep: PREP, project: null, win: true });
-    expect([win.DOCKER_CONFIG, win.Path]).toEqual(["C:\\Users\\u\\.docker", "C:\\Program Files\\Docker\\Docker\\resources\\bin;C:\\Windows"]);
+    expect([win.DOCKER_CONFIG, win.Path]).toEqual(["C:\\Users\\u\\.docker", "C:\\Windows;C:\\Program Files\\Docker\\Docker\\resources\\bin"]);
     // the pull's, inspect's and sweep's: no entry, passEnv or secret (this computer's toolEnv), the nonce last
     const tool = remoteDockerEnv({ server: s, login, prep: PREP, nonce: NONCE });
     expect([tool.API_TOKEN, tool.PLAIN, tool.PASS_ME, tool.DOCKER_HOST, tool.DOCKER_CONFIG, tool.PIAYN_MCP_RUN]).toEqual([undefined, undefined, undefined, "unix:///run/user/1000/docker.sock", "/home/u/.docker", NONCE]);

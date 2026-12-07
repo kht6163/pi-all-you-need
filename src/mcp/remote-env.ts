@@ -92,11 +92,15 @@ export function remoteMcpEnv(o: RemoteEnvInput): Record<string, string> {
     if (root && absoluteWin32Path(root)) put(comspec, win32.join(root, "System32", "cmd.exe")); else delete env[comspec];
   }
   const P = win ? win32 : posix;
-  // ((Stage 7.7e) docker's folder too: Docker Desktop's credential helpers are beside its CLI)
-  const runtimeDirs = [st.resolved.node, st.resolved.uv, docker ? st.resolved.docker : undefined].filter((p): p is string => !!p && (win ? absoluteWin32Path(p) : p.startsWith("/"))).map((p) => P.dirname(p));
+  const dirsOf = (ps: (string | undefined)[]) => ps.filter((p): p is string => !!p && (win ? absoluteWin32Path(p) : p.startsWith("/"))).map((p) => P.dirname(p));
+  const runtimeDirs = dirsOf([st.resolved.node, st.resolved.uv]);
+  // ((Stage 7.7e) docker's folder too: Docker Desktop's credential helpers are beside its CLI. (Stage 10.5t, as the local
+  // mcpEnv since 10.5r, SR5 S1) after the login PATH, not first: only what the PATH lacks is found there (a helper), never
+  // another `ssh` (DOCKER_HOST=ssh://) or tool of the same name ahead of the PATH's; node's and uv's folders stay first)
+  const dockerDir = docker ? dirsOf([st.resolved.docker]) : [];
   // (Windows: an entry holding ";" or a quote dropped, as ownCommandEnv: Git for Windows and MSYS2 cut PATH without reading quotes)
   const entries = win ? absoluteWin32PathEntries(envPath(o.login, true)).filter((d) => !/[;"']/.test(d)) : absolutePathEntries(o.login.PATH);
-  put(win ? keyOf("PATH") ?? "PATH" : "PATH", [...new Set([...runtimeDirs, ...entries])].join(win ? ";" : ":"));
+  put(win ? keyOf("PATH") ?? "PATH" : "PATH", [...new Set([...runtimeDirs, ...entries, ...dockerDir])].join(win ? ";" : ":"));
   const fixed: Record<string, string> = {
     NO_COLOR: "1", TERM: "dumb", NO_UPDATE_NOTIFIER: "1", NPM_CONFIG_UPDATE_NOTIFIER: "false",
     NPM_CONFIG_USERCONFIG: o.prep.npmrc, NPM_CONFIG_GLOBALCONFIG: o.prep.npmrcGlobal, npm_config_cache: o.prep.npmCache,
