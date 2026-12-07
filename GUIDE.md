@@ -24,6 +24,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Expired sign-ins](#expired-sign-ins)
   - [Models](#models)
   - [Code mode hint (`toolMode`)](#code-mode-hint-toolmode)
+  - [CLIProxyAPI: GPT, Fast and prices](#cliproxyapi-gpt-fast-and-prices)
   - [Importing Pi's sign-ins](#importing-pis-sign-ins)
 - [PIAYN_HOME: all runtime state](#piayn_home-all-runtime-state)
   - [Deleting sessions](#deleting-sessions)
@@ -413,6 +414,39 @@ Codex client. piayn keeps it as `toolMode` in the generated `models.json` (only 
 values are dropped) and shows a **코드** tag on such models in the model menus. It matters only with code mode `auto`;
 built-in providers' models have none.
 
+### CLIProxyAPI: GPT, Fast and prices
+
+Besides names, sizes and reasoning levels, CLIProxyAPI's rich list (`?client_version=pi`) gives an answer limit as
+`max_output_tokens` or `max_completion_tokens` (the request's `max_tokens`), a window as `max_context_window`, and
+reasoning levels and input kinds in any case (piayn lowercases them). A model marked `supports_decisions` answers only
+the decisions API: it is left out of the model menus (the save log counts it). Such changes reach `models.json` when
+the CLIProxyAPI card's list is fetched again (**다시 불러오기**).
+
+- **Dropped streams are retried**: CLIProxyAPI's passing stream errors (`closed network connection`, `stream
+  disconnected before completion: stream closed before response.completed`, `invalid SSE data JSON`) are retried as a
+  network error (the shown error then starts with `network error:`); each retry is a new request and counts in usage.
+- **A prompt cache per session**: a GPT model's (owner `openai`) Chat Completions request carries `prompt_cache_key` =
+  the conversation's id, so the provider keeps that session's cache together; a session title and PiP's summary send
+  none.
+- **GPT through Responses** (on by default): the pure Codex models (owner `openai` with a non-empty `service_tiers` in
+  the rich list; `codex` in the provider page's list) go through the OpenAI Responses API (`<address>/v1/responses`,
+  with `session-id` and `x-client-request-id` headers = the conversation's id), so in a tool loop the model gets its
+  own (encrypted) reasoning back; a model the list marks `supports_reasoning_effort_updates` may change its thinking
+  level within a conversation. The card's **GPT를 Responses로 보내기** switch turns it off (Chat Completions as before;
+  `provider.json` `gptResponses: false`) and on again without fetching the list: it rewrites a generated `models.json`
+  in place (a hand-written one is yours: its `api` is left as it is) and the next request of a running session goes
+  the new way, missing its cache once and without the earlier turns' reasoning. After the upgrade that brought it,
+  press **다시 불러오기** once so the list marks the Codex models.
+- **Fast and Ultra Fast**: for a model with `service_tiers` (`fast` in `GET /api/models`) the model chip's menu has a
+  **속도** (Speed) row under the thinking level: 표준 / Fast / Ultra Fast, for this session only (a subagent, a team
+  member, a fork and a resend start at 표준). A run's requests then start with `"service_tier": "priority"` (Fast) or
+  `"ultrafast"`; compaction summaries and titles stay standard. It answers sooner and costs more: Spend prices it at
+  models.dev's fast price, else pi-ai's multiplier (×2, gpt-5.5 ×2.5); Ultra Fast has no published price and is priced
+  as Fast. The price note says `fast`, or `fast est.` / `fast×2 est.` for an estimate; the tier priced is the one asked
+  for. The answer's speed gets a **Fast** tag and the overview's model line "· Fast".
+- **Prices**: models.dev's prices are also matched through CLIProxyAPI's own price aliases (six model names priced as
+  another model).
+
 ### Importing Pi's sign-ins
 
 **Importing Pi's sign-ins** (CLI only, never from the web):
@@ -583,7 +617,13 @@ too large, redirect). Since the server fetches whatever http(s) address a peer g
 ports answer (only the code comes back, never a body). Large fields (`base_instructions`, …) are dropped before
 `models.json` is written. The stored key is registered as a known secret (masked everywhere) at startup and on every
 successful save (a typed key the fetch did not accept is not registered); a replaced key stays masked until the server restarts. Keys shorter than 16 characters are accepted but cannot
-be masked by exact match (the save answer says so).
+be masked by exact match (the save answer says so). **Sent with each request** (Stage 10.4r): a GPT model's request
+carries the conversation's id (`prompt_cache_key`; with Responses also the `session-id` and `x-client-request-id`
+headers), which CLIProxyAPI passes on as `Session-Id`; it is a random id, not a secret, and goes to the same address.
+Responses' reasoning items (encrypted by the provider) are stored with the answer and sent back in that tool loop;
+one over 256 KB is not kept (only its thinking text stays), and one whose text holds a known secret is dropped, as a
+signed thinking block is (see **Limits: thinking blocks**). A dropped stream that is retried is a new request and is
+billed again.
 
 ### OpenAI-compatible endpoints (what is sent where)
 
@@ -687,7 +727,14 @@ does), prepared by pi-durable's Photon processor in a worker thread (at most 200
 per message, or the model's `inputLimits.images` when lower). The agent's `read` of an image goes through the same
 processor on the server (`src/read-images.ts`): a larger one is resized (with a note of the original size and the
 coordinate scale), a BMP becomes a PNG; an image whose header claims over 64 megapixels is refused before it is
-decoded, one at a time, 30 s each, 2 MiB of base64. Attached images are then stored in SQLite with the message (and
+decoded, one at a time, 30 s each, 2 MiB of base64. Since Stage 10.4h every tool result's images (an MCP server's,
+a code mode script's, a design screenshot's, `read`'s) are fitted to the model's limits the same way before they are
+stored and masked: a larger one is resized with a note such as `<harness>[info] Resized … Multiply coordinates by
+1.50…</harness>`, one that cannot be decoded (broken, over 64 megapixels, too slow) is left out with a note why. These
+are decoded by a processor of their own, apart from `read`'s: at most 2 images of results at once in the server, one
+result's images 30 s in all (the rest are left out with a note), and after an image that took over 30 s the same
+conversation's next images are left out for 30 s (other conversations are not held up); Stop may wait for the image
+being decoded. Attached images are then stored in SQLite with the message (and
 in the `pi.inbox` document while a steered or queued message waits) and resent on every turn. **EXIF / location
 metadata is NOT removed** when an image passes through unchanged (only resized, rotated or converted images are
 re-encoded); the project copy is always the original file. The UI state and SSE carry only references (name,
@@ -948,7 +995,12 @@ settings or the new worktree's sheet turn it on, see **New sessions and worktree
   why). Of its environment only the four `PIAYN_*` values come from piayn (fixed names, no control characters).
 - **The file copy** runs through piayn's file helper with the rules above: confined to the new worktree, the source
   and the target each checked by the real path of the opened file, nothing replaced, nothing through a link, the mode
-  kept without setuid / setgid; only files git ignores in both the project folder and the new worktree.
+  kept without setuid / setgid; only files git ignores in both the project folder and the new worktree. The copy's
+  **preview** (Stage 10.4a) lists the same candidates by the same function when the settings or the sheet are opened
+  (`GET /api/projects/:id/worktree`): names and sizes only (an `lstat`, never a file's contents), masked, 5 s at most
+  (then its git is ended and there is no preview); overlapping requests for a project share one listing, kept 10 s,
+  so a file changed meanwhile shows at the next one. The last check (the base's own ignores) is made only when the
+  worktree is.
 > **WARNING:** anyone who can reach piayn can run such an agent, and through it run commands on this computer as the
 > server's user. With `--auth off` that is every allowed peer without a login: every process and user on this machine
 > with a loopback bind, and with a Tailscale bind every device your tailnet ACLs let reach the port (shared-in nodes
@@ -1000,7 +1052,8 @@ that means:
   arguments (for a package: `npx` and `node`, or `uvx` and `uv`) **on the host**, and every start checks them there
   and starts that very file. A file changed since then
   stops it ("installed files changed") until you trust the current file and approve again. piayn's helper on the host
-  starts it in an empty folder of its own (`~/.cache/piayn/<server id>/mcp/cwd/<id>`, 700) unless you approve the
+  starts it in an empty folder of its own (`~/.cache/piayn/<server id>/mcp/cwd/<id>`, 700, holding only an empty
+  `node_modules` so npm looks no further up for a project config) unless you approve the
   project's folder, with an environment built on the account's login environment, not this computer's: a few of its
   variables (`HOME`, `USER`, the locale, the time zone, proxies and CA certificates), a `PATH` of the recorded `node`'s
   and `uv`'s folders and the absolute entries of the login `PATH`, npm's and uv's settings and caches in piayn's
@@ -1120,7 +1173,9 @@ restart after `kill -9` is never blocked and a reused PID can't fake a live owne
 
 **Thinking blocks**: the raw thinking text is stored in SQLite (and resent to the
 provider verbatim with its signature); it is masked only for display. Exception: if it contains an exact known secret,
-the text is masked and the signature dropped. pi-ai replays an unsigned block as plain text, and Anthropic rejects a
+the text is masked and the signature dropped. The same holds for an OpenAI Responses reasoning item (CLIProxyAPI's
+GPT through Responses): its encrypted item is the signature, checked inside too, and one over 256 KB is not stored
+(its text stays, it is not sent back). pi-ai replays an unsigned block as plain text, and Anthropic rejects a
 thinking-enabled tool loop whose continued assistant turn lacks a signed thinking block (400), so piayn then sends the
 **next requests of that tool loop with thinking off** (until the loop ends with an assistant message without a tool
 call; a user steer inserted after a tool result does not end it, and assistant messages that ended in error or were
@@ -1324,7 +1379,8 @@ model name under the status opens the models tab.
   server only says whether a key is stored; cleared after each save), **모델 불러오기** (save + fetch) and **다시
   불러오기** (fetch again), the model count and last fetch time, errors in the UI language. Below, its default model:
   every fetched model grouped by owner (non-chat image/voice/video models in a collapsed group), searchable, one radio
-  list; the choice applies to the next message of every session. Pinned by `--model` / `PIAYN_MODEL`, the list is
+  list; the choice applies to the next message of every session. Then **GPT를 Responses로 보내기** (on; see
+  [CLIProxyAPI: GPT, Fast and prices](#cliproxyapi-gpt-fast-and-prices)) with how many models it sends that way. Pinned by `--model` / `PIAYN_MODEL`, the list is
   locked with a note. Leaving settings cancels a running sign-in; switching tabs does not.
 - **모델** (models): the default model of new sessions and of every session that follows the default
   (`POST /api/models/default`), as a radio list of every available model grouped by provider (starred models first,
@@ -1373,7 +1429,9 @@ says "기본 모델이 없어요" and its link opens the model menu; with an exp
 
 **Model chip** (composer, left of the hint; on phones on its own line under the text): this session's model and its
 thinking level when not off; outlined while the session has its own model, amber when it cannot be used. It opens the
-model menu described under **Providers and models** (Esc closes it and returns to the chip). Picking a model with no
+model menu described under **Providers and models** (Esc closes it and returns to the chip); for a CLIProxyAPI model
+that has it, a **속도** row (표준 / Fast / Ultra Fast, this session only) under the thinking level, with a warning
+that it costs more. Picking a model with no
 session open creates the session first, like a first attachment.
 
 ### Language
@@ -1458,7 +1516,12 @@ default branch (the remote's `HEAD`, e.g. `origin/main`) or a local or remote-tr
 list is what git has locally, never the network), **원격에서 먼저 가져오기** (with a remote-tracking base only),
 **변경 옮기기** (from the current HEAD only), **무시된 파일 복사** and **설정 명령** on or off (what is copied and
 run stays the project's settings) and **새 브랜치** (empty: the project's prefix + the session's number; a name in
-`piayn/` is refused, and an existing one says so). A refusal stays in the sheet.
+`piayn/` is refused, and an existing one says so). A refusal stays in the sheet. With more than 9 branches to pick,
+기준 (here and in the settings) is a button that opens a search box over the list (typing narrows it, asking the
+server again when its list was cut; ↑ ↓ move, Enter picks, Esc closes only the list). Under the copy box (here and in
+the settings) a preview says what the copy would take now: **복사할 파일 n개 (size)** ("over" past 1000 files),
+the names on a click, and that files the new worktree's base does not ignore are left out when it is made (see the
+security note).
 
 **The project's 워크트리 settings** (`GET` / `POST /api/projects/:id/worktree`):
 
@@ -1483,8 +1546,8 @@ run stays the project's settings) and **새 브랜치** (empty: the project's pr
   most (`timeoutS` 10–3600 through the API). It is written only here: piayn never runs a file of the repository for
   it (`conductor.json`, `.cursor/worktrees.json` and the like) and a request can only turn it on or off. It gets
   `PIAYN_ROOT_PATH` (the project folder), `PIAYN_WORKTREE_PATH`, `PIAYN_SESSION_ID` and `PIAYN_BRANCH`, so
-  `cp "$PIAYN_ROOT_PATH/.env" .` or `bun install` fit. The first message waits for it; the stop button of the run bar
-  stops it (`POST /api/sessions/:id/shell/stop`). A failure, a timeout or a stop is its card's, never the session's;
+  `cp "$PIAYN_ROOT_PATH/.env" .` or `bun install` fit. The first message waits for it; the run bar above the composer
+  says **설정 명령** while it runs and its stop button stops it (`POST /api/sessions/:id/shell/stop`). A failure, a timeout or a stop is its card's, never the session's;
   one a server stop cut short leaves a card saying so. Forks and resends with a worktree run it too.
 - **브랜치 앞부분** (default `piayn/`, 40 characters at most, no other prefix in `piayn/`): a new branch is the prefix +
   the session's number. The worktree is made on `piayn/<id>` and its branch renamed after; a rename git refuses keeps
@@ -1662,14 +1725,26 @@ counted).
 ### Usage meter
 
 **Usage meter** (top bar): session totals from pi-durable's `pi.usage` ledger (every response and compaction
-summary): "입력" (uncached input) · "출력" · "캐시" (cache reads) · cost (only when models.json has prices and the
-total is above 0). Then the context fullness as a small bar and %: the newest response's total tokens plus estimates
-of the messages after it (pi-durable's own measure for starting compaction: only responses appended after the
-compaction head count as the measure, so a compaction resets it at once, even while idle), against the
-model's `contextWindow` from models.json (128000 when omitted; the stub has 200000). The bar turns amber at the
-background-compaction threshold (window − 16384 − 32768) and red at the blocking one (window − 16384), from
-pi-durable's default compaction policy, or from `data/compaction.json` (below) for the session's model. Below 900px only the bar and % show; the tooltip has the full numbers.
-The tooltip also gives the cache hit rate: cache reads among all input tokens (uncached + cache read + cache write).
+summary): "입력" (uncached input) · "출력" · "캐시" (cache reads) · cost (only when prices are known and the
+total is above 0). Then the context fullness as a small ring and %: the newest response's total tokens plus estimates
+of the messages after it (pi-ai's `estimateContextTokens`: a response that ended in an error or was cut off is not
+taken as the measure; only responses after the compaction head count, so a compaction resets it at once, even while
+idle), against the model's `contextWindow` from models.json (128000 when omitted; the stub has 200000). pi-durable's
+own choice to compact also takes such a cut-off response's usage, so after one the meter can show more or less room
+than compaction sees, until the next finished answer. Past the background-compaction threshold (window − 16384 −
+32768) the ring says "곧 참", past the blocking one (window − 16384) "가득", from pi-durable's default compaction
+policy, or from `data/compaction.json` (below) for the session's model. Below 900px only the ring and % show; the
+tooltip has the full numbers and the cache hit rate: cache reads among all input tokens (uncached + cache read +
+cache write).
+
+**A click on the meter** opens the session's **개요** (overview). Its **이 세션** group shows the context in full
+under the **컨텍스트** row (Stage 10.4k): the total against the window and the model, a bar with both compaction
+points and their legend, how much of it is estimated, a warning past the auto-summary point, what takes it (the
+system prompt by section, tool definitions by source, an earlier summary, messages, tool outputs by tool, images;
+folded parts open) and the biggest tool outputs (a click shows that card; on a phone it closes the overview first),
+with **요약하기** and **새 컨텍스트** on the row; under the **사용량** row the session's totals (input, output, cache
+read and write, cache hit, the estimated or billed cost). There is no separate context panel and no 자세히 button any
+more: the meter is the way in (a session without usage opens the overview from its ⋯ menu).
 
 **When a context compacts** (`$PIAYN_HOME/data/compaction.json`, optional; no settings page): pi-durable's compaction
 settings in the shape of Pi's `compaction` settings. `reserveTokens` (room kept free: compaction blocks above the
@@ -1852,7 +1927,8 @@ this browser): going back to it, or reloading, puts them back as they were (the 
 
 With `background` on, the agent's `background` tool starts commands it does not wait for (a dev server, a watcher, a
 long build or test run) in the session's folder on this computer, reads their output, lists and stops them; they
-cannot run in a project on an SSH host. "Background N" under the composer shows them live; settings > Extensions >
+cannot run in a project on an SSH host. The **실행 중** column's **명령** group shows them live (see Subagents and
+teams below; a row opens its output); settings > Extensions >
 Background sets how many may run at once per session (default 10), and the "No progress" card at the top of settings >
 Extensions how long a task may print nothing before it counts as making no progress and is stopped (default 60
 minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST /api/background`). A start may give its own `quietMinutes` (0: never, for a server or watcher that can be quiet); the
@@ -1910,10 +1986,14 @@ stall watch below marks it ("stalled: no progress since 14:05 UTC") and what wai
 since it takes the message only at its next pause. `list` also says how far each one's run has come: "turn 4 (12
 tools), for 3 min" (its answers and the calls they made since its run started; a code-mode script counts as one call;
 "500+" when its run is longer than the first look). A subagent that was asked and has not started yet (just spawned, or
-messaged after its answer) is "queued". A session with subagents, team members or workflow nodes has an area of their
-own: on a wide screen a panel on the right beside the chat (its button folds it to a narrow rail that shows how many
-work, and unfolds it; the browser keeps your choice, and with none it starts folded below 1200 px), on a phone a line
-above the message box ("1 working · 2 done ▸") that opens the same list as a sheet from the bottom. It lists each one
+messaged after its answer) is "queued". A session with subagents, team members, workflow nodes or commands at work
+has the **실행 중** (Running) area (Stage 10.4m, back from before 10.0d): on a wide screen a column on the right beside
+the chat (its button folds it to a narrow rail that shows how many work, and unfolds it; the browser keeps your
+choice in `localStorage` `piayn.linkedPanel`, and with none it starts folded below 1200 px; while the overview is open
+it takes the column's place), on a phone a line above the message box ("1 working · 2 done · 2 commands ›") that
+opens the same list as a sheet from the bottom; with nothing at work neither shows. Under the agents its **명령**
+(Commands) group lists the agent's running background tasks (a row opens its output) and a running `!cmd` (a row
+goes to Stop on the bar above the composer), each with how long it has run. It lists each one
 with its state and model, groups a workflow's nodes under its run and the team under its relay count (with Continue
 when paused), and gives a working one the line "turn 4 (12 tools) · what it does now · 3m 05s" (the time ticks each
 second), a failed one its error, the others what they were asked; a row's link previews that session, its ⋯ opens its
@@ -1921,7 +2001,8 @@ session menu, and the session menu's, the project menu's and the launcher's Suba
 start stays as a small card (its name, state, Open and ⋯); cards spawned together get their counts ("1 working · 2
 done") on the first one, and a group of more than five folds its finished cards behind "+K done" (working, queued and
 failed ones always show). A card's Open
-shows that session in a preview over the chat instead of leaving it: its conversation (the brief, its answers as
+shows that session in a preview instead of leaving it, always as a dialog in the middle of the screen (its head
+shows the model and a read-only mark): its conversation (the brief, its answers as
 formatted text, a line per run of tool calls), live while it works, and a box under it that sends it a message as its
 own composer would (while it works, your Steer or Queue setting decides; ⌘/Ctrl+Shift+Enter the other); Go to session
 opens it in place of the chat, and Esc, Back, a click outside or Close close the preview. Ctrl/⌘+click (or the
@@ -2114,7 +2195,17 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   pinned at approval (SHA-256 and identity; a changed one stops it until you trust it again). An exact version is
   pinned as before; editing the version between none and exact needs a new approval. Settings > MCP shows "newest at
   every start" instead of Check updates; [Find latest version] in the add form fills an exact version when you want one
-  pinned. Git, URL and path specs are still refused. Every start and call passes
+  pinned. The version box is in the add form and in a server's edit form (empty: newest at every start; an exact
+  version: pinned; saving a change asks for a new approval), and the edit form's command line follows the box. Git,
+  URL and path specs are still refused, and so is a version npm or uv would read as a path (Stage 10.4u): an npm
+  version starting with `.` or ending in `.tgz`, `.tar` or `.tar.gz`, and any PyPI tag but `latest` (a range such as
+  `>=1,<2` is fine), in a pasted line, an import, an edit and a saved file alike. Such a server follows the same
+  opt-ins as an installed one (install scripts and builds off unless approved: `npm_config_ignore_scripts`,
+  `UV_NO_BUILD`); its empty working folder holds an empty `node_modules`, so npm looks no further up for a project
+  config (your `~/.npmrc` is not read as one); the pin covers `npx` and `node`, or `uvx` and the `uv` beside it (a
+  server pinned before Stage 10.4u reports its files changed once: trust the current file and approve again; a PyPI
+  one gets `uv` in its pin when saved again); and `npx`'s cached packages (`$PIAYN_HOME/mcp/cache/npm/_npx`) that no
+  server left uses go when a server is deleted or an instance ends. Every start and call passes
   an argument guard (refusing paths inside `$PIAYN_HOME`, `gh` config or runtime sockets unless `reachesHome` is
   approved). (Until Stage 6.5k they also stopped while a registered project held `$PIAYN_HOME`, the home's config
   folders or a server's program folder, and the PATH left out the entries a project held.)
@@ -2131,8 +2222,9 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   global one, and the remote project's view turns a host's or a global server off there.
 - **Tools and unattended gate**: turning the `mcp` switch on, turning an approved server on (globally or in a project),
   approving an enabled server, or finishing an install starts it once to cache `tools/list` (`autoList`) before the idle
-  timer stops it. Sessions receive tools as `mcp__<server>__<tool>` (or through `tool_search` when a project has more
-  than 32 MCP tools), with outputs wrapped in `<mcp-result>` fences. In turns not started by a person typing in the
+  timer stops it. Sessions receive tools as `mcp__<server>__<tool>` (or through `tool_search` for servers set to
+  deferred, and for those on auto when a project's servers have more than 20 tools or more than 6000 tokens of
+  definitions by pi-ai's estimate, about 21,000 characters), with outputs wrapped in `<mcp-result>` fences. In turns not started by a person typing in the
   session (webhooks, PR watch, schedules, subagent or team messages, PiP relays), only servers with `unattended` enabled
   may be called (`mcp_turn` guard). A message counts as a person's only when it came through a person's own action: the
   message box (also Steer, Interrupt, and a queued or held message edited and sent again, or sent from the held list),
@@ -2165,7 +2257,8 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 
 | Route | |
 |---|---|
-| `GET /api/provider` | provider page state, never the key: `{configured, status, error?, lastError?, source: "stored"\|"env"\|"none", envVar?, keyStored, managed, baseUrl, fetchedAt, modelCount, metadata, model: {current, saved, pinned, source, available, savedMissing}, models: [{id, name, ownedBy, api, reasoning, vision, contextWindow, hidden}], managedExternally, busy}` |
+| `GET /api/provider` | provider page state, never the key: `{configured, status, error?, lastError?, source: "stored"\|"env"\|"none", envVar?, keyStored, managed, baseUrl, fetchedAt, modelCount, metadata, model: {current, saved, pinned, source, available, savedMissing}, models: [{id, name, ownedBy, api, reasoning, vision, contextWindow, hidden, toolMode?, codex?}], managedExternally, busy, responses, codexCount}` (`codex`: a pure Codex model; `responses`: the GPT through Responses switch; `codexCount`: the models it turns over) |
+| `POST /api/provider/responses` `{on}` | (Stage 10.4r, D506) send the pure Codex models through the Responses API (`true`, the default) or Chat Completions (`false`): stored in `provider.json`, a generated `models.json` rewritten in place (body ≤ 1 KB). **200** `{ok, …state}`; **400** `bad_responses`; **409** `busy` / `managed_externally`; **500** `fs` |
 | `POST /api/provider` `{baseUrl, apiKey?}` | save the address (+ key) and fetch the models; nothing is written unless the fetch succeeds. Without `apiKey` the stored one is reused for the **same** address only. Body ≤ 4 KB. **200** `{ok, …state, warning?, warningCode?, warningParams?}` (`short_key` `{min}`); **400** `invalid_url` / `bad_key` / `key_required` / invalid JSON; **409** `busy` / `managed_externally`; **502** `unreachable` / `unauthorized` / `redirect` / `http_error` / `too_large` / `bad_json` / `bad_shape` / `empty`; **504** `timeout` (each with an English `error`, never upstream text, and `params` where the UI text needs values: `http_error` `{status}`, `timeout` `{seconds}`, `key_required` `{baseChanged}`, `model_pinned` `{model}`). A failed fetch keeps the last good list (`lastError`) |
 | `POST /api/provider/refresh` `{}` | fetch again with the saved address and key (body ≤ 1 KB); 400 `unconfigured`, otherwise as above. Both this and `POST /api/provider` add `added` / `removed` (model ids new in / gone from the list in use; absent on a first save), shown after the loaded line as "2 added, 1 removed" or "no changes" |
 | `POST /api/provider/model` `{model}` | default model for the next message of every session (`null`: automatic). Body ≤ 1 KB. **200** `{ok, model, warning?, warningCode?, warningParams?}` (`thinking_unused` `{level}`); 400 `unknown_model`; 409 `model_pinned` (`--model` / `PIAYN_MODEL`) / `managed_externally` |
@@ -2182,7 +2275,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/providers/login/:flowId/answer` `{promptId, value}` | answers the pending prompt (body ≤ 8 KB): `{ok}`; 404 `flow_gone` / `prompt_gone`; 400 `empty_answer` / `bad_answer` |
 | `POST /api/providers/login/:flowId/cancel` `{}` | cancels it (frees its callback port): `{ok}`; 404 `flow_gone` |
 | `POST /api/providers/:id/logout` `{}` | removes the stored credential: `{ok, warnings?: ["env_fallback"]}` (an environment key is used instead); 409 `env_managed` (environment / server credentials); 404 `not_stored` (also for `cliproxyapi`, which is set on its card) |
-| `GET /api/models` | models of the configured providers: `{models: [{provider, providerName, id, name, reasoning, vision, contextWindow, thinkingLevels, needsSignIn, toolMode?}], default, pinned, thinkingDefault, codeMode, codeModePinned, autoTitles, favorites}` (`toolMode`: CLIProxyAPI's `code_mode` / `code_mode_only` hint; `codeMode`: the code mode setting in effect, `codeModePinned`: set by `--code-mode`; `autoTitles`: session titles written by the model; `favorites`: the starred models, `"provider/modelId"` keys) |
+| `GET /api/models` | models of the configured providers: `{models: [{provider, providerName, id, name, reasoning, vision, contextWindow, thinkingLevels, needsSignIn, toolMode?, fast?}], default, pinned, thinkingDefault, codeMode, codeModePinned, autoTitles, favorites}` (`toolMode`: CLIProxyAPI's `code_mode` / `code_mode_only` hint; `codeMode`: the code mode setting in effect, `codeModePinned`: set by `--code-mode`; `autoTitles`: session titles written by the model; `favorites`: the starred models, `"provider/modelId"` keys) |
 | `POST /api/settings/favorites` `{model, on}` or `{favorites}` | stars / unstars one model (`model`: `"provider/modelId"`, applied to the saved list) or replaces the list (at most 200 keys; body ≤ 64 KB): `{ok, favorites}`; 400 `bad_favorites`. Favorites come first, in a "Favorites" group, in every model menu |
 | `POST /api/settings/titles` `{on}` | session titles written by the model (`true` / `false`; body ≤ 256 bytes): `{ok, autoTitles}`; 400 `bad_auto_titles`. Applies from the next session's first answer; a retitled session's open tabs get `event: title` `{id, title}` (masked) on every SSE stream |
 | `POST /api/settings/codemode` `{mode}` | sets the code mode (`off`, `on`, `only`, `auto`; body ≤ 256 bytes): `{ok, codeMode}`; 400 `bad_code_mode`; 409 `code_mode_pinned` (`--code-mode`); 413 over the cap. Applies from each session's next message |
@@ -2199,7 +2292,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/projects/:id/rename` `{name}` | 0–80 characters after collapsing whitespace (`""` = the default name); body ≤ 4 KB; 200 the row; 400 `bad_name`; 404 `no_such_project` |
 | `POST /api/projects/:id/recolor` `{color}` | one of `colors`, or `null` (automatic); body ≤ 1 KB; 200 the row; 400 `bad_color`; 404 |
 | `POST /api/projects/:id/model` `{provider, modelId, thinkingLevel?}` or `{model: null}` | the project's default model (body ≤ 1 KB), checked like a session's own model; the level is clamped to the model and stored only when given (without one the default's level for that model applies). `null` clears it (the global default). 200 the row (`defaultModel`, `defaultModelState`: `ok` or the send gate's code; `model_unavailable` = no provider offers it now, its sessions then follow the global default); 400 `unknown_model` / `bad_thinking`; 404 `no_such_project`; 409 `model_pinned` / `provider_unconfigured` / `needs_sign_in`. Applies from the next message of every session of the project that follows the default |
-| `GET /api/projects/:id/worktree` / `POST` | the project's worktree settings (Stage 10.3a, D484; settings > 프로젝트 > 워크트리). GET: `{settings, support: {ok: true} \| {ok: false, reason}, head?: {branch} \| {detached}, defaultBranch?, remotes, include, copyPreview: null}`; `settings` with every default filled: `{env: here \| worktree \| ask, base: {kind: head \| default} \| {kind: ref, ref: "refs/heads/<b>" \| "refs/remotes/<r>/<b>"}, fetch, carry, copy: {use: off \| auto \| custom, patterns}, setup: {command, timeoutS} \| null, branchPrefix}` (defaults: `here`, `head`, false, true, `off`, null, `piayn/`); `support.reason` as `worktree_unavailable`'s; `include`: the project's top has a `.worktreeinclude`. Local git only, never the network. POST (body ≤ 8 KB): the fields to change, `null` puts one back to its default: **200** `{settings}`; 400 `bad_worktree_settings {field}` (patterns: 20 of 200 characters at most, no control characters or `\`; the setup command 4000 characters at most, no known secret, `timeoutS` 10–3600; the prefix 40 characters at most, none in `piayn/` but `piayn/` itself); 404 `no_such_project`. Logged with the peer, the fields by name (the setup command by its length). Stored compact in `projects.json` (a field at its default is not stored); the list rows carry `worktree: {env, set}` |
+| `GET /api/projects/:id/worktree` / `POST` | the project's worktree settings (Stage 10.3a, D484; settings > 프로젝트 > 워크트리). GET: `{settings, support: {ok: true} \| {ok: false, reason}, head?: {branch} \| {detached}, defaultBranch?, remotes, include, copyPreview}`; `settings` with every default filled: `{env: here \| worktree \| ask, base: {kind: head \| default} \| {kind: ref, ref: "refs/heads/<b>" \| "refs/remotes/<r>/<b>"}, fetch, carry, copy: {use: off \| auto \| custom, patterns}, setup: {command, timeoutS} \| null, branchPrefix}` (defaults: `here`, `head`, false, true, `off`, null, `piayn/`); `support.reason` as `worktree_unavailable`'s; `include`: the project's top has a `.worktreeinclude`; `copyPreview` (Stage 10.4a, D490): what a new worktree's copy would take now under the project's rule (off or auto: auto's) — `{use: auto \| custom, count, bytes, more?, over?, files: [{path, size}]}` (the first 20 names; `more`: 1000 or more files, `over`: past 50 MB), `null` when it cannot tell in 5 s or the project cannot have a worktree; overlapping requests share one listing, kept 10 s. Local git only, never the network. POST (body ≤ 8 KB): the fields to change, `null` puts one back to its default: **200** `{settings}`; 400 `bad_worktree_settings {field}` (patterns: 20 of 200 characters at most, no control characters or `\`; the setup command 4000 characters at most, no known secret, `timeoutS` 10–3600; the prefix 40 characters at most, none in `piayn/` but `piayn/` itself); 404 `no_such_project`. Logged with the peer, the fields by name (the setup command by its length). Stored compact in `projects.json` (a field at its default is not stored); the list rows carry `worktree: {env, set}` |
 | `GET /api/projects/:id/branches?q=` | a new worktree's base picker: `{head?, local: [{name, ref, at?, subject?, current, elsewhere?}], remote: [{name, ref, at?, subject?}], more}`, newest first, `q` keeps the names holding it (any case); what git has locally, never a fetch; names display-masked (`masked: true`: it held a secret and cannot be picked); 404 `no_such_project`, 409 `project_unavailable` |
 | `POST /api/projects/:id/remove` `{sessions?: "delete"}` | removes it from the list (nothing on disk is deleted: the folder, uploads and `homes/<id>` stay): `{ok: true, deleted: [session ids]}`; 400 `bad_remove_mode` (any other `sessions` value); 404 (also for `default`: there is no default project); 409 `project_in_use_unknown` when the sessions could not be counted (the count scans every conversation, deleted ones included, with no cap). Without `sessions`: 409 `project_in_use` `{active, archived}` while any non-deleted session (archived too) belongs to it. With `{sessions: "delete"}`: every session of the project (active and archived) is deleted first, like `POST /api/sessions/:id/delete` (open streams get `event: gone`); 409 `project_busy` `{busy}` (nothing deleted) while any of them runs an answer or has queued messages; 500 `project_delete_failed` `{deleted, total}` when one cannot be deleted (those already deleted stay deleted; the project and the rest stay) |
 | `GET /api/fs?path=&hidden=1` | the folder picker's listing (host-side; `path` defaults to `$HOME`): `{path (realpath), display, parent (null at /), home, writable, projectId?, dirs: [{name, path, link?, writable, projectId?}], truncated?}`; directories and links to directories only, dot folders only with `hidden=1`, natural order, ≤ 1000 entries and 2 s. Any readable folder can be listed and opened as a project; `writable` (the server user can write there) is a hint only. 403 `path_no_access`; 404 `path_missing` |
@@ -2228,6 +2321,7 @@ their bodies are never logged; responses are display-masked. Every id in a path 
 | Route | |
 |---|---|
 | `GET /api/sessions/:id/model` | the session's next model: `{model: {provider, modelId}\|null, thinkingLevel, codeMode (the mode its next message runs with: off / on / only), modelSet (its own model), pinned, available, state, vision (it takes images), follows?}` (`follows`: `project` / `global`, whose default a session without its own model follows; absent with `modelSet` or under `--model`). Order: `--model` > the session's own model > its project's default > the global default |
+| `GET` / `POST /api/sessions/:id/speed` `{speed}` | (Stage 10.4s, D505) the session's speed for a CLIProxyAPI model with `fast`: GET `{speed: "standard" \| "fast" \| "ultrafast"}`; POST (body ≤ 256 bytes) **200** `{ok, speed}` (`standard` clears it), **400** `bad_speed`, **404** for a session that is not there. Only that model's run requests send it |
 | `POST /api/sessions/:id/model` `{provider, modelId, thinkingLevel?}` or `{follow: true}` | gives the session its own model (the level is clamped to the model) or makes it follow the default again; the same shape plus `ok`; 400 `unknown_model` / `bad_thinking`; 409 `model_pinned` / `provider_unconfigured` / `needs_sign_in`. A running answer switches at its next request |
 | `GET /api/sessions` / `POST /api/sessions` `{projectId, worktree?, base?, fetch?, carry?, copy?, setup?, branch?, background?}` | list (the 200 most recent active sessions, up to 5000 conversations scanned; with `?project=<id>` the scan has no cap, so a project's older sessions are found; body `{sessions, more, now}` (`more`: the list stopped short, at 200 rows or the scan cap, so it may not hold every session even with fewer rows; `now`: the server's clock), rows `{id, title, createdAt, updatedAt, archived, projectId, worktree?: {branch}, busy?: true, endedAt?}`, title display-masked; `busy` while the session works (a live non-background task: its run, a manual compaction), `endedAt` when its last run ended (server clock, kept by the running process only, so a restart forgets it); sessions of the old default project carry the id of the project that took them over) / create a session in a project (`projectId` is required; body ≤ 2 KB): **201** `{id, projectId}`; 400 `project_required` (no body, `{}`, `""`, a non-string); 404 `no_such_project`; 409 `project_unavailable` `{reason}`. `worktree` left out: the project's choice (its worktree settings' `env`: a worktree only for `worktree`; the web UI always says). `worktree: true`: the session works in a git worktree of its own, `<project>/.piayn/worktrees/<id>`, made as the project's worktree settings say (`GET /api/projects/:id/worktree`), each of these over them: `base` (`"head"`, `"default"` (the remote's `HEAD` branch) or `{ref: "refs/heads/<b>" \| "refs/remotes/<r>/<b>"}`), `fetch`, `carry`, `copy`, `setup` (true / false; the setup command itself is only ever the project's) and `branch` (the new branch's name; else the project's prefix + the session's number, `piayn/<id>` by default). From the HEAD with carry on, the project's uncommitted changes and new (untracked, not ignored) files go along (new files ≤ 50 MB together); `/.piayn/` is added to `.git/info/exclude`. **201** `{id, projectId, worktree: {branch, base?}, fetched?: {failed: fetch_failed \| fetch_auth \| fetch_timeout}, copied?: {count, skipped, more?, failed?}, branchKept?: "rename_failed", setup?: {status, code}, skipped?: [paths of new files too big to copy]}` (`fetched`: made from what was fetched last; `branchKept`: the rename failed, the branch stays `piayn/<id>`; `setup`: the setup command's card's status and exit code); 400 `worktree_unavailable` `{reason: not_git \| not_toplevel \| not_main \| no_commits \| no_such_base}` (the project folder must be the top of a repository with a real `.git` folder and at least one commit; no session is created) / `bad_worktree` (not a boolean, or `{reason}`: `not_worktree` (these options without a worktree), `bad_base` / `bad_fetch` / `bad_carry` / `bad_copy` / `bad_setup`, `fetch_needs_remote` (a fetch asked for without a remote-tracking base), `carry_needs_head`, `no_setup` (setup asked for, none set)) / `bad_branch` (not a name git takes, or one in `piayn/`); 409 `branch_exists`; 500 `worktree_failed` (the session is deleted again, and the folder and the branch its make had made go). With `background: true` too (what the web UI sends): **201** `{id, projectId, worktreePending: true}` as soon as the repository is checked and the session exists; the worktree is made after (a message sent meanwhile waits for it, a delete too; the row and `/state` say `worktreePending: true` until then), and `event: worktree` on every stream says how it ended: `{id, branch, base?, fetched?, copied?, branchKept?, setup?, skipped?: count}` (as the answer above), or `{id, failed: {error, code, params?}}` (the session is deleted again, its streams end with `event: gone`); before that, each step as it starts: `{id, step: fetch \| add \| copy \| setup}` (`/state` `worktreeStep` the same while it is made). A session whose worktree was still being made when the server stopped is deleted at the next start, and what its make had made goes after (an SSH project's once its host is connected); a setup command a server stop cut short (the meta's `setupPending`) becomes a `killed` command item at the next start |
 | `GET /api/sessions?archived=1&project=<id>` | archived sessions only (any other value or none: active only; deleted sessions are never listed); `project` limits the list to one project (404 `no_such_project` for an unknown id) |
