@@ -6,7 +6,8 @@
 // and the session's number). It starts at the project's settings (GET /api/projects/:id/worktree, the branches: no
 // network). One filled button: Create (a session now: POST /api/sessions with what the sheet says; a refusal stays in
 // the sheet) or, from the home's "Worktree settings…", Apply (this tab's next session in that project: ui.homeEnv).
-// Enter is the button (not while an IME composes, not on a button), Esc and Cancel close it.
+// Enter is the button (not while an IME composes, not on a button), Esc and the head's × close it (no Cancel button:
+// the other sheets', Stage 10.3z).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { Sheet } from "../../core/sheet.tsx";
@@ -102,7 +103,7 @@ function Body(): ReactNode {
   return (
     <div className="wts-sheet-body" onKeyDown={key}>
       <div className="wts-head"><h2 id="wts-title" className="cf-title">{tr("worktree.sheet.title")}</h2>
-        <button type="button" className="icon-btn" aria-label={tr("worktree.sheet.cancel")} title={tr("worktree.sheet.cancel")} onClick={() => closeWorktreeSheet(true)}><Icon name="x" /></button></div>
+        <button type="button" id="wts-close" className="icon-btn" aria-label={tr("worktree.sheet.close")} title={tr("worktree.sheet.close")} onClick={() => closeWorktreeSheet(true)}><Icon name="x" /></button></div>
       <div className="wts-group">
         <Row id="wts-project" name={tr("worktree.sheet.project")}>
           <PartSelect name={tr("worktree.sheet.project")}>
@@ -141,7 +142,6 @@ function Body(): ReactNode {
       </div>
       <p id="wts-err" className="wts-err" role="alert" hidden={!err}>{err}</p>
       <div className="cf-actions">
-        <button type="button" id="wts-no" className="btn" onClick={() => closeWorktreeSheet(true)}>{tr("worktree.sheet.cancel")}</button>
         <button type="button" id="wts-go" className="btn btn-primary" disabled={!ok || busy} aria-busy={busy ? "true" : undefined} onClick={() => void go()}>{tr(apply ? "worktree.sheet.apply" : "worktree.sheet.make")}</button>
       </div>
     </div>

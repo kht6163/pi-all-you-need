@@ -4486,7 +4486,7 @@
     "worktree.sheet.branchHint": "留空则为 {prefix} + 会话编号",
     "worktree.sheet.make": "创建",
     "worktree.sheet.apply": "应用",
-    "worktree.sheet.cancel": "取消",
+    "worktree.sheet.close": "关闭",
     "worktree.sheet.noSetup": "没有设置命令 — 在 设置 > 项目 > 工作树 中设定",
     "worktree.sheet.copyCustom": "按设置中的 {count} 个模式",
     "worktree.sheet.err.not_worktree": "这些选项仅用于新工作树",

@@ -4509,7 +4509,7 @@
     "worktree.sheet.branchHint": "빈 칸이면 {prefix} + 세션 번호",
     "worktree.sheet.make": "만들기",
     "worktree.sheet.apply": "적용",
-    "worktree.sheet.cancel": "취소",
+    "worktree.sheet.close": "닫기",
     "worktree.sheet.noSetup": "설정 명령 없음 — 설정 > 프로젝트 > 워크트리에서 정해요",
     "worktree.sheet.copyCustom": "설정의 패턴 {count}개를 따라요",
     "worktree.sheet.err.not_worktree": "이 옵션들은 새 워크트리에서만 써요",

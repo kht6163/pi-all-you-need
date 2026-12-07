@@ -13,13 +13,21 @@ const has = (key: any) => !!(I18N() && I18N().has(key));
  * order. A malformed row is left out. A switch with no text in the dictionaries shows its id and no description.
  */
 export function extensionRows(body: any) {
+  return extensionList(body).map((e: any) => ({
+    ...e,
+    title: has(`ext.${e.id}.title`) ? t(`ext.${e.id}.title`) : e.id,
+    desc: has(`ext.${e.id}.desc`) ? t(`ext.${e.id}.desc`) : "",
+  }));
+}
+/**
+ * extensionRows without the texts (title: the id, desc: ""): what the first chunk's store keeps (Stage 10.3z) — only the
+ * lazy pane draws a switch's texts, so they stay in the dictionaries' rest (a first-screen caller of extensionRows put
+ * every ext.<id>.* key into the first part).
+ */
+export function extensionList(body: any) {
   const list = body && Array.isArray(body.extensions) ? body.extensions : [];
   return list.filter((e: any) => e && typeof e.id === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(e.id) && typeof e.on === "boolean" && typeof e.default === "boolean")
-    .map((e: any) => ({
-      id: e.id, on: e.on, default: e.default, set: e.set === true,
-      title: has(`ext.${e.id}.title`) ? t(`ext.${e.id}.title`) : e.id,
-      desc: has(`ext.${e.id}.desc`) ? t(`ext.${e.id}.desc`) : "",
-    }));
+    .map((e: any) => ({ id: e.id, on: e.on, default: e.default, set: e.set === true, title: e.id, desc: "" }));
 }
 /** POST /api/extensions' body for turning `row` on or off: back at its default it follows the default again (null). */
 export const extensionChoice = (row: any, on: any) => ({ id: row.id, on: on === row.default ? null : on });
@@ -80,5 +88,5 @@ export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
   register();
-  Object.assign(api, { extensionRows, extensionChoice, extensionNote, extensionRev, extensionNewer, registerExtensionGroup, extensionGroups });
+  Object.assign(api, { extensionRows, extensionList, extensionChoice, extensionNote, extensionRev, extensionNewer, registerExtensionGroup, extensionGroups });
 }

@@ -4485,7 +4485,7 @@
     "worktree.sheet.branchHint": "空欄なら {prefix} + セッション番号",
     "worktree.sheet.make": "作成",
     "worktree.sheet.apply": "適用",
-    "worktree.sheet.cancel": "キャンセル",
+    "worktree.sheet.close": "閉じる",
     "worktree.sheet.noSetup": "セットアップコマンドなし — 設定 > プロジェクト > ワークツリーで決めます",
     "worktree.sheet.copyCustom": "設定のパターン {count} 件に従います",
     "worktree.sheet.err.not_worktree": "これらのオプションは新しいワークツリーでのみ使えます",

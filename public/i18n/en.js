@@ -4489,7 +4489,7 @@
     "worktree.sheet.branchHint": "Empty: {prefix} + the session's number",
     "worktree.sheet.make": "Create",
     "worktree.sheet.apply": "Apply",
-    "worktree.sheet.cancel": "Cancel",
+    "worktree.sheet.close": "Close",
     "worktree.sheet.noSetup": "No setup command — set one in Settings > Projects > Worktree",
     "worktree.sheet.copyCustom": "The settings' {count} patterns",
     "worktree.sheet.err.not_worktree": "These options go with a new worktree only",

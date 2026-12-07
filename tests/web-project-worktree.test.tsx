@@ -105,6 +105,8 @@ describe("Stage 10.3d: a project's worktree settings", () => {
     expect([field<HTMLSelectElement>("env").value, base.value, field("fetch").checked, field("fetch").disabled, field("carry").checked, field("carry").disabled, field<HTMLSelectElement>("copy").value, field("patterns"), field<HTMLTextAreaElement>("setup").value, field("prefix").value])
       .toEqual(["here", "head", false, true, true, false, "off", null, "", "piayn/"]);
     expect(!!row().querySelector(".wts-group .ui-select .smc-select")).toBe(true); // (the settings' select part, 10.2b)
+    // (the setup command's limit is the server's, !cmd's MAX_SHELL_COMMAND: 4001 characters are a 400 bad_worktree_settings)
+    expect(field<HTMLTextAreaElement>("setup").maxLength).toBe(4000);
   });
 
   test("each change saved at once: the env (the page's row follows), the base (fetch only from a remote one, carry only from HEAD), fetch, copying with its patterns, the setup command, the prefix; a refusal says why", async () => {

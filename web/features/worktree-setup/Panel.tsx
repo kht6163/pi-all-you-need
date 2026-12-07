@@ -117,7 +117,7 @@ export default function Panel({ p, say, saved }: { p: { id: string }; say: Say; 
         </Row>
       ) : null}
       <Row id={id("setup")} name={tr("settings.projects.wt.setup")} hint={tr("settings.projects.wt.setupHint")} wide>
-        <textarea key={command} id={id("setup")} className="input wts-area" data-wt="setup" rows={2} spellCheck={false} defaultValue={command} disabled={off} maxLength={4096}
+        <textarea key={command} id={id("setup")} className="input wts-area" data-wt="setup" rows={2} spellCheck={false} defaultValue={command} disabled={off} maxLength={4000}
           onBlur={(e) => { const v = e.currentTarget.value.trim(); commit("setup", v, command, () => ({ setup: v ? { command: v, ...keepTimeout } : null })); }} />
       </Row>
       <Row id={id("prefix")} name={tr("settings.projects.wt.prefix")} hint={tr("settings.projects.wt.prefixHint")}>

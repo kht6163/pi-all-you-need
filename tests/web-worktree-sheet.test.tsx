@@ -162,6 +162,14 @@ describe("the sheet", () => {
     expect(S.wtSheet.getState().open).toBe(false);
   });
 
+  test("one way to close it besides Esc: the head's × (Close, as the other sheets), no Cancel button (Stage 10.3z)", async () => {
+    await opened();
+    const x = $<HTMLButtonElement>("wts-close");
+    expect([!!$("wts-no"), document.querySelectorAll("#wts-sheet .cf-actions .btn").length, x.closest(".wts-head") !== null, x.getAttribute("aria-label"), x.title]).toEqual([false, 1, true, tt("worktree.sheet.close"), tt("worktree.sheet.close")]);
+    await act(async () => { fireEvent.click(x); });
+    expect(S.wtSheet.getState().open).toBe(false);
+  });
+
   test("a project that cannot have a worktree: why, and nothing to make", async () => {
     await opened({ ...LOOK(), support: { ok: false, reason: "not_git" } } as never);
     expect([!!document.querySelector("#wts-sheet .wts-why"), $<HTMLButtonElement>("wts-go").disabled]).toEqual([true, true]);

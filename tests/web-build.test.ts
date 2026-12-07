@@ -506,6 +506,12 @@ describe("the first screen's size budget (gzip)", () => {
     }
     console.log(`first stylesheet / dictionary part, KB gzip (budgets ${FIRST_CSS_KB} / ${FIRST_DICT_KB}): ${seen.join("; ")}`);
   });
+  test("(Stage 10.3z) the switches' texts (ext.<id>.title / .desc: only Settings > Extensions, a lazy pane, draws them) are in the rest, not the first part", async () => {
+    const r = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    const text = (re: RegExp) => new TextDecoder().decode(r.bundle!.files.find((f) => re.test(f.name))!.body);
+    const [first, rest] = [text(/^dict-ko-[0-9a-f]+\.js$/), text(/^dict-ko-rest-[0-9a-f]+\.js$/)];
+    expect([first.includes('"ext.push.title"'), first.includes('"ext.lsp.desc"'), rest.includes('"ext.push.title"'), rest.includes('"ext.lsp.desc"')]).toEqual([false, false, true, true]);
+  });
 });
 
 describe("Stage 8.8d (D435): a tab opened before a restart", () => {

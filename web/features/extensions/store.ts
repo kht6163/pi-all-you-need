@@ -9,7 +9,7 @@ import { api } from "../../core/api.ts";
 import { stores } from "../../core/store.ts";
 import { page } from "../../core/page-ref.ts";
 import { extSwitches } from "./switches.ts";
-import { extensionChoice, extensionNewer, extensionRev, extensionRows } from "../../lib/extensions.ts";
+import { extensionChoice, extensionList, extensionNewer, extensionRev } from "../../lib/extensions.ts";
 
 export type ExtRow = { id: string; on: boolean; default: boolean; set: boolean; title: string; desc: string };
 /** The tab's line: a save's result (drawn in the language shown), or none. */
@@ -46,7 +46,8 @@ const shown = () => { const u = stores().ui.getState(); return u.page === "setti
 export function take(body: unknown, event: boolean): boolean {
   const rev = extensionRev(body);
   if (!extensionNewer(rev, get().rev, event)) return false;
-  const rows = extensionRows(body) as ExtRow[];
+  // (without the texts: the lazy pane adds them as it draws; they stay in the dictionaries' rest, Stage 10.3z)
+  const rows = extensionList(body) as ExtRow[];
   set({ ...(rev ? { rev } : {}), list: rows, server: rows });
   if (!event) page.extListTaken(body); // (the spend, push and session-tags switches; events reach them themselves)
   return true;
