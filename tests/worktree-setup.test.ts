@@ -172,4 +172,20 @@ describe("(Stage 10.3f) its env, a fork's, a restart's note, the steps", () => {
     expect((await c.get(`/api/sessions/${id}/state`)).j.items.filter((i: any) => i.type === "shell").length).toBe(1);
     await setup(null);
   }, 60_000);
+
+  // (Stage 10.3z; security review SR3 O7, fixed in 10.3s: a !cmd's checks again right before it runs)
+  test("a command the settings kept that holds a secret known since it was saved: not run, its entry failed and says why", async () => {
+    const SECRET = "fz103z-setup-secret-0123456789abcdefXYZ";
+    await setup({ command: `echo ${SECRET} > leaked.txt` }); // (not a known secret yet: saved)
+    await s.stop();
+    s = await startServer({ home: join(tmp, "home"), env: { HOME: testHome, PIAYN_STUB_SECRET: SECRET } });
+    c = client(s.base);
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect(r.status).toBe(201);
+    const st = await settled(r.j.id, (x) => x.items?.some((i: any) => i.type === "shell"));
+    const sh = st.items.find((i: any) => i.type === "shell");
+    expect(sh).toMatchObject({ status: "failed", origin: "setup", code: null });
+    expect([sh.error.startsWith("not run: "), sh.error.includes("secret"), JSON.stringify(sh).includes(SECRET), existsSync(join(wtPath(r.j.id), "leaked.txt"))]).toEqual([true, true, false, false]);
+    await setup(null);
+  }, 60_000);
 });
