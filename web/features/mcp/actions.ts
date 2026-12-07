@@ -125,6 +125,8 @@ export async function install(s: any): Promise<void> {
 }
 export async function checkUpdate(s: any): Promise<void> {
   const r = await change(`/api/mcp/${enc(s.id)}/check`, "POST", null, null);
+  // (Stage 10.5v, D522) a docker image written with a tag: pulled again (the card shows the install's state)
+  if (r && r.pulling) { setMsg(() => t("mcp.inst.pulling"), "ok"); return; }
   if (r) setMsg(() => (r.latest ? (r.latest === (s.launch && s.launch.version) ? t("mcp.inst.upToDate") : t("mcp.inst.latest", { version: String(r.latest) })) : t("mcp.inst.checkFailed")), r.latest ? "ok" : "warn");
 }
 export async function update(s: any, version: string): Promise<void> {

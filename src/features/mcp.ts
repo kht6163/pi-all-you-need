@@ -47,7 +47,7 @@ import { classifyEnv, launchDisplay, parseImport, previewOf, type ImportCandidat
 import { carryRemoteImage, pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, windowsResolved, writeRemotePin } from "../mcp/remote-env.ts";
 import { dockerPinOf, remoteDockerEnv, type DockerPin } from "../mcp/remote-docker.ts";
 import { createRemoteTidy, type RemoteTidy } from "../mcp/remote-tidy.ts";
-import { dockerOnly, trustDockerFile } from "../mcp/install.ts";
+import { dockerOnly } from "../mcp/install.ts";
 import { newNonce } from "../mcp/procs.ts";
 import { writeFileAtomic } from "../home.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
@@ -445,6 +445,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       ...(l ? { launch: {
         kind: l.kind, display: launchDisplay(l), package: l.kind === "npm" || l.kind === "pypi" ? l.package : null,
         version: l.kind === "npm" || l.kind === "pypi" ? l.version : null, image: l.kind === "docker" ? l.image : null,
+        tag: l.kind === "docker" ? l.tag : null, digest: l.kind === "docker" ? l.digest ?? null : null,
         args: [...l.args], cwd: s.stdio!.cwd, flags: l.kind === "docker" ? [...l.flags] : [],
         bin: (l.kind === "npm" || l.kind === "pypi") && l.bin ? l.bin : null, with: l.kind === "pypi" ? [...l.with] : [], python: l.kind === "pypi" && l.python ? l.python : null,
       } } : {}),
@@ -687,7 +688,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (b.rescan !== undefined && typeof b.rescan !== "boolean") throw refuse("bad_mcp", "rescan: true", { field: "rescan" });
         const projectPaths = [...projectMap().values()];
         // (a server of an SSH host keeps the host's realpaths: this computer's runtimes are not its, wave 7.6)
-        const resolved = Object.fromEntries(doc.servers.filter((s) => s.stdio && !s.remote).map((s) => [s.id, resolvedFor(s.stdio!.launch, { env, runtimes: next, projectPaths })]));
+        // ((Stage 10.5v, D522) a command server's only: an npm, PyPI or docker server finds its runtimes at every start, so
+        // its saved paths stay as they are and an approval an older piayn recorded over them still holds)
+        const resolved = Object.fromEntries(doc.servers.filter((s) => s.stdio?.launch.kind === "command" && !s.remote).map((s) => [s.id, resolvedFor(s.stdio!.launch, { env, runtimes: next, projectPaths })]));
         const changed = store.setRuntimes(next, resolved);
         if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.join(", ")})`);
         return ok(200, { ok: true, runtimes: runtimes(), changed, rev: store.rev() });
@@ -828,11 +831,10 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           // 7.7e, D407) a docker server's image is installed there: Reinstall drops its pin (the next install pulls),
           // Trust keeps it (a new approval pins the docker CLI again; the image is the same spec's)
           if (s.remote && verb === "reinstall" && l?.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed", { what: "install" });
-          // (Stage 10.4c, D500) a package without an exact version is never installed: its npx / uvx pin is trusted again
-          // (Stage 10.5r, SR5 S1) a docker server's docker program is pinned too: Trust keeps its image, pins the CLI again
-          const filePin = !!l && (l.kind === "command" || !packagePinned(l));
-          const allowed = !!l && (verb === "trust" ? filePin || l.kind === "docker" : !filePin);
-          if (!l || (!s.remote && !allowed)) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files (npx / uvx, docker) are trusted" : "only npm, PyPI and docker servers with an exact version are installed", { field: "kind" });
+          // (Stage 10.5v, D522) here only a command server's own files are pinned (npx, uvx and docker are found at every
+          // start: 10.4c's and 10.5r's runner pins are gone); a package without an exact version is never installed
+          const allowed = !!l && (verb === "trust" ? l.kind === "command" : l.kind !== "command" && packagePinned(l));
+          if (!l || (!s.remote && !allowed)) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers with an exact version are installed", { field: "kind" });
           const before = structuredClone(s);
           s.install.seq++;
           store.replace(bump(s));
@@ -844,9 +846,6 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
               if (verb === "reinstall" && rec?.remote === true && rec.docker) { const { docker: _image, ...rest } = rec; writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(rest, null, 2)}\n`); }
               if (verb === "trust") carryRemoteImage(mp, before, s.install.seq);
             } catch (e) { log(`mcp ${id} (${s.name}): its pinned image could not be ${verb === "trust" ? "kept" : "dropped"} (${errLine(e, 120)})`); }
-          }
-          if (!s.remote && l.kind === "docker" && verb === "trust") {
-            try { trustDockerFile(mp, s.id, s.install.seq); } catch (e) { log(`mcp ${id} (${s.name}): its pinned image could not be kept (${errLine(e, 120)})`); }
           }
           log(`mcp ${id} (${s.name}): ${verb}, needs approval (launch)`);
           return ok(200, answer(s));

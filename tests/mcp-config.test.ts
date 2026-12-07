@@ -16,7 +16,7 @@ import { knownSecretCount } from "../src/mask.ts";
 import { maskAll } from "../src/mask.ts";
 import {
   applySecrets, approvalSpec, buildServer, canonicalJson, configStatus, derivedForms, effectiveServers, envMustBePlain, isApproved,
-  launchHash, McpRefused, missingSecrets, passEnvDenied, provisionalNet, sha256hex, type StatusCtx, type ValidateCtx,
+  launchHash, McpRefused, missingSecrets, olderLaunchHash, passEnvDenied, provisionalNet, sha256hex, type StatusCtx, type ValidateCtx,
 } from "../src/mcp/config.ts";
 import { McpStore } from "../src/mcp/store.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
@@ -294,9 +294,14 @@ describe("approval spec and launch hash (§2.6)", () => {
       stdio: {
         launch: { kind: "npm", package: "@scope/pkg", version: "1.2.3", bin: "srv", args: ["--flag"] },
         env: [{ name: "A_KEY", secret: true }, { name: "B_PLAIN", secret: false, value: "1" }], passEnv: ["LANG", "TZ"], cwd: "neutral",
-        allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: { node: "/opt/node/bin/node", npm: "/opt/node/lib/npm-cli.js" },
+        // (Stage 10.5v, D522) an npm server's runtimes are found at every start: not in its approval
+        allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: {},
       },
     });
+    // (an approval recorded by an older piayn: its hash with them, still approved)
+    expect(approvalSpec(s, { older: true })).toMatchObject({ stdio: { resolved: { node: "/opt/node/bin/node", npm: "/opt/node/lib/npm-cli.js" } } });
+    s.approval = { hash: olderLaunchHash(s), at: 1 };
+    expect([olderLaunchHash(s) !== launchHash(s), isApproved(s)]).toEqual([true, true]);
     const text = JSON.stringify(spec);
     for (const gone of [SECRET, '"name":"fake"', "enabled", "limits", "tools", "unattended", "instructions", "maskPatterns", "approval"]) expect([gone, text.includes(gone)]).toEqual([gone, false]);
     const h = build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/p?q=1", auth: "bearer", bearer: SECRET, headers: [{ name: "X-A", value: SECRET2 }] } }).server;
@@ -315,13 +320,13 @@ describe("approval spec and launch hash (§2.6)", () => {
       ["env name", (s) => { s.stdio!.env[0]!.name = "C_KEY"; }], ["passEnv", (s) => { s.stdio!.passEnv.push("LC_ALL"); }], ["cwd", (s) => { s.stdio!.cwd = "project"; }],
       ["allowInstallScripts", (s) => { s.stdio!.allowInstallScripts = true; }], ["allowBuild", (s) => { s.stdio!.allowBuild = true; }],
       ["allowRepoHooks", (s) => { s.stdio!.allowRepoHooks = true; }], ["reachesHome", (s) => { s.stdio!.reachesHome = true; }],
-      ["resolved", (s) => { s.stdio!.resolved.node = "/other/node"; }],
+      ["command's resolved", (s) => { s.stdio!.launch = { kind: "command", command: "/bin/x", args: [] }; s.stdio!.resolved = { command: "/bin/x" }; }],
     ];
     for (const [what, f] of hashed) expect([what, change(f) !== h0]).toEqual([what, true]);
     const excluded: [string, (s: McpServer) => void][] = [
       ["name", (s) => { s.name = "renamed"; }], ["enabled", (s) => { s.enabled = true; }], ["limits", (s) => { s.limits.callSec = 5; }],
       ["tools", (s) => { s.tools.disabled.push("x"); }], ["unattended", (s) => { s.unattended = true; }], ["instructions", (s) => { s.instructions = false; }],
-      ["maskPatterns", (s) => { s.maskPatterns = false; }], ["approval", (s) => { s.approval = { hash: "x", at: 1 }; }], ["rev", (s) => { s.rev = 99; }],
+      ["maskPatterns", (s) => { s.maskPatterns = false; }], ["a runtime's resolved (D522)", (s) => { s.stdio!.resolved.node = "/other/node"; }], ["approval", (s) => { s.approval = { hash: "x", at: 1 }; }], ["rev", (s) => { s.rev = 99; }],
       ["env order", (s) => { s.stdio!.env.reverse(); }], ["passEnv order", (s) => { s.stdio!.passEnv.reverse(); }],
       ["key order", (s) => { const st: any = s.stdio!; s.stdio = Object.fromEntries(Object.entries(st).reverse()) as any; }],
     ];

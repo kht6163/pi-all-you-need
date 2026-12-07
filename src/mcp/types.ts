@@ -319,6 +319,9 @@ export type McpView = {
     package: string | null;
     version: string | null;
     image: string | null;
+    /** (Stage 10.5v) a docker image: its tag, and its digest when written @sha256 (null: runs the tag) */
+    tag?: string | null;
+    digest?: string | null;
     args: string[];
     cwd: "neutral" | "project";
     flags: string[];

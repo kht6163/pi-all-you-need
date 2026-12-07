@@ -143,7 +143,8 @@ function Actions({ s, inst, status, st }: { s: any; inst: any; status: any; st: 
       {more}
       {/* (npm and PyPI: their registries answer a newest version; docker has no lookup; Stage 10.4c, D500: one without an
           exact version runs the newest at every start, nothing to check — its install line says so) */}
-      {!needs && s.launch && ["npm", "pypi"].includes(s.launch.kind) && mcpVersionExact(s.launch.kind, s.launch.version) ? <Btn k={`check:${s.id}`} text={t("mcp.check")} cls="btn-outline" run={() => A.checkUpdate(s)} busy={busy} /> : null}
+      {/* (Stage 10.5v, D522) a docker image written with a tag: [Check for updates] pulls it again (the next start runs it) */}
+      {!needs && s.launch && ((s.launch.kind === "docker" && !s.launch.digest && (!s.host || hostInstalls(s))) || (["npm", "pypi"].includes(s.launch.kind) && mcpVersionExact(s.launch.kind, s.launch.version))) ? <Btn k={`check:${s.id}`} text={t("mcp.check")} cls="btn-outline" run={() => A.checkUpdate(s)} busy={busy} /> : null}
       <Btn k={`edit:${s.id}`} text={t("mcp.edit")} cls="btn-outline" run={() => A.startEdit(s)} busy={busy} />
       {needs ? <Btn k={`approve:${s.id}`} text={t(s.enabled ? "mcp.approve" : "mcp.approveOn")} cls="btn-primary" run={() => A.approve(s, !s.enabled)} busy={busy} /> : null}
       <button type="button" className="icon-btn smc-more" data-ui-key={`more:${s.id}`} aria-expanded={String(isOpen) as "true" | "false"} aria-label={t("mcp.more", { name: s.name })} title={t("mcp.moreTitle")}
@@ -176,8 +177,8 @@ function Detail({ s, inst, st }: { s: any; inst: any; st: McpState }) {
   // one's needs_install is its image's (Install), its docker program's change is pin_changed
   // (Stage 10.4c, D500) an npm / PyPI server without an exact version: no install, its npx / uvx pin is trusted like a command's
   const loose = s.launch && ["npm", "pypi"].includes(s.launch.kind) && !mcpVersionExact(s.launch.kind, s.launch.version);
-  // (Stage 10.5r) a docker server here: its docker program's change is pin_changed too (Trust keeps the image)
-  const trust = s.launch && (s.host ? (hostInstalls(s) ? ["pin_changed"] : ["pin_changed", "needs_install"]).includes(s.status.config) : (s.launch.kind === "command" || s.launch.kind === "docker" || loose) && s.status.config === "pin_changed");
+  // (Stage 10.5v, D522) here only a command server's own files are pinned (npx, uvx and docker are found at every start)
+  const trust = s.launch && (s.host ? (hostInstalls(s) ? ["pin_changed"] : ["pin_changed", "needs_install"]).includes(s.status.config) : s.launch.kind === "command" && s.status.config === "pin_changed");
   const reinstall = s.launch && ["npm", "pypi", "docker"].includes(s.launch.kind) && !loose && (!s.host || hostInstalls(s));
   const save = (field: string, v: boolean | string) => A.change(`/api/mcp/${id}`, "POST", { rev: s.rev, [field]: v }, () => t("mcp.saved", { name: s.name }));
   return (

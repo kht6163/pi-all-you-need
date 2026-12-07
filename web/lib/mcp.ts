@@ -92,7 +92,7 @@ function serverOf(s: any) {
     transport: s.transport === "http" ? "http" : "stdio", enabled: bool(s.enabled),
     launch: l ? {
       kind: oneOf(l.kind, ["npm", "pypi", "docker", "command"], "command"), display: str(l.display), package: strOrNull(l.package),
-      version: strOrNull(l.version), image: strOrNull(l.image), args: strs(l.args), cwd: l.cwd === "project" ? "project" : "neutral", flags: strs(l.flags),
+      version: strOrNull(l.version), image: strOrNull(l.image), tag: strOrNull(l.tag), digest: strOrNull(l.digest), args: strs(l.args), cwd: l.cwd === "project" ? "project" : "neutral", flags: strs(l.flags),
     } : null,
     http: h ? { origin: str(h.origin), net: oneOf(h.net, ["public", "loopback", "tailnet", "private"], "public"), cleartext: bool(h.cleartext), auth: h.auth === "bearer" ? "bearer" : "none" } : null,
     secrets: { env: refs(sec.env), headers: refs(sec.headers), bearer: ref(sec.bearer) },
@@ -356,7 +356,9 @@ export function mcpInstallLine(s: any) {
   else if ((l.kind === "npm" || l.kind === "pypi") && !mcpVersionExact(l.kind, l.version)) return { text: l.version ? t("mcp.inst.unpinnedSpec", { version: l.version }) : t("mcp.unpinned"), latest: null, update: false };
   else if (i.state === "installed") {
     const when = i.at ? day(i.at) : "";
-    if (l.kind === "docker") text = t("mcp.inst.docker", { image: l.image || "", digest: i.digest12 || "" });
+    // (Stage 10.5v, D522) an image written with a tag runs what was pulled here; a new one only at [Check for updates]
+    if (l.kind === "docker" && !l.digest) text = t("mcp.inst.dockerTag", { image: l.image || "", tag: l.tag || "" });
+    else if (l.kind === "docker") text = t("mcp.inst.docker", { image: l.image || "", digest: i.digest12 || "" });
     else if (l.kind === "command") text = t("mcp.inst.file", { sha: i.digest12 || "" });
     else text = when ? t("mcp.inst.pinnedAt", { version: i.version || l.version || "", when }) : t("mcp.inst.pinned", { version: i.version || l.version || "" });
   } else if (l.kind === "npm" || l.kind === "pypi") text = t("mcp.inst.pinned", { version: l.version || "" });
@@ -488,7 +490,13 @@ export function mcpApprovalBody(spec: any, notes: any, hash: any) {
           }
         } else if (sk === "resolved" && isObj(x)) {
           const ks = Object.keys(x).sort();
-          if (!ks.length) kv(t("mcp.ap.resolvedNone"), t("mcp.ap.notFound"));
+          // (Stage 10.5v, D522) an npm, PyPI or docker server's runtimes are not in the approval: found on the PATH at
+          // every start (an update needs no new approval)
+          const lk = isObj(v.launch) ? v.launch : {};
+          const exact = (lk.kind === "npm" || lk.kind === "pypi") && mcpVersionExact(lk.kind, lk.version);
+          const onPath = lk.kind === "docker" ? "docker" : lk.kind === "npm" ? (exact ? "node" : "npx") : lk.kind === "pypi" ? (exact ? "uv" : "uvx") : "";
+          if (!ks.length && onPath) kv(t("mcp.ap.resolved", { name: onPath }), t("mcp.ap.onPath"));
+          else if (!ks.length) kv(t("mcp.ap.resolvedNone"), t("mcp.ap.notFound"));
           for (const rk of ks) kv(t("mcp.ap.resolved", { name: rk }), leafText(x[rk]), true);
         } else if (sk === "env" && Array.isArray(x)) {
           if (!x.length) kv(t("mcp.ap.env"), t("mcp.ap.none"));

@@ -335,13 +335,15 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect(["e:name", "e:mask:true", "a:mode:direct", "a:text"].map((k) => (key(k) as HTMLButtonElement).disabled)).toEqual([false, false, false, false]);
   });
 
-  test("a docker server's card has no \"check for updates\" (no registry lookup for images); npm's has", async () => {
+  test("(Stage 10.5v, D522) a docker image written @sha256 has no \"check for updates\"; one written with a tag has (a new pull), and says it runs what was pulled; npm's has", async () => {
     const npm = view({ ...ready, launch: { ...view().launch, kind: "npm", package: "@x/y", version: "1.0.0" }, install: { ...view().install, state: "installed", version: "1.0.0" } });
-    const docker = view({ ...ready, id: "mzzzzzzzzzz", name: "dock", launch: { ...view().launch, kind: "docker", image: "mcp/x", tag: "1" }, install: { ...view().install, state: "installed" } });
-    setup(() => list([npm, docker]));
+    const docker = view({ ...ready, id: "mzzzzzzzzzz", name: "dock", launch: { ...view().launch, kind: "docker", image: "mcp/x", tag: "1", digest: `sha256:${"a".repeat(64)}` }, install: { ...view().install, state: "installed" } });
+    const tagged = view({ ...ready, id: "myyyyyyyyyy", name: "tagged", launch: { ...view().launch, kind: "docker", image: "mcp/x", tag: "1" }, install: { ...view().install, state: "installed" } });
+    setup(() => list([npm, docker, tagged]));
     pane();
     await run(() => S.load());
-    expect([has(`check:${ID}`), has("check:mzzzzzzzzzz"), has("edit:mzzzzzzzzzz")]).toEqual([true, false, true]);
+    expect([has(`check:${ID}`), has("check:mzzzzzzzzzz"), has("edit:mzzzzzzzzzz"), has("check:myyyyyyyyyy")]).toEqual([true, false, true, true]);
+    expect($("st-mcp").textContent).toContain(T("mcp.inst.dockerTag", { image: "mcp/x", tag: "1" }));
   });
 
   test("add by paste: the secret leaves the text before it is sent, fills its field, comes back only as the apply's value; a renamed server gets an edit", async () => {

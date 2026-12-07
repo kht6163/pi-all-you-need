@@ -108,20 +108,20 @@ describe("the spec as written", () => {
 });
 
 describe("this computer", () => {
-  test("npm without a version: no install, ok once approved (npx pinned at the approval), every start `npx --yes -- pkg`; the install refused; npx changed: pin_changed", async () => {
+  test("npm without a version: no install, ok once approved (Stage 10.5v: no npx pin), every start `npx --yes -- pkg`; the install refused; npx changed: still ok", async () => {
     const t = rig("npm");
     const s = t.add({ name: "anpx", stdio: { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version: "", args: ["--name", "anpx"] }, env: fakeEnv(NPX_LOG, "FAKE_NPX_LOG") } });
     expect([s.stdio!.resolved.npx, s.stdio!.resolved.node, t.status(s.id)]).toEqual([NPX, realpathSync(MCP_TEST_BUN), "needs_approval"]);
     t.approve(s.id);
     expect(t.status(s.id)).toBe("ok");
-    expect(readInstall(t.mp, s.id)).toMatchObject({ kind: "npm", unpinned: true, seq: 0, approval: launchHash(t.store.get(s.id)!), files: [{ asWritten: NPX }, { asWritten: realpathSync(MCP_TEST_BUN) }] });
+    expect(readInstall(t.mp, s.id)).toBeUndefined();
     const r = await t.m.test(s.id);
     expect([r.ok, r.serverInfo?.name]).toEqual([true, "anpx"]);
     expect(lines(NPX_LOG).at(-1)).toEqual(["--yes", "--", "@piayn-test/fake-mcp", "--name", "anpx"]);
     expect(await code(t.m.install(s.id))).toBe("bad_mcp");
     await t.m.stop(s.id);
     writeFileSync(NPX, `${readFileSync(NPX, "utf8")}\n# changed\n`);
-    expect(t.status(s.id)).toBe("pin_changed");
+    expect(t.status(s.id)).toBe("ok");
     copyFileSync(fakeBin("npx"), NPX);
   }, 30_000);
 
@@ -158,24 +158,21 @@ describe("this computer", () => {
     ]);
   }, 30_000);
 
-  test("SR4 S3: the approval pins npx and node, uvx and the uv beside it; uv changed or a record of the runner alone (10.4c's) is pin_changed", () => {
+  test("(Stage 10.5v, D522) no runner pin: uv changed is still ok; a pin record an older piayn wrote (10.4c's, SR4 S3's) is read by nothing", () => {
     const t = rig("pins");
     const p = t.add({ name: "puv", stdio: { launch: { kind: "pypi", package: "mcp-x", version: "", with: [], args: [] } } });
     expect([p.stdio!.resolved.uvx, p.stdio!.resolved.uv]).toEqual([UVX, UV]);
     t.approve(p.id);
     expect(t.status(p.id)).toBe("ok");
-    expect(readInstall(t.mp, p.id)?.files?.map((f: any) => f.asWritten)).toEqual([UVX, UV]);
     const uv = readFileSync(UV, "utf8");
     writeFileSync(UV, `${uv}\n# changed\n`);
-    expect(t.status(p.id)).toBe("pin_changed");
-    writeFileSync(UV, uv);
     expect(t.status(p.id)).toBe("ok");
+    writeFileSync(UV, uv);
     const n = t.add({ name: "nold", stdio: { launch: { kind: "npm", package: "pkg", version: "", args: [] } } });
     t.approve(n.id);
+    mkdirSync(join(t.mp.pkgs, n.id), { recursive: true });
+    writeFileSync(join(t.mp.pkgs, n.id, "install.json"), JSON.stringify({ seq: 0, approval: launchHash(t.store.get(n.id)!), kind: "npm", unpinned: true, files: [{ asWritten: NPX, path: NPX, identity: "x", sha256: "0".repeat(64) }], at: 1 }));
     expect(t.status(n.id)).toBe("ok");
-    const rec = readInstall(t.mp, n.id)!;
-    writeFileSync(join(t.mp.pkgs, n.id, "install.json"), JSON.stringify({ ...rec, files: rec.files!.slice(0, 1) }));
-    expect(t.status(n.id)).toBe("pin_changed");
   });
 
   test("SR4 O5: a deleted server's npx folder goes (_npx/<hash> whose recorded packages no server runs); one in use or unknown stays; none while a command server may run npx", async () => {

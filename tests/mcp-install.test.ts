@@ -14,7 +14,7 @@ import { longestKnownSecret, maskAll, registerSecret } from "../src/mask.ts";
 import { applySecrets, buildServer, launchHash, McpRefused, type ValidateCtx } from "../src/mcp/config.ts";
 import { McpStore } from "../src/mcp/store.ts";
 import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
-import { containerNameRe, dockerRm, dockerRunFlags, homeTagOf, latestVersion, packageLaunch, packagePin, registryUrl, runHost, specHash, trustDockerFile } from "../src/mcp/install.ts";
+import { containerNameRe, dockerRm, dockerRunFlags, homeTagOf, latestVersion, packageLaunch, packagePin, registryUrl, runHost, specHash, specKeyed } from "../src/mcp/install.ts";
 import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";
 import { newNonce, writeRun } from "../src/mcp/procs.ts";
 import * as platformProc from "../src/platform/proc.ts";
@@ -144,8 +144,10 @@ describe("pure parts", () => {
     } as unknown as McpServer;
     const h = specHash(base);
     const w = (f: (s: any) => void) => { const s = structuredClone(base) as any; f(s); return specHash(s); };
-    expect([w((s) => { s.stdio.launch.args = ["--b"]; }), w((s) => { s.stdio.env = [{ name: "X", secret: false, value: "1" }]; }), w((s) => { s.stdio.cwd = "project"; }), w((s) => { s.stdio.allowBuild = true; })]).toEqual([h, h, h, h]);
-    for (const f of [(s: any) => { s.stdio.launch.version = "1.0.1"; }, (s: any) => { s.stdio.allowInstallScripts = true; }, (s: any) => { s.stdio.resolved.node = "/n2"; }, (s: any) => { s.stdio.launch.bin = "x"; }]) expect(w(f)).not.toBe(h);
+    expect([w((s) => { s.stdio.launch.args = ["--b"]; }), w((s) => { s.stdio.env = [{ name: "X", secret: false, value: "1" }]; }), w((s) => { s.stdio.cwd = "project"; }), w((s) => { s.stdio.allowBuild = true; }), w((s) => { s.stdio.resolved.node = "/n2"; })]).toEqual([h, h, h, h, h]);
+    // (Stage 10.5v, D522) the runtimes' realpaths are not in it (an update of node keeps the install); an older record's hash with them still keys it
+    expect([specHash(base, true) !== h, specKeyed(base, specHash(base, true)), specKeyed(base, h)]).toEqual([true, true, true]);
+    for (const f of [(s: any) => { s.stdio.launch.version = "1.0.1"; }, (s: any) => { s.stdio.allowInstallScripts = true; }, (s: any) => { s.stdio.launch.bin = "x"; }]) expect(w(f)).not.toBe(h);
     expect(dockerRunFlags(["-it", "-e", "-t", "--tty", "-v", "/a:/b", "--rm", "-t", "--tty=true", "-iP"])).toEqual(["-i", "-e", "-t", "-v", "/a:/b", "--rm", "-iP"]);
     expect(containerNameRe(homeTagOf("/x")).test(`piayn-mcp-${homeTagOf("/x")}-mabcdefghij-0123abcd`)).toBe(true);
     expect(containerNameRe(homeTagOf("/x")).test(`piayn-mcp-${homeTagOf("/y")}-mabcdefghij-0123abcd`)).toBe(false);
@@ -493,7 +495,7 @@ describe("docker", () => {
     const run = t.calls("docker").find((c) => c.argv[0] === "run")!;
     const name = run.argv[run.argv.indexOf("--name") + 1]!;
     expect(containerNameRe(tag).test(name) && name.includes(s.id)).toBe(true);
-    expect(run.argv).toEqual(["run", "-i", "-e", "API_TOKEN", "--rm", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${tag}`, rec.ref, "--name", "dk"]);
+    expect(run.argv).toEqual(["run", "-i", "-e", "API_TOKEN", "--rm", "-i", "--rm", "--pull=never", "--name", name, "--label", `piayn.mcp=${tag}`, "mcp/fake:1", "--name", "dk"]); // (Stage 10.5v: a tag image as its tag)
     expect([run.env.includes("API_TOKEN"), run.argv.some((a) => a.includes(SECRET))]).toEqual([true, false]);
     // the run record carries the container while it runs; the close removes it with the recorded docker
     expect(readdirSync(t.mp.runs).map((f) => JSON.parse(readFileSync(join(t.mp.runs, f), "utf8")).container).filter(Boolean)).toEqual([name]);
@@ -576,52 +578,7 @@ describe("docker", () => {
     expect(readdirSync(boxes).sort()).toEqual([`${foreign}.json`, "victim.json"]);
     expect(calls.every((c) => c.argv[0] !== "rm" || c.cwd === r.mp.runMcp)).toBe(true);
   }, 30_000);
-
-  // (Stage 10.5r, SR5 S1) on macOS the docker CLI (/usr/local/bin, /opt/homebrew/bin, ~/.docker/bin) is the user's own
-  // file: its realpath alone was approved, so other bytes there ran at the next start, close and boot reap
-  test("(SR5 S1) the docker program's file is pinned at the install: other bytes at the same path are pin_changed — no start, close rm or boot reap runs it; Trust keeps the image and pins the file again at the approval; an older record is pinned at its check", async () => {
-    const dir = join(tmp, "swap-docker-bin");
-    mkdirSync(dir, { recursive: true });
-    const docker = join(dir, "docker"), ran = join(dir, "swapped-ran");
-    const good = `#!/bin/sh\nexec ${fakeBin("docker")} "$@"\n`;
-    writeFileSync(docker, good, { mode: 0o755 });
-    // (found by a PATH of that folder only — the committed fake behind it; the PIAYN_MCP_* runtimes stay fakes, helpers.test.ts)
-    const noDocker = Object.fromEntries(Object.entries(SERVER_ENV).filter(([k]) => !k.endsWith("_DOCKER")));
-    const r = rig("swap-docker", {}, { ...noDocker, PATH: dir });
-    const real = realpathSync(docker), tag = homeTagOf(r.root);
-    const sha = (t: string) => createHash("sha256").update(t).digest("hex");
-    const s = r.add(dock("sw", "mcp/fake"));
-    expect((await r.install(s.id)).state).toBe("installed");
-    expect(readInstall(r.mp, s.id)!.files).toEqual([{ asWritten: real, path: real, identity: expect.any(String), sha256: sha(good) }]);
-    expect(r.status(s.id)).toBe("ok");
-    // the same path, other bytes
-    writeFileSync(docker, `#!/bin/sh\necho x >> ${ran}\nexec ${fakeBin("docker")} "$@"\n`);
-    expect(r.status(s.id)).toBe("pin_changed");
-    expect(await code(r.m.test(s.id))).toBe("mcp_pin_changed");
-    expect(() => packageLaunch(r.store.get(s.id)!, r.mp, null, newNonce(), tag)).toThrow("the docker program is not the approved file");
-    const name = `piayn-mcp-${tag}-${s.id}-0123abcd`;
-    writeRun(r.mp, newNonce(), { id: s.id, createdAt: 1, container: name });
-    await r.m.reapLeftovers();
-    expect(await dockerRm({ docker: real, name, mp: r.mp, from: SERVER_ENV, projectPaths: [], id: s.id })).toBe(false);
-    expect(existsSync(ran)).toBe(false);
-    // [Trust the current file]: install seq + 1, the image record carried without its pin; the approval pins the new file
-    const before = readInstall(r.mp, s.id)!;
-    r.bump(s.id);
-    trustDockerFile(r.mp, s.id, r.store.get(s.id)!.install.seq);
-    expect(readInstall(r.mp, s.id)!.files).toBeUndefined();
-    r.approve(s.id);
-    expect(r.status(s.id)).toBe("ok");
-    const after = readInstall(r.mp, s.id)!;
-    expect([after.ref, after.files[0].sha256, after.files[0].sha256 === before.files[0].sha256]).toEqual([before.ref, sha(readFileSync(docker, "utf8")), false]);
-    expect(r.calls("docker").filter((c) => c.argv[0] === "pull").length).toBe(1); // (no new pull)
-    // a record an older piayn wrote (no docker pin): pinned at its first check, then held to it
-    const { files: _f, ...older } = after;
-    writeFileSync(installFile(r.mp, s.id), JSON.stringify(older));
-    expect(r.status(s.id)).toBe("ok");
-    expect(readInstall(r.mp, s.id)!.files?.[0]?.sha256).toBe(after.files[0].sha256);
-    writeFileSync(docker, good);
-    expect(r.status(s.id)).toBe("pin_changed");
-  }, 30_000);
+  // ((Stage 10.5v, D522) 10.5r's docker file pin is gone: tests/mcp-no-pins.test.ts)
 });
 
 describe("the routes", () => {

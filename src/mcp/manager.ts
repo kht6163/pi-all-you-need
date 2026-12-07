@@ -55,10 +55,10 @@ import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
-import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, npmSpecOf, packagePinned, refuse, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
+import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, npmSpecOf, packagePinned, refuse, resolveRuntime, runtimesNow, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
 import type { McpStore } from "./store.ts";
 import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, unsafeArg, type McpPaths } from "./host.ts";
-import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, pruneNpx, reapContainers, runtimesOf, runtimeUsable, specHash, unpinnedPin } from "./install.ts";
+import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, pruneNpx, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { installRemoteDocker, remoteImageOf } from "./remote-docker.ts";
 import { createToolCache } from "./tool-cache.ts"; // the tools cache (Stage 3.7f)
@@ -200,9 +200,13 @@ export interface McpManager {
    * Starts the install job of an npm / pypi / docker server in needs_install (Stage 3.7d): resolves once it runs (the
    * route answers 202); nothing to do when it is installed already (ok). 409 mcp_installing while a job runs.
    */
-  install(id: string): Promise<void>;
-  /** The newest exact version in the registry (npm, PyPI; Stage 3.7d): remembered for installView's `check`. */
-  check(id: string): Promise<{ latest: string }>;
+  install(id: string, o?: { refresh?: boolean }): Promise<void>;
+  /**
+   * The newest exact version in the registry (npm, PyPI; Stage 3.7d): remembered for installView's `check`. (Stage 10.5v,
+   * D522) A docker server written with a tag: its image pulled again (install's refresh job; `pulling`), the next start
+   * runs what it got — no new approval.
+   */
+  check(id: string): Promise<{ latest: string; pulling?: true }>;
   /**
    * (Stage 3.7r) The newest exact version of a package not saved yet (the add form's [Find latest version]): the same
    * one GET as check, with the same gate (the switch on), remembered nowhere.
@@ -545,8 +549,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // the server's own switch or the guards say; installStatus below checks it
       // (a server of an SSH host: its pin is the host's file, never this computer's, wave 7.6)
       if (server.stdio?.launch.kind === "command" && !server.remote && isApproved(server)) { try { commandPin(server, mp, projectPathOf(server)); } catch {} }
-      // (Stage 10.4c, D500) so is an unpinned npm / PyPI server's npx / uvx
-      if (server.stdio && !server.remote && !packagePinned(server.stdio.launch) && isApproved(server)) { try { unpinnedPin(server, mp); } catch {} }
+      // ((Stage 10.5v, D522) an unpinned npm / PyPI server's npx / uvx is not pinned any more: found at every start)
       return configStatus(server, {
         switchOn: enabled(), fileUnusable: !!store.problem, configChanged: !!store.configChanged,
         missing: (s) => store.missing(s), guard: (s) => self.guard(s), moved: commandMoved, install: (s) => self.installStatus(s),
@@ -597,11 +600,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const l = s.stdio?.launch;
       if (!l || !isPackageKind(l.kind)) return { state: "none", version: null, digest12: null, at: null, error: null, check: null };
       if (!packagePinned(l)) {
-        // (Stage 10.4c, D500) no install: the version as written ("" = the newest at every start), the runner's pin
-        const r = readInstall(mp, s.id);
-        const pinned = isApproved(s) && !!r && r.unpinned === true && r.seq === s.install.seq && r.approval === s.approval?.hash && Array.isArray(r.files);
-        const sha = pinned && typeof r!.files[0]?.sha256 === "string" ? String(r!.files[0].sha256).slice(0, 12) : null;
-        return { state: "none", version: l.kind === "npm" || l.kind === "pypi" ? l.version : null, digest12: sha, at: pinned && typeof r!.at === "number" ? r!.at : null, error: null, check: checks.get(s.id) ?? null };
+        // (Stage 10.4c, D500) no install: the version as written ("" = the newest at every start); (Stage 10.5v) no pin
+        return { state: "none", version: l.kind === "npm" || l.kind === "pypi" ? l.version : null, digest12: null, at: null, error: null, check: checks.get(s.id) ?? null };
       }
       // npm, pypi, docker (Stage 3.7d): the job running, the record for this seq and specHash, or a failure for them
       const rec = readInstall(mp, s.id);
@@ -693,7 +693,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       for (const [id, c] of crashes) if (c.project === pid) crashes.delete(id);
       for (const [id, f] of listFails) if (f.project === pid) personActs(id);
     },
-    async install(id) {
+    async install(id, io) {
       const { store } = need();
       store.check();
       const s = store.get(id);
@@ -705,11 +705,16 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!s.remote && !packagePinned(l)) throw refuse("bad_mcp", "a package without an exact version is not installed: it runs as written at every start", { field: "version" });
       if (s.remote && l.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed (its package runs by its exact version)", { what: "install" });
       if (job) throw refuse("mcp_installing", job.id === id ? "this MCP server is being installed" : "another MCP server is being installed (one at a time)");
+      // (Stage 10.5v, D522) [Check for updates] of a docker image written with a tag: the same job again on an installed
+      // server (a new pull; the next start runs it)
+      const refresh = io?.refresh === true && l.kind === "docker" && !l.digest;
       const st = self.statusOf(s);
-      if (st.config === "ok") return; // installed for this approval already
-      if (st.config !== "needs_install") throw statusRefusal(st)!;
+      if (st.config === "ok" && !refresh) return; // installed for this approval already
+      if (st.config !== "needs_install" && !(refresh && st.config === "ok")) throw statusRefusal(st)!;
       // (a host's runtimes are its files, never this computer's; its side, for a person: a login question may go to the UI)
-      if (!s.remote) for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
+      // (Stage 10.5v, D522) this computer's: found now, never the save's
+      const run = s.remote ? s : runtimesNow(s, { env, runtimes: store.doc().runtimes, projectPaths: projectList().map((p) => p.path) });
+      if (!s.remote) for (const [name, p] of runtimesOf(run)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
       const host = s.remote ? a?.hosts?.side?.(s.remote.hostId, true)?.stdio?.() : undefined;
       if (s.remote && !host) throw refuse("mcp_ssh_unavailable", "SSH is not available", { reason: "ssh_off" });
       const hash = launchHash(s), key = installKey(s);
@@ -752,7 +757,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
             o.log(`mcp ${id}: installed on its SSH host (${img.digest.slice(0, 19)})`);
           } else {
             const rec = await installPackage({
-              server: s, mp, env, projectPaths: () => projectList().map((p) => p.path), timeoutMs: o.installTimeoutMs, signal: j.abort.signal, line,
+              server: run, mp, env, projectPaths: () => projectList().map((p) => p.path), timeoutMs: o.installTimeoutMs, signal: j.abort.signal, line,
               // the gate again before every spawn and the record: the same approved config, still needs_install
               recheck,
             });
@@ -787,6 +792,12 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const s = store.get(id);
       if (!s) throw refuse("no_such_mcp", "no such MCP server");
       const l = s.stdio?.launch;
+      // (Stage 10.5v, D522) a docker image written with a tag: pulled again (the install's job; its state shows it)
+      if (l?.kind === "docker" && !l.digest) {
+        await self.install(id, { refresh: true });
+        o.log(`mcp ${id}: update check: pulling ${l.image}:${l.tag}`);
+        return { latest: "", pulling: true as const };
+      }
       if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse("bad_mcp", "only npm and PyPI servers have a registry version to check", { field: "kind" });
       try {
         const latest = await latestVersion(l, env, { fetch: o.fetch });
@@ -826,7 +837,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // a start waits for it (startInst): `docker ps --filter label=` would list a container this process just started
       return (reaping = runs.then((r) => {
         if (r.records) o.log(`mcp: ${r.records} run record(s) left by an earlier process: ${r.killed} process(es) stopped`);
-        return reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), log: o.log });
+        const docker = resolveRuntime("docker", { env, runtimes: a?.store.doc().runtimes, projectPaths: [] })?.path;
+        return reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), log: o.log, ...(docker ? { docker } : {}) });
       })
         .then(() => {}, (e) => o.log(`mcp: the container reap failed (${errLine(e, 120)})`)));
     },
@@ -1139,6 +1151,9 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (!factory) throw refuse("mcp_transport_missing", `the ${kind} transport is not available in this build`);
     const { store, projects } = need();
     const project = server.scope === "project" ? projects.get(server.projectId!) ?? null : null;
+    // (Stage 10.5v, D522) this computer's npm / PyPI / docker server: its runtimes as found now (an update or move of
+    // node, npx, uvx or docker since the save needs no new approval)
+    if (!server.remote) server = runtimesNow(server, { env, runtimes: store.doc().runtimes, projectPaths: projectList().map((p) => p.path) });
     const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), protocol: protocolOf(server), slots: new Semaphore(perInstance), idleAt: null };
     insts.set(id, inst);
     changed();

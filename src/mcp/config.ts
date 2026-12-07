@@ -212,7 +212,11 @@ export function resolveRunner(name: "npx" | "uvx", o: { env: Record<string, stri
   const found = Bun.which(name, { PATH: searchPath(o.env.PATH, o.projectPaths), cwd: "/" });
   return found && isAbsolute(found) && executable(found) ? realOr(found) : undefined;
 }
-/** stdio.resolved for a launch: the realpaths the server would run (in the hash; never searched again at check time). */
+/**
+ * stdio.resolved for a launch: the realpaths the server would run. (Stage 10.5v, D522) Only a command server's are in the
+ * approval's hash (its own file, pinned); an npm, PyPI or docker server's runtimes are found again at every start, install,
+ * close and reap (runtimesNow) — what a save records of them is what the dialog's PATH lookup found then, nothing more.
+ */
 export function resolvedFor(launch: LaunchSpec, o: { env: Record<string, string | undefined>; runtimes?: McpDoc["runtimes"]; projectPaths: readonly string[] }): ResolvedPaths {
   const rt = (n: McpRuntimeName) => resolveRuntime(n, o)?.path;
   const out: ResolvedPaths = {};
@@ -230,6 +234,17 @@ export function resolvedFor(launch: LaunchSpec, o: { env: Record<string, string 
   else if (launch.kind === "docker") set("docker", rt("docker"));
   else set("command", realOr(launch.command));
   return out;
+}
+/**
+ * (Stage 10.5v, D522, user decision 2026-12-07: "no version pin for docker, agy, npx or uvx") A server of this computer
+ * with its runtimes as they are found now (resolvedFor: PIAYN_MCP_<NAME>, Settings > MCP's runtimes, the PATH's absolute
+ * entries — D380), for a start, an install, a close's rm: an update of Docker Desktop, node, npm or uv (another file, or
+ * another folder: nvm) needs no new approval. A command server, or one of an SSH host, is returned as it is.
+ */
+export function runtimesNow(s: McpServer, o: { env: Record<string, string | undefined>; runtimes?: McpDoc["runtimes"]; projectPaths: readonly string[] }): McpServer {
+  const st = s.stdio;
+  if (!st || s.remote || st.launch.kind === "command") return s;
+  return { ...s, stdio: { ...st, resolved: resolvedFor(st.launch, o) } };
 }
 
 // ---- approval (§2.6)
@@ -259,13 +274,15 @@ const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1
  * this computer's servers have no such key, so their hash is the one they had.
  * The confirm dialog shows exactly this object (GET .../approve).
  */
-export function approvalSpec(s: McpServer): Record<string, unknown> {
+export function approvalSpec(s: McpServer, o: { older?: boolean } = {}): Record<string, unknown> {
   const spec: Record<string, unknown> = { transport: s.transport, scope: s.scope, projectId: s.projectId ?? null, install: { seq: s.install.seq } };
   if (s.remote) spec.remote = { hostId: s.remote.hostId, dest: s.remote.dest };
   if (s.stdio) {
     const st = s.stdio;
     const resolved: Record<string, string> = {};
-    for (const k of RESOLVED_KEYS) if (st.resolved[k]) resolved[k] = st.resolved[k]!;
+    // (Stage 10.5v, D522) a command server's own realpaths only: an npm, PyPI or docker server's runtimes are found at
+    // every start (runtimesNow), so their update or move keeps the approval (the dialog says "on the PATH")
+    if (st.launch.kind === "command" || s.remote || o.older) for (const k of RESOLVED_KEYS) if (st.resolved[k]) resolved[k] = st.resolved[k]!;
     spec.stdio = {
       launch: launchOf(st.launch),
       env: [...st.env].sort(byName).map((e) => (e.secret ? { name: e.name, secret: true } : { name: e.name, secret: false, value: e.value })),
@@ -283,8 +300,14 @@ export function approvalSpec(s: McpServer): Record<string, unknown> {
 }
 /** sha256 of approvalSpec's canonical JSON (hex, 64). */
 export const launchHash = (s: McpServer) => sha256hex(canonicalJson(approvalSpec(s)));
-/** Approved: the recorded hash is the current one (no other approval record exists). */
-export const isApproved = (s: McpServer) => !!s.approval && s.approval.hash === launchHash(s);
+/**
+ * (Stage 10.5v, D522) The hash an older piayn recorded for this spec: every resolved realpath in it, the runtimes' too.
+ * An approval of that hash still holds (no new approval after the upgrade); its record stays as it is (the files it keys,
+ * install.json's `approval`, keep matching) until the next approval writes the hash of now.
+ */
+export const olderLaunchHash = (s: McpServer) => sha256hex(canonicalJson(approvalSpec(s, { older: true })));
+/** Approved: the recorded hash is the current one, or (Stage 10.5v) the one an older piayn recorded for the same spec. */
+export const isApproved = (s: McpServer) => !!s.approval && (s.approval.hash === launchHash(s) || (!!s.stdio && !s.remote && s.stdio.launch.kind !== "command" && s.approval.hash === olderLaunchHash(s)));
 
 // ---- scope merge (§2.7)
 

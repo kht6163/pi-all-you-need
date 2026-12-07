@@ -2183,16 +2183,22 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   `cwd: "project"` is opted into and approved), with a built environment (never inherited) and a `PIAYN_MCP_RUN` nonce
   used to sweep any detached descendants on stop and at boot. `npm` and `pypi` servers with an exact version, and
   `docker` servers, are installed once by an approved install job into `$PIAYN_HOME/mcp/pkgs/<id>/` (`--ignore-scripts`
-  and `UV_NO_BUILD=1` unless opted in; Docker images are pulled and pinned by `@sha256:` registry digest) and started
-  from the pinned `install.json`; `command` servers pin the executable and script SHA-256 and file identity at approval
-  time.
+  and `UV_NO_BUILD=1` unless opted in; a Docker image written `@sha256:` runs that digest, one written with a tag —
+  `mcp/fetch`, `mcp/fetch:1` — is pulled once and then runs as that tag from the image this computer has
+  (`--pull=never`), a new one only when you press **Check for updates** on its card, with no new approval) and started
+  from `install.json`; `command` servers pin the executable and script SHA-256 and file identity at approval time
+  (changed: **Trust the current file**). Since Stage 10.5v the runtimes themselves — `docker`, `node`, `npm`, `uv`,
+  `npx`, `uvx` — are not pinned and not part of the approval: they are found again at every start, install and close
+  (`PIAYN_MCP_<NAME>`, Settings > MCP's runtime paths, else the server's `PATH`), so updating Docker Desktop, node
+  (nvm) or uv needs no new approval (the dialog shows them as found on the PATH). An approval made before that update
+  still holds.
 - **Packages without a version (since Stage 10.4c)**: an `npm` or PyPI server written without a version (`npx -y pkg`,
   `uvx mcp-atlassian`), or with a tag or range (`pkg@latest`, `^1`, `>=1,<2`), is not installed: like other MCP
   clients, every start runs this computer's `npx --yes -- <pkg>[@<tag or range>]` (npm's `npx-cli.js` with the approved
   `node`) or `uvx --from <requirement> <command>` (found on the server's `PATH`, or `PIAYN_MCP_NPX` / `PIAYN_MCP_UVX`)
   in the same working directory and built environment, so the newest release that fits runs, fetched from the registry
-  at that start and **without a new approval** (the confirmation dialog says so). The `npx` / `uvx` file itself is
-  pinned at approval (SHA-256 and identity; a changed one stops it until you trust it again). An exact version is
+  at that start and **without a new approval** (the confirmation dialog says so). `npx` / `uvx` are found at every
+  start, not pinned (since Stage 10.5v). An exact version is
   pinned as before; editing the version between none and exact needs a new approval. Settings > MCP shows "newest at
   every start" instead of Check updates; [Find latest version] in the add form fills an exact version when you want one
   pinned. The version box is in the add form and in a server's edit form (empty: newest at every start; an exact
