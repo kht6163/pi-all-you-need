@@ -9,7 +9,7 @@
  * never the server's own environment (secrets, PIAYN_*, the developer's settings), the gh runner's rule; of it only
  * SSH_AUTH_SOCK and (Stage 6.6d, D359) PATH.
  */
-import { existsSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { userInfo } from "node:os";
 import { fileIdentity } from "../github.ts";
 import { absolutePathEntries } from "../search-path.ts";
@@ -17,10 +17,6 @@ import { SSH_ENV, SSH_MIN_VERSIONS } from "./types.ts";
 
 /** A client found: the path as found, the realpath that runs, its identity when found (fileIdentity). */
 export type SshBin = { path: string; real: string; identity: string };
-
-/** setpriv (util-linux): `--pdeathsig KILL` makes a master and a channel client die with the server (src/mcp/host.ts). */
-export const SETPRIV = "/usr/bin/setpriv";
-export const setprivPath = (): string | undefined => (existsSync(SETPRIV) ? SETPRIV : undefined);
 
 const executable = (p: string) => { try { const s = statSync(p); return s.isFile() && (s.mode & 0o111) !== 0; } catch { return false; } };
 

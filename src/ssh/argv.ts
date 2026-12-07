@@ -20,6 +20,8 @@
  *   (StreamLocalBindMask=0177: 600; StreamLocalBindUnlink=no: ssh never removes a file there) over the owner's config.
  */
 import { isIP } from "node:net";
+import type { Os } from "../platform/index.ts";
+import { pathFits, unixSocketMax } from "../platform/sun-path.ts";
 import { SSH_DEST, SSH_DEST_MAX, SSH_USER } from "./types.ts";
 
 /** The fixed options of a config-reading call, in their order (§5.2). `session`: none for a master, default otherwise. */
@@ -104,12 +106,13 @@ export function controlArgs(controlPath: string, op: "check" | "exit"): string[]
 }
 
 /**
- * (Stage 7.6e) A forward's local socket: an absolute path of at most 100 bytes (a unix socket's sun_path), with nothing
+ * (Stage 7.6e) A forward's local socket: an absolute path a unix socket can have (src/platform/sun-path.ts
+ * unixSocketMax: 107 bytes on Linux, 103 on macOS — Stage 10.5g, D519; `os`: tests; was 100), with nothing
  * ssh would read otherwise in a -L value — no "%" or "$" (it expands tokens and ${VAR} there: a spike saw `%h` become
  * the dummy destination), no ":" or brackets (it splits the value on them), no blank, quote or control character.
  */
-export const forwardSockOk = (p: unknown): p is string =>
-  pathOk(p) && Buffer.byteLength(p) <= 100 && !/[%$:[\]\s]/.test(p) && !p.split("/").includes("..");
+export const forwardSockOk = (p: unknown, os?: Os): p is string =>
+  pathOk(p) && pathFits(p, unixSocketMax(os)) && !/[%$:[\]\s]/.test(p) && !p.split("/").includes("..");
 /** An IP literal for a forward: what isIP takes, without a zone ("%"); IPv6 goes in brackets. */
 const forwardIp = (ip: string): string => (typeof ip === "string" && isIP(ip) && !ip.includes("%") ? (isIP(ip) === 6 ? `[${ip}]` : ip) : bad("not an IP address"));
 const forwardPort = (p: number): string => (Number.isInteger(p) && p >= 1 && p <= 65535 ? String(p) : bad("not a port"));

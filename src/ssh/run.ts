@@ -4,19 +4,21 @@
  * recheck (src/ssh/argv.ts allowedSshArgs) right before the spawn. ssh's stderr is read up to SSH_LIMITS.stderrBytes
  * (for classify only; never shown raw), stdout up to the caller's cap; a call past its time is killed.
  *
- * (Stage 6.6e, D359) A short call leads its own process group (spawned detached, under `setpriv --pdeathsig KILL` when
- * there, as a master): past its time the whole group is killed, and when ssh ends what the owner's config made it start
- * and left there (a Match exec's background child, the ProxyCommand's children: ssh signals the proxy it started, not
- * what that one started) goes too; the transport's close() ends the calls in flight the same way. A program meant to
- * outlive the call leaves the group itself (setsid, a daemon).
+ * (Stage 6.6e, D359) A short call leads its own process group (spawned detached, as a master): past its time the whole
+ * group is killed, and when ssh ends what the owner's config made it start and left there (a Match exec's background
+ * child, the ProxyCommand's children: ssh signals the proxy it started, not what that one started) goes too; the
+ * transport's close() ends the calls in flight the same way. A program meant to outlive the call leaves the group
+ * itself (setsid, a daemon).
+ * (Stage 10.5g, D519) No parent-death wrapper (the same code on Linux and macOS): a call that reads the owner's config
+ * (-G, the scan) names itself in data/run/pgids the moment it is spawned (src/reap.ts trackPid) — a server killed outright leaves it
+ * to the lifeline (src/lifeline.ts: its group and everything below it, a setsid child too) and the next start's reap;
+ * -O and forward's calls read no config and start nothing. No ps and no procfs on a call's end (endGroup).
  */
-import { readdirSync, readFileSync } from "node:fs";
 import type { Subprocess } from "bun";
 import { allowedSshArgs, type ArgvKind } from "./argv.ts";
 import { madeEnv, stillPinned, type SshBin } from "./binary.ts";
 import { SSH_LIMITS } from "./types.ts";
-import { procStat } from "../mcp/procs.ts";
-import { ownPgid, sameStart } from "../reap.ts";
+import { groupOrphaned, ownPgid, trackPid } from "../reap.ts";
 import { PIPE_GRACE_MS } from "../stream-read.ts";
 
 export type SshRunContext = {
@@ -25,8 +27,8 @@ export type SshRunContext = {
   cwd: string;
   /** the server's environment (madeEnv takes SSH_AUTH_SOCK and PATH from it) */
   from: Record<string, string | undefined>;
-  /** (Stage 6.6e) setpriv, when there: a short call's ssh dies with the server (masters and channels get it apart) */
-  setpriv?: string;
+  /** (Stage 10.5g) data/run/pgids: a master and a call that reads the config name themselves there (src/reap.ts trackPid) */
+  pgids?: string;
   /** (Stage 6.6e) the transport's short calls in flight: its close() ends each with its group */
   calls?: Set<() => void>;
 };
@@ -69,55 +71,33 @@ export async function readCapped(s: ReadableStream<Uint8Array> | null | undefine
 /** How long the pipes may stay open after ssh exited: src/stream-read.ts's. */
 export { PIPE_GRACE_MS } from "../stream-read.ts";
 
+/** What endGroup needs of a process this one spawned detached (Bun's Subprocess). */
+export type SpawnedGroup = { pid: number; exitCode: number | null; signalCode: unknown };
 /**
- * Whether a process other than `pid` is in process group `pid` of session `pid`: what is left of a group a detached
- * spawn led (its session and group ids are its pid). A shell's job, a pipeline's, has its group in the shell's session.
+ * Kills (SIGKILL) the process group an ssh this process spawned detached leads (its own session and group: both ids its
+ * pid) — also after ssh itself ended while what it started is still there (Stage 6.6e, D359). (Stage 10.5g, D519) From
+ * the spawn's handle, no ps and no procfs: not reaped yet, the pid and its group are still this spawn's (a zombie at
+ * worst); reaped, the group's members only while no process holds the pid (src/reap.ts groupOrphaned: a group id is
+ * not reused while it has a member, and a group lives in one session — the one the spawn led). Never this process's
+ * own group. A child that left the group (setsid, a daemon) is not reached (the lifeline's tree is). True when the
+ * signal went.
  */
-function sessionGroupLeft(pid: number): boolean {
-  let names: string[] = [];
-  try { names = readdirSync("/proc"); } catch { return false; }
-  for (const n of names) {
-    if (!/^\d+$/.test(n) || Number(n) === pid) continue;
-    try {
-      const s = readFileSync(`/proc/${n}/stat`, "utf8");
-      const f = s.slice(s.lastIndexOf(")") + 2).split(" ");
-      if (Number(f[2]) === pid && Number(f[3]) === pid) return true;
-    } catch {}
-  }
-  return false;
-}
-
-/**
- * Kills (SIGKILL) the process group an ssh leads (spawned detached: its own session and group, both ids its pid;
- * `start`: its start time when spawned) — also after ssh itself ended while what it started is still there (Stage 6.6e,
- * D359). The leader there: only when it is the recorded process (`ended`: this server reaped it, so a process with
- * that pid now is someone else's). The leader gone: only when its group, in its session, still has a member — a member
- * keeps the id from being taken, so the group is still the one ssh led (src/host-launch.ts hostSpawn's kill, src/reap.ts
- * groupHasMembers; the session too, as src/reap.ts reapHostSessions). Never this process's own group. A child that
- * left the group (setsid, a daemon) is not reached. True when the signal went. (Stage 10.5b) `ended` asks no ps: whether
- * any process holds the pid is signal 0's answer — a synchronous ps on every short call's end stalled the event loop.
- */
-export function endGroup(pid: number, start: string, ended = false): boolean {
-  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid || pid === ownPgid()) return false;
-  const now = ended ? (held(pid) ? "someone's" : undefined) : procStat(pid);
-  if (now) { if (now === "someone's" || now.pgid !== pid || (start !== "" && !sameStart(start, now.start))) return false; }
-  else if (!sessionGroupLeft(pid)) return false;
+export function endGroup(p: SpawnedGroup): boolean {
+  const pid = p.pid;
+  if (!Number.isSafeInteger(pid) || pid <= 1 || pid === process.pid || pid === ownPgid()) return false;
+  const reaped = p.exitCode !== null || p.signalCode !== null;
+  if (reaped && !groupOrphaned(pid)) return false;
   try { process.kill(-pid, "SIGKILL"); return true; } catch { return false; }
 }
-/** Whether some process has `pid` (signal 0: a check only; EPERM: someone else's). */
-function held(pid: number): boolean {
-  try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; }
-}
-/**
- * (Stage 6.6e) Kills a detached spawn's whole group, then the process itself in case the group signal could not go.
- * (Stage 10.5b) Not reaped yet, the pid is still this spawn's (a zombie at worst) and its group id is its pid (spawned
- * detached): no ps is asked.
- */
+/** (Stage 6.6e) Kills a detached spawn's whole group, then the process itself in case the group signal could not go. */
 export function killSpawn(p: Subprocess): void {
-  const ended = p.exitCode !== null || p.signalCode !== null;
-  if (ended) { endGroup(p.pid, "", true); return; }
-  if (p.pid > 1 && p.pid !== process.pid && p.pid !== ownPgid()) { try { process.kill(-p.pid, "SIGKILL"); } catch {} }
+  endGroup(p);
   try { p.kill("SIGKILL"); } catch {}
+}
+/** (Stage 10.5g) Names a spawn for the lifeline and the next start's reap (src/reap.ts trackPid); the release, or none. */
+export function track(ctx: SshRunContext, pid: number): () => void {
+  if (!ctx.pgids) return () => {};
+  try { return trackPid(ctx.pgids, "ssh", pid); } catch { return () => {}; }
 }
 
 /**
@@ -127,13 +107,15 @@ export function killSpawn(p: Subprocess): void {
  */
 export async function runShort(ctx: SshRunContext, kind: ArgvKind, argv: string[], o: { timeoutMs: number; outMax?: number; env?: Record<string, string> }): Promise<ShortResult> {
   spawnCheck(ctx, kind, argv);
-  const cmd = ctx.setpriv ? [ctx.setpriv, "--pdeathsig", "KILL", "--", ctx.ssh.real, ...argv] : [ctx.ssh.real, ...argv];
-  const p = Bun.spawn(cmd, { cwd: ctx.cwd, env: { ...madeEnv(ctx.from), ...o.env }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([ctx.ssh.real, ...argv], { cwd: ctx.cwd, env: { ...madeEnv(ctx.from), ...o.env }, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  // (-O and forward's read no config: nothing of theirs can outlive them)
+  const readsConfig = kind !== "control" && kind !== "forward";
+  const release = readsConfig ? track(ctx, p.pid) : () => {};
   let timedOut = false;
   const kill = () => killSpawn(p);
   ctx.calls?.add(kill);
   const t = setTimeout(() => { timedOut = true; kill(); }, o.timeoutMs);
-  const exited = p.exited.then((c) => { if (kind !== "control" && kind !== "forward") endGroup(p.pid, "", true); return c; });
+  const exited = p.exited.then((c) => { if (readsConfig) { endGroup(p); release(); } return c; });
   try {
     const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
     const [out, err, code] = await Promise.all([readCapped(p.stdout as ReadableStream<Uint8Array>, o.outMax ?? 65_536, cut), readCapped(p.stderr as ReadableStream<Uint8Array>, SSH_LIMITS.stderrBytes, cut), exited]);

@@ -48,13 +48,14 @@ import { join } from "node:path";
 import { allowedSshArgs, forwardArgs, forwardSockOk, hopProxyCommand, masterArgs, scanArgs, sftpArgs, type Hop, type Target } from "./argv.ts";
 import { AskpassRelay, type AuthAttempt } from "./askpass.ts";
 import { fingerprint, knownState, PiaynKnownHosts, scannedKeys, type ScannedKey } from "./hostkeys.ts";
-import { checkClient, madeEnv, setprivPath, stillPinned, type ClientState } from "./binary.ts";
+import { checkClient, madeEnv, stillPinned, type ClientState } from "./binary.ts";
 import { classify, stderrLine } from "./classify.ts";
 import { ChannelBudget, openChannel } from "./channels.ts";
 import { readSshConfig } from "./config-read.ts";
 import { reasonError, SshError } from "./errors.ts";
 import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
+import type { Os } from "../platform/index.ts";
 import { isThisMachine, ResolveFailed, resolveTarget, type Resolved } from "./resolve.ts";
 import { readCapped, runShort, type SshRunContext } from "./run.ts";
 import { HostStates, isFailedReason, sshBackoffFirstMs } from "./state.ts";
@@ -119,8 +120,10 @@ export type SshTransportOptions = {
   authMs?: number;
   /** tests: the runs of the owner's config a minute (SSH_LIMITS.resolvePerMin) */
   runsPerMin?: number;
-  /** tests: setpriv's path, or null for none (default: /usr/bin/setpriv when there) */
-  setpriv?: string | null;
+  /** tests: the OS whose sun_path bounds the socket paths (src/platform/sun-path.ts; this one's by default) */
+  os?: Os;
+  /** data/run/pgids (a master and a call that reads the config name themselves there; <home>/data/run/pgids by default) */
+  pgids?: string;
 };
 
 export type SshTransport = {
@@ -262,7 +265,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const knownHosts = join(o.home, SSH_PATHS.knownHosts);
   const config = env[SSH_ENV.config] && env[SSH_ENV.config]!.startsWith("/") ? env[SSH_ENV.config] : undefined;
   const allowSelf = env[SSH_ENV.self] === "allow";
-  const setpriv = o.setpriv === null ? undefined : (o.setpriv ?? setprivPath());
+  // (Stage 10.5g, D519) no parent-death wrapper: a master and a call that reads the config are named in data/run/pgids (run.ts track)
+  const pgids = o.pgids ?? join(o.home, "data", "run", "pgids");
   const u = userInfo();
   const states = new HostStates(now, sshBackoffFirstMs(env)); // 2 s; a stub server's PIAYN_SSH_BACKOFF_MS (Stage 7.9d, D412)
   // (Stage 6.6u, D359) the runs of the owner's config requests cause, a minute, together: the routes' -G and scans
@@ -290,22 +294,21 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const reaped = reapMasters(run);
   // the auth relay (3.9c2, §5.8): the askpass program and its socket in the run folder
   const relay = new AskpassRelay({
-    run, log: (l) => o.log(l), now, authMs: o.authMs,
+    run, log: (l) => o.log(l), now, authMs: o.authMs, ...(o.os ? { os: o.os } : {}),
     notify: (e) => { for (const fn of authListeners) { try { fn(e); } catch {} } },
     onAsk: (id) => { const c = conns.get(id); if (stateOf(id).state === "connecting") states.set(id, "auth"); c?.asked?.go(); },
     onAnswered: (id) => { if (stateOf(id).state === "auth") states.set(id, "connecting"); },
     onGiveUp: (id) => { const c = conns.get(id); if (c?.master) killMaster(c.master); },
   });
   try { relay.start(); } catch (e: any) { o.log(`ssh: the login relay could not start (${errLine(e, 200)}): a host that asks for a password fails auth_failed`); }
-  if (reaped.killed.length || reaped.removed) o.log(`ssh: startup reaped ${reaped.killed.length} leftover master(s), removed ${reaped.removed} file(s)`);
+  if (reaped.removed) o.log(`ssh: startup removed ${reaped.removed} file(s) a previous run left (its masters: the start reap of data/run/pgids)`);
   const clientP = checkClient({ from: env, cwd: run }).catch((): ClientState => ({ ok: false, reason: "client_missing" }));
   // (Stage 6.6e, D359) the short calls in flight (run.ts runShort): close() ends each with its process group
   const shortCalls = new Set<() => void>();
-  const runCtx = (ssh: SshRunContext["ssh"]): SshRunContext => ({ ssh, cwd: run, from: env, ...(setpriv ? { setpriv } : {}), calls: shortCalls });
+  const runCtx = (ssh: SshRunContext["ssh"]): SshRunContext => ({ ssh, cwd: run, from: env, pgids, calls: shortCalls });
   const ctxOf = async (): Promise<SshRunContext | undefined> => { const c = await clientP; return c.ok ? runCtx(c.ssh) : undefined; };
   void clientP.then((c) => {
     if (!c.ok) o.log(`ssh: ${c.reason === "client_missing" ? "no ssh client found" : `the ssh client is too old (${c.params.version}, at least ${c.params.min})`}: every SSH host is ${c.reason}`);
-    if (c.ok && !setpriv) o.log(`ssh: ${"/usr/bin/setpriv"} is missing: a master is not killed with the server (the next start reaps it)`);
   });
 
   const nameOf = (id: string) => o.hosts.get(id)?.name ?? id;
@@ -403,7 +406,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (!cl.ok) return fail(id, cl.reason, cl.reason === "client_too_old" ? cl.params : undefined);
     const ctx = runCtx(cl.ssh);
     const sock = socketPath(run, id);
-    if (!socketPathOk(sock) || !socketPathOk(knownHosts.replace(/\/[^/]*$/, "/x"))) return fail(id, "socket_path_long");
+    // (Stage 10.5g, D519) the ControlPath within sun_path less the master's bind suffix, the login relay's socket within sun_path
+    if (!socketPathOk(sock, o.os) || !socketPathOk(knownHosts.replace(/\/[^/]*$/, "/x"), o.os) || !relay.fits()) return fail(id, "socket_path_long");
     const target: Target = { ...(config ? { config } : {}), dest: h.dest, ...(h.user ? { user: h.user } : {}), ...(h.port ? { port: h.port } : {}) };
     let r: Resolved;
     try { r = await resolveTarget(ctx, target, { home: u.homedir, matchExec: false }); } catch (e) {
@@ -426,7 +430,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     let m: MasterProc;
     // (Stage 7.6e) the host's forward sockets a master that is gone left (it was killed, or the server was)
     try { rmSync(join(fwdRoot, id), { recursive: true, force: true }); } catch {}
-    try { m = spawnMaster(ctx, { hostId: id, argv, setpriv, env: att.env }); } catch (e) { att.end(); return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
+    try { m = spawnMaster(ctx, { hostId: id, argv, env: att.env }); } catch (e) { att.end(); return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
     c.master = m;
     void m.exited.then(() => {
       dropForwards(c, m);
@@ -485,7 +489,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     const ctx = await ctxOf();
     if (!ctx) throw reasonError("client_missing");
     return openChannel({
-      ctx, sock: socketPath(run, c.id), setpriv, budget: c.budget, waitMs: o.channelWaitMs, reclaim: reclaim ? () => reclaim!(c.id) : undefined,
+      ctx, sock: socketPath(run, c.id), budget: c.budget, waitMs: o.channelWaitMs, reclaim: reclaim ? () => reclaim!(c.id) : undefined,
       refused: (limit) => say(c.id, `channel refused, limit now ${limit}`),
     }, req);
   };
@@ -562,7 +566,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (c.forwards.size >= FORWARDS_PER_HOST) throw new SshError("ssh_busy", "too many forwards on this host");
     const dir = join(fwdRoot, hostId);
     const sock = join(dir, `f-${randomBytes(6).toString("hex")}.sock`);
-    if (!forwardSockOk(sock)) throw reasonError("socket_path_long");
+    if (!forwardSockOk(sock, o.os)) throw reasonError("socket_path_long");
     // counted from here, before any wait (the idle stop waits for it; the master's end closes it, its socket removed)
     const f: Fwd = { sock, ip, port, master: m, closed: false };
     c.forwards.add(f);
@@ -728,7 +732,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       chmodSync(fwdRoot, 0o700);
       chmodSync(dir, 0o700);
       const sock = join(dir, `r-${randomBytes(6).toString("hex")}.sock`);
-      if (!forwardSockOk(sock)) throw reasonError("socket_path_long");
+      if (!forwardSockOk(sock, o.os)) throw reasonError("socket_path_long");
       return sock;
     },
     connect: async (id, opts = {}) => {

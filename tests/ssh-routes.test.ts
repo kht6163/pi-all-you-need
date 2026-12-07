@@ -143,7 +143,7 @@ describe("/api/ssh", () => {
 
   test("remove: host_in_use {count} while a remote project uses the host; a free one goes (its master stopped)", async () => {
     expect(await c.post(`/api/ssh/hosts/${USED}/remove`, {})).toEqual({ status: 409, j: { error: expect.any(String), code: "host_in_use", params: { count: 1 } } });
-    const pid = Number(readFileSync(join(home, SSH_PATHS.run, `${id}.pid`), "utf8").split(" ")[0]);
+    const pid = Number(JSON.parse(readFileSync(join(home, SSH_PATHS.run, `${id}.sock.fake`), "utf8")).pid); // (the fake master's; no <id>.pid since Stage 10.5g)
     expect((await c.post(`/api/ssh/hosts/${id}/remove`, {})).j).toEqual({ ok: true });
     expect((await c.get("/api/ssh")).j.hosts.map((h: any) => h.id)).toEqual([USED]);
     await poll("the master's end", () => { try { process.kill(pid, 0); return false; } catch { return true; } }, { ms: 5000 });

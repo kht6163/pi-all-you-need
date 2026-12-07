@@ -154,8 +154,7 @@ export const SSH_LIMITS = {
    * scans (resolve, add, approve, scan, install-key) and (Stage 6.6u, D359) every master start (src/ssh/transport.ts take)
    */
   resolvePerMin: 30,
-  /** a control socket path in bytes (ssh adds a temporary suffix) */
-  socketPath: 100,
+  // (a socket path's length: src/platform/sun-path.ts since Stage 10.5g — a ControlPath 90 bytes on Linux, 86 on macOS)
   /** ssh's own stderr kept per spawn (masked, for classify only) */
   stderrBytes: 4096,
   /**

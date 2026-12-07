@@ -14,8 +14,8 @@
 // master's ProxyCommand, sshd's MaxSessions refusal.
 // Run:
 //   bun test tests/ssh-transport.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
@@ -23,7 +23,8 @@ import { procStat } from "../src/mcp/procs.ts";
 import { allowedSshArgs, resolveArgs, scanArgs } from "../src/ssh/argv.ts";
 import { madeEnv } from "../src/ssh/binary.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
-import { pidFile, reapMasters } from "../src/ssh/master.ts";
+import * as platformProc from "../src/platform/proc.ts";
+import { pidFile } from "../src/ssh/master.ts";
 import { endGroup, runShort } from "../src/ssh/run.ts";
 import { backoffMs, HostStates } from "../src/ssh/state.ts";
 import { createSshTransport, FORWARDS_PER_HOST, sshEventText, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
@@ -94,8 +95,13 @@ describe("with the fake ssh", () => {
       expect([c.mode, c.env.filter((k) => !["HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_"].includes(k))]).toEqual([c.mode, extra]);
       expect([c.mode, c.cwd, c.path]).toEqual([c.mode, r.run, "/usr/bin:/bin"]);
     }
-    const [pid, pgid] = readFileSync(pidFile(r.run, id), "utf8").trim().split(" ").map(Number);
-    expect(pid).toBe(pgid!);
+    // (Stage 10.5g, D519) named in data/run/pgids ("<pid> <pid>": src/reap.ts trackPid), no <hostId>.pid any more
+    expect(existsSync(pidFile(r.run, id))).toBe(false);
+    const pgids = join(r.home, "data", "run", "pgids");
+    const files = readdirSync(pgids).filter((n) => /^ssh-\d+$/.test(n));
+    expect(files.length).toBe(1);
+    const [pid, pgid] = readFileSync(join(pgids, files[0]!), "utf8").trim().split(" ").map(Number);
+    expect([files[0], pgid]).toEqual([`ssh-${pid}`, pid]);
     expect(procStat(pid!)?.pgid).toBe(pid);
     expect(r.logs).toContain("[ssh devbox] connected");
   });
@@ -279,7 +285,8 @@ describe("with the fake ssh", () => {
     const b = rig({}, { f });
     const hid = await b.add("devbox");
     await b.t.connect(hid);
-    const pid = Number(readFileSync(pidFile(b.run, hid), "utf8").split(" ")[0]);
+    const pgids = join(b.home, "data", "run", "pgids");
+    const pid = Number(readdirSync(pgids).find((n) => /^ssh-\d+$/.test(n))!.slice(4));
     b.on.v = false;
     await b.t.setEnabled(false);
     expect(b.t.state(hid)!.state).toBe("off");
@@ -505,7 +512,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     expect([(await b.t.connect(hid)).state, masters()]).toEqual(["ready", 4]);
   });
 
-  test("startup reap: a master a previous run left (its pidfile) is killed, its files removed", async () => {
+  test("startup: a previous run's files (its sockets, the <hostId>.pid files written until Stage 10.5g) are removed; its process is left alone (Stage 10.5g, D519: the start reap of data/run/pgids ends masters)", async () => {
     const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.40\n" });
     const home = join(tmp, `reap-${TAG}`);
     const run = join(home, SSH_PATHS.run);
@@ -515,10 +522,12 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     await poll("the leftover master", () => existsSync(sock), { ms: 5000 });
     writeFileSync(join(run, "hreapreapre.pid"), `${p.pid} ${p.pid} ${procStat(p.pid)!.start}\n`);
     writeFileSync(join(run, "hzzzzzzzzzz.pid"), `999999 999999 123\n`); // a pid not there: only its file goes
-    const b = rig({}, { f, home });
-    expect(await p.exited).not.toBe(0);
-    expect([existsSync(join(run, "hreapreapre.pid")), existsSync(join(run, "hzzzzzzzzzz.pid")), existsSync(sock)]).toEqual([false, false, false]);
-    expect(b.logs.some((l) => /startup reaped 1 leftover master/.test(l))).toBe(true);
+    try {
+      const b = rig({}, { f, home });
+      expect([existsSync(join(run, "hreapreapre.pid")), existsSync(join(run, "hzzzzzzzzzz.pid")), existsSync(sock)]).toEqual([false, false, false]);
+      expect(b.logs.some((l) => /startup removed \d+ file\(s\)/.test(l))).toBe(true);
+      expect(p.exitCode).toBe(null);
+    } finally { p.kill("SIGKILL"); await p.exited; }
   });
 
   test("(Stage 6.6e, D359) a short ssh call ends with its whole process group: past its time (a Match exec -G waits on, a ProxyCommand the scan waits on) and when ssh ends by itself (what they started in the background)", async () => {
@@ -580,60 +589,43 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
       await poll("the dropped master's group", () => second.every((p) => !running(p)), { ms: 5000 });
       // (its pidfile went with it: a stale one would name a pid that may be someone else's by the next start)
       expect(existsSync(pidFile(b.run, hid))).toBe(false);
-      // a previous run's master gone (pdeathsig) and its group not: the next start's reap ends the group its pidfile names
-      const home = join(tmp, `reap-group-${TAG}`), run = join(home, SSH_PATHS.run);
-      mkdirSync(run, { recursive: true });
-      const left = join(tmp, `reap-group-pid-${TAG}`);
-      const lead = Bun.spawn(["/bin/sh", "-c", `sleep ${mark} & echo $! > '${left}'; read x`], { cwd: tmp, detached: true, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
-      spawned.push(lead.pid);
-      const start = procStat(lead.pid)!.start;
-      await poll("the group's member", () => pidsIn(left).length === 1, { ms: 5000 });
-      writeFileSync(join(run, "hreapgroupx.pid"), `${lead.pid} ${lead.pid} ${start}\n`);
-      (lead.stdin as any).end();
-      await lead.exited;
-      const [member] = pidsIn(left);
-      expect([running(member!), procStat(member!)?.pgid]).toEqual([true, lead.pid]);
-      const c = rig({}, { f, home });
-      await poll("the reaped group", () => !running(member!), { ms: 5000 });
-      expect([existsSync(join(run, "hreapgroupx.pid")), c.logs.some((l) => /startup reaped 1 leftover master/.test(l))]).toEqual([false, true]);
-    } finally { killLeft([...spawned, ...pidsIn(pids), ...pidsIn(join(tmp, `reap-group-pid-${TAG}`))]); }
+      // (Stage 10.5g, D519) a master names itself in data/run/pgids while it runs (the lifeline's and the start reap's), not after
+      expect((await b.t.connect(hid)).state).toBe("ready");
+      const third = pidsIn(pids).slice(4);
+      const pgids = join(b.home, "data", "run", "pgids");
+      const named = () => (existsSync(pgids) ? readdirSync(pgids).filter((n) => /^ssh-\d+$/.test(n)) : []);
+      expect(named().length).toBe(1);
+      await b.t.disconnect(hid);
+      await poll("the third group", () => third.every((p) => !running(p)), { ms: 5000 });
+      await poll("its pgids file gone", () => named().length === 0, { ms: 5000 });
+    } finally { killLeft([...spawned, ...pidsIn(pids)]); }
   }, 20_000);
 
-  test("(Stage 6.6e, D359) endGroup signals no group that may not be the one ssh led: a leader with another start time, a pid this server reaped (someone else's now), an empty group, a group in another session (a shell's job), this process's own; the startup reap leaves a stale pidfile's pid alone", async () => {
-    const mark = `300.${TAG}4`, left = join(tmp, `neg-left-${TAG}`), job = join(tmp, `neg-job-${TAG}`);
+  test("(Stage 6.6e, D359; 10.5g) endGroup signals no group that may not be the one ssh led — from the spawn's handle, no ps: a pid this server reaped and held again (someone else's now), an empty group, this process's own; a reaped leader's group with a member left is ended", async () => {
+    const mark = `300.${TAG}4`, left = join(tmp, `neg-left-${TAG}`);
     const spawned: number[] = [];
+    const spy = spyOn(platformProc, "psRun");
     try {
       const a = Bun.spawn(["/bin/sh", "-c", `exec sleep ${mark}`], { cwd: tmp, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       spawned.push(a.pid);
-      const st = procStat(a.pid)!.start;
-      expect([endGroup(a.pid, `${st}0`), endGroup(a.pid, st, true), running(a.pid)]).toEqual([false, false, true]);
-      expect([endGroup(process.pid, ""), endGroup(procStat(process.pid)!.pgid, ""), endGroup(1, ""), endGroup(0, ""), endGroup(Number.NaN, "")]).toEqual([false, false, false, false, false]);
-      const run = join(tmp, `neg-run-${TAG}`);
-      mkdirSync(run, { recursive: true });
-      writeFileSync(join(run, "hnegnegnegx.pid"), `${a.pid} ${a.pid} ${st}0
-`);
-      expect([reapMasters(run), running(a.pid), existsSync(join(run, "hnegnegnegx.pid"))]).toEqual([{ killed: [], removed: 1 }, true, false]);
+      // (a reaped handle naming a pid that is held: another process's now)
+      expect([endGroup({ pid: a.pid, exitCode: 0, signalCode: null }), running(a.pid)]).toEqual([false, true]);
+      const own = (pid: number) => ({ pid, exitCode: null, signalCode: null });
+      expect([endGroup(own(process.pid)), endGroup(own(1)), endGroup(own(0)), endGroup(own(Number.NaN))]).toEqual([false, false, false, false]);
       // a group left empty (its leader reaped, no member): nothing to signal
       const e = Bun.spawn(["/bin/true"], { cwd: tmp, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
-      const est = procStat(e.pid)?.start ?? "";
       await e.exited;
-      expect(endGroup(e.pid, est)).toBe(false);
-      // a job's group in a detached shell's session (perl setpgrp, as a shell's job control does), its leader gone: not ours
-      writeFileSync(job, `#!/bin/sh
-sleep ${mark} &
-echo $$ $! > '${left}'
-`, { mode: 0o755 });
-      const sh = Bun.spawn(["/bin/sh", "-c", `/usr/bin/perl -e 'setpgrp(0, 0); exec @ARGV' '${job}'; read x`], { cwd: tmp, detached: true, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
-      spawned.push(sh.pid);
-      await poll("the job's sleep", () => pidsIn(left).length === 2, { ms: 5000 });
-      const [g, member] = pidsIn(left) as [number, number];
+      expect(endGroup(e)).toBe(false);
+      // a leader reaped, a member left in its group: ended
+      const g = Bun.spawn(["/bin/sh", "-c", `sleep ${mark} & echo $! > '${left}'`], { cwd: tmp, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      await g.exited;
+      await poll("the member", () => pidsIn(left).length === 1, { ms: 5000 });
+      const [member] = pidsIn(left) as [number];
       spawned.push(member);
-      await poll("the job's leader gone", () => !procStat(g), { ms: 5000 });
-      const f = readFileSync(`/proc/${member}/stat`, "utf8").slice(readFileSync(`/proc/${member}/stat`, "utf8").lastIndexOf(")") + 2).split(" ");
-      expect([Number(f[2]), Number(f[3])]).toEqual([g, sh.pid]); // (its group is the job's, its session the shell's)
-      expect([endGroup(g, ""), running(member)]).toEqual([false, true]);
-      (sh.stdin as any).end();
-    } finally { killLeft([...spawned, ...pidsIn(left)]); }
+      expect([running(member), endGroup(g)]).toEqual([true, true]);
+      await poll("the member gone", () => !running(member), { ms: 5000 });
+      expect(spy).toHaveBeenCalledTimes(0);
+    } finally { spy.mockRestore(); killLeft([...spawned, ...pidsIn(left)]); }
   }, 20_000);
 });
 

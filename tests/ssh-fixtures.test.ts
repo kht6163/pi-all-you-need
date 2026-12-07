@@ -147,7 +147,9 @@ describe("the contract (src/ssh/types.ts)", () => {
     expect(L.idleMin.max).toBe(480);
     expect([L.frameBytes, L.lineBytes]).toEqual([16 * 1024 * 1024, 16 * 1024 * 1024]);
     expect(L.helperIdleMs).toBe(3 * L.heartbeatMs);
-    expect([L.hops, L.resolvePerMin, L.socketPath, L.authPrompts, L.authMs, L.answerBytes]).toEqual([4, 30, 100, 5, 120_000, 1024]);
+    expect([L.hops, L.resolvePerMin, L.authPrompts, L.authMs, L.answerBytes]).toEqual([4, 30, 5, 120_000, 1024]);
+    // (a socket path's length: src/platform/sun-path.ts since Stage 10.5g — tests/ssh-platform.test.ts)
+    expect("socketPath" in L).toBe(false);
     expect(T.SSH_MIN_VERSIONS.openssh).toEqual([8, 7]);
     expect(T.SSH_PATHS).toEqual({ hosts: "data/ssh/hosts.json", projects: "data/ssh/projects.json", knownHosts: "data/ssh/known_hosts", run: "data/run/ssh" });
     // every variable of SSH_ENV is one NO_SSH sets for every test server (tests/helpers/server.ts)

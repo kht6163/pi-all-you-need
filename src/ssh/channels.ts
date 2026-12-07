@@ -11,7 +11,9 @@
  * more.
  *
  * The channel: `ssh -F /dev/null … -T -- piayn <command>` (src/ssh/argv.ts channelArgs), run with the made env in the
- * run folder (setpriv --pdeathsig KILL: a server that dies ends its clients, and their remote commands see stdin end).
+ * run folder. (Stage 10.5g, D519) No parent-death wrapper and no pidfile: the client (-F /dev/null, ProxyCommand=/bin/false) can
+ * start nothing, and it ends when its master's socket goes — a server killed outright has its masters ended by the
+ * lifeline (src/ssh/master.ts), and the remote commands then see stdin end.
  * stdout and stdin are the remote command's; stderr is ssh's own (at most stderrBytes). A refusal can only be retried
  * while the remote command has said nothing: what was written meanwhile is kept and written again to the new client.
  */
@@ -109,7 +111,6 @@ export class ChannelBudget {
 export type ChannelHost = {
   ctx: SshRunContext;
   sock: string;
-  setpriv?: string;
   budget: ChannelBudget;
   reclaim?: () => Promise<boolean>;
   /** the wait for a slot (SSH_LIMITS.channelWaitMs; tests) */
@@ -156,8 +157,7 @@ class MuxChannel implements SshChannel {
     try {
       const argv = channelArgs(this.h.sock, this.req.command);
       spawnCheck(this.h.ctx, "channel", argv);
-      const cmd = this.h.setpriv ? [this.h.setpriv, "--pdeathsig", "KILL", "--", this.h.ctx.ssh.real, ...argv] : [this.h.ctx.ssh.real, ...argv];
-      p = Bun.spawn(cmd, { cwd: this.h.ctx.cwd, env: madeEnv(this.h.ctx.from), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      p = Bun.spawn([this.h.ctx.ssh.real, ...argv], { cwd: this.h.ctx.cwd, env: madeEnv(this.h.ctx.from), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     } catch (e: any) {
       // (the channel's stderr: the host's output, which the model may read: exec level, Stage 6.2l)
       const msg = new TextEncoder().encode(`piayn: the channel could not start: ${errLine(e, 200, { exec: true })}\n`);

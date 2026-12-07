@@ -113,7 +113,7 @@ describe("the builders (one shape each, rebuilt from the design's table)", () =>
   test("(Stage 7.6e) forwardArgs refuses: a name or a zone for the IP, a port out of range, a socket path ssh would expand or split, too long, relative", () => {
     for (const ip of ["localhost", "mcp.example", "1.2.3", "fe80::1%eth0", "[::1]", "", "127.0.0.1 "]) expect(() => forwardArgs(SOCK, "forward", FSOCK, ip, 80)).toThrow("not an IP address");
     for (const port of [0, 65536, 1.5, -1, NaN]) expect(() => forwardArgs(SOCK, "forward", FSOCK, "127.0.0.1", port)).toThrow("not a port");
-    for (const sock of ["rel.sock", "/a/p%h.sock", "/a/${HOME}.sock", "/a/b:c.sock", "/a/[b].sock", "/a/b c.sock", "/a/b\tc.sock", `/${"x".repeat(100)}.sock`, "/a/'b'.sock"]) {
+    for (const sock of ["rel.sock", "/a/p%h.sock", "/a/${HOME}.sock", "/a/b:c.sock", "/a/[b].sock", "/a/b c.sock", "/a/b\tc.sock", `/${"x".repeat(102)}.sock`, "/a/'b'.sock"]) {
       expect([sock, forwardSockOk(sock)]).toEqual([sock, false]);
       expect(() => forwardArgs(SOCK, "forward", sock, "127.0.0.1", 80)).toThrow("not a forward socket");
     }

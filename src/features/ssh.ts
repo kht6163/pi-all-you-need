@@ -55,12 +55,12 @@ import { remoteHelperBundle } from "../ssh/helper-client.ts";
 import { createSshRemote, type SshRemote } from "../ssh/remote.ts";
 import { createSshTransport, sshEventText, type SshTransport } from "../ssh/transport.ts";
 import { SSH_ENV, SSH_HOST_ID, SSH_LIMITS, SSH_PATHS, type SshHost } from "../ssh/types.ts";
-import { LINUX_ONLY, registerExtension, type ExtensionSettings } from "./extensions.ts";
+import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import { HEX64 } from "../ids.ts";
 
 export const SSH_EXTENSION = "ssh";
-registerExtension(SSH_EXTENSION, { order: 49, default: false, platforms: LINUX_ONLY });
+registerExtension(SSH_EXTENSION, { order: 49, default: false }); // (Linux and macOS: Stage 10.5g, D519)
 
 export type SshRouteDeps = {
   route: RouteFn; json: Json; log: Log;
@@ -81,7 +81,7 @@ export type SshRouteDeps = {
   /** The server's environment (process.env by default). */
   env?: Record<string, string | undefined>;
   /** tests (in-process): the transport's options */
-  transport?: { readyMs?: number; idleMs?: (h: SshHost) => number; channelWaitMs?: number; authMs?: number; setpriv?: string | null; now?: () => number };
+  transport?: { readyMs?: number; idleMs?: (h: SshHost) => number; channelWaitMs?: number; authMs?: number; now?: () => number };
 };
 /**
  * onHostRemoved (wave 7.6, D403): fn(id) after a host was removed (the MCP routes drop its servers). onHostRemoving

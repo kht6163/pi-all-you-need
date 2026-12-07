@@ -20,6 +20,9 @@ import { chmodSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NO_ENV_FILE } from "../bun-env.ts";
 import { maskClip, MIN_SECRET_LENGTH, registerSecret } from "../mask.ts";
+import type { Os } from "../platform/index.ts";
+import { pathFits, unixSocketMax } from "../platform/sun-path.ts";
+import { SshError } from "./errors.ts";
 import { SSH_LIMITS, type SshAuthEvent } from "./types.ts";
 
 /** The env variable the askpass reads its attempt's token from (the master's env only). */
@@ -89,6 +92,8 @@ export type AskpassOptions = {
   onGiveUp: (hostId: string) => void;
   now?: () => number;
   authMs?: number;
+  /** tests: the OS whose sun_path bounds the socket's path (src/platform/sun-path.ts) */
+  os?: Os;
 };
 
 export class AskpassRelay {
@@ -102,9 +107,16 @@ export class AskpassRelay {
     this.socket = join(o.run, "askpass.sock");
   }
   private now = () => (this.o.now ?? Date.now)();
+  /** Whether the socket's path fits sun_path (src/platform/sun-path.ts). */
+  fits(): boolean { return pathFits(this.socket, unixSocketMax(this.o.os)); }
 
-  /** Writes the program and listens (the run folder exists, 700). */
+  /**
+   * Writes the program and listens (the run folder exists, 700). (Stage 10.5g, D519) A socket path longer than sun_path
+   * takes (107 bytes on Linux, 103 on macOS) throws socket_path_long before anything is written (Bun.listen's own error
+   * did not say why); the transport then refuses every host's start with that reason.
+   */
   start(): void {
+    if (!this.fits()) throw new SshError("ssh_socket_path_long", `the login relay's socket path is ${Buffer.byteLength(this.socket)} bytes, more than ${unixSocketMax(this.o.os)} (a unix socket's sun_path): use a shorter PIAYN_HOME`);
     const js = join(this.o.run, "askpass.js");
     writeFileSync(js, ASKPASS_JS(this.socket), { mode: 0o600 });
     chmodSync(js, 0o600);
