@@ -21,13 +21,13 @@
 //   pid and last exit code and whether the address answers; logs [-f] [-n N]: service.log's last lines (follow: polled).
 // - TCC: what launchd starts cannot ask for ~/Documents, ~/Desktop, ~/Downloads or iCloud Drive: install says which
 //   projects are there.
-import { chmodSync, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { chmodSync, closeSync, fstatSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, truncateSync, writeSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { lockHolder } from "./lock.ts";
 import { parentPid } from "./platform/proc.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { absolute, address, answers, checkServe, FAILED_LOG_LINES, lineDiff, parseServiceArgs, SERVE_PORT, SERVICE_ENV, SERVICE_WAIT_MS, type ServiceArgs, type ServiceIo, serviceLookMs, selfOf } from "./service.ts";
-import { type CtlResult, LAUNCHD_LABEL, type LaunchctlCall, launchctlArgs, CTL_JOB_MS, CTL_QUERY_MS, runLaunchctl } from "./service-ctl.ts";
+import { type CtlResult, CTL_JOB_MS, CTL_QUERY_MS, LAUNCHD_LABEL, LAUNCHD_LABEL_RE, type LaunchctlCall, launchctlArgs, ownLaunchctl, runLaunchctl } from "./service-ctl.ts";
 
 export { LAUNCHD_LABEL };
 /** A check's label (the smoke's): the only ones PIAYN_SERVICE_LABEL takes. */
@@ -534,4 +534,111 @@ async function comeUp(o: { host: string; port: number; home: string; log: string
   if (tail?.trim()) io.out(tail);
   say(`The agent stays installed (launchd starts it again after a failure, ${THROTTLE_S} s apart). Fix what its log (${o.log}) says, then \`${selfOf(io)} service restart\`.`);
   return false;
+}
+
+// ---- the supervisor under launchd (Stage 10.5i c2, D516; src/supervise.ts, bin/piayn.ts) ----
+// launchd has no cgroup: a job's stop ends its process group only (AbandonProcessGroup false), and the server's commands,
+// MCP servers, SSH masters and lifeline are detached, outside it. So the supervisor that is the agent's main process
+// reaps what a server left the way the next server's start does (the recorded process groups: src/reap.ts) — before
+// it starts the server again and before it exits — and a restart from the app is the whole job's (kickstart -k: a new
+// supervisor and a new bun, D363's on macOS). Only when all three say this process is the agent's (launchdService).
+
+/** The most service.log grows to before the supervisor cuts it, and what of its end it keeps (in service.log.1). */
+export const LOG_MAX = 10 << 20;
+export const LOG_KEEP = 1 << 20;
+/** How often the supervisor looks at service.log's size (and once at its start). */
+export const LOG_LOOK_MS = 3_600_000;
+/** How long the reap waits for a lifeline of the server that ended (it reaps too) before it reads the table itself. */
+export const LIFELINE_WAIT_MS = 3000;
+
+/**
+ * This process as the main process of a piayn launchd agent, else undefined. All of: its parent is launchd (pid 1);
+ * XPC_SERVICE_NAME (launchd sets it for what a job runs) is a piayn label (LAUNCHD_LABEL_RE); `launchctl print
+ * gui/<uid>/<label>` says the job's pid is this one (a process that inherited the variable, a daemon a shell of the
+ * job started, has another pid). `print`: a test's (default /bin/launchctl, src/service-ctl.ts ownLaunchctl).
+ */
+export async function launchdService(p: { env?: Record<string, string | undefined>; pid?: number; ppid?: number; uid?: number; print?: (label: string, uid: number) => Promise<string | undefined> } = {}): Promise<{ label: string; uid: number } | undefined> {
+  const env = p.env ?? process.env;
+  if ((p.ppid ?? process.ppid) !== 1) return undefined;
+  const label = env.XPC_SERVICE_NAME ?? "";
+  if (!LAUNCHD_LABEL_RE.test(label)) return undefined;
+  const uid = p.uid ?? process.getuid?.() ?? -1;
+  if (!Number.isSafeInteger(uid) || uid < 0) return undefined;
+  const print = p.print ?? (async (l: string, u: number) => { const r = await ownLaunchctl({ verb: "print", uid: u, label: l }, { env }); return r.code === 0 ? r.out : undefined; });
+  const out = await print(label, uid).catch(() => undefined);
+  if (out === undefined || parsePrint(out).pid !== (p.pid ?? process.pid)) return undefined;
+  return { label, uid };
+}
+
+/**
+ * Cuts service.log when it is over `max`: its last `keep` bytes to <file>.1 (0600, replacing the one before), the log
+ * emptied in place (launchd's descriptor appends: what comes next lands at its new end). True when it cut.
+ */
+export function rotateLog(file: string, max = LOG_MAX, keep = LOG_KEEP): boolean {
+  const size = sizeOf(file);
+  if (size === undefined || size <= max) return false;
+  const fd = openSync(file, "r");
+  let tail: Buffer;
+  try {
+    tail = Buffer.alloc(Math.min(keep, size));
+    let got = 0;
+    while (got < tail.length) { const r = readSync(fd, tail, got, tail.length - got, size - tail.length + got); if (r <= 0) break; got += r; }
+    tail = tail.subarray(0, got);
+  } finally { closeSync(fd); }
+  const old = `${file}.1`, tmp = `${file}.1.${process.pid}.tmp`;
+  rmSync(tmp, { force: true });
+  const out = openSync(tmp, "wx", 0o600);
+  try { writeSync(out, tail); } finally { closeSync(out); }
+  renameSync(tmp, old);
+  truncateSync(file, 0);
+  return true;
+}
+
+export type LeftReaped = { termed: number; killed: number; left: number[] };
+
+/**
+ * What a server that ended left, stopped as the next server's start stops it (src/reap.ts reapAll over <run>/pgids:
+ * the recorded process groups, the projects' command sessions, what the lifeline saw below them, and every process of
+ * this uid carrying a marker of data/run/lifeline/nonces), after the server's lifeline (data/run/lifeline/pid's first
+ * word; it reaps the same when the server's pipe closes) has ended or LIFELINE_WAIT_MS passed. A ps that cannot be
+ * used throws its line (nothing is removed then). `reap`: a test's.
+ */
+export async function reapLeft(run: string, o: { reap?: (pgids: string) => { killed: number[] }; waitMs?: number } = {}): Promise<LeftReaped> {
+  const life = Number((readMaybe(join(run, "lifeline", "pid")) ?? "").trim().split(/\s+/)[0]);
+  if (Number.isSafeInteger(life) && life > 1 && life !== process.pid) {
+    const until = Date.now() + (o.waitMs ?? LIFELINE_WAIT_MS);
+    for (;;) {
+      try { process.kill(life, 0); } catch { break; }
+      if (Date.now() > until) break;
+      await Bun.sleep(50);
+    }
+  }
+  let reap = o.reap;
+  if (!reap) {
+    const [{ reapAll }, { lifelineDir, readNonces }] = await Promise.all([import("./reap.ts"), import("./lifeline.ts")]);
+    const nonces = readNonces(lifelineDir(run));
+    reap = (pgids) => { const r = reapAll(pgids, { nonces }); if (r.kept) throw new Error(r.kept); return r; };
+  }
+  const r = reap(join(run, "pgids"));
+  return { termed: 0, killed: r.killed.length, left: [] };
+}
+
+/**
+ * (bin/piayn.ts) The supervisor's launchd duties when this process is the agent's (launchdService), else undefined:
+ * the agent's label, reapLeft over the home's run folder, the job's kickstart -k, service.log's cut.
+ */
+export async function launchdSupervision(o: { run: string; log: string; env?: Record<string, string | undefined>; probe?: Parameters<typeof launchdService>[0]; program?: string }) {
+  const env = o.env ?? process.env;
+  const job = await launchdService({ env, ...o.probe });
+  if (!job) return undefined;
+  return {
+    unit: job.label,
+    manager: "launchd" as const,
+    reap: () => reapLeft(o.run),
+    restart: async (): Promise<{ ok: true } | { ok: false; why: string }> => {
+      const r = await ownLaunchctl({ verb: "kickstart", uid: job.uid, label: job.label, kill: true }, { env, ...(o.program ? { program: o.program } : {}) });
+      return r.code === 0 ? { ok: true } : { ok: false, why: r.missing ? r.err : `launchctl exit ${r.code}${r.err.trim() ? `: ${r.err.trim().split("\n").at(-1)}` : ""}` };
+    },
+    rotate: () => rotateLog(o.log),
+  };
 }

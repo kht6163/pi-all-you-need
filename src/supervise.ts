@@ -29,10 +29,18 @@
 // starts the unit afresh (a new supervisor, a new bun, the unit file as systemd has it). When systemd does not take it,
 // or has not stopped this process FULL_RESTART_MS later, the server is started again here, as before. The child is told
 // (env PIAYN_SUPERVISED_UNIT: /api/me's `service`, Settings' restart text).
+// (Stage 10.5i, D516) As the main process of a piayn launchd agent (macOS; src/service-launchd.ts launchdSupervision:
+// its parent launchd, XPC_SERVICE_NAME a piayn label and launchctl's print giving this pid — all three), the same with
+// opts.cgroup.manager "launchd": there is no cgroup, so the reap is the next server start's (the recorded process
+// groups, src/reap.ts, after the old server's lifeline), and the restart is `launchctl kickstart -k` of the job.
+// opts.rotate (there: service.log, which launchd never rotates) runs at the start and every hour.
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
 import type { Subprocess } from "bun";
 import { startupEnvNames } from "./platform/proc.ts";
 import type { ReapResult } from "./service-cgroup.ts";
+
+/** (Stage 10.5i) How often opts.rotate runs (and once at the start). */
+export const ROTATE_MS = 3_600_000;
 
 export const RESTART_CODE = 75;
 /** How long a child that said it is stopping may take to exit before it is killed (Stage 6.0c, D330). */
@@ -113,7 +121,11 @@ type Opts = {
     unit: string; reap: () => Promise<ReapResult>;
     /** (Stage 6.7e, D363) Asks systemd to restart the unit (this process too); why not, when it did not take it. */
     restart?: () => Promise<{ ok: true } | { ok: false; why: string }>;
+    /** (Stage 10.5i, D516) launchd's agent (unit: its label; reap: the recorded groups, not a cgroup); default systemd. */
+    manager?: "systemd" | "launchd";
   };
+  /** (Stage 10.5i) Run at the start and every ROTATE_MS (launchd: service.log's cut). */
+  rotate?: () => unknown;
   /** (Stage 6.7e) FULL_RESTART_MS (tests). */
   fullRestartMs?: number;
 };
@@ -139,11 +151,11 @@ export function startupNames(): Set<string> | undefined {
   return startupEnvNames();
 }
 
-/** The log line of a reap that stopped something, else undefined. */
-export function reapLine(unit: string, r: ReapResult): string | undefined {
+/** The log line of a reap that stopped something, else undefined. (Stage 10.5i) launchd: the agent's recorded groups. */
+export function reapLine(unit: string, r: ReapResult, manager: "systemd" | "launchd" = "systemd"): string | undefined {
   if (!r.termed && !r.killed && !r.left.length) return undefined;
   const n = Math.max(r.termed, r.killed);
-  return `stopped ${n} process${n === 1 ? "" : "es"} the server left in ${unit}'s cgroup${r.killed ? ` (${r.killed} after SIGKILL)` : ""}${r.left.length ? `; ${r.left.length} still there (${r.left.slice(0, 5).join(" ")})` : ""}`;
+  return `stopped ${n} process${n === 1 ? "" : "es"} the server left ${manager === "launchd" ? `(the launchd agent ${unit}: its recorded process groups, SIGKILL)` : `in ${unit}'s cgroup`}${r.killed && manager !== "launchd" ? ` (${r.killed} after SIGKILL)` : ""}${r.left.length ? `; ${r.left.length} still there (${r.left.slice(0, 5).join(" ")})` : ""}`;
 }
 
 /** Run cmd under supervision until it ends for good; resolves to the exit code for this process. */
@@ -163,13 +175,19 @@ export function supervise(opts: Opts): Promise<number> {
   const end = (code: number) => {
     for (const [s, h] of handlers) process.off(s, h);
     if (timer) clearTimeout(timer);
+    if (rotating) clearInterval(rotating);
     finish(code);
   };
   const stopMs = opts.stopMs ?? STOP_KILL_MS;
-  if (opts.cgroup) log(`running as the systemd service ${opts.cgroup.unit}: what a server leaves in its cgroup is stopped before it starts again`);
+  const launchd = opts.cgroup?.manager === "launchd", mgr = launchd ? "launchd" : "systemd";
+  if (opts.cgroup) log(launchd ? `running as the launchd agent ${opts.cgroup.unit}: what a server leaves (its recorded process groups) is stopped before it starts again` : `running as the systemd service ${opts.cgroup.unit}: what a server leaves in its cgroup is stopped before it starts again`);
+  // (Stage 10.5i) at the start, then every ROTATE_MS while this runs
+  const turn = () => { try { opts.rotate?.(); } catch (e: any) { log(`could not cut the service log: ${e?.message ?? e}`); } };
+  let rotating: ReturnType<typeof setInterval> | undefined;
+  if (opts.rotate) { turn(); rotating = setInterval(turn, ROTATE_MS); rotating.unref?.(); }
   /** (Stage 6.4o) What a server that ended left in the service's cgroup, stopped (and said when there was any). */
   const reapLeft = async (c: NonNullable<Opts["cgroup"]>) => {
-    try { const line = reapLine(c.unit, await c.reap()); if (line) log(line); } catch (e: any) { log(`could not stop what the server left in ${c.unit}'s cgroup: ${e?.message ?? e}`); }
+    try { const line = reapLine(c.unit, await c.reap(), c.manager); if (line) log(line); } catch (e: any) { log(`could not stop what the server left ${c.manager === "launchd" ? `(the launchd agent ${c.unit})` : `in ${c.unit}'s cgroup`}: ${e?.message ?? e}`); }
   };
   const start = () => {
     timer = undefined;
@@ -225,15 +243,15 @@ export function supervise(opts: Opts): Promise<number> {
         // (Stage 6.7e, D363) a restart asked for: the whole unit's, by systemd; its stop's SIGTERM ends this process
         const c = opts.cgroup;
         if (exit.code === RESTART_CODE && exit.signal === null && c.restart) {
-          log(`asking systemd to restart ${c.unit}, this supervisor too`);
+          log(launchd ? `asking launchd to restart ${c.unit} (kickstart -k), this supervisor too` : `asking systemd to restart ${c.unit}, this supervisor too`);
           const r = await c.restart().catch((e: any) => ({ ok: false as const, why: String(e?.message ?? e) }));
           if (st.quitting) return;
           if (r.ok) {
             const ms = opts.fullRestartMs ?? FULL_RESTART_MS;
-            timer = setTimeout(() => { if (!st.quitting) { log(`systemd has not restarted ${c.unit} within ${ms / 1000} s: starting the server again here`); start(); } }, ms);
+            timer = setTimeout(() => { if (!st.quitting) { log(`${mgr} has not restarted ${c.unit} within ${ms / 1000} s: starting the server again here`); start(); } }, ms);
             return;
           }
-          log(`systemd did not take the restart (${r.why}): starting the server again here`);
+          log(`${mgr} did not take the restart (${r.why}): starting the server again here`);
         }
       }
       if (step.delay === 0) log("restarting the server");

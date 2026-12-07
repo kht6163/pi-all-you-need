@@ -274,6 +274,20 @@ export async function runLaunchctl(c: LaunchctlCall, o: CtlOptions): Promise<Ctl
   return runFile(file, argv, o);
 }
 
+/**
+ * (Stage 10.5i, D516) The supervisor's launchctl (src/service-launchd.ts launchdSupervision): `print` of its own job (is
+ * it launchd's main process?) and `kickstart -k` of it (a restart from the app: the whole job, this supervisor too —
+ * D363's on macOS). /bin/launchctl (`program`: a test's), never PIAYN_LAUNCHCTL's (D371's reason: the job's
+ * environment must not choose what the server's side runs).
+ */
+export async function ownLaunchctl(c: Extract<LaunchctlCall, { verb: "print" | "kickstart" }>, o: { env: Record<string, string | undefined>; program?: string }): Promise<CtlResult> {
+  let argv: string[];
+  try { argv = launchctlArgs(c); } catch (e: any) { return { code: 127, out: "", err: e.message, missing: true }; }
+  const file = o.program ?? LAUNCHCTL;
+  if (!isFile(file)) return { code: 127, out: "", err: `launchctl is not at ${file}`, missing: true };
+  return runFile(file, argv, { env: o.env });
+}
+
 /** Runs journalctl with the call's argv (journalctlArgs). */
 export function runJournalctl(c: JournalctlCall, o: CtlOptions): Promise<CtlResult> {
   return run("journalctl", journalctlArgs(c), o);

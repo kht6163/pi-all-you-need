@@ -18,6 +18,8 @@
 //         As the main process of a piayn systemd service (piayn service install), what a server leaves in the service's
 //         cgroup is stopped before it starts again (Stage 6.4o, src/service-cgroup.ts); never outside one. There a
 //         restart asked for is the whole unit's, by systemd (Stage 6.7e, D363; else the server only, as outside).
+//         (Stage 10.5i, D516) macOS: as a piayn launchd agent's main process, what a server leaves (its recorded
+//         groups) is reaped the same way, a restart is `launchctl kickstart -k` and service.log is cut at 10 MiB.
 //         (Stage 9.7a, D454) The web UI's restart first checks that the new process could come up (src/deps.ts
 //         prepareRestart: bun install when the dependencies differ, the code on disk loads); else the server goes on.
 //     Every serve (the supervised child too) first compares node_modules with bun.lock and runs bun install
@@ -40,7 +42,8 @@
 //                                       6.4n, D350): install writes it, reloads systemd, enables and starts it and
 //                                       waits for the address, uninstall undoes that (Stage 6.7b–6.7c, D362:
 //                                       systemctl through src/service-ctl.ts); start ... logs (Stage 6.7d) act on the
-//                                       service; print shows the unit; no home is made
+//                                       service; print shows the unit; no home is made. (Stage 10.5i, D516) On
+//                                       macOS a launchd LaunchAgent instead (src/service-launchd.ts).
 //   piayn version | --version | -V      print the version (package.json + git commit + bun; src/version.ts)
 //   piayn help [command] | --help | -h  every command and option (src/cli-help.ts; kept in step with this file by
 //                                       tests/cli.test.ts). Both run before anything touches the filesystem.
@@ -155,14 +158,18 @@ if (cmd === "init") {
   // systemctl the server's side ever runs (src/service-ctl.ts: fixed argv, the unit of its own cgroup, and (Stage 6.9k,
   // D371) /usr/bin's or /bin's systemctl, whatever PIAYN_SYSTEMCTL the unit's environment has)
   const restartUnit = async (unit: string) => (await import("../src/service-ctl.ts")).restartOwnUnit(unit, { env: process.env });
-  const cgroup = service && { unit: service.unit, reap: () => reapCgroup(service), restart: () => restartUnit(service.unit) };
+  // (Stage 10.5i, D516) macOS: the main process of a piayn launchd agent (src/service-launchd.ts launchdSupervision:
+  // launchd's child, XPC_SERVICE_NAME, launchctl print's pid) reaps the recorded groups instead, restarts by kickstart -k
+  // and cuts service.log
+  const launched = !service && process.platform === "darwin" ? await (await import("../src/service-launchd.ts")).launchdSupervision({ run: paths.run, log: join(home, "logs", "service.log") }) : undefined;
+  const cgroup = service ? { unit: service.unit, reap: () => reapCgroup(service), restart: () => restartUnit(service.unit) } : launched;
   // (Stage 7.4f, D386) the server reads no .env itself (bun 1.4: --no-env-file): it gets this process's environment, the
   // .env files of this folder read once, here, as a plain `serve` reads them; read again by the child, they filled what
   // this process had not (.env.<NODE_ENV> for a NODE_ENV .env set, PIAYN_SUPERVISED_UNIT taken out, a variable added
   // to .env since) — another set than the first start's, and one more after each restart; a BUN_OPTIONS only .env gave
   // stays out (serverChildEnv: bun reads it before .env, so this process never had those options)
   const { NO_ENV_FILE } = await import("../src/bun-env.ts");
-  process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup }));
+  process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup, ...(launched ? { rotate: launched.rotate } : {}) }));
 } else if (cmd === "serve") {
   // (Stage 9.7a, D454) node_modules against bun.lock before the server's modules (which fail first with the wrong
   // packages): bun install when they differ (src/deps.ts; a start after a failed install of the same lock waits

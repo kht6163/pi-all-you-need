@@ -8,7 +8,8 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SERVE_PORT, serviceCommand, SERVICE_ENV } from "../src/service.ts";
-import { agentsDir, launchdLabel, parsePrint, PLIST_HEADER, plistServe, plistText, readPlist, shownPlistDiff, xmlText } from "../src/service-launchd.ts";
+import { agentsDir, launchdLabel, launchdService, launchdSupervision, LIFELINE_WAIT_MS, LOG_KEEP, LOG_MAX, parsePrint, PLIST_HEADER, plistServe, plistText, readPlist, reapLeft, rotateLog, shownPlistDiff, xmlText } from "../src/service-launchd.ts";
+import { ROTATE_MS, supervise } from "../src/supervise.ts";
 import { LAUNCHCTL, launchctlArgs, launchctlProgram } from "../src/service-ctl.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { fakeLaunchd, type FakeLaunchd } from "./helpers/launchctl.ts";
@@ -289,11 +290,12 @@ describe("piayn service on macOS (the fake launchctl)", () => {
     const stop = new AbortController();
     let out = "";
     const following = serviceCommand(["logs", "-f", "-n", "1"], { exec: BUN, repo: ROOT, cwd: w.home, platform: "darwin", uid: 501, env: { HOME: w.home, PIAYN_LAUNCH_AGENTS_DIR: w.agents, ...w.ld.env }, out: (t) => { out += t; }, err: () => {}, stop: stop.signal } as any);
-    await Bun.sleep(100);
+    // (its first look, a launchctl print, comes before the tail: under load that is more than a moment)
+    for (let i = 0; i < 200 && !out.includes("three"); i++) await Bun.sleep(25);
     appendFileSync(log, "four\n");
-    for (let i = 0; i < 40 && !out.includes("four"); i++) await Bun.sleep(50);
+    for (let i = 0; i < 200 && !out.includes("four"); i++) await Bun.sleep(25);
     writeFileSync(log, "cut\n");
-    for (let i = 0; i < 40 && !out.includes("cut"); i++) await Bun.sleep(50);
+    for (let i = 0; i < 200 && !out.includes("cut"); i++) await Bun.sleep(25);
     stop.abort();
     expect(await following).toBe(0);
     expect(out).toBe("three\nfour\ncut\n");
@@ -327,5 +329,121 @@ describe("lint", () => {
     expect(all.filter((f) => named.test(readFileSync(join(ROOT, f), "utf8")))).toEqual(["src/service-ctl.ts"]);
     expect(all.filter((f) => spawned.test(readFileSync(join(ROOT, f), "utf8")))).toEqual([]);
     expect(SERVICE_ENV as readonly string[]).not.toContain("PIAYN_LAUNCHCTL");
+  });
+});
+
+describe("(c2) the supervisor as the launchd agent's main process", () => {
+  const PRINT = (pid: number) => `gui/501/local.piayn = {\n\tstate = running\n\tpid = ${pid}\n}\n`;
+  const yes = { env: { XPC_SERVICE_NAME: "local.piayn" }, pid: 4242, ppid: 1, uid: 501, print: async () => PRINT(4242) };
+  test("launchdService: all three or nothing — launchd's child, XPC_SERVICE_NAME a piayn label, print's pid this one", async () => {
+    expect(await launchdService(yes)).toEqual({ label: "local.piayn", uid: 501 });
+    expect(await launchdService({ ...yes, env: { XPC_SERVICE_NAME: "local.piayn-test-z9" } })).toEqual({ label: "local.piayn-test-z9", uid: 501 });
+    for (const no of [{ ppid: 77 }, { env: {} }, { env: { XPC_SERVICE_NAME: "com.apple.Terminal" } }, { env: { XPC_SERVICE_NAME: "0" } }, { print: async () => PRINT(4243) }, { print: async () => undefined }, { print: async () => { throw new Error("x"); } }, { uid: -1 }]) {
+      expect(await launchdService({ ...yes, ...no } as any)).toBeUndefined();
+    }
+    // (on Linux: no /bin/launchctl, so its own print never says yes)
+    expect(await launchdService({ env: { XPC_SERVICE_NAME: "local.piayn" }, ppid: 1, uid: 501 })).toBeUndefined();
+  });
+
+  test("a server that crashed: what it left (a recorded group, a detached sleep; reapAll) is reaped before it starts again, and said so; not without the agent", async () => {
+    const kid = join(tmp, "ld-kid.ts");
+    writeFileSync(kid, `
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+const [run, count, seen] = process.argv.slice(2);
+const n = (existsSync(count) ? Number(readFileSync(count, "utf8")) : 0) + 1;
+writeFileSync(count, String(n));
+process.send?.({ type: "ready" });
+if (n === 1) {
+  const d = spawn("sleep", ["60.31"], { detached: true, stdio: "ignore" });
+  d.unref();
+  mkdirSync(join(run, "pgids"), { recursive: true });
+  writeFileSync(join(run, "pgids", "t-" + d.pid), d.pid + " " + d.pid + "\\n"); // (src/reap.ts: the pid, its group; the mtime names it)
+  // (and one with no pidfile, a command's marker only: PIAYN_RUN=<this run's nonce>)
+  const m = spawn("sleep", ["60.32"], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH, PIAYN_RUN: readFileSync(join(run, "lifeline", "nonces"), "utf8").trim() } });
+  m.unref();
+  writeFileSync(seen + ".pid", d.pid + " " + m.pid);
+  setTimeout(() => process.kill(process.pid, "SIGKILL"), 100);
+} else {
+  const alive = readFileSync(seen + ".pid", "utf8").split(" ").map((p) => { try { process.kill(Number(p), 0); return "alive"; } catch { return "gone"; } });
+  writeFileSync(seen, alive.join(" "));
+  setTimeout(() => process.exit(0), 50);
+}
+`);
+    const go = async (name: string, inAgent: boolean) => {
+      const run = join(tmp, `${name}-run`), count = join(tmp, `${name}-count`), seen = join(tmp, `${name}-seen`), lines: string[] = [];
+      mkdirSync(join(run, "lifeline"), { recursive: true });
+      writeFileSync(join(run, "lifeline", "nonces"), `${"ab".repeat(16)}\n`);
+      const sup = await launchdSupervision({ run, log: join(tmp, `${name}.log`), probe: { ...yes, pid: process.pid, print: async () => PRINT(process.pid), ...(inAgent ? {} : { ppid: 999 }) } });
+      expect(!!sup).toBe(inAgent);
+      const exit = await supervise({ cmd: [BUN, kid, run, count, seen], base: 10, log: (l) => lines.push(l.replace(/pid \d+/, "pid N")), cgroup: sup });
+      const r = { exit, seen: readFileSync(seen, "utf8"), lines };
+      for (const p of readFileSync(`${seen}.pid`, "utf8").split(" ")) try { process.kill(Number(p), "SIGKILL"); } catch {}
+      return r;
+    };
+    const r = await go("agent", true);
+    expect([r.exit, r.seen]).toEqual([0, "gone gone"]);
+    expect(r.lines).toEqual([
+      "running as the launchd agent local.piayn: what a server leaves (its recorded process groups) is stopped before it starts again",
+      "stopped 2 processes the server left (the launchd agent local.piayn: its recorded process groups, SIGKILL)",
+      "the server stopped (SIGKILL); starting it again in 0.01 s",
+      "server up again (pid N)",
+      "the server stopped (code 0); exiting",
+    ]);
+    const out = await go("plain", false);
+    expect([out.exit, out.seen]).toEqual([0, "alive alive"]);
+  }, 20_000);
+
+  test("reapLeft waits for the old server's lifeline (data/run/lifeline/pid) first, at most LIFELINE_WAIT_MS", async () => {
+    const run = join(tmp, "life-run");
+    mkdirSync(join(run, "lifeline"), { recursive: true });
+    const life = Bun.spawn(["sleep", "0.4"]);
+    writeFileSync(join(run, "lifeline", "pid"), `${life.pid} 1\n`);
+    let at = 0;
+    const t0 = Date.now();
+    expect(await reapLeft(run, { reap: () => { at = Date.now() - t0; return { killed: [7, 8] }; } })).toEqual({ termed: 0, killed: 2, left: [] });
+    expect(at).toBeGreaterThanOrEqual(300);
+    const stuck = Bun.spawn(["sleep", "30"]);
+    writeFileSync(join(run, "lifeline", "pid"), `${stuck.pid} 1\n`);
+    const t1 = Date.now();
+    await reapLeft(run, { waitMs: 200, reap: () => ({ killed: [] }) });
+    expect(Date.now() - t1).toBeLessThan(1500);
+    stuck.kill("SIGKILL");
+    expect(LIFELINE_WAIT_MS).toBe(3000);
+  });
+
+  test("a restart from the app: kickstart -k of its own job, by /bin/launchctl (a test: the program given), never PIAYN_LAUNCHCTL's", async () => {
+    const ld = fakeLaunchd(join(tmp, "kick"));
+    made.push(ld);
+    const label = "local.piayn-test-k1";
+    mkdirSync(join(tmp, "kick-agents"), { recursive: true });
+    writeFileSync(join(tmp, "kick-agents", `${label}.plist`), plistText({ label, exec: BUN, repo: ROOT, serve: [], env: {}, log: join(tmp, "kick.log") }));
+    ld.set(`jobs/${label}.path`, join(tmp, "kick-agents", `${label}.plist`));
+    const probe = { ...yes, env: { XPC_SERVICE_NAME: label } };
+    const viaEnv = await launchdSupervision({ run: tmp, log: join(tmp, "kick.log"), env: { XPC_SERVICE_NAME: label, ...ld.env }, probe });
+    expect(await viaEnv!.restart()).toEqual({ ok: false, why: `launchctl is not at ${LAUNCHCTL}` });
+    expect(ld.verbs()).toEqual([]);
+    const sup = await launchdSupervision({ run: tmp, log: join(tmp, "kick.log"), env: { XPC_SERVICE_NAME: label }, probe, program: ld.env.PIAYN_LAUNCHCTL });
+    expect(await sup!.restart()).toEqual({ ok: true });
+    expect(ld.verbs()).toEqual([`kickstart -k gui/501/${label}`]);
+    expect(ld.job(label).runs).toBe(1);
+  });
+
+  test("service.log is cut when over 10 MiB: its last 1 MiB to service.log.1 (0600), the log emptied; the supervisor cuts at its start", async () => {
+    expect([LOG_MAX, LOG_KEEP, ROTATE_MS]).toEqual([10 << 20, 1 << 20, 3_600_000]);
+    const log = join(tmp, "rot.log");
+    writeFileSync(log, "x".repeat(100));
+    expect([rotateLog(log, 100, 10), readFileSync(log, "utf8").length, existsSync(`${log}.1`)]).toEqual([false, 100, false]);
+    writeFileSync(log, `${"a".repeat(95)}tail-`);
+    appendFileSync(log, "1");
+    expect(rotateLog(log, 100, 6)).toBe(true);
+    expect([readFileSync(log, "utf8"), readFileSync(`${log}.1`, "utf8"), statSync(`${log}.1`).mode & 0o777]).toEqual(["", "tail-1", 0o600]);
+    expect(rotateLog(join(tmp, "none.log"))).toBe(false);
+    let turns = 0;
+    const kid = join(tmp, "rot-kid.ts");
+    writeFileSync(kid, "process.send?.({ type: \"ready\" }); setTimeout(() => process.exit(0), 20);\n");
+    expect(await supervise({ cmd: [BUN, kid], base: 10, log: () => {}, rotate: () => { turns++; } })).toBe(0);
+    expect(turns).toBe(1);
   });
 });
