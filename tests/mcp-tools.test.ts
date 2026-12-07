@@ -268,6 +268,11 @@ describe("deferPlan, mcpOrigin, the section (§5.6, §5.7, §5.9)", () => {
     expect(deferPlan([{ exposure: "auto", tools: tools(MCP_DEFER_TOOLS) }]).search).toBe(false);
     expect(deferPlan([{ exposure: "auto", tools: tools(MCP_DEFER_TOOLS + 1) }]).deferred.size).toBe(MCP_DEFER_TOOLS + 1);
     expect(deferPlan([{ exposure: "auto", tools: tools(2, MCP_DEFER_TOKENS * 4) }]).search).toBe(true);
+    // (Stage 10.4j, D498) tokens as pi-ai estimates them (estimateTextTokens: characters / 3.5, rounded up): the bound is
+    // 21,000 characters of name, description and schema (before, characters / 4: 24,000); one tool: "t0" + description +
+    // '{"type":"object"}'
+    const one = (chars: number) => deferPlan([{ exposure: "auto", tools: tools(1, chars - 2 - 17) }]).search;
+    expect([one(21_000), one(21_001), one(23_999), one(24_001)]).toEqual([false, true, true, true]);
     const mixed = deferPlan([{ exposure: "inline", tools: tools(30).map((t) => ({ ...t, name: `i${t.name}` })) }, { exposure: "auto", tools: tools(1) }]);
     expect([mixed.deferred.has("t0"), mixed.deferred.has("it0")]).toEqual([true, false]);
     const forced = deferPlan([{ exposure: "deferred", tools: tools(1) }]);

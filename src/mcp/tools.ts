@@ -30,7 +30,7 @@
  *   replay "unsafe": a restart ends a running call as interrupted. Locked "shared" by the agent (src/codemode.ts).
  * - The prompt section `mcp` (order 77, src/agent.ts) says the results are data, lists the servers, and adds the
  *   initialize instructions of servers with `instructions` on, fenced. tool_search (src/mcp/tool-search.ts over pi-durable's, Stage 4.1b) joins the extension when
- *   any tool is deferred (§5.7: over 20 tools or about 6000 tokens of definitions, for servers on "auto").
+ *   any tool is deferred (§5.7: over 20 tools or 6000 tokens of definitions as pi-ai estimates them, for servers on "auto").
  * - The unattended gate (§5.9, Stage 3.7g, D141): a message a person did not send (mcpOrigin: a webhook, a PR watch
  *   report, a schedule, a team message, subagents' reports, a message PiP sends, a background task's: 3.9z; since Stage
  *   6.0g, D332, fail closed: any message without the mark a person's route writes, personRequest) sets the session's meta.mcpGate
@@ -45,6 +45,7 @@
  */
 import { createHash } from "node:crypto";
 import { defineExtension } from "@earendil-works/pi-durable";
+import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createMcpToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool-search.ts";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
@@ -66,7 +67,10 @@ export const MCP_STRUCTURED_BYTES = 1024 * 1024;
 export const MCP_MAX_IMAGES = 8;
 /** A server's initialize instructions in the prompt section. */
 export const MCP_INSTRUCTIONS_CHARS = 1024;
-/** Deferred loading (§5.7): over this many tools in a project, or about this many tokens of definitions. */
+/**
+ * Deferred loading (§5.7): over this many tools in a project, or this many tokens of definitions as pi-ai estimates
+ * them (Stage 10.4j, D498: estimateTextTokens, characters / 3.5: 21,000 characters; before, characters / 4: 24,000).
+ */
 export const MCP_DEFER_TOOLS = 20;
 export const MCP_DEFER_TOKENS = 6000;
 /** Tools offered per server and per project; the rest are left out (logged). */
@@ -370,7 +374,7 @@ export type DeferInput = { exposure: "auto" | "inline" | "deferred"; tools: { na
 /** Which tools are deferred: "deferred" servers always, "auto" ones when the project's tools are many or long. */
 export function deferPlan(servers: DeferInput): { deferred: Set<string>; search: boolean } {
   const all = servers.flatMap((s) => s.tools);
-  const tokens = all.reduce((n, t) => n + t.name.length + t.description.length + JSON.stringify(t.schema ?? {}).length, 0) / 4;
+  const tokens = estimateTextTokens(all.map((t) => t.name + t.description + JSON.stringify(t.schema ?? {})).join(""));
   const many = all.length > MCP_DEFER_TOOLS || tokens > MCP_DEFER_TOKENS;
   const deferred = new Set<string>();
   for (const s of servers) if (s.exposure === "deferred" || (s.exposure === "auto" && many)) for (const t of s.tools) deferred.add(t.name);
