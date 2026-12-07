@@ -44,9 +44,10 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, forcedCut, maskClip } from "../mask.ts";
+import { spawnStart } from "../reap.ts";
 import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, isApproved, NPM_EXACT, npmSpecOf, packagePinned, PEP440_EXACT, pypiSpecOf, refuse, sha256hex, McpRefused } from "./config.ts";
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
-import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
+import { killGroup, newNonce, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
 import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
 import { readAllCapped } from "../stream-read.ts";
 import { containerName, containerNameRe } from "../docker-names.ts";
@@ -348,8 +349,9 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
     throw refuse("mcp_install_failed", `${o.runtime} could not start: ${errLine(e)}`);
   }
   const pid = proc.pid;
-  const start = procStat(pid)?.start ?? "";
-  if (start) { try { writePgid(o.mp, pid, pid, start); } catch {} }
+  // (Stage 10.5j) the start from the clock, not a synchronous ps right after the spawn (src/mcp/stdio.ts start)
+  const start = spawnStart();
+  try { writePgid(o.mp, pid, pid, start); } catch {}
   try { writeRun(o.mp, o.nonce, { id: o.id, createdAt: Date.now(), pid, start }); } catch {}
   let stdout = "", kept = 0, timedOut = false, aborted = false;
   const lines = async (stream: ReadableStream<Uint8Array>, keep: boolean) => {

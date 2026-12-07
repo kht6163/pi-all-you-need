@@ -7,7 +7,7 @@
 // processes are tests/fixtures/fake-mcp.ts, `sleep`, `git status` on a hostile repository and one `piayn serve`
 // (startServer: no project makes MCP unsafe, Stage 6.5k). No network beyond loopback. Run:
 //   bun test tests/mcp-stdio.test.ts
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
@@ -17,6 +17,8 @@ import { agentWritable, argPaths, commandPin, dockerConfigDir, ensureMcpDirs, mc
 import { createMcpManager, nextMcpStep, type ManagerOptions } from "../src/mcp/manager.ts";
 import { killGroup, newNonce, procStat, reapRuns, sweepByNonce, writeRun } from "../src/mcp/procs.ts";
 import { HostStdioTransport, LineSplitter, LineTooLong, stderrLine } from "../src/mcp/stdio.ts";
+import * as platformProc from "../src/platform/proc.ts";
+import { reapProcessGroups } from "../src/reap.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
@@ -461,6 +463,31 @@ describe("the host stdio transport through the manager", () => {
     expect(await code(t.send({ jsonrpc: "2.0", id: 1, method: "ping" } as any))).toBe("mcp_exited");
     await t.close();
   }, starts(2));
+
+  test("(Stage 10.5j) a start asks ps nothing (a synchronous ps stalled the event loop 20-50 ms): the pgid file and the run record hold the clock's start, killGroup matches the process by it, the boot reap by the pgid file (its older forms too)", async () => {
+    const mpRoot = join(tmp, "nops");
+    const mp = mcpPaths({ root: mpRoot, run: join(mpRoot, "run"), logs: join(mpRoot, "logs") });
+    const host = { env: {}, mp, setpriv: "", messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited() {}, grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
+    const nonce = newNonce();
+    const t = new HostStdioTransport({ id: "mnops00001", argv: [MCP_TEST_BUN, FAKE_MCP], cwd: "/", env: { PATH: "/usr/bin:/bin" }, nonce }, host);
+    const ps = spyOn(platformProc, "psRun");
+    let asked = -1;
+    try { await t.start(); asked = ps.mock.calls.length; } finally { ps.mockRestore(); }
+    const pid = t.processId;
+    strays.push(pid);
+    expect(asked).toBe(0);
+    const file = join(mp.pgids, `mcp-${pid}`);
+    const [p, g, start] = readFileSync(file, "utf8").trim().split(" ");
+    const run = JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8"));
+    expect([Number(p), Number(g), /^\d+$/.test(start!), run.pid, run.start]).toEqual([pid, pid, true, pid, start]);
+    expect(killGroup(pid, start!, "SIGCONT")).toBe(true); // ps' lstart within the window around the clock's second
+    expect(killGroup(pid, String(Number(start) - 60), "SIGCONT")).toBe(false); // another start: not this process
+    // the boot reap names the process by the file's mtime, whatever its start says (an older version's /proc ticks)
+    writeFileSync(file, `${pid} ${pid} 123456789\n`);
+    expect(reapProcessGroups(mp.pgids).killed).toContain(pid);
+    await waitFor(() => !alive(pid), 10_000, "the reaped server");
+    await t.close();
+  }, starts(1));
 
   test("the guards on a running server (Stage 6.5k, D354): projects that hold the home's config folders, $PIAYN_HOME or its program's folder stop nothing; an argument reaching $PIAYN_HOME is unsafe_arg until reachesHome", async () => {
     const s = r.add(fake("guarded", ["--marker", marker("guarded")]));

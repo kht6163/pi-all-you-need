@@ -6,7 +6,7 @@
 // the host's PATH for runtimes) and one `piayn serve` for the routes. Stage 3.7m: a docker image no registry serves (a
 // local build) fails its install with mcp_install_failed {pull}; no image id is pinned. Run:
 //   bun test tests/mcp-install.test.ts
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
@@ -16,7 +16,8 @@ import { McpStore } from "../src/mcp/store.ts";
 import { ensureMcpDirs, installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { containerNameRe, dockerRunFlags, homeTagOf, latestVersion, packagePin, registryUrl, runHost, specHash } from "../src/mcp/install.ts";
 import { createMcpManager, type ManagerOptions } from "../src/mcp/manager.ts";
-import { newNonce, writeRun } from "../src/mcp/procs.ts";
+import { killGroup, newNonce, writeRun } from "../src/mcp/procs.ts";
+import * as platformProc from "../src/platform/proc.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -171,6 +172,30 @@ describe("pure parts", () => {
     expect(r.code).toBe(0);
     expect(lines.filter((l) => l.includes(S.slice(0, 10)) || l.includes(S.slice(10)))).toEqual([]);
     expect(lines.at(-1)).toEndWith("[REDACTED] tail");
+  }, 30_000);
+
+  test("(Stage 10.5j) runHost asks ps nothing at the start (a synchronous ps stalled the event loop): the pgid file and the run record hold the clock's start, and the stop's killGroup matches the process by it", async () => {
+    const root = join(tmp, "nops"), mp = mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), nonce = newNonce();
+    const ps = spyOn(platformProc, "psRun");
+    const ac = new AbortController();
+    let seen: { asked: number; pgid: string[]; run: any; same?: boolean; other?: boolean } | undefined;
+    try {
+      const r = await runHost({ argv: [BUN, "-e", `console.log("up"); setTimeout(() => {}, 60000)`], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce, id: "nops", setpriv: null, mp, timeoutMs: 20_000, signal: ac.signal, runtime: "bun",
+        line: () => {
+          if (seen) return;
+          const asked = ps.mock.calls.length;
+          const name = readdirSync(mp.pgids).find((n) => n.startsWith("mcp-"))!;
+          const pgid = readFileSync(join(mp.pgids, name), "utf8").trim().split(" ");
+          seen = { asked, pgid, run: JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8")) };
+          seen.same = killGroup(Number(pgid[0]), pgid[2]!, "SIGCONT");
+          seen.other = killGroup(Number(pgid[0]), String(Number(pgid[2]) - 60), "SIGCONT");
+          ac.abort();
+        } });
+      expect(r.aborted).toBe(true);
+    } finally { ps.mockRestore(); }
+    const { asked, pgid, run, same, other } = seen!;
+    expect([asked, pgid[0] === pgid[1], /^\d+$/.test(pgid[2]!), run.pid, run.start, same, other]).toEqual([0, true, true, Number(pgid[0]), pgid[2], true, false]);
+    expect(readdirSync(mp.pgids)).toEqual([]);
   }, 30_000);
 
   test("(Stage 5.6q, D297) runHost: a line's 2000-character cut leaves a marker out whole (it showed \"[REDA [...]\")", async () => {

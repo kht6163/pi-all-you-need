@@ -26,11 +26,12 @@
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { existsSync } from "node:fs";
 import { containsKnownSecret, errLine, maskAll, maskClip } from "../mask.ts";
+import { spawnStart } from "../reap.ts";
 import { refuse } from "./config.ts";
 import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, SETPRIV, substitute, type McpPaths } from "./host.ts";
 import { dockerRm, homeTagOf, packageLaunch } from "./install.ts";
 import { registerTransport, type HostContext, type StdioExit } from "./manager.ts";
-import { killGroup, newNonce, procStat, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
+import { killGroup, newNonce, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
 import { MCP_LIMITS, type McpServer } from "./types.ts";
 
 const sdk = await import("@modelcontextprotocol/client");
@@ -155,11 +156,11 @@ export class HostStdioTransport implements Transport {
       throw refuse(missing ? "mcp_runtime_missing" : "mcp_spawn_failed", missing ? "the program to run is not there" : `the MCP server could not start: ${errLine(e)}`, missing ? { runtime: "command" } : undefined);
     }
     this.pid = this.proc.pid;
-    const st = procStat(this.pid);
-    this.start0 = st?.start ?? "";
-    if (st) {
-      try { writePgid(mp, this.pid, this.pid, this.start0); } catch {} // detached: its own session, so pgid = pid
-    }
+    // (Stage 10.5j) its start from the clock, not a synchronous ps (20-50 ms of a stalled event loop on every server's
+    // start): killGroup's leaderIs takes ps' lstart within the pidfile window around it (src/reap.ts sameStart); the boot
+    // reap names the pgid file's process by the file's mtime
+    this.start0 = spawnStart();
+    try { writePgid(mp, this.pid, this.pid, this.start0); } catch {} // detached: its own session, so pgid = pid
     try { writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), pid: this.pid, start: this.start0, ...(container ? { container } : {}) }); } catch {}
     void this.readOut();
     void this.readErr();
@@ -176,8 +177,7 @@ export class HostStdioTransport implements Transport {
     if (!this.why) this.why = reason;
     this.h.stderr(`piayn: ${text}`);
     this.onerror?.(refuse(reason!, text));
-    if (this.pid && this.start0) killGroup(this.pid, this.start0, "SIGKILL");
-    else { try { this.proc?.kill("SIGKILL"); } catch {} }
+    if (!(this.pid && this.start0 && killGroup(this.pid, this.start0, "SIGKILL"))) { try { this.proc?.kill("SIGKILL"); } catch {} }
   }
 
   private async readOut(): Promise<void> {
