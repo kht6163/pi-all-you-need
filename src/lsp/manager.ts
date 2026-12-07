@@ -10,10 +10,10 @@
 // differs from what the server has (so edits by bash, by the user or by another session are seen); diagnostics are the
 // server's textDocument/publishDiagnostics, kept per document.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectBackend } from "../backend.ts";
 import { maskAll, maskClip } from "../mask.ts";
+import { rssTreeKb } from "../platform/proc.ts";
 import type { LongProc } from "../project-runner.ts";
 import { lspPackage, lspPackagesDir, LSP_PACKAGES } from "./bundle.ts";
 import { lspBinDir } from "./binaries.ts";
@@ -442,7 +442,7 @@ export class LspManager {
   async stopAll(): Promise<void> { await Promise.all([...this.insts.values()].map((i) => i.stop())); }
 
   /**
-   * Settings > LSP: every server, with its memory: a local one's process tree from /proc; an SSH host's from its ps
+   * Settings > LSP: every server, with its memory: a local one's process tree from ps (Stage 10.5a); an SSH host's from its ps
    * (Stage 3.9q), asked at most every 5 s per server and at most 5 s long (the last answer meanwhile).
    */
   async list(): Promise<LspStatus[]> {
@@ -455,24 +455,13 @@ export class LspManager {
   }
 }
 
-/** The resident memory of a process and its descendants (MB), from /proc; undefined when it cannot be read. */
+/**
+ * The resident memory of a process and its descendants (MB), from ps (Stage 10.5a, src/platform/proc.ts rssTreeKb: one
+ * table, Linux and macOS alike); undefined when it cannot be read.
+ */
 export function treeRssMB(pid: number): number | undefined {
-  const seen = new Set<number>();
-  const walk = (p: number) => {
-    if (seen.has(p)) return;
-    seen.add(p);
-    let tasks: string[] = [];
-    try { tasks = readdirSync(`/proc/${p}/task`); } catch { return; }
-    for (const t of tasks) {
-      try { for (const c of readFileSync(`/proc/${p}/task/${t}/children`, "utf8").split(" ")) if (/^\d+$/.test(c)) walk(Number(c)); } catch {}
-    }
-  };
-  walk(pid);
-  let kb = 0, any = false;
-  for (const p of seen) {
-    try { const m = /VmRSS:\s+(\d+)/.exec(readFileSync(`/proc/${p}/status`, "utf8")); if (m) { kb += Number(m[1]); any = true; } } catch {}
-  }
-  return any ? Math.round(kb / 1024) : undefined;
+  const kb = rssTreeKb(pid);
+  return kb === undefined ? undefined : Math.round(kb / 1024);
 }
 
 /**

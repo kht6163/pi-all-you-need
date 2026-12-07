@@ -30,8 +30,8 @@
 // or has not stopped this process FULL_RESTART_MS later, the server is started again here, as before. The child is told
 // (env PIAYN_SUPERVISED_UNIT: /api/me's `service`, Settings' restart text).
 // Modelled on pi-pocket's launcher (src/launcher/main.ts startServer / restartServer, MIT); no code copied.
-import { readFileSync } from "node:fs";
 import type { Subprocess } from "bun";
+import { startupEnvNames } from "./platform/proc.ts";
 import type { ReapResult } from "./service-cgroup.ts";
 
 export const RESTART_CODE = 75;
@@ -123,16 +123,20 @@ type Opts = {
  * which bun put the .env files of the folder once, as it does for a plain serve — but a BUN_OPTIONS that only those
  * files gave is left empty: bun reads BUN_OPTIONS before them, so it was never this process's options (nor a plain
  * serve's), and the server, given it in its environment, would take them. `startup`: the names of the environment this
- * process was started with (startupNames: /proc/self/environ); not known: as it is.
+ * process was started with (startupNames); not known: as it is.
  */
 export function serverChildEnv(env: Record<string, string | undefined>, startup: ReadonlySet<string> | undefined): Record<string, string | undefined> {
   const out = { ...env };
   if (startup && out.BUN_OPTIONS !== undefined && !startup.has("BUN_OPTIONS")) out.BUN_OPTIONS = "";
   return out;
 }
-/** The names of the environment this process was started with (Linux: what bun added since is not there), or undefined. */
+/**
+ * The names of the environment this process was started with (what bun added since, a .env file's values, is not
+ * there), or undefined. (Stage 10.5a) From ps, not /proc/self/environ: src/platform/proc.ts startupEnvNames (Linux
+ * procps `e`, macOS `-E`; a snapshot of process.env at bin/piayn.ts's first line would hold the .env values already).
+ */
 export function startupNames(): Set<string> | undefined {
-  try { return new Set(readFileSync("/proc/self/environ", "latin1").split("\0").filter(Boolean).map((l) => l.split("=", 1)[0]!)); } catch { return undefined; }
+  return startupEnvNames();
 }
 
 /** The log line of a reap that stopped something, else undefined. */

@@ -1,0 +1,207 @@
+// What a piayn server knows of processes (Stage 10.5a, D510; the wave 10.5 design, plan A §1.3): one POSIX ps on Linux
+// and macOS alike — no /proc. Node built-ins only: the lifeline (src/lifeline.ts) bundles this file.
+// - Columns both ps print the same: pid ppid pgid uid lstart rss args. No session id (Linux procps' `sess` is one, macOS'
+//   is a kernel pointer, 0 these days), no etime (it moves between two calls, rounded to the second).
+// - ps runs with LC_ALL=C TZ=UTC0 (lstart is strftime's %c in local time: "Mon Dec  7 08:33:33 2026" on both), from
+//   /bin/ps or /usr/bin/ps, never through PATH. One table is ~20 ms over 1,500 processes; a `-p <pid>` look costs about
+//   the same with procps (it reads every /proc entry), so a command's shell script never calls ps.
+// - Who a pidfile names (samePidfile): its first token is the PID; its mtime is when it was written — once, within ms of
+//   the process' start, by the process itself or by the server just after the spawn — so the process is the same while
+//   its lstart lies in [mtime - 5 s, mtime + 1 s]. A PID is not given to another process within 5 s (Linux pid_max 4M,
+//   macOS 99,999: 20,000 forks a second would be needed). A pidfile is never written again (the tracker's memory goes to
+//   `<pidfile>.seen`). A clock stepped back after the write (NTP at boot) moves lstart out of the window: the process is
+//   then not killed (fail safe).
+// - The tree (hostTree): src/ssh/remote-tree.ts's TreeOs over this ps, so endTree, trackTree and treeOf (the SSH
+//   helper's, already run on macOS hosts, D394) end a group, what was seen below it and what carries a marker.
+// - The marker (sweepMarked): NAME=<32 hex> in a process' environment, as a word of ps' environment output (Linux `e`,
+//   macOS `-E`); this uid's processes only. macOS hides the environment of hardened, signed programs (/bin/bash,
+//   /bin/sleep): a sweep there finds less (D394's limit).
+// - Fail safe: a table that cannot be read (no ps, exit not 0, no row) is `{ why }`; a reaper then keeps its pidfiles and
+//   says so in one line (reapKeptLine).
+import { spawnSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import type { OsRun } from "../ssh/remote-os.ts";
+import { endTree, parsePsMarked, parsePsTable, PS_ENV, type ProcRow, type ProcTable, type TreeOs } from "../ssh/remote-tree.ts";
+import { hostOs, psBin, type Os } from "./index.ts";
+
+export type { OsRun, ProcRow, ProcTable, TreeOs };
+
+/** How far before a pidfile's mtime its process may have started (ms; lstart is whole seconds). */
+export const PIDFILE_BEFORE_MS = 5000;
+/** How far after it (ms). */
+export const PIDFILE_AFTER_MS = 1000;
+/** The marker in a local command's environment (src/host-shell.ts toolEnv; the MCP servers' is PIAYN_MCP_RUN). */
+export const RUN_MARK = "PIAYN_RUN";
+
+const PS_SPAWN_ENV = { ...PS_ENV, PATH: "/usr/bin:/bin" };
+/** ps through spawnSync: no shell, 5 s at most, ps' own environment (C locale, UTC). */
+export const psRun: OsRun = (file, args, o) => {
+  const r = spawnSync(file, args, { encoding: "utf8", timeout: 5000, maxBuffer: o?.maxBuffer ?? 16 * 1024 * 1024, env: { ...PS_SPAWN_ENV, ...o?.env } });
+  return { status: r.error ? null : r.status, stdout: r.stdout ?? "" };
+};
+
+/** How a caller reaches ps: the runner and the program (tests give fakes; `ps` null: there is none). */
+export type PsOpts = { run?: OsRun; ps?: string | null; os?: Os };
+const prog = (o: PsOpts | undefined) => (o?.ps === undefined ? psBin() : o.ps ?? undefined);
+/** Runs ps with `args`: its output, or why not. */
+function ps(args: string[], o: PsOpts | undefined, maxBuffer?: number): { out: string } | { why: string } {
+  const bin = prog(o);
+  if (!bin) return { why: "no ps in /bin or /usr/bin" };
+  let r: ReturnType<OsRun>;
+  try { r = (o?.run ?? psRun)(bin, args, maxBuffer ? { maxBuffer } : undefined); } catch (e) { return { why: `${bin} failed: ${(e as Error).message}` }; }
+  if (r.status !== 0) return { why: `${bin} ${r.status === null ? "did not finish" : `exited ${r.status}`}` };
+  return { out: r.stdout };
+}
+
+/** Every process now (pid -> parent, group, owner, lstart), or why it could not be read. */
+export function psTable(o?: PsOpts): { table: ProcTable } | { why: string } {
+  const r = ps(["-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], o);
+  if ("why" in r) return r;
+  const table = parsePsTable(r.out);
+  return table.size ? { table } : { why: "ps printed no process" };
+}
+/** Why ps cannot be used here, undefined when it can (the server's start-up check). */
+export function psProblem(o?: PsOpts): string | undefined {
+  const r = psTable(o);
+  return "why" in r ? r.why : undefined;
+}
+/** The start-up warning when ps cannot be used. */
+export const psWarning = (why: string) =>
+  `no usable ps (${why}): what a server leaves behind when it dies cannot be cleaned up at the next start (install procps)`;
+/** A reaper's line when it kept its pidfiles because the table could not be read. */
+export const reapKeptLine = (why: string, n: number) => `reap: ps unusable (${why}): ${n} pidfile(s) kept`;
+
+/** ps' environment output for the marker: Linux procps `e` (after the arguments), macOS `-E`. */
+const markedArgs = (os: Os | undefined) =>
+  os === "darwin" ? ["-A", "-E", "-ww", "-o", "pid=,uid=,command="] : ["-A", "-ww", "-o", "pid=,uid=,args=", "e"];
+/**
+ * The process tree of this computer as src/ssh/remote-tree.ts needs it (endTree, trackTree): the table from ps, the
+ * processes of this uid carrying `mark`=<nonce> (default RUN_MARK). No boot id: lstart is a date.
+ */
+export function hostTree(o: PsOpts & { mark?: string } = {}): TreeOs {
+  const os = o.os ?? hostOs();
+  return {
+    table: () => { const r = psTable(o); return "table" in r ? r.table : undefined; },
+    marked: (nonce) => {
+      const uid = process.getuid?.();
+      if (uid === undefined) return [];
+      const r = ps(markedArgs(os), o, 64 * 1024 * 1024);
+      return "out" in r ? parsePsMarked(r.out, nonce, uid, o.mark ?? RUN_MARK).filter((p) => p !== process.pid) : [];
+    },
+  };
+}
+/**
+ * Ends every process of this uid whose environment carries `mark`=<nonce> and what is below it (endTree: stopped first,
+ * then killed while still itself). looked false: the table could not be read.
+ */
+export function sweepMarked(nonce: string, o: PsOpts & { mark?: string; signal?: (pid: number, sig: NodeJS.Signals) => void; self?: number } = {}): { killed: number; looked: boolean } {
+  return endTree(hostTree(o), { nonce, signal: o.signal, self: o.self });
+}
+
+const MONTHS: Record<string, number> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };
+/** ps' lstart in the C locale and UTC ("Mon Dec  7 08:33:33 2026") as ms since the epoch; undefined: another shape. */
+export function parseLstart(s: string): number | undefined {
+  const m = /^[A-Z][a-z]{2}\s+([A-Z][a-z]{2})\s+(\d{1,2})\s+(\d{2}):(\d{2}):(\d{2})\s+(\d{4})$/.exec(s.trim());
+  const mon = m ? MONTHS[m[1]!] : undefined;
+  if (!m || mon === undefined) return undefined;
+  const t = Date.UTC(Number(m[6]), mon, Number(m[2]), Number(m[3]), Number(m[4]), Number(m[5]));
+  return Number.isFinite(t) ? t : undefined;
+}
+/** Whether a process started at `lstart` (ps') is the one whose pidfile was written at `mtimeMs`. */
+export function samePidfile(lstart: string, mtimeMs: number): boolean {
+  const t = parseLstart(lstart);
+  return t !== undefined && t >= mtimeMs - PIDFILE_BEFORE_MS && t <= mtimeMs + PIDFILE_AFTER_MS;
+}
+/** A pidfile's PID (its first token; "pid pgid ticks" of the older format reads the same) and mtime, or undefined. */
+export function readPidfile(file: string): { pid: number; mtimeMs: number } | undefined {
+  try {
+    const pid = Number(readFileSync(file, "utf8").trim().split(/\s+/)[0]);
+    if (!Number.isSafeInteger(pid) || pid <= 1) return undefined;
+    return { pid, mtimeMs: statSync(file).mtimeMs };
+  } catch { return undefined; }
+}
+/**
+ * The process a pidfile names, in `table`: "same" (alive, and its start fits the pidfile's mtime: row given), "other"
+ * (its PID is another process' now), "gone"; undefined: not a pidfile (unreadable, no PID).
+ */
+export function pidfileProc(file: string, table: ProcTable): { pid: number; state: "same"; row: ProcRow } | { pid: number; state: "other" | "gone" } | undefined {
+  const f = readPidfile(file);
+  if (!f) return undefined;
+  const row = table.get(f.pid);
+  if (!row) return { pid: f.pid, state: "gone" };
+  return samePidfile(row.start, f.mtimeMs) ? { pid: f.pid, state: "same", row } : { pid: f.pid, state: "other" };
+}
+
+/** errno of a signal 0, undefined when it went through. */
+const probe = (target: number): string | undefined => {
+  try { process.kill(target, 0); return undefined; } catch (e) { return (e as NodeJS.ErrnoException).code ?? "E"; }
+};
+/** Whether process group `pgid` has a process (a signal 0 to it reaches one; EPERM: one of another account). */
+export function groupAlive(pgid: number): boolean {
+  if (!(pgid > 1)) return false;
+  const e = probe(-pgid);
+  return e === undefined || e === "EPERM";
+}
+/**
+ * Whether a process other than `pgid` itself is in group `pgid` (a leader that ended: its group's signal is safe then):
+ * no process in the group: no; the leader's PID free: yes (the group has a member, and the id is not reused while it
+ * has one); else the table — not readable: no (nothing is killed on a guess).
+ */
+export function groupHasMembers(pgid: number, o?: PsOpts): boolean {
+  if (!groupAlive(pgid)) return false;
+  if (probe(pgid) === "ESRCH") return true;
+  const r = psTable(o);
+  if ("why" in r) return false;
+  for (const [pid, row] of r.table) if (row.pgid === pgid && pid !== pgid) return true;
+  return false;
+}
+
+/** A process' parent PID, 0 when it is gone or ps cannot tell. */
+export function parentPid(pid: number, o?: PsOpts): number {
+  if (!(pid > 0)) return 0;
+  const r = ps(["-o", "ppid=", "-p", String(pid)], o);
+  return "out" in r ? Number(r.out.trim()) || 0 : 0;
+}
+/** A process' command line as ps prints it (arguments joined by blanks), undefined when it is gone. */
+export function argsOf(pid: number, o?: PsOpts): string | undefined {
+  if (!(pid > 0)) return undefined;
+  const r = ps(["-ww", "-o", "args=", "-p", String(pid)], o);
+  return "out" in r && r.out.trim() ? r.out.trim() : undefined;
+}
+/** The resident memory (KiB) of a process and everything below it (`ps -A -o pid=,ppid=,rss=`), undefined: gone. */
+export function rssTreeKb(pid: number, o?: PsOpts): number | undefined {
+  const r = ps(["-A", "-o", "pid=,ppid=,rss="], o);
+  if ("why" in r) return undefined;
+  const rows = new Map<number, { ppid: number; rss: number }>();
+  for (const line of r.out.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/.exec(line);
+    if (m) rows.set(Number(m[1]), { ppid: Number(m[2]), rss: Number(m[3]) });
+  }
+  if (!rows.has(pid)) return undefined;
+  const kids = new Map<number, number[]>();
+  for (const [p, { ppid }] of rows) if (p !== ppid) { const k = kids.get(ppid); if (k) k.push(p); else kids.set(ppid, [p]); }
+  let kb = 0;
+  const seen = new Set<number>();
+  for (const stack = [pid]; stack.length;) {
+    const p = stack.pop()!;
+    if (seen.has(p)) continue;
+    seen.add(p);
+    kb += rows.get(p)?.rss ?? 0;
+    stack.push(...(kids.get(p) ?? []));
+  }
+  return kb;
+}
+/**
+ * The names of the environment this process was started with — what the exec gave it, before bun put a .env file's
+ * values in (Linux procps `e`, macOS `-E`: the process' first environment). undefined when ps shows none (no ps, or an
+ * environment hidden: no PATH= in it).
+ */
+export function startupEnvNames(o?: PsOpts & { pid?: number }): Set<string> | undefined {
+  const os = o?.os ?? hostOs();
+  const pid = String(o?.pid ?? process.pid);
+  const r = ps(os === "darwin" ? ["-E", "-ww", "-o", "command=", "-p", pid] : ["-ww", "-o", "args=", "e", "-p", pid], o, 16 * 1024 * 1024);
+  if ("why" in r) return undefined;
+  const names = new Set<string>();
+  for (const w of r.out.split(/\s+/)) { const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(w); if (m) names.add(m[1]!); }
+  return names.has("PATH") ? names : undefined;
+}

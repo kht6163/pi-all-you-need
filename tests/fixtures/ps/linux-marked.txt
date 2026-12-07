@@ -1,0 +1,3 @@
+2849051  1000 sleep 6103 PWD=/home/kht6163/project/pi-all-you-need/.wt/10.5a-platform PIAYN_RUN=0123456789abcdef0123456789abcdef SHLVL=0 PATH=/usr/bin:/bin _=/usr/bin/sleep
+2849053  1000 sleep 6101 PWD=/home/kht6163/project/pi-all-you-need/.wt/10.5a-platform PIAYN_RUN=0123456789abcdef0123456789abcdef SHLVL=0 PATH=/usr/bin:/bin _=/usr/bin/sleep
+2849055  1000 sleep 6102 PWD=/home/kht6163/project/pi-all-you-need/.wt/10.5a-platform PIAYN_RUN=0123456789abcdef0123456789abcdef SHLVL=0 PATH=/usr/bin:/bin _=/usr/bin/sleep

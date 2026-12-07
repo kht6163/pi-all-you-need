@@ -119,11 +119,12 @@ export function parsePsTable(out: string): ProcTable {
 /**
  * `ps -A -E -ww -o pid=,uid=,command=`: the PIDs of `uid` whose line has the entry PIAYN_MCP_RUN=<nonce> as a word of its
  * own (ps prints the environment it may read beside the arguments; an argument holding the random nonce is one of the
- * server's own processes too).
+ * server's own processes too). `mark`: another variable's name (Stage 10.5a: the local commands' PIAYN_RUN,
+ * src/platform/proc.ts — Linux procps `e` prints the same line).
  */
-export function parsePsMarked(out: string, nonce: string, uid: number): number[] {
-  if (!NONCE.test(nonce)) return [];
-  const entry = `${MARK}=${nonce}`;
+export function parsePsMarked(out: string, nonce: string, uid: number, mark: string = MARK): number[] {
+  if (!NONCE.test(nonce) || !/^[A-Z_][A-Z0-9_]*$/.test(mark)) return [];
+  const entry = `${mark}=${nonce}`;
   const pids: number[] = [];
   for (const line of out.split("\n")) {
     const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(line);

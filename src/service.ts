@@ -22,6 +22,7 @@ import { get as httpGet } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
 import { bindRefusal } from "./bind.ts";
 import { lockHolder } from "./lock.ts";
+import { parentPid } from "./platform/proc.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
 import { CTL_JOB_MS, CTL_QUERY_MS, type CtlResult, runJournalctl, runSystemctl, SERVICE_UNIT, serviceUnit, type ShowProp, showValues, type SystemctlCall, systemctlArgs } from "./service-ctl.ts";
@@ -410,8 +411,8 @@ export type ServiceIo = {
 const lstatMaybe = (f: string) => { try { return lstatSync(f); } catch { return undefined; } };
 const readMaybe = (f: string) => { try { return readFileSync(f, "utf8"); } catch { return undefined; } };
 const realMaybe = (f: string) => { try { return realpathSync(f); } catch { return f; } };
-/** A process's parent (/proc/<pid>/stat), or 0. */
-const parentOf = (pid: number) => { const s = readMaybe(`/proc/${pid}/stat`) ?? ""; return Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1]) || 0; };
+/** A process's parent (ps, Stage 10.5a), or 0. */
+const parentOf = (pid: number) => parentPid(pid);
 
 /** How long install waits for the server to answer (PIAYN_SERVICE_WAIT_MS: tests). */
 export const SERVICE_WAIT_MS = 30_000;
