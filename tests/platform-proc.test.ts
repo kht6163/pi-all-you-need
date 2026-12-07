@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { hostOs, psBin } from "../src/platform/index.ts";
 import {
   argsOf, groupAlive, groupHasMembers, hostTree, parentPid, parseLstart, pidfileProc, psProblem, psTable, psTableAsync,
-  psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, sweepMarked, type OsRun,
+  psTableMarked, psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, sweepMarked, type OsRun,
 } from "../src/platform/proc.ts";
 import { reapFiles } from "../src/reap.ts";
 import { parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
@@ -60,7 +60,9 @@ describe("the ps table and lstart", () => {
     expect(psProblem({ ps: null })).toBe("no ps in /bin or /usr/bin");
     expect(psProblem(fakePs(() => ok(fixture("linux-table.txt"))).o)).toBeUndefined();
     expect(reapKeptLine("/bin/ps exited 1", 3)).toBe("reap: ps unusable (/bin/ps exited 1): 3 pidfile(s) kept");
-    expect(psWarning("no ps in /bin or /usr/bin")).toContain("(install procps)");
+    expect(psWarning("no ps in /bin or /usr/bin", "linux")).toEndWith("at the next start (install procps)");
+    expect(psWarning("no ps in /bin or /usr/bin", "darwin")).toEndWith("at the next start (macOS' own /bin/ps is missing)");
+    for (const os of ["linux", "darwin"] as const) expect(psWarning("ps printed 1 line(s) it could not read (a partial table)", os)).toEndWith("at the next start");
     // a tree over no table looks at nothing: endTree's looked is false, so a reaper keeps its pidfile
     expect(sweepMarked(NONCE, { ps: null, signal: () => { throw new Error("no signal without a table"); } })).toEqual({ killed: 0, looked: false });
   });
@@ -174,6 +176,37 @@ describe("macOS ps, as the Mac printed it (tests/fixtures/ps/darwin-smoke.txt: t
     expect([...treeOf(t, new Map([[40410, S]]), undefined, self).keys()].sort()).toEqual([40410, 40417]);
     expect(treeOf(t, new Map([[40410, "Mon Dec  7 12:43:46 2026"]]), undefined, self).size).toBe(0); // another start: not that process
     expect([...treeOf(t, new Map([[40410, S]]), undefined, 40417).keys()]).toEqual([]); // never the caller or its ancestors
+  });
+});
+
+describe("macOS ps prints uid_t signed (tests/fixtures/ps/darwin-*uid-negative.txt: the Mac's own lines, nobody is -2)", () => {
+  // The Mac's launchd, appleeventsd (uid 55), distnoted as nobody (-2) and as uid 242, as its ps printed them: the -2
+  // line did not read, so every table was partial and no reap, lifeline or sweep ran on macOS (Stage 10.5d to 10.5x).
+  const plain = () => fixture("darwin-uid-negative.txt"), env = () => fixture("darwin-env-uid-negative.txt");
+  const D = "Wed Dec  2 23:16:04 2026";
+  const mine = (pid: number, rest = "") => `${String(pid).padStart(5)}     1 ${String(pid).padStart(5)} ${String(UID).padStart(5)} Mon Dec  7 12:43:45 2026    ${rest}\n`;
+  test("psTable and psTableAsync read the -2 line as a row; psTableMarked too, and finds this uid's marker beside it", async () => {
+    for (const out of [plain(), env()]) {
+      const r = psTable({ ...fakePs(() => ok(out)).o, os: "darwin" });
+      expect("table" in r && [...r.table.keys()]).toEqual([1, 859, 865, 868]);
+      expect("table" in r && r.table.get(865)).toEqual({ ppid: 1, pgid: 865, uid: -2, start: D });
+      const a = await psTableAsync({ runAsync: async () => ok(out), ps: "/bin/ps" });
+      expect("table" in a && a.table.get(865)?.uid).toBe(-2);
+    }
+    const f = fakePs(() => ok(env() + mine(40423, `/bin/sleep 6011 PIAYN_RUN=${NONCE} PATH=/usr/bin`) + mine(40424, "/bin/sleep 6012")));
+    const m = psTableMarked([{ mark: "PIAYN_RUN", nonce: NONCE }], { ...f.o, os: "darwin" });
+    expect("table" in m && [m.table.size, m.marked]).toEqual([6, [40423]]);
+    expect(f.calls).toEqual([["/bin/ps", "-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,uid=,lstart=,command="]]);
+  });
+  test("a line of another account whose lstart does not read is a row (its start as printed: never a pidfile's); one that could be ours is a partial table", () => {
+    const odd = plain() + "  870     1   870   205 -\n";
+    const r = psTable(fakePs(() => ok(odd)).o);
+    expect("table" in r && r.table.get(870)).toEqual({ ppid: 1, pgid: 870, uid: 205, start: "-" });
+    expect("table" in r && pidfileProc(join(dir, "none"), r.table)).toBeUndefined();
+    for (const bad of [`  870     1   870 ${UID} -\n`, "  870     1   870   205\n", "  870     1   870\n", "  870     1   870   -\n"]) {
+      expect(psTable(fakePs(() => ok(plain() + bad)).o)).toEqual({ why: "ps printed 1 line(s) it could not read (a partial table)" });
+      expect(psTableMarked([], fakePs(() => ok(env() + bad)).o)).toEqual({ why: "ps printed 1 line(s) it could not read (a partial table)" });
+    }
   });
 });
 

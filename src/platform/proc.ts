@@ -21,7 +21,7 @@
 import { execFile, spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import type { OsRun } from "../ssh/remote-os.ts";
-import { endTree, parsePsMarked, parsePsTable, PS_ENV, type ProcRow, type ProcTable, type TreeOs } from "../ssh/remote-tree.ts";
+import { endTree, parsePsMarked, PS_ENV, type ProcRow, type ProcTable, type TreeOs } from "../ssh/remote-tree.ts";
 import { hostOs, psBin, type Os } from "./index.ts";
 
 export type { OsRun, ProcRow, ProcTable, TreeOs };
@@ -53,20 +53,49 @@ function ps(args: string[], o: PsOpts | undefined, maxBuffer?: number): { out: s
   return { out: r.stdout };
 }
 
+/** A line of `pid=,ppid=,pgid=,uid=,lstart=[,command=]`: lstart is the fixed 24 characters of the C locale's %c. The uid
+ * may be negative: macOS ps prints uid_t signed (nobody, 4294967294, is -2 — the Mac's /usr/sbin/distnoted agent). */
+const ROW_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})(?:\s(.*))?$/;
+/** A line whose first four columns read and something follows them (its lstart in another shape). */
+const ROW_HEAD = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(-?\d+)\s+\S/;
 /**
- * ps' table, only when it is whole (Stage 10.5d c2; pi-pocket's "an inconclusive lookup does not finish a watch"): no
- * process, a line that does not read (cut short), or the process that ran ps missing (`ps -A` always lists it: a table
- * without it was cut) is why, never a table — a reaper that read a partial one would take a living group for gone and
- * drop its pidfile. The caller: `caller`, else this process with the real ps (a fake `run`'s table is taken as given).
+ * ps' table from `out`, only when it is whole (Stage 10.5d c2; pi-pocket's "an inconclusive lookup does not finish a
+ * watch"): no process, a line that does not read (cut short) that could be one of this account's processes, or the
+ * process that ran ps missing (`ps -A` always lists it: a table without it was cut) is why, never a table — a reaper
+ * that read a partial one would take a living group for gone and drop its pidfile. The caller: `caller`, else this
+ * process with the real ps (a fake `run`'s table is taken as given). `rest`: each row's text after lstart (the
+ * environment table's command and environment).
+ * (Stage 10.5aa) A line whose pid, ppid, pgid and uid read, of another account (`uid`, this process' own, not it), with
+ * more after the uid, is a row whatever its lstart (kept as printed, so it is never the start a pidfile or a .seen
+ * names): this process can signal none of that account's processes, and the PID is that process' — not one of ours,
+ * gone or alive. Only a line that could be ours (its uid ours, or not read) makes the table partial. (One such line of
+ * the Mac's, a uid printed -2, turned every table partial: no reap, no lifeline, no sweep on macOS from 10.5d to 10.5x.)
  */
-function wholeTable(out: string, o: { caller?: number; run?: unknown; runAsync?: unknown } | undefined): { table: ProcTable } | { why: string } {
-  const table = parsePsTable(out);
+function readTable(out: string, o: { caller?: number; run?: unknown; runAsync?: unknown } | undefined, uid = process.getuid?.()): { table: ProcTable; rest: Map<number, string> } | { why: string } {
+  const table: ProcTable = new Map(), rest = new Map<number, string>();
+  let bad = 0;
+  for (const line of out.split("\n")) {
+    if (!line.trim()) continue;
+    const m = ROW_LINE.exec(line);
+    if (m) {
+      const pid = Number(m[1]);
+      table.set(pid, { ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), start: m[5]! });
+      if (m[6] !== undefined) rest.set(pid, m[6]);
+      continue;
+    }
+    const h = ROW_HEAD.exec(line);
+    if (h && uid !== undefined && Number(h[4]) !== uid) table.set(Number(h[1]), { ppid: Number(h[2]), pgid: Number(h[3]), uid: Number(h[4]), start: line.slice(h[0].length - 1).trim() });
+    else bad++;
+  }
   if (!table.size) return { why: "ps printed no process" };
-  const lines = out.split("\n").filter((l) => l.trim()).length;
-  if (lines !== table.size) return { why: `ps printed ${lines - table.size} line(s) it could not read (a partial table)` };
+  if (bad) return { why: `ps printed ${bad} line(s) it could not read (a partial table)` };
   const caller = o?.caller ?? (o?.run || o?.runAsync ? undefined : process.pid);
   if (caller !== undefined && !table.has(caller)) return { why: `ps printed a partial table (pid ${caller}, which ran it, is not in it)` };
-  return { table };
+  return { table, rest };
+}
+function wholeTable(out: string, o: { caller?: number; run?: unknown; runAsync?: unknown } | undefined): { table: ProcTable } | { why: string } {
+  const r = readTable(out, o);
+  return "why" in r ? r : { table: r.table };
 }
 /** Every process now (pid -> parent, group, owner, lstart), or why it could not be read. */
 export function psTable(o?: PsOpts): { table: ProcTable } | { why: string } {
@@ -79,9 +108,14 @@ export function psProblem(o?: PsOpts): string | undefined {
   const r = psTable(o);
   return "why" in r ? r.why : undefined;
 }
-/** The start-up warning when ps cannot be used. */
-export const psWarning = (why: string) =>
-  `no usable ps (${why}): what a server leaves behind when it dies cannot be cleaned up at the next start (install procps)`;
+/**
+ * The start-up warning when ps cannot be used. The way out only when there is no ps: Linux' is in procps; macOS' is
+ * part of the system (/bin/ps) — a table it printed that did not read is this code's to fix, not the user's.
+ */
+export const psWarning = (why: string, os: Os | undefined = hostOs()) => {
+  const hint = !why.startsWith("no ps") ? "" : os === "darwin" ? " (macOS' own /bin/ps is missing)" : " (install procps)";
+  return `no usable ps (${why}): what a server leaves behind when it dies cannot be cleaned up at the next start${hint}`;
+};
 /** A reaper's line when it kept its pidfiles because the table could not be read. */
 export const reapKeptLine = (why: string, n: number) => `reap: ps unusable (${why}): ${n} pidfile(s) kept`;
 
@@ -107,35 +141,25 @@ export function hostTree(o: PsOpts & { mark?: string } = {}): TreeOs {
 /** ps' table with each process' environment after its arguments: Linux procps `e`, macOS `-E`. */
 const bothArgs = (os: Os | undefined) =>
   os === "darwin" ? ["-A", "-E", "-ww", "-o", "pid=,ppid=,pgid=,uid=,lstart=,command="] : ["-A", "-ww", "-o", "pid=,ppid=,pgid=,uid=,lstart=,args=", "e"];
-const BOTH_LINE = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+([A-Z][a-z]{2} [A-Z][a-z]{2} [ \d]\d \d{2}:\d{2}:\d{2} \d{4})(?:\s(.*))?$/;
 /**
  * (Stage 10.5u) psTable and hostTree's marked() for every one of `marks` from ONE ps — the environment table with the
  * table's columns (a reap's look took the two one after the other: 4 ps of 25-35 ms idle, 150-350 ms under load, before
- * a server's lifeline killed anything). The table is the same as psTable's (lstart is the fixed 24 characters of the C
- * locale's %c: a line that does not read so makes it a partial table, `{ why }`); marked: this uid's PIDs whose
- * environment has one of the marks as a word of its own (parsePsMarked's rule), never this process.
+ * a server's lifeline killed anything). The table is psTable's (readTable: a line that could be this account's and does
+ * not read makes it partial, `{ why }`); marked: this uid's PIDs whose environment has one of the marks as a word of its
+ * own (parsePsMarked's rule), never this process.
  */
 export function psTableMarked(marks: readonly { mark: string; nonce: string }[], o?: PsOpts): { table: ProcTable; marked: number[] } | { why: string } {
   const r = ps(bothArgs(o?.os ?? hostOs()), o, 64 * 1024 * 1024);
   if ("why" in r) return r;
   const uid = process.getuid?.();
   const entries = new Set(marks.filter((m) => /^[0-9a-f]{32}$/.test(m.nonce) && /^[A-Z_][A-Z0-9_]*$/.test(m.mark)).map((m) => `${m.mark}=${m.nonce}`));
-  const table: ProcTable = new Map(), marked: number[] = [];
-  let lines = 0;
-  for (const line of r.out.split("\n")) {
-    if (!line.trim()) continue;
-    lines++;
-    const m = BOTH_LINE.exec(line);
-    if (!m) continue;
-    const pid = Number(m[1]), row: ProcRow = { ppid: Number(m[2]), pgid: Number(m[3]), uid: Number(m[4]), start: m[5]! };
-    table.set(pid, row);
-    if (uid !== undefined && row.uid === uid && pid !== process.pid && entries.size && (m[6] ?? "").split(/\s+/).some((w) => entries.has(w))) marked.push(pid);
+  const t = readTable(r.out, o, uid);
+  if ("why" in t) return t;
+  const marked: number[] = [];
+  if (uid !== undefined && entries.size) {
+    for (const [pid, text] of t.rest) if (pid !== process.pid && t.table.get(pid)?.uid === uid && text.split(/\s+/).some((w) => entries.has(w))) marked.push(pid);
   }
-  if (!table.size) return { why: "ps printed no process" };
-  if (lines !== table.size) return { why: `ps printed ${lines - table.size} line(s) it could not read (a partial table)` };
-  const caller = o?.caller ?? (o?.run ? undefined : process.pid);
-  if (caller !== undefined && !table.has(caller)) return { why: `ps printed a partial table (pid ${caller}, which ran it, is not in it)` };
-  return { table, marked };
+  return { table: t.table, marked };
 }
 
 /**
