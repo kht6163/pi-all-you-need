@@ -4,7 +4,8 @@
 // one stub server (an empty session, after a message and a bash call: the parts add up to the state's meter; 404, 405).
 // Run: bun test tests/context-usage.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { BUILTIN_TOOLS, callLabel, contextBreakdown, LABEL_MAX, LARGEST_MAX, RESULT_TOOLS_MAX, type ContextBreakdown } from "../src/context-usage.ts";
+import { estimateTextAndImageContentTokens, estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { BUILTIN_TOOLS, callLabel, CHARS_PER_TOKEN, contextBreakdown, IMAGE_CHARS, LABEL_MAX, LARGEST_MAX, RESULT_TOOLS_MAX, type ContextBreakdown } from "../src/context-usage.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
@@ -27,6 +28,17 @@ function view(entries: [number, any[]][], head = false) {
 const METER = { context: 0, contextWindow: 200_000, compactAt: 183_616, compactBackgroundAt: 150_848 };
 /** Every part the panel draws, added up. */
 const parts = (b: ContextBreakdown) => b.system.tokens + b.tools.tokens + b.summary.tokens + b.messages.tokens + b.toolResults.tokens + b.images.tokens;
+
+// (Stage 10.4e, D497) pi-ai does not export its estimate's constants (utils/estimate.js CHARS_PER_TOKEN,
+// ESTIMATED_IMAGE_CHARS): piayn keeps its own and this fails when a pi-ai upgrade changes them
+test("the panel's estimate constants are pi-ai's: characters per token, an image's characters", () => {
+  for (const n of [1, 7, 35, 36, 3500, 12_345]) expect(estimateTextTokens("x".repeat(n))).toBe(Math.ceil(n / CHARS_PER_TOKEN));
+  const img = { type: "image", data: "", mimeType: "image/png" } as const;
+  for (const k of [1, 2, 7]) expect(estimateTextAndImageContentTokens(Array.from({ length: k }, () => img) as any)).toBe(Math.ceil((k * IMAGE_CHARS) / CHARS_PER_TOKEN));
+  // (7 images: 33,600 / 3.5 = 9,600 exactly, so an image of 4,799 or 4,801 characters would not match; text adds as characters)
+  expect(estimateTextAndImageContentTokens([img, { type: "text", text: "abc" }] as any)).toBe(Math.ceil((IMAGE_CHARS + 3) / CHARS_PER_TOKEN));
+  expect([CHARS_PER_TOKEN, IMAGE_CHARS]).toEqual([3.5, 4800]);
+});
 
 describe("contextBreakdown", () => {
   const v = view([

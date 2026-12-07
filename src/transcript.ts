@@ -571,8 +571,9 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   const win = ref && opts.contextWindow ? Math.floor(n0(opts.contextWindow(ref.provider, ref.modelId))) : 0;
   // pi-durable's thresholds (generation.js): blocking compaction above window - reserveTokens, background compaction
   // from backgroundTokens below that; the policy of this model (Stage 3.9x: openAgent's settings.compaction, the same
-  // reader, with its modelOverrides entry)
-  const P = compactionPolicyFor(opts.compaction?.(), ref);
+  // reader, with its modelOverrides entry; Stage 10.4e, D493: and the conversation's own pi.agent compaction layer, as
+  // pi-durable's compactionPolicy reads it)
+  const P = compactionPolicyFor(opts.compaction?.(), ref, value?.docs?.["pi.agent"]?.compaction);
   const compactAt = P.enabled && win > P.reserveTokens ? win - P.reserveTokens : 0;
   const compactBackgroundAt = compactAt && P.backgroundTokens > 0 && compactAt > P.backgroundTokens ? compactAt - P.backgroundTokens : 0;
   return {

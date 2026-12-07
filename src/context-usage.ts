@@ -23,8 +23,11 @@ import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript"
 import { calculateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { maskClip } from "./mask.ts";
 
-/** pi-ai's estimate (utils/estimate.ts CHARS_PER_TOKEN, ESTIMATED_IMAGE_CHARS). */
-const CHARS_PER_TOKEN = 3.5, IMAGE_CHARS = 4800;
+/**
+ * pi-ai's estimate (utils/estimate.ts CHARS_PER_TOKEN, ESTIMATED_IMAGE_CHARS), which pi-ai does not export: kept here,
+ * and tests/context-usage.test.ts fails when pi-ai's estimate functions stop matching them (Stage 10.4e, D497).
+ */
+export const CHARS_PER_TOKEN = 3.5, IMAGE_CHARS = 4800;
 /** The tools of pi-durable's CodingTools (read, write, edit, bash): the "built-in" group. */
 export const BUILTIN_TOOLS: ReadonlySet<string> = new Set(["read", "write", "edit", "bash"]);
 /** How many of the biggest tool outputs `largest` lists, and the longest label. */

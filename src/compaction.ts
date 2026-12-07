@@ -91,11 +91,26 @@ export function compactionReader(file: string, log: (line: string) => void): () 
   };
 }
 
-/** The policy for `ref` (pi-durable's compactionPolicy): its modelOverrides entry over the general fields, over the defaults. */
-export function compactionPolicyFor(settings: CompactionSettings | undefined, ref: { provider: string; modelId: string } | undefined): CompactionPolicy {
+/**
+ * The policy for `ref` in a conversation, field by field as pi-durable's compactionPolicy (harness/compaction.js; not
+ * exported) picks it: the conversation's modelOverrides entry, the settings' entry, the conversation's own fields
+ * (`conversation`: its pi.agent compaction), the settings' general fields, pi-durable's defaults. The conversation's own
+ * `enabled: false` beats the settings' model entry (its own model entry still beats it). (Stage 10.4e, D493: before,
+ * the conversation's layer was left out; piayn writes only a brief keepRecentTokens there, D335, which no threshold reads.)
+ */
+export function compactionPolicyFor(settings: CompactionSettings | undefined, ref: { provider: string; modelId: string } | undefined, conversation?: CompactionSettings): CompactionPolicy {
   const { modelOverrides, ...general } = settings ?? {};
-  const own = ref ? modelOverrides?.[`${ref.provider}/${ref.modelId}`] : undefined;
-  return { ...DEFAULT_COMPACTION_POLICY, ...general, ...own };
+  const key = ref ? `${ref.provider}/${ref.modelId}` : undefined;
+  const conversationModel = key === undefined ? undefined : conversation?.modelOverrides?.[key];
+  const layers: (Partial<CompactionPolicy> | undefined)[] = [conversationModel, key === undefined ? undefined : modelOverrides?.[key], conversation];
+  const field = <K extends keyof CompactionPolicy>(k: K): CompactionPolicy[K] =>
+    (layers.find((l) => l?.[k] !== undefined)?.[k] ?? (general as Partial<CompactionPolicy>)[k] ?? DEFAULT_COMPACTION_POLICY[k]) as CompactionPolicy[K];
+  return {
+    enabled: conversationModel?.enabled ?? (conversation?.enabled === false ? false : field("enabled")),
+    reserveTokens: field("reserveTokens"),
+    keepRecentTokens: field("keepRecentTokens"),
+    backgroundTokens: field("backgroundTokens"),
+  };
 }
 
 /** What summaryReserve reads of a model (pi-ai's Model). */

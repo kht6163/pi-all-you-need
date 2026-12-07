@@ -208,14 +208,15 @@ export function createPipCompaction(deps: PipCompactionDeps) {
     const countKey = `${taskId}:${String(compaction.firstKept)}`;
     let made = await api.memo(memoName, ctx) as Made | undefined;
     if (made === undefined) {
-      const ref = (await api.snapshot(AgentDoc, id, ctx).catch(() => undefined))?.model;
+      const agentDoc = await api.snapshot(AgentDoc, id, ctx).catch(() => undefined);
+      const ref = agentDoc?.model;
       let model: any;
       try { model = ref ? api.models.getModel(ref.provider, ref.modelId) : undefined; } catch { model = undefined; }
       if (!ref || !model) throw new Error("PiP has no model to write its summary with.");
       // the conversation's identity with the provider, as pi-durable sends with its own summaries; only read
       const sessionId = (await api.snapshot(ProviderDoc, id, ctx).catch(() => undefined))?.sessionId;
       const at = deps.now();
-      const maxTokens = Math.min(SUMMARY_TOKENS, Math.max(1024, Math.floor(0.8 * compactionPolicyFor(deps.compaction?.(), ref).reserveTokens)), Number(model.maxTokens) > 0 ? Number(model.maxTokens) : SUMMARY_TOKENS);
+      const maxTokens = Math.min(SUMMARY_TOKENS, Math.max(1024, Math.floor(0.8 * compactionPolicyFor(deps.compaction?.(), ref, agentDoc?.compaction).reserveTokens)), Number(model.maxTokens) > 0 ? Number(model.maxTokens) : SUMMARY_TOKENS);
       let message: any;
       try {
         message = await api.models.completeSimple(model, {

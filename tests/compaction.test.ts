@@ -84,6 +84,26 @@ describe("compactionReader", () => {
     expect(usageSummary(value, { contextWindow, compaction })).toMatchObject({ contextWindow: 1_000_000, compactAt: 600_000, compactBackgroundAt: 500_000 });
     expect(usageSummary(value, { contextWindow, compaction: () => ({ enabled: false }) })).toMatchObject({ compactAt: 0, compactBackgroundAt: 0 });
   });
+
+  // (Stage 10.4e, D493) pi-durable's compactionPolicy has a conversation layer (the conversation's pi.agent.compaction):
+  // its modelOverrides entry, the harness's entry, its own fields, then the harness-wide ones; its own enabled:false wins
+  test("the conversation's layer, in pi-durable's order: conversation model > settings model > conversation > settings", () => {
+    const ref = { provider: "a", modelId: "big" };
+    const settings = { reserveTokens: 30_000, keepRecentTokens: 1000, modelOverrides: { "a/big": { reserveTokens: 350_000, enabled: true } } };
+    expect(compactionPolicyFor(settings, ref, { enabled: false })).toMatchObject({ enabled: false, reserveTokens: 350_000 });
+    expect(compactionPolicyFor(settings, ref, { modelOverrides: { "a/big": { reserveTokens: 20_000 } } })).toMatchObject({ reserveTokens: 20_000 });
+    expect(compactionPolicyFor(settings, ref, { reserveTokens: 20_000, keepRecentTokens: 5000 })).toEqual({ ...D, enabled: true, reserveTokens: 350_000, keepRecentTokens: 5000 });
+    expect(compactionPolicyFor(settings, { provider: "a", modelId: "small" }, { reserveTokens: 20_000 })).toMatchObject({ reserveTokens: 20_000, keepRecentTokens: 1000 });
+    expect(compactionPolicyFor(settings, ref, { enabled: false, modelOverrides: { "a/big": { enabled: true } } }).enabled).toBe(true);
+    expect(compactionPolicyFor(undefined, undefined, { reserveTokens: 20_000 })).toEqual({ ...D, reserveTokens: 20_000 });
+  });
+  test("the meter reads the conversation's layer: its enabled:false shows no threshold; its reserve moves compactAt", () => {
+    const contextWindow = () => 1_000_000;
+    const of = (compaction: any) => ({ docs: { "pi.agent": { model: { provider: "a", modelId: "big" }, compaction } } });
+    expect(usageSummary(of({ enabled: false }), { contextWindow })).toMatchObject({ compactAt: 0, compactBackgroundAt: 0 });
+    expect(usageSummary(of({ reserveTokens: 20_000 }), { contextWindow })).toMatchObject({ compactAt: 980_000 });
+    expect(usageSummary(of({ keepRecentTokens: 5 }), { contextWindow })).toMatchObject({ compactAt: 1_000_000 - D.reserveTokens }); // (D335's brief keepRecentTokens: compactAt as it was)
+  });
 });
 
 // (Stage 4.9b, D247; after pi-pocket (MIT) 0.28.1 #307 a58fde47) pi-durable writes a summary in at most 0.8 x
