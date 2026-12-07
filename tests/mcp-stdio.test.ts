@@ -44,8 +44,8 @@ afterAll(async () => {
 });
 /** A process' command line and environment as ps prints them (Linux procps `e`). */
 const psEnv = (pid: number) => Bun.spawnSync(["/bin/ps", "-ww", "-o", "args=", "e", "-p", String(pid)]).stdout.toString();
-/** Alive: /proc/<pid> exists and is not a zombie. */
-const alive = (pid: number) => { try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2, s.lastIndexOf(")") + 3) !== "Z"; } catch { return false; } };
+/** Alive: ps knows it and it is not a zombie (Stage 10.5f: ps, not /proc). */
+const alive = (pid: number) => { const st = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim(); return st !== "" && !st.startsWith("Z"); };
 const code = async (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof McpRefused ? e.code : `throw ${String(e?.message ?? e)}`));
 const text = (r: any) => String(r?.content?.[0]?.text ?? "");
 const marker = (name: string) => join(markers, `${name}.json`);
@@ -350,7 +350,7 @@ describe("the host stdio transport through the manager", () => {
     const mk = readMarker("env");
     const cwd = join(r.mp.cwds, s.id);
     expect([mk.cwd, mk.pgid === mk.pid, statSync(cwd).mode & 0o777]).toEqual([cwd, true, 0o700]);
-    expect(readFileSync(join(r.mp.pgids, `mcp-${mk.pid}`), "utf8").split(" ").slice(0, 2)).toEqual([String(mk.pid), String(mk.pid)]);
+    expect(readFileSync(join(r.mp.pgids, `mcp-${mk.pid}`), "utf8")).toBe(`${mk.pid} ${mk.pid}\n`); // (Stage 10.5f: trackPid's)
     const runs = readdirSync(r.mp.runs);
     expect(runs.length).toBe(1);
     expect(JSON.parse(readFileSync(join(r.mp.runs, runs[0]!), "utf8"))).toMatchObject({ id: s.id, pid: mk.pid });
@@ -416,40 +416,13 @@ describe("the host stdio transport through the manager", () => {
     expect([existsSync(join(r.mp.pgids, `mcp-${leader}`)), readdirSync(r.mp.runs)]).toEqual([false, []]);
   }, starts(1));
 
-  test("pdeathsig: when the process that started a server dies (SIGKILL, no cleanup), the server goes too", async () => {
-    const mpRoot = join(tmp, "pdeath");
-    const script = `
-      const { HostStdioTransport } = await import(${JSON.stringify(join(ROOT, "src", "mcp", "stdio.ts"))});
-      const { mcpPaths } = await import(${JSON.stringify(join(ROOT, "src", "mcp", "host.ts"))});
-      const mp = mcpPaths({ root: ${JSON.stringify(mpRoot)}, run: ${JSON.stringify(join(mpRoot, "run"))}, logs: ${JSON.stringify(join(mpRoot, "logs"))} });
-      const host = { env: {}, mp, setpriv: "/usr/bin/setpriv", messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited() {}, grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} };
-      const t = new HostStdioTransport({ id: "mpdeathsig1", argv: [${JSON.stringify(MCP_TEST_BUN)}, ${JSON.stringify(FAKE_MCP)}, "--ignore-sigterm"], cwd: "/", env: { PATH: "/usr/bin:/bin" }, nonce: ${JSON.stringify(newNonce())} }, host);
-      await t.start();
-      console.log(t.processId);
-      await Bun.sleep(600000);
-    `;
-    if (!existsSync("/usr/bin/setpriv")) return;
-    const parent = Bun.spawn([MCP_TEST_BUN, "-e", script], { stdout: "pipe", stderr: "ignore", env: { PATH: "/usr/bin:/bin" } });
-    strays.push(parent.pid);
-    const reader = (parent.stdout as ReadableStream<Uint8Array>).getReader();
-    let out = "";
-    while (!out.includes("\n")) { const { value, done } = await reader.read(); if (done) break; out += new TextDecoder().decode(value); }
-    const leader = Number(out.trim());
-    strays.push(leader);
-    expect(alive(leader)).toBe(true);
-    // (Stage 4.7v) setpriv sets the death signal and then execs the server: start() returns at the spawn, so the parent
-    // killed before setpriv got that far (under load, once in 12 runs) left a server with none, alive for good. Its
-    // exec (the command line is the server's) comes after the prctl.
-    await waitFor(() => { try { return readFileSync(`/proc/${leader}/cmdline`, "utf8").includes(FAKE_MCP); } catch { return false; } }, 10_000, "setpriv's exec of the server");
-    process.kill(parent.pid, "SIGKILL");
-    await waitFor(() => !alive(leader));
-  }, starts(3));
+  // (Stage 10.5f, D518: the parent-death test is tests/mcp-macos.test.ts's — the lifeline ends a server whose process died)
 
   test("(4.7v) exitedWithin waits only for a process that is ending, and the host is told of the exit before it answers; a send then is mcp_exited", async () => {
     const mpRoot = join(tmp, "ended");
     const mp = mcpPaths({ root: mpRoot, run: join(mpRoot, "run"), logs: join(mpRoot, "logs") });
     const exits: unknown[] = [];
-    const host = { env: {}, mp, setpriv: "", messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited: (e: unknown) => exits.push(e), grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
+    const host = { env: {}, mp, messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited: (e: unknown) => exits.push(e), grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
     const mk = (flags: string[]) => new HostStdioTransport({ id: "mended0001", argv: [MCP_TEST_BUN, FAKE_MCP, ...flags], cwd: "/", env: { PATH: "/usr/bin:/bin" }, nonce: newNonce() }, host);
     const live = mk([]);
     await live.start();
@@ -465,10 +438,10 @@ describe("the host stdio transport through the manager", () => {
     await t.close();
   }, starts(2));
 
-  test("(Stage 10.5j) a start asks ps nothing (a synchronous ps stalled the event loop 20-50 ms): the pgid file and the run record hold the clock's start, killGroup matches the process by it, the boot reap by the pgid file (its older forms too)", async () => {
+  test("(Stage 10.5j, 10.5f) a start asks ps nothing (a synchronous ps stalled the event loop 20-50 ms): the pidfile is trackPid's, the run record holds the clock's start, killGroup matches the process by it, the boot reap by the pidfile (its older forms too)", async () => {
     const mpRoot = join(tmp, "nops");
     const mp = mcpPaths({ root: mpRoot, run: join(mpRoot, "run"), logs: join(mpRoot, "logs") });
-    const host = { env: {}, mp, setpriv: "", messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited() {}, grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
+    const host = { env: {}, mp, messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited() {}, grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
     const nonce = newNonce();
     const t = new HostStdioTransport({ id: "mnops00001", argv: [MCP_TEST_BUN, FAKE_MCP], cwd: "/", env: { PATH: "/usr/bin:/bin" }, nonce }, host);
     const ps = spyOn(platformProc, "psRun");
@@ -478,9 +451,10 @@ describe("the host stdio transport through the manager", () => {
     strays.push(pid);
     expect(asked).toBe(0);
     const file = join(mp.pgids, `mcp-${pid}`);
-    const [p, g, start] = readFileSync(file, "utf8").trim().split(" ");
+    expect(readFileSync(file, "utf8")).toBe(`${pid} ${pid}\n`); // (Stage 10.5f: src/reap.ts trackPid's)
     const run = JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8"));
-    expect([Number(p), Number(g), /^\d+$/.test(start!), run.pid, run.start]).toEqual([pid, pid, true, pid, start]);
+    const start: string = run.start;
+    expect([run.pid, /^\d+$/.test(start)]).toEqual([pid, true]);
     expect(killGroup(pid, start!, "SIGCONT")).toBe(true); // ps' lstart within the window around the clock's second
     expect(killGroup(pid, String(Number(start) - 60), "SIGCONT")).toBe(false); // another start: not this process
     // the boot reap names the process by the file's mtime, whatever its start says (an older version's /proc ticks)

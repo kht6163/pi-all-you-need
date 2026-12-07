@@ -9,9 +9,9 @@
  *
  * - The job (the manager's install(), one at a time server-wide) runs only while the server's current launch hash is
  *   approved and its state is needs_install; the gate and the guards are checked again right before every spawn. It
- *   runs the host tools with 3.7c's machinery (runHost: the run record before the spawn, `setpriv --pdeathsig KILL`,
- *   its own process group, the pgid file, the nonce sweep after it), an environment built from nothing (toolEnv:
- *   mcpEnv's allowlist, PATH and fixed values — never the server's env entries, passEnv or secrets), 10 minutes, the
+ *   runs the host tools with 3.7c's machinery (runHost: the run record before the spawn, its own process group, the
+ *   pidfile at the spawn (src/reap.ts trackPid; Stage 10.5f, D518: no parent-death wrapper, the lifeline ends it), the
+ *   nonce sweep after it), an environment built from nothing (toolEnv: mcpEnv's allowlist, PATH and fixed values — never the server's env entries, passEnv or secrets), 10 minutes, the
  *   output masked line by line (1 MiB to the log). npm: `[node, npm-cli] install --save-exact --ignore-scripts ...` in
  *   a new folder mcp/pkgs/<id>/<version>-<8 hex>/ with its own package.json (--ignore-scripts and
  *   NPM_CONFIG_IGNORE_SCRIPTS unless allowInstallScripts); pypi: `uv tool install <pkg>==<ver>` with UV_TOOL_DIR /
@@ -44,10 +44,10 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, forcedCut, maskClip } from "../mask.ts";
-import { spawnStart } from "../reap.ts";
+import { spawnStart, trackPid } from "../reap.ts";
 import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, isApproved, NPM_EXACT, npmSpecOf, packagePinned, PEP440_EXACT, pypiSpecOf, refuse, sha256hex, McpRefused } from "./config.ts";
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
-import { killGroup, newNonce, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
+import { killGroup, newNonce, removeRun, sweepByNonce, writeRun } from "./procs.ts";
 import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
 import { readAllCapped } from "../stream-read.ts";
 import { containerName, containerNameRe } from "../docker-names.ts";
@@ -290,7 +290,7 @@ export function packageLaunch(s: McpServer, mp: McpPaths, project: string | null
   };
 }
 
-// ---- host runs (3.7c's machinery: run record, setpriv, own group, pgid file, nonce sweep)
+// ---- host runs (3.7c's machinery: run record, own group, pidfile, nonce sweep)
 
 /**
  * The environment of an install step or a docker call: mcpEnv's allowlist, PATH and fixed values (managed npmrc and
@@ -314,7 +314,7 @@ export function dockerOnly(docker: string): McpServer {
 
 export type RunOptions = {
   argv: string[]; cwd: string; env: Record<string, string>; nonce: string; mp: McpPaths; id: string;
-  setpriv: string | null; timeoutMs: number;
+  timeoutMs: number;
   /** One masked output line (stdout and stderr). */
   line?: (text: string) => void;
   /** Keep stdout as it came, up to this many bytes (a freeze, an inspect). */
@@ -330,8 +330,8 @@ export type RunResult = { code: number | null; signal: string | null; stdout: st
 const outLine = (raw: string, cut?: "start" | "end" | "both", lines?: "start" | "end" | "both") => maskClip(raw, 2000 + OUT_MORE.length, { more: OUT_MORE, ...(cut ? { cut } : {}), ...(lines ? { lines } : {}) });
 const OUT_MORE = " [...]";
 /**
- * Runs one host program as 3.7c runs a server (§3.2): the run record before the spawn, `setpriv --pdeathsig KILL --`
- * when there is one, detached (its own group), the pgid file; on the time limit or the signal SIGTERM then SIGKILL to
+ * Runs one host program as 3.7c runs a server (§3.2): the run record before the spawn, detached (its own group), the
+ * pidfile at once (trackPid: the lifeline ends it when the server dies, Stage 10.5f, D518); on the time limit or the signal SIGTERM then SIGKILL to
  * the group (its leader checked by start time); after it ends the group and the nonce's processes are killed and the
  * files removed. stdin is closed. A missing program is mcp_runtime_missing {runtime}.
  */
@@ -339,19 +339,19 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   if (!executable(o.argv[0])) throw refuse("mcp_runtime_missing", `${o.runtime} is not there`, { runtime: o.runtime });
   ensureMcpDirs(o.mp);
   writeRun(o.mp, o.nonce, { id: o.id, createdAt: Date.now() });
-  const argv = o.setpriv ? [o.setpriv, "--pdeathsig", "KILL", "--", ...o.argv] : o.argv;
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn(argv, { cwd: o.cwd, env: o.env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    proc = Bun.spawn(o.argv, { cwd: o.cwd, env: o.env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   } catch (e: any) {
     removeRun(o.mp, o.nonce);
     if (e?.code === "ENOENT") throw refuse("mcp_runtime_missing", `${o.runtime} is not there`, { runtime: o.runtime });
     throw refuse("mcp_install_failed", `${o.runtime} could not start: ${errLine(e)}`);
   }
   const pid = proc.pid;
+  let untrack = () => {};
+  try { untrack = trackPid(o.mp.pgids, "mcp", pid); } catch {}
   // (Stage 10.5j) the start from the clock, not a synchronous ps right after the spawn (src/mcp/stdio.ts start)
   const start = spawnStart();
-  try { writePgid(o.mp, pid, pid, start); } catch {}
   try { writeRun(o.mp, o.nonce, { id: o.id, createdAt: Date.now(), pid, start }); } catch {}
   let stdout = "", kept = 0, timedOut = false, aborted = false;
   const lines = async (stream: ReadableStream<Uint8Array>, keep: boolean) => {
@@ -390,7 +390,7 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
     if (start) killGroup(pid, start, "SIGKILL", proc); // what the leader left in its group (no ps: Stage 10.5e)
     await sweepByNonce([o.nonce]); // and what left the group (setsid)
     await Promise.race([readers, Bun.sleep(2000)]);
-    removePgid(o.mp, pid);
+    untrack();
     removeRun(o.mp, o.nonce);
   }
   return { code: proc.exitCode, signal: proc.signalCode ?? null, stdout, timedOut, aborted };
@@ -404,7 +404,6 @@ export type InstallJob = {
   /** The server's environment (the allowlist is taken from it; never passed on as is). */
   env: Record<string, string | undefined>;
   projectPaths: () => readonly string[];
-  setpriv: string | null;
   timeoutMs?: number;
   signal: AbortSignal;
   /** The gate and the guards again (throws the refusal): right before every spawn and before the record is written. */
@@ -513,7 +512,7 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
     const env = toolEnv({ server: s, mp: j.mp, from: j.env, projectPaths: j.projectPaths(), nonce, extra });
     const argv = [...program, ...args];
     j.line(maskClip(`$ ${runtime} ${args.join(" ")}`, 2000));
-    const r = await runHost({ argv, cwd, env, nonce, mp: j.mp, id: s.id, setpriv: j.setpriv, timeoutMs, line: j.line, capture, signal: j.signal, runtime });
+    const r = await runHost({ argv, cwd, env, nonce, mp: j.mp, id: s.id, timeoutMs, line: j.line, capture, signal: j.signal, runtime });
     if (r.aborted) throw failed("the install was cancelled");
     if (r.timedOut) throw failed(`${runtime} did not finish in ${Math.round(timeoutMs / 60_000) || 1} minutes`);
     if (r.code !== 0) throw exitFail?.() ?? failed(`${runtime} failed (${r.signal ? `signal ${r.signal}` : `exit ${r.code}`})`);
@@ -682,10 +681,10 @@ export async function latestVersion(l: LaunchSpec, env: Record<string, string | 
 // ---- docker containers (close and the boot reap)
 
 /** `docker rm -f <name>` with the recorded docker (a container's close, §3.2 step 5). Errors are ignored. */
-export async function dockerRm(o: { docker: string; name: string; mp: McpPaths; from: Record<string, string | undefined>; projectPaths: readonly string[]; setpriv: string | null; id: string }): Promise<boolean> {
+export async function dockerRm(o: { docker: string; name: string; mp: McpPaths; from: Record<string, string | undefined>; projectPaths: readonly string[]; id: string }): Promise<boolean> {
   const nonce = newNonce();
   try {
-    const r = await runHost({ argv: [o.docker, "rm", "-f", o.name], cwd: o.mp.runMcp, env: toolEnv({ server: dockerOnly(o.docker), mp: o.mp, from: o.from, projectPaths: o.projectPaths, nonce }), nonce, mp: o.mp, id: o.id, setpriv: o.setpriv, timeoutMs: DOCKER_CALL_MS, runtime: "docker" });
+    const r = await runHost({ argv: [o.docker, "rm", "-f", o.name], cwd: o.mp.runMcp, env: toolEnv({ server: dockerOnly(o.docker), mp: o.mp, from: o.from, projectPaths: o.projectPaths, nonce }), nonce, mp: o.mp, id: o.id, timeoutMs: DOCKER_CALL_MS, runtime: "docker" });
     return r.code === 0;
   } catch { return false; }
 }
@@ -710,7 +709,7 @@ export function recordedDockers(mp: McpPaths): string[] {
  */
 export async function reapContainers(o: {
   mp: McpPaths; tag: string; names: readonly string[]; from: Record<string, string | undefined>; projectPaths: readonly string[];
-  setpriv: string | null; log: (l: string) => void;
+  log: (l: string) => void;
 }): Promise<number> {
   const dockers = recordedDockers(o.mp);
   if (!dockers.length) return 0;
@@ -721,7 +720,7 @@ export async function reapContainers(o: {
     const call = async (args: string[], capture?: number) => {
       const nonce = newNonce();
       try {
-        return await runHost({ argv: [docker, ...args], cwd: o.mp.runMcp, env: toolEnv({ server: dockerOnly(docker), mp: o.mp, from: o.from, projectPaths: o.projectPaths, nonce }), nonce, mp: o.mp, id: "mreap000000", setpriv: o.setpriv, timeoutMs: DOCKER_CALL_MS, capture, runtime: "docker" });
+        return await runHost({ argv: [docker, ...args], cwd: o.mp.runMcp, env: toolEnv({ server: dockerOnly(docker), mp: o.mp, from: o.from, projectPaths: o.projectPaths, nonce }), nonce, mp: o.mp, id: "mreap000000", timeoutMs: DOCKER_CALL_MS, capture, runtime: "docker" });
       } catch { return undefined; }
     };
     const labelled = async (c: string) => {

@@ -292,10 +292,10 @@ describe("the fake's argv flags on a raw pipe", () => {
     await r.answer(1);
     const g = Number(readFileSync(pidfile, "utf8"));
     strays.push(g);
-    const stat = readFileSync(`/proc/${g}/stat`, "utf8");
-    const [, , pgrp, session] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-    expect([Number(pgrp), Number(session)]).toEqual([g, g]); // its own session and group: a sweep by group misses it
-    expect(readFileSync(`/proc/${g}/cmdline`, "utf8").split("\0").slice(0, 2)).toEqual(["/usr/bin/sleep", "600"]);
+    // (Stage 10.5f) from ps, not /proc (the same on macOS): its own group (setsid: its own session too) — a sweep by
+    // the server's group misses it
+    const ps = (fields: string) => Bun.spawnSync(["/bin/ps", "-o", fields, "-p", String(g)]).stdout.toString().trim();
+    expect([Number(ps("pgid=")), ps("args=")]).toEqual([g, "/bin/sleep 600"]);
     r.p.kill("SIGTERM");
     r.send({ jsonrpc: "2.0", id: 2, method: "ping" }); // answered after the SIGTERM
     await r.answer(2);
@@ -305,12 +305,8 @@ describe("the fake's argv flags on a raw pipe", () => {
     r.p.kill("SIGKILL");
     expect(await r.p.exited).not.toBe(0);
     process.kill(g, "SIGKILL");
-    // gone or a zombie; the entry can vanish between a look and the read (Stage 6.0w: ENOENT from readFileSync after
-    // existsSync said yes, seen twice in full runs), so a vanished entry is "gone" whichever call sees it
-    const gone = () => {
-      try { return readFileSync(`/proc/${g}/stat`, "utf8").includes(") Z"); }
-      catch (e: any) { if (e?.code === "ENOENT" || e?.code === "ESRCH") return true; throw e; }
-    };
+    // gone or a zombie (ps' state: none, or Z)
+    const gone = () => { const st = ps("stat="); return st === "" || st.startsWith("Z"); };
     await waitFor(gone, 5000, "grandchild gone");
   });
 });

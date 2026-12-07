@@ -48,16 +48,16 @@
  */
 import type { Client, Transport } from "@modelcontextprotocol/client";
 import type { McpHost } from "../ssh/remote.ts";
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { LINUX_ONLY, registerExtension } from "../features/extensions.ts";
+import { registerExtension } from "../features/extensions.ts";
 import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
 import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, npmSpecOf, packagePinned, refuse, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
 import type { McpStore } from "./store.ts";
-import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, SETPRIV, unsafeArg, type McpPaths } from "./host.ts";
+import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, unsafeArg, type McpPaths } from "./host.ts";
 import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, pruneNpx, reapContainers, runtimesOf, runtimeUsable, specHash, unpinnedPin } from "./install.ts";
 import { reapRuns } from "./procs.ts";
 import { installRemoteDocker, remoteImageOf } from "./remote-docker.ts";
@@ -68,9 +68,12 @@ import {
   type McpTestResult, type McpToolsView, type McpToolView, type McpView,
 } from "./types.ts";
 
-/** The switch (Settings > Extensions): MCP runs nothing while it is off; config can still be edited. */
+/**
+ * The switch (Settings > Extensions): MCP runs nothing while it is off; config can still be edited. (Stage 10.5f, D518)
+ * Linux and macOS alike: the host processes are named by pidfiles and a marker the lifeline ends (src/mcp/stdio.ts).
+ */
 export const MCP_EXTENSION = "mcp";
-registerExtension(MCP_EXTENSION, { order: 47, default: false, platforms: LINUX_ONLY });
+registerExtension(MCP_EXTENSION, { order: 47, default: false });
 
 /**
  * A transport kind: this computer's "stdio" / "http", and (wave 7.6) a server of an SSH host's "ssh-stdio" / "ssh-http"
@@ -85,8 +88,6 @@ export type HostContext = {
   /** The server's environment the child's is built from (never passed on as is). */
   env: Record<string, string | undefined>;
   mp: McpPaths;
-  /** /usr/bin/setpriv (null: missing, the child is not killed with the server). */
-  setpriv: string | null;
   /** One stdout message's cap. */
   messageMax: number;
   /** The registered projects' folders (Stage 6.5k, D354: the PATH no longer leaves out the entries one holds). */
@@ -349,8 +350,6 @@ export type ManagerOptions = {
   idleMs?: number;
   /** One stdout message's cap (16 MiB). */
   messageMax?: number;
-  /** /usr/bin/setpriv, or null (tests: as found). */
-  setpriv?: string | null;
   /** An install job's time limit (10 minutes). */
   installTimeoutMs?: number;
   /** The registry lookup's fetch (tests). */
@@ -394,7 +393,6 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   const projectsFile = o.paths.projectsFile ?? join(o.paths.data, "projects.json");
   const maxRunning = o.maxRunning ?? 8, perInstance = o.inflight ?? 16, waitRunningMs = o.waitRunningMs ?? 30_000;
   const grace = o.grace ?? { stdinMs: 2000, termMs: 2000 }, teardown = o.teardownGrace ?? { stdinMs: 1000, termMs: 1000 };
-  const setpriv = o.setpriv !== undefined ? o.setpriv : existsSync(SETPRIV) ? SETPRIV : null;
   let closingAll = false;
   const insts = new Map<string, Inst>();
   const crashes = new Map<string, Crash>();
@@ -754,7 +752,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
             o.log(`mcp ${id}: installed on its SSH host (${img.digest.slice(0, 19)})`);
           } else {
             const rec = await installPackage({
-              server: s, mp, env, projectPaths: () => projectList().map((p) => p.path), setpriv, timeoutMs: o.installTimeoutMs, signal: j.abort.signal, line,
+              server: s, mp, env, projectPaths: () => projectList().map((p) => p.path), timeoutMs: o.installTimeoutMs, signal: j.abort.signal, line,
               // the gate again before every spawn and the record: the same approved config, still needs_install
               recheck,
             });
@@ -828,7 +826,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // a start waits for it (startInst): `docker ps --filter label=` would list a container this process just started
       return (reaping = runs.then((r) => {
         if (r.records) o.log(`mcp: ${r.records} run record(s) left by an earlier process: ${r.killed} process(es) stopped`);
-        return reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), setpriv, log: o.log });
+        return reapContainers({ mp, tag, names: r.containers, from: env, projectPaths: projectList().map((p) => p.path), log: o.log });
       })
         .then(() => {}, (e) => o.log(`mcp: the container reap failed (${errLine(e, 120)})`)));
     },
@@ -1150,7 +1148,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     let attempt = 0;
     const hostFor = (n: number): HostContext => ({ ...host, exited: (e) => { if (n === attempt) onExit(inst, e); } });
     const host: HostContext = {
-      env, mp, setpriv, messageMax: o.messageMax ?? MCP_LIMITS.stdioMessageBytes,
+      env, mp, messageMax: o.messageMax ?? MCP_LIMITS.stdioMessageBytes,
       projectPaths: () => projectList().map((p) => p.path),
       recheck: () => {
         store.check();

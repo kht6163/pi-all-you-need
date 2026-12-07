@@ -163,7 +163,7 @@ describe("pathKey (G4)", () => {
 });
 
 describe("platform_unsupported (plan A §1.5)", () => {
-  const SECOND = ["mcp", "push", "ssh"]; // (Stage 10.5h, D521: design and archify run everywhere — no server Chrome; Stage 10.5e: antigravity too)
+  const SECOND = ["push", "ssh"]; // (Stage 10.5h, D521: design and archify run everywhere — no server Chrome; Stage 10.5e: antigravity too; Stage 10.5f: mcp)
   test("the second stage's switches are Linux only; the others run everywhere", () => {
     const linuxOnly = ext.extensions.list().filter((s: any) => s.platforms).map((s) => s.id).sort();
     expect(linuxOnly).toEqual(SECOND);
@@ -176,7 +176,7 @@ describe("platform_unsupported (plan A §1.5)", () => {
     for (const id of SECOND) expect([id, mac.isEnabled(id)]).toEqual([id, false]);
     expect(mac.list().find((v) => v.id === "archify")).toEqual({ id: "archify", on: true, default: true, set: false }); // (Stage 10.5h: no server Chrome)
     expect([mac.set("design", true).on, mac.list().find((v) => v.id === "design")?.unsupported]).toEqual([true, undefined]);
-    expect(mac.list().find((v) => v.id === "mcp")).toEqual({ id: "mcp", on: false, default: false, set: true, unsupported: true });
+    expect(mac.list().find((v) => v.id === "mcp")).toEqual({ id: "mcp", on: true, default: false, set: true }); // (Stage 10.5f, D518)
     expect(mac.isEnabled("lsp")).toBe(true);
     let err: any;
     try { mac.set("ssh", true); } catch (e) { err = e; }

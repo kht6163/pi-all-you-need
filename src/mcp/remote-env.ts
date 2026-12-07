@@ -33,6 +33,7 @@ import { errLine } from "../mask.ts";
 import { absolutePathEntries, absoluteWin32Path, absoluteWin32PathEntries, envPath, winProgramName } from "../search-path.ts";
 import { SSH_MCP_LIMITS } from "../ssh/types.ts";
 import { CONTAINER_LABEL, CONTAINER_SCOPE_LABEL } from "../docker-names.ts";
+import { dockerCandidates, dockerProgram } from "./docker-paths.ts";
 import { DOCKER_DIGEST, dockerFixedEnv, McpRefused, npmSpecOf, passEnvDenied, pypiSpecOf, refuse, type SecretRow } from "./config.ts";
 import { installFile, ownDir, PASSED, readInstall, RUN_MARK, substitute, type McpPaths } from "./host.ts";
 import { dockerRunFlags, specHash } from "./install.ts";
@@ -127,27 +128,11 @@ export function remoteMcpEnv(o: RemoteEnvInput): Record<string, string> {
   return env;
 }
 
-/** (Stage 7.7e, D407) Where each OS puts the docker CLI, after `docker` by the login PATH (absolute: `which` checks them). */
-export function dockerCandidates(os?: string, login: Readonly<Record<string, string>> = {}): string[] {
-  // ((the review) never /snap/bin/docker: snapd itself, which picks the app by its argv[0] — run by its realpath it is not docker)
-  if (os === "linux") return ["/usr/bin/docker", "/usr/local/bin/docker"];
-  if (os === "darwin") {
-    // Docker Desktop's link, Homebrew's (Apple silicon), Docker Desktop's own folder for a user install, its app bundle
-    const home = login.HOME;
-    return ["/usr/local/bin/docker", "/opt/homebrew/bin/docker", ...(home && home.startsWith("/") ? [posix.join(home, ".docker", "bin", "docker")] : []), "/Applications/Docker.app/Contents/Resources/bin/docker"];
-  }
-  if (os === "windows") {
-    const key = Object.keys(login).filter((k) => k.toUpperCase() === "PROGRAMFILES").sort()[0];
-    const pf = key && absoluteWin32Path(login[key]!) ? login[key]! : "C:\\Program Files";
-    return [win32.join(pf, "Docker", "Docker", "resources", "bin", "docker.exe")];
-  }
-  return [];
-}
 /**
- * (Stage 7.7e, the review) A docker CLI's realpath that is docker's own program: `docker` (`.exe`), a versioned name, or
- * Docker Desktop's `com.docker.cli` — not snapd (a snap's `docker` is a link to it) or another program a link names.
+ * (Stage 7.7e, D407) Where each OS puts the docker CLI, after `docker` by the login PATH (absolute: `which` checks them),
+ * and whether a realpath is docker's own program: src/mcp/docker-paths.ts (Stage 10.5f, D518: this computer's too).
  */
-export const dockerProgram = (p: string, win = false): boolean => /^(docker([-.][A-Za-z0-9._-]+)?|com\.docker\.cli)$/i.test((win ? win32 : posix).basename(p).replace(/\.exe$/i, ""));
+export { dockerCandidates, dockerProgram };
 const notDocker = (p: string, win = false) => refuse("mcp_bad_command", `docker on the SSH host is ${(win ? win32 : posix).basename(p).slice(0, 100)}, not docker's own program (a snap or another program's link): give the path of docker itself`);
 /**
  * (Stage 7.7e) The docker CLI a save records: the first of `names` the host's `which` found (its realpath) that is

@@ -348,8 +348,9 @@ async function main() {
 
   await step(11, "platform-unsupported", 30_000, async () => {
     srv ??= await serve();
+    // (Stage 10.5f, D518) MCP runs on macOS: turning it on is 200 (it was 409 platform_unsupported)
     const r = await post("/api/extensions", { id: "mcp", on: true });
-    must(r.status === 409 && r.j.code === "platform_unsupported", `mcp switch: ${r.status} ${r.t.slice(0, 200)}`);
+    must(r.status === 200, `mcp switch: ${r.status} ${r.t.slice(0, 200)}`);
   }, DARWIN ? undefined : "macOS only");
 
   await step(12, "cleanup", 60_000, async () => {

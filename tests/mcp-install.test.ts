@@ -133,8 +133,8 @@ function rig(name: string, o: Partial<ManagerOptions> = {}, env: Record<string, 
 }
 const npm = (name: string, version = "0.0.1", st: Record<string, any> = {}, args: string[] = []) =>
   ({ name, stdio: { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version, args: ["--name", name, ...args] }, ...st } });
-/** The command line of a running process (NUL-separated /proc/<pid>/cmdline). */
-const cmdline = (pid: number) => readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").filter(Boolean);
+/** The command line of a running process (ps' args, split at spaces: the fakes' arguments have none; Stage 10.5f: not /proc). */
+const cmdline = (pid: number) => Bun.spawnSync(["/bin/ps", "-ww", "-o", "args=", "-p", String(pid)]).stdout.toString().trim().split(" ").filter(Boolean);
 
 describe("pure parts", () => {
   test("specHash: the install's fields only (version, opt-in, runtime) — args, env and cwd do not count; docker run flags without -t; registry URLs", () => {
@@ -167,34 +167,34 @@ describe("pure parts", () => {
     const { script, opened } = twoWrites("split", head, rest);
     const root = join(tmp, "split");
     const lines: string[] = [];
-    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "split", setpriv: null,
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "split",
       mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => { lines.push(l); opened(); }, runtime: "bun" });
     expect(r.code).toBe(0);
     expect(lines.filter((l) => l.includes(S.slice(0, 10)) || l.includes(S.slice(10)))).toEqual([]);
     expect(lines.at(-1)).toEndWith("[REDACTED] tail");
   }, 30_000);
 
-  test("(Stage 10.5j) runHost asks ps nothing at the start (a synchronous ps stalled the event loop): the pgid file and the run record hold the clock's start, and the stop's killGroup matches the process by it", async () => {
+  test("(Stage 10.5j, 10.5f) runHost asks ps nothing at the start (a synchronous ps stalled the event loop): the pidfile is trackPid's, the run record holds the clock's start, and the stop's killGroup matches the process by it", async () => {
     const root = join(tmp, "nops"), mp = mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), nonce = newNonce();
     const ps = spyOn(platformProc, "psRun");
     const ac = new AbortController();
     let seen: { asked: number; pgid: string[]; run: any; same?: boolean; other?: boolean } | undefined;
     try {
-      const r = await runHost({ argv: [BUN, "-e", `console.log("up"); setTimeout(() => {}, 60000)`], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce, id: "nops", setpriv: null, mp, timeoutMs: 20_000, signal: ac.signal, runtime: "bun",
+      const r = await runHost({ argv: [BUN, "-e", `console.log("up"); setTimeout(() => {}, 60000)`], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce, id: "nops", mp, timeoutMs: 20_000, signal: ac.signal, runtime: "bun",
         line: () => {
           if (seen) return;
           const asked = ps.mock.calls.length;
           const name = readdirSync(mp.pgids).find((n) => n.startsWith("mcp-"))!;
           const pgid = readFileSync(join(mp.pgids, name), "utf8").trim().split(" ");
           seen = { asked, pgid, run: JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8")) };
-          seen.same = killGroup(Number(pgid[0]), pgid[2]!, "SIGCONT");
-          seen.other = killGroup(Number(pgid[0]), String(Number(pgid[2]) - 60), "SIGCONT");
+          seen.same = killGroup(Number(pgid[0]), seen.run.start, "SIGCONT");
+          seen.other = killGroup(Number(pgid[0]), String(Number(seen.run.start) - 60), "SIGCONT");
           ac.abort();
         } });
       expect(r.aborted).toBe(true);
     } finally { ps.mockRestore(); }
     const { asked, pgid, run, same, other } = seen!;
-    expect([asked, pgid[0] === pgid[1], /^\d+$/.test(pgid[2]!), run.pid, run.start, same, other]).toEqual([0, true, true, Number(pgid[0]), pgid[2], true, false]);
+    expect([asked, pgid.length, pgid[0] === pgid[1], /^\d+$/.test(run.start), run.pid, same, other]).toEqual([0, 2, true, true, Number(pgid[0]), true, false]);
     expect(readdirSync(mp.pgids)).toEqual([]);
   }, 30_000);
 
@@ -202,7 +202,7 @@ describe("pure parts", () => {
     const script = `console.log(${JSON.stringify(`${"y".repeat(1995)} `)} + process.env.S + " more")`;
     const root = join(tmp, "cut2000");
     const lines: string[] = [];
-    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome, S: SECRET }, nonce: newNonce(), id: "cut2000", setpriv: null,
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome, S: SECRET }, nonce: newNonce(), id: "cut2000",
       mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
     expect(r.code).toBe(0);
     expect(lines).toEqual([`${"y".repeat(1995)}  [...]`]);
@@ -222,7 +222,7 @@ describe("pure parts", () => {
     const { script, opened } = twoWrites("carried", line.slice(0, split), `${line.slice(split)}\n`);
     const root = join(tmp, "carried");
     const lines: string[] = [];
-    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "carried", setpriv: null,
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome }, nonce: newNonce(), id: "carried",
       mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => { lines.push(l); opened(); }, runtime: "bun" });
     expect(r.code).toBe(0);
     expect(lines.length).toBeGreaterThan(1);
@@ -237,7 +237,7 @@ describe("pure parts", () => {
     const script = "console.log('setup: ' + process.env.M + ' done'); console.log('next line')";
     const root = join(tmp, "lines62h");
     const lines: string[] = [];
-    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome, M: ML }, nonce: newNonce(), id: "lines62h", setpriv: null,
+    const r = await runHost({ argv: [BUN, "-e", script], cwd: tmp, env: { PATH: "/usr/bin:/bin", HOME: fakeHome, M: ML }, nonce: newNonce(), id: "lines62h",
       mp: mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), timeoutMs: 20_000, line: (l) => lines.push(l), runtime: "bun" });
     expect(r.code).toBe(0);
     expect(lines).toEqual(["setup: [CUT-REDACTED]", "[CUT-REDACTED]", "[CUT-REDACTED] done", "next line"]);
@@ -546,7 +546,7 @@ describe("docker", () => {
       const v = await t.install(f.id);
       expect([v.state, t.m.logTail(f.id).install.includes(SECRET), t.m.logTail(f.id).install.includes("[REDACTED]")]).toEqual(["failed", false, true]);
     } finally { rmSync(join(t.cacheDir, "fake-docker.fail"), { force: true }); }
-  });
+  }, 30_000); // (Stage 10.5f: 1.8 s idle, past 5 s at load 20)
 
   test("the boot reap trusts no record: no docker call without a docker install record; with one, only piayn's names with this home's label, then the labelled ones docker lists", async () => {
     // no docker install record: docker is never called, whatever the run records name
@@ -577,7 +577,7 @@ describe("docker", () => {
     expect(calls.some((c) => c.argv.includes("victim"))).toBe(false);
     expect(readdirSync(boxes).sort()).toEqual([`${foreign}.json`, "victim.json"]);
     expect(calls.every((c) => c.argv[0] !== "rm" || c.cwd === r.mp.runMcp)).toBe(true);
-  });
+  }, 30_000);
 });
 
 describe("the routes", () => {

@@ -4,10 +4,11 @@
  * until Stage 6.4, D133). Registered as the "stdio" kind at this module's top level; src/mcp/transports.ts imports
  * this module on the manager's first start (with the SDK: nothing here loads at boot).
  *
- * - start(): the run record (data/run/mcp/runs/<nonce>.json) before the spawn; `setpriv --pdeathsig KILL --` in front
- *   of the argv (the server dying kills the leader; without setpriv: logged once, the boot reap takes over), detached
- *   (its own session and group: pgid = pid), stdin/stdout/stderr piped; then the pgid file (data/run/pgids/mcp-<pid>)
- *   and the record's pid and start time.
+ * - start(): the run record (data/run/mcp/runs/<nonce>.json) before the spawn; the argv as it is, detached (its own
+ *   session and group: pgid = pid), stdin/stdout/stderr piped; then at once the pidfile (src/reap.ts trackPid,
+ *   data/run/pgids/mcp-<pid>, no ps) and the record's pid and start time. (Stage 10.5f, D518) No parent-death wrapper, the
+ *   same on Linux and macOS: the server dying, the lifeline (src/lifeline.ts) ends the pidfile's group, what it saw below the
+ *   leader (.seen) and the run's marker PIAYN_MCP_RUN; the lifeline dying too, the next start's reap does.
  * - stdout: newline-delimited JSON-RPC (LineSplitter: O(n), "\r" stripped, a line or an unfinished buffer over the cap
  *   is mcp_message_too_large and kills it); a non-JSON line is dropped and counted (the first 20, masked, go to the
  *   stderr ring as "stdout(non-JSON): ..."); JSON that is not JSON-RPC is reported (mcp_protocol) and 50 in a row kill it.
@@ -16,7 +17,7 @@
  * - send(): one serialized message of at most 4 MiB, written and flushed.
  * - close() (and the process ending on its own): stdin closed and a grace; SIGTERM to the group (its leader checked
  *   against the recorded start time) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); a docker
- *   server's container removed (`docker rm -f`, Stage 3.7d); the pgid file and the run record removed; onclose once.
+ *   server's container removed (`docker rm -f`, Stage 3.7d); the pidfile released and the run record removed; onclose once.
  * - What runs (Stage 3.7d): the command kind its approved file; npm, pypi and docker what their install recorded
  *   (src/mcp/install.ts packageLaunch: no npx / uvx / unpinned image at start), their bin folder first on the PATH;
  *   (Stage 10.4c, D500) an npm / PyPI one without an exact version: the approved npx / uvx with the spec as written, its
@@ -26,12 +27,12 @@
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { existsSync } from "node:fs";
 import { containsKnownSecret, errLine, maskAll, maskClip } from "../mask.ts";
-import { spawnStart } from "../reap.ts";
+import { spawnStart, trackPid } from "../reap.ts";
 import { refuse } from "./config.ts";
-import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, SETPRIV, substitute, type McpPaths } from "./host.ts";
+import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, substitute, type McpPaths } from "./host.ts";
 import { dockerRm, homeTagOf, packageLaunch } from "./install.ts";
 import { registerTransport, type HostContext, type StdioExit } from "./manager.ts";
-import { killGroup, newNonce, removePgid, removeRun, sweepByNonce, writePgid, writeRun } from "./procs.ts";
+import { killGroup, newNonce, removeRun, sweepByNonce, writeRun } from "./procs.ts";
 import { MCP_LIMITS, type McpServer } from "./types.ts";
 
 const sdk = await import("@modelcontextprotocol/client");
@@ -103,6 +104,8 @@ export class HostStdioTransport implements Transport {
   private proc?: ReturnType<typeof Bun.spawn>;
   private pid = 0;
   private start0 = "";
+  /** trackPid's release of the pidfile (at the close). */
+  private untrack = () => {};
   private closing?: Promise<void>;
   private exitedFlag = false;
   private why: StdioExit["reason"];
@@ -147,20 +150,20 @@ export class HostStdioTransport implements Transport {
     ensureMcpDirs(mp);
     const container = this.s.container?.name;
     writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), ...(container ? { container } : {}) });
-    const argv = this.h.setpriv ? [this.h.setpriv, "--pdeathsig", "KILL", "--", ...this.s.argv] : this.s.argv;
     try {
-      this.proc = Bun.spawn(argv, { cwd: this.s.cwd, env: this.s.env, detached: true, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+      this.proc = Bun.spawn(this.s.argv, { cwd: this.s.cwd, env: this.s.env, detached: true, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
     } catch (e: any) {
       removeRun(mp, this.s.nonce);
       const missing = e?.code === "ENOENT";
       throw refuse(missing ? "mcp_runtime_missing" : "mcp_spawn_failed", missing ? "the program to run is not there" : `the MCP server could not start: ${errLine(e)}`, missing ? { runtime: "command" } : undefined);
     }
     this.pid = this.proc.pid;
+    // (Stage 10.5f, D518) the pidfile first, before anything else can wait: the lifeline and the boot reap name the
+    // process by its mtime (detached: its own session, so its group is its PID); no ps
+    try { this.untrack = trackPid(mp.pgids, "mcp", this.pid); } catch {}
     // (Stage 10.5j) its start from the clock, not a synchronous ps (20-50 ms of a stalled event loop on every server's
-    // start): killGroup's leaderIs takes ps' lstart within the pidfile window around it (src/reap.ts sameStart); the boot
-    // reap names the pgid file's process by the file's mtime
+    // start): killGroup's leaderIs takes ps' lstart within the pidfile window around it (src/reap.ts sameStart)
     this.start0 = spawnStart();
-    try { writePgid(mp, this.pid, this.pid, this.start0); } catch {} // detached: its own session, so pgid = pid
     try { writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), pid: this.pid, start: this.start0, ...(container ? { container } : {}) }); } catch {}
     void this.readOut();
     void this.readErr();
@@ -276,9 +279,9 @@ export class HostStdioTransport implements Transport {
       // (Stage 3.7d) a docker server's container lives in the daemon: removed with the recorded docker (§3.2 step 5)
       // (Stage 6.5k, D354: whatever folders a project holds; with -i, the closed stdin normally ends it anyway)
       const c = this.s.container;
-      if (c) await dockerRm({ docker: c.docker, name: c.name, mp: this.h.mp, from: this.h.env, projectPaths: this.h.projectPaths(), setpriv: this.h.setpriv, id: this.s.id });
+      if (c) await dockerRm({ docker: c.docker, name: c.name, mp: this.h.mp, from: this.h.env, projectPaths: this.h.projectPaths(), id: this.s.id });
     } finally {
-      if (this.pid) removePgid(this.h.mp, this.pid);
+      this.untrack();
       removeRun(this.h.mp, this.s.nonce);
       const f = this.onclose;
       this.onclose = undefined;
@@ -319,7 +322,6 @@ registerTransport("stdio", async (ctx) => {
   const cwd = st.cwd === "project" ? (project ?? projectFolder(ctx.project)) : neutralCwd(mp, server.id);
   const { env, dropped } = mcpEnv({ server, secrets: ctx.secrets, from: h.env, nonce, mp, projectPaths: h.projectPaths(), project, pkgBin: pkg?.pkgBin });
   if (dropped.length) h.once(`path:${dropped.join(":")}`, `mcp ${server.id}: PATH entries left out (relative, or held by a project): ${dropped.length}`);
-  if (!h.setpriv) h.once("setpriv", `mcp: ${SETPRIV} is missing: a stdio MCP server is not killed with the server (the next boot's reap stops it)`);
   if (ctx.signal?.aborted) throw refuse("mcp_spawn_failed", "the start was cancelled");
   return new HostStdioTransport({ id: server.id, argv, cwd, env, nonce, ...(pkg?.container ? { container: pkg.container } : {}) }, h, h.messageMax);
 });

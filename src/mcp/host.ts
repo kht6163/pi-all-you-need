@@ -103,8 +103,6 @@ const DOCKER_PASSED: readonly string[] = DOCKER_FIXED_ENV;
 /** (Stage 3.7d) Never a docker server's own entry or passEnv: piayn's values only (see mcpEnv; refused at save, 3.7j). */
 const DOCKER_FIXED: ReadonlySet<string> = new Set(DOCKER_PASSED);
 export const RUN_MARK = "PIAYN_MCP_RUN";
-/** util-linux setpriv: `--pdeathsig KILL` kills a server when piayn dies (§3.2). */
-export const SETPRIV = "/usr/bin/setpriv";
 
 export type EnvInput = {
   server: McpServer;
@@ -138,7 +136,9 @@ export function mcpEnv(o: EnvInput): { env: Record<string, string>; dropped: str
   if (st.launch.kind === "docker") for (const k of DOCKER_PASSED) take(k);
   const searched = searchPath(o.from.PATH, o.projectPaths).split(delimiter).filter(Boolean);
   const dropped = (o.from.PATH ?? "").split(delimiter).filter((d) => d && !searched.includes(d));
-  const runtimeDirs = [st.resolved.node, st.resolved.uv].filter((p): p is string => !!p).map((p) => dirname(p));
+  // (Stage 10.5f, D518) docker's own folder too: the credential helpers its config names (macOS: credsStore desktop or
+  // osxkeychain) sit beside the CLI's realpath (Docker Desktop's Contents/Resources/bin), not always on the PATH
+  const runtimeDirs = [st.resolved.node, st.resolved.uv, st.launch.kind === "docker" ? st.resolved.docker : undefined].filter((p): p is string => !!p).map((p) => dirname(p));
   env.PATH = [...new Set([...(o.pkgBin ?? []), ...runtimeDirs, ...searched])].join(delimiter);
   Object.assign(env, {
     NO_COLOR: "1", TERM: "dumb", NO_UPDATE_NOTIFIER: "1", NPM_CONFIG_UPDATE_NOTIFIER: "false",

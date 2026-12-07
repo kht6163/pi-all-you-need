@@ -30,6 +30,8 @@ import {
   type McpRuntimeName, type McpRuntimeView, type McpSecretsDoc, type McpServer, type McpWarning, type ResolvedPaths,
 } from "./types.ts";
 import { Refusal } from "../refusal.ts";
+import { hostOs, type Os } from "../platform/index.ts";
+import { dockerCandidates, dockerProgram } from "./docker-paths.ts";
 
 /** POST /api/mcp/<id>/test's cap on tools/list (§2.9). */
 export const MCP_TEST_TIMEOUT_MS = 30_000;
@@ -164,9 +166,11 @@ export function searchPath(pathVar: string | undefined, _projectPaths?: readonly
 /**
  * Where a runtime binary is (a realpath), looked up in this order: PIAYN_MCP_<NAME> (tests and the owner; an absolute
  * executable; set but unusable = missing, the PATH is not searched then), McpDoc.runtimes (the UI; npm has none: it is
- * found next to node's PATH), the server's PATH (its absolute entries). Nothing is executed.
+ * found next to node's PATH), the server's PATH (its absolute entries); (Stage 10.5f, D518) docker then where this OS
+ * puts it (src/mcp/docker-paths.ts: on macOS Docker Desktop's ~/.docker/bin or app bundle, Homebrew's — often not on a
+ * service's PATH), docker's own program only. Nothing is executed. `os`: tests.
  */
-export function resolveRuntime(name: McpRuntimeName, o: { env: Record<string, string | undefined>; runtimes?: McpDoc["runtimes"]; projectPaths: readonly string[] }): McpRuntimeView | null {
+export function resolveRuntime(name: McpRuntimeName, o: { env: Record<string, string | undefined>; runtimes?: McpDoc["runtimes"]; projectPaths: readonly string[]; os?: Os }): McpRuntimeView | null {
   const fromEnv = o.env[`PIAYN_MCP_${name.toUpperCase()}`];
   if (fromEnv !== undefined) {
     if (!isAbsolute(fromEnv) || !executable(fromEnv)) return null;
@@ -181,7 +185,15 @@ export function resolveRuntime(name: McpRuntimeName, o: { env: Record<string, st
   }
   const found = Bun.which(name, { PATH: searchPath(o.env.PATH, o.projectPaths), cwd: "/" });
   const r = found && executable(found) ? realOr(found) : undefined;
-  return r ? { path: r, version: null, source: "path" } : null;
+  if (r) return { path: r, version: null, source: "path" };
+  // (Linux's candidates, /usr/bin and /usr/local/bin, are on any PATH a server runs with: not looked at again)
+  const os = o.os ?? hostOs();
+  if (name !== "docker" || os !== "darwin") return null;
+  for (const c of dockerCandidates(os, o.env)) {
+    const real = executable(c) ? realOr(c) : undefined;
+    if (real && dockerProgram(real)) return { path: real, version: null, source: "path" };
+  }
+  return null;
 }
 /** A command given by name (no "/"): its absolute path on the PATH (its absolute entries), else null. */
 export function whichCommand(name: string, o: { env: Record<string, string | undefined>; projectPaths: readonly string[] }): string | null {

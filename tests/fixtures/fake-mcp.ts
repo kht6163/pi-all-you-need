@@ -239,12 +239,13 @@ async function main(argv: string[]) {
   const write = (line: string) => (out = out.then(() => new Promise<void>((r) => { process.stdout.write(`${line}\n`, () => r()); })));
   if (f["--ignore-sigterm"]) process.on("SIGTERM", () => {});
   if (typeof f["--marker"] === "string") {
-    const stat = readFileSync("/proc/self/stat", "utf8");
-    const pgid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
+    // (Stage 10.5f) from ps, not /proc/self/stat: the same on macOS
+    const pgid = Number(Bun.spawnSync(["/bin/ps", "-o", "pgid=", "-p", String(process.pid)]).stdout.toString().trim());
     writeFileSync(f["--marker"], JSON.stringify({ pid: process.pid, ppid: process.ppid, pgid, cwd: process.cwd(), envNames: Object.keys(process.env).sort() }));
   }
   if (typeof f["--grandchild"] === "string") {
-    const g = Bun.spawn(["/usr/bin/sleep", "600"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    // (Stage 10.5f) /bin/sleep: macOS has no /usr/bin/sleep (the Mac smoke runs this fixture)
+    const g = Bun.spawn(["/bin/sleep", "600"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     g.unref();
     writeFileSync(f["--grandchild"], String(g.pid));
   }
