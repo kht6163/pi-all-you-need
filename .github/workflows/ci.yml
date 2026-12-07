@@ -1,7 +1,7 @@
 # CI (Stage 10.5ab). Why: wave 10.5's macOS regression (a macOS ps line the Linux-only merge lane could not see turned off
 # every reap on a Mac) was found only by a smoke run by hand on a Mac. So each push and pull request runs, on macOS and on
 # Linux, the tests that touch the platform layer and the server smoke (scripts/mac-smoke.sh); on Linux the whole suite
-# too, as advice.
+# too (with the browser e2e), which must pass as the merge lane's does (Stage 10.6b).
 # Public repository: read-only token, no secrets, `pull_request` (never `_target`: a fork's code never runs with this
 # repository's rights), third-party actions pinned to a commit, the checkout keeps no credentials.
 name: CI
@@ -108,13 +108,12 @@ jobs:
           retention-days: 14
 
   suite:
-    name: whole suite (ubuntu-latest, advisory)
+    name: whole suite (ubuntu-latest)
     runs-on: ubuntu-latest
     timeout-minutes: 40
-    # Advisory: on GitHub's runner about 17 of some 5000 tests fail for the runner's environment, not the code (its
-    # Chrome's newer warnings and renderer behaviour in tests/helpers.test.ts' browser tests and two e2e modules, its git
-    # and PATH layout in a few SSH-host and worktree tests; wave 10.5 CI note). Its failure does not fail the run.
-    continue-on-error: true
+    # (Stage 10.6b) It fails the run. What the runner differs in from a developer's machine is pinned by the tests
+    # themselves: its XDG_CONFIG_HOME and dumb TERM (tests/helpers/env.ts cleanEnv), node, npm and git-lfs in its PATH,
+    # its newer git and Chrome; what the machine must have, it is given here (bun, a Korean font).
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -126,9 +125,19 @@ jobs:
         run: |
           sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
           /usr/local/bin/bun --version
+      # The app's pages are Korean by default and its fonts are the machine's (web/styles/tokens.css --font-sans: Pretendard,
+      # Noto Sans KR, Noto Sans CJK KR, then system-ui): the runner has none for Hangul (DejaVu only), so its text was
+      # drawn with no glyphs — a 32 px wide "새 세션" in the touch-targets e2e. A person's machine that reads Korean has one.
+      - name: a Korean font
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          fc-match "Noto Sans CJK KR"
       - run: bun install --frozen-lockfile
-      # bun run test: every file (the browser e2e with the runner's Chrome), then the serial ones
+      # bun run test: every file (the browser e2e with the runner's Chrome, $CHROME_BIN), then the serial ones. 3 jobs on
+      # the runner's 4 cores: each file has its servers, helpers and Chrome beside it (load average 9.9 with 4 jobs, and a
+      # load-bound wait failed in 2 of 4 runs: design-tool's check, ssh-transport's budget, mcp's 390 px tab bar)
       - name: bun run test
         run: bun run test
         env:
-          PIAYN_TEST_JOBS: "4"
+          PIAYN_TEST_JOBS: "3"
