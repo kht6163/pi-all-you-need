@@ -336,29 +336,29 @@ async function excludeDataFolder(runner: WtBackend, root: string): Promise<void>
 
 /**
  * Copies the new files (untracked, not ignored) of the checkout at `from` into `into`, through the backend: regular
- * files only (no links, no devices), parent folders created, mode and times kept, at most `max` bytes together. The file
- * list goes from git straight into the loop (no output cap can cut it). Returns the paths left out for size.
+ * files only (no links, no devices), parent folders created, mode and times kept, at most `max` bytes together. git
+ * lists them (listNew), the backend's file helper copies them: an SSH host's copyNew, a local project's copyInto
+ * (src/fs-ops.ts copyIntoSync, D486: inside both checkouts, never through a link or over a file there), COPY_CHUNK
+ * at a time. Returns the paths left out for size. (Stage 10.5c, D514: before, a local project's bash loop sized each
+ * file with GNU stat's -c, which BSD stat refuses: on macOS no new file was carried, silently.)
  */
 async function copyNewFiles(runner: WtBackend, from: string, into: string, max = MAX_COPIED_BYTES, listed?: Promise<string[]>): Promise<string[]> {
-  if (runner.batch) {
-    // an SSH remote project (Stage 3.9e1): git lists the new files (listNew, started before), the host's helper copies
-    // them (it may have no bash)
-    return (await runner.batch.copyNew({ from, into, files: await (listed ?? listNew(runner, from)), max })).skipped;
+  const files = await (listed ?? listNew(runner, from));
+  // an SSH remote project (Stage 3.9e1): the host's helper copies them (it may have no bash)
+  if (runner.batch) return (await runner.batch.copyNew({ from, into, files, max })).skipped;
+  if (!runner.fs) throw new Error("could not copy the new files: the project has no file helper");
+  const skipped: string[] = [];
+  let left = max;
+  for (let at = 0; at < files.length; at += COPY_CHUNK) {
+    const a: any = await runner.fs.call("copyInto", [{ from, into, files: files.slice(at, at + COPY_CHUNK), max: left, maxFiles: COPY_CHUNK }]);
+    if (a?.ok !== true) throw new Error(`could not copy the new files: ${String(a?.error?.message ?? a?.error?.code ?? "failed")}`);
+    for (const c of Array.isArray(a.value?.copied) ? a.value.copied : []) if (Number.isFinite(c?.size)) left = Math.max(0, left - c.size);
+    for (const s of Array.isArray(a.value?.skipped) ? a.value.skipped : []) if (s?.why === "size" && typeof s.path === "string") skipped.push(s.path);
   }
-  const script = 'set -o pipefail; dst=$1; max=$2; shift 2; total=0; ' +
-    'git "$@" ls-files --others --exclude-standard -z | while IFS= read -r -d "" f; do ' +
-    '[ -f "$f" ] && [ ! -L "$f" ] || continue; size=$(stat -c %s -- "$f") || continue; ' +
-    'if [ $((total + size)) -gt "$max" ]; then printf "%s\\0" "$f"; continue; fi; ' +
-    // (Stage 10.3b, D486: copyInto's rules in the script, the calls as before) the target's folders one by one, real
-    // folders only (none made through a link: a tracked link never leads the copy outside); a file there stays
-    'ok=1; case "$f" in */*) p=$dst; r=${f%/*}/; while [ -n "$r" ]; do c=${r%%/*}; r=${r#*/}; p=$p/$c; ' +
-    'if [ -L "$p" ]; then ok=; break; elif [ -d "$p" ]; then :; elif [ -e "$p" ]; then ok=; break; else mkdir -- "$p" || exit 1; fi; done;; esac; ' +
-    '[ -n "$ok" ] || continue; { [ -e "$dst/$f" ] || [ -L "$dst/$f" ]; } && continue; ' +
-    'cp -p -- "$f" "$dst/$f" || exit 1; total=$((total + size)); done';
-  const r = await runner.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: gitSafeEnv(runner), timeoutMs: SLOW_MS });
-  if (r.code !== 0) throw new Error(`could not copy the new files: ${why(r)}`);
-  return r.stdout.split("\0").filter(Boolean);
+  return skipped;
 }
+/** Files one copyInto call of copyNewFiles takes (src/fs-ops.ts COPY_MAX_FILES: its own cap). */
+const COPY_CHUNK = 1000;
 
 /** Files a copy looks at, at most: one more than it copies (its `more`). */
 const COPY_LIST_MAX = 1001;

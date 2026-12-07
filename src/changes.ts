@@ -12,7 +12,7 @@
 // (the project root's .git is above it) would otherwise find one.
 // A diff or revert names a path git status lists as changed, exactly: the path cannot point anywhere else. piayn's data
 // folder (.piayn/: uploads, worktrees) is never listed. Output is RAW: the routes mask it (maskDeep / maskAll).
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { maskAll } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, type RunResult } from "./project-runner.ts";
@@ -117,18 +117,41 @@ export function parseNumstat(output: string): Map<string, { added?: number; remo
 /**
  * The files the agent edited, relative to `folder` (the session's), with the newest answer that did: `edits` as the
  * tools got them (relative to the folder, or absolute), resolved lexically. A path outside the folder (another part of
- * the project, the scratch HOME) or under .piayn/ is left out.
+ * the project, the scratch HOME) or under .piayn/ is left out (changesIn first gives a local project's edits that are
+ * outside by their letters their parent folder's real path: realEdits).
  */
 export function piEdits(edits: readonly Edit[], folder: string): Map<string, number> {
   const out = new Map<string, number>();
   for (const e of edits) {
     if (typeof e.path !== "string" || !e.path || e.path.includes("\0") || e.path.startsWith("~")) continue;
-    const rel = relative(folder, resolve(folder, e.path)).split("\\").join("/");
-    if (!rel || rel === ".." || rel.startsWith("../") || isAbsolute(rel) || `${rel}/`.startsWith(DATA_DIR)) continue;
+    const rel = relOf(resolve(folder, e.path), folder);
+    if (outside(rel) || `${rel}/`.startsWith(DATA_DIR)) continue;
     out.delete(rel); // newest last (Map order): the list shows the agent's files in the order it last touched them
     out.set(rel, e.entryId);
   }
   return out;
+}
+
+const outside = (rel: string) => !rel || rel === ".." || rel.startsWith("../") || isAbsolute(rel);
+const relOf = (abs: string, base: string) => relative(base, abs).split("\\").join("/");
+
+/**
+ * (Stage 10.5c, D514) A local project's edits, each one outside `folder` by its letters given its parent folder's real
+ * path (the backend's realpath; the name itself as written: the file may be gone, or a link): an edit written as
+ * /tmp/p/x while the folder is /private/tmp/p (macOS's /tmp, /var and /etc are links), or through any linked folder on
+ * Linux, is the agent's edit in the folder. The rest as they are; one realpath per parent folder.
+ */
+async function realEdits(b: Pick<ProjectBackend, "realpath">, folder: string, edits: readonly Edit[]): Promise<Edit[]> {
+  const parents = new Map<string, Promise<string | undefined>>();
+  return Promise.all(edits.map(async (e) => {
+    if (typeof e.path !== "string" || !e.path || e.path.includes("\0") || e.path.startsWith("~")) return e;
+    const abs = resolve(folder, e.path);
+    if (!outside(relOf(abs, folder))) return e;
+    const up = dirname(abs);
+    if (!parents.has(up)) parents.set(up, b.realpath(up).catch(() => undefined));
+    const real = await parents.get(up);
+    return real === undefined ? e : { ...e, path: join(real, basename(abs)) };
+  }));
 }
 
 /** No repository above the session's folder: its parent is a ceiling (none for "/"). */
@@ -161,7 +184,10 @@ export async function statusList(o: ChangesTarget) {
 
 /**
  * Counts of untracked files: one script in the folder runs `git diff --no-index --numstat` against /dev/null for each
- * (git's own binary / attributes handling, the same as the file's diff), skipping files over MAX_COUNTED_BYTES.
+ * (git's own binary / attributes handling, the same as the file's diff), skipping files over MAX_COUNTED_BYTES. The
+ * server picks the files (the file helper's fileInfo, an lstat: a regular file or a link, at most MAX_COUNTED_BYTES),
+ * the script only runs git (Stage 10.5c, D514: before, the script sized them with GNU stat's -c, which BSD stat
+ * refuses: no counts on macOS).
  */
 async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, { added?: number; removed?: number }>> {
   if (!paths.length) return new Map();
@@ -173,11 +199,17 @@ async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, 
       return out;
     } catch { return new Map(); }
   }
+  const folder = o.cwd ?? o.root;
+  const sized = await Promise.all(paths.map(async (p) => {
+    const r: any = await o.runner.fs.call("fileInfo", [join(folder, p)]).catch(() => undefined);
+    return r?.ok === true && (r.value?.kind === "file" || r.value?.kind === "symlink") && Number(r.value?.size) <= MAX_COUNTED_BYTES;
+  }));
+  const small = paths.filter((_, i) => sized[i]);
+  if (!small.length) return new Map();
   const script = 'a=(); while [ "$1" != "--" ]; do a+=("$1"); shift; done; shift; ' +
-    `for f; do s=$(stat -c %s -- "$f" 2>/dev/null) || continue; [ "$s" -le ${MAX_COUNTED_BYTES} ] || continue; ` +
-    'git "${a[@]}" diff --no-index --numstat -z ' + DIFF_FLAGS.join(" ") + ' -- /dev/null "$f"; done; exit 0';
+    'for f; do git "${a[@]}" diff --no-index --numstat -z ' + DIFF_FLAGS.join(" ") + ' -- /dev/null "$f"; done; exit 0';
   try {
-    const r = await o.runner.run(["/bin/bash", "-c", script, "piayn-count", ...GIT_SAFE_ARGS, "--", ...paths],
+    const r = await o.runner.run(["/bin/bash", "-c", script, "piayn-count", ...GIT_SAFE_ARGS, "--", ...small],
       { cwd: o.cwd ?? o.root, env: { ...gitSafeEnv(o.runner), ...ceiling(o) }, timeoutMs: GIT_MS, maxBytes: LIST_BYTES });
     return parseNumstat(records(r));
   } catch { return new Map(); }
@@ -186,7 +218,7 @@ async function countNew(o: ChangesTarget, paths: string[]): Promise<Map<string, 
 /** What changed in the session's folder (see Changes); `edits`: the agent's (agent.ts sessionEdits). */
 export async function changesIn(o: ChangesTarget, edits: readonly Edit[]): Promise<Changes> {
   const folder = o.cwd ?? o.root;
-  const mine = piEdits(edits, folder);
+  const mine = piEdits(o.runner.kind === "local" ? await realEdits(o.runner, folder, edits) : edits, folder);
   const repo = await repoOf(o);
   if (!repo) return { git: false, files: [], more: 0, piOnly: [...mine].map(([path, entryId]) => ({ path, entryId })) };
   const changed = await statusList(o);

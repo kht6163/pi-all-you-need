@@ -10,6 +10,7 @@
 import { closeSync, constants, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { registerExtension } from "./features/extensions.ts";
+import { sameOpened } from "./fs-ops.ts";
 import { knownSecretCount, longestKnownSecret, maskAll, maskCutTail } from "./mask.ts";
 
 /**
@@ -95,7 +96,8 @@ const MASK_MARGIN = 512;
 /**
  * Reads at most `max` bytes (plus a masking margin) of the file at `real` (BOM stripped, secrets masked), cut on a
  * character boundary. Opened without following a final link and without blocking (a FIFO swapped in), then checked on
- * the fd: a regular file whose real path (/proc/self/fd) is still inside the project; otherwise undefined. Only the
+ * the fd: a regular file that is still the one at `real`, inside the project (src/fs-ops.ts sameOpened: dev / ino, Stage
+ * 10.5c, D514 — before, the fd's /proc path, which macOS has not: no context file was read there); otherwise undefined. Only the
  * bytes needed are read, whatever the file's size.
  */
 export function readCapped(real: string, rootReal: string, max: number): { text: string; truncated: boolean; used: number } | undefined {
@@ -103,7 +105,7 @@ export function readCapped(real: string, rootReal: string, max: number): { text:
   try {
     const st = fstatSync(fd);
     if (!st.isFile()) return undefined;
-    if (!inside(realpathSync(`/proc/self/fd/${fd}`), rootReal)) return undefined; // swapped since find()'s check
+    if (!sameOpened(fd, real, rootReal)) return undefined; // swapped since find()'s check
     const want = Math.min(st.size, readBytesFor(max));
     const buf = Buffer.alloc(want);
     let got = 0;

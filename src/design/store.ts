@@ -23,8 +23,9 @@
 // A known secret in the page or the candidate is refused (422 secret_in_file): a page is served as it is (masking
 // would break the HTML), so it must not hold one (spec §13 S7).
 import { createHash } from "node:crypto";
-import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readlinkSync, readSync, realpathSync, rmSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, unlinkSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { sameOpened } from "../fs-ops.ts";
 import { writeFileAtomic } from "../home.ts";
 import { containsKnownSecret, maskAll, maskClip } from "../mask.ts";
 import { scanHtml, type DesignIds } from "./ids.ts";
@@ -76,9 +77,10 @@ const CANDIDATES: readonly CandidateFile[] = ["candidate.json", "candidate.archi
 /**
  * A regular file's text when the file itself (not a link: O_NOFOLLOW) is inside `dir` and at most `max` bytes, read on
  * the host; undefined otherwise. Race-free against a folder a run can write (the session's Archify folder, the
- * design folder's work/): the file is opened first, then the opened file's own path (/proc/self/fd) is checked to be
- * inside `dir`'s real path and its type and size are read from the descriptor, so a link or a folder swapped in after
- * a check reaches nothing outside.
+ * design folder's work/): the file is opened first, then the opened file is checked to be the one `path` names now,
+ * inside `dir`'s real path (src/fs-ops.ts sameOpened: dev / ino; Stage 10.5c, D514 — before, the fd's /proc path, which
+ * macOS has not), and its type and size are read from the descriptor, so a link or a folder swapped in after a check
+ * reaches nothing outside.
  */
 export function readInside(dir: string, path: string, max: number): string | undefined {
   return readInsideBytes(dir, path, max)?.toString("utf8");
@@ -91,7 +93,7 @@ export function readInsideBytes(dir: string, path: string, max: number): Buffer 
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const st = fstatSync(fd);
     if (!st.isFile() || st.size > max) return undefined;
-    if (!readlinkSync(`/proc/self/fd/${fd}`).startsWith(`${base}/`)) return undefined;
+    if (!sameOpened(fd, path, base)) return undefined;
     const buf = Buffer.alloc(st.size);
     let off = 0;
     while (off < buf.length) { const n = readSync(fd, buf, off, buf.length - off, off); if (n <= 0) break; off += n; }

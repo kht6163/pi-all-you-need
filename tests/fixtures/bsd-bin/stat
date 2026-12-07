@@ -1,0 +1,13 @@
+#!/bin/sh
+# (Stage 10.5c, D514) macOS's stat as far as piayn ever met it: BSD `-f FORMAT` with %z (the size) only, GNU `-c`
+# refused (exit 1, "illegal option"). tests/quiet-bounds.test.ts puts this folder first on a project's PATH: a server
+# script that still sizes files with GNU stat answers wrong on Linux too, as it did on macOS (MX, wave 10.4).
+if [ "$1" = "-f" ] && [ "$2" = "%z" ]; then
+  shift 2
+  [ "$1" = "--" ] && shift
+  for f; do n=$(wc -c < "$f") || exit 1; echo $n; done
+  exit 0
+fi
+echo "stat: illegal option -- ${1#-}" >&2
+echo "usage: stat [-FLnq] [-f format | -l | -r | -s | -x] [-t timefmt] [file ...]" >&2
+exit 1

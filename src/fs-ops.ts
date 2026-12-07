@@ -117,6 +117,25 @@ export const COPY_MAX_BYTES = 50 * 1024 * 1024;
  * server account's file: another account's setuid file would become one that runs as this account).
  */
 export const COPY_MODE_BITS = 0o1777;
+/**
+ * (Stage 10.5c, D514) Is the file open on `fd` the one at `path`, inside the folder `root` (a real path)? The opened
+ * file's (dev, ino) the same as the file `path` names now (lstat of its realpath: no link followed past it), and that
+ * realpath `root` itself or inside it; `made` (a file this process just created with O_EXCL): no other name for it
+ * either (nlink 1: a hard link made meanwhile from outside the folder is refused). Node's own calls only, the same on
+ * Linux and macOS (not the fd's /proc path). A file renamed or a folder swapped for a link between the open and this check
+ * answers false; a file reached through a hard link both inside and outside answers true (/proc could not tell either).
+ */
+export function sameOpened(fd: number, path: string, root: string, made = false): boolean {
+  try {
+    const opened = fstatSync(fd, { bigint: true });
+    const real = realpathSync(path);
+    if (real !== root && !real.startsWith(root.endsWith("/") ? root : `${root}/`)) return false;
+    const named = lstatSync(real, { bigint: true });
+    if (named.dev !== opened.dev || named.ino !== opened.ino) return false;
+    return !made || opened.nlink === 1n;
+  } catch { return false; }
+}
+
 export type CopyIntoAnswer = { copied: { path: string; size: number; mtimeMs: number }[]; skipped: { path: string; why: "link" | "exists" | "size" | "not_file" | "outside" | "failed" }[]; more: boolean };
 
 /**
@@ -125,7 +144,7 @@ export type CopyIntoAnswer = { copied: { path: string; size: number; mtimeMs: nu
  * folder of the target a real folder inside `into` (one that is a link, or not a folder, skips the file: a base
  * branch's tracked link `cfg -> /elsewhere` never leads the copy outside), made one at a time when missing (never
  * mkdir -p, which follows links); the file made new (O_EXCL | O_NOFOLLOW: one there, the base branch's tracked file or
- * a link, is never replaced) and checked on its descriptor (/proc/self/fd) to be inside `into`. Mode and times kept.
+ * a link, is never replaced) and checked on its descriptor (sameOpened, Stage 10.5c) to be inside `into`. Mode and times kept.
  * Paths with a ".git" part or under ".piayn/" are never copied. At most `maxFiles` copied (`more`: some were not
  * looked at), `max` bytes together (a file past it skipped "size").
  */
@@ -170,17 +189,22 @@ export function copyIntoSync(o: { from: unknown; into: unknown; files: unknown; 
       const sst = fstatSync(src);
       if (!sst.isFile()) { skip("not_file"); continue; }
       // (Stage 10.3s, SR3 S3) the source checked on its descriptor too: a parent folder swapped for a link between the
-      // realpath above and the open never copies a file from outside `from`
-      let srcFd: string | undefined;
-      try { srcFd = realpathSync(`/proc/self/fd/${src}`); } catch { /* no /proc (macOS): the realpath above stands */ }
-      if (srcFd !== undefined && !inside(srcFd, from)) { skip("outside"); continue; }
+      // realpath above and the open never copies a file from outside `from` (Stage 10.5c, D514: sameOpened, not
+      // the fd's /proc path, which macOS has not)
+      if (!sameOpened(src, at, from)) { skip("outside"); continue; }
       const target = `${dir}/${parts.at(-1)}`;
       try { dst = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NOCTTY, sst.mode & COPY_MODE_BITS); }
       catch (e: any) { if (e?.code === "EEXIST" || e?.code === "ELOOP") { skip("exists"); continue; } throw e; }
       made = target;
-      let viaFd: string | undefined;
-      try { viaFd = realpathSync(`/proc/self/fd/${dst}`); } catch { /* no /proc (macOS): the folders checked above stand */ }
-      if (viaFd !== undefined && !inside(viaFd, into)) { closeSync(dst); dst = undefined; unlinkSync(viaFd); made = ""; skip("outside"); continue; }
+      // the new file is the one at `target`, inside `into`, with no other name; else it goes, by `target` only while
+      // that name is still this file (a parent swapped for a link: the file made outside), never a file swapped in there
+      if (!sameOpened(dst, target, into, true)) {
+        try {
+          const a = fstatSync(dst, { bigint: true }), b = lstatSync(target, { bigint: true });
+          if (a.dev === b.dev && a.ino === b.ino) unlinkSync(target);
+        } catch { /* gone */ }
+        made = ""; skip("outside"); continue;
+      }
       const buf = Buffer.allocUnsafe(1024 * 1024);
       let size = 0;
       for (;;) {
@@ -232,7 +256,7 @@ export function createFsOps(env: any): FsOps {
     // Test builds only (buildFsHelper(…, true)); the production bundle defines PIAYN_TEST_BUILD=false and drops this.
     if (typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD) {
       if (m === "__sleep") { await new Promise((r) => setTimeout(r, Number(a[0]) || 0)); return { ok: true, value: null }; }
-      if (m === "__fds") return { ok: true, value: { fds: readdirSync("/proc/self/fd").length, readers: readers.size } };
+      if (m === "__fds") return { ok: true, value: { fds: readdirSync("/dev/fd").length, readers: readers.size } };
     }
     if (m === "createNewFile") return createNew(a[0], dec(a[1]));
     if (m === "copyInto") { try { return { ok: true, value: copyIntoSync(a[0] ?? {}) }; } catch (e: any) { return { ok: false, error: { code: "invalid", message: String(e?.message ?? e) } }; } }

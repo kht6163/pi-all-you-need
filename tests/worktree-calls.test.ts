@@ -100,8 +100,11 @@ const CHECK = ["pathKind", "git rev-parse --show-toplevel --path-format=absolute
 // (Stage 6.8b) the caller's check is not made again, and its top level is the source's: before, a second CHECK and a
 // git rev-parse --show-toplevel of the root
 const MAKE = ["git worktree prune", "git show-ref --verify", "pathKind", "git worktree add", "git stash create", "git stash apply"];
-/** A local project's calls: the server's bash scripts write the exclude and copy the new files. */
-const LOCAL = [...CHECK, ...MAKE, "bash piayn-exclude", "bash piayn-copy"];
+/**
+ * A local project's calls: the server's bash script writes the exclude; git lists the new files and the file helper
+ * copies them (Stage 10.5c, D514: before, one bash script "piayn-copy" sized them with GNU stat).
+ */
+const LOCAL = [...CHECK, ...MAKE, "bash piayn-exclude", "git ls-files --others", "copyInto"];
 /**
  * An SSH project's: the host's file helper checks the repository in one call (Stage 6.8e; before, CHECK) and makes the
  * worktree in one (6.8d; before, MAKE, "appendExclude", "git ls-files --others", "copyNew").
