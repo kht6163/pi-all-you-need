@@ -107,7 +107,7 @@ export default function OverviewBody(): ReactNode {
       <Slot name="overview" props={{}} />
       <Group id="session" head={t("overview.session")}>
         <Row id="context" name={t("overview.context")} value={v && v.pct !== null ? v.pctText : t("overview.none")} sub={v && v.level ? t(v.level === "high" ? "meter.full" : "meter.soon") : undefined}
-          acts={[{ id: "compact", label: t("overview.compact"), run: () => compactDialog(sid) }, { id: "reset", label: t("overview.newContext"), run: () => resetDialog(sid) }]} />
+          acts={[{ id: "compact", label: t("menu.compact"), run: () => compactDialog(sid) }, { id: "reset", label: t("overview.newContext"), run: () => resetDialog(sid) }]} />
         <CtxBox sid={sid} />
         {/* (Stage 10.2c; mock d5 "$0.42") the bar's one word (the cost, else the tokens); (10.4k) the tokens in the totals under it */}
         <Row id="cost" name={t("overview.cost")} value={v ? v.short : t("overview.none")} acts={[{ id: "limits", label: t("overview.limits"), run: () => openSpendDialog(sid) }]} />

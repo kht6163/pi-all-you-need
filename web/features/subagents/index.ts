@@ -54,7 +54,7 @@ contribute("overview", { order: 10, id: "agents", Component: OvAgents });
 // (Stage 10.4m, D502) the area again: the panel #app's last column, the line above the composer (their class names
 // .lp-pn / .lp-ln come with the area's chunk, so their rules load with it)
 hostPart("app.end", { tag: "aside", id: "lp", hidden: true }, Panel, { order: 40 });
-hostPart("composer.beforeQueue", { tag: "button", id: "lp-line", className: "glass", type: "button", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: () => saSheetOpen() }, Line);
+hostPart("composer.beforeQueue", { tag: "button", id: "lp-line", className: "glass", type: "button", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: (e: { currentTarget: HTMLElement }) => { e.currentTarget.focus(); saSheetOpen(); } }, Line); // (focused first: a browser that does not focus a pressed button gets the focus back here on close)
 part("layers", LpSheet, { order: 150 });
 // window.__piayn (e2e): the children (a step sets made-up ones), the cards' grouping and drawing, the parent line, the fold
 expose("subagents", {

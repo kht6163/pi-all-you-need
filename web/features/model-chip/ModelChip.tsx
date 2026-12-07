@@ -24,6 +24,7 @@ import { chipMenus, closeModelMenu, focusModelMenu, models, openModelMenu } from
 import { filterModelRows, groupModelRows, modelKey, modelRefLabel, modelRowText, stepIndex, thinkingLabel } from "../../lib/core-models.ts";
 
 /** (Stage 10.4s, D505) the speed row under a Fast model's thinking row: its own chunk (./Speed.tsx). */
+/** (Stage 10.4y, D509) and the chip's "· Fast" beside its level (`chip`), drawn for a Fast model only. */
 const SpeedRow = lazyPart(() => import("./Speed.tsx").then((m) => m.default));
 const sameRef = (a: { provider: string; modelId: string } | null, b: { provider: string; modelId: string } | null) => !!a && !!b && a.provider === b.provider && a.modelId === b.modelId;
 /** The chip's model's row (undefined: not in the list, or no list yet). */
@@ -68,7 +69,7 @@ export function Chips(): ReactNode {
   const cls = ["model-chip", chip.warn ? "warn" : "", c.own ? "own" : ""].filter(Boolean).join(" ");
   return (
     <button type="button" id="model-chip" className={cls} aria-haspopup="dialog" aria-expanded={open} aria-controls="model-menu" title={title} aria-label={title} onClick={openModelMenu}>
-      <span id="model-chip-text" className="mc-text">{label}</span><span id="model-chip-think" className="mc-think" hidden={!word}>{word}</span><Icon name="chevron-down" cls="mc-chev" />
+      <span id="model-chip-text" className="mc-text">{label}</span><span id="model-chip-think" className="mc-think" hidden={!word}>{word}</span>{m?.fast && <SpeedRow chip />}<Icon name="chevron-down" cls="mc-chev" />
     </button>
   );
 }

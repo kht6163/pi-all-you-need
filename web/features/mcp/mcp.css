@@ -13,6 +13,8 @@
 .smc-add-btn{ flex:none; }
 .smc-spacer{ flex:1; }
 .smc-mono{ font-family:var(--font-mono); font-size:13px; }
+/* (Stage 10.4y) the version field's placeholder is words ("the newest at every start"), not a version: the sans face */
+.smc-ver .ui-input-field::placeholder{ font-family:var(--font-sans); letter-spacing:normal; }
 #smc-off{ align-items:center; flex-wrap:wrap; }
 .smc-changed{ align-items:center; flex-wrap:wrap; background:var(--surface); color:var(--danger); }
 .smc-changed-text{ flex:1 1 240px; }

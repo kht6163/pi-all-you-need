@@ -29,7 +29,7 @@
 /* (Stage 10.4a) The base's search list (./Pick.tsx, past 9 branches): a trigger like the select part, under it a search
    box over the list (in the flow, not a popup: the sheet scrolls); the copy's preview under the copy row (D490). */
 .wts-pick{ position:relative; flex:none; min-width:200px; max-width:100%; }
-.wts-pick-btn{ display:flex; align-items:center; gap:var(--s-2); width:100%; height:32px; padding:0 var(--s-2); font-size:var(--fs-md); text-align:left; cursor:pointer; }
+.wts-pick-btn{ display:flex; align-items:center; gap:var(--s-2); width:100%; height:40px; padding:0 var(--s-2); font-size:var(--fs-md); text-align:left; cursor:pointer; }
 .wts-pick-val{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .wts-pick-chev{ flex:none; width:14px; height:14px; color:var(--fg-muted); }
 .wts-pop{ position:absolute; z-index:5; top:calc(100% + 4px); right:0; width:max(100%, 280px); padding:6px; background:var(--surface); border:1px solid var(--border); border-radius:var(--r-menu); box-shadow:var(--shadow-pop); }
@@ -41,7 +41,11 @@
 .wts-opt[aria-selected=true]{ font-weight:500; }
 .wts-none{ margin:0; padding:6px 10px; font-size:13px; color:var(--fg-muted); }
 .wts-prev{ margin:0; padding:var(--s-1) 0 var(--s-2); font-size:12.5px; color:var(--fg-muted); border-bottom:1px solid var(--border); }
-.wts-prev summary{ cursor:pointer; }
+/* (Stage 10.4y) the trigger as tall as the project's select (.smc-select 40 px); the preview's head a chevron as the other folds */
+.wts-prev summary{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; list-style:none; }
+.wts-prev summary::-webkit-details-marker{ display:none; }
+.wts-prev-chev{ width:14px; height:14px; flex:none; color:var(--fg-subtle); transition:transform var(--dur-fast) var(--ease-out); }
+.wts-prev[open] > summary .wts-prev-chev{ transform:rotate(90deg); }
 .wts-prev-list{ margin:var(--s-1) 0 0; padding-left:var(--s-4); font:12px/1.5 var(--font-mono); overflow-wrap:anywhere; }
 .wts-prev p{ margin:var(--s-1) 0 0; }
 @media (max-width: 599px){

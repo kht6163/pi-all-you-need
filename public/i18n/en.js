@@ -2370,7 +2370,6 @@
     "overview.queued": "{count} waiting",
     "overview.none": "None",
     "overview.context": "Context", // SHORT
-    "overview.compact": "Summarize", // SHORT
     "overview.newContext": "New context", // SHORT
     "overview.more": "Details", // SHORT
     "overview.cost": "Usage", // SHORT
@@ -4048,8 +4047,8 @@
     "sa.listLabel": "This session's subagents",
     "sa.close": "Close",
     // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
-    "sa.panelHide": "Fold the panel",
-    "sa.panelShow": "Open the panel",
+    "sa.panelHide": "Fold Running",
+    "sa.panelShow": "Open Running",
     "sa.lineTitle": "Show the list",
     "sa.none": "This session has no subagents",
     "sa.menu": "Subagents",

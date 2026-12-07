@@ -43,6 +43,17 @@ describe("modal glass (Stage 10.2a, D482)", () => {
     }
   });
 
+  // (Stage 10.4y, D509; the user, 2026-12-07: "every modal a weak darkening + its back inert") the scrim darkens a little
+  // in both themes (was .04 / .08: hardly any), the glass still shows (the ceiling: tests/web-tokens.test.ts); the
+  // composer (the brightest thing behind: its filled ↑ read through Settings' last row in the light theme) fades while
+  // what holds it is inert — on #form itself, so no glass gets a backdrop-root ancestor (tests/e2e.d/glass.ts).
+  test("a modal's back: a weak scrim in both themes; the inert composer fades on its own element", () => {
+    const alpha = (block: string) => Number(/--glass-scrim:oklch\(0 0 0 \/ ([.\d]+)\)/.exec(glass.find((r) => r.sel === block)?.body ?? "")?.[1]);
+    expect([":root", ":root[data-theme=dark]"].map((b) => alpha(b) >= 0.1)).toEqual([true, true]);
+    const fade = glass.find((r) => r.wrap === "" && r.sel.trim() === "[inert] #form"); // (#app behind a sheet, .main behind Settings)
+    expect(!!fade && /opacity:\.\d+/.test(fade.body)).toBe(true);
+  });
+
   test("a phone's whole-screen settings and folder picker (no backdrop there) are opaque", () => {
     expect(covering("@media (max-width: 899px)", [".st-panel", ".pk-panel"]).some((r) => r.body.includes("backdrop-filter:none") && /background:var\(--bg\)/.test(r.body))).toBe(true);
   });

@@ -113,6 +113,19 @@ export function Body() {
   );
 }
 
+/** (Stage 10.4y, D509) A phone's sheet's head (LpSheet.tsx draws it with the body): "Running" with its activity icon
+ *  whatever it lists, as the panel's head and the line's aria (it lists the commands too: "Linked sessions" was a wrong
+ *  name), Close (the focus back to the line). */
+export function SheetHead() {
+  const t = useT();
+  return (
+    <div className="lp-sheet-head">
+      <h2 className="cf-title lp-sh-title" id="lp-sheet-title"><Icon name="activity" /><span className="sa-title-text">{t("lp.title")}</span></h2>
+      <button className="icon-btn lp-sheet-close" id="sa-close" type="button" aria-label={t("sa.close")} title={t("sa.close")} onClick={() => saSheetClose(true)}><Icon name="x" /></button>
+    </div>
+  );
+}
+
 type Task = { id: string; command?: string; status?: string; startedAt?: number };
 /** (Stage 10.4m) The open session's running background tasks (its state's, web/features/background). */
 export function lpTasks(): Task[] {
@@ -144,7 +157,7 @@ export function Cmds() {
       <ul className="ln-list lp-cmd-rows">
         {shell ? (
           <li className="lp-cmd" data-kind="shell">
-            <button className="ln-opt lp-cmd-btn" type="button" title={t("lp.shellTitle")} onClick={() => document.getElementById("shell-stop")?.focus()}>
+            <button className="ln-opt lp-cmd-btn" type="button" title={t("lp.shellTitle")} onClick={() => { saSheetClose(false); document.getElementById("shell-stop")?.focus(); }}>
               <Icon name="terminal" cls="lp-ci" /><code className="lp-cmd-text">{`!${shell.command}`}</code><span className="lp-cmd-time">{ago(shell.at)}</span>
             </button>
           </li>
@@ -193,7 +206,8 @@ export function Panel({ host }: { host: HTMLElement }) {
       <div className="lp-head">
         <h2 className="lp-title" id="lp-title"><Icon name="activity" cls="lp-ti" /><span className="lp-title-text">{t("lp.title")}</span></h2>
         <button className="icon-btn lp-fold" id="lp-fold" type="button" aria-expanded={String(!folded) as "true" | "false"} aria-controls="lp-in" title={fold} aria-label={fold} onClick={() => saFold(!saFolded(), true)}>
-          <Icon name="panel" /><span className="lp-badge" hidden={!working}>{working ? String(working) : ""}</span>
+          {/* (Stage 10.4y) folded to its rail: what it is (the head's activity icon) and how many work */}
+          <Icon name={folded ? "activity" : "panel"} /><span className="lp-badge" hidden={!working}>{working ? String(working) : ""}</span>
         </button>
       </div>
       <div className="lp-in" id="lp-in">

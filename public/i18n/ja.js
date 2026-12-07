@@ -2368,7 +2368,6 @@
     "overview.queued": "{count} 件",
     "overview.none": "なし",
     "overview.context": "コンテキスト", // SHORT
-    "overview.compact": "要約", // SHORT
     "overview.newContext": "新しいコンテキスト", // SHORT
     "overview.more": "詳細", // SHORT
     "overview.cost": "使用量", // SHORT
@@ -4044,8 +4043,8 @@
     "sa.listLabel": "このセッションのサブエージェント",
     "sa.close": "閉じる",
     // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
-    "sa.panelHide": "パネルを畳む",
-    "sa.panelShow": "パネルを開く",
+    "sa.panelHide": "実行中を畳む",
+    "sa.panelShow": "実行中を開く",
     "sa.lineTitle": "一覧を表示",
     "sa.none": "このセッションにサブエージェントはありません",
     "sa.menu": "サブエージェント",

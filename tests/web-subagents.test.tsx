@@ -487,6 +487,57 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
     } finally { stop.remove(); }
   });
 
+  // (Stage 10.4y, D509; R104 fixes 1, 2, small 6, 7) a phone's sheet is "Running" with its activity icon whatever it
+  // lists (as the panel's head and the line's aria; it was "Linked sessions" with linked ones though it lists commands
+  // too); its "!cmd" row closes it and goes to Stop (the bar above the composer, under the sheet before); Esc gives the
+  // focus back to the line that opened it; the folded rail's button is the activity icon with how many work.
+  test("(10.4y) a phone's sheet: \"Running\" always; the \"!cmd\" row closes it for Stop; Esc back to the line; the rail's button", async () => {
+    await fresh();
+    const stop = document.createElement("button");
+    stop.id = "shell-stop";
+    document.body.append(stop);
+    W.fakeApi({});
+    const mm = g.matchMedia;
+    try {
+      await tasks([]);
+      await sync({ subagents: [kid("11", "working")], team: { role: "lead", members: [{ name: "m", id: "14", status: "idle" }], relay: { sent: 0, max: 20 } }, shell: { running: { command: "sleep 30", at: Date.now() - 5_000, id: "s1", context: true } } });
+      await drawn(() => !!document.querySelector("#lp #lp-cmds"));
+      g.matchMedia = (q: string) => ({ matches: q === "(max-width: 899px)", media: q, addEventListener() {}, removeEventListener() {} });
+      await act(async () => { fireEvent.click($("lp-line")); });
+      await drawn(() => !!document.querySelector("#lp-sheet #lp-cmds"));
+      expect([$("lp-sheet").hidden, $("lp-sheet-title").textContent, $("lp-sheet-title").querySelector("use")!.getAttribute("href")]).toEqual([false, T("lp.title"), "#i-activity"]);
+      await act(async () => { fireEvent.click(document.querySelector('#lp-sheet .lp-cmd[data-kind="shell"] button')!); });
+      expect([$("lp-sheet").hidden, document.activeElement === stop]).toEqual([true, true]);
+      await act(async () => { fireEvent.click($("lp-line")); });
+      expect($("lp-sheet").hidden).toBe(false);
+      await act(async () => { fireEvent.keyDown($("sa-close"), { key: "Escape" }); });
+      expect([$("lp-sheet").hidden, document.activeElement === $("lp-line")]).toEqual([true, true]);
+      g.matchMedia = mm;
+      const A = await import("../web/features/subagents/Area.tsx");
+      await act(async () => { A.saFold(true, false); });
+      expect([$("lp-fold").querySelector("use")!.getAttribute("href"), $("lp-fold").getAttribute("aria-label"), $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual(["#i-activity", T("sa.panelShow"), "2"]);
+      await act(async () => { A.saFold(false, false); });
+      expect($("lp-fold").querySelector("use")!.getAttribute("href")).toBe("#i-panel");
+      const ko = require("node:fs").readFileSync(new URL("../public/i18n/ko.js", import.meta.url), "utf8") as string;
+      expect([ko.includes('"sa.panelShow": "실행 중 펼치기"'), ko.includes('"sa.panelHide": "실행 중 접기"')]).toEqual([true, true]);
+      await tasks([]);
+      await sync({});
+    } finally { g.matchMedia = mm; stop.remove(); }
+  });
+
+  test("(10.4y) a phone's line and sheet are a finger's (44 px: the line, the rows, a row's ⋯, the commands, the board's link), the rows clear of the edge; a member's second line one line", () => {
+    const src = (require("node:fs").readFileSync(new URL("../web/features/subagents/subagents.css", import.meta.url), "utf8") as string).replace(/\/\*[\s\S]*?\*\//g, "");
+    const phone = /@media \(max-width: 899px\)\{ (\.lp-ln[^@]*)\}/.exec(src.replace(/\s+/g, " "))?.[1] ?? ""; // (the line's block)
+    expect([
+      /\.lp-ln:not\(\[hidden\]\)\{[^}]* min-height:44px;/.test(phone),
+      /\.lp-sheet \.sa-row-more\{ width:44px; height:44px; \}/.test(phone),
+      /\.lp-sheet \.lp-cmd-btn, \.lp-sheet \.sa-board-link, \.lp-sheet \.lp-body \.sa-rows \.sa-row-link\{ min-height:44px; \}/.test(phone),
+      src.includes(".lp-sheet .lp-body .sa-rows .sa-row-link{ padding-left:var(--s-4);"),
+      src.includes(".lp-sheet .lp-cmd-btn{ padding-left:var(--s-4); }"),
+      /\.sa-rows \.ln-detail\{[^}]*-webkit-line-clamp:1;/.test(src),
+    ]).toEqual([true, true, true, true, true, true]);
+  });
+
   test("the rules: the panel #app's last column (a rail folded; none under an open right panel), the line a phone's (no pill under the composer: Stage 10.4m); a preview a modal in the middle on every screen", () => {
     const src = require("node:fs").readFileSync(new URL("../web/features/subagents/subagents.css", import.meta.url), "utf8") as string;
     const peek = require("node:fs").readFileSync(new URL("../web/features/peek/peek.css", import.meta.url), "utf8") as string;

@@ -138,7 +138,7 @@ export function CopyPreview({ p }: { p: WtCopyPreview | null | undefined }): Rea
   const size = formatBytes(p.bytes);
   return (
     <details className="wts-prev">
-      <summary>{tr(p.more ? "worktree.copy.previewMore" : "worktree.copy.preview", { count: p.count, size })}</summary>
+      <summary><Icon name="chevron" cls="wts-prev-chev" />{tr(p.more ? "worktree.copy.previewMore" : "worktree.copy.preview", { count: p.count, size })}</summary>
       <ul className="wts-prev-list">{p.files.map((f) => <li key={f.path}>{`${f.path} · ${formatBytes(f.size)}`}</li>)}</ul>
       {p.count > p.files.length ? <p className="wts-prev-rest">{tr("worktree.copy.rest", { count: p.count - p.files.length })}</p> : null}
       {p.more || p.over ? <p className="wts-prev-cut">{tr("worktree.copy.cut")}</p> : null}

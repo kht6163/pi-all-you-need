@@ -185,6 +185,10 @@ describe("the sheet", () => {
     await act(async () => { fireEvent.click($("wts-copy")); });
     const prev = document.querySelector("#wts-sheet details.wts-prev")!;
     expect(prev.querySelector("summary")!.textContent).toBe(tt("worktree.copy.preview", { count: 25, size: "4.0 KB" }));
+    // (Stage 10.4y, D509) its head a chevron icon as the other folds (no marker triangle); the base's search trigger as
+    // tall as the project's select (40 px)
+    const css = (require("node:fs").readFileSync(new URL("../web/features/worktree-setup/worktree-setup.css", import.meta.url), "utf8") as string);
+    expect([prev.querySelector("summary use")?.getAttribute("href"), css.includes(".wts-prev summary{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; list-style:none; }"), css.includes(".wts-prev summary::-webkit-details-marker{ display:none; }"), css.includes(".wts-prev[open] > summary .wts-prev-chev{ transform:rotate(90deg); }"), /\.wts-pick-btn\{[^}]*height:40px;/.test(css)]).toEqual(["#i-chevron", true, true, true, true]);
     expect([...prev.querySelectorAll("li")].map((l) => l.textContent)).toEqual([".env · 1.0 KB", "api/.env · 1000 B", "prod.env · 24 B"]);
     expect([prev.querySelector(".wts-prev-rest")!.textContent, prev.querySelector(".wts-prev-note")!.textContent]).toEqual([tt("worktree.copy.rest", { count: 22 }), tt("worktree.copy.note")]);
     await act(async () => { fireEvent.click($("wts-copy")); });

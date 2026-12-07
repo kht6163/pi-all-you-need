@@ -116,7 +116,7 @@ function Candidate({ a, c, i, st, options }: { a: any; c: any; i: number; st: Mc
           // every start (no pin); [Find latest version] fills an exact one from the registry for those who want it pinned
           <Field label={t("mcp.version")} hint={exact ? t("mcp.versionHint") : t("mcp.versionUnpinned")}>
             <div className="smc-inline">
-              <UiInput uiKey={`a:${i}:version`} value={p.version} mono placeholder={t("mcp.unpinned")} label={t("mcp.version")} onInput={(v) => ch(() => { p.version = v; })} disabled={busy} />
+              <UiInput uiKey={`a:${i}:version`} value={p.version} mono cls="smc-ver" placeholder={t("mcp.unpinned")} label={t("mcp.version")} onInput={(v) => ch(() => { p.version = v; })} disabled={busy} />
               <Btn k={`a:${i}:latest`} text={t("mcp.findLatest")} cls="btn-ghost" icon="search" run={() => A.findLatest(a, c, i)} busy={busy} />
             </div>
           </Field>

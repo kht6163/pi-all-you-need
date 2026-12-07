@@ -468,7 +468,7 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     await click("a:parse");
     const nameIn = () => key("a:0:name")!, verIn = () => key("a:0:version")!;
     const warned = (n: HTMLElement) => n.parentElement!.className.includes("ui-input-warn");
-    expect([hintOf(nameIn()).textContent, hintOf(verIn()).textContent, warned(verIn()), verIn().getAttribute("placeholder")]).toEqual([T("mcp.nameHint", { name: "playwright" }), T("mcp.versionUnpinned"), false, T("mcp.unpinned")]);
+    expect([hintOf(nameIn()).textContent, hintOf(verIn()).textContent, warned(verIn()), verIn().getAttribute("placeholder"), verIn().parentElement!.classList.contains("smc-ver")]).toEqual([T("mcp.nameHint", { name: "playwright" }), T("mcp.versionUnpinned"), false, T("mcp.unpinned"), true]);
     type("a:0:name", "taken");
     expect([hintOf(nameIn()).textContent, hintOf(nameIn()).className, warned(nameIn())]).toEqual([T("mcp.nameTaken"), "field-hint smc-hint-warn", true]);
     type("a:0:name", "pw-x");
@@ -505,6 +505,9 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     await click(`edit:${NPM}`);
     const ver = () => key("e:version") as HTMLInputElement;
     expect([ver().value, hintOf(ver()).textContent, ver().getAttribute("placeholder"), $("smc-reapprove").hidden]).toEqual(["1.2.3", T("mcp.versionHint"), T("mcp.unpinned"), true]);
+    // (Stage 10.4y, D509) its placeholder (words, not a version) in the sans face, the value mono; the add form's too
+    const css = (require("node:fs").readFileSync(new URL("../web/features/mcp/mcp.css", import.meta.url), "utf8") as string);
+    expect([ver().parentElement!.classList.contains("smc-ver"), css.includes(".smc-ver .ui-input-field::placeholder{ font-family:var(--font-sans); letter-spacing:normal; }")]).toEqual([true, true]);
     type("e:version", " 1.2.3 ");
     expect($("smc-reapprove").hidden).toBe(true); // (the same version)
     type("e:version", "");

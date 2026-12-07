@@ -2369,7 +2369,6 @@
     "overview.queued": "{count} 条",
     "overview.none": "无",
     "overview.context": "上下文", // SHORT
-    "overview.compact": "摘要", // SHORT
     "overview.newContext": "新上下文", // SHORT
     "overview.more": "详情", // SHORT
     "overview.cost": "用量", // SHORT
@@ -4045,8 +4044,8 @@
     "sa.listLabel": "此会话的子代理",
     "sa.close": "关闭",
     // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
-    "sa.panelHide": "收起面板",
-    "sa.panelShow": "展开面板",
+    "sa.panelHide": "收起运行中",
+    "sa.panelShow": "展开运行中",
     "sa.lineTitle": "显示列表",
     "sa.none": "此会话没有子代理",
     "sa.menu": "子代理",

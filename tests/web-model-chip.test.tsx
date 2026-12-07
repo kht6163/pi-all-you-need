@@ -232,13 +232,23 @@ describe("the model menu", () => {
       const btn = (s: string) => $("model-list").querySelector<HTMLButtonElement>(`.mm-speed-btn[data-speed="${s}"]`)!;
       expect([row!.previousElementSibling?.className, row!.getAttribute("aria-label"), [...row!.querySelectorAll("button")].map((b) => b.textContent), btn("standard").getAttribute("aria-pressed")])
         .toEqual(["mm-think", tt("fast.speed"), [tt("fast.standard"), "Fast", "Ultra Fast"], "true"]);
+      // (Stage 10.4y, D509) the chip says the speed beside the level, in its muted words, as the menu names it
+      const chipSpeed = () => $("model-chip").querySelector(".mc-speed")?.textContent ?? null;
+      expect(chipSpeed()).toBeNull();
       await click(btn("fast"));
       expect([page.posts.at(-1), btn("fast").getAttribute("aria-pressed"), $("model-menu").hidden, $("model-msg").textContent]).toEqual([{ path: "/api/sessions/s1/speed", body: { speed: "fast" } }, "true", false, tt("fast.hint", { speed: "Fast" })]);
+      for (let i = 0; i < 50 && chipSpeed() === null; i++) await settle();
+      expect([chipSpeed(), $("model-chip").querySelector(".mc-speed")!.classList.contains("mc-think")]).toEqual(["· Fast", true]);
+      await click(btn("ultrafast"));
+      expect(chipSpeed()).toBe("· Ultra Fast");
+      await click(btn("standard"));
+      expect(chipSpeed()).toBeNull();
+      await click(btn("fast"));
       // a model without tiers: no row
       await click(opts().find((o) => o.dataset.key === "p/b")!);
       await click($("model-chip"));
       await settle();
-      expect($("model-list").querySelector(".mm-speed")).toBeNull();
+      expect([$("model-list").querySelector(".mm-speed"), chipSpeed()]).toEqual([null, null]);
       await act(() => { provided.modelMenuClose!(false); });
       await settle();
     } finally { setApi(null); }

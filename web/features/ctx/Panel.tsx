@@ -22,7 +22,9 @@ function Bar({ cls, parts, marks }: { cls: string; parts: { frac: number; cls: s
   parts.forEach((p, i) => {
     const w = Math.max(0, Math.min(1000 - x, p.frac * 1000));
     if (w <= 0) return;
-    rects.push(<rect key={i} x={x.toFixed(2)} y={0} width={w.toFixed(2)} height={10} className={p.cls} />);
+    // (Stage 10.4y) a hairline (2 of 1000) between two kinds: their greys part
+    const gap = x + w < 1000 && parts.length > 1 && w > 4 ? 2 : 0;
+    rects.push(<rect key={i} x={x.toFixed(2)} y={0} width={(w - gap).toFixed(2)} height={10} className={p.cls} />);
     x += w;
   });
   return (

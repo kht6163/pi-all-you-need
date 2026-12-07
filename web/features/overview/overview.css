@@ -12,6 +12,8 @@
 .ov-v small{ display:block; margin-top:2px; color:var(--fg-subtle); font-size:var(--fs-sm); }
 .ov-acts{ display:flex; gap:2px; flex:none; align-self:center; }
 .ov-a{ font-size:var(--fs-sm); }
+/* (Stage 10.4y) a phone's row with buttons (a finger's 44 px, taller than its words): name, value and buttons on one middle line */
+@media (max-width: 899px){ .ov-kv:has(> .ov-acts){ align-items:center; } }
 .ov-none{ margin:var(--s-4) 0; color:var(--fg-muted); }
 /* (OV2) the progress row's bar beside its numbers; the work's popover (web/features/progress) drawn in the box under the
    rows: in the flow of the panel, as wide as it */

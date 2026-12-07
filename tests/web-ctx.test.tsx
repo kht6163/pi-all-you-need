@@ -285,6 +285,13 @@ describe("web/features/ctx", () => {
     await within(() => gate(B));
     expect([...$("ov-cx").querySelectorAll(".cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))).toEqual(["system", "tools", "messages", "results"]);
     expect($("ov-cx").querySelectorAll("svg.cxp-bar .cxp-mark").length).toBe(2);
+    // (Stage 10.4y, D509) the kinds are grey steps (no project colours: the shell is neutral, colour is a state's), a
+    // hairline gap between two kinds' rects so neighbours part; the biggest results' bar the results' grey
+    const rects = [...$("ov-cx").querySelectorAll("svg.cxp-bar rect:not(.cxp-mark)")].map((n) => [Number(n.getAttribute("x")), Number(n.getAttribute("width"))]);
+    expect(rects.slice(0, -1).every(([x, w], i) => rects[i + 1]![0]! - (x! + w!) >= 1.5)).toBe(true);
+    const css = require("node:fs").readFileSync(new URL("../web/features/ctx/ctx.css", import.meta.url), "utf8") as string;
+    const kinds = ["system", "tools", "summary", "messages", "results", "images"].map((k) => new RegExp(`\\.cxp-c-${k}\\{ fill:([^;]+); background:([^;]+); \\}`).exec(css));
+    expect([css.includes("--proj-"), kinds.every((m) => !!m && m[1] === m[2] && /^color-mix\(in oklch, var\(--fg\) \d+%, transparent\)$/.test(m[1]!)), new Set(kinds.map((m) => m?.[1])).size]).toEqual([false, true, 6]);
     expect([$("ov-cx").querySelector(".cxp-total")!.textContent, $("ov-cx").querySelector(".cxp-model")!.textContent]).toEqual(["104,300", "m1 · 200k"]);
     // no close button, no footer (compact / new context are the overview row's, instructions the settings group's)
     expect([$("ov-cx").querySelectorAll("[data-act]").length, $("ov-cx").querySelector(".cxp-close, .cxp-foot")]).toEqual([0, null]);

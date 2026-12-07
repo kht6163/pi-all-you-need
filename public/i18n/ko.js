@@ -2391,7 +2391,6 @@
     "overview.queued": "{count}개",
     "overview.none": "없음",
     "overview.context": "컨텍스트", // SHORT
-    "overview.compact": "요약하기", // SHORT
     "overview.newContext": "새 컨텍스트", // SHORT
     "overview.more": "자세히", // SHORT
     "overview.cost": "사용량", // SHORT
@@ -4068,8 +4067,8 @@
     "sa.listLabel": "이 세션의 서브에이전트",
     "sa.close": "닫기",
     // (Stage 5.8v, D321) the area: the panel's fold, the phone's line
-    "sa.panelHide": "패널 접기",
-    "sa.panelShow": "패널 펼치기",
+    "sa.panelHide": "실행 중 접기",
+    "sa.panelShow": "실행 중 펼치기",
     "sa.lineTitle": "목록 보기",
     "sa.none": "이 세션에는 서브에이전트가 없어요",
     "sa.menu": "서브에이전트",

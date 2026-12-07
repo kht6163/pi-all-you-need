@@ -126,6 +126,16 @@ describe("Stage 8.7i: the drawer and what is inert (web/features/frame/drawer.ts
     stores().ui.setState({ page: "chat" });
     D.syncInert();
     expect([($("sidebar") as any).inert, (document.querySelector(".main") as any).inert]).toEqual([false, false]);
+    // (Stage 10.4y, D509) everything else of #app behind settings too (the third column #lp, the right panel #aside);
+    // settings itself stays
+    $("app").insertAdjacentHTML("beforeend", '<aside id="lp"></aside><div id="aside"></div><div id="settings"></div>');
+    stores().ui.setState({ page: "settings" });
+    D.syncInert();
+    expect(["lp", "aside", "settings"].map((id) => !!($(id) as any).inert)).toEqual([true, true, false]);
+    stores().ui.setState({ page: "chat" });
+    D.syncInert();
+    expect(["lp", "aside", "settings"].map((id) => !!($(id) as any).inert)).toEqual([false, false, false]);
+    for (const id of ["lp", "aside", "settings"]) $(id).remove();
   });
 
   test("onViewportResize: only a size that changed; on a touch screen a height alone is the keyboard; followOpener", () => {

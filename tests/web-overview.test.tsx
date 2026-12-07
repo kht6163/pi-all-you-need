@@ -81,7 +81,11 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
       tt("mem.chip", { count: 1 }), tt("overview.instrOwn"), tt("overview.scheduled", { count: 2 }), tt("overview.local"), tt("overview.off")]);
     // (Stage 10.4k, D501) the context row: Summarize and New context (no Details); its breakdown right under it, the
     // session's totals under the usage row (its one word, the cost; no small line with the tokens again)
-    expect(texts("#ov-context .ov-a")).toEqual([tt("overview.compact"), tt("overview.newContext")]);
+    // (Stage 10.4y, D509) Compact context: the session menu's name for the same dialog (its title, the live line's too)
+    expect(texts("#ov-context .ov-a")).toEqual([tt("menu.compact"), tt("overview.newContext")]);
+    // a phone's row with buttons (a finger's, taller than its words): its name, value and buttons on one middle line
+    const ovCss = (require("node:fs").readFileSync(new URL("../web/features/overview/overview.css", import.meta.url), "utf8") as string);
+    expect(ovCss.includes("@media (max-width: 899px){ .ov-kv:has(> .ov-acts){ align-items:center; } }")).toBe(true);
     await W.waitFor(() => expect(document.querySelector("#ov-context + #ov-cx")).not.toBeNull());
     expect([view.short, $("ov-cost").querySelector(".ov-v small"), !!document.querySelector("#ov-cost + #cxp-usage")]).toEqual(["≈$0.42", null, true]);
     await act(async () => { closeAside(); });

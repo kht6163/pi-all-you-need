@@ -25,11 +25,12 @@ export function setDrawer(open: boolean): void {
   syncInert();
 }
 
-/** The sidebar inert while settings shows or a phone's drawer is closed; the chat inert while settings shows. */
+/** The sidebar inert while settings shows or a phone's drawer is closed; the rest of #app (the chat, the right panel, the
+ *  third column: Stage 10.4y) inert while settings shows, settings itself not. */
 export function syncInert(): void {
-  const st = stores().ui.getState().page === "settings", side = $("sidebar"), main = document.querySelector<HTMLElement>(".main");
+  const st = stores().ui.getState().page === "settings", side = $("sidebar");
   if (side) side.inert = st || (isMobile() && !document.body.classList.contains("drawer-open"));
-  if (main) main.inert = st;
+  for (const n of $("app")?.children ?? []) if (n !== side && n.id !== "settings") (n as HTMLElement).inert = st;
 }
 
 export function openSidebar(): void { if (isMobile()) setDrawer(true); else $("app")?.classList.remove("side-collapsed"); }

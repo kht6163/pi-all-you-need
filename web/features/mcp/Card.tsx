@@ -334,7 +334,7 @@ function EditForm({ s, st }: { s: any; st: McpState }) {
           // approval again); [Find latest version] the saved package's newest
           <Field label={t("mcp.version")} hint={mcpVersionExact(s.launch.kind, d.version.trim()) ? t("mcp.versionHint") : t("mcp.versionUnpinned")}>
             <div className="smc-inline">
-              <UiInput uiKey="e:version" label={t("mcp.version")} value={d.version} mono placeholder={t("mcp.unpinned")} onInput={(v) => ch(() => { d.version = v; })} disabled={busy} />
+              <UiInput uiKey="e:version" label={t("mcp.version")} value={d.version} mono cls="smc-ver" placeholder={t("mcp.unpinned")} onInput={(v) => ch(() => { d.version = v; })} disabled={busy} />
               <Btn k="e:latest" text={t("mcp.findLatest")} cls="btn-ghost" icon="search" run={() => A.findLatestEdit(s)} busy={busy} />
             </div>
           </Field>
