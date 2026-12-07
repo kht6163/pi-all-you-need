@@ -65,10 +65,10 @@ piayn (Pi All You Need) は、**Bun** と [@earendil-works/pi-durable](https://w
 
 ## 動作要件
 
-- bash と util-linux (`setsid`、`setpriv`) がある **Linux**。piayn をユーザーサービスとして動かすなら systemd も。
-- **[Bun](https://bun.sh) 1.4** 以降。piayn はネイティブモジュールを使いません。SQLite は Bun の `node:sqlite` です。
-- **git** (worktree、ブランチ、「変更」ビューに使います)。
-- オプション: ほかの端末から piayn に接続するための [Tailscale](https://tailscale.com)、PR 監視・PR コメント・Push 用の GitHub CLI `gh` (サインイン済み)、ブラウザの E2E テスト用の Chrome または Chromium。
+- **Linux** または **macOS** (Apple silicon、Intel)。どちらでも機能は同じです。Windows はサーバーにはなれず、リモートプロジェクトの SSH ホストとしてだけ使えます。
+- **[Bun](https://bun.sh) 1.4** 以降。`/usr/local/bin/bun` のように Bun はひとつにしてください: サーバーは自分を起動した Bun でヘルパーを動かし、サービスはその Bun を記録します。piayn はネイティブモジュールを使いません。SQLite は Bun の `node:sqlite` です。
+- `/bin/bash`、`ps` (Linux では procps パッケージ)、**git** (worktree、ブランチ、「変更」ビューに使います)。macOS では Xcode Command Line Tools をインストールしてください (`xcode-select --install`): push は root が所有する Apple の git (Command Line Tools か Xcode のもの) だけを使い、Homebrew の git は使いません。macOS ではプロジェクトのコマンドはシェルの `PATH` ではなく、Homebrew の `/opt/homebrew/bin` と `/etc/paths` のフォルダーを受け取ります (ガイドの [Linux and macOS (英語)](GUIDE.md#linux-and-macos))。
+- オプション: piayn をサービスとして動かすための systemd (Linux) または Mac の画面でのログイン (launchd)、ほかの端末から piayn に接続するための [Tailscale](https://tailscale.com)、PR 監視・PR コメント・Push 用の GitHub CLI `gh` (サインイン済み)、デザインモードのチェック用のデスクトップの Chromium 系ブラウザー (Chrome、Edge、Arc など 128 以降)、ブラウザの E2E テスト用の Chrome または Chromium。
 
 ## クイックスタート
 
@@ -86,14 +86,14 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 
 `piayn --help` はすべてのコマンドとオプションを一覧表示し (`piayn help serve` はひとつのコマンドだけを表示)、`piayn --version` はバージョン、git コミット、Bun のバージョンを表示します。一度 `bun link` を実行すると `piayn` コマンドが使えるようになります。それまでは `bun bin/piayn.ts` を使ってください。
 
-動かし続けるには (ログイン時に開始、linger を有効にすれば起動時にも。クラッシュ後に再起動、piayn が起動したプロセスは piayn といっしょに終了)、systemd のユーザーサービスとしてインストールします。コマンドひとつで unit を書き、systemd に読み込ませて有効化・起動し、アドレスが応答するまで待ちます:
+動かし続けるには (ログイン時に開始、linger を有効にすれば起動時にも。クラッシュ後に再起動、piayn が起動したプロセスは piayn といっしょに終了)、Linux では systemd のユーザーサービス、macOS では launchd のエージェントとしてインストールします。コマンドひとつで unit (macOS では `~/Library/LaunchAgents/local.piayn.plist`、ログは `$PIAYN_HOME/logs/service.log`) を書き、システムに読み込ませて起動し、アドレスが応答するまで待ちます:
 
 ```bash
 piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
 piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-`git pull && bun install --frozen-lockfile` のあとは、設定 > 一般 > サーバーを再起動 (または `piayn service restart`) ですべてを再起動できます。詳しい内容と元に戻す方法は、ガイドの [Running as a systemd user service (英語)](GUIDE.md#running-as-a-systemd-user-service) にあります。
+`git pull && bun install --frozen-lockfile` のあとは、設定 > 一般 > サーバーを再起動 (または `piayn service restart`) ですべてを再起動できます。詳しい内容と元に戻す方法は、ガイドの [Running as a systemd user service (英語)](GUIDE.md#running-as-a-systemd-user-service) と [Running as a launchd agent (macOS) (英語)](GUIDE.md#running-as-a-launchd-agent-macos) にあります。サービスかどうかにかかわらず、サーバーが起動したもの (コマンド、バックグラウンドタスク、MCP サーバー、SSH 接続) は、サーバーがクラッシュしたり kill されたりしてもサーバーといっしょに終了し、残ったものは次の起動が片付けます。
 
 ## 設定
 
@@ -136,7 +136,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 
 [GUIDE.md](GUIDE.md) が完全なリファレンスです (英語):
 
-- [クイックスタートとすべてのオプション](GUIDE.md#quick-start): ヘルプ、終了コード、モデル、推論レベル、コードモード、監視 (supervise)、systemd サービス
+- [クイックスタートとすべてのオプション](GUIDE.md#quick-start): ヘルプ、終了コード、モデル、推論レベル、コードモード、監視 (supervise)、systemd・launchd サービス、Linux と macOS
 - [プロバイダーとモデル](GUIDE.md#providers-and-models): API キー、サブスクリプションのサインイン、CLIProxyAPI、Pi からのインポート
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): piayn が書き込むすべてのファイル
 - [セキュリティモデル](GUIDE.md#security-model): 認証モード、リクエストの検査、マスキング、エージェントが届く範囲
@@ -147,7 +147,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 
 ## 開発
 
-UI は `public/` にある素の HTML・CSS・JavaScript です。ビルド手順もフレームワークも CDN もありません。サーバーは Bun が直接実行する TypeScript です (`bin/piayn.ts`、`src/`)。
+UI は `web/` にある React と TypeScript で、サーバーが起動時に Bun でバンドルします。別のビルド手順も CDN もありません。サーバーは Bun が直接実行する TypeScript です (`bin/piayn.ts`、`src/`)。
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

@@ -90,11 +90,18 @@ where they left off.
 
 ## Requirements
 
-- **Linux** with bash and util-linux (`setsid`, `setpriv`). systemd, if you want to run piayn as a user service.
-- **[Bun](https://bun.sh) 1.4** or newer. piayn has no native modules: SQLite is Bun's `node:sqlite`.
-- **git**, for worktrees, branches and the Changes view.
-- Optional: [Tailscale](https://tailscale.com) to reach piayn from your other devices, the GitHub CLI `gh` (signed in)
-  for PR watch, PR comments and push, and Chrome or Chromium for the browser end-to-end tests.
+- **Linux** or **macOS** (Apple silicon or Intel), with the same features on both. Windows is not a server: it can be
+  an SSH host for remote projects.
+- **[Bun](https://bun.sh) 1.4** or newer, one Bun such as `/usr/local/bin/bun`: the server runs its helpers on the Bun
+  that started it, and a service records that one. piayn has no native modules: SQLite is Bun's `node:sqlite`.
+- `/bin/bash`, `ps` (on Linux the procps package) and **git**, for worktrees, branches and the Changes view. On macOS,
+  install the Xcode Command Line Tools (`xcode-select --install`): push runs only Apple's git that root owns (the
+  Command Line Tools' or Xcode's), never Homebrew's. A project's commands there get Homebrew's `/opt/homebrew/bin` and
+  the folders of `/etc/paths`, not your shell's `PATH` ([Linux and macOS](GUIDE.md#linux-and-macos) in the guide).
+- Optional: systemd (Linux) or a login on the Mac's screen (launchd) to run piayn as a service,
+  [Tailscale](https://tailscale.com) to reach piayn from your other devices, the GitHub CLI `gh` (signed in) for PR
+  watch, PR comments and push, a desktop Chromium browser (Chrome, Edge, Arc, … 128 or newer) for design mode's checks,
+  and Chrome or Chromium for the browser end-to-end tests.
 
 ## Quick start
 
@@ -121,8 +128,9 @@ version, the git commit and Bun's version. Run `bun link` once to get the `piayn
 `bun bin/piayn.ts`.
 
 To keep it running (started when you log in, or at boot with linger; restarted after a crash; every process it started
-stopped with it), install it as a systemd user service. One command writes the unit, has systemd load, enable and start
-it, and waits until the address answers:
+stopped with it), install it as a systemd user service on Linux or a launchd agent on macOS. One command writes the
+unit (on macOS `~/Library/LaunchAgents/local.piayn.plist`, its log in `$PIAYN_HOME/logs/service.log`), has the system load
+and start it, and waits until the address answers:
 
 ```bash
 piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
@@ -130,8 +138,10 @@ piayn service status                                           # also: start, st
 ```
 
 After `git pull && bun install --frozen-lockfile`, Settings > General > Restart server (or `piayn service restart`)
-restarts all of it. [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service) in the guide has
-the details and how to undo it.
+restarts all of it. [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service) and
+[Running as a launchd agent (macOS)](GUIDE.md#running-as-a-launchd-agent-macos) in the guide have the details and how
+to undo it. Whether or not it runs as a service, what the server started (commands, background tasks, MCP servers, SSH
+connections) ends with it, also when it crashes or is killed, and its next start clears what is left.
 
 ## Configuration
 
@@ -193,7 +203,7 @@ The full security model (request checks, masking, what the agent can reach, uplo
 [GUIDE.md](GUIDE.md) is the full reference:
 
 - [Quick start and every option](GUIDE.md#quick-start): help, exit codes, models, thinking, code mode, supervision,
-  the systemd service
+  the systemd and launchd services, Linux and macOS
 - [Providers and models](GUIDE.md#providers-and-models): API keys, subscription sign-ins, CLIProxyAPI, importing from Pi
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): every file piayn writes
 - [Security model](GUIDE.md#security-model): auth modes, request checks, masking, what the agent can reach
@@ -205,8 +215,8 @@ The full security model (request checks, masking, what the agent can reach, uplo
 
 ## Development
 
-The UI is plain HTML, CSS and JavaScript in `public/`. There is no build step, framework or CDN. The server is
-TypeScript run directly by Bun (`bin/piayn.ts`, `src/`).
+The UI is React and TypeScript in `web/`, which the server bundles with Bun when it starts: there is no separate build
+step and no CDN. The server is TypeScript run directly by Bun (`bin/piayn.ts`, `src/`).
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

@@ -8,6 +8,7 @@ overview, screenshots and a quick start, see the [README](README.md).
 - [Overview](#overview)
 - [Quick start](#quick-start)
   - [Install and run](#install-and-run)
+  - [Linux and macOS](#linux-and-macos)
   - [Help, version, exit codes and signals](#help-version-exit-codes-and-signals)
   - [First run: add a provider](#first-run-add-a-provider)
   - [Projects](#projects)
@@ -18,6 +19,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Code mode setting](#code-mode-setting)
   - [Running under a supervisor](#running-under-a-supervisor)
   - [Running as a systemd user service](#running-as-a-systemd-user-service)
+  - [Running as a launchd agent (macOS)](#running-as-a-launchd-agent-macos)
 - [Providers and models](#providers-and-models)
   - [Adding a provider](#adding-a-provider)
   - [Signing in when piayn runs on another machine](#signing-in-when-piayn-runs-on-another-machine)
@@ -84,6 +86,7 @@ overview, screenshots and a quick start, see the [README](README.md).
 - [Agents, automation and extensions](#agents-automation-and-extensions)
   - [Shell commands (`!cmd`)](#shell-commands-cmd)
   - [Files tile](#files-tile)
+  - [Design checks](#design-checks)
   - [Background tasks](#background-tasks)
   - [Subagents and teams](#subagents-and-teams)
   - [PiP](#pip)
@@ -125,6 +128,36 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 bun bin/piayn.ts --help                                  # every command and option (piayn help serve: one command's)
 bun bin/piayn.ts --version                               # e.g. "piayn 0.2.0 (e15bfb4, bun 1.4.3)"
 ```
+
+### Linux and macOS
+
+The server runs on **Linux** and, since Stage 10.5, on **macOS** (Apple silicon and Intel), with the same features on
+both: every extension switch can be turned on on either. Besides one Bun (1.4 or newer: the server, its helpers and its
+language servers all run on the Bun that started it, so a service records one, such as `/usr/local/bin/bun`) it needs
+only `/bin/bash`, `/bin/sh`, `/usr/bin/env`, `ps` (`/bin/ps` or `/usr/bin/ps`; on Linux the procps package) and git.
+Nothing Linux-only is left (no `setpriv`, `setsid`, `/proc` or native calls): what the server knows of its processes it
+reads from `ps`. Windows does not run the server; a Windows machine can be an SSH host for remote projects and their MCP
+servers.
+
+On macOS:
+- **git** is Apple's: install the Xcode Command Line Tools (`xcode-select --install`). Push runs only a git that root
+  owns in folders only root can write: the Command Line Tools' (`/Library/Developer/CommandLineTools/usr/bin/git`) or
+  Xcode's (only where `/Applications` is not writable by the admin group), never `/usr/bin/git` (the `xcrun` shim) or
+  Homebrew's; without one, push says `push_git_missing`.
+- **The commands' `PATH`**: a project's commands (bash, `!cmd`, background tasks, goal checks), the file helpers and
+  the server's own git get a `PATH` built as a login shell builds it, not the server's: Homebrew's `/opt/homebrew/bin`
+  and `/opt/homebrew/sbin` first when they are there, then the folders of `/etc/paths` and of the files in
+  `/etc/paths.d` in name order (an Intel Mac's Homebrew, `/usr/local/bin`, is in `/etc/paths`). A tool installed
+  elsewhere (nvm's `node`, `~/.local/bin`) needs its full path there, or a link in one of those folders. On Linux the
+  commands' `PATH` is `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`.
+- **Names ignore case**: macOS' usual volume treats `.Piayn/` as `.piayn/` and `.GIT/` as `.git/`, so piayn does too
+  wherever it refuses or hides a path (its own `$PIAYN_HOME`, a project's `.piayn/` and `.git` in Changes, the composer's `@`
+  file list and a new worktree's copies); on Linux names keep their case.
+- **The service** is a launchd agent instead of a systemd unit (see
+  [Running as a launchd agent (macOS)](#running-as-a-launchd-agent-macos)).
+- A program macOS hardens hides its environment from `ps`, so the marker piayn puts in its commands' environment is
+  not seen there: what such a program leaves behind is found through the process files and the process tree instead
+  (see [Crash safety for processes](#crash-safety-for-processes)).
 
 ### Help, version, exit codes and signals
 
@@ -243,8 +276,8 @@ off). See **Security model > Code mode**.
 
 Any Bun 1.4 binary runs the server: its file helpers (`src/fs-helper.ts`) and language servers run with the same one
 (`process.execPath`). (Until Stage 6.4 the sandbox showed only `/usr`, so the server's Bun had to live there, such as
-`/usr/local/bin/bun`.) The Bun processes the server starts for itself (the file helpers, ssh's askpass, design mode's
-check, Archify) read no `.env` of the folder they start in (`--no-env-file`; since Stage 7.3f and 7.4g).
+`/usr/local/bin/bun`.) The Bun processes the server starts for itself (the file helpers, the lifeline, ssh's askpass,
+Archify, the Antigravity worker) read no `.env` of the folder they start in (`--no-env-file`; since Stage 7.3f and 7.4g).
 
 **`serve --supervise`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
 arguments and `PIAYN_SUPERVISED=1`). Bun reads the `.env` files of the folder you start it in once, in the supervisor,
@@ -266,7 +299,8 @@ piayn's systemd service, a restart asked for is the whole service's (below).
 
 ### Running as a systemd user service
 
-On Linux with systemd, run piayn as a **user service** (Stage 6.4n–6.4p, D350; one command since Stage 6.7, D362–D363;
+On Linux with systemd, run piayn as a **user service** (on macOS the same commands make a launchd agent: see
+[Running as a launchd agent (macOS)](#running-as-a-launchd-agent-macos)) (Stage 6.4n–6.4p, D350; one command since Stage 6.7, D362–D363;
 `src/service.ts`): it starts when you log in (at boot too, with linger below), restarts after a failure, and every
 process it started ends with it. One command sets it up and starts it:
 
@@ -336,6 +370,35 @@ once (no graceful shutdown) and starts the unit again 5 s later. A unit written 
 `KillMode=control-group`, which signalled every process at once (a command could end with a signal, recorded as its
 result): `piayn service install` writes it again. A user manager has no `network-online.target`: a Tailscale address
 that is not up yet fails the start (exit 1) and `Restart=` tries again every 5 s.
+
+### Running as a launchd agent (macOS)
+
+On macOS the same `piayn service …` commands (since Stage 10.5i, D516; `src/service-launchd.ts`) run piayn as a launchd
+**LaunchAgent** of your account: `piayn service install --host <address> --port 8788` (after `bun link`, as on Linux)
+writes `~/Library/LaunchAgents/local.piayn.plist` (644; label `local.piayn`) to run
+`<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>`, loads it in your login's domain
+(`gui/<uid>`), and waits until the address answers with the home's lock held. `status`, `logs [-f] [-n N]`, `start`,
+`stop`, `restart` and `uninstall` work as on Linux; `/bin/launchctl` is the only program they run.
+
+- **When it runs**: from your login on the Mac's screen on (`RunAtLoad`, `LimitLoadToSessionType Aqua`), not at boot
+  before a login and not for an ssh login alone: with no screen login, `service install` stops with exit 2 and says so
+  (log in on the screen once, or run `piayn serve …` in tmux). `service stop` unloads it, and it loads again at your
+  next login; `service uninstall` unloads it and removes the plist.
+- **After a failure** launchd starts it again, at least 10 s apart (`KeepAlive` on an unsuccessful exit,
+  `ThrottleInterval 10`). launchd cannot leave out exit 2 (a bad option) or 3 (the home in use), as systemd does: those
+  are tried again every 10 s too, which `piayn service status` shows (its state, pid and last exit code).
+- **Its log** is `$PIAYN_HOME/logs/service.log` (600; the server's stdout and stderr): the supervisor cuts it when it
+  grows past 10 MiB, keeping its last 1 MiB in `service.log.1`.
+- **Its environment** is launchd's with the installing shell's `PATH` and `PIAYN_*` settings, never a key: a key your
+  `models.json` names as `$VAR` goes in with `launchctl setenv NAME value` before it starts, or keep the key in
+  `~/.pi/agent`.
+- **Folders macOS protects**: what launchd starts cannot read `~/Desktop`, `~/Documents`, `~/Downloads` or iCloud
+  Drive, and cannot ask: `service install` names the projects that are there. Move them, or give that Bun Full Disk
+  Access (System Settings > Privacy & Security).
+- **Restarts and cleanup**: Settings > General > Restart server restarts the whole agent (`launchctl kickstart -k`: a
+  new supervisor and a new Bun). launchd has no cgroup, so the supervisor ends what a server left behind (its commands,
+  MCP servers, SSH connections; see [Crash safety for processes](#crash-safety-for-processes)) before it starts the
+  server again and before it exits, and `service stop` and `uninstall` do the same after the unload.
 
 ## Providers and models
 
@@ -484,7 +547,7 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/device-id` | a random id (600) some subscription sign-ins (ChatGPT) send as the device id |
 | `$PIAYN_HOME/data/piayn.sqlite` (+`-wal`/`-shm`) | all sessions (600), including deleted ones (see "Deleting sessions" below) |
 | `$PIAYN_HOME/data/auth.json`, `sessions.json` | SHA-256 of the login token and of browser session cookies (600). Still piayn's login token, not a provider file (provider sign-ins are in `credentials.json`) |
-| `$PIAYN_HOME/data/piayn.lock` | single-instance lock (`flock`; the file holds `pid starttime` for messages only) |
+| `$PIAYN_HOME/data/lock/home.db`, `data/piayn.lock` | single-instance lock (since Stage 10.5a: an exclusive SQLite lock on `home.db`, held for the server's life; `piayn.lock` holds `v2 <pid> <start time>` for messages only) |
 | `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed, legacy?, defaultModel?}]}` (600, atomic writes). `legacy: "default"` marks the project that took over the old default project's sessions (see below). `defaultModel: {provider, modelId, thinkingLevel?}` is the project's default model (a malformed one is ignored). A file that does not parse is logged once and never overwritten: the server runs with no project and every project change answers 503 `projects_unreadable` until you fix or remove it |
 | `$PIAYN_HOME/data/compaction.json` | when a model's context compacts, general and per model (`modelOverrides`); written by hand, optional (see "Usage meter") |
 | `$PIAYN_HOME/data/extensions.json`, `prices.json`, `webhooks.json` | global extension switches (`extensions.json`, 600), cached `models.dev` price table (`prices.json`, 600), and webhook definitions with their secrets (`webhooks.json`, 600) |
@@ -492,9 +555,9 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/pip.json`, `data/pip/uploads/<PiP id>/` | PiP's session id and persisted rate-limit state (`pip.json`, 600), and images attached in the PiP panel (up to 50 kept, written through the server's file helpers; deleted when PiP is reset) |
 | `$PIAYN_HOME/data/pr-comment.json`, `data/push.json`, `data/push/` | repositories the owner has posted PR comments to (`pr-comment.json`, 600), confirmed push targets and pushed branches per project (`push.json`, 600), and per-project × target bare mirrors (`data/push/<project id>/<owner>__<name>.git`) plus temporary bundle/quarantine directories (`data/push/tmp/`, `data/push/home/`) |
 | `$PIAYN_HOME/data/mcp.json`, `mcp-secrets.json`, `mcp-state.json`, `$PIAYN_HOME/mcp/` | MCP server definitions and approval hashes (`mcp.json`, 600), write-only secrets and full URLs bound to their origin (`mcp-secrets.json`, 600), expected file SHA-256 digests (`mcp-state.json`, 600), and installed `npm` / PyPI / Docker package pins, caches and tool schemas (`$PIAYN_HOME/mcp/pkgs/`, `mcp/tools.json`, `logs/mcp/<id>.log`) |
-| `$PIAYN_HOME/data/run/` | the projects' shell scripts (`sh/<project id>`, one per project, 700) and `entry-host.sh`, the file helper bundle (`fs-helper.js`), pidfiles (`pgids/`: `host/<project id>/` for the projects' commands, `push-*` and `mcp-*` for the server's own), `spill/` (700, the tool runtime's temp files; emptied at start), `gh/` (700, empty working directory for host `gh` and `git`), `mcp/` (700, neutral cwd and run records), `ssh/` (SSH remote projects). What the sandbox of an older version left there (`entry.sh`, `fwd.py`, `node-proxy.cjs`, `proxy/`) is no longer used or removed: delete it by hand |
+| `$PIAYN_HOME/data/run/` | the projects' shell scripts (`sh/<project id>`, one per project, 700) and `entry-host.sh`, the file helper bundle (`fs-helper.js`), pidfiles (`pgids/`: `host/<project id>/` for the projects' commands, `push-*`, `mcp-*`, `ssh-*` and the like for the server's own), the lifeline (`lifeline/`: its bundle, pid, the run markers and its log; see "Crash safety for processes"), `spill/` (700, the tool runtime's temp files; emptied at start), `gh/` (700, empty working directory for host `gh` and `git`), `mcp/` (700, neutral cwd and run records), `ssh/` (SSH remote projects). What the sandbox of an older version left there (`entry.sh`, `fwd.py`, `node-proxy.cjs`, `proxy/`) is no longer used or removed: delete it by hand |
 | `$PIAYN_HOME/homes/<project id>/` | until Stage 6.4, the sandbox's `HOME` of each project (mounted at `/run/piayn/home`); no tool uses it now (they get your real `HOME`), and piayn neither reads nor removes them (the cleanup card's button for them went in Stage 7.0d): delete them by hand. `homes/archify-<session id>/` and `homes/design-<session id>/` are the scratch `HOME`s of an Archify finalize and a design check (700), removed with the session |
-| `$PIAYN_HOME/logs/server.log` | server log (masked, 600; rotated at 10 MiB, 2 old files kept: `.1`, `.2`). An older version's `proxy.log` (the sandbox's proxy) is left as it was |
+| `$PIAYN_HOME/logs/server.log`, `logs/service.log` | server log (masked, 600; rotated at 10 MiB, 2 old files kept: `.1`, `.2`); as a macOS launchd agent also `service.log`, the server's stdout and stderr (600, cut at 10 MiB to its last 1 MiB in `.1`). An older version's `proxy.log` (the sandbox's proxy) is left as it was |
 | `<project>/.piayn/worktrees/<session id>/` | a session's own git worktree (a new session of a project whose new sessions start in a new worktree, one made from the **새 워크트리 세션** sheet, a fork or resend with its worktree box: see **New sessions and worktrees** under Web UI; made on branch `piayn/<session id>`, then renamed to the project's branch prefix + the session's number or the name the sheet gave, when either is not that). Removed with "Remove worktree" or when the deleted session leaves the trash (deleted for good; its confirmation says what goes with it: uncommitted changes, env files git ignores); the branch stays. Creating one adds `/.piayn/` to the repository's `.git/info/exclude`. While one is made, a file `.claim-<folder name>` next to it reserves the folder and the branch picked (they share the name; another piayn home's session of the same id takes the next one); a make that does not end in the session (git fails, the server or an SSH host's helper is killed meanwhile) has them removed — only those, the folder only when git says it is that worktree, the branch only when it has no commits of its own and no worktree has it — then or at the next start (an SSH project's once its host is connected) |
 | `<project>/.piayn/uploads/<session id>/` | files attached in the Web UI (see "Attachments"; add `.piayn/` to the project's `.gitignore`). Ordinary project files the agent sees and may change; they are kept when removed from a draft and while a deleted session is in the trash, and go when it is deleted for good (unless a fork that is still there, or in the trash, shows them: then with that fork; a folder holding anything but plain files stays). Removing a project from the list keeps them (delete them yourself), deleting it with its sessions removes them. Uploads of the old default project stay in `workspace/uploads/<session id>/` and are still shown |
 | `$PIAYN_HOME/workspace/` | only in homes from before Stage 2.1i: the old default project's folder. Never created any more; if sessions still belong to it, it becomes a normal project at startup (below) |
@@ -728,7 +791,7 @@ per message, or the model's `inputLimits.images` when lower). The agent's `read`
 processor on the server (`src/read-images.ts`): a larger one is resized (with a note of the original size and the
 coordinate scale), a BMP becomes a PNG; an image whose header claims over 64 megapixels is refused before it is
 decoded, one at a time, 30 s each, 2 MiB of base64. Since Stage 10.4h every tool result's images (an MCP server's,
-a code mode script's, a design screenshot's, `read`'s) are fitted to the model's limits the same way before they are
+a code mode script's, `read`'s) are fitted to the model's limits the same way before they are
 stored and masked: a larger one is resized with a note such as `<harness>[info] Resized … Multiply coordinates by
 1.50…</harness>`, one that cannot be decoded (broken, over 64 megapixels, too slow) is left out with a note why. These
 are decoded by a processor of their own, apart from `read`'s: at most 2 images of results at once in the server, one
@@ -1016,7 +1079,7 @@ nothing on disk.
 ### The bash tool
 
 **bash** runs the command with `/bin/bash` through the project's shell script (`data/run/sh/<project id>`, 700) in the
-session's folder: 120 s unless the call passes `timeout` (at most 1800 s; a server or a watcher belongs in a background
+session's folder, with the commands' `PATH` (see [Linux and macOS](#linux-and-macos)): 120 s unless the call passes `timeout` (at most 1800 s; a server or a watcher belongs in a background
 task), and the model gets the end of the output, at most 400 lines / 16 KB, with a notice of what was dropped. Nothing
 of it is written to a file (no spill: what an older version left in `data/run/spill/` is deleted when the server
 starts). Stop, Esc or the timeout kills the command's process group.
@@ -1048,14 +1111,15 @@ that means:
   the host is connected then, stops them and removes piayn's MCP folder there first (`~/.cache/piayn/<server id>/mcp`:
   their folders and npm's and uv's caches); a host not connected keeps that folder (remove it there by hand).
 - **stdio**: when you save, the host looks the program up on the account's login `PATH` and its real path is what the
-  approval shows; when you approve, piayn records the SHA-256 of the program and of the script files among its
-  arguments (for a package: `npx` and `node`, or `uvx` and `uv`) **on the host**, and every start checks them there
-  and starts that very file. A file changed since then
-  stops it ("installed files changed") until you trust the current file and approve again. piayn's helper on the host
+  approval shows; when you approve a `command` server, piayn records the SHA-256 of the program and of the script files
+  among its arguments **on the host**, and every start checks them there and starts that very file. A file changed
+  since then stops it ("installed files changed") until you press **Trust the current file** and approve again. A
+  package's runtime (`npx` and `node`, or `uvx` and `uv`) is not recorded (since Stage 10.5v): the host looks it up
+  again at every start and runs the file it found then, so updating node or uv there needs no new approval. piayn's helper on the host
   starts it in an empty folder of its own (`~/.cache/piayn/<server id>/mcp/cwd/<id>`, 700, holding only an empty
   `node_modules` so npm looks no further up for a project config) unless you approve the
   project's folder, with an environment built on the account's login environment, not this computer's: a few of its
-  variables (`HOME`, `USER`, the locale, the time zone, proxies and CA certificates), a `PATH` of the recorded `node`'s
+  variables (`HOME`, `USER`, the locale, the time zone, proxies and CA certificates), a `PATH` of the found `node`'s
   and `uv`'s folders and the absolute entries of the login `PATH`, npm's and uv's settings and caches in piayn's
   folders there (the account's `~/.npmrc` registry and token are not used), package install scripts and builds off
   unless you approve them, git hooks off, and the variables you pass. Stop ends the server and everything it started,
@@ -1085,8 +1149,9 @@ that means:
   host needs no new approval (only a `command` server's own file stays pinned). After the approval, **Install** runs
   `docker pull` there (its output in the server's log); every start then runs
   `docker run -i --rm --pull=never --name piayn-mcp-… --label piayn.mcp=<this home's id on the host> <image>` — the
-  `@sha256:` digest when you wrote one, else `<image>:<tag>` as the host pulled it last (a new pull only when you press
-  **Check for updates**) — never a local build. Its `-e NAME` values come from the server's env entries; `DOCKER_HOST`,
+  `@sha256:` digest when you wrote one, else the digest the last pull there got for the tag (`<image>@sha256:…`: a
+  pull or build on the host that moves the tag changes nothing; a new pull only when you press **Check for updates**,
+  since Stage 10.5x) — never a local build. Its `-e NAME` values come from the server's env entries; `DOCKER_HOST`,
   `DOCKER_CONTEXT` and `DOCKER_CONFIG` come from the account's login environment there (else `~/.docker`), never from a
   server's entry. The same flags are taken as here, with the same warnings (`--privileged`, a host folder mounted,
   docker's socket or Windows' engine pipe, `--network host`): they give the container that host's rights. If the host's docker
@@ -1121,8 +1186,9 @@ that means:
 **read / write / edit** take any path the server user can reach: a relative one is resolved against the session's
 folder, `~` is your real `HOME`, and `../`, absolute paths and symlinks go wherever they point (there are no path
 rules). The actual I/O runs in a long-lived helper process on this computer (`src/fs-helper.ts`, bundled at start),
-never in the server, so a FIFO or a huge file can only hold up a helper. Helpers get the commands' environment and die
-with the server (`setpriv --pdeathsig`). The helper refuses to open non-regular files (FIFO, socket, device) for
+never in the server, so a FIFO or a huge file can only hold up a helper. Helpers get the commands' environment and end
+with the server: a helper whose input from the server closes, or whose parent changes, exits within a second (since
+Stage 10.5b; one that hangs is ended by the server's lifeline, below). The helper refuses to open non-regular files (FIFO, socket, device) for
 read/write/append, so a FIFO can't hang it: the helper opens the path with `O_NONBLOCK`, `fstat`s that descriptor and,
 for whole-file reads, reads from the same descriptor (no swap between check and read). **Size cap**: one constant,
 `MAX_FILE_BYTES` = 10 MiB (`src/fs-helper.ts`), for whole-file reads (`edit`, which then diffs the file in the server
@@ -1149,25 +1215,42 @@ go to `data/run/spill/` (700), not to `/tmp`.
 ### Crash safety for processes
 
 **Crash safety for processes**: every command a project runs (bash, `!cmd`, a background task, a goal check, a language
-server) leads its own session and process group and records `pid pgid starttime` in
-`data/run/pgids/host/<project id>/` (the server's own helpers such as push's and MCP's git and installs: in
-`data/run/pgids/`). Stop, a timeout or removing the project kills that group and what is still in its session. The
-command's leader and the file helpers get `setpriv --pdeathsig`, so they die with the server. On startup, leftover
-groups and sessions are SIGKILLed only if the leader still has the recorded pgid and start time (a reused PID is never
-hit). A child that leaves its session (`setsid`, a daemon, `systemd-run --user`) is out of reach of all that: run the
-server as a **systemd user service** (see [Running as a systemd user service](#running-as-a-systemd-user-service)) and
-every process it started, those included, ends with the service: its supervisor clears what a server left behind
-before it starts the server again and when the service stops. (The bubblewrap sandboxes an older piayn left running
-are no longer killed at the start: stop that version's server before upgrading.) Interrupted tool calls are not rerun; the model and the UI
-see "interrupted" (the UI derives it from pi-durable's tool-result diagnostics codes `interrupted`/`abandoned`;
+server) leads its own session and process group, writes its PID to `data/run/pgids/host/<project id>/<pid>` as it
+starts (the file's time is the process' start), and carries a marker of this server in its environment
+(`PIAYN_RUN=<nonce>`); the server's own detached programs (push's and Archify's runs, Antigravity, MCP servers and
+installs, SSH connections) are recorded in `data/run/pgids/` the same way. Stop, a timeout or removing the project ends
+that group and what is still below its process. Since Stage 10.5b (D512) the same works on Linux and macOS, from `ps`:
+
+- **When the server ends, everything it started ends with it**: its commands, background tasks, MCP servers and SSH
+  connections, also when the server is killed (`kill -9`, out of memory) or hangs and is killed. A small process of its
+  own, the **lifeline** (`data/run/lifeline/`), watches the server's pipe: when that closes without a goodbye it ends,
+  within moments, every recorded group, what it saw below each recorded process, and every process with the server's
+  marker, then exits. Nothing piayn started outlives its server: a background task or a running command is not carried
+  over a restart (the agent sees that call as interrupted).
+- **The next start cleans up the rest** (a server and its lifeline killed together, a power cut): it ends what the
+  files record the same way. A process counts only when `ps` shows it started within a few seconds of its file's time
+  (a reused PID is never hit), and a `ps` table that cannot be read whole keeps the files for a later look instead of
+  guessing.
+- **A limit**: a child that leaves its group and whose parent ends before the lifeline's next look (every 1–5 s), and
+  whose environment `ps` cannot show (macOS hides it for hardened programs), can be missed. Run the server as a
+  **systemd user service** (see [Running as a systemd user service](#running-as-a-systemd-user-service)) and every
+  process it started, those included, ends with the service's cgroup: its supervisor clears what a server left behind
+  before it starts the server again and when the service stops. A launchd agent has no cgroup; its supervisor runs the
+  same cleanup as a start.
+
+The bubblewrap sandboxes an older piayn left running are no longer killed at the start: stop that version's server
+before upgrading. Interrupted tool calls are not rerun; the model and the UI see "interrupted" (the UI derives it from pi-durable's tool-result diagnostics codes `interrupted`/`abandoned`;
 `aborted` shows as aborted). Unhandled rejections are logged (masked); an uncaught exception is logged (masked) and the
-process exits 70 so a supervisor restarts it cleanly. The start warns when `/usr/bin/setsid` (the projects' shells need
-it) or `/usr/bin/setpriv` (the parent-death signal) is missing.
+process exits 70 so a supervisor restarts it cleanly.
 
 ### Single instance
 
-**Single instance**: `flock(LOCK_EX|LOCK_NB)` on `data/piayn.lock`; the kernel releases it when the process dies, so a
-restart after `kill -9` is never blocked and a reused PID can't fake a live owner. A second live instance exits 3.
+**Single instance** (since Stage 10.5a, D511): the server holds an exclusive SQLite lock on `data/lock/home.db` for
+its whole life (Bun's SQLite, on Linux and macOS alike); the system drops it when the process dies, so a restart after
+`kill -9` is never blocked and a reused PID can't fake a live owner. `data/piayn.lock` beside it says who holds it
+(`v2 <pid> <start time>`), for messages only. A second live instance exits 3 (after waiting about a second). A server
+of version 10.4 or older that still runs on the home (its own lock in `data/piayn.lock`) is refused too; the other way
+round an older version does not know the new lock, so stop the old server before you start a new one on the same home.
 
 ### Limits: thinking blocks
 
@@ -1897,10 +1980,10 @@ with its own default and warning).
 | `spend` | on | token use per day, model, session and project, estimated cost, token limits |
 | `cache-keeper` | on | while a run waits on a tool call, refreshes the model's prompt cache just before it expires when that saves at least $0.05 over writing it again (pi-ai's rule; at most 30 minutes after the request; each refresh counts in usage and spend; none past a token limit); `PIAYN_CACHE_KEEPER=off` on the server turns it off whatever the switch says |
 | `mcp` | off | MCP servers (stdio on the host after approval in Settings > MCP, or remote Streamable HTTP), globally or per project, and with `ssh` on also on an SSH host (see [MCP servers on SSH hosts](#mcp-servers-on-ssh-hosts)) |
-| `archify` | on | the built-in Archify skill, only when a request starts with `/skill:archify`: checked, explorable HTML diagrams and one-page explainers, kept and checked on the server (Chrome without network) |
+| `archify` | on | the built-in Archify skill, only when a request starts with `/skill:archify`: checked, explorable HTML diagrams and one-page explainers, kept and checked on the server (its geometry checks; no browser since Stage 10.5h) |
 | `ssh` | off | projects on a host you reach over SSH (Settings > SSH): their tools, `!` commands and git run there as that account. ssh reads your `~/.ssh/config` with its `ProxyCommand`, `Match exec` and the like (since Stage 6.6c piayn no longer refuses a config it cannot check; piayn's own options come first), but the programs it starts get a small environment (`HOME`, `USER`, `LOGNAME`, `LANG=C`, `SSH_AUTH_SOCK`, and the server's `PATH`, with `/usr/bin` and `/bin`, since Stage 6.6d; no other variable): a program the server's `PATH` does not reach needs its full path (`$HOME/bin/...` works); what such a program leaves running in the background ends with the ssh that started it (since Stage 6.6e: a helper meant to stay must detach itself, as a daemon does). Since Stage 6.8l the connection to a host opens ahead when you are about to use it (the project menu lists one of its projects, a session of one opens), quietly: never with a login question (a host that asks for a password connects at the first request, as before) and a failure waits for that request |
 | `lsp` | on | the `lsp` tool: agents ask a language server about code (definitions, references, types, symbols, errors) and rename symbols; an edit gets the errors it added (Settings > LSP shows the servers) |
-| `design` | off | a canvas beside the chat for HTML designs Pi makes and Archify diagrams: device sizes, pinned comments you send to Pi, versions to compare and restore |
+| `design` | off | a canvas beside the chat for HTML designs Pi makes and Archify diagrams: device sizes, pinned comments you send to Pi, versions to compare and restore; each new version is checked in your open piayn tab (see [Design checks](#design-checks)) |
 | `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 600 more characters in every session's prompt |
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
 | `antigravity` | off | the `antigravity` tool (with `background` on): the agent hands a whole task to Google's Antigravity CLI (`agy`), signed in as you on this computer, as a background task in the session's folder. You approve how piayn runs it (its path, permission mode, isolation, agent) and, by default, allow each run on a card; a run cut off by a server restart goes on in the same conversation at the next start (three times in a row at most). What it is sent goes to Google, which may review it; anyone who can open piayn can approve and allow runs on your Antigravity account. Sign in by running `agy` once in a terminal |
@@ -1923,6 +2006,27 @@ downloads per project at once. It is not masked (see Secrets and masking). Each 
 this browser): going back to it, or reloading, puts them back as they were (the tile from 600 px wide, the canvas from
 900 px). A session where you never opened or closed them keeps what is showing.
 
+### Design checks
+
+With `design` on, every HTML version Pi saves is checked at phone and desktop sizes (tablet when asked): something
+wider than the screen, console errors and uncaught exceptions, blocked requests, low contrast and, with a design
+system, colors outside it. Since Stage 10.5h (D521) the server starts no browser for it: the check runs in the piayn
+tab that has the session open, in a hidden sandboxed frame of the page as the canvas shows it (same headers and
+sandbox), and the server keeps the result with the version.
+
+- **Which tab**: only a **visible** tab of a **desktop Chromium browser** (Chrome, Edge, Arc and the like, version 128
+  or newer: they run such a frame in a process of its own, so a page that loops cannot stop the tab) takes a check
+  (since Stage 10.5s). A tab in the background, Safari, Firefox and phones leave it to another tab.
+- **No such tab**: the version is saved without a check. Its card says **check skipped** (the canvas: **No browser**),
+  which is neutral, not a failure, and the tool tells the model the design was not checked. It is not checked later:
+  open the canvas to see it.
+- **No screenshots**: the model gets what was found as text (at most 4 KB; the page's own strings quoted and cut), and
+  you see the page itself in the canvas.
+- The page is the model's and runs unattended in your tab for the check; its result is advice for the model, not a
+  safety check (a page can make its own check look clean).
+
+Archify's diagrams keep their geometry checks on the server; its browser check is skipped.
+
 ### Background tasks
 
 With `background` on, the agent's `background` tool starts commands it does not wait for (a dev server, a watcher, a
@@ -1935,7 +2039,8 @@ minutes, or never; `data/background.json` `{limit, quietMinutes}`, `GET`/`POST /
 start's answer says the value it got. A task that ends by itself, writes too much or is stopped for its silence sends
 the agent one `[background]` message (tasks that end together share one) unless it was started with `notify: false`;
 so does one you stop in the Background panel or Running now ("was stopped by a person": the agent may be waiting for
-it), while the agent's own stop sends nothing. Tasks end when the server restarts. A lead reads its subagents' and team
+it), while the agent's own stop sends nothing. Tasks end with the server: a restart or an update, and also a crash, a
+hang or `kill -9` (see [Crash safety for processes](#crash-safety-for-processes)); they are not started again. A lead reads its subagents' and team
 members' tasks without touching them: `subagent` `list` (and the lead's `team` `list`) shows each one's running tasks,
 and with a name that one's newest five, each with the last three lines it printed (masked, as data); a lead never sees
 another lead's, nor a member its peers'.
@@ -2112,8 +2217,9 @@ the agent's repository directly:
 1. **Target check**: on a first or changed target repository for the project (`data/push.json`), you type `<owner>/<name>`
    before the server fetches anything from it.
 2. **Quarantine preview**: the project's git makes a thin bundle (`run({stdoutTo})`), the server checks its header, and a
-   `git` on the server with no network protocol, no sign-in and none of the server's environment (under `prlimit`, in a
-   process group of its own) fetches it with strict `fsck` into a temporary quarantine repository against a per-project ×
+   `git` on the server with no network protocol, no sign-in and none of the server's environment (under `ulimit` limits
+   set by `/bin/sh`: files up to 2 GiB, 256 open files, 2 GiB of address space where the system enforces it, which
+   macOS does not; in a process group of its own) fetches it with strict `fsck` into a temporary quarantine repository against a per-project ×
    target bare mirror (`data/push/<pid>/<owner>__<name>.git`). These checks are your review of what goes out before
    you press Push. Changes to `.github/workflows/**` or
    `.github/actions/**` (including when a new branch forked from an older commit of the default branch whose workflows
@@ -2123,6 +2229,11 @@ the agent's repository directly:
 3. **Push**: pressing **Push** re-verifies the remote branch tip with `ls-remote` and pushes the exact previewed commit
    SHA from the mirror with `--force-with-lease=refs/heads/<branch>:<previewed sha or empty>`, authenticating through
    `gh auth git-credential` under a fixed `git` argv allowlist (`src/git-host.ts`).
+
+A repository whose mirror would grow past 2 GiB is refused (`push_too_large`, "the repository is too large to push
+from here"). The server's `git` for push is a git 2.38 or newer that root owns: on Linux under `/usr`, on macOS the
+Command Line Tools' or Xcode's, never Homebrew's (see [Linux and macOS](#linux-and-macos)); without one, push answers
+`push_git_missing`.
 
 ### Create a pull request
 
@@ -2175,11 +2286,15 @@ or per project (an enabled project server shadows a global one of the same name)
 a `mcpServers` JSON fragment, a remote URL, or a README command line:
 - **Approval (`launchHash`)**: every stdio server and every non-public HTTP server requires approval in a confirmation
   dialog showing its canonical launch specification (command realpath, arguments, environment names and plain values,
-  secret names, package name and version as written, runtime paths, opt-ins, or HTTP origin and address class). Editing
+  secret names, package name and version as written, opt-ins, or HTTP origin and address class; since Stage 10.5v not
+  the paths of the runtimes `docker`, `node`, `npx`, `uv` and `uvx`: the dialog shows where each is found now and from
+  where — the runtime in Settings, an environment variable's path, or the `PATH` — and that it is looked for again at
+  every start, or that it is not found now). Editing
   `data/mcp.json` or `data/mcp-secrets.json` outside the server sets `configChanged`, blocking starts and edits until
   acknowledged (`POST /api/mcp/ack`), which clears all approvals.
-- **Host stdio (`command`, `npm`, `pypi`, `docker`)**: approved stdio servers run on the host as the server user under
-  `setpriv --pdeathsig KILL` in their own process group, in an empty working directory (`data/run/mcp/cwd/<id>` unless
+- **Host stdio (`command`, `npm`, `pypi`, `docker`)**: approved stdio servers run on the host as the server user in their
+  own process group, recorded so that they end with the server (also when it is killed: see
+  [Crash safety for processes](#crash-safety-for-processes)), in an empty working directory (`data/run/mcp/cwd/<id>` unless
   `cwd: "project"` is opted into and approved), with a built environment (never inherited) and a `PIAYN_MCP_RUN` nonce
   used to sweep any detached descendants on stop and at boot. `npm` and `pypi` servers with an exact version, and
   `docker` servers, are installed once by an approved install job into `$PIAYN_HOME/mcp/pkgs/<id>/` (`--ignore-scripts`
@@ -2191,12 +2306,14 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   (changed: **Trust the current file**). Since Stage 10.5v the runtimes themselves — `docker`, `node`, `npm`, `uv`,
   `npx`, `uvx` — are not pinned and not part of the approval: they are found again at every start, install and close
   (`PIAYN_MCP_<NAME>`, Settings > MCP's runtime paths, else the server's `PATH`), so updating Docker Desktop, node
-  (nvm) or uv needs no new approval (the dialog shows them as found on the PATH). An approval made before that update
-  still holds.
+  (nvm) or uv needs no new approval. An approval made before that update still holds. **Trust the current file** is
+  only for a `command` server's own files. On macOS `docker` is also looked for where Docker Desktop and Homebrew put
+  it (`/usr/local/bin`, `/opt/homebrew/bin`, `~/.docker/bin`, `Docker.app`), and its folder goes at the end of the
+  MCP server's `PATH` (for docker's credential helpers).
 - **Packages without a version (since Stage 10.4c)**: an `npm` or PyPI server written without a version (`npx -y pkg`,
   `uvx mcp-atlassian`), or with a tag or range (`pkg@latest`, `^1`, `>=1,<2`), is not installed: like other MCP
-  clients, every start runs this computer's `npx --yes -- <pkg>[@<tag or range>]` (npm's `npx-cli.js` with the approved
-  `node`) or `uvx --from <requirement> <command>` (found on the server's `PATH`, or `PIAYN_MCP_NPX` / `PIAYN_MCP_UVX`)
+  clients, every start runs this computer's `npx --yes -- <pkg>[@<tag or range>]` (npm's `npx-cli.js` with the `node`
+  found at that start) or `uvx --from <requirement> <command>` (found on the server's `PATH`, or `PIAYN_MCP_NPX` / `PIAYN_MCP_UVX`)
   in the same working directory and built environment, so the newest release that fits runs, fetched from the registry
   at that start and **without a new approval** (the confirmation dialog says so). `npx` / `uvx` are found at every
   start, not pinned (since Stage 10.5v). An exact version is
@@ -2209,9 +2326,7 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   `>=1,<2` is fine), in a pasted line, an import, an edit and a saved file alike. Such a server follows the same
   opt-ins as an installed one (install scripts and builds off unless approved: `npm_config_ignore_scripts`,
   `UV_NO_BUILD`); its empty working folder holds an empty `node_modules`, so npm looks no further up for a project
-  config (your `~/.npmrc` is not read as one); the pin covers `npx` and `node`, or `uvx` and the `uv` beside it (a
-  server pinned before Stage 10.4u reports its files changed once: trust the current file and approve again; a PyPI
-  one gets `uv` in its pin when saved again); and `npx`'s cached packages (`$PIAYN_HOME/mcp/cache/npm/_npx`) that no
+  config (your `~/.npmrc` is not read as one); and `npx`'s cached packages (`$PIAYN_HOME/mcp/cache/npm/_npx`) that no
   server left uses go when a server is deleted or an instance ends. Every start and call passes
   an argument guard (refusing paths inside `$PIAYN_HOME`, `gh` config or runtime sockets unless `reachesHome` is
   approved). (Until Stage 6.5k they also stopped while a registered project held `$PIAYN_HOME`, the home's config

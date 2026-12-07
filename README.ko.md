@@ -85,11 +85,17 @@ piayn(Pi All You Need)은 **Bun**과
 
 ## 요구 사항
 
-- bash와 util-linux(`setsid`, `setpriv`)가 있는 **Linux**. piayn을 사용자 서비스로 돌리려면 systemd도요.
-- **[Bun](https://bun.sh) 1.4** 이상. piayn에는 네이티브 모듈이 없어요: SQLite는 Bun의 `node:sqlite`를 써요.
-- **git**: worktree, 브랜치, **변경 사항** 화면에 필요해요.
-- 선택: 다른 기기에서 piayn에 접속하려면 [Tailscale](https://tailscale.com), PR 감시·PR 댓글·Push에는 로그인된 GitHub CLI `gh`,
-  브라우저 end-to-end 테스트에는 Chrome이나 Chromium이 필요해요.
+- **Linux** 또는 **macOS**(Apple silicon, Intel). 두 곳에서 기능이 같아요. Windows는 서버가 될 수 없고, 원격 프로젝트의
+  SSH 호스트로만 쓸 수 있어요.
+- **[Bun](https://bun.sh) 1.4** 이상. `/usr/local/bin/bun`처럼 bun 하나를 쓰세요: 서버는 자기를 띄운 Bun으로 helper를
+  돌리고, 서비스는 그 Bun을 기록해요. piayn에는 네이티브 모듈이 없어요: SQLite는 Bun의 `node:sqlite`를 써요.
+- `/bin/bash`, `ps`(Linux는 procps 패키지), **git**(worktree, 브랜치, **변경 사항** 화면). macOS에서는 Xcode Command Line
+  Tools를 설치하세요(`xcode-select --install`): push는 root가 가진 Apple의 git(Command Line Tools나 Xcode의 것)만 쓰고
+  Homebrew의 git은 쓰지 않아요. macOS에서 프로젝트의 명령은 셸의 `PATH`가 아니라 Homebrew의 `/opt/homebrew/bin`과
+  `/etc/paths`의 폴더를 받아요(가이드의 [Linux and macOS(영어)](GUIDE.md#linux-and-macos)).
+- 선택: piayn을 서비스로 돌리려면 systemd(Linux)나 Mac 화면 로그인(launchd), 다른 기기에서 piayn에 접속하려면
+  [Tailscale](https://tailscale.com), PR 감시·PR 댓글·Push에는 로그인된 GitHub CLI `gh`, 디자인 모드의 검사에는 데스크톱
+  Chromium 계열 브라우저(Chrome, Edge, Arc 등 128 이상), 브라우저 end-to-end 테스트에는 Chrome이나 Chromium이 필요해요.
 
 ## 빠르게 시작하기
 
@@ -113,8 +119,9 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 Bun 버전을 출력해요. `bun link`를 한 번 실행하면 `piayn` 명령이 생겨요. 그전까지는 `bun bin/piayn.ts`를 쓰면 돼요.
 
 계속 돌게 하려면(로그인할 때 시작, linger를 켜면 부팅할 때도. 크래시 뒤 재시작, piayn이 띄운 프로세스는 piayn과 함께
-종료) systemd 사용자 서비스로 설치하세요. 명령 하나가 unit을 쓰고, systemd가 읽어 켜고 시작하게 한 뒤, 주소가 답할 때까지
-기다려요:
+종료) Linux에서는 systemd 사용자 서비스로, macOS에서는 launchd 에이전트로 설치하세요. 명령 하나가 unit(macOS는
+`~/Library/LaunchAgents/local.piayn.plist`, 로그는 `$PIAYN_HOME/logs/service.log`)을 쓰고, 시스템이 읽어 시작하게 한 뒤,
+주소가 답할 때까지 기다려요:
 
 ```bash
 piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
@@ -123,7 +130,10 @@ piayn service status                                           # also: start, st
 
 `git pull && bun install --frozen-lockfile` 뒤에는 설정 > 일반 > 서버 다시 시작(또는 `piayn service restart`)으로 전부
 다시 시작해요. 자세한 내용과 되돌리는 법은 가이드의
-[Running as a systemd user service(영어)](GUIDE.md#running-as-a-systemd-user-service)에 있어요.
+[Running as a systemd user service(영어)](GUIDE.md#running-as-a-systemd-user-service)와
+[Running as a launchd agent (macOS)(영어)](GUIDE.md#running-as-a-launchd-agent-macos)에 있어요. 서비스로 돌든 아니든 서버가
+띄운 것(명령, 백그라운드 작업, MCP 서버, SSH 연결)은 서버가 죽거나 kill되어도 서버와 함께 끝나고, 남은 것은 다음 시작이
+정리해요.
 
 ## 설정
 
@@ -183,7 +193,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 
 [GUIDE.md](GUIDE.md)가 전체 레퍼런스예요(영어).
 
-- [Quick start와 모든 옵션](GUIDE.md#quick-start): 도움말, 종료 코드, 모델, 추론 수준, 코드 모드, 감독(supervise), systemd 서비스
+- [Quick start와 모든 옵션](GUIDE.md#quick-start): 도움말, 종료 코드, 모델, 추론 수준, 코드 모드, 감독(supervise), systemd·launchd 서비스, Linux와 macOS
 - [프로바이더와 모델](GUIDE.md#providers-and-models): API 키, 구독 로그인, CLIProxyAPI, Pi에서 가져오기
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state): piayn이 쓰는 모든 파일
 - [보안 모델](GUIDE.md#security-model): 인증 모드, 요청 검사, 마스킹, 에이전트가 닿는 범위
@@ -194,8 +204,8 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 
 ## 개발
 
-UI는 `public/`에 있는 순수 HTML, CSS, JavaScript예요. 빌드 단계도, 프레임워크도, CDN도 없어요. 서버는 Bun이 바로
-실행하는 TypeScript예요(`bin/piayn.ts`, `src/`).
+UI는 `web/`에 있는 React와 TypeScript이고, 서버가 시작할 때 Bun으로 묶어요: 따로 빌드하는 단계도, CDN도 없어요.
+서버는 Bun이 바로 실행하는 TypeScript예요(`bin/piayn.ts`, `src/`).
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

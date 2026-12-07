@@ -65,10 +65,10 @@ piayn（Pi All You Need）是一个小巧的 Web 编程工具，运行在 **Bun*
 
 ## 环境要求
 
-- 带有 bash 和 util-linux（`setsid`、`setpriv`）的 **Linux**。如果要把 piayn 作为用户服务运行，还需要 systemd。
-- **[Bun](https://bun.sh) 1.4** 或更高版本。piayn 没有原生模块：SQLite 使用的是 Bun 的 `node:sqlite`。
-- **git**，用于工作树、分支和“更改”视图。
-- 可选：[Tailscale](https://tailscale.com)，用于从你的其他设备访问 piayn；已登录的 GitHub CLI `gh`，用于 PR 监视、PR 评论和 Push；Chrome 或 Chromium，用于浏览器端到端测试。
+- **Linux** 或 **macOS**（Apple silicon、Intel），两者功能相同。Windows 不能作为服务器，只能作为远程项目的 SSH 主机。
+- **[Bun](https://bun.sh) 1.4** 或更高版本，只用一个 Bun（例如 `/usr/local/bin/bun`）：服务器用启动它的 Bun 运行辅助进程，服务也会记录这个 Bun。piayn 没有原生模块：SQLite 使用的是 Bun 的 `node:sqlite`。
+- `/bin/bash`、`ps`（Linux 上为 procps 软件包）和 **git**，用于工作树、分支和“更改”视图。在 macOS 上请安装 Xcode Command Line Tools（`xcode-select --install`）：Push 只使用 root 拥有的 Apple git（Command Line Tools 或 Xcode 的），不使用 Homebrew 的 git。在 macOS 上，项目的命令得到的不是你的 shell 的 `PATH`，而是 Homebrew 的 `/opt/homebrew/bin` 和 `/etc/paths` 中的文件夹（见指南中的 [Linux and macOS](GUIDE.md#linux-and-macos)（英文））。
+- 可选：systemd（Linux）或在 Mac 屏幕上登录（launchd），用于把 piayn 作为服务运行；[Tailscale](https://tailscale.com)，用于从你的其他设备访问 piayn；已登录的 GitHub CLI `gh`，用于 PR 监视、PR 评论和 Push；桌面版 Chromium 系浏览器（Chrome、Edge、Arc 等 128 或更高版本），用于设计模式的检查；Chrome 或 Chromium，用于浏览器端到端测试。
 
 ## 快速开始
 
@@ -86,14 +86,14 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 
 `piayn --help` 会列出所有命令和选项（`piayn help serve` 只显示一个命令），`piayn --version` 会输出版本号、git 提交和 Bun 的版本。运行一次 `bun link` 即可使用 `piayn` 命令；在此之前，请使用 `bun bin/piayn.ts`。
 
-若要让它一直运行（登录时启动，开启 linger 后开机即启动；崩溃后重启；piayn 启动的进程随 piayn 一起结束），请将它安装为 systemd 用户服务。一条命令即可写入 unit，让 systemd 加载、启用并启动它，并等待地址响应：
+若要让它一直运行（登录时启动，开启 linger 后开机即启动；崩溃后重启；piayn 启动的进程随 piayn 一起结束），请在 Linux 上将它安装为 systemd 用户服务，在 macOS 上安装为 launchd 代理。一条命令即可写入 unit（macOS 上为 `~/Library/LaunchAgents/local.piayn.plist`，日志在 `$PIAYN_HOME/logs/service.log`），让系统加载并启动它，并等待地址响应：
 
 ```bash
 piayn service install --host <your Tailscale IP> --port 8788   # stop a server you started by hand first
 piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-执行 `git pull && bun install --frozen-lockfile` 之后，用 设置 > 通用 > 重启服务器（或 `piayn service restart`）即可全部重启。详细说明和撤销方法见指南中的 [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service)（英文）。
+执行 `git pull && bun install --frozen-lockfile` 之后，用 设置 > 通用 > 重启服务器（或 `piayn service restart`）即可全部重启。详细说明和撤销方法见指南中的 [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service) 和 [Running as a launchd agent (macOS)](GUIDE.md#running-as-a-launchd-agent-macos)（英文）。无论是否作为服务运行，服务器启动的东西（命令、后台任务、MCP 服务器、SSH 连接）都会随服务器一起结束，即使服务器崩溃或被 kill 也是如此；剩下的由下一次启动清理。
 
 ## 配置
 
@@ -136,7 +136,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 
 [GUIDE.md](GUIDE.md) 是完整的参考文档（英文）：
 
-- [快速开始与全部选项](GUIDE.md#quick-start)：帮助、退出码、模型、推理级别、代码模式、进程监管、systemd 服务
+- [快速开始与全部选项](GUIDE.md#quick-start)：帮助、退出码、模型、推理级别、代码模式、进程监管、systemd 和 launchd 服务、Linux 与 macOS
 - [提供商与模型](GUIDE.md#providers-and-models)：API 密钥、订阅登录、CLIProxyAPI、从 Pi 导入
 - [PIAYN_HOME](GUIDE.md#piayn_home-all-runtime-state)：piayn 写入的每个文件
 - [安全模型](GUIDE.md#security-model)：认证模式、请求检查、遮盖、代理能访问的范围
@@ -147,7 +147,7 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 
 ## 开发
 
-界面是 `public/` 中的纯 HTML、CSS 和 JavaScript，没有构建步骤、框架或 CDN。服务器是由 Bun 直接运行的 TypeScript（`bin/piayn.ts`、`src/`）。
+界面是 `web/` 中的 React 和 TypeScript，由服务器在启动时用 Bun 打包，没有单独的构建步骤，也没有 CDN。服务器是由 Bun 直接运行的 TypeScript（`bin/piayn.ts`、`src/`）。
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls
