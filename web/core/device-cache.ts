@@ -342,27 +342,39 @@ export function createDeviceCache(env: DeviceCacheEnv) {
     await done(tx);
     indexEdit((m) => { for (const id of ids) m.delete(id); });
   }
-  /** A load's boot: the diagrams of another owner or build go. */
-  async function diagramsStale(ctx: Ctx): Promise<void> {
-    const tx = (await dc.open()).transaction(["dviews", "dinfo"], "readwrite");
-    for (const key of L().deviceCacheStale(await req(tx.objectStore("dinfo").getAll()), ctx)) { tx.objectStore("dinfo").delete(key); tx.objectStore("dviews").delete(key); }
-    await done(tx);
-  }
   /**
-   * A load's first context: records of another owner or build go, the sessions used last come back into memory. Not
-   * after a sign-out (`g`, Stage 5.5n): one that came while it waited or read would have the database made again.
+   * A load's first context: records (and diagrams) of another owner or build go, the index loses the sessions it names
+   * that are not kept, the sessions used last come back into memory. Not after a sign-out (`g`, Stage 5.5n): one that
+   * came while it waited or read would have the database made again.
+   * (Stage 10.5w) What it reads and drops is one transaction, and the index keeps every entry set after the read began:
+   * a write of this tab (its state's 2 s timer, flushAll) can land between the read and the index's edit, which comes
+   * an idle moment after the load (requestIdleCallback, up to 3 s under load) — just when a new session's first answer
+   * is stored. Before, the boot read the records, then dropped and edited the index in later steps against that read:
+   * the session stored meanwhile lost its cursor from the index for good (its record stayed), so the next load's
+   * stream named no cursor and got the whole state (the e2e device-cache step that waits for the cursor in the index
+   * timed out under load, 10.5o and 10.5t); and a stale record written again meanwhile was dropped as stale.
    */
   async function boot(ctx: Ctx, g: number): Promise<void> {
     if (!idb() || g !== gen) return;
     if (!ctx.device) { dc.clear(); return; }
     try {
-      const infos = await req((await dc.open()).transaction("info").objectStore("info").getAll()) as any[];
+      const d = await dc.open();
       if (g !== gen) return;
+      // (the index as it is when the read is asked: a write that set an entry before this was made before the read, and
+      // the read sees it — IndexedDB runs transactions over the same stores in the order they were made)
+      const before = dc.indexRead();
+      const tx = d.transaction(DC_STORES, "readwrite"), info = tx.objectStore("info"), dinfo = tx.objectStore("dinfo");
+      const infos = await req(info.getAll()) as any[];
       const stale: string[] = L().deviceCacheStale(infos, ctx);
-      await drop(stale);
-      await diagramsStale(ctx);
+      for (const id of stale) { info.delete(id); tx.objectStore("views").delete(id); }
+      const dinfos = await req(dinfo.getAll()) as any[];
+      const dstale = new Set(L().deviceCacheStale(dinfos, ctx) as string[]);
+      for (const i of dinfos) if (i && (dstale.has(i.id) || stale.includes(i.sid))) { dinfo.delete(i.id); tx.objectStore("dviews").delete(i.id); }
+      await done(tx);
+      if (g !== gen) return;
       const kept = new Set(infos.filter((i) => i && !stale.includes(i.id)).map((i) => i.id));
-      indexEdit((m) => { for (const id of [...m.keys()]) if (!kept.has(id)) m.delete(id); }); // (a record gone another way)
+      // (a record gone another way: an entry not kept that nothing set again since the read)
+      indexEdit((m) => { for (const id of [...m.keys()]) if (!kept.has(id) && m.get(id) === before.get(id)) m.delete(id); });
       for (const id of (L().deviceCacheWarm(infos, ctx) as string[]).reverse()) { // (oldest use first: the newest ends last in mem)
         if (g !== gen) return;
         if (mem.has(id)) continue;

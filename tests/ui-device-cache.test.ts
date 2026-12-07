@@ -131,13 +131,17 @@ describe("lib.d/device-cache.js", () => {
   });
 });
 
-/** A small in-memory IndexedDB: open (with upgrade), object stores, get / put / delete / getAll, deleteDatabase. */
+/**
+ * A small in-memory IndexedDB: open (with upgrade), object stores, get / put / delete / getAll, deleteDatabase. (Stage
+ * 10.5w) A database's transactions run one after another in the order they were made, as IndexedDB runs those over the
+ * same stores: a transaction's requests wait until the one made before it completed (before, the requests of two
+ * transactions ran interleaved, which no browser does).
+ */
 function fakeIdb() {
-  const dbs = new Map<string, { stores: Map<string, Map<string, any>>; open: Set<any>; version: number }>();
+  const dbs = new Map<string, { stores: Map<string, Map<string, any>>; open: Set<any>; version: number; last: Promise<void> }>();
   // (Stage 5.5n) what was asked of it, in order: "open", "tx", "put", "getAll", "commit", ...
   const asked: string[] = [];
   const later = (f: () => void) => setTimeout(f, 0);
-  const req = (f: () => any) => { const r: any = {}; queueMicrotask(() => { try { r.result = f(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } }); return r; };
   return {
     dbs, asked,
     open(name: string, version = 1) {
@@ -146,7 +150,7 @@ function fakeIdb() {
       later(() => {
         let d = dbs.get(name);
         const old = d ? d.version : 0;
-        if (!d) dbs.set(name, (d = { stores: new Map(), open: new Set(), version }));
+        if (!d) dbs.set(name, (d = { stores: new Map(), open: new Set(), version, last: Promise.resolve() }));
         const db: any = {
           objectStoreNames: { contains: (n: string) => d!.stores.has(n) },
           createObjectStore: (n: string) => { if (d!.stores.has(n)) throw new Error(`ConstraintError: ${n} exists`); d!.stores.set(n, new Map()); },
@@ -154,14 +158,26 @@ function fakeIdb() {
           transaction(names: string | string[]) {
             asked.push("tx");
             const tx: any = { commit: () => { asked.push("commit"); } };
-            let timer: any;
-            const touch = () => { clearTimeout(timer); timer = setTimeout(() => tx.oncomplete?.(), 0); };
+            // (it starts once the one made before it completed; it completes a moment after its last request answered)
+            let timer: any, started = false, pending = 0, ended = false, end!: () => void;
+            const waiting: (() => void)[] = [];
+            const prev = d!.last;
+            d!.last = new Promise<void>((r) => (end = r));
+            const settle = () => { clearTimeout(timer); if (started && !pending && !ended) timer = setTimeout(() => { if (pending || ended) return; ended = true; end(); tx.oncomplete?.(); }, 0); };
+            void prev.then(() => { started = true; for (const run of waiting.splice(0)) run(); settle(); });
             tx.objectStore = (n: string) => {
               const s = d!.stores.get(n)!;
-              const op = (what: string, f: () => any) => { asked.push(what); touch(); return req(f); };
+              const op = (what: string, f: () => any) => {
+                asked.push(what);
+                pending++;
+                clearTimeout(timer);
+                const r: any = {};
+                const run = () => queueMicrotask(() => { try { r.result = f(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } pending--; settle(); });
+                if (started) run(); else waiting.push(run);
+                return r;
+              };
               return { get: (k: string) => op("get", () => structuredClone(s.get(k))), put: (v: any, k: string) => op("put", () => s.set(k, structuredClone(v))), delete: (k: string) => op("delete", () => s.delete(k)), getAll: () => op("getAll", () => [...s.values()].map((v) => structuredClone(v))) };
             };
-            touch();
             void names;
             return tx;
           },
@@ -667,6 +683,25 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
     await api.dcSignedOut();
     expect(storage.m.has("piayn.dcHave")).toBe(false);
+  });
+  test("(Stage 10.5w) a load's boot drops from the index only what it read as gone: a state stored while it reads keeps its cursor", async () => {
+    // (the e2e device-cache step that waits for the new session's cursor in the index timed out under load: the boot,
+    // an idle moment after the load, read the records, then the session's first answer was stored, then the boot took
+    // its cursor out of the index as "a record gone another way" — for good)
+    const idb = fakeIdb(), storage = fakeStorage();
+    storage.m.set("piayn.dcHave", JSON.stringify({ 9: CUR })); // (a record gone another way: this one goes)
+    let api: any, flushed: Promise<void> | undefined;
+    // the write lands right after the boot's read (its stale check runs on what it read)
+    const lib = { deviceCacheStale: (infos: any, ctx: any) => { flushed ??= api.dcFlushAll(); return L.deviceCacheStale(infos, ctx); } };
+    const f = runFragment(idb, lib, storage);
+    api = f.api;
+    f.env.current = "1";
+    api.dcSaw({ items: [{ type: "user", text: "keep me" }], cursor: CUR2 }); // (its first context starts the boot)
+    await api.dcBooting();
+    expect(flushed).toBeDefined();
+    await flushed;
+    expect([...idb.dbs.get("piayn-sessions")!.stores.get("info")!.keys()]).toEqual(["1"]);
+    expect(JSON.parse(storage.m.get("piayn.dcHave") ?? "null")).toEqual({ 1: CUR2 });
   });
 });
 
