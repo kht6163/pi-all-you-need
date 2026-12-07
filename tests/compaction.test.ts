@@ -104,6 +104,30 @@ describe("compactionReader", () => {
     expect(usageSummary(of({ reserveTokens: 20_000 }), { contextWindow })).toMatchObject({ compactAt: 980_000 });
     expect(usageSummary(of({ keepRecentTokens: 5 }), { contextWindow })).toMatchObject({ compactAt: 1_000_000 - D.reserveTokens }); // (D335's brief keepRecentTokens: compactAt as it was)
   });
+
+  // (Stage 10.4e, D499, the owner's choice) the meter is pi-ai's estimateContextTokens: an error or aborted response that
+  // reported usage is NOT the measure (estimated instead). pi-durable's estimateContext, which decides compaction, still
+  // takes it: after such a response the meter and pi-durable's compaction check can name different responses
+  test("the meter skips an aborted or errored response's usage (pi-ai's rule; pi-durable's compaction check still reads it)", async () => {
+    const { estimateMessageTokens } = await import("@earendil-works/pi-ai/utils/estimate");
+    const u = (n: number) => ({ input: n, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: n, cost: { total: 0 } });
+    const tr = { role: "toolResult", toolCallId: "c", toolName: "bash", content: [{ type: "text", text: "y".repeat(400) }], isError: false, timestamp: 3 };
+    const ask = { role: "user", content: [{ type: "text", text: "go on" }], timestamp: 5 };
+    const entries = (stopReason: string) => [
+      { id: 1, kind: "pi.user", model: [{ role: "user", content: [{ type: "text", text: "hi" }], timestamp: 1 }] },
+      { id: 2, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "x" }], stopReason: "toolUse", usage: u(1000), timestamp: 2 }] },
+      { id: 3, kind: "pi.tool-result", model: [tr] },
+      { id: 4, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "text", text: "z".repeat(40) }], stopReason, usage: u(5000), timestamp: 4 }] },
+      { id: 5, kind: "pi.user", model: [ask] },
+    ];
+    const est = (es: any[]) => es.reduce((n: number, e: any) => n + estimateMessageTokens(e.model[0]), 0);
+    for (const r of ["aborted", "error"]) {
+      const es = entries(r);
+      expect(usageSummary({ entries: es }).context).toBe(1000 + est(es.slice(2))); // the response before it, then estimates
+    }
+    const ok = entries("stop");
+    expect(usageSummary({ entries: ok }).context).toBe(5000 + est(ok.slice(4))); // a finished one measures
+  });
 });
 
 // (Stage 4.9b, D247; after pi-pocket (MIT) 0.28.1 #307 a58fde47) pi-durable writes a summary in at most 0.8 x

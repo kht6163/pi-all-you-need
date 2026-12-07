@@ -15,8 +15,8 @@
  * The total is the meter's own (agent.ts usageSummary: the newest measured response plus estimates after it); the parts
  * are scaled to it, so they add up to what the meter says (an estimate of an estimate: e.g. many providers do not
  * resend an earlier turn's thinking, which the parts still count). `measured`: whether a response measured it, and how
- * many messages after that response are only estimated (the context's own messages: an aborted response that the meter
- * may still read is left out of the context, so the two can name different responses; the total is the meter's). `largest`: the biggest tool outputs, with what the client needs to
+ * many messages after that response are only estimated (the same response as the meter's: pi-ai's rule, an error or
+ * aborted response never measures, Stage 10.4e D499). `largest`: the biggest tool outputs, with what the client needs to
  * show them in the log (the answer entry that made the call and the call's id) and a short masked label.
  */
 import { getCurrentSystemMessage } from "@earendil-works/pi-ai/utils/transcript";
@@ -73,7 +73,7 @@ function contentSize(content: unknown): { text: number; images: number } {
   return { text, images };
 }
 const isMeasured = (m: any) => {
-  if (m?.role !== "assistant" || !m.usage) return false;
+  if (m?.role !== "assistant" || !m.usage || m.stopReason === "error" || m.stopReason === "aborted") return false;
   try { return calculateContextTokens(m.usage) > 0; } catch { return false; }
 };
 /** A tool call's short label: its first target argument, else nothing; masked, one line, at most LABEL_MAX. */

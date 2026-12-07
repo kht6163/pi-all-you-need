@@ -40,6 +40,13 @@ test("the panel's estimate constants are pi-ai's: characters per token, an image
   expect([CHARS_PER_TOKEN, IMAGE_CHARS]).toEqual([3.5, 4800]);
 });
 
+// (Stage 10.4e, D499) the panel names the meter's response: an aborted or errored one with usage does not measure
+test("measured: an aborted response with usage is not the measure (pi-ai's rule, as the meter)", () => {
+  const aborted = { ...answer([{ type: "text", text: "partial" }], 5000), stopReason: "aborted" };
+  const b = contextBreakdown(view([[1, [user("hi")]], [2, [answer([{ type: "text", text: "x" }], 1000)]], [3, [aborted]], [4, [user("again")]]]), { ...METER, context: 2000 });
+  expect([b.measured, b.after]).toEqual([true, 2]);
+});
+
 describe("contextBreakdown", () => {
   const v = view([
     [10, [sys({ preamble: "p".repeat(700), project_context: "a".repeat(3500), skills: "s".repeat(350) }, [tool("read"), tool("bash"), tool("notion_search"), tool("notion_fetch"), tool("subagent")])]],

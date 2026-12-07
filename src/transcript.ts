@@ -3,7 +3,7 @@
 // the helpers the converters share, every kind's converter (a new kind registers in the kinds section below, D306), and
 // the core: summarize (entries -> items, masked and cut), the meter's numbers, earlier history, a tool's full output and
 // images. It imports src/agent.ts for types only (tests/src-modules.test.ts: no value-import cycle).
-import { calculateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
+import { calculateContextTokens, estimateContextTokens, estimateMessageTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { ARCHIFY_TOOL, archifyCall } from "./archify-tool.ts";
 import { ASK_TOOL, askCall } from "./ask.ts";
 import { BACKGROUND_ENTRY_KIND, BG_KIND_NAME, BG_NEXT_PART, BG_STATUSES, BG_TELL_MAX } from "./background.ts";
@@ -511,6 +511,11 @@ export const MAX_RETRY_ERROR = 200;
 
 const n0 = (x: unknown) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
 const estimate = (m: any) => { try { return m && typeof m.role === "string" ? estimateMessageTokens(m) : 0; } catch { return 0; } };
+/** Whether pi-ai's estimateContextTokens takes `m` as the measure: a response with usage, not ended in error or aborted. */
+const measures = (m: any) => {
+  if (m?.role !== "assistant" || !m.usage || m.stopReason === "error" || m.stopReason === "aborted") return false;
+  try { return calculateContextTokens(m.usage) > 0; } catch { return false; }
+};
 /**
  * The active transcript of a view's entries (Stage 4.7j), as pi-durable 1.4's view held it: the newest head marker (a
  * compaction's summary, a reset) first, then the entries from its head on (a compaction's kept entries, older ids, and
@@ -527,15 +532,18 @@ export function activeEntries(entries: unknown): any[] {
 /**
  * Numbers for the top-bar meter (state is resent on every change: numbers only, never texts). Totals are the session's
  * pi.usage ledger, both buckets (models: every assistant response and compaction summary; tools: nested usage reported
- * by tools, none today); per-model keys are not sent. Context fullness is pi-durable's own measure (compaction.js
- * estimateContext): the newest stored assistant response with usage appended AFTER the head marker, plus estimates of
- * every message after it. After a compaction the context is [head marker (new, high id), the kept entries (older,
- * lower ids, often including the last pre-compaction responses, whose usage measured the full old context), newer
- * entries]: like estimateContext, responses with id <= the marker's id are never the measure (only estimated), so the
- * meter drops right after a compaction instead of waiting for the next response. A live (still streaming)
- * answer has no usage yet and is ignored; error / aborted responses report 0 tokens and are skipped, i.e. estimated.
- * The estimate covers only the current tool round (each round ends in a measured assistant entry), so this stays cheap
- * on the 80 ms ticks.
+ * by tools, none today); per-model keys are not sent. Context fullness (Stage 10.4e, D499) is pi-ai's
+ * estimateContextTokens: the newest stored assistant response with usage that did not end in "error" or "aborted",
+ * plus estimates of every message after it. After a compaction the context is [head marker (new, high id), the kept
+ * entries (older, lower ids, often including the last pre-compaction responses, whose usage measured the full old
+ * context), newer entries]: as pi-durable's estimateContext, responses with id <= the marker's id are never the measure
+ * (only estimated), so the meter drops right after a compaction instead of waiting for the next response. A live (still
+ * streaming) answer has no usage yet and is ignored.
+ * Not pi-durable's rule (the owner's choice, 2026-12-07): pi-durable's estimateContext (compaction.js), which decides
+ * whether a request compacts first, also takes an error or aborted response with usage as the measure; this meter
+ * skips it and estimates it. So after such a response the meter (and how far it shows the context from compactAt) can
+ * differ from what pi-durable compares with compactAt; the next measured response brings them together again.
+ * The estimate covers only the messages from the measured response on, so this stays cheap on the 80 ms ticks.
  */
 /** usageSummary's `billed` (Stage 4.7m): "all" when every booked micro-dollar was billed, "part" when some was. */
 function billedMark(billed: SummarizeOptions["billed"]): { billed?: "all" | "part" } {
@@ -556,17 +564,24 @@ export function usageSummary(value: any, opts: SummarizeOptions = {}) {
   const entries = activeEntries(value?.entries);
   // the head marker is entries[0] (activeEntries puts it in front); without one every response may measure
   const head = entries[0]?.head !== undefined ? Number(entries[0].id) : undefined;
-  let context = 0, k = entries.length - 1;
+  // the newest entry whose response pi-ai would take as the measure (kept-from-before-the-compaction ones never)
+  let k = entries.length - 1;
   for (; k >= 0; k--) {
-    if (entries[k]?.kind !== "pi.assistant") continue;
-    if (head !== undefined && !(Number(entries[k].id) > head)) continue; // kept from before the compaction
-    const m = entries[k].model?.[0];
-    let c = 0;
-    try { c = m?.usage ? n0(calculateContextTokens(m.usage)) : 0; } catch { c = 0; }
-    if (c > 0) { context = c; break; }
+    if (head !== undefined && !(Number(entries[k]?.id) > head)) continue;
+    if ((entries[k]?.model ?? []).some(measures)) break;
   }
-  // k = -1 when no response was measured yet: everything is estimated
-  for (let j = k + 1; j < entries.length; j++) for (const msg of entries[j]?.model ?? []) context += n0(estimate(msg));
+  // pi-ai's sum over the messages from that response on (it measures with the first); k = -1: all estimated
+  const msgs = entries.slice(Math.max(0, k)).flatMap((e: any) => (Array.isArray(e?.model) ? e.model : []).filter((m: any) => m && typeof m.role === "string"));
+  let context = 0;
+  if (k < 0) for (const m of msgs) context += n0(estimate(m)); // (a kept response's usage is not the measure either)
+  else {
+    const tail = msgs.slice(Math.max(0, msgs.findIndex(measures)));
+    try {
+      const r = estimateContextTokens(tail);
+      // (pi-ai's prefix check reads timestamps: a stored response without one would not measure there)
+      context = r.lastUsageIndex !== null ? n0(r.tokens) : n0(calculateContextTokens(tail[0].usage)) + tail.slice(1).reduce((s: number, m: any) => s + n0(estimate(m)), 0);
+    } catch { context = 0; }
+  }
   const ref = value?.docs?.["pi.agent"]?.model;
   const win = ref && opts.contextWindow ? Math.floor(n0(opts.contextWindow(ref.provider, ref.modelId))) : 0;
   // pi-durable's thresholds (generation.js): blocking compaction above window - reserveTokens, background compaction
