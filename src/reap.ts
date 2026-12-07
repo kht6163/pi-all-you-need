@@ -174,6 +174,11 @@ export type Reaped = { killed: number[]; pruned: number; kept?: string };
  * later. A command's `sleep &` started at once is caught so after its shell ended (macOS: no marker to see).
  */
 const GROUP_FRESH_MS = PIDFILE_BEFORE_MS;
+/** Whether a member of a gone leader's group started within its pidfile's window [mtime - 5 s, mtime + 5 s] (ourGroup's third reason; the lifeline's look too). */
+export const inGroupWindow = (start: string, mtimeMs: number): boolean => {
+  const t = parseLstart(start);
+  return t !== undefined && t >= mtimeMs - PIDFILE_BEFORE_MS && t <= mtimeMs + GROUP_FRESH_MS;
+};
 /**
  * (Stage 10.5t, SR5 F1) Whether the group `pgid` of a pidfile whose leader is gone is still ours: one of its members is
  * in the pidfile's .seen with its exact start, carries one of our markers (`marked`, this uid's), or started within the
@@ -183,7 +188,7 @@ const GROUP_FRESH_MS = PIDFILE_BEFORE_MS;
 function ourGroup(table: ProcTable, pgid: number, mtimeMs: number, seen: ReadonlyMap<number, string>, marked: () => readonly number[]): boolean {
   const members: [number, ProcRow][] = [...table].filter(([pid, r]) => r.pgid === pgid && pid !== pgid);
   if (!members.length) return false;
-  const fresh = (r: ProcRow) => { const t = parseLstart(r.start); return t !== undefined && t >= mtimeMs - PIDFILE_BEFORE_MS && t <= mtimeMs + GROUP_FRESH_MS; };
+  const fresh = (r: ProcRow) => inGroupWindow(r.start, mtimeMs);
   if (members.some(([pid, r]) => seen.get(pid) === r.start || fresh(r))) return true;
   const m = marked();
   return members.some(([pid]) => m.includes(pid));

@@ -17,7 +17,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { writeSeen } from "../src/lifeline.ts";
+import { lookBelow, writeSeen } from "../src/lifeline.ts";
 import { ProjectRunners, run, spawnLong, type ProjectRunner } from "../src/project-runner.ts";
 import type { ProcTable, TreeOs } from "../src/platform/proc.ts";
 import { reapAll, SEEN } from "../src/reap.ts";
@@ -226,6 +226,25 @@ describe("the reaper (4, 5)", () => {
     expect(steps.findIndex((s) => s.startsWith("kill"))).toBeGreaterThan(lastLook);
     expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 601, 650, 700, 710], 3]);
     expect(steps.filter((s) => /^kill -/.test(s)).sort()).toEqual(["kill -300", "kill -600", "kill -700"]);
+  });
+
+  // (Stage 10.5u, SR5 F1) the lifeline's look put a gone leader's whole group in .seen (no process held the group's id),
+  // and the reap then took its members for ours by their exact start: someone else's group that got the id once ours
+  // ended. Now as the reap's ourGroup: only members started within the pidfile's window; the whole group while the
+  // leader is itself
+  test("5: a look takes a gone leader's group members only when they started within its pidfile's window", () => {
+    const table: ProcTable = new Map([
+      [1, { ppid: 0, pgid: 1, uid: 1000, start: lstart(T0 - 86_400_000) }],
+      [401, { ppid: 1, pgid: 400, uid: 1000, start: lstart(T0 + 1000) }], // the shell's `sleep &`, its shell ended
+      [402, { ppid: 1, pgid: 400, uid: 1000, start: lstart(T0 + 60_000) }], // a later group with the same id
+      [403, { ppid: 402, pgid: 403, uid: 1000, start: lstart(T0 + 61_000) }], // below it
+      [500, { ppid: 1, pgid: 500, uid: 1000, start: lstart(T0) }], // a leader still itself
+      [501, { ppid: 1, pgid: 500, uid: 1000, start: lstart(T0 + 60_000) }],
+    ]);
+    const gone = { pid: 400, start: "", seen: new Map<number, string>(), leads: false, mtimeMs: T0 + 200 };
+    expect([...lookBelow(table, gone).keys()]).toEqual([401]);
+    expect([...lookBelow(table, { ...gone, start: lstart(T0) }).keys()]).toEqual([401]); // (seen alive once, gone now)
+    expect([...lookBelow(table, { pid: 500, start: lstart(T0), seen: new Map(), leads: true, mtimeMs: T0 + 200 }).keys()]).toEqual([501]);
   });
 
   // (Stage 10.5u) a lifeline's reap under load: 4 ps (table, environment, table, environment) of 150-450 ms each on a

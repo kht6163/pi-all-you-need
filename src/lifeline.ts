@@ -19,8 +19,8 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
-import { PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psTable, readPidfile } from "./platform/proc.ts";
-import { mcpRunMarks, pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
+import { PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psTable, readPidfile, type ProcTable } from "./platform/proc.ts";
+import { inGroupWindow, mcpRunMarks, pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
 import { groupOk, treeOf } from "./ssh/remote-tree.ts";
 
 const NONCE = /^[0-9a-f]{32}$/;
@@ -105,7 +105,25 @@ export function writeSeen(file: string, seen: ReadonlyMap<number, string>, betwe
  * A look: what is below each pidfile's process now, remembered in <pidfile>.seen; `leads`: the last look found the
  * pidfile's process itself (its start).
  */
-type Tracked = { pid: number; start: string; seen: Map<number, string>; leads: boolean };
+type Tracked = { pid: number; start: string; seen: Map<number, string>; leads: boolean; mtimeMs: number };
+/**
+ * What a look finds below a pidfile's process (`t`; its memory checked against `table` already): below the process
+ * while it is itself, below what was seen, and its group — the whole group while the leader is itself; once it is gone
+ * (or was when first seen) only the members src/reap.ts ourGroup would take for ours without a marker: started within
+ * the pidfile's window (Stage 10.5u, SR5 F1: a group id held by nobody is someone else's once our group ended and the
+ * PID came round again; a member put in .seen here would pass the reap's exact-start check). Never the leader itself.
+ */
+export function lookBelow(table: ProcTable, t: Pick<Tracked, "pid" | "start" | "seen" | "leads" | "mtimeMs">): Map<number, string> {
+  const roots = new Map<number, string>([[t.pid, t.start], ...t.seen]);
+  let group: number | undefined;
+  if (t.leads) group = groupOk(table, t.pid, t.start) ? t.pid : undefined;
+  else if (groupOk(table, t.pid, undefined)) {
+    for (const [pid, r] of table) if (r.pgid === t.pid && pid !== t.pid && inGroupWindow(r.start, t.mtimeMs)) roots.set(pid, r.start);
+  }
+  const found = treeOf(table, roots, group);
+  found.delete(t.pid);
+  return found;
+}
 /**
  * (Stage 10.5u) How old what the lifeline knows may be to be held (SIGSTOPped) before any table when its server dies: a
  * PID is not given to another process within 5 s (src/platform/proc.ts samePidfile's premise) — and the first table then
@@ -144,14 +162,13 @@ function lifeline(pgids: string, dir: string): void {
       if (!t) {
         const p = pidfileProc(f, table);
         if (!p) continue;
-        t = { pid: p.pid, start: p.state === "same" ? p.row.start : "", seen: readSeen(f), leads: false };
+        t = { pid: p.pid, start: p.state === "same" ? p.row.start : "", seen: readSeen(f), leads: false, mtimeMs: readPidfile(f)?.mtimeMs ?? 0 };
         tracked.set(f, t);
       }
       t.leads = t.start !== "" && table.get(t.pid)?.start === t.start;
       let changed = false;
       for (const [pid, s] of t.seen) if (table.get(pid)?.start !== s) { t.seen.delete(pid); changed = true; }
-      const found = treeOf(table, new Map([[t.pid, t.start], ...t.seen]), groupOk(table, t.pid, t.start || undefined) ? t.pid : undefined);
-      found.delete(t.pid);
+      const found = lookBelow(table, t);
       for (const [pid, s] of found) if (!t.seen.has(pid) && t.seen.size < SEEN_MAX) { t.seen.set(pid, s); changed = true; }
       if (changed) writeSeen(f, t.seen);
     }
