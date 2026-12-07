@@ -16,7 +16,8 @@
 import { appendFileSync, closeSync, constants, existsSync, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, MAX_FILE_BYTES, type CopyIntoAnswer } from "../fs-ops.ts";
+import { COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, MAX_FILE_BYTES, notCopied, type CopyIntoAnswer } from "../fs-ops.ts";
+import type { KeyOs } from "../platform/path-key.ts";
 import { confineWith, folderOf, POSIX, WIN32, type ConfineFlavor, type ConfineIo } from "./confine.ts";
 
 /** The path flavor of the OS the helper runs on (Windows: Stage 3.9d2, §6.9). */
@@ -68,7 +69,8 @@ export type FsTools = {
 export type MoreBatch = (t: FsTools) => Record<string, (o: any, c: unknown) => Promise<unknown>>;
 
 /** One fs-mode helper over `root` (already checked by rootState); `more`: batch methods of other files. */
-export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(), more?: MoreBatch) {
+/** `keyOs`: whose path key the hiding rules compare names by (the host's; tests give another). */
+export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(), more?: MoreBatch, keyOs: KeyOs = process.platform) {
   const ops = createFsOps(new NodeExecutionEnv({ cwd: root }));
   const P = flavor.path;
   const confine = async (p: unknown, c: unknown) => confineWith(IO, flavor, root, await folderOf(IO, flavor, root, c), p as string, null);
@@ -205,7 +207,9 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     for (const f of files) {
       if (!relOk(f)) continue;
       const parts = f.split(/[\\/]/).filter(Boolean);
-      if (parts.includes(".git") || parts[0] === ".piayn") continue;
+      // (Stage 10.5t, SR5 S5) by the host's path key, as the local copyInto (src/fs-ops.ts notCopied, D514): on a macOS or
+      // Windows host `.GIT/config` is the repository's own and `.Piayn/` piayn's folder
+      if (notCopied(parts.join("/"), keyOs)) continue;
       if (answer.copied.length >= maxFiles) { answer.more = true; break; }
       const at = P.join(from, f);
       let st: import("node:fs").Stats;

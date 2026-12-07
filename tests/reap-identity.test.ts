@@ -1,4 +1,4 @@
-// (Stage 10.5t, security review SR5 F1, F2) What a reaper may take for ours.
+// (Stage 10.5t, security review SR5 F1, F2, S5) What a reaper may take for ours.
 //  F1: a pidfile whose leader is gone names its group only while a member is known to be ours — in its .seen with the
 //      exact start, carrying our marker, or started within the pidfile's window; a pidfile written before this boot names
 //      nothing. Before, any group whose id was the gone leader's PID was ended: a stale pidfile (a server and its lifeline
@@ -6,12 +6,15 @@
 //      with a real group).
 //  F2: the 60 s prune judges the pidfiles listed before its table was asked for; one written since waits (SR5's R2: a
 //      command started while ps ran was taken for gone and its pidfile dropped).
+//  S5: the remote helper's copyInto skips `.git` and `.piayn` by the host's path key (macOS, Windows: `.GIT/config`).
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProcTable, TreeOs } from "../src/platform/proc.ts";
 import { reapAll, SEEN } from "../src/reap.ts";
 import { pruneDeadAsync } from "../src/reap-async.ts";
+import { POSIX } from "../src/ssh/confine.ts";
+import { createRemoteFs } from "../src/ssh/remote-fs.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -113,5 +116,17 @@ describe("F2: the prune's list comes before its table", () => {
       },
     });
     expect([existsSync(gone), existsSync(during), existsSync(later), r.pruned]).toEqual([false, true, true, 1]);
+  });
+});
+
+describe("S5: the remote helper's copyInto by the host's path key", () => {
+  test("a macOS host: `.GIT/config` and `.Piayn/x` are not copied, the rest is", async () => {
+    const from = join(tmp, "s5-from"), into = join(tmp, "s5-into");
+    for (const d of [join(from, ".GIT"), join(from, ".Piayn"), join(from, "sub", ".Git"), into]) mkdirSync(d, { recursive: true });
+    for (const f of [".GIT/config", ".Piayn/x", "sub/.Git/HEAD", "ok.txt"]) writeFileSync(join(from, f), "x\n");
+    const fs = createRemoteFs(tmp, POSIX, undefined, "darwin");
+    const r: any = await fs.call("copyInto", [{ from, into, files: [".GIT/config", ".Piayn/x", "sub/.Git/HEAD", "ok.txt"] }], undefined);
+    expect([r.ok, r.value?.copied.map((c: any) => c.path)]).toEqual([true, ["ok.txt"]]);
+    expect([".GIT", ".Piayn", "sub"].map((d) => existsSync(join(into, d)))).toEqual([false, false, false]);
   });
 });
