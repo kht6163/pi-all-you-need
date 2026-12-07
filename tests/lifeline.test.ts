@@ -261,7 +261,8 @@ describe("the reaper (4, 5)", () => {
       [300, 1, 300, uid, lstart(T0), "bash entry-host.sh"], // a shell, alive (held: its pidfile)
       [301, 300, 301, uid, lstart(T0 + 1000), "timeout 600 sleep 1"], // below it, left its group: found by the first table
       [700, 1, 700, uid, lstart(T0), "bash entry-host.sh"], // another, held by its start
-      [650, 1, 650, uid, lstart(T0 + 800), `sleep 2 PIAYN_RUN=${N}`], // a marker only: found by the first table
+      [650, 1, 650, uid, lstart(T0 + 800), `timeout 600 sleep 2 PIAYN_RUN=${N}`], // a marker only: found by the first table
+      [651, 650, 650, uid, lstart(T0 + 800), "sleep 2"], // (10.5aa) its child, the marker hidden (macOS' /bin/sleep)
       [610, 1, 600, uid, lstart(T0 + 1000), "sleep 3"], // the group of a shell that ended (its pidfile's window)
       [999, 1, 999, uid, lstart(T0 + 3000), "vim"], // held by a start it no longer has: someone else's now
       [555, 1, 555, uid, lstart(T0 - 40_000), "another group"],
@@ -278,12 +279,16 @@ describe("the reaper (4, 5)", () => {
     const second = steps.lastIndexOf("ps both");
     for (const k of ["SIGKILL 300", "SIGKILL 700", "SIGKILL -300", "SIGKILL -700", "SIGKILL 650", "SIGKILL 610"]) expect(steps.indexOf(k)).toBeLessThan(second);
     for (const k of ["SIGSTOP 650", "SIGSTOP 610"]) expect(steps.indexOf(k)).toBeLessThan(steps.indexOf(`SIGKILL ${k.slice(8)}`));
+    // (10.5aa) stopped with its marked parent before that one is killed, so it is not left re-parented to launchd
+    expect(steps.indexOf("SIGSTOP 651")).toBeGreaterThan(-1);
+    expect(steps.indexOf("SIGSTOP 651")).toBeLessThan(steps.indexOf("SIGKILL 650"));
+    expect(steps.indexOf("SIGKILL 651")).toBeGreaterThan(-1);
     // (below a held one, left its group, no marker seen: what it forked before its SIGSTOP has no link the next look
     // finds once it died — after the next table)
     expect(steps.indexOf("SIGKILL 301")).toBeGreaterThan(second);
     expect(steps.indexOf("SIGKILL -600")).toBeGreaterThan(second);
     expect(steps.filter((s) => / (999|-555)$/.test(s))).toEqual(["SIGCONT -555", "SIGCONT 999"]);
-    expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 610, 650, 700], 3]);
+    expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 610, 650, 651, 700], 3]);
   });
 });
 

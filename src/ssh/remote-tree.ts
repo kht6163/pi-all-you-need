@@ -288,10 +288,15 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
       if (o.nonce && sweeps < 2 && (pass === 0 || fresh === 0)) {
         sweeps++;
         const no = guarded(table, self);
+        const roots = new Map<number, string>();
         for (const pid of (yield o.nonce) as number[]) {
           const r = table.get(pid);
-          if (r && !no.has(pid)) { if (pass === 0) marked.add(pid); if (!found.has(pid)) found.set(pid, r.start); }
+          if (r && !no.has(pid)) { if (pass === 0) marked.add(pid); roots.set(pid, r.start); }
         }
+        // (Stage 10.5aa) and what is below them in this table, stopped with them: a child need not show the marker
+        // (macOS hides the environment of hardened programs, /bin/sleep below a homebrew timeout) — a marked process
+        // killed right after this look would leave it re-parented to launchd, with no link a later look could find
+        for (const [pid, start] of treeOf(table, roots, undefined, self)) if (!found.has(pid)) found.set(pid, start);
       }
       fresh += stop();
       // (Stage 10.5u) held since before this look: everything below them is stopped now — killed at once
