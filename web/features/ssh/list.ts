@@ -6,7 +6,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut } from "../../core/globals.ts";
 import { stores } from "../../core/store.ts";
 import { sshMerge, sshView } from "../../lib/ssh.ts";
-import { afterChange, bump, live, S, shown, type View } from "./model.ts";
+import { afterChange, bump, keyCheck, live, S, shown, type View } from "./model.ts";
 
 // (Stage 4.8g, D243) The `ssh` events heard while a GET was on its way are merged into its answer.
 const heard: unknown[] = [];
@@ -18,7 +18,7 @@ async function load(): Promise<void> {
   const my = ++seq;
   S.loading = true;
   heard.length = 0;
-  let again = false;
+  let again = false, loaded = false;
   try {
     const r = await api("/api/ssh");
     if (my !== seq) return latest;
@@ -28,6 +28,7 @@ async function load(): Promise<void> {
     S.switchOn = v.enabled;
     S.loadFailed = false;
     S.failedAt = 0;
+    loaded = true;
   } catch (err) {
     if (my !== seq) return latest;
     if (loggedOut(err)) return;
@@ -35,6 +36,8 @@ async function load(): Promise<void> {
     S.failedAt = Date.now();
   } finally { if (my === seq) S.loading = false; }
   afterChange([]);
+  // (Stage 10.5j) a host this tab waits on may already be latched in the answer: its key check opens now (MP2's e2e race)
+  if (loaded) keyCheck(S.autoKey);
   if (again) void fetchList();
 }
 

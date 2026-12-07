@@ -87,9 +87,13 @@ export async function addSubmit(): Promise<void> {
     return;
   }
 }
-/** Connect / retry (POST .../test); a first-time key opens its check. */
+/**
+ * Connect / retry (POST .../test); a first-time key opens its check. `noKey` (after Trust, or a scan with nothing to
+ * trust): no key check from it, nor from the loads and events meanwhile (Stage 10.5j: out of S.autoKey).
+ */
 export async function test(h: Host, o: { noKey?: boolean } = {}): Promise<void> {
-  S.autoKey.add(h.id);
+  if (o.noKey) S.autoKey.delete(h.id);
+  else S.autoKey.add(h.id);
   const r = await call(path(h.id, "test"), null, null, { host: h });
   await fetchList();
   const now = hostById(h.id);

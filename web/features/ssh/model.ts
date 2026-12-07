@@ -99,7 +99,15 @@ export function afterChange(changed: string[]): void {
   // (Stage 3.9g) a remote project's availability follows its host's state: the sidebar's rows load again
   const list = projects();
   if (changed.some((id) => list.some((p) => { const host = sshProjectHost(p); return !!host && host.id === id; }))) page.reloadProjects();
-  for (const id of changed) {
+  keyCheck(changed);
+}
+/**
+ * The key check of each of `ids` this tab is waiting on (S.autoKey): opened once its host is latched host_key_unknown, given
+ * up once it is ready. (Stage 10.5j) ./list.ts runs it over S.autoKey after every load: the state may have changed before
+ * the GET answered (a slow server), so no event is left to say so.
+ */
+export function keyCheck(ids: Iterable<string>): void {
+  for (const id of [...ids]) {
     const h = hostById(id);
     if (!h || !S.autoKey.has(id)) continue;
     if (h.state === "ready") S.autoKey.delete(id);

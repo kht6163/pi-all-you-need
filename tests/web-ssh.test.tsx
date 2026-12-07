@@ -305,6 +305,24 @@ describe("Stage 8.2f: SSH (React)", () => {
     expect([calls, M.S.data]).toEqual([[], null]);
   });
 
+  test("(Stage 10.5j) a load whose answer is already latched (host_key_unknown) opens the key check of a host this tab added; after Trust it does not open again", async () => {
+    // the state changed before GET /api/ssh answered (a slow server: no `ssh` event left to say so) — the answer is all there is
+    answer = (p) => (p === "/api/ssh" ? list([host({ state: "latched", reason: "host_key_unknown", since: 3 })]) : p.endsWith("/scan") ? { keys: [{ host: "devbox:22", type: "ssh-ed25519", sha256: "SHA256:k1", known: "no" }] } : { ok: true });
+    M.S.autoKey.add(HID);
+    await act(() => M.fetchList());
+    await flush();
+    expect([posts().map((p) => p[0]), ui.confirms.map((c) => c.title)]).toEqual([[`/api/ssh/hosts/${HID}/scan`, `/api/ssh/hosts/${HID}/trust`, `/api/ssh/hosts/${HID}/test`], [W.I18N.t("ssh.key.title", { name: "devbox" })]]);
+    // Trust's connect loaded the list, still latched (and an event says so): no second dialog, no second scan
+    ev("ssh", { hosts: [{ id: HID, state: "latched", reason: "host_key_unknown", since: 4 }], rev: 4, boot: "b1" });
+    await act(() => M.fetchList());
+    await flush();
+    expect([posts().length, ui.confirms.length, M.S.autoKey.has(HID)]).toEqual([3, 1, false]);
+    // Connect itself (not after Trust) still opens it once
+    await act(() => M.test(M.S.data!.hosts[0]!));
+    await flush();
+    expect([posts().map((p) => p[0]).slice(3), ui.confirms.length]).toEqual([[`/api/ssh/hosts/${HID}/test`, `/api/ssh/hosts/${HID}/scan`, `/api/ssh/hosts/${HID}/trust`, `/api/ssh/hosts/${HID}/test`], 2]);
+  });
+
   test("approve, install the key, edit (checked first; only what changed), remove: what each sends", async () => {
     answer = (p) => {
       if (p === "/api/ssh") return list([host({ state: "latched", reason: "config_changed", user: "u", summary: summary() }), host({ id: HID2, name: "pw", dest: "pw", state: "ready", login: "password", projects: 1 })], { publicKey: { type: "ssh-ed25519", sha256: "SHA256:pub" } });
