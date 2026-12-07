@@ -125,7 +125,9 @@ describe("worktreeAdd on the host's helper", () => {
     expect(add.value.r.stderr).toContain("smudge filter x failed");
     expect([branches(fs1), folders(fs1)]).toEqual([["piayn/6"], []]); // (git made the branch before its checkout failed)
     const stash = await call(fs2);
-    expect(stash).toMatchObject({ ok: true, value: { failed: "stash", r: { code: 1, truncated: true } } });
+    // (Stage 10.6b) git's exit code for a failed clean filter is its version's (1 here with 2.53, 128 on GitHub's runner)
+    expect(stash).toMatchObject({ ok: true, value: { failed: "stash", r: { truncated: true, timedOut: false } } });
+    expect(stash.value.r.code).not.toBe(0);
     expect([stash.value.r.stderr.length, stash.value.r.stderr.startsWith("x".repeat(1000))]).toEqual([16_384, true]);
     expect(stash.value.steps.map((s: any) => s.what)).toContain("discard");
     expect([branches(fs2), folders(fs2)]).toEqual([[], []]);

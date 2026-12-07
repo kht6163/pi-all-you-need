@@ -165,9 +165,15 @@ describe("validation (§2.4, §2.5, §2.11 config codes)", () => {
     expect(d.limits.startSec).toBe(120);
     const h = build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/mcp" } }).server;
     expect([h.instructions, h.http]).toEqual([false, { origin: "https://x.example", net: "public", auth: "none", headers: [], legacySse: false }]);
-    // without a PIAYN_MCP_NODE the PATH is searched; set but missing: none (never the PATH then)
-    const n = build(stdioBody({}, { launch: { kind: "npm", package: "@scope/pkg", version: "1.2.3", args: [] } }), { ...ctxOf(), env: { PIAYN_MCP_NODE: "/nonexistent/piayn-test-mcp-node", PATH: "/usr/local/bin" } }).server;
-    expect(n.stdio!.resolved).toEqual({});
+    // without a PIAYN_MCP_NODE the PATH is searched; set but missing: none (never the PATH then). (Stage 10.6b) The PATH
+    // a folder of the test's with a node and no npm (it was /usr/local/bin: GitHub's runner has node and npm there)
+    const pathDir = join(tmp, "path-node");
+    mkdirSync(pathDir, { recursive: true });
+    writeFileSync(join(pathDir, "node"), "#!/bin/sh\n");
+    chmodSync(join(pathDir, "node"), 0o755);
+    const npmOf = (env: Record<string, string>) => build(stdioBody({}, { launch: { kind: "npm", package: "@scope/pkg", version: "1.2.3", args: [] } }), { ...ctxOf(), env }).server.stdio!.resolved;
+    expect(npmOf({ PATH: pathDir })).toEqual({ node: join(pathDir, "node") });
+    expect(npmOf({ PIAYN_MCP_NODE: "/nonexistent/piayn-test-mcp-node", PATH: pathDir })).toEqual({});
   });
 
   test("address classes without resolving: loopback, tailnet, private, public names, never-allowed", () => {

@@ -53,8 +53,17 @@ const chans: LocalChannels[] = [];
 const tmp = tmpHome("piayn-child-path-");
 const home = join(tmp, "home");
 const MARKS = join(tmp, "marks.log");
+/**
+ * (Stage 10.6b) The machine's own git-lfs, in the absolute entries: a pass-through filter of the test's (`cat`, noting
+ * nothing). A real git-lfs in /usr/bin (GitHub's runner has one) turned the changed file into a pointer (numstat 3 1)
+ * and failed the worktree's smudge of a file that is not one; without any, git went on without the filter.
+ */
+const OUTSIDE = join(tmp, "outside-bin");
+mkdirSync(OUTSIDE, { recursive: true });
+writeFileSync(join(OUTSIDE, "git-lfs"), "#!/bin/sh\nexec cat\n");
+chmodSync(join(OUTSIDE, "git-lfs"), 0o755);
 /** A login PATH with the three kinds of entry that name the folder a command runs in: empty, "." and a relative one. */
-const LOGIN_PATH = ":.:bin:/usr/local/bin:/usr/bin:/bin";
+const LOGIN_PATH = `:.:bin:${OUTSIDE}:/usr/local/bin:/usr/bin:/bin`;
 const RELATIVE = ["", ".", "bin"];
 const hostGit = hostGitFor(join(tmp, "git-home"));
 mkdirSync(join(tmp, "git-home"), { recursive: true });
@@ -176,7 +185,7 @@ describe("a local project (the server's own PATH has the relative entries)", () 
   test("the server's git and /bin/sh: absolute entries only; a user command: the login PATH", async () => {
     fresh();
     d = await privateSshd(tmp);
-    writeFileSync(join(d.home, ".profile"), 'PATH=".:$PATH"; export PATH\n');
+    writeFileSync(join(d.home, ".profile"), `PATH=".:${OUTSIDE}:$PATH"; export PATH\n`);
     writeFileSync(join(d.home, ".gitconfig"), LFS_CONFIG);
     const proot = repo(join(d.home, "proj"));
     const shome = join(tmp, "home-sshd");
@@ -221,7 +230,7 @@ describe("the helper's run mode (src/ssh/remote-run.ts runCommand): the server's
       plant(dir, "tar", which("tar"));
       const sh = (script: string, env: Record<string, string>, more: { userCommand?: boolean } = {}) => remoteRun(h, dir, ["/bin/sh", "-c", script], { env, ...more });
       const path = 'printf "%s" "$PATH"';
-      expect((await sh(path, { PATH: LOGIN_PATH })).stdout).toBe("/usr/local/bin:/usr/bin:/bin");
+      expect((await sh(path, { PATH: LOGIN_PATH })).stdout).toBe(`${OUTSIDE}:/usr/local/bin:/usr/bin:/bin`);
       expect((await sh(path, { PATH: LOGIN_PATH }, { userCommand: true })).stdout).toBe(LOGIN_PATH);
       // none absolute, or no PATH at all: /usr/bin:/bin (an empty PATH is the folder; bash's own default ends in ".")
       expect((await sh(path, { PATH: ".:bin:" })).stdout).toBe(FALLBACK_PATH);

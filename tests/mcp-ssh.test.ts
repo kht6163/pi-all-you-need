@@ -13,7 +13,7 @@
 // - the ssh switch off: ssh_off and its instance stopped; a save then: 409 mcp_ssh_unavailable {reason: ssh_off}.
 // Run: bun test tests/mcp-ssh.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
@@ -52,7 +52,11 @@ beforeAll(async () => {
   rbin = join(tmp, "rbin");
   mkdirSync(rbin, { recursive: true });
   for (const n of ["npx", "uvx"]) { copyFileSync(join(ROOT, "tests", "fixtures", `fake-${n}`), join(rbin, n)); chmodSync(join(rbin, n), 0o755); }
-  symlinkSync(BUN, join(rbin, "node"));
+  // (Stage 10.6b) a script that runs bun, not a link to it: the server's PATH starts with the folder of node's realpath
+  // (src/mcp/remote-env.ts runtimeDirs), and a link's is bun's, /usr/local/bin, where GitHub's runner has a real node
+  // (which runs the fake npx's `node` and cannot run the fake server's TypeScript: mcp_exited)
+  writeFileSync(join(rbin, "node"), `#!/bin/sh\nexec '${BUN}' "$@"\n`);
+  chmodSync(join(rbin, "node"), 0o755);
   f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.93\n  IdentityFile ${join(tmp, "no-such-key")}\n  UserKnownHostsFile ${join(tmp, "no-such-kh")}\n`, path: `${rbin}:/usr/local/bin:/usr/bin:/bin` });
   rhome = f.remoteHome("192.0.2.93");
   root = join(rhome, "proj");
@@ -150,7 +154,7 @@ describe("a stdio MCP server of an SSH host", () => {
       expect(spec.stdio.resolved).toEqual({}); // (Stage 10.5v, D522: found on the host at every start, not approved)
       await approveForTest(srv.base, sid);
       const t = await test1(sid);
-      expect([name, t.status, t.j.ok]).toEqual([name, 200, true]);
+      expect([name, t.status, t.j.ok, t.j.code ?? null, t.j.message ?? null]).toEqual([name, 200, true, null, null]);
       // (three remote stdio servers a host at a time: SSH_LIMITS.longRunsPerSession; the next tests start others)
       expect((await c.post(`/api/mcp/${sid}/stop`, {})).status).toBe(200);
     }
