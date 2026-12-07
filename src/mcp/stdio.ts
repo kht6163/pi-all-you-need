@@ -111,6 +111,13 @@ export class HostStdioTransport implements Transport {
   /** Signs that the process is ending though its exit has not landed yet: stdout reached its end, or a write failed (EPIPE). */
   private outEnded = false;
   private writeFailed = false;
+  /**
+   * (Stage 10.4x) The process was already ending on its own (one of the signs above) when the close began: its exit is
+   * still the host's to hear. The SDK closes the transport itself when initialize fails (an EPIPE from a process that
+   * exited before initialize but is not reaped yet, under load) — that close is not a stop, and without this the exit
+   * landed unheard and the start failed as mcp_exited without its code.
+   */
+  private endingAtClose = false;
   constructor(private s: StdioSpawn, private h: HostContext, private messageMax = MCP_LIMITS.stdioMessageBytes) {}
 
   /** Number of non-JSON stdout lines dropped. */
@@ -158,7 +165,7 @@ export class HostStdioTransport implements Transport {
     void this.readErr();
     void this.proc.exited.then((code) => {
       this.exitedFlag = true;
-      if (this.closing) return;
+      if (this.closing && !this.endingAtClose) return;
       const signal = this.proc?.signalCode ?? null;
       this.h.exited({ code: signal ? null : code, signal, reason: this.why });
       void this.close();
@@ -245,6 +252,7 @@ export class HostStdioTransport implements Transport {
 
   /** Stops the server (see the module comment); once: later calls share the first. */
   close(): Promise<void> {
+    if (!this.closing) this.endingAtClose = this.outEnded || this.writeFailed;
     return (this.closing ??= this.shutdown());
   }
   private async shutdown(): Promise<void> {

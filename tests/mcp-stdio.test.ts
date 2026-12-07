@@ -568,6 +568,14 @@ describe("lifecycle", () => {
     expect(await code(t2.m.start(b.id))).toBe("mcp_exited"); // a person's Start runs it again
   }, starts(9));
 
+  test("(Stage 10.4x) a start whose write fails before the exit lands (EPIPE; the SDK closes the transport at once): the exit still names it, mcp_exited {code: 3}", async () => {
+    // (the load flake of the test above: --exit-before-init's process gone, not reaped yet, when initialize is written)
+    const t = rig("epipe", { backoffBaseMs: 30_000, idleMs: 0, grace: { stdinMs: 10_000, termMs: 150 } }); // (the close's SIGTERM does not end it first)
+    const s = t.add(fake("gone", ["--stdin-gone-on-init", "300"]));
+    expect(await code(t.m.acquire(s.id, { origin: "person" }))).toBe("mcp_exited");
+    expect(t.m.instancesOf(s.id).map((i) => [i.error?.code, i.error?.params])).toEqual([["mcp_exited", { code: 3 }]]);
+  }, starts(1));
+
   test("a line over the message cap kills the server (mcp_message_too_large); a slow initialize times out and leaves nothing running", async () => {
     const t = rig("limits", { messageMax: 64 * 1024, idleMs: 0 });
     const s = t.add(fake("huge", ["--line-bytes", "100000", "--marker", marker("huge")]));

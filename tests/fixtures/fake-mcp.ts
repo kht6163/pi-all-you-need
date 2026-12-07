@@ -25,11 +25,13 @@
 //                                 per-request _meta; server/discover, subscriptions/listen), dual speaks both
 //   --exit-on-initialize          (Stage 9.6f) exits 1 right after answering initialize with an error (an rmcp server)
 //   --methods FILE                (Stage 9.6f) appends every request's method to FILE, one per line
+//   --stdin-gone-on-init MS       (Stage 10.4x) at initialize closes its stdin (the client's next write fails: EPIPE), answers,
+//                                 then exits 3 after MS milliseconds: a write that fails before the exit lands
 // Tools: echo{text} -> text; env_has{name} -> "yes" / "no" (never the value); sleep{ms} (answers "slept"; a
 // notifications/cancelled for it drops the answer); big{bytes} -> that many "x"; fail -> isError; stderr{text} -> writes
 // the text to stderr; image -> a 1x1 PNG; change_tools -> echo's description changes and a tool "added" appears.
 // Without --ignore-sigterm the end of stdin ends it (exit 0).
-import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, readFileSync, writeFileSync } from "node:fs";
 
 /**
  * A tool from --tools FILE (or linkedFake / fakeMcpHttp): its definition, and optionally the canned CallToolResult a
@@ -213,7 +215,7 @@ export function fakeMcpServer(o: FakeOptions = {}) {
   return { handle, tools: list, seen, listens: () => listens.size };
 }
 
-const VALUED = new Set(["--name", "--version", "--instructions", "--stderr", "--stderr-flood", "--stdout-junk", "--line-bytes", "--crash-after", "--slow-init", "--grandchild", "--marker", "--tools", "--era", "--methods"]);
+const VALUED = new Set(["--name", "--version", "--instructions", "--stderr", "--stderr-flood", "--stdout-junk", "--line-bytes", "--crash-after", "--slow-init", "--grandchild", "--marker", "--tools", "--era", "--methods", "--stdin-gone-on-init"]);
 const BOOLEAN = new Set(["--fail-init", "--exit-before-init", "--ignore-sigterm", "--list-changed", "--exit-on-initialize"]);
 
 /** Parses the argv flags (an unknown flag or a missing value throws). */
@@ -264,7 +266,7 @@ async function main(argv: string[]) {
   const methodsFile = typeof f["--methods"] === "string" ? f["--methods"] : undefined;
   const sink: FakeSink = { send: (m) => void write(JSON.stringify(m)) };
   const crashAfter = f["--crash-after"] === undefined ? Infinity : num("--crash-after");
-  let initialized = false, answered = 0;
+  let initialized = false, answered = 0, stdinGone = false;
   const pending = new Set<Promise<void>>();
   const onLine = async (line: string) => {
     if (!line.trim()) return;
@@ -274,6 +276,15 @@ async function main(argv: string[]) {
       if (methodsFile) appendFileSync(methodsFile, `${msg.method}\n`);
       if (msg.method === "initialize") initialized = true;
       else if (initialized && answered++ >= crashAfter) { await out; process.exit(1); }
+      if (msg.method === "initialize" && f["--stdin-gone-on-init"] !== undefined) {
+        stdinGone = true;
+        closeSync(0);
+        const r = await server.handle(msg, sink);
+        if (r) write(JSON.stringify(r));
+        await out;
+        await Bun.sleep(num("--stdin-gone-on-init"));
+        process.exit(3);
+      }
     }
     const r = await server.handle(msg, sink);
     if (r) write(JSON.stringify(r));
@@ -281,12 +292,15 @@ async function main(argv: string[]) {
   };
   const dec = new TextDecoder();
   let buf = "";
-  for await (const chunk of Bun.stdin.stream()) {
-    buf += dec.decode(chunk, { stream: true });
-    let nl: number;
-    while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl).replace(/\r$/, ""); buf = buf.slice(nl + 1);
-      const p = onLine(line).finally(() => pending.delete(p)); pending.add(p); }
-  }
+  try {
+    for await (const chunk of Bun.stdin.stream()) {
+      buf += dec.decode(chunk, { stream: true });
+      let nl: number;
+      while ((nl = buf.indexOf("\n")) >= 0) { const line = buf.slice(0, nl).replace(/\r$/, ""); buf = buf.slice(nl + 1);
+        const p = onLine(line).finally(() => pending.delete(p)); pending.add(p); }
+    }
+  } catch (e) { if (!stdinGone) throw e; }
+  if (stdinGone) { await new Promise(() => {}); return; } // (--stdin-gone-on-init: its initialize line exits)
   if (f["--ignore-sigterm"]) { setInterval(() => {}, 1 << 30); return; }
   // stdin ended: answer what is in flight (a long sleep is not waited for), then exit
   await Promise.race([Promise.all(pending), Bun.sleep(2000)]);
