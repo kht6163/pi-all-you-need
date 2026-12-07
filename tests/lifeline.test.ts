@@ -249,8 +249,10 @@ describe("the reaper (4, 5)", () => {
 
   // (Stage 10.5u) a lifeline's reap under load: 4 ps (table, environment, table, environment) of 150-450 ms each on a
   // loaded core came before its first SIGKILL. Now one ps a look reads both, and what the lifeline held (stopped) the
-  // moment its server died is killed right after the first — only while that table says it is ours
-  test("1: one ps a look for the table and the markers; what was held is killed after the first, what is not ours continued", () => {
+  // moment its server died is killed right after the first — only while that table says it is ours. (Stage 10.5y) So is
+  // what that table finds and confirms ours whose children a later look still finds: it carries the marker or is in a
+  // group ended here — under load, a marked process the lifeline had not seen yet waited for the second ps (150-450 ms)
+  test("1: one ps a look for the table and the markers; what was held, marked or in our group is killed after the first, what is not ours continued", () => {
     const root = join(tmp, "held"), dir = join(root, "host", "p1");
     const N = "c".repeat(32), uid = process.getuid!();
     const rows: [number, number, number, number, string, string][] = [
@@ -260,11 +262,13 @@ describe("the reaper (4, 5)", () => {
       [301, 300, 301, uid, lstart(T0 + 1000), "timeout 600 sleep 1"], // below it, left its group: found by the first table
       [700, 1, 700, uid, lstart(T0), "bash entry-host.sh"], // another, held by its start
       [650, 1, 650, uid, lstart(T0 + 800), `sleep 2 PIAYN_RUN=${N}`], // a marker only: found by the first table
+      [610, 1, 600, uid, lstart(T0 + 1000), "sleep 3"], // the group of a shell that ended (its pidfile's window)
       [999, 1, 999, uid, lstart(T0 + 3000), "vim"], // held by a start it no longer has: someone else's now
       [555, 1, 555, uid, lstart(T0 - 40_000), "another group"],
     ];
     pidfile(dir, 300, T0 + 200);
     pidfile(dir, 700, T0 + 200);
+    pidfile(dir, 600, T0 + 200);
     const out = rows.map(([p, pp, g, u, s, a]) => `${String(p).padStart(7)} ${String(pp).padStart(7)} ${String(g).padStart(7)} ${String(u).padStart(5)} ${s} ${a}`).join("\n") + "\n";
     const steps: string[] = [];
     const run = (_f: string, a: string[]) => { steps.push(a.includes("e") && a.join(" ").includes("lstart") ? "ps both" : `ps ${a.join(" ")}`); return { status: 0, stdout: out }; };
@@ -272,10 +276,14 @@ describe("the reaper (4, 5)", () => {
     const r = reapAll(root, { run, ps: "/bin/ps", os: "linux", self: 900, nonces: [N], held, signal: (pid, sig) => steps.push(`${sig} ${pid}`) });
     expect(steps.filter((s) => s.startsWith("ps"))).toEqual(["ps both", "ps both"]);
     const second = steps.lastIndexOf("ps both");
-    for (const k of ["SIGKILL 300", "SIGKILL 700", "SIGKILL -300", "SIGKILL -700"]) expect(steps.indexOf(k)).toBeLessThan(second);
-    for (const k of ["SIGKILL 301", "SIGKILL 650"]) expect(steps.indexOf(k)).toBeGreaterThan(second); // (found by a table: after the next)
+    for (const k of ["SIGKILL 300", "SIGKILL 700", "SIGKILL -300", "SIGKILL -700", "SIGKILL 650", "SIGKILL 610"]) expect(steps.indexOf(k)).toBeLessThan(second);
+    for (const k of ["SIGSTOP 650", "SIGSTOP 610"]) expect(steps.indexOf(k)).toBeLessThan(steps.indexOf(`SIGKILL ${k.slice(8)}`));
+    // (below a held one, left its group, no marker seen: what it forked before its SIGSTOP has no link the next look
+    // finds once it died — after the next table)
+    expect(steps.indexOf("SIGKILL 301")).toBeGreaterThan(second);
+    expect(steps.indexOf("SIGKILL -600")).toBeGreaterThan(second);
     expect(steps.filter((s) => / (999|-555)$/.test(s))).toEqual(["SIGCONT -555", "SIGCONT 999"]);
-    expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 650, 700], 2]);
+    expect([r.killed.sort((a, b) => a - b), r.pruned]).toEqual([[300, 301, 610, 650, 700], 3]);
   });
 });
 

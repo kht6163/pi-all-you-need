@@ -206,6 +206,11 @@ export type TreeEnd = TreeGroup & {
    * the leaders here, by its start in the table), and groups. Stopped before the first look, they cannot have forked
    * since: that look shows all that is below them, so each still itself is killed right after it (the rest after the
    * look that finds nothing new) — one that is not (its start, or a group not ours by that look) is continued.
+   * (Stage 10.5y) With `held` given (the lifeline's end), what that first look finds and confirms ours and whose children
+   * a later look still finds — it carries the marker (this uid's, `nonce`: a child inherits it) or is a member of a
+   * group ended here (a child inherits the group) — is killed right after it is stopped too: a process the lifeline had
+   * not seen yet waited for the second look (150-450 ms on a loaded core). The looks after that find only what forked
+   * between the first look and its SIGSTOP.
    */
   held?: { pids: ReadonlyMap<number, string | undefined>; groups: readonly number[] };
   /** tests: this process (default process.pid), the signal sender (default process.kill; a negative PID is a group) */
@@ -253,7 +258,7 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
   let groups: number[] = [];
   let settled = false;
   // (what was killed after the first look: a zombie a later table may still show is not stopped again)
-  const held = new Map<number, string>(), heldGroups: number[] = [], gone = new Set<number>();
+  const held = new Map<number, string>(), heldGroups: number[] = [], gone = new Set<number>(), marked = new Set<number>();
   try {
     let table: ProcTable | undefined = yield TABLE;
     if (table) last = table;
@@ -283,13 +288,21 @@ function* endSteps(o: TreeEnd): Generator<typeof TABLE | string, { killed: numbe
       if (o.nonce && sweeps < 2 && (pass === 0 || fresh === 0)) {
         sweeps++;
         const no = guarded(table, self);
-        for (const pid of (yield o.nonce) as number[]) { const r = table.get(pid); if (r && !no.has(pid) && !found.has(pid)) found.set(pid, r.start); }
+        for (const pid of (yield o.nonce) as number[]) {
+          const r = table.get(pid);
+          if (r && !no.has(pid)) { if (pass === 0) marked.add(pid); if (!found.has(pid)) found.set(pid, r.start); }
+        }
       }
       fresh += stop();
       // (Stage 10.5u) held since before this look: everything below them is stopped now — killed at once
-      if (pass === 0 && (held.size || heldGroups.length)) {
+      if (pass === 0 && o.held) {
+        const ours = new Set(groups);
         for (const [pid] of [...held].reverse()) { stopped.delete(pid); gone.add(pid); sig(pid, "SIGKILL"); }
         for (const g of heldGroups) { sig(-g, "SIGKILL"); groups.splice(groups.indexOf(g), 1); }
+        // (Stage 10.5y) found by this look and ours by it, what it forks since found again by the marker or the group
+        for (const [pid] of [...stopped].reverse()) {
+          if (marked.has(pid) || ours.has(table.get(pid)?.pgid ?? 0)) { stopped.delete(pid); gone.add(pid); sig(pid, "SIGKILL"); }
+        }
       }
       if (fresh === 0 && !(o.nonce && sweeps < 2)) { settled = true; break; }
     }
