@@ -99,6 +99,8 @@ if (!CHROME) {
     await page.until(`!document.getElementById("shell-hint").hidden`, "the composer's command hint");
     await page.eval(`document.getElementById("form").requestSubmit()`);
     await page.until(`(document.querySelector("#col details.shell .term") || {}).textContent === "e2e-shell\\n"`, "the command's card");
+    // (Stage 10.4x) the box empties when the POST's answer lands; a fast command's card can come (SSE) before it
+    await page.until(`document.getElementById("text").value === "" && document.getElementById("shell-hint").hidden`, "the box emptied");
     expect(await page.eval(`[document.querySelector("#col details.shell").dataset.status, document.querySelector("#col details.shell .shell-bang").textContent, document.getElementById("text").value, document.getElementById("shell-hint").hidden]`))
       .toEqual(["error", "!", "", true]);
     expect(await page.eval(`document.querySelector("#col details.shell .badge").textContent`)).toBe(await page.eval(`PiaynI18n.t("shell.exit", { code: 4 })`));

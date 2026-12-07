@@ -351,10 +351,14 @@ const LAG_MS = process.env.PIAYN_BENCH === "1" ? 25 : 5;
     // answered while the first still waits: the second waits for its turn without a file helper (two at once held both)
     expect(await b.pathKind(root)).toBe("dir");
     expect([settled, first.every((pid) => sleeping().includes(pid)), first.length]).toEqual([0, true, 1]);
-    // each filter killed fails its stash: the worktree removed, the next one's turn
+    // each filter killed fails its stash: the worktree removed, the next one's turn. (Stage 10.4x) A filter killed is
+    // not looked for again: under load a SIGKILLed sleep is still listed until it runs once more, and the next look
+    // killed it again while the second stash's waited out its 60 s (the test's timeout)
+    const killed = new Set<number>();
     for (let i = 0; i < 2; i++) {
-      await poll("a stash waiting", () => sleeping().length > 0, { ms: 10_000 });
-      for (const pid of sleeping()) try { process.kill(pid, "SIGKILL"); } catch {}
+      const next = () => sleeping().filter((pid) => !killed.has(pid));
+      await poll("a stash waiting", () => next().length > 0, { ms: 10_000 });
+      for (const pid of next()) { killed.add(pid); try { process.kill(pid, "SIGKILL"); } catch {} }
     }
     expect((await Promise.allSettled(both)).map((x) => [x.status, (x as any).reason?.code])).toEqual([["rejected", "worktree_failed"], ["rejected", "worktree_failed"]]);
     expect(existsSync(join(root, WORKTREES_DIR)) ? readdirSync(join(root, WORKTREES_DIR)) : []).toEqual([]);
