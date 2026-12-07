@@ -479,6 +479,10 @@ export type CopiedSummary = { count: number; skipped: number; more?: true; faile
 /** A make's answer beyond the worktree: the base's short name (a ref base), the fetch's failure (made from the cached ref), the copy. */
 export type WorktreeMade = { worktree: Worktree; skipped: string[]; stats: WorktreeStats; base?: string; fetched?: { failed: FetchFailure }; copied?: CopiedSummary; copiedFiles?: CopiedFile[]; branchKept?: string; setup?: { status: string; code: number | null } };
 export type FetchFailure = "fetch_failed" | "fetch_timeout" | "fetch_auth";
+/** (Stage 10.3f) A make's step as `event: worktree {id, step}` says it: "add" after a fetch only (it is the first step otherwise), "copy" when the ignored files are copied one by one (an SSH host's helper copies them with the add). */
+export type WorktreeMakeStep = "fetch" | "add" | "copy";
+/** What a make tells its caller as it goes: a fetch that failed (its line for the log), each step as it starts (Stage 10.3f). */
+type MakeHear = { fetchFailed?: (line: string) => void; step?: (s: WorktreeMakeStep) => void };
 /** A fetch's time (design 03 §1: 20 s; PIAYN_WORKTREE_FETCH_MS: tests' shorter one). */
 export const WORKTREE_FETCH_MS = Number(process.env.PIAYN_WORKTREE_FETCH_MS) > 0 ? Number(process.env.PIAYN_WORKTREE_FETCH_MS) : 20_000;
 const FETCH_MAX_BYTES = 64 * 1024;
@@ -571,7 +575,7 @@ async function fetchBranch(runner: WtBackend, root: string, f: { remote: string;
  * ("" when nothing was claimed) and whether the claim is gone. On success the claim stays: the caller releases it
  * (releaseClaim) once the session has the worktree.
  */
-export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck; claim?: string; dropWith?: () => WtBackend | undefined; dropped?: (text: string, done: boolean) => void; plan?: WorktreePlan; fetchFailed?: (line: string) => void } = {}): Promise<WorktreeMade> {
+export async function createWorktree(sbIn: WtBackend, root: string, sessionId: string, fromCwd: string = root, o: { checked?: WorktreeCheck; claim?: string; dropWith?: () => WtBackend | undefined; dropped?: (text: string, done: boolean) => void; plan?: WorktreePlan; fetchFailed?: (line: string) => void; step?: (s: WorktreeMakeStep) => void } = {}): Promise<WorktreeMade> {
   if (!NUM_ID.test(sessionId)) throw new Error(`bad session id ${sessionId}`);
   if (o.claim !== undefined && !CLAIM.test(o.claim)) throw new Error("bad claim");
   const stats = noStats();
@@ -582,11 +586,12 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
   const rootTop = checked ? checked.top : await checkSupport(runner, root);
   const lap = () => { const now = performance.now(), ms = Math.round(now - t0); t0 = now; return ms; };
   const plan: WorktreePlan = o.plan ?? { base: { kind: "head" }, carry: true };
-  if (o.claim === undefined) return makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, plan, o.fetchFailed);
+  const hear: MakeHear = { fetchFailed: o.fetchFailed, step: o.step };
+  if (o.claim === undefined) return makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, plan, hear);
   const claim = o.claim;
   let died = false;
   try {
-    return await makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, plan, o.fetchFailed, claim, () => { died = true; });
+    return await makeWorktree(runner, root, sessionId, fromCwd, rootTop, stats, lap, plan, hear, claim, () => { died = true; });
   } catch (e) {
     // (an SSH host's helper that never answered may have left its steps running: they are killed first)
     const by = o.dropWith ? o.dropWith() : sbIn;
@@ -602,7 +607,7 @@ export async function createWorktree(sbIn: WtBackend, root: string, sessionId: s
 }
 
 /** createWorktree after its checks (`claim`: written before git makes anything; `died`: the host's helper never answered). */
-async function makeWorktree(runner: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, plan: WorktreePlan, fetchFailed?: (line: string) => void, claim?: string, died?: () => void): Promise<WorktreeMade> {
+async function makeWorktree(runner: WtBackend, root: string, sessionId: string, fromCwd: string, rootTop: string, stats: WorktreeStats, lap: () => number, plan: WorktreePlan, hear: MakeHear, claim?: string, died?: () => void): Promise<WorktreeMade> {
   // (Stage 6.8d, D364) an SSH host's helper makes it in one call, the same steps there (6.8e: a fork's source too); a
   // posix host (undefined: it cannot, the steps one by one below; a Windows host's steps stay one by one, D369 — see
   // src/ssh/remote-worktree.ts).
@@ -613,8 +618,10 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   let at = "HEAD", fetched: WorktreeMade["fetched"];
   if (plan.base.kind === "ref") {
     if (plan.fetch) {
+      hear.step?.("fetch");
       const f = await fetchBranch(runner, root, plan.fetch);
-      if (f) { fetched = { failed: f.failed }; fetchFailed?.(`${f.failed}: ${f.line}`); }
+      if (f) { fetched = { failed: f.failed }; hear.fetchFailed?.(`${f.failed}: ${f.line}`); }
+      hear.step?.("add");
     }
     const v = await git(runner, root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${plan.base.ref}^{commit}`]);
     const sha = v.stdout.trim();
@@ -672,7 +679,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
   // (Stage 10.3b, D486) the ignored files asked for, after the carry (other files: those are not ignored); never fatal
-  const copyIgnored = async () => plan.copy ? copyIgnoredFiles(runner, source, path, plan.copy) : {};
+  const copyIgnored = async () => { if (!plan.copy) return {}; hear.step?.("copy"); return copyIgnoredFiles(runner, source, path, plan.copy); };
   if (!plan.carry) return { worktree, skipped: [], stats, ...extra, ...await copyIgnored() }; // (the source's changes stay there)
   // (Stage 6.8c) an SSH project's list of new files beside the stash (neither changes what the other reads)
   const listed = runner.batch ? listNew(runner, source) : undefined;

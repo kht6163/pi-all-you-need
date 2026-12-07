@@ -5,7 +5,7 @@
  * 6.0k, D333): what deleting the session would lose with it (src/worktree-loss.ts), for the delete confirmation.
  * sweepWorktreeClaims (Stage 6.9a, D368): at a server's start, what worktree makes that did not end left.
  */
-import { clearWorktreeClaim, deleteSession, detachWorktree, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
+import { clearWorktreeClaim, deleteSession, detachWorktree, noteSetupCut, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
@@ -63,6 +63,8 @@ export type WorktreeSweepDeps = {
  * none connects for this (no login question), and a host's probe has reaped the steps its previous connection left
  * by then. Dropped, the meta's claim goes; a failure keeps it for the next start; a project removed meanwhile drops it
  * (its folder is not reachable from here).
+ * (Stage 10.3f) A session whose worktree's setup command the previous run was running when it stopped
+ * (meta.setupPending): its entry says so now (src/session-folder.ts noteSetupCut); the session stays.
  */
 export async function sweepWorktreeClaims(d: WorktreeSweepDeps): Promise<void> {
   const found = await pendingWorktreeSessions(d.agent).catch(() => []);
@@ -71,6 +73,9 @@ export async function sweepWorktreeClaims(d: WorktreeSweepDeps): Promise<void> {
     if (s.pending) {
       try { await deleteSession(s.conv, { trash: false }); } catch { continue; } // (Stage 9.5g1: never in the trash)
       d.log(`session ${s.id}: its worktree was still being made when the server stopped; the session was deleted${s.claim ? "" : " (a folder or branch git made for it stays)"}`);
+    } else if (s.setup) {
+      try { await noteSetupCut(s.conv, s.setup); d.log(`session ${s.id}: its worktree setup command did not finish (the server stopped); noted`); }
+      catch (e) { d.log(`session ${s.id}: the note of its cut-short setup command was not written (${errLine(e, 200)})`); }
     }
     if (s.claim) left.push(s as typeof left[number]);
   }

@@ -178,6 +178,27 @@ export async function noteShell(conv: any, d: ShellData, timeoutMs?: number, req
   await conv.submit({ type: "write", entry: { kind: SHELL_ENTRY_KIND, data: d, ...model }, ...(requestId !== undefined ? { requestId } : {}) }, context);
 }
 /**
+ * (Stage 10.3f) meta.setupPending: set as a new worktree's setup command starts (`command` display-masked), removed
+ * (undefined) once its entry is written. Nothing for a deleted session.
+ */
+export async function setSetupPending(conv: any, command: string | undefined): Promise<void> {
+  await conv.commit(async (tx: any) => {
+    const m = await tx.doc(SessionMeta, conv.id);
+    if (!m.createdAt || m.deletedAt) return;
+    if (command === undefined) delete m.setupPending;
+    else m.setupPending = { command, at: Date.now() };
+  }, context);
+}
+/**
+ * (Stage 10.3f) At a server's start: the setup command the previous run was running when it stopped (meta.setupPending)
+ * gets its entry (killed, "the server stopped before it finished": the agent's message says so) and the mark goes, in
+ * that order (a stop in between writes it again, never none). The session stays.
+ */
+export async function noteSetupCut(conv: any, sp: { command: string; at: number }): Promise<void> {
+  await noteShell(conv, { command: sp.command, context: true, status: "killed", code: null, ms: Math.max(0, Date.now() - sp.at), output: "", error: "the server stopped before it finished", at: sp.at || Date.now(), origin: "setup" });
+  await setSetupPending(conv, undefined);
+}
+/**
  * The whole stored output of one command entry (GET /api/sessions/:id/shell/<entryId>), display-masked; undefined for
  * an id that is not one of this conversation's command entries.
  */

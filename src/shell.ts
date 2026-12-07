@@ -88,7 +88,7 @@ export type ShellData = {
   command: string; context: boolean; status: ShellStatus; code: number | null; ms: number; output: string;
   /** Only the end of what it printed is kept. */
   truncated?: boolean;
-  /** Why it could not run (status "failed"), exec-masked. */
+  /** Why it could not run (status "failed"), exec-masked; (Stage 10.3f) why it was killed (status "killed": a setup command a server's stop cut short). */
   error?: string;
   at: number;
   /** (Stage 10.3b, D487) "setup": the project's worktree setup command, run when the session's worktree was made. */
@@ -116,7 +116,7 @@ export function shellMessage(d: ShellData, timeoutMs = SHELL_TIMEOUT_MS): string
   const { text: out, clipped } = tailLines(d.output.replace(/\s+$/, ""), SHELL_CONTEXT_CHARS);
   const how = d.status === "timeout" ? `It did not finish within ${Math.round(timeoutMs / 1000)} s and was stopped.`
     : d.status === "stopped" ? "The user stopped it before it finished."
-    : d.status === "killed" ? "It was killed before it finished (its project was removed or moved)."
+    : d.status === "killed" ? (d.error ? `It was killed before it finished: ${d.error}.` : "It was killed before it finished (its project was removed or moved).")
     : d.status === "failed" ? `It could not run: ${d.error ?? "unknown error"}`
     : `Exit code ${d.code ?? "?"}.`;
   const parts = [

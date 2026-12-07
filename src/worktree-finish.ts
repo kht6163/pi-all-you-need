@@ -19,6 +19,29 @@ export function copyPlan(set: FullWorktreeSettings, asked?: boolean): WorktreeCo
 }
 
 /**
+ * (Stage 10.3b, D487; a fork's too, Stage 10.3f) The setup command a make runs: the project's, unless `asked` is false;
+ * true without one is 400 bad_worktree {reason: no_setup}, anything but a boolean 400 {reason: bad_setup} (a request
+ * never carries a command's text).
+ */
+export function setupChoice(set: FullWorktreeSettings, asked: unknown): { command: string; timeoutS: number } | undefined {
+  if (asked !== undefined && typeof asked !== "boolean") throw new WorktreeError(400, "bad_worktree", "setup must be true or false", { reason: "bad_setup" });
+  if (asked === true && !set.setup) throw new WorktreeError(400, "bad_worktree", "the project has no setup command", { reason: "no_setup" });
+  return asked !== false && set.setup ? set.setup : undefined;
+}
+
+/** (Stage 10.3f) A value the setup command's env takes: no control character (a path or a branch never has one), 4096 characters at most. */
+const envValue = (v: string) => v.length <= 4096 && !/[\x00-\x1f\x7f]/.test(v);
+/**
+ * (Stage 10.3f; design 03 §2) The setup command's env (Conductor's way: where it runs, fixed names, the server's values):
+ * PIAYN_ROOT_PATH the project's root, PIAYN_WORKTREE_PATH the new worktree, PIAYN_SESSION_ID the session, PIAYN_BRANCH
+ * its branch (as renamed). A value that is not one (above) is left out.
+ */
+export function setupEnv(root: string, made: WorktreeMade, sessionId: string): Record<string, string> {
+  const all: Record<string, string> = { PIAYN_ROOT_PATH: root, PIAYN_WORKTREE_PATH: made.worktree.path, PIAYN_SESSION_ID: sessionId, PIAYN_BRANCH: made.worktree.branch };
+  return Object.fromEntries(Object.entries(all).filter(([, v]) => typeof v === "string" && envValue(v)));
+}
+
+/**
  * A branch name asked for (POST /api/sessions {branch}), checked before any session exists: one git takes
  * (WorktreeError 400 bad_branch) and no branch has (409 branch_exists).
  */

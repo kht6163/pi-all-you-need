@@ -14,7 +14,8 @@ import { ExpansionTooLarge, type Expanded } from "../prompts.ts";
 import { badRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
 import { fullWorktreeSettings } from "../worktree-settings.ts";
-import { copyPlan, nameBranch } from "../worktree-finish.ts";
+import { copyPlan, nameBranch, setupChoice, setupEnv } from "../worktree-finish.ts";
+import { runSetupCommand } from "./shell.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, newClaim, releaseClaim, WorktreeError, type WorktreeCheck } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionCtx, SessionRouteFn } from "./route.ts";
 
@@ -44,7 +45,10 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
   // section (the project checked as for a new session: 409 project_unavailable), with worktree: its own git worktree
   // made from this session's folder (its worktree while that folder exists, else the root), with the same lock,
   // checks (before anything exists: 400 worktree_unavailable) and undo (the session deleted) as POST /api/sessions.
-  const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project) => Promise<any>): Promise<{ forked: any; made?: Made }> => {
+  // (Stage 10.3f) `setupAsked`: the request's setup (true / false over the project's setup command; none without a
+  // worktree: 400 bad_worktree {reason: not_worktree}), checked before anything exists (src/worktree-finish.ts setupChoice).
+  const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project) => Promise<any>, setupAsked?: unknown): Promise<{ forked: any; made?: Made }> => {
+    if (!worktree && setupAsked !== undefined) throw new WorktreeError(400, "bad_worktree", "setup goes with a worktree", { reason: "not_worktree" });
     const srcWt = await sessionWorktree(agent, conv);
     // (Stage 3.9b3: checked by the project's backend, async, as its folder may be on an SSH host)
     const fromCwd = async (p: Project) => {
@@ -52,10 +56,11 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       return ok ? srcWt!.path : p.path;
     };
     // (Stage 6.9b) the check made once, as for a new session (src/server.ts newSession): createWorktree takes it
-    let checked: WorktreeCheck | undefined;
+    let checked: WorktreeCheck | undefined, setup: ReturnType<typeof setupChoice>;
     if (worktree) {
       srv.timeout(req, 0); // as POST /api/sessions: git and the copy may take minutes
       const p = projects.resolveChecked(pid);
+      setup = setupChoice(fullWorktreeSettings(p.worktree), setupAsked);
       checked = await checkWorktreeSupport(backends.get(p), p.path);
     }
     const { forked, attached } = await projects.exclusive(async () => {
@@ -75,6 +80,12 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
           await attachWorktree(c, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
           void releaseClaim(backends.get(p), p.path, fid, made.worktree).catch(() => {});
           await nameBranch(backends.get(p), p.path, c, made, set, undefined, log);
+          // (Stage 10.3f; design 02 §6) the project's setup command, as for a new session: under the lock (a resend's
+          // message waits for it), its outcome its entry's, never the fork's
+          if (setup) {
+            const d = await runSetupCommand(c, setup.command, setup.timeoutS * 1000, setupEnv(p.path, made, fid));
+            made = { ...made, setup: { status: d.status, code: d.code } };
+          }
           return made;
         } catch (e: any) {
           const m = made;
@@ -101,11 +112,12 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
     log(`session ${c.id} (resend of ${id}): the send failed; the session was deleted`);
   };
   /** The worktree part of a branch's answer: {worktree: {branch}, skipped?}, masked; nothing without a worktree. */
-  const madeJson = (made?: Made) => made ? { worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) } : {};
+  const madeJson = (made?: Made) => made ? { worktree: { branch: maskAll(made.worktree.branch) }, ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}), ...(made.setup ? { setup: made.setup } : {}) } : {};
   // Fork from an answer (Stage 2.3e; agent.ts forkSession): {entryId, worktree?} -> a new session of the same project
   // whose history is this one's through that entry, titled "<title> (fork)", meta.forkedFrom. entryId: one of this
   // session's stored answers that called no tools (400 bad_entry, 404 no_such_entry, 400 not_forkable). The project
-  // and worktree: branchOff. -> 201 {id, projectId, forkedFrom, worktree?, skipped?}.
+  // and worktree: branchOff (Stage 10.3f: setup?, its setup command on / off). -> 201 {id, projectId, forkedFrom,
+  // worktree?, skipped?, setup?}.
   sessionRoute("fork", {}, async (ctx) => {
     const { req, smallJson, conv, id, gone } = ctx;
     if (req.method !== "POST") return;
@@ -118,7 +130,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       await forkPoint(conv, entryId);
       const pid = await sessionProject(agent, conv);
       if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
-      const { forked, made } = await branchOff(ctx, pid, !!obj.worktree, (p) => forkSession(agent, conv, entryId, p));
+      const { forked, made } = await branchOff(ctx, pid, !!obj.worktree, (p) => forkSession(agent, conv, entryId, p), obj.setup);
       const fid = String(forked.id), forkedFrom = { sessionId: id, entryId };
       log(`session ${fid} forked from session ${id} at entry ${entryId}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
       return json(201, { id: fid, projectId: pid, forkedFrom, ...madeJson(made) });
@@ -184,7 +196,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
         const prepared = point.attachments.length ? await (await uploadsFor(conv)).forMessage(point.owner ?? id, point.attachments, await imageInput(agent, conv, next), absolute) : undefined;
         if (again) return { again, forked: again, prepared };
         const suffix = edited ? " (edit)" : " (retry)";
-        const b = await branchOff(ctx, pid, !!obj.worktree, (p) => branchSession(agent, conv, point.at, p, { suffix, ...(own ? { model: own } : {}), ...(requestId !== undefined ? { requestId } : {}) }));
+        const b = await branchOff(ctx, pid, !!obj.worktree, (p) => branchSession(agent, conv, point.at, p, { suffix, ...(own ? { model: own } : {}), ...(requestId !== undefined ? { requestId } : {}) }), obj.setup);
         return { ...b, prepared };
       };
       const { again, forked, made, prepared } = requestId !== undefined ? await withSessionLock(`resend:${id}:${requestId}`, fork) : await fork();

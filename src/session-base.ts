@@ -46,6 +46,10 @@ export const context = BACKGROUND_CONTEXT;
 //   Still set (the session deleted or not): what that make left may be on disk — the next start drops it
 //   (src/features/worktree.ts sweepWorktreeClaims: a local project's at once, an SSH project's once its host is
 //   ready) and then removes it. Absent: nothing to drop.
+// - setupPending: its new worktree's setup command runs (Stage 10.3f; D487) {command (display-masked), at}, written as
+//   it starts and removed once its entry is (src/session-folder.ts). Still set when a server starts: that server stopped
+//   meanwhile (the command died with it) — the start writes its entry (killed, "the server stopped") and removes it; the
+//   session stays (src/features/worktree.ts sweepWorktreeClaims).
 // - forkedFrom: the session it was forked from (Stage 2.3e, forkSession) {sessionId, entryId}: its history is that
 //   session's through entry entryId (0: none of it, a resend of the session's first message, Stage 2.3f). Absent: not
 //   a fork.
@@ -110,7 +114,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  */
 export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string; copied?: { path: string; size: number; mtimeMs: number }[] };
 export type ForkedFrom = { sessionId: string; entryId: number };
-export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; worktreeClaim?: string; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string } }>({
+export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; worktreeClaim?: string; setupPending?: { command: string; at: number }; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string } }>({
   kind: "piayn.meta",
   version: 1,
   scope: "conversation",

@@ -194,8 +194,8 @@ export async function createSession(agent: Agent, project: string | { id: string
  * (Stage 6.9a, D368) Also the sessions, deleted or not, whose make's claim is still set (meta.worktreeClaim: what it
  * left not dropped yet): `pending` for the first kind, `claim`, the project and the conversation (a deleted one's too).
  */
-export async function pendingWorktreeSessions(agent: Agent, cap = 500): Promise<{ conv: any; id: string; pending: boolean; claim?: string; projectId: string }[]> {
-  const out: { conv: any; id: string; pending: boolean; claim?: string; projectId: string }[] = [];
+export async function pendingWorktreeSessions(agent: Agent, cap = 500): Promise<{ conv: any; id: string; pending: boolean; claim?: string; setup?: { command: string; at: number }; projectId: string }[]> {
+  const out: { conv: any; id: string; pending: boolean; claim?: string; setup?: { command: string; at: number }; projectId: string }[] = [];
   let cursor: any, scanned = 0;
   for (;;) {
     const c0 = cursor;
@@ -206,9 +206,11 @@ export async function pendingWorktreeSessions(agent: Agent, cap = 500): Promise<
       const meta = await agent.harness.snapshot(SessionMeta, c.id, context);
       const pending = !!(meta?.createdAt && !meta.deletedAt && meta.worktreePending);
       const claim = meta?.createdAt && typeof meta.worktreeClaim === "string" ? meta.worktreeClaim : undefined;
-      if (!pending && !claim) continue;
+      // (Stage 10.3f) a setup command a stop cut short (meta.setupPending)
+      const sp = meta?.createdAt && !meta.deletedAt && meta.setupPending && typeof meta.setupPending.command === "string" ? { command: meta.setupPending.command, at: Number(meta.setupPending.at) || 0 } : undefined;
+      if (!pending && !claim && !sp) continue;
       const conv = await agent.harness.conversation(c.id, context).catch(() => undefined);
-      if (conv) out.push({ conv, id: String(c.id), pending, ...(claim ? { claim } : {}), projectId: agent.projectOf(meta) });
+      if (conv) out.push({ conv, id: String(c.id), pending, ...(claim ? { claim } : {}), ...(sp ? { setup: sp } : {}), projectId: agent.projectOf(meta) });
     }
     if (!page.next) return out;
     cursor = page.next;

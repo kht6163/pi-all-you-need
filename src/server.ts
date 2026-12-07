@@ -19,9 +19,9 @@ import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headFreshMs, headWithin, type Head } from "./branch.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
 import { newClaim, releaseClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
-import { baseByName, planWorktree, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a)
+import { baseByName, planWorktree, type WorktreeMakeStep, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a; its steps, 10.3f)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
-import { checkNewBranch, copyPlan, nameBranch } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b)
+import { checkNewBranch, copyPlan, nameBranch, setupEnv } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b; its setup command's env, 10.3f)
 import { worktreeSettingsRoutes } from "./features/worktree-settings.ts"; // (GET/POST /api/projects/:id/worktree, /branches, Stage 10.3a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
@@ -748,8 +748,11 @@ export async function serve(opts: ServeOptions) {
   // send gate below, occupying: sessionOccupied — a branch switch, a Changes revert, Remove worktree and a project delete
   // refuse as for a run); a send never sees it (sendMessage asks the gates under the lock the making holds), it waits.
   const prepares = new Map<string, Promise<void>>();
-  /** (Stage 10.3b) What a worktree being made does now ("add": git and the copies, "setup": its setup command): /state's worktreeStep. */
-  const worktreeSteps = new Map<string, "add" | "setup">();
+  /**
+   * (Stage 10.3b) What a worktree being made does now ("add": git and the copies, "setup": its setup command): /state's
+   * worktreeStep. (Stage 10.3f) "fetch" (its base fetched first) and "copy" (the ignored files copied one by one) too.
+   */
+  const worktreeSteps = new Map<string, WorktreeMakeStep | "setup">();
   registerSendGate((cid) => { const p = prepares.get(String(Number(cid))); return p ? new SendRefused("its worktree is being made", "worktree_preparing", 409, p) : undefined; });
   /** `event: worktree` on every open stream (Stage 6.8j): {id, branch, skipped?} once made, {id, failed: {error, code, params?}} once not. */
   const tellWorktree = (body: Record<string, unknown>) => { const d = JSON.stringify(maskDeep(body)); for (const st of streams) st.notify?.(d, "worktree"); };
@@ -868,7 +871,13 @@ export async function serve(opts: ServeOptions) {
       projects.touch(p.id);
       const sid = String(c.id);
       let ended!: () => void;
-      if (o.worktree) { prepares.set(sid, new Promise<void>((r) => { ended = r; })); worktreeSteps.set(sid, "add"); }
+      if (o.worktree) { prepares.set(sid, new Promise<void>((r) => { ended = r; })); worktreeSteps.set(sid, plan?.fetch ? "fetch" : "add"); }
+      // (Stage 10.3f) each step as it starts: /state's worktreeStep, event: worktree {id, step}
+      const stepTo = (step: WorktreeMakeStep | "setup") => {
+        worktreeSteps.set(sid, step);
+        tellWorktree({ id: sid, step });
+        void refreshState(sid, "worktree").catch(() => {});
+      };
       const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
         let made: Made | undefined;
         // (Stage 6.9a) what a make that fails left goes at once over a backend that asks nobody (an SSH host not
@@ -876,7 +885,7 @@ export async function serve(opts: ServeOptions) {
         let dropped = false;
         try {
           made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked, claim, plan, dropWith: () => quietBackend(p), dropped: (t, done) => { dropped = done; if (t) log(`session ${sid}: what its worktree make left: ${t}${done ? "" : "; the next start tries again"}`); },
-            fetchFailed: (line) => log(`session ${sid}: fetch ${maskAll(`${plan?.fetch?.remote}/${plan?.fetch?.branch}`)} failed (${line}); made from the last fetched one`) });
+            fetchFailed: (line) => log(`session ${sid}: fetch ${maskAll(`${plan?.fetch?.remote}/${plan?.fetch?.branch}`)} failed (${line}); made from the last fetched one`), step: stepTo });
           await attachWorktree(c, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
           void releaseClaim(backends.get(p), p.path, sid, made.worktree).catch(() => {});
           const kept = await nameBranch(backends.get(p), p.path, c, made, set!, branch, log); // (Stage 10.3b, D488)
@@ -884,10 +893,8 @@ export async function serve(opts: ServeOptions) {
           // (Stage 10.3b, D487) the setup command, still under the lock: a message sent meanwhile waits for it; its
           // failure, stop or timeout is its entry's, never the session's
           if (setup) {
-            worktreeSteps.set(sid, "setup");
-            tellWorktree({ id: sid, step: "setup" });
-            void refreshState(sid, "worktree").catch(() => {});
-            const d = await runSetupCommand(c, setup.command, setup.timeoutS * 1000);
+            stepTo("setup");
+            const d = await runSetupCommand(c, setup.command, setup.timeoutS * 1000, setupEnv(p.path, made, sid)); // (its env: Stage 10.3f)
             made = { ...made, setup: { status: d.status, code: d.code } };
           }
           return made;

@@ -24,7 +24,7 @@
  * (the session's last SHELL_REQUESTS ids in memory, and after a restart its outcome entry's own submission, written
  * with "shell:<requestId>": pi-durable submissionByRequest).
  */
-import { context, getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
+import { context, getSession, noteShell, onSessionDeleted, registerSendGate, SendRefused, sessionFolder, sessionProject, sessionWorking, setSetupPending, shellEntryOutput, SessionGone, withSessionLock, type Agent } from "../agent.ts";
 import { errLine, maskAll, maskExec } from "../mask.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
@@ -50,14 +50,17 @@ export const shellRequest = (rid: string) => `shell:${rid}`;
  * worktree (the user's command: login env, its network, the last SHELL_MAX_BYTES kept), `timeoutMs` at most, shown as
  * the session's running command (state.shell.running; POST /shell/stop stops it, a delete kills it), its outcome a
  * command entry (origin "setup", the agent's message says so). Never throws (an outcome "failed").
+ * (Stage 10.3f) `env` over the user's (src/worktree-finish.ts setupEnv: PIAYN_ROOT_PATH, PIAYN_WORKTREE_PATH,
+ * PIAYN_SESSION_ID, PIAYN_BRANCH); meta.setupPending while it runs, so a server's stop meanwhile leaves its note at the
+ * next start (src/session-folder.ts noteSetupCut).
  */
-export function runSetupCommand(conv: any, command: string, timeoutMs: number): Promise<ShellData> {
+export function runSetupCommand(conv: any, command: string, timeoutMs: number, env: Record<string, string> = {}): Promise<ShellData> {
   if (!heldRun) return Promise.resolve({ command: maskExec(command), context: true, status: "failed", code: null, ms: 0, output: "", error: "no command runner", at: Date.now(), origin: "setup" });
-  return heldRun(conv, command, timeoutMs);
+  return heldRun(conv, command, timeoutMs, env);
 }
 /** (Stage 10.3b) Stops session `id`'s running command (a delete of a session whose setup command runs): whether one ran. */
 export const stopSessionCommand = (id: string): boolean => stopFor?.(String(Number(id))) ?? false;
-let heldRun: ((conv: any, command: string, timeoutMs: number) => Promise<ShellData>) | undefined;
+let heldRun: ((conv: any, command: string, timeoutMs: number, env: Record<string, string>) => Promise<ShellData>) | undefined;
 let stopFor: ((key: string) => boolean) | undefined;
 
 /** A command running in a session (in memory: a restart kills it with the project runners and writes no entry). */
@@ -110,7 +113,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
   });
 
   /** Runs `r` through the session's project backend, in its folder; the outcome as stored. Never throws. */
-  async function execute(conv: any, r: Running, ms = timeoutMs): Promise<ShellData> {
+  async function execute(conv: any, r: Running, ms = timeoutMs, env?: Record<string, string>): Promise<ShellData> {
     const t0 = Date.now();
     const base = { command: maskExec(r.command), context: r.context, at: r.at };
     try {
@@ -118,7 +121,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
       const p = projects.resolveFor({ conversationId: conv.id, projectId: pid || null });
       const cwd = await sessionFolder(agent, conv, p.path, p.host ? (backends.get(p).path ?? true) : false); // (its worktree, or a team member's own folder: Stage 3.8f)
       const b = backends.get(p);
-      const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs: ms, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal });
+      const res = await b.run(shellArgv(b, r.command), { cwd, net: true, userCommand: true, timeoutMs: ms, maxBytes: SHELL_MAX_BYTES, keepTail: true, signal: r.ac.signal, ...(env && Object.keys(env).length ? { env } : {}) });
       const status: ShellStatus = res.timedOut ? "timeout" : r.stopped ? "stopped" : res.code === null ? "killed" : "done";
       return { ...base, status, code: res.code, ms: Date.now() - t0, output: runOutput(res), ...(res.truncated ? { truncated: true } : {}), at: r.at };
     } catch (e: any) {
@@ -128,7 +131,7 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     }
   }
 
-  heldRun = async (conv, command, ms) => {
+  heldRun = async (conv, command, ms, env) => {
     const key = String(conv.id);
     let ended!: () => void;
     const done = new Promise<void>((resolve) => { ended = resolve; });
@@ -137,8 +140,9 @@ export function registerShellRoutes({ sessionRoute, json, log, agent, projects, 
     await push(key);
     log(`session ${key} worktree setup command started (${command.length} characters)`);
     try {
-      const d: ShellData = { ...(await execute(conv, r, ms)), origin: "setup" };
-      try { await noteShell(conv, d, ms); }
+      await setSetupPending(conv, maskExec(command)).catch(() => {}); // (Stage 10.3f)
+      const d: ShellData = { ...(await execute(conv, r, ms, env)), origin: "setup" };
+      try { await noteShell(conv, d, ms); await setSetupPending(conv, undefined); }
       catch (e: any) { if (!(e instanceof SessionGone)) log(`session ${key} setup command outcome not recorded: ${maskAll(String(e?.message ?? e))}`); }
       log(`session ${key} worktree setup command ${d.status === "done" ? `exited with code ${d.code}` : d.status} after ${d.ms} ms`);
       return d;

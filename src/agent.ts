@@ -81,7 +81,7 @@ export { addSchedule, cancelSchedule, pauseSchedule, sessionSchedules, updateSch
 import { onSessionDeleted, sessionProject } from "./session-meta.ts"; // a session's row, the session list, its meta, delete (Stage 9.0d, D440)
 export { TagsRefused, archiveSession, clearGoal, countByProject, createSession, deleteSession, deleteSessionLocked, listSessionPage, listSessions, markDesignOpened, onSessionDeleted, onSessionRestored, pendingWorktreeSessions, projectSessions, renameSession, sessionGoal, sessionPlan, sessionProject, sessionRow, setGoal, setPlanMode, setSessionTags, submittedRequest } from "./session-meta.ts";
 import { allEntries } from "./session-base.ts"; // the whole history, paged (Stage 9.0e, D440)
-export { attachWorktree, clearWorktreeClaim, detachWorktree, noteBranch, noteRevert, noteShell, sessionEdits, sessionFolder, sessionWorktree, setWorktreeBranch, shellEntryOutput, worktreeSharers } from "./session-folder.ts";
+export { attachWorktree, clearWorktreeClaim, detachWorktree, noteBranch, noteRevert, noteSetupCut, noteShell, sessionEdits, sessionFolder, sessionWorktree, setSetupPending, setWorktreeBranch, shellEntryOutput, worktreeSharers } from "./session-folder.ts";
 
 /**
  * An SSH remote project's prompt side (AgentOptions.projectRemote; src/ssh/remote.ts prompt): its host, the ssh_host

@@ -2,13 +2,16 @@
 // 2): only the command in the project's settings runs (never a request's text, never the repository's conductor.json /
 // .cursor/worktrees.json), in the new worktree as "!" would, before the first message (which waits for it); its outcome
 // is a command entry (origin setup); a failure or a stop keeps the session; a delete stops it; event: worktree's step and
-// /state's worktreeStep. Run: bun test tests/worktree-setup.test.ts
+// /state's worktreeStep. (Stage 10.3f) Its env (PIAYN_ROOT_PATH, PIAYN_WORKTREE_PATH, PIAYN_SESSION_ID, PIAYN_BRANCH), a
+// fork's worktree's too, the note a restart that cut it short leaves, and the fetch and copy steps' events.
+// Run: bun test tests/worktree-setup.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { poll } from "./helpers/poll.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
-import { client, pollState, type Client } from "./helpers/http.ts";
+import { client, pollState, sseEvents, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -92,4 +95,81 @@ describe("a new worktree's setup command (Stage 10.3b, D487)", () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
     await setup(null);
   }, 40_000);
+});
+
+describe("(Stage 10.3f) its env, a fork's, a restart's note, the steps", () => {
+  const ENV_CMD = 'printf "%s\\n" "$PIAYN_ROOT_PATH" "$PIAYN_WORKTREE_PATH" "$PIAYN_SESSION_ID" "$PIAYN_BRANCH" > env.txt';
+  const envOf = (id: string) => readFileSync(join(wtPath(id), "env.txt"), "utf8").split("\n").slice(0, 4);
+
+  test("its env: the project's root, the worktree, the session and its branch (as renamed)", async () => {
+    await setup({ command: ENV_CMD });
+    expect((await c.post(`/api/projects/${pid}/worktree`, { branchPrefix: "wt/" })).status).toBe(200);
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true });
+    expect([r.status, r.j.setup]).toEqual([201, { status: "done", code: 0 }]);
+    expect(envOf(r.j.id)).toEqual([P, wtPath(r.j.id), String(r.j.id), `wt/${r.j.id}`]);
+    expect((await c.post(`/api/projects/${pid}/worktree`, { branchPrefix: null })).status).toBe(200);
+  }, 30_000);
+
+  test("a fork's worktree runs it too (setup: false skips it; text refused)", async () => {
+    const src = (await c.post("/api/sessions", { projectId: pid, worktree: false })).j.id;
+    expect((await c.post(`/api/sessions/${src}/messages`, { text: "hello" })).status).toBe(202);
+    const st = await settled(src, (x) => x.items?.some((i: any) => i.type === "assistant" && i.forkable));
+    const entryId = st.items.find((i: any) => i.type === "assistant" && i.forkable).entryId;
+    const f = await c.post(`/api/sessions/${src}/fork`, { entryId, worktree: true });
+    expect([f.status, f.j.setup]).toEqual([201, { status: "done", code: 0 }]);
+    expect(envOf(f.j.id)).toEqual([P, wtPath(f.j.id), String(f.j.id), `piayn/${f.j.id}`]);
+    const fst = await settled(f.j.id, (x) => x.items?.some((i: any) => i.type === "shell"));
+    expect(fst.items.find((i: any) => i.type === "shell")).toMatchObject({ status: "done", origin: "setup" });
+    const off = await c.post(`/api/sessions/${src}/fork`, { entryId, worktree: true, setup: false });
+    expect([off.status, off.j.setup, existsSync(join(wtPath(off.j.id), "env.txt"))]).toEqual([201, undefined, false]);
+    const bad = await c.post(`/api/sessions/${src}/fork`, { entryId, worktree: true, setup: "echo hi" });
+    expect([bad.status, bad.j.code, bad.j.params]).toEqual([400, "bad_worktree", { reason: "bad_setup" }]);
+    await setup(null);
+  }, 40_000);
+
+  test("the fetch and copy steps: event: worktree says each, then how it ended", async () => {
+    const O = join(tmp, "origin.git");
+    g(tmp, ["init", "-q", "--bare", O]);
+    writeFileSync(join(P, ".gitignore"), ".env\nenv.txt\nsetup-ran.txt\n");
+    g(P, ["add", ".gitignore"]);
+    g(P, ["commit", "-q", "-m", "ignore"]);
+    g(P, ["remote", "add", "origin", O]);
+    g(P, ["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    g(P, ["fetch", "-q", "origin"]);
+    writeFileSync(join(P, ".env"), "A=1\n");
+    const list = await sseEvents(`${s.base}/api/sessions/events`);
+    try {
+      const r = await c.post("/api/sessions", { projectId: pid, worktree: true, background: true, base: { ref: "refs/remotes/origin/main" }, fetch: true, copy: true });
+      expect(r.status).toBe(201);
+      const id = r.j.id;
+      const mine = (es: any[]) => es.filter((e) => e.event === "worktree").map((e) => JSON.parse(e.data)).filter((d) => d.id === id);
+      const all = await list.until("the end event", (es) => { const m = mine(es); return m.some((d) => d.branch) && m; });
+      expect(all.filter((d: any) => d.step).map((d: any) => d.step)).toEqual(["fetch", "add", "copy"]);
+      expect(all.at(-1)).toMatchObject({ id, branch: `piayn/${id}`, copied: { count: 1 } });
+      expect(readFileSync(join(wtPath(id), ".env"), "utf8")).toBe("A=1\n");
+    } finally { list.close(); }
+  }, 30_000);
+
+  test("a restart that cut it short: the next start notes it in the session, which stays", async () => {
+    await setup({ command: "sleep 30" });
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true, background: true });
+    const id = r.j.id;
+    await pollState(c, id, (st) => st.shell?.running && st, { ms: 10_000, every: 20, what: "the setup command running" });
+    const old = s.pid;
+    process.kill(old, "SIGKILL");
+    await poll("the server gone", () => { try { process.kill(old, 0); return false; } catch { return true; } }, { ms: 10_000 });
+    s = await startServer({ home: join(tmp, "home"), env: { HOME: testHome } });
+    c = client(s.base);
+    const st = await pollState(c, id, (x) => x.items?.some((i: any) => i.type === "shell") && x, { ms: 15_000, every: 50, what: "the note" });
+    expect(st.worktree.branch).toBe(`piayn/${id}`);
+    const sh = st.items.find((i: any) => i.type === "shell");
+    expect(sh).toMatchObject({ status: "killed", origin: "setup", command: "sleep 30" });
+    expect(sh.error).toContain("server stopped");
+    // once: a second start writes no second note
+    await s.stop();
+    s = await startServer({ home: join(tmp, "home"), env: { HOME: testHome } });
+    c = client(s.base);
+    expect((await c.get(`/api/sessions/${id}/state`)).j.items.filter((i: any) => i.type === "shell").length).toBe(1);
+    await setup(null);
+  }, 60_000);
 });
