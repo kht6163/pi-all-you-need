@@ -148,7 +148,9 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
   // without the sheen (it fades out by the middle). A modal's faint words are --fg-muted (.glass).
   // (Stage 10.2e) and the glass shows: the sheet no denser than the sidebar's glass (+.02) nor thinner than the
   // composer's tint, the scrim light (<= .12) so the blurred app shows through — 10.2a's .82/.8 over .14/.3 looked opaque.
-  test("glass sheet (D482): --fg, --fg-muted and --danger >= 4.5:1 on --glass-sheet over the scrimmed app, both themes; the glass shows", () => {
+  // (Stage 10.4b, D489) a modal's --danger is --glass-danger (a step deeper in the light theme, red-11 in the dark), and
+  // the light sheet as see-through as the dark's (+.02) — 10.2e's light .68 showed little of the app.
+  test("glass sheet (D482, D489): --fg, --fg-muted and the modal's --danger >= 4.5:1 on --glass-sheet over the scrimmed app, both themes; the glass shows", () => {
     const GLASS = readFileSync(join(WEB, "styles/glass.css"), "utf8");
     const rows: string[] = [], seen: string[] = [];
     for (const [theme, vars] of [
@@ -156,10 +158,13 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
       ["light", { ...Object.fromEntries(LIGHT()), ...Object.fromEntries(block(":root{", GLASS)) }],
     ] as const) {
       const v = new Map(Object.entries(vars));
+      if (!v.has("--glass-danger")) rows.push(`${theme}: no --glass-danger`);
+      else v.set("--danger", "var(--glass-danger)");
       const text: Rgba = [...parse("var(--fg)", v).slice(0, 3), 0.35] as Rgba;
       const alpha = (k: string) => parse(`var(${k})`, v)[3];
       const [sheet, side, tint, scrim] = ["--glass-sheet", "--glass-side", "--glass-tint", "--glass-scrim"].map(alpha);
-      if (!(sheet <= side + 0.02 && sheet >= tint && scrim <= 0.12)) rows.push(`${theme}: the glass hardly shows — sheet ${sheet} (sidebar ${side}, composer ${tint}), scrim ${scrim}`);
+      const darkSheet = parse(block(":root[data-theme=dark]{", GLASS).get("--glass-sheet") ?? "", v)[3];
+      if (!(sheet <= Math.min(side, darkSheet) + 0.02 && sheet >= tint && scrim <= 0.12)) rows.push(`${theme}: the glass hardly shows — sheet ${sheet} (sidebar ${side}, dark ${darkSheet}, composer ${tint}), scrim ${scrim}`);
       const grounds = ["--bg", "--bg-sidebar", "--surface"].flatMap((f) => [[f, [parse(`var(${f})`, v)]], [`${f}+text`, [parse(`var(${f})`, v), text]]] as const);
       for (const [name, under] of grounds.flatMap(([n, u]) => [[n, u], [`${n}+sheen`, [...u, parse("var(--glass-sheen)", v)]]] as const)) {
         let ground: Rgba;
@@ -177,7 +182,10 @@ describe("design tokens v2 (D455, Stage 9.8a)", () => {
     if (process.env.PIAYN_SHOW_CONTRAST) console.log(seen.join("\n"));
     // the system's dark block (prefers-color-scheme) has the dark's sheet and scrim
     const sys = block(":root:not([data-theme=light]){", GLASS), dark = block(":root[data-theme=dark]{", GLASS);
-    expect(["--glass-sheet", "--glass-scrim"].map((k) => [k, !!dark.get(k), sys.get(k) === dark.get(k)])).toEqual([["--glass-sheet", true, true], ["--glass-scrim", true, true]]);
+    expect(["--glass-sheet", "--glass-scrim", "--glass-danger"].map((k) => [k, !!dark.get(k), sys.get(k) === dark.get(k)])).toEqual([["--glass-sheet", true, true], ["--glass-scrim", true, true], ["--glass-danger", true, true]]);
+    // (D489) the dark's red stays red-11; the modals' frame (not the bars' glass) reads --glass-danger
+    expect(dark.get("--glass-danger")).toBe("var(--red-11)");
+    expect(noComments(GLASS)).toContain(":where(.cf-panel:not(.glass), .st-panel, .pk-panel, .pip[data-form=sheet]){ --glass-tint:var(--glass-sheet); --danger:var(--glass-danger); }");
   });
 
   test("amber is the question's only: var(--attn) only in ask.css and the asking rules", () => {
