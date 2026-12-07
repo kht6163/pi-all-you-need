@@ -1,23 +1,29 @@
 #!/bin/bash
 # The macOS server smoke (Stage 10.5d, D517; .wt/notes/10.5/design/plan-A.md §5.1): environment, work folder and
-# cleanup here, the steps in scripts/mac-smoke.ts (bun, HTTP). bash 3.2 and POSIX tools only (macOS's /bin/bash), and no
+# cleanup here, the steps in scripts/mac-smoke.d/ (bun, HTTP; the runner scripts/mac-smoke.ts). bash 3.2 and POSIX tools only (macOS's /bin/bash), and no
 # `timeout` command (macOS has none: each step has its own time limit in the TS, the caller wraps the whole run);
 # tests/mac-smoke-lint.test.ts refuses what bash 3.2 or BSD tools lack. It runs on Linux too, so it does not rot.
-#   bash scripts/mac-smoke.sh [--work <folder>] [--keep]
+#   bash scripts/mac-smoke.sh [--work <folder>] [--keep] [--fixture] [--only <n,n,...>]
 # Prints the steps' table; the exit code is the number of FAIL steps (2 = could not start). Leaves <work>/logs.tgz
 # (server logs, each step's responses; no environment values); without --keep the rest of <work> is removed. Caches
 # (bun's install cache, the web build, the transpiler cache) go in <work>/../cache, never the user's global bun cache.
+# --fixture: step 20 also saves its processes' ps lines (pid ppid pgid uid lstart) as logs/ps-fixture-<os>.txt.
+# --only: just those steps (each starts its own server). Step 19 (launchd) needs a login on the Mac's screen.
 
 set -u
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 W="$PWD/.mac-smoke"
 KEEP=0
+FIXTURE=0
+ONLY=
 while [ $# -gt 0 ]; do
   case "$1" in
     --work) [ $# -ge 2 ] || { echo "mac-smoke: --work needs a folder" >&2; exit 2; }; W="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
+    --fixture) FIXTURE=1; shift ;;
+    --only) [ $# -ge 2 ] || { echo "mac-smoke: --only needs step numbers" >&2; exit 2; }; ONLY="$2"; shift 2 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) echo "mac-smoke: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -51,6 +57,9 @@ unset GITHUB_TOKEN PI_CODING_AGENT_DIR SSH_AUTH_SOCK SSH_AGENT_PID GPG_AGENT_INF
   GNOME_KEYRING_CONTROL GNOME_KEYRING_PID KRB5CCNAME DISPLAY WAYLAND_DISPLAY XAUTHORITY TMUX TMUX_PANE \
   INVOCATION_ID SYSTEMD_EXEC_PID JOURNAL_STREAM
 
+# the account's own home: only step 19 reads it (~/Library/LaunchAgents must list the same before and after) and step
+# 16 looks for Chrome in ~/Applications; no server gets it
+export MAC_SMOKE_REAL_HOME="$HOME"
 # tests/helpers/server.ts serverEnv's values
 export PIAYN_HOME="$W/home"
 export HOME="$W/home/test-host-home"
@@ -70,7 +79,7 @@ export PIAYN_SSH=/nonexistent/piayn-test-ssh PIAYN_SFTP=/nonexistent/piayn-test-
 export PIAYN_SYSTEMCTL=/nonexistent/piayn-smoke-no-sysctl PIAYN_JOURNALCTL=/nonexistent/piayn-smoke-no-jctl
 export PIAYN_LSP_DIR=off PIAYN_ENDPOINT_NET=loopback PIAYN_AGY=/nonexistent/piayn-test-agy PIAYN_DEPS_INSTALL=off
 export LANG=C.UTF-8
-export MAC_SMOKE_WORK="$W"
+export MAC_SMOKE_WORK="$W" MAC_SMOKE_FIXTURE="$FIXTURE" MAC_SMOKE_ONLY="$ONLY"
 
 echo "mac-smoke: $(uname -s) $(uname -m), bun $BV, work $W"
 bun "$ROOT/scripts/mac-smoke.ts"

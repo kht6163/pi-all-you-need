@@ -5,7 +5,7 @@
 // that does not exist (piayn-test-net-<TAG>.service) is active, which reads nothing of anyone's even if it could. Run:
 //   bun test tests/service-ctl.test.ts
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { CTL_DIRS, CTL_ENV_PASS, ctlEnv, ctlProgram, journalctlArgs, restartOwnUnit, runJournalctl, runSystemctl, serviceUnit, SERVICE_UNIT, showValues, systemctlArgs, type SystemctlCall } from "../src/service-ctl.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
@@ -207,7 +207,8 @@ describe("the nets: no test reaches the user's systemd manager", () => {
     expect(bad).toEqual([]);
     // (Stage 8.8y5, D436) and capped.ts, the memory-capped test runs' wrapper: systemd-run --scope into its own
     // piayn-test-* unit, `systemctl --user` is-system-running, show / reset-failed of that <unit>.scope, journalctl of it
-    const scripts = readdirSync(join(ROOT, "scripts")).filter((f) => f !== "service-check.sh" && f !== "capped.ts" && /\b(?:system|journal)ctl\b/.test(readFileSync(join(ROOT, "scripts", f), "utf8")));
+    // (Stage 10.5d c3: scripts/ has folders now — scripts/mac-smoke.d — whose files are read too)
+    const scripts = (readdirSync(join(ROOT, "scripts"), { recursive: true }) as string[]).filter((f) => f !== "service-check.sh" && f !== "capped.ts" && !statSync(join(ROOT, "scripts", f)).isDirectory() && /\b(?:system|journal)ctl\b/.test(readFileSync(join(ROOT, "scripts", f), "utf8")));
     expect(scripts).toEqual([]);
     const capped = readFileSync(join(ROOT, "scripts", "capped.ts"), "utf8").split("\n").filter((l) => !/^\s*(\/\/|\*|\/\*\*)/.test(l));
     const verbs = capped.flatMap((l) => [...l.matchAll(/"(?:system|journal)ctl", "--user", "([^"]+)"/g)].map((m) => m[1]!));

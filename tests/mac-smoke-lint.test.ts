@@ -1,10 +1,13 @@
 // (Stage 10.5d, D517) scripts/mac-smoke.sh runs under macOS's /bin/bash 3.2 and BSD tools (plan-A §5.1): this file
 // refuses the bash 4+ syntax and the GNU-only commands it must not use (a line-based check of the script without its
 // comment lines; every rule is shown to catch its own sample), checks its syntax with this computer's bash, and runs its
-// bun version gate with a fake old bun.
+// bun version gate with a fake old bun. (Stage 10.5d c3) The steps are scripts/mac-smoke.d/NN-<name>.ts: each exports
+// its own number and name, the numbers run 1..N without a gap, and no step's code reads /proc, spawns setsid, setpriv or
+// a `timeout` command, names the real launchd label local.piayn, the account's ~/.ssh, or the production address; the
+// system ssh only in the SSH step and launchctl only in the launchd step (both macOS-only there).
 //   bun test tests/mac-smoke-lint.test.ts
 import { describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
@@ -52,6 +55,61 @@ function offences(text: string): string[] {
   for (const [n, l] of codeLines(text)) for (const [rule, re] of RULES) if (re.test(l)) out.push(`line ${n}: ${rule}: ${l.trim()}`);
   return out;
 }
+
+const STEPS = join(ROOT, "scripts", "mac-smoke.d");
+const stepFiles = () => readdirSync(STEPS).filter((f) => f.endsWith(".ts")).sort();
+/** A TS file's lines without its whole-line comments: [line number, text]. */
+const tsCode = (text: string): [number, string][] => text.split("\n").map((l, i) => [i + 1, l] as [number, string]).filter(([, l]) => !/^\s*(\/\/|\*|\/\*)/.test(l));
+/** What no smoke step's code does: [rule, pattern, a sample it must catch]. */
+const TS_RULES: [string, RegExp, string][] = [
+  ["/proc (Linux only)", /\/proc\//, 'readFileSync("/proc/self/stat")'],
+  ["setsid / setpriv (util-linux)", /["'`/](setsid|setpriv)["'`\s]/, 'spawn("setsid", ["x"])'],
+  ["a timeout command (none on macOS)", /\[\s*["']timeout["']|spawn(Sync)?\(\s*["']timeout["']/, 'run(["timeout", "5", "x"])'],
+  ["GNU stat -c", /\bstat\s+-c\b/, 'run(["sh", "-c", "stat -c %s f"])'],
+  ["the real launchd label", /local\.piayn(?!-test-)/, 'const label = "local.piayn";'],
+  ["the account's ~/.ssh", /~\/\.ssh|["'`]\.ssh["'`/]/, 'join(home, ".ssh", "config")'],
+  // (written in parts: tests/helpers.test.ts refuses the production address and port in any test file)
+  ["the production address or port", new RegExp(`${["100", "90", "71", "62"].join("\\.")}|\\b${"87"}${"88"}\\b`), `fetch("http://127.0.0.1:${"87"}${"88"}/")`],
+];
+const tsOffences = (text: string) => tsCode(text).flatMap(([n, l]) => TS_RULES.filter(([, re]) => re.test(l)).map(([rule]) => `line ${n}: ${rule}: ${l.trim()}`));
+
+describe("scripts/mac-smoke.d: one file per step, nothing a step must not run", () => {
+  test("every rule catches its own sample; a check's label and a quoted timeout inside a shell line pass", () => {
+    for (const [rule, , sample] of TS_RULES) expect({ rule, hit: tsOffences(sample).some((o) => o.includes(rule)) }).toEqual({ rule, hit: true });
+    expect(tsOffences([
+      'const label = `local.piayn-test-${TAG}`;',
+      'const cmd = `if command -v timeout >/dev/null; then timeout 600 sleep 6012 & fi`;',
+      "// /proc and setsid in a comment line",
+    ].join("\n"))).toEqual([]);
+  });
+
+  test("the steps are NN-<name>.ts exporting their own n and name, numbered 1..N without a gap; the shared code is _lib.ts", () => {
+    const files = stepFiles();
+    expect(files.filter((f) => !/^\d\d-[a-z0-9-]+\.ts$/.test(f))).toEqual(["_lib.ts"]);
+    const steps = files.filter((f) => f !== "_lib.ts");
+    expect(steps.map((f) => Number(f.slice(0, 2)))).toEqual(steps.map((_, i) => i + 1));
+    for (const f of steps) {
+      const t = readFileSync(join(STEPS, f), "utf8");
+      expect([f, new RegExp(`\\bn: ${Number(f.slice(0, 2))}, name: "${f.slice(3, -3)}"`).test(t), t.includes("satisfies Step")]).toEqual([f, true, true]);
+    }
+    expect(steps.length).toBeGreaterThanOrEqual(20);
+  });
+
+  test("no step's code (nor the runner's) reads /proc, runs setsid / setpriv / timeout, names local.piayn, ~/.ssh or the production address", () => {
+    const all = [["mac-smoke.ts", readFileSync(join(ROOT, "scripts", "mac-smoke.ts"), "utf8")], ...stepFiles().map((f) => [f, readFileSync(join(STEPS, f), "utf8")])];
+    expect(all.flatMap(([f, t]) => tsOffences(t!).map((o) => `${f} ${o}`))).toEqual([]);
+  });
+
+  test("the system ssh only in the SSH step, launchctl only in the launchd step, each behind macOS", () => {
+    const uses = (re: RegExp) => stepFiles().filter((f) => tsCode(readFileSync(join(STEPS, f), "utf8")).some(([, l]) => re.test(l)));
+    expect(uses(/\/usr\/bin\/ssh\b/)).toEqual(["14-ssh-pin-socket.ts"]);
+    expect(uses(/launchctl["'`]/)).toEqual(["19-launchd-service.ts"]);
+    const ssh = readFileSync(join(STEPS, "14-ssh-pin-socket.ts"), "utf8");
+    expect(ssh.slice(ssh.indexOf("if (DARWIN) {")).includes('"/usr/bin/ssh"')).toBe(true);
+    expect(ssh.slice(0, ssh.indexOf("if (DARWIN) {")).split("\n").filter((l) => !/^\s*\/\//.test(l)).some((l) => l.includes("/usr/bin/ssh"))).toBe(false);
+    expect(readFileSync(join(STEPS, "19-launchd-service.ts"), "utf8")).toContain('skip: () => (DARWIN ? undefined : "macOS only (launchd)")');
+  });
+});
 
 describe("scripts/mac-smoke.sh stays bash 3.2 and BSD-tool clean", () => {
   test("every rule catches its own sample, and none fires on plain bash 3.2 lines", () => {
