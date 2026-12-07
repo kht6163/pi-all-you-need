@@ -42,7 +42,7 @@ const files = (dir: string): string[] => readdirSync(join(ROOT, dir)).flatMap((n
 });
 
 describe("the listen registry (B9)", () => {
-  test("registerListen counts a port until each registration is forgotten; checkPort records the server's port", () => {
+  test("registerListen counts a port until each registration is forgotten; checkPort records the server's port", async () => {
     expect(typeof bind.registerListen).toBe("function");
     const l = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
     const port = l.port;
@@ -55,7 +55,7 @@ describe("the listen registry (B9)", () => {
     expect(bind.listenPorts()).not.toContain(port);
     for (const bad of [0, -1, 70000, 1.5]) { bind.registerListen(bad)(); expect(bind.listenPorts()).not.toContain(bad); }
     bind.checkPort("127.0.0.1", port);
-    expect(fetchMod.serviceTargets().ports.has(port)).toBe(true);
+    expect((await fetchMod.serviceTargets()).ports.has(port)).toBe(true);
   });
 
   // Every TCP listen of src/ and bin/: where, and how its port reaches the registry (or why it needs not). A new one
@@ -85,7 +85,7 @@ describe("the listen registry (B9)", () => {
     for (const f of ["src/mcp/fetch.ts", "src/bind.ts", "src/platform/path-key.ts"]) expect([f, /(?<![\w.])\/proc(?![\w.])/.test(read(f))]).toEqual([f, false]); // (src/platform/proc.ts is a module, not /proc)
   });
 
-  test("pi-ai's fixed sign-in callback ports are refused (a library's listen the registry does not see)", () => {
+  test("pi-ai's fixed sign-in callback ports are refused (a library's listen the registry does not see)", async () => {
     const dir = join(ROOT, "node_modules/@earendil-works/pi-ai/dist/auth/oauth");
     const fixed = new Set<number>();
     for (const n of readdirSync(dir).filter((x) => x.endsWith(".js"))) {
@@ -96,7 +96,7 @@ describe("the listen registry (B9)", () => {
       }
     }
     expect(fixed.size).toBeGreaterThan(0);
-    const st = fetchMod.serviceTargets();
+    const st = await fetchMod.serviceTargets();
     for (const p of fixed) expect([p, fetchMod.OAUTH_CALLBACK_PORTS.includes(p), st.ports.has(p)]).toEqual([p, true, true]);
   });
 });
@@ -113,21 +113,21 @@ describe("DevTools from ps (B10)", () => {
     ].join("\n");
     expect(fetchMod.devtoolsPortsIn(lines)).toEqual([9333, 41001]);
   });
-  test("devtoolsPorts runs `ps -A -ww -o args=`; no ps or a failed one is none", () => {
+  test("devtoolsPorts runs `ps -A -ww -o args=` (without blocking, Stage 10.5l); no ps or a failed one is none", async () => {
     const calls: string[][] = [];
-    const run = (file: string, args: string[]) => { calls.push([file, ...args]); return { status: 0, stdout: "chrome --remote-debugging-port=9444\n" }; };
-    expect(fetchMod.devtoolsPorts({ run, ps: "/bin/ps" })).toEqual([9444]);
+    const runAsync = async (file: string, args: string[]) => { calls.push([file, ...args]); return { status: 0, stdout: "chrome --remote-debugging-port=9444\n" }; };
+    expect(await fetchMod.devtoolsPorts({ runAsync, ps: "/bin/ps" })).toEqual([9444]);
     expect(calls).toEqual([["/bin/ps", "-A", "-ww", "-o", "args="]]);
-    expect(fetchMod.devtoolsPorts({ run, ps: null })).toEqual([]);
-    expect(fetchMod.devtoolsPorts({ run: () => ({ status: 1, stdout: "x --remote-debugging-port=9555" }), ps: "/bin/ps" })).toEqual([]);
-    expect(fetchMod.devtoolsPorts({ run: () => { throw new Error("no"); }, ps: "/bin/ps" })).toEqual([]);
+    expect(await fetchMod.devtoolsPorts({ runAsync, ps: null })).toEqual([]);
+    expect(await fetchMod.devtoolsPorts({ runAsync: async () => ({ status: 1, stdout: "x --remote-debugging-port=9555" }), ps: "/bin/ps" })).toEqual([]);
+    expect(await fetchMod.devtoolsPorts({ runAsync: async () => { throw new Error("no"); }, ps: "/bin/ps" })).toEqual([]);
   });
   test("a running --remote-debugging-port is found through the real ps", async () => {
     const port = 42000 + (process.pid % 1000);
     const p = Bun.spawn(["/bin/bash", "-c", "read", "x", `--remote-debugging-port=${port}`], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
     try {
       let seen = false;
-      for (let i = 0; i < 100 && !seen; i++) { seen = fetchMod.devtoolsPorts().includes(port); if (!seen) await Bun.sleep(20); }
+      for (let i = 0; i < 100 && !seen; i++) { seen = (await fetchMod.devtoolsPorts()).includes(port); if (!seen) await Bun.sleep(20); }
       expect(seen).toBe(true);
     } finally { p.kill(); await p.exited; }
   });

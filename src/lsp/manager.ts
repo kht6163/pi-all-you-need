@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { ProjectBackend } from "../backend.ts";
 import { maskAll, maskClip } from "../mask.ts";
-import { rssTreeKb } from "../platform/proc.ts";
+import { rssTreesKbAsync } from "../platform/proc.ts";
 import type { LongProc } from "../project-runner.ts";
 import { lspPackage, lspPackagesDir, LSP_PACKAGES } from "./bundle.ts";
 import { lspBinDir } from "./binaries.ts";
@@ -442,26 +442,34 @@ export class LspManager {
   async stopAll(): Promise<void> { await Promise.all([...this.insts.values()].map((i) => i.stop())); }
 
   /**
-   * Settings > LSP: every server, with its memory: a local one's process tree from ps (Stage 10.5a); an SSH host's from its ps
+   * Settings > LSP: every server, with its memory: the local ones' process trees from one ps table read without blocking
+   * (Stage 10.5l: a synchronous ps per server stopped the event loop 20-50 ms each; treeRssMB), an SSH host's from its ps
    * (Stage 3.9q), asked at most every 5 s per server and at most 5 s long (the last answer meanwhile).
    */
   async list(): Promise<LspStatus[]> {
-    return Promise.all([...this.insts.values()].map(async (i) => {
-      const s = i.status();
-      if (s.pid !== undefined && i.backend.kind === "local") s.memoryMB = treeRssMB(s.pid);
+    const insts = [...this.insts.values()].map((i) => ({ i, s: i.status() }));
+    const local = insts.filter(({ i, s }) => s.pid !== undefined && i.backend.kind === "local").map(({ s }) => s.pid!);
+    const mem = local.length ? await treeRssMB(local) : new Map<number, number | undefined>();
+    return Promise.all(insts.map(async ({ i, s }) => {
+      if (s.pid !== undefined && i.backend.kind === "local") s.memoryMB = mem.get(s.pid);
       else if (i.proc?.memoryMB && i.state === "running") s.memoryMB = await i.remoteMemory();
       return s;
     }));
   }
 }
 
+let rssLook: { at: number; pids: string; p: Promise<Map<number, number | undefined>> } | undefined;
 /**
- * The resident memory of a process and its descendants (MB), from ps (Stage 10.5a, src/platform/proc.ts rssTreeKb: one
- * table, Linux and macOS alike); undefined when it cannot be read.
+ * The resident memory of processes and their descendants (MB), from one ps table read without blocking (Stage 10.5l,
+ * src/platform/proc.ts rssTreesKbAsync; Stage 10.5a: rssTreeKb, Linux and macOS alike); undefined when it cannot be read.
+ * A look for the same servers within 1 s (or still under way) is shared: pages asking together pay one ps.
  */
-export function treeRssMB(pid: number): number | undefined {
-  const kb = rssTreeKb(pid);
-  return kb === undefined ? undefined : Math.round(kb / 1024);
+export function treeRssMB(pids: readonly number[]): Promise<Map<number, number | undefined>> {
+  const key = [...pids].sort((a, b) => a - b).join(",");
+  if (rssLook && rssLook.pids === key && Date.now() - rssLook.at < 1000) return rssLook.p;
+  const p = rssTreesKbAsync(pids).then((kb) => new Map([...kb].map(([pid, k]) => [pid, k === undefined ? undefined : Math.round(k / 1024)])));
+  rssLook = { at: Date.now(), pids: key, p };
+  return p;
 }
 
 /**

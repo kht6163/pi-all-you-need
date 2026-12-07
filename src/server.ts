@@ -56,6 +56,7 @@ import { rotatingLog } from "./logfile.ts";
 import { createConfinedEnv } from "./confined-env.ts";
 import { buildFsHelper } from "./fs-pool.ts";
 import { reapProcessGroups } from "./reap.ts";
+import { pruneDeadAsync } from "./reap-async.ts";
 import { buildLifeline, lifelineDir, readNonces, startLifeline, writeNonces } from "./lifeline.ts";
 import { newNonce } from "./mcp/procs.ts";
 import { psProblem, psWarning } from "./platform/proc.ts";
@@ -643,7 +644,9 @@ export async function serve(opts: ServeOptions) {
   // The sidebar's row status (Stage 2.5c, src/activity.ts): one observer of the task graph for every session.
   agent.activity.follow(await taskGraphState(agent.harness, context), (task) => agent.harness.getTask(task as any, context).then((r: any) => r?.startedAt)); // (Stage 10.0e: a resumed run's start)
   await logOldPhases(agent, log); // the reporters still in a phase from before 6.1m–6.1q, counted before the runs go on (Stage 10.4f, D494)
-  const pruneTimer = setInterval(() => reapProcessGroups(paths.pgids, true), 60_000);
+  // (Stage 10.5l) the 60 s prune reads ps without blocking (src/reap-async.ts); one at a time
+  let pruning = false;
+  const pruneTimer = setInterval(() => { if (!pruning) { pruning = true; void pruneDeadAsync(paths.pgids).catch(() => {}).finally(() => { pruning = false; }); } }, 60_000);
 
   const serveStatic = loadStatic(paths.public, { log, web: web.bundle, webOlder: web.older });
   const serveVendor = loadVendor(paths.public); // (Stage 4.7p, D228: KaTeX, Mermaid and the render frame, src/vendor.ts)
@@ -1285,7 +1288,7 @@ export async function serve(opts: ServeOptions) {
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
     await background.close(); // (Stage 3.9v) running background tasks marked lost: the runners' stop below ends them (Stage 9.5i: a kind's with interruptMs get SIGINT first, at most 3 s)
-    runners.stop();
+    await runners.stop().catch(() => {}); // (Stage 10.5l: its reap off the event loop, waited for before the lifeline's bye)
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
     lifeline.stop(); // (Stage 10.5b) "bye": the runners' stop has reaped (a server killed now is the next start's)

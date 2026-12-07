@@ -697,7 +697,7 @@ describe("test projects and fake DOM (Stage 3.0b)", () => {
       child = Number(h.shell(`sleep 64.${TAG} > /dev/null 2>&1 & echo $!`).out.trim());
       const alive = () => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${child}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
       expect([child > 1, alive()]).toEqual([true, true]);
-      h.runners.stop();
+      await h.runners.stop();
       await poll("the background child killed", () => !alive(), { ms: 5000 });
       child = 0;
     } finally {

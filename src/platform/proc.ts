@@ -18,7 +18,7 @@
 //   /bin/sleep): a sweep there finds less (D394's limit).
 // - Fail safe: a table that cannot be read (no ps, exit not 0, no row) is `{ why }`; a reaper then keeps its pidfiles and
 //   says so in one line (reapKeptLine).
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import type { OsRun } from "../ssh/remote-os.ts";
 import { endTree, parsePsMarked, parsePsTable, PS_ENV, type ProcRow, type ProcTable, type TreeOs } from "../ssh/remote-tree.ts";
@@ -204,4 +204,57 @@ export function startupEnvNames(o?: PsOpts & { pid?: number }): Set<string> | un
   const names = new Set<string>();
   for (const w of r.out.split(/\s+/)) { const m = /^([A-Za-z_][A-Za-z0-9_]*)=/.exec(w); if (m) names.add(m[1]!); }
   return names.has("PATH") ? names : undefined;
+}
+
+// ---- without blocking (Stage 10.5l) -----------------------------------------------------------------------------------
+// A synchronous ps stops the server's event loop for 20-50 ms (procps reads all of /proc even for -p): a request path
+// (Settings > LSP, an MCP or endpoint request, a project's release) and a spawn's aftermath use these instead
+// (node:child_process execFile: the layer stays Node built-ins only).
+
+/** psRun's asynchronous twin: the same environment, 5 s at most; status null: it did not finish. */
+export type OsRunAsync = (file: string, args: string[], o?: { maxBuffer?: number }) => Promise<{ status: number | null; stdout: string }>;
+export const psRunAsync: OsRunAsync = (file, args, o) =>
+  new Promise((resolve) => {
+    try {
+      execFile(file, args, { encoding: "utf8", timeout: 5000, maxBuffer: o?.maxBuffer ?? 16 * 1024 * 1024, env: { ...PS_SPAWN_ENV } }, (err, stdout) => {
+        const code = (err as NodeJS.ErrnoException & { code?: unknown } | null)?.code;
+        resolve({ status: !err ? 0 : typeof code === "number" ? code : null, stdout: stdout ?? "" });
+      });
+    } catch { resolve({ status: null, stdout: "" }); }
+  });
+/** How a caller reaches ps without blocking (tests give a fake `runAsync`). */
+export type PsAsyncOpts = { runAsync?: OsRunAsync; ps?: string | null };
+/** Runs ps with `args` without blocking: its output, or why not. */
+export async function psAsync(args: string[], o?: PsAsyncOpts, maxBuffer?: number): Promise<{ out: string } | { why: string }> {
+  const bin = prog(o);
+  if (!bin) return { why: "no ps in /bin or /usr/bin" };
+  let r: Awaited<ReturnType<OsRunAsync>>;
+  try { r = await (o?.runAsync ?? psRunAsync)(bin, args, maxBuffer ? { maxBuffer } : undefined); } catch (e) { return { why: `${bin} failed: ${(e as Error).message}` }; }
+  if (r.status !== 0) return { why: `${bin} ${r.status === null ? "did not finish" : `exited ${r.status}`}` };
+  return { out: r.stdout };
+}
+/** psTable without blocking. */
+export async function psTableAsync(o?: PsAsyncOpts): Promise<{ table: ProcTable } | { why: string }> {
+  const r = await psAsync(["-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], o);
+  if ("why" in r) return r;
+  const table = parsePsTable(r.out);
+  return table.size ? { table } : { why: "ps printed no process" };
+}
+/** groupHasMembers without blocking: the signals at once, the table (only when the leader's PID is held) asynchronously. */
+export async function groupHasMembersAsync(pgid: number, o?: PsAsyncOpts): Promise<boolean> {
+  if (!groupAlive(pgid)) return false;
+  if (probe(pgid) === "ESRCH") return true;
+  const r = await psTableAsync(o);
+  if ("why" in r) return false;
+  for (const [pid, row] of r.table) if (row.pgid === pgid && pid !== pgid) return true;
+  return false;
+}
+/** rssTreeKb of each of `pids` from one ps table read without blocking (rssTreeKb itself over its output). */
+export async function rssTreesKbAsync(pids: readonly number[], o?: PsAsyncOpts): Promise<Map<number, number | undefined>> {
+  const out = new Map<number, number | undefined>();
+  if (!pids.length) return out;
+  const r = await psAsync(["-A", "-o", "pid=,ppid=,rss="], o);
+  const given: PsOpts = "out" in r ? { ps: "ps", run: () => ({ status: 0, stdout: r.out }) } : { ps: null };
+  for (const pid of pids) out.set(pid, rssTreeKb(pid, given));
+  return out;
 }

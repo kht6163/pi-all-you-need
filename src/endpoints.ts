@@ -230,7 +230,7 @@ let defaultSelf: { at: number; t?: SelfTargets } = { at: 0 };
 async function serviceSelf(): Promise<SelfTargets> {
   if (defaultSelf.t && Date.now() - defaultSelf.at < 2000) return defaultSelf.t;
   const { serviceTargets } = await import("./mcp/fetch.ts");
-  const t = serviceTargets();
+  const t = await serviceTargets();
   defaultSelf = { at: Date.now(), t };
   return t;
 }

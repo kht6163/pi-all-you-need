@@ -20,7 +20,7 @@ import { registerMcpRoutes } from "../src/features/mcp.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createMcpTools, mcpExtensionName } from "../src/mcp/tools.ts";
 import {
-  checkMcpUrl, classifyTarget, createMcpFetch, devtoolsPorts, HTTP_LIMITS, isSelfTarget, ownListenPorts, selfTargets, type McpFetchOptions, type SelfTargets,
+  checkMcpUrl, classifyTarget, createMcpFetch, devtoolsPorts, HTTP_LIMITS, resetDevtoolsLook, isSelfTarget, ownListenPorts, selfTargets, type McpFetchOptions, type SelfTargets,
 } from "../src/mcp/fetch.ts";
 import { createHttpTransport, LOST_SESSION_TEXT, type HttpTransportOptions } from "../src/mcp/http.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -195,9 +195,10 @@ describe("targets", () => {
     // a stand-in with the flag in its argv: bash waiting in its builtin read (no child process to leave behind)
     const devtools = Bun.spawn(["/bin/bash", "-c", "read", "x", `--remote-debugging-port=${(Number(TAG.slice(-4)) % 1000) + 41000}`], { stdin: "pipe", stdout: "ignore", stderr: "ignore" });
     try {
-      await waitFor(() => devtoolsPorts().includes((Number(TAG.slice(-4)) % 1000) + 41000), 5000, "the devtools stand-in");
+      await waitFor(async () => (await devtoolsPorts()).includes((Number(TAG.slice(-4)) % 1000) + 41000), 5000, "the devtools stand-in");
+      resetDevtoolsLook(); // (Stage 10.5l: a look within 2 s stands for now — one from before the stand-in started)
       expect(ownListenPorts()).toContain(listening.port);
-      const st = selfTargets({ root: home, data: join(home, "data"), env: {} });
+      const st = await selfTargets({ root: home, data: join(home, "data"), env: {} });
       for (const p of [listening.port, 18317, 14000, 14002, 14004, 9222, 9229, 2375, 2376, (Number(TAG.slice(-4)) % 1000) + 41000]) expect([p, st.ports.has(p)]).toEqual([p, true]);
       // only providers on this box: a public IP literal or a name (not localhost) adds no port
       for (const p of [14443, 14080]) expect([p, st.ports.has(p)]).toEqual([p, false]);
@@ -206,7 +207,7 @@ describe("targets", () => {
       // PIAYN_MODELS_JSON with ~/ is the file home.ts reads (expanded)
       const other = join(home, "other-models.json");
       writeFileSync(other, JSON.stringify({ providers: { e: { baseUrl: "http://127.0.0.1:14003/v1" } } }));
-      expect(selfTargets({ root: home, data: join(home, "data"), env: { PIAYN_MODELS_JSON: `~/${relative(homedir(), other)}` } }).ports.has(14003)).toBe(true);
+      expect((await selfTargets({ root: home, data: join(home, "data"), env: { PIAYN_MODELS_JSON: `~/${relative(homedir(), other)}` } })).ports.has(14003)).toBe(true);
       // so a fetch made with a home refuses this very process's port (piayn's own, in the server)
       const f = createMcpFetch({ origin: `http://127.0.0.1:${listening.port}`, net: "loopback", callMaxMs: 1000, env: {}, home: { root: home, data: join(home, "data") } });
       expect(await code(f(`http://127.0.0.1:${listening.port}/mcp`, post()))).toBe("mcp_self_target");

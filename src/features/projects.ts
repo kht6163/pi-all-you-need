@@ -21,7 +21,7 @@ export type ProjectRouteDeps = {
   purgeSessions: (pid: string, expect?: { active: number; archived: number }) => Promise<string[]>;
   /** The removed project's cached Uploads and its runner (src/server.ts uploadsCache, runners). */
   uploadsCache: { delete(id: string): unknown };
-  runners: { release(id: string): unknown };
+  runners: { release(id: string): Promise<unknown> };
   /** (Stage 3.9e1) the remote projects' pools (released with the project) and the SSH feature's remote side (the picker on a host) */
   backends?: { release(id: string): unknown };
   ssh?: () => Pick<SshRemote, "browse" | "prompt"> | undefined;
@@ -152,7 +152,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const deleted = await projects.remove(id, async () => { const r = await sessionCounts(); return r.complete ? (r.counts.get(id) ?? { active: 0, archived: 0 }) : undefined; },
         b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
       uploadsCache.delete(id);
-      runners.release(id);
+      await runners.release(id); // (Stage 10.5l: its reap off the event loop; the answer after it)
       backends?.release(id);
       log(`project ${id} removed from the list${deleted?.length ? ` with ${deleted.length} session(s)` : ""} (its folder is kept)`);
       return json(200, { ok: true, deleted: deleted ?? [] });

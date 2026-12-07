@@ -290,11 +290,11 @@ describe("ProjectRunners: one helper pool for every project (Stage 6.4b)", () =>
       expect([la.ok, lb.ok]).toEqual([true, true]);
       expect(runners.pools).toBe(2);
       // a project released: its entry goes, the pool stays for the others
-      runners.release("paaaaaaaaaa");
+      await runners.release("paaaaaaaaaa");
       expect([runners.pools, (await b.fs.call("listDir", [PB])).ok]).toEqual([1, true]);
     } finally {
       const pids = runners.helperPids();
-      runners.stop();
+      await runners.stop();
       const isAlive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
       for (const end = Date.now() + 3000; pids.some(isAlive) && Date.now() < end; ) await Bun.sleep(20);
       const alive = pids.filter(isAlive);

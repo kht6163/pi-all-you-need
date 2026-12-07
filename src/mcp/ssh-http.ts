@@ -189,7 +189,7 @@ const sharesNetwork = (addresses: readonly string[]) => {
  * One instance's transport through `d` (the factory's ctx: the server as saved, its secrets, the paths). Checks the
  * target as the module comment says, then the http kind's transport over the route; its close() ends the route too.
  */
-export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDeps, o: { self?: () => SelfTargets; env?: Record<string, string | undefined>; probeMs?: number } & Pick<HttpTransportOptions, "baseFetch" | "limits"> = {}): Promise<Transport & { route: SshRoute }> {
+export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDeps, o: { self?: () => SelfTargets | Promise<SelfTargets>; env?: Record<string, string | undefined>; probeMs?: number } & Pick<HttpTransportOptions, "baseFetch" | "limits"> = {}): Promise<Transport & { route: SshRoute }> {
   const s = ctx.server, h = s.http;
   if (s.transport !== "http" || !h || !s.remote) throw refuse("mcp_transport_missing", "not an http server of an SSH host");
   const url = ctx.secrets.url;
@@ -211,7 +211,7 @@ export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDe
     : why === "name_changed" ? refuse("mcp_address_class_changed", `the name no longer resolves to ${h.net} addresses only: approve the server again`)
     : refuse("mcp_dns_failed", "the server's name did not resolve on the SSH host"));
   const self = o.self ?? (() => selfTargets({ root: ctx.paths.root, data: ctx.paths.data, env }));
-  const st = self();
+  const st = await self(); // (Stage 10.5l: selfTargets reads ps without blocking)
   const selfRefusal = () => refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
   if (isSelfTargetVia(ip, port, st)) throw selfRefusal();
   const reached = await d.reach(ip, port).catch((e) => { throw sshRefusal(e); });

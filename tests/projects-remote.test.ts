@@ -124,7 +124,7 @@ describe("a remote project never reaches a local runner", () => {
       b.setRemote({ get: () => fake });
       expect(b.get({ id: "premoteaaaa", path: tmp, host: H })).toBe(fake);
       expect(b.get({ id: "plocalaaaaa", path: tmp }).kind).toBe("local");
-    } finally { runners.stop(); }
+    } finally { void runners.stop(); }
   });
 });
 

@@ -25,10 +25,9 @@ import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
 import { GIT_SAFE_ARGS, GIT_SAFE_ENV } from "./git-safe.ts";
 import { hostPidDir, hostShellScript, hostToolEnv, writeHostFiles } from "./host-shell.ts";
 import { newNonce } from "./mcp/procs.ts";
-import { groupHasMembers, RUN_MARK, type ProcTable } from "./platform/proc.ts";
-import { reapAll, reapHostSessions } from "./reap.ts";
-import { psBin } from "./platform/index.ts";
-import { endTreeAsync, parsePsTable, PS_ENV } from "./ssh/remote-tree.ts";
+import { groupHasMembersAsync, psTableAsync, RUN_MARK, type ProcTable } from "./platform/proc.ts";
+import { reapAllAsync, reapHostSessionsAsync } from "./reap-async.ts";
+import { endTreeAsync } from "./ssh/remote-tree.ts";
 import { SHELL_ENV_NAME as ENV_NAME } from "./ids.ts";
 
 /**
@@ -206,27 +205,30 @@ export class ProjectRunners {
   /**
    * A removed project (or a deleted session's Archify folder): its run() commands are killed and its shell script goes,
    * and every session its shell still runs on this computer is killed (the agent's bash commands and their children
-   * too), even when its entry was already dropped for being idle.
+   * too), even when its entry was already dropped for being idle. (Stage 10.5l) The reap runs off the event loop
+   * (src/reap-async.ts: its synchronous ps in a worker); the promise ends with it.
    */
-  release(id: string): void {
+  async release(id: string): Promise<void> {
     const e = this.entries.get(id);
     if (e) { stopRunner(e.runner); this.entries.delete(id); }
     rmSync(join(this.o.runDir, "sh", id), { force: true });
-    reapHostSessions(hostPidDir(this.o.pgids, id), { one: true });
+    const r = await reapHostSessionsAsync(hostPidDir(this.o.pgids, id), { one: true });
+    if (r.kept) this.o.log?.(r.kept);
   }
   get pools(): number { return this.entries.size; }
   /** Live file helpers. */
   get helpers(): number { return this.fs.helpers; }
   helperPids(): number[] { return this.fs.helperPids; }
-  stop(): void {
+  async stop(): Promise<void> {
     this.stopped = true;
     clearInterval(this.timer);
     for (const e of this.entries.values()) stopRunner(e.runner);
     this.entries.clear();
     this.fs.stop();
     // every command the projects' shells still run ends with the server: their groups, what is below them, what carries
-    // the marker (src/reap.ts; the lifeline would do it too once the server's pipe ends)
-    const r = reapAll(join(this.o.pgids, "host"), { nonces: [this.nonce] });
+    // the marker (src/reap.ts; the lifeline would do it too once the server's pipe ends) — off the event loop (Stage
+    // 10.5l, src/reap-async.ts)
+    const r = await reapAllAsync(join(this.o.pgids, "host"), { nonces: [this.nonce] });
     if (r.kept) this.o.log?.(r.kept);
   }
   /** Whether an entry currently exists for the id (tests). */
@@ -504,13 +506,13 @@ export async function spawnLong(runner: ProjectRunner, argv: readonly string[], 
  * — asynchronous, a look shared by the kills of the same moment (a ps is ~20-50 ms, and many runs killed together must
  * not hold the event loop): what is below the leader is stopped, looked at again until nothing new turns up (a loop
  * that keeps forking outside the group leaves nothing), and SIGKILLed with the group and the process itself. A leader
- * that already exited: its group while a member keeps its id (groupHasMembers). A child that left both the group and
+ * that already exited: its group while a member keeps its id (groupHasMembersAsync, Stage 10.5l: no synchronous ps). A child that left both the group and
  * its parent is the marker's (release() and stop() of the runners, the lifeline, the next start). `look`: tests.
  */
 export function killGroup(proc: Subprocess, look: () => Promise<ProcTable | undefined> = sharedTable): void {
   const pid = proc.pid;
   const kill = (p: number) => { try { process.kill(p, "SIGKILL"); } catch {} };
-  if (proc.exitCode !== null || proc.signalCode !== null) { if (groupHasMembers(pid)) kill(-pid); return; }
+  if (proc.exitCode !== null || proc.signalCode !== null) { void groupHasMembersAsync(pid).then((m) => { if (m) kill(-pid); }, () => {}); return; }
   try { process.kill(-pid, "SIGSTOP"); } catch {}
   const last = () => { kill(-pid); try { proc.kill("SIGKILL"); } catch {} };
   void (async () => {
@@ -526,18 +528,12 @@ export function killGroup(proc: Subprocess, look: () => Promise<ProcTable | unde
 let tableBatch: Promise<ProcTable | undefined> | undefined;
 /** One ps table for the kills asked before it starts (a macrotask later). */
 function sharedTable(): Promise<ProcTable | undefined> {
-  return (tableBatch ??= new Promise<void>((r) => setTimeout(r, 0)).then(() => { tableBatch = undefined; return psTableAsync(); }));
+  return (tableBatch ??= new Promise<void>((r) => setTimeout(r, 0)).then(() => { tableBatch = undefined; return psTableOrNone(); }));
 }
-/** src/platform/proc.ts psTable without blocking: undefined when it cannot be read (5 s at most). */
-async function psTableAsync(): Promise<ProcTable | undefined> {
-  const bin = psBin();
-  if (!bin) return undefined;
-  try {
-    const p = Bun.spawn([bin, "-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...PS_ENV, PATH: "/usr/bin:/bin" }, timeout: 5000 });
-    const [out, code] = await Promise.all([new Response(p.stdout).text(), p.exited]);
-    const t = code === 0 ? parsePsTable(out) : undefined;
-    return t?.size ? t : undefined;
-  } catch { return undefined; }
+/** src/platform/proc.ts psTableAsync: undefined when it cannot be read (5 s at most). */
+async function psTableOrNone(): Promise<ProcTable | undefined> {
+  const r = await psTableAsync();
+  return "table" in r ? r.table : undefined;
 }
 
 /**

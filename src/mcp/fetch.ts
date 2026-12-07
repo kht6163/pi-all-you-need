@@ -2,7 +2,7 @@
  * The egress fetch of remote MCP servers (Stage 3.7e, D139; docs/mcp-design.md §4.2-§4.4; moved out of src/mcp/http.ts
  * in Stage 9.0i, D440): the URL and address rules (checkMcpUrl, classifyTarget, the self targets) and createMcpFetch,
  * which every request of the "http" transport (src/mcp/http.ts) and of an SSH host's HTTP server (src/mcp/ssh-http.ts)
- * goes through. It decides the target again each time (no cache):
+ * goes through. It decides the target again each time (the refused targets: a look at most 2 s old, waited for else):
  * - the URL's origin must be the server's (the SDK's own http -> https upgrade of the same host is the one exception);
  *   GET, POST and DELETE only; a request body of at most 8 MiB; at most 8 requests at once (the standalone GET stream
  *   aside) and 600 a minute per server (more: mcp_busy, no waiting);
@@ -41,8 +41,7 @@ import { checkUrl, McpRefused, refuse } from "./config.ts";
 import { MCP_LIMITS, type McpErrorCode, type McpNet } from "./types.ts";
 import { RollingWindow } from "../rate.ts";
 import { listenPorts } from "../bind.ts";
-import { psBin } from "../platform/index.ts";
-import { psRun, type PsOpts } from "../platform/proc.ts";
+import { psAsync, type PsAsyncOpts } from "../platform/proc.ts";
 
 const KiB = 1024, MiB = 1024 * KiB;
 /** §1.4 / §4.3's caps (tests pass smaller ones). */
@@ -127,16 +126,38 @@ export function devtoolsPortsIn(args: string): number[] {
 }
 /**
  * The --remote-debugging-port of every running process (`ps -A -ww -o args=`, the platform layer's ps on Linux and
- * macOS alike, Stage 10.5c; it was Linux's per-process command lines): running DevTools. ps unusable: none (9222-9229 stay refused).
+ * macOS alike, Stage 10.5c; it was Linux's per-process command lines): running DevTools. ps unusable: none (9222-9229 stay
+ * refused). (Stage 10.5l) Read without blocking: a synchronous ps stopped the event loop 20-50 ms on every MCP and
+ * endpoint request.
  */
-export function devtoolsPorts(o: PsOpts = {}): number[] {
-  const bin = o.ps === undefined ? psBin() : o.ps ?? undefined;
-  if (!bin) return [];
-  try {
-    const r = (o.run ?? psRun)(bin, ["-A", "-ww", "-o", "args="], { maxBuffer: 64 * MiB });
-    return r.status === 0 ? devtoolsPortsIn(r.stdout) : [];
-  } catch { return []; }
+export async function devtoolsPorts(o: PsAsyncOpts = {}): Promise<number[]> {
+  const r = await psAsync(["-A", "-ww", "-o", "args="], o, 64 * MiB);
+  return "out" in r ? devtoolsPortsIn(r.out) : [];
 }
+/** How long a look at the DevTools ports stands for now (ms). */
+export const DEVTOOLS_FRESH_MS = 2000;
+let devtools: { at: number; ports: number[] } | undefined;
+let devtoolsLook: Promise<number[]> | undefined;
+/**
+ * (Stage 10.5l) The DevTools ports for a refusal: a look younger than DEVTOOLS_FRESH_MS, else a new one awaited (one
+ * under way is shared) — never an older answer, never none while the first look runs (fail closed: the check waits).
+ * A look ps could not give keeps the ports seen before (a refusal does not drop because ps failed once).
+ */
+export function devtoolsPortsNow(o: PsAsyncOpts & { now?: number } = {}): number[] | Promise<number[]> {
+  const now = o.now ?? Date.now();
+  if (devtools && now - devtools.at < DEVTOOLS_FRESH_MS) return devtools.ports;
+  return (devtoolsLook ??= (async () => {
+    const at = Date.now();
+    try {
+      const r = await psAsync(["-A", "-ww", "-o", "args="], o, 64 * MiB);
+      const ports = "out" in r ? devtoolsPortsIn(r.out) : (devtools?.ports ?? []);
+      devtools = { at, ports };
+      return ports;
+    } finally { devtoolsLook = undefined; }
+  })());
+}
+/** Tests: forget the DevTools look. */
+export function resetDevtoolsLook(): void { devtools = undefined; devtoolsLook = undefined; }
 
 /** Every provider base URL piayn knows (data/provider.json, models.json): the URL strings only, nothing else is read. */
 function providerBases(o: { root: string; data: string; env: Record<string, string | undefined> }): string[] {
@@ -161,8 +182,8 @@ function providerBases(o: { root: string; data: string; env: Record<string, stri
  * localhost, *.localhost or a loopback-class IP literal, which includes this box's own addresses), DevTools 9222-9229
  * and running --remote-debugging-port, docker 2375/2376 — and hosts refused on every port (SERVICE_HOSTS).
  */
-export function selfTargets(o: { root: string; data: string; env?: Record<string, string | undefined> }): SelfTargets {
-  const own = serviceTargets().ports;
+export async function selfTargets(o: { root: string; data: string; env?: Record<string, string | undefined> }): Promise<SelfTargets> {
+  const own = (await serviceTargets()).ports;
   const ports = new Set<number>(own);
   for (const b of providerBases({ ...o, env: o.env ?? process.env })) {
     try {
@@ -178,20 +199,30 @@ export function selfTargets(o: { root: string; data: string; env?: Record<string
 /**
  * selfTargets without the provider ports: piayn's listening ports, DevTools, docker, and the service hosts. The
  * OpenAI-compatible endpoints refuse these (Stage 4.7q, src/endpoints.ts: a local model server is a provider port).
+ * (Stage 10.5l) The DevTools ports are devtoolsPortsNow's: waited for when no look is fresh.
  */
-export function serviceTargets(): SelfTargets {
-  return { ports: new Set<number>([...ownListenPorts(), ...OAUTH_CALLBACK_PORTS, ...CDP_PORTS, ...devtoolsPorts(), ...DOCKER_PORTS]), hosts: new Set(SERVICE_HOSTS.map(normIp)) };
+export async function serviceTargets(): Promise<SelfTargets> {
+  const dt = devtoolsPortsNow();
+  const devtoolsSeen = dt instanceof Promise ? await dt : dt;
+  return { ports: new Set<number>([...ownListenPorts(), ...OAUTH_CALLBACK_PORTS, ...CDP_PORTS, ...devtoolsSeen, ...DOCKER_PORTS]), hosts: new Set(SERVICE_HOSTS.map(normIp)) };
 }
 let ownAt = 0;
 /** This box's own addresses (src/addresses.ts's set, loopback class) read again at most every 2 s. */
 const refreshOwn = () => { if (Date.now() - ownAt > 2000) { ownAt = Date.now(); try { refreshOwnAddresses(); } catch {} } };
 
-/** selfTargets for one home, computed at most every 2 s (ps' table for DevTools takes ~20 ms). */
-function cachedSelfTargets(o: { root: string; data: string }): () => SelfTargets {
-  let at = 0, t: SelfTargets | undefined;
+/**
+ * selfTargets for one home, computed at most every 2 s (DEVTOOLS_FRESH_MS: ps' table for DevTools takes ~20 ms): the
+ * value itself while fresh (a burst of IP-literal requests meets the concurrency cap exactly), else a promise of a new
+ * one (Stage 10.5l: one under way is shared; nothing is decided before it — the check waits).
+ */
+function cachedSelfTargets(o: { root: string; data: string }): () => SelfTargets | Promise<SelfTargets> {
+  let at = 0, t: SelfTargets | undefined, look: Promise<SelfTargets> | undefined;
   return () => {
-    if (!t || Date.now() - at > 2000) { t = selfTargets(o); at = Date.now(); }
-    return t;
+    if (t && Date.now() - at <= DEVTOOLS_FRESH_MS) return t;
+    return (look ??= (async () => {
+      const started = Date.now();
+      try { const v = await selfTargets(o); t = v; at = Math.min(started, devtools?.at ?? started); return v; } finally { look = undefined; }
+    })());
   };
 }
 
@@ -210,8 +241,8 @@ export type McpFetchOptions = {
   lookup?: LookupFn;
   /** The fetch that connects (tests: a spy or one that trusts the TLS fixture). */
   baseFetch?: (url: string, init: any) => Promise<Response>;
-  /** The refused targets (tests inject; default: selfTargets of `home`). */
-  self?: () => SelfTargets;
+  /** The refused targets (tests inject; default: selfTargets of `home`); a promise is waited for (Stage 10.5l). */
+  self?: () => SelfTargets | Promise<SelfTargets>;
   home?: { root: string; data: string };
   limits?: Partial<HttpLimits>;
   /** Aborts every request (the transport's close). */
@@ -337,8 +368,16 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
         : refuse("mcp_dns_failed", "the server's name did not resolve"));
       ip = typeof pinned === "string" ? pinned : await pinned;
     }
-    const selfVia = () => { const st = self(); return isSelfTargetVia(ip, port, st) || (!!o.via!.shared && isSelfTarget(ip, port, st)); };
-    if (o.via ? selfVia() : !pub && isSelfTarget(ip, port, self())) throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
+    // (Stage 10.5l) the refused targets: fresh ones at once, else waited for (a ps without blocking) — and then the
+    // caps once more (other requests may have gone out meanwhile)
+    let refused: SelfTargets | undefined;
+    if (o.via || !pub) {
+      const got = self();
+      refused = got instanceof Promise ? await got : got;
+      if (got instanceof Promise && ((counted && active >= L.concurrent) || recent.full(Date.now()))) throw refuse("mcp_busy", "too many requests to this MCP server at once or this minute");
+    }
+    const selfVia = () => isSelfTargetVia(ip, port, refused!) || (!!o.via!.shared && isSelfTarget(ip, port, refused!));
+    if (o.via ? selfVia() : !pub && isSelfTarget(ip, port, refused!)) throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
     o.onConnect?.(ip);
     // 5. the request, to the checked IP
     // one controller: the caller's signal and the transport's closer abort it (with their reasons), so do piayn's

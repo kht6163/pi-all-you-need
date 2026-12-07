@@ -199,7 +199,7 @@ describe("a project's entry", () => {
       try { res = { result: await run(runner, ["yes"], { stdoutTo: f, maxBytes: ${16 * LIMIT}, timeoutMs: 20000 }) }; }
       catch (e) { res = { error: String(e?.code ?? e?.message) }; }
       console.log(JSON.stringify({ ...res, ms: Date.now() - t0, size: statSync(f).size, running: runner.running.size }));
-      runners.stop();
+      await runners.stop();
     `);
     const p = Bun.spawn(["/usr/bin/prlimit", `--fsize=${LIMIT}`, process.execPath, join(dir, "child.ts")], { stdout: "pipe", stderr: "pipe", env: process.env });
     const [outText, errText, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
@@ -309,7 +309,7 @@ describe("a project's entry", () => {
     const child = Number(readFileSync(out, "utf8"));
     expect(alive(child)).toBe(true);
     const old = runner;
-    runners.release(proj.id);
+    await runners.release(proj.id);
     await until(() => !alive(child), 3000, "the background child killed");
     await pending; // (the bash call ends: killed)
     // an entry kept after release() (or after its project's path changed) runs nothing through ProjectRunners:
@@ -328,7 +328,7 @@ describe("a project's entry", () => {
     await until(() => runner.running.size === 1, 3000, "the run in flight");
     runners.sweep(Date.now() + 3_600_000);
     expect(runners.has(proj.id)).toBe(true);
-    runners.release(proj.id);
+    await runners.release(proj.id);
     expect(await p).toMatchObject({ code: null, timedOut: false });
     runner = runners.get(proj);
   });
