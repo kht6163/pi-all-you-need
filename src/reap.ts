@@ -7,8 +7,10 @@
 //    process that left the group and whose parent ended since included.
 // A pidfile names its process by PID and mtime (src/platform/proc.ts samePidfile: ps' lstart within the pidfile's
 // write); every leader was spawned detached, so its group id is its PID. reapAll ends, for each pidfile: the group and
-// everything below the leader while the leader is that process; the group's members while no process holds its PID (a
-// group id is not reused while it has a member); what was seen, each still with its start time — then every process of
+// everything below the leader while the leader is that process; the group's members while no process holds its PID and
+// one of them is known to be ours (ourGroup — Stage 10.5t, SR5 F1: a group id is not reused while it has a member, but
+// once our group ended, a PID taken again by a process that set up a group of its own and ended is the same id on
+// someone else's orphans); what was seen, each still with its start time — then every process of
 // this uid carrying one of `nonces` (PIAYN_RUN=<nonce>, the commands' marker: what left the group and its parent, a setsid
 // daemon too) and one of `marks` (Stage 10.5e, D515: another variable's name, PIAYN_MCP_RUN=<an MCP run's nonce>). src/ssh/remote-tree.ts endTree does the ending (stopped first, then killed while still itself; never
 // this process, its ancestors, pid 1 or a group it is in). Fail safe: a table ps cannot give keeps every pidfile
@@ -20,7 +22,7 @@
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { psBin } from "./platform/index.ts";
-import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, reapKeptLine, RUN_MARK, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
+import { groupHasMembers, hostTree, parseLstart, PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRun, psTable, readPidfile, reapKeptLine, RUN_MARK, type ProcRow, type ProcTable, type PsOpts, type TreeOs } from "./platform/proc.ts";
 import { endTree, parsePsTable, type TreeGroup } from "./ssh/remote-tree.ts";
 
 export { groupHasMembers };
@@ -158,6 +160,30 @@ export type ReapOptions = PsOpts & {
 /** killed: the PIDs killed (a group's last signal is not counted); pruned: pidfiles removed; kept: the line when ps could not be used. */
 export type Reaped = { killed: number[]; pruned: number; kept?: string };
 
+/**
+ * How long after a pidfile's write a member of the leader's group may have started and still be taken for ours by its
+ * start alone (Stage 10.5t): someone else's group with the same id needs our session and group to have ended and the
+ * PID to be given again — not within 5 s (src/platform/proc.ts samePidfile's premise) — so all its processes started
+ * later. A command's `sleep &` started at once is caught so after its shell ended (macOS: no marker to see).
+ */
+const GROUP_FRESH_MS = PIDFILE_BEFORE_MS;
+/**
+ * (Stage 10.5t, SR5 F1) Whether the group `pgid` of a pidfile whose leader is gone is still ours: one of its members is
+ * in the pidfile's .seen with its exact start, carries one of our markers (`marked`, this uid's), or started within the
+ * pidfile's window [mtime - 5 s, mtime + 5 s]. Nothing else tells our orphans from someone else's group that got the id
+ * again (a stale pidfile: a server and its lifeline killed together, a reboot): undecided kills nothing.
+ */
+function ourGroup(table: ProcTable, pgid: number, mtimeMs: number, seen: ReadonlyMap<number, string>, marked: () => readonly number[]): boolean {
+  const members: [number, ProcRow][] = [...table].filter(([pid, r]) => r.pgid === pgid && pid !== pgid);
+  if (!members.length) return false;
+  const fresh = (r: ProcRow) => { const t = parseLstart(r.start); return t !== undefined && t >= mtimeMs - PIDFILE_BEFORE_MS && t <= mtimeMs + GROUP_FRESH_MS; };
+  if (members.some(([pid, r]) => seen.get(pid) === r.start || fresh(r))) return true;
+  const m = marked();
+  return members.some(([pid]) => m.includes(pid));
+}
+/** When this computer started: pid 1's start in `table` (ms), undefined when it is not there. */
+const bootOf = (table: ProcTable): number | undefined => { const r = table.get(1); return r ? parseLstart(r.start) : undefined; };
+
 /** reapAll over a list of pidfiles (see the head of this file). */
 export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped {
   const nonces = o.onlyDead ? [] : [...new Set(o.nonces ?? [])].filter((n) => NONCE.test(n));
@@ -176,18 +202,29 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
   // only after all of them — a lifeline's reap of a killed server took 15 ps (~25 ms each idle, 70-110 ms under load:
   // over a second); now 6.
   const groups: TreeGroup[] = [], seenAll = new Map<number, string>(), done: string[] = [];
+  // (Stage 10.5t) the marked processes, read before the end only when a gone leader's group needs them — then given to
+  // the end's first marker look (no ps more than before)
+  const all: Mark[] = [...nonces.map((nonce) => ({ mark: RUN_MARK, nonce })), ...marks];
+  const marking = all.length ? markedTree(tree, all, o) : undefined;
+  let markedFirst: number[] | undefined;
+  const markedNow = () => (marking ? (markedFirst ??= marking.marked("*")) : []);
+  const boot = bootOf(table);
   for (const file of files) {
+    const f = readPidfile(file);
     const p = pidfileProc(file, table);
     if (!p) { done.push(file); continue; }
+    // (Stage 10.5t) written before this boot: whatever holds its PID or its group id now is not what it named
+    if (f && boot !== undefined && f.mtimeMs < boot) { done.push(file); continue; }
     const seen = readSeen(file);
     const tok = pgidToken(file);
     const leads = tok === undefined || tok === p.pid; // every leader here was spawned detached: its group is its PID
     const seenAlive = [...seen].some(([pid, s]) => table!.get(pid)?.start === s);
-    const groupLeft = leads && p.state === "gone" && [...table.values()].some((r) => r.pgid === p.pid);
+    // the prune kills nothing: a group with members keeps its pidfile (and its .seen, which the lifeline fills)
+    const groupLeft = leads && p.state === "gone" && (o.onlyDead ? [...table.values()].some((r) => r.pgid === p.pid) : f !== undefined && ourGroup(table, p.pid, f.mtimeMs, seen, markedNow));
     if (p.state === "same" || seenAlive || groupLeft) {
       if (o.onlyDead) continue;
       groups.push({
-        ...(leads && p.state !== "other" ? { pgid: p.pid } : {}),
+        ...(leads && (p.state === "same" || groupLeft) ? { pgid: p.pid } : {}),
         ...(p.state === "same" ? { leader: { pid: p.pid, start: p.row.start } } : {}),
       });
       // (a PID in two memories: the one still that process wins)
@@ -197,11 +234,13 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
   }
   // (Stage 10.5e) every marker in the same end: one ps environment table a look for all of them (a sweep per marker read
   // that table, the biggest, again and again)
-  const all: Mark[] = [...nonces.map((nonce) => ({ mark: RUN_MARK, nonce })), ...marks];
   if (groups.length || all.length) {
-    const marked = markedTree(tree, all, o);
+    const marked = marking ?? markedTree(tree, all, o);
     let first: ProcTable | undefined = table;
-    const once: TreeOs = { table: () => { const t = first ?? tree.table(); first = undefined; return t; }, marked: (n) => marked.marked(n) };
+    const once: TreeOs = {
+      table: () => { const t = first ?? tree.table(); first = undefined; return t; },
+      marked: (n) => { if (markedFirst) { const m = markedFirst; markedFirst = undefined; return m; } return marked.marked(n); },
+    };
     const [g, ...more] = groups;
     endTree(once, { ...g, groups: more, seen: seenAll, ...(all.length ? { nonce: "*" } : {}), signal, ...(o.self ? { self: o.self } : {}) });
   }
