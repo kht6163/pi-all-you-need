@@ -8,6 +8,7 @@
 .proj-opt-name{ font-weight:550; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .proj-opt-path{ font:11.5px/1.3 var(--font-mono); color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .proj-opt-check{ color:var(--fg); }
+.proj-opt-wt{ display:flex; flex:none; color:var(--fg-muted); } /* (Stage 10.3e) a project whose new sessions get a worktree */
 .proj-menu [aria-disabled=true]{ opacity:.55; cursor:not-allowed; }
 /* the "Own git worktree" option (menuitemcheckbox): a box that is ticked while on */
 .fork-menu .wt-opt .wt-box{ display:inline-flex; align-items:center; justify-content:center; width:16px; height:16px; flex:none; border:1.5px solid var(--fg-muted); border-radius:4px; }

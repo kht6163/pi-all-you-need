@@ -1,0 +1,195 @@
+// The "New worktree session" sheet and its ways in (Stage 10.3e; design .wt/notes/10.3/design/01-choice-ui.md §2–3, §5):
+// web/features/worktree-setup's sheet (a lazy chunk) in happy-dom with a fake api and a stand-in page. A project whose
+// new sessions are "ask each time" opens the sheet from New session instead of making one; the sheet's base (local /
+// remote groups), a fetch only from a remote-tracking base, the changes carried only from the HEAD, ignored files and
+// the setup command on or off, the new branch's name; Enter makes it (POST /api/sessions with what the sheet says), Esc
+// closes it; a refusal stays in the sheet. The home's "Worktree settings…" applies it to this tab's next session.
+// `event: worktree`'s steps keep the session preparing; its end says what did not go as asked.
+// Server side: tests/worktree-base.test.ts, tests/worktree-copy.test.ts, tests/worktree-setup.test.ts; Chrome:
+// tests/e2e.d/worktree-setup.ts. Run: bun run t tests/web-worktree-sheet.test.tsx
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { webEnv } from "./helpers/web.ts";
+import { setPage } from "../web/core/page-ref.ts";
+import { standInPage } from "./helpers/imports.ts";
+
+const W = await webEnv();
+const { act, waitFor, fireEvent } = W;
+const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+
+const page = {
+  hooks: [] as [string, number][], hookFns: new Map<string, (...a: any[]) => any>(),
+  overlays: [] as [string, Record<string, number>][], layers: [] as [string, () => void][], log: [] as unknown[][],
+  current: "", sessionProjects: {} as Record<string, string>, sessionWorktrees: {} as Record<string, { branch: string }>,
+  sessionPrepares: new Set<string>(), wtHeard: new Map<string, any>(),
+};
+const app = document.createElement("main");
+app.id = "app";
+for (const id of ["new", "new-top", "text", "wt-pill"]) { const b = document.createElement(id === "text" ? "textarea" : "button"); b.id = id; app.append(b); }
+document.body.append(app);
+await standInPage({
+  on: (name: string, fn: any, order: number) => { page.hooks.push([name, order]); page.hookFns.set(`${name} ${order}`, fn); },
+  onSse: () => {},
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.push([name, o.closeOn]),
+  backStack: {
+    open: (key: string, close: () => void) => { page.layers.push([key, close]); },
+    close: async (key: string) => { page.layers = page.layers.filter(([k]) => k !== key); },
+    has: (key: string) => page.layers.some(([k]) => k === key),
+  },
+  sheetOpener: () => null, focusBack: () => false, syncInert: () => {},
+  notice: (m: any, kind?: string) => page.log.push(["notice", typeof m === "function" ? m() : m, kind ?? "error"]),
+  noticeMsg: "",
+  leaveSettings: () => page.log.push(["leaveSettings"]), closeProjectMenu: () => {}, setDrawer: (o: boolean) => page.log.push(["drawer", o]),
+  openSessionAs: (id: string) => { page.current = id; page.log.push(["open", id]); }, emit: () => {},
+  refreshSessions: async () => {}, reloadProjects: () => {}, syncNewTarget: () => page.log.push(["syncNewTarget"]), syncHeader: () => {},
+  currentSession: () => page.current, currentProjectId: () => "",
+  get sessionProjects() { return page.sessionProjects; }, get sessionWorktrees() { return page.sessionWorktrees; },
+  get sessionPrepares() { return page.sessionPrepares; }, get wtHeard() { return page.wtHeard; },
+  projectLabel: (p: any) => p?.name || p?.path, projectById: (id: string) => ({ id, path: `/w/${id}`, name: id }),
+});
+afterAll(() => { setPage(null); });
+
+let answers: Record<string, unknown> = {};
+let calls: { path: string; method: string; body: any }[] = [];
+const coded = (code: string, params?: Record<string, unknown>) => Object.assign(new Error(code), { code, params });
+const fakeApi = async (path: string, init?: RequestInit) => {
+  calls.push({ path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
+  let a = answers[`${init?.method ?? "GET"} ${path}`] ?? answers[path];
+  if (typeof a === "function") a = await (a as (i?: RequestInit) => unknown)(init);
+  if (a instanceof Error) throw a;
+  return a ?? {};
+};
+const { pageStores } = await import("../web/core/stores.ts");
+const { setStores } = await import("../web/core/store.ts");
+const { setApi } = await import("../web/core/api.ts");
+await act(async () => { await import("../web/features/new-session/index.ts"); await import("../web/features/worktree-setup/index.ts"); });
+await W.partsKept("layers");
+const M = await import("../web/features/new-session/model.ts");
+const S = await import("../web/features/worktree-setup/store.ts");
+
+const SETTINGS = { env: "ask", base: { kind: "head" }, fetch: false, carry: true, copy: { use: "off", patterns: [] }, setup: null as null | { command: string }, branchPrefix: "piayn/" };
+const LOOK = (s: Record<string, unknown> = {}) => ({ settings: { ...SETTINGS, ...s }, support: { ok: true }, head: { branch: "main" }, defaultBranch: "origin/main", remotes: ["origin"], include: false });
+const BRANCHES = { head: "main", local: [{ name: "main", ref: "refs/heads/main" }, { name: "feat/x", ref: "refs/heads/feat/x" }], remote: [{ name: "origin/main", ref: "refs/remotes/origin/main" }], more: false };
+const proj = (id: string, env = "ask") => ({ id, path: `/w/${id}`, name: id, available: true, worktree: { env, set: true } });
+const $ = <E extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as E;
+const flush = async () => { for (let i = 0; i < 8; i++) await act(() => new Promise((r) => setTimeout(r, 0))); };
+const sessionPosts = () => calls.filter((c) => c.method === "POST" && c.path === "/api/sessions").map((c) => c.body);
+async function opened(look = LOOK(), mode: "make" | "apply" = "make") {
+  answers["/api/projects/p1/worktree"] = look;
+  act(() => S.openWorktreeSheet("p1", mode));
+  await waitFor(() => expect(!!$("wts-base")).toBe(true));
+  await flush();
+}
+
+beforeEach(() => {
+  setStores(pageStores());
+  setApi(fakeApi);
+  answers = { "/api/projects/p1/worktree": LOOK(), "/api/projects/p2/worktree": LOOK(), "/api/projects/p2/branches": BRANCHES, "/api/projects/p1/branches": BRANCHES, "POST /api/sessions": { id: "7", projectId: "p1", worktreePending: true } };
+  calls = []; page.log = []; page.current = "";
+  pageStores().list.setState({ projects: [proj("p1"), proj("p2", "here")], projectsLoaded: true, loaded: true } as never);
+});
+afterEach(async () => { act(() => S.closeWorktreeSheet(false)); await flush(); });
+
+describe("its ways in", () => {
+  test("the head menu's entry 13, the launcher's 23, the overlay's occasions; the frame (a lazy chunk, early) hidden, a glass sheet", async () => {
+    expect(page.hooks.filter(([n]) => n === "headMenu" || n === "launcher")).toEqual([["headMenu", 13], ["launcher", 23]]);
+    expect(page.overlays.filter(([n]) => n === "worktree-sheet")).toEqual([["worktree-sheet", { login: 93, hashchange: 63, "open:overlay": 63, "open:launcher": 73, "open:settings": 73, settings: 73 }]]);
+    await waitFor(() => expect(!!$("wts-sheet")).toBe(true));
+    expect([$("wts-sheet").className, $("wts-sheet").hidden, $("wts-sheet").querySelector(".cf-panel")!.getAttribute("aria-labelledby")]).toEqual(["confirm wts-board", true, "wts-title"]);
+    // the head menu's item opens it for that project
+    let item: any;
+    page.hookFns.get("headMenu 13")!({ item: (o: object) => { item = o; } }, { id: "p2", available: true });
+    expect([item.label, item.icon, item.hidden]).toEqual(["worktree.newWith", "git-branch", false]);
+    await act(async () => item.run({ id: "p2" }));
+    await flush();
+    expect([S.wtSheet.getState().open, S.wtSheet.getState().pid, S.wtSheet.getState().mode]).toEqual([true, "p2", "make"]);
+  });
+
+  test("a project whose new sessions ask: New session opens the sheet and posts nothing; one that does not: a session at once", async () => {
+    await act(async () => { await M.newSession("p1"); });
+    expect([sessionPosts(), S.wtSheet.getState().open, S.wtSheet.getState().pid]).toEqual([[], true, "p1"]);
+    await flush();
+    act(() => S.closeWorktreeSheet(false));
+    answers["POST /api/sessions"] = { id: "8", projectId: "p2" };
+    await act(async () => { await M.newSession("p2"); });
+    await flush();
+    expect([sessionPosts(), S.wtSheet.getState().open]).toEqual([[{ projectId: "p2" }], false]);
+  });
+});
+
+describe("the sheet", () => {
+  test("the base: the HEAD, origin's default branch, local and remote groups; a fetch only from a remote-tracking base, the changes carried only from the HEAD; Enter makes it with what it says", async () => {
+    await opened();
+    expect($("wts-title").textContent).toBe(tt("worktree.sheet.title"));
+    const base = $<HTMLSelectElement>("wts-base");
+    expect([...base.querySelectorAll("optgroup")].map((g) => [g.label, [...g.querySelectorAll("option")].map((o) => o.value)])).toEqual([
+      [tt("settings.projects.wt.local"), ["ref:refs/heads/main", "ref:refs/heads/feat/x"]], [tt("settings.projects.wt.remote"), ["ref:refs/remotes/origin/main"]]]);
+    expect([base.value, document.activeElement === base]).toEqual(["head", true]);
+    expect([!!$("wts-fetch"), $<HTMLInputElement>("wts-carry").disabled, $<HTMLInputElement>("wts-carry").checked, $<HTMLInputElement>("wts-copy").checked]).toEqual([false, false, true, false]);
+    expect(!!document.querySelector("#wts-sheet .wts-nosetup")).toBe(true); // (no setup command set: a line, no box)
+    await act(async () => { base.value = "ref:refs/remotes/origin/main"; fireEvent.change(base); });
+    expect([!!$("wts-fetch"), $<HTMLInputElement>("wts-carry").disabled]).toEqual([true, true]);
+    await act(async () => { fireEvent.click($("wts-fetch")); fireEvent.click($("wts-copy")); });
+    await act(async () => { fireEvent.change($("wts-branch"), { target: { value: "feat/y" } }); });
+    expect($("wts-go").textContent).toBe(tt("worktree.sheet.make"));
+    expect(document.querySelectorAll("#wts-sheet .btn-primary").length).toBe(1);
+    await act(async () => { fireEvent.keyDown($("wts-branch"), { key: "Enter" }); });
+    await flush();
+    expect(sessionPosts()).toEqual([{ projectId: "p1", worktree: true, background: true, base: { ref: "refs/remotes/origin/main" }, fetch: true, carry: false, copy: true, branch: "feat/y" }]);
+    expect([S.wtSheet.getState().open, page.current]).toEqual([false, "7"]);
+  });
+
+  test("a setup command set: its box, on; off goes as setup false; the HEAD's changes as the project says", async () => {
+    await opened(LOOK({ setup: { command: "bun install" }, carry: false, copy: { use: "auto", patterns: [] } }));
+    expect([$<HTMLInputElement>("wts-setup").checked, $<HTMLInputElement>("wts-carry").checked, $<HTMLInputElement>("wts-copy").checked]).toEqual([true, false, true]);
+    expect(document.querySelector("#wts-sheet .wts-cmd")!.textContent).toBe("bun install");
+    await act(async () => { fireEvent.click($("wts-setup")); });
+    await act(async () => { fireEvent.click($("wts-go")); });
+    await flush();
+    expect(sessionPosts()).toEqual([{ projectId: "p1", worktree: true, background: true, base: "head", fetch: false, carry: false, copy: true, setup: false }]);
+  });
+
+  test("a refusal stays in the sheet, in its words (409 branch_exists, 400 bad_worktree {reason}); Esc closes it", async () => {
+    answers["POST /api/sessions"] = coded("branch_exists");
+    await opened();
+    await act(async () => { fireEvent.click($("wts-go")); });
+    await flush();
+    expect([S.wtSheet.getState().open, $("wts-err").textContent, $("wts-err").getAttribute("role")]).toEqual([true, tt("err.branch_exists"), "alert"]);
+    answers["POST /api/sessions"] = coded("bad_worktree", { reason: "carry_needs_head" });
+    await act(async () => { fireEvent.click($("wts-go")); });
+    await flush();
+    expect($("wts-err").textContent).toBe(tt("worktree.sheet.err.carry_needs_head"));
+    await act(async () => { fireEvent.keyDown($("wts-base"), { key: "Escape" }); });
+    expect(S.wtSheet.getState().open).toBe(false);
+  });
+
+  test("a project that cannot have a worktree: why, and nothing to make", async () => {
+    await opened({ ...LOOK(), support: { ok: false, reason: "not_git" } } as never);
+    expect([!!document.querySelector("#wts-sheet .wts-why"), $<HTMLButtonElement>("wts-go").disabled]).toEqual([true, true]);
+  });
+
+  test("the home's Worktree settings…: Apply keeps it for this tab's next session in that project, the new session's request carries it", async () => {
+    await opened(LOOK(), "apply");
+    expect($("wts-go").textContent).toBe(tt("worktree.sheet.apply"));
+    await act(async () => { fireEvent.change($("wts-branch"), { target: { value: "try/1" } }); });
+    await act(async () => { fireEvent.click($("wts-go")); });
+    expect([sessionPosts(), S.wtSheet.getState().open]).toEqual([[], false]);
+    expect((pageStores().ui.getState() as any).homeEnv).toEqual({ pid: "p1", env: "worktree", opts: { base: "head", fetch: false, carry: true, copy: false, branch: "try/1" } });
+    await act(async () => { await M.postSession("p1"); });
+    expect(sessionPosts()).toEqual([{ projectId: "p1", worktree: true, background: true, base: "head", fetch: false, carry: true, copy: false, branch: "try/1" }]);
+    expect((pageStores().ui.getState() as any).homeEnv).toBe(null);
+  });
+});
+
+describe("event: worktree", () => {
+  test("a step keeps the session preparing and names the step; its end says what did not go as asked", async () => {
+    page.sessionPrepares.add("7");
+    M.wtPrepEvent({ data: JSON.stringify({ id: "7", step: "setup" }) });
+    expect([page.sessionPrepares.has("7"), M.ns.getState().steps["7"]]).toEqual([true, "setup"]);
+    M.wtPrepEvent({ data: JSON.stringify({ id: "7", branch: "piayn/7", base: "origin/main", fetched: { failed: "fetch_failed" }, copied: { count: 2, skipped: 1 }, setup: { status: "done", code: 1 } }) });
+    expect([page.sessionPrepares.has("7"), M.ns.getState().steps["7"]]).toEqual([false, undefined]);
+    await waitFor(() => expect(page.log.filter((l) => l[0] === "notice").length).toBe(1));
+    const [, text, kind] = page.log.find((l) => l[0] === "notice") as [string, string, string];
+    expect(kind).toBe("info");
+    for (const k of [tt("worktree.made.fetchFailed", { base: "origin/main" }), tt("worktree.made.copySkipped", { count: 1 }), tt("worktree.made.setupFailed", { code: 1 })]) expect(text).toContain(k);
+  });
+});

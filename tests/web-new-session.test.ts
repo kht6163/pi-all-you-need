@@ -116,11 +116,12 @@ describe("Stage 8.5l: a new session (web/features/new-session)", () => {
     page.current = "8"; page.pid = "pB";
     M.syncNewTarget();
     expect(document.getElementById("new-top")!.getAttribute("aria-label")).toBe(tt("project.newSessionIn", { name: "Beta" }));
-    // "ask" (the sheet is Stage 10.3e's): this folder for now, nothing more sent
+    // "ask" (Stage 10.3e): the "New worktree session" sheet opens for that project, nothing is sent
     posts = [];
-    answers = [() => ({ id: 9 })];
-    expect(await M.newSession("pA")).toBe("9");
-    expect(posts).toEqual([["/api/sessions", { projectId: "pA" }]]);
+    const { wtSheet, closeWorktreeSheet } = await import("../web/features/worktree-setup/store.ts");
+    expect(await M.newSession("pA")).toBe(undefined);
+    expect([posts, wtSheet.getState().open, wtSheet.getState().pid]).toEqual([[], true, "pA"]);
+    closeWorktreeSheet(false);
     // the home's chip: this tab's next session in that project only; another project's keeps its own
     pageStores().ui.setState({ homeEnv: { pid: "pB", env: "here" } } as never);
     expect([M.envFor("pA"), M.envFor("pB")]).toEqual(["ask", "here"]);

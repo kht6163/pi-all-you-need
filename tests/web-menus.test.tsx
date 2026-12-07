@@ -522,7 +522,7 @@ describe("the project chooser (web/features/menus/ProjectMenu.tsx, Stage 8.5i)",
     expect(rows.map((b) => [b.dataset.project, b.querySelector(".proj-opt-name")!.textContent, b.getAttribute("aria-disabled"), b.getAttribute("aria-busy"), !!b.querySelector(".proj-opt-check"), !!b.querySelector(".proj-warn")])).toEqual([
       ["p1", "app", null, null, false, false], ["p2", "web", null, null, true, false], ["p3", "api", null, "true", false, false], ["p4", "gone", "true", null, false, true]]);
     expect([rows[0]!.querySelector(".proj-opt-path bdi")!.textContent, rows[0]!.querySelector(".proj-opt-path")!.className, rows[0]!.querySelector(".proj-sq")!.getAttribute("data-color"), rows[1]!.title, rows[3]!.title.length > 0]).toEqual(["~/app", "proj-opt-path path-tail", g.PiaynLib.projectColor(P[0]), tt("project.newSession", { name: "web" }), true]);
-    expect([document.activeElement === rows[1], [...chooser().children].slice(-2).map((n) => n.className || (n as HTMLElement).dataset.act), chooser().querySelector('[data-act="worktree"], [role="menuitemcheckbox"]')]).toEqual([true, ["menu-sep", "add"], null]);
+    expect([document.activeElement === rows[1], [...chooser().children].slice(-3).map((n) => n.className || (n as HTMLElement).dataset.act), chooser().querySelector('[data-act="worktree"], [role="menuitemcheckbox"]')]).toEqual([true, ["menu-sep", "worktree-new", "add"], null]);
     // the chevron again: closed, the focus on it
     await openIt();
     expect([chooser().hidden, document.activeElement === pick(), pick().getAttribute("aria-expanded"), page.layers]).toEqual([true, true, "false", []]);

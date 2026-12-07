@@ -1575,6 +1575,7 @@
     "home.env": "运行环境",
     "home.envHere": "此文件夹",
     "home.envWorktree": "新工作树",
+    "home.envSettings": "工作树设置…",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
@@ -2873,6 +2874,7 @@
     "deny.project_missing": "找不到文件夹",
     "deny.project_replaced": "文件夹已被替换为指向别处的链接",
     "deny.project_removed": "项目已从列表中移除",
+    "deny.no_such_base": "没有该基准分支",
 
     // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
@@ -3565,6 +3567,8 @@
     "shell.stopped": "已停止", // SHORT
     "shell.killed": "已被终止", // SHORT
     "shell.failed": "无法运行", // SHORT
+    "shell.setup": "设置命令",
+    "shell.cut": "服务器停止，命令未完成",
     "shell.local": "不发给智能体", // SHORT
     "shell.localTitle": "用 !! 运行：智能体看不到此命令及其输出",
     "shell.noOutput": "（无输出）",
@@ -4474,6 +4478,35 @@
     "worktree.preparingTitle": "正在创建此会话的 git 工作树。现在发送的消息会在准备好后开始",
     "worktree.sendWaits": "工作文件夹准备好后开始",
     "worktree.prepareFailed": "无法创建工作文件夹，已删除该会话：{error}",
+    // (Stage 10.3e) the "New worktree session" sheet, its steps and its end (web/features/worktree-setup)
+    "worktree.newWith": "新建工作树会话…",
+    "worktree.sheet.title": "新建工作树会话",
+    "worktree.sheet.project": "项目",
+    "worktree.sheet.branch": "新分支",
+    "worktree.sheet.branchHint": "留空则为 {prefix} + 会话编号",
+    "worktree.sheet.make": "创建",
+    "worktree.sheet.apply": "应用",
+    "worktree.sheet.cancel": "取消",
+    "worktree.sheet.noSetup": "没有设置命令 — 在 设置 > 项目 > 工作树 中设定",
+    "worktree.sheet.copyCustom": "按设置中的 {count} 个模式",
+    "worktree.sheet.err.not_worktree": "这些选项仅用于新工作树",
+    "worktree.sheet.err.fetch_needs_remote": "仅当基准为远程分支时才能获取",
+    "worktree.sheet.err.carry_needs_head": "仅当基准为当前 HEAD 时才能带走更改",
+    "worktree.sheet.err.no_setup": "此项目没有设置命令",
+    "worktree.sheet.err.bad_base": "基准分支无效",
+    "worktree.sheet.err.bad_copy": "文件复制的值无效",
+    "worktree.sheet.err.bad_setup": "设置命令的值无效",
+    "worktree.step.fetch": "正在从远程获取…",
+    "worktree.step.copy": "正在复制文件…",
+    "worktree.step.setup": "正在运行设置命令…",
+    "worktree.made.fetchFailed": "获取失败，已从上次获取的 {base} 创建",
+    "worktree.made.copyFailed": "无法复制被忽略的文件",
+    "worktree.made.copySkipped": "{count} 个被忽略的文件未复制",
+    "worktree.made.branchKept": "无法重命名分支，保持为 {branch}",
+    "worktree.made.setupFailed": "设置命令失败 (exit {code}) — 输出见记录",
+    "worktree.made.setupTimeout": "设置命令未在时限内完成，已停止",
+    "worktree.made.setupStopped": "设置命令已停止",
+    "worktree.made.setupNotRun": "无法运行设置命令 — 见记录",
     "note.worktree_created": "在分支 {branch} 的独立 git 工作树中工作。",
     "note.worktree_created_skipped": "在分支 {branch} 的独立 git 工作树中工作。{count, plural, other {# 个新文件}}太大，未复制。",
     "note.worktree_removed": "已移除工作树，分支 {branch} 保留，会话重新在项目文件夹中工作。",

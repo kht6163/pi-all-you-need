@@ -60,7 +60,7 @@ export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
     if (!cur) return null;
     const wt = entry ? entry.worktree : env.worktree(cur);
     const preparing = !(wt && wt.branch) && (env.preparing(cur) || !!(entry && entry.worktreePending && !env.worktree(cur)));
-    if (preparing) return { text: env.t("worktree.preparing"), title: env.t("worktree.preparingTitle"), detached: false, preparing: true };
+    if (preparing) return { text: env.t("worktree.preparing"), title: env.t("worktree.preparingTitle"), detached: false, preparing: true, step: state && state.worktreeStep };
     const b = lib().branchPill(state, wt);
     return b ? { text: b.text, title: b.title, detached: !!b.detached, preparing: false } : null;
   }

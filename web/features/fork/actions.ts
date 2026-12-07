@@ -6,7 +6,7 @@
 import { api as coreApi } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
-import { projectEnv } from "../new-session/model.ts";
+import { madeNotes, projectEnv } from "../new-session/model.ts";
 import { setFork } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -16,7 +16,7 @@ import { sessionTitle } from "../../lib/core-sessions.ts";
 const api = coreApi as (path: string, init?: RequestInit) => Promise<any>;
 const errText = (err: unknown) => { const e = err as ApiError; return requestErrorText(e.code, e.message, e.params); };
 
-type Made = { id: unknown; projectId?: string; worktree?: unknown; forkedFrom?: { sessionId: string; entryId?: number }; skipped?: unknown[] };
+type Made = { id: unknown; projectId?: string; worktree?: unknown; forkedFrom?: { sessionId: string; entryId?: number }; skipped?: unknown[]; setup?: unknown };
 
 /** What the page keeps of a session just made (its project, worktree, lineage), then it opens. */
 function took(r: Made, title?: string): string {
@@ -49,7 +49,7 @@ export async function forkFrom(sid: string, entryId: number, worktree: boolean):
   // no title from here once the source is in no list: its row names it while listed; /state says otherwise
   const src = page.knownSessions()?.find((x) => x.id === sid);
   const id = took(r, src ? `${sessionTitle(src.title)} (fork)` : undefined);
-  if (Array.isArray(r.skipped) && r.skipped.length) page.notice?.(() => t("worktree.skipped", { count: r.skipped!.length }), "info");
+  madeNotes(r); // (too big to carry; Stage 10.3e: the fork's setup command, the server's 10.3f)
   page.refreshSessions()?.catch(() => {});
   return id;
 }
@@ -68,7 +68,8 @@ export async function resendFrom(sid: string, body: { entryId: number; text?: st
     r = await post(false);
   }
   const id = took(r);
-  if (Array.isArray(r.skipped) && r.skipped.length) page.notice?.(() => t("worktree.skipped", { count: r.skipped!.length }), "info");
+  const s = r.setup as { status?: string; code?: number } | undefined;
+  if ((Array.isArray(r.skipped) && r.skipped.length) || (s && !(s.status === "done" && s.code === 0))) madeNotes(r);
   else page.notice?.(() => t("resend.opened"), "info");
   page.refreshSessions()?.catch(() => {});
   return id;

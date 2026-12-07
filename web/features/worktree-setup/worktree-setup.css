@@ -17,7 +17,18 @@
 .wts-field{ width:200px; height:32px; font-family:var(--font-mono); font-size:13px; }
 .wts-wide > .wts-area{ flex:1 1 100%; }
 .wts-area{ width:100%; min-height:56px; padding:var(--s-2); font:12.5px/1.5 var(--font-mono); resize:vertical; }
+/* (Stage 10.3e) The "New worktree session" sheet (#wts-sheet, ./Sheet.tsx): the same rows in a glass sheet; its refusal in
+   red words; on a phone it rises from the bottom, the window's width. */
+.wts-pnl{ width:min(560px, 100%); }
+.wts-sheet-body{ display:flex; flex-direction:column; gap:var(--s-3); min-width:0; }
+.wts-head{ display:flex; align-items:center; gap:var(--s-2); }
+.wts-head .cf-title{ flex:1; min-width:0; }
+.wts-pnl .wts-group{ padding-left:0; }
+.wts-cmd{ font:12px/1.5 var(--font-mono); overflow-wrap:anywhere; }
+.wts-err{ margin:0; font-size:13px; color:var(--danger); overflow-wrap:anywhere; }
 @media (max-width: 599px){
   .wts-group{ padding-left:0; }
   .wts-field{ width:100%; }
+  .wts-board{ place-items:end stretch; padding:0; }
+  .wts-pnl{ width:100%; max-height:92%; border-radius:var(--r-lg) var(--r-lg) 0 0; }
 }

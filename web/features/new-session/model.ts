@@ -13,22 +13,33 @@ import { stores } from "../../core/store.ts";
 import { openPicker } from "../picker/store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { newSessionTarget, projectAskReason, projectLabel } from "../../lib/core-sessions.ts";
+import { chunk } from "../../core/chunk.ts";
+import { openWorktreeSheet, type WtOpts } from "../worktree-setup/store.ts";
 
 type Row = { id: string; projectId?: string; worktree?: { branch: string }; worktreePending?: boolean; skipped?: unknown[] };
-type Heard = { id: string; branch?: string; skipped?: number; failed?: { error: string; code: string; params?: Record<string, unknown> } };
+type Heard = { id: string; branch?: string; step?: string; skipped?: number; failed?: { error: string; code: string; params?: Record<string, unknown> }; [k: string]: unknown };
 type Msg = (() => string) & { newFor?: string; wtWait?: string };
 const errText = (e: ApiError) => requestErrorText(e.code || "", e.message, e.params);
 const $ = (id: string) => document.getElementById(id);
 
 /** The projects with a session on its way (aria-busy on their controls); a new Set on each change. */
-export const ns = createStore<{ pending: ReadonlySet<string> }>(() => ({ pending: new Set() }));
+export const ns = createStore<{ pending: ReadonlySet<string>; steps: Record<string, string> }>(() => ({ pending: new Set(), steps: {} }));
+/** (Stage 10.3e) A worktree being made: its step (event: worktree {id, step}: fetch, add, copy, setup); undefined: done. */
+const setStep = (id: string, step?: string) => ns.setState((s) => { const steps = { ...s.steps }; if (step) steps[id] = step; else delete steps[id]; return { steps }; });
+/** (Stage 10.3e) What did not go as asked in a new worktree (the notes: a lazy chunk). */
+export function madeNotes(b: Record<string, unknown>): void {
+  if (b.copied || b.branchKept || b.fetched || b.setup) { void chunk(import("../worktree-setup/notes.ts")).then((m) => m.madeNotes(b)); return; }
+  const n = Array.isArray(b.skipped) ? b.skipped.length : Number(b.skipped);
+  if (n > 0) page.notice(() => t("worktree.skipped", { count: n }), "info");
+}
 const running = new Map<string, Promise<string | undefined>>();
 export const NEW_SAY_MS = 1000;
 export const newBusy = (pid: string): boolean => running.has(pid);
 
 // ---- What a new session starts in (Stage 10.3d, D484; was the browser-wide "Own git worktree", Stage 2.3b): each
 // project's own (its worktree settings' env, in its list row: here | worktree | ask), the home's chip choosing for this
-// tab's next session in a project (ui.homeEnv). "ask" opens the new-worktree sheet from Stage 10.3e; until then: here.
+// tab's next session in a project (ui.homeEnv, with the home sheet's choices: opts). "ask": the immediate ways open the
+// "New worktree session" sheet (Stage 10.3e); the home's first message starts in this folder.
 type Env = "here" | "worktree" | "ask";
 /** A project's env from its list row (a server before Stage 10.3a has none: here). */
 export function projectEnv(pid: string | null | undefined): Env {
@@ -58,20 +69,21 @@ export function dropOldOption(): void {
  * worktree). The web says which (Stage 10.3d): a worktree, or worktree false where the server's default (the
  * project's env) would be one; nothing more where it would not (as a server before Stage 10.3a takes it).
  */
-export const newSessionBody = (pid: string, worktree = envFor(pid) === "worktree"): string =>
-  JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true } : projectEnv(pid) === "worktree" ? { projectId: pid, worktree: false } : { projectId: pid });
+export const newSessionBody = (pid: string, worktree = envFor(pid) === "worktree", opts?: WtOpts): string =>
+  JSON.stringify(worktree ? { projectId: pid, worktree: true, background: true, ...opts } : projectEnv(pid) === "worktree" ? { projectId: pid, worktree: false } : { projectId: pid });
 
 /**
  * POST /api/sessions for project `pid`, in what envFor says (the home's pick then used up). With a worktree, a project
  * that cannot have one (400 worktree_unavailable) gets a normal session instead, and an info notice says why. Any
  * other failure throws.
  */
-export async function postSession(pid: string): Promise<Row> {
-  const wt = envFor(pid) === "worktree";
+export async function postSession(pid: string, opts?: WtOpts): Promise<Row> {
+  const h = stores().ui.getState().homeEnv, o = opts ?? (h && h.pid === pid ? h.opts : undefined);
+  const wt = !!opts || envFor(pid) === "worktree";
   let r: Row;
-  try { r = await api("/api/sessions", { method: "POST", body: newSessionBody(pid, wt) }) as Row; } catch (e) {
+  try { r = await api("/api/sessions", { method: "POST", body: newSessionBody(pid, wt, o) }) as Row; } catch (e) {
     const err = e as ApiError;
-    if (!wt || err.code !== "worktree_unavailable") throw err;
+    if (!wt || o || err.code !== "worktree_unavailable") throw err; // (the sheet's choices: its own refusal)
     page.notice(() => t("worktree.fallback", { error: errText(err) }), "info");
     r = await api("/api/sessions", { method: "POST", body: newSessionBody(pid, false) }) as Row;
   }
@@ -167,8 +179,30 @@ export function askForProject(opts: { files?: File[]; pasted?: boolean } = {}): 
   openPicker("new", { first: why, files: opts.files, pasted: !!opts.pasted });
 }
 
+/** POST, then open it (newOnce's make); `opts`: a new worktree with the sheet's choices. */
+async function make(pid: string, opts?: WtOpts, before?: () => void): Promise<string | undefined> {
+  const r = await postSession(pid, opts);
+  if (!tookSession(r, pid)) return undefined;
+  before?.();
+  page.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
+  page.setDrawer(false);
+  page.openSessionAs(String(r.id), t("session.new"));
+  madeNotes(r);
+  void page.refreshSessions();
+  if (!matchMedia("(max-width: 899px)").matches) $("text")?.focus(); // (app.js mobile)
+  return String(r.id);
+}
+/**
+ * (Stage 10.3e) The sheet's "Create": a new worktree session in `pid` with its choices; rejects with the server's refusal
+ * (the sheet says it). `before`: once it exists, before it opens (the sheet closes).
+ */
+export const newWorktreeSession = (pid: string, opts: WtOpts, before?: () => void): Promise<string | undefined> => newOnce(pid, () => make(pid, opts, before));
+
 let waiting = false;
-/** A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none). */
+/**
+ * A new session in a project (default: the new-session target), opened at once; resolves to its id (undefined: none).
+ * (Stage 10.3e) A project whose new sessions ask each time: the "New worktree session" sheet opens instead.
+ */
 export async function newSession(projectId?: string): Promise<string | undefined> {
   // the drawer closes in the same task as openSession (below), as a row tap: its history entry then stays as the new
   // session's, and Back returns to the one before
@@ -183,19 +217,10 @@ export async function newSession(projectId?: string): Promise<string | undefined
   }
   const pid = typeof projectId === "string" ? projectId : newTarget();
   if (!pid) { page.setDrawer(false); askForProject(); return; }
+  if (envFor(pid) === "ask" && !running.has(pid)) { page.setDrawer(false); openWorktreeSheet(pid); return; }
   const first = !running.has(pid); // (Stage 6.8g) else the one on its way there: nothing is sent again
   try {
-    return await newOnce(pid, async () => {
-      const r = await postSession(pid);
-      if (!tookSession(r, pid)) return undefined;
-      page.emit("sessionCreated", String(r.id)); // (Stage 3.8h) e.g. the tag filter's tags
-      page.setDrawer(false);
-      page.openSessionAs(String(r.id), t("session.new"));
-      if (Array.isArray(r.skipped) && r.skipped.length) { const n = r.skipped.length; page.notice(() => t("worktree.skipped", { count: n }), "info"); }
-      void page.refreshSessions();
-      if (!matchMedia("(max-width: 899px)").matches) $("text")?.focus(); // (app.js mobile)
-      return String(r.id);
-    });
+    return await newOnce(pid, () => make(pid));
   } catch (err) {
     if (!first) return; // (the call that sent it says why)
     page.setDrawer(false);
@@ -230,6 +255,9 @@ export function wtPrepEvent(ev: { data: unknown }): void {
   let b: Heard;
   try { b = JSON.parse(String(ev.data)); } catch { return; }
   if (!b || typeof b.id !== "string") return;
+  // (Stage 10.3e; the server's 10.3f) a step of its make (fetch, add, copy, setup): still being made, the pill says which
+  if (typeof b.step === "string" && typeof b.branch !== "string" && !b.failed) { setStep(b.id, b.step); return; }
+  setStep(b.id);
   const id = b.id, mine = !!page.sessionPrepares?.has(id), cur = page.currentSession() || "";
   const heard = page.wtHeard;
   if (heard) { heard.set(id, b); if (heard.size > WT_HEARD_MAX) heard.delete(heard.keys().next().value!); }
@@ -243,10 +271,8 @@ export function wtPrepEvent(ev: { data: unknown }): void {
     if (worktrees) worktrees[id] = { branch: b.branch };
     const m = page.noticeMsg;
     if (m && typeof m === "function" && m.wtWait === id) page.notice(""); // (its message starts now)
-    if (cur === id) {
-      page.syncHeader(null);
-      if (Number(b.skipped) > 0) page.notice(() => t("worktree.skipped", { count: Number(b.skipped) }), "info");
-    }
+    if (cur === id) page.syncHeader(null);
+    if (cur === id || mine) madeNotes(b); // (what did not go as asked: too big, a fetch, a copy, the branch's name, the setup command)
   }
   page.refreshSessions().catch(() => {});
 }

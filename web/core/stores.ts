@@ -42,7 +42,7 @@ export type UiState = {
   picker: boolean;
   /** (Stage 10.3d, D484) The home's environment chip: this tab's next session in project `pid` starts there (null: each
    *  project's own, its worktree settings' env; web/features/new-session envFor). Was the browser-wide ownWorktree. */
-  homeEnv: { pid: string; env: "here" | "worktree" } | null;
+  homeEnv: { pid: string; env: "here" | "worktree"; opts?: import("../features/worktree-setup/store.ts").WtOpts } | null; // (opts: Stage 10.3e, the sheet's Apply)
   /** (Stage 8.7g) Settings > General's choices, this browser's (app.js sets them: setTheme, setShowThinking,
    *  setFoldActivity, setAppearance — store-backed [themePref] [showThinking] [foldActivity] [appearance]). */
   themePref: string;
@@ -72,7 +72,7 @@ export type TopbarState = {
   editing: boolean;
   archived: boolean;
   /** The branch pill (null: hidden). */
-  pill: { text: string; title: string; detached: boolean; preparing: boolean } | null;
+  pill: { text: string; title: string; detached: boolean; preparing: boolean; step?: string } | null; // (step: Stage 10.3e, /state worktreeStep)
   /** The project chip (null: hidden). */
   chip: { pid: string; name: string; color: string; label: string; title: string; warn: boolean } | null;
 };

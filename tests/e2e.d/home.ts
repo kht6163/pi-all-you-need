@@ -61,9 +61,10 @@ export default [
         await page.eval(`document.querySelector('#hm-env-menu [data-key="worktree"]').click()`);
         await page.until(`__piayn.homeEnv && __piayn.homeEnv.env === "worktree" && document.getElementById("hm-env").textContent === PiaynI18n.t("home.envWorktree") && document.activeElement === document.getElementById("hm-env")`, "New worktree, the focus back");
         expect(await page.eval<boolean>(`localStorage.getItem("piayn.ownWorktree") === null`)).toBe(true);
-        // the sidebar's project menu has no worktree option any more (each project's setting)
+        // the sidebar's project menu has no worktree option any more (each project's setting); (Stage 10.3e) its
+        // "New worktree session…" is an action that opens the sheet
         await page.eval(`document.getElementById("new-pick").click()`);
-        await page.until(`!document.getElementById("project-menu").hidden && !document.querySelector('#project-menu [data-act="worktree"]')`, "the project menu, no option");
+        await page.until(`!document.getElementById("project-menu").hidden && !document.querySelector('#project-menu [role="menuitemcheckbox"]') && !!document.querySelector('#project-menu [role="menuitem"][data-act="worktree-new"]')`, "the project menu, no option; New worktree session…");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("project-menu").hidden`, "the project menu closed");
         await page.eval(`document.getElementById("hm-proj").click()`);

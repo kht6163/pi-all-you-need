@@ -1597,6 +1597,7 @@
     "home.env": "실행 환경",
     "home.envHere": "이 폴더",
     "home.envWorktree": "새 워크트리",
+    "home.envSettings": "워크트리 설정…",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
@@ -2896,6 +2897,7 @@
     "deny.project_missing": "폴더를 찾을 수 없어요",
     "deny.project_replaced": "폴더가 다른 곳을 가리키는 링크로 바뀌었어요",
     "deny.project_removed": "프로젝트가 목록에서 제거됐어요",
+    "deny.no_such_base": "그 기준 브랜치가 없어요",
 
     // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
@@ -3588,6 +3590,8 @@
     "shell.stopped": "중지됨", // SHORT
     "shell.killed": "강제 종료됨", // SHORT
     "shell.failed": "실행 못 함", // SHORT
+    "shell.setup": "설정 명령",
+    "shell.cut": "서버가 멈춰 끝나지 못했어요",
     "shell.local": "에이전트 제외", // SHORT
     "shell.localTitle": "!!로 실행: 에이전트는 이 명령과 출력을 보지 않아요",
     "shell.noOutput": "(출력 없음)",
@@ -4497,6 +4501,35 @@
     "worktree.preparingTitle": "이 세션의 git 워크트리를 만드는 중이에요. 지금 보낸 메시지는 준비가 끝나면 시작해요",
     "worktree.sendWaits": "작업 폴더가 준비되면 시작해요",
     "worktree.prepareFailed": "작업 폴더를 만들지 못해 세션을 지웠어요: {error}",
+    // (Stage 10.3e) the "New worktree session" sheet, its steps and its end (web/features/worktree-setup)
+    "worktree.newWith": "새 워크트리 세션…",
+    "worktree.sheet.title": "새 워크트리 세션",
+    "worktree.sheet.project": "프로젝트",
+    "worktree.sheet.branch": "새 브랜치",
+    "worktree.sheet.branchHint": "빈 칸이면 {prefix} + 세션 번호",
+    "worktree.sheet.make": "만들기",
+    "worktree.sheet.apply": "적용",
+    "worktree.sheet.cancel": "취소",
+    "worktree.sheet.noSetup": "설정 명령 없음 — 설정 > 프로젝트 > 워크트리에서 정해요",
+    "worktree.sheet.copyCustom": "설정의 패턴 {count}개를 따라요",
+    "worktree.sheet.err.not_worktree": "이 옵션들은 새 워크트리에서만 써요",
+    "worktree.sheet.err.fetch_needs_remote": "가져오기는 원격 브랜치 기준일 때만 돼요",
+    "worktree.sheet.err.carry_needs_head": "변경 옮기기는 기준이 현재 HEAD일 때만 돼요",
+    "worktree.sheet.err.no_setup": "이 프로젝트에는 설정 명령이 없어요",
+    "worktree.sheet.err.bad_base": "기준 브랜치가 올바르지 않아요",
+    "worktree.sheet.err.bad_copy": "파일 복사 값이 올바르지 않아요",
+    "worktree.sheet.err.bad_setup": "설정 명령 값이 올바르지 않아요",
+    "worktree.step.fetch": "원격에서 가져오는 중…",
+    "worktree.step.copy": "파일 복사 중…",
+    "worktree.step.setup": "설정 명령 실행 중…",
+    "worktree.made.fetchFailed": "가져오지 못해 마지막으로 가져온 {base}에서 만들었어요",
+    "worktree.made.copyFailed": "무시된 파일을 복사하지 못했어요",
+    "worktree.made.copySkipped": "무시된 파일 {count}개는 복사하지 않았어요",
+    "worktree.made.branchKept": "브랜치 이름을 바꾸지 못해 {branch}로 두었어요",
+    "worktree.made.setupFailed": "설정 명령이 실패했어요(exit {code}) — 기록에 출력",
+    "worktree.made.setupTimeout": "설정 명령이 시간 안에 끝나지 않아 멈췄어요",
+    "worktree.made.setupStopped": "설정 명령을 멈췄어요",
+    "worktree.made.setupNotRun": "설정 명령을 실행하지 못했어요 — 기록 참고",
     "note.worktree_created": "브랜치 {branch}의 전용 git 워크트리에서 작업해요.",
     "note.worktree_created_skipped": "브랜치 {branch}의 전용 git 워크트리에서 작업해요. {count, plural, other {새 파일 #개}}는 너무 커서 복사하지 않았어요.",
     "note.worktree_removed": "워크트리를 제거했어요. 브랜치 {branch}는 남고, 세션은 다시 프로젝트 폴더에서 작업해요.",

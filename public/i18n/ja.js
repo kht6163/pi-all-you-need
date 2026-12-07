@@ -1574,6 +1574,7 @@
     "home.env": "実行環境",
     "home.envHere": "このフォルダ",
     "home.envWorktree": "新しいワークツリー",
+    "home.envSettings": "ワークツリー設定…",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
@@ -2872,6 +2873,7 @@
     "deny.project_missing": "フォルダーが見つかりません",
     "deny.project_replaced": "フォルダーが別の場所へのリンクに置き換えられました",
     "deny.project_removed": "プロジェクトは一覧から削除されました",
+    "deny.no_such_base": "その基準ブランチはありません",
 
     // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
@@ -3564,6 +3566,8 @@
     "shell.stopped": "停止済み", // SHORT
     "shell.killed": "強制終了", // SHORT
     "shell.failed": "実行できず", // SHORT
+    "shell.setup": "セットアップコマンド",
+    "shell.cut": "サーバーが停止したため終了しませんでした",
     "shell.local": "エージェント対象外", // SHORT
     "shell.localTitle": "!! で実行: エージェントはこのコマンドと出力を見ません",
     "shell.noOutput": "（出力なし）",
@@ -4473,6 +4477,35 @@
     "worktree.preparingTitle": "このセッションの git ワークツリーを作成しています。今送ったメッセージは準備ができてから始まります",
     "worktree.sendWaits": "作業フォルダーの準備ができてから始まります",
     "worktree.prepareFailed": "作業フォルダーを作成できなかったため、セッションを削除しました: {error}",
+    // (Stage 10.3e) the "New worktree session" sheet, its steps and its end (web/features/worktree-setup)
+    "worktree.newWith": "新しいワークツリーセッション…",
+    "worktree.sheet.title": "新しいワークツリーセッション",
+    "worktree.sheet.project": "プロジェクト",
+    "worktree.sheet.branch": "新しいブランチ",
+    "worktree.sheet.branchHint": "空欄なら {prefix} + セッション番号",
+    "worktree.sheet.make": "作成",
+    "worktree.sheet.apply": "適用",
+    "worktree.sheet.cancel": "キャンセル",
+    "worktree.sheet.noSetup": "セットアップコマンドなし — 設定 > プロジェクト > ワークツリーで決めます",
+    "worktree.sheet.copyCustom": "設定のパターン {count} 件に従います",
+    "worktree.sheet.err.not_worktree": "これらのオプションは新しいワークツリーでのみ使えます",
+    "worktree.sheet.err.fetch_needs_remote": "取得はリモートブランチが基準のときだけです",
+    "worktree.sheet.err.carry_needs_head": "変更の移動は基準が現在の HEAD のときだけです",
+    "worktree.sheet.err.no_setup": "このプロジェクトにはセットアップコマンドがありません",
+    "worktree.sheet.err.bad_base": "基準ブランチが正しくありません",
+    "worktree.sheet.err.bad_copy": "ファイルコピーの値が正しくありません",
+    "worktree.sheet.err.bad_setup": "セットアップコマンドの値が正しくありません",
+    "worktree.step.fetch": "リモートから取得中…",
+    "worktree.step.copy": "ファイルをコピー中…",
+    "worktree.step.setup": "セットアップコマンド実行中…",
+    "worktree.made.fetchFailed": "取得できなかったため、最後に取得した {base} から作成しました",
+    "worktree.made.copyFailed": "無視されたファイルをコピーできませんでした",
+    "worktree.made.copySkipped": "無視されたファイル {count} 件はコピーしませんでした",
+    "worktree.made.branchKept": "ブランチ名を変更できず、{branch} のままです",
+    "worktree.made.setupFailed": "セットアップコマンドが失敗しました (exit {code}) — 出力は記録に",
+    "worktree.made.setupTimeout": "セットアップコマンドが時間内に終わらず停止しました",
+    "worktree.made.setupStopped": "セットアップコマンドを停止しました",
+    "worktree.made.setupNotRun": "セットアップコマンドを実行できませんでした — 記録を参照",
     "note.worktree_created": "ブランチ {branch} の専用 git ワークツリーで作業します。",
     "note.worktree_created_skipped": "ブランチ {branch} の専用 git ワークツリーで作業します。{count, plural, other {新しいファイル # 件}}は大きすぎるためコピーしませんでした。",
     "note.worktree_removed": "ワークツリーを削除しました。ブランチ {branch} は残り、セッションは再びプロジェクトフォルダで作業します。",

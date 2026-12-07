@@ -105,7 +105,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     expect(spriteSource()).toContain('<symbol id="i-git-branch"');
     // (the session menu's entry: an App.on("sessionMenu", ...) line, Stage 3.0o; app.js test below)
     expect(html).toContain('<span id="tb-pills" class="host-part"></span>'); // (the pill: web/features/topbar since Stage 8.7j)
-    expect(topbarSource()).toMatch(/<span id="wt-pill" className=\{cls\} hidden=\{!p\}[^]*<span id="wt-branch" className="wt-branch">\{p \? p\.text : ""\}<\/span>/);
+    expect(topbarSource()).toMatch(/<span id="wt-pill" className=\{cls\} hidden=\{!p\}[^]*<span id="wt-branch" className="wt-branch">\{step && step !== "add" \? <StepText step=\{step\} text=\{p!\.text\} \/> : p \? p\.text : ""\}<\/span>/); // (Stage 10.3e: a step's words)
     expect(css).toContain(".wt-pill{");
     expect(css).toContain(".s-wt{");
     expect(css).not.toMatch(/\.wt-branch\{ display:none/); // the branch shows on phones too (a title is not reachable by touch)

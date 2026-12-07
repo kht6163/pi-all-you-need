@@ -50,7 +50,9 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   const [loading, setLoading] = useState(false);
   const shown = full && full.id === item.entryId ? full : null;
   const badge = shellBadge(item);
-  const out = shown ? shown.text : item.status === "failed" ? item.error || "" : item.output || "";
+  // (Stage 10.3e; the server's 10.3f) a command the server's stop cut short (a new worktree's setup command): it says so
+  const out = shown ? shown.text : item.status === "failed" ? item.error || "" : item.output || (item.status === "killed" && item.error ? tt("shell.cut") : "");
+  const setup = item.origin === "setup";
   const ms = fmtDuration(item.ms);
   const loadFull = async () => {
     const sid = stores().session.getState().sid;
@@ -67,7 +69,7 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   return (
     <details ref={cb} className="tool shell" data-status={badge.tone} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
       <summary title={item.command || ""}>
-        <Icon name="terminal" cls="ti" /><span className="shell-bang">{item.context ? "!" : "!!"}</span><code className="target">{item.command || ""}</code>
+        <Icon name="terminal" cls="ti" />{setup ? <span className="chip shell-local">{tt("shell.setup")}</span> : <span className="shell-bang">{item.context ? "!" : "!!"}</span>}<code className="target">{item.command || ""}</code>
         <span className={`badge ${badge.tone === "error" ? "st-fail" : "st-q"}`}>{tt(badge.key, badge.params)}</span>
         {ms ? <span className="shell-ms">{ms}</span> : null}
         {!item.context ? <span className="chip shell-local" title={tt("shell.localTitle")}>{tt("shell.local")}</span> : null}

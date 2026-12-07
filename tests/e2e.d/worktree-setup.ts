@@ -1,0 +1,120 @@
+// Stage 10.3e (design .wt/notes/10.3/design/01-choice-ui.md §2–3, §5; 04 §3): the "New worktree session" sheet. The
+// module makes a git repository with a local bare remote (origin: a path, no network) whose origin/main is a commit
+// ahead of the checkout, and a project whose new sessions ask each time, with a setup command that waits for a gate
+// file. New session there (the sidebar's "+", New, Alt N) opens the sheet (a glass sheet, the base focused); origin/main as the base, a fetch first, a
+// branch name; Create: the session opens, the header's pill says the setup command runs (the running command's bar
+// too), then the branch; the file only origin/main has is there. The home's environment chip's "Worktree settings…"
+// opens the same sheet whose Apply keeps the choices for this tab's next session there. The project goes (rule 11).
+import { expect } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { freshSession, setValue, tr, type E2EStep } from "../helpers/e2e.ts";
+
+let made: { pid: string; gate: string; repo: string } | undefined;
+const H = (base: string) => ({ origin: base, "content-type": "application/json" });
+const PILL = `document.getElementById("wt-pill")`, BRANCH = `document.getElementById("wt-branch")`;
+const SHEET = `(document.getElementById("wts-sheet") || { hidden: true })`;
+
+export default [
+  {
+    name: "worktree-setup (Stage 10.3e): a project that asks — New session opens the sheet; a remote base fetched first, a branch name; Create: the pill says the setup command runs, then the branch",
+    timeout: 45_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const base = ctx.fragSrv.base;
+      const root = join(ctx.tmp, "wts"), repo = join(root, "repo"), bare = join(root, "origin.git"), other = join(root, "other"), gitHome = join(root, "home"), gate = join(root, "gate");
+      for (const d of [repo, gitHome, gate]) mkdirSync(d, { recursive: true });
+      const git = (cwd: string, ...args: string[]) => {
+        const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd, env: { ...process.env, HOME: gitHome, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+        if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+      };
+      writeFileSync(join(repo, "a.txt"), "a\n");
+      for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]]) git(repo, ...a);
+      git(root, "clone", "-q", "--bare", repo, bare);
+      git(repo, "remote", "add", "origin", bare);
+      git(repo, "fetch", "-q", "origin");
+      // origin/main gets a commit the checkout has not fetched yet: only a fetch brings it
+      git(root, "clone", "-q", bare, other);
+      writeFileSync(join(other, "remote-only.txt"), "r\n");
+      for (const a of [["add", "-A"], ["commit", "-qm", "ahead"], ["push", "-q", "origin", "main"]]) git(other, ...a);
+      const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
+      const pid = String(p.project?.id ?? p.id);
+      made = { pid, gate, repo };
+      const setup = `i=0; while [ ! -e ${JSON.stringify(join(gate, "open"))} ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done; echo set > setup-ran.txt`;
+      const s = await fetch(`${base}/api/projects/${pid}/worktree`, { method: "POST", headers: H(base), body: JSON.stringify({ env: "ask", setup: { command: setup } }) });
+      expect(s.status).toBe(200);
+      await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
+      // (the sidebar's +, New session, Alt N: newSession(pid) — a project with no session yet has no group head)
+      const before = await page.eval<string>(`__piayn.current`);
+      await page.eval(`(__piayn.newSession(${JSON.stringify(pid)}), true)`);
+      await page.until(`!${SHEET}.hidden && !!document.getElementById("wts-base") && document.activeElement === document.getElementById("wts-base")`, "the sheet, its base focused");
+      expect(await page.eval<[string, boolean, string]>(`[__piayn.current, getComputedStyle(${SHEET}.querySelector(".cf-panel")).backdropFilter !== "none", document.getElementById("wts-title").textContent]`))
+        .toEqual([before, true, await tr(page, "worktree.sheet.title")]);
+      await page.until(`!!document.querySelector('#wts-base option[value="ref:refs/remotes/origin/main"]')`, "the remote branches");
+      await page.eval(setValue("#wts-base", "ref:refs/remotes/origin/main", { events: ["change"] }));
+      await page.until(`!!document.getElementById("wts-fetch") && document.getElementById("wts-carry").disabled`, "a fetch offered, no carry");
+      await page.eval(`document.getElementById("wts-fetch").click()`);
+      await page.eval(setValue("#wts-branch", "wts/one", { events: ["input"] }));
+      await page.eval(`document.getElementById("wts-go").click()`);
+      await page.until(`${SHEET}.hidden || !document.getElementById("wts-err").hidden`, "made, or a refusal");
+      expect(await page.eval<string>(`${SHEET}.hidden ? "" : document.getElementById("wts-err").textContent`)).toBe("");
+      await page.until(`${SHEET}.hidden && __piayn.current !== ${JSON.stringify(before)} && ${PILL}.classList.contains("preparing")`, "the session open, preparing");
+      const id = await page.eval<string>(`__piayn.current`);
+      const step = await tr(page, "worktree.step.setup");
+      await page.until(`${BRANCH}.textContent === ${JSON.stringify(step)} && !document.getElementById("shell-bar").hidden`, "the pill: the setup command runs; its bar with Stop", 20_000);
+      writeFileSync(join(gate, "open"), "");
+      await page.until(`!${PILL}.classList.contains("preparing") && ${BRANCH}.textContent === "wts/one"`, "the pill: the branch", 20_000);
+      const wt = join(repo, ".piayn", "worktrees", id);
+      expect([existsSync(join(wt, "remote-only.txt")), existsSync(join(wt, "setup-ran.txt"))]).toEqual([true, true]);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "worktree-setup: the home's Worktree settings… — the same sheet, Apply keeps its choices for this tab's next session there",
+    async run(ctx) {
+      const { page } = ctx;
+      if (!made) throw new Error("no project from the step before");
+      const { pid } = made;
+      // (the step before's session: listed with its branch, the list's refresh done — a refresh after the home showed
+      // would open its first row again)
+      await page.until(`!__piayn.busy && __piayn.sessionList.some((s) => s.worktree && s.worktree.branch === "wts/one") && __piayn.changeLooks.size === 0`, "the list settled");
+      await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+      await page.until(`document.documentElement.dataset.view === "empty" && !!document.getElementById("hm-proj")`, "the home's row", 15_000);
+      // (each in one eval: the row is there when it is pressed)
+      const press = (sel: string) => `(() => { const b = document.querySelector(${JSON.stringify(sel)}); if (b) b.click(); return !!b; })()`;
+      await page.until(press("#hm-proj"), "the project chip pressed");
+      await page.until(press(`#hm-proj-menu [data-key="${pid}"]`), "the project picked");
+      await page.until(press("#hm-env"), "the environment chip pressed");
+      await page.until(press('#hm-env-menu [data-key="settings"]'), "Worktree settings… pressed");
+      await page.until(`!${SHEET}.hidden && !!document.getElementById("wts-go") && !document.getElementById("wts-go").disabled`, "the sheet");
+      expect(await page.eval<string>(`document.getElementById("wts-go").textContent`)).toBe(await tr(page, "worktree.sheet.apply"));
+      await page.eval(setValue("#wts-branch", "wts/two", { events: ["input"] }));
+      await page.eval(`document.getElementById("wts-go").click()`);
+      await page.until(`${SHEET}.hidden && __piayn.homeEnv && __piayn.homeEnv.pid === ${JSON.stringify(pid)} && __piayn.homeEnv.env === "worktree" && __piayn.homeEnv.opts.branch === "wts/two"`, "kept for the next session");
+      expect(await page.eval<string>(`document.getElementById("hm-env").textContent`)).toBe(await tr(page, "home.envWorktree"));
+      await page.eval(`(__piayn.homeEnv = null, true)`);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "worktree-setup: the project goes (rule 11)",
+    async run(ctx) {
+      const { page } = ctx;
+      if (!made) return;
+      const { pid, gate } = made;
+      writeFileSync(join(gate, "open"), "");
+      await page.eval(`(__piayn.homeEnv = null, true)`);
+      const base = ctx.fragSrv.base;
+      await page.until(`!__piayn.busy && !__piayn.sending`, "the page idle");
+      await page.eval(`__piayn.newSession(__piayn.projects.find((p) => p.id !== ${JSON.stringify(pid)} && p.available !== false).id)`);
+      await page.until(`!!__piayn.current && __piayn.sessionProjects[__piayn.current] !== ${JSON.stringify(pid)}`, "a session of another project open");
+      await page.until(`__piayn.changeLooks.size === 0`, "the page's Changes counts answered");
+      const r = await fetch(`${base}/api/projects/${pid}/remove`, { method: "POST", headers: H(base), body: JSON.stringify({ sessions: "delete" }) });
+      expect(r.status).toBe(200);
+      made = undefined;
+      await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
+      expect(page.errors).toEqual([]);
+    },
+  },
+] satisfies E2EStep[];

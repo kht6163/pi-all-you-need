@@ -16,6 +16,7 @@ import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { menuKeys, placeUnder } from "../../ui/menu-keys.ts";
 import { projectColor, projectLabel, projectReasonText } from "../../lib/core-sessions.ts";
+import { openWorktreeSheet } from "../worktree-setup/store.ts";
 
 type Project = { id: string; name?: string; path?: string; display?: string; available?: boolean; [k: string]: unknown };
 const ITEMS = '[role="menuitem"]';
@@ -76,6 +77,7 @@ export function ProjectMenu(): ReactNode {
     const b = (e.target as Element).closest<HTMLElement>(ITEMS);
     if (!b || b.getAttribute("aria-disabled") === "true") return;
     if (b.dataset.act === "add") { closeChooser(false); page.setDrawer(false); page.openPicker("new"); return; }
+    if (b.dataset.act === "worktree-new") { closeChooser(false); page.setDrawer(false); openWorktreeSheet(c?.target ?? ps.find((p) => p.available !== false)?.id); return; }
     if (b.dataset.project) page.newSession(b.dataset.project);
   };
   const side = document.getElementById("sidebar") ?? document.body;
@@ -91,11 +93,13 @@ export function ProjectMenu(): ReactNode {
                 title={down ? t("project.unavailable", { reason: projectReasonText(p) }) : t("project.newSession", { name })}>
                 <span className="proj-sq" data-color={projectColor(p)} aria-hidden="true" />
                 <span className="proj-opt-text"><span className="proj-opt-name">{name}</span><PathTail cls="proj-opt-path" text={String(p.display || p.path || "")} /></span>
+                {!down && (p.worktree as { env?: string } | undefined)?.env === "worktree" ? <span className="proj-opt-wt" title={t("home.envWorktree")}><Icon name="git-branch" /></span> : null}
                 {down ? <Icon name="triangle-alert" cls="proj-warn" /> : p.id === c.target ? <Icon name="check" cls="proj-opt-check" /> : null}
               </button>
             );
           })}
           {ps.length ? <div className="menu-sep" /> : null}
+          {ps.some((p) => p.available !== false) ? <button type="button" role="menuitem" data-act="worktree-new"><Icon name="git-branch" /><span>{t("worktree.newWith")}</span></button> : null}
           <button type="button" role="menuitem" data-act="add"><Icon name="folder-plus" /><span>{t("project.add")}</span></button>
         </>
       ) : null}

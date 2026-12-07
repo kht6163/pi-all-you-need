@@ -1576,6 +1576,7 @@
     "home.env": "Where it runs",
     "home.envHere": "This folder",
     "home.envWorktree": "New worktree",
+    "home.envSettings": "Worktree settings…",
 
     // ---- home-menu
     // the top bar's menu button with no session open (Stage 4.7s): opens the launcher
@@ -2875,6 +2876,7 @@
     "deny.project_missing": "Folder not found",
     "deny.project_replaced": "The folder was replaced by a link to somewhere else",
     "deny.project_removed": "The project was removed from the list",
+    "deny.no_such_base": "That base branch is not here",
 
     // ---- projects
     // projects: sidebar views, the new-session target, the folder picker, settings > projects, color names
@@ -3567,6 +3569,8 @@
     "shell.stopped": "stopped", // SHORT
     "shell.killed": "killed", // SHORT
     "shell.failed": "could not run", // SHORT
+    "shell.setup": "Setup command",
+    "shell.cut": "The server stopped before it finished",
     "shell.local": "not for the agent", // SHORT
     "shell.localTitle": "Run with !!: the agent does not see this command or its output",
     "shell.noOutput": "(no output)",
@@ -4477,6 +4481,35 @@
     "worktree.preparingTitle": "Making this session's git worktree. A message sent now starts once it is ready",
     "worktree.sendWaits": "It starts once the session's folder is ready",
     "worktree.prepareFailed": "Could not make the session's folder, so the session was deleted: {error}",
+    // (Stage 10.3e) the "New worktree session" sheet, its steps and its end (web/features/worktree-setup)
+    "worktree.newWith": "New worktree session…",
+    "worktree.sheet.title": "New worktree session",
+    "worktree.sheet.project": "Project",
+    "worktree.sheet.branch": "New branch",
+    "worktree.sheet.branchHint": "Empty: {prefix} + the session's number",
+    "worktree.sheet.make": "Create",
+    "worktree.sheet.apply": "Apply",
+    "worktree.sheet.cancel": "Cancel",
+    "worktree.sheet.noSetup": "No setup command — set one in Settings > Projects > Worktree",
+    "worktree.sheet.copyCustom": "The settings' {count} patterns",
+    "worktree.sheet.err.not_worktree": "These options go with a new worktree only",
+    "worktree.sheet.err.fetch_needs_remote": "A fetch needs a remote branch as the base",
+    "worktree.sheet.err.carry_needs_head": "The changes go along only from the current HEAD",
+    "worktree.sheet.err.no_setup": "This project has no setup command",
+    "worktree.sheet.err.bad_base": "That base branch is not valid",
+    "worktree.sheet.err.bad_copy": "The file copy choice is not valid",
+    "worktree.sheet.err.bad_setup": "The setup command choice is not valid",
+    "worktree.step.fetch": "Fetching…",
+    "worktree.step.copy": "Copying files…",
+    "worktree.step.setup": "Running the setup command…",
+    "worktree.made.fetchFailed": "Could not fetch: made from the last fetched {base}",
+    "worktree.made.copyFailed": "Could not copy the ignored files",
+    "worktree.made.copySkipped": "{count, plural, one {# ignored file was} other {# ignored files were}} not copied",
+    "worktree.made.branchKept": "Could not rename the branch: it stays {branch}",
+    "worktree.made.setupFailed": "The setup command failed (exit {code}) — its output is in the log",
+    "worktree.made.setupTimeout": "The setup command did not finish in time and was stopped",
+    "worktree.made.setupStopped": "The setup command was stopped",
+    "worktree.made.setupNotRun": "The setup command could not run — see the log",
     "note.worktree_created": "Working in its own git worktree on branch {branch}.",
     "note.worktree_created_skipped": "Working in its own git worktree on branch {branch}. {count, plural, one {# new file was} other {# new files were}} too big to copy.",
     "note.worktree_removed": "Removed the worktree; the branch {branch} stays, and the session works in the project folder again.",

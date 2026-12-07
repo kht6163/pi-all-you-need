@@ -24,6 +24,11 @@ import { useNow } from "../../core/tick.ts";
 import { openBranchPicker } from "../branch/store.ts";
 import { open as openMenu } from "../../core/menus.ts";
 import { showProject } from "./actions.ts";
+import { lazyPart } from "../../core/lazy-part.tsx";
+import { ns } from "../new-session/model.ts";
+
+/** (Stage 10.3e) A worktree's step's words (a lazy chunk; until then the pill's own). */
+const StepText = lazyPart(() => import("../worktree-setup/Step.tsx").then((m) => m.StepText), { frame: (p: { text: string }) => p.text });
 
 const tb = () => stores().topbar;
 
@@ -60,6 +65,7 @@ export function TitleButton(): ReactNode {
 export function Pills(): ReactNode {
   const t = useT();
   const archived = useStore(tb(), (s) => s.archived), p = useStore(tb(), (s) => s.pill);
+  const live = useStore(ns, (s) => s.steps[page.currentSession() ?? ""]), step = p && p.preparing ? live ?? p.step : undefined;
   const key = (e: KeyboardEvent) => {
     if ((e.key === "Enter" || e.key === " ") && !e.nativeEvent.isComposing) { e.preventDefault(); openBranchPicker(); }
   };
@@ -70,7 +76,7 @@ export function Pills(): ReactNode {
       <span id="wt-pill" className={cls} hidden={!p} role="button" aria-haspopup="dialog" tabIndex={0} aria-describedby="bp-hint"
         title={p ? p.title : undefined} aria-label={p ? p.title : undefined} aria-busy={p && p.preparing ? "true" : undefined}
         onClick={() => openBranchPicker()} onKeyDown={key}>
-        <Icon name="git-branch" /><span id="wt-branch" className="wt-branch">{p ? p.text : ""}</span><span className="bp-hint" id="bp-hint" hidden>{t("branch.menu")}</span>
+        <Icon name="git-branch" /><span id="wt-branch" className="wt-branch">{step && step !== "add" ? <StepText step={step} text={p!.text} /> : p ? p.text : ""}</span><span className="bp-hint" id="bp-hint" hidden>{t("branch.menu")}</span>
       </span>
     </>
   );
