@@ -16,7 +16,7 @@
 import { appendFileSync, closeSync, constants, existsSync, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { COPY_MAX_FILES, createFsOps, MAX_FILE_BYTES, type CopyIntoAnswer } from "../fs-ops.ts";
+import { COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, MAX_FILE_BYTES, type CopyIntoAnswer } from "../fs-ops.ts";
 import { confineWith, folderOf, POSIX, WIN32, type ConfineFlavor, type ConfineIo } from "./confine.ts";
 
 /** The path flavor of the OS the helper runs on (Windows: Stage 3.9d2, §6.9). */
@@ -218,7 +218,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
       const dst = P.join(dir, parts.at(-1)!);
       try { lstatSync(dst); skip(f, "exists"); continue; } catch { /* free */ }
       let out: number;
-      try { out = openSync(dst, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW, st.mode & 0o777); } catch { skip(f, "exists"); continue; }
+      try { out = openSync(dst, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NOFOLLOW, st.mode & COPY_MODE_BITS & 0o777); } catch { skip(f, "exists"); continue; }
       let ok = false, size = 0;
       try {
         let viaFd: string | undefined;
@@ -227,6 +227,10 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
         const src = openSync(at, constants.O_RDONLY | NOFOLLOW | (constants.O_NONBLOCK ?? 0));
         try {
           if (!fstatSync(src).isFile()) continue;
+          // (Stage 10.3s, SR3 S3) the source on its descriptor inside `from` too (a parent swapped for a link since confine)
+          let srcFd: string | undefined;
+          try { srcFd = realpathSync(`/proc/self/fd/${src}`); } catch { /* no /proc (macOS, Windows): confine above stands */ }
+          if (srcFd !== undefined && !flavor.inside(srcFd, from)) continue;
           const buf = Buffer.alloc(64 * 1024);
           let pos = 0;
           for (;;) {
@@ -238,7 +242,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
           }
           size = pos;
         } finally { closeSync(src); }
-        try { fchmodSync(out, st.mode & 0o7777); futimesSync(out, st.atimeMs / 1000, st.mtimeMs / 1000); } catch { /* cp -p keeps what it can */ }
+        try { fchmodSync(out, st.mode & COPY_MODE_BITS); futimesSync(out, st.atimeMs / 1000, st.mtimeMs / 1000); } catch { /* cp -p keeps what it can */ }
         const dt = fstatSync(out);
         answer.copied.push({ path: f, size: dt.size, mtimeMs: dt.mtimeMs });
         ok = true;

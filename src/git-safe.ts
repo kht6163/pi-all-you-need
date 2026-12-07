@@ -38,5 +38,30 @@ export const GIT_REMOTE_ENV: Record<string, string> = { GIT_NO_LAZY_FETCH: "1" }
 export const WORKTREE_SLOW_MS = 120_000;
 /** The new files' list git gives for a remote worktree's copy (ls-files --others -z): at most this much (more fails the worktree). */
 export const WORKTREE_LIST_BYTES = 64 * 1024 * 1024;
+/** (Stage 10.3s, SR3 O4) A list of paths given to one git as arguments: at most this many bytes (ARG_MAX is about 2 MB). */
+export const GIT_ARG_BYTES = 64 * 1024;
+/** `list` cut into pieces of at most `max` bytes as arguments (a name longer than that alone: left out). */
+export function argChunks(list: readonly string[], max = GIT_ARG_BYTES): string[][] {
+  const out: string[][] = [];
+  let chunk: string[] = [], bytes = 0;
+  for (const s of list) {
+    const n = Buffer.byteLength(s) + 1;
+    if (n > max) continue;
+    if (bytes + n > max) { out.push(chunk); chunk = []; bytes = 0; }
+    chunk.push(s); bytes += n;
+  }
+  if (chunk.length) out.push(chunk);
+  return out;
+}
+/**
+ * (Stage 10.3s, SR3 S1) A source's .worktreeinclude, read the same on this computer and on an SSH host (its helper): a
+ * regular file (no link) of at most `bytes`, its first `lines` pattern lines (no blank line, no comment, no NUL) each
+ * given to git as --exclude=<line>. Bigger: not read (the env files' rule instead).
+ */
+export const WORKTREE_INCLUDE = { bytes: 64 * 1024, lines: 1000 } as const;
+export function includeLines(text: string | undefined): string[] | undefined {
+  const lines = text?.split(/\r?\n/).filter((l) => l.trim() && !l.startsWith("#") && !l.includes("\0")).slice(0, WORKTREE_INCLUDE.lines);
+  return lines?.length ? lines : undefined;
+}
 /** stash create writes a commit object: the scratch HOME has no identity, and none should be the user's anyway. */
 export const GIT_STASH_IDENTITY: Record<string, string> = { GIT_AUTHOR_NAME: "piayn", GIT_AUTHOR_EMAIL: "piayn@localhost", GIT_COMMITTER_NAME: "piayn", GIT_COMMITTER_EMAIL: "piayn@localhost" };

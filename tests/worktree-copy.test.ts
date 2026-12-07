@@ -6,7 +6,7 @@
 // renamed after the attach (the prefix, a name asked for, branch_exists before any session), a fork's plan (its
 // source worktree's copies). Every repository is the test's own (no network). Run: bun test tests/worktree-copy.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -48,6 +48,11 @@ beforeAll(async () => {
   put(".env", "TRACKED=1\n");
   g(P, ["add", "-f", ".env"]);
   g(P, ["commit", "-q", "-m", "tracked env"]);
+  g(P, ["switch", "-q", "main"]);
+  // (SR3 F1) a base branch whose .gitignore does not ignore the env files the root ignores
+  g(P, ["switch", "-q", "-c", "noignore"]);
+  put(".gitignore", "node_modules/\ncfg/\nbig/\nmany/\n");
+  g(P, ["commit", "-q", "-am", "env files not ignored"]);
   g(P, ["switch", "-q", "main"]);
   put(".env", "KEY=root\n");
   put(".env.local", "L=1\n");
@@ -122,8 +127,73 @@ describe("ignored files into a new worktree (Stage 10.3b, D486)", () => {
     writeFileSync(join(wtPath(r.id), "api/.env"), "API=changed\n");
     l = await c.get(`/api/sessions/${r.id}/worktree`);
     expect(l.j.loss.env).toEqual({ count: 1, paths: ["api/.env"] });
+    // (SR3 O9) the root's file changed or gone since: the copy is the only one
+    const was = readFileSync(join(P, ".env"), "utf8");
+    try {
+      writeFileSync(join(P, ".env"), "KEY=root, changed\n");
+      l = await c.get(`/api/sessions/${r.id}/worktree`);
+      expect(l.j.loss.env).toEqual({ count: 2, paths: [".env", "api/.env"] });
+      unlinkSync(join(P, ".env"));
+      l = await c.get(`/api/sessions/${r.id}/worktree`);
+      expect(l.j.loss.env.count).toBe(2);
+    } finally { writeFileSync(join(P, ".env"), was); }
     await setCopy(null);
   }, 30_000);
+});
+
+describe("security review SR3 (Stage 10.3s)", () => {
+  test("F1: a file the base branch does not ignore is never copied (it would be a new file an add -A commits)", async () => {
+    await setCopy({ use: "custom", patterns: ["/.env", "api/.env", "big/a.dat"] });
+    const r = await make({ base: { ref: "refs/heads/noignore" } });
+    expect(r.copied).toEqual({ count: 1, skipped: 2 });
+    expect([has(r.id, ".env"), has(r.id, "api/.env"), has(r.id, "big/a.dat")]).toEqual([false, false, true]);
+    expect(g(wtPath(r.id), ["status", "--porcelain", "--untracked-files=all"])).toBe("");
+    // the env files' rule too
+    await setCopy({ use: "auto" });
+    const inc = readFileSync(join(P, ".worktreeinclude"), "utf8");
+    unlinkSync(join(P, ".worktreeinclude"));
+    try {
+      const e = await make({ base: { ref: "refs/heads/noignore" } });
+      expect(e.copied).toEqual({ count: 1, skipped: 4 }); // (cfg/.env: cfg/ ignored there)
+      expect([has(e.id, ".env"), has(e.id, "cfg/.env")]).toEqual([false, true]);
+      expect(g(wtPath(e.id), ["status", "--porcelain", "--untracked-files=all"])).toBe("");
+    } finally { writeFileSync(join(P, ".worktreeinclude"), inc); await setCopy(null); }
+  }, 60_000);
+
+  test("S1: a .worktreeinclude over 64 KB is not read (the env files' rule instead)", async () => {
+    const inc = readFileSync(join(P, ".worktreeinclude"), "utf8");
+    writeFileSync(join(P, ".worktreeinclude"), `big/*.dat\n#${"x".repeat(70 * 1024)}\n`);
+    try {
+      await setCopy({ use: "auto" });
+      const r = await make();
+      expect([has(r.id, "big/a.dat"), has(r.id, ".env")]).toEqual([false, true]);
+    } finally { writeFileSync(join(P, ".worktreeinclude"), inc); await setCopy(null); }
+  }, 30_000);
+
+  test("S2: a copy never keeps setuid or setgid", async () => {
+    put("suid.env", "S=1\n");
+    chmodSync(join(P, "suid.env"), 0o6755);
+    try {
+      await setCopy({ use: "custom", patterns: ["/suid.env"] });
+      const r = await make();
+      expect(r.copied).toEqual({ count: 1, skipped: 0 });
+      expect((statSync(join(wtPath(r.id), "suid.env")).mode & 0o7777).toString(8)).toBe("755");
+    } finally { unlinkSync(join(P, "suid.env")); await setCopy(null); }
+  }, 30_000);
+
+  test("O4: long paths are checked in pieces (no E2BIG): 1000 copied, more", async () => {
+    const deep = join("deep", "d".repeat(250), "e".repeat(250), "f".repeat(250), "g".repeat(250), "h".repeat(250), "i".repeat(250), "j".repeat(250), "k".repeat(250), "l".repeat(250), "m".repeat(250), "n".repeat(250));
+    mkdirSync(join(P, deep), { recursive: true });
+    for (let i = 0; i < 1001; i++) writeFileSync(join(P, deep, `${String(i).padStart(4, "0")}${"z".repeat(200)}.dat`), "d\n");
+    const exclude = join(P, ".git", "info", "exclude");
+    const ex = readFileSync(exclude, "utf8");
+    writeFileSync(exclude, `${ex}/deep/\n`);
+    try {
+      await setCopy({ use: "custom", patterns: ["deep/**"] });
+      const r = await make();
+      expect(r.copied).toEqual({ count: 1000, skipped: 0, more: true });
+    } finally { writeFileSync(exclude, ex); rmSync(join(P, "deep"), { recursive: true, force: true }); await setCopy(null); }
+  }, 60_000);
 });
 
 describe("the new branch's name (Stage 10.3b, D488)", () => {

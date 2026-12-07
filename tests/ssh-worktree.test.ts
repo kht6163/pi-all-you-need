@@ -14,7 +14,7 @@
 // tests/worktree-calls.test.ts compares its answers with the steps one by one over the private sshd.
 // Run: bun test tests/ssh-worktree.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_REMOTE_ARGS, GIT_SAFE_ARGS, WORKTREE_SLOW_MS } from "../src/git-safe.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS } from "../src/project-runner.ts";
@@ -316,6 +316,31 @@ describe("(Stage 10.3c) worktreeAdd's plan: a base commit, no carry, the ignored
       expect(inc(capped)).toEqual({ copied: [".env"], skipped: 4, more: false });
       expect(tree(join(root, WORKTREES_DIR, "34"))).toEqual([".env", ".gitignore", "a.txt", "b.txt", "keep.env"]);
       expect(readdirSync(outside)).toEqual([]);
+    } finally { fs.stop(); }
+  }, helpers(2));
+
+  test("(Stage 10.3s, SR3 F1) a file the base commit's .gitignore does not ignore is never copied", async () => {
+    const a = await host("include-f1");
+    const { root, at } = based(join(a.home, "proj"), join(a.home, "outside"));
+    // a commit on the base whose .gitignore ignores ignored.txt only (not the env files)
+    const genv = { ...process.env, HOME: join(tmp, "fake-home"), GIT_INDEX_FILE: join(a.home, "f1.index"), GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+    const g = (args: string[]) => Bun.spawnSync(["git", ...args], { cwd: root, env: genv }).stdout.toString().trim();
+    writeFileSync(join(a.home, "gi"), "ignored.txt\n");
+    const blob = g(["hash-object", "-w", join(a.home, "gi")]);
+    g(["read-tree", at]);
+    g(["update-index", "--cacheinfo", `100644,${blob},.gitignore`]);
+    const noign = g(["commit-tree", g(["write-tree"]), "-p", at, "-m", "env files not ignored"]);
+    expect(noign).toMatch(/^[0-9a-f]{40}$/);
+    chmodSync(join(root, "ignored.txt"), 0o6755); // (S2: the copy never keeps setuid, setgid)
+    const fs = pool(a.c, root);
+    try {
+      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "35", max: 1_000_000, at: noign, carry: false, env: loginEnv(a.home), serverId: "srv-wt", include: { use: "custom", patterns: [".env", "api/", "ignored.txt"] } }], [root]);
+      const i = r?.value?.made?.include;
+      expect(i && { ...i, copied: i.copied.map((c: any) => c.path).sort() }).toEqual({ copied: ["ignored.txt"], skipped: 4, more: false }); // (.env, api/.env, node_modules/x/.env: not ignored there; config/.env: under its link)
+      const path = join(root, WORKTREES_DIR, "35");
+      expect([existsSync(join(path, ".env")), existsSync(join(path, "api/.env"))]).toEqual([false, false]);
+      expect(hostGit(path, ["status", "--porcelain", "--untracked-files=all"]).trim()).toBe("");
+      expect((statSync(join(path, "ignored.txt")).mode & 0o7777).toString(8)).toBe("755");
     } finally { fs.stop(); }
   }, helpers(2));
 

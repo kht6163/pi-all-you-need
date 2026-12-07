@@ -112,6 +112,11 @@ async function createNew(path: unknown, bytes: unknown) {
 /** copyInto's caps (design 03-security §3): files copied, bytes together. */
 export const COPY_MAX_FILES = 1000;
 export const COPY_MAX_BYTES = 50 * 1024 * 1024;
+/**
+ * (Stage 10.3s, SR3 S2) The mode bits a copy keeps: permissions and sticky, never setuid or setgid (the copy is the
+ * server account's file: another account's setuid file would become one that runs as this account).
+ */
+export const COPY_MODE_BITS = 0o1777;
 export type CopyIntoAnswer = { copied: { path: string; size: number; mtimeMs: number }[]; skipped: { path: string; why: "link" | "exists" | "size" | "not_file" | "outside" | "failed" }[]; more: boolean };
 
 /**
@@ -164,8 +169,13 @@ export function copyIntoSync(o: { from: unknown; into: unknown; files: unknown; 
       src = openSync(at, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_NOCTTY);
       const sst = fstatSync(src);
       if (!sst.isFile()) { skip("not_file"); continue; }
+      // (Stage 10.3s, SR3 S3) the source checked on its descriptor too: a parent folder swapped for a link between the
+      // realpath above and the open never copies a file from outside `from`
+      let srcFd: string | undefined;
+      try { srcFd = realpathSync(`/proc/self/fd/${src}`); } catch { /* no /proc (macOS): the realpath above stands */ }
+      if (srcFd !== undefined && !inside(srcFd, from)) { skip("outside"); continue; }
       const target = `${dir}/${parts.at(-1)}`;
-      try { dst = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NOCTTY, sst.mode & 0o7777); }
+      try { dst = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NOCTTY, sst.mode & COPY_MODE_BITS); }
       catch (e: any) { if (e?.code === "EEXIST" || e?.code === "ELOOP") { skip("exists"); continue; } throw e; }
       made = target;
       let viaFd: string | undefined;
@@ -181,7 +191,7 @@ export function copyIntoSync(o: { from: unknown; into: unknown; files: unknown; 
         size += n;
         if (total + size > max) throw Object.assign(new Error("grew"), { code: "GREW" });
       }
-      try { fchmodSync(dst, sst.mode & 0o7777); } catch { /* as cp -p: what it can */ }
+      try { fchmodSync(dst, sst.mode & COPY_MODE_BITS); } catch { /* as cp -p: what it can */ }
       futimesSync(dst, sst.atimeMs / 1000, sst.mtimeMs / 1000);
       const dt = fstatSync(dst);
       total += size;

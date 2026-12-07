@@ -16,7 +16,7 @@
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import type { ProjectBackend, RemoteWorktreeAdd, RemoteWorktreePlan } from "./backend.ts";
-import { GIT_SAFE_ENV, GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
+import { argChunks, GIT_SAFE_ENV, GIT_STASH_IDENTITY, includeLines, WORKTREE_INCLUDE, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
 import { REMOTE_NAME, refNameOk, refShape, type WorktreeBase } from "./worktree-settings.ts";
 import { ENV_PATHSPECS, isEnvFile } from "./worktree-loss.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
@@ -380,14 +380,12 @@ async function copyIgnoredFiles(runner: WtBackend, from: string, into: string, p
     const opts = { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES };
     const P = runner.path ?? POSIX_PATHS;
     let listed: { list: string[]; cut: boolean }, fromStandard = false;
-    const include = plan.use === "auto" ? P.join(from, ".worktreeinclude") : "";
-    if (plan.use === "custom") {
-      if (!plan.patterns.length) return { copied: { count: 0, skipped: 0 }, copiedFiles: [] };
-      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", ...plan.patterns.map((p) => `--exclude=${p}`)], opts);
-      if (r.code !== 0) return failed("list_failed");
-      listed = zList(r);
-    } else if (await runner.pathKind(include) === "file") {
-      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", `--exclude-from=${include}`], opts);
+    if (plan.use === "custom" && !plan.patterns.length) return { copied: { count: 0, skipped: 0 }, copiedFiles: [] };
+    // (Stage 10.3s, SR3 S1) the source's .worktreeinclude as the SSH helper reads it: a regular file of at most 64 KB,
+    // its lines each an --exclude= (never --exclude-from: git would read a file of any size, under the lock)
+    const patterns = plan.use === "custom" ? plan.patterns : await includeOf(runner, P.join(from, ".worktreeinclude"));
+    if (patterns) {
+      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", ...patterns.map((p) => `--exclude=${p}`)], opts);
       if (r.code !== 0) return failed("list_failed");
       listed = zList(r);
     } else {
@@ -401,21 +399,64 @@ async function copyIgnoredFiles(runner: WtBackend, from: string, into: string, p
     let more = listed.cut || files.length > COPY_LIST_MAX;
     files = files.slice(0, COPY_LIST_MAX);
     if (!fromStandard && files.length) {
-      // the ones the standard rules ignore too (literal pathspecs: git()'s own)
-      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...files], opts);
-      if (r.code !== 0) return failed("list_failed");
-      const ok = new Set(zList(r).list);
+      // the ones the standard rules ignore too (literal pathspecs: git()'s own; SR3 O4: in pieces, never past ARG_MAX)
+      const ok = new Set<string>();
+      for (const chunk of argChunks(files)) {
+        const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...chunk], opts);
+        if (r.code !== 0) return failed("list_failed");
+        for (const p of zList(r).list) ok.add(p);
+      }
       files = files.filter((p) => ok.has(p));
     }
     if (!files.length) return { copied: { count: 0, skipped: 0, ...(more ? { more: true as const } : {}) }, copiedFiles: [] };
     if (!runner.fs) return failed("not_supported");
+    // (Stage 10.3s, SR3 F1) ignored in the new worktree too: its .gitignore files are the base's, which may not ignore
+    // a file the source ignores (.env) — a copy git does not ignore there would be a new file an `add -A` commits
+    const kept = await ignoredIn(runner, into, files);
+    if (!kept) return failed("list_failed");
+    const notIgnored = files.length - kept.length;
+    files = kept;
+    if (!files.length) return { copied: { count: 0, skipped: notIgnored, ...(more ? { more: true as const } : {}) }, copiedFiles: [] };
     const a: any = await runner.fs.call("copyInto", [{ from, into, files, max: MAX_COPIED_BYTES, maxFiles: COPY_LIST_MAX - 1 }]);
     if (a?.ok !== true) return failed(a?.error?.code === "not_supported" ? "not_supported" : "copy_failed");
     const v = a.value as { copied: CopiedFile[]; skipped: unknown[]; more: boolean };
     more ||= !!v.more;
     const copiedFiles = (Array.isArray(v.copied) ? v.copied : []).filter((x) => typeof x?.path === "string" && Number.isFinite(x.size) && Number.isFinite(x.mtimeMs)).map((x) => ({ path: x.path, size: x.size, mtimeMs: x.mtimeMs }));
-    return { copied: { count: copiedFiles.length, skipped: Array.isArray(v.skipped) ? v.skipped.length : 0, ...(more ? { more: true as const } : {}) }, copiedFiles };
+    return { copied: { count: copiedFiles.length, skipped: notIgnored + (Array.isArray(v.skipped) ? v.skipped.length : 0), ...(more ? { more: true as const } : {}) }, copiedFiles };
   } catch { return failed("copy_failed"); }
+}
+
+/** (Stage 10.3s, SR3 S1) A .worktreeinclude's patterns (src/git-safe.ts includeLines): a regular file of at most 64 KB, else undefined. */
+async function includeOf(runner: WtBackend, at: string): Promise<string[] | undefined> {
+  if (!runner.fs || await runner.pathKind(at) !== "file") return undefined;
+  const info: any = await runner.fs.call("fileInfo", [at]).catch(() => undefined);
+  if (info?.ok !== true || info.value?.kind !== "file" || !(Number(info.value.size) <= WORKTREE_INCLUDE.bytes)) return undefined;
+  const r: any = await runner.fs.call("readTextFile", [at]).catch(() => undefined);
+  return r?.ok === true && typeof r.value === "string" && Buffer.byteLength(r.value) <= WORKTREE_INCLUDE.bytes ? includeLines(r.value) : undefined;
+}
+
+/**
+ * (Stage 10.3s, SR3 F1) Of `files` (paths relative to the new worktree `into`), the ones git ignores there by the
+ * standard rules (the base's .gitignore files, info/exclude, core.excludesFile): `check-ignore --stdin -z`, which looks
+ * at paths whether or not they are there yet. A path under a parent that is not a real folder there (a tracked link:
+ * git would refuse the whole list) or one git would read as pathspec magic (":...") is left out, as one not ignored is.
+ * undefined: git could not tell (nothing is copied).
+ */
+async function ignoredIn(runner: WtBackend, into: string, files: readonly string[]): Promise<string[] | undefined> {
+  const P = runner.path ?? POSIX_PATHS;
+  const parents = new Set<string>();
+  for (const f of files) for (const d of parentsOf(f)) parents.add(d);
+  const kinds = new Map<string, string>();
+  await Promise.all([...parents].map(async (d) => { kinds.set(d, await runner.pathKind(P.join(into, d)).catch(() => "other")); }));
+  const asked = files.filter((f) => !f.startsWith(":") && [...parentsOf(f)].every((d) => kinds.get(d) === "dir" || kinds.get(d) === "missing"));
+  if (!asked.length) return [];
+  const r = await git(runner, into, ["check-ignore", "--stdin", "-z"], { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES, env: { GIT_LITERAL_PATHSPECS: "0" }, stdin: `${asked.join("\0")}\0` });
+  if ((r.code !== 0 && r.code !== 1) || r.timedOut || r.truncated) return undefined;
+  const ok = new Set(zList(r).list);
+  return asked.filter((f) => ok.has(f));
+}
+function* parentsOf(f: string): Generator<string> {
+  for (let i = f.indexOf("/"); i > 0; i = f.indexOf("/", i + 1)) yield f.slice(0, i);
 }
 
 /**

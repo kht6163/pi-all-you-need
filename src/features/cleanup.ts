@@ -80,7 +80,7 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
       if (!conv || !wt || wt.shared) continue;
       jobs.push(async () => {
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-        return worktreeLoss(backends.get(p), wt.path, { copied: wt.copied });
+        return worktreeLoss(backends.get(p), wt.path, { copied: wt.copied, source: wt.source });
       });
     }
     return lossesWithin(jobs, { budgetMs: LOOK_BUDGET_MS, parallel: LOOK_PARALLEL });

@@ -129,7 +129,7 @@ export function registerWorktreeRoutes({ sessionRoute, json, log, agent, codedEr
         const wt = await sessionWorktree(agent, conv);
         if (!wt || wt.shared) throw new WorktreeError(404, "no_worktree", "this session has no worktree");
         const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
-        return json(200, { branch: maskAll(wt.branch), loss: await worktreeLoss(backends.get(p), wt.path, { copied: wt.copied }) });
+        return json(200, { branch: maskAll(wt.branch), loss: await worktreeLoss(backends.get(p), wt.path, { copied: wt.copied, source: wt.source }) });
       } catch (e) {
         if (e instanceof SessionGone) return gone();
         return codedError(e);

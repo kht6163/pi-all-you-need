@@ -71,7 +71,7 @@ export function statusEntries(out: string): number {
  * What removing the worktree at `path` (a session's own, inside its project) would lose, looked at through `b`, the
  * project's backend: two git commands at once in the worktree, each at most `timeoutMs`.
  */
-export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pathKind"> & Partial<Pick<ProjectBackend, "fs">>, path: string, o: { timeoutMs?: number; copied?: readonly { path: string; size: number; mtimeMs: number }[] } = {}): Promise<WorktreeLoss> {
+export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pathKind"> & Partial<Pick<ProjectBackend, "fs">>, path: string, o: { timeoutMs?: number; copied?: readonly { path: string; size: number; mtimeMs: number }[]; source?: string } = {}): Promise<WorktreeLoss> {
   const timeoutMs = o.timeoutMs ?? LOSS_TIMEOUT_MS;
   let kind;
   try { kind = await b.pathKind(path, { follow: true }); } catch { return { changes: null, env: null }; }
@@ -93,14 +93,17 @@ export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pat
     if (listed.length <= ENV_LIST_MAX) {
       let found = listed.filter((p) => isEnvFile(p.slice(p.lastIndexOf("/") + 1)));
       // (Stage 10.3b, D486) a copy the make put there (meta.worktree.copied) whose size and time are as it left them is
-      // the root's file still: not lost (the backend's look; one it cannot make counts the file)
+      // the root's file still: not lost (the backend's look; one it cannot make counts the file). (Stage 10.3s, SR3 O9)
+      // only while the source's file is there as it was too: one removed or changed there since leaves the copy the
+      // only one (the copy kept the source's time: within a millisecond, the float a utimes takes)
       const copies = new Map((o.copied ?? []).map((x) => [x.path, x]));
-      if (copies.size && b.fs) {
+      if (copies.size && b.fs && o.source) {
+        const as = (r: any, was: { size: number; mtimeMs: number }) => r?.ok === true && r.value?.kind === "file" && r.value.size === was.size && Math.abs(Number(r.value.mtimeMs) - was.mtimeMs) < 1;
         const same = await Promise.all(found.map(async (p) => {
           const was = copies.get(p);
           if (!was) return false;
-          const r: any = await b.fs!.call("fileInfo", [`${path}/${p}`]).catch(() => undefined);
-          return r?.ok === true && r.value?.kind === "file" && r.value.size === was.size && r.value.mtimeMs === was.mtimeMs;
+          const [here, there]: any[] = await Promise.all([b.fs!.call("fileInfo", [`${path}/${p}`]).catch(() => undefined), b.fs!.call("fileInfo", [`${o.source}/${p}`]).catch(() => undefined)]);
+          return here?.ok === true && here.value?.kind === "file" && here.value.size === was.size && here.value.mtimeMs === was.mtimeMs && as(there, was);
         }));
         found = found.filter((_, i) => !same[i]);
       }
