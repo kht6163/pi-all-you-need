@@ -37,7 +37,7 @@ ok()   { echo "PASS  $*"; PASS=$((PASS+1)); }
 bad()  { echo "FAIL  $*"; FAIL=$((FAIL+1)); }
 check(){ local name=$1; shift; if "$@" >/dev/null; then ok "$name"; else bad "$name"; fi; }
 piayn(){ "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" "$@" --home "$QH"; }
-rtpid(){ cut -d' ' -f1 "$QH/data/piayn.lock" 2>/dev/null; }
+rtpid(){ awk 'NR==1{print ($1=="v2" ? $2 : $1)}' "$QH/data/piayn.lock" 2>/dev/null; }  # (Stage 10.5a) v2 <pid> <ISO>
 urlhost(){ case $1 in *:*) echo "[$1]";; *) echo "$1";; esac; }
 start(){ # $1 host, then extra serve args; stub model unless REAL=1; --auth $MODE always
   local h=$1; shift

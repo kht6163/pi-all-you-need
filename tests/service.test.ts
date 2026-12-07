@@ -7,12 +7,12 @@
 // home lock (server-lock), and this file's own 127.0.0.1 listener answers its address. Run:
 //   bun test tests/service.test.ts
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
-import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_LOOK_MS, SERVICE_VALUE_OPTIONS, serviceLookMs, unitServe, unitText, unitWords } from "../src/service.ts";
-import { acquireLock, lockHolder } from "../src/lock.ts";
+import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_LOOK_MS, SERVICE_VALUE_OPTIONS, serviceCommand, serviceLookMs, unitServe, unitText, unitWords } from "../src/service.ts";
+import { acquireLock, LOCK_WAIT_MS, lockDbOf, LockHeld, lockHolder } from "../src/lock.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { piaynCli } from "./helpers/server.ts";
@@ -69,14 +69,12 @@ async function run(w: World, args: string[], env: Record<string, string> = {}, c
 /**
  * (Stage 9.1d) What a failed install or uninstall test had, on stderr: "install, to the end" failed once (wave 7.8, 765 ms,
  * no message kept) and not in the 38 tries of wave 7.9 nor the ones of 9.1d. Each run (its options, code, time, output's end), the fake systemd's
- * calls, the unit's state and the pretend server (its pid, the lock file, /proc/locks' lines of the lock's inode).
+ * calls, the unit's state and the pretend server (its pid, the lock file, lockHolder's answer).
  * (Stage 9.2c: the cause was lockHolder's /proc/locks read, a page per read(), skipping the server's line — the "same"
  * install then had no MainPID look; see the lockHolder test above.)
  */
 function dump(w: World): string {
   const lock = join(w.serverHome, "data", "piayn.lock");
-  let ino = "";
-  try { ino = String(statSync(lock).ino); } catch {}
   const read = (f: string) => { try { return readFileSync(f, "utf8").trim(); } catch (e: any) { return `<${e?.code ?? "unreadable"}>`; } };
   const end = (s: string) => (s.length > 1500 ? `…${s.slice(-1500)}` : s);
   return [
@@ -85,7 +83,7 @@ function dump(w: World): string {
     `systemctl calls: ${JSON.stringify(w.sd.verbs())}`,
     `trapped: ${JSON.stringify(w.sd.trapped())}`,
     `unit: ${JSON.stringify(w.sd.unit("piayn.service"))}, mainpid ${read(join(w.dir, "systemd", "units", "piayn.service.mainpid"))}`,
-    `lock ${lock}: ${read(lock)} (inode ${ino || "none"}); /proc/locks: ${ino ? JSON.stringify(read("/proc/locks").split("\n").filter((l) => l.endsWith(`:${ino} 0 EOF`))) : "-"}`,
+    `lock ${lock}: ${read(lock)}; lockHolder: ${JSON.stringify(lockHolder(lock) ?? null)}`,
   ].join("\n");
 }
 /** The world of the test running now, while it runs: dumped when the test ends without clearing it (it failed). */
@@ -115,126 +113,99 @@ test("(Stage 7.8d, D409) the wait's look interval: PIAYN_SERVICE_LOOK_MS only un
   expect(SERVICE_ENV as readonly string[]).not.toContain("PIAYN_SERVICE_LOOK_MS"); // (never copied into the unit)
 });
 
-describe("lockHolder (Stage 6.7h): who holds a home's lock, from /proc/locks, never trying the lock", () => {
-  test("free, held by this process, gone; a file it may not even open (it is never locked: a try of the lock could make a starting server exit 3)", () => {
+test("(Stage 10.5a, D510) another OS than Linux (macOS): piayn service says so and exits 2; nothing is written or run", async () => {
+  const w = world();
+  for (const sub of ["install", "print", "status", "uninstall"]) {
+    let out = "", err = "";
+    const code = await serviceCommand([sub, ...SERVE], { exec: BUN, repo: ROOT, env: { PATH: w.path, HOME: w.home, ...w.sd.env }, cwd: w.home, out: (t) => { out += t; }, err: (t) => { err += t; }, platform: "darwin" });
+    expect([sub, code, out, err]).toEqual([sub, 2, "", "piayn: piayn service runs piayn as a systemd user service, which darwin does not have; nothing was written. Run `piayn serve ...` instead (in tmux or a terminal); a launchd service for macOS is planned.\n"]);
+  }
+  expect([existsSync(w.unit), untouched(w)]).toEqual([false, true]);
+});
+
+describe("lockHolder (Stage 6.7h; 10.5a, D511): who holds a home's lock — one try with no wait, given back at once", () => {
+  /** The pretend server's hold (tests/fixtures/hold-lock.ts) of `f`'s lock for `ms`, once it says it holds it. */
+  async function holder(f: string, ms = 30_000) {
+    const p = Bun.spawn([BUN, "--no-env-file", join(ROOT, "tests", "fixtures", "hold-lock.ts"), f, String(ms)], { stdout: "pipe", stderr: "inherit" });
+    let said = "";
+    for (const reader = p.stdout.getReader(); !said.includes("\n");) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      said += new TextDecoder().decode(value);
+    }
+    expect(said).toBe("held\n");
+    return p;
+  }
+
+  test("free, held by this process, given back; a look takes nothing from the holder; a database it may not open: the file's live PID", () => {
     const dir = join(tmp, "locks");
     mkdirSync(dir);
-    const f = join(dir, "piayn.lock");
+    const f = join(dir, "piayn.lock"), db = lockDbOf(f);
+    expect(db).toBe(join(dir, "lock", "home.db"));
     expect(lockHolder(f)).toBeUndefined(); // (not there)
     writeFileSync(f, "");
-    expect(lockHolder(f)).toBeUndefined(); // (free)
+    expect(lockHolder(f)).toBeUndefined(); // (never taken: no database)
     const held = acquireLock(f);
     try {
+      expect(readFileSync(f, "utf8")).toMatch(new RegExp(`^v2 ${process.pid} \\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z\\n$`));
+      expect(statSync(db).mode & 0o777).toBe(0o600);
+      expect(statSync(join(dir, "lock")).mode & 0o777).toBe(0o700);
       expect(lockHolder(f)).toEqual({ pid: process.pid });
-      chmodSync(f, 0o000);
+      // (the look's own connection, closed, did not drop this process' lock: SQLite keeps the descriptor)
       expect(lockHolder(f)).toEqual({ pid: process.pid });
-      // another file of the same name elsewhere, not held
+      expect(() => acquireLock(f, { waitMs: 0 })).toThrow(LockHeld);
+      chmodSync(db, 0o000);
+      expect(lockHolder(f)).toEqual({ pid: process.pid });
+      chmodSync(db, 0o600);
+      // another lock file beside it, never taken
       writeFileSync(join(dir, "other.lock"), "");
       expect(lockHolder(join(dir, "other.lock"))).toBeUndefined();
-    } finally { chmodSync(f, 0o600); held.release(); }
+    } finally { chmodSync(db, 0o600); held.release(); }
+    expect([lockHolder(f), readFileSync(f, "utf8")]).toEqual([undefined, ""]);
+    expect(readdirSync(join(dir, "lock"))).toEqual(["home.db"]); // (nothing else was written: no journal left)
+  });
+
+  test("another process' lock: held with its PID until it dies (kill -9 too); a start while a look or a short hold has it waits, not exit 3", async () => {
+    const dir = join(tmp, "other");
+    mkdirSync(dir);
+    const f = join(dir, "piayn.lock");
+    const p = await holder(f);
+    try {
+      expect(lockHolder(f)).toEqual({ pid: p.pid });
+      expect(() => acquireLock(f, { waitMs: 0 })).toThrow(`storage is in use by another piayn process (pid ${p.pid}); refusing to start`);
+    } finally { p.kill("SIGKILL"); await p.exited; }
     expect(lockHolder(f)).toBeUndefined();
-    // /proc/locks' lines: a holder's FLOCK line of the file's inode; a waiter's ("->") and another inode's are not
-    const ino = statSync(f).ino;
-    // (the device decides too: tests below, Stage 9.3b)
-    expect(lockHolder(f, `1: -> FLOCK  ADVISORY  WRITE 1 00:2a:${ino} 0 EOF\n2: FLOCK  ADVISORY  WRITE 1 00:2a:${ino + 1} 0 EOF\n3: POSIX  ADVISORY  WRITE 1 00:2a:${ino} 0 EOF\n`)).toBeUndefined();
+    // a holder that lets go within LOCK_WAIT_MS (a look of lockHolder: microseconds): the start waits for it
+    const q = await holder(f, 150);
+    const t0 = Date.now();
+    const l = acquireLock(f);
+    try {
+      expect(l.tookOverStale).toBe(true); // (the hold's line was there; a released lock leaves an empty file)
+      expect(Date.now() - t0).toBeLessThan(LOCK_WAIT_MS);
+    } finally { l.release(); await q.exited; }
   });
 
-  // (Stage 9.2c) /proc/locks comes a page per read(), the next going on by position: a lock dropped in between skips a
-  // line, and "install, to the end" once saw the unit's server's home free (the same install without its MainPID look)
-  test("a held lock whose /proc/locks line a read skipped is still found, from the fdinfo of who has the file open; a child's inherited fd names the parent that took it", async () => {
-    const dir = join(tmp, "skipped");
-    mkdirSync(dir);
+  test("an older piayn's lock file ('<pid> <ticks>', a flock this version cannot see): held while that PID runs piayn; another program's or a dead PID's is not", async () => {
+    const dir = join(tmp, "older");
+    mkdirSync(join(dir, "bin"), { recursive: true });
     const f = join(dir, "piayn.lock");
-    writeFileSync(f, "");
-    const ino = statSync(f).ino;
-    const without = () => readFileSync("/proc/locks", "utf8").split("\n").filter((l) => !l.includes(`:${ino} `)).join("\n");
-    const held = acquireLock(f);
+    const fake = join(dir, "bin", "piayn.ts");
+    writeFileSync(fake, "await Bun.sleep(30_000);\n");
+    const old = Bun.spawn([BUN, "--no-env-file", fake, "serve"], { stdout: "ignore", stderr: "ignore" });
+    const other = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
     try {
-      expect([lockHolder(f, ""), lockHolder(f, without())]).toEqual([{ pid: process.pid }, { pid: process.pid }]);
-    } finally { held.release(); }
-    expect(lockHolder(f, "")).toBeUndefined();
-    // flock(1) takes it and its child (as the fake systemctl's pretend server) has the fd too; (setsid: not a group
-    // leader, so no fork: p.pid is flock's and its session's, which the end kills whole)
-    const p = Bun.spawn(["setsid", "flock", "-n", f, "sleep", "30"], { stdout: "ignore", stderr: "ignore" });
-    try {
-      for (let i = 0; i < 300 && !lockHolder(f); i++) await Bun.sleep(10);
-      expect([lockHolder(f), lockHolder(f, ""), lockHolder(f, without())]).toEqual([{ pid: p.pid }, { pid: p.pid }, { pid: p.pid }]);
-    } finally {
-      try { process.kill(-p.pid, "SIGKILL"); } catch {}
-      await p.exited;
-    }
-    for (let i = 0; i < 300 && lockHolder(f, ""); i++) await Bun.sleep(10); // (the child's end)
-    expect(lockHolder(f, "")).toBeUndefined();
-  });
-
-  /** The device of f as /proc/locks writes it ("00:25": the superblock's, not stat's on btrfs or overlayfs), from the lock
-   *  line of this process's own fd on it while acquireLock holds it (an fdinfo: one read). */
-  function lockDev(f: string): string {
-    const held = acquireLock(f), real = realpathSync(f);
-    try {
-      for (const fd of readdirSync("/proc/self/fd")) {
-        try { if (readlinkSync(`/proc/self/fd/${fd}`) !== real) continue; } catch { continue; }
-        const m = /^lock:\s+\d+:\s+FLOCK\s+\S+\s+\S+\s+\d+\s+([0-9a-f]+:[0-9a-f]+):\d+\s/m.exec(readFileSync(`/proc/self/fdinfo/${fd}`, "utf8"));
-        if (m) return m[1]!;
-      }
-      throw new Error(`no lock line for ${f}`);
-    } finally { held.release(); }
-  }
-  const flockLine = (pid: number, dev: string, ino: number) => `1: FLOCK  ADVISORY  WRITE ${pid} ${dev}:${ino} 0 EOF\n`;
-
-  // (Stage 9.3b) /proc/locks' line has the device the kernel keeps (the superblock's), which is not stat's on btrfs or
-  // overlayfs: 6.7h matched the inode number only, with "that pid has the file open" — true too when its fds cannot be
-  // read (another user's, root's), and when it has the file open but its lock is on another file of that number
-  test("a line of the file's inode number on another device is not the file's: not of a process whose files cannot be read, nor of one that has the file open", () => {
-    const dir = join(tmp, "devices");
-    mkdirSync(dir);
-    const f = join(dir, "piayn.lock");
-    writeFileSync(f, "");
-    const dev = lockDev(f), ino = statSync(f).ino, other = dev === "fe:fe" ? "fd:fd" : "fe:fe";
-    const fd = openSync(f, "r"); // (this process has the file open, holding nothing)
-    try {
-      // pid 1: its open files cannot be read
-      expect([lockHolder(f, flockLine(1, other, ino)), lockHolder(f, flockLine(process.pid, other, ino))]).toEqual([undefined, undefined]);
-      expect([lockHolder(f, flockLine(1, dev, ino)), lockHolder(f, flockLine(process.pid, dev, ino))]).toEqual([{ pid: 1 }, { pid: process.pid }]);
-    } finally { closeSync(fd); }
-  });
-
-  // (Stage 9.3b) 9.2c's fdinfo look cannot read a process whose files are not ours to read (another user's, root's, or one
-  // that is not dumpable — as here): when its /proc/locks line is skipped too, the server's OFD lock (acquireLock) still
-  // says the file is held, by a pid not known (0)
-  test("a lock held by a process whose open files cannot be read, its /proc/locks line skipped: held, its pid not known", async () => {
-    const dir = join(tmp, "unreadable");
-    mkdirSync(dir);
-    const f = join(dir, "piayn.lock");
-    writeFileSync(f, "");
-    const dev = lockDev(join(dir, "same-device.lock")), ino = statSync(f).ino;
-    const script = join(dir, "hold.ts");
-    writeFileSync(script, [
-      `import { dlopen, FFIType } from "bun:ffi";`,
-      `import { acquireLock } from ${JSON.stringify(join(ROOT, "src", "lock.ts"))};`,
-      `acquireLock(process.argv[2]!);`,
-      `const prctl = dlopen("libc.so.6", { prctl: { args: [FFIType.i32, FFIType.u64, FFIType.u64, FFIType.u64, FFIType.u64], returns: FFIType.i32 } }).symbols.prctl;`,
-      `console.log(prctl(4, 0n, 0n, 0n, 0n) === 0 ? "held" : "no prctl"); // (PR_SET_DUMPABLE 0)`,
-      `await Bun.sleep(60_000);`,
-    ].join("\n"));
-    const p = Bun.spawn([BUN, script, f], { stdout: "pipe", stderr: "inherit" });
-    try {
-      let said = "";
-      for (const reader = p.stdout.getReader(); !said.includes("\n");) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        said += new TextDecoder().decode(value);
-      }
-      expect(said).toBe("held\n");
-      expect(() => readdirSync(`/proc/${p.pid}/fd`)).toThrow(); // (its open files cannot be read)
-      const without = readFileSync("/proc/locks", "utf8").split("\n").filter((l) => !l.includes(`:${ino} `)).join("\n");
-      expect([lockHolder(f, ""), lockHolder(f, without)]).toEqual([{ pid: 0 }, { pid: 0 }]);
-      expect(lockHolder(f, flockLine(p.pid, dev, ino))).toEqual({ pid: p.pid }); // (its line, when read, names it)
-    } finally {
-      p.kill("SIGKILL");
-      await p.exited;
-    }
-    expect(lockHolder(f, "")).toBeUndefined();
+      writeFileSync(f, `${old.pid} 123456\n`);
+      expect(lockHolder(f)).toEqual({ pid: old.pid });
+      expect(() => acquireLock(f)).toThrow(`storage is in use by another piayn process (pid ${old.pid}, an older version); refusing to start`);
+      writeFileSync(f, `${other.pid} 123456\n`);
+      expect(lockHolder(f)).toBeUndefined();
+      const l = acquireLock(f);
+      expect(l.tookOverStale).toBe(true);
+      l.release();
+    } finally { old.kill("SIGKILL"); other.kill("SIGKILL"); await Promise.all([old.exited, other.exited]); }
+    writeFileSync(f, `${old.pid} 123456\n`);
+    expect(lockHolder(f)).toBeUndefined();
+    acquireLock(f).release();
   });
 });
 

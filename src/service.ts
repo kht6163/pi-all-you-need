@@ -22,6 +22,7 @@ import { get as httpGet } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
 import { bindRefusal } from "./bind.ts";
 import { lockHolder } from "./lock.ts";
+import { hostOs } from "./platform/index.ts";
 import { parentPid } from "./platform/proc.ts";
 import { absolutePathEntries } from "./search-path.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "./serve-settings.ts";
@@ -406,6 +407,8 @@ export type ServiceIo = {
   cwd: string;
   out: (text: string) => void;
   err: (text: string) => void;
+  /** (Stage 10.5a) process.platform (tests: another OS) */
+  platform?: string;
 };
 
 const lstatMaybe = (f: string) => { try { return lstatSync(f); } catch { return undefined; } };
@@ -432,6 +435,13 @@ export function serviceLookMs(env: Record<string, string | undefined>): number {
 /** `piayn service ...`: the exit code (0 done, 1 refused or failed, 2 usage). */
 export async function serviceCommand(args: readonly string[], io: ServiceIo): Promise<number> {
   const say = (t: string) => io.out(`${t}\n`), complain = (t: string) => io.err(`piayn: ${t}\n`);
+  // (Stage 10.5a, D510) a systemd user service is Linux's: elsewhere (macOS: a launchd agent, a later stage) nothing
+  // is written or run
+  const os = io.platform ?? process.platform;
+  if (hostOs(os) !== "linux") {
+    complain(`piayn service runs piayn as a systemd user service, which ${os} does not have; nothing was written. Run \`piayn serve ...\` instead (in tmux or a terminal); a launchd service for macOS is planned.`);
+    return 2;
+  }
   let p: ServiceArgs;
   let text = "";
   let dir: string;

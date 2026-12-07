@@ -3,7 +3,7 @@
 // its mode); piayn's own state dirs (data/, data/run/..., logs/, homes/) are always 700 (see ensureDirs).
 //   $PIAYN_HOME/models.json   model config (Pi's models.json schema; apiKey is a "$ENV_VAR" reference or, when written
 //                             by the web UI's provider page, "@piayn/stored-key") [PIAYN_MODELS_JSON overrides the path]
-//   $PIAYN_HOME/data/         piayn.sqlite (+wal/shm), auth.json, sessions.json, piayn.lock, run/ (projects' shells, pidfiles),
+//   $PIAYN_HOME/data/         piayn.sqlite (+wal/shm), auth.json, sessions.json, piayn.lock + lock/ (the home lock, src/lock.ts), run/ (projects' shells, pidfiles),
 //                             provider-key (600: the CLIProxyAPI key + the address it belongs to), provider.json (600),
 //                             credentials.json (600: built-in provider keys and sign-ins, Pi auth.json format; NOT the
 //                             login token, which stays in auth.json), device-id (600: random UUID for ChatGPT sign-in),

@@ -113,7 +113,7 @@ describe("PIAYN_HOME", () => {
 });
 
 
-describe("single-instance lock (flock)", () => {
+describe("single-instance lock (Stage 10.5a, D511: bun:sqlite BEGIN EXCLUSIVE on data/lock/<name>.db)", () => {
   const lockPath = join(tmp, "test.lock");
   const holderScript = join(tmp, "lock-holder.ts");
   writeFileSync(holderScript, `import { acquireLock } from ${JSON.stringify(join(ROOT, "src", "lock.ts"))}; acquireLock(process.argv[2]); console.log("held"); await Bun.sleep(60000);`);
@@ -125,24 +125,38 @@ describe("single-instance lock (flock)", () => {
   };
   test("live owner in another process => refused (LockHeld)", async () => {
     const p = await holder();
-    expect(() => acquireLock(lockPath)).toThrow(LockHeld);
+    expect(() => acquireLock(lockPath, { waitMs: 0 })).toThrow(`storage is in use by another piayn process (pid ${p.pid}); refusing to start`);
+    expect(() => acquireLock(lockPath, { waitMs: 0 })).toThrow(LockHeld);
     p.kill(9);
     await p.exited;
   });
-  test("stale lock after kill -9 never blocks a restart (kernel drops the flock)", async () => {
+  test("stale lock after kill -9 never blocks a restart (the kernel drops SQLite's lock)", async () => {
     const p = await holder();
     p.kill(9);
     await p.exited;
-    expect(readFileSync(lockPath, "utf8").trim()).not.toBe(""); // the dead owner's file is still there
+    expect(readFileSync(lockPath, "utf8")).toStartWith(`v2 ${p.pid} `); // the dead owner's file is still there
     const l = acquireLock(lockPath);
     expect(l.tookOverStale).toBe(true);
+    expect(readFileSync(lockPath, "utf8")).toStartWith(`v2 ${process.pid} `);
     l.release();
+    expect(readFileSync(lockPath, "utf8")).toBe("");
   });
-  test("a lock file naming a live, unrelated pid (e.g. a recycled PID) does not block", () => {
-    writeFileSync(lockPath, `${process.ppid} 1\n`);
-    const l = acquireLock(lockPath);
-    expect(() => acquireLock(lockPath)).toThrow(LockHeld); // second open file description, same process: refused too
-    l.release();
+  test("a lock file naming a live, unrelated pid (e.g. a recycled PID) does not block; this process again is refused", () => {
+    const sleeper = Bun.spawn(["sleep", "30"], { stdout: "ignore", stderr: "ignore" });
+    try {
+      for (const text of [`v2 ${sleeper.pid} 2026-12-07T00:00:00.000Z\n`, `${sleeper.pid} 1\n`]) {
+        writeFileSync(lockPath, text);
+        const l = acquireLock(lockPath);
+        expect(() => acquireLock(lockPath, { waitMs: 0 })).toThrow(LockHeld); // a second connection, same process: refused too
+        l.release();
+      }
+    } finally { sleeper.kill("SIGKILL"); }
+  });
+  test("the lock is src/lock.ts's alone: no FFI, /proc or libc there; no other source names its database folder", () => {
+    const src = readFileSync(join(ROOT, "src", "lock.ts"), "utf8");
+    for (const bad of ["bun:ffi", "\"/proc", "`/proc", "libc.so", "flock("]) expect(`${bad}: ${src.includes(bad)}`).toBe(`${bad}: false`);
+    const others = Bun.spawnSync(["git", "grep", "-l", "-E", "home\\.db|lockDbOf|data/lock/", "--", "src", "bin"], { cwd: ROOT }).stdout.toString().trim().split("\n").filter(Boolean);
+    expect(others).toEqual(["src/lock.ts"]);
   });
 });
 

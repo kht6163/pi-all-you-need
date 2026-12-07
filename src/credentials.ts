@@ -78,7 +78,7 @@ export function registerCredentialSecrets(providerId: string, c: Credential | un
 type Log = (...a: unknown[]) => void;
 
 /**
- * File-backed CredentialStore. One writer per PIAYN_HOME (piayn holds the data/piayn.lock flock), so there is no
+ * File-backed CredentialStore. One writer per PIAYN_HOME (piayn holds the home lock, src/lock.ts), so there is no
  * cross-process lock. Every write rewrites the whole file, so modify/delete share ONE promise chain (per-provider chains
  * would lose each other's writes). Abort semantics match pi-ai's InMemoryCredentialStore.
  */

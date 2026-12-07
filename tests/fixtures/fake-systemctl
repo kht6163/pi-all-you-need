@@ -17,9 +17,11 @@
 #   start-state             what a start leaves a unit in (default active): failed or auto-restart play a server that
 #                           exits at once (systemctl's start itself succeeds, as for Type=simple)
 #   server-lock             a lock file: an active start runs a pretend supervisor (flock, the unit's MainPID, in a
-#                           session of its own) whose child, the pretend server, holds the lock as piayn's does (its
-#                           pid in the file); stop, restart and disable --now end both (they end by themselves after
-#                           30 s; tests/helpers/systemctl.ts end() ends them too)
+#                           session of its own) whose child, the pretend server, holds the lock as piayn's does
+#                           (Stage 10.5a: tests/fixtures/hold-lock.ts, src/lock.ts acquireLock, its pid in the file;
+#                           the flock only orders a start after the last one's end); stop, restart and disable --now
+#                           end both (they end by themselves after 30 s; tests/helpers/systemctl.ts end() ends them too)
+#   bun                     the bun that runs the pretend server (fakeSystemd writes it)
 #   fail/<verb>             that verb fails: the file's text on stderr, exit fail/<verb>.code (default 1)
 #   sleep                   seconds every call sleeps first (a limit's test)
 #   journal                 what journalctl prints (its last -n lines)
@@ -80,8 +82,8 @@ start() {
   [ -s "$U.active" ] || echo active > "$U.active"
   if [ "$(state)" = active ] && [ -f "$S/server-lock" ]; then
     # (setsid: not a group leader here, so no fork: its pid is the session's, flock's, the MainPID; flock forks the
-    # server, which holds the lock it inherited and writes its pid as piayn's lock file has it)
-    nohup setsid flock -n "$(cat "$S/server-lock")" sh -c 'printf "%s 0\n" "$$" > "$1"; exec sleep 30' sh "$(cat "$S/server-lock")" >/dev/null 2>&1 &
+    # server, which takes piayn's lock and writes its pid as piayn's lock file has it)
+    nohup setsid flock -n "$(cat "$S/server-lock")" "$(cat "$S/bun" 2>/dev/null || echo /usr/local/bin/bun)" --no-env-file "$(dirname "$0")/hold-lock.ts" "$(cat "$S/server-lock")" >/dev/null 2>&1 &
     echo $! > "$U.mainpid"
   fi
 }

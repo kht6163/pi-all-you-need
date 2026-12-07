@@ -43,6 +43,7 @@ export function fakeSystemd(dir: string, unitDir: string): FakeSystemd {
   mkdirSync(join(dir, "bin"), { recursive: true });
   mkdirSync(join(dir, "trap"), { recursive: true });
   writeFileSync(join(dir, "unitdir"), `${unitDir}\n`);
+  writeFileSync(join(dir, "bun"), process.execPath); // (Stage 10.5a) the pretend server's (server-lock)
   for (const p of [SYSTEMCTL, JOURNALCTL]) writeFileSync(join(dir, "bin", p), `#!/bin/sh\nFAKE_SYSTEMD=${shellWord(dir)} exec ${shellWord(FAKE_SYSTEMCTL)} ${p} "$@"\n`, { mode: 0o755 });
   const trapLog = join(dir, "trapped");
   for (const p of [SYSTEMCTL, JOURNALCTL, "loginctl", "systemd-run"]) writeFileSync(join(dir, "trap", p), `#!/bin/sh\nprintf '%s\\n' "${p} $*" >> ${shellWord(trapLog)}\nexit 1\n`, { mode: 0o755 });
