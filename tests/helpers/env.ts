@@ -82,7 +82,13 @@ export function tmpHome(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   left.add(dir);
   made.push(dir);
-  afterAll(() => { rmSync(dir, { recursive: true, force: true }); left.delete(dir); });
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+    // (Stage 10.3y) bun's rmSync({recursive, force}) returns without an error but leaves the rest of the tree when an
+    // entry goes under it (another process removed it): say so here, not later as "written again" by the preload
+    if (existsSync(dir)) throw new Error(`${dir} is still there after its removal: an entry of it changed during the removal (a process of this file still running at its teardown?)`);
+    left.delete(dir);
+  });
   return dir;
 }
 

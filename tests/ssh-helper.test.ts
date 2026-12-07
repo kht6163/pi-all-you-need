@@ -16,7 +16,7 @@
 //   malformed frames, wrong ids / extra lines / bytes or paths where they do not belong in fs mode) is cut off.
 // Run: bun test tests/ssh-helper.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PoolOptions } from "../src/fs-pool.ts";
 import { encodeFrame, FrameDecoder, FrameError, FROM_HELPER, SyncStripper, TO_HELPER } from "../src/ssh/frames.ts";
@@ -34,18 +34,21 @@ import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, helperRuntime, sshCallEnv } from "./helpers/ssh.ts";
 
 cleanEnv();
+const chans: LocalChannels[] = [];
+const extra: import("bun").Subprocess[] = [];
+// (Stage 10.3y) Registered before tmpHome's: bun runs a file's afterAll hooks in the order they were registered, and the
+// processes this file started go (their ends awaited) before the folder they run in is removed.
+afterAll(async () => {
+  const procs = [...chans.flatMap((c) => c.procs), ...extra];
+  for (const p of procs) try { p.kill(9); } catch {}
+  for (const pid of pidsOf(`sleep 7[0-9]\\.${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {}
+  await Promise.all(procs.map((p) => p.exited));
+});
 const tmp = tmpHome("piayn-ssh-helper-");
 const BUN = "/usr/local/bin/bun";
 const NODE = Bun.which("node") ?? undefined;
 const RUNTIMES = [BUN, ...(NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE) ? [NODE] : [])];
 const HOSTILE = join(ROOT, "tests", "fixtures", "hostile-helper.ts");
-const chans: LocalChannels[] = [];
-const extra: { kill: (s?: number) => void }[] = [];
-afterAll(() => {
-  for (const c of chans) for (const p of c.procs) try { p.kill(9); } catch {}
-  for (const p of extra) try { p.kill(9); } catch {}
-  for (const pid of pidsOf(`sleep 7[0-9]\\.${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {}
-});
 
 /**
  * (Stage 4.7v) The bound of a test that starts `n` helpers (each run, fs or reap channel is a bun process loading the
@@ -53,6 +56,10 @@ afterAll(() => {
  * bun's 5 s default timed out the watchdog (four helpers and a 0.8 s run; 4.7r: 5003 ms) and the reaper (4.7s).
  */
 const helpers = (n: number) => 5_000 + n * 2_500;
+/** (Stage 10.3y) The processes whose cwd is `dir` or under it (a fake host's commands and helpers run in its remote home). */
+const runningIn = (dir: string) => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => {
+  try { const c = readlinkSync(`/proc/${n}/cwd`); return c === dir || c.startsWith(`${dir}/`); } catch { return false; }
+}).map(Number);
 const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-xf", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number);
 const enc = (s: string) => new TextEncoder().encode(s);
 const rejection = async (p: Promise<unknown>): Promise<any> => { try { await p; } catch (e) { return e; } throw new Error("expected a rejection"); };
@@ -627,17 +634,20 @@ describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => 
 // ---- over the fake ssh ----------------------------------------------------------------------------------------------
 
 describe("over a master and its channels (the fake ssh)", () => {
+  const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 10.0.0.9\n", fail: "motd" });
+  const ctl = join(f.dir, "m.sock");
+  const mine: import("bun").Subprocess[] = [];
   test("install, run, fs and the watchdog through mux channels with no config and a dummy destination", async () => {
-    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 10.0.0.9\n", fail: "motd" });
-    const ctl = join(f.dir, "m.sock");
     const fixed = ["-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "SessionType=none", "-o", `ControlPath=${ctl}`, "-M", "-o", "ControlMaster=yes", "-o", "ControlPersist=no"];
     const m = Bun.spawn([f.bin, "-F", f.config, ...fixed, "--", "devbox"], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     extra.push(m);
+    mine.push(m);
     await poll("the master", () => existsSync(`${ctl}.fake`), { ms: 10_000 });
     const open: HelperOpen = async (req) => {
       const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false",
         "-o", "RequestTTY=no", "-o", "EscapeChar=none", "-o", "LogLevel=ERROR", "-T", "--", "piayn", req.command], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       extra.push(p);
+      mine.push(p);
       const sink = p.stdin as import("bun").FileSink;
       const ch: SshChannel = {
         stdout: p.stdout as ReadableStream<Uint8Array>, stderr: p.stderr as ReadableStream<Uint8Array>,
@@ -665,7 +675,22 @@ describe("over a master and its channels (the fake ssh)", () => {
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
     await poll("the watchdog", () => pidsOf(`sleep 78\\.${TAG}`).length === 0, { ms: 5000 });
     expect(f.calls().filter((c) => c.mode === "fallback")).toEqual([]);
+    // the master ends by SIGTERM (its handler removes its ControlPath files), then its clients (255) and the host's commands
     m.kill("SIGTERM");
+    expect(await m.exited).toBe(255);
+    await Promise.all(mine.map((p) => p.exited));
+    await poll("the fake host's commands", () => runningIn(f.dir).length === 0, { ms: 5000 });
   }, helpers(6));
+
+  // (Stage 10.3y) What the test above started has ended when it ends, before the file's teardown removes the folder. A
+  // master ended by SIGTERM removes its ControlPath files in its handler, and bun's rmSync({recursive, force}) stops
+  // without an error at an entry another process removed under it: the folder stayed and the preload's check failed the
+  // file with "temp folders written again" (wave 10.3: once in a full run; 1 in 120 copies of this file, 8 at once beside 4 busy loops).
+  test("(Stage 10.3y) the master, its clients and the fake host's commands have ended when the test ends", () => {
+    expect(mine.length).toBeGreaterThan(3);
+    expect(mine.filter((p) => p.exitCode === null && p.signalCode === null).map((p) => p.pid)).toEqual([]);
+    expect([existsSync(ctl), existsSync(`${ctl}.fake`)]).toEqual([false, false]);
+    expect(runningIn(f.dir)).toEqual([]);
+  });
 });
 
