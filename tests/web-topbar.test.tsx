@@ -192,6 +192,18 @@ describe("Stage 9.9a (D464, F4; mock d1): the top bar made small", () => {
       expect($("status-time").hidden).toBe(true);
       act(() => { bar.status("status.working", true); stores().session.setState({ liveNow: null } as never); });
       expect($("status-time").hidden).toBe(true);
+      // (Stage 10.2c; mock d1 "● 실행 중 0:42 +74 −25") at work: the open session's changed lines beside the clock (its row's diff), none idle or unchanged
+      const diff = () => document.getElementById("status-diff")?.textContent ?? null;
+      // (read with the clock's tick)
+      act(() => { stores().session.setState({ sid: "9", liveNow: { start: t0 - 42_000 } } as never); stores().list.setState({ sessions: [{ id: "9", title: "x", diff: [74, 25] }] } as never); setClock(() => t0 + 1000); });
+      expect(diff()).toBe("+74 −25");
+      act(() => { stores().list.setState({ sessions: [{ id: "9", title: "x", diff: [0, 0] }] } as never); setClock(() => t0 + 2000); });
+      expect(diff()).toBe(null);
+      act(() => { stores().list.setState({ sessions: [{ id: "9", title: "x", diff: [3, 0] }] } as never); setClock(() => t0 + 3000); });
+      expect(diff()).toBe("+3 −0");
+      act(() => { bar.status("status.idle", false); });
+      expect(diff()).toBe(null);
+      act(() => { stores().session.setState({ sid: null } as never); stores().list.setState({ sessions: [] } as never); });
     } finally { act(() => { setClock(null); }); }
   });
 

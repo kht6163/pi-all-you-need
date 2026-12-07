@@ -24,7 +24,7 @@ import { priorityNeed, priorityStalledText } from "../../lib/priority.ts";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { iconHref } from "../../core/icons.ts";
 import { useNow } from "../../core/tick.ts";
-import { clockText } from "../topbar/Topbar.tsx";
+import { clockText, Diff } from "../topbar/Topbar.tsx";
 import { stepIndex } from "../../lib/core-models.ts";
 import { dayGroup, filterSessions, fullTime, groupByProject, mergeSessionLists, normalizeTitle, projectColor, projectEmptyState, projectLabel, projectPlace, projectReasonText, rawTitle, relTime, rowMark, sessionListFull, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
 
@@ -97,9 +97,8 @@ function RowClock({ at }: { at: number }): ReactNode {
 /** The second line: the clock, the word and what, the changed lines (+ green, − red), " · " between. */
 function Line({ line }: { line: string }): ReactNode {
   const [c, w, what, at, d] = JSON.parse(line) as [string, string, string, number?, string?];
-  const [a, r] = d ? d.split(" ") : [];
   const parts = [at ? <RowClock key="c" at={at} /> : null, w || what ? <span key="w">{w ? <><em className={c}>{w}</em>{" "}</> : null}{what}</span> : null,
-    d ? <span key="d" className="s-diff"><span className="a">{a}</span> <span className="d">{r}</span></span> : null].filter(Boolean);
+    d ? <Diff key="d" d={d} /> : null].filter(Boolean);
   return <span className="s2">{parts.map((x, i) => <Fragment key={i}>{i ? " · " : null}{x}</Fragment>)}</span>;
 }
 

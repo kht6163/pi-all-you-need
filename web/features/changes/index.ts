@@ -17,13 +17,14 @@ import { changeLooks, changes, changesSessionClose, changesSessionForget, change
 import { asideTab, subscribeAside } from "../aside/aside.ts";
 import { withHighlight } from "../../core/highlight.ts";
 import { chunk } from "../../core/chunk.ts";
+import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 
 // (Stage 8.9f, D438) the frame's #changes and #changes-btn; the page's calls are ports, window.__piayn's names exposed
 part("changes", ChangesHost);
 // (Stage 9.9b, D465) the tab in #aside; the view follows #aside (another tab, closed, this tab picked)
 // (its chunk once the grammars are here, Stage 9.1h: a diff is drawn highlighted)
-asideTab("changes", () => t("changes.tab"), () => chunk(import("./ChangesPanel.tsx")).then(withHighlight), 20); // (order 20: after the overview's 10, mockup d4)
+asideTab("changes", () => t("changes.tab"), () => chunk(withCss("changes", import("./ChangesPanel.tsx"))).then(withHighlight), 20); // (order 20: after the overview's 10, mockup d4)
 subscribeAside(syncChangesAside);
 part("changes-btn", ChangesButton, { props: (host) => ({ host: host as HTMLButtonElement }) });
 fill({ changes, changesOpen: openChanges });

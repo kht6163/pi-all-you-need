@@ -45,5 +45,5 @@
    640 the project's name and the branch go (the chip its square), below 560 the meter's token words (its ring and %
    stay; the numbers are the overview's). The container is the bar from 900 px up (web/styles/shell.css) */
 .top-more{ flex:none; }
-@container topbar (max-width: 639px){ .proj-chip-name, .wt-pill{ display:none; } }
+@container topbar (max-width: 639px){ .proj-chip-name, .wt-pill, #status-diff{ display:none; } }
 @container topbar (max-width: 559px){ .topbar .meter-tokens{ display:none; } }

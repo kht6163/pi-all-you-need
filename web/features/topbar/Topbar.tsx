@@ -90,7 +90,15 @@ export function clockText(ms: number): string {
 /** The working clock beside the word: the session store's (liveNow, the server's start in local time), each second. */
 function Elapsed({ start }: { start: number }): ReactNode {
   const now = useNow();
-  return <span id="status-time" className="status-time" aria-hidden="true">{clockText(now - start)}</span>;
+  // (Stage 10.2c; mock d1 "● 실행 중 0:42 +74 −25") and the open session's changed lines (its row's, as the sidebar's), read each tick
+  const d = (stores().list.getState().sessions.find((r: any) => r?.id === stores().session.getState().sid) as any)?.diff;
+  return <><span id="status-time" className="status-time" aria-hidden="true">{clockText(now - start)}</span>{d?.[0] + d?.[1] > 0 ? <Diff id="status-diff" d={`+${d[0]} −${d[1]}`} /> : null}</>;
+}
+
+/** Changed lines "+a −r" (+ green, − red): a sidebar row's second line, the top's status at work (`id`). */
+export function Diff({ d, id }: { d: string; id?: string }): ReactNode {
+  const [a, r] = d.split(" ");
+  return <span id={id} className={id ? "s-diff hide-mobile" : "s-diff"}><span className="a">{a}</span> <span className="d">{r}</span></span>;
 }
 
 export function Status(): ReactNode {
