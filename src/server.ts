@@ -1288,10 +1288,8 @@ export async function serve(opts: ServeOptions) {
     agent.closeProgress(); // (Stage 5.2d) no new progress job; one under way is waited for below
     await lsp.close().catch(() => {}); // (Stage 3.9p) every language server asked to shut down, at most 3 s
     await background.close(); // (Stage 3.9v) running background tasks marked lost: the runners' stop below ends them (Stage 9.5i: a kind's with interruptMs get SIGINT first, at most 3 s)
-    await runners.stop().catch(() => {}); // (Stage 10.5l: its reap off the event loop, waited for before the lifeline's bye)
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
-    lifeline.stop(); // (Stage 10.5b) "bye": the runners' stop has reaped (a server killed now is the next start's)
     prices.close();
     limits.gate.close(); // (Stage 3.9u) the refusing gates' timers
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
@@ -1303,6 +1301,12 @@ export async function serve(opts: ServeOptions) {
     await agent.harness.close(context).catch(() => {});
     // after the harness: a script still running is not decided by this (it resumes in the next process)
     await agent.codemode.close().catch(() => {});
+    // (Stage 10.5p) the projects' commands end after the harness has closed: a bash call the close cut off stays pending
+    // and reads "interrupted" at the next start (pi-durable: a close is not a result). Killed before it, the call's exit 137
+    // was its result whenever the harness committed it before the process exited — 7 of 12 times with the server on a
+    // busy core (tests/service-stop.test.ts "the server's own SIGTERM").
+    await runners.stop().catch(() => {}); // (Stage 10.5l: its reap off the event loop, waited for before the lifeline's bye)
+    lifeline.stop(); // (Stage 10.5b) "bye": the runners' stop has reaped (a server killed now is the next start's)
     lock.release();
   };
   try { server = Bun.serve({
