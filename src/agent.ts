@@ -53,7 +53,7 @@ import { createPrWatch, PR_WATCH_EXTENSION, PR_WATCH_TOOL, type PrWatchTiming, t
 import { createQueueMove, type MoveMode, type MoveResult } from "./queue-move.ts";
 import { createQueueHold } from "./queue-hold.ts";
 import { ServerImages } from "./image-processor.ts"; // pi-images, Photon as its fallback (Stage 9.6e, D452)
-import { readCodingTools } from "./read-images.ts"; // read's images resized and converted (Stage 4.9q, D261)
+import { readCodingTools, resultImagesExtension } from "./read-images.ts"; // read's images resized and converted (Stage 4.9q, D261)
 import { ModelImages } from "./model-images.ts"; // attached images made ready as they upload (Stage 4.6b, D213)
 import { SESSION_TAGS_EXTENSION, tagsField } from "./session-tags.ts"; // session tags (Stage 3.8h, D151)
 import type { Gh } from "./github.ts";
@@ -410,6 +410,11 @@ export async function openAgent(opts: AgentOptions) {
   const serverImages = new ServerImages({ log: (l) => opts.log(l) });
   const codingTools = readCodingTools({ images: opts.readImages, log: (l) => opts.log(l), server: serverImages });
   registry.install(codingTools);
+  // (Stage 10.4h, D491) every tool result's images fitted to the model before they are stored (pi-durable's fit-images,
+  // src/read-images.ts resultImagesExtension: a processor of its own, the same bounds); selected before piayn below, so
+  // piayn's afterTool masks what it wrote. Undefined without pi-images and Photon (a log line).
+  const fitImages = resultImagesExtension({ images: opts.readImages, log: (l) => opts.log(l), server: serverImages });
+  if (fitImages) registry.install(fitImages);
   // Code mode (codemode.ts): one sandbox per process; its extension is installed last but NOT in the default selection
   // (settings.extensions below), so a session runs without it until a send applies "on" / "only" (selectionChange).
   // (namespaces: the MCP servers' tool groups for scripts, Stage 3.7f; read at each section render and script start)
@@ -1265,6 +1270,7 @@ export async function openAgent(opts: AgentOptions) {
   // one per line — parallel tracks insert their own line (docs/coding-rules.md §4, agent.ts format)
   const defaultExtensions = [
     codingTools,
+    ...(fitImages ? [fitImages] : []), // before piayn: its afterTool runs first (pi-durable runs hooks in selection order)
     piayn,
     ...(memoryExt ? [memoryExt] : []),
     ...(opts.subagents ? [subagents.toolExtension] : []),

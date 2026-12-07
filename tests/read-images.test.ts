@@ -12,7 +12,7 @@ import { deflateSync } from "node:zlib";
 import type { ImageLimits, ImageProcessor } from "@earendil-works/pi-durable/tools";
 import { CodingTools } from "@earendil-works/pi-durable/tools";
 import { ServerImages } from "../src/image-processor.ts";
-import { createReadImages, imageHeaderSize, READ_IMAGE_MAX_PIXELS, readCodingTools } from "../src/read-images.ts";
+import { createReadImages, imageHeaderSize, READ_IMAGE_MAX_PIXELS, readCodingTools, resultImagesExtension } from "../src/read-images.ts";
 import { MODEL_IMAGE_MAX_B64 } from "../src/upload.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
@@ -96,6 +96,34 @@ describe("createReadImages", () => {
     expect(await Promise.all(after)).toEqual([{ data: "BB==", mimeType: "image/png" }, { data: "BB==", mimeType: "image/png" }]);
     expect([made, most]).toEqual([2, 1]);
     expect(logs.join("\n")).toContain("to prepare; left");
+  });
+  test("(Stage 10.4h, D491) wording result: what the note says, no 'read that'; past a time-out the next images are refused for as long, then prepared again", async () => {
+    let made = 0;
+    const logs: string[] = [];
+    const procs: ImageProcessor[] = [
+      { prepare: () => new Promise(() => {}) }, // never answers
+      { prepare: async (_b, mimeType) => ({ data: "CC==", mimeType }) },
+    ];
+    const p = createReadImages({ processor: async () => procs[made++]!, timeoutMs: 100, log: (l) => logs.push(l), wording: "result" });
+    const refusal = async (x: Promise<unknown>) => { try { await x; return ""; } catch (e) { return (e as Error).message; } };
+    expect(await refusal(p.prepare(png(9000, 9000, true), "image/png", LIMITS))).toBe(`This image is 9000x9000 (81.0 megapixels), over the ${READ_IMAGE_MAX_PIXELS / 1e6} megapixels piayn decodes`);
+    expect(await refusal(p.prepare(Buffer.alloc(12), "image/png", LIMITS))).toBe("This image's size cannot be read from its header (image/png), so it is not decoded");
+    const img = png(4, 4, true);
+    expect(await refusal(p.prepare(img, "image/png", LIMITS))).toBe("Preparing this image took over 0 s, so it was left");
+    // a result's next images (up to 8): refused at once, nothing decoded, for the time-out's length
+    expect(await refusal(p.prepare(img, "image/png", LIMITS))).toBe("An earlier image took over 0 s to prepare, so images are not prepared for a while");
+    expect(made).toBe(1);
+    await Bun.sleep(150);
+    expect(await p.prepare(img, "image/png", LIMITS)).toEqual({ data: "CC==", mimeType: "image/png" });
+    expect(logs.join("\n")).toContain("tool result: an image (image/png");
+  });
+  test("(Stage 10.4h) results' images: none without pi-images and Photon (a log line), else pi-durable's fit-images", () => {
+    const logs: string[] = [];
+    const none = new ServerImages({ log: () => {}, piImagesPresent: () => false, photonPresent: () => false });
+    expect(resultImagesExtension({ log: (l) => logs.push(l), server: none })).toBeUndefined();
+    expect(logs).toEqual([expect.stringContaining("tool results' images are not fitted")]);
+    expect(resultImagesExtension({ images: false, log: () => {} })).toBeUndefined();
+    expect(resultImagesExtension({ log: () => {} })?.name).toBe("fit-images");
   });
   test("without pi-images and Photon: a log line and pi-durable's tools as they were; false: no processor; a given one is bounded too", async () => {
     const logs: string[] = [];

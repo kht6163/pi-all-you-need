@@ -12,6 +12,13 @@
 // One processor for every read of the server: a session's, a subagent's, a team member's, a codemode script's
 // tools.read, a local project's; an SSH remote project's file is read through its helper and decoded here. PiP has
 // no read. No new host execution, no egress, no switch.
+// (Stage 10.4h, D491) Every tool result's images too (resultImagesExtension: pi-durable's fit-images, an afterTool hook
+// selected before piayn's, whose masking then sees what it wrote): an MCP tool's, a codemode script's (its image() and
+// its nested calls' images), the design tool's screenshots. The input is bytes an MCP server or a page chose, so the same
+// five bounds hold, on a processor of their own (a worker apart from read's: a server's slow image does not hold up a
+// session's read), worded for a note ("... was left out: <why>."), and one more: past a time-out, the images that come
+// for as long again are refused at once, so a result of 8 such images costs about one time-out, not eight.
+import { createFitImagesExtension } from "@earendil-works/pi-durable/images/fit";
 import { CodingTools, createCodingTools, type ImageLimits, type ImageProcessor, type PreparedImage } from "@earendil-works/pi-durable/tools";
 import { ServerImages } from "./image-processor.ts";
 import { MODEL_IMAGE_MAX_B64 } from "./upload.ts";
@@ -74,6 +81,13 @@ export type ReadImagesOptions = {
   timeoutMs?: number;
   maxPixels?: number;
   log?: (line: string) => void;
+  /**
+   * (Stage 10.4h) "read" (the default): a refusal is the read's error, with what to do instead; "result": a tool
+   * result's image, its refusal the reason in fit-images' note (no "then read that"), and a time-out refuses the next
+   * images for as long again.
+   */
+  wording?: "read" | "result";
+  now?: () => number;
 };
 
 /**
@@ -83,8 +97,12 @@ export type ReadImagesOptions = {
  */
 export function createReadImages(o: ReadImagesOptions): ImageProcessor {
   const timeoutMs = o.timeoutMs ?? READ_IMAGE_TIMEOUT_MS, maxPixels = o.maxPixels ?? READ_IMAGE_MAX_PIXELS;
+  const result = o.wording === "result", now = o.now ?? Date.now, secs = Math.round(timeoutMs / 1000);
+  // (results) a refusal is a note's reason: no full stop (fit-images adds it), no read to do instead
+  const said = (read: string, why: string) => new Error(result ? why : `${why}: ${read}`);
   let proc: Promise<ImageProcessor> | undefined;
   let turn: Promise<unknown> = Promise.resolve();
+  let pausedUntil = 0;
   const one = async (bytes: Uint8Array, mimeType: string, limits: ImageLimits): Promise<PreparedImage | undefined> => {
     const p = (proc ??= o.processor().catch((e) => { proc = undefined; throw e; }));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -92,8 +110,9 @@ export function createReadImages(o: ReadImagesOptions): ImageProcessor {
       timer = setTimeout(() => {
         // that worker may still be busy with it: the next image gets a new one
         if (proc === p) proc = undefined;
-        o.log?.(`read: an image (${mimeType}, ${bytes.length} bytes) took over ${Math.round(timeoutMs / 1000)} s to prepare; left`);
-        reject(new Error(`Preparing this image took over ${Math.round(timeoutMs / 1000)} s, so it was left: make a smaller copy with bash first, then read that.`));
+        if (result) pausedUntil = now() + timeoutMs;
+        o.log?.(`${result ? "tool result" : "read"}: an image (${mimeType}, ${bytes.length} bytes) took over ${secs} s to prepare; left`);
+        reject(said("make a smaller copy with bash first, then read that.", `Preparing this image took over ${secs} s, so it was left`));
       }, timeoutMs);
       (timer as any).unref?.();
     });
@@ -102,12 +121,13 @@ export function createReadImages(o: ReadImagesOptions): ImageProcessor {
   return {
     prepare(bytes, mimeType, limits) {
       const size = imageHeaderSize(bytes, mimeType);
-      if (!size || !(size.width > 0 && size.height > 0)) return Promise.reject(new Error(`This image's size cannot be read from its header (${mimeType}), so it is not decoded: convert it to a PNG or JPEG copy with bash first, then read that.`));
+      if (!size || !(size.width > 0 && size.height > 0)) return Promise.reject(said("convert it to a PNG or JPEG copy with bash first, then read that.", `This image's size cannot be read from its header (${mimeType}), so it is not decoded`));
       if (size.width * size.height > maxPixels) {
-        return Promise.reject(new Error(`This image is ${size.width}x${size.height} (${(size.width * size.height / 1e6).toFixed(1)} megapixels), over the ${maxPixels / 1e6} megapixels read decodes: make a smaller copy with bash first (a crop, or a lower resolution), then read that.`));
+        return Promise.reject(said("make a smaller copy with bash first (a crop, or a lower resolution), then read that.", `This image is ${size.width}x${size.height} (${(size.width * size.height / 1e6).toFixed(1)} megapixels), over the ${maxPixels / 1e6} megapixels ${result ? "piayn" : "read"} decodes`));
       }
-      // one at a time: the next one starts when this one ends (or is left)
-      const run = turn.then(() => one(bytes, mimeType, limits), () => one(bytes, mimeType, limits));
+      // one at a time: the next one starts when this one ends (or is left); (results) none while paused after a time-out
+      const start = () => (now() < pausedUntil ? Promise.reject(new Error(`An earlier image took over ${secs} s to prepare, so images are not prepared for a while`)) : one(bytes, mimeType, limits));
+      const run = turn.then(start, start);
       turn = run.catch(() => undefined);
       return run;
     },
@@ -130,4 +150,21 @@ export function readCodingTools(o: { images?: ImageProcessor | false; log: (line
     return CodingTools;
   }
   return createCodingTools({ images: createReadImages({ processor: () => server.processor(), log: o.log }) });
+}
+
+/**
+ * (Stage 10.4h, D491) pi-durable's fit-images extension over a result processor (createReadImages, wording "result";
+ * its own: a new worker from `server`, or `images` bounded the same), undefined with `images` false or with neither
+ * pi-images nor Photon installed (a log line: results' images then reach the model as the tools gave them, as before).
+ */
+export function resultImagesExtension(o: { images?: ImageProcessor | false; log: (line: string) => void; server?: ServerImages }): ReturnType<typeof createFitImagesExtension> | undefined {
+  if (o.images === false) return undefined;
+  const given = o.images;
+  if (given) return createFitImagesExtension(createReadImages({ processor: async () => given, log: o.log, wording: "result" }));
+  const server = o.server ?? new ServerImages({ log: o.log });
+  if (server.kind === "none") {
+    o.log("tool results' images are not fitted to the model: neither pi-images' nor Photon's WebAssembly is installed; they are sent as the tools gave them");
+    return undefined;
+  }
+  return createFitImagesExtension(createReadImages({ processor: () => server.processor(), log: o.log, wording: "result" }));
 }
