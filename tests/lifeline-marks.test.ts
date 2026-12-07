@@ -20,6 +20,7 @@ import { hostArgv } from "../src/host-launch.ts";
 import { killGroup, sweepByNonce } from "../src/mcp/procs.ts";
 import * as platformProc from "../src/platform/proc.ts";
 import { SEEN, trackPid } from "../src/reap.ts";
+import { reapAllAsync } from "../src/reap-async.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -98,20 +99,20 @@ describe("the floor's parts (3-7)", () => {
       ` 4244 ${uid + 1} /usr/bin/python3 server.py PIAYN_MCP_RUN=${n}`,
     ].join("\n");
     const calls: string[][] = [];
-    const run = async (_f: string, args: readonly string[]) => { calls.push([...args]); return { status: 0, stdout: args.includes("-E") ? marked : table }; };
+    const run = async (_f: string, args: string[]) => { calls.push([...args]); return { status: 0, stdout: args.includes("-E") ? marked : table }; };
     const sent: [number, string][] = [];
-    const swept = sweepByNonce([n, "not-a-nonce"], { run, ps: "/bin/ps", os: "darwin", signal: (pid, sig) => { sent.push([pid, sig]); } });
+    const swept = sweepByNonce([n, "not-a-nonce"], { runAsync: run, ps: "/bin/ps", os: "darwin", signal: (pid, sig) => { sent.push([pid, sig]); } });
     expect(sent).toEqual([]); // (nothing before ps answered: no synchronous look)
     expect(await swept).toEqual([4242]);
     expect(sent).toEqual([[4242, "SIGSTOP"], [4242, "SIGKILL"]]);
     expect(calls.some((a) => a.includes("-E"))).toBe(true);
-    expect(await sweepByNonce(["not-a-nonce"], { run, ps: "/bin/ps" })).toEqual([]);
+    expect(await sweepByNonce(["not-a-nonce"], { runAsync: run, ps: "/bin/ps" })).toEqual([]);
   });
   test("4: hostArgv is the prefix and the program (no setpriv)", () => {
     expect(hostArgv({ argv: ["/bin/true"] })).toEqual(["/bin/true"]);
     expect(hostArgv({ argv: ["/bin/true"], prefix: ["/bin/sh", "-c", "exec \"$@\"", "x"] })).toEqual(["/bin/sh", "-c", "exec \"$@\"", "x", "/bin/true"]);
   });
-  test("5: trackPid writes \"<pid> <pid>\" once; its release removes the file and its .seen only while it is the one written", () => {
+  test("5: trackPid writes \"<pid> <pid>\" once; its release removes the file and its .seen only while it is the one written", async () => {
     const pgids = join(tmp, "track");
     const release = trackPid(pgids, "mcp", 4242);
     const f = join(pgids, "mcp-4242");
@@ -131,6 +132,8 @@ describe("the floor's parts (3-7)", () => {
     r3();
     expect(existsSync(join(pgids, "ssh-4245"))).toBe(true);
     expect(() => trackPid(pgids, "Bad/tag", 1)).toThrow();
+    // marks are plain data: src/reap-async.ts's worker gets them (structured clone) and sweeps them
+    expect(await reapAllAsync(join(tmp, "no-pgids"), { marks: [{ mark: "PIAYN_MCP_RUN", nonce: "c".repeat(32) }] })).toEqual({ killed: [], pruned: 0 });
     expect(() => trackPid(pgids, "mcp", 0)).toThrow();
   });
   test("6: no setpriv and no /proc in the floor's files", () => {

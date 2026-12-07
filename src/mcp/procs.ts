@@ -16,9 +16,10 @@ import { randomBytes } from "node:crypto";
 import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
-import { hostOs, psBin, type Os } from "../platform/index.ts";
+import { hostOs, type Os } from "../platform/index.ts";
+import { psAsync, psTableAsync, type PsAsyncOpts } from "../platform/proc.ts";
 import { groupOrphaned, MCP_MARK, ownPgid, procStat as reapProcStat, sameStart } from "../reap.ts";
-import { endTreeAsync, parsePsMarked, parsePsTable, PS_ENV } from "../ssh/remote-tree.ts";
+import { endTreeAsync, parsePsMarked } from "../ssh/remote-tree.ts";
 import type { McpPaths } from "./host.ts";
 
 /** A run's nonce: 16 random bytes, hex. */
@@ -79,40 +80,26 @@ export function killGroup(pgid: number, start: string, signal: NodeJS.Signals, p
   try { process.kill(-pgid, signal); return true; } catch { return false; }
 }
 
-/** How ps is run here: asynchronously (tests give a fake; `ps` null: none). */
-export type PsAsync = { run?: (file: string, args: readonly string[]) => Promise<{ status: number | null; stdout: string }>; ps?: string | null; os?: Os };
-const PS_TIMEOUT_MS = 5000;
-const psSpawn = async (file: string, args: readonly string[]) => {
-  const p = Bun.spawn([file, ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...PS_ENV, PATH: "/usr/bin:/bin" }, timeout: PS_TIMEOUT_MS });
-  const [stdout, status] = await Promise.all([new Response(p.stdout).text(), p.exited]);
-  return { status, stdout };
-};
-/** ps' output for `args` without blocking the event loop, undefined when it cannot be had. */
-async function psOut(args: readonly string[], o: PsAsync): Promise<string | undefined> {
-  const bin = o.ps === undefined ? psBin() : o.ps ?? undefined;
-  if (!bin) return undefined;
-  try { const r = await (o.run ?? psSpawn)(bin, args); return r.status === 0 ? r.stdout : undefined; } catch { return undefined; }
-}
 /**
  * Ends every process of this uid (but this one, its ancestors and its group) whose environment carries
- * PIAYN_MCP_RUN=<one of nonces>, and what is below it: src/ssh/remote-tree.ts endTreeAsync over ps run asynchronously
- * (Stage 10.5e, FX5: an MCP server's stop and an install's end are on request paths — no synchronous ps) — the table
+ * PIAYN_MCP_RUN=<one of nonces>, and what is below it: src/ssh/remote-tree.ts endTreeAsync over src/platform/proc.ts
+ * psTableAsync / psAsync (Stage 10.5e, FX5: an MCP server's stop and an install's end are on request paths — no synchronous ps) — the table
  * (`-A -o pid=,ppid=,pgid=,uid=,lstart=`) and the environment output (Linux `e`, macOS `-E`), what is found stopped and
  * looked for again until nothing new, then killed while still itself. Returns the PIDs SIGKILLed, each once (Stage
  * 10.3x: a process killed but not dead yet is not counted twice). `o`: ps (tests: a fake), the signal.
  */
-export async function sweepByNonce(nonces: Iterable<string>, o: PsAsync & { signal?: (pid: number, sig: NodeJS.Signals) => void } = {}): Promise<number[]> {
+export async function sweepByNonce(nonces: Iterable<string>, o: PsAsyncOpts & { os?: Os; signal?: (pid: number, sig: NodeJS.Signals) => void } = {}): Promise<number[]> {
   const killed = new Set<number>();
   const send = o.signal ?? ((pid: number, sig: NodeJS.Signals) => { try { process.kill(pid, sig); } catch {} });
   const signal = (pid: number, sig: NodeJS.Signals) => { if (sig === "SIGKILL" && pid > 0) killed.add(pid); send(pid, sig); };
   const uid = process.getuid?.();
   const darwin = (o.os ?? hostOs()) === "darwin";
   const tree = {
-    table: async () => { const out = await psOut(["-A", "-o", "pid=,ppid=,pgid=,uid=,lstart="], o); const t = out === undefined ? undefined : parsePsTable(out); return t?.size ? t : undefined; },
+    table: async () => { const r = await psTableAsync(o); return "table" in r ? r.table : undefined; },
     marked: async (nonce: string) => {
       if (uid === undefined) return [];
-      const out = await psOut(darwin ? ["-A", "-E", "-ww", "-o", "pid=,uid=,command="] : ["-A", "-ww", "-o", "pid=,uid=,args=", "e"], o);
-      return out === undefined ? [] : parsePsMarked(out, nonce, uid, MCP_MARK).filter((p) => p !== process.pid);
+      const r = await psAsync(darwin ? ["-A", "-E", "-ww", "-o", "pid=,uid=,command="] : ["-A", "-ww", "-o", "pid=,uid=,args=", "e"], o, 64 * 1024 * 1024);
+      return "out" in r ? parsePsMarked(r.out, nonce, uid, MCP_MARK).filter((p) => p !== process.pid) : [];
     },
   };
   for (const n of new Set(nonces)) if (NONCE.test(n)) await endTreeAsync(tree, { nonce: n, signal });

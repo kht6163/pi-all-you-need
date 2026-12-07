@@ -147,7 +147,10 @@ export type ReapOptions = PsOpts & {
   onlyDead?: boolean;
   /** The commands' markers to sweep (PIAYN_RUN=<nonce>; not with onlyDead). */
   nonces?: readonly string[];
-  /** (Stage 10.5e) Other markers to sweep (<mark>=<nonce>: the MCP runs', mcpRunMarks; not with onlyDead). */
+  /**
+   * (Stage 10.5e) Other markers to sweep (<mark>=<nonce>: the MCP runs', mcpRunMarks; not with onlyDead). Plain data:
+   * src/reap-async.ts sends the options to its worker (structured clone).
+   */
   marks?: readonly Mark[];
   /** tests: the tree (its table, its marked processes), the signal sender, this process */
   tree?: TreeOs; signal?: (pid: number, sig: NodeJS.Signals) => void; self?: number;
