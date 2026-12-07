@@ -13,6 +13,8 @@ import type { Project, ProjectStore } from "../projects.ts";
 import { ExpansionTooLarge, type Expanded } from "../prompts.ts";
 import { badRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
+import { fullWorktreeSettings } from "../worktree-settings.ts";
+import { copyPlan, nameBranch } from "../worktree-finish.ts";
 import { checkWorktreeSupport, createWorktree, discardWorktree, newClaim, releaseClaim, WorktreeError, type WorktreeCheck } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionCtx, SessionRouteFn } from "./route.ts";
 
@@ -66,9 +68,13 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
         // (Stage 6.9a, D368) the make's claim (in memory: a fork's make is awaited; what one that fails left goes now)
         const claim = newClaim();
         try {
-          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p), { checked, claim, dropWith: () => quietBackend(p), dropped: (t) => { if (t) log(`session ${fid}: what its worktree make left: ${t}`); } });
-          await attachWorktree(c, made.worktree, made.skipped.length);
+          // (Stage 10.3b) the plan: the source folder's HEAD and changes (as always), the project's ignored-file copy
+          // from that folder (a source worktree's copies as they are there), the project's branch prefix
+          const set = fullWorktreeSettings(p.worktree), copy = copyPlan(set);
+          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p), { checked, claim, ...(copy ? { plan: { base: { kind: "head" }, carry: true, copy } } : {}), dropWith: () => quietBackend(p), dropped: (t) => { if (t) log(`session ${fid}: what its worktree make left: ${t}`); } });
+          await attachWorktree(c, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
           void releaseClaim(backends.get(p), p.path, fid, made.worktree).catch(() => {});
+          await nameBranch(backends.get(p), p.path, c, made, set, undefined, log);
           return made;
         } catch (e: any) {
           const m = made;

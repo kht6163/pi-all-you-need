@@ -108,7 +108,7 @@ export type OwnModel = { provider: string; modelId: string; thinkingLevel?: stri
  * shared: not the session's own but its parent's (a subagent working in its parent's worktree, Stage 3.2h); owner: then
  * the id of the session whose worktree it is (meta.worktree is that one's).
  */
-export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string };
+export type SessionWorktree = { path: string; branch: string; source: string; shared?: true; owner?: string; copied?: { path: string; size: number; mtimeMs: number }[] };
 export type ForkedFrom = { sessionId: string; entryId: number };
 export const SessionMeta = defineDoc<{ title: string; createdAt: number; updatedAt: number; archivedAt?: number; deletedAt?: number; titleSet?: boolean; modelSet?: boolean; ownModel?: OwnModel; projectId?: string; stoppedTasks?: number[]; worktree?: SessionWorktree; worktreePending?: number; worktreeClaim?: string; forkedFrom?: ForkedFrom; resends?: { requestId: string; id: string }[]; plan?: PlanState; goal?: GoalState; goalEnd?: GoalEnd; titleTried?: number; parent?: SessionLink; pip?: true; toolset?: "read-only"; mcpGate?: McpGate; pipRelayed?: true; tags?: string[]; archify?: true; design?: true; progress?: ProgressRow; workflow?: { run: string; node: string; writes?: string[] }; writes?: { globs: string[]; root?: string } }>({
   kind: "piayn.meta",

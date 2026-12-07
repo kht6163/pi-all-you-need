@@ -92,9 +92,9 @@ describe("a new worktree's base (Stage 10.3a, D485)", () => {
       [{ worktree: true, carry: true, base: "default" }, 400, "bad_worktree", { reason: "carry_needs_head" }],
       [{ worktree: true, base: { ref: "refs/heads/nope" } }, 400, "worktree_unavailable", { reason: "no_such_base" }],
       [{ worktree: true, base: { ref: "refs/remotes/origin/nope" } }, 400, "worktree_unavailable", { reason: "no_such_base" }],
-      [{ worktree: true, copy: true }, 400, "unsupported_option", { option: "copy" }],
+      [{ worktree: true, copy: "yes" }, 400, "bad_worktree", { reason: "bad_copy" }],
+      [{ worktree: false, copy: true }, 400, "bad_worktree", { reason: "not_worktree" }],
       [{ worktree: true, setup: false }, 400, "unsupported_option", { option: "setup" }],
-      [{ worktree: true, branch: "x" }, 400, "unsupported_option", { option: "branch" }],
     ];
     for (const [body, status, code, params] of cases) {
       const r = await c.post("/api/sessions", { projectId: pid, ...body });

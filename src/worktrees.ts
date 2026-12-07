@@ -18,6 +18,7 @@ import { join } from "node:path";
 import type { ProjectBackend, RemoteWorktreeAdd } from "./backend.ts";
 import { GIT_SAFE_ENV, GIT_STASH_IDENTITY, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
 import { REMOTE_NAME, refNameOk, refShape, type WorktreeBase } from "./worktree-settings.ts";
+import { ENV_PATHSPECS, isEnvFile } from "./worktree-loss.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
 import { errLine, maskAll, maskClip } from "./mask.ts";
@@ -348,10 +349,84 @@ async function copyNewFiles(runner: WtBackend, from: string, into: string, max =
     'git "$@" ls-files --others --exclude-standard -z | while IFS= read -r -d "" f; do ' +
     '[ -f "$f" ] && [ ! -L "$f" ] || continue; size=$(stat -c %s -- "$f") || continue; ' +
     'if [ $((total + size)) -gt "$max" ]; then printf "%s\\0" "$f"; continue; fi; ' +
-    'case "$f" in */*) mkdir -p -- "$dst/${f%/*}" || exit 1;; esac; cp -p -- "$f" "$dst/$f" || exit 1; total=$((total + size)); done';
+    // (Stage 10.3b, D486: copyInto's rules in the script, the calls as before) the target's folders one by one, real
+    // folders only (none made through a link: a tracked link never leads the copy outside); a file there stays
+    'ok=1; case "$f" in */*) p=$dst; r=${f%/*}/; while [ -n "$r" ]; do c=${r%%/*}; r=${r#*/}; p=$p/$c; ' +
+    'if [ -L "$p" ]; then ok=; break; elif [ -d "$p" ]; then :; elif [ -e "$p" ]; then ok=; break; else mkdir -- "$p" || exit 1; fi; done;; esac; ' +
+    '[ -n "$ok" ] || continue; { [ -e "$dst/$f" ] || [ -L "$dst/$f" ]; } && continue; ' +
+    'cp -p -- "$f" "$dst/$f" || exit 1; total=$((total + size)); done';
   const r = await runner.run(["/bin/bash", "-c", script, "piayn-copy", into, String(max), ...GIT_SAFE_ARGS], { cwd: from, env: gitSafeEnv(runner), timeoutMs: SLOW_MS });
   if (r.code !== 0) throw new Error(`could not copy the new files: ${why(r)}`);
   return r.stdout.split("\0").filter(Boolean);
+}
+
+/** Files a copy looks at, at most: one more than it copies (its `more`). */
+const COPY_LIST_MAX = 1001;
+/** git's NUL-separated list, a cut output's last piece left out (`cut`). */
+const zList = (r: { stdout: string; truncated?: boolean }) => {
+  const l = r.stdout.split("\0");
+  const last = l.pop();
+  return { list: l.filter(Boolean), cut: !!r.truncated || !!last };
+};
+/**
+ * (Stage 10.3b, D486; design 03-security §3) The ignored files of the checkout `from` the plan names, copied into the new
+ * worktree `into`: listed by git there (no network; ignored by the standard rules too: a new file git does not ignore
+ * is the carry's), then copied by the backend's copyInto (src/fs-ops.ts copyIntoSync: confined to `into`, nothing
+ * replaced, nothing through a link). Never throws: a failure is the answer's `failed` (the worktree stays).
+ */
+async function copyIgnoredFiles(runner: WtBackend, from: string, into: string, plan: WorktreeCopyPlan): Promise<{ copied: CopiedSummary; copiedFiles: CopiedFile[] }> {
+  const failed = (why: string) => ({ copied: { count: 0, skipped: 0, failed: why }, copiedFiles: [] });
+  try {
+    const opts = { timeoutMs: SLOW_MS, maxBytes: WORKTREE_LIST_BYTES };
+    const P = runner.path ?? POSIX_PATHS;
+    let listed: { list: string[]; cut: boolean }, fromStandard = false;
+    const include = plan.use === "auto" ? P.join(from, ".worktreeinclude") : "";
+    if (plan.use === "custom") {
+      if (!plan.patterns.length) return { copied: { count: 0, skipped: 0 }, copiedFiles: [] };
+      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", ...plan.patterns.map((p) => `--exclude=${p}`)], opts);
+      if (r.code !== 0) return failed("list_failed");
+      listed = zList(r);
+    } else if (await runner.pathKind(include) === "file") {
+      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", `--exclude-from=${include}`], opts);
+      if (r.code !== 0) return failed("list_failed");
+      listed = zList(r);
+    } else {
+      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...ENV_PATHSPECS], { ...opts, env: { GIT_LITERAL_PATHSPECS: "0" } });
+      if (r.code !== 0) return failed("list_failed");
+      listed = zList(r);
+      listed.list = listed.list.filter((p) => isEnvFile(p.slice(p.lastIndexOf("/") + 1)));
+      fromStandard = true;
+    }
+    let files = listed.list.filter((p) => !p.startsWith(".piayn/") && !p.split("/").includes(".git"));
+    let more = listed.cut || files.length > COPY_LIST_MAX;
+    files = files.slice(0, COPY_LIST_MAX);
+    if (!fromStandard && files.length) {
+      // the ones the standard rules ignore too (literal pathspecs: git()'s own)
+      const r = await git(runner, from, ["ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...files], opts);
+      if (r.code !== 0) return failed("list_failed");
+      const ok = new Set(zList(r).list);
+      files = files.filter((p) => ok.has(p));
+    }
+    if (!files.length) return { copied: { count: 0, skipped: 0, ...(more ? { more: true as const } : {}) }, copiedFiles: [] };
+    if (!runner.fs) return failed("not_supported");
+    const a: any = await runner.fs.call("copyInto", [{ from, into, files, max: MAX_COPIED_BYTES, maxFiles: COPY_LIST_MAX - 1 }]);
+    if (a?.ok !== true) return failed(a?.error?.code === "not_supported" ? "not_supported" : "copy_failed");
+    const v = a.value as { copied: CopiedFile[]; skipped: unknown[]; more: boolean };
+    more ||= !!v.more;
+    const copiedFiles = (Array.isArray(v.copied) ? v.copied : []).filter((x) => typeof x?.path === "string" && Number.isFinite(x.size) && Number.isFinite(x.mtimeMs)).map((x) => ({ path: x.path, size: x.size, mtimeMs: x.mtimeMs }));
+    return { copied: { count: copiedFiles.length, skipped: Array.isArray(v.skipped) ? v.skipped.length : 0, ...(more ? { more: true as const } : {}) }, copiedFiles };
+  } catch { return failed("copy_failed"); }
+}
+
+/**
+ * (Stage 10.3b, D488) The worktree's branch renamed (made as piayn/<name>, the claim's: D368 stays as it is) once the
+ * session has it, under the same lock: `git branch -m <old> <to>` (never -M: a branch of that name stays). `to` checked
+ * by the caller (src/branches.ts checkBranchName). Answers git's line when it did not (the branch keeps its name).
+ */
+export async function renameWorktreeBranch(runner: WtBackend, root: string, wt: Worktree, to: string): Promise<string | undefined> {
+  if (!refNameOk(to) || to.startsWith("-") || !wt.branch.startsWith("piayn/")) return "not a branch name git takes";
+  const r = await git(runner, root, ["branch", "-m", wt.branch, to]);
+  return r.code === 0 && !r.timedOut ? undefined : why(r);
 }
 
 /** The new files (untracked, not ignored) of the checkout at `from`, as git lists them (an SSH project's copy). */
@@ -391,9 +466,18 @@ async function freeFolder(runner: WtBackend, root: string, sessionId: string): P
  * at its commit; `fetch` that one branch from its remote first (the owner asked: fetch: true or the project's fetch);
  * `carry` false: the source's changes and new files stay where they are (a base other than head always).
  */
-export type WorktreePlan = { base: { kind: "head" } | { kind: "ref"; ref: string; name: string }; fetch?: { remote: string; branch: string }; carry: boolean };
-/** A make's answer beyond the worktree: the base's short name (a ref base), the fetch's failure (made from the cached ref). */
-export type WorktreeMade = { worktree: Worktree; skipped: string[]; stats: WorktreeStats; base?: string; fetched?: { failed: FetchFailure } };
+export type WorktreePlan = { base: { kind: "head" } | { kind: "ref"; ref: string; name: string }; fetch?: { remote: string; branch: string }; carry: boolean; copy?: WorktreeCopyPlan };
+/**
+ * (Stage 10.3b, D486) The ignored files a new worktree gets from its source: `auto` (the source's .worktreeinclude when
+ * it is a regular file, else the env file rule of src/worktree-loss.ts) or `custom` patterns (gitignore syntax).
+ */
+export type WorktreeCopyPlan = { use: "auto" | "custom"; patterns: string[] };
+/** A copied file as the worktree has it (meta.worktree.copied: worktree-loss does not count it while it is so). */
+export type CopiedFile = { path: string; size: number; mtimeMs: number };
+/** The copy's outcome for an answer: files copied, skipped (link, there already, size), `more` (past the cap), `failed`. */
+export type CopiedSummary = { count: number; skipped: number; more?: true; failed?: string };
+/** A make's answer beyond the worktree: the base's short name (a ref base), the fetch's failure (made from the cached ref), the copy. */
+export type WorktreeMade = { worktree: Worktree; skipped: string[]; stats: WorktreeStats; base?: string; fetched?: { failed: FetchFailure }; copied?: CopiedSummary; copiedFiles?: CopiedFile[]; branchKept?: string };
 export type FetchFailure = "fetch_failed" | "fetch_timeout" | "fetch_auth";
 /** A fetch's time (design 03 §1: 20 s; PIAYN_WORKTREE_FETCH_MS: tests' shorter one). */
 export const WORKTREE_FETCH_MS = Number(process.env.PIAYN_WORKTREE_FETCH_MS) > 0 ? Number(process.env.PIAYN_WORKTREE_FETCH_MS) : 20_000;
@@ -574,7 +658,9 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
   const extra = { ...(plan.base.kind === "ref" ? { base: plan.base.name } : {}), ...(fetched ? { fetched } : {}) };
-  if (!plan.carry) return { worktree, skipped: [], stats, ...extra }; // (the source's changes stay there)
+  // (Stage 10.3b, D486) the ignored files asked for, after the carry (other files: those are not ignored); never fatal
+  const copyIgnored = async () => plan.copy ? copyIgnoredFiles(runner, source, path, plan.copy) : {};
+  if (!plan.carry) return { worktree, skipped: [], stats, ...extra, ...await copyIgnored() }; // (the source's changes stay there)
   // (Stage 6.8c) an SSH project's list of new files beside the stash (neither changes what the other reads)
   const listed = runner.batch ? listNew(runner, source) : undefined;
   listed?.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
@@ -589,7 +675,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     }
     const skipped = await copyNewFiles(runner, source, path, MAX_COPIED_BYTES, listed);
     stats.carryMs = lap();
-    return { worktree, skipped, stats, ...extra };
+    return { worktree, skipped, stats, ...extra, ...await copyIgnored() };
   } catch (e: any) {
     await discardWorktree(runner, root, worktree).catch(() => undefined);
     throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));

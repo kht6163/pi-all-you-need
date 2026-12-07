@@ -17,7 +17,7 @@ import type { Agent } from "./agent.ts";
 export async function sessionWorktree(agent: Agent, conv: any): Promise<SessionWorktree | undefined> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   const w = meta?.worktree;
-  if (w && typeof w.path === "string" && typeof w.branch === "string") return { path: w.path, branch: w.branch, source: String(w.source ?? "") };
+  if (w && typeof w.path === "string" && typeof w.branch === "string") return { path: w.path, branch: w.branch, source: String(w.source ?? ""), ...(Array.isArray(w.copied) ? { copied: w.copied } : {}) };
   // a linked session (a subagent, Stage 3.2h, or a team member, links.ts: one level, neither has linked sessions of its
   // own) working in its parent's worktree: that one, marked shared (its delete, Remove worktree and the like never act
   // on it: the parent owns it); only while the linked session's folder is that worktree or one inside it (a team member
@@ -81,7 +81,8 @@ export async function attachWorktree(conv: any, wt: SessionWorktree, skipped = 0
   await conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
     if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
-    m.worktree = { path: wt.path, branch: wt.branch, source: wt.source };
+    // (Stage 10.3b, D486) the ignored files the make copied, as it left them (src/worktree-loss.ts: not lost while so)
+    m.worktree = { path: wt.path, branch: wt.branch, source: wt.source, ...(wt.copied?.length ? { copied: wt.copied.slice(0, 1000) } : {}) };
     delete m.worktreePending; // (Stage 6.8j) made
     delete m.worktreeClaim; // (Stage 6.9a) its claim only names what the session has now
   }, context);

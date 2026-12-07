@@ -21,6 +21,7 @@ import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, 
 import { newClaim, releaseClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
 import { baseByName, planWorktree, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
+import { checkNewBranch, copyPlan, nameBranch } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b)
 import { worktreeSettingsRoutes } from "./features/worktree-settings.ts"; // (GET/POST /api/projects/:id/worktree, /branches, Stage 10.3a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
@@ -819,15 +820,19 @@ export async function serve(opts: ServeOptions) {
    * when asked, quietly off from the settings), carry only with base head (400 carry_needs_head when asked, quietly off
    * from the settings). The base is looked up before the session exists (src/worktrees.ts planWorktree).
    */
-  const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean; base?: WorktreeBase; baseName?: string; fetch?: boolean; carry?: boolean } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
-    let checked: WorktreeCheck | undefined, plan: WorktreePlan | undefined;
-    const asked = o.base !== undefined || o.baseName !== undefined || o.fetch !== undefined || o.carry !== undefined;
-    const notWorktree = () => new WorktreeError(400, "bad_worktree", "base, fetch and carry go with a worktree", { reason: "not_worktree" });
+  /**
+   * (Stage 10.3b, D486, D488) `copy` turns the project's ignored-file copy on (auto when the project's is off) or off;
+   * `branch` names the new branch (checked first: 400 bad_branch, 409 branch_exists), else the project's prefix names it.
+   */
+  const newSession = async (pid: string, o: { worktree?: boolean; background?: boolean; base?: WorktreeBase; baseName?: string; fetch?: boolean; carry?: boolean; copy?: boolean; branch?: string } = {}): Promise<{ conv: any; made?: Made; preparing?: true }> => {
+    let checked: WorktreeCheck | undefined, plan: WorktreePlan | undefined, set: ReturnType<typeof fullWorktreeSettings> | undefined, branch: string | undefined;
+    const asked = o.base !== undefined || o.baseName !== undefined || o.fetch !== undefined || o.carry !== undefined || o.copy !== undefined || o.branch !== undefined;
+    const notWorktree = () => new WorktreeError(400, "bad_worktree", "base, fetch, carry, copy and branch go with a worktree", { reason: "not_worktree" });
     if (o.worktree === false && asked) throw notWorktree();
     let worktree = o.worktree === true;
     if (o.worktree === undefined || worktree) {
       const p = projects.resolveChecked(pid);
-      const set = fullWorktreeSettings(p.worktree);
+      set = fullWorktreeSettings(p.worktree);
       if (o.worktree === undefined) worktree = set.env === "worktree";
       if (!worktree && asked) throw notWorktree();
       if (worktree) {
@@ -837,6 +842,9 @@ export async function serve(opts: ServeOptions) {
         if (o.fetch === true && !remote) throw new WorktreeError(400, "bad_worktree", "a fetch needs a remote-tracking base branch", { reason: "fetch_needs_remote" });
         if (o.carry === true && base.kind !== "head") throw new WorktreeError(400, "bad_worktree", "the source's changes go along only from its HEAD", { reason: "carry_needs_head" });
         plan = await planWorktree(backends.get(p), p.path, { base, fetch: o.fetch ?? (set.fetch && remote), carry: base.kind === "head" ? (o.carry ?? set.carry) : false });
+        const copy = copyPlan(set, o.copy);
+        if (copy) plan = { ...plan, copy };
+        if (o.branch !== undefined) branch = await checkNewBranch(backends.get(p), p.path, o.branch);
       }
     }
     // (Stage 6.9a, D368) the make's claim: in the meta's first commit, so what a make that does not end in the session
@@ -863,9 +871,10 @@ export async function serve(opts: ServeOptions) {
         try {
           made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked, claim, plan, dropWith: () => quietBackend(p), dropped: (t, done) => { dropped = done; if (t) log(`session ${sid}: what its worktree make left: ${t}${done ? "" : "; the next start tries again"}`); },
             fetchFailed: (line) => log(`session ${sid}: fetch ${maskAll(`${plan?.fetch?.remote}/${plan?.fetch?.branch}`)} failed (${line}); made from the last fetched one`) });
-          await attachWorktree(c, made.worktree, made.skipped.length);
+          await attachWorktree(c, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
           void releaseClaim(backends.get(p), p.path, sid, made.worktree).catch(() => {});
-          return made;
+          const kept = await nameBranch(backends.get(p), p.path, c, made, set!, branch, log); // (Stage 10.3b, D488)
+          return kept ? { ...made, branchKept: kept } : made;
         } catch (e: any) {
           // (a session deleted meanwhile never had it: folder and branch go, then its claim)
           const m = made;
@@ -882,11 +891,11 @@ export async function serve(opts: ServeOptions) {
     });
     if (!attached) return { conv };
     const sid = String(conv.id);
-    const madeLine = (made: Made) => log(`session ${sid} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.base ? ` from ${maskAll(made.base)}` : ""}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""} (${statsText(made.stats)})`);
+    const madeLine = (made: Made) => log(`session ${sid} created in a worktree on branch ${maskAll(made.worktree.branch)}${made.base ? ` from ${maskAll(made.base)}` : ""}${made.skipped.length ? ` (${made.skipped.length} new file(s) too big to copy)` : ""}${made.copied ? `; ignored files: ${made.copied.count} copied, ${made.copied.skipped} skipped${made.copied.more ? ", more not looked at" : ""}${made.copied.failed ? `, ${made.copied.failed}` : ""}` : ""} (${statsText(made.stats)})`);
     if (o.background) {
       void attached.then((made) => {
         madeLine(made);
-        tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.base ? { base: made.base } : {}), ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
+        tellWorktree({ id: sid, branch: made.worktree.branch, ...(made.base ? { base: made.base } : {}), ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.skipped.length ? { skipped: made.skipped.length } : {}) });
       }, (e) => {
         tellWorktree({ id: sid, failed: e instanceof WorktreeError ? refusalBody(e, "all") : { error: "the worktree could not be made", code: "worktree_failed" } });
         closeStreamsOf(sid);
@@ -1408,8 +1417,10 @@ export async function serve(opts: ServeOptions) {
       // (Stage 10.3a, D484, D485) worktree left out: the project's env (its worktree settings). With a worktree: base
       // ("head" | "default" | {ref: "refs/heads/<b>" | "refs/remotes/<r>/<b>"}), fetch, carry over the project's
       // settings (newSession; 400 bad_worktree {reason}, 400 worktree_unavailable {reason: no_such_base}); the answer's
-      // worktree.base (a ref base's short name) and fetched {failed} (made from the last fetched ref). copy, setup and
-      // branch: 400 unsupported_option {option} until Stage 10.3b makes them act.
+      // worktree.base (a ref base's short name) and fetched {failed} (made from the last fetched ref). (Stage 10.3b)
+      // copy: true / false over the project's ignored-file copy (400 bad_worktree {reason: bad_copy}; the answer's
+      // copied {count, skipped, more?, failed?}); branch: the new branch's name (400 bad_branch, 409 branch_exists; one
+      // git then refuses keeps piayn/<id>: branchKept). setup: 400 unsupported_option {option} until it acts.
       if (url.pathname === "/api/sessions" && req.method === "POST") {
         const { body, error } = await smallJson(2048);
         if (error) return error;
@@ -1418,7 +1429,7 @@ export async function serve(opts: ServeOptions) {
         if (typeof raw !== "string" || raw === "") return json(400, { error: "choose a project for the new session (projectId)", code: "project_required" });
         if (obj.worktree !== undefined && typeof obj.worktree !== "boolean") return json(400, { error: "worktree must be true or false", code: "bad_worktree" });
         if (obj.background !== undefined && typeof obj.background !== "boolean") return json(400, { error: "background must be true or false", code: "bad_worktree" });
-        for (const k of ["copy", "setup", "branch"]) if (obj[k] !== undefined) return json(400, { error: `${k} is not supported yet`, code: "unsupported_option", params: { option: k } });
+        for (const k of ["setup"]) if (obj[k] !== undefined) return json(400, { error: `${k} is not supported yet`, code: "unsupported_option", params: { option: k } });
         const bw = (reason: string, error: string) => json(400, { error, code: "bad_worktree", params: { reason } });
         const b = obj.base;
         const base: WorktreeBase | undefined = b === undefined ? undefined : b === "head" || b === "default" ? { kind: b }
@@ -1426,17 +1437,19 @@ export async function serve(opts: ServeOptions) {
         if (b !== undefined && !base) return bw("bad_base", 'base must be "head", "default" or {ref: "refs/heads/<b>" | "refs/remotes/<r>/<b>"}');
         if (obj.fetch !== undefined && typeof obj.fetch !== "boolean") return bw("bad_fetch", "fetch must be true or false");
         if (obj.carry !== undefined && typeof obj.carry !== "boolean") return bw("bad_carry", "carry must be true or false");
+        if (obj.copy !== undefined && typeof obj.copy !== "boolean") return bw("bad_copy", "copy must be true or false");
+        if (obj.branch !== undefined && (typeof obj.branch !== "string" || obj.branch.length > 200)) return json(400, { error: "that is not a valid branch name", code: "bad_branch" });
         const pid = raw;
         await projects.freshen(); // (Stage 3.9o)
         try {
           // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
           // client cut off at 60 s would retry and make a second session and branch)
           if (obj.worktree !== false) srv.timeout(req, 0);
-          const { conv, made, preparing } = await newSession(pid, { worktree: obj.worktree, background: obj.background === true, base, fetch: obj.fetch, carry: obj.carry });
+          const { conv, made, preparing } = await newSession(pid, { worktree: obj.worktree, background: obj.background === true, base, fetch: obj.fetch, carry: obj.carry, copy: obj.copy, branch: obj.branch });
           const sid = String(conv.id);
           if (preparing) return json(201, { id: sid, projectId: pid, worktreePending: true });
           if (!made) return json(201, { id: sid, projectId: pid });
-          return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch), ...(made.base ? { base: maskAll(made.base) } : {}) }, ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
+          return json(201, { id: sid, projectId: pid, worktree: { branch: maskAll(made.worktree.branch), ...(made.base ? { base: maskAll(made.base) } : {}) }, ...(made.fetched ? { fetched: made.fetched } : {}), ...(made.copied ? { copied: made.copied } : {}), ...(made.branchKept ? { branchKept: made.branchKept } : {}), ...(made.skipped.length ? { skipped: maskDeep(made.skipped.slice(0, 50)) } : {}) });
         } catch (e) { return codedError(e); }
       }
       // Uploads (src/upload.ts): POST /api/sessions/:id/uploads {name, data(base64)} stores a new file in

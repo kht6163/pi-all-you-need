@@ -6,7 +6,7 @@
 // execution env doing the operations); this module keeps no global state and imports only node built-ins and the
 // background context, so it bundles for bun and node alike.
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
-import { constants, readdirSync } from "node:fs";
+import { closeSync, constants, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, unlinkSync, writeSync } from "node:fs";
 import { open, unlink } from "node:fs/promises";
 
 /** The single read/edit size cap (also the upload cap; src/view.ts and src/upload.ts keep theirs equal). */
@@ -109,6 +109,95 @@ async function createNew(path: unknown, bytes: unknown) {
   }
 }
 
+/** copyInto's caps (design 03-security §3): files copied, bytes together. */
+export const COPY_MAX_FILES = 1000;
+export const COPY_MAX_BYTES = 50 * 1024 * 1024;
+export type CopyIntoAnswer = { copied: { path: string; size: number; mtimeMs: number }[]; skipped: { path: string; why: "link" | "exists" | "size" | "not_file" | "outside" | "failed" }[]; more: boolean };
+
+/**
+ * (Stage 10.3b, D486) Files of the checkout `from` (relative paths git listed there) copied into the new worktree `into`,
+ * confined: the source a regular file (lstat: no link, device or folder) whose real path is inside `from`; each parent
+ * folder of the target a real folder inside `into` (one that is a link, or not a folder, skips the file: a base
+ * branch's tracked link `cfg -> /elsewhere` never leads the copy outside), made one at a time when missing (never
+ * mkdir -p, which follows links); the file made new (O_EXCL | O_NOFOLLOW: one there, the base branch's tracked file or
+ * a link, is never replaced) and checked on its descriptor (/proc/self/fd) to be inside `into`. Mode and times kept.
+ * Paths with a ".git" part or under ".piayn/" are never copied. At most `maxFiles` copied (`more`: some were not
+ * looked at), `max` bytes together (a file past it skipped "size").
+ */
+export function copyIntoSync(o: { from: unknown; into: unknown; files: unknown; max?: unknown; maxFiles?: unknown }): CopyIntoAnswer {
+  const realDir = (p: unknown) => {
+    if (typeof p !== "string" || !p.startsWith("/")) throw new Error("copyInto: a folder must be an absolute path");
+    const r = realpathSync(p);
+    if (!lstatSync(r).isDirectory()) throw new Error(`copyInto: not a folder: ${p}`);
+    return r;
+  };
+  const from = realDir(o.from), into = realDir(o.into);
+  const inside = (p: string, d: string) => p === d || p.startsWith(d.endsWith("/") ? d : `${d}/`);
+  const num = (v: unknown, d: number) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.min(v, d) : d);
+  const max = num(o.max, COPY_MAX_BYTES), maxFiles = num(o.maxFiles, COPY_MAX_FILES);
+  const out: CopyIntoAnswer = { copied: [], skipped: [], more: false };
+  let total = 0;
+  for (const f of Array.isArray(o.files) ? o.files : []) {
+    if (typeof f !== "string" || !f || f.includes("\0") || f.startsWith("/")) continue;
+    const parts = f.split("/");
+    if (parts.some((x) => x === "" || x === "." || x === ".." || x === ".git") || parts[0] === ".piayn") continue;
+    if (out.copied.length >= maxFiles) { out.more = true; break; }
+    const skip = (why: CopyIntoAnswer["skipped"][number]["why"]) => { out.skipped.push({ path: f, why }); };
+    let src: number | undefined, dst: number | undefined, made = "";
+    try {
+      const at = `${from}/${f}`;
+      const st = lstatSync(at);
+      if (!st.isFile()) { skip("not_file"); continue; }
+      if (!inside(realpathSync(at), from)) { skip("outside"); continue; }
+      if (total + st.size > max) { skip("size"); continue; }
+      // the target's folders, one by one from the worktree down: real folders only, none made through a link
+      let dir = into, bad: "link" | "exists" | undefined;
+      for (const part of parts.slice(0, -1)) {
+        dir = `${dir}/${part}`;
+        let d: import("node:fs").Stats | undefined;
+        try { d = lstatSync(dir); } catch (e: any) { if (e?.code !== "ENOENT") throw e; }
+        if (!d) { mkdirSync(dir); continue; }
+        if (d.isSymbolicLink()) { bad = "link"; break; }
+        if (!d.isDirectory()) { bad = "exists"; break; }
+      }
+      if (bad) { skip(bad); continue; }
+      src = openSync(at, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK | constants.O_NOCTTY);
+      const sst = fstatSync(src);
+      if (!sst.isFile()) { skip("not_file"); continue; }
+      const target = `${dir}/${parts.at(-1)}`;
+      try { dst = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW | constants.O_NOCTTY, sst.mode & 0o7777); }
+      catch (e: any) { if (e?.code === "EEXIST" || e?.code === "ELOOP") { skip("exists"); continue; } throw e; }
+      made = target;
+      let viaFd: string | undefined;
+      try { viaFd = realpathSync(`/proc/self/fd/${dst}`); } catch { /* no /proc (macOS): the folders checked above stand */ }
+      if (viaFd !== undefined && !inside(viaFd, into)) { closeSync(dst); dst = undefined; unlinkSync(viaFd); made = ""; skip("outside"); continue; }
+      const buf = Buffer.allocUnsafe(1024 * 1024);
+      let size = 0;
+      for (;;) {
+        const n = readSync(src, buf, 0, buf.length, size);
+        if (n <= 0) break;
+        let w = 0;
+        while (w < n) w += writeSync(dst, buf, w, n - w);
+        size += n;
+        if (total + size > max) throw Object.assign(new Error("grew"), { code: "GREW" });
+      }
+      try { fchmodSync(dst, sst.mode & 0o7777); } catch { /* as cp -p: what it can */ }
+      futimesSync(dst, sst.atimeMs / 1000, sst.mtimeMs / 1000);
+      const dt = fstatSync(dst);
+      total += size;
+      out.copied.push({ path: f, size: dt.size, mtimeMs: dt.mtimeMs });
+      made = "";
+    } catch (e: any) {
+      if (made) { try { unlinkSync(made); } catch { /* gone */ } }
+      skip(e?.code === "GREW" ? "size" : "failed");
+    } finally {
+      if (src !== undefined) closeSync(src);
+      if (dst !== undefined) closeSync(dst);
+    }
+  }
+  return out;
+}
+
 declare const PIAYN_TEST_BUILD: boolean;
 
 export type FsOps = {
@@ -136,6 +225,7 @@ export function createFsOps(env: any): FsOps {
       if (m === "__fds") return { ok: true, value: { fds: readdirSync("/proc/self/fd").length, readers: readers.size } };
     }
     if (m === "createNewFile") return createNew(a[0], dec(a[1]));
+    if (m === "copyInto") { try { return { ok: true, value: copyIntoSync(a[0] ?? {}) }; } catch (e: any) { return { ok: false, error: { code: "invalid", message: String(e?.message ?? e) } }; } }
     if (ALLOWED.has(m)) return result(await env[m](...a.map(dec), ctx));
     if (m === "openBinaryReader") {
       const r = await env.openBinaryReader(a[0], a[1], ctx);

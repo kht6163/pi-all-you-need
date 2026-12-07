@@ -25,7 +25,7 @@ const PATH_CHARS = 120;
  * files one by one: no --directory), not in node_modules (a package's own files: an install puts them back, and they
  * are most of a checkout's files). Magic pathspecs: the look sets GIT_LITERAL_PATHSPECS=0 (git()'s own is 1).
  */
-const ENV_PATHSPECS = [":(glob,icase)**/.env", ":(glob,icase)**/.env.*", ":(glob,icase)**/*.env", ":(exclude,glob)**/node_modules/**"];
+export const ENV_PATHSPECS = [":(glob,icase)**/.env", ":(glob,icase)**/.env.*", ":(glob,icase)**/*.env", ":(exclude,glob)**/node_modules/**"];
 
 /**
  * Whether a file name is an env file (pi-pocket's rule): .env, .env.<anything> but the templates (.env.example,
@@ -71,7 +71,7 @@ export function statusEntries(out: string): number {
  * What removing the worktree at `path` (a session's own, inside its project) would lose, looked at through `b`, the
  * project's backend: two git commands at once in the worktree, each at most `timeoutMs`.
  */
-export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pathKind">, path: string, o: { timeoutMs?: number } = {}): Promise<WorktreeLoss> {
+export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pathKind"> & Partial<Pick<ProjectBackend, "fs">>, path: string, o: { timeoutMs?: number; copied?: readonly { path: string; size: number; mtimeMs: number }[] } = {}): Promise<WorktreeLoss> {
   const timeoutMs = o.timeoutMs ?? LOSS_TIMEOUT_MS;
   let kind;
   try { kind = await b.pathKind(path, { follow: true }); } catch { return { changes: null, env: null }; }
@@ -91,7 +91,19 @@ export async function worktreeLoss(b: Pick<ProjectBackend, "run" | "kind" | "pat
   if (ls && ls.code === 0 && !ls.timedOut && !ls.truncated) {
     const listed = ls.stdout.split("\0").filter(Boolean);
     if (listed.length <= ENV_LIST_MAX) {
-      const found = listed.filter((p) => isEnvFile(p.slice(p.lastIndexOf("/") + 1)));
+      let found = listed.filter((p) => isEnvFile(p.slice(p.lastIndexOf("/") + 1)));
+      // (Stage 10.3b, D486) a copy the make put there (meta.worktree.copied) whose size and time are as it left them is
+      // the root's file still: not lost (the backend's look; one it cannot make counts the file)
+      const copies = new Map((o.copied ?? []).map((x) => [x.path, x]));
+      if (copies.size && b.fs) {
+        const same = await Promise.all(found.map(async (p) => {
+          const was = copies.get(p);
+          if (!was) return false;
+          const r: any = await b.fs!.call("fileInfo", [`${path}/${p}`]).catch(() => undefined);
+          return r?.ok === true && r.value?.kind === "file" && r.value.size === was.size && r.value.mtimeMs === was.mtimeMs;
+        }));
+        found = found.filter((_, i) => !same[i]);
+      }
       env = { count: found.length, paths: found.slice(0, ENV_PATHS_SHOWN).map((p) => maskClip(p, PATH_CHARS)) };
     }
   }
