@@ -225,11 +225,34 @@ async function codemodeSectionFor(base: { render: (input: any) => unknown }, inp
   // (Stage 4.1j, D198) the tools "on" leaves to scripts: one line each, not their declarations
   const short = rest.filter((t: any) => Object.hasOwn(SCRIPT_ONLY_TOOLS, String(t?.name)) && t?.deferred !== true);
   const others = rest.filter((t: any) => !short.includes(t));
-  const more = others.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: others } })) as string | undefined) : undefined;
+  const more = others.length ? ((await base.render({ ...input, agent: { ...input.agent, callable: others, extensions: listedExtensions(input.agent.extensions, others) } })) as string | undefined) : undefined;
   const parts = [codemodeOnSection(script)];
   if (short.length) parts.push([SCRIPT_ONLY_HEAD, ...short.map((t: any) => `- tools.${t.name}: ${SCRIPT_ONLY_TOOLS[t.name]}`)].join("\n"));
   if (more) parts.push(more);
   return parts.join("\n\n");
+}
+
+/**
+ * The extensions whose namespaces the "on" section names (Stage 10.4t, D498): pi-durable writes `## <name>` and its line
+ * for every namespace the extensions declare, also one whose tools are all offered directly (none left for the list):
+ * an empty header. Kept: extensions without a namespace, and those whose namespace holds one of `listed` (the callable
+ * tools not offered, deferred ones too: a deferred server keeps its header). A tool's namespace is pi-durable's
+ * (namespacesOf: the first extension that brings it), taken from all the extensions, so dropping one changes no
+ * listed tool's group. The section only: a script's describeNamespace() and searchTools() see every namespace.
+ */
+function listedExtensions(extensions: readonly any[] | undefined, listed: readonly any[]): any[] {
+  const all = extensions ?? [];
+  const names = new Set(listed.map((t: any) => String(t?.name)));
+  const seen = new Set<string>();
+  const used = new Set<string>();
+  for (const e of all)
+    for (const t of e?.tools ?? []) {
+      const name = String(t?.name);
+      if (seen.has(name)) continue;
+      seen.add(name);
+      if (e?.namespace !== undefined && names.has(name)) used.add(String(e.namespace.name));
+    }
+  return all.filter((e: any) => e?.namespace === undefined || used.has(String(e.namespace.name)));
 }
 
 /**

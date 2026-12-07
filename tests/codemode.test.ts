@@ -128,6 +128,17 @@ describe("code mode: setting and resolution", () => {
       // the project's extension alone (a session not selecting the servers' yet): the tools, no headers
       const alone: string = await section.render({ agent: { tools: [cm], callable: [read, echo, add, search, find], extensions: [extensions[0], extensions.at(-1)] } });
       expect([alone.includes("### `mcp__cm__echo`"), /^## /m.test(alone)]).toEqual([true, false]);
+      // (Stage 10.4t) code mode on: the servers whose tools are offered directly get no empty header; the deferred
+      // server keeps its header and line, under pi-durable's "Tools scripts can call" line
+      const ON = codemodeOnSection(["read", "mcp__cm__echo", "mcp__cm__add", "mcp__docs__search"]);
+      const on: string = await section.render({ agent: { tools: [read, echo, add, search, cm], callable: [read, echo, add, search, find], extensions } });
+      expect(on).toBe(`${ON}\n\nTools scripts can call (\`await tools.<name>(args)\`):\n\n## lazy\n${line("lazy")}`);
+      // a tool of a server not offered directly (not deferred): its server's header with it, the others' none
+      const on2: string = await section.render({ agent: { tools: [read, echo, add, cm], callable: [read, echo, add, search, find], extensions } });
+      expect(on2.split("\n\n").filter((p) => p.startsWith("## "))).toEqual([`## docs\n${line("docs")}`, `## lazy\n${line("lazy")}`]);
+      expect(on2.indexOf("## docs") < on2.indexOf("### `mcp__docs__search`")).toBe(true);
+      // nothing deferred, everything offered: the one line, as before
+      expect(await section.render({ agent: { tools: [read, echo, add, search, cm], callable: [read, echo, add, search], extensions } })).toBe(ON);
     } finally { rt.close(); }
   });
 
