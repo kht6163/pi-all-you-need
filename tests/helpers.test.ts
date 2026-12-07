@@ -27,8 +27,8 @@ import ts from "typescript";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
-import { cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, hostHomeOf, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
+import { ACCOUNT_DIR_VARS, cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
+import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
@@ -68,24 +68,27 @@ describe("env", () => {
     }
   });
 
-  test("(Stage 6.3b) the login session's variables: cleanEnv drops them from the test process; every test server's environment (NO_SESSION) and piaynCli's unset them; a test may give its own", () => {
+  test("(Stage 6.3b) the login session's variables: cleanEnv drops them from the test process; every test server's environment (NO_SESSION) and piaynCli's unset them; a test may give its own; (Stage 10.6b) the account's XDG base folders the same (NO_ACCOUNT_DIRS)", () => {
     // the variables gh's keyring (D-Bus), systemctl --user (XDG_RUNTIME_DIR), an ssh agent and tmux are reached through
     expect(missingFrom([...SESSION_VARS], ["XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "TMUX"])).toEqual([]);
     expect(NO_SESSION).toEqual(Object.fromEntries(SESSION_VARS.map((k) => [k, undefined])));
-    const set = Object.fromEntries(SESSION_VARS.map((k) => [k, `/session/${k}`]));
-    const before = Object.fromEntries(SESSION_VARS.map((k) => [k, process.env[k]]));
+    expect(NO_ACCOUNT_DIRS).toEqual({ XDG_CONFIG_HOME: undefined, XDG_CACHE_HOME: undefined, XDG_DATA_HOME: undefined, XDG_STATE_HOME: undefined });
+    const all = [...SESSION_VARS, ...ACCOUNT_DIR_VARS];
+    const set = Object.fromEntries(all.map((k) => [k, `/session/${k}`]));
+    const before = Object.fromEntries(all.map((k) => [k, process.env[k]]));
     try {
       Object.assign(process.env, set);
       const e = serverEnv(join(tmp, "session-env"));
-      expect(SESSION_VARS.filter((k) => k in e)).toEqual([]);
+      expect(all.filter((k) => k in e)).toEqual([]);
       expect(serverEnv(join(tmp, "session-env"), { XDG_RUNTIME_DIR: "/run/user/own" }).XDG_RUNTIME_DIR).toBe("/run/user/own");
+      expect(serverEnv(join(tmp, "session-env"), { XDG_CONFIG_HOME: "/own/.config" }).XDG_CONFIG_HOME).toBe("/own/.config");
       const probe = join(tmp, "session-env-keys.ts");
       writeFileSync(probe, 'process.stderr.write(`env-keys: ${JSON.stringify(Object.keys(process.env))}\\n`);\n');
       const cli = piaynCli(["nope"], { BUN_OPTIONS: `--preload ${probe}` });
       const keys = JSON.parse(/^env-keys: (.*)$/m.exec(cli.out)?.[1] ?? "null") as string[];
-      expect([cli.code, keys.includes("PATH"), SESSION_VARS.filter((k) => keys.includes(k))]).toEqual([2, true, []]);
+      expect([cli.code, keys.includes("PATH"), all.filter((k) => keys.includes(k))]).toEqual([2, true, []]);
       cleanEnv();
-      expect(SESSION_VARS.filter((k) => k in process.env)).toEqual([]);
+      expect(all.filter((k) => k in process.env)).toEqual([]);
     } finally {
       for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
     }
@@ -390,7 +393,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.STUB_FAST, \.\.\.TEST_TRANSPILER_CACHE, \.\.\.TEST_WEB_CACHE, \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SYSTEMCTL, \.\.\.NO_LAUNCHCTL, \.\.\.NO_SESSION, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.NO_PI_DIR, \.\.\.NO_AGY, \.\.\.NO_DEPS_INSTALL, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.STUB_FAST, \.\.\.TEST_TRANSPILER_CACHE, \.\.\.TEST_WEB_CACHE, \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SYSTEMCTL, \.\.\.NO_LAUNCHCTL, \.\.\.NO_SESSION, \.\.\.NO_ACCOUNT_DIRS, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.NO_PI_DIR, \.\.\.NO_AGY, \.\.\.NO_DEPS_INSTALL, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
     expect(helper.match(/const e = serverEnv\(o\.home, o\.env\);/g)?.length).toBe(2); // (Stage 6.3a) startServer and spawnServe build theirs with it
     expect(serverEnv(join(tmp, "prices-env")).PIAYN_PRICES_URL).toBe("off");
     // (Stage 7.8a, D408) the stub answers at once and the servers share one absolute transpiler cache, unless the test says otherwise
@@ -1440,7 +1443,9 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
       git(dir, ["commit", "-qm", "two"]);
       expect(git(dir, ["log", "-1", "--format=%an %ae %cn %ce %s"])).toBe("t t@example.com t t@example.com two\n");
       expect(trimmed(dir, ["log", "-1", "--format=%ad", "--date=unix"])).not.toBe("1600000000");
-      expect(trimmed(dir, ["var", "GIT_EDITOR"])).not.toBe("piayn-parent-editor");
+      // (Stage 10.6b) git's own fallback, not the parent's: EDITOR / VISUAL given (without them git var fails where TERM is
+      // unset, as on GitHub's runner: "Terminal is dumb, but EDITOR unset")
+      expect(trimmed(dir, ["var", "GIT_EDITOR"], { EDITOR: "piayn-own-editor", VISUAL: "piayn-own-editor" })).toBe("piayn-own-editor");
       // the caller's own env still goes over it
       expect(trimmed(dir, ["var", "GIT_EDITOR"], { GIT_EDITOR: "mine" })).toBe("mine");
     } finally {

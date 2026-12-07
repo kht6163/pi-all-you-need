@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { reapHostSessions } from "../../src/reap.ts";
 import { NO_AGY } from "./agy.ts";
-import { ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
+import { ACCOUNT_DIR_VARS, ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
 /** A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output. */
@@ -226,6 +226,8 @@ export const NO_DEPS_INSTALL = { PIAYN_DEPS_INSTALL: "off" } as const;
  * owner's sign-ins): a test server has none to pass. piaynCli unsets them too.
  */
 export const NO_SESSION: Readonly<Record<(typeof SESSION_VARS)[number], undefined>> = Object.freeze(Object.fromEntries(SESSION_VARS.map((k) => [k, undefined])) as Record<(typeof SESSION_VARS)[number], undefined>);
+/** (Stage 10.6b) Every test server's and piaynCli's XDG base folders unless the test gives its own: none (tests/helpers/env.ts ACCOUNT_DIR_VARS). */
+export const NO_ACCOUNT_DIRS: Readonly<Record<(typeof ACCOUNT_DIR_VARS)[number], undefined>> = Object.freeze(Object.fromEntries(ACCOUNT_DIR_VARS.map((k) => [k, undefined])) as Record<(typeof ACCOUNT_DIR_VARS)[number], undefined>);
 
 /**
  * (Stage 7.8a, D408) Every test server's Bun transpiler cache unless the test gives its own: one folder of the checkout
@@ -249,7 +251,7 @@ export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || 
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -342,7 +344,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...env })) if (v !== undefined) e[k] = v;
   const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 }

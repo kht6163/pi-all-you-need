@@ -27,15 +27,27 @@ export const SESSION_VARS = [
 ] as const;
 
 /**
+ * (Stage 10.6b) The account's XDG base folders. A test's server and CLI run get a HOME of their own (tests/helpers/server.ts
+ * hostHomeEnv) and the test's own git one too (tests/helpers/git.ts), but an XDG_CONFIG_HOME the caller exports (GitHub's
+ * runner sets /home/runner/.config) points git, gh, agy and Chrome back at the account's folders: the account's git
+ * config in a test's git, an extra name in the environment agy gets (src/agy.ts passes the absolute ones on, the
+ * product's choice for the owner's config). A test reaches none of them: cleanEnv() drops them from the test process and
+ * every test server's environment and piaynCli's unset them (NO_ACCOUNT_DIRS); a test may give its own.
+ */
+export const ACCOUNT_DIR_VARS = ["XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] as const;
+
+/**
  * Environment independence: piayn settings exported in the caller's shell (PIAYN_STUB=1, PIAYN_HOME, PIAYN_THINKING,
  * PIAYN_SANDBOX_NET, ...) and ambient provider credentials must not change what a test sees. Every test sets the
  * variables it depends on explicitly; only PIAYN_TEST_PORT (the unit-*.test.ts files' server port) is taken from the
  * caller (Stage 6.6t: PIAYN_TEST_NET, which selected the sandbox's network tests, and PIAYN_BWRAP, where bwrap lived, go
  * as the others do: no test reads them from the caller). Call it at the top of a test file, after the imports (as the
- * per-file loops it replaces ran). (Stage 6.3b) The login session's variables (SESSION_VARS) go too.
+ * per-file loops it replaces ran). (Stage 6.3b) The login session's variables (SESSION_VARS) go too, (Stage 10.6b) and the
+ * account's XDG base folders (ACCOUNT_DIR_VARS).
  */
 export function cleanEnv() {
   for (const k of SESSION_VARS) delete process.env[k];
+  for (const k of ACCOUNT_DIR_VARS) delete process.env[k];
   for (const k of Object.keys(process.env)) if (k.startsWith("PIAYN_") && k !== "PIAYN_TEST_PORT") delete process.env[k];
   for (const k of Object.keys(process.env)) if (AMBIENT_CREDENTIAL.test(k) && !/^(PIAYN|CLIPROXYAPI)_/.test(k)) delete process.env[k];
   // the host's gh settings (Stage 3.3j, PR watch): a test's server never sees the caller's GitHub host, repository or token
