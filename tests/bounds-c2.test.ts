@@ -6,8 +6,8 @@
 // - DevTools ports from ps' argument lines (Linux procps and macOS print the same "args").
 // - The refusals compare by pathKey (src/platform/path-key.ts): NFC + lower case on macOS, the string on Linux; macOS
 //   is given as the `os` argument so that Linux runs it.
-// - A switch of a feature the first stage leaves to the second (MCP, SSH, push, Archify, design, Antigravity) reads off
-//   on macOS, and turning it on is 409 platform_unsupported (English).
+// - A switch of a feature that does not run on this OS reads off, and turning it on is 409 platform_unsupported
+//   (English). Since Stage 10.5e c2 (push, the last) no switch is Linux only: the path is pinned with a test table.
 // Run:
 //   bun test tests/bounds-c2.test.ts
 import { describe, expect, test } from "bun:test";
@@ -163,29 +163,33 @@ describe("pathKey (G4)", () => {
 });
 
 describe("platform_unsupported (plan A §1.5)", () => {
-  const SECOND = ["push"]; // (Stage 10.5h, D521: design and archify run everywhere — no server Chrome; Stage 10.5e: antigravity too; Stage 10.5f: mcp; Stage 10.5g: ssh)
-  test("the second stage's switches are Linux only; the others run everywhere", () => {
-    const linuxOnly = ext.extensions.list().filter((s: any) => s.platforms).map((s) => s.id).sort();
-    expect(linuxOnly).toEqual(SECOND);
-    for (const id of SECOND) expect([id, (ext.extensions.get(id) as any).platforms]).toEqual([id, ["linux"]]);
-  });
-  test("on macOS: off whatever was chosen, 409 platform_unsupported to turn on, English; Linux unchanged", () => {
-    const file = join(tmp, "ext-mac.json");
+  test("no switch is Linux only (Stage 10.5h design and archify, 10.5e antigravity and push, 10.5f mcp, 10.5g ssh); LINUX_ONLY is gone", () => {
+    expect(ext.extensions.list().filter((s: any) => s.platforms).map((s) => s.id)).toEqual([]);
+    expect("LINUX_ONLY" in ext).toBe(false);
+    const file = join(tmp, "ext-mac-all.json");
     require("node:fs").writeFileSync(file, JSON.stringify({ version: 1, on: { mcp: true, push: true } }));
     const mac = ext.extensionSettings({ file, os: "darwin" } as any);
-    for (const id of SECOND) expect([id, mac.isEnabled(id)]).toEqual([id, false]);
-    expect(mac.list().find((v) => v.id === "archify")).toEqual({ id: "archify", on: true, default: true, set: false }); // (Stage 10.5h: no server Chrome)
-    expect([mac.set("design", true).on, mac.list().find((v) => v.id === "design")?.unsupported]).toEqual([true, undefined]);
-    expect(mac.list().find((v) => v.id === "mcp")).toEqual({ id: "mcp", on: true, default: false, set: true }); // (Stage 10.5f, D518)
-    expect(mac.isEnabled("lsp")).toBe(true);
+    expect(["mcp", "push"].map((id) => mac.isEnabled(id))).toEqual([true, true]);
+    expect(["ssh", "design", "antigravity"].map((id) => mac.set(id, true).on)).toEqual([true, true, true]);
+    expect(mac.list().find((v) => v.id === "archify")).toEqual({ id: "archify", on: true, default: true, set: false });
+    expect(mac.list().some((v) => "unsupported" in v)).toBe(false);
+  });
+  test("a switch whose feature does not run on macOS (a test table): off whatever was chosen, 409 platform_unsupported to turn on, English; Linux unchanged", () => {
+    const table = ext.extensionTable();
+    table.register("only-linux", { order: 1, default: false, platforms: ["linux"] });
+    table.register("anywhere", { order: 2, default: true });
+    const file = join(tmp, "ext-mac.json");
+    require("node:fs").writeFileSync(file, JSON.stringify({ version: 1, on: { "only-linux": true } }));
+    const mac = ext.extensionSettings({ file, os: "darwin", table } as any);
+    expect(mac.isEnabled("only-linux")).toBe(false);
+    expect(mac.list()).toEqual([{ id: "only-linux", on: false, default: false, set: true, unsupported: true }, { id: "anywhere", on: true, default: true, set: false }]);
     let err: any;
-    try { mac.set("push", true); } catch (e) { err = e; }
+    try { mac.set("only-linux", true); } catch (e) { err = e; }
     expect([err?.constructor?.name, err?.status, err?.code]).toEqual(["ExtensionRefused", 409, "platform_unsupported"]);
     expect(err.message).toMatch(/^[\x20-\x7e]+$/);
     expect(err.message).toContain("macOS");
-    expect(mac.set("push", false).on).toBe(false); // off and "follow the default" stay allowed
-    expect(mac.set("pr-comment", true).on).toBe(true); // PR comments run on macOS (gh runner, plan A §8)
-    const linux = ext.extensionSettings({ file: join(tmp, "ext-linux.json"), os: "linux" } as any);
-    expect([linux.set("push", true).on, linux.isEnabled("archify"), linux.list().some((v) => "unsupported" in v)]).toEqual([true, true, false]);
+    expect(mac.set("only-linux", false).on).toBe(false); // off and "follow the default" stay allowed
+    const linux = ext.extensionSettings({ file: join(tmp, "ext-linux.json"), os: "linux", table } as any);
+    expect([linux.set("only-linux", true).on, linux.list().some((v) => "unsupported" in v)]).toEqual([true, false]);
   });
 });

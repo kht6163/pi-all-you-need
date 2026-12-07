@@ -12,7 +12,7 @@
 //   lands, the twin 409 push_running); a cancel with the switch off still drops the mirror's refs;
 // - the request's signal (review B3): a preview whose remote hangs, aborted by the browser, kills the host git's group
 //   (its pgid file goes, and the .seen the lifeline wrote while it ran: waited for first — Stage 10.5e c2, what loaded
-//   lanes hit by chance); the handler has no idle timeout (a source pin: no 70 s wait);
+//   lanes hit by chance); the handler has no idle timeout (a source pin: no 70 s wait); the switch runs on macOS too;
 // - PiP's conversation 409 project_unavailable, a subagent's session (GET refused, POST 409 push_subagent), a busy
 //   session 409 push_busy;
 // - a removed project's mirrors and record go; the start sweep (an unknown project's mirror and data/push/tmp go, none
@@ -50,7 +50,15 @@ describe("the route's source", () => {
     expect(server).toContain("registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners,");
     expect(server).toContain("prWatch: prWatchOptions({ gh: ghRunners.gh })");
     // the switch: order 37, off by default
-    expect(src).toContain('registerExtension(PUSH_EXTENSION, { order: 37, default: false, platforms: LINUX_ONLY });'); // (Linux only: Stage 10.5c)
+    expect(src).toContain('registerExtension(PUSH_EXTENSION, { order: 37, default: false });');
+  });
+  test("(Stage 10.5e c2, D520) the push switch runs on macOS: turned on there (it was 409 platform_unsupported, Stage 10.5c)", async () => {
+    await import("../src/features/push.ts");
+    const ext = await import("../src/features/extensions.ts");
+    expect(ext.extensions.get("push")).toEqual({ id: "push", order: 37, default: false });
+    const mac = ext.extensionSettings({ file: join(tmp, "ext-mac.json"), os: "darwin" });
+    expect(mac.set("push", true).on).toBe(true);
+    expect(mac.list().find((v) => v.id === "push")).toEqual({ id: "push", on: true, default: false, set: true });
   });
 });
 

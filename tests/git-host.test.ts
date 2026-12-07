@@ -7,10 +7,12 @@
 // - the environments: built from a polluted server environment (no GIT_DIR / GIT_SSH_COMMAND / proxies / traces /
 //   GIT_CONFIG_* / GIT_EXEC_PATH / XDG_CONFIG_HOME), HOME the server's empty folder, gh only for remote steps, the jail's
 //   (no gh, no token, the mirror as the alternate);
-// - isPushBranch, the version check, gitHostPath (only under /usr);
+// - isPushBranch, the version check, gitHostPath (Linux: only under /usr; Stage 10.5e c2, D520, macOS: the Command Line
+//   Tools' or Xcode's git in a chain of root's folders, never /usr/bin/git's xcrun shim, homebrew's or a writable folder's);
+// - (Stage 10.5e c2, D520) the limits as /bin/sh's ulimit (no prlimit): -f in 512-byte blocks, -n, -v in KiB;
 // - the mirror and quarantine allowlists (lstat: links, planted files, a changed config);
 // - the runner: refusals without a spawn (allowlist, gh's config with http_unix_socket, no git; Stage 6.5j, D354: no
-//   project list), prlimit on every spawn (setpriv until Stage 10.5e), a pgid file while a git runs,
+//   project list), the sh ulimit prefix on every spawn (prlimit and setpriv until Stage 10.5e), a pgid file while a git runs,
 //   a jail step on the host (Stage 6.3f, D349: no bwrap, none needed: the jail's environment as the whole environment,
 //   the quarantine repository as cwd, the mirror untouched through the alternate, killed with its group), and
 //   (git-http-backend behind a loopback server) gh's credential helper as the only credential: a ~/.netrc in the
@@ -22,7 +24,7 @@ import { join } from "node:path";
 import { createGhChecks, ghEnv } from "../src/github.ts";
 import {
   allowedGitHostArgs, createGitHost, GIT_HOST_CONFIG, GITHUB_REMOTE, gitHostArgs, gitHostEnv, gitHostPath, gitHostPrefix, gitJailEnv, gitRemote,
-  gitVersionOk, isPushBranch, MIRROR_CONFIG, mirrorState, PushError, quarantinePack, remoteUrl, dropRefsInput, type GitHost,
+  gitVersionOk, isPushBranch, MIRROR_CONFIG, mirrorState, PushError, quarantinePack, remoteUrl, dropRefsInput, ulimitPrefix, type GitHost,
 } from "../src/git-host.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -231,6 +233,85 @@ describe("the prefix and the environments", () => {
     expect(gitHostPath({ PATH: `${tmp}:relative` })).toBeUndefined();
     expect(gitHostPath({ PIAYN_GIT: "relative/git" })).toBeUndefined();
   });
+
+  test("(Stage 10.5e c2, D520) gitHostPath on macOS: the Command Line Tools' or Xcode's git in a chain of root's folders; never /usr/bin/git (xcrun's shim), homebrew's, or one under a folder others can write", () => {
+    // a pretend Mac: every path's owner, mode and kind (links resolved as realpath would); nothing on this disk is read
+    type E = { uid: number; mode: number; kind: "f" | "d" | "l"; to?: string };
+    const dir = (uid = 0, mode = 0o755): E => ({ uid, mode, kind: "d" }), file = (uid = 0, mode = 0o755): E => ({ uid, mode, kind: "f" });
+    const CLT = "/Library/Developer/CommandLineTools", XC = "/Applications/Xcode.app/Contents/Developer";
+    const base = (): Record<string, E> => ({
+      "/": dir(), "/usr": dir(), "/usr/bin": dir(), "/usr/bin/git": file(), "/var": dir(), "/var/db": dir(),
+      "/var/db/xcode_select_link": { uid: 0, mode: 0o755, kind: "l", to: CLT },
+      "/Library": dir(), "/Library/Developer": dir(), [CLT]: dir(), [`${CLT}/usr`]: dir(), [`${CLT}/usr/bin`]: dir(), [`${CLT}/usr/bin/git`]: file(),
+      "/Applications": dir(0, 0o755), "/Applications/Xcode.app": dir(), "/Applications/Xcode.app/Contents": dir(), [XC]: dir(), [`${XC}/usr`]: dir(), [`${XC}/usr/bin`]: dir(), [`${XC}/usr/bin/git`]: file(),
+      "/opt": dir(), "/opt/homebrew": dir(501), "/opt/homebrew/bin": dir(501), "/opt/homebrew/bin/git": { uid: 501, mode: 0o755, kind: "l", to: "../Cellar/git/2.47.0/bin/git" },
+      "/opt/homebrew/Cellar": dir(501), "/opt/homebrew/Cellar/git": dir(501), "/opt/homebrew/Cellar/git/2.47.0": dir(501), "/opt/homebrew/Cellar/git/2.47.0/bin": dir(501), "/opt/homebrew/Cellar/git/2.47.0/bin/git": file(501),
+    });
+    const fsOf = (t: Record<string, E>) => {
+      const no = (p: string) => Object.assign(new Error(`ENOENT ${p}`), { code: "ENOENT" });
+      const real = (p: string, n = 0): string => {
+        if (n > 20) throw new Error("ELOOP");
+        const parts = p.split("/").filter(Boolean);
+        let cur = "";
+        for (let i = 0; i < parts.length; i++) {
+          cur += `/${parts[i]}`;
+          const e = t[cur];
+          if (!e) throw no(cur);
+          if (e.kind === "l") return real([e.to!.startsWith("/") ? e.to! : join(cur, "..", e.to!), ...parts.slice(i + 1)].join("/"), n + 1);
+        }
+        return cur || "/";
+      };
+      return {
+        lstat: (p: string) => { const e = t[p]; if (!e) throw no(p); return { uid: e.uid, mode: e.mode, isFile: () => e.kind === "f", isDirectory: () => e.kind === "d", isSymbolicLink: () => e.kind === "l" }; },
+        readlink: (p: string) => { const e = t[p]; if (!e || e.kind !== "l") throw no(p); return e.to!; },
+        realpath: (p: string) => real(p),
+      };
+    };
+    const mac = (t: Record<string, E>, env: Record<string, string> = { PATH: "/opt/homebrew/bin:/usr/bin:/bin" }) => gitHostPath(env, { os: "darwin", fs: fsOf(t) });
+    const cltGit = `${CLT}/usr/bin/git`, xcGit = `${XC}/usr/bin/git`;
+    // xcode-select's choice first (read as a link, never run), then the Command Line Tools, then Xcode
+    expect(mac(base())).toEqual({ path: cltGit, real: cltGit });
+    expect(mac({ ...base(), "/var/db/xcode_select_link": { uid: 0, mode: 0o755, kind: "l", to: XC } })).toEqual({ path: xcGit, real: xcGit });
+    const noClt = base();
+    for (const k of Object.keys(noClt)) if (k.startsWith(CLT)) delete noClt[k];
+    expect(mac(noClt)).toEqual({ path: xcGit, real: xcGit });
+    // /Applications writable by the admin group (as on most Macs): Xcode's git is not root's alone — the CLT's, or none
+    expect(mac({ ...base(), "/var/db/xcode_select_link": { uid: 0, mode: 0o755, kind: "l", to: XC }, "/Applications": dir(0, 0o775) })).toEqual({ path: cltGit, real: cltGit });
+    expect(mac({ ...noClt, "/Applications": dir(0, 0o775) })).toBeUndefined();
+    // only /usr/bin/git (xcrun's shim: it reads DEVELOPER_DIR and the xcrun cache, and without the CLT opens an install
+    // dialog): never pinned, not from PATH and not as PIAYN_GIT
+    const shimOnly = { ...noClt };
+    for (const k of Object.keys(shimOnly)) if (k.startsWith("/Applications")) delete shimOnly[k];
+    expect(mac(shimOnly)).toBeUndefined();
+    expect(mac(shimOnly, { PIAYN_GIT: "/usr/bin/git" })).toBeUndefined();
+    expect(mac(base(), { PIAYN_GIT: "/usr/bin/git" })).toBeUndefined();
+    // homebrew's git (the user's: any agent could replace it before the server starts), as PIAYN_GIT or first on PATH
+    expect(mac(shimOnly, { PATH: "/opt/homebrew/bin:/usr/bin" })).toBeUndefined();
+    expect(mac(base(), { PIAYN_GIT: "/opt/homebrew/bin/git" })).toBeUndefined();
+    // PIAYN_GIT naming the CLT's git: taken; the chain checked to the root (a file or folder not root's, or writable by others)
+    expect(mac(base(), { PIAYN_GIT: cltGit })).toEqual({ path: cltGit, real: cltGit });
+    expect(mac({ ...base(), [cltGit]: file(501) }, { PIAYN_GIT: cltGit })).toBeUndefined();
+    expect(mac({ ...base(), [`${CLT}/usr/bin`]: dir(0, 0o777), "/Applications": dir(0, 0o775) })).toBeUndefined();
+    expect(mac({ ...base(), "/Library/Developer": dir(0, 0o757) }, { PIAYN_GIT: cltGit })).toBeUndefined();
+    expect(mac({ ...base(), [cltGit]: file(0, 0o644) }, { PIAYN_GIT: cltGit })).toBeUndefined(); // (not executable)
+    // Linux unchanged: a git under /usr
+    expect(gitHostPath({ PATH: "/usr/bin:/bin" }, { os: "linux" })?.real.startsWith("/usr/")).toBe(true);
+  });
+
+  test("(Stage 10.5e c2, D520) the host git's limits: /bin/sh's ulimit, -f in 512-byte blocks (4096 bytes written, the 4097th SIGXFSZ), -n 256, -v in KiB; Linux hard, macOS soft (no memory cap there)", () => {
+    const SH = 'ulimit -f 4194304 && ulimit -n 256 && { ulimit -v 2097152 || [ "$0" = soft ]; } && exec "$@"';
+    expect(ulimitPrefix("linux")).toEqual(["/bin/sh", "-c", SH, "hard"]);
+    expect(ulimitPrefix("darwin")).toEqual(["/bin/sh", "-c", SH, "soft"]);
+    for (const bad of [1000, 0, -512, 1.5 * 512]) expect(() => ulimitPrefix("linux", bad)).toThrow();
+    const out = join(tmp, "fsize");
+    const write = (n: number) => {
+      rmSync(out, { force: true });
+      const r = Bun.spawnSync([...ulimitPrefix("linux", 4096), "/bin/sh", "-c", 'ulimit -c 0; head -c "$2" /dev/zero > "$1"; echo "$? $(ulimit -f) $(ulimit -n) $(ulimit -v)"', "sh", out, String(n)], { cwd: tmp });
+      return [r.stdout.toString().trim(), readFileSync(out).length];
+    };
+    expect(write(4096)).toEqual(["0 8 256 2097152", 4096]);
+    expect(write(4097)).toEqual(["153 8 256 2097152", 4096]); // (128 + SIGXFSZ 25)
+  });
 });
 
 describe("the mirror's and the quarantine repository's allowlists", () => {
@@ -375,7 +456,7 @@ describe("the runner", () => {
     // the host step runs the real file, never the link (the jail did already)
     const h1 = make({ git: found });
     expect((await h1.host("init", gitHostArgs.init(m("a")), {})).code).toBe(0);
-    expect(spawns.at(-1)!.argv[5]).toBe(real); // (after the prefix: Stage 10.5e, no setpriv)
+    expect(spawns.at(-1)!.argv[4]).toBe(real); // (after the sh ulimit prefix: Stage 10.5e c2, D520)
     // the link repointed (by an agent that could write its folder): never run, with no project there now
     const n0 = spawns.length;
     mkdirSync(join(tmp, "linked", "evil"), { recursive: true });
@@ -390,7 +471,7 @@ describe("the runner", () => {
     expect(spawns.length).toBe(n0 + 1);
   });
 
-  test("a host step: prlimit, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step on the host (Stage 6.3f): no bwrap, the jail's environment only, the mirror untouched, killed with its group", async () => {
+  test("a host step: sh's ulimit, its own group with a pgid file while it runs, gh's working folder as cwd; a jail step on the host (Stage 6.3f): no bwrap, the jail's environment only, the mirror untouched, killed with its group", async () => {
     mkdirSync(join(host.pushDir, "pabcdefghij"), { recursive: true });
     const r = await host.host("init", gitHostArgs.init(mirror), {});
     expect(r.code).toBe(0);
@@ -398,7 +479,8 @@ describe("the runner", () => {
     expect(mirrorState(mirror).problem).toBeUndefined();
     const s = spawns.at(-1)!;
     expect(s.where).toBe("host");
-    expect(s.argv.slice(0, 6)).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--", gitHostPath({ PATH: "/usr/bin:/bin" })!.real]); // (no setpriv: Stage 10.5e, D515)
+    // (Stage 10.5e c2, D520: no prlimit or setpriv — /bin/sh's ulimit, the same values, -f in 512-byte blocks, -v in KiB)
+    expect(s.argv.slice(0, 5)).toEqual(["/bin/sh", "-c", `ulimit -f ${2 * 1024 ** 3 / 512} && ulimit -n 256 && { ulimit -v ${2 * 1024 ** 2} || [ "$0" = soft ]; } && exec "$@"`, "hard", gitHostPath({ PATH: "/usr/bin:/bin" })!.real]);
     expect(s.env.HOME).toBe(host.homeDir);
     expect(s.env.GH_TOKEN).toBeUndefined(); // (init has no remote)
     expect(readdirSync(join(runDir, "pgids")).filter((n) => n.startsWith("push-"))).toEqual([]); // removed after it ended
@@ -420,7 +502,7 @@ describe("the runner", () => {
     expect(js.where).toBe("jail");
     // the whole environment: the jail's (no gh, no token, no D-Bus, nothing of the server's), the mirror as the alternate
     expect(js.env).toEqual(gitJailEnv("none", q, mirror));
-    expect(js.argv).toEqual(["/usr/bin/prlimit", `--as=${2 * 1024 ** 3}`, `--fsize=${2 * 1024 ** 3}`, "--nofile=256", "--",
+    expect(js.argv).toEqual([...ulimitPrefix("linux"),
       gitHostPath({ PATH: "/usr/bin:/bin" })!.real, ...gitHostPrefix(q, "none", host.remote), ...gitHostArgs.revParse(sha)]);
     expect(mirrorState(mirror)).toEqual(before);
     // a jail step leads its own group with its group file (seen when it was spawned: not reaped before this process's

@@ -32,13 +32,13 @@ import { createPush, type Push } from "../push.ts";
 import type { ProjectStore } from "../projects.ts";
 import { SshError } from "../ssh/errors.ts";
 import type { BranchFolder } from "./branches.ts";
-import { LINUX_ONLY, registerExtension, type ExtensionSettings } from "./extensions.ts";
+import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, SessionRouteFn } from "./route.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
 
 /** The switch (Settings > Extensions; off by default, user decision 1 A). */
 export const PUSH_EXTENSION = "push";
-registerExtension(PUSH_EXTENSION, { order: 37, default: false, platforms: LINUX_ONLY });
+registerExtension(PUSH_EXTENSION, { order: 37, default: false }); // (macOS too since Stage 10.5e c2, D520: sh ulimit, a CLT git)
 
 /** The most a POST body may be. */
 const BODY_MAX = 2048;

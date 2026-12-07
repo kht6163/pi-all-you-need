@@ -5,9 +5,10 @@
  * `data/push/<pid>/<owner>__<name>.git`, or a fresh quarantine repository `data/push/tmp/q-<hex>` per preview), never on
  * a repository the agent can write, and writes to GitHub in one step only (push).
  *
- * Two kinds of step (§4.1, §4.4), both started by src/host-launch.ts hostSpawn (Stage 6.3f, D349): under
- * `prlimit --as 2 GiB --fsize PUSH_MIRROR_MAX --nofile 256` and `setpriv --pdeathsig KILL`, in its own process group
- * (detached) with a group file data/run/pgids/push-<pid> (the boot reap and the 60 s prune kill what a dead server
+ * Two kinds of step (§4.1, §4.4), both started by src/host-launch.ts hostSpawn (Stage 6.3f, D349): under /bin/sh's
+ * ulimit (ulimitPrefix: file size PUSH_MIRROR_MAX, 256 files, address space 2 GiB — Stage 10.5e c2, D520: no prlimit,
+ * no setpriv, the same code on Linux and macOS, which sets no memory cap), in its own process group (detached) with a
+ * group file data/run/pgids/push-<pid> (trackPid: the lifeline, the boot reap and the 60 s prune end what a dead server
  * left), killed as a group (git-remote-https and gh's credential helper too):
  * - `host`: init, ls-remote, fetch from GitHub, push, update-ref of the mirror's own refs. Its cwd is gh's empty working
  *   folder (data/run/gh), its HOME the empty data/push/home (no ~/.netrc, review A3).
@@ -53,17 +54,30 @@ import { hostSpawn, type HostProc } from "./host-launch.ts";
 import { Semaphore } from "./semaphore.ts";
 import { Refusal } from "./refusal.ts";
 import { absolutePathEntries } from "./search-path.ts";
+import { hostOs, type Os } from "./platform/index.ts";
+import { darwinGitPin, nodePinFs, type PinFs } from "./platform/git-pin.ts";
 
-/** The most a mirror holds (bytes of its files; also the host git's --fsize): over it, the mirror is made again. */
+/** The most a mirror holds (bytes of its files; also the host git's file size, ulimit -f): over it, the mirror is made again. */
 export const PUSH_MIRROR_MAX = 2 * 1024 * 1024 * 1024;
-/** The address space every host and jail git gets (prlimit --as). */
+/** The address space every host and jail git gets (ulimit -v; macOS enforces none). */
 export const GIT_HOST_AS = 2 * 1024 * 1024 * 1024;
 /** Host and jail gits at a time, in all. */
 export const GIT_HOST_CONCURRENCY = 2;
 /** The oldest git push runs: 2.38 has safe.bareRepository. */
 export const GIT_MIN_VERSION: readonly [number, number] = [2, 38];
-const PRLIMIT = "/usr/bin/prlimit";
-const SETPRIV = "/usr/bin/setpriv";
+/** The shell the limits are set in (POSIX: Linux's dash, macOS's bash 3.2 in POSIX mode). */
+const SH = "/bin/sh";
+/**
+ * (Stage 10.5e c2, D520) The prefix every host and jail git runs under: `/bin/sh -c <script> <hard|soft> <git> <args…>`.
+ * The numbers are in the script (never the environment); POSIX ulimit counts -f in 512-byte blocks (dash and bash
+ * --posix alike: `ulimit -f 8` lets 4096 bytes be written, the 4097th is SIGXFSZ) and -v in KiB; `exec` keeps the PID
+ * and start time the pidfile names. Linux is `hard` (a limit that cannot be set: git does not run); macOS `soft` (it
+ * does not enforce an address space: -v may fail there, git runs with the other two). `fsize` must be whole blocks.
+ */
+export function ulimitPrefix(os: Os | undefined, fsize = PUSH_MIRROR_MAX, as = GIT_HOST_AS): string[] {
+  if (!Number.isSafeInteger(fsize) || fsize <= 0 || fsize % 512 || !Number.isSafeInteger(as) || as <= 0 || as % 1024) throw new Error("ulimitPrefix: not whole blocks");
+  return [SH, "-c", `ulimit -f ${fsize / 512} && ulimit -n 256 && { ulimit -v ${as / 1024} || [ "$0" = soft ]; } && exec "$@"`, os === "darwin" ? "soft" : "hard"];
+}
 
 /** A push refusal: the HTTP status, the code the page shows, an English message, params (never a path or git's words). */
 export class PushError extends Refusal {
@@ -344,9 +358,12 @@ export function gitJailEnv(proto: Proto, q: string, mirror: string): Record<stri
  * server's PATH (absolute entries only), resolved with realpath, which must be under /usr/. (Until Stage 6.3f because
  * the jail saw /usr only; kept in D349 because a file under /usr is root's: a git found in a folder of the user's on
  * the PATH, ~/.local/bin say, is one any agent could have put there before the server started, and push runs it with
- * gh's credential helper.)
+ * gh's credential helper.) macOS (Stage 10.5e c2, D520, src/platform/git-pin.ts): never PATH's — the Command Line
+ * Tools' or Xcode's git in a chain of root's folders (or PIAYN_GIT naming one), never /usr/bin/git (xcrun's shim) or
+ * homebrew's. `o`: tests (the OS, a pretend file system for macOS).
  */
-export function gitHostPath(from: Record<string, string | undefined> = process.env): { path: string; real: string } | undefined {
+export function gitHostPath(from: Record<string, string | undefined> = process.env, o: { os?: Os; fs?: PinFs } = {}): { path: string; real: string } | undefined {
+  if ((o.os ?? hostOs()) === "darwin") return darwinGitPin(from.PIAYN_GIT, o.fs ?? nodePinFs);
   let found: string | undefined;
   const over = from.PIAYN_GIT;
   if (over !== undefined && over !== "") {
@@ -458,6 +475,8 @@ export type GitHostOptions = {
   remote?: GitRemote;
   /** The git found at start (default gitHostPath(env)); null: none (tests of the missing git). */
   git?: { path: string; real: string } | null;
+  /** The OS the limits are set for (default this one's; ulimitPrefix). */
+  os?: Os;
   log?: (line: string) => void;
   concurrency?: number;
   /** Tests: shorter time limits per step. */
@@ -510,7 +529,8 @@ export function createGitHost(o: GitHostOptions): GitHost {
   const found = o.git === undefined ? gitHostPath(from) : o.git ?? undefined;
   // git's helpers folder and version, asked once (no repository, no config: an empty environment, cwd /)
   let execPath: string | undefined, versionOk = false;
-  if (found && executable(PRLIMIT) && executable(SETPRIV)) {
+  const limits = ulimitPrefix(o.os ?? hostOs());
+  if (found && executable(SH)) {
     const env = { PATH: "/usr/bin:/bin", HOME: "/nonexistent", LC_ALL: "C", ...GIT_FIXED };
     const ask = (arg: string) => { try { const r = spawnSync(found.real, [arg], { cwd: "/", env, encoding: "utf8", timeout: 10_000 }); return r.status === 0 ? r.stdout.trim() : ""; } catch { return ""; } };
     versionOk = gitVersionOk(ask("--version"));
@@ -524,7 +544,7 @@ export function createGitHost(o: GitHostOptions): GitHost {
   const gh = o.checks.path;
   for (const k of ["GH_TOKEN", "GITHUB_TOKEN"]) if (from[k]) registerSecret(from[k], `${k} (gh)`);
   const check = (needsGh: boolean) => {
-    if (!git) throw new PushError(503, "push_git_missing", `git ${GIT_MIN_VERSION.join(".")} or newer under /usr is not there for the server (or prlimit / setpriv is missing)`);
+    if (!git) throw new PushError(503, "push_git_missing", `git ${GIT_MIN_VERSION.join(".")} or newer of root's is not there for the server (Linux: under /usr; macOS: the Command Line Tools' or Xcode's, not /usr/bin/git's shim)`);
     try { o.checks.check(); } catch (e) { throw pushErrorOf(e); }
     if (fileIdentity(git.real) !== pinned || fileIdentity(git.path) !== pinnedPath) throw new PushError(409, "push_git_changed", "refused: git's file changed since the server started; restart the server");
     if (needsGh && (!gh || !GH_PATH.test(gh))) throw new PushError(503, "push_gh_missing", "gh is not installed for the server (it signs push in to GitHub)");
@@ -537,13 +557,13 @@ export function createGitHost(o: GitHostOptions): GitHost {
   const give = () => slots.give();
 
   /**
-   * One git (host-launch.ts hostSpawn: prlimit, setpriv, its own group and group file): its output read (a consumer, or
+   * One git (host-launch.ts hostSpawn: sh's ulimit, its own group and group file): its output read (a consumer, or
    * up to the step's cap), killed with its group on time, abort, a cap or a stop, and when it ends (what it left).
    */
   const spawnRead = async (step: GitStep, args: string[], cwd: string, env: Record<string, string>, r: GitRun) => {
     const s = GIT_STEPS[step];
     const stdin = r.stdin === undefined ? "ignore" : typeof r.stdin === "string" ? new TextEncoder().encode(r.stdin) : r.stdin;
-    const launch = { argv: [git!.real, ...args], env, cwd, pgids, tag: "push", prefix: [PRLIMIT, `--as=${GIT_HOST_AS}`, `--fsize=${PUSH_MIRROR_MAX}`, "--nofile=256", "--"], stdin };
+    const launch = { argv: [git!.real, ...args], env, cwd, pgids, tag: "push", prefix: limits, stdin };
     let h: HostProc;
     try { h = hostSpawn(launch); }
     catch (e: any) { throw new PushError(503, "push_git_missing", `git could not start: ${errLine(e)}`); }

@@ -65,13 +65,12 @@ export type ExtensionOpts = {
   default: boolean;
   /**
    * (Stage 10.5c, D514) The OSes the feature runs on (absent: every one). On another the switch reads off whatever was
-   * chosen, and turning it on is 409 platform_unsupported: the first stage of the macOS port (plan A §1.5) leaves MCP,
-   * SSH, push, Archify, the design check and Antigravity to the second (LINUX_ONLY).
+   * chosen, and turning it on is 409 platform_unsupported. The first stage of the macOS port (plan A §1.5) left MCP,
+   * SSH, push, Archify, the design check and Antigravity to the second; since its last (Stage 10.5e c2, push) every
+   * switch runs on Linux and macOS, and LINUX_ONLY is gone (tests/bounds-c2.test.ts pins the path with a test table).
    */
   platforms?: readonly Os[];
 };
-/** A feature the first stage of the macOS port does not carry yet (plan A §1.5): Linux only. */
-export const LINUX_ONLY: readonly Os[] = ["linux"];
 /** The refusal's words (English: a server string; the browser shows them as sent while it has no err.platform_unsupported). */
 export const platformUnsupported = (os: string | undefined) =>
   `this feature does not run on ${os === "darwin" ? "macOS" : os ?? "this OS"} yet (it comes in the second stage of the macOS port)`;
