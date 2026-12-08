@@ -753,11 +753,17 @@ describe("sessions and credentials", () => {
 describe("through the server (/api/mcp, NO_MCP)", () => {
   let srv: Srv;
   const home = join(tmp, "home");
+  // (Stage 10.6ap) the hook's limit is the server start's own (startServer waits 30 s, then says why with the server's
+  // output): bun's 5 s cut it once on macOS CI (run 48042887493, "killed 1 dangling process", nothing said) where a
+  // start takes 0.3-0.7 s (48047933813, 48047932794); both times logged
   beforeAll(async () => {
+    const t0 = Date.now();
     srv = await startServer({ home, seedProject: true });
+    const t1 = Date.now();
     const c = client(srv.base);
     expect((await c.post("/api/extensions", { id: "mcp", on: true })).status).toBe(200);
-  });
+    console.log(`mcp-remote: the server started in ${t1 - t0} ms, the mcp switch on in ${Date.now() - t1} ms`);
+  }, 40_000);
   afterAll(async () => { await srv?.stop(); });
   const make = async (name: string, url: string) => {
     const c = client(srv.base);

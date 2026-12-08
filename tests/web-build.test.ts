@@ -126,8 +126,14 @@ describe("buildWeb", () => {
     expect(b.icons!.name).toMatch(/^icons\.[0-9a-f]{12}\.svg$/);
     expect(iconsFile(join(base, "nothing"))).toBeUndefined();
   });
+  // (Stage 10.6ap) the checkout's output is the run's own build (scripts/test-run.ts makes it into TEST_WEB_CACHE before
+  // the tests; webBundle builds it with buildWeb when that cache is cold): a second production build here took 1.7-6.1 s
+  // on macOS CI under the suite's load (run 48033203509: past its 5 s), the same bytes
   test("no eval or new Function in the output (React's production build with it; web/lib, the i18n runtime and the page in the entry since Stage 8.8o)", async () => {
-    const own = await buildWeb(ROOT);
+    const w = await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE });
+    console.log(`web-build: the checkout's bundle from the ${w.from} in ${w.ms} ms`);
+    expect([w.ok, w.from === "cache" || w.from === "build"]).toEqual([true, true]);
+    const own = w.bundle!;
     for (const f of [...b.files, ...own.files]) expect([f.name, /\beval\s*\(|\bnew\s+Function\s*\(|\bFunction\s*\(\s*["'`]/.test(text(f.body))]).toEqual([f.name, false]);
     expect(own.main).toMatch(/^main-[0-9a-z]+\.js$/);
   });

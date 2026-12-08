@@ -127,22 +127,39 @@ describe("an Archify request's file, written by the server (Stage 6.3g, src/feat
 
   // (review: Archify's --repo-root git, explainer/sources.mjs, sets no environment of its own, and the repository's
   // config is the agent's: a promisor remote would fetch, running its upload-pack, on the host)
+  // (Stage 10.6ap) its git processes are the test's time: 1.1-2.8 s on macOS CI under the suite's load, 5.0 s once (run
+  // 48042887493), 18 ms on Linux. So the fewest: b's settings are its config file (was a git config each, 5), the commit's
+  // id is read from its ref file; what is left is A's three, b's init and the two asks (the second a real lazy fetch:
+  // upload-pack, index-pack); the time of each part is logged. And git is git's own program (its exec path first in
+  // PATH): macOS' /usr/bin/git is the Command Line Tools' shim (xcrun finds git each time) — one git there took
+  // 70-180 ms on CI (run 48047932794: the repositories 618 ms, a lone rev-parse 184 ms).
   test("Archify's git reads objects only: a promisor remote's upload-pack never runs with its environment (without it, it does)", () => {
     const a = join(tmp, "promisor-a"), b = join(tmp, "promisor-b"), marker = join(tmp, "promisor-ran"), pack = join(tmp, "promisor-pack");
+    const tx = Date.now();
+    // (asked once with this process' environment: its HOME and TMPDIR, as the other tests' git, rather than gitIn's)
+    const exec = Bun.spawnSync(["git", "--exec-path"], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim();
+    expect(exec).toMatch(/^\//);
+    const PATH = `${exec}:/usr/bin:/bin`;
+    const t0 = Date.now();
     for (const d of [a, b]) mkdirSync(d, { recursive: true });
-    gitIn(a, ["init", "-q", "-b", "main"]);
+    gitIn(a, ["init", "-q", "-b", "main"], { PATH });
     writeFileSync(join(a, "f"), "x\n");
-    gitIn(a, ["add", "f"]);
-    gitIn(a, ["commit", "-qm", "one"]);
-    const sha = gitIn(a, ["rev-parse", "HEAD"]).trim();
+    gitIn(a, ["add", "f"], { PATH });
+    gitIn(a, ["commit", "-qm", "one"], { PATH });
+    const sha = readFileSync(join(a, ".git", "refs", "heads", "main"), "utf8").trim();
+    expect(sha).toMatch(/^[0-9a-f]{40}$/);
     writeFileSync(pack, `#!/bin/sh\ntouch '${marker}'\nexec git-upload-pack "$@"\n`);
     chmodSync(pack, 0o755);
-    gitIn(b, ["init", "-q"]);
-    for (const [k, v] of [["core.repositoryformatversion", "1"], ["extensions.partialClone", "origin"], ["remote.origin.url", a], ["remote.origin.promisor", "true"], ["remote.origin.uploadpack", pack]]) gitIn(b, ["config", k!, v!]);
-    const ask = (env: Record<string, string>) => Bun.spawnSync(["git", "--no-replace-objects", "-C", b, "rev-parse", "--verify", `${sha}^{commit}`], { env: { PATH: "/usr/bin:/bin", HOME: tmp, ...env } });
+    gitIn(b, ["init", "-q"], { PATH });
+    const q = (s: string) => JSON.stringify(s);
+    writeFileSync(join(b, ".git", "config"), `[core]\n\trepositoryformatversion = 1\n\tbare = false\n[extensions]\n\tpartialClone = origin\n[remote "origin"]\n\turl = ${q(a)}\n\tpromisor = true\n\tuploadpack = ${q(pack)}\n`);
+    const t1 = Date.now();
+    const ask = (env: Record<string, string>) => Bun.spawnSync(["git", "--no-replace-objects", "-C", b, "rev-parse", "--verify", `${sha}^{commit}`], { env: { PATH, HOME: tmp, ...env } });
     expect([ask(ARCHIFY_GIT_ENV).exitCode !== 0, existsSync(marker)]).toEqual([true, false]);
+    const t2 = Date.now();
     expect(archifyRunEnv("/h", "/t", "/c")).toMatchObject({ ...ARCHIFY_GIT_ENV, HOME: "/h", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "/c" }); // (Stage 7.9h, D413: the shared cache)
     expect([ask({ GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" }).exitCode, existsSync(marker)]).toEqual([0, true]);
+    console.log(`host-launch: git's exec path in ${t0 - tx} ms, the promisor repositories in ${t1 - t0} ms, Archify's ask ${t2 - t1} ms, the lazy fetch ${Date.now() - t2} ms`);
   });
 });
 
