@@ -15,32 +15,47 @@ import { WIN32_PATHS } from "../src/path-flavor.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
+import { copyRepo, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-commit-");
 const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
-const hostGit = hostGitFor(fakeHome, { trim: true });
+const ownGit = hostGitFor(fakeHome, { trim: true });
+/** (Stage 10.6ax) The test's git with git's own program first in PATH (macOS: not /usr/bin/git, the xcrun shim). */
+const hostGit = (cwd: string, args: string[], env: Record<string, string> = {}) => ownGit(cwd, args, { PATH: withGitPath(), ...env });
 const runDir = join(tmp, "run");
 mkdirSync(join(runDir, "pgids"), { recursive: true });
 const helperJs = join(runDir, "fs-helper.js");
 await buildFsHelper(helperJs, true);
 const hostHome = join(tmp, "host-home");
 mkdirSync(hostHome, { recursive: true, mode: 0o700 });
-const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+// (Stage 10.6ax) the project's commands with git's own program first in PATH (macOS: HOST_PATH's git is the xcrun shim
+// unless Homebrew's comes first; the same git otherwise)
+const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => { const e = hostToolEnv(h, {}); return { ...e, PATH: withGitPath(e.PATH) }; } });
 afterAll(() => runners.stop());
 
 const ME = { name: "Commit Tester", email: "ct@example.com" };
 let n = 0;
-/** A repository with a first commit (a.txt b.txt c.txt gone.txt old.txt, an identity in its config). */
+/**
+ * A repository with a first commit (a.txt b.txt c.txt gone.txt old.txt, an identity in its config). (Stage 10.6ax) A
+ * copy of the one made first for its kind (identity, commit): five git runs a repository before, none now; the
+ * repositories of a kind share that first commit, and no test compares ids across repositories.
+ */
+const templates = new Map<string, string>();
 function repo(name: string, o: { identity?: boolean; commit?: boolean } = {}): string {
-  const dir = join(tmp, name);
-  mkdirSync(dir, { recursive: true });
-  hostGit(dir, ["init", "-q"]);
-  if (o.identity !== false) { hostGit(dir, ["config", "user.name", ME.name]); hostGit(dir, ["config", "user.email", ME.email]); }
-  for (const f of ["a.txt", "b.txt", "c.txt", "gone.txt", "old.txt"]) writeFileSync(join(dir, f), `${f}\n`);
-  if (o.commit !== false) { hostGit(dir, ["add", "-A"]); hostGit(dir, ["commit", "-qm", "first"]); }
-  return realpathSync(dir);
+  const kind = `${o.identity !== false ? "id" : "noid"}-${o.commit !== false ? "commit" : "none"}`;
+  let made = templates.get(kind);
+  if (!made) {
+    made = join(tmp, "templates", kind);
+    mkdirSync(made, { recursive: true });
+    hostGit(made, ["init", "-q"]);
+    if (o.identity !== false) { hostGit(made, ["config", "user.name", ME.name]); hostGit(made, ["config", "user.email", ME.email]); }
+    for (const f of ["a.txt", "b.txt", "c.txt", "gone.txt", "old.txt"]) writeFileSync(join(made, f), `${f}\n`);
+    if (o.commit !== false) { hostGit(made, ["add", "-A"]); hostGit(made, [...NO_AUTO_GC, "commit", "-qm", "first"]); }
+    templates.set(kind, made);
+  }
+  return realpathSync(copyRepo(made, join(tmp, name)));
 }
 // the system config the commit reads (GIT_CONFIG_SYSTEM): a file of the test's, never /etc/gitconfig
 const sysEmpty = join(tmp, "system-empty.gitconfig");

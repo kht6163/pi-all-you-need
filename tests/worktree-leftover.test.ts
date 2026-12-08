@@ -20,7 +20,7 @@
 //   bun test tests/worktree-leftover.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { POSIX_PATHS } from "../src/path-flavor.ts";
 import { buildRemoteHelper, ensureHelper, remoteFsPool, remoteFsSpawn, type HelperHost } from "../src/ssh/helper-client.ts";
@@ -30,6 +30,7 @@ import { CLAIM_NONCE, claimFile } from "../src/ssh/remote-worktree.ts";
 import { CLAIM, claimPath, createWorktree, dropClaim, dropText, newClaim, releaseClaim } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
+import { copyRepo, GIT_BIN, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { testHostRunner } from "./helpers/runner.ts";
@@ -39,7 +40,9 @@ import { localChannels } from "./helpers/ssh-helper.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-wt-left-");
-const hostGit = hostGitFor(join(tmp, "fake-home"));
+const ownGit = hostGitFor(join(tmp, "fake-home"));
+/** (Stage 10.6ax) The test's git with git's own program first in PATH (macOS: not /usr/bin/git, the xcrun shim). */
+const hostGit = (cwd: string, args: string[], env: Record<string, string> = {}) => ownGit(cwd, args, { PATH: withGitPath(), ...env });
 mkdirSync(join(tmp, "fake-home"), { recursive: true });
 // a local project's backend for dropClaim (at module scope, before any describe: it registers an afterAll)
 const host = await testHostRunner(join(tmp, "runner"));
@@ -54,20 +57,26 @@ const worktrees = (root: string) => hostGit(root, ["worktree", "list", "--porcel
  * `smudge` holds git worktree add's checkout, `clean` the stash of the source's changes (a.txt changed). The filter
  * writes its pid to <gate>/pid and touches <gate>/entered; at most 120 s. Returns the real path and the gate.
  */
+// (Stage 10.6ax) its first commit made once (the filter is set after it: none runs), each repository a copy with the
+// filter's lines written into its config — six git runs a repository before, none now
+let gatedTemplate: string | undefined;
 function gatedRepo(dir: string, which: "smudge" | "clean"): { root: string; gate: string } {
   const gate = `${dir}-gate`;
   mkdirSync(gate, { recursive: true });
-  mkdirSync(dir, { recursive: true });
-  hostGit(dir, ["init", "-q"]);
-  writeFileSync(join(dir, ".gitattributes"), "*.txt filter=gate\n");
-  writeFileSync(join(dir, "a.txt"), "one\n");
-  hostGit(dir, ["add", "-A"]);
-  hostGit(dir, ["commit", "-q", "-m", "first"]);
+  if (!gatedTemplate) {
+    gatedTemplate = join(tmp, "gated-template");
+    mkdirSync(gatedTemplate, { recursive: true });
+    hostGit(gatedTemplate, ["init", "-q"]);
+    writeFileSync(join(gatedTemplate, ".gitattributes"), "*.txt filter=gate\n");
+    writeFileSync(join(gatedTemplate, "a.txt"), "one\n");
+    hostGit(gatedTemplate, ["add", "-A"]);
+    hostGit(gatedTemplate, [...NO_AUTO_GC, "commit", "-q", "-m", "first"]);
+  }
+  copyRepo(gatedTemplate, dir);
   const g = JSON.stringify(gate);
   const wait = `sh -c 'd=${g}; echo $$ > "$d/pid"; touch "$d/entered"; i=0; while [ ! -e "$d/open" ] && [ ! -e "$d/fail" ] && [ $i -lt 6000 ]; do sleep 0.02; i=$((i+1)); done; [ -e "$d/open" ] || exit 1; cat'`;
-  hostGit(dir, ["config", `filter.gate.${which}`, wait]);
-  hostGit(dir, ["config", `filter.gate.${which === "smudge" ? "clean" : "smudge"}`, "cat"]);
-  hostGit(dir, ["config", "filter.gate.required", "true"]);
+  // (git config's quoting: a double-quoted value, its " and \ escaped as JSON escapes them)
+  appendFileSync(join(dir, ".git", "config"), `[filter "gate"]\n\t${which} = ${JSON.stringify(wait)}\n\t${which === "smudge" ? "clean" : "smudge"} = cat\n\trequired = true\n`);
   writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
   return { root: realpathSync(dir), gate };
 }
@@ -137,7 +146,8 @@ describe("an SSH project (the fake ssh)", () => {
   const recorded = () => (existsSync(recLog) ? readFileSync(recLog, "utf8").split("\n").filter(Boolean) : []);
   beforeAll(async () => {
     mkdirSync(recBin, { recursive: true });
-    writeFileSync(join(recBin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${recLog}'\nexec '${Bun.which("git")}' "$@"\n`, { mode: 0o755 });
+    // ((Stage 10.6ax) git's own program: on macOS PATH's git is the xcrun shim)
+    writeFileSync(join(recBin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${recLog}'\nexec '${GIT_BIN === "git" ? Bun.which("git") : GIT_BIN}' "$@"\n`, { mode: 0o755 });
     f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.91\n", path: `${recBin}:/usr/local/bin:/usr/bin:/bin` });
     rhome = f.remoteHome("192.0.2.91");
     keepLoginPath(rhome, `${recBin}:/usr/local/bin:/usr/bin:/bin`); // (Stage 10.6e: the recording git first on macOS too)

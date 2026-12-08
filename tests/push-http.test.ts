@@ -25,7 +25,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { gitHttpRemote, gitIn, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
+import { branchOf, gitHttpRemote, gitIn, headOf, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, tool, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
@@ -90,9 +90,9 @@ describe.skipIf(!HTTP_BACKEND)("push over HTTP (fake gh, loopback git-http-backe
     writeFileSync(join(repo, file), text);
     gitIn(repo, ["add", "--", file]);
     gitIn(repo, ["commit", "-qm", `add ${file}`]);
-    return gitIn(repo, ["rev-parse", "HEAD"]).trim();
+    return headOf(repo); // (Stage 10.6ax: the branch's ref file; git rev-parse HEAD when it is not one)
   };
-  const remoteHead = (b: string) => { try { return gitIn(remote.path("acme/api"), ["rev-parse", "--verify", "--quiet", `refs/heads/${b}`]).trim(); } catch { return ""; } };
+  const remoteHead = (b: string) => branchOf(remote.path("acme/api"), b); // (Stage 10.6ax: its ref file, else git)
 
   test("the switch off by default; the start names the test remote; the request's shape", async () => {
     const id = await mk();

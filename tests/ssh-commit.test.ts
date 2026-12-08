@@ -15,13 +15,16 @@ import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
+import { withGitPath } from "./helpers/git-remote.ts";
 import { sshEnv } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-commit-");
 mkdirSync(join(tmp, "fake-home"), { recursive: true });
-const hostGit = hostGitFor(join(tmp, "fake-home"), { trim: true });
+const ownGit = hostGitFor(join(tmp, "fake-home"), { trim: true });
+/** (Stage 10.6ax) The test's git with git's own program first in PATH (macOS: not /usr/bin/git, the xcrun shim). */
+const hostGit = (cwd: string, args: string[], env: Record<string, string> = {}) => ownGit(cwd, args, { PATH: withGitPath(), ...env });
 
 (sshdAvailable ? describe : describe.skip)("a commit on an SSH remote project (the private sshd)", () => {
   let d: PrivateSshd, t: SshTransport, r: SshRemote;

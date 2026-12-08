@@ -26,6 +26,7 @@ import { SSH_PATHS } from "../src/ssh/types.ts";
 import { checkWorktreeSupport, createWorktree, planWorktree, previewCopy, statsText, WORKTREES_DIR, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
+import { copyRepo, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
 import { lagRelay, type LagRelay } from "./helpers/lag-relay.ts";
 import { poll } from "./helpers/poll.ts";
 import { SSH_CONFIG_MARK, sshEnv } from "./helpers/ssh.ts";
@@ -33,17 +34,25 @@ import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts"
 
 cleanEnv();
 const tmp = tmpHome("piayn-wt-calls-");
-const hostGit = hostGitFor(join(tmp, "fake-home"));
+const ownGit = hostGitFor(join(tmp, "fake-home"));
+/** (Stage 10.6ax) The test's git with git's own program first in PATH (macOS: not /usr/bin/git, the xcrun shim). */
+const hostGit = (cwd: string, args: string[], env: Record<string, string> = {}) => ownGit(cwd, args, { PATH: withGitPath(), ...env });
 mkdirSync(join(tmp, "fake-home"), { recursive: true });
 
+/** (Stage 10.6ax) The first commit every repo() starts from, made once (three git runs a repository before). */
+let template: string | undefined;
 /** A project's repository: a commit, a changed tracked file, a new file, an ignored one. */
 function repo(dir: string): string {
-  mkdirSync(dir, { recursive: true });
-  hostGit(dir, ["init", "-q"]);
-  writeFileSync(join(dir, "a.txt"), "one\n");
-  writeFileSync(join(dir, ".gitignore"), "ignored.txt\n");
-  hostGit(dir, ["add", "-A"]);
-  hostGit(dir, ["commit", "-q", "-m", "first"]);
+  if (!template) {
+    template = join(tmp, "template");
+    mkdirSync(template, { recursive: true });
+    hostGit(template, ["init", "-q"]);
+    writeFileSync(join(template, "a.txt"), "one\n");
+    writeFileSync(join(template, ".gitignore"), "ignored.txt\n");
+    hostGit(template, ["add", "-A"]);
+    hostGit(template, [...NO_AUTO_GC, "commit", "-q", "-m", "first"]);
+  }
+  copyRepo(template, dir);
   writeFileSync(join(dir, "a.txt"), "one\ntwo\n");
   writeFileSync(join(dir, "new.txt"), "new\n");
   writeFileSync(join(dir, "ignored.txt"), "ignored\n");
@@ -119,7 +128,9 @@ describe("a local project", async () => {
   await buildFsHelper(helperJs, true);
   const hostHome = join(tmp, "host-home"); // (Stage 7.1l) the commands' HOME: not the real one
   mkdirSync(hostHome, { recursive: true, mode: 0o700 });
-  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  // (Stage 10.6ax) the project's commands with git's own program first in PATH (macOS: HOST_PATH's git is the xcrun
+  // shim unless Homebrew's comes first; the same git otherwise)
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => { const e = hostToolEnv(h, {}); return { ...e, PATH: withGitPath(e.PATH) }; } });
   afterAll(() => runners.stop());
 
   test("a new worktree session's calls, each phase timed; the log line's text", async () => {
