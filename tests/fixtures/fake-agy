@@ -26,7 +26,8 @@
 // The environment it gets is built by the server (env -i), so its control files live under its HOME (the test's
 // test-host-home), only when <HOME>/.fake-agy exists:
 //   <HOME>/.fake-agy/log.jsonl   one JSON line per call: {argv, cwd, env: the environment's NAMES (never values), home}
-//   <HOME>/.fake-agy/query       slow | fail | huge: the lookups (models, agents, --version) hang, fail or print 300 KiB
+//   <HOME>/.fake-agy/query       slow | fail | huge: the lookups (models, agents, --version) hang, fail or print 300 KiB;
+//                                hold (Stage 10.6x): they wait until <HOME>/.fake-agy/release is there (30 s at most), then answer
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -54,6 +55,7 @@ const out = (o: unknown) => process.stdout.write(JSON.stringify(o) + "\n");
 async function query(what: string) {
   const q = control("query");
   if (q === "slow") await Bun.sleep(60_000);
+  if (q === "hold") for (const end = Date.now() + 30_000; !existsSync(join(ctl, "release")) && Date.now() < end; ) await Bun.sleep(10);
   if (q === "fail") { process.stderr.write("Error: could not list them\nsecond line\nthird line\n"); await quit(1); }
   // (the write's callback first: a pipe takes 64 KiB at once, and an exit before a slow reader drained the rest cut it there)
   if (q === "huge") { await new Promise((r) => process.stdout.write(`gemini-huge\t${"x".repeat(300 * 1024)}\n`, r)); await quit(0); }

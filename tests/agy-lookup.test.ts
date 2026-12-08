@@ -6,9 +6,10 @@
 // Run: bun run t tests/agy-lookup.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { agyEnv, fakeAgyCalls, fakeAgyDir, fakeAgyQuery } from "./helpers/agy.ts";
+import { agyEnv, fakeAgyCalls, fakeAgyDir, fakeAgyQuery, fakeAgyRelease } from "./helpers/agy.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
+import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -19,7 +20,7 @@ describe("Antigravity's lookups over HTTP (the fake agy)", () => {
   const hostHome = hostHomeOf(home);
   let s: Srv, c: Client;
   beforeAll(async () => {
-    s = await startServer({ home, env: { ...agyEnv(), PIAYN_AGY_LOOKUP_MS: "1500" } });
+    s = await startServer({ home, env: { ...agyEnv(), PIAYN_AGY_LOOKUP_MS: "4000" } });
     c = client(s.base);
     fakeAgyDir(hostHome);
   }, 40_000);
@@ -56,8 +57,21 @@ describe("Antigravity's lookups over HTTP (the fake agy)", () => {
     expect((await c.get("/api/antigravity/models")).j.models.length).toBe(4);
     expect((await c.get("/api/antigravity/spec")).j.version).toBe("agy 0.0.0-fake");
     expect(lookups().length).toBe(n);
-    const [a, b] = await Promise.all([c.get("/api/antigravity/models?refresh=1"), c.get("/api/antigravity/models?refresh=1")]);
-    expect([a.status, b.status, a.j.models.length, b.j.models.length]).toEqual([200, 200, 4, 4]);
+    // two at once (Stage 10.6x): the first run held in the fake until the second asker has joined it (the server says
+    // so), then let go. Two requests sent together are not at once on the server: on the macOS runner the second came
+    // after the first's run had ended (a few tens of ms) and rightly ran agy again (run 47985613340: n + 2).
+    fakeAgyQuery(hostHome, "hold");
+    try {
+      const first = c.get("/api/antigravity/models?refresh=1");
+      await poll("the first lookup running", () => lookups().length === n + 1, { ms: 10_000 });
+      const second = c.get("/api/antigravity/models?refresh=1");
+      await waitLog(s, "antigravity: agy models lookup asked again while it runs: one run");
+      expect(lookups().length).toBe(n + 1);
+      fakeAgyRelease(hostHome);
+      const [a, b] = await Promise.all([first, second]);
+      expect([a.status, b.status, a.j.models.length, b.j.models.length, a.j.at === b.j.at]).toEqual([200, 200, 4, 4, true]);
+    } finally { fakeAgyRelease(hostHome); }
+    fakeAgyQuery(hostHome, "");
     expect(lookups().length).toBe(n + 1);
   }, 30_000);
 

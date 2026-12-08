@@ -346,7 +346,12 @@ export class AntigravityService {
     const had = this.looked.get(what);
     if (!refresh && had && had.key === key && Date.now() - had.at < AGY_LOOKUP_KEEP_MS) return { value: had.value as T, at: had.at };
     const flying = this.looking.get(what);
-    if (flying) return flying as Promise<{ value: T; at: number }>;
+    if (flying) {
+      // (Stage 10.6x) said in the log: a test sees the second asker join (two requests sent together may reach the
+      // server one after the other's run, which rightly runs agy again)
+      this.deps.log(`antigravity: agy ${what} lookup asked again while it runs: one run`);
+      return flying as Promise<{ value: T; at: number }>;
+    }
     const run = this.queryOnce(bin, what).then((out) => {
       const value = parse(out), at = Date.now();
       this.looked.set(what, { key, at, value });
