@@ -316,12 +316,17 @@ describe("auth off", () => {
       for (const end = Date.now() + 5000; (await c.get("/api/debug/streams")).j.streams < 1 && Date.now() < end; ) await Bun.sleep(10);
       const before = (await c.get("/api/mcp")).j.rev;
       const s = await create(fake("evented"));
-      for (const end = Date.now() + 5000; !got.length && Date.now() < end; ) await Bun.sleep(10);
+      // (Stage 10.6u) the create's event, config true: the manager's own (config false: an instance's or an install's
+      // state, e.g. an earlier test's server stopping) may come first on the stream (macOS runner, run 47987502759:
+      // got[0] was one, rev 64)
+      for (const end = Date.now() + 5000; !got.some((e) => e.config) && Date.now() < end; ) await Bun.sleep(10);
       const list = (await c.get("/api/mcp")).j;
       const installs = list.servers.filter((x: any) => ["npm", "pypi", "docker"].includes(x.launch?.kind)).map((x: any) => ({ id: x.id, state: x.install.state, version: x.install.version }));
       expect(installs).toContainEqual({ id: pkg.id, state: "needed", version: null });
-      expect(got[0]).toEqual({ rev: expect.any(Number), boot: list.boot, config: true, instances: [], install: installs });
-      expect(got[0].rev).toBeGreaterThan(before);
+      const ev = got.find((e) => e.config);
+      expect(ev).toEqual({ rev: expect.any(Number), boot: list.boot, config: true, instances: [], install: installs });
+      expect(ev.rev).toBeGreaterThan(before);
+      expect(got.every((e) => Object.keys(e).sort().join() === "boot,config,install,instances,rev")).toBe(true);
       expect(JSON.stringify(got)).not.toContain(s.name);
     } finally { ac.abort(); }
   });
