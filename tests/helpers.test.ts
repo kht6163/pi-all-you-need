@@ -1515,7 +1515,11 @@ describe("HTTP client and CLI (Stage 3.0q)", () => {
 // tests/server-projects-http.test.ts were left running for an hour after a failed run (started in its first test,
 // stopped in its last, which the failure skipped). tests/helpers/server.ts starts each under setpriv's parent-death
 // signal (SIGTERM), so even a test process killed outright takes its servers with it.
-describe.skipIf(!existsSync("/usr/bin/setpriv"))("a test server outlives no test process (Stage 6.4g)", () => {
+// Linux only: util-linux's setpriv (tests/helpers/server.ts WITH_TEST, only where the machine has it) — macOS has no
+// parent-death signal; there a test server killed with its test process outright stays (tests/test-platform-lint.test.ts L2).
+const LINUX_ONLY = process.platform === "linux";
+if (!LINUX_ONLY) console.warn(`tests/helpers.test.ts: "a test server outlives no test process" skipped on ${process.platform} (Linux only: setpriv's parent-death signal)`);
+describe.skipIf(!LINUX_ONLY)("a test server outlives no test process (Stage 6.4g)", () => {
   test("its test process SIGKILLed: the server it started (startServer) and one spawnServe started go too", async () => {
     const dir = join(tmp, "orphan-servers");
     mkdirSync(dir, { recursive: true });

@@ -1,7 +1,8 @@
 // (Stage 10.3z; security review SR3 S3, fixed in 10.3s) copyIntoSync checks the source it opened on its descriptor
-// (/proc/self/fd): a parent folder swapped for a link between the realpath check and the open never copies a file from
-// outside the checkout. The race made certain: node:fs's realpathSync is wrapped (this file's own process) so that right
-// after it answers for the source, the source's folder becomes a link to a folder outside. Linux only (/proc).
+// (since Stage 10.5c, D514: src/fs-ops.ts sameOpened's dev and inode, no /proc): a parent folder swapped for a link
+// between the realpath check and the open never copies a file from outside the checkout. The race made certain:
+// node:fs's realpathSync is wrapped (this file's own process) so that right after it answers for the source, the
+// source's folder becomes a link to a folder outside. On every system (Stage 10.6o: no longer Linux only).
 // Run: bun test tests/worktree-copy-race.test.ts
 import { describe, expect, mock, test } from "bun:test";
 import * as realFs from "node:fs";
@@ -26,7 +27,7 @@ const wrapped = Object.assign((p: any, o?: any) => {
 mock.module("node:fs", () => ({ ...realFs, realpathSync: wrapped, default: { ...realFs, realpathSync: wrapped } }));
 const { copyIntoSync } = await import("../src/fs-ops.ts");
 
-describe.skipIf(process.platform !== "linux")("copyIntoSync: the source on its descriptor (SR3 S3)", () => {
+describe("copyIntoSync: the source on its descriptor (SR3 S3)", () => {
   test("a parent folder swapped for a link after the realpath check: skipped outside, the outside file not copied", () => {
     for (const d of [join(FROM, "cfg"), INTO, OUT]) mkdirSync(d, { recursive: true });
     writeFileSync(join(FROM, "cfg", "a.env"), "inside\n");

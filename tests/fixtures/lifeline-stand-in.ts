@@ -15,20 +15,20 @@ import { newNonce, writeRun } from "../../src/mcp/procs.ts";
 import { ensureMcpDirs, mcpPaths } from "../../src/mcp/host.ts";
 
 const [kind, runDir, tag] = process.argv.slice(2) as [string, string, string];
-const setsid = `'${join(import.meta.dir, "own-session")}'`;
+const ownSession = `'${join(import.meta.dir, "own-session")}'`;
 const dir = lifelineDir(runDir), pgids = join(runDir, "pgids");
 writeNonces(dir, [newNonce()]);
 await buildLifeline(join(dir, "lifeline.js"));
 const life = startLifeline({ js: join(dir, "lifeline.js"), dir, pgids, log: () => {} });
 if (kind === "hostrun") {
-  void hostRun({ argv: ["/bin/sh", "-c", `${setsid} sleep 6021.${tag} & sleep 6022.${tag}`], env: { PATH: "/usr/bin:/bin" }, cwd: "/", pgids, tag: "test", timeoutMs: 600_000, maxBytes: 1024 }).catch(() => {});
+  void hostRun({ argv: ["/bin/sh", "-c", `${ownSession} sleep 6021.${tag} & sleep 6022.${tag}`], env: { PATH: "/usr/bin:/bin" }, cwd: "/", pgids, tag: "test", timeoutMs: 600_000, maxBytes: 1024 }).catch(() => {});
 } else if (kind === "mcp") {
   const mp = mcpPaths({ root: join(runDir, "..", "root"), run: runDir, logs: join(runDir, "..", "logs"), pgids });
   ensureMcpDirs(mp);
   const nonce = newNonce();
   writeRun(mp, nonce, { id: "mlifeline01", createdAt: Date.now() });
   // (setsid through a shell that exits at once: the sleep's parent is gone, it is in no pidfile's group or tree)
-  spawn("/bin/sh", ["-c", `${setsid} sleep 6023.${tag} > /dev/null 2>&1 < /dev/null &`], { env: { PATH: "/usr/bin:/bin", PIAYN_MCP_RUN: nonce }, stdio: "ignore" });
+  spawn("/bin/sh", ["-c", `${ownSession} sleep 6023.${tag} > /dev/null 2>&1 < /dev/null &`], { env: { PATH: "/usr/bin:/bin", PIAYN_MCP_RUN: nonce }, stdio: "ignore" });
 } else throw new Error(`unknown kind ${kind}`);
 console.log(JSON.stringify({ started: true, lifeline: life.pid }));
 setInterval(() => {}, 1 << 30);

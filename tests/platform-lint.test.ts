@@ -10,6 +10,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
+import { codeOf } from "./helpers/code-of.ts";
 import { ROOT } from "./helpers/env.ts";
 
 /** Every code file under src/ and bin/ (relative to the root). */
@@ -24,19 +25,6 @@ function codeFiles(): string[] {
   };
   for (const d of ["src", "bin"]) walk(join(ROOT, d));
   return out.sort();
-}
-/** The file's text with every comment (and a shebang) blanked: the trivia before each node and token. */
-function codeOf(file: string, text: string): string {
-  const kind = file.endsWith(".tsx") ? ts.ScriptKind.TSX : /\.(m|c)?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
-  const out = text.split("");
-  const visit = (n: ts.Node) => {
-    const s = n.getStart(sf);
-    for (let i = n.pos; i < s; i++) if (out[i] !== "\n") out[i] = " ";
-    for (const c of n.getChildren(sf)) visit(c);
-  };
-  visit(sf);
-  return out.join("");
 }
 
 const FORBIDDEN: [string, RegExp][] = [

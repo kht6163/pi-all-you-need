@@ -32,6 +32,9 @@ const alive = (pid: number) => { const st = Bun.spawnSync(["ps", "-o", "stat=", 
 const withMark = (part: string) => Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=,stat=,args="], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").map((l) => /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(l)).filter((m) => m && !m[2]!.startsWith("Z") && m[3] === `sleep ${part}`).map((m) => Number(m![1]));
 /** setsid(1) on Linux and macOS (tests/fixtures/own-session). */
 const OWN_SESSION = join(ROOT, "tests", "fixtures", "own-session");
+// Linux only: util-linux's prlimit (the file size limit on a child; macOS has none) — tests/test-platform-lint.test.ts L2
+const LINUX_ONLY = process.platform === "linux";
+if (!LINUX_ONLY) console.warn(`tests/host-runner.test.ts: "stdoutTo: a write error" skipped on ${process.platform} (Linux only: prlimit)`);
 const until = (f: () => boolean, ms: number, what: string) => poll(what, f, { ms, every: 15 });
 
 const runDir = join(tmp, "run"), pgids = join(runDir, "pgids"), hostHome = join(tmp, "hosthome"), outside = join(tmp, "outside");
@@ -181,7 +184,7 @@ describe("a project's entry", () => {
     expect([existsSync(ran), runner.running.size]).toEqual([false, 0]);
   });
 
-  test.skipIf(!existsSync("/usr/bin/prlimit"))("stdoutTo: a write error (file size limit) kills the command and rejects at once", async () => {
+  test.skipIf(!LINUX_ONLY)("stdoutTo: a write error (file size limit) kills the command and rejects at once", async () => {
     // a child process under RLIMIT_FSIZE (SIGXFSZ ignored): its writes past the limit come back short, then EFBIG, as on
     // a full disk; the endless command must be killed then, not left blocked on a full pipe until its timeout
     const dir = join(tmp, `efbig-${TAG}`);
