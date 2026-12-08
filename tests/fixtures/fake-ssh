@@ -47,7 +47,8 @@
 //   cmd / powershell answer `echo ...` as those shells do — %VAR% / $PSVersionTable — and run anything else with /bin/sh).
 // - FAKE_SSH_UNAME (Stage 10.6r): what `uname -s` says on the host, items os[@host] (a `uname` first on the remote PATH;
 //   -m and the rest are this machine's): Darwin makes a macOS host. (Stage 10.6v) The file `uname` in FAKE_SSH_DIR, when
-//   there, says it in its place (a test changes a host's OS between two connections).
+//   there, says it in its place (a test changes a host's OS between two connections). (Stage 10.6x) A host the spec
+//   does not name runs the remote PATH's uname, this machine's: Darwin on a Mac — a test that wants a Linux host names it.
 // (Stage 10.6r, D527) The host's /usr/bin/security is tests/fixtures/fake-security: a remote command that starts with it
 // runs the fake, always (a test on a Mac never reaches the real one or a keychain), with FAKE_SECURITY_DIR=<dir>/security
 // and FAKE_SSH_CONN (the master's pid: an unlock holds for one connection) in its environment.

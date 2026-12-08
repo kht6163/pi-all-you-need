@@ -1,5 +1,6 @@
 // A macOS SSH host's login keychain over HTTP (Stage 10.6r, D527; design .wt/notes/10.6/design-keychain.md §3, §4): a
-// test server with the fake ssh whose host 192.0.2.91 says Darwin (FAKE_SSH_UNAME) and whose /usr/bin/security is
+// test server with the fake ssh whose host 192.0.2.91 says Darwin (FAKE_SSH_UNAME; the others say Linux by name, as
+// this machine's own uname says Darwin on the Mac — and here on every system, Stage 10.6x) and whose /usr/bin/security is
 // tests/fixtures/fake-security (its unlock holds for one connection, as KC0 measured on a Mac):
 //  1. (Stage 10.6v, D529) the add's first connection (a person's) asks nothing: the owner has not said yet that they
 //     trust the host's account; the card's button opens a question (kind keychain, in GET's questions); an answer
@@ -61,7 +62,12 @@ const reconnect = async (id: string) => {
 };
 
 beforeAll(async () => {
-  f = fakeSsh(tmp, { uname: "Darwin@192.0.2.91", config: "Host mac\n  HostName 192.0.2.91\nHost lin\n  HostName 192.0.2.92\nHost flip\n  HostName 192.0.2.93\n" });
+  // (Stage 10.6x) a host the uname spec does not name runs this machine's own uname (Darwin on the Mac): here it says
+  // Darwin on every system (first on the remote PATH), so a host left out fails on Linux as it did on the Mac
+  const machine = join(tmp, "machine-bin");
+  mkdirSync(machine, { recursive: true });
+  writeFileSync(join(machine, "uname"), `#!/bin/sh\nif [ "$1" = "-s" ]; then echo Darwin; exit 0; fi\nexec /usr/bin/uname "$@"\n`, { mode: 0o755 });
+  f = fakeSsh(tmp, { uname: "Darwin@192.0.2.91 Linux@192.0.2.92 Linux@192.0.2.93", path: `${machine}:/usr/local/bin:/usr/bin:/bin`, config: "Host mac\n  HostName 192.0.2.91\nHost lin\n  HostName 192.0.2.92\nHost flip\n  HostName 192.0.2.93\n" });
   for (const ip of ["192.0.2.91", "192.0.2.93"]) {
     const kc = join(f.remoteHome(ip), "Library", "Keychains");
     mkdirSync(kc, { recursive: true });
@@ -197,7 +203,7 @@ describe("a macOS host's login keychain", () => {
     flip = await addHost("flip");
     await poll("ready", async () => (await host(flip)).state === "ready", { ms: 30_000 });
     expect([(await host(flip)).platform?.os, (await host(flip)).osPin]).toEqual(["linux", "linux"]);
-    f.uname("Darwin@192.0.2.91 Darwin@192.0.2.93");
+    f.uname("Darwin@192.0.2.91 Linux@192.0.2.92 Darwin@192.0.2.93");
     const before = f.security.calls().length;
     await reconnect(flip);
     expect((await c.post(`/api/ssh/hosts/${flip}/test`, {})).status).toBe(200);
