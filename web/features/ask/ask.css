@@ -9,6 +9,8 @@
 .ask-head > .i{ width:16px; height:16px; color:var(--attn); flex:none; }
 .ask-title{ margin:0; font-size:var(--fs-lg); font-weight:600; }
 .ask-n{ margin-left:auto; font-size:12px; color:var(--fg-muted); }
+/* (Stage 10.6m) where a turn no person started came from: a muted line, as the PR comment card's .prc-auto */
+.ask-auto{ margin:-4px 0 0; font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; }
 .ask-q{ margin:0; padding:0; border:0; min-width:0; display:flex; flex-direction:column; gap:var(--s-2); }
 .ask-legend{ padding:0; display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--s-1) var(--s-2); font-size:14px; font-weight:500; overflow-wrap:anywhere; }
 .ask-chip{ display:inline-block; padding:1px var(--s-2); border-radius:var(--r-full); background:var(--active); color:var(--fg); font-size:12px; font-weight:600; white-space:nowrap; }

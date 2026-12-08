@@ -69,6 +69,16 @@ describe("the dock", () => {
     expect([d.host.hidden, d.host.querySelector(".ask-card")]).toEqual([true, null]);
   });
 
+  // (Stage 10.6m, SR6 F1) a card asked in a turn a person did not start says where it came from, one muted line under its
+  // head (the PR comment card's names); a person's card has none
+  test("a card from a turn no person started: one line names its source above the questions; a person's card has none", async () => {
+    const d = await dock([{ ...CARD, auto: "webhook" }, { ...CARD, id: "t:2", callId: "c2" }]);
+    const cards = [...d.host.querySelectorAll(".ask-card")];
+    expect(cards.map((c) => c.querySelector(".ask-auto")?.textContent ?? null)).toEqual([W.I18N.t("ask.auto", { source: W.I18N.t("prc.auto.webhook") }), null]);
+    expect(W.I18N.t("ask.auto", { source: W.I18N.t("prc.auto.webhook") })).toContain(W.I18N.t("prc.auto.webhook"));
+    expect(cards[0]!.querySelector(".ask-head + .ask-auto + .ask-q")).not.toBeNull();
+  });
+
   test("picks: one replaces the other and a second tap takes it back; any toggles; own words drop a single pick; Send once every question has an answer", async () => {
     const d = await dock();
     await act(() => { fireEvent.click(d.opt(0, "Postgres")); });

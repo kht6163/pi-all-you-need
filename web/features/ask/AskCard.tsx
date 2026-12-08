@@ -53,6 +53,9 @@ export function AskCard({ sid, card, head }: { sid: string; card: AskCardData; h
         {head ? head.meta : null}
         {card.questions.length > 1 ? <span className="ask-n">{t("ask.count", { count: card.questions.length })}</span> : null}
       </div>
+      {/* (Stage 10.6m, SR6 F1) asked in a turn a person did not start: where its words came from, as a PR comment's card
+          says it (prc.auto.<source>, the same names) */}
+      {card.auto ? <p className="ask-auto">{t("ask.auto", { source: t(`prc.auto.${card.auto}`) })}</p> : null}
       {card.questions.map((q, qi) => (
         <fieldset key={qi} className="ask-q" data-q={String(qi)}>
           <legend className="ask-legend"><span className="ask-chip">{q.header}</span><span className="ask-question">{q.question}</span></legend>

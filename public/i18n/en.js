@@ -334,6 +334,7 @@
     "ext.ask.desc": "Pi can ask you up to 4 questions on a card above the composer, each with 2 to 4 answers to tap or your own words, and waits for your answer (Send answer, Decline, or write in the chat instead; Stop ends the wait), also in a turn a report, a webhook or a schedule started; never in a subagent or a team member. The card survives a server restart. Off: Pi cannot ask; a card already waiting still takes its answer.",
     "ask.title": "Pi asks",
     "ask.count": "{count, plural, one {# question} other {# questions}}",
+    "ask.auto": "Asked after a message a person did not send ({source}): it may hold words from outside.",
     "ask.pickOne": "Pick one, or write your own",
     "ask.pickAny": "Pick any, and add your own words if you like",
     "ask.otherPlaceholder": "Or type your own answer",

@@ -17,6 +17,7 @@ import { askCall, AskAnswer, askingOf, ASK_MEMO, checkAnswers, CHAT, createAskTo
 import { parksCall } from "../src/codemode.ts";
 import { viewState } from "../src/durable-views.ts";
 import { personRequest } from "../src/mcp/tools.ts";
+import { PRC_AUTO } from "../src/pr-comment.ts";
 import { LEAD, MESSAGE_ENTRY_KIND } from "../src/teams.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -83,10 +84,11 @@ describe("questions, answers and replies", () => {
 });
 
 describe("the tool's refusals, park and memo (no server)", () => {
-  const fakeApi = (meta: any, o: { memo?: Map<string, unknown>; callId?: string; wake?: unknown; signal?: unknown } = {}) => {
+  const fakeApi = (meta: any, o: { memo?: Map<string, unknown>; callId?: string; wake?: unknown; signal?: unknown; details?: unknown[] } = {}) => {
     const memo = o.memo ?? new Map<string, unknown>();
     return {
       taskId: 7, callId: o.callId ?? "call-1", conversationId: 5, meta, wake: o.wake, checkpoint: undefined,
+      details: async (v: unknown) => { o.details?.push(v); },
       memo: async (name: string, ...rest: any[]) => { if (rest.length > 1) { if (!memo.has(name)) memo.set(name, rest[0]); return memo.get(name); } return memo.get(name); },
       readSignal: async (token: any, key: string) => (token === AskAnswer && key === (o.callId ?? "call-1") ? o.signal : undefined),
     };
@@ -105,6 +107,27 @@ describe("the tool's refusals, park and memo (no server)", () => {
     expect((await run(fakeApi({ ...live, parent: { sessionId: "3", kind: "subagent" } }))).output[0].text).toBe(LINKED);
     expect((await run(fakeApi({ ...live, pip: true }))).output[0].text).toBe(NOT_A_SESSION);
     expect((await run(fakeApi(undefined))).output[0].text).toBe(NOT_A_SESSION);
+  });
+  // (Stage 10.6m, SR6 F1) the card says where a turn no person started came from: the source as the call asked, kept in
+  // its details (the park stores them in its slot), read back by askSlots and sent by cardView; a person's turn: none
+  test("the source of a turn no person started is kept in the call's details and read back onto its card; a person's turn has none", async () => {
+    for (const source of Ask.ASK_AUTO) {
+      const details: unknown[] = [];
+      expect(await run(fakeApi({ ...live, mcpGate: { source, at: 1 } }, { details }))).toEqual({ kind: "sleep", signals: [AskAnswer.key("call-1")] });
+      expect([source, details]).toEqual([source, [{ auto: source }]]);
+    }
+    const none: unknown[] = [];
+    await run(fakeApi(live, { details: none }));
+    await run(fakeApi({ ...live, mcpGate: { source: "person", at: 1 } }, { details: none })); // (never set so: not a source)
+    expect(none).toEqual([]);
+    expect([...Ask.ASK_AUTO]).toEqual([...PRC_AUTO]);
+    const slot = (details?: unknown) => ({ name: "ask", status: "sleeping", taskId: 3, callId: "c", ...(details === undefined ? {} : { details }) });
+    expect(Ask.askSlots({ tools: [slot({ auto: "webhook" }), slot(), slot({ auto: "elsewhere" }), slot({ ask: { answers: [] } })] }).map((s) => s.auto)).toEqual(["webhook", undefined, undefined, undefined]);
+    const entry = { model: [{ role: "assistant", timestamp: 9, content: [{ type: "toolCall", id: "c", arguments: { questions: QUESTIONS } }] }] };
+    const [card] = await Ask.askCards("5", { tools: [slot({ auto: "pr-watch" })] }, async () => ({ items: [entry] }));
+    expect([card!.auto, Ask.cardView(card!).auto]).toEqual(["pr-watch", "pr-watch"]);
+    const [plain] = await Ask.askCards("5", { tools: [slot()] }, async () => ({ items: [entry] }));
+    expect("auto" in Ask.cardView(plain!)).toBe(false);
   });
   // (Stage 6.1d) before, the call waited in the server's memory (a board of at most 200 cards for the whole server)
   test("a fresh call parks at once on its answer's signal (key: the call's id); 201 of them, no cap; scripts cannot call it", async () => {
@@ -208,11 +231,22 @@ describe("a turn no person started asks (Stage 10.6k, D526)", () => {
       await A.sendMessage(c, askText, how() as any);
       const slot: any = await parked(c);
       expect((await agent.harness.snapshot(A.SessionMeta, c.id, ctx)).mcpGate?.source).toBe(source);
+      // (Stage 10.6m) its card says so: the slot keeps the source the call asked with
+      expect([slot.details?.auto, Ask.askSlots(await agent.harness.snapshot(LiveDoc, c.id, ctx))[0]?.auto]).toEqual([source, source]);
       expect(await agent.harness.signal(slot.taskId, AskAnswer, slot.callId, answer, ctx)).toBe("delivered");
       await c.waitForIdle(ctx);
       expect(String((await items(c)).find((i) => i.type === "tool" && i.name === "ask")?.output)).toBe("Database: SQLite\nParts: Redis");
     }, 30_000);
   }
+
+  test("(Stage 10.6m) a person's turn: its card names no source", async () => {
+    const c: any = await A.createSession(agent, join(tmp, "unattended"));
+    await A.sendMessage(c, askText, { requestId: personRequest("ask-person"), choose: agent.chooseNext });
+    const slot: any = await parked(c);
+    expect([(await agent.harness.snapshot(A.SessionMeta, c.id, ctx)).mcpGate, slot.details?.auto]).toEqual([undefined, undefined]);
+    expect(await agent.harness.signal(slot.taskId, AskAnswer, slot.callId, answer, ctx)).toBe("delivered");
+    await c.waitForIdle(ctx);
+  }, 30_000);
 
   // the server's "chat" decline is a person's message only (src/features/ask.ts onPersonMessage: src/features/messages.ts);
   // a member's report is a steer (src/teams.ts), placed after the tool round: it waits for the card's answer
@@ -413,6 +447,8 @@ describe("the Ask card over HTTP", () => {
       expect(r.status).toBe(202);
       const st = await state(id);
       expect([st.asks?.length, st.asks?.[0]?.id]).toEqual([1, k.id]);
+      // (Stage 10.6m) a person's card: no source, and none once a webhook's message came behind it (kept as it asked)
+      expect([k.auto, st.asks?.[0]?.auto]).toEqual([undefined, undefined]);
       expect((await answer(id, { id: k.id, answers: [{ picked: ["SQLite"] }, { picked: ["Redis"] }] })).status).toBe(200);
       const done = await waitReply(c, id, "[via webhook Deploys]");
       expect(done.text).toContain("stub reply: deploy report");
@@ -422,6 +458,31 @@ describe("the Ask card over HTTP", () => {
       expect(items.findIndex((x) => x.type === "assistant" && String(x.text).includes("tool finished: Database: SQLite"))).toBeGreaterThan(tool);
       expect(items.findIndex((x) => x.type === "assistant" && String(x.text).includes("[via webhook Deploys]"))).toBeGreaterThan(tool);
     } finally { expect((await c.post("/api/extensions", { id: "webhooks", on: null })).status).toBe(200); }
+  }, 30_000);
+
+  // (Stage 10.6m, SR6 F1 / S3) a webhook's message whose words make the model ask: the card names the webhook (GET /ask,
+  // the Priority row's and the home's read, and /state); behind it the queue fills (MAX_QUEUED), then a post is refused
+  // 409 with the same words to the poster as before, and the owner's log says an ask card waits
+  test("a turn a webhook started: its card names the webhook; posts behind it fill the queue, then 409 and the log says the card waits", async () => {
+    const id = await newSession(c, { projectId: pid });
+    expect((await c.post("/api/extensions", { id: "webhooks", on: true })).status).toBe(200);
+    try {
+      const made = await c.post("/api/webhooks", { name: "Issues", session: id, kind: "generic", instructions: `STUB_SAY_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}\nasking from a webhook` });
+      expect(made.status).toBe(201);
+      const post = (n: number) => fetch(`${s.base}${made.j.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: `issue ${n}` }) });
+      expect((await post(0)).status).toBe(202);
+      const k = await card(id);
+      expect(k.auto).toBe("webhook");
+      expect((await c.get(`/api/sessions/${id}/ask`)).j.asks.map((x: any) => [x.id, x.auto])).toEqual([[k.id, "webhook"]]);
+      const got: number[] = [];
+      for (let n = 1; n <= 11; n++) got.push((await post(n)).status);
+      expect(got).toEqual([...Array(10).fill(202), 409]);
+      await waitLog(s, new RegExp(`webhook \\S+: post not sent to session ${id} \\(queue_full: an ask card waits for an answer\\)`));
+      expect((await state(id)).asks?.map((x: any) => x.id)).toEqual([k.id]);
+    } finally {
+      expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
+      expect((await c.post("/api/extensions", { id: "webhooks", on: null })).status).toBe(200);
+    }
   }, 30_000);
 
   // (Stage 6.1d) the card is read from the parked call: the hub loads it again as the call parks, wakes and ends

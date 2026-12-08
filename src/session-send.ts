@@ -143,10 +143,21 @@ export type WhenBusy = "steer" | "followUp";
  * the queue is bounded: 10 x the 4000-character preview, not an unbounded pile of 200 KB messages.
  */
 export const MAX_QUEUED = 10;
+/**
+ * (Stage 10.6m, SR6 S3) `asking`: the session's run waits for the person's answer on an Ask card (src/ask.ts: a parked
+ * call, no deadline, D526 — also in a turn no person started), so what queued behind it waits for that answer; the
+ * refusal says so (its message and params), so a webhook's log line, a member's report and a schedule's note name it.
+ */
 export class QueueFull extends Error {
   readonly code = "queue_full";
-  readonly params = { max: MAX_QUEUED };
+  readonly params: { max: number; asking?: true };
+  constructor(message: string, asking = false) {
+    super(asking ? `${message} (an ask card waits for the person's answer)` : message);
+    this.params = { max: MAX_QUEUED, ...(asking ? { asking: true as const } : {}) };
+  }
 }
+/** A pi.live doc's Ask call parked on its answer (src/ask.ts ASK_TOOL; not imported: that module is the tool's). */
+const askWaits = (live: any): boolean => Array.isArray(live?.tools) && live.tools.some((s: any) => s?.name === "ask" && s.status === "sleeping");
 /** The composer's Interrupt (Stage 5.0a, D262): the queue kept changing while its request ids were read (409). */
 export class QueueChanging extends Error {
   readonly code = "queue_changing";
@@ -312,7 +323,7 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
         if (receipt !== undefined) return { task: receipt, started: false };
         const run = interrupter && !known && requestId !== undefined ? (await tx.doc(LiveDoc, conv.id)).run?.taskId : undefined;
         const interrupting = interrupter && !known && requestId !== undefined && (queued > 0 || run !== undefined);
-        if (!interrupting && !known && queued >= MAX_QUEUED) return { full: true };
+        if (!interrupting && !known && queued >= MAX_QUEUED) return { full: true, asking: askWaits(await tx.doc(LiveDoc, conv.id)) };
         // a person's message opens the unattended gate (Stage 3.7g), but not ahead of a message that set it and is still
         // queued (its own turn has not started): those stay pending
         let stillQueued: string[] | undefined;
@@ -355,7 +366,7 @@ async function sendWith(conv: any, text: string, o: SendOptions) {
         if (command?.kind === "skill" && command.name === DESIGN_EXTENSION && !m.pip) m.design = true;
         return task !== undefined ? { task, started: true } : { id };
       }, context);
-      if ("full" in r) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`);
+      if ("full" in r) throw new QueueFull(`queue full: at most ${MAX_QUEUED} queued messages; wait or withdraw some`, r.asking);
       if ("again" in r) { if (attempt >= 3) throw new QueueChanging("the queue keeps changing; try again"); continue; }
       if ("idle" in r) { idleOnly = false; await conv.configure(cmWanted, context); continue; }
       if ("task" in r) return r;

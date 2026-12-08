@@ -254,7 +254,9 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
       if (e instanceof SessionGone) return NOT_FOUND;
       // why (a full queue, a "!" command) is for the owner, not for whatever posted
       if (e instanceof QueueFull || e instanceof SendRefused || e instanceof InputRejected) {
-        log(`webhook ${id}: post not sent to session ${now.session} (${(e as any).code ?? e.constructor.name})`);
+        // (Stage 10.6m) a full queue behind an Ask card that waits for the owner's answer says so here only (the poster's
+        // answer stays the same)
+        log(`webhook ${id}: post not sent to session ${now.session} (${(e as any).code ?? e.constructor.name}${(e as any).params?.asking ? ": an ask card waits for an answer" : ""})`);
         return { status: 409, body: { error: "the session does not take messages now; try again later" } };
       }
       throw e;

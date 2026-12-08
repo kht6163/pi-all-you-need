@@ -398,7 +398,8 @@ export function createSubagents(deps: SubagentDeps) {
     if (signal?.aborted) throw e;
     const code = typeof e?.code === "string" ? e.code : "";
     // (shell_running: a fallback; deps.send waits for a send gate that says when it is done, as a "!" command's does)
-    return { status: "failed", why: code === "queue_full" ? "its queue of messages is full; wait for it" : code === "shell_running" ? "a command runs in its session" : whyUnanswered("error", String(e?.message ?? e)) };
+    // (Stage 10.6m) a queue full behind an Ask card that waits for the person: said, so the lead's model does not retry blindly
+    return { status: "failed", why: code === "queue_full" ? (e?.params?.asking ? "its queue of messages is full while an ask card waits for the person's answer; wait for it" : "its queue of messages is full; wait for it") : code === "shell_running" ? "a command runs in its session" : whyUnanswered("error", String(e?.message ?? e)) };
   };
   /**
    * The report into the parent's outbox and the child's record, in one commit; `next`: the checkpoint then, or (Stage

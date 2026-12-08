@@ -16,7 +16,8 @@ import { askAnswers, askDraft, askKept, askOther, askPick, askReady, askStoreDro
 import { requestErrorText } from "../../lib/core-errors.ts";
 
 export type AskQuestion = { header: string; question: string; options: { label: string; description?: string }[]; multiSelect?: boolean };
-export type AskCardData = { id: string; callId?: string; questions: AskQuestion[] };
+/** `auto` (Stage 10.6m): the turn's source when no person started it (src/ask.ts ASK_AUTO), shown above the questions. */
+export type AskCardData = { id: string; callId?: string; questions: AskQuestion[]; auto?: string };
 export type AskDraft = { picked: string[][]; other: string[] };
 /** (Stage 10.0b, D469) The home's card head: the session's title in place of "Question", what comes after it (its project's dot first, the project and the time after). */
 export type AskHead = { title: string; dot?: ReactNode; meta?: ReactNode };

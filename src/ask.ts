@@ -24,7 +24,11 @@
 // report started asks too — the work waits for the person's answer either way; before, D192 / D332 refused it by
 // meta.mcpGate, which MCP's unattended gate still reads, src/mcp/tools.ts mcpOrigin). The card shows wherever a waiting
 // one does, whatever started the turn: the session list's `asking` (src/features/ask.ts, from the task graph), the tab
-// title and favicon, Needs you. Refused at once (no card, a plain text result the model reads): a subagent or a team
+// title and favicon, Needs you. (Stage 10.6m, SR6 F1) Such a card says where the turn's words came from: the call keeps
+// meta.mcpGate's source as it asks (its details, `auto`: pi-durable's park stores them in its pi.live slot), the card
+// carries it (askSlots, cardView) and draws one line above its questions (web/features/ask/AskCard.tsx), as a PR
+// comment's card does (src/pr-comment.ts `auto`, the same names): outside words (a webhook's body, a PR comment, a
+// member's report) may have led the model to ask. Kept as it asked: a later message does not change a card's. Refused at once (no card, a plain text result the model reads): a subagent or a team
 // member (meta.parent: they work for another agent; their sessions also have the tool removed, agent.ts) and PiP
 // (meta.pip; its conversation never selects this extension). Plan mode and read-only sessions allow it (it changes
 // nothing: registerReadOnlyCheck below).
@@ -68,7 +72,15 @@ export type AskQuestion = { header: string; question: string; options: AskOption
  * A waiting card (GET /state's `asks`, masked on the way out): its parked call's tool task and call id (id
  * `${taskId}:${callId}`), its questions, and when the model asked (its assistant entry's time).
  */
-export type AskCard = { id: string; sessionId: string; taskId: number; callId: string; questions: AskQuestion[]; createdAt: number };
+export type AskCard = { id: string; sessionId: string; taskId: number; callId: string; questions: AskQuestion[]; createdAt: number; auto?: AskAuto };
+/**
+ * (Stage 10.6m) Where a turn no person started came from when its call asked (meta.mcpGate's source, src/mcp/tools.ts
+ * mcpOrigin): the same names as a PR comment's card (src/pr-comment.ts PRC_AUTO, tests/ask.test.ts keeps them equal).
+ */
+export const ASK_AUTO = ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background", "unknown"] as const;
+export type AskAuto = typeof ASK_AUTO[number];
+/** A source read from anywhere (a meta's gate, a slot's details): one of ASK_AUTO, else none. */
+export const askAuto = (v: unknown): AskAuto | undefined => (ASK_AUTO as readonly unknown[]).includes(v) ? v as AskAuto : undefined;
 /** One question's answer as the card sends it: the labels picked and / or the person's own words. */
 export type GivenAnswer = { picked: string[]; other?: string };
 export type AskOutcome = { kind: "answered"; answers: GivenAnswer[] } | { kind: "declined" } | { kind: "chat" };
@@ -214,18 +226,21 @@ export function askCall(details: any): AskCall | undefined {
 export function cardView(c: AskCard) {
   const m = (s: string) => maskAll(s);
   return {
-    id: c.id, callId: c.callId, createdAt: c.createdAt,
+    id: c.id, callId: c.callId, createdAt: c.createdAt, ...(c.auto ? { auto: c.auto } : {}),
     questions: c.questions.map((q) => ({ header: m(q.header), question: m(q.question), multiSelect: q.multiSelect, options: q.options.map((o) => ({ label: m(o.label), ...(o.description ? { description: m(o.description) } : {}) })) })),
   };
 }
 
 /** The call's slot status while it is a card (parked on its answer). */
 const WAITS = "sleeping";
-/** The calls of a pi.live doc that are Ask calls with a task: parked on their answer, and with `running` also those not parked yet. */
-export function askSlots(live: any, running = false): { taskId: number; callId: string }[] {
+/**
+ * The calls of a pi.live doc that are Ask calls with a task: parked on their answer, and with `running` also those not
+ * parked yet; `auto`: the source the call kept as it asked (its slot's details, Stage 10.6m).
+ */
+export function askSlots(live: any, running = false): { taskId: number; callId: string; auto?: AskAuto }[] {
   return (Array.isArray(live?.tools) ? live.tools : [])
     .filter((s: any) => s?.name === ASK_TOOL && Number.isSafeInteger(s.taskId) && typeof s.callId === "string" && (s.status === WAITS || (running && s.status === "running")))
-    .map((s: any) => ({ taskId: Number(s.taskId), callId: String(s.callId) }));
+    .map((s: any) => { const auto = askAuto(s.details?.auto); return { taskId: Number(s.taskId), callId: String(s.callId), ...(auto ? { auto } : {}) }; });
 }
 /** At most this many of a session's newest entries are read for its waiting calls' questions (the round's assistant entry, then its results). */
 export const ASK_ENTRIES = 512;
@@ -260,7 +275,7 @@ export async function askCards(sessionId: string, live: any, page: EntryPage): P
     const f = found.get(s.callId);
     const questions = f ? normalizeQuestions(f.args?.questions) : "";
     if (typeof questions === "string") continue;
-    out.push({ id: askCardId(s.taskId, s.callId), sessionId, taskId: s.taskId, callId: s.callId, questions, createdAt: f!.at });
+    out.push({ id: askCardId(s.taskId, s.callId), sessionId, taskId: s.taskId, callId: s.callId, questions, createdAt: f!.at, ...(s.auto ? { auto: s.auto } : {}) });
   }
   return out;
 }
@@ -308,7 +323,11 @@ export function createAskTool(deps: AskToolDeps) {
       const meta = await deps.meta(api).catch(() => undefined);
       if (!meta?.createdAt || meta.deletedAt || meta.pip) return text(NOT_A_SESSION);
       if (meta.parent) return text(LINKED);
-      // (Stage 10.6k, D526) a turn no person started (meta.mcpGate) asks as a person's does
+      // (Stage 10.6k, D526) a turn no person started (meta.mcpGate) asks as a person's does; (Stage 10.6m) its source is
+      // kept in the call's details, which the park stores in its slot: the card says it (askSlots). The model never
+      // reads it (the result's details are the reply's, replyOf)
+      const auto = askAuto(meta.mcpGate?.source);
+      if (auto) await api.details?.({ auto }, context);
       // the card: parked on its answer, no deadline (an answer that came first wakes it at once)
       return { kind: "sleep" as const, signals: [AskAnswer.key(key)] };
     },
