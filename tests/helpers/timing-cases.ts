@@ -11,8 +11,8 @@ export const UPLOAD_EVIL_NAMES: readonly string[] = ["._-".repeat(333_334), "a."
  * base64url run, random 8 KB runs, and runs made only of prefilter-passing characters (every window hashed). Each
  * exceeds the hash budget, so each call stops where it ran out.
  */
-export function tokenScanWorst(): [string, string][] {
-  const ten = 10 * 1024 * 1024;
+export function tokenScanWorst(ten = 10 * 1024 * 1024): [string, string][] {
+  // (Stage 10.6ay) `ten`: a smaller size for tests/unit-mask.test.ts, which lowers the budget to match (its labels keep "10MiB")
   const bigRun = randomBytes(Math.ceil(ten * 0.75)).toString("base64url").slice(0, ten);
   const capRuns: string[] = [];
   let n = 0;

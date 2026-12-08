@@ -381,17 +381,20 @@ describe("masking", () => {
       setTokenHashSource(undefined);
     }
   });
-  test("login token: 0 false positives on a large random base64url corpus; throughput and 10 MiB worst cases", async () => {
-    const { setTokenHashSource, findLoginTokens, scanLoginTokens, setMaskLog, TOKEN_SCAN_BUDGET, UNSCANNED } = await import("../src/mask.ts");
+  // (Stage 10.6ay, wave 10.6 SW W4) a 2 MiB corpus (was 20) at the server's budget, the worst cases at 1 MiB with the
+  // budget lowered to 15 000 hashes (src/mask.ts setTokenScanBudget) so each still runs past it: what they give is the
+  // same, the time at full size (10 MiB, 1 500 000) is tests/timing.serial.test.ts's
+  test("login token: 0 false positives on a large random base64url corpus; throughput and worst cases past the budget", async () => {
+    const { setTokenHashSource, findLoginTokens, scanLoginTokens, setMaskLog, setTokenScanBudget, UNSCANNED } = await import("../src/mask.ts");
     const { randomBytes, createHash } = await import("node:crypto");
     const hash = createHash("sha256").update(randomBytes(32).toString("base64url")).digest(); // token never appears
     setTokenHashSource(() => hash);
     setMaskLog(() => {});
     try {
-      // corpus: 20 MiB of random base64url split into runs of random length 43..20000 (all scanned)
+      // corpus: 2 MiB of random base64url split into runs of random length 43..20000 (all scanned)
       const runs: string[] = [];
       let total = 0;
-      while (total < 20 * 1024 * 1024) {
+      while (total < 2 * 1024 * 1024) {
         const len = 43 + Math.floor(Math.random() * (20000 - 43));
         runs.push(randomBytes(Math.ceil(len * 0.75) + 3).toString("base64url").slice(0, len));
         total += len + 1;
@@ -403,16 +406,17 @@ describe("masking", () => {
       let fp = 0;
       for (let i = 0; i < corpus.length; i += 4 * 1024 * 1024) fp += findLoginTokens(corpus.slice(i, i + 4 * 1024 * 1024)).length;
       const corpusMs = performance.now() - t0;
-      // worst cases at 10 MiB: (a) one random run, (b) random 8 KB runs, (c) runs made only of prefilter-passing
+      // worst cases (at 1 MiB here): (a) one random run, (b) random 8 KB runs, (c) runs made only of prefilter-passing
       // characters (every window hashed). The budget bounds each call; past it the scan reports where it stopped.
       // (their time: tests/timing.serial.test.ts, Stage 4.8g; the cases: tests/helpers/timing-cases.ts)
       const timed = (label: string, text: string) => { const t = performance.now(); const r = scanLoginTokens(text); const ms = performance.now() - t; return { label, ms: Math.round(ms), found: r.found.length, unscannedFrom: r.unscannedFrom }; };
-      const worst = tokenScanWorst(), adv = worst[2]![1];
+      const budget = setTokenScanBudget(15_000);
+      const worst = tokenScanWorst(1024 * 1024), adv = worst[2]![1];
       const res = worst.map(([label, text]) => timed(label, text));
       t0 = performance.now();
       const masked = maskExec(adv);
       const maskMs = Math.round(performance.now() - t0);
-      console.log(`token scan: no run cap, budget=${TOKEN_SCAN_BUDGET}; random corpus ${(corpus.length / 1048576).toFixed(1)} MiB, ${windows} windows, false positives=${fp}, ${Math.round(corpusMs)} ms (${(corpus.length / 1048576 / (corpusMs / 1000)).toFixed(0)} MiB/s); ${JSON.stringify(res)}; maskExec(10MiB adversarial)=${maskMs} ms, ${masked.split(UNSCANNED).length - 1} runs [UNSCANNED]`);
+      console.log(`token scan: no run cap, worst cases' budget=${budget}; random corpus ${(corpus.length / 1048576).toFixed(1)} MiB, ${windows} windows, false positives=${fp}, ${Math.round(corpusMs)} ms (${(corpus.length / 1048576 / (corpusMs / 1000)).toFixed(0)} MiB/s); ${JSON.stringify(res)}; maskExec(adversarial)=${maskMs} ms, ${masked.split(UNSCANNED).length - 1} runs [UNSCANNED]`);
       expect(fp).toBe(0);
       for (const r of res) { expect(r.found).toBe(0); expect(r.unscannedFrom).toBeGreaterThan(0); } // all exceed the budget
       expect(masked.startsWith(adv.slice(0, 8192))).toBe(true); // scanned part kept as is; the rest is fail-closed
@@ -420,6 +424,7 @@ describe("masking", () => {
     } finally {
       setTokenHashSource(undefined);
       setMaskLog(undefined);
+      setTokenScanBudget(undefined);
     }
   }, 120000);
   test("login token split across streaming chunks never shows up in a partial (hold-back keeps base64url runs whole)", async () => {

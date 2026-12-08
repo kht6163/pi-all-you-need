@@ -74,6 +74,8 @@ describe("the old default project's sessions become a normal project (legacy.ts)
     const home = join(tmp, "home-cap");
     const P = join(tmp, "proj-cap"), Q = join(tmp, "proj-cap-q"), R = join(tmp, "proj-cap-r");
     for (const d of [P, Q, R]) mkdirSync(d, { recursive: true });
+    // (Stage 10.6ay, wave 10.6 SW W3) the 1001 sessions of R and the 800 deletes go over HTTP eight at a time (were one
+    // by one, most of this file's time): the same routes, the server's commits one after another as before
     const s = await startServer({ home, env: SERVER_ENV });
     try {
       const c = client(s.base);
@@ -81,10 +83,14 @@ describe("the old default project's sessions become a normal project (legacy.ts)
       const q = (await c.post("/api/projects", { path: Q })).j.id;
       const rr = (await c.post("/api/projects", { path: R })).j.id;
       const old = (await c.post("/api/sessions", { projectId: q })).j.id;
-      for (let i = 0; i < 1001; i++) {
-        const id = (await c.post("/api/sessions", { projectId: rr })).j.id;
-        if (i < 800) expect((await c.post(`/api/sessions/${id}/delete`, {})).status).toBe(200);
+      const deleted: number[] = [];
+      for (let i = 0; i < 1001; i += 8) {
+        await Promise.all(Array.from({ length: Math.min(8, 1001 - i) }, async (_, k) => {
+          const id = (await c.post("/api/sessions", { projectId: rr })).j.id;
+          if (i + k < 800) deleted.push((await c.post(`/api/sessions/${id}/delete`, {})).status);
+        }));
       }
+      expect([deleted.length, deleted.every((x) => x === 200)]).toEqual([800, true]);
       const r = (await c.get("/api/projects?counts=1")).j;
       expect(r.countsComplete).toBe(true);
       const counts = Object.fromEntries(r.projects.map((x: any) => [x.id, x.sessions]));

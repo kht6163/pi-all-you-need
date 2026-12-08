@@ -82,30 +82,34 @@ describe("Stage 1.6 (token scan fails closed)", () => {
       expect(memo.size).toBe(1);
     } finally { M.setTokenHashSource(undefined); }
   });
-  test("R2: a token after 1.5 MB of 'A' padding: budget exhausted -> display/exec mask [UNSCANNED], tool call refused, input rejected, logged with lengths only", async () => {
+  // (Stage 10.6ay, wave 10.6 SW W4) at a budget of B = 15 000 hashes (src/mask.ts setTokenScanBudget: tests lower it, the
+  // server's is TOKEN_SCAN_BUDGET): the same edge as 1.5 MB at the server's 1 500 000, a hundredth of the hashing (the
+  // budget's time at full size is tests/timing.serial.test.ts's)
+  test("R2: a token after 1.05 x B characters of 'A' padding: budget exhausted -> display/exec mask [UNSCANNED], tool call refused, input rejected, logged with lengths only", async () => {
     const { M, fresh } = await setup("t16-budget");
     const { sendMessage, InputRejected } = await import("../src/agent.ts");
     const logs: string[] = [];
     M.setMaskLog((l) => logs.push(l));
+    const B = M.setTokenScanBudget(15_000); // (a new budget also starts the one-a-second notice throttle afresh)
     try {
-      await Bun.sleep(1100); // exhaustion notices are throttled to one per second
-      const pad = "A".repeat(1.5 * 1024 * 1024); // 'A' passes the prefilter: every window is hashed
+      expect(B).toBe(15_000);
+      const pad = "A".repeat(Math.ceil(B * 1.05)); // 'A' passes the prefilter: every window is hashed
       for (const sep of ["", " ", "\n"]) {
         const t = await fresh();
         const text = `${pad}${sep}${t}`;
         const r = M.scanLoginTokens(text);
         expect(r.found).toEqual([]);
-        expect(r.unscannedFrom).toBe(M.TOKEN_SCAN_BUDGET); // the window where the budget ran out
+        expect(r.unscannedFrom).toBe(B); // the window where the budget ran out
         expect(M.scanExhausted(text)).toBe(true);
         const e = maskExec(text);
         expect(e).not.toContain(t.slice(0, 10));
         expect(e).toBe(sep ? `${M.UNSCANNED}${sep}${M.UNSCANNED}` : M.UNSCANNED);
-        // (Stage 7.8e: each of these spends the whole budget again, about 0.35 s; the separator changes only the scan's
-        // and maskExec's output above, so the other ways are asked once, with the space)
+        // (Stage 7.8e: each of these spends the whole budget again; the separator changes only the scan's and
+        // maskExec's output above, so the other ways are asked once, with the space)
         if (sep !== " ") continue;
         const d = maskAll(text);
         expect(d).not.toContain(t.slice(0, 10));
-        expect(d.length).toBeLessThan(200); // the 1 MiB display cut lands at the start of the padding run
+        expect(d.length).toBeLessThan(200); // nothing of the padding run is shown
         expect(M.containsKnownSecret(text)).toBe(true); // fail closed: refuse
         const msg: any = maskMessage({ content: [{ type: "toolCall", id: "x", name: "bash", arguments: { command: `echo ${text}` } }] } as any);
         expect(msg.content[0].piaynSecretRefused).toBe(true);
@@ -119,15 +123,32 @@ describe("Stage 1.6 (token scan fails closed)", () => {
       expect(M.containsKnownSecret(`${pad} hello`)).toBe(true);
       // below the budget nothing is exhausted, and the token is found
       const t = await fresh();
-      expect(M.scanExhausted(`${"A".repeat(1_400_000)}${t}`)).toBe(false);
-      expect(M.findLoginTokens(`${"A".repeat(1_400_000)}${t}`)).toEqual([[1_400_000, 1_400_043]]);
+      const below = Math.floor(B * 0.93);
+      expect(M.scanExhausted(`${"A".repeat(below)}${t}`)).toBe(false);
+      expect(M.findLoginTokens(`${"A".repeat(below)}${t}`)).toEqual([[below, below + 43]]);
       expect(logs.length).toBeGreaterThan(0);
       for (const l of logs) {
-        expect(l).toMatch(/^token scan budget \(1500000 hashes\) exhausted on a \d+-char text at offset \d+; the rest is treated as unscanned \(fail closed\)/);
+        expect(l).toMatch(new RegExp(`^token scan budget \\(${B} hashes\\) exhausted on a \\d+-char text at offset \\d+; the rest is treated as unscanned \\(fail closed\\)`));
         expect(l).not.toContain("AAAA");
       }
-    } finally { M.setTokenHashSource(undefined); M.setMaskLog(undefined); }
+    } finally { M.setTokenHashSource(undefined); M.setMaskLog(undefined); M.setTokenScanBudget(undefined); }
   }, 60000);
+  test("(10.6ay) setTokenScanBudget only lowers the budget: 1..TOKEN_SCAN_BUDGET, anything else (more, 0, a fraction, undefined) is TOKEN_SCAN_BUDGET", async () => {
+    const M = await import("../src/mask.ts");
+    try {
+      expect([M.setTokenScanBudget(1), M.setTokenScanBudget(M.TOKEN_SCAN_BUDGET), M.setTokenScanBudget(M.TOKEN_SCAN_BUDGET + 1), M.setTokenScanBudget(0), M.setTokenScanBudget(-5), M.setTokenScanBudget(2.5), M.setTokenScanBudget(Number.NaN), M.setTokenScanBudget(Infinity), M.setTokenScanBudget(undefined)])
+        .toEqual([1, M.TOKEN_SCAN_BUDGET, M.TOKEN_SCAN_BUDGET, M.TOKEN_SCAN_BUDGET, M.TOKEN_SCAN_BUDGET, M.TOKEN_SCAN_BUDGET, M.TOKEN_SCAN_BUDGET, M.TOKEN_SCAN_BUDGET, M.TOKEN_SCAN_BUDGET]);
+      // at the server's budget 1.05 x 15 000 windows are all scanned; at 15 000 the same text is cut where the budget ran out
+      const hash = Bun.SHA256.hash("x".repeat(43)) as Uint8Array;
+      M.setTokenHashSource(() => hash);
+      const text = "A".repeat(15_750);
+      expect(M.scanLoginTokens(text).unscannedFrom).toBe(-1);
+      M.setTokenScanBudget(15_000);
+      expect([M.scanLoginTokens(text).unscannedFrom, M.containsKnownSecret(text), M.maskExec(text)]).toEqual([15_000, true, M.UNSCANNED]);
+      M.setTokenScanBudget(undefined);
+      expect([M.scanLoginTokens(text).unscannedFrom, M.containsKnownSecret(text)]).toEqual([-1, false]);
+    } finally { M.setTokenHashSource(undefined); M.setTokenScanBudget(undefined); }
+  });
   test("R2 minor: a text shorter than 43 characters never consults the hash source", async () => {
     const M = await import("../src/mask.ts");
     let calls = 0;
@@ -149,7 +170,9 @@ describe("Stage 1.6 (token scan fails closed)", () => {
           for (const size of [97, 4096, 70000]) {
             const t = await fresh();
             const n1 = F + off;
-            const n2 = 3 * F;
+            // (Stage 10.6ay, wave 10.6 SW W4) a 1 KB tail (was 3 x F): the forced flushes that can cut the token are the
+            // ones while it is held (the text reaches F around it); the tail's own later flushes only rescanned 'A's
+            const n2 = 1024;
             const fill = (n: number) => kind === "AAAA" ? "A".repeat(n) : randomBytes(Math.ceil(n * 0.75) + 3).toString("base64url").slice(0, n);
             const a = fill(n1), b = fill(n2);
             const text = a + t + b;

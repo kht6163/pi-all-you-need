@@ -50,8 +50,15 @@ function valueImports(file: string): string[] {
 describe("src/ modules (Stage 5.7s1)", () => {
   test("every name src/ uses is declared or imported in its file (the compiler's Cannot find name: none)", () => {
     // (node's types are given as files: with noResolve their own references are not followed)
+    // (Stage 10.6ay, wave 10.6 SW W2) only the files that declare global names: a script file (no `declare module`) or
+    // a module's `global { }` block (Buffer, process, setImmediate, ...); a module's own exports are not needed, as an
+    // import declares its names itself (above). Leaving a global's file out could only add "Cannot find name" lines,
+    // never hide one (the check would fail, not pass, without them).
     const NODE_TYPES = join(ROOT, "node_modules/@types/node");
-    const nodeTypes = (readdirSync(NODE_TYPES, { recursive: true }) as string[]).filter((f) => f.endsWith(".d.ts") && !/^ts\d/.test(f)).map((f) => join(NODE_TYPES, f));
+    const declaresGlobals = (t: string) => !/\bdeclare module ["']/.test(t) || /^\s*(?:declare\s+)?global\s*\{/m.test(t);
+    const allNodeTypes = (readdirSync(NODE_TYPES, { recursive: true }) as string[]).filter((f) => f.endsWith(".d.ts") && !/^ts\d/.test(f)).map((f) => join(NODE_TYPES, f));
+    const nodeTypes = allNodeTypes.filter((f) => declaresGlobals(readFileSync(f, "utf8")));
+    expect([nodeTypes.length > 10, nodeTypes.length < allNodeTypes.length, nodeTypes.some((f) => f.endsWith("/globals.d.ts")), nodeTypes.some((f) => f.endsWith("/process.d.ts"))]).toEqual([true, true, true, true]);
     const prog = ts.createProgram([...files, ...nodeTypes], {
       noEmit: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
       allowImportingTsExtensions: true, skipLibCheck: true, types: ["node"], typeRoots: [join(ROOT, "node_modules/@types")], lib: ["lib.esnext.d.ts", "lib.dom.d.ts"],

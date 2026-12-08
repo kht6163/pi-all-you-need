@@ -139,6 +139,20 @@ export function setTokenHashSource(fn: (() => Uint8Array | undefined) | undefine
 }
 let maskLog: ((line: string) => void) | undefined;
 let lastExhaustLog = 0, suppressed = 0;
+let scanBudget = TOKEN_SCAN_BUDGET;
+/**
+ * (Stage 10.6ay, wave 10.6 SW W4) Tests only: a smaller hash budget per call, so the budget's edge is reached with
+ * kilobytes instead of megabytes (the server never calls it). It can only lower the budget — a call runs out sooner and
+ * fails closed sooner ([UNSCANNED], tool calls refused, input rejected), never later: n outside 1..TOKEN_SCAN_BUDGET
+ * (or undefined) is TOKEN_SCAN_BUDGET again. A new budget starts the exhaustion notices afresh (their one-a-second
+ * throttle). Returns the budget in effect.
+ */
+export function setTokenScanBudget(n: number | undefined): number {
+    scanBudget = n !== undefined && Number.isSafeInteger(n) && n >= 1 && n <= TOKEN_SCAN_BUDGET ? n : TOKEN_SCAN_BUDGET;
+    lastExhaustLog = 0;
+    suppressed = 0;
+    return scanBudget;
+}
 /** Where budget-exhaustion notices go (server.log). Lengths only, never content; at most one line per second. */
 export function setMaskLog(fn: ((line: string) => void) | undefined): void {
     maskLog = fn;
@@ -147,7 +161,7 @@ function logExhausted(textLength: number, unscannedFrom: number) {
     const now = Date.now();
     if (now - lastExhaustLog < 1000) { suppressed++; return; }
     lastExhaustLog = now;
-    maskLog?.(`token scan budget (${TOKEN_SCAN_BUDGET} hashes) exhausted on a ${textLength}-char text at offset ${unscannedFrom}; the rest is treated as unscanned (fail closed)${suppressed ? `; ${suppressed} more since the last notice` : ""}`);
+    maskLog?.(`token scan budget (${scanBudget} hashes) exhausted on a ${textLength}-char text at offset ${unscannedFrom}; the rest is treated as unscanned (fail closed)${suppressed ? `; ${suppressed} more since the last notice` : ""}`);
     suppressed = 0;
 }
 const sameBytes = (a: Uint8Array, b: Uint8Array) => {
@@ -157,14 +171,14 @@ const sameBytes = (a: Uint8Array, b: Uint8Array) => {
 };
 /** Result of one bounded scan: token ranges, and where scanning stopped (-1: the whole text was scanned). */
 export type TokenScan = { found: Array<[number, number]>; unscannedFrom: number };
-/** Sliding sha256 window over every base64url run of 43+ characters, bounded by TOKEN_SCAN_BUDGET hashes. */
+/** Sliding sha256 window over every base64url run of 43+ characters, bounded by TOKEN_SCAN_BUDGET hashes (setTokenScanBudget). */
 export function scanLoginTokens(text: string): TokenScan {
     if (text.length < TOKEN_LENGTH) return { found: [], unscannedFrom: -1 }; // before touching the hash source
     let h: Uint8Array | undefined;
     try { h = tokenHash?.(); } catch { h = undefined; }
     if (!h) return { found: [], unscannedFrom: -1 };
     const found: Array<[number, number]> = [];
-    let budget = TOKEN_SCAN_BUDGET;
+    let budget = scanBudget;
     for (const m of text.matchAll(B64_RUN)) {
         const run = m[0];
         for (let k = 0; k + TOKEN_LENGTH <= run.length;) {
