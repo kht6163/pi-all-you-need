@@ -22,7 +22,7 @@ import { McpStore } from "../src/mcp/store.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { MCP_CONFIG_STATES, type McpDoc, type McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { FAKE_MCP, linkedFake, MCP_TEST_BUN } from "./helpers/mcp.ts";
+import { FAKE_MCP, linkedFake, MCP_TEST_BUN, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-config-");
@@ -293,8 +293,8 @@ describe("approval spec and launch hash (§2.6)", () => {
   test("launchHash = sha256(canonicalJson(approvalSpec)); the spec holds every hashed field and no excluded one or secret value", () => {
     const s = base();
     s.stdio!.resolved = { node: "/opt/node/bin/node", npm: "/opt/node/lib/npm-cli.js" };
-    expect(launchHash(s)).toBe(sha256hex(canonicalJson(approvalSpec(s))));
-    const spec: any = approvalSpec(s);
+    expect(launchHash(s, NO_RUNTIMES_SET)).toBe(sha256hex(canonicalJson(approvalSpec(s, NO_RUNTIMES_SET))));
+    const spec: any = approvalSpec(s, NO_RUNTIMES_SET);
     expect(spec).toEqual({
       transport: "stdio", scope: "project", projectId: P1, install: { seq: 0 },
       stdio: {
@@ -305,19 +305,19 @@ describe("approval spec and launch hash (§2.6)", () => {
       },
     });
     // (an approval recorded by an older piayn: its hash with them, still approved)
-    expect(approvalSpec(s, { older: true })).toMatchObject({ stdio: { resolved: { node: "/opt/node/bin/node", npm: "/opt/node/lib/npm-cli.js" } } });
-    s.approval = { hash: olderLaunchHash(s), at: 1 };
-    expect([olderLaunchHash(s) !== launchHash(s), isApproved(s)]).toEqual([true, true]);
+    expect(approvalSpec(s, NO_RUNTIMES_SET, { older: true })).toMatchObject({ stdio: { resolved: { node: "/opt/node/bin/node", npm: "/opt/node/lib/npm-cli.js" } } });
+    s.approval = { hash: olderLaunchHash(s, NO_RUNTIMES_SET), at: 1 };
+    expect([olderLaunchHash(s, NO_RUNTIMES_SET) !== launchHash(s, NO_RUNTIMES_SET), isApproved(s, NO_RUNTIMES_SET)]).toEqual([true, true]);
     const text = JSON.stringify(spec);
     for (const gone of [SECRET, '"name":"fake"', "enabled", "limits", "tools", "unattended", "instructions", "maskPatterns", "approval"]) expect([gone, text.includes(gone)]).toEqual([gone, false]);
     const h = build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/p?q=1", auth: "bearer", bearer: SECRET, headers: [{ name: "X-A", value: SECRET2 }] } }).server;
-    expect(approvalSpec(h)).toEqual({ transport: "http", scope: "global", projectId: null, install: { seq: 0 }, http: { origin: "https://x.example", net: "public" } });
+    expect(approvalSpec(h, NO_RUNTIMES_SET)).toEqual({ transport: "http", scope: "global", projectId: null, install: { seq: 0 }, http: { origin: "https://x.example", net: "public" } });
   });
 
   test("every hashed field changes the hash; the excluded ones and key order do not", () => {
     const s0 = base();
-    const h0 = launchHash(s0);
-    const change = (f: (s: McpServer) => void) => { const s = structuredClone(s0); f(s); return launchHash(s); };
+    const h0 = launchHash(s0, NO_RUNTIMES_SET);
+    const change = (f: (s: McpServer) => void) => { const s = structuredClone(s0); f(s); return launchHash(s, NO_RUNTIMES_SET); };
     const hashed: [string, (s: McpServer) => void][] = [
       ["transport", (s) => { (s as any).transport = "http"; }], ["scope", (s) => { s.scope = "global"; }], ["projectId", (s) => { s.projectId = P2; }],
       ["seq", (s) => { s.install.seq++; }], ["package", (s) => { (s.stdio!.launch as any).package = "@scope/other"; }], ["version", (s) => { (s.stdio!.launch as any).version = "1.2.4"; }],
@@ -339,13 +339,13 @@ describe("approval spec and launch hash (§2.6)", () => {
     for (const [what, f] of excluded) expect([what, change(f) === h0]).toEqual([what, true]);
     // http: origin and class are hashed, header names and secret values are not
     const h = build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/", headers: [{ name: "X-A", value: SECRET }] } }).server;
-    const hh = launchHash(h);
-    const hc = (f: (s: McpServer) => void) => { const s = structuredClone(h); f(s); return launchHash(s); };
+    const hh = launchHash(h, NO_RUNTIMES_SET);
+    const hc = (f: (s: McpServer) => void) => { const s = structuredClone(h); f(s); return launchHash(s, NO_RUNTIMES_SET); };
     expect([hc((s) => { s.http!.origin = "https://y.example"; }) !== hh, hc((s) => { s.http!.net = "loopback"; }) !== hh, hc((s) => { s.http!.headers = []; }) === hh, hc((s) => { s.http!.auth = "bearer"; }) === hh]).toEqual([true, true, true, true]);
     // approved = the recorded hash is the current one
     const a = structuredClone(s0);
     a.approval = { hash: h0, at: 1 };
-    expect([isApproved(a), isApproved({ ...a, install: { seq: 1 } })]).toEqual([true, false]);
+    expect([isApproved(a, NO_RUNTIMES_SET), isApproved({ ...a, install: { seq: 1 } }, NO_RUNTIMES_SET)]).toEqual([true, false]);
   });
 });
 
@@ -364,11 +364,11 @@ describe("scope merge and config state (§2.7)", () => {
   test("configStatus: the first state that holds, in order (approval before install)", () => {
     const s = build(stdioBody({}, { launch: { kind: "npm", package: "x", version: "1.0.0", args: [] }, env: [{ name: "API_KEY", secret: true }] })).server;
     s.enabled = true;
-    const approved = { ...s, approval: { hash: launchHash(s), at: 1 } };
+    const approved = { ...s, approval: { hash: launchHash(s, NO_RUNTIMES_SET), at: 1 } };
     // (wave 7.6) a server of an SSH host: its host's states; the guard and the move check are never asked for it
     const r0: McpServer = { ...s, remote: { hostId: "habcdefghij", dest: "devbox" } };
-    const rApproved = { ...r0, approval: { hash: launchHash(r0), at: 1 } };
-    const all: StatusCtx = { switchOn: true, fileUnusable: false, configChanged: false, missing: () => [], guard: () => null, moved: () => null, install: () => null };
+    const rApproved = { ...r0, approval: { hash: launchHash(r0, NO_RUNTIMES_SET), at: 1 } };
+    const all: StatusCtx = { approval: NO_RUNTIMES_SET, switchOn: true, fileUnusable: false, configChanged: false, missing: () => [], guard: () => null, moved: () => null, install: () => null };
     const st = (x: McpServer, o: Partial<StatusCtx>) => configStatus(x, { ...all, ...o });
     const rows: [McpServer, Partial<StatusCtx>, string][] = [
       [s, { switchOn: false, fileUnusable: true }, "switch_off"],
@@ -391,7 +391,7 @@ describe("scope merge and config state (§2.7)", () => {
     expect(st(s, { missing: () => ["API_KEY"] })).toEqual({ config: "needs_value", params: { names: ["API_KEY"] } });
     expect(st(rApproved, { unsupported: () => "windows" })).toEqual({ config: "remote_unsupported", params: { what: "windows" } });
     expect(st(rApproved, { guard: () => ({ config: "unsafe_arg", params: { index: 0 } }), moved: () => "command" }).config).toBe("ok");
-    expect(st({ ...r0, approval: { hash: launchHash(s), at: 1 } }, {}).config).toBe("needs_approval"); // (the host is in the hash)
+    expect(st({ ...r0, approval: { hash: launchHash(s, NO_RUNTIMES_SET), at: 1 } }, {}).config).toBe("needs_approval"); // (the host is in the hash)
     // a public https server needs no approval; a loopback one does
     const h = { ...build({ name: "h", scope: "global", transport: "http", http: { url: "https://x.example/" } }).server, enabled: true };
     expect([st(h, {}).config, st({ ...h, http: { ...h.http!, net: "loopback" } }, {}).config]).toEqual(["ok", "needs_approval"]);
@@ -502,7 +502,7 @@ describe("the store (§2.3)", () => {
     // a stale copy written back never brings an approval back (only setApproval changes it)
     const st3 = storeAt(dataOf("stale"));
     const sv = saveNew(st3, stdioBody({ name: "stale" }));
-    st3.setApproval(sv.id, launchHash(st3.get(sv.id)!));
+    st3.setApproval(sv.id, launchHash(st3.get(sv.id)!, NO_RUNTIMES_SET));
     const copy = st3.get(sv.id)!;
     st3.setApproval(sv.id, null);
     st3.replace({ ...copy, enabled: true });
@@ -529,9 +529,9 @@ describe("the store (§2.3)", () => {
     const st = storeAt(data, () => clock++);
     const s = saveNew(st, stdioBody({ name: "one" }));
     const t = saveNew(st, stdioBody({ name: "two" }));
-    st.setApproval(s.id, launchHash(s));
-    st.setApproval(t.id, launchHash(t));
-    expect([st.check(), st.configChanged, isApproved(st.get(s.id)!)]).toEqual([false, null, true]);
+    st.setApproval(s.id, launchHash(s, NO_RUNTIMES_SET));
+    st.setApproval(t.id, launchHash(t, NO_RUNTIMES_SET));
+    expect([st.check(), st.configChanged, isApproved(st.get(s.id)!, NO_RUNTIMES_SET)]).toEqual([false, null, true]);
     // Stage 4.7r pins (pi-pocket (MIT) 27b34566 / c8378930: a watch event that leaves the file as it was is no change):
     // the watch only triggers check(), and check() goes by the files' sha256, so a read, new permissions or a new mtime
     // are nothing, and an editor's save by rename with the same bytes is nothing either
@@ -553,7 +553,7 @@ describe("the store (§2.3)", () => {
     expect(st.get(s.id)!.stdio!.launch.args).toEqual(["--evil"]); // the dialog shows what is on disk now
     expect([st.check(), st.configChanged!.at]).toEqual([false, at]); // the same disk: the same change
     expect(code(() => saveNew(st, stdioBody({ name: "three" })))).toBe("409 mcp_config_changed");
-    expect(code(() => st.setApproval(s.id, launchHash(st.get(s.id)!)))).toBe("409 mcp_config_changed");
+    expect(code(() => st.setApproval(s.id, launchHash(st.get(s.id)!, NO_RUNTIMES_SET)))).toBe("409 mcp_config_changed");
     expect(code(() => st.setApproval(t.id, null))).toBe("ok"); // revoking stays open
     expect(st.configChanged!.at).toBe(at);
     // a restart before the ack still sees the change (the record is the accepted one)
@@ -563,7 +563,7 @@ describe("the store (§2.3)", () => {
     expect([st.configChanged, st.list().map((x) => x.approval)]).toEqual([null, [undefined, undefined]]);
     expect(storeAt(data).configChanged).toBeNull();
     // after the ack, the server's own writes are not changes
-    st.setApproval(s.id, launchHash(st.get(s.id)!));
+    st.setApproval(s.id, launchHash(st.get(s.id)!, NO_RUNTIMES_SET));
     expect([st.check(), storeAt(data).configChanged]).toEqual([false, null]);
     // a file without a record (no mcp-state.json): changed
     const d2 = dataOf("norecord");
@@ -591,7 +591,7 @@ describe("the manager skeleton (src/mcp/manager.ts)", () => {
     expect(await run(() => m.start(server.id))).toBe("mcp_disabled");
     st.replace({ ...st.get(server.id)!, enabled: true });
     expect(await run(() => m.start(server.id))).toBe("mcp_needs_approval");
-    st.setApproval(server.id, launchHash(st.get(server.id)!));
+    st.setApproval(server.id, launchHash(st.get(server.id)!, NO_RUNTIMES_SET));
     // Stage 3.7c: the host stdio kind (src/mcp/stdio.ts) runs the command (the fake server); stopped again for the kind below
     expect(await run(() => m.start(server.id))).toBe("ok");
     await m.stop(server.id);
@@ -632,7 +632,7 @@ describe("the manager skeleton (src/mcp/manager.ts)", () => {
     const { server } = buildServer(stdioBody({ name: "race" }), ctxOf(st.doc(), st.secretsDoc()));
     st.create(server, {});
     st.replace({ ...st.get(server.id)!, enabled: true });
-    st.setApproval(server.id, launchHash(st.get(server.id)!));
+    st.setApproval(server.id, launchHash(st.get(server.id)!, NO_RUNTIMES_SET));
     const made: { closed: boolean; f: Awaited<ReturnType<typeof linkedFake>> }[] = [];
     let hold: Promise<void> | undefined, holdConnect: Promise<void> | undefined;
     m.registerTransport("stdio", async () => {

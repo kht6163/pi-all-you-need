@@ -347,6 +347,8 @@ describe("lib.d/mcp.js: pure helpers", () => {
       std({ kind: "command", command: "/opt/bin/srv", args: ["--port", "0"] }, { reachesHome: true, cwd: "project" }),
       { ...base, scope: "project", projectId: PID, transport: "http", stdio: undefined, http: { origin: "http://10.0.0.5:8080", net: "private" } },
       { ...std({ kind: "command", command: "/x", args: [], futureField: "zz-unknown" }), novel: { deep: ["zz-novel"] } },
+      // (Stage 10.7a, D531) a runtime path chosen in Settings, in the hash
+      { ...std({ kind: "npm", package: "p", version: "1.0.0", args: [] }), runtimeSet: { node: "/opt/set/node" } },
     ];
     withLocale("en", () => {
       for (const spec of specs) {
@@ -363,6 +365,7 @@ describe("lib.d/mcp.js: pure helpers", () => {
         if ((spec as any).stdio?.reachesHome) expect(rows.some(([c, t]: string[]) => c.includes("cf-warn") && t === I18N.t("mcp.ap.reachesHomeYes"))).toBe(true);
         if ((spec as any).stdio) expect(text).toContain("API_TOKEN (value not shown)");
         if (spec.scope === "project") expect(text).toContain("project Proj");
+        if ((spec as any).runtimeSet) expect(rows.findIndex(([, t]: string[]) => t === I18N.t("mcp.ap.runtimeSet", { name: "node" })) + 1).toBe(rows.findIndex(([, t]: string[]) => t === "/opt/set/node"));
       }
     });
     // an empty or broken spec still ends with the hash

@@ -21,7 +21,7 @@ import * as platformProc from "../src/platform/proc.ts";
 import { procStat, reapProcessGroups } from "../src/reap.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
+import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { startServer } from "./helpers/server.ts";
 
 cleanEnv();
@@ -75,13 +75,13 @@ function rig(name: string, o: Partial<ManagerOptions> = {}) {
     const { server, patch } = buildServer({ scope: "global", transport: "stdio", ...body }, ctx());
     store.create(server, applySecrets(server, patch, ctx(), undefined));
     store.replace({ ...store.get(server.id)!, enabled: true });
-    if (approve) store.setApproval(server.id, launchHash(store.get(server.id)!));
+    if (approve) store.setApproval(server.id, launchHash(store.get(server.id)!, NO_RUNTIMES_SET));
     return store.get(server.id)!;
   };
   const edit = (id: string, body: Record<string, any>) => {
     const { server, patch } = buildServer(body, ctx(), store.get(id)!);
     store.replace(server, applySecrets(server, patch, ctx(), store.secretValues(id), store.get(id)!));
-    store.setApproval(id, launchHash(store.get(id)!));
+    store.setApproval(id, launchHash(store.get(id)!, NO_RUNTIMES_SET));
   };
   managers.push(m);
   return { root, data, store, m, lines, projects, add, edit, mp: mcpPaths({ root, run: join(data, "run"), logs: join(root, "logs") }) };
@@ -268,7 +268,7 @@ describe("pure parts", () => {
     t.store.replace({ ...t.store.get(s.id)!, install: { seq: 1 } });
     expect(pin(s)).toBe(null); // not approved: nothing pinned (configStatus says needs_approval first)
     expect(readInstall(t.mp, s.id)!.seq).toBe(0);
-    t.store.setApproval(s.id, launchHash(t.store.get(s.id)!));
+    t.store.setApproval(s.id, launchHash(t.store.get(s.id)!, NO_RUNTIMES_SET));
     expect([pin(s), readInstall(t.mp, s.id)!.seq]).toEqual([null, 1]);
     // an executable without a script's name: changed and made non-executable is still pin_changed (the list is the approval's)
     const exe = file("runme", "#!/bin/sh\necho 1\n", 0o755);
@@ -498,7 +498,7 @@ describe("the host stdio transport through the manager", () => {
     writeFileSync(script, readFileSync(FAKE_MCP));
     const s = t.add({ name: "pinned", stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [script] } } }, false);
     t.store.replace({ ...t.store.get(s.id)!, enabled: false });
-    t.store.setApproval(s.id, launchHash(t.store.get(s.id)!));
+    t.store.setApproval(s.id, launchHash(t.store.get(s.id)!, NO_RUNTIMES_SET));
     expect([t.m.statusOf(t.store.get(s.id)!).config, readInstall(t.mp, s.id)?.files.length, t.m.installView(t.store.get(s.id)!).state]).toEqual(["disabled", 2, "installed"]);
     writeFileSync(script, `${readFileSync(FAKE_MCP, "utf8")}\n// changed\n`);
     t.store.replace({ ...t.store.get(s.id)!, enabled: true });

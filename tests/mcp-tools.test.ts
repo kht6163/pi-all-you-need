@@ -30,7 +30,7 @@ import {
 import { MCP_LIMIT_DEFAULTS, MCP_LIMITS } from "../src/mcp/types.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
-import { FAKE_MCP, linkedFake, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
+import { FAKE_MCP, linkedFake, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { FAKE_PNG } from "./fixtures/fake-mcp.ts";
 
 cleanEnv();
@@ -558,7 +558,7 @@ describe("the manager's tools (src/mcp/manager.ts, Stage 3.7f)", () => {
     expect(m.effective(pid)).toEqual([]); // off by default
     st.replace({ ...st.get(server.id)!, enabled: true });
     expect(m.effective(pid).map((e) => [e.server.name, e.status.config])).toEqual([["live", "needs_approval"]]);
-    st.setApproval(server.id, launchHash(st.get(server.id)!));
+    st.setApproval(server.id, launchHash(st.get(server.id)!, NO_RUNTIMES_SET));
     expect(m.effective(pid).map((e) => e.status.config)).toEqual(["ok"]);
     expect([m.effective("pip"), m.effective("pzzzzzzzzzz")]).toEqual([[], []]); // PiP; a project the manager does not know
     m.registerTransport("stdio", async () => { const f = await linkedFake([], { name: "fake-live", listChanged: true, instructions: "Be brief." }); made.push(f); return f.transport; });

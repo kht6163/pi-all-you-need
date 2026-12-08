@@ -20,6 +20,7 @@ import { Listbox, type Option } from "../../ui/listbox.tsx";
 import { Btn } from "./parts.tsx";
 import { hostName, isHost, load, mcpStore, projectOf, projects, scopeNow, set, setScope, type McpState } from "./store.ts";
 import { displayPath } from "../../lib/core-pane.ts";
+import { mcpVisible } from "../../lib/mcp-first.ts";
 import { projectLabel, projectPlace } from "../../lib/core-sessions.ts";
 
 /** The views and scopes as listbox options: global, the SSH hosts (while the ssh switch is on), the projects (local first, then the remote ones). */
@@ -50,6 +51,10 @@ function Runtimes({ st }: { st: McpState }) {
             return <span key={name} className="chip smc-rt" data-found={String(!!r)} title={r ? r.path : undefined}>{r ? (r.version ? `${name} ${r.version}` : t("mcp.rt.found", { name })) : t("mcp.rt.missing", { name })}</span>;
           })}
           <Btn k="rescan" text={t("mcp.rt.rescan")} cls="btn-ghost" run={A.rescan} busy={st.busy} />
+          {/* (Stage 10.7a, D531) a path chosen in Settings is in the approvals of the servers that run it */}
+          {(st.data.runtimeSet || []).filter((x: any) => x.servers > 0).map((x: any) => (
+            <p key={x.name} className="field-hint smc-rt-bound" data-rt={x.name}>{t("mcp.rt.setBound", { name: x.name, path: mcpVisible(x.path), count: x.servers })}</p>
+          ))}
         </>
       ) : null}
     </div>

@@ -23,7 +23,7 @@ import { createMcpManager } from "../src/mcp/manager.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import * as ext from "../src/features/extensions.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { FAKE_MCP, fakeBin, fakeMcpLaunch, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
+import { FAKE_MCP, fakeBin, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
@@ -56,7 +56,7 @@ function rig(name: string) {
     const { server, patch } = buildServer({ scope: "global", transport: "stdio", ...body }, ctx());
     store.create(server, applySecrets(server, patch, ctx(), undefined));
     store.replace({ ...store.get(server.id)!, enabled: true });
-    store.setApproval(server.id, launchHash(store.get(server.id)!));
+    store.setApproval(server.id, launchHash(store.get(server.id)!, NO_RUNTIMES_SET));
     return store.get(server.id)!;
   };
   managers.push(m);

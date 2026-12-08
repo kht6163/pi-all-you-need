@@ -17,7 +17,7 @@ import { createMcpManager } from "../src/mcp/manager.ts";
 import { McpStore } from "../src/mcp/store.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { FAKE_MCP, fakeBin, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
+import { FAKE_MCP, fakeBin, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 cleanEnv();
 const tmp = realpathSync(tmpHome("piayn-mcp-no-pins-"));
@@ -51,7 +51,7 @@ function rig(name: string, bin: string) {
     const { server, patch } = buildServer({ scope: "global", transport: "stdio", ...body }, ctx());
     store.create(server, applySecrets(server, patch, ctx(), undefined));
     store.replace({ ...store.get(server.id)!, enabled: true });
-    store.setApproval(server.id, launchHash(store.get(server.id)!));
+    store.setApproval(server.id, launchHash(store.get(server.id)!, NO_RUNTIMES_SET));
     return store.get(server.id)!;
   };
   const status = (id: string) => m.statusOf(store.get(id)!).config;
@@ -72,7 +72,7 @@ function rig(name: string, bin: string) {
 const fake = (name: string) => [{ name: "FAKE_MCP", secret: false, value: FAKE_MCP }, { name: "FAKE_NAME", secret: false, value: name }];
 /** The approval hash an older piayn recorded: its spec with every resolved runtime realpath (approvalSpec before 10.5v). */
 const olderHash = (s: McpServer) => {
-  const spec: any = approvalSpec(s);
+  const spec: any = approvalSpec(s, NO_RUNTIMES_SET);
   return sha256hex(canonicalJson({ ...spec, stdio: { ...spec.stdio, resolved: { ...s.stdio!.resolved } } }));
 };
 

@@ -639,9 +639,11 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
   });
 
   test("the off banner's link opens the MCP card of Settings > Extensions; the outside-change banner; the runtimes and [Rescan]", async () => {
-    const h = setup((path) => (path === "/api/mcp/runtimes" ? { ok: true, changed: ["node"] } : list([], { enabled: false, configChanged: { at: 1 }, fileProblem: "newer", runtimes: { node: { path: "/usr/bin/node", version: "22.1.0" }, npm: null, uv: { path: "/usr/bin/uv" } } })));
+    const h = setup((path) => (path === "/api/mcp/runtimes" ? { ok: true, changed: ["node"] } : list([], { enabled: false, configChanged: { at: 1 }, fileProblem: "newer", runtimes: { node: { path: "/usr/bin/node", version: "22.1.0" }, npm: null, uv: { path: "/usr/bin/uv" } }, runtimeSet: { node: { path: "/usr/bin/node", servers: 2 }, uv: { path: "/usr/bin/uv", servers: 0 } } })));
     pane();
     await run(() => S.load());
+    // (Stage 10.7a, D531) a runtime chosen in Settings that approvals hold: how many servers need approving again
+    expect([...$("smc-runtimes").querySelectorAll<HTMLElement>(".smc-rt-bound")].map((p) => [p.dataset.rt, p.textContent])).toEqual([["node", T("mcp.rt.setBound", { name: "node", path: "/usr/bin/node", count: 2 })]]);
     expect([$("smc-off").hidden, $("smc-off").textContent!.startsWith(T("mcp.off")), $("smc-changed").hidden, $("smc-file").hidden, $("smc-file").textContent]).toEqual([false, true, false, false, T("mcp.file.newer")]);
     await act(async () => { $("smc-off").querySelector<HTMLButtonElement>(".link-btn")!.click(); });
     expect(h.opened).toEqual(["mcp"]);

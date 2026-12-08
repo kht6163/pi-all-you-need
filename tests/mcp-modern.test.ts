@@ -18,7 +18,7 @@ import { McpStore } from "../src/mcp/store.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import type { SelfTargets } from "../src/egress.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { fakeMcpHttp, fakeMcpLaunch, waitFor } from "./helpers/mcp.ts";
+import { fakeMcpHttp, fakeMcpLaunch, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-modern-");
@@ -48,7 +48,7 @@ function rig(name: string, o: Partial<ManagerOptions> = {}) {
     const { server, patch } = buildServer({ scope: "global", transport: "stdio", ...body }, ctx());
     store.create(server, applySecrets(server, patch, ctx(), undefined));
     store.replace({ ...store.get(server.id)!, enabled: true });
-    store.setApproval(server.id, launchHash(store.get(server.id)!));
+    store.setApproval(server.id, launchHash(store.get(server.id)!, NO_RUNTIMES_SET));
     return store.get(server.id)!;
   };
   /** An edit as the routes make it (the approval kept). */
@@ -217,12 +217,12 @@ describe("the setting and the approval hash", () => {
   test("protocol is outside the hash: a server approved before keeps its approval with it set, auto clears it, another value is refused; a running instance turns stale", async () => {
     const t = rig("hash");
     const s = t.add(stdio("hashed", []));
-    const before = launchHash(s);
-    expect(["protocol" in s, "protocol" in approvalSpec(s)]).toEqual([false, false]);
+    const before = launchHash(s, NO_RUNTIMES_SET);
+    expect(["protocol" in s, "protocol" in approvalSpec(s, NO_RUNTIMES_SET)]).toEqual([false, false]);
     const forced = t.edit(s.id, { protocol: MODERN });
-    expect([forced.protocol, launchHash(forced) === before, isApproved(forced), "protocol" in approvalSpec(forced)]).toEqual([MODERN, true, true, false]);
+    expect([forced.protocol, launchHash(forced, NO_RUNTIMES_SET) === before, isApproved(forced, NO_RUNTIMES_SET), "protocol" in approvalSpec(forced, NO_RUNTIMES_SET)]).toEqual([MODERN, true, true, false]);
     const back = t.edit(s.id, { protocol: "auto" });
-    expect([back.protocol, launchHash(back) === before, isApproved(back)]).toEqual([undefined, true, true]);
+    expect([back.protocol, launchHash(back, NO_RUNTIMES_SET) === before, isApproved(back, NO_RUNTIMES_SET)]).toEqual([undefined, true, true]);
     expect(t.edit(s.id, { protocol: null }).protocol).toBeUndefined();
     let refused: any;
     try { t.edit(s.id, { protocol: "2025-06-18" }); } catch (e) { refused = e; }

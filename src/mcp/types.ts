@@ -132,8 +132,13 @@ export type McpServer = {
    * (initialize first; a server that refuses it is spoken to with 2026-07-28). Outside the hash (the same launch).
    */
   protocol?: typeof MCP_MODERN;
-  /** The confirm-dialog approval (both auth modes; written only by the approve route; outside the hash; cleared by ack). */
-  approval?: { hash: string; at: number };
+  /**
+   * The confirm-dialog approval (both auth modes; written only by the approve route; outside the hash; cleared by ack).
+   * (Stage 10.7a, D531) `runtimes`: the runtime paths a person set that this approval covers (approvalRuntimes: Settings
+   * > MCP's node / uv / docker, an SSH host's runtime as `helper`), written by every approval since 10.7a ({} when none);
+   * absent on one an older piayn wrote (taken as {} until the upgrade's mark, the store's markApprovals (src/mcp/store.ts)).
+   */
+  approval?: { hash: string; at: number; runtimes?: Record<string, string> };
   createdAt: number;
   updatedAt: number;
   rev: number;
@@ -144,6 +149,11 @@ export const MCP_MODERN = "2026-07-28" as const;
 
 export type McpProjectPrefs = { disabledGlobals: string[] };
 export type McpRuntimes = { node?: string; uv?: string; docker?: string };
+/**
+ * (Stage 10.7a, D531) What an approval reads besides the server: the runtime paths a person set — Settings > MCP's
+ * (McpDoc.runtimes) and an SSH host's `runtime` (src/ssh/types.ts SshHost.runtime; undefined: none set, or no such host).
+ */
+export type ApprovalCtx = { runtimes: McpRuntimes; hostRuntime: (hostId: string) => string | undefined };
 export type McpDoc = { version: 1; servers: McpServer[]; projects: Record<string, McpProjectPrefs>; runtimes: McpRuntimes };
 export const MCP_DOC_VERSION = 1;
 
@@ -392,6 +402,11 @@ export type McpListResponse = {
   boot: string;
   /** The runtime binaries found (realpaths are hashed, so the approver sees them here and in the approve spec). */
   runtimes: Record<McpRuntimeName, McpRuntimeView | null>;
+  /**
+   * (Stage 10.7a, D531) The runtime paths set in Settings > MCP (absent: none) and how many approved servers of this
+   * computer have each in their approval (changing or clearing it: that many need approving again).
+   */
+  runtimeSet?: Partial<Record<"node" | "uv" | "docker", { path: string; servers: number }>>;
   servers: McpView[];
   effective?: { id: string; source: McpScope; shadows?: string }[];
   /** (wave 7.6) The ssh switch. */

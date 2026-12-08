@@ -14,7 +14,7 @@ import { remoteLaunch } from "../src/mcp/remote-env.ts";
 import { McpStore } from "../src/mcp/store.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { FAKE_MCP, fakeBin, MCP_TEST_BUN } from "./helpers/mcp.ts";
+import { FAKE_MCP, fakeBin, MCP_TEST_BUN, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 cleanEnv();
 const tmp = realpathSync(tmpHome("piayn-mcp-unpinned-"));
@@ -56,7 +56,7 @@ function rig(name: string) {
     store.replace({ ...store.get(server.id)!, enabled: true });
     return store.get(server.id)!;
   };
-  const approve = (id: string) => store.setApproval(id, launchHash(store.get(id)!));
+  const approve = (id: string) => store.setApproval(id, launchHash(store.get(id)!, NO_RUNTIMES_SET));
   const status = (id: string) => m.statusOf(store.get(id)!).config;
   const mp = mcpPaths({ root, run: join(data, "run"), logs: join(root, "logs") });
   return { store, m, add, approve, status, mp };
@@ -171,7 +171,7 @@ describe("this computer", () => {
     const n = t.add({ name: "nold", stdio: { launch: { kind: "npm", package: "pkg", version: "", args: [] } } });
     t.approve(n.id);
     mkdirSync(join(t.mp.pkgs, n.id), { recursive: true });
-    writeFileSync(join(t.mp.pkgs, n.id, "install.json"), JSON.stringify({ seq: 0, approval: launchHash(t.store.get(n.id)!), kind: "npm", unpinned: true, files: [{ asWritten: NPX, path: NPX, identity: "x", sha256: "0".repeat(64) }], at: 1 }));
+    writeFileSync(join(t.mp.pkgs, n.id, "install.json"), JSON.stringify({ seq: 0, approval: launchHash(t.store.get(n.id)!, NO_RUNTIMES_SET), kind: "npm", unpinned: true, files: [{ asWritten: NPX, path: NPX, identity: "x", sha256: "0".repeat(64) }], at: 1 }));
     expect(t.status(n.id)).toBe("ok");
   });
 

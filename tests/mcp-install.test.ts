@@ -22,7 +22,7 @@ import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client } from "./helpers/http.ts";
-import { approveForTest, fakeBin, waitFor } from "./helpers/mcp.ts";
+import { approveForTest, fakeBin, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -95,7 +95,7 @@ function rig(name: string, o: Partial<ManagerOptions> = {}, env: Record<string, 
   const sw = { on: true, projects: [] as { path: string; name: string }[] };
   m.attach({ store, enabled: () => sw.on, projects: { get: () => undefined, list: () => sw.projects } });
   const ctx = (): ValidateCtx => ({ doc: store.doc(), secrets: store.secretsDoc(), projects: new Map(), home: root, env, now: Date.now() });
-  const approve = (id: string) => store.setApproval(id, launchHash(store.get(id)!));
+  const approve = (id: string) => store.setApproval(id, launchHash(store.get(id)!, NO_RUNTIMES_SET));
   /** Creates, enables and (by default) approves a server. */
   const add = (body: Record<string, any>, ok = true): McpServer => {
     const { server, patch } = buildServer({ scope: "global", transport: "stdio", ...body }, ctx());

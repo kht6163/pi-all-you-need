@@ -126,6 +126,11 @@ export function mcpView(body: any) {
     configChanged: isObj(b.configChanged) && typeof b.configChanged.at === "number" ? { at: b.configChanged.at } : null,
     rev: num(b.rev), boot: str(b.boot),
     runtimes: Object.fromEntries(["node", "npm", "uv", "docker"].map((k) => [k, runtimeOf(rt[k])])),
+    // (Stage 10.7a, D531) a runtime path chosen in Settings and how many approved servers have it in their approval
+    runtimeSet: ["node", "uv", "docker"].flatMap((k) => {
+      const x = isObj(b.runtimeSet) ? b.runtimeSet[k] : null;
+      return isObj(x) && typeof x.path === "string" ? [{ name: k, path: x.path, servers: num(x.servers) }] : [];
+    }),
     servers: Array.isArray(b.servers) ? b.servers.map(serverOf).filter(Boolean) : [],
     effective: Array.isArray(b.effective) ? b.effective.filter((e: any) => isObj(e) && typeof e.id === "string").map((e: any) => ({ id: e.id, source: oneOf(e.source, ["global", "host", "project"], "global"), ...(typeof e.shadows === "string" ? { shadows: e.shadows } : {}) })) : null,
     // (wave 7.6) the ssh switch and the SSH hosts (only while it is on): the scope picker's host group, a card's host state
@@ -430,7 +435,7 @@ export function mcpEffectiveText(s: any, servers: any) {
 // ---- the confirm dialogs (design §6.3): [class, text] paragraphs for confirmDanger; web/styles/shell.css's .cf-body draws them.
 // Rows are pairs: ["smc-ap-k", label] then ["smc-ap-v", value] (web/features/mcp/mcp.css lays them out as a two-column grid);
 // ["cf-warn smc-ap-w", text] / ["cf-note smc-ap-w", text] span both columns.
-const SPEC_ORDER = ["transport", "scope", "projectId", "remote", "install", "stdio", "http"];
+const SPEC_ORDER = ["transport", "scope", "projectId", "remote", "install", "runtimeSet", "stdio", "http"];
 const LAUNCH_ORDER = ["kind", "package", "version", "bin", "python", "with", "image", "tag", "digest", "flags", "command", "args"];
 const STDIO_ORDER = ["launch", "resolved", "env", "passEnv", "cwd", "allowInstallScripts", "allowBuild", "allowRepoHooks", "reachesHome"];
 const ordered = (o: any, order: any) => [...order.filter((k: any) => Object.prototype.hasOwnProperty.call(o, k)), ...Object.keys(o).filter((k) => !order.includes(k)).sort()];
@@ -477,6 +482,8 @@ export function mcpApprovalBody(spec: any, notes: any, hash: any) {
     else if (k === "projectId") { if (v !== null) kv(t("mcp.ap.projectId"), leafText(v), true); }
     else if (k === "remote" && hn && Object.keys(rm).every((x) => x === "hostId" || x === "dest")) { kv(t("mcp.ap.remoteHost"), `${hn.name} (${hn.dest})`); kv(t("mcp.ap.remoteHostId"), leafText(rm.hostId), true); }
     else if (k === "install" && isObj(v) && Object.keys(v).every((x) => x === "seq")) kv(t("mcp.ap.seq"), String(v.seq));
+    // (Stage 10.7a, D531) a runtime path chosen in Settings (or an SSH host's runtime): in the hash
+    else if (k === "runtimeSet" && isObj(v) && Object.values(v).every((x) => typeof x === "string")) for (const rk of Object.keys(v).sort()) kv(t("mcp.ap.runtimeSet", { name: rk }), v[rk], true);
     else if (k === "stdio" && isObj(v)) {
       for (const sk of ordered(v, STDIO_ORDER)) {
         const x = v[sk];

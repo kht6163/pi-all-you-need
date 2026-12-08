@@ -105,11 +105,14 @@ export type SshRouteDeps = {
 /**
  * onHostRemoved (wave 7.6, D403): fn(id) after a host was removed (the MCP routes drop its servers). onHostRemoving
  * (Stage 7.7c, D406): fn(id) awaited before a connected host with no remote project is removed, at most REMOVING_MS (the
- * MCP routes stop its servers and remove MCP's folder there while it can still be reached).
+ * MCP routes stop its servers and remove MCP's folder there while it can still be reached). onHostEdited (Stage 10.7a,
+ * D531): fn(id, the host before) after the owner's edit; it answers the ids of MCP servers whose approval that took
+ * (the host's runtime is in their approval), named in the edit's answer as `mcpChanged`.
  */
 export type SshFeature = {
   transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void>; onHostRemoved(fn: (id: string) => void): void;
   onHostRemoving(fn: (id: string) => Promise<void>): void;
+  onHostEdited(fn: (id: string, before: StoredHost) => string[] | void): void;
 };
 /** (Stage 7.7c) How long a host's removal waits for its onHostRemoving listeners. */
 export const REMOVING_MS = 20_000;
@@ -127,6 +130,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   const enabled = () => extensions.isEnabled(SSH_EXTENSION);
   const removedFns: ((id: string) => void)[] = [];
   const removingFns: ((id: string) => Promise<void>)[] = [];
+  const editedFns: ((id: string, before: StoredHost) => string[] | void)[] = [];
   const hosts = new SshHosts({ file: join(d.home, SSH_PATHS.hosts), log: (l) => log(l) });
   hosts.load();
   const transport = createSshTransport({
@@ -264,13 +268,16 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (!m || !SSH_HOST_ID.test(m[1]!)) return json(404, { error: "no such host", code: "no_such_host" });
       const id = m[1]!, verb = m[2];
       if (verb === undefined) {
-        hostOf(id);
+        const before = hostOf(id);
         const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}), ...("keychainTrust" in b ? { keychainTrust: b.keychainTrust } : {}), ...("acceptOs" in b ? { acceptOs: b.acceptOs } : {}) });
         if ("keychainTrust" in b) log(`ssh: host "${h.name}" (${id}): the keychain trust turned off by ${peer ?? "?"}`);
         if ("acceptOs" in b) log(`ssh: host "${h.name}" (${id}): its OS (${h.osPin ?? "?"}) confirmed by ${peer ?? "?"}`);
         transport.edited(id);
+        // (Stage 10.7a, D531) a runtime set, changed or cleared: the MCP servers whose approval it took
+        const mcpChanged: string[] = [];
+        for (const fn of editedFns) { try { mcpChanged.push(...(fn(id, before) ?? [])); } catch (e) { log(`ssh: host ${id}: an edit listener failed (${e instanceof Error ? e.message : String(e)})`); } }
         push();
-        return json(200, maskDeep(hostAnswer(h)));
+        return json(200, maskDeep({ ...hostAnswer(h), ...(mcpChanged.length ? { mcpChanged } : {}) }));
       }
       if (verb === "approve") {
         on();
@@ -367,5 +374,6 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   return {
     transport, hosts, remote, close: async () => { remote.stop(); await transport.close(); }, onHostRemoved: (fn) => { removedFns.push(fn); },
     onHostRemoving: (fn) => { removingFns.push(fn); },
+    onHostEdited: (fn) => { editedFns.push(fn); },
   };
 }

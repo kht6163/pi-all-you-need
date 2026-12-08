@@ -7,8 +7,9 @@
  *
  * - Secrets are write-only: values live in mcp-secrets.json only, are registered for masking (with derived forms) after a
  *   save that passed validation, and never leave the server (views carry {name, set, short}).
- * - The approval is the hash of approvalSpec(server): what the confirm dialog shows is exactly what is hashed. Every
+ * - The approval is the hash of approvalSpec(server, ctx): what the confirm dialog shows is exactly what is hashed. Every
  *   field that changes what runs on the host is in it; secret values, the name and the per-server switches are not.
+ *   (Stage 10.7a, D531) `ctx`: the runtime paths a person set (Settings > MCP's, an SSH host's) that the server runs with.
  * The store (data/mcp.json, data/mcp-secrets.json, data/mcp-state.json: read fail closed, written atomically 600) is
  * src/mcp/store.ts (Stage 9.0i, D440); it uses this file's checks, never the other way.
  * - configChanged (src/mcp/store.ts): the server keeps the sha256 of the two files it last wrote (or accepted) in mcp-state.json and in
@@ -26,7 +27,7 @@ import { addressClass, refreshOwnAddresses } from "../addresses.ts";
 import {
   LAUNCH_KINDS, MCP_ERRORS, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
   MCP_MODERN, MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC, RESOLVED_KEYS,
-  type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
+  type ApprovalCtx, type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
   type McpRuntimeName, type McpRuntimeView, type McpSecretsDoc, type McpServer, type McpWarning, type ResolvedPaths,
 } from "./types.ts";
 import { Refusal } from "../refusal.ts";
@@ -284,16 +285,37 @@ function launchOf(l: LaunchSpec): Record<string, unknown> {
 const byName = <T extends { name: string }>(a: T, b: T) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
 /**
+ * (Stage 10.7a, D531, user decision 2026-12-09: "approve MCP again"; SR5b O1) The runtime paths a person set that a
+ * server runs with — inside its approval: this computer's npm server node, an exact PyPI version uv (one without runs
+ * the uv beside uvx: none set), a docker server docker, each from Settings > MCP (McpDoc.runtimes) when set there; every
+ * server of an SSH host that host's `runtime` as `helper` (the bun or node its helper runs on: the program that gets the
+ * server's env and secrets, checks its pin and starts it, or relays its http). A runtime nobody set (PIAYN_MCP_<NAME>,
+ * the PATH, an SSH host's probe) is not here: found at every start (D522). A command server or an http one of this
+ * computer: {} (its own file is pinned; nothing runs here). The value is the path as set (a string), never a realpath.
+ */
+export function approvalRuntimes(s: McpServer, ctx: ApprovalCtx): Record<string, string> {
+  if (s.remote) { const h = ctx.hostRuntime(s.remote.hostId); return h ? { helper: h } : {}; }
+  const l = s.stdio?.launch;
+  const name = l?.kind === "npm" ? "node" : l?.kind === "pypi" && packagePinned(l) ? "uv" : l?.kind === "docker" ? "docker" : undefined;
+  const set = name ? ctx.runtimes[name] : undefined;
+  return name && set ? { [name]: set } : {};
+}
+
+/**
  * What the approval covers (§2.6.1), normalized: transport, scope, project, install seq; for stdio the whole launch, the
  * env entries (name, secret or not, plain value; sorted by name), passEnv (sorted), cwd, every opt-in and every resolved
  * realpath; for http the origin and the address class. No secret value, no name, no switch, limit or tool filter.
  * (wave 7.6, D392, D396) A server of an SSH host adds `remote` {hostId, dest} (its realpaths and class are the host's);
  * this computer's servers have no such key, so their hash is the one they had.
+ * (Stage 10.7a, D531) `runtimeSet`: approvalRuntimes (the runtime paths a person set that it runs with), only when one is
+ * set — without one the hash is D522's. `bare` (an approval before 10.7a, isApproved) and `older` leave it out.
  * The confirm dialog shows exactly this object (GET .../approve).
  */
-export function approvalSpec(s: McpServer, o: { older?: boolean } = {}): Record<string, unknown> {
+export function approvalSpec(s: McpServer, ctx: ApprovalCtx, o: { older?: boolean; bare?: boolean } = {}): Record<string, unknown> {
   const spec: Record<string, unknown> = { transport: s.transport, scope: s.scope, projectId: s.projectId ?? null, install: { seq: s.install.seq } };
   if (s.remote) spec.remote = { hostId: s.remote.hostId, dest: s.remote.dest };
+  const set = o.older || o.bare ? {} : approvalRuntimes(s, ctx);
+  if (Object.keys(set).length) spec.runtimeSet = set;
   if (s.stdio) {
     const st = s.stdio;
     const resolved: Record<string, string> = {};
@@ -315,16 +337,31 @@ export function approvalSpec(s: McpServer, o: { older?: boolean } = {}): Record<
   if (s.http) spec.http = { origin: s.http.origin, net: s.http.net };
   return spec;
 }
-/** sha256 of approvalSpec's canonical JSON (hex, 64). */
-export const launchHash = (s: McpServer) => sha256hex(canonicalJson(approvalSpec(s)));
+/** sha256 of approvalSpec's canonical JSON (hex, 64). `ctx`: the runtime paths a person set (the store's approvalCtx (src/mcp/store.ts)). */
+export const launchHash = (s: McpServer, ctx: ApprovalCtx) => sha256hex(canonicalJson(approvalSpec(s, ctx)));
 /**
  * (Stage 10.5v, D522) The hash an older piayn recorded for this spec: every resolved realpath in it, the runtimes' too.
  * An approval of that hash still holds (no new approval after the upgrade); its record stays as it is (the files it keys,
  * install.json's `approval`, keep matching) until the next approval writes the hash of now.
  */
-export const olderLaunchHash = (s: McpServer) => sha256hex(canonicalJson(approvalSpec(s, { older: true })));
-/** Approved: the recorded hash is the current one, or (Stage 10.5v) the one an older piayn recorded for the same spec. */
-export const isApproved = (s: McpServer) => !!s.approval && (s.approval.hash === launchHash(s) || (!!s.stdio && s.stdio.launch.kind !== "command" && s.approval.hash === olderLaunchHash(s)));
+export const olderLaunchHash = (s: McpServer, ctx: ApprovalCtx) => sha256hex(canonicalJson(approvalSpec(s, ctx, { older: true })));
+/** (Stage 10.7a) The hash a piayn of 10.5v-10.6 recorded: D522's, no runtimeSet. */
+const bareLaunchHash = (s: McpServer, ctx: ApprovalCtx) => sha256hex(canonicalJson(approvalSpec(s, ctx, { bare: true })));
+/**
+ * (Stage 10.7a, D531) An approval recorded before 10.7a (hash without runtimeSet: D522's, or SR5b O2's older one of an npm,
+ * PyPI or docker server): the record of it stands for these runtime paths (the store's markApprovals (src/mcp/store.ts) writes them once).
+ */
+export const approvedBefore = (s: McpServer, ctx: ApprovalCtx) => !!s.approval && (s.approval.hash === bareLaunchHash(s, ctx) || (!!s.stdio && s.stdio.launch.kind !== "command" && s.approval.hash === olderLaunchHash(s, ctx)));
+/**
+ * Approved: the recorded hash is the current one (the runtime paths set now in it, Stage 10.7a); or (an approval before
+ * 10.7a) a hash without them, while the paths its record stands for (`approval.runtimes`; absent: none) are the ones set
+ * now. A path set, changed or cleared since: not approved ("changed", a new approval).
+ */
+export function isApproved(s: McpServer, ctx: ApprovalCtx): s is McpServer & { approval: NonNullable<McpServer["approval"]> } {
+  if (!s.approval) return false;
+  if (s.approval.hash === launchHash(s, ctx)) return true;
+  return canonicalJson(s.approval.runtimes ?? {}) === canonicalJson(approvalRuntimes(s, ctx)) && approvedBefore(s, ctx);
+}
 
 // ---- scope merge (§2.7)
 
@@ -362,6 +399,8 @@ export function effectiveServers(doc: McpDoc, projectId: string, switchOn: boole
 // ---- config state (§2.7)
 
 export type StatusCtx = {
+  /** (Stage 10.7a, D531) the runtime paths a person set (isApproved) */
+  approval: ApprovalCtx;
   switchOn: boolean;
   fileUnusable: boolean;
   configChanged: boolean;
@@ -393,7 +432,7 @@ export function configStatus(s: McpServer, ctx: StatusCtx): McpConfigStatus {
   if (ctx.configChanged) return { config: "config_changed" };
   const names = ctx.missing(s);
   if (names.length) return { config: "needs_value", params: { names } };
-  if (approvalNeeded(s) && !isApproved(s)) return { config: "needs_approval" };
+  if (approvalNeeded(s) && !isApproved(s, ctx.approval)) return { config: "needs_approval" };
   const os = s.remote ? ctx.unsupported?.(s) : null;
   if (os) return { config: "remote_unsupported", params: { what: os } };
   const g = s.remote ? null : ctx.guard?.(s);

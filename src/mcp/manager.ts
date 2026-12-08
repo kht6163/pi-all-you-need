@@ -450,6 +450,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (!a) throw refuse("mcp_file_unusable", "MCP is not ready");
     return a;
   };
+  /** (Stage 10.7a, D531) launchHash with the runtime paths a person set as the store has them now (every hash here). */
+  const hashOf = (s: McpServer) => launchHash(s, need().store.approvalCtx());
   let loaded: Promise<void> | undefined;
   /** The transports module and the SDK, on the first start only. */
   const load = () => (loaded ??= (async () => {
@@ -553,9 +555,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // the command pin is taken at the approval (the approve route's answer reads this status), whatever the switches,
       // the server's own switch or the guards say; installStatus below checks it
       // (a server of an SSH host: its pin is the host's file, never this computer's, wave 7.6)
-      if (server.stdio?.launch.kind === "command" && !server.remote && isApproved(server)) { try { commandPin(server, mp, projectPathOf(server)); } catch {} }
+      if (server.stdio?.launch.kind === "command" && !server.remote && isApproved(server, store.approvalCtx())) { try { commandPin(server, mp, projectPathOf(server)); } catch {} }
       // ((Stage 10.5v, D522) an unpinned npm / PyPI server's npx / uvx is not pinned any more: found at every start)
       return configStatus(server, {
+        approval: store.approvalCtx(),
         switchOn: enabled(), fileUnusable: !!store.problem, configChanged: !!store.configChanged,
         missing: (s) => store.missing(s), guard: (s) => self.guard(s), moved: commandMoved, install: (s) => self.installStatus(s),
         // (wave 7.6) memory only: the switch, the host list and the platform the host's last probe found (unknown: no
@@ -599,7 +602,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       }
       if (s.stdio?.launch.kind === "command") {
         const r = readInstall(mp, s.id);
-        const pinned = isApproved(s) && commandPinned(s, r);
+        const pinned = isApproved(s, need().store.approvalCtx()) && commandPinned(s, r);
         return { state: pinned ? "installed" : "none", version: null, digest12: pinned && typeof r!.sha256 === "string" ? r!.sha256.slice(0, 12) : null, at: pinned && typeof r!.at === "number" ? r!.at : null, error: null, check: null };
       }
       const l = s.stdio?.launch;
@@ -722,7 +725,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!s.remote) for (const [name, p] of runtimesOf(run)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
       const host = s.remote ? a?.hosts?.side?.(s.remote.hostId, true)?.stdio?.() : undefined;
       if (s.remote && !host) throw refuse("mcp_ssh_unavailable", "SSH is not available", { reason: "ssh_off" });
-      const hash = launchHash(s), key = installKey(s);
+      const hash = hashOf(s), key = installKey(s);
       const j: Job = { id, abort: new AbortController(), started: Date.now(), project: s.projectId ?? null };
       job = j;
       failures.delete(id);
@@ -748,7 +751,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         now.check();
         const cur = now.get(id);
         if (!cur) throw refuse("no_such_mcp", "no such MCP server");
-        if (launchHash(cur) !== hash) throw refuse("mcp_install_failed", "the server's config changed during the install");
+        if (hashOf(cur) !== hash) throw refuse("mcp_install_failed", "the server's config changed during the install");
         const c = self.statusOf(cur);
         if (c.config !== "needs_install" && c.config !== "ok") throw statusRefusal(c)!;
       };
@@ -912,7 +915,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     let s: McpServer | undefined;
     try { a.store.check(); s = a.store.get(id); } catch { return; }
     if (!s || !a.enabled() || !s.enabled || self.statusOf(s).config !== "ok") return; // the card says why it does not run
-    const hash = launchHash(s);
+    const hash = hashOf(s);
     const c = crashes.get(id);
     if (c && c.hash === hash && (c.broken || c.until > Date.now())) return; // broken, or backing off: no new try from here
     const before = insts.get(id);
@@ -934,7 +937,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const cur = a?.store.get(id);
       const mine = (listEpoch.get(id) ?? 0) === epoch;
       const failed = mine && !!cur && self.statusOf(cur).config === "ok"; // (switch_off, disabled, needs_approval, ...)
-      if (failed && launchHash(cur!) === hash) listFails.set(id, { hash, project: s.projectId ?? null, error: errorOf(err) });
+      if (failed && hashOf(cur!) === hash) listFails.set(id, { hash, project: s.projectId ?? null, error: errorOf(err) });
       o.log(`mcp ${id}: listing its tools ${failed ? "failed" : "ended"} (${err.code})`);
       const i = insts.get(id);
       if (mine && !wasUp && i?.state === "ready" && i.slots.running === 0 && i.lastUsedAt === null) await stopInst(id);
@@ -948,7 +951,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const s = store?.get(i.id);
       return {
         id: i.id, project: i.project, state: i.state, since: i.since, lastUsedAt: i.lastUsedAt, idleStopAt: i.idleAt, error: i.error, serverInfo: i.serverInfo,
-        stale: !!s && i.state === "ready" && (launchHash(s) !== i.hash || protocolOf(s) !== i.protocol), tools: usableTools(i.id),
+        stale: !!s && i.state === "ready" && (hashOf(s) !== i.hash || protocolOf(s) !== i.protocol), tools: usableTools(i.id),
         ...(i.closed ? { closed: true } : {}),
       };
     });
@@ -970,7 +973,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     // for the config it ran (a change of a hashed field drops it), as a failed Test's instance shows
     for (const [id, f] of listFails) {
       const s = store?.get(id);
-      if (!s || out.some((r) => r.id === id) || launchHash(s) !== f.hash) continue;
+      if (!s || out.some((r) => r.id === id) || hashOf(s) !== f.hash) continue;
       out.push({ ...row(id, f.project, "error", f.error.at, f.error), autoList: true }); // (not "unavailable" in the prompt)
     }
     if (job && !out.some((r) => r.id === job!.id)) out.push(row(job.id, job.project, "installing", job.started, null));
@@ -1123,7 +1126,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     let server: McpServer;
     for (;;) {
       server = gate(id);
-      const hash = launchHash(server);
+      const hash = hashOf(server);
       const cur = insts.get(id);
       if (cur?.state === "ready" && cur.client) {
         if ((cur.hash === hash && cur.protocol === protocolOf(server)) || cur.slots.running > 0) return cur;
@@ -1160,7 +1163,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     // (Stage 10.5v, D522) this computer's npm / PyPI / docker server: its runtimes as found now (an update or move of
     // node, npx, uvx or docker since the save needs no new approval)
     if (!server.remote) server = runtimesNow(server, { env, runtimes: store.doc().runtimes, projectPaths: projectList().map((p) => p.path) });
-    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: launchHash(server), protocol: protocolOf(server), slots: new Semaphore(perInstance), idleAt: null };
+    const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: hashOf(server), protocol: protocolOf(server), slots: new Semaphore(perInstance), idleAt: null };
     insts.set(id, inst);
     changed();
     const stoppedMeanwhile = () => refuse("mcp_spawn_failed", "the MCP server was stopped while it started");
@@ -1345,7 +1348,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (!a) return;
       const local = a.store.list().filter((s) => !s.remote && s.transport === "stdio" && !!s.stdio);
       if (local.some((s) => s.stdio!.launch.kind === "command")) return;
-      for (const i of insts.values()) { const s = a.store.get(i.id); if (!s || launchHash(s) !== i.hash) return; }
+      for (const i of insts.values()) { const s = a.store.get(i.id); if (!s || hashOf(s) !== i.hash) return; }
       const used = local.flatMap((s) => { const l = s.stdio!.launch; return l.kind === "npm" ? [npmSpecOf(l)] : []; });
       const n = pruneNpx(mp, used);
       if (n) o.log(`mcp: ${n} npx folder(s) no server runs removed`);

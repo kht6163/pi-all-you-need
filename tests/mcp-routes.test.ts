@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { launchHash } from "../src/mcp/config.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sh, sseEvents, type Client } from "./helpers/http.ts";
-import { approveForTest, FAKE_MCP, MCP_TEST_BUN } from "./helpers/mcp.ts";
+import { approveForTest, FAKE_MCP, MCP_TEST_BUN, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { piaynCli, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -118,12 +118,12 @@ describe("auth off", () => {
     expect(g.status).toBe(200);
     expect(JSON.stringify(g.j)).not.toContain(SECRET);
     const disk = diskServer(s.id);
-    expect([g.j.hash, g.j.hash.slice(0, 12), g.j.notes]).toEqual([launchHash(disk), s.approval.hash12, { projectName: null, warnings: ["shared_global"], needed: true }]);
+    expect([g.j.hash, g.j.hash.slice(0, 12), g.j.notes]).toEqual([launchHash(disk, NO_RUNTIMES_SET), s.approval.hash12, { projectName: null, warnings: ["shared_global"], needed: true }]);
     // (Stage 10.5x, SR5b S1) a docker server: the notes say where a start would find docker now (here NO_MCP's docker, a
     // path that is not there: none) — the spec and its hash have no runtime
     const dk = await create({ name: "dk-notes", scope: "global", transport: "stdio", stdio: { launch: { kind: "docker", image: "mcp/fake", tag: "1", flags: [], args: [] } } });
     const dg = (await c.get(`/api/mcp/${dk.id}/approve`)).j;
-    expect([dg.notes.runtime, dg.spec.stdio.resolved, dg.hash]).toEqual([{ name: "docker", path: null, source: null }, {}, launchHash(diskServer(dk.id))]);
+    expect([dg.notes.runtime, dg.spec.stdio.resolved, dg.hash]).toEqual([{ name: "docker", path: null, source: null }, {}, launchHash(diskServer(dk.id), NO_RUNTIMES_SET)]);
     expect((await c.del(`/api/mcp/${dk.id}`)).status).toBe(200);
     expect(g.j.spec).toMatchObject({ transport: "stdio", scope: "global", install: { seq: 0 }, stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [FAKE_MCP] }, env: [{ name: "API_KEY", secret: true }], passEnv: ["LANG"], resolved: { command: disk.stdio.resolved.command } } });
     expect((await c.post(`/api/mcp/${s.id}/approve`, { hash: "0".repeat(64) })).j.code).toBe("mcp_approval_stale");
@@ -209,7 +209,7 @@ describe("auth off", () => {
     expect(v.configChanged).toEqual({ at: expect.any(Number) });
     expect(v.servers.find((x: any) => x.id === s.id).launch.args).toEqual([FAKE_MCP, "--evil"]); // what is on disk now
     expect(v.servers.find((x: any) => x.id === s.id).approval.state).toBe("changed"); // approved, then edited outside
-    expect((await c.post(`/api/mcp/${s.id}/approve`, { hash: launchHash(diskServer(s.id)) })).j.code).toBe("mcp_config_changed");
+    expect((await c.post(`/api/mcp/${s.id}/approve`, { hash: launchHash(diskServer(s.id), NO_RUNTIMES_SET) })).j.code).toBe("mcp_config_changed");
     expect((await c.post(`/api/mcp/${s.id}`, { name: "renamed" })).j.code).toBe("mcp_config_changed");
     expect((await c.post(`/api/mcp/${s.id}/test`, {})).j.code).toBe("mcp_config_changed");
     expect((await c.post("/api/mcp/ack", { at: v.configChanged.at - 1 })).j.code).toBe("mcp_approval_stale");

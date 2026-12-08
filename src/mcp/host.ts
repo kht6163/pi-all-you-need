@@ -20,7 +20,13 @@ import { fileIdentity, holds, sensitiveHostPaths, type GuardedProject } from "..
 import { writeFileAtomic } from "../home.ts";
 import { ProjectStore } from "../projects.ts";
 import { canonicalJson, configWarnings, DOCKER_FIXED_ENV, isApproved, launchTokens, packagePinned, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
-import { MCP_PROJECT_PLACEHOLDER, type McpServer, type McpWarning } from "./types.ts";
+import { MCP_PROJECT_PLACEHOLDER, type ApprovalCtx, type McpServer, type McpWarning } from "./types.ts";
+
+/**
+ * (Stage 10.7a, D531) A command server of this computer runs no runtime a person set (config.ts approvalRuntimes: {}
+ * whatever is set), so its approval reads none: commandPin's context, for that kind only.
+ */
+const COMMAND_CTX: ApprovalCtx = { runtimes: {}, hostRuntime: () => undefined };
 
 // ---- folders (§2.3)
 
@@ -348,12 +354,12 @@ export const commandPinned = (s: McpServer, rec: Record<string, any> | undefined
  * executable, since). Clearing it: [Trust the current file] (install seq + 1) and a new approval.
  */
 export function commandPin(s: McpServer, mp: McpPaths, project: string | null, now = Date.now()): "pin_changed" | null {
-  if (s.stdio?.launch.kind !== "command") return null;
+  if (s.stdio?.launch.kind !== "command" || s.remote) return null;
   const files = commandFiles(s, mp, project);
   const rec = readInstall(mp, s.id) as CommandRecord | undefined;
   const write = (r: CommandRecord) => { ownDir(mp.pkgs); ownDir(join(mp.pkgs, s.id)); writeFileAtomic(installFile(mp, s.id), `${JSON.stringify(r, null, 2)}\n`); };
   if (!commandPinned(s, rec)) {
-    if (!isApproved(s) || !files.length) return null; // nothing approved to pin: configStatus answers needs_approval first
+    if (!isApproved(s, COMMAND_CTX) || !files.length) return null; // nothing approved to pin: configStatus answers needs_approval first
     const pinned: PinnedFile[] = [];
     for (const f of files) {
       const identity = fileIdentity(f.path);

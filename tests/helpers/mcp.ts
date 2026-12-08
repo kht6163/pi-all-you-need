@@ -4,7 +4,7 @@
 // fakeMcpServer (one fixture, argv flags for the stdio one).
 import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { join } from "node:path";
-import type { LaunchSpec } from "../../src/mcp/types.ts";
+import type { ApprovalCtx, LaunchSpec } from "../../src/mcp/types.ts";
 import { type FakeOptions, type FakeTool, fakeMcpServer, MODERN } from "../fixtures/fake-mcp.ts";
 import { ROOT } from "./env.ts";
 import { client } from "./http.ts";
@@ -14,6 +14,11 @@ export type { FakeTool } from "../fixtures/fake-mcp.ts";
 
 /** The bun every MCP test runs the fixtures with (the bwrap sandbox mounted only /usr until Stage 6.4; AGENTS.md §3). */
 export const MCP_TEST_BUN = "/usr/local/bin/bun";
+/**
+ * (Stage 10.7a, D531) An approval context with no runtime path set (no Settings > MCP runtime, no SSH host runtime): the
+ * hash of a test whose store sets none. A test that sets one takes its store's approvalCtx().
+ */
+export const NO_RUNTIMES_SET: ApprovalCtx = { runtimes: {}, hostRuntime: () => undefined };
 /** The fake stdio MCP server (a committed fixture with its executable bit). */
 export const FAKE_MCP = join(ROOT, "tests", "fixtures", "fake-mcp.ts");
 /** A committed fake tool under tests/fixtures (fake-mcp.ts, and from Stage 3.7d fake-npm, fake-uv, fake-docker). */

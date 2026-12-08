@@ -28,7 +28,7 @@ import { refreshOwnAddresses } from "../src/addresses.ts";
 import { registerListen } from "../src/bind.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client } from "./helpers/http.ts";
-import { approveForTest, fakeMcpHttp, waitFor } from "./helpers/mcp.ts";
+import { approveForTest, fakeMcpHttp, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -92,7 +92,7 @@ describe("targets", () => {
     // net is in the approval spec: a Test that fixes another class needs the approval again
     const ctx = { doc: { version: 1, servers: [], projects: {}, runtimes: {} }, secrets: { version: 1, servers: {} }, projects: new Map(), home: tmp, env: {}, now: 1 } as any;
     const { server } = buildServer({ name: "cls", scope: "global", transport: "http", http: { url: "http://127.0.0.1:9/mcp" } }, ctx);
-    expect(launchHash({ ...server, http: { ...server.http!, net: "private" } })).not.toBe(launchHash(server));
+    expect(launchHash({ ...server, http: { ...server.http!, net: "private" } }, NO_RUNTIMES_SET)).not.toBe(launchHash(server, NO_RUNTIMES_SET));
   });
 
   test("(3.7j) the routes classify the URL at a create, an edit of it and an import: a name on the LAN is private (approval), a refusal is 400", async () => {
@@ -545,7 +545,7 @@ describe("caps and deadlines", () => {
       const { server, patch } = buildServer({ name: "budget", scope: "global", transport: "http", http: { url: r.url } }, ctx);
       store.create(server, applySecrets(server, patch, ctx, undefined));
       store.replace({ ...store.get(server.id)!, enabled: true });
-      store.setApproval(server.id, launchHash(store.get(server.id)!));
+      store.setApproval(server.id, launchHash(store.get(server.id)!, NO_RUNTIMES_SET));
       const c = await m.acquire(server.id, { origin: "person" });
       await waitFor(() => m.instancesOf(server.id)[0]?.state !== "ready", 10_000, "the closed connection");
       expect(m.instancesOf(server.id).map((i) => [i.state, i.error?.code, i.closed])).toEqual([["error", "mcp_reconnect_budget", true]]);
@@ -592,7 +592,7 @@ describe("caps and deadlines", () => {
       const { server, patch } = buildServer({ name: "errs", scope: "global", transport: "http", http: { url: r.url } }, ctx);
       store.create(server, applySecrets(server, patch, ctx, undefined));
       store.replace({ ...store.get(server.id)!, enabled: true });
-      store.setApproval(server.id, launchHash(store.get(server.id)!));
+      store.setApproval(server.id, launchHash(store.get(server.id)!, NO_RUNTIMES_SET));
       const c = await m.acquire(server.id, { origin: "person" });
       await waitFor(() => !!m.cachedTools(server.id), 5000, "the tool list");
       flood = true;

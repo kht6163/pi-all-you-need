@@ -41,7 +41,7 @@ describe("MCP sources", () => {
     expect(files.filter((f) => /new McpStore\(/.test(f.text)).map((f) => f.path)).toEqual(["src/features/mcp.ts"]);
     // the files that name the store at all: its module, the routes, and the manager (a type: it only reads)
     expect(files.filter((f) => /\bMcpStore\b/.test(f.text)).map((f) => f.path)).toEqual(["src/features/mcp.ts", "src/mcp/manager.ts", "src/mcp/store.ts"]);
-    const writes = /\bstore\.(create|replace|remove|setApproval|setProjectOff|setRuntimes|removeProject|sweep|ack)\(/;
+    const writes = /\bstore\.(create|replace|remove|setApproval|setProjectOff|setRuntimes|markApprovals|removeProject|sweep|ack)\(/;
     // every file that is MCP code or imports it (other features have their own `store`s), but the routes
     const mcpSide = files.filter((f) => f.path !== "src/features/mcp.ts" && (f.path.startsWith("src/mcp/") || imports(f.text).some((i) => /(^|\/)mcp(\/|\.ts$)/.test(i.from))));
     expect(mcpSide.map((f) => f.path)).toContain("src/server.ts");

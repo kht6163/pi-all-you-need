@@ -13,10 +13,10 @@ import { isAbsolute, join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, MIN_SECRET_LENGTH } from "../mask.ts";
 import {
-  canonicalJson, ENV_NAME, isObj, missingSecrets, PROJECT_ID_SHAPE, protectedLike, refuse, registerMcpSecret, sha256hex, urlSecrets, validateLaunch,
+  approvalRuntimes, approvedBefore, canonicalJson, ENV_NAME, isObj, missingSecrets, PROJECT_ID_SHAPE, protectedLike, refuse, registerMcpSecret, sha256hex, urlSecrets, validateLaunch,
   type SecretRow,
 } from "./config.ts";
-import { MCP_DOC_VERSION, MCP_ID, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type McpDoc, type McpSecretsDoc, type McpServer, type ResolvedPaths } from "./types.ts";
+import { MCP_DOC_VERSION, MCP_ID, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type ApprovalCtx, type McpDoc, type McpSecretsDoc, type McpServer, type ResolvedPaths } from "./types.ts";
 import { destOk } from "../ssh/argv.ts";
 import { SSH_HOST_ID } from "../ssh/types.ts";
 
@@ -30,6 +30,11 @@ export type StoreOptions = {
   data: string; log: (l: string) => void; now?: () => number;
   /** The registered projects' paths and $PIAYN_HOME ($HOME is added here): stored values that are or are part of one are never registered for masking (T17). */
   protectedPaths?: () => readonly string[];
+  /**
+   * (Stage 10.7a, D531) An SSH host's runtime path its owner set (SshHost.runtime), for approvalCtx; undefined: none set or
+   * no such host. Absent (tests without SSH hosts): none.
+   */
+  hostRuntime?: (hostId: string) => string | undefined;
 };
 export type FileProblem = "unreadable" | "newer";
 
@@ -44,6 +49,8 @@ function serverOk(s: any): s is McpServer {
     if (typeof s.enabled !== "boolean" || !isObj(s.install) || !Number.isInteger(s.install.seq) || !isObj(s.limits) || !isObj(s.tools)) return false;
     if (typeof s.rev !== "number" || typeof s.createdAt !== "number" || typeof s.updatedAt !== "number") return false;
     if (s.approval !== undefined && (!isObj(s.approval) || typeof s.approval.hash !== "string" || typeof s.approval.at !== "number")) return false;
+    // (Stage 10.7a, D531) the runtime paths it covers: a map of paths, or absent (an older piayn's)
+    if (s.approval?.runtimes !== undefined && (!isObj(s.approval.runtimes) || Object.values(s.approval.runtimes).some((v) => typeof v !== "string"))) return false;
     if (s.transport === "stdio") {
       if (!isObj(s.stdio) || s.http !== undefined) return false;
       validateLaunch(s.stdio.launch);
@@ -333,13 +340,46 @@ export class McpStore {
    * projects from it while its attach has no `list` (projects.json is a file a project holding $PIAYN_HOME can write).
    */
   protectedFolders(): readonly string[] | undefined { return this.o.protectedPaths?.(); }
-  /** The approval record: the hash the confirm dialog showed, or null to revoke (revoking is allowed while a change waits). */
+  /**
+   * (Stage 10.7a, D531) What an approval reads besides the server: Settings > MCP's runtime paths as stored now and the
+   * SSH hosts' (StoreOptions.hostRuntime). Every hash and approval check takes this one.
+   */
+  approvalCtx(): ApprovalCtx {
+    const rt = this.d.runtimes, host = this.o.hostRuntime;
+    return { runtimes: { ...rt }, hostRuntime: (id) => host?.(id) };
+  }
+  /**
+   * The approval record: the hash the confirm dialog showed, or null to revoke (revoking is allowed while a change waits).
+   * (Stage 10.7a, D531) with the runtime paths a person set that it covers now (approvalRuntimes; {} when none): the mark
+   * of an approval made since 10.7a.
+   */
   setApproval(id: string, hash: string | null): McpServer {
     const s = this.get(id);
     if (!s) throw refuse("no_such_mcp", "no such MCP server");
-    if (hash === null) delete s.approval; else s.approval = { hash, at: this.now() };
+    if (hash === null) delete s.approval; else s.approval = { hash, at: this.now(), runtimes: approvalRuntimes(s, this.approvalCtx()) };
     this.replace(s, undefined, { allowChanged: hash === null, approval: true });
     return s;
+  }
+  /**
+   * (Stage 10.7a, D531) The upgrade, once per approval: one an older piayn recorded (no `runtimes`) and approved by its rule
+   * (approvedBefore: D522's hash or the older one) takes the runtime paths set now as the ones it covers — an upgrade
+   * alone needs no new approval, a change after it does. Only the servers `which` picks (this computer's at the boot,
+   * an SSH host's once the SSH side is there to say its runtime). An approval that no longer holds is left as it is
+   * ("changed"). Nothing while the config cannot be written (an outside change: its ack clears every approval). Returns
+   * the ids marked.
+   */
+  markApprovals(which: (s: McpServer) => boolean): string[] {
+    if (this.problem || this.configChanged) return [];
+    const ctx = this.approvalCtx();
+    const doc = clone(this.d);
+    const marked: string[] = [];
+    for (const s of doc.servers) {
+      if (!s.approval || s.approval.runtimes !== undefined || !which(s) || !approvedBefore(s, ctx)) continue;
+      s.approval.runtimes = approvalRuntimes(s, ctx);
+      marked.push(s.id);
+    }
+    if (marked.length) this.commit(doc, clone(this.sec));
+    return marked;
   }
   /** A global server on or off in one project. */
   setProjectOff(id: string, projectId: string, off: boolean): void {

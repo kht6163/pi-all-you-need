@@ -7,7 +7,8 @@
  * Routes (all JSON; refusals {error, code, params?} with MCP_ERRORS's status; every answer goes through maskDeep and
  * carries no secret value, URL path or query, pid or resolved path but the approve spec's and the runtimes'):
  * - GET  /api/mcp[?project=<pid> | ?host=<hostId>] -> {enabled, auth, fileProblem?, configChanged?, limits, rev, boot,
- *        runtimes, servers: McpView[], effective?, ssh, hosts?} (a project's view: the global servers, (wave 7.6) its SSH
+ *        runtimes, runtimeSet?, servers: McpView[], effective?, ssh, hosts?} (Stage 10.7a, D531: runtimeSet = the runtime
+ *        paths set in Settings and how many approved servers hold each); (a project's view: the global servers, (wave 7.6) its SSH
  *        host's when it is a remote project, and that project's, each with `effective`; a host's view: the global
  *        servers and the host's; `hosts` while the ssh switch is on).
  * - POST /api/mcp {name, scope, projectId?, hostId?, transport, stdio? | http?, limits?, tools?, unattended?, instructions?,
@@ -32,13 +33,15 @@
  *        the host's OS puts it), pinned at the approval, its image installed there (pull, the repo digest); /reinstall
  *        drops that image pin, /trust keeps it (a new approval pins the CLI again).
  * - POST /api/mcp/import {text, scope, projectId?, apply, pick?, values?} (values[<text's name>]: {env?, headers?, bearer?,
- *        version?, name?} — name: created under it, Stage 3.7r), /api/mcp/ack {at}, /api/mcp/runtimes.
+ *        version?, name?} — name: created under it, Stage 3.7r), /api/mcp/ack {at}, /api/mcp/runtimes {node|uv|docker:
+ *        path|null, rescan?} -> {ok, runtimes, changed: ids, rev} (Stage 10.7a, D531: a path set, changed or cleared takes
+ *        the approval of every approved server that runs it — named in `changed` and the log).
  * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import { errLine, maskDeep } from "../mask.ts";
 import {
-  applySecrets, approvalNeeded, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused,
+  applySecrets, approvalNeeded, approvalRuntimes, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused,
   refuse, resolvedFor, resolveRuntime, runtimeFound, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
 } from "../mcp/config.ts";
 import { dockerProgram } from "../mcp/docker-paths.ts";
@@ -54,7 +57,7 @@ import { newNonce } from "../mcp/procs.ts";
 import { writeFileAtomic } from "../home.ts";
 import { installLineClient, parseLaunch, refuseInstallLine } from "../mcp/launch.ts";
 import { MCP_EXTENSION, type McpManagerImpl } from "../mcp/manager.ts";
-import { MCP_ERRORS, MCP_ID, MCP_LIMITS, MCP_MODERN, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
+import { MCP_ERRORS, MCP_ID, MCP_LIMITS, MCP_MODERN, type ApprovalCtx, type LaunchSpec, type McpEvent, type McpHostView, type McpListResponse, type McpNet, type McpRemote, type McpServer, type McpView, type ResolvedPaths } from "../mcp/types.ts";
 import type { SshFeature } from "./ssh.ts";
 import { sshHttpDeps, type SshHttpFeature } from "../mcp/ssh-http-deps.ts";
 import type { LookupFn } from "../addresses.ts";
@@ -87,6 +90,8 @@ export type McpRouteDeps = {
     hosts: Pick<SshFeature["hosts"], "list" | "get" | "knownIds" | "unreadable">;
     transport: Pick<SshFeature["transport"], "state"> & Partial<SshHttpFeature["transport"]> & Partial<Pick<SshFeature["transport"], "onState">>;
     onHostRemoved: SshFeature["onHostRemoved"];
+    /** (Stage 10.7a, D531) after the owner edited a host (its runtime: the approvals of its servers); absent in older fakes */
+    onHostEdited?: SshFeature["onHostEdited"];
     /** (Stage 7.7c) before a connected host is removed (absent in tests' fakes) */
     onHostRemoving?: SshFeature["onHostRemoving"];
     /**
@@ -105,9 +110,28 @@ const TOOL_NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 
 /** Registers /api/mcp, the project cleanup, the watch and `event: mcp`; returns the store (tests, the manager has it too). */
 export function registerMcpRoutes({ route, json, log, paths, extensions, projects, auth, manager, notify, env = process.env, lookup, ssh }: McpRouteDeps): McpStore {
-  const store = new McpStore({ data: paths.data, log: (l) => log(l), protectedPaths: () => [...projects.list().map((p) => p.path), paths.root] });
+  // (Stage 10.7a, D531) an SSH host's runtime its owner set: in the approval of its servers (hostOf, once the SSH side is there)
+  let hostRuntime: (id: string) => string | undefined = () => undefined;
+  const store = new McpStore({ data: paths.data, log: (l) => log(l), protectedPaths: () => [...projects.list().map((p) => p.path), paths.root], hostRuntime: (id) => hostRuntime(id) });
   store.load();
   store.watch();
+  /** (Stage 10.7a, D531) The upgrade's mark of approvals an older piayn recorded (McpStore.markApprovals), logged. */
+  const markApprovals = (which: (s: McpServer) => boolean, what: string) => {
+    try {
+      const ids = store.markApprovals(which);
+      if (ids.length) log(`mcp: ${ids.length} approval(s) recorded before 10.7a now cover ${what} as set now (${ids.join(", ")})`);
+    } catch (e) { log(`mcp: the approvals recorded before 10.7a could not be marked (${e instanceof McpRefused ? e.code : String(e)})`); }
+  };
+  markApprovals((s) => !s.remote, "Settings > MCP's runtime paths");
+  /**
+   * (Stage 10.7a, D531) The approved servers among `ids` that a change of the runtime paths a person set took out of
+   * their approval (approved under `before`, not under the store's context now).
+   */
+  const unapproved = (servers: readonly McpServer[], before: ApprovalCtx): string[] => {
+    const now = store.approvalCtx();
+    const held = (s: McpServer, c: ApprovalCtx): boolean => isApproved(s, c);
+    return servers.filter((s) => approvalNeeded(s) && held(s, before) && !held(s, now)).map((s) => s.id);
+  };
   const mp = mcpPaths(paths);
   const enabled = () => extensions.isEnabled(MCP_EXTENSION);
   // (wave 7.6) the SSH side: the switch, the hosts (a host's name for views, the prompt and the approval notes), and a
@@ -122,6 +146,15 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     try { sshF = ssh(); } catch { return undefined; } // (still being registered)
     if (!sshF) return undefined;
     const f = sshF;
+    hostRuntime = (id) => f.hosts.get(id)?.runtime;
+    markApprovals((s) => !!s.remote, "their SSH host's runtime");
+    // (Stage 10.7a, D531) the owner set, changed or cleared a host's runtime: its servers' approvals no longer hold
+    f.onHostEdited?.((hid, before) => {
+      const was = store.approvalCtx();
+      const ids = unapproved(store.list().filter((s) => s.remote?.hostId === hid), { ...was, hostRuntime: (id) => (id === hid ? before.runtime : was.hostRuntime(id)) });
+      if (ids.length) log(`mcp: SSH host ${hid}'s runtime changed; ${ids.length} server(s) need a new approval (${ids.join(", ")})`);
+      return ids;
+    });
     tidy = createRemoteTidy({
       servers: () => store.list(),
       // (both switches on: a host that never had an MCP server gets no mcp channel while MCP is off)
@@ -287,7 +320,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
    */
   function dockerPinsOf(servers: readonly McpServer[]): DockerPin[] {
     return servers.flatMap((s) => {
-      if (!s.remote || s.stdio?.launch.kind !== "docker" || !isApproved(s)) return [];
+      if (!s.remote || s.stdio?.launch.kind !== "docker" || !isApproved(s, store.approvalCtx())) return [];
       const rec = readInstall(mp, s.id);
       const pin = rec?.seq === s.install.seq && rec?.approval === s.approval.hash ? dockerPinOf(rec) : undefined;
       return pin ? [pin] : [];
@@ -422,6 +455,20 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     return Object.fromEntries(RUNTIME_NAMES.map((n) => [n, resolveRuntime(n, { env, runtimes: doc.runtimes, projectPaths })])) as McpListResponse["runtimes"];
   };
   /**
+   * (Stage 10.7a, D531) Each runtime path set in Settings > MCP and how many approved servers of this computer it is in
+   * (the runtimes line's "change it and N servers need approving again").
+   */
+  const runtimeSet = (): Pick<McpListResponse, "runtimeSet"> => {
+    const actx = store.approvalCtx(), servers = store.list();
+    const out: NonNullable<McpListResponse["runtimeSet"]> = {};
+    for (const k of ["node", "uv", "docker"] as const) {
+      const p = actx.runtimes[k];
+      if (!p) continue;
+      out[k] = { path: p, servers: servers.filter((s) => !s.remote && approvalNeeded(s) && approvalRuntimes(s, actx)[k] === p && isApproved(s, actx)).length };
+    }
+    return Object.keys(out).length ? { runtimeSet: out } : {};
+  };
+  /**
    * A project id of a request. `remote` (wave 7.6, D391): an SSH remote project is one too (its view, a global server
    * turned off there); a server of its own is not made yet, so create and import take local ones only.
    */
@@ -437,7 +484,8 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const sec = store.secretsOf(s.id);
     const missing = new Set(store.missing(s));
     const needed = approvalNeeded(s);
-    const hash = launchHash(s);
+    const actx = store.approvalCtx();
+    const hash = launchHash(s, actx), approved = isApproved(s, actx);
     const l = s.stdio?.launch;
     const v: McpView = {
       id: s.id, name: s.name, scope: s.scope, projectId: s.projectId ?? null, projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null,
@@ -462,7 +510,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       opts: { allowInstallScripts: !!s.stdio?.allowInstallScripts, allowBuild: !!s.stdio?.allowBuild, allowRepoHooks: !!s.stdio?.allowRepoHooks, reachesHome: !!s.stdio?.reachesHome },
       warnings: warnings(s),
       // "changed": approved once, for another hash (a hashed field changed since); revoke and ack drop the record
-      approval: { state: !needed ? "not_needed" : isApproved(s) ? "approved" : s.approval ? "changed" : "needed", ...(needed && isApproved(s) ? { at: s.approval!.at } : {}), hash12: hash.slice(0, 12) },
+      approval: { state: !needed ? "not_needed" : approved ? "approved" : s.approval ? "changed" : "needed", ...(needed && approved ? { at: s.approval!.at } : {}), hash12: hash.slice(0, 12) },
       status: manager.statusOf(s),
       install: manager.installView(s),
       projectsOff: Object.entries(doc.projects).filter(([, p]) => p.disabledGlobals.includes(s.id)).map(([p]) => p),
@@ -608,7 +656,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
             enabled: enabled(), auth,
             ...(store.problem ? { fileProblem: store.problem } : {}),
             ...(store.configChanged ? { configChanged: { ...store.configChanged } } : {}),
-            limits: MCP_LIMITS, rev: store.rev(), boot: store.boot, runtimes: runtimes(),
+            limits: MCP_LIMITS, rev: store.rev(), boot: store.boot, runtimes: runtimes(), ...runtimeSet(),
             servers: list.map((s) => view(s, pid)),
             ...(pid ? { effective: effectiveServers(doc, pid, enabled(), ph ? { hostId: ph } : {}).map((e) => ({ id: e.server.id, source: e.source, ...(e.shadows ? { shadows: e.shadows } : {}) })) } : {}),
             ssh: on, ...(on ? { hosts: hostViews() } : {}),
@@ -692,8 +740,11 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         // ((Stage 10.5v, D522) a command server's only: an npm, PyPI or docker server finds its runtimes at every start, so
         // its saved paths stay as they are and an approval an older piayn recorded over them still holds)
         const resolved = Object.fromEntries(doc.servers.filter((s) => s.stdio?.launch.kind === "command" && !s.remote).map((s) => [s.id, resolvedFor(s.stdio!.launch, { env, runtimes: next, projectPaths })]));
-        const changed = store.setRuntimes(next, resolved);
-        if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.join(", ")})`);
+        // (Stage 10.7a, D531) a runtime path set, changed or cleared: the approved servers that run it need a new approval
+        const before = store.approvalCtx(), servers = store.list();
+        const moved = store.setRuntimes(next, resolved);
+        const changed = [...new Set([...moved, ...unapproved(servers, before)])];
+        if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.map((i) => `${i} ${store.get(i)?.name ?? ""}`.trim()).join(", ")})`);
         return ok(200, { ok: true, runtimes: runtimes(), changed, rev: store.rev() });
       }
 
@@ -738,8 +789,9 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       }
       if (verb === "approve") {
         if (m === "GET") {
-          const hash = launchHash(s);
-          return ok(200, { hash, spec: approvalSpec(s), notes: {
+          const actx = store.approvalCtx();
+          const hash = launchHash(s, actx);
+          return ok(200, { hash, spec: approvalSpec(s, actx), notes: {
             projectName: s.projectId ? projects.get(s.projectId)?.name ?? null : null, warnings: warnings(s), needed: approvalNeeded(s),
             ...(s.remote ? { host: { name: hostOf(s.remote.hostId)?.name ?? null, dest: s.remote.dest } } : {}),
             // (Stage 10.5x, SR5b S1) an npm, PyPI or docker server of this computer: the runtime a start would find now and
@@ -760,13 +812,13 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (typeof b.hash !== "string" || !HEX64.test(b.hash)) throw refuse("bad_mcp", "hash: the hash the dialog showed, or null", { field: "hash" });
         if (!approvalNeeded(s)) return ok(200, answer(s, { needed: false }));
         if (store.configChanged) throw refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
-        if (b.hash !== launchHash(s)) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
+        if (b.hash !== launchHash(s, store.approvalCtx())) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
         // (Stage 7.6d, D396) a stdio server of an SSH host: its program pinned on the host first (no host: no approval),
         // and the server as it is after that wait still the one the dialog showed
         if (s.remote && s.stdio) {
           await pinOnHost(s, b.hash);
           store.check();
-          if (b.hash !== launchHash(getServer(id))) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
+          if (b.hash !== launchHash(getServer(id), store.approvalCtx())) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
         }
         store.setApproval(id, b.hash);
         if (s.remote) manager.notePin(id, false); // (wave 7.6, D396: a new approval takes a new pin)

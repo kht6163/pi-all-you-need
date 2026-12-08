@@ -19,7 +19,7 @@ import { createMcpManager } from "../src/mcp/manager.ts";
 import { createMcpTools, MCP_SECTION_LINES, mcpExtensionName } from "../src/mcp/tools.ts";
 import { fakeMcpServer } from "./fixtures/fake-mcp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { FAKE_MCP, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
+import { FAKE_MCP, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-scopes-");
@@ -154,7 +154,7 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     const row = r.store.get(p.id)!;
     const { remote: _r, ...bare } = row;
     const moved = { ...row, remote: { hostId: HOST2, dest: "other" } };
-    for (const x of [bare, moved] as any[]) expect(r.m.statusOf({ ...x, enabled: true, approval: { hash: launchHash(x), at: 1 } }).config).toBe("no_host");
+    for (const x of [bare, moved] as any[]) expect(r.m.statusOf({ ...x, enabled: true, approval: { hash: launchHash(x, NO_RUNTIMES_SET), at: 1 } }).config).toBe("no_host");
     // the same name: in this computer's globals, in the other host, and in a local project — each its own scope key
     for (const b of [{ scope: "global" }, { scope: "host", hostId: HOST2 }, { scope: "project", projectId: LOCAL }]) await r.create({ name: "fs", ...b });
     const again = await r.call("POST", "/api/mcp", { name: "fs", scope: "host", hostId: HOST, transport: "stdio", stdio: { launch: cmd } });
@@ -195,7 +195,7 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     const local = r.store.get((await r.create({ name: "fs", scope: "global" })).id)!;
     expect("remote" in (await r.call("GET", `/api/mcp/${local.id}/approve`)).j.spec).toBe(false); // (this computer's hash as before)
     const twin = r.store.get((await r.create({ name: "fs", scope: "host", hostId: HOST2 })).id)!;
-    expect(launchHash(twin)).not.toBe(launchHash(r.store.get(h.id)!));
+    expect(launchHash(twin, NO_RUNTIMES_SET)).not.toBe(launchHash(r.store.get(h.id)!, NO_RUNTIMES_SET));
     const web = await r.create({ name: "web", scope: "host", hostId: HOST, transport: "http", http: { url: "https://example.com/mcp" }, stdio: undefined });
     expect([web.http.net, web.approval.state]).toEqual(["public", "needed"]);
   });
