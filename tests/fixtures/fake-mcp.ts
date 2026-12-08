@@ -31,7 +31,7 @@
 // notifications/cancelled for it drops the answer); big{bytes} -> that many "x"; fail -> isError; stderr{text} -> writes
 // the text to stderr; image -> a 1x1 PNG; change_tools -> echo's description changes and a tool "added" appears.
 // Without --ignore-sigterm the end of stdin ends it (exit 0).
-import { appendFileSync, closeSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 
 /**
  * A tool from --tools FILE (or linkedFake / fakeMcpHttp): its definition, and optionally the canned CallToolResult a
@@ -230,6 +230,18 @@ export function parseFakeFlags(argv: string[]): Record<string, string | true> {
   return f;
 }
 
+/**
+ * (Stage 10.6aq) A start record written beside its path and renamed over it: a test that reads the path sees no file or
+ * the whole record, never an empty or half-written one — writeFileSync truncates the path first, and a fake killed
+ * between that and its write (a start a test stops at once) left an empty marker ("JSON Parse error: Unexpected EOF").
+ * The temporary name ends in `.tmp`, not `.json` (tests list their marker folders by `.json`).
+ */
+function landWhole(path: string, data: string) {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, data);
+  renameSync(tmp, path);
+}
+
 async function main(argv: string[]) {
   let f: Record<string, string | true>;
   try { f = parseFakeFlags(argv); } catch (e) { process.stderr.write(`${(e as Error).message}\n`); process.exit(2); }
@@ -241,13 +253,13 @@ async function main(argv: string[]) {
   if (typeof f["--marker"] === "string") {
     // (Stage 10.5f) from ps, not /proc/self/stat: the same on macOS
     const pgid = Number(Bun.spawnSync(["/bin/ps", "-o", "pgid=", "-p", String(process.pid)]).stdout.toString().trim());
-    writeFileSync(f["--marker"], JSON.stringify({ pid: process.pid, ppid: process.ppid, pgid, cwd: process.cwd(), envNames: Object.keys(process.env).sort() }));
+    landWhole(f["--marker"], JSON.stringify({ pid: process.pid, ppid: process.ppid, pgid, cwd: process.cwd(), envNames: Object.keys(process.env).sort() }));
   }
   if (typeof f["--grandchild"] === "string") {
     // (Stage 10.5f) /bin/sleep: macOS has no /usr/bin/sleep (the Mac smoke runs this fixture)
     const g = Bun.spawn(["/bin/sleep", "600"], { detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
     g.unref();
-    writeFileSync(f["--grandchild"], String(g.pid));
+    landWhole(f["--grandchild"], String(g.pid));
   }
   if (typeof f["--stderr"] === "string") process.stderr.write(`${f["--stderr"]}\n`);
   for (let i = 0; i < num("--stderr-flood"); i++) process.stderr.write(`fake-mcp stderr flood ${i} ${"x".repeat(80)}\n`);

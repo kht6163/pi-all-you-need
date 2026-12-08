@@ -14,7 +14,7 @@
 //   bun test tests/mcp-fixtures.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { Client, deserializeMessage, serializeMessage, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
-import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, constants, lstatSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as T from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
@@ -252,6 +252,32 @@ describe("the fake's argv flags on a raw pipe", () => {
     expect(r.stderr().startsWith("hello stderr\n")).toBe(true);
     r.end();
     expect(await r.p.exited).toBe(0); // the end of stdin ends it
+  });
+
+  test("(Stage 10.6aq) --marker and --grandchild land whole: written beside and renamed over their path, never that path opened for writing (a reader never sees a half-written or empty file)", async () => {
+    // what already stands at the paths is a FIFO with a reader: a fake that opened the path would write into the pipe
+    // and leave the FIFO; one that renames a whole file over it leaves a plain file (tests/mcp-ssh.test.ts's fourth,
+    // killed between writeFileSync's open and its write, left an empty marker: JSON Parse error: Unexpected EOF)
+    const marker = join(tmp, `marker-fifo-${TAG}.json`), pidfile = join(tmp, `grandchild-fifo-${TAG}.pid`);
+    const fds: number[] = [];
+    for (const p of [marker, pidfile]) {
+      expect(Bun.spawnSync(["mkfifo", p]).exitCode).toBe(0);
+      fds.push(openSync(p, constants.O_RDONLY | constants.O_NONBLOCK));
+    }
+    try {
+      const r = raw(["--marker", marker, "--grandchild", pidfile]);
+      r.init();
+      await r.answer(1);
+      // (a fake that wrote into the pipe: its grandchild's pid is there; the afterAll stops it)
+      try { const b = Buffer.alloc(64), n = readSync(fds[1]!, b); if (n > 0) strays.push(Number(b.toString("utf8", 0, n))); } catch {}
+      expect([lstatSync(marker).isFile(), lstatSync(pidfile).isFile()]).toEqual([true, true]);
+      expect(JSON.parse(readFileSync(marker, "utf8")).pid).toBe(r.p.pid);
+      const gc = Number(readFileSync(pidfile, "utf8"));
+      strays.push(gc);
+      expect(gc).toBeGreaterThan(0);
+      r.end();
+      expect(await r.p.exited).toBe(0);
+    } finally { for (const fd of fds) closeSync(fd); }
   });
 
   test("--fail-init: initialize answers an error (the SDK Client refuses to connect); --exit-before-init exits 3 without reading", async () => {
