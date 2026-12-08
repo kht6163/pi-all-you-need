@@ -127,8 +127,8 @@ async function androidPhone(page: Page, steps: 1 | 4): Promise<Keyboard> {
       for (let m = moving; ; m = moving) { await m; if (m === moving) break; }
       const now = `${W}x${height}`;
       if (height !== want) throw new Error(`${what}: the keyboard stopped at ${now}`);
+      // (its two frames more: viewport() waited for them after that resize; Stage 10.6ba, before two frames again here)
       await page.until(`innerWidth + "x" + innerHeight === ${JSON.stringify(now)} && (!window.__e2eKb.resizes.length || window.__e2eKb.resizes.at(-1) === ${JSON.stringify(now)})`, `${what}: the page's resize at ${now}`);
-      await page.eval(frames(2));
     },
   };
 }
@@ -144,8 +144,10 @@ async function tap(page: Page, kb: Keyboard, sel: string): Promise<void> {
   const at = await page.eval<{ x: number; y: number; hit: string } | null>(`(async () => {
     const n = document.querySelector(${JSON.stringify(sel)});
     if (!n || !n.getClientRects().length) return null;
+    const was = JSON.stringify(n.getBoundingClientRect());
     n.scrollIntoView({ block: "nearest" });
-    await ${frames(2)};
+    // (two frames when it scrolled: the list's scroll handlers have run; Stage 10.6ba, before also when it did not)
+    if (JSON.stringify(n.getBoundingClientRect()) !== was) await ${frames(2)};
     const r = n.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2, hit = document.elementFromPoint(x, y);
     return { x, y, hit: hit && (hit === n || n.contains(hit)) ? "" : (hit ? hit.tagName + "#" + hit.id + "." + hit.className : "nothing") + " at " + [x, y, innerWidth, innerHeight].map(Math.round).join(",") };
   })()`);
@@ -196,8 +198,26 @@ async function composerTyping(page: Page, kb: Keyboard): Promise<void> {
   expect(["the composer with the keyboard up", await page.eval<string>(`innerHeight + ":" + (document.activeElement === document.getElementById("text"))`)]).toEqual(["the composer with the keyboard up", `${LOW}:true`]);
 }
 
-/** A few frames more: a close that comes late (a scroll the resize caused, a list drawn again) lands before a look. */
-const later = (page: Page) => page.eval(frames(10));
+/**
+ * A few frames more: a close that comes late (a scroll the resize caused, a list drawn again) lands before a look. Until
+ * three frames in a row went by with no scroll, no resize and no change of the page's DOM, at most ten (Stage 10.6ba,
+ * before ten always: about 0.55 s on the macOS runner, whose frames took about 55 ms, 13 times in the module).
+ */
+const LATER = `new Promise((r) => {
+  let n = 0, quiet = 0, hit = false;
+  const mark = () => { hit = true; };
+  const mo = new MutationObserver(mark);
+  mo.observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
+  addEventListener("scroll", mark, true);
+  addEventListener("resize", mark);
+  const f = () => {
+    n++; quiet = hit ? 0 : quiet + 1; hit = false;
+    if (quiet < 3 && n < 10) return requestAnimationFrame(f);
+    mo.disconnect(); removeEventListener("scroll", mark, true); removeEventListener("resize", mark); r(n);
+  };
+  requestAnimationFrame(f);
+})`;
+const later = (page: Page) => page.eval(LATER);
 
 /** Taps opener `btn`, waits for the keyboard to have gone down (the menu took the focus), and returns menuLooks(id, btn). */
 async function openTyped(page: Page, kb: Keyboard, id: string, btn: string, what: string): Promise<string[]> {

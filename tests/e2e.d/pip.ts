@@ -431,15 +431,16 @@ const steps = [
         expect(await page.eval(`["#pip-dock", ...["s", "e", "ne", "se", "sw", "n", "w"].map((k) => '.pip-edge[data-edge="' + k + '"]')].map((s) => document.querySelector(s).getClientRects().length)`)).toEqual([0, 0, 0, 0, 0, 0, 1, 1]);
         // narrower than 1200px an empty session's composer sits higher (18vh under it): the window rises above it, the
         // whole composer (its textarea and Send) clear; a wider screen: the stored 600px fits beside the main column
-        for (const [w, h] of [[1024, 768], [1100, 1100], [1600, 900]]) {
-          await viewport(page, { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-          try {
+        // (Stage 10.6ba: from one size to the next, the window's own size once after the last; before, back to it between)
+        try {
+          for (const [w, h] of [[1024, 768], [1100, 1100], [1600, 900]]) {
+            await viewport(page, { width: w, height: h, deviceScaleFactor: 1, mobile: false });
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${w < 1200 ? `document.documentElement.dataset.view === "empty" && ` : ""}${pipOpen} && ${reachable("send")} && ${reachable("text")}`, `Send and the textarea reachable at ${w} x ${h}`);
             const [p, f] = [await rectOf(ctx, "pip"), await rectOf(ctx, "form")];
             expect(p[2]).toBe(600);
             if (w < 1200) expect(p[1]! + p[3]!).toBeLessThanOrEqual(f[1]!); // (the window ends above the composer)
-          } finally { await viewport(page, null); }
-        }
+          }
+        } finally { await viewport(page, null); }
         await page.until(`innerWidth === ${iw} && ${pipOpen}`, "the usual width again");
         await page.until(`!document.getElementById("send").hidden && ${reachable("send")}`, "Send not under the docked window");
         await submit(page, "STUB_LONG:3000@400"); // (stopped below: long enough to be still streaming then)
@@ -470,7 +471,9 @@ const steps = [
         expect(await rectOf(ctx, "pip")).toEqual([left0!, top0!, 440, h0!]);
         expect(await page.eval(`document.getElementById("confirm").hidden && ${layers(0)}`)).toBe(true);
         // dragged by its head: the main column keeps its room until the drop, then the window floats and the room goes
-        await drag(ctx, await centre(ctx, "#pip-title"), [-300, -150], 30, async () => {
+        // (10 moves, as the other drags: the window follows the pointer's distance from the press, geo.ts move; Stage
+        // 10.6ba, before 30 — each a CDP round trip, about a frame)
+        await drag(ctx, await centre(ctx, "#pip-title"), [-300, -150], 10, async () => {
           expect(await page.eval(`["pip-dragging", "pip-hold"].map((c) => document.body.classList.contains(c))`)).toEqual([true, true]);
           expect(await pad()).toBe(padDocked);
         });
@@ -495,15 +498,16 @@ const steps = [
         expect(await page.eval(geoNow)).toEqual(stored);
         expect(await rectOf(ctx, "pip")).toEqual(grown);
         // smaller screens: inside them, under the top bar (its head reachable); the stored values stay
-        for (const [w, h] of [[1024, 768], [920, 600], [1280, 400]]) {
-          await viewport(page, { width: w, height: h, deviceScaleFactor: 1, mobile: false });
-          try {
+        // (Stage 10.6ba: as above, the window's own size once after the last)
+        try {
+          for (const [w, h] of [[1024, 768], [920, 600], [1280, 400]]) {
+            await viewport(page, { width: w, height: h, deviceScaleFactor: 1, mobile: false });
             await page.until(`innerWidth === ${w} && innerHeight === ${h} && ${pipOpen}`, `${w} x ${h}`);
             const [l, t, rw, rh] = await rectOf(ctx, "pip");
             expect([w, h, l! >= 8, t! >= 52, l! + rw! <= w - 8, t! + rh! <= h - 8]).toEqual([w, h, true, true, true, true]);
             expect(await page.eval(geoNow)).toEqual(stored);
-          } finally { await viewport(page, null); }
-        }
+          }
+        } finally { await viewport(page, null); }
         await page.until(`innerWidth === ${iw} && innerHeight === ${ih} && ${pipOpen}`, "the usual size again");
         expect(await rectOf(ctx, "pip")).toEqual(grown);
         // a real double click on its head: back in place, the size kept (the head's capture lets the dblclick through)
