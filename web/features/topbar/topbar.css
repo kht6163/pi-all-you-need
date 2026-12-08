@@ -20,7 +20,7 @@
 .topbar > #design-btn, .topbar > .pip-btn-slot{ display:none; }
 @media (max-width: 899px){
   .status-pill{ border:0; padding:4px 6px; } /* the token text is hidden (hide-mobile): bar + % only, numbers in the tooltip */
-  .title-btn{ line-height:44px; } /* (Stage 10.1a, D472, F7) the title to rename is 44 high */
+  .title-btn{ line-height:44px; min-width:44px; } /* (Stage 10.1a, D472, F7) the title to rename is 44 high; (Stage 10.6n) and 44 wide when the title is short (the home's two letters were 43 px in macOS's font) */
 }
 /* topbar chip: the square and the name (not on a phone's one row, Stage 10.1a) */
 .proj-chip{ display:inline-flex; align-items:center; gap:6px; flex:0 1 auto; min-width:0; max-width:32%; height:28px; padding:0 10px; border:1px solid var(--border); border-radius:var(--r-full); font-size:13px; color:var(--fg-muted); }
