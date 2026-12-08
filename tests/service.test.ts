@@ -427,10 +427,11 @@ describe("piayn service", () => {
     // it runs, and its address answers, but nothing holds its home's lock (another program has the port): the limit
     w.sd.set("start-state", undefined);
     w.sd.set("server-lock", undefined);
-    const other = await run(w, ["service", "install", ...args, "--thinking", "low"], { PIAYN_SERVICE_WAIT_MS: "1000" });
+    // (Stage 10.7d: waits of 300 and 500 ms, not 1 s each: the wait looks every 50 ms here, and 500 ms is said as 1 s)
+    const other = await run(w, ["service", "install", ...args, "--thinking", "low"], { PIAYN_SERVICE_WAIT_MS: "300" });
     expect([other.code, other.err.includes("something answers there, but no piayn holds the home's lock (is the port another program's?)")]).toEqual([1, true]);
     // nothing answers (127.0.0.2: this file's listener is on 127.0.0.1 only)
-    const silent = await run(w, ["service", "install", "--home", w.serverHome, "--host", "127.0.0.2", "--port", String(web.port)], { PIAYN_SERVICE_WAIT_MS: "1000" });
+    const silent = await run(w, ["service", "install", "--home", w.serverHome, "--host", "127.0.0.2", "--port", String(web.port)], { PIAYN_SERVICE_WAIT_MS: "500" });
     expect([silent.code, silent.err.includes("piayn did not come up at http://127.0.0.2:"), silent.err.includes("it did not answer within 1 s")]).toEqual([1, true, true]);
     // a step that fails: what systemctl said, and nothing after it (it runs: enable, then it would restart)
     w.sd.set("fail/enable", "Failed to enable unit: Access denied\n");

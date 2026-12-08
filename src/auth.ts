@@ -50,8 +50,11 @@ export class Auth {
   /** Bumped whenever the token changes (e.g. `piayn token` while the server runs); listeners close their streams. */
   generation = 0;
   private listeners = new Set<() => void>();
-  /** maskCheckMs: minimum interval between auth.json checks from the masking hot path (tests pass 0). */
-  constructor(private dataDir: string, private maskCheckMs = 1000) { this.reload(); }
+  /**
+   * maskCheckMs: minimum interval between auth.json checks from the masking hot path (tests pass 0). now: that path's
+   * clock (Stage 10.7d: a test steps it past the interval instead of sleeping a second; the server passes none).
+   */
+  constructor(private dataDir: string, private maskCheckMs = 1000, private now: () => number = Date.now) { this.reload(); }
   /**
    * Re-reads auth.json/sessions.json when auth.json changed on disk (a cheap stat per call). `piayn token` replaces
    * both files, so a new token takes effect immediately and every old browser session is dropped.
@@ -102,7 +105,7 @@ export class Auth {
    * counts within 1 s (login/Bearer checks still re-check on every request).
    */
   currentTokenHash(): Uint8Array | undefined {
-    const now = Date.now();
+    const now = this.now();
     if (now - this.lastMaskCheck >= this.maskCheckMs) { this.lastMaskCheck = now; this.reload(); } // hot path: at most one stat/s
     return this.tokenHash;
   }

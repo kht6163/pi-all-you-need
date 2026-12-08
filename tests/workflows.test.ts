@@ -384,7 +384,7 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
 describe("Stage 5.2i: a stalled node is told once per run", () => {
   test("its parent gets one workflow report naming the node, not a subagent's", async () => {
     const h = join(tmp, "home-stall");
-    const s3 = await startServer({ home: h, seedProject: true, env: { ...ENV, PIAYN_SUBAGENT_STALLED_MS: "1000", PIAYN_STALL_LOOK_MS: "100" } }); // (Stage 7.9e: stall-watch's; was 1.5 s, 300 ms)
+    const s3 = await startServer({ home: h, seedProject: true, env: { ...ENV, PIAYN_SUBAGENT_STALLED_MS: "600", PIAYN_STALL_LOOK_MS: "100" } }); // (Stage 7.9e: stall-watch's; was 1.5 s, 300 ms; Stage 10.7d: 600 ms as stall-watch's since 10.6ay)
     try {
       const c3 = client(s3.base);
       const parent = await newSession(c3);

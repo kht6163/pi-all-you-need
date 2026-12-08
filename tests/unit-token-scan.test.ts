@@ -282,12 +282,16 @@ describe("Stage 1.6 (token scan fails closed)", () => {
     expect(JSON.parse(readFileSync(join(dir, "sessions.json"), "utf8"))).toEqual({});
     expect(new Auth(dir, 0).checkSession(ck)).toBe(false); // nor after a restart
     // default rate limit: a rotation is seen by the masking path within ~1 s, not on every call
-    const limited = new Auth(dir);
+    // (Stage 10.7d: on an injected clock stepped past the second, not a sleep of it)
+    let clock = 1_000_000;
+    const limited = new Auth(dir, undefined, () => clock);
     const a = Buffer.from(limited.currentTokenHash()!).toString("hex");
     await Bun.sleep(5);
     createToken(dir);
     expect(Buffer.from(limited.currentTokenHash()!).toString("hex")).toBe(a);
-    await Bun.sleep(1050);
+    clock += 999;
+    expect(Buffer.from(limited.currentTokenHash()!).toString("hex")).toBe(a);
+    clock += 51;
     expect(Buffer.from(limited.currentTokenHash()!).toString("hex")).not.toBe(a);
   });
   test("partials: a tool call counts as complete only after its toolcall_end (a later block starting is not enough)", async () => {

@@ -766,7 +766,10 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     const [plain, d1, d2] = await Promise.all([openStream(s, g), openStream(s, g, "?delta=1"), openStream(s, g, "?delta=2")]);
     await until("three first states", () => plain.msgs.length && d1.msgs.length && d2.msgs.length);
     expect("rev" in JSON.parse(d2.msgs[0]!)).toBe(true);
-    expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_LONG:1500@400" })).status).toBe(202);
+    // (Stage 10.7d) a long answer streamed fast: the pushes come at the hub's pace (about 80 ms), so how many there are
+    // follows the time the answer takes and the bytes per push its length — 4000 words in about 1.8 s give some 25
+    // growths and delta=1 about 5 times delta=2's bytes (1500 words over 3.75 s gave about 50 and 5 times)
+    expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_LONG:4000@2500" })).status).toBe(202);
     await idle(g);
     expect((await c.post(`/api/sessions/${g}/messages`, { text: "STUB_SECRET" })).status).toBe(202);
     await idle(g);
@@ -781,9 +784,9 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     expect(plain.msgs.join("")).not.toContain(SECRET);
     expect(d2.msgs.join("")).not.toContain(SECRET);
     const bytes = (a: string[]) => a.slice(1).reduce((n, m) => n + m.length, 0);
-    console.log(`a growing item (HTTP, a 1500-word answer and STUB_SECRET, ${plain.msgs.length - 1} pushes, ${grown(d2.msgs)} growths): plain ${bytes(plain.msgs)} B, ?delta=1 ${bytes(d1.msgs)} B, ?delta=2 ${bytes(d2.msgs)} B`);
-    // (a 1500-word answer: delta=1 sends it whole at every push, about 4.9 times delta=2's bytes here, which are mostly
-    // the state's other fields; the gap grows with the answer's length: a 38 KB one about 24 times)
+    console.log(`a growing item (HTTP, a 4000-word answer and STUB_SECRET, ${plain.msgs.length - 1} pushes, ${grown(d2.msgs)} growths): plain ${bytes(plain.msgs)} B, ?delta=1 ${bytes(d1.msgs)} B, ?delta=2 ${bytes(d2.msgs)} B`);
+    // (a 4000-word answer: delta=1 sends it whole at every push, about 5.4 times delta=2's bytes here, which are mostly
+    // the state's other fields; the gap grows with the answer's length and the pushes: a 38 KB one about 24 times)
     expect(bytes(d2.msgs) * 4).toBeLessThan(bytes(d1.msgs));
   }, 90_000);
 });
