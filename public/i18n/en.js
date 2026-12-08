@@ -2912,6 +2912,7 @@
     "project.sessionsFailed": "Couldn't load this project's sessions: {error}",
     "project.missing": "Folder not found",
     "project.unavailable": "This project folder can't be used: {reason}",
+    "project.retryNew": "New session in {name} · the last connection failed ({reason}). Click to connect again",
     "project.chip": "Project: {name}",
     "project.openFailed": "Couldn't open the project: {error}",
     "project.loadFailed": "Couldn't load the projects: {error}",

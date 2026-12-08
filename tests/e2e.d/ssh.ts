@@ -49,12 +49,10 @@ export const fake = fakeSsh(FAKE_ROOT, {
   config: `Host ${ALIAS}\n  HostName ${HOSTNAME}\n  IdentityFile ${join(FAKE_ROOT, "no-such-key")}\n  UserKnownHostsFile ${join(FAKE_ROOT, "no-such-kh")}\n`,
 });
 /**
- * The fragment server's ssh: the fake (the only way a test server gets one). (Stage 10.6aj) A failed host's first backoff
- * of a minute (SSH_LIMITS' most; a stub server's PIAYN_SSH_BACKOFF_MS, D412): the host-down step's project row shows the
- * failure only while the backoff runs (a failed host past its retryAt is available), and on macOS's runner under load
- * the page's project list came back after the default 2 s. No other module's host fails.
+ * The fragment server's ssh: the fake (the only way a test server gets one). (Stage 10.6ao: no longer a backoff of a
+ * minute, Stage 10.6aj's — a failed host's project row keeps its reason past the backoff, src/ssh/remote.ts shown.)
  */
-export const serverEnv = { ...sshEnv(fake), PIAYN_SSH_BACKOFF_MS: "60000" };
+export const serverEnv = sshEnv(fake);
 
 /** A server's first SSH backoff when nothing sets it (src/ssh/types.ts SSH_LIMITS.backoffMs.first). */
 const DEFAULT_BACKOFF_MS = 2000;
@@ -214,9 +212,9 @@ export default [
       const id = made.hostId;
       if (!id || !made.pid) throw new Error("no host or project (an earlier step failed)");
       // (Stage 10.6aj) the page's project list, asked again at the host's event, answered late as on macOS's runner under
-      // load: held until the failure is older than the server's default first backoff (2 s; the row never turned there —
-      // its answer came once the backoff had run out, and a failed host past its retryAt is available, src/ssh/remote.ts
-      // check, with no later event to ask again). The module's serverEnv gives this host a backoff that outlasts the step
+      // load: held until the failure is older than the server's first backoff (2 s; before Stage 10.6ao the row never
+      // turned there — a failed host past its retryAt was listed available, with no later event to ask again; now the
+      // row is the host's last connection, src/ssh/remote.ts shown)
       const hold = await holdRequests(page, "*/api/projects*");
       const reason = await page.eval<string>(`PiaynLib.requestErrorText("ssh_unreachable", "", {})`);
       expect(reason.length > 0).toBe(true);
@@ -240,13 +238,14 @@ export default [
         held = `the host ${h?.state} ${h?.reason ?? ""} since ${h?.since}, retry at ${h?.retryAt}; ${hold.ids.length} project list request(s) held`;
         while (h && Date.now() < Number(h.since) + DEFAULT_BACKOFF_MS + 500) await Bun.sleep(50);
       } finally { await hold.release(Math.max(1, hold.ids.length)).catch((e) => { throw new Error(`${held}: ${e}`); }); }
-      // the project row follows the host's event (no session list refresh): unavailable, the reason in its tooltip
+      // the project row follows the host's event (no session list refresh): unavailable, the reason in its tooltip; its
+      // "+" open (Stage 10.6ao: a new session there dials the host again, tests/ssh-row.test.ts)
       const head = `document.querySelector('#sessions .proj-head[data-project="${made.pid}"]')`;
       const deny = await tr(page, "deny.ssh_unreachable");
       await page.until(`!!${head} && ${head}.classList.contains("unavailable") && ${head}.querySelector(".proj-label").title.endsWith(${JSON.stringify(` · ${deny}`)})`, `the project row unavailable: unreachable (${held})`);
       await closeSettings(ctx);
       expect(await page.eval(`[!!${head}.querySelector(".proj-warn"), ${head}.querySelector(".proj-plus").getAttribute("aria-disabled"), ${head}.querySelector(".proj-plus").title]`))
-        .toEqual([true, "true", await tr(page, "project.unavailable", { reason: deny })]);
+        .toEqual([true, null, await tr(page, "project.retryNew", { name: await page.eval<string>(`${head}.querySelector(".proj-name").textContent`), reason: deny })]);
       // the chip of the remote session still open: the failed tone, its title the state
       await page.until(`document.getElementById("ssh-chip").dataset.tone === "warn" && document.getElementById("ssh-chip").title.includes(${JSON.stringify(reason)})`, "the chip's tone");
       expect(page.errors).toEqual([]);

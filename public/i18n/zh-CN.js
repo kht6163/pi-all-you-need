@@ -2910,6 +2910,7 @@
     "project.sessionsFailed": "无法加载此项目的会话：{error}",
     "project.missing": "找不到文件夹",
     "project.unavailable": "无法使用此项目文件夹：{reason}",
+    "project.retryNew": "在 {name} 中新建会话 · 上次连接失败（{reason}）。点击重新连接",
     "project.chip": "项目：{name}",
     "project.openFailed": "无法打开项目：{error}",
     "project.loadFailed": "无法加载项目列表：{error}",

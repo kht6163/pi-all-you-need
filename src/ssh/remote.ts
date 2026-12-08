@@ -7,12 +7,16 @@
 // Nothing here ever touches this machine's folder of a remote project's path: the paths go to the host's helper only
 // (the fail-safes of 3.9b3: ProjectStore.list() is local only, ProjectRunners.get refuses a remote project).
 //
-// A host's state decides a remote project's row (check: available while its host is idle / connecting / auth / ready
-// or failed past its retryAt; else unavailable ssh_<reason>; the switch off ssh_off; its host gone ssh_no_host), plus
+// A host's state decides whether a request on a remote project goes on (check: available while its host is idle /
+// connecting / auth / ready or failed past its retryAt — that request dials again; else unavailable ssh_<reason>; the
+// switch off ssh_off; its host gone ssh_no_host), plus
 // the project's own project_missing / project_replaced the helper answered (cleared by the next call that works or by
 // the host's next connection; Stage 3.9n: a check of the marked row looks on the host again, at most every
 // MISSING_RECHECK_MS, while the host is ready — every route refuses the row before any call, so nothing else would;
 // Stage 3.9o: freshen(), awaited before a request's checks, looks at once, at most every MISSING_FRESHEN_MS).
+// (Stage 10.6ao) The project row shows the host's last connection (shown): a failed host's projects unavailable with
+// its reason and retry, past the backoff too (no event says it ran out: a row asked after it read "available" with the
+// host down), until a connection works; a person's new session there (retry) dials it again, the backoff no bar.
 // Every operation that cannot reach the host fails with that host's code (ssh_<reason>, ssh_busy, ssh_off): an
 // SshError for run() and the routes, an fs answer {ok: false, error: {code}} for the file calls.
 import { readFileSync } from "node:fs";
@@ -134,6 +138,10 @@ export type RemotePromptSide = {
 export type SshRemote = RemoteBackends & {
   /** ProjectStore.setRemote's checks: a row's availability from its host's state, the host's name, the row's display. */
   check(p: Project): { available: true } | { available: false; reason: string };
+  /** (Stage 10.6ao) The row's: check, but a failed host's reason (retry: true) whatever its retryAt. */
+  shown(p: Project): { available: true } | { available: false; reason: string; retry?: true };
+  /** (Stage 10.6ao) A person is about to use the project: its failed host dialled again (connect: the backoff cleared). Never throws. */
+  retry(p: Project): Promise<void>;
   /** Stage 3.9o: the marked rows of ready hosts looked at again now (ProjectStore.freshen, before a request's checks). */
   freshen(): Promise<void>;
   hostName(hostId: string): string;
@@ -668,6 +676,15 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const m = missing.get(p.id);
       if (m && s.state === "ready") void look(p, MISSING_RECHECK_MS); // (this check still refuses: the next sees the answer)
       return m ? { available: false, reason: m } : { available: true };
+    },
+    shown: (p) => {
+      const s = o.enabled() && o.hosts.get(p.host!) ? t.state(p.host!) : undefined;
+      return s?.state === "failed" ? { available: false, reason: `ssh_${s.reason as SshReason}`, retry: true } : remote.check(p);
+    },
+    retry: async (p) => {
+      if (!o.enabled() || t.state(p.host!)?.state !== "failed") return;
+      // (its refusal, resolve_rate too, is the check's after it: the host stays failed)
+      try { await t.connect(p.host!, { interactive: true }); } catch {}
     },
     freshen: async () => { if (missing.size) await Promise.all(readyMarked().map((p) => look(p, MISSING_FRESHEN_MS))); },
     hostName: nameOf,

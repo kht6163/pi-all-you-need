@@ -1487,6 +1487,7 @@ export async function serve(opts: ServeOptions) {
         if (obj.branch !== undefined && (typeof obj.branch !== "string" || obj.branch.length > 200)) return json(400, { error: "that is not a valid branch name", code: "bad_branch" });
         const pid = raw;
         await projects.freshen(); // (Stage 3.9o)
+        await projects.retry(pid); // (Stage 10.6ao: a person's new session dials a failed host again, its backoff no bar)
         try {
           // git worktree add, stash and the copy may each take up to 2 min on a large checkout: no idle timeout (a
           // client cut off at 60 s would retry and make a second session and branch)

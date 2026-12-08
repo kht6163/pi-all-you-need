@@ -87,10 +87,11 @@ export function ProjectMenu(): ReactNode {
       {c ? (
         <>
           {ps.map((p) => {
-            const name = projectLabel(p), down = p.available === false;
+            // (Stage 10.6ao) retry: its SSH host's last connection failed, a click tries it again (as the sidebar's "+")
+            const name = projectLabel(p), down = p.available === false, retry = down && p.retry === true;
             return (
-              <button key={p.id} type="button" className="proj-opt" role="menuitem" data-project={p.id} aria-disabled={down ? "true" : undefined} aria-busy={page.newBusy(p.id) ? "true" : undefined}
-                title={down ? t("project.unavailable", { reason: projectReasonText(p) }) : t("project.newSession", { name })}>
+              <button key={p.id} type="button" className="proj-opt" role="menuitem" data-project={p.id} aria-disabled={down && !retry ? "true" : undefined} aria-busy={page.newBusy(p.id) ? "true" : undefined}
+                title={retry ? t("project.retryNew", { name, reason: projectReasonText(p) }) : down ? t("project.unavailable", { reason: projectReasonText(p) }) : t("project.newSession", { name })}>
                 <span className="proj-sq" data-color={projectColor(p)} aria-hidden="true" />
                 <span className="proj-opt-text"><span className="proj-opt-name">{name}</span><PathTail cls="proj-opt-path" text={String(p.display || p.path || "")} /></span>
                 {!down && (p.worktree as { env?: string } | undefined)?.env === "worktree" ? <span className="proj-opt-wt" title={t("home.envWorktree")}><Icon name="git-branch" /></span> : null}

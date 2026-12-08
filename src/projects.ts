@@ -83,6 +83,8 @@ export type ResolvedProject = Project;
 export type ProjectRow = {
   id: string; name: string; defaultName: string; path: string; display: string; color: ProjectColor; colorAuto: boolean;
   createdAt: number; lastUsed: number; available: boolean; reason?: string; defaultModel: DefaultModel | null;
+  /** (Stage 10.6ao) unavailable because its SSH host's last connection failed: a new session there tries it again */
+  retry?: true;
   sessions?: { active: number; archived: number };
   /** an SSH remote project's host (Stage 3.9b3) */
   host?: { id: string; name: string };
@@ -94,6 +96,10 @@ type Stored = { id: string; path?: string; name?: string; color?: string | null;
 /** An SSH remote project's checks, given by the SSH feature (3.9e): availability from its host's state, never a host fs call. */
 export type RemoteProjects = {
   check(p: Project): { available: true } | { available: false; reason: string };
+  /** (Stage 10.6ao) a row's availability: its host's last connection (default: check) */
+  shown?(p: Project): { available: true } | { available: false; reason: string; retry?: true };
+  /** (Stage 10.6ao) a person's new session: a failed host dialled again first (never throws) */
+  retry?(p: Project): Promise<void>;
   /** the host's name for a row (default: its id) */
   hostName?(hostId: string): string;
   /** a row's display (Stage 3.9e1: "<host name>:<path with ~ for the account's home>"; default the path) */
@@ -177,6 +183,14 @@ export class ProjectStore {
    * would refuse the mark). Nothing to do (no remote project marked): resolves at once. Never throws.
    */
   freshen(): Promise<void> { return this.remote?.freshen?.().catch(() => undefined) ?? Promise.resolve(); }
+  /**
+   * (Stage 10.6ao) Before a person's new session in project `id`: a remote one whose host's last connection failed is
+   * tried again (its backoff no bar; resolveChecked then says how it went). Nothing else: resolves at once. Never throws.
+   */
+  async retry(id: string): Promise<void> {
+    const p = PROJECT_ID.test(id) ? this.get(id) : undefined;
+    if (p?.host) await this.remote?.retry?.(p).catch(() => undefined);
+  }
   private now() { return this.o.now?.() ?? Date.now(); }
 
   /** Reads projects.json (missing = no projects). A corrupt file is logged once and never overwritten. */
@@ -370,11 +384,11 @@ export class ProjectStore {
 
   /** A public row (name display-masked by the caller's maskDeep; also here, like titles). */
   row(p: Project, sessions?: { active: number; archived: number }): ProjectRow {
-    const c = this.check(p);
+    const c = p.host && this.remote?.shown ? this.remote.shown(p) : this.check(p);
     return {
       id: p.id, name: maskAll(p.name), defaultName: basename(p.path) || p.path, path: p.path, display: p.host ? (this.remote?.display?.(p) ?? p.path) : displayPath(p.path),
       color: p.color ?? autoColor(p.path), colorAuto: p.color === null, createdAt: p.createdAt, lastUsed: p.lastUsed,
-      available: c.available, ...(c.available ? {} : { reason: c.reason }), defaultModel: p.defaultModel ? { ...p.defaultModel } : null,
+      available: c.available, ...(c.available ? {} : { reason: c.reason, ...("retry" in c && c.retry ? { retry: true as const } : {}) }), defaultModel: p.defaultModel ? { ...p.defaultModel } : null,
       ...(sessions ? { sessions } : {}),
       ...(p.host ? { host: { id: p.host, name: maskAll(this.remote?.hostName?.(p.host) ?? p.host) } } : {}),
       worktree: { env: fullWorktreeSettings(p.worktree).env, set: !!p.worktree },

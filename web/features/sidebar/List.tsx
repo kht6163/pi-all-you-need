@@ -188,6 +188,8 @@ const PathTail = ({ cls, text, title, onClick }: { cls: string; text: string; ti
 function ProjectHead({ p, closed, known, busy }: { p: any; closed: boolean; known: any; busy: boolean }): ReactNode {
   const t = useT();
   const name = projectLabel(p), down = p.available === false, why = down ? projectReasonText(p) : "";
+  // (Stage 10.6ao) its SSH host's last connection failed: "+" tries it again (POST /api/sessions dials the host)
+  const retry = down && p.retry === true;
   const tip = `${p.path || name}${down ? ` · ${why}` : ""}`;
   const fold = () => { pageList().setClosed(p.id, !stores().list.getState().closed.has(p.id)); };
   const fl = t(closed ? "project.expand" : "project.collapse", { name });
@@ -200,9 +202,9 @@ function ProjectHead({ p, closed, known, busy }: { p: any; closed: boolean; know
       {down ? <Icon name="triangle-alert" cls="proj-warn" /> : null}
     </div>
     {/* aria-disabled, not disabled: the tooltip saying why must still show */}
-    <button className="proj-btn proj-plus" type="button" aria-label={t("project.newSession", { name })} aria-disabled={down ? "true" : undefined}
-      title={down ? t("project.unavailable", { reason: why }) : t("project.newSession", { name })} aria-busy={busy ? "true" : undefined}
-      onClick={() => { if (!down) page.newSession(p.id); }}><Icon name="plus" /></button>
+    <button className="proj-btn proj-plus" type="button" aria-label={t("project.newSession", { name })} aria-disabled={down && !retry ? "true" : undefined}
+      title={retry ? t("project.retryNew", { name, reason: why }) : down ? t("project.unavailable", { reason: why }) : t("project.newSession", { name })} aria-busy={busy ? "true" : undefined}
+      onClick={() => { if (!down || retry) page.newSession(p.id); }}><Icon name="plus" /></button>
     {known ? <button className="proj-btn proj-more" type="button" title={t("project.menuFor", { name })} aria-label={t("project.menuFor", { name })} aria-haspopup="menu" aria-expanded="false"
       onClick={(e) => { e.stopPropagation(); openMenu("head", known, { button: e.currentTarget }); }}><Icon name="more" /></button> : null}
     {p.display || p.path ? <PathTail cls="proj-path" text={projectPlace(p)} title={tip} onClick={fold} /> : null}

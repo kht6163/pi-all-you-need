@@ -2933,6 +2933,7 @@
     "project.sessionsFailed": "이 프로젝트의 세션을 불러오지 못했어요: {error}",
     "project.missing": "폴더를 찾을 수 없어요",
     "project.unavailable": "이 프로젝트 폴더를 쓸 수 없어요: {reason}",
+    "project.retryNew": "{name}에서 새 세션 · 지난 연결이 실패했어요({reason}). 누르면 다시 연결해요",
     "project.chip": "프로젝트: {name}",
     "project.openFailed": "프로젝트를 열지 못했어요: {error}",
     "project.loadFailed": "프로젝트 목록을 불러오지 못했어요: {error}",

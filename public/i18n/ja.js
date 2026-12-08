@@ -2909,6 +2909,7 @@
     "project.sessionsFailed": "このプロジェクトのセッションを読み込めませんでした: {error}",
     "project.missing": "フォルダーが見つかりません",
     "project.unavailable": "このプロジェクトフォルダーは使えません: {reason}",
+    "project.retryNew": "{name}で新しいセッション · 前回の接続に失敗しました（{reason}）。押すともう一度接続します",
     "project.chip": "プロジェクト: {name}",
     "project.openFailed": "プロジェクトを開けませんでした: {error}",
     "project.loadFailed": "プロジェクト一覧を読み込めませんでした: {error}",

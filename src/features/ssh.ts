@@ -137,7 +137,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   // (Stage 3.9e1) the remote projects: the transport's probe / reclaim / key installer, a backend per remote project, the
   // rows' checks; the store and the backends get them (without this a remote project is unavailable ssh_off)
   const remote = createSshRemote({ transport, hosts, projects: d.projects, enabled, log: (l) => log(l), spillDir: d.spillDir ?? join(d.home, "data", "run", "spill"), env, ...(d.globalCommands ? { globalCommands: d.globalCommands } : {}) });
-  d.projects.setRemote?.({ check: (p) => remote.check(p), hostName: (id) => remote.hostName(id), display: (p) => remote.display(p), freshen: () => remote.freshen() });
+  d.projects.setRemote?.({ check: (p) => remote.check(p), shown: (p) => remote.shown(p), retry: (p) => remote.retry(p), hostName: (id) => remote.hostName(id), display: (p) => remote.display(p), freshen: () => remote.freshen() });
   d.backends?.setRemote(remote);
 
   // event: ssh {hosts, rev, boot}: one per tick however many states changed in it (a failed or latched host's params
