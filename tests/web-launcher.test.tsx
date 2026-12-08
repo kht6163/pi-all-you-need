@@ -56,11 +56,34 @@ const { pageStores } = await import("../web/core/stores.ts");
 const S = await import("../web/features/launcher/store.ts");
 // a fragment's entries among the feature's, as find.js (30) and the open session's do
 App.on("launcher", (L: any) => L.act("Find in session", "search", () => page.log.push("find"), { keys: "Mod F" }), 30);
+// (Stage 10.6an) The field, the rows and the shortcuts list's groups are a lazy chunk (LauncherBody.tsx, asked for when
+// Launcher.tsx loads; web/core/chunk.ts waits for the dictionary's rest too). Drawing the part does not wait for it: on
+// a slow module read (the macOS CI runner) it came after the first test had opened the launcher, so #ln-q was not there
+// yet and the field was not focused (run 48040692588). Here the chunk is held (its dictRest, a signal) until the file has
+// opened the launcher once — the app's own late path, asserted below ("its body's chunk after it opened") — then let go
+// and waited for (W.waitFor waits for the chunks asked for), so every test starts with the field drawn.
+const i18n0 = g.PiaynI18n, rest0 = i18n0.rest;
+let letGo!: () => void;
+const held = new Promise<void>((r) => { letGo = r; });
+i18n0.rest = () => held.then(() => rest0.call(i18n0));
 const F = await (async () => { let m: any; await act(async () => { m = await import("../web/features/launcher/index.ts"); }); return m; })();
+i18n0.rest = rest0; // (asked for once, at Launcher.tsx's load)
 await W.partsKept("layers"); // (Stage 8.9g: the sheet is a part of place "layers")
 
 const launcher = () => document.getElementById("launcher")!;
 const q = () => document.getElementById("ln-q") as HTMLInputElement;
+const late = await (async () => {
+  const opener = document.getElementById("launch-btn")!;
+  opener.focus();
+  await act(() => { opener.click(); });
+  const atOpen = [launcher().hidden, q(), document.activeElement === opener, app.inert];
+  letGo();
+  let focused = false;
+  try { await W.waitFor(() => expect(document.activeElement === q() && !!q()).toBe(true)); focused = true; } catch { /* asserted in the test */ }
+  await act(() => { S.closeLauncher(false); });
+  return { atOpen, focused };
+})();
+await W.waitFor(() => expect(q()).toBeTruthy());
 const rows = () => [...document.querySelectorAll<HTMLElement>("#ln-list .ln-opt")];
 const labels = () => rows().map((li) => li.querySelector(".ln-label")!.textContent);
 const picked = () => rows().find((li) => li.getAttribute("aria-selected") === "true")?.querySelector(".ln-label")!.textContent;
@@ -81,6 +104,10 @@ beforeEach(async () => {
 });
 
 describe("the launcher (web/features/launcher)", () => {
+  test("its body's chunk after it opened (a slow module read): the frame opens with no field, the focus left where it was; the field drawn when the chunk comes takes the focus", () => {
+    expect(late).toEqual({ atOpen: [false, null, true, true], focused: true });
+  });
+
   test("always in the page (hidden while closed); opening: the \"open:launcher\" overlays, the opener read, then the drawer; #app inert, a layer, the field focused", async () => {
     expect([launcher().hidden, launcher().className, launcher().parentElement === document.body]).toEqual([true, "confirm launcher", true]);
     const opener = document.getElementById("launch-btn")!;
