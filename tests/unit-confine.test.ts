@@ -4,7 +4,7 @@
 // path, or the same refusal (outside, a dangling link on the way, "~" refused, an invalid path) or file system error.
 // Run: bun test tests/unit-confine.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { confinePath } from "../src/confined-env.ts";
@@ -84,6 +84,38 @@ describe("confinePath (local) and confineWith (the remote helper): one table", (
       expect([cwd, p, tilde, local]).toEqual([cwd, p, tilde, want]);
       expect([cwd, p, tilde, remote]).toEqual([cwd, p, tilde, want]);
     }
+  });
+
+  // (Stage 10.6g, D524) macOS's realpath opens the path: an entry the account may not read fails there (EACCES), on a
+  // Mac host's helper too, and its reads answered 404 instead of 403. Its parent's real path and its name, when no link
+  // (lstat); a link to it, or one below an unreadable folder, fails as before. macOS's realpath stands in here (EACCES
+  // for an entry whose mode lets nothing be read); Linux's own answers the same paths.
+  test.skipIf(process.getuid?.() === 0)("(Stage 10.6g, D524) an entry the account may not read: macOS's realpath fails, the path goes on by its parent; a link to it or one below it still fails; Linux's realpath the same", async () => {
+    const r2 = join(tmp, "root-locked");
+    mkdirSync(join(r2, "locked", "inner"), { recursive: true });
+    writeFileSync(join(r2, "locked.txt"), "x");
+    symlinkSync("locked", join(r2, "lnk"));
+    const macIo = { ...io, realpath: async (p: string) => {
+      let mode: number | undefined;
+      try { mode = (await stat(p)).mode & 0o777; } catch {}
+      if (mode === 0) throw Object.assign(new Error(`EACCES: permission denied, realpath '${p}'`), { code: "EACCES" });
+      return realpath(p);
+    } };
+    const paths = ["locked", "locked.txt", "lnk", "locked/inner"];
+    chmodSync(join(r2, "locked"), 0o000);
+    chmodSync(join(r2, "locked.txt"), 0o000);
+    const got: Record<string, Answer[]> = {};
+    try {
+      for (const p of paths) got[p] = [await answer(() => confineWith(macIo, POSIX, r2, r2, p, null)), await answer(() => confineWith(io, POSIX, r2, r2, p, null)), await answer(() => confinePath(r2, r2, p, null))];
+    } finally { chmodSync(join(r2, "locked"), 0o755); chmodSync(join(r2, "locked.txt"), 0o644); }
+    // (this computer's realpath: Linux's follows the link to the unreadable folder; macOS's is the stand-in's)
+    const lnkHere = process.platform === "darwin" ? { error: "EACCES" } : { path: join(r2, "locked") };
+    expect(got).toEqual({
+      locked: [{ path: join(r2, "locked") }, { path: join(r2, "locked") }, { path: join(r2, "locked") }],
+      "locked.txt": [{ path: join(r2, "locked.txt") }, { path: join(r2, "locked.txt") }, { path: join(r2, "locked.txt") }],
+      lnk: [{ error: "EACCES" }, lnkHere, lnkHere], // (a link's target cannot be known there)
+      "locked/inner": [{ error: "EACCES" }, { error: "EACCES" }, { error: "EACCES" }],
+    });
   });
 
   test("a non-string path is invalid in both", async () => {

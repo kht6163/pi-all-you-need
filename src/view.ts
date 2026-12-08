@@ -89,13 +89,15 @@ async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; roo
  * itself, so a folder or file the server may not read failed here as "missing" (a 404; Linux's realpath does not open
  * it and fails only below an unreadable folder). Its parent's real path and its name, when the name is no link (lstat:
  * its real path is itself), go on as on Linux (the read's permission_denied: 403 folder_no_access / file_no_access);
- * when the parent cannot be worked out either, or the entry is a link (whose target cannot be known), "denied".
+ * when the parent cannot be worked out either, or the entry is a link (whose target cannot be known), "denied". The
+ * same for an SSH project on a Mac (its helper's confine: permission_denied; the parent and the lstat on the host).
  */
 export async function confinedPath(runner: Pick<ProjectBackend, "locate"> & Partial<Pick<ProjectBackend, "path" | "pathKind">>, cwd: string | undefined, path: string, refuse: (why: "gone" | "outside" | "missing" | "denied") => Error): Promise<{ real: string; rootReal: string; cwdReal: string }> {
   let rootReal: string, cwdReal: string, safe: (p: string) => Promise<string>;
   try { ({ rootReal, cwdReal, safe } = await runner.locate({ cwd, tilde: false })); } catch { throw refuse("gone"); }
   const outside = (e: any) => String(e?.message ?? "").startsWith("path outside");
-  const denied = (e: any) => e?.code === "EACCES" || e?.code === "EPERM";
+  // (an SSH project's confine runs in the host's helper: its EACCES / EPERM comes back as the helper's permission_denied)
+  const denied = (e: any) => e?.code === "EACCES" || e?.code === "EPERM" || e?.code === "permission_denied";
   let real: string;
   try { real = await safe(path === "" ? "." : path); } catch (e: any) {
     if (outside(e)) throw refuse("outside");

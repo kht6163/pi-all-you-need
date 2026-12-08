@@ -11,6 +11,7 @@ import { join, resolve } from "node:path";
 import type { Located } from "../src/backend.ts";
 import { localLocate, localPathKind } from "../src/project-runner.ts";
 import { listTree, TREE_ENTRIES, TreeError, treeMarks, treePath } from "../src/tree.ts";
+import { fsCode } from "../src/ssh/remote-fs.ts";
 import { rawHtml, viewFile } from "../src/view.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -54,7 +55,8 @@ describe("treeMarks (unit, Stage 3.2d)", () => {
 // (Stage 10.6g, D524) macOS: bun's realpath opens the path, so an entry the server may not read fails the confinement's
 // realpath (EACCES) and was a 404 "no such folder" there (Linux's realpath does not open it: only an entry below an
 // unreadable folder fails). Run here through the backend's own confiner with macOS's realpath answer put in front of it,
-// and through Linux's: the same 403s both ways, a link whose target cannot be known never followed.
+// and through Linux's: the same 403s both ways, a link whose target cannot be known never followed. And as an SSH
+// project on a Mac has it (the host's helper confines; its EACCES comes back as permission_denied).
 describe("a path the server cannot work out (Stage 10.6g, D524; tree and view, unit)", () => {
   test.skipIf(process.getuid?.() === 0)("realpath's EACCES: the unreadable folder or file 403 as Linux answers it (not 404), below one 403, a link to one 403; the same with Linux's realpath", async () => {
     const R = join(tmp, "denied");
@@ -80,14 +82,25 @@ describe("a path the server cannot work out (Stage 10.6g, D524; tree and view, u
       } catch (e: any) { return { ok: false, error: { code: e?.code === "EACCES" ? "permission_denied" : "not_found" } }; }
       return { ok: false };
     };
-    const runner = (mac: boolean) => ({ locate: async (o: any) => (mac ? macRealpath(await localLocate(R, o)) : localLocate(R, o)), pathKind: localPathKind, fs: { call: fsCall } }) as any;
+    // an SSH project's confine, run by the host's helper (src/ssh/remote-fs.ts's batch): its error comes back by code,
+    // EACCES as permission_denied ("path outside" too, its words kept)
+    const viaHelper = (loc: Located): Located => ({ ...loc, safe: async (p) => {
+      try { return await loc.safe(p); } catch (e: any) {
+        const msg = String(e?.message ?? e);
+        throw Object.assign(new Error(msg), { code: msg.startsWith("path outside") ? "permission_denied" : fsCode(e) });
+      }
+    } });
+    const runner = (how: string) => ({ locate: async (o: any) => {
+      const loc = await localLocate(R, o);
+      return how === "linux" ? loc : how === "mac" ? macRealpath(loc) : viaHelper(macRealpath(loc));
+    }, pathKind: localPathKind, fs: { call: fsCall } }) as any;
     const answer = async (p: Promise<any>) => { try { const v = await p; return v === undefined ? "none" : v.kind ?? (Array.isArray(v.entries) ? `entries ${v.entries.length}` : "ok"); } catch (e: any) { return `${e.status} ${e.code}`; } };
     for (const p of ["locked", "locked.txt", "locked.html"]) chmodSync(join(R, p), 0o000);
     const got: Record<string, Record<string, string>> = {};
     try {
-      for (const mac of [true, false]) {
-        const o = { runner: runner(mac), root: R };
-        got[mac ? "mac" : "linux"] = {
+      for (const how of ["mac", "linux", "ssh to a mac"]) {
+        const o = { runner: runner(how), root: R };
+        got[how] = {
           "tree locked": await answer(listTree(o, "locked")), "tree locked/inner": await answer(listTree(o, "locked/inner")), "tree lnk": await answer(listTree(o, "lnk")),
           "tree open": await answer(listTree(o, "open")), "tree nope": await answer(listTree(o, "nope")), "tree open/nope": await answer(listTree(o, "open/nope")),
           "view locked": await answer(viewFile(o, "locked")), "view locked.txt": await answer(viewFile(o, "locked.txt")), "view locked/inner": await answer(viewFile(o, "locked/inner")),
@@ -102,7 +115,7 @@ describe("a path the server cannot work out (Stage 10.6g, D524; tree and view, u
       "view locked": "403 folder_no_access", "view locked.txt": "403 file_no_access", "view locked/inner": "403 folder_no_access",
       "view lnk": "403 folder_no_access", "html locked.html": "403 file_no_access", "html locked": "none", "view open/a.txt": "text",
     };
-    expect(got).toEqual({ mac: want, linux: want });
+    expect(got).toEqual({ mac: want, linux: want, "ssh to a mac": want });
   });
 });
 

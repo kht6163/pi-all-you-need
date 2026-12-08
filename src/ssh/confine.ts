@@ -91,6 +91,19 @@ export async function confineWith(io: ConfineIo, flavor: ConfineFlavor, rootReal
         cur = parent;
         continue;
       }
+      // (Stage 10.6g, D524) a macOS host's realpath opens the path: an entry the account may not read fails here
+      // (EACCES) though it is there. One that is no link (lstat: its real path is its parent's and its name) goes on as a
+      // missing one would, so the read itself says permission_denied; a link, or one whose folder cannot be searched
+      // (lstat fails too), throws as before
+      if (e?.code === "EACCES" || e?.code === "EPERM") {
+        let link = true;
+        try { link = (await io.lstat(cur)).isSymbolicLink(); } catch { throw e; }
+        const parent = path.dirname(cur);
+        if (link || parent === cur) throw e;
+        tail.push(path.basename(cur));
+        cur = parent;
+        continue;
+      }
       throw e;
     }
   }

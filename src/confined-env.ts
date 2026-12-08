@@ -47,6 +47,18 @@ export async function confinePath(rootReal: string, cwd: string, p: string, tild
         cur = parent;
         continue;
       }
+      // (Stage 10.6g, D524) macOS's realpath opens the path: an entry the server may not read fails (EACCES) though it is
+      // there. One that is no link goes on as a missing one would (its real path is its parent's and its name); a link,
+      // or one whose folder cannot be searched, throws as before (src/ssh/confine.ts confineWith the same)
+      if (e?.code === "EACCES" || e?.code === "EPERM") {
+        let link = true;
+        try { link = (await lstat(cur)).isSymbolicLink(); } catch { throw e; }
+        const parent = dirname(cur);
+        if (link || parent === cur) throw e;
+        tail.push(basename(cur));
+        cur = parent;
+        continue;
+      }
       throw e;
     }
   }
