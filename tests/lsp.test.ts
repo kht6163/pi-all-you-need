@@ -95,7 +95,8 @@ describe("language servers", () => {
     expect(e2.output).not.toContain("typescript-language-server");
     expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "src/a.ts" })).output).toBe("src/a.ts:3:20 error: fake error: return x + 1; // ERROR here [fake E1]");
     // a change by bash is seen at the next use (the file is read again)
-    expect((await runTools(c, sid, "STUB_BASH:sed -i 's/ERROR/fixed/' src/a.ts"))[0].status).toBe("done");
+    // (Stage 10.6g: perl -pi, not GNU sed -i, which BSD sed reads as taking a suffix)
+    expect((await runTools(c, sid, "STUB_BASH:perl -pi -e 's/ERROR/fixed/' src/a.ts"))[0].status).toBe("done");
     expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "src/a.ts" })).output).toBe("No problems reported in src/a.ts.");
   }, 60_000);
 

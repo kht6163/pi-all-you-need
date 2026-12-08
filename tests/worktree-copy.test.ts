@@ -182,7 +182,10 @@ describe("security review SR3 (Stage 10.3s)", () => {
   }, 30_000);
 
   test("O4: long paths are checked in pieces (no E2BIG): 1000 copied, more", async () => {
-    const deep = join("deep", "d".repeat(250), "e".repeat(250), "f".repeat(250), "g".repeat(250), "h".repeat(250), "i".repeat(250), "j".repeat(250), "k".repeat(250), "l".repeat(250), "m".repeat(250), "n".repeat(250));
+    // eleven 250-byte folders where a path may be 4096 bytes (Linux); fewer where the copy's path in the worktree
+    // (.piayn/worktrees/<id>/ below the project, a 208-byte name) must stay within 1024 (macOS's PATH_MAX, Stage 10.6g)
+    const levels = Math.min(11, Math.floor(((process.platform === "linux" ? 4096 : 1024) - 1 - Buffer.byteLength(P) - 120 - 208) / 251));
+    const deep = join("deep", ..."defghijklmn".slice(0, levels).split("").map((ch) => ch.repeat(250)));
     mkdirSync(join(P, deep), { recursive: true });
     for (let i = 0; i < 1001; i++) writeFileSync(join(P, deep, `${String(i).padStart(4, "0")}${"z".repeat(200)}.dat`), "d\n");
     const exclude = join(P, ".git", "info", "exclude");

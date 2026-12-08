@@ -224,9 +224,16 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     commit(sc, "t", "t\n");
     gitIn(remote.path(sc.repo), ["branch", "theirs", "main"]);
     expect(await code(ready(sc))).toBe("push_branch_exists");
-    // the default branch, any case
-    gitIn(sc.dir, ["checkout", "-qb", "MAIN"]);
+    // the default branch, any case (Stage 10.6g: on a disk that ignores case, macOS's, "MAIN" and "main" are one ref
+    // file; the folder's main goes while MAIN is checked, then comes back)
+    const mainSha = gitIn(sc.dir, ["rev-parse", "main"]).trim();
+    gitIn(sc.dir, ["checkout", "-q", "--detach"]);
+    gitIn(sc.dir, ["branch", "-D", "main"]);
+    gitIn(sc.dir, ["checkout", "-qb", "MAIN", mainSha]);
     expect(await code(ready(sc))).toBe("push_default_branch");
+    gitIn(sc.dir, ["checkout", "-q", "--detach"]);
+    gitIn(sc.dir, ["branch", "-D", "MAIN"]);
+    gitIn(sc.dir, ["branch", "main", mainSha]);
     // a branch whose ref holds an annotated tag: the commit it names is what goes (P5); a blob: refused
     gitIn(sc.dir, ["checkout", "-qb", "tagged", "main"]);
     const tc = commit(sc, "tg", "tg\n");

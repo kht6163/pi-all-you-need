@@ -30,8 +30,10 @@ const MIN = 60_000;
 for (const d of [join(cfg, "fake"), fakeHome]) mkdirSync(d, { recursive: true });
 
 /** The schedule and PR watch task records in the home's database (kind piayn.schedule / piayn.pr-watch), by id. */
+// (Stage 10.6g) opened read-write (only read; never created): the archive's database is in WAL mode with no -shm file,
+// and macOS's SQLite cannot open that read-only (SQLITE_CANTOPEN) before the server has opened it
 function sleepTasks(dbPath: string): Map<number, any> {
-  const db = new Database(dbPath, { readonly: true });
+  const db = new Database(dbPath, { readwrite: true, create: false });
   try {
     const out = new Map<number, any>();
     for (const r of db.query("SELECT record FROM tasks").all() as any[]) {

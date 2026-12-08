@@ -42,9 +42,10 @@ let cached: PageRegistries | undefined;
 /** The page's registries (one child process per caller process). */
 export function pageRegistries(): PageRegistries {
   if (cached) return cached;
-  const p = Bun.spawnSync(["timeout", "60", process.execPath, join(ROOT, "tests", "helpers", "web-registries.ts")], { cwd: ROOT, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  // (Stage 10.6g) bun's own deadline, not GNU timeout(1): macOS has no `timeout` command
+  const p = Bun.spawnSync([process.execPath, join(ROOT, "tests", "helpers", "web-registries.ts")], { cwd: ROOT, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: 60_000, killSignal: "SIGKILL" });
   const out = p.stdout.toString();
-  if (p.exitCode !== 0 || !out.trim()) throw new Error(`web-registries: exit ${p.exitCode}\n${p.stderr.toString().slice(-2000)}`);
+  if (p.exitCode !== 0 || !out.trim()) throw new Error(`web-registries: exit ${p.exitCode}${p.exitedDueToTimeout ? " (timed out after 60 s)" : ""}\n${p.stderr.toString().slice(-2000)}`);
   return (cached = JSON.parse(out));
 }
 

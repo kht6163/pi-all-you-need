@@ -32,6 +32,10 @@ import { FAKE_GH_TOKEN, gitHttpRemote, gitIn, HTTP_BACKEND } from "./helpers/git
 
 cleanEnv();
 const tmp = tmpHome("piayn-githost-");
+/** (Stage 10.6g) This computer's OS as the host steps take it: their ulimit prefix (macOS: soft) and where git is pinned. */
+const OS = process.platform === "darwin" ? "darwin" : "linux";
+/** Where this computer's host git is pinned: under /usr (Linux); the Command Line Tools' or Xcode's (macOS, D520). */
+const HOST_GIT_DIR = OS === "darwin" ? /^\/(Library\/Developer\/CommandLineTools|Applications\/Xcode[^/]*\.app)\// : /^\/usr\//;
 const H = "a".repeat(40), H2 = "b".repeat(40), H3 = "c".repeat(40);
 const refused = (f: () => unknown): string => { try { f(); return "built"; } catch (e: any) { return e instanceof PushError ? `${e.code}: ${e.message}` : String(e); } };
 
@@ -225,12 +229,13 @@ describe("the prefix and the environments", () => {
     expect(no.filter((b) => isPushBranch(b))).toEqual([]);
     expect(["git version 2.53.0", "git version 2.38.0", "git version 3.0.1"].map(gitVersionOk)).toEqual([true, true, true]);
     expect(["git version 2.37.9", "git version 1.99.0", "", "version 2.50", "git version x"].map(gitVersionOk)).toEqual([false, false, false, false, false]);
-    expect(gitHostPath({ PATH: "/usr/bin:/bin" })?.real.startsWith("/usr/")).toBe(true);
+    expect(gitHostPath({ PATH: "/usr/bin:/bin" })?.real).toMatch(HOST_GIT_DIR);
     const fake = join(tmp, "fakegit");
     writeFileSync(fake, "#!/bin/sh\n");
     chmodSync(fake, 0o755);
     expect(gitHostPath({ PIAYN_GIT: fake })).toBeUndefined(); // (not under /usr: a folder of the user's, D349)
-    expect(gitHostPath({ PATH: `${tmp}:relative` })).toBeUndefined();
+    // (a PATH without a git under /usr: none on Linux; macOS pins its git at fixed places, never by PATH, D520)
+    expect(gitHostPath({ PATH: `${tmp}:relative` })).toEqual(OS === "darwin" ? gitHostPath({ PATH: "/usr/bin:/bin" }) : undefined);
     expect(gitHostPath({ PIAYN_GIT: "relative/git" })).toBeUndefined();
   });
 
@@ -490,7 +495,7 @@ describe("the runner", () => {
     const s = spawns.at(-1)!;
     expect(s.where).toBe("host");
     // (Stage 10.5e c2, D520: no prlimit or setpriv — /bin/sh's ulimit, the same values, -f in the shell's blocks, -v in KiB)
-    expect(s.argv.slice(0, 5)).toEqual([...ulimitPrefix("linux"), gitHostPath({ PATH: "/usr/bin:/bin" })!.real]);
+    expect(s.argv.slice(0, 5)).toEqual([...ulimitPrefix(OS), gitHostPath({ PATH: "/usr/bin:/bin" })!.real]);
     expect(s.argv[2]).toContain(`ulimit -f $((${2 * 1024 ** 3} / b)) && ulimit -n 256 && { ulimit -v ${2 * 1024 ** 2} || [ "$0" = soft ]; } && exec "$@"`);
     expect(s.env.HOME).toBe(host.homeDir);
     expect(s.env.GH_TOKEN).toBeUndefined(); // (init has no remote)
@@ -513,7 +518,7 @@ describe("the runner", () => {
     expect(js.where).toBe("jail");
     // the whole environment: the jail's (no gh, no token, no D-Bus, nothing of the server's), the mirror as the alternate
     expect(js.env).toEqual(gitJailEnv("none", q, mirror));
-    expect(js.argv).toEqual([...ulimitPrefix("linux"),
+    expect(js.argv).toEqual([...ulimitPrefix(OS),
       gitHostPath({ PATH: "/usr/bin:/bin" })!.real, ...gitHostPrefix(q, "none", host.remote), ...gitHostArgs.revParse(sha)]);
     expect(mirrorState(mirror)).toEqual(before);
     // a jail step leads its own group with its group file (seen when it was spawned: not reaped before this process's
@@ -522,13 +527,14 @@ describe("the runner", () => {
     const hj = make({ onSpawn: (where, argv, env) => {
       spawns.push({ where, argv, env });
       const file = readdirSync(join(runDir, "pgids")).find((n) => n.startsWith("push-"));
-      const pid = Number(file?.slice(5)), st = readFileSync(`/proc/${pid}/stat`, "utf8");
-      seen = { file, pid, pgid: Number(st.slice(st.lastIndexOf(")") + 2).split(" ")[2]) };
+      // (Stage 10.6g: its group by ps, not /proc/<pid>/stat)
+      const pid = Number(file?.slice(5)), pgid = Number(Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(pid)]).stdout.toString().trim());
+      seen = { file, pid, pgid };
     } });
     const b = await hj.jail("catBatch", gitHostArgs.catBatch(), { q, mirror, stdin: `${sha}\n`, consume: async () => false });
     expect([b.stopped, b.code, seen.file, seen.pgid]).toEqual([true, null, `push-${seen.pid}`, seen.pid]);
     expect(readdirSync(join(runDir, "pgids")).filter((n) => n.startsWith("push-"))).toEqual([]);
-    await poll("the stopped git gone", () => !existsSync(`/proc/${seen.pid}`), { ms: 3000 });
+    await poll("the stopped git gone", () => { try { process.kill(seen.pid!, 0); return false; } catch { return true; } }, { ms: 3000 });
     // a quarantine repository that is a link (or not there): refused before a spawn
     const n0 = spawns.length;
     symlinkSync(q, join(host.tmpDir, "q-link"));

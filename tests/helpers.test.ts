@@ -21,7 +21,7 @@
 // Run:
 //   bun test tests/helpers.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import ts from "typescript";
 import { join } from "node:path";
@@ -42,6 +42,8 @@ import { E2E_FEATURE, E2E_FEATURE_ENV, E2E_FILES, E2E_WEIGHT_NEW, E2E_WEIGHTS, e
 cleanEnv();
 
 const tmp = tmpHome("piayn-helpers-");
+/** (Stage 10.6g) Whether `pid` runs and is not a zombie, by ps (Linux and macOS; was /proc/<pid>/stat). */
+const procAlive = (pid: number) => { const r = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]); const st = r.stdout.toString().trim(); return r.exitCode === 0 && st !== "" && !st.startsWith("Z"); };
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 
@@ -670,6 +672,10 @@ describe("parallel runs (Stage 3.0c)", () => {
 });
 
 describe("test projects and fake DOM (Stage 3.0b)", () => {
+  // (Stage 10.6g) "on this computer": a command sees this test process as this process sees itself (its start time by
+  // ps): the same processes, no namespace of its own (was the pid namespace's /proc link, Linux's only)
+  const seesMe = `TZ=UTC0 LC_ALL=C ps -o lstart= -p ${process.pid}`;
+  const meSeen = () => { const r = Bun.spawnSync(["/bin/sh", "-c", seesMe]); const out = r.stdout.toString(); expect([r.exitCode, out.trim() !== ""]).toEqual([0, true]); return out; };
   test("testRunner: one project per root (own home, workspace and entry), on this computer, HOME the workspace (Stage 6.4e)", async () => {
     const a = await testRunner(join(tmp, "runner-a"));
     const b = await testRunner(join(tmp, "runner-b"));
@@ -677,7 +683,7 @@ describe("test projects and fake DOM (Stage 3.0b)", () => {
     expect(b.ws).not.toBe(a.ws);
     expect(readFileSync(join(a.home, "models.json"), "utf8")).toBe('{"secret":"in-home"}');
     writeFileSync(join(a.ws, "only-a.txt"), "a");
-    expect(a.shell("pwd; cat only-a.txt; echo; echo $HOME; readlink /proc/self/ns/pid").out).toBe(`${a.ws}\na\n${a.ws}\n${readlinkSync("/proc/self/ns/pid")}\n`);
+    expect(a.shell(`pwd; cat only-a.txt; echo; echo $HOME; ${seesMe}`).out).toBe(`${a.ws}\na\n${a.ws}\n${meSeen()}`);
     expect(b.shell("cat only-a.txt").code).not.toBe(0); // b's workspace is its own
     expect(existsSync(a.sh) && existsSync(b.sh)).toBe(true);
   }, 30000);
@@ -690,9 +696,9 @@ describe("test projects and fake DOM (Stage 3.0b)", () => {
     try {
       const h = await testHostRunner(join(tmp, "host-runner"));
       expect([h.home, h.ws, h.hostHome, h.project.id, h.sh]).toEqual([join(tmp, "host-runner", "host-runner-home"), join(tmp, "host-runner", "host-runner-home", "workspace"), join(tmp, "host-runner", "host-runner-home", "host-home"), HOST_RUNNER_PROJECT, join(h.runDir, "sh", HOST_RUNNER_PROJECT)]);
-      const r = h.shell('readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME"; touch ~/w && echo wrote; env | cut -d= -f1 | sort | tr "\\n" " "');
-      const [ns, pwd, home, wrote, names] = r.out.split("\n");
-      expect([r.code, ns, pwd, home, wrote]).toEqual([0, readlinkSync("/proc/self/ns/pid"), h.ws, `HOME=${h.hostHome}`, "wrote"]);
+      const r = h.shell(`${seesMe}; pwd; echo "HOME=$HOME"; touch ~/w && echo wrote; env | cut -d= -f1 | sort | tr "\\n" " "`);
+      const [me, pwd, home, wrote, names] = r.out.split("\n");
+      expect([r.code, `${me}\n`, pwd, home, wrote]).toEqual([0, meSeen(), h.ws, `HOME=${h.hostHome}`, "wrote"]);
       // (Stage 10.5b) PIAYN_RUN: the runners' marker (src/project-runner.ts)
       expect(names!.trim().split(" ").filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PIAYN_RUN", "PWD", "SHLVL", "_", "OLDPWD"].includes(k))).toEqual([]);
       expect((await h.run(["bash", "-c", 'echo "$HOME ${HOST_RUNNER_SECRET:-none}"'])).stdout).toBe(`${h.hostHome} none\n`);
@@ -702,7 +708,7 @@ describe("test projects and fake DOM (Stage 3.0b)", () => {
       expect((await h.fsPool.call("readTextFile", [join(h.home, "models.json")])).ok).toBe(true);
       // a background child left by a command whose shell has ended: killed when the entries stop (the scope's afterAll)
       child = Number(h.shell(`sleep 64.${TAG} > /dev/null 2>&1 & echo $!`).out.trim());
-      const alive = () => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${child}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
+      const alive = () => procAlive(child);
       expect([child > 1, alive()]).toEqual([true, true]);
       await h.runners.stop();
       await poll("the background child killed", () => !alive(), { ms: 5000 });
@@ -1516,7 +1522,7 @@ describe.skipIf(!existsSync("/usr/bin/setpriv"))("a test server outlives no test
     const reader = (child.stdout as ReadableStream<Uint8Array>).getReader();
     let out = "";
     const pids = await poll("the child's servers", async () => { const { value } = await reader.read(); out += new TextDecoder().decode(value ?? new Uint8Array()); return /pids (\d+) (\d+)/.exec(out)?.slice(1).map(Number); }, { ms: 30_000 });
-    const alive = (pid: number) => { try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
+    const alive = procAlive;
     expect(pids.map(alive)).toEqual([true, true]);
     child.kill("SIGKILL");
     await child.exited;

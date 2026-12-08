@@ -287,9 +287,12 @@ describe("the read-only allowlist and the runner", () => {
     symlinkSync(ghBin, join(links, "gh")); // gh as a link: the link's folder and its target's both count
     const env = { HOME: join(dir, "h"), XDG_CONFIG_HOME: xdg, XDG_RUNTIME_DIR: runUser, TMUX_TMPDIR: tmuxTmp, DBUS_SESSION_BUS_ADDRESS: `unix:path=${join(dir, "bus", "sock")},guid=1`, TMUX: `${join(dir, "tmux-sock", "default")},123,0` };
     const paths = sensitiveHostPaths({ home, envs: [env], binaries: [join(links, "gh"), undefined], uid: 4242 });
+    // (Stage 10.6g) links followed: where /tmp is a link (macOS: /private/tmp), tmux's default folder is there too
+    const tmuxReal = join(realpathSync("/tmp"), "tmux-4242");
     expect(paths.map((p) => `${p.what}: ${p.path}`).sort()).toEqual([
       `PIAYN_HOME: ${home}`, `XDG_RUNTIME_DIR: ${runUser}`, `gh's config folder: ${cfg}`, `gh's folder: ${bin}`, `gh's folder: ${links}`, `the D-Bus socket's folder: ${join(dir, "bus")}`,
       "tmux's socket folder: /tmp/tmux-4242", `tmux's socket folder: ${join(dir, "tmux-sock")}`, `tmux's socket folder: ${join(tmuxTmp, "tmux-4242")}`,
+      ...(tmuxReal !== "/tmp/tmux-4242" ? [`tmux's socket folder: ${tmuxReal}`] : []),
     ].sort());
     // gh's config folder as gh finds it: GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else ~/.config/gh; unset or relative values name nothing
     const cfgOf = (e: Record<string, string>) => sensitiveHostPaths({ home, envs: [e], binaries: [] }).filter((p) => p.what === "gh's config folder").map((p) => p.path);

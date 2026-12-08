@@ -119,7 +119,7 @@ describe("ProjectStore", () => {
     const added: string[] = [];
     // (every folder below was refused by the old deny list: root, home, piayn_home, piayn_data, piayn_state,
     // credential_dir, runtime, system, nested, contains_project)
-    for (const p of ["/", h, ph, data, join(ph, "logs"), join(h, ".ssh"), join(h, ".pi"), join(h, ".config", "gcloud"), "/proc", "/usr", tmp,
+    for (const p of ["/", h, ph, data, join(ph, "logs"), join(h, ".ssh"), join(h, ".pi"), join(h, ".config", "gcloud"), "/dev", "/usr", tmp,
       join(h, "code", "nest"), join(h, "code", "nest", "inner"), join(h, "code"), join(ws, "..", "workspace", ".")]) {
       const r = await s.add({ path: p });
       added.push(r.path);
@@ -363,12 +363,13 @@ describe("browseDirs / makeDir", () => {
     expect(browseDirs("/", false, c).dirs.map((d) => d.name)).toContain("usr");
     if (process.getuid?.() !== 0) expect(browseDirs("/usr", false, c).writable).toBe(false); // a hint only
   });
-  test("any readable folder can be listed: piayn's data / state, credential folders, /proc", () => {
+  // (Stage 10.6g: /dev, a system folder on Linux and macOS alike; /proc was Linux's only)
+  test("any readable folder can be listed: piayn's data / state, credential folders, /dev", () => {
     expect(browseDirs(data, false).path).toBe(data);
     expect(browseDirs(join(ph, "logs"), false).path).toBe(join(ph, "logs"));
     expect(browseDirs(join(h, ".ssh"), false).path).toBe(join(h, ".ssh"));
     expect(browseDirs(ph, false).dirs.map((d) => d.name)).toEqual(["data", "logs", "workspace"]);
-    expect(browseDirs("/proc", false).path).toBe("/proc");
+    expect(browseDirs("/dev", false).path).toBe("/dev");
     expect(codeOf(() => browseDirs(join(root, "nope"), false))).toBe("404 path_missing");
   });
   test("at most 1000 entries (truncated)", () => {

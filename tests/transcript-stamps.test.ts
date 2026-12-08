@@ -90,7 +90,11 @@ describe("message times in the UI", () => {
     const now = new Date(2026, 9, 18, 9, 30).getTime(); // local time, so the test holds in any TZ
     const at = (...a: number[]) => new Date(...(a as [number, number, number, number, number])).getTime();
     const sample = () => [UI.msgTime(at(2026, 9, 18, 8, 5), now), UI.msgTime(at(2026, 9, 17, 23, 20), now), UI.msgTime(at(2026, 9, 3, 14, 0), now), UI.msgTime(at(2025, 11, 31, 8, 0), now), UI.msgTime(0, now), UI.msgTime(undefined, now)];
-    expect(withLocale("en", sample)).toEqual(["8:05 AM", "Yesterday 11:20 PM", "Oct 3, 2:00 PM", "Dec 31, 2025, 8:00 AM", "", ""]);
+    // (Stage 10.6g) the date and its time are joined by ICU's words: ", " in Linux's bun, " at " in macOS's
+    const en = withLocale("en", sample);
+    expect([en[0], en[1], en[4], en[5]]).toEqual(["8:05 AM", "Yesterday 11:20 PM", "", ""]);
+    expect(en[2]).toMatch(/^Oct 3(,| at) 2:00 PM$/);
+    expect(en[3]).toMatch(/^Dec 31, 2025(,| at) 8:00 AM$/);
     const ko = withLocale("ko", sample);
     expect(ko[0]).toBe("오전 8:05");
     expect(ko[1]).toBe("어제 오후 11:20");
