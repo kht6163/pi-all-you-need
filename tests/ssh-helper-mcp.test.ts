@@ -66,7 +66,7 @@ let t: SshTransport | undefined, r: SshRemote | undefined;
 afterAll(async () => {
   for (const p of procs) p.kill();
   for (const c of chans) for (const p of c.procs) try { p.kill(9); } catch {}
-  for (const pid of pidsOf(`(/usr/bin/)?sleep 8[0-9]+\\.${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {}
+  for (const pid of pidsOf(`(/bin/)?sleep 8[0-9]+\\.${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {}
   r?.stop();
   await t?.close();
 });
@@ -303,12 +303,12 @@ describe("spawn", () => {
   }, helpers(1));
 
   test("the stdin it holds for a server that does not read is capped: the run is killed", async () => {
-    const p = await start(["/bin/sh", "-c", `exec /usr/bin/sleep 80.${TAG}`], { hooks: { __stdinHeld: 256 * 1024, __stdinStallMs: 100 } });
+    const p = await start(["/bin/sh", "-c", `exec /bin/sleep 80.${TAG}`], { hooks: { __stdinHeld: 256 * 1024, __stdinStallMs: 100 } });
     const chunk = new Uint8Array(512 * 1024);
     // (not awaited: a write into a channel whose far end stopped reading may never settle; the run's end says it all)
     for (let i = 0; i < 4; i++) void p.write(chunk).catch(() => {});
     expect(await p.ended).toEqual({ exit: { code: null, signal: "SIGKILL" } });
-    expect(pidsOf(`/usr/bin/sleep 80\\.${TAG}`)).toEqual([]);
+    expect(pidsOf(`/bin/sleep 80\\.${TAG}`)).toEqual([]);
   }, helpers(1));
 });
 
@@ -320,26 +320,28 @@ describe("spawn", () => {
  * saw it below the server finds it). `tail`: what the server does then.
  */
 const leaver = (n: string, tail: string) => [
-  `/usr/bin/sleep 8${n}0.${TAG} &`,
-  `/bin/sh -c '/usr/bin/setsid /usr/bin/sleep 8${n}1.${TAG} </dev/null >/dev/null 2>&1 &'`,
-  `/bin/sh -c '/usr/bin/env -i /usr/bin/setsid /usr/bin/sleep 8${n}2.${TAG} </dev/null >/dev/null 2>&1 & /usr/bin/sleep 0.6' </dev/null >/dev/null 2>&1 &`,
+  `/bin/sleep 8${n}0.${TAG} &`,
+  `/bin/sh -c '${NEW_SESSION} /bin/sleep 8${n}1.${TAG} </dev/null >/dev/null 2>&1 &'`,
+  `/bin/sh -c '/usr/bin/env -i ${NEW_SESSION} /bin/sleep 8${n}2.${TAG} </dev/null >/dev/null 2>&1 & /bin/sleep 0.6' </dev/null >/dev/null 2>&1 &`,
   tail,
 ].join("\n");
-const left = (n: string) => pidsOf(`/usr/bin/sleep 8${n}[0-2]\\.${TAG}`);
+/** (Stage 10.6f) a new session, then exec of the rest (the same process: macOS has no setsid(1); perl is on both) */
+const NEW_SESSION = '/usr/bin/perl -MPOSIX -e "POSIX::setsid();exec@ARGV"';
+const left = (n: string) => pidsOf(`/bin/sleep 8${n}[0-2]\\.${TAG}`);
 const parentOf = (pid: number) => parentPid(pid);
 /** its command line as ps prints it (arguments joined by blanks), "" when it is gone */
 const cmdlineOf = (pid: number) => argsOf(pid) ?? "";
 /** the three are there and the empty-environment one is an orphan now (its parent, the shell that slept 0.6 s, ended) */
 const spread = async (n: string) => {
   await poll("its three children", () => left(n).length === 3, { ms: 5000 });
-  await poll("the orphan", () => { const [pid] = pidsOf(`/usr/bin/sleep 8${n}2\\.${TAG}`); return pid !== undefined && !cmdlineOf(parentOf(pid)).includes("0.6"); }, { ms: 5000 });
+  await poll("the orphan", () => { const [pid] = pidsOf(`/bin/sleep 8${n}2\\.${TAG}`); return pid !== undefined && !cmdlineOf(parentOf(pid)).includes("0.6"); }, { ms: 5000 });
 };
 /**
  * (Stage 7.8i) The tracker has the orphan in its record (the server's pidfile under `home`): what a cut must end besides
  * the group and the nonce. (Was a fixed 300 ms: two looks of the tracker after the orphan's parent ended.)
  */
 const tracked = async (n: string, home: string, p: McpProc) => {
-  const [orphan] = pidsOf(`/usr/bin/sleep 8${n}2\\.${TAG}`);
+  const [orphan] = pidsOf(`/bin/sleep 8${n}2\\.${TAG}`);
   await poll("the orphan in the tracker's record", () => {
     try { return (JSON.parse(readFileSync(pidfile(home, p), "utf8")).desc as [number, string][]).some(([pid]) => pid === orphan); } catch { return false; }
   }, { ms: 5000, every: 20 });
@@ -347,31 +349,31 @@ const tracked = async (n: string, home: string, p: McpProc) => {
 
 describe("the end: the watchdog, `k`, its own exit, and what it started", () => {
   test("the channel gone or the heartbeat lost kills it; heartbeats keep it", async () => {
-    const p = await start(["/bin/sh", "-c", `exec /usr/bin/sleep 81.${TAG}`]);
-    await poll("the server", () => pidsOf(`/usr/bin/sleep 81\\.${TAG}`).length === 1, { ms: 5000 });
+    const p = await start(["/bin/sh", "-c", `exec /bin/sleep 81.${TAG}`]);
+    await poll("the server", () => pidsOf(`/bin/sleep 81\\.${TAG}`).length === 1, { ms: 5000 });
     p.kill();
     expect(await p.ended).toEqual({ closed: true });
-    await poll("the watchdog", () => pidsOf(`/usr/bin/sleep 81\\.${TAG}`).length === 0, { ms: 5000 });
-    const lost = await start(["/bin/sh", "-c", `exec /usr/bin/sleep 82.${TAG}`], { hooks: { __idleMs: 300 } });
+    await poll("the watchdog", () => pidsOf(`/bin/sleep 81\\.${TAG}`).length === 0, { ms: 5000 });
+    const lost = await start(["/bin/sh", "-c", `exec /bin/sleep 82.${TAG}`], { hooks: { __idleMs: 300 } });
     expect(await lost.ended).toEqual({ exit: { code: null, signal: "SIGKILL" } });
-    expect(pidsOf(`/usr/bin/sleep 82\\.${TAG}`)).toEqual([]);
-    const kept = await start(["/usr/bin/sleep", "0.8"], { hooks: { __idleMs: 300 }, heartbeatMs: 100 });
+    expect(pidsOf(`/bin/sleep 82\\.${TAG}`)).toEqual([]);
+    const kept = await start(["/bin/sleep", "0.8"], { hooks: { __idleMs: 300 }, heartbeatMs: 100 });
     expect(await kept.ended).toEqual({ exit: { code: 0, signal: null } });
   }, helpers(3));
 
   test("`k`: SIGTERM to its group, then killed termMs later or at a second `k`", async () => {
-    const polite = await start(["/bin/sh", "-c", `exec /usr/bin/sleep 83.${TAG}`]);
-    await poll("the server", () => pidsOf(`/usr/bin/sleep 83\\.${TAG}`).length === 1, { ms: 5000 });
+    const polite = await start(["/bin/sh", "-c", `exec /bin/sleep 83.${TAG}`]);
+    await poll("the server", () => pidsOf(`/bin/sleep 83\\.${TAG}`).length === 1, { ms: 5000 });
     polite.terminate();
     expect(await polite.ended).toEqual({ exit: { code: null, signal: "SIGTERM" } });
     // (a trap "" is inherited: its sleep ignores SIGTERM too)
-    const stubborn = await start(["/bin/sh", "-c", `trap "" TERM; /usr/bin/sleep 84.${TAG} & wait`], { termMs: 300 });
-    await poll("the server", () => pidsOf(`/usr/bin/sleep 84\\.${TAG}`).length === 1, { ms: 5000 });
+    const stubborn = await start(["/bin/sh", "-c", `trap "" TERM; /bin/sleep 84.${TAG} & wait`], { termMs: 300 });
+    await poll("the server", () => pidsOf(`/bin/sleep 84\\.${TAG}`).length === 1, { ms: 5000 });
     stubborn.terminate();
     expect(await stubborn.ended).toEqual({ exit: { code: null, signal: "SIGKILL" } });
-    expect(pidsOf(`/usr/bin/sleep 84\\.${TAG}`)).toEqual([]);
-    const twice = await start(["/bin/sh", "-c", `trap "" TERM; /usr/bin/sleep 85.${TAG} & wait`], { termMs: 30_000 });
-    await poll("the server", () => pidsOf(`/usr/bin/sleep 85\\.${TAG}`).length === 1, { ms: 5000 });
+    expect(pidsOf(`/bin/sleep 84\\.${TAG}`)).toEqual([]);
+    const twice = await start(["/bin/sh", "-c", `trap "" TERM; /bin/sleep 85.${TAG} & wait`], { termMs: 30_000 });
+    await poll("the server", () => pidsOf(`/bin/sleep 85\\.${TAG}`).length === 1, { ms: 5000 });
     twice.terminate();
     await Bun.sleep(200);
     twice.terminate();
@@ -379,10 +381,10 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
   }, helpers(3) + 10_000);
 
   test("what left its group goes with it: on its own exit, and when the channel is gone", async () => {
-    const own = await start(["/bin/sh", "-c", leaver("6", "/usr/bin/sleep 1.5; exit 0")], { hooks: { __trackMs: 100 } });
+    const own = await start(["/bin/sh", "-c", leaver("6", "/bin/sleep 1.5; exit 0")], { hooks: { __trackMs: 100 } });
     expect(await own.ended).toEqual({ exit: { code: 0, signal: null } });
     await poll("everything it started", () => left("6").length === 0, { ms: 5000 });
-    const cut = await start(["/bin/sh", "-c", leaver("7", "exec /usr/bin/sleep 600")], { hooks: { __trackMs: 100 } });
+    const cut = await start(["/bin/sh", "-c", leaver("7", "exec /bin/sleep 600")], { hooks: { __trackMs: 100 } });
     await spread("7");
     await tracked("7", main.home, cut);
     cut.kill();
@@ -393,7 +395,7 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     const reaper = host("reaper");
     const rh = hostOf(reaper.c.open);
     await ensureHelper(rh);
-    const p = await start(["/bin/sh", "-c", leaver("8", "exec /usr/bin/sleep 600")], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
+    const p = await start(["/bin/sh", "-c", leaver("8", "exec /bin/sleep 600")], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
     await spread("8");
     const file = pidfile(reaper.home, p);
     await poll("the tracker's record", () => (JSON.parse(readFileSync(file, "utf8")).desc?.length ?? 0) >= 2, { ms: 5000 });
@@ -409,18 +411,18 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     // dates (ps lstart): no boot to tell, the record names the live process as itself — that part is Linux's alone.
     const BOOT = HOST_TREE.bootId?.();
     if (!BOOT) console.warn(`tests/ssh-helper-mcp.test.ts: "a record of another boot" skipped on ${process.platform} (Linux only: start times counted from the boot)`);
-    const other = Bun.spawn(["/usr/bin/setsid", "/usr/bin/sleep", `879.${TAG}`], { stdio: ["ignore", "ignore", "ignore"] });
-    await poll("the other process", () => pidsOf(`/usr/bin/sleep 879\\.${TAG}`).length === 1, { ms: 5000 });
-    const [opid] = pidsOf(`/usr/bin/sleep 879\\.${TAG}`);
+    const other = Bun.spawn(["/bin/sleep", `879.${TAG}`], { detached: true, stdio: ["ignore", "ignore", "ignore"] }); // (its own session)
+    await poll("the other process", () => pidsOf(`/bin/sleep 879\\.${TAG}`).length === 1, { ms: 5000 });
+    const [opid] = pidsOf(`/bin/sleep 879\\.${TAG}`);
     const ostart = HOST.startTime(opid!);
     if (BOOT) writeFileSync(join(runDir(reaper.home), `${"d".repeat(32)}.json`), JSON.stringify({ pid: opid, pgid: opid, start: ostart, mcp: true, boot: "another-boot", desc: [[opid, ostart]] }));
     expect(await reapRemote(rh)).toEqual({ killed: 1, removed: BOOT ? 3 : 2 });
     await poll("everything it started", () => left("8").length === 0 && !cmdlineOf(rec.pid).includes("sleep"), { ms: 5000 });
-    expect([existsSync(file), rec.boot, pidsOf(`/usr/bin/sleep 879\\.${TAG}`)]).toEqual([false, BOOT ?? null, [opid!]]);
+    expect([existsSync(file), rec.boot, pidsOf(`/bin/sleep 879\\.${TAG}`)]).toEqual([false, BOOT ?? null, [opid!]]);
     other.kill(9);
     // a SIGTERM or SIGHUP to the helper itself ends the server first: nothing is left for the reaper
     for (const [n, sig] of [["1", "SIGTERM"], ["2", "SIGHUP"]] as const) {
-      const q = await start(["/bin/sh", "-c", leaver(n, "exec /usr/bin/sleep 600")], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
+      const q = await start(["/bin/sh", "-c", leaver(n, "exec /bin/sleep 600")], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
       await spread(n);
       await tracked(n, reaper.home, q);
       const qrec = JSON.parse(readFileSync(pidfile(reaper.home, q), "utf8"));
@@ -440,10 +442,10 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     expect((await call("tools/call", { name: "env_has", arguments: { name: "PIAYN_MCP_RUN" } })).content[0].text).toBe("yes");
     p.end();
     expect(await p.ended).toEqual({ exit: { code: 0, signal: null } });
-    const capped = await start(["/bin/sh", "-c", `exec /usr/bin/sleep 80.${TAG}`], { rt: NODE, hooks: { __stdinHeld: 256 * 1024 } });
+    const capped = await start(["/bin/sh", "-c", `exec /bin/sleep 80.${TAG}`], { rt: NODE, hooks: { __stdinHeld: 256 * 1024 } });
     for (let i = 0; i < 4; i++) void capped.write(new Uint8Array(512 * 1024)).catch(() => {});
     expect(await capped.ended).toEqual({ exit: { code: null, signal: "SIGKILL" } });
-    const cut = await start(["/bin/sh", "-c", leaver("5", "exec /usr/bin/sleep 600")], { rt: NODE, hooks: { __trackMs: 100 } });
+    const cut = await start(["/bin/sh", "-c", leaver("5", "exec /bin/sleep 600")], { rt: NODE, hooks: { __trackMs: 100 } });
     await spread("5");
     await tracked("5", main.home, cut);
     cut.kill();
@@ -491,7 +493,7 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
     mkdirSync(home, { recursive: true });
     const mac = darwinAdapter(procps);
     const m = memIo();
-    const run = runMcp(spawnIn(["/bin/sh", "-c", leaver("9", "exec /usr/bin/sleep 600")], home), m.io, mac, home, { track: { first: 100, every: 100, firstFor: 0 } });
+    const run = runMcp(spawnIn(["/bin/sh", "-c", leaver("9", "exec /bin/sleep 600")], home), m.io, mac, home, { track: { first: 100, every: 100, firstFor: 0 } });
     await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
     expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
     await spread("9");
@@ -513,7 +515,7 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
     ]);
     const n = "0123456789abcdef0123456789abcdef";
     const lines = [`  201   501 node server.js HOME=/Users/u PIAYN_MCP_RUN=${n} PATH=/usr/bin`, `  202   501 node x PIAYN_MCP_RUN=${n}`, `  203     0 node PIAYN_MCP_RUN=${n}`,
-      `  204   501 node PIAYN_MCP_RUN=${n}x`, `  205   501 echo XPIAYN_MCP_RUN=${n}`, `  206   501 /usr/bin/sleep 10`].join("\n");
+      `  204   501 node PIAYN_MCP_RUN=${n}x`, `  205   501 echo XPIAYN_MCP_RUN=${n}`, `  206   501 /bin/sleep 10`].join("\n");
     expect(parsePsMarked(lines, n, 501)).toEqual([201, 202]);
   });
 
@@ -610,11 +612,15 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     };
   };
   const winHome = (name: string) => { const home = join(tmp, name); mkdirSync(home, { recursive: true }); return home; };
-  const sleeps = (n: string) => pidsOf(`/usr/bin/sleep 8${n}[0-9]\\.${TAG}`);
-  /** /bin/sh by an .exe's name: what a Windows host starts (winProgramName) */
+  const sleeps = (n: string) => pidsOf(`/bin/sleep 8${n}[0-9]\\.${TAG}`);
+  /**
+   * a shell by an .exe's name: what a Windows host starts (winProgramName). (Stage 10.6f) dash where there is one (Linux's
+   * /bin/sh; macOS has /bin/dash beside its /bin/sh, a stub that starts another shell: linked as sh.exe, its child had
+   * this process' PATH instead of the empty one given)
+   */
   let shExe = "";
   const SH = () => {
-    if (!shExe) { const d = winHome("win-bin"); shExe = join(d, "sh.exe"); if (!existsSync(shExe)) symlinkSync("/bin/sh", shExe); }
+    if (!shExe) { const d = winHome("win-bin"); shExe = join(d, "sh.exe"); if (!existsSync(shExe)) symlinkSync(existsSync("/bin/dash") ? "/bin/dash" : "/bin/sh", shExe); }
     return shExe;
   };
 
@@ -622,7 +628,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     const calls: string[] = [];
     const home = winHome("win-run");
     const m = memIo();
-    const p = spawnIn([SH(), "-c", `/usr/bin/sleep 870.${TAG} & echo "pgid $(( $(/bin/ps -o pgid= -p $$) ))"; /usr/bin/env; read line; echo "got $line"`], home, { env: { Path: "C:\\Windows\\system32;.", PATH: "/usr/bin", NODE_PATH: "rel", SystemRoot: "C:\\Windows" } });
+    const p = spawnIn([SH(), "-c", `/bin/sleep 870.${TAG} & echo "pgid $(( $(/bin/ps -o pgid= -p $$) ))"; /usr/bin/env; read line; echo "got $line"`], home, { env: { Path: "C:\\Windows\\system32;.", PATH: "/usr/bin", NODE_PATH: "rel", SystemRoot: "C:\\Windows" } });
     const run = runMcp(p, m.io, winOs(calls), home, { winJob: fakeJob(calls, { nonce: p.nonce }) });
     await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
     expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
@@ -670,7 +676,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
   test("the end: `k` ends the server alone first (SIGTERM here, TerminateProcess there), the job the rest; the channel gone or the heartbeat lost: the job at once, read as SIGKILL", async () => {
     const home = winHome("win-end");
     const term = { calls: [] as string[], m: memIo() };
-    const tp = spawnIn([SH(), "-c", `/usr/bin/sleep 871.${TAG} & exec /usr/bin/sleep 600`], home);
+    const tp = spawnIn([SH(), "-c", `/bin/sleep 871.${TAG} & exec /bin/sleep 600`], home);
     const tRun = runMcp(tp, term.m.io, winOs(term.calls), home, { winJob: fakeJob(term.calls, { nonce: tp.nonce }) });
     await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
     term.m.push(SSH_FRAME.kill);
@@ -681,7 +687,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     for (const [what, act, hooks] of [["the channel gone", (m: ReturnType<typeof memIo>) => m.end(), {}], ["the heartbeat lost", () => {}, { idleMs: 300 }]] as const) {
       const calls: string[] = [];
       const m = memIo();
-      const sp = spawnIn([SH(), "-c", `/usr/bin/sleep 872.${TAG} & exec /usr/bin/sleep 600`], home);
+      const sp = spawnIn([SH(), "-c", `/bin/sleep 872.${TAG} & exec /bin/sleep 600`], home);
       const r = runMcp(sp, m.io, winOs(calls), home, { winJob: fakeJob(calls, { nonce: sp.nonce }), ...hooks });
       await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
       act(m);
@@ -696,7 +702,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     for (const [what, act] of [["the channel gone", (m: ReturnType<typeof memIo>) => m.end()], ["`k`", (m: ReturnType<typeof memIo>) => m.push(SSH_FRAME.kill)]] as const) {
       const calls: string[] = [];
       const m = memIo();
-      const run = runMcp(spawnIn([SH(), "-c", `/usr/bin/sleep 873.${TAG} & exec /usr/bin/sleep 600`], home), m.io, winOs(calls), home, { winJob: fakeJob(calls, { job: false, why: "compile" }) });
+      const run = runMcp(spawnIn([SH(), "-c", `/bin/sleep 873.${TAG} & exec /bin/sleep 600`], home), m.io, winOs(calls), home, { winJob: fakeJob(calls, { job: false, why: "compile" }) });
       await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
       act(m);
       await run;
@@ -709,7 +715,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     // in the job by then), the rest when the keeper goes at the helper's exit
     const bad: string[] = [];
     const mb = memIo();
-    const rb = runMcp(spawnIn([SH(), "-c", `exec /usr/bin/sleep 874.${TAG}`], home), mb.io, winOs(bad), home, { winJob: fakeJob(bad, { endFails: true }) });
+    const rb = runMcp(spawnIn([SH(), "-c", `exec /bin/sleep 874.${TAG}`], home), mb.io, winOs(bad), home, { winJob: fakeJob(bad, { endFails: true }) });
     await poll("ready", () => mb.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
     mb.end();
     await rb;
@@ -724,7 +730,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     const [pin] = await mcpPin(h, [srv]);
     const calls: string[] = [];
     const m = memIo();
-    await runMcp(spawnIn([srv, "-c", `exec /usr/bin/sleep 876.${TAG}`], home, { pin: [pin] }), m.io, winOs(calls), home, { winJob: fakeJob(calls, { onOpen: () => appendFileSync(srv, "\n") }) });
+    await runMcp(spawnIn([srv, "-c", `exec /bin/sleep 876.${TAG}`], home, { pin: [pin] }), m.io, winOs(calls), home, { winJob: fakeJob(calls, { onOpen: () => appendFileSync(srv, "\n") }) });
     expect([m.json(SSH_FRAME.ready)[0]?.error?.code, calls, sleeps("7")]).toEqual(["pin_changed", ["open true", "close"], []]);
     const race = memIo();
     let recorded: any;
@@ -774,7 +780,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
 
 describe("the spawn params", () => {
   test("the params as the helper checks them", () => {
-    const ok = { op: "spawn", argv: ["/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV };
+    const ok = { op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV };
     expect(checkMcpSpawn(ok)).toMatchObject({ ok: true, value: { termMs: SSH_MCP_LIMITS.termMs.default } });
     const bad: [string, Record<string, unknown>][] = [
       ["invalid argv", { argv: [] }], ["invalid argv", { argv: ["-x"] }], ["invalid argv", { argv: ["a\0"] }], ["invalid argv", { argv: ["bin/x"] }], ["invalid argv", { argv: ["./x"] }],
@@ -786,7 +792,7 @@ describe("the spawn params", () => {
     for (const [message, over] of bad) expect([message, checkMcpSpawn({ ...ok, ...over })]).toEqual([message, { ok: false, message }]);
     for (const argv of [[], ["./x"], ["bin/x"]]) expect(() => mcpSpawnParams({ argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV })).toThrow("invalid argv");
     expect(checkMcpSpawn({ ...ok, argv: ["npx", "-y"] }).ok).toBe(true);
-    expect(mcpSpawnParams({ argv: ["/bin/true"], cwd: { kind: "neutral", id: ID }, env: { A: "1" }, serverId: SRV, nonce: "b".repeat(32) })).toEqual({ ...ok, env: { A: "1" }, nonce: "b".repeat(32), termMs: SSH_MCP_LIMITS.termMs.default });
+    expect(mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: { A: "1" }, serverId: SRV, nonce: "b".repeat(32) })).toEqual({ ...ok, env: { A: "1" }, nonce: "b".repeat(32), termMs: SSH_MCP_LIMITS.termMs.default });
   });
 });
 
@@ -805,7 +811,7 @@ describe("the client never trusts the helper's frames", () => {
     };
     return { ch, begin: (nonce: string) => { ctl.enqueue(enc(syncLine(nonce))); for (const f of frames) ctl.enqueue(f); if (!open) ctl.close(); } };
   };
-  const params = () => mcpSpawnParams({ argv: ["/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV });
+  const params = () => mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV });
   const ready = jsonFrame(SSH_FRAME.ready, { ok: true, value: { moved: [] } });
   const after = async (frames: Uint8Array[]): Promise<{ end: McpEnd; killed: boolean }> => {
     const p = params();
@@ -898,7 +904,7 @@ describe("SshRemote.mcpHost over the fake ssh's master (in process)", () => {
     const id = (await hosts.add({ dest: "devbox" }, { approved: res.hash, addedBy: "t" })).id;
     const m = r.mcpHost(id, { interactive: true });
     const info = await m.info();
-    expect([info.platform.os, info.platform.home, typeof info.env.PATH]).toEqual(["linux", rhome, "string"]);
+    expect([info.platform.os, info.platform.home, typeof info.env.PATH]).toEqual([process.platform === "darwin" ? "darwin" : "linux", rhome, "string"]);
     expect((await m.resolve("127.0.0.1"))).toEqual(["127.0.0.1"]);
     expect((await r.mcpHost(id).resolve("localhost")).length).toBeGreaterThan(0);
     const w = await m.which(["sh", "no-such-program-piayn"]);

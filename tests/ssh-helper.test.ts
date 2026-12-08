@@ -174,9 +174,9 @@ describe("remote command strings and the probe (§6.2)", () => {
   test("the probe's parser and the platform: OS, home, the runtime by version (SSH_MIN_VERSIONS), the reasons", () => {
     const n = "00112233445566778899aabbccddeeff";
     const out = (lines: string[]) => `motd\nrt=/evil/bun 9.9.9\npiayn-sync ${n}\n${lines.join("\n")}\n`;
-    const base = ["os=Linux", "arch=x86_64", "machine=abc123", "home=/home/u", "shell=/bin/zsh", "bash=/usr/bin/bash", "git=/usr/bin/git"];
+    const base = ["os=Linux", "arch=x86_64", "machine=abc123", "home=/home/u", "shell=/bin/zsh", "bash=/bin/bash", "git=/usr/bin/git"];
     const info = parseProbe(out([...base, "rt=/usr/bin/node v18.19.0", "rt=/home/u/.bun/bin/bun 1.4.3", "rt=/home/u/.bun/bin/bun 1.4.3", "rt=/a b/node v24.0.0", "rt=/usr/bin/python3 3.12", "rt=/opt/node junk"]), n);
-    expect(info).toEqual({ os: "Linux", arch: "x86_64", home: "/home/u", loginShell: "/bin/zsh", machineId: "abc123", bash: "/usr/bin/bash", git: "/usr/bin/git",
+    expect(info).toEqual({ os: "Linux", arch: "x86_64", home: "/home/u", loginShell: "/bin/zsh", machineId: "abc123", bash: "/bin/bash", git: "/usr/bin/git",
       runtimes: [{ kind: "node", path: "/usr/bin/node", version: "18.19.0" }, { kind: "bun", path: "/home/u/.bun/bin/bun", version: "1.4.3" }], found: [] });
     expect(platformOf(info, "posix")).toEqual({ ok: true, platform: { os: "linux", arch: "x86_64", flavor: "posix", home: "/home/u", family: "posix", shell: "bash", runtime: { kind: "bun", path: "/home/u/.bun/bin/bun", version: "1.4.3" } } });
     expect(platformOf(info, "posix", "/usr/bin/node")).toEqual({ ok: false, reason: "runtime_too_old", params: { runtime: "node 18.19.0", min: "node 20.0" } });
@@ -194,16 +194,17 @@ describe("remote command strings and the probe (§6.2)", () => {
     expect(() => parseProbe(new Uint8Array(SSH_LIMITS.probeBytes + 1), n)).toThrow(/over its cap/);
   });
 
-  test("the probe on a host (after its login junk): this machine as Linux with the remote home and a runtime", async () => {
+  test("the probe on a host (after its login junk): this machine's OS (uname) with the remote home and a runtime", async () => {
     const n = newNonce();
+    const uname = Bun.spawnSync(["uname", "-s"]).stdout.toString().trim(); // (Stage 10.6f: Linux or Darwin)
     for (const named of [undefined, BUN]) {
       const ch = await main.c.open({ command: probeCommand(n, named), kind: "short" });
       const { bytes, code } = await readChannel(ch, SSH_LIMITS.probeBytes, 20_000);
       expect(code).toBe(0);
       const info = parseProbe(bytes, n);
-      expect([info.os, info.home, info.loginShell, info.runtimes.some((r) => r.path === BUN)]).toEqual(["Linux", main.home, "/bin/sh", true]);
+      expect([info.os, info.home, info.loginShell, info.runtimes.some((r) => r.path === BUN)]).toEqual([uname, main.home, "/bin/sh", true]);
       const p = platformOf(info, "posix", named);
-      expect(p.ok && p.platform.os === "linux" && p.platform.runtime.version >= "1.2").toBe(true);
+      expect(p.ok && p.platform.os === uname.toLowerCase() && p.platform.runtime.version >= "1.2").toBe(true);
     }
   });
 
@@ -386,7 +387,8 @@ describe("run mode (§6.5)", () => {
       expect((await run(["pwd"], { cwds: [join(root(), "gone"), join(root(), "sub", "deep"), root()] }, rt)).stdout).toBe(`${join(root(), "sub", "deep")}\n`);
       expect((await run(["pwd"], {}, rt)).stdout).toBe(`${root()}\n`);
       // the I frame is the command's EOF (git check-ignore --stdin needs it, review I7)
-      expect(await run(["wc", "-c"], { stdin: "twelve bytes" }, rt)).toMatchObject({ code: 0, stdout: "12\n" });
+      const wc = await run(["wc", "-c"], { stdin: "twelve bytes" }, rt);
+      expect([wc.code, wc.stdout.trim()]).toEqual([0, "12"]); // (macOS' wc pads the count)
       expect((await run(["sh", "-c", 'printf "%s" "$FOO"'], { env: { FOO: "bar" } }, rt)).stdout).toBe("bar");
       expect(await run(["no-such-command-piayn"], {}, rt)).toEqual({ code: 127, stdout: "", stderr: "piayn: no-such-command-piayn: command not found\n", truncated: false, timedOut: false });
     expect(await run(["no-such-command-piayn"], { maxBytes: 5 }, rt)).toEqual({ code: 127, stdout: "", stderr: "piayn", truncated: true, timedOut: false }); // its message within the caps too
@@ -534,7 +536,7 @@ describe("run mode (§6.5)", () => {
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
     expect([pidsOf(`sleep 76\\.${TAG}`).length, existsSync(file)]).toEqual([1, true]);
     // a live group leader recorded with another start time (a reused pid) is not touched; garbage is removed
-    const other = Bun.spawn(["setsid", "sleep", `77.${TAG}`], { stdio: ["ignore", "ignore", "ignore"] });
+    const other = Bun.spawn(["sleep", `77.${TAG}`], { detached: true, stdio: ["ignore", "ignore", "ignore"] }); // (its own session and group)
     extra.push(other);
     await poll("the other process", () => pidsOf(`sleep 77\\.${TAG}`).length === 1, { ms: 5000 });
     writeFileSync(join(dir, `${"a".repeat(32)}.json`), JSON.stringify({ pid: other.pid, pgid: other.pid, start: "1" }));
@@ -557,8 +559,10 @@ describe("browse and env (§6.7, §6.8)", () => {
     const h = hostOf(b.c.open, BUN, bundle);
     await ensureHelper(h);
     const list = await browseRemote(h, "list", "~");
-    expect([list.path, list.home, list.display, list.dirs.map((d: any) => d.name)]).toEqual([b.home, b.home, "~", ["code"]]);
-    expect((await browseRemote(h, "list", "~", true)).dirs.map((d: any) => d.name).filter((n: string) => n !== ".bun")).toEqual([".cache", ".hidden", "code"]); // (bun may make its own ~/.bun)
+    // (bun may make its own ~/.bun, and on macOS ~/Library for its caches)
+    const own = (n: string) => n !== ".bun" && n !== "Library";
+    expect([list.path, list.home, list.display, list.dirs.map((d: any) => d.name).filter(own)]).toEqual([b.home, b.home, "~", ["code"]]);
+    expect((await browseRemote(h, "list", "~", true)).dirs.map((d: any) => d.name).filter(own)).toEqual([".cache", ".hidden", "code"]);
     expect(await browseRemote(h, "normalize", "~/code/app")).toEqual({ path: join(b.home, "code", "app") });
     expect((await browseRemote(h, "mkdir", "~/code/new/deeper")).path).toBe(join(b.home, "code", "new", "deeper"));
     const e = await rejection(browseRemote(h, "list", "~/missing"));
@@ -657,7 +661,7 @@ describe("over a master and its channels (the fake ssh)", () => {
     mine.push(m);
     await poll("the master", () => existsSync(`${ctl}.fake`), { ms: 10_000 });
     const open: HelperOpen = async (req) => {
-      const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false",
+      const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", "BatchMode=yes", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/usr/bin/false",
         "-o", "RequestTTY=no", "-o", "EscapeChar=none", "-o", "LogLevel=ERROR", "-T", "--", "piayn", req.command], { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "pipe", stdout: "pipe", stderr: "pipe" });
       extra.push(p);
       mine.push(p);

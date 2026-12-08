@@ -230,7 +230,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
       await runMcp((v as any).value, m.io, HOST, w.home);
       expect([root, m.json(SSH_FRAME.ready)[0]?.error?.code]).toEqual([root, code]);
     }
-    expect(checkMcpSpawn({ op: "spawn", argv: ["/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: newNonce(), serverId: TAG, root: "rel" })).toEqual({ ok: false, message: "invalid root" });
+    expect(checkMcpSpawn({ op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: newNonce(), serverId: TAG, root: "rel" })).toEqual({ ok: false, message: "invalid root" });
   });
 });
 

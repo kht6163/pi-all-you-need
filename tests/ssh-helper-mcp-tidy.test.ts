@@ -181,7 +181,7 @@ describe("tidy", () => {
   });
 
   test("a spawn names its server (the pidfile records it): a neutral folder of another id, or a bad id, refused", () => {
-    const base = { argv: ["/bin/true"], env: {}, nonce: N1, serverId: SRV };
+    const base = { argv: ["/usr/bin/true"], env: {}, nonce: N1, serverId: SRV };
     expect(mcpSpawnParams({ ...base, cwd: { kind: "neutral", id: A }, id: A }).id).toBe(A);
     expect(mcpSpawnParams({ ...base, cwd: { kind: "project", root: "/p" }, id: B }).id).toBe(B);
     expect(() => mcpSpawnParams({ ...base, cwd: { kind: "neutral", id: A }, id: B })).toThrow("invalid id");

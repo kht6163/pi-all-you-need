@@ -519,7 +519,7 @@ describe("Windows: the probes, the platform, the bash tool's shell, -EncodedComm
         { cwd: tmp, env: sshCallEnv(f.clientHome), stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       procs.push(m);
       for (let i = 0; i < 500 && !existsSync(`${ctl}.fake`); i++) await Bun.sleep(10);
-      const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/bin/false", "-T", "--", "piayn", FAMILY_PROBE],
+      const p = Bun.spawn([f.bin, "-F", "/dev/null", "-o", `ControlPath=${ctl}`, "-o", "ControlMaster=no", "-o", "ProxyCommand=/usr/bin/false", "-T", "--", "piayn", FAMILY_PROBE],
         { cwd: tmp, env: sshCallEnv(f.clientHome), stdout: "pipe", stderr: "pipe" });
       const out = await new Response(p.stdout as ReadableStream).text();
       expect([shell, parseFamily(out)]).toEqual([shell, want]);

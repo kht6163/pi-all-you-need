@@ -7,7 +7,7 @@
 // `$LINENO`, quotes and `$(...)` expanded once, the variable not left to the script's children, a missing variable refused.
 // Run: bun run t tests/ssh-gitbash.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { BASH_COMMAND_ENV, runParams, WINDOWS_BASH_RUNNER, windowsBashParams, windowsShellArgv } from "../src/ssh/helper-client.ts";
 import { hostAdapter } from "../src/ssh/remote-os.ts";
@@ -25,6 +25,14 @@ const WIN = { platform: { os: "windows" }, shellPath: BASH };
 const LONG = `${Array.from({ length: 700 }, (_, k) => `x${k}=${"a".repeat(20)}`).join("\n")}\necho tail-ran`;
 /** newline-separated words without spaces (split by Cygwin when unquoted) */
 const WORDS = "true\ntrue\necho words-ran";
+/**
+ * (Stage 10.6f) A bash of at least 4 in Git bash's place (Git for Windows' is 5): /bin/bash, else one on PATH or
+ * Homebrew's — macOS' /bin/bash is 3.2 (its $LINENO in an eval and a trailing backslash differ). None: the test that
+ * runs scripts as Git bash would is skipped, saying so.
+ */
+const BASH4 = ["/bin/bash", Bun.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash"]
+  .find((b): b is string => !!b && existsSync(b) && Bun.spawnSync([b, "-c", "[ \"${BASH_VERSINFO[0]}\" -ge 4 ]"]).exitCode === 0);
+if (!BASH4) console.warn(`tests/ssh-gitbash.test.ts: the scripts run as Git bash would skipped on ${process.platform} (no bash 4 or later here: Git bash is 5, /bin/bash 3.2 differs)`);
 const params = (argv: string[], env?: Record<string, string>) => runParams("C:\\p", argv, { ...(env ? { env } : {}) }, { serverId: "srv", env: { Path: "C:\\Windows" } });
 
 describe("windowsBashParams: what a Windows host's helper gets for a Git bash -c script", () => {
@@ -77,13 +85,13 @@ describe("the runner in the helper's run mode (this machine's bash in Git bash's
     const p = windowsBashParams(runParams(root, argv, { cwd: root, ...(user ? { userCommand: true } : {}) }, { serverId: "srv-gitbash", env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" } }), { platform: { os: "windows" }, shellPath: "/bin/bash.exe" });
     const v = checkRunParams(p);
     if (!v.ok) throw new Error(v.message);
-    v.value.argv[0] = "/bin/bash";
+    v.value.argv[0] = BASH4!;
     const { io, out } = runIo();
     await runCommand(v.value, io, HOST, tmp);
     return { ...out, code: out.exit?.code };
   };
 
-  test("a long script and newline words run whole; the exit status, $0 / $@, $LINENO and stderr as bash -c has them", async () => {
+  test.skipIf(!BASH4)("a long script and newline words run whole; the exit status, $0 / $@, $LINENO and stderr as bash -c has them", async () => {
     const r = await Promise.all([
       run(["/bin/bash.exe", "-c", `exec 2>&1\n${LONG}`]),
       run(["/bin/bash.exe", "-c", WORDS]),
