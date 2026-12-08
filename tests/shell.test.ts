@@ -335,15 +335,12 @@ describe("!cmd over HTTP (a local project, on this computer)", () => {
     expect(done.items.some((i: any) => i.type === "user" && i.text === "hello while it runs")).toBe(false);
   }, 40000);
 
-  /** Processes whose command line holds `marker` (the project's shell script, bash and the command itself). */
-  const procs = (marker: string) => {
-    let n = 0;
-    for (const d of readdirSync("/proc")) {
-      if (!/^\d+$/.test(d)) continue;
-      try { if (readFileSync(`/proc/${d}/cmdline`, "utf8").replaceAll("\0", " ").includes(marker)) n++; } catch {}
-    }
-    return n;
-  };
+  /**
+   * Processes whose command line holds `marker` (the project's shell script, bash and the command itself): one ps
+   * (Stage 10.6d: Linux and macOS; a zombie, state Z, is not counted). Not this ps itself (its own line names it).
+   */
+  const procs = (marker: string) => Bun.spawnSync(["ps", "-A", "-ww", "-o", "stat=,args="], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n")
+    .map((l) => /^\s*(\S+)\s+(.*)$/.exec(l)).filter((m) => m && !m[1]!.startsWith("Z") && m[2]!.includes(marker)).length;
   test("deleting a session kills its running command before its folder goes", async () => {
     const id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     const marker = `sleep 29.${process.pid % 1000}`;

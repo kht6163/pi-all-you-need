@@ -163,7 +163,8 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
   test("no descriptor or helper leaks over many reader open/close cycles, incl. error and timeout paths", async () => {
     writeFileSync(join(ws, "leak.txt"), "x".repeat(1000));
     Bun.spawnSync(["mkfifo", join(ws, "leak.fifo")]);
-    const hostFds = () => require("node:fs").readdirSync("/proc/self/fd").length;
+    // (Stage 10.6d) /dev/fd: this process' descriptors on Linux and macOS (the helper's __fds reads the same)
+    const hostFds = () => require("node:fs").readdirSync("/dev/fd").length;
     const pool = hostHelperPool(helperJs, { timeoutMs: 5000, max: 1, maxIdle: 1 });
     const base = (await pool.call("__fds", [])).value;
     const pid0 = pool.helperPids[0];

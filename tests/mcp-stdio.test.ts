@@ -42,8 +42,8 @@ afterAll(async () => {
   await Promise.all(managers.map((m) => m.close().catch(() => {})));
   for (const p of strays) { try { process.kill(p, "SIGKILL"); } catch {} }
 });
-/** A process' command line and environment as ps prints them (Linux procps `e`). */
-const psEnv = (pid: number) => Bun.spawnSync(["/bin/ps", "-ww", "-o", "args=", "e", "-p", String(pid)]).stdout.toString();
+/** A process' command line and environment as ps prints them (Linux procps `e`, macOS -E: Stage 10.6d). */
+const psEnv = (pid: number) => Bun.spawnSync(["/bin/ps", ...(process.platform === "darwin" ? ["-E", "-ww", "-o", "command="] : ["-ww", "-o", "args=", "e"]), "-p", String(pid)]).stdout.toString();
 /** Alive: ps knows it and it is not a zombie (Stage 10.5f: ps, not /proc). */
 const alive = (pid: number) => { const st = Bun.spawnSync(["/bin/ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim(); return st !== "" && !st.startsWith("Z"); };
 const code = async (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof McpRefused ? e.code : `throw ${String(e?.message ?? e)}`));
@@ -303,7 +303,9 @@ describe("pure parts", () => {
   });
 
   test("processes: a group kill goes by the spawn's handle (reaped and its group empty: nothing sent); the nonce sweep kills only its nonce; the boot reap sweeps every record", async () => {
-    const sleeper = (nonce: string) => { const p = Bun.spawn(["/usr/bin/sleep", "600"], { env: { PIAYN_MCP_RUN: nonce }, detached: true, stdio: ["ignore", "ignore", "ignore"] }); strays.push(p.pid); return p; };
+    // (Stage 10.6d) bun waiting, not /usr/bin/sleep (macOS has /bin/sleep only, and ps -E hides its environment: a
+    // hardened system program's)
+    const sleeper = (nonce: string) => { const p = Bun.spawn([process.execPath, "--no-env-file", "-e", "setTimeout(() => {}, 600_000)"], { env: { PIAYN_MCP_RUN: nonce }, detached: true, stdio: ["ignore", "ignore", "ignore"] }); strays.push(p.pid); return p; };
     const a = sleeper(newNonce());
     expect(killGroup(a.pid, "x", "SIGKILL", a)).toBe(true);
     await a.exited;

@@ -11,7 +11,7 @@
 // 10.5h, D521: ARCHIFY_CHROME "" always): a finalize delivers with every gate but the browser's, its status
 // "skipped", the item done (geometry only: not a repair request).
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { archifyCall, finalizeOutput } from "../src/archify-tool.ts";
 import { maskClip, registerSecret } from "../src/mask.ts";
@@ -131,7 +131,15 @@ describe("the archify tool over HTTP", () => {
     const cache = join(tmp, "home-2", "data", "cache", "bun-transpiler");
     expect([(statSync(cache).mode & 0o777).toString(8), readdirSync(cache).length > 0, existsSync(join(tmp, "home-2", "homes", `archify-${csid}`, ".bun"))]).toEqual(["700", true, false]);
     const folder = join(tmp, "home-2", "data", "archify", csid);
-    const inFolder = () => readdirSync("/proc").filter((p) => /^\d+$/.test(p)).filter((p) => { try { return readlinkSync(`/proc/${p}/cwd`).startsWith(folder); } catch { return false; } });
+    // (Stage 10.6d) this account's processes' working folders from lsof (Linux and macOS: no /proc there), a realpath
+    const real = realpathSync(folder);
+    const inFolder = () => {
+      const out = Bun.spawnSync(["lsof", "-a", "-u", String(process.getuid!()), "-d", "cwd", "-F", "pn"], { stdout: "pipe", stderr: "ignore" }).stdout.toString();
+      const found: number[] = [];
+      let pid = 0;
+      for (const l of out.split("\n")) if (l.startsWith("p")) pid = Number(l.slice(1)); else if (l.startsWith("n") && (l.slice(1) === real || l.slice(1).startsWith(`${real}/`))) found.push(pid);
+      return found;
+    };
     expect(inFolder()).toEqual([]);
   }, 130000);
 

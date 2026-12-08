@@ -6,11 +6,12 @@
 // with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/changes.test.ts
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseNumstat, parseStatus, piEdits, withoutData } from "../src/changes.ts";
 import { keepPath } from "../src/files.ts";
 import { anyPartKey, projectKeyOs, topIsKey } from "../src/platform/path-key.ts";
+import { argsOf } from "../src/platform/proc.ts";
 import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -339,13 +340,18 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect((await post(`/api/sessions/${b}/changes/revert`, { path: "new.txt" })).j.kind).toBe("deleted");
   }, 60000);
 
-  /** The git processes running `status` in `dir` (their cwd, a realpath), read from /proc. */
-  const gitStatusIn = (dir: string) => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => {
-    try {
-      const argv = readFileSync(`/proc/${n}/cmdline`, "utf8").split("\0");
-      return readlinkSync(`/proc/${n}/cwd`) === dir && argv[0] === "git" && argv.includes("status");
-    } catch { return false; }
-  });
+  /**
+   * The git processes running `status` in `dir` (their cwd, a realpath): this account's git processes' working folders
+   * from lsof, their command lines from ps (Stage 10.6d: Linux and macOS, no /proc there).
+   */
+  const gitStatusIn = (dir: string) => {
+    const real = realpathSync(dir);
+    const out = Bun.spawnSync(["lsof", "-a", "-u", String(process.getuid!()), "-c", "git", "-d", "cwd", "-F", "pn"], { stdout: "pipe", stderr: "ignore" }).stdout.toString();
+    const pids: number[] = [];
+    let pid = 0;
+    for (const l of out.split("\n")) if (l.startsWith("p")) pid = Number(l.slice(1)); else if (l === `n${real}`) pids.push(pid);
+    return pids.filter((p) => { const argv = (argsOf(p) ?? "").split(" "); return argv[0] === "git" && argv.includes("status"); });
+  };
   test.skipIf(!hasGit)("(Stage 6.6v, D360) a look whose git the removal of its project (its sessions with it) ended answers as a request after it: 404 no such session, not 500 git_failed (Changes and the Files marks)", async () => {
     const G = join(tmp, "deadgit");
     mkdirSync(G, { recursive: true });

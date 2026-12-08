@@ -19,6 +19,8 @@ const tmp = tmpHome("piayn-syncps-");
 const reapAsync: any = await import("../src/reap-async.ts").catch(() => ({}));
 const h = await testHostRunner(join(tmp, "runner"));
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** (Stage 10.6d) A zombie (killed, not reaped yet): ps' state Z, on Linux and macOS. Bun.spawnSync: not psRun, which syncPs counts. */
+const zombie = (pid: number) => Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim().startsWith("Z");
 const strays: number[] = [];
 afterAll(() => { for (const p of strays) try { process.kill(p, "SIGKILL"); } catch {} });
 
@@ -88,7 +90,7 @@ describe("the runners' reaps and kills ask no synchronous ps on the loop", () =>
     expect(alive(child)).toBe(true);
     const { calls } = await syncPs(() => runners.release(project.id));
     expect(calls).toBe(0);
-    await poll("the background child killed", () => !alive(child) || /^\S+ Z/.test(readFileSync(`/proc/${child}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")), { ms: 3000 });
+    await poll("the background child killed", () => !alive(child) || zombie(child), { ms: 3000 });
     await pending;
     runners.get(project);
     const again = await syncPs(() => runners.stop());
@@ -119,7 +121,7 @@ describe("the runners' reaps and kills ask no synchronous ps on the loop", () =>
     const child = Number((await new Response(p.stdout).text()).trim());
     strays.push(child);
     await p.exited;
-    const gone = () => !alive(child) || /^\S+ Z/.test(readFileSync(`/proc/${child}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x "));
+    const gone = () => !alive(child) || zombie(child);
     const { calls } = await syncPs(async () => { killGroup(p as any); await poll("the group's member killed", gone, { ms: 3000 }); });
     expect(calls).toBe(0);
   });

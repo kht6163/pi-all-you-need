@@ -37,10 +37,20 @@ afterAll(() => { for (const [k, v] of Object.entries(savedSession)) if (v === un
 
 /** The developer's HOME as the account has it (the passwd entry: not $HOME, which a test could have changed). */
 const REAL_HOME = userInfo().homedir;
-/** A process's environment (/proc/<pid>/environ). */
-const environOf = (pid: number) => Object.fromEntries(readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
-/** Whether a process is there and not a zombie. */
-const alive = (pid: number) => { try { return !/^\S+ Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8").replace(/^\d+ \(.*\) /, "x ")); } catch { return false; } };
+/**
+ * A process's environment, as it was started with it (Stage 10.6d: ps' environment output, Linux procps `e`, macOS -E —
+ * no /proc there): its words NAME=value after the arguments (the values here have no blanks). Throws when ps shows none
+ * (no PATH=: a hidden environment).
+ */
+const environOf = (pid: number) => {
+  const args = process.platform === "darwin" ? ["-E", "-ww", "-o", "command=", "-p", String(pid)] : ["-ww", "-o", "args=", "e", "-p", String(pid)];
+  const out = Bun.spawnSync(["ps", ...args], { stdout: "pipe", stderr: "ignore" }).stdout.toString();
+  const env = Object.fromEntries(out.split(/\s+/).map((w) => /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(w)).filter((m) => m).map((m) => [m![1]!, m![2]!]));
+  if (!("PATH" in env)) throw new Error(`ps shows no environment of ${pid}: ${out.slice(0, 200)}`);
+  return env;
+};
+/** Whether a process is there and not a zombie (ps' state Z). */
+const alive = (pid: number) => { const st = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim(); return st !== "" && !st.startsWith("Z"); };
 
 /** A stub server with the helper's defaults only and a session in its test project. */
 async function stubServer(home: string) {
