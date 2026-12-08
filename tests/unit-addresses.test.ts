@@ -43,6 +43,22 @@ describe("addressClass (remote MCP)", () => {
     // (the own IPv6 ones: ::1 stays loopback, the others are never loopback there)
     for (const a of refreshOwnAddresses().filter((x) => x.includes(":"))) expect([a, rangeClass(a) === "loopback"]).toEqual([a, a === "::1"]);
   });
+  // (Stage 10.6g, D523) macOS gives lo0 fe80::1%lo0: the own set (zones dropped) held fe80::1, so any interface's fe80::1
+  // (a LAN router's, often) was "loopback" and a remote MCP server saved as loopback could be one on the LAN. A
+  // link-local address is never this box's own; the egress rules deny it by range as before.
+  test("(Stage 10.6g, D523) link-local addresses are never this box's own (a Mac's lo0 fe80::1): never, still denied; its other addresses stay loopback", () => {
+    const at = (address: string, family: "IPv4" | "IPv6", scopeid?: number) => ({ address, family, netmask: "", mac: "00:00:00:00:00:00", internal: false, cidr: null, ...(scopeid !== undefined ? { scopeid } : {}) });
+    const mac = { lo0: [at("127.0.0.1", "IPv4"), at("::1", "IPv6", 0), at("fe80::1", "IPv6", 1)], en0: [at("fe80::1c2b:3cff:fe4d:5e6f", "IPv6", 4), at("169.254.10.20", "IPv4"), at("192.168.77.20", "IPv4"), at("2606:4700::77", "IPv6", 0)] };
+    try {
+      expect(refreshOwnAddresses(mac as any).sort()).toEqual(["127.0.0.1", "192.168.77.20", "2606:4700::77", "::1"]);
+      for (const ip of ["fe80::1", "FE80::1", "fe80::1%lo0", "fe80::1%en0", "fe80::1c2b:3cff:fe4d:5e6f", "169.254.10.20"]) {
+        expect([ip, isOwnAddress(ip), addressClass(ip), isDeniedAddress(ip)]).toEqual([ip, false, "never", true]);
+      }
+      for (const ip of ["192.168.77.20", "2606:4700::77"]) expect([ip, isOwnAddress(ip), addressClass(ip), isDeniedAddress(ip)]).toEqual([ip, true, "loopback", true]);
+      expect(rangeClass("192.168.77.20")).toBe("private");
+    } finally { refreshOwnAddresses(); }
+    expect(isOwnAddress("192.168.77.20")).toBe(refreshOwnAddresses().includes("192.168.77.20"));
+  });
   test("resolveChecked: the default check is unchanged; an allow predicate replaces it", async () => {
     const lk = (addrs: string[]) => async () => addrs.map((a) => ({ address: a, family: a.includes(":") ? 6 : 4 }));
     expect(await resolveChecked("x.test", lk(["127.0.0.1"]) as any)).toEqual({ ok: false, reason: "denied address 127.0.0.1" });

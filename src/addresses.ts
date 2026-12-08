@@ -42,11 +42,29 @@ export function v6Words(ip: string): number[] | undefined {
 }
 const v4FromWords = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
 
+/**
+ * (Stage 10.6g, D523) A link-local address (fe80::/10, 169.254/16): it names a machine on one link only, so the same
+ * address on another interface is another machine (macOS gives lo0 fe80::1%lo0; a LAN router is often fe80::1 too).
+ * Never one of this box's own: the zone is not part of the own set's key, and with it there fe80::1 was "loopback".
+ */
+function isLinkLocal(ip: string): boolean {
+  const fam = net.isIP(ip);
+  if (fam === 4) return ip.startsWith("169.254.");
+  const w = fam === 6 ? v6Words(ip) : undefined;
+  return !!w && (w[0] & 0xffc0) === 0xfe80;
+}
+
 let ownAddresses = new Set<string>();
-/** This box's own interface addresses (public and private), detected locally at startup. */
-export function refreshOwnAddresses(): string[] {
+/**
+ * This box's own interface addresses (public and private, link-local ones left out: isLinkLocal), detected locally at
+ * startup. `ifaces`: os.networkInterfaces()'s answer (tests give another machine's).
+ */
+export function refreshOwnAddresses(ifaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): string[] {
   const out = new Set<string>();
-  for (const list of Object.values(networkInterfaces())) for (const a of list ?? []) out.add(a.address.split("%")[0].toLowerCase());
+  for (const list of Object.values(ifaces)) for (const a of list ?? []) {
+    const ip = a.address.split("%")[0].toLowerCase();
+    if (!isLinkLocal(ip)) out.add(ip);
+  }
   ownAddresses = out;
   return [...out];
 }
@@ -93,7 +111,7 @@ export type AddressClass = "public" | "loopback" | "tailnet" | "private" | "neve
 /**
  * The class of an address for remote MCP servers (Stage 3.7e, docs/mcp-design.md §4.2). Public is exactly what
  * isDeniedAddress allows (`addressClass(ip) === "public"` <=> `!isDeniedAddress(ip)`, tests/unit-addresses.test.ts); the
- * denied rest is loopback (127/8, ::1 and this box's own addresses, its tailnet IP too), tailnet (100.64/10,
+ * denied rest is loopback (127/8, ::1 and this box's own addresses but link-local ones, its tailnet IP too), tailnet (100.64/10,
  * fd7a:115c:a1e0::/48), private (10/8, 172.16/12, 192.168/16, the rest of fc00::/7) or never (unspecified, link-local
  * with 169.254.169.254, multicast and reserved, documentation and benchmark ranges, IPv4-mapped and -compatible, NAT64
  * and 6to4 with a non-public IPv4 inside, Teredo, ORCHID, site-local, discard-only, and anything that is not an IP).
