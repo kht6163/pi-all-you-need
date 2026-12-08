@@ -7,8 +7,12 @@ import { NO_AGY } from "./agy.ts";
 import { ACCOUNT_DIR_VARS, ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
 import { poll, tail } from "./poll.ts";
 
-/** A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output. */
-export type Srv = { base: string; port: number; pid: number; stop: () => Promise<void>; log: () => string };
+/**
+ * A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output.
+ * (Stage 10.6ai) `before`: the output of the starts tried before it on the same home (exit 4, startServer) — each ran its
+ * start-up work before its bind failed (the reap of what a dead server left: "startup: reaped N" is in that output).
+ */
+export type Srv = { base: string; port: number; pid: number; stop: () => Promise<void>; log: () => string; before?: readonly string[] };
 
 /**
  * Waits until a server's log has `want` (a part of a line, or a pattern) and returns the log then (Stage 5.4i). The log
@@ -63,8 +67,11 @@ export type ServerOptions = {
   /** Seed TEST_PROJECT in the home before the start (seedTestProject). */
   seedProject?: boolean;
   timeoutMs?: number;
-  /** How a port is picked when `port` is not given (default freePort; tests/helpers.test.ts hands out a busy one). */
-  pickPort?: () => number;
+  /**
+   * How a port is picked when `port` is not given (default freePort; tests/helpers.test.ts hands out a busy one; Stage
+   * 10.6ai: given freePort, tests/lifeline.test.ts learns the first try's port to take it during that try).
+   */
+  pickPort?: (free: () => number) => number;
   /**
    * (Stage 4.8b) Preload tests/helpers/lag-probe.ts: every event-loop stall of 200 ms or more is a `piayn-lag <ms> ms at
    * <time>` line in log() (the browser e2e servers: a failing step says whether its server stalled).
@@ -263,11 +270,12 @@ export function serverEnv(home: string, env: Record<string, string | undefined> 
  */
 export async function startServer(o: ServerOptions): Promise<Srv> {
   const retry = o.port === undefined && !process.env.PIAYN_TEST_PORT;
+  const before: string[] = [];
   for (let attempt = 1; ; attempt++) {
-    const port = o.port ?? (o.pickPort ?? freePort)();
+    const port = o.port ?? (o.pickPort ? o.pickPort(freePort) : freePort());
     const r = await startOnce(o, port);
-    if ("srv" in r) return r.srv;
-    if (r.code === 4 && retry && attempt < ATTEMPTS) continue;
+    if ("srv" in r) return before.length ? { ...r.srv, before } : r.srv;
+    if (r.code === 4 && retry && attempt < ATTEMPTS) { before.push(r.out); continue; }
     throw new Error(`server did not start (exit ${r.code}): ${r.out.slice(-600)} ${r.err.slice(0, 600)}`);
   }
 }
@@ -320,7 +328,7 @@ export type Proc = { p: ReturnType<typeof Bun.spawn>; port: number; base: string
 export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">): Promise<Proc> {
   const retry = o.port === undefined && !process.env.PIAYN_TEST_PORT;
   for (let attempt = 1; ; attempt++) {
-    const port = o.port ?? (o.pickPort ?? freePort)();
+    const port = o.port ?? (o.pickPort ? o.pickPort(freePort) : freePort());
     const e = serverEnv(o.home, o.env);
     const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, o.script ?? join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe", ...(o.cwd ? { cwd: o.cwd } : {}) });

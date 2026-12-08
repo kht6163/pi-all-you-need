@@ -3,7 +3,8 @@
 //  1. a server killed outright: within 1 s nothing of its commands is left — one in its group, one that left it
 //     (coreutils timeout), one that left its session (setsid), a background task (the old code's parent-death signal
 //     ended the leaders only);
-//  2. the server and its lifeline killed together: the next start reaps them ("startup: reaped N");
+//  2. the server and its lifeline killed together: the next start reaps them ("startup: reaped N" — Stage 10.6ai: in every
+//     try of that start, a try whose listen failed after its reap included);
 //  3. a lifeline killed alone: the server says so and starts another, and 1 still holds;
 //  4. a ps that cannot be used: no pidfile (nor .seen) is removed, the reaper says why;
 //  5. who a pidfile names: a process whose start lies outside the pidfile's write is not killed, one inside is; this
@@ -125,8 +126,30 @@ describe("a server and its lifeline killed together (2)", () => {
     // the one that left its session carries the marker only — unless the lifeline's look had put it in a .seen already
     // (a look a second): then the helper's reap took it
     const markerOnly = pidsOf(all[2]!).length === 1;
-    srv = await startServer({ home, args: CODE_OFF });
-    const n = Number(/startup: reaped (\d+) leftover/.exec(await waitLog(srv, /startup: reaped \d+ leftover/))?.[1]);
+    // (Stage 10.6ai) the next start's first try loses its port after its reap: another process takes the port between the
+    // server's own check (src/bind.ts checkPort, before the reap) and its listen, as a parallel run's server picking the
+    // same free port did (Linux CI run 48017966266: "reaped 0" — startServer's exit 4 and a new port; the reap was in the
+    // first try's output). In order, by signals: that try's lifeline names it (data/run/lifeline/pid, after the reap), it
+    // is stopped, the port taken, it goes on and its listen fails.
+    let picks = 0, first = 0, busy: ReturnType<typeof Bun.listen> | undefined;
+    const old = s.srv.pid;
+    const taking = poll("the next start's first try past its reap", () => {
+      let p = 0;
+      try { p = Number(readFileSync(join(realpathSync(home), "data", "run", "lifeline", "pid"), "utf8").trim().split(/\s+/)[1]); } catch {}
+      if (!(first && p > 1 && p !== old && alive(p))) return undefined;
+      process.kill(p, "SIGSTOP");
+      try { busy = Bun.listen({ hostname: "127.0.0.1", port: first, socket: { data() {} } }); } finally { process.kill(p, "SIGCONT"); }
+      return true;
+    }, { ms: 30_000, every: 5 });
+    taking.catch(() => {}); // (awaited below; a start that failed must not leave it unhandled)
+    try {
+      srv = await startServer({ home, args: CODE_OFF, pickPort: (free) => (++picks === 1 ? (first = free()) : free()) });
+      await taking;
+    } finally { busy?.stop(true); }
+    expect([picks, srv.before?.length]).toEqual([2, 1]);
+    // what every try of the start reaped (the one that served, and those whose listen failed after their reap)
+    await waitLog(srv, /startup: reaped \d+ leftover/);
+    const n = [...(srv.before ?? []), srv.log()].reduce((k, l) => k + Number(/startup: reaped (\d+) leftover/.exec(l)?.[1] ?? 0), 0);
     if (markerOnly) expect(n).toBeGreaterThanOrEqual(1);
     let rest: string[] = all;
     await poll("nothing left", () => (rest = left(all)).length === 0, { ms: 3000, last: () => rest });
