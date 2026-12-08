@@ -3,9 +3,11 @@
 // the same POST /ask as the dock); its run then ends unseen and it moves to "Finished" with the unread dot; its title
 // opens it. The screen's filled buttons: the card's Send answer at most (the composer's ↑ is quiet while empty). The
 // step opens the asker again at the end (a session is open after it, as before it). Its second step: the composer row's
-// project and environment (F25, Q10).
+// project and environment (F25, Q10). (Stage 10.6ak, macOS run 48050032720) Both leave the session for the home only
+// once no list refresh is on their way (listsLanded): one landing later opens the newest session again (the question's
+// send started one; on the loaded runner the home never showed, 37.5 s).
 import { expect } from "bun:test";
-import { freshSession, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, listRequests, listsLanded, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "Home: how far should it go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
 const FILLED = `(() => { const probe = document.createElement("i"); probe.style.background = "var(--primary)"; document.body.append(probe); const pc = getComputedStyle(probe).backgroundColor; probe.remove();
@@ -18,8 +20,12 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const asker = await freshSession(ctx);
-      await submit(page, ASK);
-      await page.until(`document.querySelector("#ask-dock .ask-card")`, "the card shows in the session", 15_000);
+      const net = await listRequests(page); // (the module's entry first, README rule 2: the sent question's refresh is the one)
+      try {
+        await submit(page, ASK);
+        await page.until(`document.querySelector("#ask-dock .ask-card")`, "the card shows in the session", 15_000);
+        await listsLanded(page, net);
+      } finally { await net.stop(); }
       const CARD = `document.querySelector('#home .hm-ask[data-for="${asker}"] .ask-card')`;
       try {
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
@@ -47,7 +53,12 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const net = await listRequests(page);
+      let sid = "";
+      try {
+        sid = await freshSession(ctx);
+        await listsLanded(page, net);
+      } finally { await net.stop(); }
       try {
         expect(await page.eval<boolean>(`!document.getElementById("hm-proj") && !document.getElementById("hm-env")`)).toBe(true); // (a session open: none)
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);

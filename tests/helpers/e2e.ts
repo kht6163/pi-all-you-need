@@ -507,6 +507,50 @@ export function loadE2ESteps(dir = E2E_DIR): E2EModule[] {
   return out;
 }
 
+/**
+ * (Stage 10.6ak) The page's list requests on their way (GET /api/sessions, /api/projects: what web/core/page/sessions.ts
+ * refreshSessions waits on before it opens the newest session when none is open), seen by DevTools Network: the current
+ * document's (its loader), by request id, until they finish or fail. Start it before what sends them (freshSession's
+ * reload included); stop() turns Network off.
+ */
+export type ListRequests = { pending: () => string[]; stop: () => Promise<void> };
+export async function listRequests(page: Page): Promise<ListRequests> {
+  const on = new Map<string, { loader: string; path: string }>();
+  let doc = "";
+  const offs = [
+    page.on("Network.requestWillBeSent", (p: any) => {
+      if (p.type === "Document") doc = p.loaderId;
+      const u = new URL(p.request.url);
+      if (p.request.method === "GET" && (u.pathname === "/api/sessions" || u.pathname === "/api/projects")) on.set(p.requestId, { loader: p.loaderId, path: u.pathname + u.search });
+    }),
+    page.on("Network.loadingFinished", (p: any) => { on.delete(p.requestId); }),
+    page.on("Network.loadingFailed", (p: any) => { on.delete(p.requestId); }),
+  ];
+  await page.send("Network.enable", {});
+  let stopped = false;
+  return {
+    pending: () => [...on.values()].filter((r) => !doc || r.loader === doc).map((r) => r.path),
+    async stop() { if (stopped) return; stopped = true; for (const off of offs) off(); await page.send("Network.disable", {}).catch(() => {}); },
+  };
+}
+/**
+ * (Stage 10.6ak) Until no list request is on its way and the page took the newest list's answer, two frames on: a step
+ * that leaves the open session for the home (the empty view) does it after this, or a refresh landing later opens the
+ * newest session again (the home and touch-targets on the macOS runner: the question's send started one).
+ */
+export async function listsLanded(page: Page, net: ListRequests): Promise<void> {
+  const end = Date.now() + 15_000 * E2E_SLOW;
+  for (;;) {
+    if (!net.pending().length) {
+      await page.until(`__piayn.listOrder.taken === __piayn.listOrder.asked`, "the list's newest answer taken");
+      await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60))))`);
+      if (!net.pending().length) return;
+    }
+    if (Date.now() > end) throw new Error(`timed out waiting for the list requests on their way: ${JSON.stringify(net.pending())}`);
+    await Bun.sleep(20);
+  }
+}
+
 /** Every module's serverEnv merged (loadE2ESteps already refused a conflict). */
 export function e2eServerEnv(mods: E2EModule[]): Record<string, string> {
   return Object.assign({}, ...mods.map((m) => m.serverEnv));

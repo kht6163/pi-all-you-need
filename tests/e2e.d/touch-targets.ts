@@ -13,9 +13,14 @@
 // does; the stub's team tool starts a member), so its fold button (.st-toggle) is checked whatever ran before in the
 // file (it was seen only after teams and sidebar-tree had left one); the drawer is checked in the Projects view too
 // (the headers' fold, + and ⋯ buttons), then back on Recent.
+// Stage 10.6ak (macOS run 48025276578): the home is the empty view, which lasts only until a list refresh on its way
+// lands — refreshSessions then opens the newest session (web/core/page/sessions.ts). The question's send starts one; on
+// a loaded runner it landed after the step had left the session, the asker opened again, and the home never showed
+// (37.5 s). The step now holds that refresh until the card shows (a fixed order), lets it go and leaves the session only
+// once no list request is on its way (DevTools Network) and the page took the newest answer.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
-import type { Page } from "../helpers/browser.ts";
+import { E2E_SLOW, freshSession, listRequests, listsLanded, postFromPage, setValue, submit, viewport, type E2EStep, type ListRequests } from "../helpers/e2e.ts";
+import { holdRequests, type Hold, type Page } from "../helpers/browser.ts";
 
 /** Every shown target inside `root` (and the screen) smaller than `min` either way: "<label> <w>x<h>". */
 const small = (root: string, min = 44) => `(() => {
@@ -44,6 +49,21 @@ const sizes = `(() => { const c = document.getElementById("st-close").getBoundin
   const segs = [...document.querySelectorAll(".st-pane:not([hidden]) .st-seg .seg-btn")].filter((b) => b.getClientRects().length > 0).map((b) => Math.round(b.getBoundingClientRect().height));
   return { close: [Math.round(c.width), Math.round(c.height)], segs }; })()`;
 const coarse = `matchMedia("(pointer: coarse)").matches`;
+/**
+ * (Stage 10.6ak) What the home showed when its card for `asker` did not come (macOS run 48025276578: 37.5 s with no
+ * card, the server not stalled): the view and the open session, Needs you's and Running's rows, the list rows' marks
+ * (`asker`'s and every asking one), the two streams, and the server's own answer (its row, its waiting cards).
+ */
+const homeState = (asker: string) => `(async () => {
+  const id = ${JSON.stringify(asker)}, row = __piayn.knownSessions().find((r) => r.id === id);
+  const mark = (r) => r && { busy: !!r.busy, asking: !!r.asking, failed: typeof r.failed === "string", stalled: !!r.stalled, updatedAt: r.updatedAt, archived: !!r.archived };
+  const kids = (sel) => [...document.querySelectorAll(sel)].map((n) => n.className.split(" ")[0] + ":" + (n.dataset.for || n.dataset.id || ""));
+  const srv = await fetch("/api/sessions?all=1").then((r) => r.json()).then((a) => mark(a.sessions.find((r) => r.id === id)), (e) => String(e));
+  const asks = await fetch("/api/sessions/" + id + "/ask").then((r) => r.json()).then((a) => a.asks.length, (e) => String(e));
+  return JSON.stringify({ view: document.documentElement.dataset.view, current: __piayn.current, hash: location.hash, home: !!document.getElementById("home"),
+    needs: kids("#hm-needs > *"), running: kids("#hm-running .hm-row"), row: mark(row), asking: __piayn.knownSessions().filter((r) => r.asking).map((r) => r.id),
+    streams: [__piayn.events && __piayn.events.readyState, __piayn.listEvents && __piayn.listEvents.readyState], server: { row: srv, asks } });
+})()`;
 
 export default [
   {
@@ -65,7 +85,7 @@ export default [
       await page.until(`__piayn.busy && !__piayn.sending`, "at work");
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "later", whenBusy: "followUp", requestId: `e2e-${sid}-tt` })).toBe(202);
       await page.until(`document.querySelectorAll("#queue-chips .q-chip").length === 1`, "the queued chip");
-      let asker = "";
+      let asker = "", hold: Hold | undefined, net: ListRequests | undefined;
       const found: Record<string, string[]> = {};
       try {
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
@@ -94,16 +114,28 @@ export default [
         // the home with a question waiting
         expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
         await page.until(`!__piayn.busy`, "stopped");
+        // (Stage 10.6ak) the empty view lasts only until a list refresh on its way lands (it opens the newest session):
+        // the one the sent question started is held until the card shows, and the page is left only once it landed
+        net = await listRequests(page);
         asker = await freshSession(ctx);
+        hold = await holdRequests(page, "*/api/sessions");
         await submit(page, ASK);
         await page.until(`document.querySelector("#ask-dock .ask-card")`, "the question", 15_000);
+        await hold.paused(1, 15_000 * E2E_SLOW);
+        found.held = [String(net.pending().includes("/api/sessions"))]; // (seen on its way while held)
+        await hold.release();
+        await listsLanded(page, net);
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
-        await page.until(`document.documentElement.dataset.view === "empty" && !!document.querySelector('#home .hm-ask[data-for="${asker}"] .ask-card')`, "the home with its card", 15_000);
+        await page.until(`document.documentElement.dataset.view === "empty" && !!document.querySelector('#home .hm-ask[data-for="${asker}"] .ask-card')`, "the home with its card", 15_000).catch(async (e: any) => {
+          throw new Error(`${e?.message ?? e}; the home: ${await page.eval<string>(homeState(asker)).catch((x: any) => `(no answer: ${x?.message ?? x})`)}`);
+        });
         await settle(page);
         found.p2 = await page.eval<string[]>(small(`document.getElementById("app")`));
         // (mock p2) the home's cards 16 px from the screen's edges, as the log's column
         found.edges = await page.eval<string[]>(`(() => { const r = document.querySelector('#home .hm-ask[data-for="${asker}"] .ask-card').getBoundingClientRect(); return [String(Math.round(r.left)), String(Math.round(innerWidth - r.right))]; })()`);
       } finally {
+        await hold?.release().catch(() => {});
+        await net?.stop();
         await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`);
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
@@ -120,7 +152,7 @@ export default [
         }
         await page.eval(`(() => { ${setValue("#text", "")} })()`);
       }
-      expect(found).toEqual({ "p1@0": [], "p1@1000000": [], drawer: [], toggle: ["true"], projects: [], p2: [], edges: ["16", "16"] });
+      expect(found).toEqual({ "p1@0": [], "p1@1000000": [], drawer: [], toggle: ["true"], projects: [], held: ["true"], p2: [], edges: ["16", "16"] });
       expect(page.errors).toEqual([]);
     },
   },
