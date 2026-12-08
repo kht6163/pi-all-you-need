@@ -21,6 +21,13 @@
 // PIAYN_TEST_SERIAL=0 leaves the serial step out; PIAYN_TEST_PART=e2e runs the browser e2e step alone (no serial),
 // PIAYN_TEST_PART=main every step but it (both: the e2e apart, as PIAYN_TEST_E2E_APART=1). The jobs together run each
 // file once: the e2e part, the main part's shards 1..n, the serial step in one of them.
+// (Stage 10.6bc) For CI too: PIAYN_TEST_TIMINGS=<file> is the parallel steps' --timings instead of tests/timings.json
+// (CI's own per system, tests/timings-ci-linux.json and -mac.json: what --shard balances by is the runner's times, not a
+// developer's 8 jobs'); PIAYN_TEST_UPDATE_TIMINGS=1 has each parallel step write the times it measured (bun's
+// --update-timings; a shard's files only) to <its report>.timings.json beside its report, which scripts/ci-timings.ts
+// gathers from a run's artifacts into those files; PIAYN_TEST_KEEP_GOING=1 runs every step even after one failed (a
+// flaky shard no longer hides the e2e and serial steps' results) and names the failed ones at the end, the exit code
+// the first failure's. Without them a run is as before: the first failed step ends it.
 // The bun is the one that runs this script: `bun run` runs it with its own binary (${npm_execpath:-bun}), not the first
 // one on PATH.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -51,6 +58,12 @@ export function shardsOf(value: string | undefined): string[] {
 
 /** A run's junit reports (in REPORTS): last.xml, last-e2e.xml, last-serial.xml, a further shard's last-<k>of<n>.xml. */
 export const isReport = (name: string) => /^last(-[\w-]+)?\.xml$/.test(name);
+/** (Stage 10.6bc) A parallel step's measured times with PIAYN_TEST_UPDATE_TIMINGS=1: its report's name, .timings.json for .xml. */
+export const isTimings = (name: string) => /^last(-[\w-]+)?\.timings\.json$/.test(name);
+/** The --timings file of the parallel steps: PIAYN_TEST_TIMINGS when set, else tests/timings.json. */
+export const timingsOf = (env: Record<string, string | undefined>) => env.PIAYN_TEST_TIMINGS || "tests/timings.json";
+/** A step's name in what a run says: its report's (last, last-2of3, last-e2e, last-serial). */
+export const stepName = (s: Step) => (s.argv.find((a) => a.startsWith("--reporter-outfile="))?.split("/").pop() ?? "?").replace(/\.xml$/, "");
 
 /**
  * The steps of a run: the bun to run, the caller's environment, the run's TMPDIR and the reports' folder. Two by default
@@ -65,8 +78,13 @@ export function steps(bun: string, env: Record<string, string | undefined>, tmp:
   const own = env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : [];
   const ignore = [...own, ...(apart ? [`--path-ignore-patterns=${E2E_APART.glob}`] : [])];
   const shards = shardsOf(env.PIAYN_TEST_SHARD);
+  // (Stage 10.6bc) with PIAYN_TEST_UPDATE_TIMINGS=1 the first --timings is the step's own new file (bun writes the first
+  // one; missing, it reads as empty) and the second the times it balances by (bun merges them)
+  const timings = (report: string) => env.PIAYN_TEST_UPDATE_TIMINGS === "1"
+    ? [`--timings=${join(reports, report.replace(/\.xml$/, ".timings.json"))}`, `--timings=${timingsOf(env)}`, "--update-timings"]
+    : [`--timings=${timingsOf(env)}`];
   const par = (more: string[], report: string): Step => ({
-    argv: [bun, "test", `--parallel=${jobs}`, "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", ...more,
+    argv: [bun, "test", `--parallel=${jobs}`, ...timings(report), "--path-ignore-patterns=**/*.serial.test.ts", ...more,
       "--reporter=junit", `--reporter-outfile=${join(reports, report)}`],
     env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, PIAYN_TEST_PORT: "", TMPDIR: tmp },
   });
@@ -109,9 +127,33 @@ export async function leftAtEnd(dir: string, waitMs = 5000, againMs = 1000): Pro
   return listing(dir);
 }
 
+/**
+ * Runs the steps one after the other in `cwd`: the first failure's exit code (0 when all passed) and the failed steps
+ * (stepName, exit). The first failure ends the run unless `keepGoing` (PIAYN_TEST_KEEP_GOING=1, Stage 10.6bc).
+ */
+export async function runSteps(list: Step[], cwd: string, keepGoing: boolean, started: (c: ReturnType<typeof Bun.spawn>) => void = () => {}, stdio: "inherit" | "ignore" = "inherit"): Promise<{ code: number; failed: string[] }> {
+  let code = 0;
+  const failed: string[] = [];
+  for (const s of list) {
+    const child = Bun.spawn(s.argv, { cwd, env: s.env, stdio: ["inherit", stdio, stdio] });
+    started(child);
+    const c = await child.exited;
+    if (c === 0) continue;
+    if (code === 0) code = c;
+    failed.push(`${stepName(s)} (exit ${c})`);
+    if (!keepGoing) break;
+  }
+  return { code, failed };
+}
+
 if (import.meta.main) {
   mkdirSync(REPORTS, { recursive: true });
-  for (const f of readdirSync(REPORTS)) if (isReport(f)) rmSync(join(REPORTS, f), { force: true }); // (never a former run's)
+  for (const f of readdirSync(REPORTS)) if (isReport(f) || isTimings(f)) rmSync(join(REPORTS, f), { force: true }); // (never a former run's)
+  if (process.env.PIAYN_TEST_TIMINGS && !existsSync(join(ROOT, process.env.PIAYN_TEST_TIMINGS))) {
+    console.error(`PIAYN_TEST_TIMINGS: no file ${process.env.PIAYN_TEST_TIMINGS}`);
+    process.exit(2);
+  }
+  const keepGoing = process.env.PIAYN_TEST_KEEP_GOING === "1";
   const tmp = mkdtempSync("/tmp/p");
   let child: ReturnType<typeof Bun.spawn> | undefined;
   const stop = (sig: NodeJS.Signals) => { child?.kill(sig); rmSync(tmp, { recursive: true, force: true }); process.exit(130); };
@@ -122,11 +164,10 @@ if (import.meta.main) {
     const web = await webBundle({ root: ROOT, cacheRoot: process.env.PIAYN_WEB_CACHE || TEST_WEB_CACHE });
     await web.compressed;
     console.error(`web build: ${web.from}${web.ok ? "" : ` (failed: ${web.error})`}, ${web.ms} ms`);
-    for (const s of steps(process.execPath, process.env, tmp)) {
-      child = Bun.spawn(s.argv, { cwd: ROOT, env: s.env, stdio: ["inherit", "inherit", "inherit"] });
-      code = await child.exited;
-      if (code !== 0) break;
-    }
+    const ran = await runSteps(steps(process.execPath, process.env, tmp), ROOT, keepGoing, (c) => { child = c; });
+    code = ran.code;
+    const failed = ran.failed;
+    if (failed.length && keepGoing) console.error(`\nPIAYN_TEST_KEEP_GOING: every step ran; failed: ${failed.join(", ")}`);
     if (code === 0) {
       const left = await leftAtEnd(tmp);
       if (left.length) {

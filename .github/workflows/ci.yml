@@ -173,6 +173,11 @@ jobs:
       # without the e2e took 700 s (485-600 with 3) at a load of 4-10, and their tests were not quicker (their times'
       # sum 1825 s, 1170-1560 with 3; 176 over 2.5 s, 91-136 with 3): what ran out of 5 s there was each test's own
       # work (a second web build, a dozen git runs through macOS' xcrun shim), not three files at once.
+      # (Stage 10.6bc) The parallel steps' --timings are CI's own per system (tests/timings-ci-<linux|mac>.json: a shard is
+      # balanced by the runner's times, not a developer's 8 jobs'; refreshed from a run's artifacts by scripts/ci-timings.ts),
+      # each step writes the times it measured for that refresh (PIAYN_TEST_UPDATE_TIMINGS), and every step runs even
+      # after one failed (PIAYN_TEST_KEEP_GOING: a flaky shard on macOS B no longer hides its e2e and serial results; the
+      # run still fails, naming the failed steps).
       - name: bun run test
         run: |
           ( while :; do echo "$(date +%H:%M:%S) $(uptime | sed 's/.*load average[s]*: //')"; sleep 15; done ) > "$RUNNER_TEMP/load.txt" 2>&1 &
@@ -187,6 +192,9 @@ jobs:
           PIAYN_TEST_E2E_APART: ${{ matrix.apart }}
           PIAYN_TEST_SHARD: ${{ matrix.shard }}
           PIAYN_TEST_SERIAL: ${{ matrix.serial }}
+          PIAYN_TEST_TIMINGS: tests/timings-ci-${{ runner.os == 'macOS' && 'mac' || 'linux' }}.json
+          PIAYN_TEST_UPDATE_TIMINGS: "1"
+          PIAYN_TEST_KEEP_GOING: "1"
       # The smoke (in one job per system): 20 steps, each with a server of its own under the work folder; on Linux 18 ok
       # and 2 skip (7 and 19 are macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners
       # have one; without, it skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the
@@ -204,4 +212,18 @@ jobs:
             ${{ runner.temp }}/.mac-smoke/logs.tgz
             ${{ runner.temp }}/.mac-smoke/logs/steps.jsonl
           if-no-files-found: ignore
+          include-hidden-files: true
+          retention-days: 14
+      # (Stage 10.6bc) What scripts/ci-timings.ts reads: each parallel step's measured times beside its junit report (which
+      # names the step's files). (node_modules/.cache is a hidden folder: upload-artifact leaves it out unless told.)
+      - name: the measured times
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: timings-${{ matrix.id }}
+          path: |
+            node_modules/.cache/piayn-test/last*.timings.json
+            node_modules/.cache/piayn-test/last*.xml
+          if-no-files-found: ignore
+          include-hidden-files: true
           retention-days: 14

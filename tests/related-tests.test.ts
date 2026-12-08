@@ -6,7 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
-import { E2E_APART, isReport, leftAtEnd, listing, shardsOf, steps, TEST_WEB_CACHE } from "../scripts/test-run.ts";
+import { E2E_APART, isReport, isTimings, leftAtEnd, listing, runSteps, shardsOf, stepName, steps, TEST_WEB_CACHE, timingsOf } from "../scripts/test-run.ts";
+import { matrixJobs, mean, merge, osOfJob, partsIn, reportFiles } from "../scripts/ci-timings.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -201,7 +202,18 @@ describe("scripts/test-run.ts (bun run test)", () => {
     const ci = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8")) as any;
     const matrix: Record<string, any>[] = ci.jobs.suite.strategy.matrix.include;
     const run = ci.jobs.suite.steps.find((s: any) => s.name === "bun run test");
-    expect(run.env).toEqual({ PIAYN_TEST_JOBS: "3", PIAYN_TEST_PART: "${{ matrix.part }}", PIAYN_TEST_E2E_APART: "${{ matrix.apart }}", PIAYN_TEST_SHARD: "${{ matrix.shard }}", PIAYN_TEST_SERIAL: "${{ matrix.serial }}" });
+    expect(run.env).toEqual({ PIAYN_TEST_JOBS: "3", PIAYN_TEST_PART: "${{ matrix.part }}", PIAYN_TEST_E2E_APART: "${{ matrix.apart }}", PIAYN_TEST_SHARD: "${{ matrix.shard }}", PIAYN_TEST_SERIAL: "${{ matrix.serial }}",
+      PIAYN_TEST_TIMINGS: "tests/timings-ci-${{ runner.os == 'macOS' && 'mac' || 'linux' }}.json", PIAYN_TEST_UPDATE_TIMINGS: "1", PIAYN_TEST_KEEP_GOING: "1" });
+    // (Stage 10.6bc) CI's timings files are there, one per system, and name test files only
+    for (const os of ["linux", "mac"]) {
+      const t = JSON.parse(readFileSync(join(ROOT, "tests", `timings-ci-${os}.json`), "utf8"));
+      expect([os, t.version, Object.keys(t.files).length > 100]).toEqual([os, 1, true]);
+      for (const [f, ms] of Object.entries(t.files)) expect([f, f.startsWith("tests/") && /\.test\.tsx?$/.test(f), typeof ms === "number" && ms >= 0]).toEqual([f, true, true]);
+    }
+    // each job uploads its measured times (scripts/ci-timings.ts reads timings-<job id>), hidden folder included
+    const up = ci.jobs.suite.steps.find((s: any) => s.name === "the measured times");
+    expect([up.if, up.with.name, up.with["include-hidden-files"]]).toEqual(["${{ !cancelled() }}", "timings-${{ matrix.id }}", true]);
+    expect(matrixJobs()).toEqual({ linux: matrix.filter((m) => m.os.startsWith("ubuntu")).map((m) => m.id), mac: matrix.filter((m) => m.os.startsWith("macos")).map((m) => m.id) });
     expect(ci.jobs.suite.steps.find((s: any) => s.name === "smoke").if).toBe("${{ !cancelled() && matrix.smoke }}");
     const sets: Record<string, Record<string, string>[]> = {};
     for (const m of matrix) {
@@ -225,19 +237,27 @@ describe("scripts/test-run.ts (bun run test)", () => {
     writeFileSync(join(dir, "tests", "timings.json"), JSON.stringify({ version: 1, files: { "tests/a1.test.ts": 9000, "tests/a2.test.ts": 5000, "tests/a3.test.ts": 4000, "tests/e2e-1.test.ts": 90000 } }));
     const files = (xml: string) => [...new Set([...xml.matchAll(/<testsuite name="[^"]*" file="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, "")))];
     const ran: Record<string, string[][]> = {};
+    const measured: Record<string, Record<string, number>> = {};
     for (const [os, jobs] of Object.entries(sets)) {
       ran[os] = [];
+      const parts: { job: string; timings: any; report: string }[] = [];
       for (const [j, job] of jobs.entries()) {
         const reports = join(dir, `r-${os}-${j}`);
         mkdirSync(reports);
-        for (const s of steps(process.execPath, { PATH: process.env.PATH, HOME: dir, PIAYN_TEST_JOBS: "2", ...job }, tmp, reports)) {
+        // (Stage 10.6bc) as CI: each parallel step writes its measured times beside its report
+        for (const s of steps(process.execPath, { PATH: process.env.PATH, HOME: dir, PIAYN_TEST_JOBS: "2", ...job, PIAYN_TEST_UPDATE_TIMINGS: "1" }, tmp, reports)) {
           const p = Bun.spawnSync(s.argv, { cwd: dir, env: { PATH: s.env.PATH, HOME: dir, TMPDIR: tmp } as Record<string, string>, stdout: "pipe", stderr: "pipe" });
           expect([s.argv.slice(2).join(" "), p.exitCode]).toEqual([s.argv.slice(2).join(" "), 0]);
           const report = s.argv.find((a) => a.startsWith("--reporter-outfile="))!.slice("--reporter-outfile=".length);
           ran[os]!.push(files(readFileSync(report, "utf8")).sort());
+          const t = report.replace(/\.xml$/, ".timings.json");
+          if (s.argv.includes("--update-timings")) parts.push({ job: `${os}-${j}`, timings: JSON.parse(readFileSync(t, "utf8")), report: readFileSync(report, "utf8") });
         }
       }
+      measured[os] = merge(parts).files;
     }
+    // what scripts/ci-timings.ts makes of a system's steps: every file but the serial ones, once
+    for (const os of Object.keys(sets)) expect([os, Object.keys(measured[os]!).sort()]).toEqual([os, names.filter((n) => !n.endsWith(".serial.test.ts")).sort()]);
     for (const [os, lists] of Object.entries(ran)) {
       const all = lists.flat();
       expect([os, all.length, [...new Set(all)].sort()]).toEqual([os, names.length, [...names].sort()]); // (every file, none twice)
@@ -246,6 +266,55 @@ describe("scripts/test-run.ts (bun run test)", () => {
     // the e2e step of each set is the four browser e2e files; the shards of a set split the others
     expect(ran.linux![0]).toEqual(["tests/e2e-1.test.ts", "tests/e2e-2.test.ts", "tests/e2e-3.test.ts", "tests/e2e.test.ts"]);
     expect(ran.mac![3]).toEqual(ran.linux![0]!);
+  });
+
+  // (Stage 10.6bc) CI's own timings and every step run
+  test("steps: PIAYN_TEST_TIMINGS is the parallel steps' --timings; PIAYN_TEST_UPDATE_TIMINGS=1 writes each one's measured times beside its report (bun's --update-timings, its own file first)", () => {
+    const tim = (s: { argv: string[] }[]) => s.map((x) => x.argv.filter((a) => a.startsWith("--timings") || a === "--update-timings"));
+    expect(tim(steps("bun", { PIAYN_TEST_TIMINGS: "tests/timings-ci-mac.json", PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_SHARD: "3/3" }, "/t", "/r"))).toEqual([
+      ["--timings=tests/timings-ci-mac.json"], ["--timings=tests/timings-ci-mac.json"], []]);
+    expect(tim(steps("bun", { PIAYN_TEST_TIMINGS: "tests/timings-ci-mac.json", PIAYN_TEST_UPDATE_TIMINGS: "1", PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "1/3,2/3", PIAYN_TEST_SERIAL: "0" }, "/t", "/r"))).toEqual([
+      ["--timings=/r/last.timings.json", "--timings=tests/timings-ci-mac.json", "--update-timings"],
+      ["--timings=/r/last-2of3.timings.json", "--timings=tests/timings-ci-mac.json", "--update-timings"]]);
+    expect(tim(steps("bun", { PIAYN_TEST_UPDATE_TIMINGS: "1", PIAYN_TEST_PART: "e2e" }, "/t", "/r"))).toEqual([["--timings=/r/last-e2e.timings.json", "--timings=tests/timings.json", "--update-timings"]]);
+    expect(tim(steps("bun", { PIAYN_TEST_UPDATE_TIMINGS: "0", PIAYN_TEST_TIMINGS: "" }, "/t", "/r"))).toEqual([["--timings=tests/timings.json"], []]);
+    expect([timingsOf({}), timingsOf({ PIAYN_TEST_TIMINGS: "x.json" })]).toEqual(["tests/timings.json", "x.json"]);
+    expect(steps("bun", { PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_SHARD: "1/2,2/2" }, "/t", "/r").map(stepName)).toEqual(["last", "last-2of2", "last-e2e", "last-serial"]);
+    expect(["last.timings.json", "last-2of3.timings.json", "last-e2e.timings.json", "last.xml", "timings.json", "last.timings.xml"].map(isTimings)).toEqual([true, true, true, false, false, false]);
+    expect(["last.timings.json"].map(isReport)).toEqual([false]);
+  });
+
+  test("runSteps: the first failure ends the run, or with keepGoing every step runs; the exit code is the first failure's, the failed steps named", async () => {
+    const step = (name: string, exit: number) => ({ argv: [process.execPath, "-e", `require("node:fs").appendFileSync(${JSON.stringify(join(tmp, "ran"))}, "${name} "); process.exit(${exit})`, `--reporter-outfile=/r/${name}.xml`], env: { PATH: process.env.PATH } });
+    const list = [step("last", 0), step("last-2of3", 3), step("last-e2e", 0), step("last-serial", 1)];
+    const ran = () => { const r = readFileSync(join(tmp, "ran"), "utf8").trim(); rmSync(join(tmp, "ran")); return r; };
+    expect(await runSteps(list, tmp, false, () => {}, "ignore")).toEqual({ code: 3, failed: ["last-2of3 (exit 3)"] });
+    expect(ran()).toBe("last last-2of3");
+    expect(await runSteps(list, tmp, true, () => {}, "ignore")).toEqual({ code: 3, failed: ["last-2of3 (exit 3)", "last-serial (exit 1)"] });
+    expect(ran()).toBe("last last-2of3 last-e2e last-serial");
+    expect(await runSteps([list[0]!, list[2]!], tmp, true, () => {}, "ignore")).toEqual({ code: 0, failed: [] });
+    expect(ran()).toBe("last last-e2e");
+  });
+
+  test("scripts/ci-timings.ts: a system's file from its jobs' artifacts, each file's time from the step whose report names it", () => {
+    const xml = (...fs: string[]) => `<testsuites>${fs.map((f) => `<testsuite name="${f}" file="./${f}" tests="1"><testcase name="t"/></testsuite>`).join("")}</testsuites>`;
+    expect(reportFiles(xml("tests/a.test.ts", "tests/b.test.ts"))).toEqual(["tests/a.test.ts", "tests/b.test.ts"]);
+    expect([osOfJob("linux-e2e"), osOfJob("macos-a"), osOfJob("windows")]).toEqual(["linux", "mac", undefined]);
+    // a step without --shard writes what it read too (c's 9): only its report's files are taken
+    expect(merge([
+      { job: "macos-a", timings: { files: { "tests/a.test.ts": 1200.4, "tests/b.test.ts": 50 } }, report: xml("tests/a.test.ts", "tests/b.test.ts") },
+      { job: "macos-b", timings: { files: { "tests/c.test.ts": 3000, "tests/a.test.ts": 9 } }, report: xml("tests/c.test.ts") },
+    ])).toEqual({ version: 1, files: { "tests/c.test.ts": 3000, "tests/a.test.ts": 1200, "tests/b.test.ts": 50 } });
+    const dir = join(tmp, "artifacts");
+    for (const [job, base, files] of [["linux-e2e", "last-e2e", { "tests/e.test.ts": 5 }], ["macos-b", "last", { "tests/m.test.ts": 7 }], ["macos-b", "last-serial", {}], ["other", "last", { "tests/o.test.ts": 1 }]] as const) {
+      mkdirSync(join(dir, `timings-${job}`), { recursive: true });
+      writeFileSync(join(dir, `timings-${job}`, `${base}.xml`), xml(...Object.keys(files)));
+      if (Object.keys(files).length) writeFileSync(join(dir, `timings-${job}`, `${base}.timings.json`), JSON.stringify({ version: 1, files }));
+    }
+    const p = partsIn(dir);
+    expect([p.linux.jobs, p.mac.jobs, merge(p.linux.parts).files, merge(p.mac.parts).files]).toEqual([["linux-e2e"], ["macos-b"], { "tests/e.test.ts": 5 }, { "tests/m.test.ts": 7 }]);
+    // several runs: each file's mean over the runs that have it, slowest first
+    expect(mean([{ files: { "tests/a.test.ts": 100, "tests/b.test.ts": 10 } }, { files: { "tests/a.test.ts": 301 } }])).toEqual({ version: 1, files: { "tests/a.test.ts": 201, "tests/b.test.ts": 10 } });
   });
 
   test("leftAtEnd: an empty folder that stays empty is []; one emptied while it waits is []; one written again late, or never emptied, says what is there", async () => {
