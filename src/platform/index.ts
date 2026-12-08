@@ -1,7 +1,8 @@
 // The platform layer (Stage 10.5a, D510; the wave 10.5 design, plan A): the few things that differ between the OSes a
 // piayn server runs on, Linux and macOS. The first stage's paths run the same code on both (no /proc, setpriv, setsid,
-// bun:ffi): what is known of processes comes from POSIX ps (src/platform/proc.ts). Node built-ins only — the lifeline
-// bundle carries this file.
+// bun:ffi): what is known of processes comes from POSIX ps (src/platform/proc.ts). This file stays Node built-ins
+// only (no Bun API): the SSH helper's bundle (target node, run by node or bun on a host) carries it, the lifeline's too.
+// The rest of the layer may use Bun's API (Stage 10.6t, D528; src/platform/proc.ts psRunAsync spawns through bun).
 import { existsSync } from "node:fs";
 
 /** An OS a piayn server runs on. */

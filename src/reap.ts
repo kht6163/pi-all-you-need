@@ -18,7 +18,8 @@
 // stop, the 60 s prune with onlyDead, and the lifeline when the server's pipe ends (a server killed outright).
 // The server's own launches outside a shell (Stage 10.5e, D515: src/host-launch.ts, MCP, SSH — no kernel parent-death signal any more)
 // name themselves with trackPid, the moment the spawn returns.
-// Node built-ins only (and the platform layer, the SSH helper's tree): the lifeline bundles this file.
+// Node built-ins, Bun's API and the platform layer, the SSH helper's tree only: the lifeline bundles this file (target
+// bun, run by the server's bun — Stage 10.6t, D528: no "Node built-ins only" any more).
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { psBin } from "./platform/index.ts";

@@ -1,5 +1,7 @@
 // What a piayn server knows of processes (Stage 10.5a, D510; the wave 10.5 design, plan A §1.3): one POSIX ps on Linux
-// and macOS alike — no /proc. Node built-ins only: the lifeline (src/lifeline.ts) bundles this file.
+// and macOS alike — no /proc. Node built-ins and Bun's own API (Stage 10.6t, D528: piayn runs on bun alone, D510 — the
+// layer's old "Node built-ins only" is gone): the lifeline (src/lifeline.ts) bundles this file with target bun and runs
+// it with the server's bun; node never runs it (the SSH helper's node bundle takes index.ts and path-key.ts only).
 // - Columns both ps print the same: pid ppid pgid uid lstart rss args. No session id (Linux procps' `sess` is one, macOS'
 //   is a kernel pointer, 0 these days), no etime (it moves between two calls, rounded to the second).
 // - ps runs with LC_ALL=C TZ=UTC0 (lstart is strftime's %c in local time: "Mon Dec  7 08:33:33 2026" on both), from
@@ -18,7 +20,7 @@
 //   /bin/sleep): a sweep there finds less (D394's limit).
 // - Fail safe: a table that cannot be read (no ps, exit not 0, no row) is `{ why }`; a reaper then keeps its pidfiles and
 //   says so in one line (reapKeptLine).
-import { execFile, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import type { OsRun } from "../ssh/remote-os.ts";
 import { endTree, parsePsMarked, PS_ENV, type ProcRow, type ProcTable, type TreeOs } from "../ssh/remote-tree.ts";
@@ -280,20 +282,41 @@ export function startupEnvNames(o?: PsOpts & { pid?: number }): Set<string> | un
 
 // ---- without blocking (Stage 10.5l) -----------------------------------------------------------------------------------
 // A synchronous ps stops the server's event loop for 20-50 ms (procps reads all of /proc even for -p): a request path
-// (Settings > LSP, an MCP or endpoint request, a project's release) and a spawn's aftermath use these instead
-// (node:child_process execFile: the layer stays Node built-ins only).
+// (Settings > LSP, an MCP or endpoint request, a project's release) and a spawn's aftermath use these instead.
+// (Stage 10.6t, D528) Through Bun.spawn and its `exited`, not node:child_process execFile: under macOS `bun test` an
+// async child_process call can lose its exit (oven-sh/bun#45483, bun 1.4.3 — the callback never came, 5 s in CI);
+// Bun.spawn's `exited` is not touched by it. The shapes are execFile's (tests/platform-proc.test.ts "psRunAsync").
 
 /** psRun's asynchronous twin: the same environment, 5 s at most; status null: it did not finish. */
-export type OsRunAsync = (file: string, args: string[], o?: { maxBuffer?: number }) => Promise<{ status: number | null; stdout: string }>;
-export const psRunAsync: OsRunAsync = (file, args, o) =>
-  new Promise((resolve) => {
-    try {
-      execFile(file, args, { encoding: "utf8", timeout: 5000, maxBuffer: o?.maxBuffer ?? 16 * 1024 * 1024, env: { ...PS_SPAWN_ENV } }, (err, stdout) => {
-        const code = (err as NodeJS.ErrnoException & { code?: unknown } | null)?.code;
-        resolve({ status: !err ? 0 : typeof code === "number" ? code : null, stdout: stdout ?? "" });
-      });
-    } catch { resolve({ status: null, stdout: "" }); }
-  });
+export type OsRunAsync = (file: string, args: string[], o?: { maxBuffer?: number; timeoutMs?: number }) => Promise<{ status: number | null; stdout: string }>;
+/**
+ * Exit code and output; null when it was not run, ended by a signal, printed more than maxBuffer bytes (16 MiB; the
+ * first maxBuffer bytes are its stdout) or ran past timeoutMs (5000; what it printed so far) — those two are killed.
+ */
+export const psRunAsync: OsRunAsync = async (file, args, o) => {
+  const max = o?.maxBuffer ?? 16 * 1024 * 1024;
+  let p: Bun.Subprocess<"ignore", "pipe", "ignore">;
+  try { p = Bun.spawn({ cmd: [file, ...args], stdin: "ignore", stdout: "pipe", stderr: "ignore", env: { ...PS_SPAWN_ENV } }); } catch { return { status: null, stdout: "" }; }
+  const reader = p.stdout.getReader();
+  let cut = false;
+  const stop = () => { cut = true; try { p.kill("SIGKILL"); } catch {} reader.cancel().catch(() => {}); };
+  const timer = setTimeout(stop, o?.timeoutMs ?? 5000);
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (n + value.byteLength > max) { chunks.push(value.subarray(0, max - n)); stop(); break; }
+      chunks.push(value);
+      n += value.byteLength;
+    }
+  } catch { cut = true; }
+  const code = await p.exited;
+  clearTimeout(timer);
+  const stdout = Buffer.concat(chunks).toString("utf8");
+  return { status: cut || p.signalCode ? null : code, stdout };
+};
 /** How a caller reaches ps without blocking (tests give a fake `runAsync`). */
 export type PsAsyncOpts = { runAsync?: OsRunAsync; ps?: string | null; caller?: number };
 /** Runs ps with `args` without blocking: its output, or why not. */

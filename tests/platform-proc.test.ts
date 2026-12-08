@@ -10,8 +10,10 @@ import { join } from "node:path";
 import { hostOs, psBin } from "../src/platform/index.ts";
 import {
   argsOf, groupAlive, groupHasMembers, hostTree, parentPid, parseLstart, pidfileProc, psProblem, psTable, psTableAsync,
-  psTableMarked, psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, sweepMarked, type OsRun,
+  psRunAsync, psTableMarked, psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, sweepMarked, type OsRun,
+  type OsRunAsync,
 } from "../src/platform/proc.ts";
+import { codeOf } from "./helpers/code-of.ts";
 import { reapFiles } from "../src/reap.ts";
 import { parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
@@ -319,11 +321,53 @@ describe.skipIf(!psBin())("this computer's ps", () => {
   });
 });
 
-test("the layer bundles with Node built-ins and the SSH helper's tree only (no /proc anywhere: tests/platform-lint.test.ts)", () => {
+test("the layer imports Node built-ins and the SSH helper's tree only, Bun's API in proc.ts not index.ts (no /proc anywhere: tests/platform-lint.test.ts)", () => {
   for (const f of ["src/platform/index.ts", "src/platform/proc.ts"]) {
     const src = readFileSync(join(ROOT, f), "utf8");
     const from = [...src.matchAll(/^import[^;]*? from "([^"]+)";/gm)].map((m) => m[1]!);
     expect(from.filter((s) => !s.startsWith("node:") && !["./index.ts", "../ssh/remote-tree.ts", "../ssh/remote-os.ts"].includes(s))).toEqual([]);
-    expect(src).not.toMatch(/\bBun\./);
   }
+  // (Stage 10.6t, D528) index.ts goes into the SSH helper, which node may run: no Bun there. proc.ts runs in bun only
+  // (the server, its lifeline: Bun.build target bun, run by process.execPath) and asks ps without blocking through
+  // Bun.spawn — node:child_process' async calls lose their exit under macOS `bun test` (oven-sh/bun#45483).
+  expect(readFileSync(join(ROOT, "src/platform/index.ts"), "utf8")).not.toMatch(/\bBun\./);
+  const proc = codeOf("proc.ts", readFileSync(join(ROOT, "src/platform/proc.ts"), "utf8"));
+  expect([...proc.matchAll(/^import \{([^}]*)\} from "node:child_process";/gm)].map((m) => m[1]!.trim())).toEqual(["spawnSync"]);
+  expect(/\bBun\.spawn\(/.test(proc)).toBe(true);
+});
+
+test("the SSH helper's bundle (target node) carries the platform index, never proc.ts (whose async ps is Bun.spawn); the lifeline's is target bun", async () => {
+  const r = await Bun.build({ entrypoints: [join(ROOT, "src/ssh/remote-main.ts")], target: "node", metafile: true } as Parameters<typeof Bun.build>[0]);
+  expect(r.success).toBe(true);
+  const ins = Object.keys((r as unknown as { metafile: { inputs: Record<string, unknown> } }).metafile.inputs);
+  expect(ins.some((i) => i.endsWith("platform/index.ts"))).toBe(true);
+  expect(ins.filter((i) => i.endsWith("platform/proc.ts"))).toEqual([]);
+  expect(readFileSync(join(ROOT, "src/lifeline.ts"), "utf8")).toMatch(/entrypoints: \[join\(import\.meta\.dir, "lifeline\.ts"\)\], target: "bun"/);
+}, 30_000);
+
+describe("psRunAsync (Stage 10.6t, D528): Bun.spawn, the shapes execFile gave", () => {
+  const sh = (script: string, o?: Parameters<OsRunAsync>[2]) => psRunAsync("/bin/sh", ["-c", script], o);
+  test("exit 0 / not 0: the code and what it printed; a program that is not there, a signal: null", async () => {
+    expect(await sh("printf 'a\\nb\\n'")).toEqual({ status: 0, stdout: "a\nb\n" });
+    expect(await sh("printf out; exit 3")).toEqual({ status: 3, stdout: "out" });
+    expect(await psRunAsync(join(dir, "no-such-ps"), [])).toEqual({ status: null, stdout: "" });
+    expect(await sh("printf x; kill -9 $$")).toEqual({ status: null, stdout: "x" });
+  });
+  test("the output bound (maxBuffer): at it, the output; over it, null and the first maxBuffer bytes, the process killed", async () => {
+    expect(await sh("head -c 10 /dev/zero | tr '\\0' x", { maxBuffer: 10 })).toEqual({ status: 0, stdout: "x".repeat(10) });
+    expect(await sh("head -c 100 /dev/zero | tr '\\0' x", { maxBuffer: 10 })).toEqual({ status: null, stdout: "x".repeat(10) });
+    const t0 = Date.now();
+    expect(await sh("printf 0123456789ab; exec sleep 30", { maxBuffer: 10 })).toEqual({ status: null, stdout: "0123456789" });
+    expect(Date.now() - t0).toBeLessThan(3000);
+  });
+  test("the time bound (5000 ms; timeoutMs for a test): null and what it printed so far, the process killed", async () => {
+    const t0 = Date.now();
+    expect(await sh("printf x; exec sleep 30", { timeoutMs: 300 })).toEqual({ status: null, stdout: "x" });
+    expect(Date.now() - t0).toBeLessThan(3000);
+  }, 10_000);
+  test("ps' own environment (C locale, UTC, PATH /usr/bin:/bin), nothing of this process'", async () => {
+    const r = await psRunAsync("/usr/bin/env", []);
+    expect(r.status).toBe(0);
+    expect(r.stdout.split("\n").filter(Boolean).sort()).toEqual(["LC_ALL=C", "PATH=/usr/bin:/bin", "TZ=UTC0"]);
+  });
 });
