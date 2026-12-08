@@ -125,6 +125,13 @@ export async function holdRequests(page: Page, urlPattern: string): Promise<Hold
 }
 
 /**
+ * (Stage 10.6aj) How long close() lets Chrome's own shutdown (Browser.close) run before it kills Chrome: it took 0.03–0.25 s
+ * on Linux (three cores, the e2e running) and 0.6 s on macOS's runner when it ended by itself; under load there it did
+ * not end in 3.5 s at all.
+ */
+export const CLOSE_MS = 1000;
+
+/**
  * Starts headless Chrome with its own profile (a fresh temp dir, removed by close()) at a desktop window size and
  * connects to its blank page. The DevTools port is picked by Chrome (--remote-debugging-port=0, read back from the
  * profile's DevToolsActivePort): no port race with parallel test files. `args` are extra Chrome flags (e.g. --lang=ko).
@@ -170,15 +177,23 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
   const proc = Bun.spawn(["/bin/sh", "-c", 'ulimit -c 0 && exec "$@"', "sh", chrome, ...flags, "about:blank"], { stdout: "ignore", stderr: "ignore", env });
   let ws: WebSocket | null = null, page: Page | null = null;
   // Browser.close shuts Chrome down with its helper processes (a SIGTERM to the browser alone leaves the network
-  // process writing into the profile after it is removed); SIGTERM, then SIGKILL, when that does not end it
+  // process writing into the profile after it is removed); SIGKILL when that does not end it within CLOSE_MS
   const close = async () => {
     const gone = (ms: number) => Promise.race([proc.exited.then(() => true), Bun.sleep(ms).then(() => false)]);
     if (page) page.send("Browser.close").catch(() => {});
-    // (Stage 10.6n) 2 s and 1.5 s: a test file's afterAll has bun's 5 s (tests/e2e.test.ts's), and macOS's runner
-    // under load took longer than 3 + 3 s to see Chrome go ("(unnamed)" failed there)
-    if (!page || !(await gone(2000))) { proc.kill("SIGTERM"); if (!(await gone(1500))) { proc.kill("SIGKILL"); await proc.exited; } }
+    // (Stage 10.6aj) no SIGTERM after Browser.close: it asks for the same shutdown again. On macOS's runner under load
+    // Chrome's shutdown went on past 2 s and the SIGTERM did not end it in 1.5 s more (3 closes of 4, each then killed:
+    // CI run 48026401415), and tests/e2e.test.ts's afterAll (bun's 5 s) stops its two servers after this (0.6–2.3 s
+    // there): 3.6 s + 1.4 s ran out, "(unnamed)", bun killing the two servers ("killed 2 dangling processes").
+    // Without a page (a start that failed) SIGTERM first, as before
+    if (!page) { proc.kill("SIGTERM"); if (!(await gone(1500))) proc.kill("SIGKILL"); }
+    else if (!(await gone(CLOSE_MS))) proc.kill("SIGKILL");
+    await proc.exited;
     try { ws?.close(); } catch {}
-    rmSync(root, { recursive: true, force: true });
+    // killed, its other processes lose the browser and end; one may still write into the profile meanwhile
+    for (let i = 0; ; i++) {
+      try { rmSync(root, { recursive: true, force: true }); break; } catch (e) { if (i >= 20) throw e; await Bun.sleep(50); }
+    }
   };
   try {
     const start = Date.now(), until = start + timeoutMs;

@@ -35,7 +35,7 @@ import { poll, steady, tail } from "./helpers/poll.ts";
 import { commandRegs, commandRunner, cssSource, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { HOST_RUNNER_PROJECT, testHostRunner, testRunner } from "./helpers/runner.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
-import { findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
+import { CLOSE_MS, findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, serverErrors, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV, E2E_FILES, E2E_WEIGHT_NEW, E2E_WEIGHTS, e2eModuleName, e2eShare, e2eWeights } from "./helpers/e2e-suite.ts";
 
@@ -762,6 +762,36 @@ describe("browser (Stage 3.0g)", () => {
     expect(snapWrapped(w("chromium", "\x7fELF..."))).toBe(false);
     expect(snapWrapped(join(dir, "missing"))).toBe(false);
   });
+
+  // (Stage 10.6aj) macOS's runner under load: Chrome went on with the shutdown Browser.close started past 2 s, and the
+  // SIGTERM after it (the same shutdown asked again) did not end it in 1.5 s more; tests/e2e.test.ts's afterAll (bun's
+  // 5 s, its servers' stop after the close) ran out. A Chrome stand-in that answers DevTools, never ends on
+  // Browser.close and ignores SIGTERM (writing down that it came): close() kills it without a SIGTERM, the profile goes
+  test("launchBrowser's close (Stage 10.6aj): a Chrome that does not end on Browser.close is killed after CLOSE_MS, no SIGTERM first, its profile removed", async () => {
+    const dir = join(tmp, "slow-chrome"), temp = join(dir, "tmp");
+    mkdirSync(temp, { recursive: true });
+    const script = join(dir, "chrome.ts"), bin = join(dir, "chrome"), term = join(dir, "term");
+    writeFileSync(script, `import { writeFileSync } from "node:fs";
+const profile = process.argv.find((a) => a.startsWith("--user-data-dir="))!.slice(16);
+process.on("SIGTERM", () => writeFileSync(${JSON.stringify(term)}, "TERM"));
+const srv = Bun.serve({ hostname: "127.0.0.1", port: 0,
+  fetch(req, s) { if (new URL(req.url).pathname === "/json/list") return Response.json([{ type: "page", webSocketDebuggerUrl: \`ws://127.0.0.1:\${s.port}/page\` }]); return s.upgrade(req) ? undefined : new Response("", { status: 404 }); },
+  websocket: { message(ws, m) { ws.send(JSON.stringify({ id: JSON.parse(String(m)).id, result: {} })); } } });
+writeFileSync(profile + "/DevToolsActivePort", srv.port + "\\n/devtools/browser/x\\n");
+`);
+    writeFileSync(bin, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`, { mode: 0o755 });
+    const was = process.env.TMPDIR;
+    process.env.TMPDIR = temp;
+    let b: Browser | undefined;
+    try { b = await launchBrowser(bin, [], 10_000); } finally { if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was; }
+    expect(await b.page.send("Runtime.evaluate", { expression: "1" })).toEqual({});
+    const t0 = Date.now();
+    await b.close();
+    const took = Date.now() - t0;
+    expect({ term: existsSync(term), left: readdirSync(temp) }).toEqual({ term: false, left: [] });
+    expect(took).toBeGreaterThanOrEqual(CLOSE_MS - 50);
+    expect(took).toBeLessThan(CLOSE_MS + 2000); // (before: 2 s, SIGTERM, 1.5 s, SIGKILL)
+  }, 20_000);
 
   const chrome = findChrome();
   // one Chrome for the tests below (launched by the first that runs, closed after the describe)
