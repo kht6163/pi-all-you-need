@@ -195,8 +195,26 @@ describe("scripts/test-run.ts (bun run test)", () => {
   });
 
   // What bun's --shard picks beside --parallel, --path-ignore-patterns and --timings (design-test-speed-2.md §5: not
-  // checked before): each job set's steps, run by this bun in a folder of small test files, together run every file once.
-  test("steps run by bun: each job set (Linux: e2e, main 1/2 with serial, 2/2; macOS: main 1/3,2/3 with serial, e2e and 3/3) runs every test file once", async () => {
+  // checked before): each system's jobs in .github/workflows/ci.yml (its matrix), their steps run by this bun in a folder
+  // of small test files, together run every file once; the smoke runs in one job of each.
+  test("steps run by bun: CI's jobs on each system (Linux: e2e, main 1/2 with serial, 2/2; macOS: main 1/3,2/3, then 3/3 with e2e and serial) run every test file once", async () => {
+    const ci = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8")) as any;
+    const matrix: Record<string, any>[] = ci.jobs.suite.strategy.matrix.include;
+    const run = ci.jobs.suite.steps.find((s: any) => s.name === "bun run test");
+    expect(run.env).toEqual({ PIAYN_TEST_JOBS: "3", PIAYN_TEST_PART: "${{ matrix.part }}", PIAYN_TEST_E2E_APART: "${{ matrix.apart }}", PIAYN_TEST_SHARD: "${{ matrix.shard }}", PIAYN_TEST_SERIAL: "${{ matrix.serial }}" });
+    expect(ci.jobs.suite.steps.find((s: any) => s.name === "smoke").if).toBe("${{ !cancelled() && matrix.smoke }}");
+    const sets: Record<string, Record<string, string>[]> = {};
+    for (const m of matrix) {
+      const os = m.os.startsWith("macos") ? "mac" : "linux";
+      (sets[os] ??= []).push({ PIAYN_TEST_PART: m.part, PIAYN_TEST_E2E_APART: m.apart, PIAYN_TEST_SHARD: m.shard, PIAYN_TEST_SERIAL: m.serial });
+    }
+    expect(Object.keys(sets).sort()).toEqual(["linux", "mac"]);
+    for (const os of ["ubuntu", "macos"]) expect([os, matrix.filter((m) => m.os.startsWith(os) && m.smoke === true).length]).toEqual([os, 1]);
+    expect(sets).toEqual({
+      linux: [{ PIAYN_TEST_PART: "e2e", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "", PIAYN_TEST_SERIAL: "0" }, { PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "1/2", PIAYN_TEST_SERIAL: "" },
+        { PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "2/2", PIAYN_TEST_SERIAL: "0" }],
+      mac: [{ PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "1/3,2/3", PIAYN_TEST_SERIAL: "0" }, { PIAYN_TEST_PART: "", PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_SHARD: "3/3", PIAYN_TEST_SERIAL: "" }],
+    });
     const dir = join(tmp, "shards");
     mkdirSync(join(dir, "tests", "sub"), { recursive: true });
     const body = 'import { expect, test } from "bun:test";\ntest("one", () => expect(1).toBe(1));\n';
@@ -206,10 +224,6 @@ describe("scripts/test-run.ts (bun run test)", () => {
     // (known times for some, none for the others: as tests/timings.json, which lacks the newer files)
     writeFileSync(join(dir, "tests", "timings.json"), JSON.stringify({ version: 1, files: { "tests/a1.test.ts": 9000, "tests/a2.test.ts": 5000, "tests/a3.test.ts": 4000, "tests/e2e-1.test.ts": 90000 } }));
     const files = (xml: string) => [...new Set([...xml.matchAll(/<testsuite name="[^"]*" file="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, "")))];
-    const sets: Record<string, Record<string, string>[]> = {
-      linux: [{ PIAYN_TEST_PART: "e2e" }, { PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "1/2" }, { PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "2/2", PIAYN_TEST_SERIAL: "0" }],
-      mac: [{ PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "1/3,2/3" }, { PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_SHARD: "3/3", PIAYN_TEST_SERIAL: "0" }],
-    };
     const ran: Record<string, string[][]> = {};
     for (const [os, jobs] of Object.entries(sets)) {
       ran[os] = [];
@@ -231,7 +245,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
     }
     // the e2e step of each set is the four browser e2e files; the shards of a set split the others
     expect(ran.linux![0]).toEqual(["tests/e2e-1.test.ts", "tests/e2e-2.test.ts", "tests/e2e-3.test.ts", "tests/e2e.test.ts"]);
-    expect(ran.mac![4]).toEqual(ran.linux![0]!);
+    expect(ran.mac![3]).toEqual(ran.linux![0]!);
   });
 
   test("leftAtEnd: an empty folder that stays empty is []; one emptied while it waits is []; one written again late, or never emptied, says what is there", async () => {

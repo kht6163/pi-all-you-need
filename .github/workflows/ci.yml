@@ -7,6 +7,12 @@
 # what macOS has through tests/test-platform-lint.test.ts (L1-L3); what only Linux has skips elsewhere in one shape,
 # saying so (L2), so there is no separate list of platform test files to run (the former `platform` matrix job: the
 # same files twice and a list that went stale).
+# (Stage 10.6aw, D530) The suite is split into jobs that together run each test file once (scripts/test-run.ts
+# PIAYN_TEST_PART, PIAYN_TEST_SHARD, PIAYN_TEST_SERIAL; tests/related-tests.test.ts runs this file's matrix with bun to
+# check it): on Linux three (the browser e2e with the smoke; the other files in two shards, the serial files in the
+# first), on macOS two (A: the other files' shards 1/3 and 2/3 and the smoke; B: shard 3/3, the browser e2e in a step
+# of their own, the serial files). One job held 9 minutes on Linux and 14 on macOS (design-test-speed.md §1.2: a
+# 461 s parallel step on Linux; 129 s of settling, 540 s of files and 267 s of e2e one after the other on macOS).
 # Public repository: read-only token, no secrets, `pull_request` (never `_target`: a fork's code never runs with this
 # repository's rights), third-party actions pinned to a commit, the checkout keeps no credentials.
 name: CI
@@ -30,16 +36,24 @@ env:
 
 jobs:
   suite:
-    name: suite (${{ matrix.os }})
+    name: suite (${{ matrix.id }})
     strategy:
       fail-fast: false
       matrix:
-        # 3 jobs on both: ubuntu-latest has 4 cores (each file has its servers, helpers and Chrome beside it; with 4 jobs
-        # the load average was 9.9 and a load-bound wait failed in 2 of 4 runs: design-tool's check, ssh-transport's
-        # budget, mcp's 390 px tab bar — Stage 10.6b); macos-latest is arm64 with 3 cores and 7 GB.
-        os: [ubuntu-latest, macos-latest]
+        # PIAYN_TEST_JOBS 3 in each: ubuntu-latest has 4 cores (each file has its servers, helpers and Chrome beside it;
+        # with 4 jobs the load average was 9.9 and a load-bound wait failed in 2 of 4 runs: design-tool's check,
+        # ssh-transport's budget, mcp's 390 px tab bar — Stage 10.6b); macos-latest is arm64 with 3 cores and 7 GB.
+        # The browser e2e never go into a shard: among other files bun's --parallel gives the three e2e files (next to
+        # each other in the --timings order) to one worker, one after another (Stage 10.6aw: ~290 s on Linux), and on
+        # macOS' 3 cores a 5 s hook of another file ran out beside their Chromes (Stage 10.6u).
+        include:
+          - { id: linux-e2e, os: ubuntu-latest, part: e2e, apart: "", shard: "", serial: "0", smoke: true, font: true }
+          - { id: linux-1of2, os: ubuntu-latest, part: main, apart: "", shard: "1/2", serial: "", smoke: false, font: false }
+          - { id: linux-2of2, os: ubuntu-latest, part: main, apart: "", shard: "2/2", serial: "0", smoke: false, font: false }
+          - { id: macos-a, os: macos-latest, part: main, apart: "", shard: "1/3,2/3", serial: "0", smoke: true, font: false }
+          - { id: macos-b, os: macos-latest, part: "", apart: "1", shard: "3/3", serial: "", smoke: false, font: false }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 30
     # The tests pin what a runner differs in from a developer's machine (its XDG_CONFIG_HOME and dumb TERM:
     # tests/helpers/env.ts cleanEnv; node, npm and git-lfs in its PATH; its git and Chrome; macOS' /private/tmp, path
     # lengths, ps and sh); what the machine must have is given here (bun at /usr/local/bin, a Korean font on Linux).
@@ -62,36 +76,53 @@ jobs:
           /usr/local/bin/bun --version
       # The app's pages are Korean by default and its fonts are the machine's (web/styles/tokens.css --font-sans: Pretendard,
       # Noto Sans KR, Noto Sans CJK KR, then system-ui): the Linux runner has none for Hangul (DejaVu only), so its text
-      # was drawn with no glyphs — a 32 px wide "새 세션" in the touch-targets e2e. macOS has Apple SD Gothic Neo.
+      # was drawn with no glyphs — a 32 px wide "새 세션" in the touch-targets e2e. macOS has Apple SD Gothic Neo. Only the
+      # job with the browser e2e (and the smoke's design check) draws text (Stage 10.6aw).
+      # (Stage 10.6aw) The two files Chrome uses (fonts-noto-cjk 1:20240730+repack1-1build1's Noto Sans CJK regular and
+      # bold) come from the Actions cache (GitHub's own service: no other host), checked against their pinned sha256, and
+      # go to the system's fonts (the tests start Chrome with a HOME of their own); apt only when the cache has none or
+      # other files (run 48078938683: apt-get update and the download took 10.8 minutes; 10-22 s otherwise).
+      - name: the Korean font's cache
+        if: runner.os == 'Linux' && matrix.font
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/piayn-font
+          key: noto-sans-cjk-1-20240730-repack1-1build1
       - name: a Korean font
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.font
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          dir="$HOME/.cache/piayn-font"
+          sums() { printf '%s  %s\n' b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a NotoSansCJK-Regular.ttc \
+            faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb NotoSansCJK-Bold.ttc; }
+          if (cd "$dir" 2>/dev/null && sums | sha256sum -c -); then echo "the font: from the cache"; else
+            rm -rf "$dir"
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+            mkdir -p "$dir"; cp /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc "$dir/"
+            # (another package version: installed, but not kept in the cache under this key)
+            (cd "$dir" && sums | sha256sum -c -) || { echo "fonts-noto-cjk's files are not the pinned ones: not cached"; rm -rf "$dir"; }
+          fi
+          if [ -d "$dir" ]; then sudo mkdir -p /usr/local/share/fonts/piayn; sudo cp "$dir"/*.ttc /usr/local/share/fonts/piayn/; sudo fc-cache -f /usr/local/share/fonts/piayn; fi
           fc-match "Noto Sans CJK KR"
       - run: bun install --frozen-lockfile
-      # (Stage 10.6u) A macOS runner starts the job a minute after its VM booted, while the system still starts its own
-      # daemons (run 47987502759 at 1 minute up: load average 112, CPU 33 % idle, dasd, siriinferenced, mediaanalysisd,
-      # duetexpertd, siriactionsd, triald ... on top; M4b's: 104-127 before any test ran, Spotlight's mds and fseventsd).
-      # The same e2e took 112 s on a VM at 21 and 262-354 s at 60-150, and the slowest lost a first page load or a step's
-      # wait (47981613389). So Spotlight is turned off (it indexes what checkout and bun install just wrote) and the tests
-      # start once the 1-minute load is under 4 per core, at most 4 minutes (47987502759: 142 s, load 11.8, 77 % idle);
-      # what ran is in the log (top, before and after).
-      - name: the machine settles (macOS)
-        if: runner.os == 'macOS'
+      # (Stage 10.6ay, W1) tests/web-types.test.ts runs tsc --incremental with its build info in node_modules/.cache/piayn-tsc:
+      # kept between runs (a warm one checks only what changed; tsc itself sees a changed file, so a stale cache hides
+      # nothing), keyed by the system, the lockfile and tsconfig, and web/'s sources (a run of other sources starts from
+      # the nearest one). In every job: the file is in whichever shard bun gives it.
+      - name: tsc's build info
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/piayn-tsc
+          key: piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json') }}-${{ hashFiles('web/**/*.ts', 'web/**/*.tsx') }}
+          restore-keys: |
+            piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json') }}-
+      # (Stage 8.1b) the web build the test servers share (scripts/test-run.ts builds it too, then finds it here); before
+      # the settling, with the install and Chrome's first start: what reads a cold disk runs while the VM is still busy.
+      - name: the web build
         run: |
-          ncpu=$(sysctl -n hw.ncpu); limit=$((ncpu * 4)); start=$(date +%s)
-          echo "cores $ncpu, limit $limit; $(uptime)"
-          top -l 2 -s 1 -n 12 -o cpu -stats pid,command,cpu,th,state | tail -n 25
-          sudo mdutil -a -i off || true
-          while :; do
-            l=$(sysctl -n vm.loadavg | awk '{print $2}'); t=$(( $(date +%s) - start ))
-            echo "${t} s: load $l"
-            if awk -v l="$l" -v m="$limit" 'BEGIN { exit !(l < m) }'; then break; fi
-            if [ "$t" -ge 240 ]; then echo "still $l after $t s: the tests start anyway"; break; fi
-            sleep 10
-          done
-          top -l 2 -s 1 -n 12 -o cpu -stats pid,command,cpu,th,state | tail -n 25
+          bun -e 'import { webBundle } from "./src/web-build.ts"; import { TEST_WEB_CACHE } from "./scripts/test-run.ts";
+            const w = await webBundle({ root: process.cwd(), cacheRoot: TEST_WEB_CACHE }); await w.compressed;
+            console.log(`web build: ${w.from}${w.ok ? "" : ` (failed: ${w.error})`}, ${w.ms} ms`); if (!w.ok) process.exit(1);'
       # (Stage 10.6w) The VM's first Chrome start reads its program from a cold disk: 7.8 and 12.2 s on the Linux runner
       # (Stage 10.6a's smoke timings), the next ones 0.2-0.3 s. In the suite the first ones are the browser e2e files' own,
       # two or three at once beside servers and other files, and their launchBrowser has 15 s: "chrome did not start" in
@@ -103,14 +134,40 @@ jobs:
             const c = findChrome(); if (!c) { console.log("no Chrome found"); process.exit(0); }
             for (const n of [1, 2]) { const t = Date.now(); const b = await launchBrowser(c, [], 120_000); console.log(`start ${n}: ${Date.now() - t} ms (${c})`); await b.close(); }'
           uptime
-      # bun run test (scripts/test-run.ts): every file in parallel (the browser e2e with the runner's Chrome: findChrome
-      # knows Linux's names and macOS' app), then the serial ones; each step's junit report in
-      # node_modules/.cache/piayn-test/. On macOS the browser e2e run in a step of their own after the other files
+      # (Stage 10.6u) A macOS runner starts the job a minute after its VM booted, while the system still starts its own
+      # daemons (run 47987502759 at 1 minute up: load average 112, CPU 33 % idle, dasd, siriinferenced, mediaanalysisd,
+      # duetexpertd, siriactionsd, triald ... on top). The same e2e took 112 s on a VM at 21 and 262-354 s at 60-150. So
+      # Spotlight is turned off (it indexes what checkout and bun install just wrote) and the tests wait for the VM.
+      # (Stage 10.6aw, D530) What is waited for is the CPU now, not the 1-minute load average: that average (60 s time
+      # constant) takes ~127 s to fall from 100 to 12 even with nothing running, and the CPU was already 51-93 % idle at the
+      # start in 5 of 6 runs (design-test-speed.md §1.2: the old wait 129 s). top's 5 s sample, twice in a row at least
+      # 60 % idle, at most 90 s; each sample in the log (with the load), top's busiest before and after. mdutil runs
+      # beside the samples (it took 13 s on a busy VM, run 48070337683), waited for at the end.
+      - name: the machine settles (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          start=$(date +%s); ok=0
+          echo "cores $(sysctl -n hw.ncpu); $(uptime)"
+          top -l 2 -s 1 -n 12 -o cpu -stats pid,command,cpu,th,state | tail -n 25
+          sudo mdutil -a -i off > "$RUNNER_TEMP/mdutil.txt" 2>&1 &
+          mdutil=$!
+          while :; do
+            idle=$(top -l 2 -s 5 -n 0 | awk '/^CPU usage/ { v = $7 } END { sub("%", "", v); print v + 0 }')
+            t=$(( $(date +%s) - start ))
+            echo "${t} s: CPU ${idle} % idle, load $(sysctl -n vm.loadavg | awk '{print $2}')"
+            if awk -v i="$idle" 'BEGIN { exit !(i >= 60) }'; then ok=$((ok + 1)); else ok=0; fi
+            if [ "$ok" -ge 2 ]; then echo "settled: $t s"; break; fi
+            if [ "$t" -ge 90 ]; then echo "settled: $t s (not 60 % idle twice in a row: the tests start anyway)"; break; fi
+          done
+          wait "$mdutil" || true; cat "$RUNNER_TEMP/mdutil.txt"; echo "Spotlight off: $(( $(date +%s) - start )) s"
+          top -l 2 -s 1 -n 12 -o cpu -stats pid,command,cpu,th,state | tail -n 25
+      # bun run test (scripts/test-run.ts): this job's part of the suite (the matrix above), the browser e2e with the
+      # runner's Chrome (findChrome knows Linux's names and macOS' app); each step's junit report in
+      # node_modules/.cache/piayn-test/. On macOS B the browser e2e run in a step of their own after the shard
       # (PIAYN_TEST_E2E_APART, Stage 10.6u): with them among the others its 3 cores ran three Chromes, six servers and
       # three test files at once, and a 5 s hook of another file ran out there (run 47994396295: mcp-remote's server
       # stop, "killed 1 dangling process"; M4b's suite runs 47976412833 and 47978805572: host-launch's and mcp-install's
-      # 5 s, web-types' 60 s). Apart, each half is what passed there on its own (the suite without them, Stage 10.6o;
-      # the e2e alone, Stage 10.6n).
+      # 5 s, web-types' 60 s).
       # (Stage 10.6ap) the 1-, 5- and 15-minute load every 15 s while the tests run, printed after them (what a test's
       # time against its budget is measured with). 3 jobs on macOS too: with 2 (run 48047932794, a 3-core VM) the files
       # without the e2e took 700 s (485-600 with 3) at a load of 4-10, and their tests were not quicker (their times'
@@ -126,19 +183,22 @@ jobs:
           exit "$code"
         env:
           PIAYN_TEST_JOBS: "3"
-          PIAYN_TEST_E2E_APART: ${{ runner.os == 'macOS' && '1' || '' }}
-      # The smoke: 20 steps, each with a server of its own under the work folder; on Linux 18 ok and 2 skip (7 and 19 are
-      # macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners have one; without, it
-      # skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the number of FAIL steps.
-      # It runs also after failed tests (what the machine's own ps does is the point here).
+          PIAYN_TEST_PART: ${{ matrix.part }}
+          PIAYN_TEST_E2E_APART: ${{ matrix.apart }}
+          PIAYN_TEST_SHARD: ${{ matrix.shard }}
+          PIAYN_TEST_SERIAL: ${{ matrix.serial }}
+      # The smoke (in one job per system): 20 steps, each with a server of its own under the work folder; on Linux 18 ok
+      # and 2 skip (7 and 19 are macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners
+      # have one; without, it skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the
+      # number of FAIL steps. It runs also after failed tests (what the machine's own ps does is the point here).
       - name: smoke
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.smoke }}
         run: bash scripts/mac-smoke.sh --work "$RUNNER_TEMP/.mac-smoke" --keep --fixture
       - name: junit reports and smoke logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: suite-${{ matrix.os }}
+          name: suite-${{ matrix.id }}
           path: |
             node_modules/.cache/piayn-test/last*.xml
             ${{ runner.temp }}/.mac-smoke/logs.tgz
