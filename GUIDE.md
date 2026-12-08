@@ -1881,7 +1881,11 @@ An Ask card's picks and own words not sent yet are kept in this browser's `local
 newest 8 cards of a session, 7 days), so a reload, the tab opened again or a server restart shows them again; they are
 forgotten once the answer is sent, the call ends or the session is deleted (own words are kept unmasked, as drafts are).
 The card itself is kept by the server with the waiting call: a restart shows the same card at once and you can answer
-it right away (nothing is asked again).
+it right away (nothing is asked again). A card shows whoever started the turn (since Stage 10.6k): a lead woken by a
+team member's answer, a webhook, a schedule or a background task's report asks you on a card as well, and its session
+is marked as asking in the list, the tab title and Needs you, so you find it without having the session open. Only a
+message you write in that session's chat declines the card ("chat"); a member's next report, a webhook or another
+report arriving meanwhile waits behind the card and reaches the model after your answer.
 
 ### Long pastes and long messages
 
@@ -1987,7 +1991,7 @@ with its own default and warning).
 | `progress` | off | the `progress` tool: the agent keeps its list of steps itself, which the header's work chip shows instead of its answers' checklists (see [Progress](#progress)); about 600 more characters in every session's prompt |
 | `background` | on | the `background` tool: commands the agent does not wait for (see [Background tasks](#background-tasks)) |
 | `antigravity` | off | the `antigravity` tool (with `background` on): the agent hands a whole task to Google's Antigravity CLI (`agy`), signed in as you on this computer, as a background task in the session's folder. You approve how piayn runs it (its path, permission mode, isolation, agent) and, by default, allow each run on a card; a run cut off by a server restart goes on in the same conversation at the next start (three times in a row at most). What it is sent goes to Google, which may review it; anyone who can open piayn can approve and allow runs on your Antigravity account. Sign in by running `agy` once in a terminal |
-| `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer (never in a turn no person started, a subagent or a team member). A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |
+| `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer, whoever started the turn (also one a team member's answer, a webhook, a schedule or a background task's report started; since Stage 10.6k); never in a subagent or a team member. A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |
 | `time-gap` | on | after your message in a session quiet for 3 hours or more, a short note for the model on about how long it has been (see [Time-gap note](#time-gap-note)) |
 
 ### Shell commands (`!cmd`)
@@ -2351,8 +2355,8 @@ a `mcpServers` JSON fragment, a remote URL, or a README command line:
   may be called (`mcp_turn` guard). A message counts as a person's only when it came through a person's own action: the
   message box (also Steer, Interrupt, and a queued or held message edited and sent again, or sent from the held list),
   Resend, a plan's approval, or an `@agent` call. Anything else counts as not a person's, including a message that was
-  held across the update that brought this rule (it shows as from "Unknown" and cannot be edited); the same rule decides
-  when `ask` may show its card.
+  held across the update that brought this rule (it shows as from "Unknown" and cannot be edited). (`ask` no longer
+  follows this rule since Stage 10.6k: its card shows in any turn of a session you work in.)
 
 ## HTTP
 

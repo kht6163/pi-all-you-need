@@ -19,12 +19,14 @@
 // waited in an older server's memory runs again after the update and parks (tests/old-home-ask.test.ts).
 // A script cannot wait for a wake: the tool is marked parkingTool (src/codemode.ts) besides being the model's only.
 //
-// Who can be asked: only a session a person works in. Refused at once (no card, a plain text result the model reads):
-// a turn a person did not start (meta.mcpGate, the D141 classification of src/mcp/tools.ts mcpOrigin: a webhook, a
-// schedule, a PR watch report, a team message, subagents' reports, a background task's, a message PiP sends; since Stage
-// 6.0g, D332, fail closed: any message without a person's route's mark, mcp/tools.ts personRequest), a subagent
-// or a team member (meta.parent: they work for another agent; their sessions also have the tool removed, agent.ts) and
-// PiP (meta.pip; its conversation never selects this extension). Plan mode and read-only sessions allow it (it changes
+// Who can be asked: a session a person works in, whoever started the turn (Stage 10.6k, D526, the user's decision
+// 2026-12-08: a turn a team member's answer, a webhook, a schedule, a PR watch report, a background task's or subagents'
+// report started asks too — the work waits for the person's answer either way; before, D192 / D332 refused it by
+// meta.mcpGate, which MCP's unattended gate still reads, src/mcp/tools.ts mcpOrigin). The card shows wherever a waiting
+// one does, whatever started the turn: the session list's `asking` (src/features/ask.ts, from the task graph), the tab
+// title and favicon, Needs you. Refused at once (no card, a plain text result the model reads): a subagent or a team
+// member (meta.parent: they work for another agent; their sessions also have the tool removed, agent.ts) and PiP
+// (meta.pip; its conversation never selects this extension). Plan mode and read-only sessions allow it (it changes
 // nothing: registerReadOnlyCheck below).
 //
 // The tool is offered to the model only (callers: model): a codemode script has a time cap, and a card waits for hours.
@@ -52,13 +54,11 @@ export const ASK_LIMITS = { questions: 4, options: [2, 4] as const, header: 12, 
 const DESCRIPTION = [
   "Ask the user 1-4 questions on a card, each with 2-4 options (they may also write their own answer), and wait for the",
   "answer: one `header: answer` line per question. Only for a decision that changes the work and only they can make;",
-  "all questions in one call, the recommended option first. Not for permission to run tools. In a turn no person",
-  "started it does not ask: decide yourself.",
+  "all questions in one call, the recommended option first. Not for permission to run tools.",
 ].join(" ");
 
 export const DECLINED = "The person declined to answer. Do not ask again at once; go on with your best judgment, or ask in plain text.";
 export const CHAT = "The person did not pick an answer on the card and wrote a message in the chat instead; it comes next. Read it and go on from it; do not ask the same again.";
-export const UNATTENDED = (source: string) => `Not asked: no person is waiting in this turn (it was started by ${source}). Decide yourself, say what you chose and why, or put the question in your final answer.`;
 export const LINKED = "Not asked: a subagent or a team member cannot ask the person (you work for another agent). Put the question in your report.";
 export const NOT_A_SESSION = "Not asked: this conversation has no person to ask.";
 
@@ -308,8 +308,7 @@ export function createAskTool(deps: AskToolDeps) {
       const meta = await deps.meta(api).catch(() => undefined);
       if (!meta?.createdAt || meta.deletedAt || meta.pip) return text(NOT_A_SESSION);
       if (meta.parent) return text(LINKED);
-      const gate = meta.mcpGate;
-      if (gate && typeof gate === "object" && typeof gate.source === "string") return text(UNATTENDED(gate.source));
+      // (Stage 10.6k, D526) a turn no person started (meta.mcpGate) asks as a person's does
       // the card: parked on its answer, no deadline (an answer that came first wakes it at once)
       return { kind: "sleep" as const, signals: [AskAnswer.key(key)] };
     },

@@ -19,7 +19,9 @@
  *   `closed`). 16 KB. Origin, auth and the content type are fetch()'s checks ahead of every session route.
  * - A person's message in the chat while a card waits declines the session's cards as "chat" (src/agent.ts
  *   onPersonMessage, awaited before the message is admitted): also a call not parked yet, which then wakes at once. The
- *   message, queued as a steer, reaches the model right after the call ends.
+ *   message, queued as a steer, reaches the model right after the call ends. Only a person's (src/features/messages.ts
+ *   is notePersonMessage's only caller): a team member's report, a webhook's, a schedule's or a background task's message
+ *   (sendMessage alone) leaves the card waiting and comes after its answer (Stage 10.6k, D526: those turns ask too).
  * - Stop and a session's delete abort the parked call; its cancel logs it (askToolOptions).
  * - The "ask" switch turned off declines every waiting card: a parked call needs its tool to run once woken, and the
  *   switch takes the tool out (the woken call ends "Tool ask is not available"), so none is left waiting for an answer

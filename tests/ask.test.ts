@@ -1,6 +1,6 @@
 // The Ask card (Stage 4.1d, D192; src/ask.ts, src/features/ask.ts): the questions checked and flattened, the answers
-// checked against the card, the reply lines, the tool's refusals (a turn no person started, a subagent / team member,
-// PiP) and its memo (an answer given is returned again, never asked twice); since Stage 6.1d (D339) the call parks on
+// checked against the card, the reply lines, the tool's refusals (a subagent / team member, PiP; since Stage 10.6k,
+// D526, a turn no person started asks too: a team report's, a webhook's, a background task's) and its memo (an answer given is returned again, never asked twice); since Stage 6.1d (D339) the call parks on
 // its answer's signal (pi-durable 1.6: no invocation held, no card in the server's memory, no server-wide cap) and a
 // wake reads the answer: in an agent, an answer that comes before the call parks, a second answer (duplicate) and one
 // after the call ended (closed); over HTTP: the card in /state and the list row's `asking`, an answer / a decline / a
@@ -12,10 +12,12 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineExtension, LiveDoc } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { askCall, AskAnswer, askingOf, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf, UNATTENDED } from "../src/ask.ts";
+import * as Ask from "../src/ask.ts";
+import { askCall, AskAnswer, askingOf, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf } from "../src/ask.ts";
 import { parksCall } from "../src/codemode.ts";
 import { viewState } from "../src/durable-views.ts";
 import { personRequest } from "../src/mcp/tools.ts";
+import { LEAD, MESSAGE_ENTRY_KIND } from "../src/teams.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, sseState, stateOf, stubTools, waitReply } from "./helpers/http.ts";
@@ -93,8 +95,13 @@ describe("the tool's refusals, park and memo (no server)", () => {
   const tool: any = createAskTool({ meta: async (api: any) => api.meta, closed: (sid, id) => closed.push(`${sid} ${id}`) });
   const run = (api: any) => tool.execute({ questions: QUESTIONS }, api, {});
   const live = { createdAt: 1 };
-  test("a turn no person started, a subagent or team member, PiP: refused at once, no card", async () => {
-    expect((await run(fakeApi({ ...live, mcpGate: { source: "schedule", at: 1 } }))).output[0].text).toBe(UNATTENDED("schedule"));
+  // (Stage 10.6k, D526) before, a turn no person started (meta.mcpGate) was refused with "Not asked: no person is waiting"
+  test("a turn no person started parks as any (a card); a subagent or team member, PiP: refused at once, no card", async () => {
+    for (const source of ["schedule", "team", "webhook", "background", "unknown"]) {
+      expect([source, await run(fakeApi({ ...live, mcpGate: { source, at: 1, pending: ["r"] } }))]).toEqual([source, { kind: "sleep", signals: [AskAnswer.key("call-1")] }]);
+    }
+    expect("UNATTENDED" in Ask).toBe(false);
+    expect((await run(fakeApi({ ...live, mcpGate: { source: "team", at: 1 }, parent: { sessionId: "3", kind: "team" } }))).output[0].text).toBe(LINKED);
     expect((await run(fakeApi({ ...live, parent: { sessionId: "3", kind: "subagent" } }))).output[0].text).toBe(LINKED);
     expect((await run(fakeApi({ ...live, pip: true }))).output[0].text).toBe(NOT_A_SESSION);
     expect((await run(fakeApi(undefined))).output[0].text).toBe(NOT_A_SESSION);
@@ -106,6 +113,8 @@ describe("the tool's refusals, park and memo (no server)", () => {
     const many = await Promise.race([Promise.all(Array.from({ length: 201 }, (_, i) => run(fakeApi(live, { callId: `c${i}` })))), Bun.sleep(2000).then(() => [])]);
     expect([many.length, many.every((p: any, i: number) => p?.kind === "sleep" && p.signals[0].key === `c${i}`)]).toEqual([201, true]);
     expect([tool.callers, parksCall(tool)]).toEqual([["model"], true]);
+    // the model's text (D158: fixed) no longer tells it not to ask in a turn no person started
+    expect([tool.description.includes("no person"), tool.description.includes("decide yourself"), tool.description.startsWith("Ask the user 1-4 questions")]).toEqual([false, false, true]);
   });
   test("woken: the answer read from its signal, checked against the card, kept in the memo; a rerun returns it; Stop's cancel says so", async () => {
     const memo = new Map<string, unknown>();
@@ -163,6 +172,63 @@ describe("the Ask call in an agent (signals)", () => {
       await c.waitForIdle(ctx);
       expect(String((await lastTool())?.output)).toBe("Database: SQLite\nParts: Postgres; Redis");
     } finally { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); }
+  }, 30_000);
+});
+
+// (Stage 10.6k, D526, the user's decision 2026-12-08) a turn no person started (a team member's report, a webhook, a
+// background task's report: the session's meta.mcpGate, src/mcp/tools.ts noteMcpOrigin) shows its card and waits for
+// the answer as a person's turn does; a later report into the waiting turn (a steer) leaves the card as it is and comes
+// after the answer. The meta is read as the server's agent reads it (src/agent.ts: the session's SessionMeta).
+describe("a turn no person started asks (Stage 10.6k, D526)", () => {
+  const ctx = A.context;
+  let agent: any;
+  beforeAll(async () => {
+    const dir = join(tmp, "unattended");
+    mkdirSync(dir, { recursive: true });
+    const ask = createAskTool({ meta: (api: any) => api?.snapshot?.(A.SessionMeta, api.conversationId, ctx) });
+    agent = await A.openAgent({ stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: () => {}, extraExtensions: [defineExtension({ name: "t-ask", tools: [ask as any] }) as any] } as any);
+    agent.harness.resume();
+  });
+  afterAll(async () => { await agent?.harness.close(ctx).catch(() => {}); await agent?.codemode.close().catch(() => {}); });
+  const askText = `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`;
+  const parked = (c: any) => poll("the ask card", async () => ((await agent.harness.snapshot(LiveDoc, c.id, ctx))?.tools ?? []).find((s: any) => s?.name === "ask" && s.status === "sleeping" && s.taskId !== undefined), { ms: 10_000 });
+  const items = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s.items as any[]; };
+  const answer = { kind: "answered", answers: [{ picked: ["SQLite"] }, { picked: ["Redis"] }] };
+
+  // a member's final answer as src/teams.ts's reporter sends it into the lead (its request id, its entry, a steer); the
+  // stub lead's turn then asks (the text is the stub's call)
+  const memberAnswer = (member: string, key: string) => ({ requestId: `team:answer:${member}:${key}`, whenBusy: "steer" as const, choose: agent.chooseNext, entry: { kind: MESSAGE_ENTRY_KIND, data: { from: `worker-${member}`, fromId: member, to: LEAD, note: "answer" } } });
+  for (const [source, how] of [
+    ["team", () => memberAnswer("m1", "k1")],
+    ["webhook", () => ({ requestId: "hook-h1-1", whenBusy: "followUp" as const, choose: agent.chooseNext })],
+    ["background", () => ({ requestId: "background:7", whenBusy: "steer" as const, choose: agent.chooseNext })],
+  ] as const) {
+    test(`started by ${source}${source === "team" ? " (a member's final answer wakes the lead)" : ""}: the call parks as a card and takes the answer`, async () => {
+      const c: any = await A.createSession(agent, join(tmp, "unattended"));
+      await A.sendMessage(c, askText, how() as any);
+      const slot: any = await parked(c);
+      expect((await agent.harness.snapshot(A.SessionMeta, c.id, ctx)).mcpGate?.source).toBe(source);
+      expect(await agent.harness.signal(slot.taskId, AskAnswer, slot.callId, answer, ctx)).toBe("delivered");
+      await c.waitForIdle(ctx);
+      expect(String((await items(c)).find((i) => i.type === "tool" && i.name === "ask")?.output)).toBe("Database: SQLite\nParts: Redis");
+    }, 30_000);
+  }
+
+  // the server's "chat" decline is a person's message only (src/features/ask.ts onPersonMessage: src/features/messages.ts);
+  // a member's report is a steer (src/teams.ts), placed after the tool round: it waits for the card's answer
+  test("a lead's card from a member's answer waits through another member's answer (a steer); that one comes after the card's answer", async () => {
+    const c: any = await A.createSession(agent, join(tmp, "unattended"));
+    await A.sendMessage(c, askText, memberAnswer("m1", "k1") as any);
+    const slot: any = await parked(c);
+    await A.sendMessage(c, "member report two", memberAnswer("m2", "k1") as any);
+    await Bun.sleep(300);
+    expect(((await agent.harness.snapshot(LiveDoc, c.id, ctx))?.tools ?? []).find((s: any) => s?.callId === slot.callId)?.status).toBe("sleeping");
+    expect(await agent.harness.signal(slot.taskId, AskAnswer, slot.callId, answer, ctx)).toBe("delivered");
+    await poll("the report answered", async () => (await items(c)).some((i) => i.type === "assistant" && String(i.text).includes("stub reply: member report two")), { ms: 10_000 });
+    const all = await items(c);
+    const tool = all.findIndex((i) => i.type === "tool" && i.name === "ask");
+    expect(String(all[tool]?.output)).toBe("Database: SQLite\nParts: Redis");
+    expect(all.findIndex((i) => i.type === "assistant" && String(i.text).includes("stub reply: member report two"))).toBeGreaterThan(tool);
   }, 30_000);
 });
 
@@ -333,6 +399,30 @@ describe("the Ask card over HTTP", () => {
     // (Stage 6.1d) the parked call's cancel ran
     await waitLog(s, `session ${d}: ask card closed (its call was stopped)`);
   });
+
+  // (Stage 10.6k, D526) only a person's message in the chat declines a waiting card as "chat": another service's message
+  // (here a webhook's, as a member's report or a background task's) queues behind the card and comes after its answer
+  test("a webhook's message while a card waits: the card stays, its answer goes back, the message comes next", async () => {
+    const id = await newSession(c, { projectId: pid });
+    const k = await asked(id);
+    expect((await c.post("/api/extensions", { id: "webhooks", on: true })).status).toBe(200);
+    try {
+      const made = await c.post("/api/webhooks", { name: "Deploys", session: id, kind: "generic", instructions: "deploy report" });
+      expect(made.status).toBe(201);
+      const r = await fetch(`${s.base}${made.j.path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: "deployed" }) });
+      expect(r.status).toBe(202);
+      const st = await state(id);
+      expect([st.asks?.length, st.asks?.[0]?.id]).toEqual([1, k.id]);
+      expect((await answer(id, { id: k.id, answers: [{ picked: ["SQLite"] }, { picked: ["Redis"] }] })).status).toBe(200);
+      const done = await waitReply(c, id, "[via webhook Deploys]");
+      expect(done.text).toContain("stub reply: deploy report");
+      const items: any[] = done.state.items;
+      const tool = items.findIndex((x) => x.type === "tool" && x.name === "ask");
+      expect([String(items[tool]?.output), items[tool]?.ask?.declined]).toEqual(["Database: SQLite\nParts: Redis", undefined]);
+      expect(items.findIndex((x) => x.type === "assistant" && String(x.text).includes("tool finished: Database: SQLite"))).toBeGreaterThan(tool);
+      expect(items.findIndex((x) => x.type === "assistant" && String(x.text).includes("[via webhook Deploys]"))).toBeGreaterThan(tool);
+    } finally { expect((await c.post("/api/extensions", { id: "webhooks", on: null })).status).toBe(200); }
+  }, 30_000);
 
   // (Stage 6.1d) the card is read from the parked call: the hub loads it again as the call parks, wakes and ends
   test("the open session's stream: the card comes, and goes once answered or Stopped", async () => {

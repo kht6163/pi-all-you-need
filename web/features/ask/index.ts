@@ -2,7 +2,8 @@
 // web/lib/ask.ts). While Pi waits for the person's answer (state.asks) the cards sit in #ask-dock above the composer
 // (Dock.tsx); writing a message in the chat instead declines the card on the server (the message comes next). The
 // call's tool card shows "Waiting for your answer" and then the answers (item.ask; Call.tsx at the top of its body).
-// Which answer wins on several devices, and that an unattended turn or a subagent is refused at once, is the server's
+// Which answer wins on several devices, and that a subagent is refused at once (a turn no person started asks too since
+// Stage 10.6k, D526), is the server's
 // (src/ask.ts): a refusal comes back as a request error on the notice line. Registered at ask.js's orders: state 187,
 // sessionForget 67, toolCard 47 (sessionOpen 187, sessionClose 177 and relocalize 257 gone: the dock reads the session
 // store, the texts useT).
