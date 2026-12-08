@@ -4042,6 +4042,8 @@
     "ssh.kc.untrusted": "尚未确认信任此账户，因此不会自动询问。首次在 [解锁钥匙串] 中确认一次。",
     "ssh.kc.unlocked": "钥匙串：已解锁 — 到此主机的整个连接（所有项目、会话和 MCP 服务器）都可读取",
     "ssh.kc.since": "{time} 解锁 · 最后检查 {checked}",
+    "ssh.kc.stale": "钥匙串：最后检查 {checked} 时已解锁 — 现在可能已重新锁定",
+    "ssh.kc.staleDetail": "此后已超过自动锁定时间（{min} 分钟）。点击 [重新检查] 查看当前状态。",
     "ssh.kc.relockWhen": "{when}再次锁定",
     "ssh.kc.lock": "重新锁定", // SHORT
     "ssh.kc.lockDone": "已重新锁定 {name} 的钥匙串。",

@@ -4067,6 +4067,8 @@
     "ssh.kc.untrusted": "이 계정을 믿는다고 아직 확인하지 않아 스스로 묻지 않아요. [키체인 잠금 풀기]에서 처음 한 번 확인해요.",
     "ssh.kc.unlocked": "키체인: 풀림 — 이 호스트로의 연결 전체(모든 프로젝트·세션·MCP 서버)가 읽을 수 있어요",
     "ssh.kc.since": "{time}에 풀림 · 마지막 확인 {checked}",
+    "ssh.kc.stale": "키체인: 마지막 확인 {checked}에는 풀림 — 지금은 다시 잠겼을 수 있어요",
+    "ssh.kc.staleDetail": "그 뒤 자동 잠금 시간({min}분)이 지났어요. [다시 확인]으로 지금 상태를 봐요.",
     "ssh.kc.relockWhen": "{when} 다시 잠겨요",
     "ssh.kc.lock": "다시 잠그기", // SHORT
     "ssh.kc.lockDone": "{name}의 키체인을 다시 잠갔어요.",

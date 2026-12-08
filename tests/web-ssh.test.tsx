@@ -604,4 +604,27 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
     await act(() => M.saveEdit(M.S.data!.hosts[0] as any));
     expect(posts()).toEqual([[`/api/ssh/hosts/${HID}`, { keychainTrust: false }]]);
   });
+
+  // (Stage 10.7c, review SR7 O4) the server looks again only on a person's request to that host, not when the card is read:
+  // past the auto-lock time since the last look, the card does not say "unlocked" but when it last was, and asks again
+  test("(Stage 10.7c) unlocked but its auto-lock time passed since the last look: 'unlocked at the last look', may be locked now, [Check again]", async () => {
+    const checked = Date.now() - 6 * 60_000, since = checked - 60_000;
+    answer = (p) => (p === "/api/ssh" ? list([mac({ keychain: "unlocked", keychainTimeout: 300, keychainSince: since, keychainChecked: checked }), host({ id: HID2, name: "mac2", state: "ready", platform: MAC, osPin: "darwin", keychainTrustedAt: 1, keychain: "unlocked", keychainTimeout: 300, keychainSince: Date.now() - 60_000, keychainChecked: Date.now() - 60_000 })]) : { ok: true, keychain: "locked" });
+    await pane();
+    const { fmtClock } = await import("../web/lib/core-sessions.ts");
+    const text = (id: string) => q(`[data-ssh-id="${id}"] .ssh-kc-text`)!.textContent;
+    expect([line()!.dataset.kc, q<HTMLElement>(`[data-ssh-id="${HID}"] .ssh-kc-text`)!.dataset.tone, text(HID), q(`[data-ssh-id="${HID}"] .ssh-kc-detail`)?.textContent ?? ""])
+      .toEqual(["stale", "muted", W.I18N.t("ssh.kc.stale", { checked: fmtClock(checked) }), W.I18N.t("ssh.kc.staleDetail", { min: 5 })]);
+    expect([...line()!.querySelectorAll("button")].map((b) => b.textContent)).toEqual([W.I18N.t("ssh.kc.check")]);
+    fireEvent.click(q(`[data-ui-key="checkKeychain:${HID}"]`)!);
+    await flush();
+    expect(posts().at(-1)).toEqual([`/api/ssh/hosts/${HID}/keychain-check`, {}]);
+    // looked at a minute ago (inside its 5 minutes): unlocked, since when and the last look, [Lock again]
+    expect([line(HID2)!.dataset.kc, text(HID2), [...line(HID2)!.querySelectorAll("button")].map((b) => b.textContent)]).toEqual(["unlocked", W.I18N.t("ssh.kc.unlocked"), [W.I18N.t("ssh.kc.lock")]]);
+    // every dictionary has the two words (its own, not the English one)
+    for (const k of ["ssh.kc.stale", "ssh.kc.staleDetail"]) {
+      const all = await Promise.all(["ko", "en", "ja", "zh-CN"].map(async (l) => (await Bun.file(`${import.meta.dir}/../public/i18n/${l}.js`).text()).includes(`"${k}":`)));
+      expect([k, all]).toEqual([k, [true, true, true, true]]);
+    }
+  });
 });

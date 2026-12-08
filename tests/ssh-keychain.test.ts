@@ -118,7 +118,12 @@ describe("a macOS host's login keychain", () => {
     expect(await host(mac)).toMatchObject({ keychain: "unlocked", keychainTimeout: 300, keychainSleep: true, keychainSince: expect.any(Number), keychainChecked: expect.any(Number) });
     await poll("event: ssh unlocked", () => sse.some((d) => d.includes(`"keychain":"unlocked"`)), { ms: 5000 });
     // another channel of the same connection: unlocked too (the fake's unlock is the connection's)
+    // (Stage 10.7c, SR7 O4: the card's "unlocked at the last look" reads these) [Check again] moves the last look, not since when
+    const seen = await host(mac);
+    await Bun.sleep(5);
     expect(await c.post(`/api/ssh/hosts/${mac}/keychain-check`, {})).toEqual({ status: 200, j: { ok: true, keychain: "unlocked" } });
+    const again = await host(mac);
+    expect([again.keychainSince, again.keychainChecked > seen.keychainChecked, again.keychainTimeout]).toEqual([seen.keychainSince, true, 300]);
     expect(new Set(f.security.calls().slice(before).map((x) => x.conn)).size).toBe(1);
     expect(await c.post(`/api/ssh/hosts/${mac}/keychain`, {})).toMatchObject({ status: 409, j: { code: "keychain_not_locked" } });
   }, 60_000);

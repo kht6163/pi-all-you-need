@@ -4045,6 +4045,8 @@
     "ssh.kc.untrusted": "Not asked automatically: you have not confirmed yet that you trust this account. [Unlock keychain] asks once.",
     "ssh.kc.unlocked": "Keychain: unlocked — the whole connection to this host (every project, session and MCP server) can read it",
     "ssh.kc.since": "Unlocked at {time} · last checked {checked}",
+    "ssh.kc.stale": "Keychain: unlocked when last checked at {checked} — it may be locked again now",
+    "ssh.kc.staleDetail": "Its auto-lock time ({min} min) has passed since then. [Check again] shows its state now.",
     "ssh.kc.relockWhen": "Locks again {when}",
     "ssh.kc.lock": "Lock again", // SHORT
     "ssh.kc.lockDone": "Locked {name}'s keychain again.",
