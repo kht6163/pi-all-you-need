@@ -82,6 +82,8 @@ export async function listTree(o: TreeTarget, path: unknown, all = false): Promi
   const { real, rootReal, cwdReal } = await confinedPath(o.runner, o.cwd, rel, (why) =>
     why === "gone" ? new TreeError(404, "no_such_file", "the project folder is gone")
     : why === "outside" ? new TreeError(403, "outside_project", "path outside the session folder")
+    // (Stage 10.6g, D524) a folder on the way the server may not read (src/view.ts confinedPath): 403, as listDir's
+    : why === "denied" ? new TreeError(403, "folder_no_access", "the server cannot read this folder")
     : new TreeError(404, "no_such_file", "no such folder"));
   // the session's folder or below it: a link (or a worktree's own "..") into the rest of the project is refused too
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)

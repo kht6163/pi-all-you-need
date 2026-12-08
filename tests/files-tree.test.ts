@@ -6,9 +6,12 @@
 // port, temp PIAYN_HOME and HOME) for the file. Run:
 //   bun test tests/files-tree.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { TREE_ENTRIES, TreeError, treeMarks, treePath } from "../src/tree.ts";
+import { chmodSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { Located } from "../src/backend.ts";
+import { localLocate, localPathKind } from "../src/project-runner.ts";
+import { listTree, TREE_ENTRIES, TreeError, treeMarks, treePath } from "../src/tree.ts";
+import { rawHtml, viewFile } from "../src/view.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, tool } from "./helpers/http.ts";
@@ -45,6 +48,61 @@ describe("treeMarks (unit, Stage 3.2d)", () => {
     const capped = treeMarks(true, [{ path: "a/1", status: "M" }, { path: "b/2", status: "M" }, { path: "c/3", status: "M" }, { path: "d/4", status: "D" }], 2);
     expect([capped.files.length, capped.more, capped.dirs, capped.deleted]).toEqual([2, 1, ["a", "b"], 1]);
     expect(treeMarks(false, [])).toEqual({ git: false, files: [], dirs: [], deleted: 0, more: 0 });
+  });
+});
+
+// (Stage 10.6g, D524) macOS: bun's realpath opens the path, so an entry the server may not read fails the confinement's
+// realpath (EACCES) and was a 404 "no such folder" there (Linux's realpath does not open it: only an entry below an
+// unreadable folder fails). Run here through the backend's own confiner with macOS's realpath answer put in front of it,
+// and through Linux's: the same 403s both ways, a link whose target cannot be known never followed.
+describe("a path the server cannot work out (Stage 10.6g, D524; tree and view, unit)", () => {
+  test.skipIf(process.getuid?.() === 0)("realpath's EACCES: the unreadable folder or file 403 as Linux answers it (not 404), below one 403, a link to one 403; the same with Linux's realpath", async () => {
+    const R = join(tmp, "denied");
+    mkdirSync(join(R, "locked", "inner"), { recursive: true });
+    mkdirSync(join(R, "open"));
+    writeFileSync(join(R, "open", "a.txt"), "a");
+    writeFileSync(join(R, "locked.txt"), "x");
+    writeFileSync(join(R, "locked.html"), "<p>x</p>");
+    symlinkSync("locked", join(R, "lnk"));
+    // macOS's realpath: EACCES for an entry whose mode lets the server read nothing (the path itself is opened)
+    const macRealpath = (loc: Located): Located => ({ ...loc, safe: async (p) => {
+      const full = resolve(loc.cwdReal, p);
+      let mode: number | undefined;
+      try { mode = statSync(full).mode & 0o777; } catch {}
+      if (mode === 0) throw Object.assign(new Error(`EACCES: permission denied, realpath '${full}'`), { code: "EACCES" });
+      return loc.safe(p);
+    } });
+    const fsCall = async (op: string, [p]: any[]) => {
+      try {
+        if (op === "fileInfo") { const st = statSync(p); return { ok: true, value: { kind: st.isDirectory() ? "directory" : "file", size: st.size } }; }
+        if (op === "listDir") return { ok: true, value: readdirSync(p, { withFileTypes: true }).map((d) => ({ name: d.name, kind: d.isDirectory() ? "directory" : d.isSymbolicLink() ? "symlink" : "file" })) };
+        if (op === "readBinaryFile") return { ok: true, value: readFileSync(p) };
+      } catch (e: any) { return { ok: false, error: { code: e?.code === "EACCES" ? "permission_denied" : "not_found" } }; }
+      return { ok: false };
+    };
+    const runner = (mac: boolean) => ({ locate: async (o: any) => (mac ? macRealpath(await localLocate(R, o)) : localLocate(R, o)), pathKind: localPathKind, fs: { call: fsCall } }) as any;
+    const answer = async (p: Promise<any>) => { try { const v = await p; return v === undefined ? "none" : v.kind ?? (Array.isArray(v.entries) ? `entries ${v.entries.length}` : "ok"); } catch (e: any) { return `${e.status} ${e.code}`; } };
+    for (const p of ["locked", "locked.txt", "locked.html"]) chmodSync(join(R, p), 0o000);
+    const got: Record<string, Record<string, string>> = {};
+    try {
+      for (const mac of [true, false]) {
+        const o = { runner: runner(mac), root: R };
+        got[mac ? "mac" : "linux"] = {
+          "tree locked": await answer(listTree(o, "locked")), "tree locked/inner": await answer(listTree(o, "locked/inner")), "tree lnk": await answer(listTree(o, "lnk")),
+          "tree open": await answer(listTree(o, "open")), "tree nope": await answer(listTree(o, "nope")), "tree open/nope": await answer(listTree(o, "open/nope")),
+          "view locked": await answer(viewFile(o, "locked")), "view locked.txt": await answer(viewFile(o, "locked.txt")), "view locked/inner": await answer(viewFile(o, "locked/inner")),
+          "view lnk": await answer(viewFile(o, "lnk")), "html locked.html": await answer(rawHtml(o, "locked.html")), "html locked": await answer(rawHtml(o, "locked")),
+          "view open/a.txt": await answer(viewFile(o, "open/a.txt")),
+        };
+      }
+    } finally { for (const p of ["locked", "locked.txt", "locked.html"]) chmodSync(join(R, p), 0o755); }
+    const want = {
+      "tree locked": "403 folder_no_access", "tree locked/inner": "403 folder_no_access", "tree lnk": "403 folder_no_access",
+      "tree open": "entries 1", "tree nope": "404 no_such_file", "tree open/nope": "404 no_such_file",
+      "view locked": "403 folder_no_access", "view locked.txt": "403 file_no_access", "view locked/inner": "403 folder_no_access",
+      "view lnk": "403 folder_no_access", "html locked.html": "403 file_no_access", "html locked": "none", "view open/a.txt": "text",
+    };
+    expect(got).toEqual({ mac: want, linux: want });
   });
 });
 

@@ -63,7 +63,7 @@ export class ViewError extends Refusal {
  * runner: the project's backend (its helper pool and its root's checks, src/backend.ts); root: the project's path; cwd:
  * the session's folder (its worktree), if not the root.
  */
-export type ViewTarget = { runner: Pick<ProjectBackend, "fs" | "locate"> & Partial<Pick<ProjectBackend, "path">>; root: string; cwd?: string };
+export type ViewTarget = { runner: Pick<ProjectBackend, "fs" | "locate"> & Partial<Pick<ProjectBackend, "path" | "pathKind">>; root: string; cwd?: string };
 
 const extOf = (p: string) => { const b = p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1), i = b.lastIndexOf("."); return i > 0 ? b.slice(i + 1).toLowerCase() : ""; };
 
@@ -73,6 +73,7 @@ async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; roo
   const { real, rootReal, cwdReal } = await confinedPath(o.runner, o.cwd, path, (why) =>
     why === "gone" ? new ViewError(404, "no_such_file", "the project folder is gone")
     : why === "outside" ? new ViewError(403, "outside_project", "path outside the project")
+    : why === "denied" ? new ViewError(403, "folder_no_access", "the server cannot read this folder")
     : new ViewError(404, "no_such_file", "no such file or folder"));
   // the root as stored (the same as the real one unless that path has a symlink)
   // (the project's path flavor: an SSH remote project on Windows has Windows paths, Stage 3.9e2)
@@ -82,14 +83,32 @@ async function locate(o: ViewTarget, path: unknown): Promise<{ real: string; roo
  * `path` in the session's folder `cwd` (none: the root), confined to the project root by the backend's locate and safe
  * ("~" refused: a project's HOME is a scratch folder the file tools cannot see either; "" is the folder itself), with
  * its root's and the folder's realpaths. `refuse` makes the error of a root that is gone, a path outside the root, a
- * path that cannot be resolved (view and tree: their own codes and words; Stage 5.5m).
+ * path that cannot be resolved (view and tree: their own codes and words; Stage 5.5m), a folder on its way the server
+ * may not read ("denied", Stage 10.6g).
+ * (Stage 10.6g, D524) A real path the server may not work out (EACCES / EPERM): on macOS bun's realpath opens the path
+ * itself, so a folder or file the server may not read failed here as "missing" (a 404; Linux's realpath does not open
+ * it and fails only below an unreadable folder). Its parent's real path and its name, when the name is no link (lstat:
+ * its real path is itself), go on as on Linux (the read's permission_denied: 403 folder_no_access / file_no_access);
+ * when the parent cannot be worked out either, or the entry is a link (whose target cannot be known), "denied".
  */
-export async function confinedPath(runner: Pick<ProjectBackend, "locate">, cwd: string | undefined, path: string, refuse: (why: "gone" | "outside" | "missing") => Error): Promise<{ real: string; rootReal: string; cwdReal: string }> {
+export async function confinedPath(runner: Pick<ProjectBackend, "locate"> & Partial<Pick<ProjectBackend, "path" | "pathKind">>, cwd: string | undefined, path: string, refuse: (why: "gone" | "outside" | "missing" | "denied") => Error): Promise<{ real: string; rootReal: string; cwdReal: string }> {
   let rootReal: string, cwdReal: string, safe: (p: string) => Promise<string>;
   try { ({ rootReal, cwdReal, safe } = await runner.locate({ cwd, tilde: false })); } catch { throw refuse("gone"); }
+  const outside = (e: any) => String(e?.message ?? "").startsWith("path outside");
+  const denied = (e: any) => e?.code === "EACCES" || e?.code === "EPERM";
   let real: string;
   try { real = await safe(path === "" ? "." : path); } catch (e: any) {
-    throw refuse(String(e?.message ?? "").startsWith("path outside") ? "outside" : "missing");
+    if (outside(e)) throw refuse("outside");
+    if (!denied(e)) throw refuse("missing");
+    // (POSIX paths only: a Windows SSH project's answer stays "denied")
+    const name = POSIX_PATHS.basename(path), parent = POSIX_PATHS.dirname(path);
+    if ((runner.path && runner.path !== POSIX_PATHS) || !runner.pathKind || !name || name === "." || name === ".." || path.endsWith("/..")) throw refuse("denied");
+    let parentReal: string;
+    try { parentReal = await safe(parent); } catch (e2: any) { throw refuse(outside(e2) ? "outside" : denied(e2) ? "denied" : "missing"); }
+    const at = parentReal === "/" ? `/${name}` : `${parentReal}/${name}`;
+    const kind = await runner.pathKind(at).catch(() => "missing" as const);
+    if (kind === "link" || kind === "missing") throw refuse("denied");
+    real = at;
   }
   return { real, rootReal, cwdReal };
 }
