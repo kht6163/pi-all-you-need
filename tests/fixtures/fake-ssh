@@ -45,9 +45,14 @@
 // - FAKE_SSH_HOME (the remote home for every host), FAKE_SSH_USER, FAKE_SSH_PATH (the remote PATH, default
 //   /usr/local/bin:/usr/bin:/bin), FAKE_SSH_SHELL: sh (default) | bash | cmd | powershell (the account's login shell;
 //   cmd / powershell answer `echo ...` as those shells do — %VAR% / $PSVersionTable — and run anything else with /bin/sh).
+// - FAKE_SSH_UNAME (Stage 10.6r): what `uname -s` says on the host, items os[@host] (a `uname` first on the remote PATH;
+//   -m and the rest are this machine's): Darwin makes a macOS host.
+// (Stage 10.6r, D527) The host's /usr/bin/security is tests/fixtures/fake-security: a remote command that starts with it
+// runs the fake, always (a test on a Mac never reaches the real one or a keychain), with FAKE_SECURITY_DIR=<dir>/security
+// and FAKE_SSH_CONN (the master's pid: an unlock holds for one connection) in its environment.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { dirname, join } from "node:path";
 
@@ -300,16 +305,40 @@ function windowsEcho(st, cmd) {
   const words = [...m[1].matchAll(/"([^"]*)"|(\S+)/g)].map((w) => (w[1] ?? w[2]).replace(/\$PSVersionTable\b/g, "System.Management.Automation.PSVersionHashTable").replace(/\$env:([A-Za-z_]+)/g, (_, v) => vars[v.toUpperCase()] ?? "").replace(/\$[A-Za-z_]+/g, ""));
   return words.map((w) => `${w}\r\n`).join("");
 }
+/** (Stage 10.6r) The host's `uname` when FAKE_SSH_UNAME names its OS (`os[@host]`, the first that fits): a folder to put first on the remote PATH. */
+function unameDir(host) {
+  const hit = (env.FAKE_SSH_UNAME || "").split(/[\s,]+/).filter(Boolean).map((s) => s.split("@")).find(([, h]) => !h || h === host);
+  if (!hit || !DIR || !/^[A-Za-z]{1,20}$/.test(hit[0])) return "";
+  const d = join(DIR, `uname-${hit[0]}`);
+  const f = join(d, "uname");
+  if (!existsSync(f)) {
+    mkdirSync(d, { recursive: true });
+    writeFileSync(`${f}.${process.pid}`, `#!/bin/sh\nif [ "$1" = "-s" ]; then echo ${hit[0]}; exit 0; fi\nexec /usr/bin/uname "$@"\n`, { mode: 0o755 });
+    try { renameSync(`${f}.${process.pid}`, f); } catch {}
+  }
+  return d;
+}
+const FAKE_SECURITY = join(dirname(SELF), "fake-security");
 /** Runs a remote command; resolves with the client's exit code. `sock`: the master connection (its end drops the channel). */
 function runRemote(st, cmd, sock) {
   if (!cmd) die("fake-ssh: no remote command (piayn never opens a shell)");
+  // (Stage 10.6r) the host's /usr/bin/security is the fake one
+  const security = cmd.startsWith("/usr/bin/security ");
+  if (security) cmd = `'${FAKE_SECURITY}'${cmd.slice("/usr/bin/security".length)}`;
   if (st.motd) out(1, "Welcome to the fake host!\nLast login: never\n");
   if (st.shell === "cmd" || st.shell === "powershell") {
     const echo = windowsEcho(st, cmd);
     if (echo !== null) { out(1, echo); return Promise.resolve(0); }
   }
   const sh = st.shell === "bash" ? "/bin/bash" : "/bin/sh";
-  const renv = { HOME: st.home, USER: st.user, LOGNAME: st.user, SHELL: sh, PATH: st.path, SSH_CONNECTION: "127.0.0.1 50022 127.0.0.1 22" };
+  const ud = unameDir(st.host);
+  const renv = { HOME: st.home, USER: st.user, LOGNAME: st.user, SHELL: sh, PATH: ud ? `${ud}:${st.path}` : st.path, SSH_CONNECTION: "127.0.0.1 50022 127.0.0.1 22" };
+  // (Stage 10.6r) the fake security's state (its command alone): one per connection (the master's pid; a direct one is its own)
+  if (security && st.dir) {
+    const sd = join(st.dir, "security");
+    mkdirSync(sd, { recursive: true });
+    Object.assign(renv, { FAKE_SECURITY_DIR: sd, FAKE_SSH_CONN: String(st.pid ?? `direct-${process.pid}`) });
+  }
   const child = spawn(sh, ["-c", cmd], { cwd: st.home, env: renv, detached: true, stdio: ["pipe", "pipe", "pipe"] });
   return new Promise((resolve) => {
     let pending = 0, ended = 0, code = null, done = false;

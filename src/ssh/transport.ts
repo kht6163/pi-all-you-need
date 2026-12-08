@@ -39,6 +39,9 @@
  * that stops or ends closes its forwards (sockets removed); a master's start clears its host's folder, the transport's
  * creation the whole fwd/ folder (a previous run's). The switch off stops every master (state off); the
  * teardown too (close; and the short calls in flight with their process groups, Stage 6.6e).
+ * (Stage 10.6r, D527) Every master gets a number (masterNo, the probe's `master`): what lives as long as one connection
+ * (a macOS host's unlocked login keychain, src/ssh/keychain.ts) is kept by it; liveOpen opens a channel on that master
+ * alone; setInteractive's callback runs each time a request with a person finds the host ready.
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
@@ -77,9 +80,10 @@ export type SshOpenRequest = SshChannelRequest & { interactive?: boolean };
 /**
  * The probe after a master is up (3.9d / 3.9e plug in the helper's: platform, runtime, install, env, reap). It opens
  * channels with `open` (the host is not ready yet, so these skip ensureReady). Its answer: nothing (ready) or the reason
- * the host gets (helper_failed, runtime_missing, os_unsupported …); a throw is helper_failed.
+ * the host gets (helper_failed, runtime_missing, os_unsupported …); a throw is helper_failed. `master`: the master's
+ * number (Stage 10.6r: what masterNo answers once it is ready; a new one for every master).
  */
-export type SshProbe = (p: { hostId: string; host: SshHost; open: (req: SshChannelRequest) => Promise<SshChannel> }) => Promise<void | { reason: SshReason; params?: Record<string, unknown> }>;
+export type SshProbe = (p: { hostId: string; host: SshHost; master: number; open: (req: SshChannelRequest) => Promise<SshChannel> }) => Promise<void | { reason: SshReason; params?: Record<string, unknown> }>;
 /** Frees a slot on a host by closing an idle fs helper (3.9e, HelperBudget.reclaim's shape): true when one went. */
 export type SshReclaim = (hostId: string) => Promise<boolean>;
 /**
@@ -140,6 +144,18 @@ export type SshTransport = {
    * that fails leaves the host failed, its backoff refusing every request on it).
    */
   live(hostId: string): boolean;
+  /**
+   * (Stage 10.6r, D527) The live master's number (the probe's `master`; a new one for every master): undefined when the
+   * host is not connected (live). What belongs to one connection (a macOS host's unlocked keychain) is kept by it.
+   */
+  masterNo(hostId: string): number | undefined;
+  /**
+   * (Stage 10.6r) A channel on master `master` alone, while it is live: no start, no login question (ssh_stale when
+   * that master is not the live one).
+   */
+  liveOpen(hostId: string, master: number, req: SshChannelRequest): Promise<SshChannel>;
+  /** (Stage 10.6r) Called (with the host's id) every time a request with a person (`interactive`) finds the host ready. */
+  setInteractive(fn: ((hostId: string) => void) | undefined): void;
   /** A host's state (undefined: no such host). */
   state(hostId: string): SshHostStatus | undefined;
   /** Every listed host's state: the SSE `event: ssh` payload (rev: the host list's, SshHosts.rev; Stage 6.6x: a failed or latched host's params, raw: sshEventText masks them). */
@@ -235,6 +251,8 @@ type Conn = {
   asked?: { p: Promise<void>; go: () => void };
   /** how the live master logged in */
   login?: "password" | "key";
+  /** (Stage 10.6r) the master's number (masterNo): set when it is spawned */
+  no?: number;
   /**
    * (Stage 6.9f, D370) the host's login needs a person, under this approved config (its hash): the last master that came
    * up asked a question (6.8l: login "password"), or a warm-up stopped at the login (a question: auth_needed; refused:
@@ -281,6 +299,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   let probe: SshProbe | undefined;
   let reclaim: SshReclaim | undefined;
   let installer: SshKeyInstaller | undefined;
+  let onInteractive: ((hostId: string) => void) | undefined;
+  let masterSeq = 0;
   const authListeners = new Set<(e: SshAuthEvent) => void>();
   const known = new PiaynKnownHosts(knownHosts);
   const scans = new Map<string, { at: number; keys: ScannedKey[] }>();
@@ -432,6 +452,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     try { rmSync(join(fwdRoot, id), { recursive: true, force: true }); } catch {}
     try { m = spawnMaster(ctx, { hostId: id, argv, env: att.env }); } catch (e) { att.end(); return fail(id, "unreachable", undefined, stderrLine(String((e as Error).message))); }
     c.master = m;
+    c.no = ++masterSeq;
     void m.exited.then(() => {
       dropForwards(c, m);
       if (c.master !== m) return; // stopped by piayn, or a newer one
@@ -461,7 +482,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     // the probe: the helper's (3.9d / 3.9e), else a short channel's echo
     const open = (req: SshChannelRequest) => openOn(c, req);
     let answer: void | { reason: SshReason; params?: Record<string, unknown> };
-    try { answer = probe ? await probe({ hostId: id, host: h, open }) : await echoProbe(open); } catch (e) {
+    try { answer = probe ? await probe({ hostId: id, host: h, master: c.no!, open }) : await echoProbe(open); } catch (e) {
       const r = e instanceof SshError ? e.code.slice(4) : "";
       answer = { reason: (SSH_REASONS as readonly string[]).includes(r) ? (r as SshReason) : "helper_failed" };
     }
@@ -515,13 +536,15 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     if (closed || !o.enabled()) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
     if (!o.hosts.get(id)) throw new SshError("no_such_host", "no such host");
     const c = conn(id);
+    // (Stage 10.6r, D527) a person's request on a ready host: the hook (a macOS host's keychain question) never stops it
+    const found = (): Conn => { if (opts.interactive && onInteractive) { try { onInteractive(id); } catch {} } return c; };
     for (let round = 0; round < 3; round++) {
       const s = stateOf(id);
       if (s.state === "off") states.set(id, "idle");
       const cur = stateOf(id);
       if (cur.state === "latched") throw reasonError(cur.reason!, cur.params);
       if (cur.state === "failed" && now() < (cur.retryAt ?? 0)) throw reasonError(cur.reason!, cur.params);
-      if (cur.state === "ready" && c.master && !c.master.done()) return c;
+      if (cur.state === "ready" && c.master && !c.master.done()) return found();
       if (cur.state === "auth" && !opts.interactive) throw reasonError("auth_needed");
       if (!c.starting) {
         // (Stage 6.6u) every start takes the budget, whatever made the host startable (a disconnect, an edit or the switch
@@ -540,7 +563,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
         if ((await Promise.race([c.starting.then(() => "done" as const), asked.then(() => "asked" as const)])) === "asked") throw reasonError("auth_needed");
       }
       const after = stateOf(id);
-      if (after.state === "ready" && c.master) return c;
+      if (after.state === "ready" && c.master) return found();
       if (after.state === "latched" || after.state === "failed") throw reasonError(after.reason!, after.params);
       if (after.state === "off") throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
       // (Stage 6.8l) a warm-up starts once: its login left for a request; (Stage 6.9f) a request that waited for a
@@ -609,10 +632,18 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     };
   };
 
+  const live = (id: string) => { const c = conns.get(id); return !closed && o.enabled() && stateOf(id).state === "ready" && !!c?.master && !c.master.done(); };
   const transport: SshTransport = {
     channels,
     ready: async (id, ro = {}) => { await ensureReady(id, ro); },
-    live: (id) => { const c = conns.get(id); return !closed && o.enabled() && stateOf(id).state === "ready" && !!c?.master && !c.master.done(); },
+    live,
+    masterNo: (id) => (live(id) ? conns.get(id)!.no : undefined),
+    liveOpen: async (id, no, req) => {
+      const c = conns.get(id);
+      if (!c || !live(id) || c.no !== no) throw new SshError("ssh_stale", "that connection is gone");
+      return openOn(c, req);
+    },
+    setInteractive: (fn) => { onInteractive = fn; },
     state: (id) => {
       if (!o.hosts.get(id)) return undefined;
       stateOf(id);

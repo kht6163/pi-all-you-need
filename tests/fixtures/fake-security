@@ -1,0 +1,111 @@
+#!/usr/local/bin/bun
+// A fake macOS `security` for piayn's keychain tests (Stage 10.6r, D527; design .wt/notes/10.6/design-keychain.md §4).
+// It never touches a keychain: the fake ssh (tests/fixtures/fake-ssh) runs it on its "remote host" in place of
+// /usr/bin/security, with FAKE_SECURITY_DIR (its state folder) and FAKE_SSH_CONN (the master's id: KC0 measured that
+// an unlock holds for one SSH connection, every channel of its master, and no other) in the command's environment.
+// Exit codes and words as KC0 measured them on a Mac:
+// - `show-keychain-info <path>`: no such file 50; locked 36 ("User interaction is not allowed."); unlocked 0 and
+//   `Keychain "<path>" <settings>` (the file `settings`, default no-timeout) — all on stderr.
+// - `unlock-keychain <path>` (no -p): the question on stderr, one line of stdin, its first 128 bytes (getpass); the
+//   file `password` holds the right one: 0 (this connection unlocked), else 51 and the not-correct line.
+// - `-i`: stdin lines in security's own words (double quotes, "\" escapes); `unlock-keychain -p <pw> <path>` as above
+//   without the 128-byte cut; a line it cannot read: usage, 2; the exit is the last command's.
+// - `find-generic-password … -w`: locked 36 with no output (gh's call); unlocked 0 and `token-<the -a value>`.
+// The file `hang` makes an unlock answer nothing until its caller is gone. Every call's argv (never stdin) goes to `log`, one JSON line each.
+import { appendFileSync, existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { join } from "node:path";
+
+const DIR = process.env.FAKE_SECURITY_DIR || "";
+const CONN = process.env.FAKE_SSH_CONN || "none";
+const args = process.argv.slice(2);
+const err = (s) => process.stderr.write(s);
+if (DIR) appendFileSync(join(DIR, "log"), `${JSON.stringify({ argv: args, conn: CONN })}\n`);
+const file = (n) => (DIR ? join(DIR, n) : "/nonexistent/fake-security");
+const unlocked = () => existsSync(file(`${CONN}.unlocked`));
+const right = () => (existsSync(file("password")) ? readFileSync(file("password"), "utf8") : "");
+const exit = (code) => process.exit(code);
+
+/** `hang`: no answer until the caller is gone (a byte to stderr fails: the channel's client ended), 30 s at most. */
+async function hang() {
+  const end = Date.now() + 30_000;
+  for (;;) {
+    await Bun.sleep(50);
+    try { writeSync(2, " "); } catch { process.exit(1); }
+    if (Date.now() > end) process.exit(1);
+  }
+}
+async function stdinText() {
+  const parts = [];
+  for await (const c of process.stdin) parts.push(c);
+  return Buffer.concat(parts);
+}
+function unlock(path, pw) {
+  if (!existsSync(path)) { err(`security: SecKeychainUnlock ${path}: The specified keychain could not be found.\n`); return 50; }
+  if (pw !== right()) { err(`security: SecKeychainUnlock ${path}: The user name or passphrase you entered is not correct.\n`); return 51; }
+  writeFileSync(file(`${CONN}.unlocked`), "");
+  return 0;
+}
+/** One line in security -i's words: blanks split, "…" quotes, "\" escapes the next character (null: unreadable). */
+function words(line) {
+  const out = [];
+  let i = 0;
+  while (i < line.length) {
+    while (line[i] === " " || line[i] === "\t") i++;
+    if (i >= line.length) break;
+    let w = "";
+    if (line[i] === '"') {
+      i++;
+      for (;;) {
+        if (i >= line.length) return null;
+        const c = line[i++];
+        if (c === "\\") { if (i >= line.length) return null; w += line[i++]; } else if (c === '"') break; else w += c;
+      }
+      if (i < line.length && line[i] !== " " && line[i] !== "\t") return null;
+    } else {
+      while (i < line.length && line[i] !== " " && line[i] !== "\t") w += line[i++];
+    }
+    out.push(w);
+  }
+  return out;
+}
+
+const [cmd, ...rest] = args;
+if (cmd === "show-keychain-info") {
+  const path = rest[0] || "";
+  if (!existsSync(path)) { err(`security: SecKeychainCopySettings ${path}: The specified keychain could not be found.\n`); exit(50); }
+  if (!unlocked()) { err(`security: SecKeychainCopySettings ${path}: User interaction is not allowed.\n`); exit(36); }
+  const settings = existsSync(file("settings")) ? readFileSync(file("settings"), "utf8").trim() : "no-timeout";
+  err(`Keychain "${path}" ${settings}\n`);
+  exit(0);
+}
+if (cmd === "unlock-keychain") {
+  if (rest.includes("-p")) { err("fake-security: -p in argv is what piayn must never send\n"); exit(2); }
+  const path = rest[0] || "";
+  err(`password to unlock ${path}: `);
+  const all = await stdinText();
+  if (existsSync(file("hang"))) await hang();
+  const nl = all.indexOf(0x0a);
+  const pw = (nl < 0 ? all : all.subarray(0, nl)).subarray(0, 128).toString("utf8");
+  exit(unlock(path, pw));
+}
+if (cmd === "-i") {
+  const text = (await stdinText()).toString("utf8");
+  if (existsSync(file("hang"))) await hang();
+  let last = 0;
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    const w = words(line);
+    if (!w || w[0] !== "unlock-keychain" || w[1] !== "-p" || w.length !== 4) { err("Usage: unlock-keychain [-u] [-p password] [keychain]\n"); last = 2; continue; }
+    last = unlock(w[3], w[2]);
+  }
+  exit(last);
+}
+if (cmd === "find-generic-password") {
+  if (!unlocked()) exit(36);
+  const at = rest.findIndex((x) => x === "-a" || x === "-wa");
+  const a = at >= 0 ? rest[at + 1] ?? "" : "";
+  process.stdout.write(`token-${a}\n`);
+  exit(0);
+}
+err(`fake-security: ${cmd} is not one piayn uses\n`);
+exit(2);

@@ -30,6 +30,16 @@
  *        unknown or busy host: nothing. The page asks when a person is about to use a host (the project menu, a session).
  * - (3.9c2) POST /api/ssh/auth/<id> {answer} -> {ok} (one use, 1 KiB; 404 no_such_prompt), /cancel {} -> {ok}.
  *        `event: ssh-auth` {id, hostId, prompt, echo, expires} / {id, done: true} on both streams (never the answer).
+ * - (Stage 10.6r, D527) a macOS host's login keychain (src/ssh/keychain.ts): a host's view and `event: ssh` carry
+ *        {keychain: locked | unlocked | unknown, keychainTimeout?, keychainSleep?} for its live master; its question is an
+ *        `event: ssh-auth` with kind keychain (prompt empty: the page's own words), in GET's questions too. The answer
+ *        (same route, 1 KiB) waits for the unlock: {ok, keychain: unlocked}, or keychain_wrong_password {left} (the
+ *        question stays), keychain_rate {retryInSec} (closed), keychain_bad_password (a newline, CR or NUL; stays),
+ *        keychain_stale (its connection gone; closed), keychain_failed {code} (stays), ssh_busy; /cancel is [Later].
+ *        POST /api/ssh/hosts/<id>/keychain {} -> {ok, id} (the open question's, else a new one: keychain_unsupported,
+ *        keychain_not_connected, keychain_not_locked, keychain_rate); /keychain-check {} -> {ok, keychain}. The edit
+ *        takes keychainAsk (true | false: whether a person's first request on a locked connection asks). The password is
+ *        in no log line, event, answer or error: it goes to the host's security on stdin and nowhere else.
  * A host's answer (add, edit, approve, test, trust) is its view at the top level and as `host`.
  * - resolve, add, approve and 3.9c2's scan and install-key run the owner's config (-G, its Match exec), and so does every
  *        master start (-G, the master's ProxyCommand, a login on the remote), whatever asked for it: [test], the add's
@@ -125,12 +135,17 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   // masked, Stage 6.6x, D361)
   // (also after a change of the list: its rev moved, so a tab reloads it)
   let queued = false;
+  const eventNow = () => { const ev = transport.event(); return { ...ev, hosts: ev.hosts.map((h) => ({ ...h, ...remote.keychain.view(h.id) })) }; };
   const push = () => {
     if (queued) return;
     queued = true;
-    queueMicrotask(() => { queued = false; d.notify?.(sshEventText(transport.event()), "ssh"); });
+    queueMicrotask(() => { queued = false; d.notify?.(sshEventText(eventNow()), "ssh"); });
   };
   transport.onState(push);
+  // (Stage 10.6r, D527) the macOS hosts' keychains: their fields in every host view and event, their questions with the logins'
+  const kc = remote.keychain;
+  kc.onChange(push);
+  kc.onAuth((e) => d.notify?.(JSON.stringify(e), "ssh-auth"));
   extensions.onChange((v) => { if (v.id === SSH_EXTENSION) void transport.setEnabled(v.on); });
   // event: ssh-auth {id, hostId, prompt, echo, expires} / {id, done: true}: a login question for every tab (never its answer)
   transport.onAuth((e) => d.notify?.(JSON.stringify(e), "ssh-auth"));
@@ -142,7 +157,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   /** A host as the tab shows it: its fields, its state, its reason's params, how its master logged in, its projects. */
   const view = (h: StoredHost) => {
     const { addedBy: _peer, ...rest } = h;
-    return { ...rest, ...transport.state(h.id)!, ...transport.detail(h.id), id: h.id, projects: remoteCount(h.id) };
+    return { ...rest, ...transport.state(h.id)!, ...transport.detail(h.id), ...kc.view(h.id), id: h.id, projects: remoteCount(h.id) };
   };
   /** A host's answer: its view at the top (the UI's shape) and as `host`. */
   const hostAnswer = (h: StoredHost) => { const v = view(h); return { ok: true, ...v, host: v }; };
@@ -164,7 +179,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         const pub = await transport.publicKey().catch(() => undefined);
         return json(200, maskDeep({
           enabled: enabled(), auth: d.auth ?? "off", unreadable: hosts.unreadable, publicKey: pub ? { type: pub.type, sha256: pub.sha256, file: pub.file } : null,
-          hosts: hosts.list().map(view), questions: transport.questions(), rev: ev.rev, boot: ev.boot,
+          hosts: hosts.list().map(view), questions: [...transport.questions(), ...kc.questions()], rev: ev.rev, boot: ev.boot,
         }));
       }
       if (rest === "/aliases") {
@@ -207,6 +222,19 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         return json(201, maskDeep(hostAnswer(h)));
       }
       const q = /^\/auth\/([A-Za-z0-9_-]{1,64})(\/cancel)?$/.exec(rest);
+      if (q && kc.has(q[1]!)) {
+        // (Stage 10.6r, D527) a keychain question: the answer goes to the host's security on stdin, nowhere else
+        on();
+        if (q[2]) {
+          if (!kc.cancel(q[1]!)) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
+          return json(200, { ok: true });
+        }
+        const answer = b.answer;
+        if (typeof answer !== "string") return json(400, { error: "send {answer}: a string", code: "bad_json_body" });
+        if (new TextEncoder().encode(answer).length > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
+        log(`ssh: a keychain password sent by ${peer ?? "?"}`);
+        return json(200, { ok: true, ...(await kc.answer(q[1]!, answer)) });
+      }
       if (q) {
         on();
         if (q[2]) {
@@ -226,7 +254,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       const id = m[1]!, verb = m[2];
       if (verb === undefined) {
         hostOf(id);
-        const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}) });
+        const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}) });
         transport.edited(id);
         push();
         return json(200, maskDeep(hostAnswer(h)));
@@ -272,6 +300,18 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         const pub = await transport.installKey(id, typeof b.expect === "string" ? b.expect : "");
         log(`ssh: host "${h.name}" (${id}): the server user's public key ${pub.sha256} installed by ${peer ?? "?"}`);
         return json(200, { ok: true, key: { type: pub.type, sha256: pub.sha256 } });
+      }
+      if (verb === "keychain") {
+        on();
+        const h = hostOf(id);
+        const qid = kc.ask(id);
+        log(`ssh: host "${h.name}" (${id}): the keychain question for ${peer ?? "?"}`);
+        return json(200, { ok: true, id: qid });
+      }
+      if (verb === "keychain-check") {
+        on();
+        hostOf(id);
+        return json(200, { ok: true, keychain: await kc.check(id) });
       }
       if (verb === "disconnect") {
         hostOf(id);

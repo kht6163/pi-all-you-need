@@ -60,6 +60,12 @@ const range = (v: unknown, code: "bad_channels" | "bad_idle", lim: { min: number
 };
 export const checkChannels = (v: unknown) => range(v, "bad_channels", SSH_LIMITS.channels);
 export const checkIdle = (v: unknown) => range(v, "bad_idle", SSH_LIMITS.idleMin);
+/** (Stage 10.6r, D527) The keychain question's switch: false is stored, true and null clear it (asked: the default). */
+export function checkKeychainAsk(v: unknown): false | undefined {
+  if (v === true || v === null) return undefined;
+  if (v === false) return false;
+  throw new SshError("bad_keychain_ask", "keychainAsk is true or false");
+}
 export function checkShell(s: unknown): SshShellChoice | undefined {
   if (s === undefined || s === null || s === "") return undefined;
   if (!(SSH_SHELL_CHOICES as readonly unknown[]).includes(s)) throw new SshError("bad_host_shell", "auto, bash, pwsh or powershell");
@@ -68,7 +74,7 @@ export function checkShell(s: unknown): SshShellChoice | undefined {
 
 /** What a request may set on a host (the add takes them all with dest; the edit the ones after dest). */
 export type HostInput = { dest?: unknown; user?: unknown; port?: unknown; name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown };
-export type HostEdit = { name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown };
+export type HostEdit = { name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown; keychainAsk?: unknown };
 
 /** A stored host read back: every field checked again (a hand-edited file); undefined: the row is not one. */
 function rowOf(x: any): StoredHost | undefined {
@@ -83,6 +89,7 @@ function rowOf(x: any): StoredHost | undefined {
     if (channels !== undefined) h.channels = channels;
     if (idleMin !== undefined) h.idleMin = idleMin;
     if (shell !== undefined) h.shell = shell;
+    if (x.keychainAsk === false) h.keychainAsk = false;
     const p = x.platform;
     if (p && typeof p === "object" && (SSH_OSES as readonly unknown[]).includes(p.os)) h.platform = p;
     if (x.summary && typeof x.summary === "object" && x.summary.hash === x.approved) h.summary = x.summary;
@@ -186,7 +193,7 @@ export class SshHosts {
       return copy(h);
     });
   }
-  /** Edits what may change (name, runtime, channels, idle minutes, shell); null clears an optional field. */
+  /** Edits what may change (name, runtime, channels, idle minutes, shell, keychainAsk); null clears an optional field. */
   edit(id: string, e: HostEdit): Promise<StoredHost> {
     return this.exclusive(() => {
       this.writable();
@@ -199,6 +206,7 @@ export class SshHosts {
       set("channels", e.channels, checkChannels);
       set("idleMin", e.idleMin, checkIdle);
       set("shell", e.shell, checkShell);
+      set("keychainAsk", e.keychainAsk, checkKeychainAsk);
       this.save(this.hosts.map((x) => (x.id === id ? n : x)));
       return copy(n);
     });

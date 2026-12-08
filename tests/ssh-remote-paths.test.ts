@@ -225,7 +225,8 @@ describe("the ssh_host section (§7.6)", () => {
   const base = "as its user account. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.";
   test("its bytes: the host's name, its stored OS and arch; Windows adds the shell; before a probe neither", () => {
     expect(sshHostSection("devbox", linux)).toBe(`Remote project: this session's tools run on the SSH host "devbox" (Linux x86_64) ${base}`);
-    expect(sshHostSection("mac", { ...linux, os: "darwin", arch: "arm64" })).toBe(`Remote project: this session's tools run on the SSH host "mac" (macOS arm64) ${base}`);
+    // (Stage 10.6r, D527) macOS: the keychain's fixed line (tests/unit-ssh-keychain.test.ts has its words)
+    expect(sshHostSection("mac", { ...linux, os: "darwin", arch: "arm64" })).toBe(`Remote project: this session's tools run on the SSH host "mac" (macOS arm64) ${base} On this macOS host the login keychain may be locked for this SSH connection: then gh, git credential helpers and other commands that use the keychain fail (exit 36, "no oauth token" or "User interaction is not allowed"). Ask the user to unlock it with [Unlock keychain] in Settings > SSH; never ask for the password in the chat and never run \`security unlock-keychain\` yourself.`);
     expect(sshHostSection("win", { ...linux, os: "windows", arch: "AMD64", flavor: "win32", family: "cmd", shell: "pwsh" }))
       .toBe(`Remote project: this session's tools run on the SSH host "win" (Windows AMD64) ${base} On this host the bash tool and ! commands run in pwsh (bash or PowerShell); paths are Windows paths.`);
     expect(sshHostSection("new", undefined)).toBe(`Remote project: this session's tools run on the SSH host "new" ${base}`);

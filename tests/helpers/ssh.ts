@@ -34,7 +34,11 @@ export type FakeSshOptions = {
   path?: string;
   /** the ssh config's body (after the marker line): Host blocks for the fake's -G and master */
   config?: string;
+  /** (Stage 10.6r) what `uname -s` says on the host (FAKE_SSH_UNAME): "Darwin" makes a macOS host */
+  uname?: string;
 };
+/** (Stage 10.6r, D527) A call of the host's fake security (tests/fixtures/fake-security): its argv and its connection. */
+export type FakeSecurityCall = { argv: string[]; conn: string };
 
 export type FakeSshCall = { t: number; pid: number; mode: string; argv: string[]; cwd: string; env: string[]; home: string | null; path: string | null; dest?: string; command?: string; op?: string; forward?: string; answered?: boolean };
 
@@ -54,6 +58,11 @@ export type FakeSsh = {
   calls: () => FakeSshCall[];
   /** replaces the failure list (read on every call) */
   fail: (text: string) => void;
+  /**
+   * (Stage 10.6r) the host's fake security (/usr/bin/security there): its state folder (`password`, `settings`, `hang`,
+   * `<conn>.unlocked`) and its calls
+   */
+  security: { dir: string; calls: () => FakeSecurityCall[] };
 };
 
 let n = 0;
@@ -62,12 +71,13 @@ const q = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 /** A fake ssh in a fresh folder under `root` (a tmpHome): its wrapper, config, client and remote homes, log. */
 export function fakeSsh(root: string, o: FakeSshOptions = {}): FakeSsh {
   const dir = join(root, `fake-ssh-${process.pid}-${++n}`);
-  for (const d of ["bin", "client", "remote"]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
+  for (const d of ["bin", "client", "remote", "security"]) mkdirSync(join(dir, d), { recursive: true, mode: 0o700 });
   const config = join(dir, "config");
   writeFileSync(config, `${SSH_CONFIG_MARK}\n${o.config ?? ""}\n`, { mode: 0o600 });
   const vars: Record<string, string | undefined> = {
     FAKE_SSH_DIR: dir, FAKE_SSH_FAIL: o.fail, FAKE_SSH_HOSTKEYS: o.hostKeys ? "check" : undefined, FAKE_SSH_AUTH: o.auth,
     FAKE_SSH_HOME: o.home, FAKE_SSH_SHELL: o.shell, FAKE_SSH_VERSION: o.version, FAKE_SSH_USER: o.user, FAKE_SSH_PATH: o.path,
+    FAKE_SSH_UNAME: o.uname,
   };
   const lines = Object.entries(vars).filter(([, v]) => v !== undefined).map(([k, v]) => `${k}=${q(v!)}; export ${k}`);
   const bin = join(dir, "bin", "ssh");
@@ -78,6 +88,10 @@ export function fakeSsh(root: string, o: FakeSshOptions = {}): FakeSsh {
     remoteHome: (host) => o.home ?? join(dir, "remote", host),
     calls: () => existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],
     fail: (text) => writeFileSync(join(dir, "fail"), text),
+    security: {
+      dir: join(dir, "security"),
+      calls: () => existsSync(join(dir, "security", "log")) ? readFileSync(join(dir, "security", "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],
+    },
   };
 }
 

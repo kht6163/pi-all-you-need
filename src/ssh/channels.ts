@@ -174,7 +174,7 @@ class MuxChannel implements SshChannel {
     const outDone = (async () => {
       try {
         for await (const c of p.stdout as ReadableStream<Uint8Array>) {
-          if (!this.said) { this.said = true; this.replay = []; this.flushErr(); }
+          if (!this.said) { this.said = true; this.wipeReplay(); this.flushErr(); }
           try { this.out.enqueue(c); } catch {}
         }
       } catch {}
@@ -220,7 +220,13 @@ class MuxChannel implements SshChannel {
     for (const b of this.errHeld) { try { this.err.enqueue(b); } catch {} }
     this.errHeld = [];
   }
+  /**
+   * (Stage 10.6r, D527) The copies kept for a retry, zeroed and dropped: no longer needed once the host said something or
+   * the channel ended (what was written may be a macOS keychain password: src/ssh/keychain.ts zeroes its own bytes).
+   */
+  private wipeReplay(): void { for (const b of this.replay) b.fill(0); this.replay = []; }
   private finish(v: { code: number | null; signal: string | null }, note?: Uint8Array, released = false): void {
+    this.wipeReplay();
     this.flushErr();
     if (note) { try { this.err.enqueue(note); } catch {} }
     try { this.out.close(); } catch {}
@@ -234,7 +240,7 @@ class MuxChannel implements SshChannel {
     if (!this.said && !this.retried) {
       this.replayBytes += bytes.byteLength;
       if (this.replayBytes <= REPLAY_MAX) this.replay.push(bytes.slice());
-      else { this.retried = true; this.replay = []; } // too much to write again: no retry for this one
+      else { this.retried = true; this.wipeReplay(); } // too much to write again: no retry for this one
     }
     const stdin = this.proc?.stdin as any;
     if (!stdin) return;

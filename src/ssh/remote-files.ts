@@ -34,6 +34,8 @@ export function sshHostSection(name: string, platform: SshPlatform | undefined):
     `Remote project: this session's tools run on the SSH host "${maskAll(name)}"${what} as its user account. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.`,
   ];
   if (platform?.os === "windows") lines.push(`On this host the bash tool and ! commands run in ${maskAll(platform.shell)} (bash or PowerShell); paths are Windows paths.`);
+  // (Stage 10.6r, D527; the user's request) fixed words: the keychain's state changes and is never in the prompt (D158)
+  if (platform?.os === "darwin") lines.push("On this macOS host the login keychain may be locked for this SSH connection: then gh, git credential helpers and other commands that use the keychain fail (exit 36, \"no oauth token\" or \"User interaction is not allowed\"). Ask the user to unlock it with [Unlock keychain] in Settings > SSH; never ask for the password in the chat and never run `security unlock-keychain` yourself.");
   return lines.join(" ");
 }
 

@@ -103,6 +103,11 @@ export type SshHost = {
   idleMin?: number;
   /** Windows only (Q13) */
   shell?: SshShellChoice;
+  /**
+   * (Stage 10.6r, D527) macOS only: false — no keychain question when a person first uses a connection whose login
+   * keychain is locked (the card's button stays); absent: asked
+   */
+  keychainAsk?: false;
   platform?: SshPlatform;
   /** the `ssh -G` summary hash the owner approved (§5.3: a master compares it every time it starts) */
   approved: string;
@@ -198,6 +203,12 @@ export const SSH_LIMITS = {
   promptChars: 200,
   /** a scan's keys are kept this long for the trust request (§5.9) */
   scanKeepMs: 300_000,
+  /**
+   * (Stage 10.6r, D527) a macOS host's login keychain (src/ssh/keychain.ts): a question's life; an unlock's and a
+   * probe's time; wrong passwords a host may get in wrongWindowMs; questions opened a host a minute; the output read
+   * (and dropped) of a security call; the longest password the stdin form takes (security's getpass; longer: `-i`)
+   */
+  keychain: { askMs: 600_000, unlockMs: 15_000, probeMs: 10_000, wrong: 5, wrongWindowMs: 600_000, opensPerMin: 3, outBytes: 4096, stdinBytes: 128 },
 } as const;
 
 /**
@@ -320,14 +331,20 @@ export type SshResolveSummary = {
 };
 /** POST /api/ssh/hosts/:id/scan: a key the scan connection saw (§5.9). */
 export type SshScanKey = { host: string; type: string; sha256: string; known: "no" | "same" | "changed" };
-export type SshHostStatus = { id: string; state: SshHostState; reason?: SshReason; since: number; retryAt?: number };
+export type SshHostStatus = { id: string; state: SshHostState; reason?: SshReason; since: number; retryAt?: number } & SshKeychainView;
+/**
+ * (Stage 10.6r, D527) A macOS host's login keychain on its live master (src/ssh/keychain.ts; absent: not macOS, not
+ * connected, or no login keychain): `keychainTimeout` its auto-lock seconds and `keychainSleep` its lock on sleep, as
+ * show-keychain-info says once it is unlocked.
+ */
+export type SshKeychainView = { keychain?: "locked" | "unlocked" | "unknown"; keychainTimeout?: number; keychainSleep?: true };
 /**
  * `event: ssh` on both streams (a global event, like extensions). (Stage 6.6x, D361) A failed or latched host carries its
  * reason's params as GET /api/ssh has them (masked by the route): a card latched in the background says why at once.
  */
 export type SshEvent = { hosts: (SshHostStatus & { params?: Record<string, unknown> })[]; rev: number; boot: string };
 /** `event: ssh-auth` on both streams: a login question (answered once, by any tab) and its end. The answer never comes back. */
-export type SshAuthEvent = { id: string; hostId: string; prompt: string; echo: boolean; expires: number } | { id: string; done: true };
+export type SshAuthEvent = { id: string; hostId: string; prompt: string; echo: boolean; expires: number; kind?: "keychain" } | { id: string; done: true };
 
 // ---- error codes (§4.6)
 
@@ -387,6 +404,16 @@ export const SSH_ERRORS = {
   key_install_failed: { status: 502, group: "request", params: [] },
   admin_authorized_keys: c409(),
   no_public_key: c409(),
+  // (Stage 10.6r, D527) a macOS host's login keychain (src/ssh/keychain.ts)
+  keychain_unsupported: c409(),
+  keychain_not_connected: c409(),
+  keychain_not_locked: c409(),
+  keychain_bad_password: c400(),
+  keychain_wrong_password: c409("left"),
+  keychain_rate: { status: 429, group: "request", params: ["retryInSec"] },
+  keychain_stale: c409(),
+  keychain_failed: { status: 502, group: "request", params: ["code"] },
+  bad_keychain_ask: c400(),
 } as const satisfies Record<string, E>;
 export type SshErrorCode = keyof typeof SSH_ERRORS;
 /** A refusal's JSON body (codedError: {error, code, params?}). */

@@ -42,6 +42,7 @@ import {
   type McpProc, type McpSpawnInput, type McpSpawnOptions, type McpTidyParams, type McpTidyResult,
 } from "./helper-mcp.ts";
 import type { SshHosts } from "./hosts.ts";
+import { createKeychain, type Keychain } from "./keychain.ts";
 import { mcpReach } from "./reach-client.ts";
 import { mcpRelay, type LocalRelay } from "./relay-client.ts";
 import type { ReachCode } from "./remote-reach.ts";
@@ -152,6 +153,8 @@ export type SshRemote = RemoteBackends & {
    * project_context and skills sections and the slash commands, read on the host (src/ssh/remote-files.ts).
    */
   prompt(p: Project): RemotePromptSide;
+  /** (Stage 10.6r, D527) macOS hosts' login keychains: probed at the end of a darwin host's probe (src/ssh/keychain.ts). */
+  readonly keychain: Keychain;
   stop(): void;
 };
 
@@ -201,9 +204,10 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   let bundleP: Promise<HelperBundle> | undefined;
   const bundle = () => (bundleP ??= remoteHelperBundle());
   const nameOf = (hostId: string) => o.hosts.get(hostId)?.name ?? hostId;
+  const keychain = createKeychain({ transport: t, hosts: o.hosts, log: (l) => o.log(l), env });
 
-  // ---- the probe on a master that just came up (§5.3, §6.2): platform -> install -> env -> reap -------------------
-  t.setProbe(async ({ hostId, host, open }) => {
+  // ---- the probe on a master that just came up (§5.3, §6.2): platform -> install -> env -> reap -> keychain ---------
+  t.setProbe(async ({ hostId, host, master, open }) => {
     const read = async (command: string) => {
       const ch = await open({ command, kind: "short" });
       return (await readChannel(ch, SSH_LIMITS.probeBytes, 20_000)).bytes;
@@ -244,6 +248,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     infos.set(hostId, { family, runtime: pa.platform.runtime.path, platform: pa.platform, ...(shellPath ? { shellPath } : {}), env: captured.env, envSource: captured.source });
     for (const p of o.projects.listAll()) if (p.host === hostId) missing.delete(p.id);
     if (JSON.stringify(host.platform) !== JSON.stringify(pa.platform)) await o.hosts.setPlatform(hostId, pa.platform).catch(() => undefined);
+    // (Stage 10.6r, D527) a macOS host: its login keychain on this connection (one short channel; never fails the host)
+    if (pa.platform.os === "darwin") await keychain.probe(hostId, master, pa.platform.home, open);
     o.log(`[ssh ${nameOf(hostId)}] helper ready (${pa.platform.os} ${pa.platform.arch}, ${pa.platform.runtime.kind} ${pa.platform.runtime.version}${captured.source === "login" ? "" : ", no login environment"})`);
   });
 
@@ -669,7 +675,9 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       const { h } = await helperHost(hostId, true);
       try { return await browseRemote(h, op, path, hidden); } catch (e) { throw toServerError(e); }
     },
+    keychain,
     forgetHost: (hostId) => {
+      keychain.forget(hostId);
       infos.delete(hostId);
       filesOf.delete(hostId);
       for (const [id, e] of [...pools]) if (e.hostId === hostId) { e.pool.stop(); pools.delete(id); }
@@ -720,7 +728,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         commands: (cwd, root, top) => f.commands(cwd, root, top),
       };
     },
-    stop: () => { for (const e of pools.values()) e.pool.stop(); pools.clear(); backends.clear(); },
+    stop: () => { keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); backends.clear(); },
   };
   return remote;
 }

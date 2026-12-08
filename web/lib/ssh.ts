@@ -114,6 +114,9 @@ export const SSH_ERROR_CODES = Object.freeze([
   "ssh_off", "ssh_no_host", "ssh_unreadable", "no_such_host", "no_such_prompt", "host_exists", "host_in_use", "too_many_hosts", "bad_dest",
   "bad_host_name", "bad_user", "bad_port", "bad_runtime", "bad_channels", "bad_idle", "bad_host_shell", "ssh_stale", "ssh_busy",
   "remote_unsupported", "resolve_rate", "key_install_failed", "admin_authorized_keys", "no_public_key",
+  // (Stage 10.6r, D527) a macOS host's login keychain
+  "keychain_unsupported", "keychain_not_connected", "keychain_not_locked", "keychain_bad_password", "keychain_wrong_password", "keychain_rate",
+  "keychain_stale", "keychain_failed", "bad_keychain_ask",
 ]);
 const SSH_DEST = /^[A-Za-z0-9_][A-Za-z0-9._@:+-]*$/;
 const SSH_USER = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
