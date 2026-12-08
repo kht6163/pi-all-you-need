@@ -146,10 +146,24 @@ export default [
       // the passwords went to security's stdin only: no argv of the fake ssh or of the fake security holds them
       const argv = JSON.stringify([fake.calls().map((c) => [c.argv, c.command ?? ""]), fake.security.calls().map((c) => c.argv)]);
       expect([argv.includes(PASSWORD), argv.includes(WRONG), argv.includes("unlock-keychain")]).toEqual([false, false, true]);
-      // [Lock again]: locked (the card's line follows), said in the tab's line
-      await page.eval(`${q(`[data-ui-key="lockKeychain:${id}"]`)}.click()`);
-      await page.until(`!!${kcLine(id)} && ${kcLine(id)}.dataset.kc === "locked"`, "locked again", 20_000);
-      expect(await page.eval(`document.getElementById("ssh-msg").textContent`)).toBe(await tr(page, "ssh.kc.lockDone", { name: KC_HOSTNAME }));
+      // [Lock again]: locked (the card's line follows), said in the tab's line. (Stage 10.6am) Two signals: the server
+      // locks, looks again and sends `event: ssh` (the card's line) before it answers the POST; the tab's line is set
+      // from that answer (web/features/ssh/edits.ts verb). Under load the answer came after the event (macOS CI
+      // 48033098873, load 21.6: the card locked, the line still the unlock's) — so the answer is held here until the
+      // card says locked, always that order, and the line is waited for once it goes
+      const lockDone = await tr(page, "ssh.kc.lockDone", { name: KC_HOSTNAME });
+      await page.eval(`(() => { const f0 = window.fetch, h = window.__e2eKcHold = { on: true, held: [], f0 };
+        window.fetch = async (u, o) => { const r = await f0(u, o); if (h.on && String(u).endsWith("/keychain-lock")) await new Promise((go) => h.held.push(go)); return r; }; })()`);
+      try {
+        await page.eval(`${q(`[data-ui-key="lockKeychain:${id}"]`)}.click()`);
+        await page.until(`window.__e2eKcHold.held.length > 0`, "[Lock again]'s answer held", 20_000);
+        await page.until(`!!${kcLine(id)} && ${kcLine(id)}.dataset.kc === "locked"`, "locked again (its event, before its answer)", 20_000);
+      } finally {
+        await page.eval(`(() => { const h = window.__e2eKcHold; if (h) { h.on = false; window.fetch = h.f0; for (const go of h.held.splice(0)) go(); } })()`);
+      }
+      await page.until(`document.getElementById("ssh-msg").textContent === ${JSON.stringify(lockDone)}`, "the tab's line: locked again (from the answer)", 20_000)
+        .catch(async (e) => { throw new Error(`${(e as Error).message}\nthe tab's line: ${await page.eval<string>(`document.getElementById("ssh-msg").textContent`).catch(String)}`); });
+      expect(await page.eval(`${kcLine(id)}.dataset.kc`)).toBe("locked");
       expect(fake.security.calls().some((c) => c.argv[0] === "lock-keychain")).toBe(true);
       expect(page.errors).toEqual([]);
     },
