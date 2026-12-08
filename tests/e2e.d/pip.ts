@@ -34,12 +34,14 @@
 // piayn.pip.quotes; a tab's old one-quote store (sessionStorage piayn.pip.quote) shows in the list after a reload and its
 // key goes; the composer's strips' Send to PiP moves them over PiP's box. The module leaves the switch at its default (on), the panel closed, its sessionStorage key and its size gone, PiP
 // following the default model. PiP itself (one
-// per server) stays on the fragment server with what these steps said to it.
+// per server) stays on the fragment server with what these steps said to it. (Stage 10.6az) A step that does not reload
+// on its own starts, after a step that passed, with a new session in the same document (nextSession): PiP's lazy panel
+// stays drawn; after a failure, or alone, with freshSession.
 import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { freshSession, layers, leave, MAC, postFromPage, setValue, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, MAC, newSession, postFromPage, pruneHistory, setValue, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const pipOpen = `!document.getElementById("pip").hidden`;
 const pipClosed = `document.getElementById("pip").hidden`;
@@ -125,6 +127,24 @@ const pipHold = `(() => {
     return new Promise((res) => { const t = setInterval(() => { if (window.__e2ePipGo) { clearInterval(t); res(); } }, 10); }).then(() => was.apply(self, args));
   };
 })()`;
+/**
+ * (Stage 10.6az) `passed`: the step under way returned (set at its end; the export at the end of the file clears it
+ * before each step's run); `chain`: the step before passed, as each step's run starts.
+ */
+let passed = false, chain = false;
+/**
+ * (Stage 10.6az) A later step's start: after a step of this module that passed, with the panel closed and no overlay, a
+ * new session in the same document (New, as freshSession's end; the history emptied as there). A new document draws
+ * PiP's lazy panel again at its first open, about 0.3 s of it React holding the Suspense boundary's content after its
+ * fallback, and the load itself: 0.4-0.5 s a step here, 2-3 times that on the macOS runner. After a failure, or alone
+ * (-t), freshSession. Steps that reload on their own (3.3i's #<PiP's id>, 4.7z, 3.6b's head) start with freshSession.
+ */
+async function nextSession(ctx: E2ECtx): Promise<string> {
+  const { page } = ctx;
+  if (!chain || !(await page.eval<boolean>(`!!document.getElementById("pip") && ${pipClosed} && ${layers(0)} && !document.getElementById("new").disabled && !matchMedia("(max-width: 899px)").matches`).catch(() => false))) return await freshSession(ctx);
+  await pruneHistory(page);
+  return await newSession(ctx);
+}
 /** PiP's id on the fragment server (made by the panel's first open). */
 async function pipId(ctx: E2ECtx): Promise<string> {
   const r = await (await fetch(`${ctx.fragSrv.base}/api/pip`)).json() as { id?: string };
@@ -145,7 +165,7 @@ async function pipTool(ctx: E2ECtx, id: string, name: string, args: unknown): Pr
   throw new Error(`PiP's ${name} call did not finish`);
 }
 
-export default [
+const steps = [
   {
     name: "pip (Stage 3.3i): the button opens the window on PiP's own stream; answered there, not in the session's log; its #id link opens the session beside it; Esc closes it (no Esc-Esc); Alt+A, the launcher, a reload",
     timeout: 40000,
@@ -217,6 +237,7 @@ export default [
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(`${pipClosed} && sessionStorage.getItem("piayn.pip.open") === null`, "closed by its button");
       expect(page.errors).toEqual([]);
+      passed = true;
     },
   },
   {
@@ -224,7 +245,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await nextSession(ctx);
       // (freshSession waits for the core app only: PiP's fragment shows its button once it has read the switch)
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       // /pip <text> from the session's composer: the window opens and PiP gets the text
@@ -516,7 +537,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       try {
         await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
         await page.eval(`document.getElementById("pip-btn").click()`);
@@ -593,7 +614,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await page.eval(`document.getElementById("pip-btn").click()`);
       await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window");
@@ -701,7 +722,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await page.eval(`document.getElementById("pip-btn").click()`);
       await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window"`, "the window");
@@ -779,7 +800,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await page.eval(`document.getElementById("pip-btn").click()`);
       await page.until(`${pipOpen} && document.getElementById("pip").dataset.form === "window" && document.querySelector("#pip-log .pip-welcome, #pip-log .pip-msg")`, "the window");
@@ -842,7 +863,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       // Alt+A while the session's ⋯ menu is open (the focus in it): the menu closes, its history entry goes, the window opens
       await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
@@ -901,7 +922,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await page.eval(`document.getElementById("pip-btn").click()`);
       // the paperclip, labelled once PiP's model is read (the stub sees images)
@@ -963,7 +984,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       const draft = (lines: number) => setValue("#text", Array.from({ length: lines }, (_, i) => "draft line " + (i + 1)).join("\n"));
       // the window ends above the composer's form (its textarea and Send reachable)
@@ -1008,7 +1029,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await nextSession(ctx);
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await submit(page, "ask about this 5.0u");
       await page.until(`!__piayn.busy && !__piayn.sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: ask about this 5.0u"))`, "answered");
@@ -1052,7 +1073,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await nextSession(ctx);
       const QUOTE = `document.querySelector("#pip .pip-quote")`;
       const STRIPS = `[...document.querySelectorAll("#pip .pip-quote .qr-strip")]`;
       try {
@@ -1087,3 +1108,8 @@ export default [
     },
   },
 ] satisfies E2EStep[];
+
+// (Stage 10.6az) nextSession's `chain` taken from `passed` as each step's run starts, `passed` set once the run returned
+// (a failure throws past it; a step out of time is refused its later page calls, so its run never returns). The first
+// step's run stays as it is (README rule 2: it starts with freshSession) and sets `passed` at its own end.
+export default steps.map((s, i) => (i === 0 ? s : { ...s, async run(ctx: E2ECtx) { chain = passed; passed = false; await s.run(ctx); passed = true; } }));

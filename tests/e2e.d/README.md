@@ -78,6 +78,9 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
    earlier module left the page; steps inside one module may chain (they run in array order). `freshSession`
    guarantees only the core app: a step waits for a fragment's own visible sign (e.g. `#pip-btn`) before it uses it.
    Chained steps run as a module (`-t '<module>:'`); only a first or non-chaining step is expected to pass alone.
+   (Stage 10.6az) A later step may start with `newSession(ctx)` (freshSession's end: New clicked, no load) in place of
+   freshSession when a new document costs it more than it proves, only after a step of the module that passed and
+   with freshSession otherwise (`tests/e2e.d/pip.ts` nextSession: its lazy panel drawn again each load).
 3. **Exit** *(by hand)*. A module need not close its overlays (the next module loads the page again). Restore a global
    it monkeypatched if a later step of the same module needs it. A server-wide setting it changes (an Extensions switch
    turned on, say) may stay only if it is harmless to the other modules: say so in the module's header comment.

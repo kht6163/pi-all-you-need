@@ -243,6 +243,17 @@ export async function freshSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Prom
     const waits = await page.eval<string>(`(() => { const done = new Set(performance.getEntriesByType("resource").map((r) => r.name)); const urls = [...document.querySelectorAll('script[src], link[rel="stylesheet"], link[rel="preload"], link[rel="modulepreload"]')].map((x) => x.src || x.href); return JSON.stringify({ state: document.readyState, stale: !!window.__e2eStale, waiting: urls.filter((u) => !done.has(u)), resources: done.size }); })()`).catch(() => "(no answer)");
     throw new Error(`${e?.message ?? e}; the document: ${waits}`);
   });
+  return await newSession(ctx, server);
+}
+
+/**
+ * (Stage 10.6az) freshSession's end alone, in the document as it is (no load): New clicked, a session that did not exist
+ * before open, its row active, no overlay. Returns its id. Only for a module's later steps that chain on a step before
+ * that passed (README rule 2), when a new document would cost them more than it proves (tests/e2e.d/pip.ts: PiP's lazy
+ * panel drawn again each load).
+ */
+export async function newSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Promise<string> {
+  const { page } = ctx;
   const r = await fetch(`${server.base}/api/sessions?all=1`);
   if (!r.ok) throw new Error(`freshSession: GET /api/sessions -> ${r.status}`);
   const before = ((await r.json()) as { sessions: { id: string }[] }).sessions.map((s) => String(s.id));

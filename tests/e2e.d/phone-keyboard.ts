@@ -3,8 +3,9 @@
 // the width as it was and only the height changed (iOS Safari changes the visual viewport only). Here a 360 x 740 touch
 // phone (an Android user agent) gets a keyboard of its own: the test process hears each focus change of the page (a
 // Runtime binding) and, while a text field has the focus, shrinks the viewport to 320 px high, else back to 740, in four
-// steps over about 300 ms (viewport(), the width kept; each step waits for its resize, the next comes 85 ms later), while
-// the app goes on. (Stage 7.8h) In four steps where the steps are what is checked (7.1b, D378: a menu that stays open
+// steps (viewport(), the width kept; the first 40 ms after the focus moved, each next one once the step before had its
+// resize and two frames: Stage 10.6az, before 85 ms later; the app takes each resize as it comes, nothing gathers them),
+// while the app goes on. (Stage 7.8h) In four steps where the steps are what is checked (7.1b, D378: a menu that stays open
 // through each resize of the height alone); in one elsewhere (7.1a, 7.3b: where the focus goes, the drawer's shape).
 // Taps are touch events (Input.dispatchTouchEvent: the focus moves on the tap, as on a phone), each once the keyboard is
 // still.
@@ -81,7 +82,8 @@ async function androidPhone(page: Page, steps: 1 | 4): Promise<Keyboard> {
     // (a keyboard starts a moment after the tap; the last step at its full height)
     const from = height, to = want;
     for (let i = 1; i <= steps; i++) {
-      await Bun.sleep(i === 1 ? 40 : 85);
+      // (each next step once the one before had its resize and two frames: viewport() waits for them)
+      if (i === 1) await Bun.sleep(40);
       if (g !== gen || stopped) return;
       height = Math.round(from + ((to - from) * i) / steps);
       await viewport(page, size(height));

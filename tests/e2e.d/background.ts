@@ -9,12 +9,28 @@
 // panel, as in the other sheets over the app. (Stage 9.5m, D451) An Antigravity run (the fake agy: serverEnv) is a
 // background task whose row has View steps: the run view (#agy-run, a lazy chunk) shows its steps growing while it runs
 // (the session's bg-output events), and its Stop ends it.
+// (Stage 10.6az) The fragment server gathers the tasks that end together for 500 ms (PIAYN_BG_GATHER_MS, as
+// tests/background.test.ts; the app's 1.5 s each card here waited out: shorter for any other module's tasks too), and a
+// task that should run while a step looks at it waits for a mark the step writes in the project's folder, not a sleep.
 import { expect } from "bun:test";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { agyEnv } from "../helpers/agy.ts";
-import { freshSession, layers, postFromPage, submit, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, submit, tabStaysIn, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { TEST_PROJECT } from "../helpers/server.ts";
 
-/** (Stage 9.5m) The fragment server's agy is the fake (tests/fixtures/fake-agy). */
-export const serverEnv = agyEnv();
+/** (Stage 9.5m) The fragment server's agy is the fake (tests/fixtures/fake-agy). (Stage 10.6az) Its gather 500 ms. */
+export const serverEnv = { ...agyEnv(), PIAYN_BG_GATHER_MS: "500" };
+
+/**
+ * (Stage 10.6az) A mark in the fragment server's project folder (where a task's shell starts): `wait` is the shell that
+ * waits for it (20 s at most, then goes on), `put()` writes it.
+ */
+async function mark(ctx: E2ECtx, tag: string): Promise<{ wait: string; put: () => void }> {
+  const r = (await (await fetch(`${ctx.fragSrv.base}/api/projects`)).json()) as { projects: { id: string; path: string }[] };
+  const file = join(r.projects.find((p) => p.id === TEST_PROJECT)!.path, `.e2e-bg-${tag}-${Date.now()}`);
+  return { wait: `i=0; while [ ! -e '${file}' ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; rm -f '${file}'`, put: () => writeFileSync(file, "") };
+}
 
 // (Stage 4.1j, D198: with code mode on, the default, background is for scripts only: a codemode script starts it)
 const START = (command: string) => `STUB_CODE:return await tools.background(${JSON.stringify({ action: "start", command })})`;
@@ -65,7 +81,9 @@ export default [
     timeout: 60000,
     async run(ctx) {
       const { page } = ctx;
-      await submit(page, START("echo card-line; sleep 1.5; exit 2"));
+      // (Stage 10.6az) it runs until the step has looked at it (its mark), then ends: before, 1.5 s
+      const go = await mark(ctx, "card");
+      await submit(page, START(`echo card-line; ${go.wait}; exit 2`));
       await page.until(`document.querySelector('#lp .lp-cmd[data-kind="bg"]')`, "the row");
       try {
         await viewport(page, { width: 360, height: 740, deviceScaleFactor: 1, mobile: true });
@@ -82,6 +100,7 @@ export default [
         await page.until(`document.getElementById("bg-panel").hidden`, "closed");
       } finally {
         await viewport(page, null);
+        go.put();
       }
       // the agent's message when it ended: a card with how it ended and its output
       // (the step before's person-stop card is above it: Stage 4.9l)
@@ -106,9 +125,15 @@ export default [
       const { page } = ctx;
       // (Stage 4.7v) b ends right after a, by a's mark, not by sleeping 0.2 s longer: under load b's sleep could start
       // that much sooner than a's, and the cards came in the other order (they go in the order the tasks ended)
-      const mark = `.e2e-bg-a-${Date.now()}`;
-      const two = `STUB_CODE:await tools.background(${JSON.stringify({ action: "start", command: `sleep 1; echo group-a; : > ${mark}` })}); return await tools.background(${JSON.stringify({ action: "start", command: `i=0; while [ ! -e ${mark} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; rm -f ${mark}; echo group-b; exit 1` })})`;
+      const done = `.e2e-bg-a-${Date.now()}`;
+      // (Stage 10.6az) a ends once both run and the session is idle (its mark, written by the step), not after a 1 s
+      // sleep: tasks that end while the session works go to it as a steer each, not as one message
+      const go = await mark(ctx, "group");
+      const two = `STUB_CODE:await tools.background(${JSON.stringify({ action: "start", command: `${go.wait}; echo group-a; : > ${done}` })}); return await tools.background(${JSON.stringify({ action: "start", command: `i=0; while [ ! -e ${done} ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done; rm -f ${done}; echo group-b; exit 1` })})`;
       await submit(page, two);
+      try {
+        await page.until(`document.querySelectorAll('#lp .lp-cmd[data-kind="bg"]').length === 2 && !__piayn.busy && !__piayn.sending`, "both tasks running, the session idle", 20000);
+      } finally { go.put(); }
       await page.until(`document.querySelectorAll("#col details.bg-card.bg-grouped").length === 2`, "the group's two cards", 20000);
       const got = await page.eval<any[]>(`[...document.querySelectorAll("#col details.bg-card.bg-grouped")].map((c) => [c.classList.contains("bg-group-first"), c.classList.contains("bg-group-last"), c.querySelector(".term").textContent, c.dataset.status])`);
       expect(got).toEqual([[true, false, "group-a", "done"], [false, true, "group-b", "error"]]);

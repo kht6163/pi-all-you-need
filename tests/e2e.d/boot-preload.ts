@@ -17,23 +17,33 @@
 // resolution opened it; now the click is newer than that resolution and the clicked session stays.
 import { expect } from "bun:test";
 import { freshSession, leave, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { poll } from "../helpers/poll.ts";
 
 /**
  * Holds GET /api/projects of a document started while sessionStorage e2e.bootHold is "1" (window.__e2eBootHeld once
  * one is held, window.__e2eBootPassed once its answer came) until window.__e2eBootGo; with e2e.bootPip "1" GET /api/pip
- * too, until window.__e2eBootPipGo.
+ * too, until window.__e2eBootPipGo. (Stage 10.6az) window.__e2eNet: the page's fetches not answered yet (n) and when
+ * the last fetch or hashchange came or ended (at, performance.now()): `quiet`.
  */
 const hold = `(() => {
   if (sessionStorage.getItem("e2e.bootHold") !== "1") return;
-  const was = window.fetch;
+  const was = window.fetch, net = window.__e2eNet = { n: 0, at: performance.now() };
   const wait = (go) => new Promise((res) => { const t = setInterval(() => { if (window[go]) { clearInterval(t); res(); } }, 10); });
+  const counted = (p) => { net.n++; net.at = performance.now(); const end = () => { net.n--; net.at = performance.now(); }; p.then(end, end); return p; };
+  addEventListener("hashchange", () => { net.at = performance.now(); });
   window.fetch = function (u, o) {
     const s = String((u && u.url) || u).split("?")[0], self = this, args = arguments;
-    if (/\\/api\\/projects$/.test(s) && sessionStorage.getItem("e2e.bootHold") === "1") { window.__e2eBootHeld = true; return wait("__e2eBootGo").then(() => was.apply(self, args)).then((r) => { window.__e2eBootPassed = true; return r; }); }
-    if (/\\/api\\/pip$/.test(s) && sessionStorage.getItem("e2e.bootPip") === "1") return wait("__e2eBootPipGo").then(() => was.apply(self, args));
-    return was.apply(self, args);
+    if (/\\/api\\/projects$/.test(s) && sessionStorage.getItem("e2e.bootHold") === "1") { window.__e2eBootHeld = true; return counted(wait("__e2eBootGo").then(() => was.apply(self, args)).then((r) => { window.__e2eBootPassed = true; return r; })); }
+    if (/\\/api\\/pip$/.test(s) && sessionStorage.getItem("e2e.bootPip") === "1") return counted(wait("__e2eBootPipGo").then(() => was.apply(self, args)));
+    return counted(was.apply(self, args));
   };
 })()`;
+/**
+ * (Stage 10.6az) Nothing more on its way that could turn the page back: no fetch of the page's unanswered, none and no
+ * hashchange for 100 ms (a resolution that reopens another session starts its fetch at once, as the hashchange that
+ * starts it: 9.1a's and 9.2a's "before"). It replaced sleeps of 300-500 ms after the page had shown what it should.
+ */
+const quiet = `window.__e2eNet.n === 0 && performance.now() - window.__e2eNet.at > 100`;
 
 /**
  * A reload on #`boot` with the projects held: the boot stopped with the lists drawn (the row active, nothing opened),
@@ -66,8 +76,11 @@ export default [
       try {
         await leave(page);
         await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && !!window.__piayn`, "the app after the reload");
-        await Bun.sleep(200);
         loader = (await page.send("Page.getFrameTree", {}) as any).frameTree.frame.loaderId;
+        // (Stage 10.6az, was a 200 ms sleep) the preload's request heard and its answer in: the app showed after boot took
+        // it, so a fetch of its own would have been sent before
+        await page.until(`performance.getEntriesByType("resource").some((e) => new URL(e.name).pathname === "/api/me")`, "/api/me's answer in");
+        await poll("the preload's request heard", () => sent.some((s) => s.loader === loader), { ms: 5000 });
       } finally { off(); await page.send("Network.disable", {}); }
       expect(sent.filter((s) => s.loader === loader).map((s) => s.type)).toEqual(["Other"]); // (a link preload: "Other"; a fetch of its own: "Fetch")
       // what ended: the preload (a fetch of its own would be a second entry, "fetch")
@@ -85,13 +98,13 @@ export default [
         // another session: opened, #<it> stays (before: the boot's open wrote #b back, the route "stale", b open)
         await bootThenHash(ctx, b, a);
         await page.until(`__piayn.lastState !== null && __piayn.current === "${a}" && ${shown} === "${a}" && location.hash === "#${a}"`, "the session the address names open, its address kept");
-        await Bun.sleep(300); // (nothing on its way turns it back)
+        await page.until(quiet, "nothing more on its way"); // (nothing on its way turns it back)
         expect(await page.eval<string>(`[__piayn.current, ${shown}, location.hash].join(" ")`)).toBe(`${a} ${a} #${a}`);
         // an #id that does not exist: the boot's session open, the address back to it (as after the boot)
         expect(page.errors).toEqual([]);
         await bootThenHash(ctx, b, "987654321");
         await page.until(`__piayn.lastState !== null && __piayn.current === "${b}" && ${shown} === "${b}" && location.hash === "#${b}"`, "the boot's session open, its address back");
-        await Bun.sleep(300);
+        await page.until(quiet, "nothing more on its way");
         expect(await page.eval<string>(`[__piayn.current, ${shown}, location.hash].join(" ")`)).toBe(`${b} ${b} #${b}`);
         // the route's /state check of that id answered 404 (asked for): the browser's network log entry, not the app's error
         const mine = page.errors.splice(0);
@@ -116,7 +129,7 @@ export default [
         });
         await page.until(`window.__e2eBootPassed && __piayn.lastState !== null && __piayn.current === "${b}" && ${shown} === "${b}"`, "the boot past the projects");
         // (before: the boot's keepAsked put #a back and a's resolution opened it, some ms after the projects came)
-        await Bun.sleep(500);
+        await page.until(quiet, "nothing more on its way");
         expect(await page.eval<string>(`[__piayn.current, ${shown}, location.hash].join(" ")`)).toBe(`${b} ${b} #${b}`);
         expect(page.errors).toEqual([]);
       } finally {
