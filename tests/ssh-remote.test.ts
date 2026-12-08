@@ -17,7 +17,7 @@ import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
-import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeLoginPath, fakeSsh, reText, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { gate } from "./helpers/gate.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 
@@ -32,6 +32,8 @@ const tmp = tmpHome("piayn-ssh-remote-");
 const home = join(tmp, "home");
 let srv: Srv, c: Client, f: FakeSsh;
 let rust: ReturnType<typeof rustRelease>;
+/** (Stage 10.6e) The fake host is this machine: macOS on a Mac. */
+const MAC = process.platform === "darwin";
 let hostId = "", pid = "", rhome = "", root = "";
 // (Stage 6.2g) a value the server knows (PIAYN_STUB_SECRET; synthetic): the bash tool's window on the host shows no part
 const SECRET = "ssh.window.6-2g.Kq4Zp8Vx2W";
@@ -98,8 +100,8 @@ describe("a remote project", () => {
     // the bash tool: the project folder, the account's HOME (not a scratch one, as a local sandbox's was until
     // Stage 6.4), the captured PATH
     const [b] = await runTools(c, sid, "STUB_BASH:pwd; echo $HOME; echo $PATH; cat w.txt");
-    // (the login shell's profile may add to the fake's PATH)
-    expect([b.status, b.output]).toEqual(["done", expect.stringMatching(new RegExp(`^${root}\\n${rhome}\\n/usr/local/bin:/usr/bin:/bin(:[^\\n]*)?\\nedited\\n$`))]);
+    // (the login shell's profile may add to the fake's PATH; macOS' path_helper puts /etc/paths first, Stage 10.6e)
+    expect([b.status, b.output]).toEqual(["done", expect.stringMatching(new RegExp(`^${root}\\n${rhome}\\n${reText(fakeLoginPath(rhome))}(:[^\\n]*)?\\nedited\\n$`))]);
     // outside the project: the path tools are confined by the helper
     const [o] = await runTools(c, sid, `STUB_TOOL:read ${JSON.stringify({ path: join(rhome, "..", "..", "..", "..", "etc", "hostname") })}`);
     expect([o.status, o.output]).toEqual(["error", expect.stringContaining("outside the project")]);
@@ -220,7 +222,7 @@ describe("a remote project", () => {
     expect(skills).toContain(`<description>skill-${TAG}</description>`);
     expect(skills).toContain(`<location>${join(root, ".pi", "skills", "s1", "SKILL.md")}</location>`);
     expect(skills).not.toContain("archify");
-    expect(await ask(a, "STUB_SECTION:ssh_host", "ssh_host=")).toBe(`ssh_host=Remote project: this session's tools run on the SSH host "devbox" (Linux ${process.arch === "x64" ? "x86_64" : spawnSync("uname", ["-m"], { encoding: "utf8" }).stdout.trim()}) as its user account. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.`);
+    expect(await ask(a, "STUB_SECTION:ssh_host", "ssh_host=")).toBe(`ssh_host=Remote project: this session's tools run on the SSH host "devbox" (${MAC ? "macOS" : "Linux"} ${process.arch === "x64" ? "x86_64" : spawnSync("uname", ["-m"], { encoding: "utf8" }).stdout.trim()}) as its user account. Paths, programs and the network are that host's; nothing on the piayn server is reachable. The account's files outside the project folder are reachable from bash: work inside the project folder unless the user asks otherwise.`);
     // (Stage 4.9o, D259) the remote preamble has the check-before-done line too, after its own two lines
     expect(await ask(a, "STUB_SECTION:preamble", "preamble=")).toContain("Never rerun a command that was interrupted unless asked.\nBefore you say work is done, check it: run its tests, build, or app, and read the result. Say plainly what you did not check; never claim a check you did not run.");
     // a local project's session: no ssh_host section, its own system prompt
@@ -282,7 +284,7 @@ describe("a remote project", () => {
     const rs = (await runTools(c, sid, `STUB_TOOL:lsp ${JSON.stringify({ action: "symbols", path: "m.rs" })}`))[0];
     expect([rs.status, rs.output]).toEqual(["done", "function main  (line 1)"]);
     const rst = JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
-    expect(rst.argv[0]).toMatch(new RegExp(`^${rhome}/\\.cache/piayn/lsp/bin/rust-analyzer-test-1/linux-(x64|arm64)/rust-analyzer$`));
+    expect(rst.argv[0]).toMatch(new RegExp(`^${rhome}/\\.cache/piayn/lsp/bin/rust-analyzer-test-1/${MAC ? "darwin" : "linux"}-(x64|arm64)/rust-analyzer$`));
     expect(existsSync(join(rst.argv[0], "..", ".ok"))).toBe(true);
     expect(rust.hits()).toBe(1);
     rmSync(join(root, "m.rs")); rmSync(join(root, "r.ts")); rmSync(join(root, ".fake-lsp-state.json"));

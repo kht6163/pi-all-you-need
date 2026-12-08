@@ -20,7 +20,7 @@ import { client, runTools, type Client } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeSsh, keepLoginPath, procRunning, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { backoffMs, HostStates, sshBackoffFirstMs } from "../src/ssh/state.ts";
 import { SSH_LIMITS } from "../src/ssh/types.ts";
 
@@ -37,7 +37,7 @@ let srv: Srv, c: Client, f: FakeSsh;
 let hostId = "", pid = "", rhome = "", root = "", rbin = "", srvCopy = "", mark = "";
 
 const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-f", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number).filter((p) => p !== process.pid);
-const alive = (p: number) => { try { const s = readFileSync(`/proc/${p}/stat`, "utf8"); return s[s.lastIndexOf(")") + 2] !== "Z"; } catch { return false; } };
+const alive = procRunning;
 const serverOf = async (id: string) => (await c.get(`/api/mcp?host=${hostId}`)).j.servers.find((s: any) => s.id === id) ?? (await c.get(`/api/mcp?project=${pid}`)).j.servers.find((s: any) => s.id === id);
 const create = async (body: Record<string, unknown>) => {
   const r = await c.post("/api/mcp", { transport: "stdio", ...body });
@@ -59,6 +59,7 @@ beforeAll(async () => {
   chmodSync(join(rbin, "node"), 0o755);
   f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.93\n  IdentityFile ${join(tmp, "no-such-key")}\n  UserKnownHostsFile ${join(tmp, "no-such-kh")}\n`, path: `${rbin}:/usr/local/bin:/usr/bin:/bin` });
   rhome = f.remoteHome("192.0.2.93");
+  keepLoginPath(rhome, `${rbin}:/usr/local/bin:/usr/bin:/bin`); // (Stage 10.6e: the fakes first on macOS too, not path_helper's order)
   root = join(rhome, "proj");
   mkdirSync(root, { recursive: true });
   // the server's program on the host: a copy of the fake (the pin test changes it)

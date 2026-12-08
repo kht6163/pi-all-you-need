@@ -32,7 +32,7 @@ import { SSH_ENV, SSH_PATHS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { waitLog } from "./helpers/server.ts";
-import { fakeSsh, SSH_CONFIG_MARK, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
+import { fakeSsh, procArgs, procRunning, SSH_CONFIG_MARK, sshEnv, type FakeSsh, type FakeSshOptions } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
@@ -48,7 +48,8 @@ type Rig = { f: FakeSsh; home: string; run: string; hosts: SshHosts; t: SshTrans
 /** A transport over a fake ssh in a fresh home (a fake clock only when asked: the backoff tests). */
 function rig(fo: FakeSshOptions = {}, o: Partial<SshTransportOptions> & { clock?: boolean; env?: Record<string, string | undefined>; f?: FakeSsh } = {}): Rig {
   const f = o.f ?? fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.5\n", ...fo });
-  const home = o.home ?? join(tmp, `home-${++n}`);
+  // (short: a forward's socket <home>/data/run/ssh/fwd/<id>/f-<12>.sock fits macOS' 103 bytes under /private/tmp/pX/…, Stage 10.6e)
+  const home = o.home ?? join(tmp, `h${++n}`);
   const hosts = new SshHosts({ file: join(home, SSH_PATHS.hosts) });
   hosts.load();
   const logs: string[] = [];
@@ -68,10 +69,10 @@ function rig(fo: FakeSshOptions = {}, o: Partial<SshTransportOptions> & { clock?
 const refusedCode = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e?.code ?? String(e); } };
 /** (Stage 6.6e) the pids a test's own scripts wrote, one per line; whether one still runs (not gone, not a zombie) */
 const pidsIn = (file: string) => (existsSync(file) ? readFileSync(file, "utf8").split(/\s+/).filter(Boolean).map(Number) : []);
-const running = (pid: number) => { try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2)[0] !== "Z"; } catch { return false; } };
+const running = procRunning;
 /** Kills, by pid, those of a test's own processes that still run (their command line holds this file's TAG: the marked sleeps, the scripts under its folder): a failed run leaves nothing. */
 const killLeft = (pids: number[]) => {
-  for (const p of pids) { try { if (running(p) && readFileSync(`/proc/${p}/cmdline`, "utf8").includes(TAG)) process.kill(p, "SIGKILL"); } catch {} }
+  for (const p of pids) { try { if (running(p) && procArgs(p)?.includes(TAG)) process.kill(p, "SIGKILL"); } catch {} }
 };
 
 describe("with the fake ssh", () => {
@@ -613,7 +614,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
       const own = (pid: number) => ({ pid, exitCode: null, signalCode: null });
       expect([endGroup(own(process.pid)), endGroup(own(1)), endGroup(own(0)), endGroup(own(Number.NaN))]).toEqual([false, false, false, false]);
       // a group left empty (its leader reaped, no member): nothing to signal
-      const e = Bun.spawn(["/bin/true"], { cwd: tmp, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const e = Bun.spawn(["/usr/bin/true"], { cwd: tmp, detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
       await e.exited;
       expect(endGroup(e)).toBe(false);
       // a leader reaped, a member left in its group: ended
@@ -732,7 +733,7 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
     // (nothing of the relay is left: its connection ended with the master, so did sshd's session)
     const pids = readFileSync(`${relayed}.pids`, "utf8").trim().split(" ");
     expect(pids.length).toBe(2);
-    await poll("the relay gone", () => pids.every((p) => !existsSync(`/proc/${p}`)), { ms: 5000 });
+    await poll("the relay gone", () => pids.every((p) => procArgs(Number(p)) === undefined), { ms: 5000 });
   }, 30_000);
 
   test("(Stage 6.6d, D359) the system ssh finds the owner's ProxyCommand named without its folder on the server's PATH: a real master and channel through it", async () => {

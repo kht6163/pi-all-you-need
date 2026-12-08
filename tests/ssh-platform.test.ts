@@ -83,7 +83,9 @@ describe("1-2: socket paths within sun_path", () => {
       const id = await r.add("devbox");
       return (await r.t.connect(id)).reason ?? "ready";
     };
-    expect([await at(90), await at(91), await at(95), await at(86, "darwin"), await at(87, "darwin")]).toEqual(["ready", "socket_path_long", "socket_path_long", "ready", "socket_path_long"]);
+    // (Stage 10.6e) on macOS its own limit holds and Linux' 90 bytes cannot be bound at all: the host's numbers only
+    if (process.platform === "darwin") expect([await at(86), await at(87), await at(95)]).toEqual(["ready", "socket_path_long", "socket_path_long"]);
+    else expect([await at(90), await at(91), await at(95), await at(86, "darwin"), await at(87, "darwin")]).toEqual(["ready", "socket_path_long", "socket_path_long", "ready", "socket_path_long"]);
   });
 
   test("the login relay's socket past sun_path: start() throws ssh_socket_path_long, nothing listens", () => {

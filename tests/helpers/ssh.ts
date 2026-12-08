@@ -6,6 +6,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { psBin } from "../../src/platform/index.ts";
 import type { HelperRuntime } from "../../src/ssh/helper-client.ts";
 import { ROOT } from "./env.ts";
 
@@ -112,6 +113,46 @@ export function helperRuntime(path: string): HelperRuntime {
   }
   return { path, kind, version };
 }
+
+const PS = psBin() ?? "/bin/ps";
+const psField = (pid: number, field: string): string | undefined => {
+  if (!(Number.isSafeInteger(pid) && pid > 0)) return undefined;
+  const p = Bun.spawnSync([PS, "-o", `${field}=`, "-p", String(pid)], { env: { PATH: "/usr/bin:/bin", LC_ALL: "C" }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 10_000 });
+  const s = p.stdout.toString().trim();
+  return p.exitCode === 0 && s !== "" ? s : undefined;
+};
+/**
+ * (Stage 10.6e) Whether a process runs (a zombie does not), from ps — the SSH tests' look at the processes a fake host
+ * or a master left, on Linux and macOS (was /proc/<pid>/stat). The test's own ps, not src/platform/proc.ts psRun (some
+ * tests count that one's calls).
+ */
+export const procRunning = (pid: number): boolean => { const s = psField(pid, "stat"); return s !== undefined && !s.startsWith("Z"); };
+/** (Stage 10.6e) A process' command line as ps shows it (its arguments joined by blanks), or undefined when it is gone. */
+export const procArgs = (pid: number): string | undefined => psField(pid, "args");
+/** (Stage 10.6e) A process' parent, or 0 when it is gone. */
+export const procParent = (pid: number): number => Number(psField(pid, "ppid") ?? 0);
+
+/**
+ * (Stage 10.6e) The fake host is this machine: its login shell (`$SHELL -lc`, the helper's env-dump) reads this
+ * machine's /etc/profile, and macOS' runs path_helper, which puts /etc/paths (/usr/local/bin, /usr/bin, /bin, ...)
+ * before the fake's PATH. The PATH that login ends with from `path` in `home` (what a remote project captures).
+ */
+export function fakeLoginPath(home: string, path = "/usr/local/bin:/usr/bin:/bin"): string {
+  mkdirSync(home, { recursive: true });
+  const me = process.env.USER ?? "user";
+  const p = Bun.spawnSync(["/bin/sh", "-lc", 'printf "%s" "$PATH"'], { cwd: home, env: { HOME: home, USER: me, LOGNAME: me, SHELL: "/bin/sh", PATH: path }, stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 10_000 });
+  return p.stdout.toString();
+}
+/**
+ * (Stage 10.6e) A fake host account whose login PATH is `path` itself, in that order (a test that puts its own
+ * programs first): its ~/.profile sets it, after this machine's /etc/profile (see fakeLoginPath).
+ */
+export function keepLoginPath(home: string, path: string): void {
+  mkdirSync(home, { recursive: true });
+  writeFileSync(join(home, ".profile"), `PATH=${q(path)}; export PATH\n`);
+}
+/** A string as a RegExp that matches it alone. */
+export const reText = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** The environment of a test's own ssh call (no agent, a fixed PATH): the server's made env has the same keys (§5.1; its PATH is the server's since Stage 6.6d). */
 export function sshCallEnv(home: string): Record<string, string> {

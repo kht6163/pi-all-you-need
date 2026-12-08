@@ -15,7 +15,8 @@ import { SSH_CONFIG_MARK, sshCallEnv } from "./ssh.ts";
 export const SSHD = "/usr/sbin/sshd";
 export const REAL_SSH = "/usr/bin/ssh";
 const KEYGEN = "/usr/bin/ssh-keygen";
-const SFTP_SERVER = "/usr/lib/openssh/sftp-server";
+/** sftp-server: Debian's OpenSSH package, or macOS' (Stage 10.6e) */
+const SFTP_SERVER = ["/usr/lib/openssh/sftp-server", "/usr/libexec/sftp-server"].find((f) => existsSync(f)) ?? "/usr/lib/openssh/sftp-server";
 /** Whether this machine can run a private sshd (OpenSSH server, client and ssh-keygen installed). */
 export const sshdAvailable = existsSync(SSHD) && existsSync(REAL_SSH) && existsSync(KEYGEN);
 

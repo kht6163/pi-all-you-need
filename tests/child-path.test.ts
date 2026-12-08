@@ -39,7 +39,7 @@ import { client, runTools, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture } from "./helpers/lsp.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
-import { fakeSsh, helperRuntime, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeSsh, helperRuntime, keepLoginPath, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
@@ -101,7 +101,7 @@ const absoluteOnly = (path: string) => path.split(":").every((e) => e.startsWith
 beforeAll(async () => {
   f = fakeSsh(tmp, { path: LOGIN_PATH, config: `Host devbox\n  HostName 192.0.2.91\n  IdentityFile ${join(tmp, "no-such-key")}\n  UserKnownHostsFile ${join(tmp, "no-such-kh")}\n` });
   rhome = f.remoteHome("192.0.2.91");
-  mkdirSync(rhome, { recursive: true });
+  keepLoginPath(rhome, LOGIN_PATH); // (Stage 10.6e: macOS' /etc/profile would put /etc/paths first, a real git-lfs before OUTSIDE's)
   writeFileSync(join(rhome, ".gitconfig"), LFS_CONFIG);
   root = repo(join(rhome, "proj"));
   // the local project: the same repository, its filter in its own config (a local git reads no global one)

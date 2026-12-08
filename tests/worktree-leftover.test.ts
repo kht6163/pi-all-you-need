@@ -34,7 +34,7 @@ import { client, pollState, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { testHostRunner } from "./helpers/runner.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { fakeSsh, helperRuntime, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeSsh, helperRuntime, keepLoginPath, procArgs, procParent, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { localChannels } from "./helpers/ssh-helper.ts";
 
 cleanEnv();
@@ -140,7 +140,7 @@ describe("an SSH project (the fake ssh)", () => {
     writeFileSync(join(recBin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${recLog}'\nexec '${Bun.which("git")}' "$@"\n`, { mode: 0o755 });
     f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.91\n", path: `${recBin}:/usr/local/bin:/usr/bin:/bin` });
     rhome = f.remoteHome("192.0.2.91");
-    mkdirSync(rhome, { recursive: true });
+    keepLoginPath(rhome, `${recBin}:/usr/local/bin:/usr/bin:/bin`); // (Stage 10.6e: the recording git first on macOS too)
     srv = await startServer({ home, env: sshEnv(f) });
     c = client(srv.base);
     expect((await c.post("/api/extensions", { id: "ssh", on: true })).status).toBe(200);
@@ -155,10 +155,10 @@ describe("an SSH project (the fake ssh)", () => {
   /** The host's fs helper a filter process runs under: up its parents to `<runtime> [--no-env-file] .cache/piayn/helper/<sha>.mjs fs`. */
   const helperOf = (pid: number): number => {
     for (let p = pid, i = 0; p > 1 && i < 12; i++) {
-      const args = readFileSync(`/proc/${p}/cmdline`, "utf8").split("\0").filter(Boolean);
+      // (ps' args: the arguments joined by blanks — none of these has one; Stage 10.6e, was /proc/<pid>/cmdline)
+      const args = (procArgs(p) ?? "").split(" ").filter(Boolean);
       if (args.length >= 3 && args.length <= 4 && /\.cache\/piayn\/helper\/[0-9a-f]+\.mjs$/.test(args.at(-2)!) && args.at(-1) === "fs") return p;
-      const s = readFileSync(`/proc/${p}/stat`, "utf8");
-      p = Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1]);
+      p = procParent(p);
     }
     throw new Error(`no fs helper above ${pid}`);
   };

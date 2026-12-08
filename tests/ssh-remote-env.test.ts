@@ -20,7 +20,7 @@ import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeLoginPath, fakeSsh, reText, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
@@ -86,7 +86,8 @@ describe("beyond the suite", () => {
     let out = "";
     const r = await env.exec("echo $HOME $TZ $FOO; echo $PATH", { env: { PATH: "/evil", TZ: "Mars/Base", HOME: "/nowhere", FOO: "bar" }, onOutput: (s: string) => { out += s; } }, ctx);
     expect(r.ok && r.value.exitCode).toBe(0);
-    expect(out).toMatch(new RegExp(`^${rhome} bar\\n/usr/local/bin:/usr/bin:/bin(:|\\n)`)); // (no TZ: echo drops the empty word)
+    // (no TZ: echo drops the empty word; the PATH is the login shell's: this machine's /etc/profile may change it, Stage 10.6e)
+    expect(out).toMatch(new RegExp(`^${rhome} bar\\n${reText(fakeLoginPath(rhome))}(:|\\n)`));
   });
 
   test("an exec without a window past its spill thresholds: all of it streamed, no spill (Stage 6.4s, D352; before: the whole output in a new folder under the spill folder)", async () => {
@@ -153,7 +154,7 @@ describe("beyond the suite", () => {
   afterAll(async () => { r2?.stop(); await t2?.close(); await d?.stop(); });
   test("probe, the helper installed over the host's sftp, the env's files and a windowed exec, run() with git", async () => {
     d = await privateSshd(tmp);
-    const h2 = join(tmp, "home-sshd");
+    const h2 = join(tmp, "hs"); // (short: the ControlPath fits macOS' 86 bytes under /private/tmp/pX/…, Stage 10.6e)
     const hosts = new SshHosts({ file: join(h2, SSH_PATHS.hosts) });
     hosts.load();
     const logs: string[] = [];
@@ -163,8 +164,10 @@ describe("beyond the suite", () => {
     const r = await t2.resolve({ dest: d.alias });
     const id = (await hosts.add({ dest: d.alias }, { approved: r.hash, addedBy: "t" })).id;
     expect((await t2.connect(id)).state).toBe("ready");
-    expect(hosts.get(id)!.platform).toMatchObject({ os: "linux", flavor: "posix", family: "posix", home: d.home });
-    expect(logs.some((l) => l.includes("helper ready (linux"))).toBe(true);
+    // (the private sshd is this machine: Linux, or macOS — Stage 10.6e)
+    const os = process.platform === "darwin" ? "darwin" : "linux";
+    expect(hosts.get(id)!.platform).toMatchObject({ os, flavor: "posix", family: "posix", home: d.home });
+    expect(logs.some((l) => l.includes(`helper ready (${os}`))).toBe(true);
     const dir = join(d.home, "proj");
     mkdirSync(dir, { recursive: true });
     const p: Project = { id: "psshdproj01", path: realpathSync(dir), name: "", color: null, createdAt: 0, lastUsed: 0, defaultModel: null, host: id };

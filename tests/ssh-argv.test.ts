@@ -205,7 +205,8 @@ describe("the fake ssh takes every shape (it refuses any flag or -o option piayn
       // cancel: the listener closes, the file stays (as ssh)
       expect((await run(forwardArgs(sock, "cancel", fs1, "127.0.0.1", http.port))).code).toBe(0);
       expect(existsSync(fs1)).toBe(true);
-      expect(await fetch(`http://mcp.test:${http.port}/x`, { unix: fs1, keepalive: false } as any).then(() => "ok", (e) => e.code)).toBe("ECONNREFUSED");
+      // (the fake leaves a plain file there: Linux refuses the connect, macOS says it is no socket — Stage 10.6e)
+      expect(await fetch(`http://mcp.test:${http.port}/x`, { unix: fs1, keepalive: false } as any).then(() => "ok", (e) => e.code)).toBe(process.platform === "darwin" ? "ENOTSOCK" : "ECONNREFUSED");
       // a host that refuses forwardings: -O forward still works, every connection is reset at once
       f.fail("noforward");
       const fs2 = join(f.dir, "f-2.sock");

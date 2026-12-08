@@ -118,7 +118,7 @@ describe("the helper on an SSH host reads none of the account's .env files (the 
   test("the server's run and the user's have none of the .env files; the user's bun reads them; a language server does not", async () => {
     d = await privateSshd(tmp);
     const root = accountHome(d.home);
-    const shome = join(tmp, "home-sshd");
+    const shome = join(tmp, "hs"); // (short: the ControlPath fits macOS' 86 bytes under /private/tmp/pX/…; "home-sshd" made it 90, latched — Stage 10.6e)
     mkdirSync(join(shome, "spill"), { recursive: true, mode: 0o700 });
     const hosts = new SshHosts({ file: join(shome, SSH_PATHS.hosts) });
     hosts.load();

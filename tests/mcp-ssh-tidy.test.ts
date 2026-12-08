@@ -18,7 +18,7 @@ import { client, type Client } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { fakeSsh, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { fakeSsh, procRunning, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 
 cleanEnv();
 afterAll(async () => {
@@ -31,7 +31,7 @@ const BUN = "/usr/local/bin/bun";
 let srv: Srv, c: Client, f: FakeSsh;
 let hostId = "", pid = "", rhome = "", root = "", rbin = "", mcpDir = "";
 
-const alive = (p: number) => { try { const s = readFileSync(`/proc/${p}/stat`, "utf8"); return s[s.lastIndexOf(")") + 2] !== "Z"; } catch { return false; } };
+const alive = procRunning;
 const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-f", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number).filter((p) => p !== process.pid);
 const create = async (body: Record<string, unknown>) => {
   const r = await c.post("/api/mcp", { transport: "stdio", ...body });
