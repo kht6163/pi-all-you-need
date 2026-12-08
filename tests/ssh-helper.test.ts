@@ -690,7 +690,18 @@ describe("over a master and its channels (the fake ssh)", () => {
     await poll("the remote command", () => pidsOf(`sleep 78\\.${TAG}`).length === 1, { ms: 10_000 });
     ch.kill();
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
-    await poll("the watchdog", () => pidsOf(`sleep 78\\.${TAG}`).length === 0, { ms: 5000 });
+    // (Stage 10.6ad) Twice in CI (macOS run 48001548723, ubuntu 47933641233) the command outlived this wait with the
+    // test's other steps done in about 0.5 s (no load): not seen here in 60 runs of this file 6 at once beside busy loops
+    // nor in 160 kills of this channel (the end 0.07-0.6 s after the kill). A timeout says who is left: the command, its
+    // helper (gone: the command's parent is 1) and the fake ssh's processes, with the helper's open files.
+    const left = () => {
+      const ps = Bun.spawnSync(["ps", "-A", "-o", "pid,ppid,pgid,stat,etime,args"]).stdout.toString().split("\n")
+        .filter((l) => l.includes(`78.${TAG}`) || l.includes(bundle.sha12) || l.includes(f.dir));
+      const helpers = ps.filter((l) => l.includes(`${bundle.sha12}.mjs run`)).map((l) => l.trim().split(/\s+/)[0]!);
+      const fds = helpers.map((p) => Bun.spawnSync(["lsof", "-w", "-n", "-P", "-a", "-p", p, "-d", "0-9"]).stdout.toString().trim());
+      return [...fds, ...ps].join("\n"); // (the message keeps the end)
+    };
+    await poll("the watchdog", () => pidsOf(`sleep 78\\.${TAG}`).length === 0, { ms: 5000, last: left });
     expect(f.calls().filter((c) => c.mode === "fallback")).toEqual([]);
     // the master ends by SIGTERM (its handler removes its ControlPath files), then its clients (255) and the host's commands
     m.kill("SIGTERM");
