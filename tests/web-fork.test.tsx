@@ -81,6 +81,12 @@ const menu = () => $("fork-menu");
 const acts = () => [...menu().children].map((n) => (n as HTMLElement).dataset.act ?? n.className);
 const settle = () => act(async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); });
 const click = async (n: Element) => { await act(() => { fireEvent.click(n); }); await settle(); };
+// (Stage 10.6y) An action from the menu or Edit runs in the lazy chunk ./actions.ts (web/features/fork/ForkMenu.tsx
+// run: chunk(import("./actions.ts")).then(...)), imported at the file's first Fork click: a test waits for its action's
+// last step through W.waitFor (that chunk's end first, web/core/chunk.ts chunksIn), not for ticks. Under load the import
+// came after settle's ticks and the fork ran in the next test (merge lane 10.6t1: its POST there, the emptied answers
+// made `r` undefined in actions.ts took).
+const done = (last: string) => W.waitFor(() => expect(page.log).toContain(last));
 
 beforeEach(async () => {
   page.layers = []; page.occasions = []; page.log = []; page.posts = []; page.answers = {}; page.rows = []; page.dialog = null;
@@ -154,6 +160,7 @@ describe("the actions", () => {
     await act(() => { provided.forkOpen!($("fk"), 12); });
     await click(menu().querySelector('[data-act="worktree"]')!);
     await click(menu().querySelector('[data-act="fork"]')!);
+    await done("refresh");
     expect(page.posts).toEqual([{ path: "/api/sessions/7/fork", body: { entryId: 12, worktree: true } }, { path: "/api/sessions/7/fork", body: { entryId: 12 } }]);
     const shown = page.log.filter((l) => !l.startsWith("place"));
     expect([shown[0], shown.slice(1)]).toEqual([`notice info ${tt("fork.fallback", { error: g.PiaynLib.requestErrorText("worktree_unavailable", "no") })}`, ["drawer false", "leaveSettings", "open 9 Fix it (fork)", "refresh"]]);
@@ -163,6 +170,7 @@ describe("the actions", () => {
     page.answers["/api/sessions/7/fork"] = Object.assign(new Error("x"), { code: "not_forkable" });
     await act(() => { provided.forkOpen!($("fk"), 12); });
     await click(menu().querySelector('[data-act="fork"]')!);
+    await W.waitFor(() => expect(page.log.some((l) => l.startsWith("notice error"))).toBe(true)); // (the action's end: its notice)
     expect(page.log.filter((l) => !l.startsWith("place"))).toEqual([`notice error ${tt("fork.failed", { error: g.PiaynLib.requestErrorText("not_forkable", "x") })}`]);
   });
 
@@ -171,6 +179,7 @@ describe("the actions", () => {
     await act(() => { provided.resendOpen!($("rs"), 3, false); });
     await click(menu().querySelector('[data-act="models"]')!);
     await click(menu().querySelector(`[data-key="${modelKey("p", "b")}"]`)!);
+    await done("refresh");
     expect(page.posts).toEqual([{ path: "/api/sessions/7/resend", body: { entryId: 3, model: { provider: "p", modelId: "b" }, requestId: "resend:u1" } }]);
     expect(page.log.filter((l) => !l.startsWith("place"))).toEqual(["drawer false", "leaveSettings", "open 10 -", `notice info ${tt("resend.opened")}`, "refresh"]);
   });
@@ -179,7 +188,7 @@ describe("the actions", () => {
     await act(() => { pageStores().list.setState({ projects: [{ id: "pw", path: "/w", worktree: { env: "worktree", set: true } }] as never }); });
     page.answers["/api/sessions/7/resend"] = { id: 11 };
     await act(() => { provided.editResend!("7", 3, "hello"); });
-    await settle();
+    await W.waitFor(() => expect(page.dialog).not.toBe(null));
     const d = page.dialog;
     expect([d.title(), d.text, d.max, d.option.checked, d.option.label()]).toEqual([tt("resend.editTitle"), "hello", 200000, true, tt("fork.worktree")]);
     expect(await d.submit("hello again", false)).toBe(undefined);
