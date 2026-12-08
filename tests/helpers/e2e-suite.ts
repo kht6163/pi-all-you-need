@@ -22,37 +22,43 @@ export const E2E_FILES = 3;
 /**
  * How long each module of tests/e2e.d takes (ms, its steps' times summed, rounded to 100; Stage 5.4n): what e2eShare
  * weighs. Every third module by name had put pip, design and archify-card together (one file 52 s, the others 32 s;
- * since then pip, background and mcp, 48 s against 29 and 35). A module not listed weighs E2E_WEIGHT_NEW. Refresh it
- * with tests/timings.json (docs/testing-ops.md §1): `bun test --parallel tests/e2e > /tmp/e2e.log 2>&1`, then
- * `e2eWeights(<that text>)` (the steps of a failed run are not a module's time: use a run with no failure). A new
- * module adds its own line at the end (measured alone) until the next refresh. Refreshed in Stage 8.8z2: the mean of
- * three full runs after wave 8.8, all 75 modules (8.1l had refreshed it after wave 8.1, 7.8j after wave 7.8's faster
- * stub; 6.9l's weights had pip 11.6 s and phone-keyboard 19.7 s).
+ * since then pip, background and mcp, 48 s against 29 and 35). A module not listed weighs E2E_WEIGHT_NEW.
+ * (Stage 10.6bc) The times are CI's macOS runner's now (the job where the e2e files' ends decide its time: macOS B), not
+ * a developer's: there a module takes 1.5-8x its local time, and not in one ratio (pip 36.5 s against 13, about-card
+ * 7.9 against 1.0 - the first module of a file has its Chrome's first pages). Refresh it with the CI timings
+ * (docs/testing-ops.md section 1): the log of a green run's macos-b job (`gh run view -R kht6163/pi-all-you-need --job
+ * <id> --log`), each line's "<job> TAB <step> TAB <time> " prefix cut, then `e2eWeights(<that text>)`; the mean of two
+ * runs or more (a macOS VM can be 1.5x another's). A new module adds its own line at the end (its mac time, or twice its
+ * local one) until the next refresh. Before: Stage 8.8z2's local times (the mean of three full runs after wave 8.8).
+ * Refreshed in Stage 10.6bc: the mean of runs 48092086511 and 48084456573 (after SE, SE2, SG and SW), all 87 modules.
  */
 export const E2E_WEIGHTS: Record<string, number> = {
-  "about-card": 1000, "activity-fold": 1400, "agent-defs": 1100, "agent-models-tab": 1000, "all-designs": 1300,
-  "archify-card": 5700, ask: 1100, attachments: 1500, "aux-streams": 300, background: 9400, "boot-preload": 1900,
-  cleanup: 1200, "composer-ime": 800, "composer-send": 1400, "context-panel": 500, "core-menus": 1700, design: 4700,
-  "design-archify": 3100, "design-phone": 1200, "design-system": 3000, "design-tool": 3300, "device-cache": 8200,
-  endpoints: 600, "ext-switches": 1000, files: 1900, "find-empty": 600, "fork-menu": 1100, glass: 1900, "group-fold": 200,
-  header: 500, held: 500, home: 2000, "home-menu": 300, "html-preview": 2100, icons: 100, incoming: 1300, "lang-load": 1400,
-  limits: 800, "log-visibility": 4600, mcp: 6100, "mcp-remote": 3300, "memory-call": 1600, "new-busy": 1500,
-  "no-progress": 400, "one-root": 200, overview: 1200, "page-scroll": 2600, peek: 3200, "phone-keyboard": 14000, pip: 15000,
-  "pr-comment": 800, "pr-watch": 600, priority: 1300, progress: 2000, push: 1100, "queue-modes": 2800,
-  "queue-phone": 1000, "quote-reply": 3000, render: 1900, "run-failure": 4600, "running-now": 1100, schedules: 2200,
-  "session-ctx": 1800, "session-gone": 900, "session-tags": 700, "sidebar-tree": 200, spend: 3500, ssh: 2000,
-  "ssh-warm": 600, "stream-park": 300, "stream-watch": 1900, subagents: 5000, "subagents-board": 1700, teams: 3600,
-  thinking: 300, "touch-targets": 900, webhooks: 700, workflow: 700, "worktree-later": 500, "worktree-setup": 3000,
-  "changes-tab": 1500, // (Stage 9.9b; the integrator sorts it in)
-  "top-menu": 1200, // (Stage 9.9a3; the integrator sorts it in)
-  commit: 1800, // (Stage 9.9e; the integrator sorts it in)
-  "change-comments": 2500, // (Stage 9.9g; the integrator sorts it in)
-  "pr-create": 1800, // (Stage 9.9f; the integrator sorts it in)
-  "board-view": 1500, // (Stage 10.0c; the integrator sorts it in)
-  "ssh-keychain": 2500, // (Stage 10.6s; the integrator sorts it in. Stage 10.6ae: back from 1000 — touch-targets makes its own team row now, its place in the files no longer matters)
+  "about-card": 7900, "activity-fold": 2900, "agent-defs": 8100, "agent-models-tab": 5500, "all-designs": 6300,
+  "archify-card": 6200, ask: 10800, attachments: 4900, "aux-streams": 1400, background: 14400, "board-view": 3300,
+  "boot-preload": 10500, "change-comments": 4300, "changes-tab": 3700, cleanup: 5300, commit: 5300,
+  "composer-ime": 3000, "composer-send": 4900, "context-panel": 2000, "core-menus": 7400, design: 20500,
+  "design-archify": 17900, "design-phone": 4800, "design-system": 15200, "design-tool": 16900, "device-cache": 22000,
+  endpoints: 2500, "ext-switches": 6900, files: 8800, "find-empty": 2200, "fork-menu": 4300, glass: 5400,
+  "group-fold": 2300, header: 1300, held: 2400, home: 7000, "home-menu": 1100, "html-preview": 5800, icons: 900,
+  incoming: 3300, "lang-load": 3200, limits: 3100, "log-visibility": 15900, mcp: 18000, "mcp-remote": 13800,
+  "memory-call": 4900, "new-busy": 2300, "no-progress": 1800, "one-root": 2100, overview: 2100, "page-scroll": 12700,
+  peek: 13600, "phone-keyboard": 28900, pip: 36500, "pr-comment": 4000, "pr-create": 7100, "pr-watch": 4300,
+  priority: 5600, progress: 9900, push: 7200, "queue-modes": 12100, "queue-phone": 4400, "quote-reply": 9000,
+  render: 4400, "run-failure": 5500, "running-now": 6100, schedules: 5300, "session-ctx": 8200, "session-gone": 3400,
+  "session-tags": 3300, "sidebar-tree": 2100, spend: 13900, ssh: 12900, "ssh-keychain": 9300, "ssh-warm": 1700,
+  "stream-park": 2100, "stream-watch": 3500, subagents: 14800, "subagents-board": 13000, teams: 20800, thinking: 2300,
+  "top-menu": 2500, "touch-targets": 9500, webhooks: 1500, workflow: 3400, "worktree-later": 4800,
+  "worktree-setup": 6100,
 };
-/** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
-export const E2E_WEIGHT_NEW = 1500;
+/** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time (on CI's macOS runner). */
+export const E2E_WEIGHT_NEW = 5000;
+/**
+ * (Stage 10.6bc) What tests/e2e.test.ts adds to the e2e files' worker that runs it (ms): its own Chrome and servers'
+ * start and its steps, on CI's macOS runner (23.5, 29.4 and 30 s in runs 48083085129, 48078938683, 48092086511). The
+ * e2e step runs four files on three workers (PIAYN_TEST_JOBS 3): tests/e2e.test.ts starts when the first module file
+ * ends. So the last module file starts with this much (e2eShare's head) and ends first, by about this.
+ */
+export const E2E_MAIN_WEIGHT = 27000;
 
 /** A run's module times from `bun test` output of the e2e files: "<file>: <step> [<t>ms|s]" lines summed per module. */
 export function e2eWeights(output: string): Record<string, number> {
@@ -68,13 +74,14 @@ export function e2eWeights(output: string): Record<string, number> {
  * (E2E_WEIGHTS; a tie by name), each to the file with the least so far (the lowest number on a tie), so the files end
  * near each other's time; a new module needs no list edited (it weighs E2E_WEIGHT_NEW until the table is refreshed).
  * A file runs its modules in byte order of their names. Every module is in exactly one file; the same names give the same
- * shares. `name`: a module's name (its file, ".ts" dropped).
+ * shares. `name`: a module's name (its file, ".ts" dropped). `head` (Stage 10.6bc): what the last file starts with
+ * (e2eModuleFile gives E2E_MAIN_WEIGHT: tests/e2e.test.ts runs after the file that ends first).
  */
-export function e2eShare<T>(mods: T[], n: number, files = E2E_FILES, weights: Record<string, number> = E2E_WEIGHTS, name: (m: T) => string = e2eModuleName): T[] {
+export function e2eShare<T>(mods: T[], n: number, files = E2E_FILES, weights: Record<string, number> = E2E_WEIGHTS, name: (m: T) => string = e2eModuleName, head = 0): T[] {
   if (!Number.isInteger(n) || n < 1 || n > files) throw new Error(`e2e module file ${n}: not one of 1..${files}`);
   const weight = (m: T) => weights[name(m)] ?? E2E_WEIGHT_NEW;
   const order = mods.map((m, i) => ({ m, i, w: weight(m), k: name(m) })).sort((a, b) => b.w - a.w || (a.k < b.k ? -1 : a.k > b.k ? 1 : 0));
-  const load = Array.from({ length: files }, () => 0), at = new Map<number, number>();
+  const load = Array.from({ length: files }, (_, i) => (i === files - 1 ? head : 0)), at = new Map<number, number>();
   for (const x of order) {
     const f = load.indexOf(Math.min(...load));
     load[f]! += x.w;
@@ -131,7 +138,7 @@ export function e2eModuleFile(n: number): void {
     // every module is loaded (the fragment server gets their merged serverEnv, as when they shared one file); this
     // file runs its share
     const all = loadE2ESteps();
-    const mine: E2EModule[] = e2eShare(all, n);
+    const mine: E2EModule[] = e2eShare(all, n, E2E_FILES, E2E_WEIGHTS, e2eModuleName, E2E_MAIN_WEIGHT);
     const ctx = {} as E2ECtx;
     let srv: Srv | undefined, fragSrv: Srv | undefined, browser: Browser | undefined;
     // registered before tmpHome's own afterAll (hooks run in registration order): Chrome and the servers stop first,
