@@ -15,7 +15,7 @@
 // Run:
 //   bun test tests/ssh-fixtures.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as T from "../src/ssh/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -438,6 +438,16 @@ describe("sshEnv: the one way a test server gets an ssh", () => {
     writeFileSync(plain, "Host x\n");
     expect(() => sshEnv({ ...f, config: plain })).toThrow("not a test ssh config");
     expect(() => sshEnv({ ...f, config: join(ROOT, "package.json") })).toThrow("not a test ssh config");
+    // (Stage 10.6e) compared as real paths: a link under the temp folder to a marked file elsewhere, a ".." out of it
+    const away = join(ROOT, "node_modules", ".cache", `piayn-ssh-env-${TAG}`);
+    try {
+      mkdirSync(join(away, ".."), { recursive: true });
+      writeFileSync(away, `${SSH_CONFIG_MARK}\n`);
+      symlinkSync(away, join(tmp, "linked-config"));
+      expect(() => sshEnv({ ...f, config: join(tmp, "linked-config") })).toThrow("not a test ssh config");
+      expect(() => sshEnv({ ...f, config: `${tmp}/../../../../../../../..${away}` })).toThrow("not a test ssh config");
+      expect(() => sshEnv({ ...f, config: join(tmp, "missing-config") })).toThrow("not a test ssh config");
+    } finally { rmSync(away, { force: true }); }
     expect(() => sshEnv({ ...f, bin: REAL_SSH })).toThrow("not a fake ssh wrapper");
     expect(() => sshEnv({ ...f, bin: FAKE_SSH })).toThrow("not a fake ssh wrapper");
     expect(() => sshEnv({ kind: "sshd", bin: f.bin, config: f.config })).toThrow("runs with /usr/bin/ssh");
