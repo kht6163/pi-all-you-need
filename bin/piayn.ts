@@ -47,11 +47,13 @@
 //   piayn version | --version | -V      print the version (package.json + git commit + bun; src/version.ts)
 //   piayn help [command] | --help | -h  every command and option (src/cli-help.ts; kept in step with this file by
 //                                       tests/cli.test.ts). Both run before anything touches the filesystem.
-//   Exit codes: 0, 1 error, 2 bad option, 3 PIAYN_HOME lock held, 4 the port is in use (serve; PortInUse).
+//   Exit codes: 0, 1 error, 2 bad option (Stage 10.6ad: a refused bind address too), 3 PIAYN_HOME lock held, 4 the
+//   port is in use (serve; PortInUse).
 // Global: --home DIR  (precedence: --home > $PIAYN_HOME > ~/.piayn)
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { bindRefusal, normHostPort } from "../src/bind.ts"; // (Stage 10.6ad: the address rules, before the server's modules)
 import { earlyRequest, helpText } from "../src/cli-help.ts";
 import { ensureDirs, initHome, modelsJsonPath, resolvePaths } from "../src/home.ts";
 import { CODE_MODES, parseAuthMode, THINKING_LEVELS } from "../src/serve-settings.ts"; // (Stage 5.9h: not the server's modules)
@@ -90,6 +92,8 @@ let thinking = "off";
 let codeMode: string | undefined;
 let authMode: "off" | "token" = "off";
 let port = 8788;
+let host = "127.0.0.1";
+let allowedHosts: string[] = [];
 if (cmd === "serve") {
   const p = flag("port", process.env.PIAYN_PORT || undefined) ?? "8788";
   if (!/^\d{1,5}$/.test(p) || Number(p) > 65535) fail(`--port must be a number from 0 to 65535 (got ${p})`, 2);
@@ -99,6 +103,14 @@ if (cmd === "serve") {
   if (!(THINKING_LEVELS as readonly string[]).includes(thinking)) fail(`--thinking must be one of ${THINKING_LEVELS.join("|")} (got ${thinking})`, 2);
   codeMode = flag("code-mode", process.env.PIAYN_CODE_MODE || undefined); // flag > env > the saved setting
   if (codeMode !== undefined && !(CODE_MODES as readonly string[]).includes(codeMode)) fail(`--code-mode must be one of ${CODE_MODES.join("|")} (got ${codeMode})`, 2);
+  // (Stage 10.6ad) the address and the allowed hosts as well (serve() checks them again): a refused address exits 2
+  // without a home and before the dependency check and the server's modules (657 of them, 285 of src/, came first:
+  // 0.25 s a run, 0.6-0.8 s on one busy core), and a --supervise start starts no child that would only be refused
+  host = flag("host", process.env.PIAYN_HOST ?? "127.0.0.1")!;
+  const refusal = bindRefusal(host, authMode);
+  if (refusal) fail(refusal, 2);
+  allowedHosts = [flag("allowed-host") ?? "", process.env.PIAYN_ALLOWED_HOSTS ?? ""].join(",").split(",").map((x) => x.trim()).filter(Boolean);
+  for (const e of allowedHosts) if (!normHostPort(e, port)) fail(`allowed host "${e}" is not a host name or host:port`, 2);
 }
 
 let home = "";
@@ -188,14 +200,14 @@ if (cmd === "init") {
   const { PortInUse } = await import("../src/server.ts");
   try {
     await serve({
-      host: flag("host", process.env.PIAYN_HOST ?? "127.0.0.1")!,
+      host,
       port,
       home,
       // --model / PIAYN_MODEL pin the model; without them the provider page's choice (or its default) applies
       modelId: flag("model") ?? (process.env.PIAYN_MODEL || undefined),
       modelSource: flag("model") !== undefined ? "flag" : process.env.PIAYN_MODEL ? "env" : undefined,
       allowedOrigins: (process.env.PIAYN_ALLOWED_ORIGINS ?? "").split(",").map((x) => x.trim()).filter(Boolean),
-      allowedHosts: [flag("allowed-host") ?? "", process.env.PIAYN_ALLOWED_HOSTS ?? ""].join(",").split(",").map((x) => x.trim()).filter(Boolean),
+      allowedHosts,
       auth: authMode,
       thinkingLevel: thinking as any,
       codeMode: codeMode as any,

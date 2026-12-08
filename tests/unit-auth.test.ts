@@ -40,7 +40,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
   const OTHER_IP = Object.values(require("node:os").networkInterfaces() as Record<string, any[]>).flat().find((a: any) => a?.family === "IPv4" && !a.internal && !/^100\./.test(a.address))?.address as string | undefined;
 
   test("--auth / PIAYN_AUTH parsing: default off, none is an alias, anything else exits 2", async () => {
-    const { parseAuthMode } = await import("../src/server.ts");
+    const { parseAuthMode } = await import("../src/serve-settings.ts"); // (Stage 10.6ad: not the whole server in this file)
     expect([parseAuthMode(undefined), parseAuthMode(""), parseAuthMode("off"), parseAuthMode("none"), parseAuthMode("OFF"), parseAuthMode("token")]).toEqual(["off", "off", "off", "off", "off", "token"]);
     expect(() => parseAuthMode("basic")).toThrow('--auth must be "off" or "token"');
     const h = join(tmp, "auth-parse");
@@ -51,7 +51,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
   });
 
   test("addrClass: loopback / Tailscale incl. IPv4-mapped peers; everything else undefined", async () => {
-    const { addrClass } = await import("../src/server.ts");
+    const { addrClass } = await import("../src/bind.ts");
     const cases: Array<[string, string | undefined]> = [
       ["127.0.0.1", "loopback"], ["127.255.0.9", "loopback"], ["::1", "loopback"], ["0:0:0:0:0:0:0:1", "loopback"], ["::ffff:127.0.0.1", "loopback"], ["::ffff:7f00:1", "loopback"],
       ["100.64.0.0", "tailscale"], ["100.101.102.103", "tailscale"], ["100.127.255.255", "tailscale"], ["::ffff:100.101.102.103", "tailscale"],
@@ -65,7 +65,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
   });
 
   test("bind policy: auth off allows only loopback/Tailscale literals (and localhost); token mode as in 1.7", async () => {
-    const { bindRefusal } = await import("../src/server.ts");
+    const { bindRefusal } = await import("../src/bind.ts");
     const allowOff = ["127.0.0.1", "127.5.6.7", "::1", "[::1]", "localhost", "LOCALHOST", "100.64.0.1", "100.101.102.103", "100.127.255.254", "fd7a:115c:a1e0::1", "fd7a:115c:a1e0::b737:a722"];
     for (const h of allowOff) expect([h, bindRefusal(h, "off", "")]).toEqual([h, undefined]);
     const denyOff: Array<[string, string]> = [
@@ -360,7 +360,7 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
   }, 60000);
 
   test("1.9a R3: --host with whitespace or a zone id is refused cleanly at startup in both modes (no crash)", async () => {
-    const { bindRefusal } = await import("../src/server.ts");
+    const { bindRefusal } = await import("../src/bind.ts");
     const bad: Array<[string, string]> = [
       [" 127.0.0.1", "whitespace"], ["127.0.0.1 ", "whitespace"], ["127.0.0.1\t", "whitespace"], ["127.0.0.\n1", "whitespace"], ["local host", "whitespace"],
       ["fe80::1%lo", "zone"], ["::1%lo", "zone"], ["[::1%25lo]", "zone"], ["100.101.102.103%tailscale0", "zone"],
@@ -371,7 +371,8 @@ describe("Stage 1.8 (auth off by default; bind/peer/Host/Origin/Content-Type che
     }
     for (const [host, mode] of [["::1%lo", "token"], ["127.0.0.1 ", "off"], ["fe80::1%lo", "off"]] as const) {
       const r = cli(["serve", "--home", join(tmp, "s19a-r3"), "--host", host, "--port", String(PORT), "--auth", mode], { PIAYN_STUB: "1" });
-      expect([host, r.code === 1, r.out.includes("refusing to bind"), r.out.includes("    at ")]).toEqual([host, true, true, false]);
+      // (Stage 10.6ad) exit 2: refused with the settings, before the home and the server's modules (was 1, from serve())
+      expect([host, r.code, r.out.includes("refusing to bind"), r.out.includes("    at ")]).toEqual([host, 2, true, false]);
     }
   }, 30000);
 });

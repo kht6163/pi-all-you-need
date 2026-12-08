@@ -3,7 +3,7 @@
 // the spellings of an address (IPv6 hextets, a wildcard, the canonical form, a peer's class), a Host header's form, and
 // a port checked before the agent opens.
 import { isIP } from "node:net";
-import type { AuthMode } from "./server.ts";
+import type { AuthMode } from "./serve-settings.ts"; // (Stage 10.6ad: bin/piayn.ts checks the address with this file alone)
 
 /** "http://host:port" with IPv6 literals bracketed. */
 export const originFor = (scheme: string, host: string, port: number) => `${scheme}://${host.includes(":") ? `[${host}]` : host}:${port}`;

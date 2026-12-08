@@ -162,19 +162,30 @@ describe("single-instance lock (Stage 10.5a, D511: bun:sqlite BEGIN EXCLUSIVE on
 
 
 describe("misc", () => {
+  // (Stage 10.6ad) The address rules from src/bind.ts, not src/server.ts (which loads the whole server into this file), and
+  // the CLI refuses an address as it refuses an invalid setting: exit 2 before the home or the server's modules (the
+  // dependency check and src/server.ts's 657 modules, 285 of src/, came first: two runs here and the import took the
+  // test over 5 s on the macOS CI runner, its second run's output empty when bun ended it).
   test("wildcard bind addresses are refused, also via PIAYN_ALLOW_HOST", async () => {
-    const { isWildcardHost } = await import("../src/server.ts");
+    const { isWildcardHost, canonicalHost } = await import("../src/bind.ts");
     for (const h of ["", "*", "0", "0x0", "00", "0.0.0.0", "0.0.0", "::", "[::]", "::0", "0:0:0:0:0:0:0:0", "::ffff:0.0.0.0", "*.example",
       "::ffff:0:0", "0:0:0:0:0:ffff:0:0", "0000:0000:0000:0000:0000:ffff:0000:0000", "::0.0.0.0", "::ffff:0:0:0", "::%eth0", "[0::0]"]) expect([h, isWildcardHost(h)]).toEqual([h, true]);
     for (const h of ["127.0.0.1", "::1", "100.101.102.103", "10.0.0.5", "localhost", "::ffff:127.0.0.1", "fe80::1%lo", "::ffff:1:0"]) expect([h, isWildcardHost(h)]).toEqual([h, false]);
-    const { canonicalHost } = await import("../src/server.ts");
     expect(canonicalHost("0:0:0:0:0:0:0:1")).toBe(canonicalHost("::1")); // expanded spellings compare equal
-    const r6 = cli(["serve", "--home", join(tmp, "wild6"), "--host", "::ffff:0:0", "--port", String(TEST_PORT)]);
-    expect(r6.code).not.toBe(0);
-    expect(r6.out).toContain("binds all interfaces");
-    const r = cli(["serve", "--home", join(tmp, "wild"), "--host", "10.1.2.3", "--port", String(TEST_PORT), "--auth", "token"], { PIAYN_ALLOW_HOST: "0.0.0.0" });
-    expect(r.code).not.toBe(0);
-    expect(r.out).toContain("wildcard");
+    const preload = { BUN_OPTIONS: `--preload ${join(ROOT, "tests/fixtures/loaded-modules.ts")}` };
+    for (const [name, args, env, why] of [
+      ["wild6", ["--host", "::ffff:0:0"], {}, "binds all interfaces"],
+      ["wild", ["--host", "10.1.2.3", "--auth", "token"], { PIAYN_ALLOW_HOST: "0.0.0.0" }, "wildcard"],
+      ["wild-env", [], { PIAYN_HOST: "::" }, "binds all interfaces"],
+      ["wild-sup", ["--host", "0.0.0.0", "--supervise"], {}, "binds all interfaces"], // (no child started for it)
+      ["bad-allowed", ["--allowed-host", "a b/c"], {}, "is not a host name"],
+    ] as Array<[string, string[], Record<string, string>, string]>) {
+      const h = join(tmp, name);
+      const r = cli(["serve", "--home", h, "--port", String(TEST_PORT), ...args], { ...env, ...preload });
+      const loaded = JSON.parse(/^loaded-modules: (.*)$/m.exec(r.out)?.[1] ?? "null") as string[] | null;
+      const src = (loaded ?? []).filter((f) => f.startsWith(join(ROOT, "src") + "/")).map((f) => f.slice(ROOT.length + 1));
+      expect([name, r.code, r.out.includes(why), existsSync(h), loaded !== null, src.includes("src/server.ts"), src.length < 10]).toEqual([name, 2, true, false, true, false, true]);
+    }
   });
   test("an invalid CLI command fails without creating the home directory", () => {
     const h = join(tmp, "never-created");
@@ -228,9 +239,10 @@ describe("thinking level (serve --thinking / PIAYN_THINKING)", () => {
     const flagWins = cli(["serve", "--home", h, "--thinking", "bogus"], { PIAYN_THINKING: "low" });
     expect(flagWins.code).toBe(2);
     expect(flagWins.out).toContain("(got bogus)");
-    // valid flag: env ignored (the refused wildcard bind makes serve stop right after option parsing, with code 1)
+    // valid flag: env ignored (the refused wildcard bind makes serve stop right after option parsing; Stage 10.6ad: with
+    // code 2 too, its own message, not the thinking level's)
     const flagWins2 = cli(["serve", "--home", h, "--host", "0.0.0.0", "--thinking", "low"], { PIAYN_THINKING: "bogus" });
-    expect(flagWins2.code).not.toBe(2);
+    expect([flagWins2.code, flagWins2.out.includes("binds all interfaces"), flagWins2.out.includes("--thinking")]).toEqual([2, true, false]);
   });
   test("default off; flag and env reach the server (startup log shows the level)", async () => {
     const h = join(tmp, "think-run");
