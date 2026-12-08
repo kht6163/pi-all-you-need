@@ -91,9 +91,21 @@ export default [
         const at = await inFrame<{ x: number; y: number; label: string }>(page, path, `(() => { const g = document.querySelector('[data-node-id="user"]'); g.scrollIntoView({ block: "center", inline: "center" }); const r = g.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, label: g.getAttribute("data-node-label") }; })()`);
         expect(at.label).toBe("User");
         await Bun.sleep(100);
-        // a click on the node opens its label's input (the inspector's, focused, the label selected): type, Enter
-        await clickIn(page, at);
-        await Bun.sleep(150);
+        // a click on the node opens its label's input (the inspector's, focused, the label selected): type, Enter.
+        // (Stage 10.6al) Clicked again, up to 5 times, until the frame has the focus in that input: a click into the sandboxed
+        // frame out of process can miss its page (on macOS's runner under load it once did: no input, the words went nowhere
+        // and no edit came - as the HTML step's click did before 10.6n). The input lives in the inspector's closed shadow root:
+        // the frame's activeElement is then its layer (PIAYN-DESIGN-LAYER), which takes the focus from the input only.
+        let focus: [string | null, boolean] = [null, false];
+        for (let i = 0; i < 5 && focus[0] !== "PIAYN-DESIGN-LAYER"; i++) {
+          await clickIn(page, at);
+          for (let k = 0; k < 3; k++) {
+            focus = await inFrame(page, path, `[document.activeElement && document.activeElement.tagName, document.hasFocus()]`);
+            if (focus[0] === "PIAYN-DESIGN-LAYER") break;
+            await Bun.sleep(100);
+          }
+        }
+        expect(focus).toEqual(["PIAYN-DESIGN-LAYER", true]);
         await page.send("Input.insertText", { text: "Customer" });
         await page.key("Enter", "Enter", 13);
         await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 1 && ${bar}.querySelector(".dsn-apply")`, "one waiting edit");
