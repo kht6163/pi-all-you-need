@@ -17,7 +17,7 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fakeSsh, procRunning, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
 
 cleanEnv();
@@ -110,10 +110,15 @@ describe("a deleted stdio MCP server of an SSH host leaves nothing there", () =>
     }
     mkdirSync(join(mcpDir, "cache", "npm", "_cacache"), { recursive: true });
     mkdirSync(join(mcpDir, "cache", "uv", "archive-v0"), { recursive: true });
+    // (Stage 10.6ah) a cache of some size: its removal takes a while after the _npx folder's (the same tidy, in that order)
+    for (let i = 0; i < 2000; i++) writeFileSync(join(mcpDir, "cache", "uv", "archive-v0", `f${i}`), "x");
     // another npm server, tried and deleted
     const tried = await create({ name: "ttry", scope: "host", hostId, stdio: { line: "npx -y gone-pkg@0.1.0", env: [{ name: "FAKE_MCP", secret: false, value: FAKE_MCP }] } });
     await del(tried);
-    await poll("the unused package's folder gone", () => !existsSync(gone), { ms: 15_000 });
+    // (Stage 10.6ah) the tidy's end, as it says it: the _npx folder goes before uv's cache in the same run, so a wait for the
+    // folder alone read uv's cache while it was still being removed (macOS CI, 3 in 17)
+    await waitLog(srv, new RegExp(`mcp: SSH host ${hostId}: removed .*npx package folder`), 15_000);
+    expect(existsSync(gone)).toBe(false);
     expect([existsSync(used), existsSync(join(mcpDir, "cache", "npm", "_cacache")), existsSync(join(mcpDir, "cache", "uv"))]).toEqual([true, true, false]);
     await del(keep);
   }, 60_000);
