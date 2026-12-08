@@ -74,7 +74,9 @@ function frameIo(): { params: Promise<any>; io: RunIo } {
     }
   });
   process.stdin.on("end", () => { if (!got) process.exit(2); if (onEnd) onEnd(); else endedEarly = true; });
-  process.stdout.on("error", () => process.exit(4)); // the channel is gone
+  // the channel is gone (the run mode's command and the mcp mode's server end with this exit: their exit hooks, Stage
+  // 10.6ag — a killed client closes both ends at once and this may come before stdin's end)
+  process.stdout.on("error", () => process.exit(4));
   const io: RunIo = {
     send: (type, payload) => process.stdout.write(encodeFrame(type, payload)),
     drain: (cb) => process.stdout.once("drain", cb),
@@ -111,7 +113,7 @@ async function run(os: OsAdapter) {
   const { p, io } = await boot();
   const v = checkRunParams(p);
   if (!v.ok) return refuse(io, "invalid", v.message);
-  await runCommand(v.value, io, os, home(), { idleMs: testBuild && Number.isFinite(p.__idleMs) ? Number(p.__idleMs) : undefined });
+  await runCommand(v.value, io, os, home(), { helper: true, idleMs: testBuild && Number.isFinite(p.__idleMs) ? Number(p.__idleMs) : undefined });
 }
 
 /**

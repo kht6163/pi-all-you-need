@@ -336,9 +336,12 @@ describe("runCommand and the OS adapter (Stage 6.9s, D374): the kill says whethe
     let started: string | undefined;
     let tracking: Tracking | undefined;
     let stopped = 0;
+    // (Stage 10.6ag) the first command ends once its start was read (a file it waits for): one that ends at once (`true`,
+    // macOS run 48021801206) bun on macOS may reap inside spawn, before any start is read (src/ssh/remote-run.ts)
+    const read = join(root, "start-read");
     const os: OsAdapter = {
       ...HOST,
-      startTime: (pid) => (started = HOST.startTime(pid)),
+      startTime: (pid) => { started = HOST.startTime(pid); writeFileSync(read, ""); return started; },
       killTree: (pid, o) => { calls.push(`kill exited=${o?.exited === true} start=${o?.start === started} own=${o?.tracked === tracking}`); HOST.killTree(pid, o); },
       track: (pid, start) => { startSeen = start; tracking = { stop: () => { stopped++; } }; return tracking; },
     };
@@ -348,7 +351,7 @@ describe("runCommand and the OS adapter (Stage 6.9s, D374): the kill says whethe
       return v.value;
     };
     const done = runIo();
-    await runCommand(params(["true"], 20_000), done.io, os, tmp);
+    await runCommand(params(["sh", "-c", `while [ ! -e '${read}' ]; do sleep 0.01; done`], 20_000), done.io, os, tmp);
     expect([done.out.exit?.code, calls, stopped]).toEqual([0, ["kill exited=true start=true own=true"], 1]);
     expect([typeof started, startSeen?.()]).toEqual(["string", started]);
     calls.length = 0;

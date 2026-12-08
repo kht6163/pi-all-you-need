@@ -16,7 +16,7 @@
 //   malformed frames, wrong ids / extra lines / bytes or paths where they do not belong in fs mode) is cut off.
 // Run: bun test tests/ssh-helper.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, constants, existsSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PoolOptions } from "../src/fs-pool.ts";
 import { argsOf, parentPid } from "../src/platform/proc.ts";
@@ -513,6 +513,32 @@ describe("run mode (§6.5)", () => {
     expect(await aborted).toMatchObject({ code: null, timedOut: false });
     expect(pidsOf(`sleep 75\\.${TAG}`).length).toBe(0);
   }, helpers(4));
+
+  // (Stage 10.6ag) A killed client closes both ends of the channel at once; the helper may see its output's failure
+  // (EPIPE) before its input's end. Ordered by signals here: the channel's output goes first (its reader closed, its
+  // input still open), then the command writes (a file it waits for).
+  test("(Stage 10.6ag) the channel's output gone before its input ends: the command is killed as at the input's end", async () => {
+    const dir = join(tmp, "out-gone");
+    mkdirSync(dir, { recursive: true });
+    const fifo = join(dir, "out"), go = join(dir, "go");
+    Bun.spawnSync(["mkfifo", fifo]);
+    const reader = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+    const writer = openSync(fifo, constants.O_WRONLY);
+    const p = Bun.spawn([BUN, "--no-env-file", `.cache/piayn/helper/${bundle.sha12}.mjs`, "run"], {
+      cwd: main.home, env: { HOME: main.home, PATH: "/usr/local/bin:/usr/bin:/bin" }, stdin: "pipe", stdout: writer, stderr: "ignore",
+    });
+    extra.push(p);
+    closeSync(writer);
+    const params = runParams(realpathSync(dir), ["sh", "-c", `sleep 79.${TAG} & while [ ! -e '${go}' ]; do sleep 0.02; done; echo out; wait`], { timeoutMs: 60_000 }, { serverId: "srv-test" });
+    (p.stdin as import("bun").FileSink).write(encodeFrame("p", JSON.stringify(params)));
+    await (p.stdin as import("bun").FileSink).flush();
+    await poll("the command", () => pidsOf(`sleep 79\\.${TAG}`).length === 1, { ms: 5000 });
+    closeSync(reader); // the channel's output is gone; its input stays open
+    writeFileSync(go, "");
+    const code = await p.exited;
+    await poll("the command's group", () => pidsOf(`sleep 79\\.${TAG}`).length === 0, { ms: 3000, last: () => `helper exit ${code} ${p.signalCode}` });
+    (p.stdin as import("bun").FileSink).end();
+  }, helpers(1));
 
   test("the pidfile while a run lives; the reaper kills the group of a helper that died, by pid and start time only", async () => {
     const h = hostOf(main.c.open, BUN, bundle);

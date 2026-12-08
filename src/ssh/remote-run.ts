@@ -167,7 +167,7 @@ export function programFile(name: string, env: Record<string, string | undefined
 }
 
 /** Runs one command (the checked params) and reports it over io; resolves when the `x` frame is written. */
-export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: string, o: { idleMs?: number; flavor?: ConfineFlavor } = {}): Promise<void> {
+export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: string, o: { idleMs?: number; flavor?: ConfineFlavor; helper?: boolean } = {}): Promise<void> {
   const refuse = (code: string, message: string) => io.finish(SSH_FRAME.ready, json({ ok: false, error: { code, message } }));
   const flavor = o.flavor ?? hostFlavor();
   const state = rootState(p.root, flavor);
@@ -221,7 +221,9 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
   io.send(SSH_FRAME.ready, json({ ok: true }));
   const pid = child.pid;
   // (Stage 6.9s, D374) the start time, read while node holds the command's handle (its PID still its own): the
-  // pidfile's, and what the Windows tracker checks the PID against
+  // pidfile's, and what the Windows tracker checks the PID against. (Stage 10.6ag) bun on macOS reaps a command that
+  // ended at once already inside spawn or on a thread of its own (bun's src/spawn/process.rs watch_or_reap): then it
+  // is gone, the start undefined and the pidfile's null (the reaper leaves that one)
   let start: string | undefined;
   const tracked = pid !== undefined ? os.track(pid, () => start) : undefined;
   const pidDir = `${home}/.cache/piayn/${p.serverId}/run`;
@@ -239,6 +241,11 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
   // (Stage 6.9s) `exited`: node has let the command's handle go, its PID may be another process's (Windows: no taskkill
   // by it); `tracked`: this command's own look at its descendants (another command in this helper may get its PID)
   const kill = () => { if (pid !== undefined) { killed ||= !exited; os.killTree(pid, { exited, start, tracked }); } };
+  // (Stage 10.6ag) `helper`: the helper's own exit while the command runs ends its group as the channel's end does (a
+  // killed client closes the channel's two ends at once and the helper may see its output fail first: exit 4,
+  // src/ssh/remote-helper.ts frameIo; a protocol violation: 3) — before, the command lived on until the next reap
+  const onExit = () => { if (exited) return; kill(); if (pid !== undefined) { try { rmSync(pidFile, { force: true }); } catch {} } };
+  if (o.helper) process.on("exit", onExit);
 
   // ---- output ------------------------------------------------------------------------------------------------
   const sent = { stdout: 0, stderr: 0 };
@@ -352,6 +359,7 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
     }
   }
   tracked?.stop();
+  if (o.helper) process.off("exit", onExit);
   if (pid !== undefined) { try { rmSync(pidFile, { force: true }); } catch {} }
   const exit: SshRunExit = { code: killed ? null : code, signal: killed ? "SIGKILL" : signal, truncated, timedOut };
   io.finish(SSH_FRAME.exit, json(exit));
