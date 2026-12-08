@@ -1,4 +1,4 @@
-// Time guards that only hold on an unloaded machine (Stage 3.0c; since 4.7v on the process's CPU time, cpuNow). `bun run test` runs the suite with --parallel
+// Time guards that only hold on an unloaded machine (Stage 3.0c; since 4.7v on CPU time, since 10.6aa the thread's, cpuNow). `bun run test` runs the suite with --parallel
 // first, then every *.serial.test.ts file on its own (package.json "test"), so these bounds are measured without other
 // test workers competing for the CPU; they are not widened for the parallel run. A plain `bun test` (one process, files
 // one after another) runs them too. Put a guard here only when it fails under the parallel run, and keep it
@@ -11,18 +11,21 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 cleanEnv();
 
 /**
- * (Stage 4.7v) This process's CPU time in ms (user + system). The bounds here are on the work's own CPU time: what they
+ * (Stage 4.7v) CPU time in ms (user + system; the calling thread's since 10.6aa, below). The bounds here are on the work's own CPU time: what they
  * guard against (backtracking, quadratic scans) shows in it as in wall-clock time, but a busy machine (other worktrees'
  * full suites at once, load 30+) stretched the wall-clock time by the waits for a CPU (StreamingPrefix 760 ms of a 1 s
  * bound, a PR watch pattern 133 ms and a comment body 273 ms of 100 ms, on inputs that take 20-40 ms alone). Every
- * measured piece is synchronous, so no other work of this process runs inside it (GC threads may add a little).
+ * measured piece is synchronous, so no other work of this thread runs inside it.
  */
-// (Stage 4.8g) The calling thread's CPU time where Linux gives it (/proc/thread-self/schedstat, ns): an allocating piece
-// (100K table rows) has the GC's helper threads add as much again to the process's time (414 ms of process CPU for a
-// 150 ms render); elsewhere the process's.
-const threadCpu = (() => { try { readFileSync("/proc/thread-self/schedstat", "utf8"); return true; } catch { return false; } })();
-const cpuNow = threadCpu
-  ? () => Number(readFileSync("/proc/thread-self/schedstat", "utf8").split(" ")[0]) / 1e6
+// (Stage 4.8g, 10.6aa) The calling thread's CPU time, not the process's: an allocating piece (100K table rows) has the
+// GC's helper threads add as much again to the process's time (414 ms of process CPU for a 150 ms render; on macOS,
+// where this was the process's until 10.6aa, the 100K table measured 292-546 ms against the 500 ms bound).
+// process.threadCpuUsage() (Node 23.9+, bun: thread_info(THREAD_BASIC_INFO) of pthread_self() on macOS,
+// getrusage(RUSAGE_THREAD) on Linux; user + system μs) is that on both, and on Linux equals the
+// /proc/thread-self/schedstat this read before. Only a runtime without it falls back to the process's.
+const threadCpuUsage = (process as { threadCpuUsage?: () => NodeJS.CpuUsage }).threadCpuUsage;
+const cpuNow = typeof threadCpuUsage === "function"
+  ? () => { const u = threadCpuUsage.call(process); return (u.user + u.system) / 1000; }
   : () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 
 describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {

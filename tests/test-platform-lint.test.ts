@@ -109,7 +109,6 @@ export const EXCEPTIONS: Record<string, { words: string[]; kind: Kind; why: stri
   "tests/helpers/server.ts": { words: ["setpriv"], kind: "where-present", why: "WITH_TEST: setpriv's parent-death signal in front of a test server where /usr/bin/setpriv is" },
   "tests/helpers/sshd.ts": { words: ["/usr/lib/openssh"], kind: "where-present", why: "sftp-server: Debian's path or macOS' /usr/libexec, the first that exists" },
   "scripts/capped.ts": { words: ["systemd-run"], kind: "where-present", why: "the run's memory cap through systemd-run --user --scope where Bun.which finds it, else bun as it is" },
-  "tests/timing.serial.test.ts": { words: ["/proc"], kind: "where-present", why: "the thread's CPU time from /proc/thread-self/schedstat in a try, else the process's" },
   "tests/dom-print.test.ts": { words: ["/proc"], kind: "where-present", why: "the child's RSS from /proc/<pid>/status in a try (elsewhere the output and time caps only)" },
   // data
   "tests/platform-lint.test.ts": { words: ["/proc", "setsid", "setpriv", "prlimit", "libc.so", "stat -c"], kind: "data", why: "the server's word lint: its words" },
