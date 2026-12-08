@@ -110,7 +110,7 @@ describe("pure parts", () => {
     const list = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
     expect(list).toContain('const mark = rowMark(s, l.seen, l.since, l.marked) || ""');
     expect(list).toContain('linked: "sessions.linked"');
-    expect(list).toContain('if (mark === "linked") return ["", "", team ? t("sessions.line.team", { count: team }) : t("sessions.linked")];'); // (Stage 10.0a: the second line says it)
+    expect(list).toContain('if (mark === "linked") return ["", "", !team ? t("sessions.linked") : working ? t("sessions.line.team", { working, count: team }) : t("sb.atWork")];'); // (Stage 10.0a: the second line says it; 10.6l: who works)
   });
   // (the view's registrations and its tab: tests/web-sidebar.test.tsx since Stage 8.5d, web/features/sidebar)
 });

@@ -3476,7 +3476,7 @@
     "sessions.line.failed": "실패",
     "sessions.line.limit": "한도",
     "sessions.line.stalled": "멈춤",
-    "sessions.line.team": "팀 {count}명이 일해요",
+    "sessions.line.team": "팀원 {count}명 중 {working}명이 작업 중이에요",
     "group.today": "오늘",
     "group.yesterday": "어제",
     "group.week": "지난 7일",

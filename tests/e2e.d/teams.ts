@@ -153,6 +153,9 @@ export default [
         expect(Math.abs(geo[3]! - geo[1]!)).toBeLessThanOrEqual(1);
         expect(geo[2]! - geo[0]!).toBeGreaterThanOrEqual(20);
         expect(geo[4]).toBe(1); // (the button first in the row, before the link)
+        // (Stage 10.6l) a member's row under its lead: its title whole (the team icon is the tree's, not drawn; a line too
+        // narrow drops its time)
+        expect(await page.eval(`[${row(a)}, ${row(b)}].map((r) => { const t = r.querySelector(".s-title"); return [t.scrollWidth <= t.clientWidth, getComputedStyle(r.querySelector("svg.s-team")).display]; })`)).toEqual([[true, "none"], [true, "none"]]);
         // a click folds: the members are not drawn, the badge counts them, the focus on the new button, stored
         await page.eval(`${toggle}.click()`);
         await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && !${row(b)} && ${row(lead)}.querySelector(".st-count") && ${row(lead)}.querySelector(".st-count").textContent === "2" && document.activeElement === ${toggle} && ${stored}.includes("${lead}")`, "folded by a click");

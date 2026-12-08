@@ -8,7 +8,7 @@
 .session:hover{ background:var(--hover); }
 .session.active{ background:var(--active); box-shadow:inset 0 0 0 1px var(--border); }
 .s-title{ font-size:var(--fs-md); font-weight:500; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.s-time{ flex:none; font-size:var(--fs-xs); line-height:1.4; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+.s-time{ flex:none; margin-left:auto; font-size:var(--fs-xs); line-height:1.4; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
 .s2{ font-size:var(--fs-sm); color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }
 .s-diff .a{ color:var(--success); }
 .s-diff .d{ color:var(--danger); }
@@ -51,11 +51,12 @@
 .side-seg .seg-btn{ flex:1 1 auto; min-width:0; border-radius:calc(var(--r-md) - 2px); padding:4px 3px; font-size:var(--fs-sm); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .side-seg .seg-btn[aria-checked=true]{ background:var(--active); color:var(--fg); font-weight:600; }
 /* session rows' first line: the project's dot (6 px), the title, an answer not seen yet's dot (.unread), the time at the end */
-.s-line{ display:flex; align-items:center; gap:6px; min-width:0; }
-.s-line .s-title{ flex:0 1 auto; min-width:0; }
+/* (Stage 10.6l) the title first: a line narrower than 160 px (a tree's lead or member with its ⋯ showing: hover, the
+   open row, a touch screen) drops its time (its width the link's, not its content's: inline-size containment) */
+.s-line{ display:flex; align-items:center; gap:6px; container-type:inline-size; }
+@container (max-width: 160px){ .s-time{ display:none; } }
 .s-line > .proj-sq{ width:6px; height:6px; border-radius:50%; }
 .s-line > .unread{ flex:none; margin:0; }
-.s-line > .s-time{ margin-left:auto; }
 /* row status (Stage 2.5c; Stage 10.0a: no ring or dot, the second line's word and the unread dot say it): for a screen
    reader only (ask.css's and limits.css's marks went too) */
 #sessions .s-state{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
@@ -117,6 +118,7 @@
 .st-toggle .i{ transition:transform var(--dur-fast) var(--ease-out); }
 .st-toggle[aria-expanded=false] .i{ transform:rotate(-90deg); }
 .s-row[data-depth="1"]:not([data-tree]){ padding-left:24px; } /* (with tree lines the lines' column is the indent) */
+.s-row[data-depth] .s-team{ display:none; } /* (Stage 10.6l) a member under its lead: the tree says it (the link's tooltip too) */
 .st-count{ flex:none; min-width:16px; padding:0 4px; border-radius:var(--r-sm); background:var(--active); color:var(--fg-muted); font-size:11px; line-height:16px; text-align:center; }
 @media (hover: none), (pointer: coarse){ .st-toggle{ width:36px; height:36px; } .s-row[data-depth="1"]:not([data-tree]){ padding-left:36px; } }
 /* ---- tree lines (Stage 3.6g, D128): data-tree (lib.d sessionTreeLines; app.js sessionRow) = one char per column left of

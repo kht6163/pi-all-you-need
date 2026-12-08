@@ -293,6 +293,8 @@ describe("web/features/ctx", () => {
     const kinds = ["system", "tools", "summary", "messages", "results", "images"].map((k) => new RegExp(`\\.cxp-c-${k}\\{ fill:([^;]+); background:([^;]+); \\}`).exec(css));
     expect([css.includes("--proj-"), kinds.every((m) => !!m && m[1] === m[2] && /^color-mix\(in oklch, var\(--fg\) \d+%, transparent\)$/.test(m[1]!)), new Set(kinds.map((m) => m?.[1])).size]).toEqual([false, true, 6]);
     expect([$("ov-cx").querySelector(".cxp-total")!.textContent, $("ov-cx").querySelector(".cxp-model")!.textContent]).toEqual(["104,300", "m1 · 200k"]);
+    // (Stage 10.6l) a long model name is cut (an ellipsis), never the number: the total on one line
+    expect([/\.cxp-big b\{[^}]*flex:none;[^}]*white-space:nowrap;/.test(css), /\.cxp-model\{[^}]*min-width:0;[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap;/.test(css)]).toEqual([true, true]);
     // no close button, no footer (compact / new context are the overview row's, instructions the settings group's)
     expect([$("ov-cx").querySelectorAll("[data-act]").length, $("ov-cx").querySelector(".cxp-close, .cxp-foot")]).toEqual([0, null]);
     const row = $("ov-cx").querySelector<HTMLElement>('button.cxp-row[data-kind="results"]')!;

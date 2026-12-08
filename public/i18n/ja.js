@@ -3452,7 +3452,7 @@
     "sessions.line.failed": "失敗",
     "sessions.line.limit": "上限",
     "sessions.line.stalled": "停滞",
-    "sessions.line.team": "チーム {count} 人が作業しています",
+    "sessions.line.team": "チーム {count} 人中 {working} 人が作業中です",
     "group.today": "今日",
     "group.yesterday": "昨日",
     "group.week": "過去7日間",

@@ -179,13 +179,24 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
       { id: "7", title: "waits on kids", linkedBusy: true, updatedAt: now - 7 },
       { id: "8", title: "done", endedAt: 50, updatedAt: now - 8 },
       { id: "9", title: "quiet", updatedAt: now - 9, stalled: 0 },
+      // (Stage 10.6l) a lead whose members are idle and whose subagent works; one with one of two members at work
+      { id: "10", title: "idle team", linkedBusy: true, updatedAt: now - 10 },
+      { id: "11", title: "a", updatedAt: now - 11, link: { kind: "team", sessionId: "10", name: "a" } },
+      { id: "12", title: "b", updatedAt: now - 12, link: { kind: "team", sessionId: "10", name: "b" } },
+      { id: "13", title: "half team", linkedBusy: true, updatedAt: now - 13 },
+      { id: "14", title: "c", busy: true, updatedAt: now - 14, link: { kind: "team", sessionId: "13", name: "c" } },
+      { id: "15", title: "d", updatedAt: now - 15, link: { kind: "team", sessionId: "13", name: "d" } },
     ] });
     const s2 = (id: string) => { const l = row(id).querySelector("a.session > .s2"); return l ? [l.querySelector("em")?.className ?? "", l.querySelector("em")?.textContent ?? "", l.textContent] : null; };
     expect(s2("1")).toEqual(["st-attn", T("sessions.line.ask"), `${T("sessions.line.ask")} ${T("ask.row")}`]);
     expect(s2("2")).toEqual(["st-fail", T("sessions.line.failed"), `${T("sessions.line.failed")} context over`]);
     expect(s2("3")).toEqual(["st-q", T("sessions.line.limit"), `${T("sessions.line.limit")} ${T("limits.row")}`]);
     expect(s2("4")).toEqual(["", "", T("sessions.working")]);
-    expect(s2("5")).toEqual(["", "", T("sessions.line.team", { count: 1 })]);
+    // (Stage 10.6l) the members at work, of the listed ones; none at work: its subagents are (the subagents board's "Subagents at work", not "a team at work")
+    expect(s2("5")).toEqual(["", "", T("sb.atWork")]);
+    expect(s2("10")).toEqual(["", "", T("sb.atWork")]);
+    expect(s2("13")).toEqual(["", "", T("sessions.line.team", { working: 1, count: 2 })]);
+    expect(T("sessions.line.team", { working: 1, count: 2 })).toBe("1 of 2 teammates working");
     expect(s2("7")).toEqual(["", "", T("sessions.linked")]);
     expect([s2("6"), s2("8"), s2("9")]).toEqual([null, null, null]); // (nothing to say: one line)
     // the first line: the project's dot named for a screen reader, the title, an unread dot after it, the time at its end
@@ -199,6 +210,9 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
     const css = await READ("web/features/sidebar/sidebar.css");
     expect(css).toMatch(/\.session\.active\{[^}]*background:var\(--active\);[^}]*box-shadow:inset 0 0 0 1px var\(--border\)/);
     expect(css).toMatch(/\.s2\{/);
+    // (Stage 10.6l) the title first: a line too narrow (a tree's lead or member, 1440 px) drops its time, a member under
+    // its lead its team icon (the tree line says it) — one rule for every row
+    expect([/\.s-line\{[^}]*container-type:inline-size;/.test(css), /@container \(max-width: 160px\)\{ \.s-time\{ display:none; \} \}/.test(css), css.includes(".s-row[data-depth] .s-team{ display:none; }")]).toEqual([true, true, true]);
     for (const f of ["web/core/page/me.ts", "web/styles/parts.css"]) expect([f, (await READ(f)).includes("badge-dot")]).toEqual([f, false]);
   });
 

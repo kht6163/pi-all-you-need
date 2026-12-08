@@ -28,6 +28,8 @@ export default [
       // in the overview, right under the context row; no Details, no layer of its own; the column's height kept
       expect(await page.eval(`[!!document.querySelector("#ov-context + #ov-cx"), !document.getElementById("ov-context-more"), !document.getElementById("cxp"), ${fullHeight}]`)).toEqual([true, true, true, true]);
       expect(await page.eval(layers(0))).toBe(true);
+      // (Stage 10.6l) the context row inside the panel: its buttons never past it; its value and the total one line each
+      expect(await page.eval(`(() => { const a = document.getElementById("aside").getBoundingClientRect(), v = document.querySelector("#ov-context .ov-v"), b = document.querySelector("#ov-cx .cxp-total"); const lh = (n) => parseFloat(getComputedStyle(n).lineHeight) || 20; return [[...document.querySelectorAll("#ov-context .ov-a")].every((n) => n.getBoundingClientRect().right <= a.right + 0.5), v.getBoundingClientRect().height < 1.8 * lh(v), b.getBoundingClientRect().height < 1.8 * lh(b)]; })()`)).toEqual([true, true, true]);
       // the kinds there are (system prompt, tool definitions, messages, tool outputs), each a part of the bar
       const kinds = await page.eval<string[]>(`[...document.querySelectorAll("#ov-cx .cxp-rows > .cxp-row .cxp-sw")].map((n) => n.className.replace(/.*cxp-c-/, ""))`);
       expect(kinds).toEqual(expect.arrayContaining(["system", "tools", "messages", "results"]));

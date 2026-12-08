@@ -72,10 +72,11 @@ const STATE_LABEL: Record<string, string> = { busy: "sessions.working", limited:
 /**
  * (Stage 10.0a, D468; mock d1, sheet s4 SessionRow) A row's second line: the state in a word (a question amber, a failure
  * red, a provider's limit or a stall without color: web/styles/parts.css .st-*) and what it is about, or what goes on
- * (working; a lead whose team (`team`: its listed members) or subagents work). Nothing for a quiet or a finished row (an unread one has its dot on the
+ * (working; a lead whose team (`team`: its listed members, `working` of them at work) or subagents work: Stage 10.6l, a
+ * lead whose members are all idle says its subagents work, the subagents board's name). Nothing for a quiet or a finished row (an unread one has its dot on the
  * first line). `ask`: the waiting question's summary when its card was loaded (the state zones' Answer), else "".
  */
-export function lineOf(s: any, mark: string, ask: string, team = 0): [string, string, string, number?, string?] | null {
+export function lineOf(s: any, mark: string, ask: string, team = 0, working = 0): [string, string, string, number?, string?] | null {
   const need = priorityNeed(s);
   if (need === "ask") return ["st-attn", t("sessions.line.ask"), ask || t("ask.row")];
   if (need === "failed") return ["st-fail", t("sessions.line.failed"), String(s.failed)];
@@ -85,7 +86,7 @@ export function lineOf(s: any, mark: string, ask: string, team = 0): [string, st
   // (Stage 10.0e) at work: since when (the server's clock), the plan's step now, its changed lines; finished unread: the lines
   const d = Array.isArray(s.diff) && s.diff[0] + s.diff[1] > 0 ? `+${s.diff[0]} −${s.diff[1]}` : "";
   if (mark === "busy") return ["", "", (s.progress && s.progress.now) || t("sessions.working"), Number.isFinite(s.startedAt) ? s.startedAt : 0, d];
-  if (mark === "linked") return ["", "", team ? t("sessions.line.team", { count: team }) : t("sessions.linked")];
+  if (mark === "linked") return ["", "", !team ? t("sessions.linked") : working ? t("sessions.line.team", { working, count: team }) : t("sb.atWork")];
   return mark === "unread" && d ? ["", "", "", 0, d] : null;
 }
 
@@ -232,8 +233,9 @@ export function SessionList(): ReactNode {
     const src = s.forkedFrom && s.forkedFrom.sessionId ? s.forkedFrom.sessionId : "";
     const fk = src ? known.find((x) => x.id === src) : undefined;
     const mark = rowMark(s, l.seen, l.since, l.marked) || "", c = cards[s.id];
-    const team = mark === "linked" ? known.filter((x) => x && x.link && x.link.kind === "team" && x.link.sessionId === s.id).length : 0;
-    const line = lineOf(s, mark, c && c.cards && c.cards.length ? askSummary(c.cards[0]) : "", team);
+    const members = mark === "linked" ? known.filter((x) => x && x.link && x.link.kind === "team" && x.link.sessionId === s.id) : [];
+    // (Stage 10.6l) a member at work: its own run or its own linked sessions'
+    const line = lineOf(s, mark, c && c.cards && c.cards.length ? askSummary(c.cards[0]) : "", members.length, members.filter((x) => x.busy || x.linkedBusy).length);
     return createElement(Row, {
       key: n ? `${s.id}#${n}` : s.id, s, sig: JSON.stringify(s), depth, tree: treeLine, lead: e && e.kids ? `${e.kids}|${e.open}|${!!e.searching}` : "",
       active: s.id === sid, mark, rel: relTime(s.updatedAt, now), line: line ? JSON.stringify(line) : "",

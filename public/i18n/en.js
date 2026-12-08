@@ -3455,7 +3455,7 @@
     "sessions.line.failed": "Failed",
     "sessions.line.limit": "Limit",
     "sessions.line.stalled": "Stalled",
-    "sessions.line.team": "A team of {count} at work",
+    "sessions.line.team": "{working} of {count, plural, one {# teammate} other {# teammates}} working",
     "group.today": "Today",
     "group.yesterday": "Yesterday",
     "group.week": "Previous 7 days",

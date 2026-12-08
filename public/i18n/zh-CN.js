@@ -3453,7 +3453,7 @@
     "sessions.line.failed": "失败",
     "sessions.line.limit": "限额",
     "sessions.line.stalled": "停滞",
-    "sessions.line.team": "{count} 人的团队在工作",
+    "sessions.line.team": "团队 {count} 人中 {working} 人在工作",
     "group.today": "今天",
     "group.yesterday": "昨天",
     "group.week": "过去 7 天",

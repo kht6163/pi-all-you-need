@@ -86,6 +86,9 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     // a phone's row with buttons (a finger's, taller than its words): its name, value and buttons on one middle line
     const ovCss = (require("node:fs").readFileSync(new URL("../web/features/overview/overview.css", import.meta.url), "utf8") as string);
     expect(ovCss.includes("@media (max-width: 899px){ .ov-kv:has(> .ov-acts){ align-items:center; } }")).toBe(true);
+    // (Stage 10.6l) a narrow panel (1440 px with the third column): the value keeps 5em ("3 %" on one line) and the
+    // buttons that do not fit after it go to a line of their own, at its right end (never past the panel)
+    expect([/\.ov-kv\{[^}]*flex-wrap:wrap;/.test(ovCss), /\.ov-v\{[^}]*flex:1 1 0;[^}]*min-width:5em;/.test(ovCss), /\.ov-acts\{[^}]*margin-left:auto;/.test(ovCss)]).toEqual([true, true, true]);
     await W.waitFor(() => expect(document.querySelector("#ov-context + #ov-cx")).not.toBeNull());
     expect([view.short, $("ov-cost").querySelector(".ov-v small"), !!document.querySelector("#ov-cost + #cxp-usage")]).toEqual(["≈$0.42", null, true]);
     await act(async () => { closeAside(); });
