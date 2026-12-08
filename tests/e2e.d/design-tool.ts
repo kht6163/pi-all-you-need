@@ -10,7 +10,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const PAGE = `<!doctype html><html><head><title>Plans</title><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="hero-title">Plans</h1></body></html>`;
 const BAD = `<!doctype html><html><head><title>Bad</title><style>body{margin:0;color:#111;background:#fff}.wide{width:900px;height:20px}</style></head><body><h1 data-pid="t">Bad</h1><div class="wide" data-pid="wide">wide</div><img src="https://example.com/x.png" alt=""><script>throw new Error("boom")</script></body></html>`;
@@ -25,6 +25,23 @@ async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   return proj.path;
 }
 
+/**
+ * (Stage 10.6w) Waits until session `sid`'s stream is open on the main server: its hub made (GET
+ * /api/debug/streams?work=1, PIAYN_STUB). freshSession waits for the session's row, not its stream, and the stream's hub opens a little after it
+ * (the session's view, its state contributors, its head for up to 500 ms); the stub model saves at once, and a check
+ * offered while the session has no hub is skipped at once, `no_tab` (src/design/check.ts announce: a tab still opening
+ * it gets no wait, the user's choice) — the Linux runner, run 47988894810: "skipped", the whole step 924 ms.
+ */
+async function streamOpen(ctx: E2ECtx, sid: string): Promise<void> {
+  const end = Date.now() + 15_000 * E2E_SLOW;
+  for (;;) {
+    const work = ((await (await fetch(`${ctx.srv.base}/api/debug/streams?work=1`)).json()) as { work?: Record<string, unknown> }).work ?? {};
+    if (work[sid]) return;
+    if (Date.now() > end) throw new Error(`design-tool: session ${sid}'s stream not open (no hub) in ${15 * E2E_SLOW} s; the page's stream: ${await ctx.page.eval("__piayn.events ? __piayn.events.readyState + ' ' + __piayn.events.url : 'none'")}`);
+    await Bun.sleep(20);
+  }
+}
+
 // a system whose colors include those inside its composites: a border's color, a gradient's stops (one through a reference)
 const TOKENS = { color: { $type: "color", text: { $value: "#111111" }, a: { $value: "#00ff00" } }, line: { thin: { $type: "border", $value: { width: "2px", color: "#0000ff" } } }, grad: { brand: { $type: "gradient", $value: [{ color: "{color.a}", position: 0 }, { color: "#ff00ff", position: 1 }] } } };
 // the system's text color, border and gradient, and one gradient of its own whose first stop (#ff0000) is no system color
@@ -37,6 +54,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx, ctx.srv);
+      await streamOpen(ctx, sid);
       expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
       try {
         await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", html: PAGE })}`);
@@ -72,6 +90,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx, ctx.srv);
+      await streamOpen(ctx, sid);
       const dir = join(await projectOf(ctx, sid), ".pi", "design"), tokens = join(dir, "tokens.json");
       const kept = existsSync(tokens) ? readFileSync(tokens, "utf8") : undefined;
       mkdirSync(dir, { recursive: true });
@@ -102,6 +121,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx, ctx.srv);
+      await streamOpen(ctx, sid);
       expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
       // the tab's main thread busy for 1.5 s right after it puts the frame in (once)
       await page.eval(`(() => { const o = new MutationObserver(() => { if (!document.querySelector("iframe.dsn-check-frame")) return; o.disconnect(); const t = Date.now(); while (Date.now() - t < 1500); }); o.observe(document.body, { childList: true }); })()`);
@@ -124,6 +144,7 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const sid = await freshSession(ctx, ctx.srv);
+      await streamOpen(ctx, sid);
       expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
       const LOOK = `<!doctype html><html><head><title>L</title><script>const w = "piayn" + "Check"; console.error("probe scripts: " + [...document.scripts].filter((s) => s.textContent.includes(w)).length + ", in the markup: " + document.documentElement.outerHTML.includes(w))</script></head><body><h1 data-pid="t">L</h1></body></html>`;
       try {
