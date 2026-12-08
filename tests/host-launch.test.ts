@@ -41,7 +41,11 @@ describe("hostSpawn and hostRun", () => {
       expect([e.code, e.stdout.trim().split("\n").sort()]).toEqual([0, ["LANG=C.UTF-8", "PATH=/usr/bin:/bin"]]);
       // (its pid, group and session: the session from its child python3's os.getsid — a child shares its parent's; ps has
       // no session id column on macOS)
-      const r = await hostRun({ ...base, argv: ["/bin/sh", "-c", 'echo "$$ $(ps -o pgid= -p $$) $(/usr/bin/python3 -c \'import os; print(os.getsid(0))\')"; ls "$0"', join(pgids)], timeoutMs: 10_000, maxBytes: 64 * 1024 });
+      // (Stage 10.6q) macOS: /usr/bin/python3 is the Command Line Tools' shim (xcrun finds the interpreter): its first start
+      // on a CI runner takes seconds, the whole test 2.7-5.0 s there (31 ms on Linux) — the test's limit is 20 s, the time logged
+      const t0 = Date.now();
+      const r = await hostRun({ ...base, argv: ["/bin/sh", "-c", 'echo "$$ $(ps -o pgid= -p $$) $(/usr/bin/python3 -c \'import os; print(os.getsid(0))\')"; ls "$0"', join(pgids)], timeoutMs: 15_000, maxBytes: 64 * 1024 });
+      console.log(`host-launch: the session's line (sh, ps, python3) in ${Date.now() - t0} ms`);
       const lines = r.stdout.trim().split("\n");
       expect([r.code, r.timedOut, r.truncated]).toEqual([0, false, false]);
       const [pid, pgid, sid] = lines.find((l) => /^\s*\d+\s+\d+\s+\d+\s*$/.test(l))!.trim().split(/\s+/).map(Number);
@@ -52,7 +56,7 @@ describe("hostSpawn and hostRun", () => {
     expect(hostArgv({ argv: ["/bin/true"], prefix: ["/usr/bin/prlimit", "--nofile=64", "--"] })).toEqual(["/usr/bin/prlimit", "--nofile=64", "--", "/bin/true"]);
     const big = await hostRun({ ...base, argv: ["/bin/sh", "-c", "head -c 100000 /dev/zero; head -c 5 /dev/zero >&2"], timeoutMs: 10_000, maxBytes: 1000 });
     expect([big.code, big.stdout.length, big.stderr.length, big.truncated]).toEqual([0, 1000, 5, true]);
-  });
+  }, 20_000);
 
   test("what the leader leaves in its group is killed when it exits; a time limit and an abort kill the whole group", async () => {
     const left = await hostRun({ ...base, argv: ["/bin/sh", "-c", "sleep 30 & echo $!"], timeoutMs: 10_000, maxBytes: 1024 });

@@ -239,9 +239,13 @@ describe("an extra feature folder (Stage 8.8b, D431: PIAYN_WEB_EXTRA, the e2e's 
     const has = (b: WebBundle) => b.files.some((f) => /e2e launcher entry|--e2e-fragment|e2eFragment/.test(text(f.body)));
     const prod = (await webBundle({ root: ROOT, cacheRoot: TEST_WEB_CACHE.PIAYN_WEB_CACHE })).bundle!;
     expect([has(prod), typeof prod.css.first]).toEqual([false, "string"]);
-    const e2e = (await webBundle({ root: ROOT, cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE })).bundle!;
+    // (Stage 10.6q) the bundle with the test feature is built here when its cache is cold: on macOS CI always (the e2e
+    // files, which fill that cache, do not run there) — 1.3-5.5 s there under the suite's load (a build, not the cache)
+    const w = await webBundle({ root: ROOT, cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE });
+    console.log(`web-build: the bundle with the test feature from the ${w.from} in ${w.ms} ms`);
+    const e2e = w.bundle!;
     expect([has(e2e), e2e.css.first === prod.css.first, e2e.css.features["web-feature"] === e2e.css.first, e2e.hash === prod.hash]).toEqual([true, false, true, false]);
-  });
+  }, 30_000);
 });
 
 describe("Stage 8.8l (D432): the stylesheet (web/styles/ and web/features/<f>/<f>.css)", () => {
