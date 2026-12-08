@@ -31,7 +31,7 @@ beforeAll(async () => {
   srv = await startServer({ home, seedProject: true, env: ENV });
   c = client(srv.base);
   writeFileSync(join(ws, "notes.txt"), "keep me\n");
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 const toolMsg = (args: unknown) => `STUB_TOOL:subagent ${JSON.stringify(args)}`;

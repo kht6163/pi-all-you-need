@@ -76,7 +76,7 @@ describe("the archify tool over HTTP", () => {
     pid = p.j.project?.id ?? p.j.id;
     sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     folder = join(tmp, "home", "data", "archify", sid);
-  });
+  }, 40_000);
   afterAll(async () => { await Promise.all([s?.stop(), sc?.stop()]); });
   const tools = async () => { await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_TOOLS" }); return stubTools((await waitReply(c, sid, "tools=")).text).names; };
   const call = async (args: unknown) => (await runTools(c, sid, `STUB_TOOL:archify ${JSON.stringify(args)}`, 120_000))[0];

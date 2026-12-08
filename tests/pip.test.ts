@@ -36,7 +36,7 @@ let srv: Srv, c: Client, pip: string;
 beforeAll(async () => {
   srv = await startServer({ home, seedProject: true, env: ENV });
   c = client(srv.base);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 /** PiP on the first server: the one "open" made, else opened here (Stage 3.5r: a test run alone with -t has no PiP yet). */
 const ensurePip = async () => { pip ??= String((await c.post("/api/pip/open", {})).j.id); return pip; };

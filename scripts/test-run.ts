@@ -28,9 +28,13 @@
 // gathers from a run's artifacts into those files; PIAYN_TEST_KEEP_GOING=1 runs every step even after one failed (a
 // flaky shard no longer hides the e2e and serial steps' results) and names the failed ones at the end, the exit code
 // the first failure's. Without them a run is as before: the first failed step ends it.
+// (Stage 10.7e) At the end of a run that ran the browser e2e files, a line says how many of them ran, their tests and
+// how many were skipped (no Chrome: each file is one skipped test); PIAYN_TEST_E2E_REQUIRED=1 fails a run in which one
+// of them did not run or was skipped. With it one `bun run test` is the whole check of the merge lane: the e2e files
+// already run among the others (a separate `bun run e2e` after it ran the same 259 tests again).
 // The bun is the one that runs this script: `bun run` runs it with its own binary (${npm_execpath:-bun}), not the first
 // one on PATH.
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { webBundle } from "../src/web-build.ts";
 
@@ -98,6 +102,36 @@ export function steps(bun: string, env: Record<string, string | undefined>, tmp:
       { argv: [bun, "test", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, TMPDIR: tmp } },
     ]),
   ];
+}
+
+/** (Stage 10.7e) The browser e2e test files there are (tests/e2e*.test.ts, E2E_APART's glob), sorted. */
+export function e2eFiles(root = ROOT): string[] {
+  const glob = new Bun.Glob(E2E_APART.glob);
+  return readdirSync(join(root, "tests")).map((f) => `tests/${f}`).filter((f) => glob.match(f)).sort();
+}
+
+export type E2EOutcome = { files: string[]; tests: number; skipped: number; failures: number };
+
+/** (Stage 10.7e) The browser e2e files' top-level suites (name = file) in a run's junit reports, summed. */
+export function e2eOutcome(reports: string[]): E2EOutcome {
+  const glob = new Bun.Glob(E2E_APART.glob);
+  const files = new Set<string>();
+  let tests = 0, skipped = 0, failures = 0;
+  for (const x of reports) for (const m of x.matchAll(/<testsuite name="([^"]+)" file="\1"([^>]*)>/g)) {
+    if (!glob.match(m[1]!)) continue;
+    files.add(m[1]!);
+    const n = (k: string) => Number(new RegExp(`\\b${k}="(\\d+)"`).exec(m[2]!)?.[1] ?? 0);
+    tests += n("tests"); skipped += n("skipped"); failures += n("failures");
+  }
+  return { files: [...files].sort(), tests, skipped, failures };
+}
+
+/** (Stage 10.7e) What PIAYN_TEST_E2E_REQUIRED=1 refuses in an outcome: "" when every one of `want` ran and none was skipped. */
+export function e2eShort(o: E2EOutcome, want: string[]): string {
+  const missing = want.filter((f) => !o.files.includes(f));
+  if (missing.length) return `the browser e2e files did not run: ${missing.join(", ")}`;
+  if (o.skipped) return `${o.skipped} browser e2e test(s) skipped (no Chrome? set CHROME_BIN)`;
+  return "";
 }
 
 /** What is in `dir`, three levels down at most, `max` paths at most (relative to it). */
@@ -168,6 +202,13 @@ if (import.meta.main) {
     code = ran.code;
     const failed = ran.failed;
     if (failed.length && keepGoing) console.error(`\nPIAYN_TEST_KEEP_GOING: every step ran; failed: ${failed.join(", ")}`);
+    const e2e = e2eOutcome(readdirSync(REPORTS).filter(isReport).map((f) => readFileSync(join(REPORTS, f), "utf8")));
+    if (e2e.files.length) console.error(`browser e2e: ${e2e.files.length} files, ${e2e.tests} tests, ${e2e.failures} failed, ${e2e.skipped} skipped`);
+    const short = process.env.PIAYN_TEST_E2E_REQUIRED === "1" ? e2eShort(e2e, e2eFiles()) : "";
+    if (short) {
+      console.error(`\nPIAYN_TEST_E2E_REQUIRED: ${short}`);
+      if (code === 0) code = 1;
+    }
     if (code === 0) {
       const left = await leftAtEnd(tmp);
       if (left.length) {

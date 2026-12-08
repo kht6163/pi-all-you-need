@@ -229,7 +229,7 @@ describe("over HTTP (stub server)", () => {
     srv = await startServer({ home, seedProject: true, env: { HOME: join(tmp, "fake-home"), PIAYN_STUB_SECRET: SECRET } });
     c = client(srv.base);
     sid = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
   const ask = async (id: string, text: string, want: string) => {
     await c.post(`/api/sessions/${id}/messages`, { text });

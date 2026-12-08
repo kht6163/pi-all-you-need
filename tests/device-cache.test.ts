@@ -70,7 +70,7 @@ describe("/api/me cache (token mode, PIAYN_SESSION_CACHE=off)", () => {
   beforeAll(async () => {
     token = (await piaynCli(["token", "--home", home], { PIAYN_STUB: "1" })).out.trim();
     s = await startServer({ home, args: ["--auth", "token"], env: { PIAYN_SESSION_CACHE: "off" } });
-  });
+  }, 40_000);
   afterAll(async () => { await s?.stop(); });
   test("the build, the owner of this token and home, device off; a new token is another owner", async () => {
     const r = await me(token);

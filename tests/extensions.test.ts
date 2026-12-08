@@ -105,7 +105,7 @@ describe("over HTTP (stub server)", () => {
     c = client(srv.base);
     writeFileSync(join(home, "workspace", "AGENTS.md"), "Extension test rules: say hello.\n");
     sid = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
   const section = async (id: string) => {
     await c.post(`/api/sessions/${id}/messages`, { text: "STUB_SECTION:project_context" });

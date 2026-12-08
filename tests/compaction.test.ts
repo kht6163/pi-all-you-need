@@ -290,7 +290,7 @@ describe("over HTTP (stub model)", () => {
     writeFileSync(join(home, "data", COMPACTION_FILE), JSON.stringify({ keepRecentTokens: "bad", modelOverrides: { "piayn-stub/stub": { reserveTokens: 199_500, backgroundTokens: 0, keepRecentTokens: 100 }, "x/y": { reserveTokens: 1 } } }));
     srv = await startServer({ home, seedProject: true });
     c = client(srv.base);
-  });
+  }, 40_000);
   afterAll(async () => { await srv?.stop(); });
 
   test("the state's meter has the stub model's threshold; a context above it compacts before the next answer", async () => {

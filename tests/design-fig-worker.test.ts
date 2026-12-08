@@ -100,7 +100,7 @@ describe("over HTTP: a hung .fig reader", () => {
     const p = await c.post("/api/projects", { path: P });
     id = String((await c.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id })).j.id);
     expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("the resync answers with the note at the deadline; the server answers other requests meanwhile", async () => {

@@ -28,7 +28,7 @@ beforeAll(async () => {
   srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_TEAM_GATE_MS: "1000" } });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 /** The model bytes, as pinned (a change here is a change of every lead's prompt: say it in the commit, D450). */

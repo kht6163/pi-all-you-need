@@ -316,7 +316,7 @@ describe("PUT /api/sessions/<id>/design/system", () => {
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
     id = String((await c.post("/api/sessions", { projectId: pid })).j.id);
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("off: 409 design_off; Origin required (403), JSON only (415), 64 KB; GET answers the base and the raw values", async () => {

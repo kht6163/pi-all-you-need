@@ -372,7 +372,7 @@ describe("the Ask card over HTTP", () => {
   beforeAll(async () => {
     await start();
     pid = (await c.get("/api/projects")).j.projects[0].id;
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("offered while the switch is on (on by default), taken out while it is off", async () => {

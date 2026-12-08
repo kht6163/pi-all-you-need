@@ -6,6 +6,7 @@ import { reapHostSessions } from "../../src/reap.ts";
 import { NO_AGY } from "./agy.ts";
 import { ACCOUNT_DIR_VARS, ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
 import { poll, tail } from "./poll.ts";
+import { setupLog, startsInFlight } from "./setup-log.ts";
 
 /**
  * A started server: its URL and port, its process id (Stage 6.0f: a test that pauses it with SIGSTOP), its stop and output.
@@ -267,14 +268,20 @@ export function serverEnv(home: string, env: Record<string, string | undefined> 
  * between freePort() and the server's bind: the server then exits 4 (PortInUse) and the start is tried again on a new
  * port. A fixed `port`, or PIAYN_TEST_PORT in the environment (scripts/qa.sh pins the port), is never swapped: exit 4
  * is an error then.
+ * (Stage 10.7e) A start of a second or more is a `piayn-setup` line with PIAYN_TEST_SETUP_LOG=1 (tests/helpers/setup-log.ts);
+ * one still waiting when its file ends (a setup hook's timeout) is named with its output so far, always.
  */
 export async function startServer(o: ServerOptions): Promise<Srv> {
   const retry = o.port === undefined && !process.env.PIAYN_TEST_PORT;
   const before: string[] = [];
+  const t0 = performance.now();
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ? o.pickPort(freePort) : freePort());
     const r = await startOnce(o, port);
-    if ("srv" in r) return before.length ? { ...r.srv, before } : r.srv;
+    if ("srv" in r) {
+      setupLog(`startServer${attempt > 1 ? ` (${attempt} tries)` : ""}`, performance.now() - t0);
+      return before.length ? { ...r.srv, before } : r.srv;
+    }
     if (r.code === 4 && retry && attempt < ATTEMPTS) { before.push(r.out); continue; }
     throw new Error(`server did not start (exit ${r.code}): ${r.out.slice(-600)} ${r.err.slice(0, 600)}`);
   }
@@ -296,13 +303,20 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   // never replaced (a new read() would drop that chunk: the "listening" line lost, the server alive but unseen)
   let pending: Promise<any> | undefined;
   let ended = false;
-  while (!out.includes("piayn listening") && Date.now() < until) {
-    const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
-    if (got === null) continue;
-    pending = undefined;
-    const { value, done } = got;
-    if (done) { ended = true; break; }
-    if (value) out += dec.decode(value);
+  // (Stage 10.7e) named at the file's end while it waits (tests/helpers/setup-log.ts startsLeft)
+  const waiting = { what: "startServer", home: o.home, port, since: Date.now(), out: () => out };
+  startsInFlight().add(waiting);
+  try {
+    while (!out.includes("piayn listening") && Date.now() < until) {
+      const got = await Promise.race([(pending ??= reader.read()), Bun.sleep(500).then(() => null)]) as any;
+      if (got === null) continue;
+      pending = undefined;
+      const { value, done } = got;
+      if (done) { ended = true; break; }
+      if (value) out += dec.decode(value);
+    }
+  } finally {
+    startsInFlight().delete(waiting);
   }
   if (!out.includes("piayn listening")) {
     if (!ended) p.kill("SIGKILL");

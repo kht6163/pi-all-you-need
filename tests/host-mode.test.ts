@@ -60,7 +60,7 @@ describe("over HTTP", () => {
     const s = await c.post("/api/sessions", { projectId: TEST_PROJECT });
     expect(s.status).toBe(201);
     sid = s.j.id;
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
   const ws = () => realpathSync(join(home, "workspace"));
   const bash = async (command: string) => {

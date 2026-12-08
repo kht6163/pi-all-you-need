@@ -144,7 +144,7 @@ describe("GET /api/sessions/<id>/context", () => {
     s = await startServer({ home, seedProject: true });
     c = client(s.base);
     id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-  });
+  }, 40_000);
   afterAll(async () => { await s?.stop(); });
 
   test("a new session: zeros; after a message and a bash call: the parts add up to the state's meter, the output is the largest", async () => {

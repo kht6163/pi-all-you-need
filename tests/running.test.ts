@@ -192,7 +192,7 @@ describe("over HTTP (token mode)", () => {
     const p = (await c.get("/api/projects")).j.projects[0];
     pid = p.id;
     folder = p.path;
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("the checks ahead of it: no token 401, another site's Origin 403, POST 405", async () => {

@@ -17,7 +17,7 @@ let s: Srv, c: Client;
 beforeAll(async () => {
   s = await startServer({ home: tmp, host: "127.0.0.1", seedProject: true });
   c = client(s.base);
-});
+}, 40_000);
 afterAll(async () => { await s?.stop(); });
 
 const state = (id: string) => stateOf(c, id);

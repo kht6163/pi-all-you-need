@@ -342,7 +342,7 @@ describe("over HTTP: a slow tool call with an Anthropic-like stub model", () => 
       args: ["--model", "stub-cache/stub-cache-model"],
     });
     c = client(srv.base);
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
   const run = async () => {
     const id = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;

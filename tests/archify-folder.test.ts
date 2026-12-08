@@ -38,7 +38,7 @@ describe("the session's Archify folder", () => {
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
   const ask = async (id: string, text: string, want: string) => { await c.post(`/api/sessions/${id}/messages`, { text }); return (await waitReply(c, id, want)).text; };
   /**

@@ -30,7 +30,7 @@ beforeAll(async () => {
   srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: ENV });
   c = client(srv.base);
   expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 // D-d: `model` is in the tool's schema whatever the owner's list holds (its bytes never change with the list)

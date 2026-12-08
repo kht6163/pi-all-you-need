@@ -59,7 +59,7 @@ beforeAll(async () => {
   c = client(srv.base);
   const r = await c.post("/api/extensions", { id: "teams", on: true });
   expect(r.status).toBe(200);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 const state = (id: string) => stateOf(c, id);

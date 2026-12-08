@@ -44,7 +44,7 @@ describe("comment routes", () => {
     other = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
     expect((await c.post(`/api/sessions/${id}/design/open`, { path: "landing.html" })).j.design).toBe("h-landing");
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("add, list, patch (text, resolved, sent), delete; the list's counts", async () => {

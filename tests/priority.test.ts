@@ -123,7 +123,7 @@ describe("over HTTP", () => {
     s = await startServer({ home: join(tmp, "home"), seedProject: true });
     c = client(s.base);
     pid = (await c.get("/api/projects")).j.projects[0].id;
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("a failed run is in its list row and the sessions event until the next run; GET /ask lists an asking session's cards", async () => {

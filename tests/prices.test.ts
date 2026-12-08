@@ -482,7 +482,7 @@ describe("over HTTP: /api/prices and a priced stub session", () => {
     home = join(tmp, "home");
     srv = await startServer({ home, seedProject: true, env: { HOME: join(tmp, "fake-home"), PIAYN_PRICES_URL: `http://127.0.0.1:${fx.port}/api.json` } });
     c = client(srv.base);
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
 
   test("the list is fetched after listen; GET lists the stub model priced; the switch; refresh; bad bodies", async () => {

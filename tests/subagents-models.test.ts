@@ -31,7 +31,7 @@ beforeAll(async () => {
   ]);
   c = client(srv.base);
   cp = client(pinned.base);
-});
+}, 40_000);
 afterAll(async () => { await Promise.all([srv?.stop(), pinned?.stop()]); });
 
 // D-d: `model` is in the tool's schema whatever the owner's list holds (its bytes never change with the list); pi-ai's

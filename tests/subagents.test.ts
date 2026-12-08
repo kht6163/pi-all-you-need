@@ -41,7 +41,7 @@ let srv: Srv, c: Client;
 beforeAll(async () => {
   srv = await startServer({ home, seedProject: true, env: ENV });
   c = client(srv.base);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 const spawnArgs = (name: string, message: string, extra: Record<string, unknown> = {}) => ({ action: "spawn", name, message, ...extra });

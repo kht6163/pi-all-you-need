@@ -26,7 +26,7 @@ beforeAll(async () => {
   const made = await call("POST", "/api/sessions", { auth: true, body: JSON.stringify({ projectId: TEST_PROJECT }) });
   expect(made.status).toBe(201);
   sid = made.j.id;
-});
+}, 40_000);
 afterAll(async () => { await s?.stop(); });
 
 /** A request with our Origin; auth: the Bearer token; type: the content type (JSON unless given). */

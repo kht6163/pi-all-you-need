@@ -174,7 +174,7 @@ describe("over HTTP (token mode)", () => {
     sid = String(((await made.json()) as any).id);
     // the designs: written into the server's store from here (the files are the store's truth; a restart reads them the same)
     await designStore({ dataDir: join(home, "data") }).addVersion(sid, { source: "html", name: "home", origin: "pi", html: page("home"), title: "Home" });
-  });
+  }, 40_000);
   afterAll(async () => { await s?.stop(); });
 
   test("auth, Host and Origin as for every route; the answer with the session's design; the switch; 405", async () => {

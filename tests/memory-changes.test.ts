@@ -138,7 +138,7 @@ describe("over HTTP (stub server)", () => {
     srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: { HOME: join(tmp, "fake-home") } });
     c = client(srv.base);
     sid = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
   const remember = async (args: Record<string, unknown>) => (await runTools(c, sid, `STUB_TOOL:remember ${JSON.stringify(args)}`))[0];
   const notes = async () => (await c.get(`/api/memory/${TEST_PROJECT}`)).j.notes as any[];

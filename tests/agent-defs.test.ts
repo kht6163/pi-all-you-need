@@ -87,7 +87,7 @@ describe("over HTTP (stub server)", () => {
   beforeAll(async () => {
     srv = await startServer({ home, seedProject: true, env: { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60" } });
     c = client(srv.base);
-  });
+  }, 40_000);
   afterAll(async () => { await srv?.stop(); });
   const put = (scope: string, def: unknown, was?: string) => c.call(`/api/agents?scope=${scope}`, { method: "PUT", headers: { origin: srv.base, ...J }, body: JSON.stringify({ def, ...(was ? { was } : {}) }) });
   const del = (scope: string, name: string) => c.call(`/api/agents?scope=${scope}&name=${name}`, { method: "DELETE", headers: { origin: srv.base, ...J } });

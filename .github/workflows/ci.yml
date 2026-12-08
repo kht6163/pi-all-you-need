@@ -178,6 +178,9 @@ jobs:
       # each step writes the times it measured for that refresh (PIAYN_TEST_UPDATE_TIMINGS), and every step runs even
       # after one failed (PIAYN_TEST_KEEP_GOING: a flaky shard on macOS B no longer hides its e2e and serial results; the
       # run still fails, naming the failed steps).
+      # (Stage 10.7e) PIAYN_TEST_SETUP_LOG: a `piayn-setup <file>: <what> <ms> ms` line for each startServer, file setup
+      # (load and hooks before its first test) and teardown of a second or more (tests/helpers/setup-log.ts) — where a
+      # file's time outside its tests goes, read from the log instead of guessed.
       - name: bun run test
         run: |
           ( while :; do echo "$(date +%H:%M:%S) $(uptime | sed 's/.*load average[s]*: //')"; sleep 15; done ) > "$RUNNER_TEMP/load.txt" 2>&1 &
@@ -195,6 +198,7 @@ jobs:
           PIAYN_TEST_TIMINGS: tests/timings-ci-${{ runner.os == 'macOS' && 'mac' || 'linux' }}.json
           PIAYN_TEST_UPDATE_TIMINGS: "1"
           PIAYN_TEST_KEEP_GOING: "1"
+          PIAYN_TEST_SETUP_LOG: "1"
       # The smoke (in one job per system): 20 steps, each with a server of its own under the work folder; on Linux 18 ok
       # and 2 skip (7 and 19 are macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners
       # have one; without, it skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the

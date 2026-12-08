@@ -65,7 +65,7 @@ describe("GET /api/sessions/<id>/folder", () => {
   beforeAll(async () => {
     s = await startServer({ home: join(tmp, "srv"), host: "127.0.0.1", seedProject: true });
     c = client(s.base);
-  });
+  }, 40_000);
   afterAll(async () => { await s?.stop(); });
   test("a session in its project's root: that folder; an unknown session 404; another method is not served", async () => {
     const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);

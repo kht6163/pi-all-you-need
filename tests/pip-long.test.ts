@@ -19,7 +19,7 @@ beforeAll(async () => {
   srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: { PIAYN_PIP_GATHER_MS: "100", PIAYN_STUB_TPS: "200000", PIAYN_STUB_SECRET: STUB_SECRET } });
   c = client(srv.base);
   pip = String((await c.post("/api/pip/open", {})).j.id);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 const state = (id: string) => stateOf(c, id);

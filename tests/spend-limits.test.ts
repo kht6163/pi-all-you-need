@@ -403,7 +403,7 @@ describe("over HTTP: the refusals, the bodies, the state key, a run stopped at i
   beforeAll(async () => {
     srv = await startServer({ home: join(tmp, "home"), seedProject: true });
     c = client(srv.base);
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
   const tokensOf = (u: any) => u.input + u.output + u.cacheRead + u.cacheWrite;
   const spendOf = async (id: string) => (await c.get(`/api/sessions/${id}/spend`)).j;

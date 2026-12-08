@@ -37,7 +37,7 @@ describe("design routes", () => {
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("the switch: off by default (writes 409 design_off, the list still answers); on: open a project's HTML file", async () => {

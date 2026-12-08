@@ -6,9 +6,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
-import { E2E_APART, isReport, isTimings, leftAtEnd, listing, runSteps, shardsOf, stepName, steps, TEST_WEB_CACHE, timingsOf } from "../scripts/test-run.ts";
+import { E2E_APART, e2eFiles, e2eOutcome, e2eShort, isReport, isTimings, leftAtEnd, listing, runSteps, shardsOf, stepName, steps, TEST_WEB_CACHE, timingsOf } from "../scripts/test-run.ts";
 import { matrixJobs, mean, merge, osOfJob, partsIn, reportFiles } from "../scripts/ci-timings.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { setupLog } from "./helpers/setup-log.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-related-");
@@ -203,7 +204,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
     const matrix: Record<string, any>[] = ci.jobs.suite.strategy.matrix.include;
     const run = ci.jobs.suite.steps.find((s: any) => s.name === "bun run test");
     expect(run.env).toEqual({ PIAYN_TEST_JOBS: "3", PIAYN_TEST_PART: "${{ matrix.part }}", PIAYN_TEST_E2E_APART: "${{ matrix.apart }}", PIAYN_TEST_SHARD: "${{ matrix.shard }}", PIAYN_TEST_SERIAL: "${{ matrix.serial }}",
-      PIAYN_TEST_TIMINGS: "tests/timings-ci-${{ runner.os == 'macOS' && 'mac' || 'linux' }}.json", PIAYN_TEST_UPDATE_TIMINGS: "1", PIAYN_TEST_KEEP_GOING: "1" });
+      PIAYN_TEST_TIMINGS: "tests/timings-ci-${{ runner.os == 'macOS' && 'mac' || 'linux' }}.json", PIAYN_TEST_UPDATE_TIMINGS: "1", PIAYN_TEST_KEEP_GOING: "1", PIAYN_TEST_SETUP_LOG: "1" });
     // (Stage 10.6bc) CI's timings files are there, one per system, and name test files only
     for (const os of ["linux", "mac"]) {
       const t = JSON.parse(readFileSync(join(ROOT, "tests", `timings-ci-${os}.json`), "utf8"));
@@ -316,6 +317,70 @@ describe("scripts/test-run.ts (bun run test)", () => {
     // several runs: each file's mean over the runs that have it, slowest first
     expect(mean([{ files: { "tests/a.test.ts": 100, "tests/b.test.ts": 10 } }, { files: { "tests/a.test.ts": 301 } }])).toEqual({ version: 1, files: { "tests/a.test.ts": 201, "tests/b.test.ts": 10 } });
   });
+
+  // (Stage 10.7e) one `bun run test` is the merge lane's whole check: it runs the browser e2e files among the others
+  test("e2eOutcome: the browser e2e files' top-level suites in a run's reports, summed; e2eShort (PIAYN_TEST_E2E_REQUIRED=1) names a file that did not run, or skipped tests", () => {
+    const suite = (f: string, n: number, skipped: number, failures = 0) =>
+      `<testsuite name="${f}" file="${f}" tests="${n}" assertions="3" failures="${failures}" skipped="${skipped}" time="1.5" hostname="h">` +
+      `<testsuite name="a describe" file="${f}" line="3" tests="${n}" assertions="3" failures="0" skipped="0" time="1" hostname="h"><testcase name="t" /></testsuite></testsuite>`;
+    const all = ["tests/e2e-1.test.ts", "tests/e2e-2.test.ts", "tests/e2e.test.ts"];
+    const o = e2eOutcome([
+      `<testsuites>${suite("tests/e2e-1.test.ts", 90, 0)}${suite("tests/unit-x.test.ts", 5, 1)}${suite("tests/e2e-2.test.ts", 80, 0, 1)}</testsuites>`,
+      `<testsuites>${suite("tests/e2e.test.ts", 10, 0)}</testsuites>`,
+    ]);
+    expect(o).toEqual({ files: all, tests: 180, skipped: 0, failures: 1 });
+    expect(e2eShort(o, all)).toBe("");
+    expect(e2eShort(o, [...all, "tests/e2e-3.test.ts"])).toBe("the browser e2e files did not run: tests/e2e-3.test.ts");
+    expect(e2eShort(e2eOutcome([suite("tests/e2e-1.test.ts", 1, 1)]), ["tests/e2e-1.test.ts"])).toBe("1 browser e2e test(s) skipped (no Chrome? set CHROME_BIN)");
+    expect(e2eOutcome([suite("tests/unit-x.test.ts", 5, 0)])).toEqual({ files: [], tests: 0, skipped: 0, failures: 0 });
+    // the checkout's: E2E_APART's glob, the e2e step's files
+    const glob = new Bun.Glob(E2E_APART.glob);
+    expect([e2eFiles().length > 1, e2eFiles().every((f) => glob.match(f) && f.includes(E2E_APART.filter)), e2eFiles().includes("tests/e2e.test.ts")]).toEqual([true, true, true]);
+  });
+
+  // (Stage 10.7e, design-test-speed-2 P0) tests/helpers/setup-log.ts through the repository's preload
+  test("PIAYN_TEST_SETUP_LOG=1: a file's load and hooks before its first test and its teardown, a second or more, are piayn-setup lines (none without it); a server start still waiting at the file's end is named, always", () => {
+    const fx = join(tmp, "setup-fx");
+    mkdirSync(fx);
+    writeFileSync(join(fx, "slow.test.ts"), [
+      `import { afterAll, beforeAll, expect, test } from "bun:test";`,
+      `beforeAll(() => Bun.sleep(1100));`,
+      `afterAll(() => Bun.sleep(1100));`,
+      `test("one", () => { expect(1).toBe(1); });`,
+      `test("two", () => { expect(2).toBe(2); });`,
+    ].join("\n"));
+    writeFileSync(join(fx, "stuck.test.ts"), [
+      `import { beforeAll, test } from "bun:test";`,
+      `import { startsInFlight } from ${JSON.stringify(join(ROOT, "tests", "helpers", "setup-log.ts"))};`,
+      `beforeAll(async () => { startsInFlight().add({ what: "startServer", home: "/h/x", port: 4242, since: Date.now(), out: () => "piayn starting\\n" }); await new Promise(() => {}); }, 300);`,
+      `test("never", () => {});`,
+    ].join("\n"));
+    const run = (file: string, log: boolean) => {
+      const env: Record<string, string | undefined> = { ...process.env, PIAYN_TEST_SETUP_LOG: log ? "1" : undefined };
+      for (const k of ["BUN_TEST_WORKER_ID", ...(log ? [] : ["PIAYN_TEST_SETUP_LOG"])]) delete env[k];
+      const r = Bun.spawnSync([process.execPath, "test", join(fx, file)], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
+      const lines = (r.stdout.toString() + r.stderr.toString()).split("\n").filter((l) => l.startsWith("piayn-setup "));
+      return { code: r.exitCode, lines: lines.map((l) => l.replace(/^piayn-setup \S*\.test\.ts: /, "")), ms: lines.map((l) => Number(/ (\d+) ms$/.exec(l)?.[1] ?? 0)) };
+    };
+    const slow = run("slow.test.ts", true);
+    expect([slow.code, slow.lines.map((l) => l.replace(/\d+ ms$/, "N ms"))]).toEqual([0, ["load and hooks before the first test N ms", "teardown after the last test N ms"]]);
+    expect(slow.ms.every((ms) => ms >= 1100)).toBe(true);
+    expect(run("slow.test.ts", false)).toEqual({ code: 0, lines: [], ms: [] });
+    const stuck = run("stuck.test.ts", false);
+    expect([stuck.code, stuck.lines.map((l) => l.replace(/after \d+ ms/, "after N ms"))]).toEqual([1, [`a startServer still waiting for its "listening" line at the file's end, after N ms (home /h/x, port 4242); its output so far: "piayn starting"`]]);
+    // setupLog itself: a second or more, with the variable only
+    expect([setupLog("x", 999, true), setupLog("x", 1000, false), setupLog("startServer", 1000.4, true)?.replace(/^piayn-setup \S+: /, "")])
+      .toEqual([undefined, undefined, "startServer 1000 ms"]);
+    // a file that calls cleanEnv() at load (most do: it removes every PIAYN_ variable) still gets its lines
+    writeFileSync(join(fx, "clean.test.ts"), [
+      `import { beforeAll, expect, test } from "bun:test";`,
+      `import { cleanEnv } from ${JSON.stringify(join(ROOT, "tests", "helpers", "env.ts"))};`,
+      `cleanEnv();`,
+      `beforeAll(() => Bun.sleep(1100));`,
+      `test("one", () => { expect(process.env.PIAYN_TEST_SETUP_LOG).toBeUndefined(); });`,
+    ].join("\n"));
+    expect(run("clean.test.ts", true).lines.map((l) => l.replace(/\d+ ms$/, "N ms"))).toEqual(["load and hooks before the first test N ms"]);
+  }, 30_000);
 
   test("leftAtEnd: an empty folder that stays empty is []; one emptied while it waits is []; one written again late, or never emptied, says what is there", async () => {
     const d = join(tmp, "run");

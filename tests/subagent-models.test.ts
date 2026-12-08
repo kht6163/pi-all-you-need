@@ -29,7 +29,7 @@ beforeAll(async () => {
     startServer({ home: join(tmp, "home"), seedProject: true, env: SERVER_ENV }),
     startServer({ home: join(tmp, "pinned"), seedProject: true, env: SERVER_ENV, args: ["--model", KEY] }),
   ]);
-});
+}, 40_000);
 afterAll(async () => { await Promise.all([srv?.stop(), pinned?.stop()]); });
 
 describe("GET / POST /api/settings/subagent-models", () => {

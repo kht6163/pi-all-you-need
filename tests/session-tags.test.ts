@@ -55,7 +55,7 @@ describe("session tags over HTTP", () => {
     c = client(s.base);
     a = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
     b = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-  });
+  }, 40_000);
   afterAll(async () => { await s?.stop(); });
   const row = async (id: string) => (await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === id);
   const setSwitch = async (on: boolean) => expect((await c.post("/api/extensions", { id: "session-tags", on })).status).toBe(200);

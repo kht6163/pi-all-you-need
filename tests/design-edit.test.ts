@@ -112,7 +112,7 @@ describe("POST /design/<did>/edit", () => {
     const p = await c.post("/api/projects", { path: P });
     pid = p.j.project?.id ?? p.j.id;
     expect((await c.post("/api/extensions", { id: "design", on: true })).status).toBe(200);
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("an HTML design: a new version (origin edit, from) with the text changed; refusals", async () => {

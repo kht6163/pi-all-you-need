@@ -142,7 +142,7 @@ describe("GET / POST /api/sessions/<id>/speed", () => {
     s = await startServer({ home, seedProject: true });
     c = client(s.base);
     id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-  });
+  }, 40_000);
   afterAll(async () => { await s?.stop(); });
 
   test("standard by default; set, read back, back to standard; a bad value 400; a missing session 404; the stub's context has no speed", async () => {

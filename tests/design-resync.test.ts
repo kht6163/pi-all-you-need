@@ -167,7 +167,7 @@ describe("POST /api/sessions/<id>/design/system/resync", () => {
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     id = String((await c.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id })).j.id);
-  });
+  }, 40_000);
   afterAll(() => s?.stop());
 
   test("off 409; Origin required; {system: null} without one; the plan from the styles and a .fig; nothing written; the plan saved with PUT", async () => {

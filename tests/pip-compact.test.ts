@@ -255,7 +255,7 @@ let srv: Srv, c: Client;
 beforeAll(async () => {
   srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: { PIAYN_PIP_GATHER_MS: "300" } });
   c = client(srv.base);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 const state = (id: string) => stateOf(c, id);

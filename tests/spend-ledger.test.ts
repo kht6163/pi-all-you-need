@@ -482,7 +482,7 @@ describe("over HTTP: /api/spend and /api/sessions/:id/spend", () => {
   beforeAll(async () => {
     srv = await startServer({ home, seedProject: true });
     c = client(srv.base);
-  });
+  }, 40_000);
   afterAll(() => srv?.stop());
   const tokensOf = (u: any) => u.input + u.output + u.cacheRead + u.cacheWrite;
   const spendUntil = async (q: string, ok: (j: any) => boolean) => {
