@@ -37,7 +37,9 @@
 //   takes that long), drop_after=ms (the master's connection drops after that long; SIGUSR1 to a master drops it at
 //   once), motd (a channel prints junk on
 //   stdout before the command, as a .bashrc may), rotate (the host's key is another one), noforward (Stage 7.6e: the
-//   host refuses forwardings: a forwarded connection is reset at once).
+//   host refuses forwardings: a forwarded connection is reset at once), hostkey_hold (Stage 10.6ab: a host-key check
+//   that fails — FAKE_SSH_HOSTKEYS=check — has read the key files, logs `hostkey_held` and waits for the file
+//   <FAKE_SSH_DIR>/hostkey-go (at most 20 s) before ssh says so: a trust lands while the connection is in flight).
 // - FAKE_SSH_HOSTKEYS=check: check the host key against the UserKnownHostsFile list (as StrictHostKeyChecking says;
 //   accept-new appends to the first file). The key of host:port is a fixed ed25519 key derived from them.
 // - FAKE_SSH_AUTH: key (default) | password:<s> | kbd:<s> | passphrase:<s>: what the host takes; the last three ask
@@ -201,7 +203,7 @@ function hostKey(h, p, rotate) {
   const str = (b) => { const l = Buffer.alloc(4); l.writeUInt32BE(b.length); return Buffer.concat([l, b]); };
   return `ssh-ed25519 ${Buffer.concat([str(Buffer.from("ssh-ed25519")), str(raw)]).toString("base64")}`;
 }
-function checkHostKey(r, fails) {
+async function checkHostKey(r, fails) {
   if (env.FAKE_SSH_HOSTKEYS !== "check") return;
   const name = keyName(r.hostname, r.port);
   const key = hostKey(r.hostname, r.port, fails.some((f) => f.kind === "rotate"));
@@ -219,13 +221,21 @@ function checkHostKey(r, fails) {
     }
   }
   const strict = r.get("stricthostkeychecking", "ask").toLowerCase();
-  if (seen) die(`@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nOffending ED25519 key in ${seen}\nHost key for ${name} has changed and you have requested strict checking.\nHost key verification failed.`);
+  if (seen) return heldDie(fails, `@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nOffending ED25519 key in ${seen}\nHost key for ${name} has changed and you have requested strict checking.\nHost key verification failed.`);
   if (strict === "accept-new" || strict === "no" || strict === "off") {
     if (files[0]) { mkdirSync(dirname(files[0]), { recursive: true }); appendFileSync(files[0], `${name} ${key}\n`); }
     out(2, `Warning: Permanently added '${name}' (ED25519) to the list of known hosts.\n`);
     return;
   }
-  die(`No ED25519 host key is known for ${name} and you have requested strict checking.\nHost key verification failed.`);
+  return heldDie(fails, `No ED25519 host key is known for ${name} and you have requested strict checking.\nHost key verification failed.`);
+}
+/** (Stage 10.6ab) A failed host-key check's message, past the hold (hostkey_hold): the key files were read before it. */
+async function heldDie(fails, msg) {
+  if (fails.some((f) => f.kind === "hostkey_hold") && DIR) {
+    log("hostkey_held", {});
+    for (let i = 0; i < 400 && !existsSync(join(DIR, "hostkey-go")); i++) await sleep(50);
+  }
+  die(msg);
 }
 
 // ---- connect -------------------------------------------------------------------------------------------------------
@@ -250,7 +260,7 @@ async function connectTo(r) {
   if (via) await openProxy(via, r);
   if (kinds.has("hostkey_unknown")) die(`No ED25519 host key is known for ${keyName(r.hostname, r.port)} and you have requested strict checking.\nHost key verification failed.`);
   if (kinds.has("hostkey_changed")) die(`@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\nHost key for ${keyName(r.hostname, r.port)} has changed and you have requested strict checking.\nHost key verification failed.`);
-  checkHostKey(r, fails);
+  await checkHostKey(r, fails);
   if (kinds.has("auth")) die(`${r.user}@${r.hostname}: Permission denied (publickey).`);
   await login(r);
 }

@@ -18,7 +18,9 @@
  * Every master logs in through the auth relay (3.9c2, src/ssh/askpass.ts): keys first as the config says, then a
  * question to the UI (state auth); a request with a person (`interactive`) waits for the answer, one without fails at
  * once with ssh_auth_needed while the question stays up; a cancel or the time running out ends it auth_needed. The
- * host-key scan and trust (3.9c2, src/ssh/hostkeys.ts) write piayn's known_hosts, which every master reads.
+ * host-key scan and trust (3.9c2, src/ssh/hostkeys.ts) write piayn's known_hosts, which every master reads. (Stage
+ * 10.6ab) A start a trust raced (it may have read the files before) does not latch its host_key_unknown / changed: the
+ * host goes idle and the requests waiting for it start once more, which latches a key that is really not trusted.
  * A warm-up (warm, Stage 6.8l, D366: a person is about to use the host) starts an idle host that has not asked for a
  * login before, in the background, quiet: a question goes to nobody (its master is stopped there, Stage 6.9f: ssh sends
  * the host nothing for it), and what stops it (that login, a failure) leaves the host idle, not failed, for the next
@@ -269,6 +271,12 @@ type Conn = {
   warmFailed?: number;
   /** (Stage 7.6e) the open forwards on the live master (each closes when it stops or ends) */
   forwards: Set<Fwd>;
+  /**
+   * (Stage 10.6ab) a host key was trusted while the running start ran: it may have read the key files before, so its
+   * host_key_unknown / host_key_changed is stale (fail: idle, not latched; the requests waiting for it start again,
+   * where ssh checks the key as always); cleared by the next start
+   */
+  keyTrusted?: boolean;
 };
 type Fwd = { sock: string; ip: string; port: number; master: MasterProc; closed: boolean };
 /** (Stage 6.8l, D366) How long a host whose warm-up did not end ready (a login asked, a failure) is not warmed again. */
@@ -394,6 +402,18 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   // ---- a start ----------------------------------------------------------------------------------------------------
   const fail = (id: string, reason: SshReason, params?: Record<string, unknown>, line?: string) => {
     const c = conns.get(id);
+    if (c?.keyTrusted && (reason === "host_key_unknown" || reason === "host_key_changed")) {
+      // (Stage 10.6ab) a trust landed while this start ran (an API client's add -> scan -> trust -> [test], load): its
+      // answer is from before the trust. Idle, not latched: a request waiting for this start (the add's, a [test] that
+      // joined it) starts its own in the next round, and that start latches a key that is really not trusted. Once: the
+      // next start is not marked (no other reason, no latch but these two, changes).
+      c.keyTrusted = false;
+      if (closed || states.get(id)?.state === "off") return;
+      states.resetFailures(id);
+      states.set(id, "idle");
+      say(id, `${reason} from before the key was trusted while it connected: tried again${line ? ` (${line})` : ""}`);
+      return;
+    }
     if (c?.quiet) {
       // (Stage 6.9f, D370) a warm-up's end: what stopped it is left for the next request, which tries as it would (and
       // shows it): the host idle at once (no failed or latched shown first, its backoff cleared), no warm-up for
@@ -416,6 +436,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     c.asked = { p: new Promise<void>((r) => { ask = r; }), go: () => ask() };
     c.login = undefined;
     c.quiet = !!opts.quiet;
+    c.keyTrusted = false;
     c.attempt = undefined;
     const h = o.hosts.get(id);
     if (!h) return;
@@ -695,6 +716,9 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       known.trust(id, picked.filter((k) => k.known !== "same"), replace);
       scans.delete(id);
       say(id, `host key trusted: ${picked.map((k) => `${k.host} ${k.type} ${k.sha256}`).join(", ")}`);
+      // (Stage 10.6ab) a start in flight read the key files before this: its host-key failure is not latched (fail)
+      const c = conns.get(id);
+      if (c?.starting) c.keyTrusted = true;
       transport.edited(id);
     },
     publicKey: async (id) => {

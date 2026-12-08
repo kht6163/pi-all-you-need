@@ -2,7 +2,8 @@
 // shows them, what the trusted files say about a key (plain and hashed names; the owner's file first), piayn's own
 // known_hosts (plain lines with the host's mark, replace, a host's removal); the scan and trust with the fake ssh's
 // host keys (an unknown key, a ProxyJump hop first, a rotated key in piayn's file -> replace, in the owner's file ->
-// refused, a scan kept 5 minutes on a fake clock, a key not scanned); and with the private sshd: a first sight scanned
+// refused, a scan kept 5 minutes on a fake clock, a key not scanned; Stage 10.6ab: a trust while a connection runs,
+// its stale host-key failure not latched, a key that is really not trusted latched by the next start); and with the private sshd: a first sight scanned
 // without any login attempt, trusted, connected, the owner's known_hosts left byte for byte.
 // Run:
 //   bun test tests/ssh-hostkeys.test.ts
@@ -15,6 +16,7 @@ import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_LIMITS, SSH_PATHS } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { fakeSsh, sshEnv, type SshTarget } from "./helpers/ssh.ts";
+import { poll } from "./helpers/poll.ts";
 import { privateSshd, sshdAvailable } from "./helpers/sshd.ts";
 
 cleanEnv();
@@ -136,6 +138,41 @@ describe("scan and trust (the fake ssh's host keys)", () => {
     await r.t.trust(id, second.map((k) => k.sha256), false); // (a "same" key is not written again)
     expect(readFileSync(r.file, "utf8").trim().split("\n").length).toBe(2);
     expect((await r.t.connect(id)).state).toBe("ready");
+  });
+
+  // (Stage 10.6ab) the add route's first connection runs while the owner scans and trusts the key (an API client, an
+  // agent, load): the start read the key files before the trust, so its host-key failure is stale; a [test] joins it.
+  // The fake's hostkey_hold keeps that failure until hostkey-go exists: the order is fixed, not timed.
+  const raced = async (o: { rotate: boolean }) => {
+    const f = fakeSsh(tmp, { hostKeys: true, fail: "hostkey_hold", config: `Host devbox\n  HostName 192.0.2.64\n  UserKnownHostsFile ${join(tmp, "none-kh")}\n` });
+    const r = rig(f);
+    const id = await r.add("devbox");
+    const first = r.t.connect(id, { interactive: true }); // the add route's (void transport.connect)
+    await poll("the first master's host-key check", () => f.calls().some((c) => c.mode === "hostkey_held"));
+    const keys = await r.t.scan(id);
+    if (o.rotate) f.fail("hostkey_hold rotate"); // the host shows another key than the one scanned: really not trusted
+    await r.t.trust(id, [keys[0]!.sha256], false);
+    const test = r.t.connect(id, { interactive: true }); // [test]: joins the start in flight
+    writeFileSync(join(f.dir, "hostkey-go"), "");
+    const [a, b] = await Promise.all([first, test]);
+    return { a, b, r, id, masters: f.calls().filter((c) => c.mode === "master").length };
+  };
+
+  test("a trust while the add's first connection runs: its stale host_key_unknown is not latched, the [test] that joined it ends ready", async () => {
+    const { a, b, r, id, masters } = await raced({ rotate: false });
+    expect([a.state, b.state, a.reason ?? null, b.reason ?? null]).toEqual(["ready", "ready", null, null]);
+    expect(masters).toBe(2); // the stale start, then one that read the trusted key
+    expect(r.logs.some((l) => l.includes("host_key_unknown") && l.includes("trusted while"))).toBe(true);
+    await r.t.disconnect(id);
+  });
+
+  test("a trust while a connection runs, and the host's key is not the trusted one: the next start latches host_key_changed (no connection, no more tries)", async () => {
+    const { a, b, r, id, masters } = await raced({ rotate: true });
+    expect([a.state, a.reason, b.state, b.reason]).toEqual(["latched", "host_key_changed", "latched", "host_key_changed"]);
+    expect(masters).toBe(2); // one more start than before the trust, not a loop
+    expect(r.t.live(id)).toBe(false);
+    // a start that no trust raced latches its own host-key failure as before
+    expect(await r.t.connect(id)).toMatchObject({ state: "latched", reason: "host_key_changed" });
   });
 
   test("a scan is kept SSH_LIMITS.scanKeepMs (fake clock): older, trust is ssh_stale", async () => {
