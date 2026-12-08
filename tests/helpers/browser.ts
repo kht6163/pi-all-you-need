@@ -2,7 +2,7 @@
 // dependency, one WebSocket to the first page target. findChrome() is null on a machine without a usable Chrome: the
 // caller registers one test.skip with a CHROME_BIN hint instead of failing (tests/e2e.test.ts).
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { loadavg, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
 /**
@@ -181,15 +181,23 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
     rmSync(root, { recursive: true, force: true });
   };
   try {
-    const until = Date.now() + timeoutMs;
+    const start = Date.now(), until = start + timeoutMs;
     let target: any;
+    // (Stage 10.6w) how far it came, for the failure: the DevTools port file, then its target list (GitHub's Linux
+    // runner: "chrome did not start" three times in about twenty runs, each the job's first Chromes, 16.5 s)
+    let portAt = 0, listed = "";
     while (!target) {
-      if (Date.now() > until || proc.exitCode !== null) throw new Error(`chrome did not start (${chrome}, exit ${proc.exitCode}${proc.exitCode === null ? `; TMPDIR ${longTmp ? "was replaced by /tmp" : "is short enough"} for its 107-byte singleton socket path` : ""})`);
+      if (Date.now() > until || proc.exitCode !== null) {
+        const how = portAt ? `; its DevTools port file after ${portAt - start} ms, ${listed || "its target list never answered"}` : `; no DevTools port file in ${Date.now() - start} ms`;
+        throw new Error(`chrome did not start (${chrome}, exit ${proc.exitCode}${proc.exitCode === null ? `${how}; TMPDIR ${longTmp ? "was replaced by /tmp" : "is short enough"} for its 107-byte singleton socket path; load average ${loadavg().map((x) => x.toFixed(1)).join(" ")}` : ""})`);
+      }
       try {
         const port = Number(readFileSync(join(profile, "DevToolsActivePort"), "utf8").split("\n")[0]);
+        portAt ||= Date.now();
         // a DevTools endpoint that stalls gives up at the deadline too (the signal also covers the body)
         const signal = AbortSignal.timeout(Math.max(100, until - Date.now()));
         const list = await (await fetch(`http://127.0.0.1:${port}/json/list`, { signal })).json() as any[];
+        listed = `its target list had no page (${list.length} targets)`;
         target = list.find((t) => t.type === "page");
       } catch {}
       if (!target) await Bun.sleep(30);

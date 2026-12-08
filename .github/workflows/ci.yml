@@ -92,6 +92,17 @@ jobs:
             sleep 10
           done
           top -l 2 -s 1 -n 12 -o cpu -stats pid,command,cpu,th,state | tail -n 25
+      # (Stage 10.6w) The VM's first Chrome start reads its program from a cold disk: 7.8 and 12.2 s on the Linux runner
+      # (Stage 10.6a's smoke timings), the next ones 0.2-0.3 s. In the suite the first ones are the browser e2e files' own,
+      # two or three at once beside servers and other files, and their launchBrowser has 15 s: "chrome did not start" in
+      # e2e-3 three times in about twenty Linux runs (47973722677, 47993782588, 47998538347). Started once here, outside
+      # every test's time, twice: the first start's time and a warm one's in the log.
+      - name: Chrome's first start
+        run: |
+          bun -e 'import { findChrome, launchBrowser } from "./tests/helpers/browser.ts";
+            const c = findChrome(); if (!c) { console.log("no Chrome found"); process.exit(0); }
+            for (const n of [1, 2]) { const t = Date.now(); const b = await launchBrowser(c, [], 120_000); console.log(`start ${n}: ${Date.now() - t} ms (${c})`); await b.close(); }'
+          uptime
       # bun run test (scripts/test-run.ts): every file in parallel (the browser e2e with the runner's Chrome: findChrome
       # knows Linux's names and macOS' app), then the serial ones; each step's junit report in
       # node_modules/.cache/piayn-test/. On macOS the browser e2e run in a step of their own after the other files
