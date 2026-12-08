@@ -612,7 +612,8 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     };
   };
   const winHome = (name: string) => { const home = join(tmp, name); mkdirSync(home, { recursive: true }); return home; };
-  const sleeps = (n: string) => pidsOf(`/bin/sleep 8${n}[0-9]\\.${TAG}`);
+  /** (Stage 10.6be) a test's own sleeps only (830.<TAG>, …; not the 8n0–8n2 of `leaver`): another test's left over is not counted as this one's */
+  const sleeps = (n: string) => pidsOf(`/bin/sleep ${n}\\.${TAG}`);
   /**
    * a shell by an .exe's name: what a Windows host starts (winProgramName). (Stage 10.6f) dash where there is one (Linux's
    * /bin/sh; macOS has /bin/dash beside its /bin/sh, a stub that starts another shell: linked as sh.exe, its child had
@@ -628,26 +629,42 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     const calls: string[] = [];
     const home = winHome("win-run");
     const m = memIo();
-    const p = spawnIn([SH(), "-c", `/bin/sleep 870.${TAG} & echo "pgid $(( $(/bin/ps -o pgid= -p $$) ))"; /usr/bin/env; read line; echo "got $line"`], home, { env: { Path: "C:\\Windows\\system32;.", PATH: "/usr/bin", NODE_PATH: "rel", SystemRoot: "C:\\Windows" } });
+    /**
+     * (Stage 10.6be) its environment in two parts, the second once the first was seen (file `go`), then `env-end`:
+     * env writes a line at a time (uutils' coreutils, Ubuntu 26.04's and this machine's), so the frames may hold its
+     * first lines only — CI run 48108192288 read it at PIAYN_MCP_RUN's line, before NoDefaultCurrentDirectoryInExePath's.
+     * Read at its end.
+     */
+    const go = join(home, "go");
+    const p = spawnIn([SH(), "-c", `/bin/sleep 830.${TAG} & echo "pgid $(( $(/bin/ps -o pgid= -p $$) ))"; /usr/bin/env | while IFS= read -r l; do case "$l" in PIAYN_MCP_RUN=*) printf '%s\\n' "$l";; esac; done; i=0; while [ ! -e '${go}' ] && [ $i -lt 1000 ]; do /bin/sleep 0.01; i=$((i+1)); done; /usr/bin/env | while IFS= read -r l; do case "$l" in PIAYN_MCP_RUN=*) ;; *) printf '%s\\n' "$l";; esac; done; echo env-end; read line; echo "got $line"`], home, { env: { Path: "C:\\Windows\\system32;.", PATH: "/usr/bin", NODE_PATH: "rel", SystemRoot: "C:\\Windows" } });
     const run = runMcp(p, m.io, winOs(calls), home, { winJob: fakeJob(calls, { nonce: p.nonce }) });
-    await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
-    expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
-    const rec = JSON.parse(readFileSync(join(runDir(home), `${p.nonce}.json`), "utf8"));
-    expect([rec.mcp, rec.job, rec.pgid, typeof rec.start, rec.start === HOST.startTime(rec.pid)]).toEqual([true, true, rec.pid, "string", true]);
-    await poll("its output", () => m.text(SSH_FRAME.stdout).includes("PIAYN_MCP_RUN="), { ms: 5000 });
-    // not detached: the helper's own process group (Windows has none; a new console would be another window)
-    expect(m.text(SSH_FRAME.stdout)).toContain(`pgid ${HOST.groupOf(process.pid)}\n`);
-    const env = m.text(SSH_FRAME.stdout).split("\n").filter((l) => /^[A-Za-z_]+=/.test(l));
-    // D389's rules: one PATH (its first spelling's, absolute entries), NoDefaultCurrentDirectoryInExePath, NODE_PATH's relative entry gone
-    expect(env.filter((l) => /^(path|PATH|Path)=/.test(l))).toEqual(["PATH="]);
-    expect([env.includes("NoDefaultCurrentDirectoryInExePath=1"), env.includes(`PIAYN_MCP_RUN=${p.nonce}`), env.some((l) => l.startsWith("NODE_PATH=")), env.includes("SystemRoot=C:\\Windows")]).toEqual([true, true, false, true]);
-    m.push(SSH_FRAME.stdin, enc("over stdin\n"));
-    await run;
+    let ran = false;
+    try {
+      await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
+      expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
+      const rec = JSON.parse(readFileSync(join(runDir(home), `${p.nonce}.json`), "utf8"));
+      expect([rec.mcp, rec.job, rec.pgid, typeof rec.start, rec.start === HOST.startTime(rec.pid)]).toEqual([true, true, rec.pid, "string", true]);
+      await poll("its output", () => m.text(SSH_FRAME.stdout).includes("PIAYN_MCP_RUN="), { ms: 5000 });
+      writeFileSync(go, "");
+      await poll("the rest of its environment", () => m.text(SSH_FRAME.stdout).includes("\nenv-end\n"), { ms: 5000 });
+      // not detached: the helper's own process group (Windows has none; a new console would be another window)
+      expect(m.text(SSH_FRAME.stdout)).toContain(`pgid ${HOST.groupOf(process.pid)}\n`);
+      const env = m.text(SSH_FRAME.stdout).split("\n").filter((l) => /^[A-Za-z_]+=/.test(l));
+      // D389's rules: one PATH (its first spelling's, absolute entries), NoDefaultCurrentDirectoryInExePath, NODE_PATH's relative entry gone
+      expect(env.filter((l) => /^(path|PATH|Path)=/.test(l))).toEqual(["PATH="]);
+      expect([env.includes("NoDefaultCurrentDirectoryInExePath=1"), env.includes(`PIAYN_MCP_RUN=${p.nonce}`), env.some((l) => l.startsWith("NODE_PATH=")), env.includes("SystemRoot=C:\\Windows")]).toEqual([true, true, false, true]);
+      m.push(SSH_FRAME.stdin, enc("over stdin\n"));
+      await run;
+      ran = true;
+    } finally {
+      // (Stage 10.6be) a failure above ends the run (the channel gone: its job), not left for the next test to find
+      if (!ran) { m.end(); await run; }
+    }
     expect(m.text(SSH_FRAME.stdout)).toContain("got over stdin\n");
     expect(m.json(SSH_FRAME.exit)).toEqual([{ code: 0, signal: null }]);
     // the job was there before the server, its start the server's; its own exit: the job's end took what it left
     expect(calls).toEqual(["open true", "start", "end", "close"]);
-    await poll("what it left", () => sleeps("7").length === 0, { ms: 5000 });
+    await poll("what it left", () => sleeps("830").length === 0, { ms: 5000 });
     expect(existsSync(join(runDir(home), `${p.nonce}.json`))).toBe(false);
   });
 
@@ -676,23 +693,23 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
   test("the end: `k` ends the server alone first (SIGTERM here, TerminateProcess there), the job the rest; the channel gone or the heartbeat lost: the job at once, read as SIGKILL", async () => {
     const home = winHome("win-end");
     const term = { calls: [] as string[], m: memIo() };
-    const tp = spawnIn([SH(), "-c", `/bin/sleep 871.${TAG} & exec /bin/sleep 600`], home);
+    const tp = spawnIn([SH(), "-c", `/bin/sleep 831.${TAG} & exec /bin/sleep 600`], home);
     const tRun = runMcp(tp, term.m.io, winOs(term.calls), home, { winJob: fakeJob(term.calls, { nonce: tp.nonce }) });
-    await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
+    await poll("its child", () => sleeps("831").length === 1, { ms: 5000 });
     term.m.push(SSH_FRAME.kill);
     await tRun;
     expect(term.m.json(SSH_FRAME.exit)).toEqual([{ code: null, signal: "SIGTERM" }]);
     expect(term.calls).toEqual(["open true", "start", "end", "close"]);
-    await poll("its child", () => sleeps("7").length === 0, { ms: 5000 });
+    await poll("its child", () => sleeps("831").length === 0, { ms: 5000 });
     for (const [what, act, hooks] of [["the channel gone", (m: ReturnType<typeof memIo>) => m.end(), {}], ["the heartbeat lost", () => {}, { idleMs: 300 }]] as const) {
       const calls: string[] = [];
       const m = memIo();
-      const sp = spawnIn([SH(), "-c", `/bin/sleep 872.${TAG} & exec /bin/sleep 600`], home);
+      const sp = spawnIn([SH(), "-c", `/bin/sleep 832.${TAG} & exec /bin/sleep 600`], home);
       const r = runMcp(sp, m.io, winOs(calls), home, { winJob: fakeJob(calls, { nonce: sp.nonce }), ...hooks });
-      await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
+      await poll("its child", () => sleeps("832").length === 1, { ms: 5000 });
       act(m);
       await r;
-      expect([what, m.json(SSH_FRAME.exit), calls[0], calls.filter((c) => c === "end").length > 0, calls.at(-1), sleeps("7")]).toEqual([what, [{ code: null, signal: "SIGKILL" }], "open true", true, "close", []]);
+      expect([what, m.json(SSH_FRAME.exit), calls[0], calls.filter((c) => c === "end").length > 0, calls.at(-1), sleeps("832")]).toEqual([what, [{ code: null, signal: "SIGKILL" }], "open true", true, "close", []]);
     }
   });
 
@@ -702,24 +719,24 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     for (const [what, act] of [["the channel gone", (m: ReturnType<typeof memIo>) => m.end()], ["`k`", (m: ReturnType<typeof memIo>) => m.push(SSH_FRAME.kill)]] as const) {
       const calls: string[] = [];
       const m = memIo();
-      const run = runMcp(spawnIn([SH(), "-c", `/bin/sleep 873.${TAG} & exec /bin/sleep 600`], home), m.io, winOs(calls), home, { winJob: fakeJob(calls, { job: false, why: "compile" }) });
-      await poll("its child", () => sleeps("7").length === 1, { ms: 5000 });
+      const run = runMcp(spawnIn([SH(), "-c", `/bin/sleep 833.${TAG} & exec /bin/sleep 600`], home), m.io, winOs(calls), home, { winJob: fakeJob(calls, { job: false, why: "compile" }) });
+      await poll("its child", () => sleeps("833").length === 1, { ms: 5000 });
       act(m);
       await run;
       expect([what, m.json(SSH_FRAME.exit), calls]).toEqual([what, [{ code: null, signal: "SIGKILL" }], [
         "open true", "close", "startTime", track, "killTree exited=false start=string tracked=true", "killTree exited=true start=string tracked=true", "untrack",
       ]]);
-      await poll("its child", () => sleeps("7").length === 0, { ms: 5000 });
+      await poll("its child", () => sleeps("833").length === 0, { ms: 5000 });
     }
     // a job whose end answered nothing (its keeper silent): the server by node's handle (no new process: none may start
     // in the job by then), the rest when the keeper goes at the helper's exit
     const bad: string[] = [];
     const mb = memIo();
-    const rb = runMcp(spawnIn([SH(), "-c", `exec /bin/sleep 874.${TAG}`], home), mb.io, winOs(bad), home, { winJob: fakeJob(bad, { endFails: true }) });
+    const rb = runMcp(spawnIn([SH(), "-c", `exec /bin/sleep 834.${TAG}`], home), mb.io, winOs(bad), home, { winJob: fakeJob(bad, { endFails: true }) });
     await poll("ready", () => mb.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
     mb.end();
     await rb;
-    expect([mb.json(SSH_FRAME.exit), bad, sleeps("7")]).toEqual([[{ code: null, signal: "SIGKILL" }], ["open true", "start", "end", "end", "close"], []]);
+    expect([mb.json(SSH_FRAME.exit), bad, sleeps("834")]).toEqual([[{ code: null, signal: "SIGKILL" }], ["open true", "start", "end", "end", "close"], []]);
   });
 
   test("the pin and the file again right before the spawn (the job took a while): a file changed meanwhile is refused, its job closed; a server that ended while its start time was asked records none (its PID may be another's)", async () => {
@@ -730,8 +747,8 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     const [pin] = await mcpPin(h, [srv]);
     const calls: string[] = [];
     const m = memIo();
-    await runMcp(spawnIn([srv, "-c", `exec /bin/sleep 876.${TAG}`], home, { pin: [pin] }), m.io, winOs(calls), home, { winJob: fakeJob(calls, { onOpen: () => appendFileSync(srv, "\n") }) });
-    expect([m.json(SSH_FRAME.ready)[0]?.error?.code, calls, sleeps("7")]).toEqual(["pin_changed", ["open true", "close"], []]);
+    await runMcp(spawnIn([srv, "-c", `exec /bin/sleep 836.${TAG}`], home, { pin: [pin] }), m.io, winOs(calls), home, { winJob: fakeJob(calls, { onOpen: () => appendFileSync(srv, "\n") }) });
+    expect([m.json(SSH_FRAME.ready)[0]?.error?.code, calls, sleeps("836")]).toEqual(["pin_changed", ["open true", "close"], []]);
     const race = memIo();
     let recorded: any;
     const io: RunIo = { ...race.io, send: (type, payload) => { if (type === SSH_FRAME.ready) recorded = JSON.parse(readFileSync(join(runDir(home), readdirSync(runDir(home)).find((f) => f.endsWith(".json"))!), "utf8")); return race.io.send(type, payload); } };
