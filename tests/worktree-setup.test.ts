@@ -96,6 +96,25 @@ describe("a new worktree's setup command (Stage 10.3b, D487)", () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
     await setup(null);
   }, 40_000);
+
+  // (Stage 10.6au) the make attaches the worktree (piayn/<id>), names its branch, then runs the command: until it ends the
+  // list row and /state say it is being made, never the branch (a page's list refresh then would end the pill's
+  // "Preparing" and show a name that is not the last; macOS run 48047528393 showed piayn/<id> with the command running)
+  test("while it runs the row and /state say the worktree is being made, not its branch; the asked name once it ended", async () => {
+    const gate = join(MARK, "gate-made");
+    await setup({ command: `i=0; while [ ! -e ${JSON.stringify(gate)} ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done` });
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true, background: true, branch: "fx/made" });
+    expect([r.status, r.j.worktreePending]).toEqual([201, true]);
+    const id = String(r.j.id);
+    try {
+      const st = await pollState(c, id, (x) => x.worktreeStep === "setup" && x.shell?.running && x, { ms: 10_000, every: 20, what: "the setup command running" });
+      const row = (await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === id);
+      expect([st.worktreePending, st.worktree, row?.worktreePending, row?.worktree]).toEqual([true, undefined, true, undefined]);
+    } finally { writeFileSync(gate, ""); }
+    const done = await settled(id, (x) => x.worktree);
+    expect([done.worktree, (await c.get("/api/sessions")).j.sessions.find((x: any) => x.id === id)?.worktree]).toEqual([{ branch: "fx/made" }, { branch: "fx/made" }]);
+    await setup(null);
+  }, 40_000);
 });
 
 describe("(Stage 10.3f) its env, a fork's, a restart's note, the steps", () => {

@@ -62,6 +62,16 @@ export default [
       await page.until(`${SHEET}.hidden && __piayn.current !== ${JSON.stringify(before)} && ${PILL}.classList.contains("preparing")`, "the session open, preparing");
       const id = await page.eval<string>(`__piayn.current`);
       const step = await tr(page, "worktree.step.setup");
+      // (Stage 10.6au) a list refresh answered while the setup command runs (the gate holds it) keeps the pill preparing:
+      // the server says the worktree is being made until the make ends, not the branch it attached first (macOS run
+      // 48047528393: a late refresh's row said piayn/<id>, the pill showed it with the command still running)
+      for (let i = 0; ; i++) {
+        const st = await (await fetch(`${base}/api/sessions/${id}/state`, { headers: { origin: base } })).json() as any;
+        if (st.worktreeStep === "setup" && st.shell?.running) break;
+        if (i > 750) throw new Error(`the server never ran the setup command: ${JSON.stringify({ step: st.worktreeStep, pending: st.worktreePending, worktree: st.worktree })}`);
+        await Bun.sleep(20);
+      }
+      await page.eval(`__piayn.refreshSessions().then(() => true)`);
       // (Stage 10.6u) a wait that runs out says what the page showed, and opens the gate: the setup command ends, the next
       // step does not fail for this one (macOS runner, run 47981613389: 50 s here, then the list never settled)
       await page.until(`${BRANCH}.textContent === ${JSON.stringify(step)} && !document.getElementById("shell-bar").hidden`, "the pill: the setup command runs; its bar with Stop", 20_000).catch(async (e: any) => {

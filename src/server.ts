@@ -1209,7 +1209,9 @@ export async function serve(opts: ServeOptions) {
   });
   registerQueueRoutes({ sessionRoute, json, log, agent }); // withdraw, move and edit queued messages (Stage 5.7s9: src/features/queue.ts)
   registerContextOpsRoutes({ sessionRoute, json, log, agent, modelGate }); // compact, reset, instructions (Stage 5.7s10: src/features/context-ops.ts)
-  sessionState.register("worktree", { order: 20, load: async (conv) => { const step = worktreeSteps.get(String(conv.id)); return { ...worktreeField({ worktree: await sessionWorktree(agent, conv), worktreePending: prepares.has(String(conv.id)) }), ...(step ? { worktreeStep: step } : {}) }; } }); // in /state; worktreePending while it is being made (Stage 6.8j)
+  // in /state; worktreePending while it is being made (Stage 6.8j) — (Stage 10.6au) the whole make, its branch's name and
+  // setup command too (attached already: piayn/<id> is not its last word; event: worktree says how it ended)
+  sessionState.register("worktree", { order: 20, load: async (conv) => { const id = String(conv.id), step = worktreeSteps.get(id); return { ...worktreeField(prepares.has(id) ? { worktreePending: true } : { worktree: await sessionWorktree(agent, conv) }), ...(step ? { worktreeStep: step } : {}) }; } });
   registerWorktreeRoutes({ sessionRoute, json, log, agent, codedError, projects, backends }); // remove the session's worktree (Stage 5.7s11: src/features/worktree.ts)
   // The branch picker (Stage 3.1e, src/features/branches.ts): GET / POST /api/sessions/<id>/branches in the session's
   // folder (its worktree, else the project root); a switch drops the project's cached heads (headsChanged).
@@ -1417,7 +1419,9 @@ export async function serve(opts: ServeOptions) {
         if (pid !== null && (!PROJECT_ID.test(pid) || !projects.get(pid))) return json(404, { error: "no such project", code: "no_such_project" });
         // ?all=1: subagents too (Stage 3.2h; left out by default: their parent shows them)
         const page = await listSessionPage(agent, { archived: url.searchParams.get("archived") === "1", all: url.searchParams.get("all") === "1", ...(pid !== null ? { projectId: pid } : {}) });
-        return json(200, { sessions: page.rows, more: page.more, now: Date.now() }); // (more: Stage 5.0b)
+        // (Stage 10.6au) a row whose worktree is still being made says so, not the branch it attached first (as /state)
+        const rows = page.rows.map((r) => (prepares.has(r.id) && r.worktree ? (({ worktree: _, ...rest }) => ({ ...rest, worktreePending: true as const }))(r) : r));
+        return json(200, { sessions: rows, more: page.more, now: Date.now() }); // (more: Stage 5.0b)
       }
       // The list's own feed (Stage 2.5c): only `event: sessions` (first the current activity, then each change), for a
       // tab with no session open (no session stream carries them then). Ends with `event: logout` as the session streams.
