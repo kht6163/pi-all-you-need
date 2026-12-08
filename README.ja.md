@@ -6,7 +6,7 @@
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-<img src="assets/screenshots/hero.png" alt="デスクトップブラウザで動く piayn。サイドバーには demo-app プロジェクトのセッションが並び、チームリーダーの下にメンバーがぶら下がっている。開いているセッションでは、エージェントによる src/routes/todos.ts の Edit カードが赤と緑の差分として展開され、その後にテストの編集と bun test の実行が続いている" width="900">
+<img src="assets/screenshots/hero.png" alt="デスクトップブラウザで動く piayn。サイドバーには demo-app プロジェクトのセッションが並び、いちばん上の実行中のチームリーダーの下にメンバーがぶら下がっている。開いているセッションでは、エージェントによる src/routes/todos.ts の編集が赤と緑の差分として展開され、その後にテストの編集、bun test の実行、回答が続いている" width="900">
 
 <sub>作業中のセッション: インライン差分つきのライブなツールカード、サイドバーのセッションツリー、ヘッダーのトークン・コンテキストメーター。</sub>
 
@@ -35,30 +35,30 @@ piayn (Pi All You Need) は、**Bun** と [@earendil-works/pi-durable](https://w
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="2 人のチームメンバー (docs-writer、release-check) と 1 つのサブエージェント (changelog-scan) を起動したリーダーセッション。それぞれに状態と Open リンクのついたカードがあり、サイドバーではメンバーがリーダーの下に入れ子になっている"></td>
-    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="セッションの右側に浮かぶ PiP アシスタントウィンドウが「What is everyone working on?」に答え、3 つのセッションへのリンクを示している"></td>
+    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="2 人のチームメンバー (docs-writer、release-check) と 1 つのサブエージェント (changelog-scan) を起動したリーダーセッション。メンバーの回答がカードとして戻り、右の「Running」列にはまだ作業中のサブエージェントと完了したメンバーが状態つきで並ぶ。サイドバーではメンバーがリーダーの下に入れ子になっている"></td>
+    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="セッションの右側に浮かぶ PiP アシスタントウィンドウが「What is everyone working on?」に答え、話題にしたセッションへのリンクを示している"></td>
   </tr>
   <tr>
-    <td valign="top"><b>エージェントチームとサブエージェント</b>: リーダーがメンバーやサブエージェントを起動します。どれも開いて見られる本物のセッションで、サイドバーではリーダーの下に入れ子で並びます。</td>
+    <td valign="top"><b>エージェントチームとサブエージェント</b>: リーダーがメンバーやサブエージェントを起動します。どれも開いて見られる本物のセッションで、「Running」列で誰がまだ作業中かがわかり、サイドバーではリーダーの下に入れ子で並びます。</td>
     <td valign="top"><b>PiP アシスタントウィンドウ</b>: 今いるセッションを離れずに、すべてのセッションについて質問できます。回答中のリンクからそのセッションを開けます。</td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="src/routes/todos.ts の未コミットの差分を、ファイルを開く・元に戻すボタンとともに表示する「変更」ダイアログ"></td>
+    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="src/routes/todos.ts の未コミットの差分を、ファイルを開く・元に戻すボタンと、下部のコミットとともに表示する右側の「変更」タブ"></td>
     <td width="50%"><img src="assets/screenshots/files.png" width="100%" alt="右側にドッキングされた「ファイル」タイル。demo-app のツリーで src/routes/todos.ts と tests/todos.test.ts に M の印がつき、セッションの隣に表示されている"></td>
   </tr>
   <tr>
-    <td valign="top"><b>変更</b>: エージェントが触れた未コミットのファイルすべてを、差分、「ファイルを開く」、「元に戻す」とともに表示します。</td>
+    <td valign="top"><b>変更</b>: エージェントが触れた未コミットのファイルすべてを、差分、「ファイルを開く」、「元に戻す」、「コミット」とともに表示します。</td>
     <td valign="top"><b>「ファイル」タイル</b> (Alt+E): 会話の横でプロジェクトを閲覧でき、変更されたファイルには git の印がつきます。</td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="ライトテーマの 設定 > プロバイダー。5 つのモデルで設定済みの CLIProxyAPI (custom) に続き、API キーボタンのある組み込みプロバイダーと、Anthropic の Claude Pro/Max でサインインが並んでいる"></td>
-    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="390 px 幅のスマートフォンのスクリーンショット 2 枚。ツールカードとコードブロックを含む、セッションの完了した回答と、セッションツリーを表示したサイドバーのドロワー"></td>
+    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="ライトテーマの 設定 > プロバイダー。5 つのモデルで設定済みの CLIProxyAPI (custom) と OpenAI 互換エンドポイントに続き、API キーボタンのある組み込みプロバイダーと、Anthropic の Claude Pro/Max でサインインが並んでいる"></td>
+    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="390 px 幅のスマートフォンのスクリーンショット 2 枚。ツールの行とコードブロックを含む、セッションの完了した回答と、セッションツリーを表示したサイドバーのドロワー"></td>
   </tr>
   <tr>
-    <td valign="top"><b>設定 &gt; プロバイダー</b> (ライトテーマ): API キー、サブスクリプションのサインイン、そしてカスタムプロバイダーとしての CLIProxyAPI。</td>
+    <td valign="top"><b>設定 &gt; プロバイダー</b> (ライトテーマ): API キー、サブスクリプションのサインイン、カスタムプロバイダーとしての CLIProxyAPI、そして OpenAI 互換エンドポイント。</td>
     <td valign="top"><b>スマートフォンで</b>: 同じアプリを 390 px 幅で表示し、セッション一覧はドロワーに収まります。</td>
   </tr>
 </table>

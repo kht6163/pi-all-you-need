@@ -6,7 +6,7 @@
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-<img src="assets/screenshots/hero.png" alt="데스크톱 브라우저에서 연 piayn: 사이드바에 demo-app 프로젝트의 세션 목록이 있고 팀 리더 아래에 팀원들이 들여쓰기되어 있어요. 열린 세션에는 에이전트가 src/routes/todos.ts를 고친 Edit 카드가 빨강/초록 diff로 펼쳐져 있고, 이어서 테스트 수정과 bun test 실행이 보여요" width="900">
+<img src="assets/screenshots/hero.png" alt="데스크톱 브라우저에서 연 piayn: 사이드바에 demo-app 프로젝트의 세션 목록이 있고, 맨 위의 실행 중인 팀 리더 아래에 팀원들이 들여쓰기되어 있어요. 열린 세션에는 에이전트가 src/routes/todos.ts를 고친 편집이 빨강/초록 diff로 펼쳐져 있고, 이어서 테스트 수정과 bun test 실행, 답이 보여요" width="900">
 
 <sub>일하는 중인 세션: diff가 바로 보이는 실시간 도구 카드, 사이드바의 세션 트리, 헤더의 토큰·컨텍스트 미터.</sub>
 
@@ -55,30 +55,30 @@ piayn(Pi All You Need)은 **Bun**과
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="리더 세션이 팀원 두 명(docs-writer, release-check)과 서브에이전트 하나(changelog-scan)를 시작한 화면. 각각 상태와 열기 링크가 있는 카드로 보이고, 사이드바에서는 팀원이 리더 아래에 들여쓰기되어 있어요"></td>
-    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="세션 오른쪽에 떠 있는 PiP 비서 창이 '다들 무슨 작업 중이야?'라는 질문에 세 세션으로 가는 링크를 붙여 답하고 있어요"></td>
+    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="리더 세션이 팀원 두 명(docs-writer, release-check)과 서브에이전트 하나(changelog-scan)를 시작한 화면. 팀원들의 답이 카드로 돌아와 있고, 오른쪽 '실행 중' 칸에는 아직 일하는 서브에이전트와 끝난 팀원들이 상태와 함께 보여요. 사이드바에서는 팀원이 리더 아래에 들여쓰기되어 있어요"></td>
+    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="세션 오른쪽에 떠 있는 PiP 비서 창이 '다들 무슨 작업 중이야?'라는 질문에 말한 세션으로 가는 링크를 붙여 답하고 있어요"></td>
   </tr>
   <tr>
-    <td valign="top"><b>에이전트 팀과 서브에이전트</b>: 리더가 팀원과 서브에이전트를 시작해요. 하나하나가 직접 열어 볼 수 있는 진짜 세션이고, 사이드바에서는 리더 아래에 모여 있어요.</td>
+    <td valign="top"><b>에이전트 팀과 서브에이전트</b>: 리더가 팀원과 서브에이전트를 시작해요. 하나하나가 직접 열어 볼 수 있는 진짜 세션이고, '실행 중' 칸에서 누가 아직 일하는지 보이며, 사이드바에서는 리더 아래에 모여 있어요.</td>
     <td valign="top"><b>PiP 비서 창</b>: 지금 보는 세션을 떠나지 않고 모든 세션에 대해 물어볼 수 있어요. 답에 있는 링크를 누르면 그 세션이 열려요.</td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="변경 사항 대화상자에 src/routes/todos.ts의 커밋되지 않은 diff와 파일 열기, 되돌리기 버튼이 보여요"></td>
+    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="오른쪽 변경 탭에 src/routes/todos.ts의 커밋되지 않은 diff와 파일 열기, 되돌리기 버튼, 아래에 커밋 버튼이 보여요"></td>
     <td width="50%"><img src="assets/screenshots/files.png" width="100%" alt="오른쪽에 붙은 파일 타일: 세션 옆에 demo-app 트리가 있고 src/routes/todos.ts와 tests/todos.test.ts에 M 표시가 붙어 있어요"></td>
   </tr>
   <tr>
-    <td valign="top"><b>변경 사항</b>: 에이전트가 건드린, 아직 커밋되지 않은 파일을 모두 diff와 함께 보여 주고, <b>파일 열기</b>와 <b>되돌리기</b>를 할 수 있어요.</td>
+    <td valign="top"><b>변경 사항</b>: 에이전트가 건드린, 아직 커밋되지 않은 파일을 모두 diff와 함께 보여 주고, <b>파일 열기</b>, <b>되돌리기</b>, <b>커밋</b>을 할 수 있어요.</td>
     <td valign="top"><b>파일 타일</b>(Alt+E): 대화 옆에서 프로젝트를 둘러볼 수 있고, 바뀐 파일에는 git 표시가 붙어요.</td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="라이트 테마의 설정 > 프로바이더: 모델 5개로 설정된 CLIProxyAPI(사용자 지정) 아래에 API 키 버튼이 있는 내장 프로바이더들과 Anthropic의 Claude Pro/Max 로그인 버튼이 보여요"></td>
-    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="390 px 휴대폰 스크린샷 두 장: 도구 카드와 코드 블록이 있는 세션의 완료된 답변, 그리고 세션 트리가 있는 사이드바 서랍"></td>
+    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="라이트 테마의 설정 > 프로바이더: 모델 5개로 설정된 CLIProxyAPI(사용자 지정)와 OpenAI 호환 엔드포인트 아래에 API 키 버튼이 있는 내장 프로바이더들과 Anthropic의 Claude Pro/Max 로그인 버튼이 보여요"></td>
+    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="390 px 휴대폰 스크린샷 두 장: 도구 줄과 코드 블록이 있는 세션의 완료된 답변, 그리고 세션 트리가 있는 사이드바 서랍"></td>
   </tr>
   <tr>
-    <td valign="top"><b>설정 &gt; 프로바이더</b>(라이트 테마): API 키, 구독 로그인, 그리고 사용자 지정 프로바이더로 추가한 CLIProxyAPI.</td>
+    <td valign="top"><b>설정 &gt; 프로바이더</b>(라이트 테마): API 키, 구독 로그인, 사용자 지정 프로바이더로 추가한 CLIProxyAPI, 그리고 OpenAI 호환 엔드포인트.</td>
     <td valign="top"><b>휴대폰에서</b>: 같은 앱을 390 px로 연 모습이에요. 세션 목록은 서랍에 들어가 있어요.</td>
   </tr>
 </table>

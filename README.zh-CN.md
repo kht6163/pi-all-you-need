@@ -6,7 +6,7 @@
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-<img src="assets/screenshots/hero.png" alt="桌面浏览器中的 piayn：侧边栏列出 demo-app 项目的会话，团队负责人及其成员嵌套显示在其下；打开的会话中，代理对 src/routes/todos.ts 的 Edit 卡片展开为红绿 diff，随后是一次测试修改和一次 bun test 运行" width="900">
+<img src="assets/screenshots/hero.png" alt="桌面浏览器中的 piayn：侧边栏列出 demo-app 项目的会话，最上方是运行中的团队负责人，其成员嵌套显示在其下；打开的会话中，代理对 src/routes/todos.ts 的编辑展开为红绿 diff，随后是一次测试修改、一次 bun test 运行和回答" width="900">
 
 <sub>工作中的会话：带内联 diff 的实时工具卡片、侧边栏中的会话树，以及顶栏中的 token 与上下文用量条。</sub>
 
@@ -35,30 +35,30 @@ piayn（Pi All You Need）是一个小巧的 Web 编程工具，运行在 **Bun*
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="一个负责人会话启动了两名团队成员（docs-writer、release-check）和一个子代理（changelog-scan）；每个都有显示状态和打开链接的卡片，侧边栏把成员嵌套在负责人之下"></td>
-    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="浮在会话右侧的 PiP 助手窗口，正在回答“大家都在做什么？”，并附有指向三个会话的链接"></td>
+    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="一个负责人会话启动了两名团队成员（docs-writer、release-check）和一个子代理（changelog-scan）；成员的回答以卡片形式返回，右侧的“Running”栏列出仍在工作的子代理和已完成的成员及其状态；侧边栏把成员嵌套在负责人之下"></td>
+    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="浮在会话右侧的 PiP 助手窗口，正在回答“大家都在做什么？”，并附有指向所提到会话的链接"></td>
   </tr>
   <tr>
-    <td valign="top"><b>代理团队与子代理</b>：负责人启动成员和子代理，每一个都是可以打开的真实会话；侧边栏把它们嵌套在负责人之下。</td>
+    <td valign="top"><b>代理团队与子代理</b>：负责人启动成员和子代理，每一个都是可以打开的真实会话；“Running”栏显示谁仍在工作，侧边栏把它们嵌套在负责人之下。</td>
     <td valign="top"><b>PiP 助手窗口</b>：无需离开当前会话即可询问所有会话的情况；其中的链接会打开对应会话。</td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="“更改”对话框显示 src/routes/todos.ts 未提交的 diff，以及“打开文件”和“还原”按钮"></td>
+    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="右侧的“更改”标签页显示 src/routes/todos.ts 未提交的 diff、“打开文件”和“还原”按钮，底部是“提交”"></td>
     <td width="50%"><img src="assets/screenshots/files.png" width="100%" alt="停靠在右侧的文件面板：demo-app 的目录树中 src/routes/todos.ts 和 tests/todos.test.ts 标记为 M，旁边是会话"></td>
   </tr>
   <tr>
-    <td valign="top"><b>更改</b>：代理改动过的每个未提交文件，附带 diff、<b>打开文件</b>和<b>还原</b>。</td>
+    <td valign="top"><b>更改</b>：代理改动过的每个未提交文件，附带 diff、<b>打开文件</b>、<b>还原</b>和<b>提交</b>。</td>
     <td valign="top"><b>文件面板</b>（Alt+E）：在对话旁浏览项目，已修改的文件带有 git 标记。</td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="浅色主题下的“设置 > 提供商”：已配置 5 个模型的 CLIProxyAPI（自定义），下面是带“API 密钥”按钮的内置提供商，以及 Anthropic 的“使用 Claude Pro/Max 登录”"></td>
-    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="两张 390 px 宽的手机截图：一个会话已完成的回答，含工具卡片和代码块；以及显示会话树的侧边栏抽屉"></td>
+    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="浅色主题下的“设置 > 提供商”：已配置 5 个模型的 CLIProxyAPI（自定义）和 OpenAI 兼容端点，下面是带“API 密钥”按钮的内置提供商，以及 Anthropic 的“使用 Claude Pro/Max 登录”"></td>
+    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="两张 390 px 宽的手机截图：一个会话已完成的回答，含工具行和代码块；以及显示会话树的侧边栏抽屉"></td>
   </tr>
   <tr>
-    <td valign="top"><b>设置 &gt; 提供商</b>（浅色主题）：API 密钥、订阅登录，以及作为自定义提供商的 CLIProxyAPI。</td>
+    <td valign="top"><b>设置 &gt; 提供商</b>（浅色主题）：API 密钥、订阅登录、作为自定义提供商的 CLIProxyAPI，以及 OpenAI 兼容端点。</td>
     <td valign="top"><b>在手机上</b>：同一个应用在 390 px 宽度下的样子，会话列表收在抽屉里。</td>
   </tr>
 </table>

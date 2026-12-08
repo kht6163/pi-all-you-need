@@ -6,7 +6,7 @@
 
 [English](README.md) | [한국어](README.ko.md) | [日本語](README.ja.md) | [简体中文](README.zh-CN.md)
 
-<img src="assets/screenshots/hero.png" alt="piayn in a desktop browser: the sidebar lists sessions of the demo-app project with a team lead and its members nested under it; the open session shows the agent's Edit card for src/routes/todos.ts expanded into a red/green diff, then a test edit and a bun test run" width="900">
+<img src="assets/screenshots/hero.png" alt="piayn in a desktop browser: the sidebar lists sessions of the demo-app project, a running team lead with its members nested under it on top; the open session shows the agent's edit of src/routes/todos.ts expanded into a red/green diff, then a test edit, a bun test run and its answer" width="900">
 
 <sub>A session at work: live tool cards with inline diffs, the session tree in the sidebar, token and context meter in the header.</sub>
 
@@ -60,30 +60,30 @@ where they left off.
 
 <table>
   <tr>
-    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="A lead session that started two team members (docs-writer, release-check) and a subagent (changelog-scan); each has a card with its status and an Open link, and the sidebar nests the members under the lead"></td>
-    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="The PiP assistant window floating at the right of a session, answering 'What is everyone working on?' with links to three sessions"></td>
+    <td width="50%"><img src="assets/screenshots/team.png" width="100%" alt="A lead session that started two team members (docs-writer, release-check) and a subagent (changelog-scan): the members' answers came back as cards, and the Running column at the right lists the subagent still at work and the members done; the sidebar nests the members under the lead"></td>
+    <td width="50%"><img src="assets/screenshots/pip.png" width="100%" alt="The PiP assistant window floating at the right of a session, answering 'What is everyone working on?' with links to the sessions it names"></td>
   </tr>
   <tr>
-    <td valign="top"><b>Agent teams and subagents</b>: the lead starts members and subagents, each a real session you can open; the sidebar nests them under their lead.</td>
+    <td valign="top"><b>Agent teams and subagents</b>: the lead starts members and subagents, each a real session you can open; the Running column shows who is still at work, and the sidebar nests them under their lead.</td>
     <td valign="top"><b>PiP, the assistant window</b>: ask about all your sessions without leaving the one you are in; its links open those sessions.</td>
   </tr>
   <tr>
-    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="The Changes dialog showing the uncommitted diff of src/routes/todos.ts with Open file and Revert buttons"></td>
+    <td width="50%"><img src="assets/screenshots/changes.png" width="100%" alt="The Changes tab at the right showing the uncommitted diff of src/routes/todos.ts with Open file and Revert buttons, and Commit at its foot"></td>
     <td width="50%"><img src="assets/screenshots/files.png" width="100%" alt="The Files tile docked at the right: the demo-app tree with src/routes/todos.ts and tests/todos.test.ts marked M, next to the session"></td>
   </tr>
   <tr>
-    <td valign="top"><b>Changes</b>: every uncommitted file the agent touched, with its diff, Open file and Revert.</td>
+    <td valign="top"><b>Changes</b>: every uncommitted file the agent touched, with its diff, Open file, Revert and Commit.</td>
     <td valign="top"><b>The Files tile</b> (Alt+E): browse the project beside the conversation, with git marks on changed files.</td>
   </tr>
 </table>
 
 <table>
   <tr>
-    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="Settings > Providers in the light theme: CLIProxyAPI (custom) set up with 5 models, then built-in providers with API key buttons and Anthropic's Sign in with Claude Pro/Max"></td>
-    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="Two phone screenshots at 390 px: a session's finished answer with tool cards and a code block, and the sidebar drawer with the session tree"></td>
+    <td width="62%"><img src="assets/screenshots/providers-light.png" width="100%" alt="Settings > Providers in the light theme: CLIProxyAPI (custom) set up with 5 models, OpenAI-compatible endpoints, then built-in providers with API key buttons and Anthropic's Sign in with Claude Pro/Max"></td>
+    <td width="38%"><img src="assets/screenshots/mobile.png" width="100%" alt="Two phone screenshots at 390 px: a session's finished answer with its tool rows and a code block, and the sidebar drawer with the session tree"></td>
   </tr>
   <tr>
-    <td valign="top"><b>Settings &gt; Providers</b> (light theme): API keys, subscription sign-in, and CLIProxyAPI as a custom provider.</td>
+    <td valign="top"><b>Settings &gt; Providers</b> (light theme): API keys, subscription sign-in, CLIProxyAPI as a custom provider and OpenAI-compatible endpoints.</td>
     <td valign="top"><b>On a phone</b>: the same app at 390 px, with the session list in a drawer.</td>
   </tr>
 </table>
