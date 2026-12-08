@@ -2,9 +2,10 @@
 // login keychain in a real page, on the fragment server whose ssh is ssh.ts's fake (tests/fixtures/fake-ssh; this
 // module's host, KC_HOSTNAME, is the one where `uname -s` says Darwin) and whose host's /usr/bin/security is the fake
 // one (tests/fixtures/fake-security: locked per connection, the right password in its state folder) — never a real
-// host or keychain. Settings > SSH shows the tab; the host, added and its key trusted from the test process, connects
-// for a person ([test]: a request with a person). (Stage 10.6v, D529) The owner has not said yet that they trust the
-// host's account, so nothing opens by itself: the card's "locked" line says why, and its [Unlock keychain] opens the
+// host or keychain. Settings > SSH shows the tab; the host, added and its key trusted from the test process (once the
+// add's own first connection ended latched host_key_unknown, as the page's flow does: Stage 10.6z), connects for a
+// person ([test]: a request with a person, its answer awaited). (Stage 10.6v, D529) The owner has not said yet that
+// they trust the host's account, so nothing opens by itself: the card's "locked" line says why, and its [Unlock keychain] opens the
 // dialog (event: ssh-auth kind keychain) with its own words (title, the warning, the scope, the Mac's password field —
 // a text field masked by -webkit-text-security, autocomplete off: S2) and the box "I trust this host's account"
 // ([Unlock] off until it is checked). Esc puts it aside (the card's button opens it again); a wrong password keeps it
@@ -17,6 +18,7 @@ import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freshSession, postFromPage, setValueAt, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { poll } from "../helpers/poll.ts";
 import { fake, KC_HOSTNAME } from "./ssh.ts";
 
 const PASSWORD = "e2e-mac pw \"q\" $x-0123456789";
@@ -30,6 +32,17 @@ const kcLine = (id: string) => `(${card(id)} && ${card(id)}.querySelector(".ssh-
 const askOpen = `(!document.getElementById("ssh-ask").hidden && !!document.querySelector('#ssh-ask .cf-panel[data-kind="keychain"]'))`;
 const askShut = `document.getElementById("ssh-ask").hidden`;
 const field = q('#ssh-ask input[data-ui-key="ssh-ask"]');
+/**
+ * (Stage 10.6z) What a failed wait for the card names: the host as GET /api/ssh says it (state, reason, platform, osPin,
+ * keychain), the card's text in the page, and the fragment server's last ssh lines.
+ */
+async function hostReport(ctx: E2ECtx, id: string): Promise<string> {
+  const v = await fetch(`${ctx.fragSrv.base}/api/ssh`).then((r) => r.json()).then((b: any) => (b.hosts ?? []).find((h: any) => h.id === id), (e) => String(e));
+  const pick = v && typeof v === "object" ? { state: v.state, reason: v.reason, platform: v.platform?.os, osPin: v.osPin, keychain: v.keychain } : v;
+  const shown = await ctx.page.eval<string>(`(${card(id)} || { textContent: "(no card)" }).textContent`).catch((e) => String(e));
+  const lines = ctx.fragSrv.log().split("\n").filter((l) => /\bssh\b|keychain/i.test(l)).slice(-30).join("\n");
+  return `the host: ${JSON.stringify(pick)}\nthe card: ${shown}\nthe fragment server's ssh lines:\n${lines}`;
+}
 /** A POST from the test process (rule 9: with an Origin). */
 async function post(ctx: E2ECtx, path: string, body: unknown): Promise<{ status: number; body: any }> {
   const r = await fetch(`${ctx.fragSrv.base}${path}`, { method: "POST", headers: { origin: ctx.fragSrv.base, "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -60,12 +73,24 @@ export default [
       const add = await post(ctx, "/api/ssh/hosts", { dest: KC_HOSTNAME, expect: sum.body.hash });
       expect(add.status).toBe(201);
       const id = (made.hostId = add.body.id as string);
+      // (Stage 10.6z) the add's own first connection (src/features/ssh.ts: in the background, a person's) ends latched
+      // host_key_unknown, as in the page's flow (its key check opens on that latch). Trusted before that end, its master
+      // (spawned before the trust) still says unknown after it, and [test] joins that start: latched, no keychain line
+      // (the merge line's 40 s wait under load, 10.6y1)
+      await poll("the add's connection latched host_key_unknown", async () => {
+        const h = ((await (await fetch(`${ctx.fragSrv.base}/api/ssh`)).json()) as any).hosts?.find((x: any) => x.id === id);
+        return h?.state === "latched" && h.reason === "host_key_unknown" ? true : null;
+      }, { ms: 20_000 });
       const scan = await post(ctx, `/api/ssh/hosts/${id}/scan`, {});
       expect((await post(ctx, `/api/ssh/hosts/${id}/trust`, { keys: scan.body.keys.map((k: any) => k.sha256) })).status).toBe(200);
-      void post(ctx, `/api/ssh/hosts/${id}/test`, {}).catch(() => {});
+      // (Stage 10.6z) its answer awaited: [test] answers once the host is ready (the probe, the keychain's included,
+      // done) or failed with its reason — a connection that failed says so here, not as a card that never came
+      const test = await post(ctx, `/api/ssh/hosts/${id}/test`, {});
+      expect({ status: test.status, state: test.body?.status?.state, reason: test.body?.status?.reason ?? null }).toEqual({ status: 200, state: "ready", reason: null });
       // (under a loaded machine the probe's security call can outlast its 10 s: the card says "not known" then;
       // [Check again] reads it once more)
-      await page.until(`!!${kcLine(id)} && ["locked", "unknown"].includes(${kcLine(id)}.dataset.kc)`, "the card's keychain line", 40_000);
+      await page.until(`!!${kcLine(id)} && ["locked", "unknown"].includes(${kcLine(id)}.dataset.kc)`, "the card's keychain line", 40_000)
+        .catch(async (e) => { throw new Error(`${(e as Error).message}\n${await hostReport(ctx, id)}`); });
       if (await page.eval<boolean>(`${kcLine(id)}.dataset.kc === "unknown"`)) {
         page.events.push(`${new Date().toISOString()} ssh-keychain: the probe said not known; checked again from the card`);
         await page.eval(`${q(`[data-ui-key="checkKeychain:${id}"]`)}.click()`);
