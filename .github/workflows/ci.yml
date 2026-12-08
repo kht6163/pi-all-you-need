@@ -111,8 +111,19 @@ jobs:
       # stop, "killed 1 dangling process"; M4b's suite runs 47976412833 and 47978805572: host-launch's and mcp-install's
       # 5 s, web-types' 60 s). Apart, each half is what passed there on its own (the suite without them, Stage 10.6o;
       # the e2e alone, Stage 10.6n).
+      # (Stage 10.6ap) the 1-, 5- and 15-minute load every 15 s while the tests run, printed after them (what a test's
+      # time against its budget is measured with). 3 jobs on macOS too: with 2 (run 48047932794, a 3-core VM) the files
+      # without the e2e took 700 s (485-600 with 3) at a load of 4-10, and their tests were not quicker (their times'
+      # sum 1825 s, 1170-1560 with 3; 176 over 2.5 s, 91-136 with 3): what ran out of 5 s there was each test's own
+      # work (a second web build, a dozen git runs through macOS' xcrun shim), not three files at once.
       - name: bun run test
-        run: bun run test
+        run: |
+          ( while :; do echo "$(date +%H:%M:%S) $(uptime | sed 's/.*load average[s]*: //')"; sleep 15; done ) > "$RUNNER_TEMP/load.txt" 2>&1 &
+          sampler=$!
+          code=0; bun run test || code=$?
+          kill "$sampler" 2>/dev/null || true
+          echo "the load while the tests ran (1, 5, 15 minutes):"; cat "$RUNNER_TEMP/load.txt"
+          exit "$code"
         env:
           PIAYN_TEST_JOBS: "3"
           PIAYN_TEST_E2E_APART: ${{ runner.os == 'macOS' && '1' || '' }}
