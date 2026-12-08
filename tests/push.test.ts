@@ -30,7 +30,7 @@ import { ProjectRunners } from "../src/project-runner.ts";
 import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUSH_ENTRY_KIND, pushNoteText } from "../src/push.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
-import { gitHttpRemote, gitIn, HTTP_BACKEND } from "./helpers/git-remote.ts";
+import { addRemote, branchOf, copyRepo, gitHttpRemote, gitIn, headOf, HTTP_BACKEND, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-push-");
@@ -76,7 +76,9 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   await buildFsHelper(helperJs, true);
   const hostHome = join(tmp, "host-home"); // (Stage 7.1l) the commands' HOME: not the real one
   mkdirSync(hostHome, { recursive: true, mode: 0o700 });
-  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => hostToolEnv(h, {}) });
+  // (Stage 10.6ax) the project's commands with git's own program first in PATH: on macOS HOST_PATH's git is
+  // /usr/bin/git, the xcrun shim (70-180 ms a run on CI) unless Homebrew's git comes first; the same git otherwise
+  const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs, hostHome, hostEnv: (h) => { const e = hostToolEnv(h, {}); return { ...e, PATH: withGitPath(e.PATH) }; } });
   afterAll(() => runners.stop());
   const bin = join(tmp, "bin");
   mkdirSync(bin, { recursive: true });
@@ -103,21 +105,41 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
   });
   afterAll(() => push.stop());
   let n = 0;
+  // (Stage 10.6ax) A seeded scenario's two repositories are copies of one pair made once for the file: the project on
+  // feat with main's one commit (README), the remote's bare repository with that main. It was seven git runs a scenario
+  // (init, add, commit, push, remote add, checkout; the remote's init) — on macOS CI the test's git was the xcrun shim,
+  // one run 70-180 ms. The scenarios share that first commit (its id too): each has its own remote repository, project
+  // folder, mirror and session, and nothing compares ids across them.
+  let made: { work: string; bare: string } | undefined;
+  const template = () => made ??= (() => {
+    const work = join(tmp, "template", "work"), bare = join(tmp, "template", "bare.git");
+    mkdirSync(work, { recursive: true });
+    gitIn(work, ["init", "-q", "-b", "main"]);
+    writeFileSync(join(work, "README"), "base\n");
+    gitIn(work, ["add", "README"]);
+    gitIn(work, [...NO_AUTO_GC, "commit", "-qm", "base"]);
+    gitIn(tmp, ["init", "--bare", "--quiet", "-b", "main", bare]);
+    // (fetched into the bare one rather than pushed: a push's receive-pack would run its own automatic gc there)
+    gitIn(bare, [...NO_AUTO_GC, "fetch", "-q", work, "main:main"]);
+    gitIn(work, ["checkout", "-qb", "feat"]);
+    return { work, bare };
+  })();
   /** A scenario: remote acme/<name> with a main commit, its project (a clone, origin named as GitHub), a session. */
   const scenario = (name: string, o: { seed?: boolean } = {}): Sc => {
     const repo = `acme/${name}`;
-    remote.repo(repo);
     const dir = join(tmp, "projects", name);
-    mkdirSync(dir, { recursive: true });
-    gitIn(dir, ["init", "-q", "-b", "main"]);
     if (o.seed !== false) {
-      writeFileSync(join(dir, "README"), `${name}\n`);
-      gitIn(dir, ["add", "README"]);
-      gitIn(dir, ["commit", "-qm", "base"]);
-      gitIn(dir, ["push", "-q", remote.path(repo), "main"]);
+      const t = template();
+      copyRepo(t.bare, remote.path(repo));
+      copyRepo(t.work, dir);
+      addRemote(dir, "origin", `https://github.com/${repo}.git`);
+    } else {
+      remote.repo(repo);
+      mkdirSync(dir, { recursive: true });
+      gitIn(dir, ["init", "-q", "-b", "main"]);
+      gitIn(dir, ["remote", "add", "origin", `https://github.com/${repo}.git`]);
+      gitIn(dir, ["checkout", "-qb", "feat"]);
     }
-    gitIn(dir, ["remote", "add", "origin", `https://github.com/${repo}.git`]);
-    gitIn(dir, ["checkout", "-qb", "feat"]);
     const sc: Sc = { name, repo, sid: String(100 + ++n), pid: `p${String(n).padStart(10, "0")}`, dir, sub: false, busy: false, entries: [] };
     scs.set(name, sc);
     return sc;
@@ -127,9 +149,9 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     writeFileSync(join(sc.dir, file), content);
     gitIn(sc.dir, ["add", "--", file]);
     gitIn(sc.dir, ["commit", "-qm", msg]);
-    return gitIn(sc.dir, ["rev-parse", "HEAD"]).trim();
+    return headOf(sc.dir); // (Stage 10.6ax: the branch's ref file; git rev-parse HEAD when it is not one)
   };
-  const remoteHead = (sc: Sc, b: string) => { try { return gitIn(remote.path(sc.repo), ["rev-parse", "--verify", "--quiet", `refs/heads/${b}`]).trim(); } catch { return ""; } };
+  const remoteHead = (sc: Sc, b: string) => branchOf(remote.path(sc.repo), b); // (Stage 10.6ax: its ref file, else git)
   const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e instanceof PushError ? e.code : `other: ${e?.message ?? e}`; } };
   /** A preview through the target check (first target: typed). */
   const ready = async (sc: Sc, o: { remote?: "origin" | "upstream" } = {}) => {
@@ -575,9 +597,11 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     const until2 = Date.now() + 5000;
     while (!readdirSync(join(runDir, "pgids")).some((x) => x.startsWith("push-")) && Date.now() < until2) await Bun.sleep(10);
     const second = await code(push.request(sc.sid, { action: "preview" }));
+    // (Stage 10.6ax) GitHub slow only while the newer preview runs: the push's later requests are not held 400 ms each
+    // (about six of them: 2.6 s of the test, Linux)
+    remote.delayMs = 0;
     expect(["ok", "push_running"]).toContain(second);
     expect(await code(inflight)).toBe("ok");
-    remote.delayMs = 0;
     expect(remoteHead(sc, "feat")).toBe(pv3.sha);
     expect(JSON.parse(readFileSync(join(data, "push.json"), "utf8")).projects[sc.pid].branches.map((b: any) => b.name)).toEqual(["feat"]);
     commit(sc, "b", "b\n"); // (something new for the budget's previews)

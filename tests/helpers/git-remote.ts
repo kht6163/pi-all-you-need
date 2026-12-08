@@ -6,12 +6,70 @@
 // answers): anything else is a 401 asking for Basic, so the credential helper is the only way in. What each request
 // carried is kept (`requests`): its method, path and Authorization header.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 /** git's helpers folder (`git --exec-path`) and its smart-HTTP CGI program there (undefined: none on this machine). */
 export const GIT_EXEC_PATH = (() => { try { return spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(); } catch { return ""; } })();
 export const HTTP_BACKEND = GIT_EXEC_PATH && existsSync(join(GIT_EXEC_PATH, "git-http-backend")) ? join(GIT_EXEC_PATH, "git-http-backend") : undefined;
+/**
+ * (Stage 10.6ax) The PATH of a test's own git: git's exec path first, then /usr/bin:/bin. On macOS /usr/bin/git is the
+ * Command Line Tools' xcrun shim (it finds git again on each run: 70-180 ms a git on CI, Stage 10.6ap); git's own
+ * program in its exec path is the same git without it. (git puts that folder first in its children's PATH anyway: hooks
+ * and filters see no difference.) On Linux the exec path's git is /usr/bin/git's twin.
+ */
+export const GIT_PATH = GIT_EXEC_PATH && isAbsolute(GIT_EXEC_PATH) && existsSync(join(GIT_EXEC_PATH, "git")) ? `${GIT_EXEC_PATH}:/usr/bin:/bin` : "/usr/bin:/bin";
+/** The git gitIn runs: GIT_PATH's first (the exec path's program, else PATH's). */
+export const GIT_BIN = GIT_PATH === "/usr/bin:/bin" ? "git" : join(GIT_EXEC_PATH, "git");
+/**
+ * (Stage 10.6ax) A template repository's own git takes these first: no automatic maintenance after its commit or fetch
+ * (git 2.4x on macOS runs `git maintenance run --auto` detached: its objects/maintenance.lock came and went while the
+ * template was copied, ENOENT, CI run 48073363314). Only on the command line: the template's config, and its copies',
+ * stay git init's.
+ */
+export const NO_AUTO_GC = ["-c", "gc.auto=0", "-c", "maintenance.auto=false"] as const;
+/** `path` with git's exec path first (a test's hostGitFor gets it as its PATH; tests/helpers/git.ts is the process's). */
+export const withGitPath = (path = process.env.PATH ?? "/usr/bin:/bin") => (GIT_PATH === "/usr/bin:/bin" ? path : `${GIT_EXEC_PATH}:${path}`);
+
+/**
+ * (Stage 10.6ax) A copy of a test's template repository (a work tree or a bare one, made once in the file with its own
+ * git): no git runs — the files are copied (their times are new: git's next look rehashes what it lists, as after any
+ * checkout). For the many repositories a file makes with the same first commit.
+ */
+export function copyRepo(template: string, to: string): string {
+  cpSync(template, to, { recursive: true, force: true, errorOnExist: false, verbatimSymlinks: true });
+  return to;
+}
+
+/**
+ * (Stage 10.6ax) A bare repository's branch `b`: its loose ref (receive-pack and a push write one), else `git rev-parse
+ * --verify --quiet refs/heads/<b>` ("" when there is no such branch).
+ */
+export function branchOf(gitDir: string, b: string): string {
+  try { const id = readFileSync(join(gitDir, "refs", "heads", b), "utf8").trim(); if (/^[0-9a-f]{40}$/.test(id)) return id; } catch {}
+  try { return gitIn(gitDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${b}`]).trim(); } catch { return ""; }
+}
+
+/** (Stage 10.6ax) `git remote add <name> <url>`'s lines, written into the repository's config (no git run). */
+export function addRemote(dir: string, name: string, url: string): void {
+  appendFileSync(join(dir, ".git", "config"), `[remote "${name}"]\n\turl = ${url}\n\tfetch = +refs/heads/*:refs/remotes/${name}/*\n`);
+}
+
+/**
+ * (Stage 10.6ax) The commit id HEAD's branch names, read from its loose ref (a commit just made writes it) — `git
+ * rev-parse HEAD` without a git run; any other shape (a detached HEAD, a packed ref, a worktree's .git file) asks git.
+ */
+export function headOf(dir: string, ask: (dir: string) => string = (d) => gitIn(d, ["rev-parse", "HEAD"]).trim()): string {
+  try {
+    const head = readFileSync(join(dir, ".git", "HEAD"), "utf8");
+    const m = /^ref: (refs\/heads\/[^\s]+)\n$/.exec(head);
+    if (m) {
+      const id = readFileSync(join(dir, ".git", m[1]!), "utf8").trim();
+      if (/^[0-9a-f]{40}$/.test(id)) return id;
+    }
+  } catch {}
+  return ask(dir);
+}
 
 /** The password fake-gh answers by default. */
 export const FAKE_GH_TOKEN = "piayn-fake-token";
@@ -32,7 +90,7 @@ export type GitHttpRemote = {
 };
 
 const run = (args: string[], cwd?: string) => {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", env: { PATH: "/usr/bin:/bin", HOME: cwd ?? "/nonexistent", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
+  const r = spawnSync(GIT_BIN, args, { cwd, encoding: "utf8", env: { PATH: GIT_PATH, HOME: cwd ?? "/nonexistent", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" } });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   return r.stdout;
 };
@@ -60,7 +118,7 @@ export function gitHttpRemote(root: string, token = FAKE_GH_TOKEN, at = 0): GitH
       const p = Bun.spawn([HTTP_BACKEND!], {
         cwd: root,
         env: {
-          PATH: "/usr/bin:/bin", HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+          PATH: GIT_PATH, HOME: root, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_PROJECT_ROOT: root, GIT_HTTP_EXPORT_ALL: "1", PATH_INFO: decodeURIComponent(url.pathname), QUERY_STRING: url.search.slice(1),
           REQUEST_METHOD: req.method, CONTENT_TYPE: req.headers.get("content-type") ?? "", CONTENT_LENGTH: String(body.byteLength),
           ...(req.headers.get("content-encoding") ? { HTTP_CONTENT_ENCODING: req.headers.get("content-encoding")! } : {}),
@@ -102,9 +160,9 @@ export function gitHttpRemote(root: string, token = FAKE_GH_TOKEN, at = 0): GitH
 
 /** A plain git in a work tree (tests' own setup: the system git, no global or system config, fixed identity). */
 export function gitIn(cwd: string, args: string[], env: Record<string, string> = {}): string {
-  const r = spawnSync("git", args, {
+  const r = spawnSync(GIT_BIN, args, {
     cwd, encoding: "utf8",
-    env: { PATH: "/usr/bin:/bin", HOME: cwd, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "A U Thor", GIT_AUTHOR_EMAIL: "author@example.com",
+    env: { PATH: GIT_PATH, HOME: cwd, GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_AUTHOR_NAME: "A U Thor", GIT_AUTHOR_EMAIL: "author@example.com",
       GIT_COMMITTER_NAME: "C O Mitter", GIT_COMMITTER_EMAIL: "committer@example.com", GIT_AUTHOR_DATE: "1700000000 +0000", GIT_COMMITTER_DATE: "1700000000 +0000", ...env },
   });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} (in ${cwd}): ${r.stderr}`);
