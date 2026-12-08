@@ -10,6 +10,8 @@
 // (Stage 8.1b, D414) Before the steps, the web build once (src/web-build.ts webBundle, its compressed forms too) into
 // TEST_WEB_CACHE, named to every test server by PIAYN_WEB_CACHE (tests/helpers/server.ts serverEnv): no test server
 // builds or compresses the bundle itself.
+// (Stage 10.6o) PIAYN_TEST_IGNORE, a glob, leaves those files out of the first step too (CI's macOS job: the browser e2e,
+// tests/e2e*.test.ts, until they pass there; .github/workflows/ci.yml).
 // The bun is the one that runs this script: `bun run` runs it with its own binary (${npm_execpath:-bun}), not the first
 // one on PATH.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -28,9 +30,10 @@ export type Step = { argv: string[]; env: Record<string, string | undefined> };
 /** The two steps of a run: the bun to run, the caller's environment, the run's TMPDIR and the reports' folder. */
 export function steps(bun: string, env: Record<string, string | undefined>, tmp: string, reports = REPORTS): Step[] {
   const jobs = env.PIAYN_TEST_JOBS || "8";
+  const ignore = env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : [];
   return [
     {
-      argv: [bun, "test", `--parallel=${jobs}`, "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts",
+      argv: [bun, "test", `--parallel=${jobs}`, "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", ...ignore,
         "--reporter=junit", `--reporter-outfile=${join(reports, "last.xml")}`],
       env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, PIAYN_TEST_PORT: "", TMPDIR: tmp },
     },

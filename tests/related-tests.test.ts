@@ -135,6 +135,9 @@ describe("scripts/test-run.ts (bun run test)", () => {
     expect(steps("bun", { PIAYN_WEB_CACHE: "/w" }, "/t", "/r").map((x) => x.env.PIAYN_WEB_CACHE)).toEqual(["/w", "/w"]);
     expect(steps("bun", { PIAYN_TEST_JOBS: "3" }, "/t", "/r")[0]!.argv[2]).toBe("--parallel=3");
     expect(steps("bun", { PIAYN_TEST_JOBS: "" }, "/t", "/r")[0]!.argv[2]).toBe("--parallel=8");
+    // (Stage 10.6o) PIAYN_TEST_IGNORE: one more glob left out of the first step (CI's macOS job: the browser e2e)
+    expect(steps("bun", { PIAYN_TEST_IGNORE: "**/e2e*.test.ts" }, "/t", "/r").map((x) => x.argv.filter((a) => a.startsWith("--path-ignore"))))
+      .toEqual([["--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/e2e*.test.ts"], []]);
     // (the serial files exist: the second step runs some)
     expect(require("node:fs").readdirSync(join(ROOT, "tests")).some((f: string) => f.endsWith(".serial.test.ts"))).toBe(true);
     const t = JSON.parse(readFileSync(join(ROOT, "tests", "timings.json"), "utf8"));

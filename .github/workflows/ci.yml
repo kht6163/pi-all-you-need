@@ -1,7 +1,11 @@
-# CI (Stage 10.5ab). Why: wave 10.5's macOS regression (a macOS ps line the Linux-only merge lane could not see turned off
-# every reap on a Mac) was found only by a smoke run by hand on a Mac. So each push and pull request runs, on macOS and on
-# Linux, the tests that touch the platform layer and the server smoke (scripts/mac-smoke.sh); on Linux the whole suite
-# too (with the browser e2e), which must pass as the merge lane's does (Stage 10.6b).
+# CI (Stage 10.5ab; the whole suite on both systems since Stage 10.6o). Why: wave 10.5's macOS regression (a macOS ps
+# line the Linux-only merge lane could not see turned off every reap on a Mac) was found only by a smoke run by hand on
+# a Mac. So each push and pull request runs, on Linux and on macOS, the whole suite (`bun run test`, which must pass as
+# the merge lane's does) and then the server smoke (scripts/mac-smoke.sh). User decision 2026-12-08: the whole suite on
+# macOS too, a job that fails the run (design .wt/notes/10.6/design-mac-tests.md §5). Tests written on Linux keep to
+# what macOS has through tests/test-platform-lint.test.ts (L1-L3); what only Linux has skips elsewhere in one shape,
+# saying so (L2), so there is no separate list of platform test files to run (the former `platform` matrix job: the
+# same files twice and a list that went stale).
 # Public repository: read-only token, no secrets, `pull_request` (never `_target`: a fork's code never runs with this
 # repository's rights), third-party actions pinned to a commit, the checkout keeps no credentials.
 name: CI
@@ -24,44 +28,30 @@ env:
   BUN_VERSION: "1.4.3"
 
 jobs:
-  platform:
-    name: platform (${{ matrix.os }})
+  suite:
+    name: suite (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          # The platform tests (bun test files). Each fakes what it needs (tests/helpers/server.ts serverEnv: NO_SSH,
-          # NO_GH, NO_MCP, NO_PUSH, NO_SYSTEMCTL, NO_LAUNCHCTL; a private sshd only where the machine has one): nothing
-          # reaches GitHub, an ssh host, a registry or the account's own services.
-          # On both:
-          #   the layer: platform-proc (ps tables from tests/fixtures/ps/{linux,darwin}-*.txt and this machine's own ps),
-          #     platform-path-env, platform-lint (what the server may not use); reap-identity (pidfile and start time)
-          #   what ps feeds: supervise, service-stop
-          #   the server lock (bun:sqlite) and its holder: unit-home (there is no tests/lock*.test.ts)
-          #   MCP on macOS: mcp-macos; the smoke's bash 3.2 lint: mac-smoke-lint
-          #   from `rg -l 'darwin|hostOs' tests`, those that pass on macOS: bounds-c2, deps, mcp-remote-docker, push-http,
-          #     ssh-remote-paths
-          # Linux only (each fails on macOS for the test's own Linux tools, not the code under test — wave 10.5 CI note;
-          # the smoke's steps 8-10, 13 and 19 cover the same on macOS):
-          #   lifeline, lifeline-marks: the test's commands run `setsid` and GNU `timeout` (macOS has neither)
-          #   host-runner, sync-ps, host-pdeath, changes: the tests read /proc (host-runner its pid namespace at load;
-          #     host-pdeath is the Linux parent-death wrapper)
-          #   service-launchd: the fake launchctl (tests/fixtures/fake-launchctl) runs setsid and flock
-          #   git-host: expects the host's git under /usr (the runner's is the Command Line Tools')
-          #   ssh-fixtures, ssh-helper, ssh-helper-mcp, ssh-helper-os, ssh-platform, mcp-ssh-http: tests/helpers/ssh.ts
-          #     refuses the fake ssh's config under macOS' TMPDIR (/private/var/folders/...: "not a test ssh config"),
-          #     and the private sshd tests (tests/helpers/sshd.ts) fail with the runner's sshd
-          #   lsp: one edit's diagnostics differ on the macOS runner (not looked into)
-          - os: macos-latest
-            linux_only: ""
+          # 4 cores: 3 jobs (each file has its servers, helpers and Chrome beside it; with 4 the load average was 9.9
+          # and a load-bound wait failed in 2 of 4 runs: design-tool's check, ssh-transport's budget, mcp's 390 px tab
+          # bar — Stage 10.6b)
           - os: ubuntu-latest
-            linux_only: >-
-              tests/lifeline.test.ts tests/lifeline-marks.test.ts tests/host-runner.test.ts tests/sync-ps.test.ts tests/host-pdeath.test.ts
-              tests/changes.test.ts tests/service-launchd.test.ts tests/git-host.test.ts tests/ssh-fixtures.test.ts
-              tests/ssh-helper.test.ts tests/ssh-helper-mcp.test.ts tests/ssh-helper-os.test.ts tests/ssh-platform.test.ts
-              tests/mcp-ssh-http.test.ts tests/lsp.test.ts
+            ignore: ""
+          # arm64, 3 cores, 7 GB: 3 jobs. Without the browser e2e (tests/e2e.test.ts, tests/e2e-1..3.test.ts): headless
+          # Chrome on the macOS runner still fails about 40 of their 254 steps (no resize event after a metrics
+          # override, the Mac's shortcut keys, no backdrop-filter, ...: .wt/notes/10.6/M4.md). They join this job when
+          # track M4b (Stage 10.6n) has seen them pass here twice in a row: then this `ignore` goes.
+          - os: macos-latest
+            ignore: "**/e2e*.test.ts"
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
+    # The tests pin what a runner differs in from a developer's machine (its XDG_CONFIG_HOME and dumb TERM:
+    # tests/helpers/env.ts cleanEnv; node, npm and git-lfs in its PATH; its git and Chrome; macOS' /private/tmp, path
+    # lengths, ps and sh); what the machine must have is given here (bun at /usr/local/bin, a Korean font on Linux).
+    # The test servers, helpers and fakes reach no GitHub, ssh host, registry or the account's own services
+    # (tests/helpers/server.ts serverEnv: NO_SSH, NO_GH, NO_MCP, NO_PUSH, NO_SYSTEMCTL, NO_LAUNCHCTL ...).
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -77,18 +67,24 @@ jobs:
           sudo mkdir -p /usr/local/bin
           sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
           /usr/local/bin/bun --version
+      # The app's pages are Korean by default and its fonts are the machine's (web/styles/tokens.css --font-sans: Pretendard,
+      # Noto Sans KR, Noto Sans CJK KR, then system-ui): the Linux runner has none for Hangul (DejaVu only), so its text
+      # was drawn with no glyphs — a 32 px wide "새 세션" in the touch-targets e2e. macOS has Apple SD Gothic Neo.
+      - name: a Korean font
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
+          fc-match "Noto Sans CJK KR"
       - run: bun install --frozen-lockfile
-      - name: platform tests
+      # bun run test (scripts/test-run.ts): every file in parallel (the browser e2e with the runner's Chrome: findChrome
+      # knows Linux's names and macOS' app), then the serial ones; each step's junit report in
+      # node_modules/.cache/piayn-test/. PIAYN_TEST_IGNORE: a glob of files left out (above).
+      - name: bun run test
+        run: bun run test
         env:
-          LINUX_ONLY: ${{ matrix.linux_only }}
-        run: >-
-          bun test --parallel=3
-          tests/platform-proc.test.ts tests/platform-path-env.test.ts tests/platform-lint.test.ts
-          tests/reap-identity.test.ts tests/supervise.test.ts tests/service-stop.test.ts
-          tests/unit-home.test.ts tests/mcp-macos.test.ts tests/mac-smoke-lint.test.ts
-          tests/bounds-c2.test.ts tests/deps.test.ts tests/mcp-remote-docker.test.ts tests/push-http.test.ts
-          tests/ssh-remote-paths.test.ts
-          $LINUX_ONLY
+          PIAYN_TEST_JOBS: "3"
+          PIAYN_TEST_IGNORE: ${{ matrix.ignore }}
       # The smoke: 20 steps, each with a server of its own under the work folder; on Linux 18 ok and 2 skip (7 and 19 are
       # macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners have one; without, it
       # skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the number of FAIL steps.
@@ -96,48 +92,14 @@ jobs:
       - name: smoke
         if: ${{ !cancelled() }}
         run: bash scripts/mac-smoke.sh --work "$RUNNER_TEMP/.mac-smoke" --keep --fixture
-      - name: smoke logs
+      - name: junit reports and smoke logs
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: smoke-logs-${{ matrix.os }}
+          name: suite-${{ matrix.os }}
           path: |
+            node_modules/.cache/piayn-test/last*.xml
             ${{ runner.temp }}/.mac-smoke/logs.tgz
             ${{ runner.temp }}/.mac-smoke/logs/steps.jsonl
           if-no-files-found: ignore
           retention-days: 14
-
-  suite:
-    name: whole suite (ubuntu-latest)
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    # (Stage 10.6b) It fails the run. What the runner differs in from a developer's machine is pinned by the tests
-    # themselves: its XDG_CONFIG_HOME and dumb TERM (tests/helpers/env.ts cleanEnv), node, npm and git-lfs in its PATH,
-    # its newer git and Chrome; what the machine must have, it is given here (bun, a Korean font).
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-      - name: bun at /usr/local/bin/bun
-        run: |
-          sudo install -m 755 "$(command -v bun)" /usr/local/bin/bun
-          /usr/local/bin/bun --version
-      # The app's pages are Korean by default and its fonts are the machine's (web/styles/tokens.css --font-sans: Pretendard,
-      # Noto Sans KR, Noto Sans CJK KR, then system-ui): the runner has none for Hangul (DejaVu only), so its text was
-      # drawn with no glyphs — a 32 px wide "새 세션" in the touch-targets e2e. A person's machine that reads Korean has one.
-      - name: a Korean font
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
-          fc-match "Noto Sans CJK KR"
-      - run: bun install --frozen-lockfile
-      # bun run test: every file (the browser e2e with the runner's Chrome, $CHROME_BIN), then the serial ones. 3 jobs on
-      # the runner's 4 cores: each file has its servers, helpers and Chrome beside it (load average 9.9 with 4 jobs, and a
-      # load-bound wait failed in 2 of 4 runs: design-tool's check, ssh-transport's budget, mcp's 390 px tab bar)
-      - name: bun run test
-        run: bun run test
-        env:
-          PIAYN_TEST_JOBS: "3"
