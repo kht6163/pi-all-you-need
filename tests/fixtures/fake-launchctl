@@ -48,8 +48,9 @@ start_job() {
   if [ -f "$S/start-exit" ]; then echo "not running" > "$J.state"; cat "$S/start-exit" > "$J.exit"; return; fi
   echo running > "$J.state"
   if [ -f "$S/server-lock" ]; then
-    # (setsid: not a group leader here, so no fork — its pid is the job's)
-    nohup setsid "$(cat "$S/bun" 2>/dev/null || echo /usr/local/bin/bun)" --no-env-file "$(dirname "$0")/hold-lock.ts" "$(cat "$S/server-lock")" >/dev/null 2>&1 &
+    # (a session of its own: perl's POSIX::setsid, then exec — macOS has no setsid(1); not a group leader here, so the
+    # setsid succeeds with no fork and its pid is the job's)
+    nohup perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec { $ARGV[0] } @ARGV or die "exec: $!"' "$(cat "$S/bun" 2>/dev/null || echo /usr/local/bin/bun)" --no-env-file "$(dirname "$0")/hold-lock.ts" "$(cat "$S/server-lock")" >/dev/null 2>&1 &
     echo $! > "$J.pid"
   else
     echo $(( 50000 + $(cat "$J.runs") )) > "$J.pid"

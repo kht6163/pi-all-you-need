@@ -379,8 +379,9 @@ describe("(c2) the supervisor as the launchd agent's main process", () => {
     for (const no of [{ ppid: 77 }, { env: {} }, { env: { XPC_SERVICE_NAME: "com.apple.Terminal" } }, { env: { XPC_SERVICE_NAME: "0" } }, { print: async () => PRINT(4243) }, { print: async () => undefined }, { print: async () => { throw new Error("x"); } }, { uid: -1 }]) {
       expect(await launchdService({ ...yes, ...no } as any)).toBeUndefined();
     }
-    // (on Linux: no /bin/launchctl, so its own print never says yes)
-    expect(await launchdService({ env: { XPC_SERVICE_NAME: "local.piayn" }, ppid: 1, uid: 501 })).toBeUndefined();
+    // (its own print, /bin/launchctl, only where there is none — Linux: it never says yes; a test never runs a Mac's real
+    // launchctl, Stage 10.6d)
+    if (!existsSync(LAUNCHCTL)) expect(await launchdService({ env: { XPC_SERVICE_NAME: "local.piayn" }, ppid: 1, uid: 501 })).toBeUndefined();
   });
 
   test("a server that crashed: what it left (a recorded group, a detached sleep, an MCP run's process; reapAll) is reaped before it starts again, and said so; not without the agent", async () => {
@@ -456,17 +457,30 @@ if (n === 1) {
     expect(LIFELINE_WAIT_MS).toBe(3000);
   });
 
-  test("a restart from the app: kickstart -k of its own job, by /bin/launchctl (a test: the program given), never PIAYN_LAUNCHCTL's", async () => {
+  // (Stage 10.6d) the program is always given: without it the kickstart is a Mac's real /bin/launchctl's
+  test("a restart from the app: kickstart -k of its own job, by the program given (/bin/launchctl unless a test's), never PIAYN_LAUNCHCTL's", async () => {
     const ld = fakeLaunchd(join(tmp, "kick"));
     made.push(ld);
+    const given = fakeLaunchd(join(tmp, "kick-given"));
+    made.push(given);
     const label = "local.piayn-test-k1";
     mkdirSync(join(tmp, "kick-agents"), { recursive: true });
     writeFileSync(join(tmp, "kick-agents", `${label}.plist`), plistText({ label, exec: BUN, repo: ROOT, serve: [], env: {}, log: join(tmp, "kick.log") }));
     ld.set(`jobs/${label}.path`, join(tmp, "kick-agents", `${label}.plist`));
     const probe = { ...yes, env: { XPC_SERVICE_NAME: label } };
-    const viaEnv = await launchdSupervision({ run: tmp, log: join(tmp, "kick.log"), env: { XPC_SERVICE_NAME: label, ...ld.env }, probe });
-    expect(await viaEnv!.restart()).toEqual({ ok: false, why: `launchctl is not at ${LAUNCHCTL}` });
-    expect(ld.verbs()).toEqual([]);
+    // PIAYN_LAUNCHCTL in the job's environment chooses nothing: a program that is not there says so, the one given runs
+    const absent = join(tmp, "kick-none", "launchctl");
+    const viaEnv = await launchdSupervision({ run: tmp, log: join(tmp, "kick.log"), env: { XPC_SERVICE_NAME: label, ...ld.env }, probe, program: absent });
+    expect(await viaEnv!.restart()).toEqual({ ok: false, why: `launchctl is not at ${absent}` });
+    // (no program: /bin/launchctl — looked at only where there is none, Linux)
+    if (!existsSync(LAUNCHCTL)) {
+      const plain = await launchdSupervision({ run: tmp, log: join(tmp, "kick.log"), env: { XPC_SERVICE_NAME: label, ...ld.env }, probe });
+      expect(await plain!.restart()).toEqual({ ok: false, why: `launchctl is not at ${LAUNCHCTL}` });
+    }
+    given.set(`jobs/${label}.path`, join(tmp, "kick-agents", `${label}.plist`));
+    const viaGiven = await launchdSupervision({ run: tmp, log: join(tmp, "kick.log"), env: { XPC_SERVICE_NAME: label, ...ld.env }, probe, program: given.env.PIAYN_LAUNCHCTL });
+    expect(await viaGiven!.restart()).toEqual({ ok: true });
+    expect([ld.verbs(), given.verbs()]).toEqual([[], [`kickstart -k gui/501/${label}`]]);
     const sup = await launchdSupervision({ run: tmp, log: join(tmp, "kick.log"), env: { XPC_SERVICE_NAME: label }, probe, program: ld.env.PIAYN_LAUNCHCTL });
     expect(await sup!.restart()).toEqual({ ok: true });
     expect(ld.verbs()).toEqual([`kickstart -k gui/501/${label}`]);

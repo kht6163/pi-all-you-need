@@ -17,6 +17,11 @@ import { spawnServe } from "./helpers/server.ts";
 
 cleanEnv();
 
+// Linux only: a systemd service's cgroup (/proc/self/cgroup, cgroup.procs, /proc/<pid>/stat for a zombie) — macOS's
+// service is a launchd agent without one (D350; its reap: tests/service-launchd.test.ts)
+const LINUX_ONLY = process.platform === "linux";
+if (!LINUX_ONLY) console.warn(`tests/service-cgroup.test.ts: the cgroup reap tests skipped on ${process.platform} (Linux only: systemd's cgroup and /proc)`);
+
 const BUN = process.execPath;
 const tmp = tmpHome("piayn-svcg-");
 const ID = "0123456789abcdef0123456789abcdef";
@@ -75,7 +80,7 @@ describe("serviceCgroup: only as the main process of a piayn service", () => {
     expect(serviceCgroup({ env: SYSTEMD(), pid: 4242, selfCgroup: `0::${USER_SVC}/app.slice/piayn.service\n`, parentComm: "systemd", root: join(tmp, "no-mount") })).toBeUndefined();
   });
 
-  test("this test process (started by bun test, in a tmux server's or a login session's scope): never, even with systemd's variables", () => {
+  test.skipIf(!LINUX_ONLY)("this test process (started by bun test, in a tmux server's or a login session's scope): never, even with systemd's variables", () => {
     const own = cgroupPath(readFileSync("/proc/self/cgroup", "utf8"));
     expect(own).toBeDefined(); // cgroup v2, as on the hosts piayn runs on
     expect(serviceCgroup({ env: SYSTEMD(process.pid) })).toBeUndefined();
@@ -85,7 +90,7 @@ describe("serviceCgroup: only as the main process of a piayn service", () => {
   });
 });
 
-describe("reapCgroup on a fake cgroup folder", () => {
+describe.skipIf(!LINUX_ONLY)("reapCgroup on a fake cgroup folder", () => {
   test("SIGTERM, then SIGKILL for one that ignores it, the cgroups below too; this process, its parent, a pid in another cgroup and one gone are left alone", async () => {
     const path = `${USER_SVC}/app.slice/piayn.service`;
     const term = Bun.spawn(["sleep", `61.${TAG}`]);
@@ -115,7 +120,7 @@ describe("reapCgroup on a fake cgroup folder", () => {
   }, 20_000);
 });
 
-describe("supervise() with the service's cgroup", () => {
+describe.skipIf(!LINUX_ONLY)("supervise() with the service's cgroup", () => {
   // run 1 starts a daemon of its own session (setsid: not the server's group, as `setsid nohup` from a tool), lists it in
   // the fake cgroup (the kernel would), says ready and exits 75; run 2 writes whether the daemon is still there, exits 0
   const child = join(tmp, "child.ts");
