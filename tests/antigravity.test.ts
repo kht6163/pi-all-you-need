@@ -244,8 +244,11 @@ describe("Antigravity over HTTP (the fake agy)", () => {
     const side = await until("the old run marked", () => sideOf(rid), (x: any) => x.lost?.told);
     expect(side.lost.as).toMatch(/^bg/);
     expect(sideOf(side.lost.as)).toMatchObject({ resumedFrom: rid, auto: 1, conversation: conv });
-    const st = await until("one message", () => state(), (x: any) => (x.items ?? []).some((i: any) => String(i.text ?? "").includes(`Antigravity run ${rid} was cut off by a server restart; it goes on as run ${side.lost.as}`)));
-    expect((st.items ?? []).filter((i: any) => String(i.text ?? "").includes(`Antigravity run ${rid} was cut off`)).length).toBe(1);
+    // (Stage 10.6q) the message once, counted when its turn is over: the stub model answers "stub reply: <the message>",
+    // an assistant item with the same words — a state read after that answer (a slow machine: macOS CI) counted 2
+    const told = (i: any) => String(i.text ?? "").includes(`Antigravity run ${rid} was cut off`);
+    const st = await until("one message", () => state(), (x: any) => !x.busy && (x.items ?? []).some((i: any) => i.type === "user" && String(i.text ?? "").includes(`Antigravity run ${rid} was cut off by a server restart; it goes on as run ${side.lost.as}`)));
+    expect((st.items ?? []).filter((i: any) => told(i) && i.type !== "assistant").map((i: any) => i.type)).toEqual(["user"]);
     expect(st.agyAsks).toBeUndefined();
     await call({ action: "stop", id: side.lost.as });
   }, 90_000);
