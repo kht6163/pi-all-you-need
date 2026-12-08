@@ -12,6 +12,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { AskpassRelay } from "../src/ssh/askpass.ts";
+import { mayName, parsed } from "./helpers/ast-cache.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -47,7 +48,9 @@ describe("the ssh askpass", () => {
  * in one of its slots (a template that only names it, a log line, is no launch).
  */
 function bunLaunches(name: string, text: string): { found: number[]; bad: number[] } {
-  const src = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true);
+  // (Stage 10.6bb) this bun is named only through `execPath` or `Bun.which`: a file without either is not parsed
+  if (!mayName(text, ["execPath", "Bun.which"])) return { found: [], bad: [] };
+  const src = parsed(name, text);
   const isExecPath = (n: ts.Node) => ts.isPropertyAccessExpression(n) && n.name.text === "execPath" && ts.isIdentifier(n.expression) && n.expression.text === "process";
   const isWhichBun = (n: ts.Node) => ts.isCallExpression(n) && n.expression.getText(src) === "Bun.which" && !!n.arguments[0] && ts.isStringLiteral(n.arguments[0]) && n.arguments[0].text === "bun";
   const isNoEnv = (n: ts.Node) => (ts.isIdentifier(n) && n.text === "NO_ENV_FILE") || (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "noEnvFileArgs");
@@ -97,13 +100,35 @@ test("the lint's own cases: what it takes for a launch of this bun, and what pas
   ]) expect([t, lint(t).bad]).toEqual([t, []]);
 });
 
-test("lint: every launch of this bun in src/ and bin/ loads no .env (NO_ENV_FILE or noEnvFileArgs with it)", () => {
+/** The lint over `root`'s src/ and bin/: the files with a launch, and each launch without the no-.env argument ("<file>:<line>"). */
+function lintTree(root: string): { found: string[]; bad: string[] } {
   const found: string[] = [], bad: string[] = [];
-  for (const dir of ["src", "bin"]) for (const f of new Bun.Glob("**/*.{ts,mjs,js}").scanSync({ cwd: join(ROOT, dir) })) {
-    const r = bunLaunches(f, readFileSync(join(ROOT, dir, f), "utf8"));
+  for (const dir of ["src", "bin"]) for (const f of new Bun.Glob("**/*.{ts,mjs,js}").scanSync({ cwd: join(root, dir) })) {
+    const r = bunLaunches(`${dir}/${f}`, readFileSync(join(root, dir, f), "utf8"));
     if (r.found.length) found.push(`${dir}/${f}`);
     for (const l of r.bad) bad.push(`${dir}/${f}:${l}`);
   }
+  return { found: found.sort(), bad: bad.sort() };
+}
+
+test("(Stage 10.6bb) over a tree the lint still finds what the cut before parsing must not skip: process.execPath, Bun.which, a \\u escape", () => {
+  const root = join(tmp, "tree");
+  mkdirSync(join(root, "src", "sub"), { recursive: true });
+  mkdirSync(join(root, "bin"), { recursive: true });
+  writeFileSync(join(root, "src", "a.ts"), 'Bun.spawn([process.execPath, "x.js"]);\n');
+  writeFileSync(join(root, "src", "sub", "b.mjs"), 'const b = Bun.which("bun");\nspawn([b, "x.js"]);\n');
+  writeFileSync(join(root, "src", "c.ts"), '// bun\nBun.spawn([process.exec\\u0050ath, "x.js"]);\n');
+  writeFileSync(join(root, "src", "ok.ts"), 'Bun.spawn([process.execPath, NO_ENV_FILE, "x.js"]);\n');
+  writeFileSync(join(root, "src", "none.ts"), 'Bun.spawn(["git", "status"]);\n');
+  writeFileSync(join(root, "bin", "p.ts"), "const bun = process.execPath;\nwrite(`exec '${bun}' x.js`);\n");
+  expect(lintTree(root)).toEqual({
+    found: ["bin/p.ts", "src/a.ts", "src/c.ts", "src/ok.ts", "src/sub/b.mjs"],
+    bad: ["bin/p.ts:2", "src/a.ts:1", "src/c.ts:2", "src/sub/b.mjs:2"],
+  });
+});
+
+test("lint: every launch of this bun in src/ and bin/ loads no .env (NO_ENV_FILE or noEnvFileArgs with it)", () => {
+  const { found, bad } = lintTree(ROOT);
   expect(bad).toEqual([]);
   // (the lint sees them: the supervisor's server, the file helpers, Archify, the askpass — design mode's check runs in a
   // piayn tab since Stage 10.5h; a new

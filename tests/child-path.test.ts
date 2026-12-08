@@ -33,6 +33,7 @@ import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import type { Project } from "../src/projects.ts";
+import { mayName, parsed } from "./helpers/ast-cache.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
@@ -311,12 +312,17 @@ describe("the server's own git and gh on this computer (Stage 7.1n)", () => {
   });
 });
 
-test("lint: piayn's own spawns in src/ and bin/ never name a program without a folder (an absolute path, or one found in PATH's absolute entries)", () => {
+// (Stage 10.6bb) The two lints below read src/ (and bin/) through tests/helpers/ast-cache.ts: one parse per file for
+// both, and none for a file whose text holds none of the names a lint looks for (the cut is sound: mayName).
+/** The spawns in `root`'s src/ and bin/ that name a program without a folder, as "<file>:<line>". */
+function bareSpawns(root: string): string[] {
   const SPAWNS = new Set(["spawn", "spawnSync", "execFile", "execFileSync"]);
   const bare = (n: ts.Node | undefined) => !!n && (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) && !n.text.startsWith("/");
   const found: string[] = [];
-  for (const dir of ["src", "bin"]) for (const f of new Bun.Glob("**/*.{ts,mjs,js}").scanSync({ cwd: join(ROOT, dir) })) {
-    const src = ts.createSourceFile(f, readFileSync(join(ROOT, dir, f), "utf8"), ts.ScriptTarget.Latest, true);
+  for (const dir of ["src", "bin"]) for (const f of new Bun.Glob("**/*.{ts,mjs,js}").scanSync({ cwd: join(root, dir) })) {
+    const text = readFileSync(join(root, dir, f), "utf8");
+    if (!mayName(text, ["spawn", "execFile"])) continue; // (spawnSync and execFileSync hold them)
+    const src = parsed(`${dir}/${f}`, text);
     const walk = (n: ts.Node) => {
       if (ts.isCallExpression(n)) {
         const callee = n.expression, name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
@@ -327,24 +333,51 @@ test("lint: piayn's own spawns in src/ and bin/ never name a program without a f
     };
     walk(src);
   }
-  expect(found).toEqual([]);
-});
+  return found.sort();
+}
 
-// A new place that marks a command the user's must be one (D351): a server's own command left unmarked is the safe side.
-test("lint: only the user's own commands keep the login PATH (userCommand: !cmd, a goal's check, a background task, the bash tool)", () => {
+/** The src/ files of `root` that mark a command userCommand (`marked`) and those that name userCommand at all (`named`). */
+function userCommandFiles(root: string): { marked: string[]; named: string[] } {
   // (the code's own: TypeScript's parser, so a comment that names it is not a use)
   const marked = new Set<string>(), named = new Set<string>();
-  for (const f of new Bun.Glob("**/*.ts").scanSync({ cwd: join(ROOT, "src") })) {
+  for (const f of new Bun.Glob("**/*.ts").scanSync({ cwd: join(root, "src") })) {
+    const text = readFileSync(join(root, "src", f), "utf8");
+    if (!mayName(text, ["userCommand"])) continue;
     const walk = (n: ts.Node) => {
       if (ts.isIdentifier(n) && n.text === "userCommand") named.add(`src/${f}`);
       if (ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "userCommand" && n.initializer.kind !== ts.SyntaxKind.FalseKeyword) marked.add(`src/${f}`);
       if (ts.isShorthandPropertyAssignment(n) && n.name.text === "userCommand") marked.add(`src/${f}`);
       ts.forEachChild(n, walk);
     };
-    walk(ts.createSourceFile(f, readFileSync(join(ROOT, "src", f), "utf8"), ts.ScriptTarget.Latest, true));
+    walk(parsed(`src/${f}`, text));
   }
+  return { marked: [...marked].sort(), named: [...named].sort() };
+}
+
+test("(Stage 10.6bb) over a tree the two lints still find what the cut before parsing must not skip (a \\u escape too)", () => {
+  const root = join(tmp, "lint-tree");
+  mkdirSync(join(root, "src", "sub"), { recursive: true });
+  mkdirSync(join(root, "bin"), { recursive: true });
+  writeFileSync(join(root, "src", "a.ts"), 'import { spawnSync } from "node:child_process";\nspawnSync("git", ["status"]);\n');
+  writeFileSync(join(root, "src", "sub", "b.ts"), 'cp.execFile(`ls`, []);\nBun.spawn(["/bin/sh", "-c", "x"]);\nchild.spawn(["git"]);\n');
+  writeFileSync(join(root, "src", "c.ts"), '// a comment\nsp\\u0061wn("git");\nrun({ cmd, userComm\\u0061nd: true });\n');
+  writeFileSync(join(root, "src", "d.ts"), "const o = { userCommand: false };\nrun({ userCommand });\n// userCommand: true\n");
+  writeFileSync(join(root, "src", "e.ts"), "type O = { userCommand?: boolean };\n");
+  writeFileSync(join(root, "src", "none.ts"), 'run("git");\n');
+  writeFileSync(join(root, "bin", "p.ts"), 'execFileSync("node", ["-v"]);\n');
+  expect(bareSpawns(root)).toEqual(["bin/p.ts:1", "src/a.ts:2", "src/c.ts:2", "src/sub/b.ts:1", "src/sub/b.ts:3"]);
+  expect(userCommandFiles(root)).toEqual({ marked: ["src/c.ts", "src/d.ts"], named: ["src/c.ts", "src/d.ts", "src/e.ts"] });
+});
+
+test("lint: piayn's own spawns in src/ and bin/ never name a program without a folder (an absolute path, or one found in PATH's absolute entries)", () => {
+  expect(bareSpawns(ROOT)).toEqual([]);
+});
+
+// A new place that marks a command the user's must be one (D351): a server's own command left unmarked is the safe side.
+test("lint: only the user's own commands keep the login PATH (userCommand: !cmd, a goal's check, a background task, the bash tool)", () => {
+  const { marked, named } = userCommandFiles(ROOT);
   // (src/worktrees.ts, Stage 10.3a, D485: the owner's fetch before a new worktree, a user command's git)
-  expect([...marked].sort()).toEqual(["src/features/background.ts", "src/features/shell.ts", "src/server.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
+  expect(marked).toEqual(["src/features/background.ts", "src/features/shell.ts", "src/server.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
   // and the plumbing alone besides them: the options' types and the run params (src/ssh/helper-client.ts runParams)
-  expect([...named].sort()).toEqual(["src/backend.ts", "src/features/background.ts", "src/features/shell.ts", "src/project-runner.ts", "src/server.ts", "src/ssh/helper-client.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
+  expect(named).toEqual(["src/backend.ts", "src/features/background.ts", "src/features/shell.ts", "src/project-runner.ts", "src/server.ts", "src/ssh/helper-client.ts", "src/ssh/remote.ts", "src/worktrees.ts"]);
 });

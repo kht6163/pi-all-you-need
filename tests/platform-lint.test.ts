@@ -10,7 +10,8 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
-import { codeOf } from "./helpers/code-of.ts";
+import { cached } from "./helpers/ast-cache.ts";
+import { CODE_OF_VERSION, codeOf, codeOfSource, codeSource } from "./helpers/code-of.ts";
 import { ROOT } from "./helpers/env.ts";
 
 /** Every code file under src/ and bin/ (relative to the root). */
@@ -64,8 +65,28 @@ const SYNC_OK: Record<string, string> = {
   "src/ssh/run.ts": "ownPgid: this process's group, asked once and kept",
 };
 
+/** A file's imports as written: the module and the names it takes as values (`import type` and type-only names left out). */
+function valueImportsOf(sf: ts.SourceFile): { from: string; names: string[] }[] {
+  const out: { from: string; names: string[] }[] = [];
+  for (const s of sf.statements) {
+    if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier)) continue;
+    const b = s.importClause?.namedBindings;
+    out.push({ from: s.moduleSpecifier.text, names: b && ts.isNamedImports(b) ? b.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text) : [] });
+  }
+  return out;
+}
+
+// (Stage 10.6bb) one parse per file for both (codeOf's), each file's result kept in tests/helpers/ast-cache.ts's cache
 const files = codeFiles();
-const code = new Map(files.map((f) => [f, codeOf(f, readFileSync(join(ROOT, f), "utf8"))]));
+const read = files.map((f) => {
+  const text = readFileSync(join(ROOT, f), "utf8");
+  return [f, cached("platform-lint", `${CODE_OF_VERSION}\n${valueImportsOf}`, f, text, () => {
+    const sf = codeSource(f, text);
+    return { code: codeOfSource(sf), imports: valueImportsOf(sf) };
+  })] as const;
+});
+const code = new Map(read.map(([f, r]) => [f, r.code]));
+const imports = new Map(read.map(([f, r]) => [f, r.imports]));
 
 describe("no Linux-only dependency in the server's code", () => {
   test("the comment stripper keeps the code and drops comments (strings, templates, regexes, JSX)", () => {
@@ -87,12 +108,9 @@ describe("no Linux-only dependency in the server's code", () => {
   test("a synchronous ps is imported only where no request waits on it", () => {
     const importers = new Map<string, string[]>();
     for (const f of files) {
-      const sf = ts.createSourceFile(f, readFileSync(join(ROOT, f), "utf8"), ts.ScriptTarget.Latest, false);
-      for (const s of sf.statements) {
-        if (!ts.isImportDeclaration(s) || !ts.isStringLiteral(s.moduleSpecifier) || !SYNC_FROM.test(s.moduleSpecifier.text)) continue;
-        const b = s.importClause?.namedBindings;
-        const names = b && ts.isNamedImports(b) ? b.elements.filter((e) => !e.isTypeOnly).map((e) => (e.propertyName ?? e.name).text) : [];
-        const sync = names.filter((n) => SYNC_PS.has(n));
+      for (const s of imports.get(f)!) {
+        if (!SYNC_FROM.test(s.from)) continue;
+        const sync = s.names.filter((n) => SYNC_PS.has(n));
         if (sync.length) importers.set(f, [...(importers.get(f) ?? []), ...sync]);
       }
     }
