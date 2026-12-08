@@ -182,12 +182,14 @@ export function cleanEnv(env: Record<string, unknown>): Record<string, string> {
 export function envDumpLine(rt: string, me: string, nonce: string, bun: string | undefined): string {
   return ["exec", `'${rt}'`, ...noEnvFileArgs(bun === undefined ? "node" : "bun", bun ?? "", "posix"), `'${me}'`, "env-dump", nonce].join(" ");
 }
+/** The env-dump line's two paths (single-quoted there, posix and fish alike): plain characters only (D525: "@" too). */
+export const envDumpPathsOk = (rt: string, me: string): boolean => SSH_RUNTIME_POSIX.test(rt) && /^\/[A-Za-z0-9/._+@-]{1,1024}$/.test(me);
 /** The posix login shell's environment: `$SHELL -lc 'exec <runtime> [<no .env>] <this bundle> env-dump <nonce>'`. */
 function loginEnv(nonce: string): Promise<Record<string, unknown> | undefined> {
   const shell = process.env.SHELL;
   const rt = process.execPath, me = process.argv[1] ?? "";
   // the shell parses this one string: only plain characters, single-quoted (posix and fish quote alike)
-  if (!shell || !isAbsolute(shell) || !SSH_RUNTIME_POSIX.test(rt) || !/^\/[A-Za-z0-9/._+-]{1,1024}$/.test(me)) return Promise.resolve(undefined);
+  if (!shell || !isAbsolute(shell) || !envDumpPathsOk(rt, me)) return Promise.resolve(undefined);
   return new Promise((resolve) => {
     let child;
     try { child = spawn(shell, ["-lc", envDumpLine(rt, me, nonce, (process.versions as any).bun)], { cwd: home(), stdio: ["ignore", "pipe", "ignore"], detached: true }); }

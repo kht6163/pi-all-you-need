@@ -63,8 +63,8 @@ describe("the contract (src/ssh/types.ts)", () => {
     for (const d of ["", "-oProxyCommand=x", "h%h", "a b", "a/b", "a'b", 'a"b', "a$b", "a`b", "a\\b", "a!b", "u@v@h", "a\nb", "x".repeat(256)]) expect([d, dest(d)]).toEqual([d, false]);
     for (const u of ["u", "kht6163", "first.last", "a_b-c"]) expect([u, T.SSH_USER.test(u)]).toEqual([u, true]);
     for (const u of ["", "-u", "DOMAIN\\u", "u@d", "a b", "x".repeat(65)]) expect([u, T.SSH_USER.test(u)]).toEqual([u, false]);
-    for (const r of ["/usr/local/bin/bun", "/home/u/.nvm/versions/node/v24.11.1/bin/node"]) expect([r, T.SSH_RUNTIME_POSIX.test(r)]).toEqual([r, true]);
-    for (const r of ["bun", "/a b/bun", "/a;b", "/a$b", "~/bun"]) expect([r, T.SSH_RUNTIME_POSIX.test(r)]).toEqual([r, false]);
+    for (const r of ["/usr/local/bin/bun", "/home/u/.nvm/versions/node/v24.11.1/bin/node", "/opt/homebrew/Cellar/node@24/24.22.3_2/bin/node"]) expect([r, T.SSH_RUNTIME_POSIX.test(r)]).toEqual([r, true]);
+    for (const r of ["bun", "/a b/bun", "/a;b", "/a$b", "/a$@", "/a@(b)", "~/bun", "/a~b", "/a%b"]) expect([r, T.SSH_RUNTIME_POSIX.test(r)]).toEqual([r, false]);
     for (const r of ["C:\\Program Files\\nodejs\\node.exe", "C:\\Program Files (x86)\\nodejs\\node.exe", "D:\\bun\\bun.exe"]) expect([r, T.SSH_RUNTIME_WIN32.test(r)]).toEqual([r, true]);
     for (const r of ["\\\\server\\share\\node.exe", "C:/node.exe", "C:\\a&b.exe", "C:\\a%PATH%.exe", "C:\\a\"b.exe", "C:\\a$b.exe", "C:\\a^b.exe"]) expect([r, T.SSH_RUNTIME_WIN32.test(r)]).toEqual([r, false]);
     expect(T.SSH_HOST_NAME_MAX).toBe(40);

@@ -51,8 +51,13 @@ export const SSH_DEST = /^[A-Za-z0-9_][A-Za-z0-9._@:+-]*$/;
 export const SSH_DEST_MAX = 255;
 /** An optional login name (`-l`): Windows' DOMAIN\user and user@domain go through a config's User. */
 export const SSH_USER = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
-/** A runtime the owner names (`runtime`): an absolute posix or Windows path of plain characters (§6.2). */
-export const SSH_RUNTIME_POSIX = /^\/[A-Za-z0-9/._+-]{1,255}$/;
+/**
+ * A runtime the owner names (`runtime`): an absolute posix or Windows path of plain characters (§6.2). The posix one
+ * goes unquoted into /bin/sh's for-list (probeCommand), inside double quotes (helperCommand) and single quotes (the
+ * env-dump line) for sh, bash, zsh, fish and tcsh: none of its characters is special in any of them. "@" (Stage 10.6j,
+ * D525: Homebrew's .../Cellar/node@24/24.22.3_2/bin/node) is special only after "$" or before "(", both refused.
+ */
+export const SSH_RUNTIME_POSIX = /^\/[A-Za-z0-9/._+@-]{1,255}$/;
 export const SSH_RUNTIME_WIN32 = /^[A-Za-z]:\\[A-Za-z0-9\\ ._()+-]{1,255}$/;
 
 // ---- the stored host (data/ssh/hosts.json, §4.1)

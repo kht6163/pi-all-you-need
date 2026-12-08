@@ -23,10 +23,9 @@
 //   what ownCommandEnv leaves of them (the ones this computer has).
 // Run: bun test tests/lsp-runtime-env.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NODE_OPTIONS_MAX, ownCommandEnv } from "../src/search-path.ts";
-import { SSH_RUNTIME_POSIX } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, runTools, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture } from "./helpers/lsp.ts";
@@ -45,12 +44,6 @@ const PYTHON = Bun.which("python3", { PATH: "/usr/local/bin:/usr/bin:/bin" });
 const PYVER = PYTHON ? Bun.spawnSync([PYTHON, "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], { timeout: 10_000 }).stdout.toString().trim() : "";
 const NODE = Bun.which("node") ?? undefined;
 const nodeOk = !!NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE);
-/**
- * (Stage 10.6e) A host's node helper reads its login environment through its own file (process.execPath, the real
- * path): one piayn cannot quote (SSH_RUNTIME_POSIX) gets none — Homebrew's is .../Cellar/node@24/24.22.3_2/bin/node.
- */
-const nodeHostOk = nodeOk && SSH_RUNTIME_POSIX.test(realpathSync(NODE!));
-if (nodeOk && !nodeHostOk) console.warn(`tests/lsp-runtime-env: the SSH host's node runtime skipped (this machine's node is ${realpathSync(NODE!)}: not a path piayn quotes, its helper gets no login environment)`);
 /** (Stage 7.4h) An absolute module the account's NODE_OPTIONS names (--import; --require too), outside any project: it notes who ran it in KEPT_LOG. */
 const KEPT_JS = join(tmp, "kept.cjs");
 const KEPT_LOG = join(tmp, "kept.log");
@@ -186,7 +179,7 @@ describe("an SSH host whose login environment has relative runtime entries", () 
     expect(String(done.output).trim()).toBe([LOGIN.NODE_OPTIONS, LOGIN.NODE_PATH, LOGIN.PYTHONPATH, LOGIN.PYTHONHOME].join("|"));
   }, 90_000);
 
-  test.skipIf(!nodeHostOk)("its runtime node (which reads NODE_OPTIONS): neither the server nor what it runs loads the project's files", async () => {
+  test.skipIf(!nodeOk)("its runtime node (which reads NODE_OPTIONS): neither the server nor what it runs loads the project's files", async () => {
     const root = project(join(account("192.0.2.95"), "proj"));
     const id = await addHost("nodebox", { runtime: NODE });
     expect((await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === id)?.platform?.runtime?.kind).toBe("node");

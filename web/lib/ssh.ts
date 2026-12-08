@@ -117,7 +117,7 @@ export const SSH_ERROR_CODES = Object.freeze([
 ]);
 const SSH_DEST = /^[A-Za-z0-9_][A-Za-z0-9._@:+-]*$/;
 const SSH_USER = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;
-const SSH_RUNTIME_POSIX = /^\/[A-Za-z0-9/._+-]{1,255}$/;
+const SSH_RUNTIME_POSIX = /^\/[A-Za-z0-9/._+@-]{1,255}$/;
 const SSH_RUNTIME_WIN32 = /^[A-Za-z]:\\[A-Za-z0-9\\ ._()+-]{1,255}$/;
 
 // ---- the add form
