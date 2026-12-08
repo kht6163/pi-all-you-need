@@ -37,7 +37,8 @@
  *   needs_install (one at a time server-wide, 409 mcp_installing; the gate again before every spawn), the route answers
  *   202 and the job's state shows as a pseudo-instance ("installing", then "install_failed") and in installView /
  *   installs(); a stop of the server or its project (the switch off, a revoke, its own switch off) cancels the job, and
- *   a watch checks the gate every second while a step runs (a refusal cancels it); check(id) (switch on) looks the
+ *   a watch checks the gate at every change of the store (a revoke, a disable, an edit, a change seen on disk: at once,
+ *   Stage 10.6av) and every second while a step runs (a refusal cancels it); check(id) (switch on) looks the
  *   newest version up in the registry; installStatus checks the pin; a finished job tells onConfigChange (the agent's
  *   tools follow the new state); an update's old folder goes once no instance runs it. reapLeftovers also removes
  *   leftover containers (install.ts reapContainers; a docker start waits for it). (Stage 7.7e, D407) A docker server of
@@ -410,7 +411,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   const changed = () => { for (const f of changeFns) { try { f(); } catch {} } };
   // ---- installs (Stage 3.7d, src/mcp/install.ts): one job at a time; a failure and a check are kept per server
   const tag = homeTagOf(o.paths.root);
-  type Job = { id: string; abort: AbortController; started: number; project: string | null; done?: Promise<void>; refused?: McpRefused };
+  type Job = { id: string; abort: AbortController; started: number; project: string | null; done?: Promise<void>; refused?: McpRefused; watch?: () => void };
   let job: Job | undefined;
   /**
    * Cancels the running install job when `which` matches it (a stop, a revoke, a removed project, a delete): the wait
@@ -509,6 +510,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // (Stage 3.7f) config changes reach the agent's MCP tools; once now too: the agent opened before the store came
       const told = () => { for (const f of configFns) { try { f(); } catch {} } };
       x.store.onChange(told);
+      // (Stage 10.6av) a running install's watch at every store change: a revoke, a disable or an edit cancels it at
+      // once, not at the 1 s timer's next tick (macOS CI once saw that unref'd interval not run for 4 s). After the
+      // change's own call (a microtask): the watch's store.check() may tell another change, never inside the first.
+      x.store.onChange(() => { const j = job; if (j?.watch) queueMicrotask(() => { if (job === j) j.watch?.(); }); });
       told();
     },
     registerTransport(kind, factory) {
@@ -747,6 +752,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         const c = self.statusOf(cur);
         if (c.config !== "needs_install" && c.config !== "ok") throw statusRefusal(c)!;
       };
+      j.watch = watch;
       const watcher = setInterval(watch, 1000);
       (watcher as any).unref?.();
       let installed = false;

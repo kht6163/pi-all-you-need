@@ -6,7 +6,7 @@
 // the host's PATH for runtimes) and one `piayn serve` for the routes. Stage 3.7m: a docker image no registry serves (a
 // local build) fails its install with mcp_install_failed {pull}; no image id is pinned. Run:
 //   bun test tests/mcp-install.test.ts
-import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
@@ -247,6 +247,12 @@ describe("pure parts", () => {
 describe("npm", () => {
   let t: Rig;
   beforeAll(() => { t = rig("npm"); });
+  // (Stage 10.6av) a test that fails with its install still running ends it here: the next test's install is not
+  // refused (409 mcp_installing) for another's job
+  afterEach(async () => {
+    for (const i of t.m.installs().filter((x) => x.state === "installing")) await t.m.stop(i.id);
+    await waitFor(() => !t.m.installs().some((x) => x.state === "installing"), 10_000, "no install left running");
+  });
 
   test("not without the approval; then the exact pkg@ver in its own folder (--ignore-scripts, the managed npmrc and cache, no server env or secret), install.json; the start runs [node, entry], and a second start installs nothing", async () => {
     const s = t.add(npm("alpha", "0.0.1", { env: [{ name: "API_TOKEN", secret: true, value: SECRET }] }, ["--marker", join(markers, "alpha.json")]), false);
@@ -386,7 +392,7 @@ describe("npm", () => {
     expect(t.m.status().some((i) => i.id === b.id)).toBe(false);
   });
 
-  test("a stop (switch off, revoke, disable) cancels a running install at once (no failure, no folder, no record); a revoke alone stops it within the watch's second", async () => {
+  test("a stop (switch off, revoke, disable) cancels a running install at once (no failure, no folder, no record); a revoke alone stops it at once (the store's change runs the watch)", async () => {
     writeFileSync(join(t.cacheDir, "fake-npm.slow"), "8000");
     try {
       const s = t.add(npm("theta"));
@@ -401,11 +407,17 @@ describe("npm", () => {
       expect([t.m.installView(t.store.get(s.id)!).state, t.m.status().some((i) => i.id === s.id), t.dirs(s.id), readInstall(t.mp, s.id)]).toEqual(["needed", false, [], undefined]);
       expect(t.m.logTail(s.id).install).toContain("the install was cancelled");
       await npmGone();
-      // a revoke without a stop: the watch sees the gate refuse while npm runs and cancels it (its reason kept)
-      await t.m.install(s.id);
+      // a revoke without a stop: the watch sees the gate refuse while npm runs and cancels it (its reason kept).
+      // (Stage 10.6av) The store's change runs the watch at once: its 1 s timer here never fires (macOS CI once saw
+      // that unref'd interval not run for 4 s; the install went on and the next test's install was 409 mcp_installing).
+      const realInterval = globalThis.setInterval;
+      const timers = spyOn(globalThis, "setInterval").mockImplementation((() => realInterval(() => {}, 1 << 30)) as any);
+      let made = 0;
+      try { await t.m.install(s.id); made = timers.mock.calls.length; } finally { timers.mockRestore(); }
+      expect(made).toBe(1); // the job's watch timer, and nothing else
       await waitFor(() => t.calls("npm").filter((c) => c.cwd.includes(s.id)).length === 2, 10_000, "npm started again");
       t.store.setApproval(s.id, null);
-      await waitFor(() => t.m.installView(t.store.get(s.id)!).state !== "installing", 4000, "the watch's cancel");
+      await waitFor(() => t.m.installView(t.store.get(s.id)!).state !== "installing", 4000, "the revoke's cancel");
       expect([t.m.installView(t.store.get(s.id)!).state, t.dirs(s.id), readInstall(t.mp, s.id)]).toEqual(["failed", [], undefined]);
       await npmGone();
     } finally { rmSync(join(t.cacheDir, "fake-npm.slow"), { force: true }); }
