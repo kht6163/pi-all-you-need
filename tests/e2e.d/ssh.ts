@@ -22,6 +22,7 @@ import { expect } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, layers, postFromPage, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { removedAtEnd } from "../helpers/env.ts";
 import { fakeSsh, sshEnv } from "../helpers/ssh.ts";
@@ -47,8 +48,16 @@ export const fake = fakeSsh(FAKE_ROOT, {
   uname: `Darwin@${KC_HOSTNAME}`,
   config: `Host ${ALIAS}\n  HostName ${HOSTNAME}\n  IdentityFile ${join(FAKE_ROOT, "no-such-key")}\n  UserKnownHostsFile ${join(FAKE_ROOT, "no-such-kh")}\n`,
 });
-/** The fragment server's ssh: the fake (the only way a test server gets one). */
-export const serverEnv = { ...sshEnv(fake) };
+/**
+ * The fragment server's ssh: the fake (the only way a test server gets one). (Stage 10.6aj) A failed host's first backoff
+ * of a minute (SSH_LIMITS' most; a stub server's PIAYN_SSH_BACKOFF_MS, D412): the host-down step's project row shows the
+ * failure only while the backoff runs (a failed host past its retryAt is available), and on macOS's runner under load
+ * the page's project list came back after the default 2 s. No other module's host fails.
+ */
+export const serverEnv = { ...sshEnv(fake), PIAYN_SSH_BACKOFF_MS: "60000" };
+
+/** A server's first SSH backoff when nothing sets it (src/ssh/types.ts SSH_LIMITS.backoffMs.first). */
+const DEFAULT_BACKOFF_MS = 2000;
 
 /** What the steps made (the last step removes it). */
 const made: { hostId?: string; pid?: string; sid?: string } = {};
@@ -204,26 +213,37 @@ export default [
       const { page } = ctx;
       const id = made.hostId;
       if (!id || !made.pid) throw new Error("no host or project (an earlier step failed)");
-      fake.fail("unreachable");
-      await openSshTab(ctx);
-      await page.until(`!!${q(`[data-ui-key="disconnect:${id}"]`)}`, "the card's Disconnect");
-      await page.eval(`${q(`[data-ui-key="disconnect:${id}"]`)}.click()`);
-      // (Stage 10.6n) the remote session open behind Settings asks for its host again on its own (its page's requests):
-      // on macOS's runner, under load, that dial came at once after Disconnect (the status "connecting" with Connect
-      // still drawn, Connect gone at the click, or idle never seen in 20 s). So: Disconnect taken (its button gone, the
-      // master down), then Connect clicked when it is there and enabled (on Linux it always was, idle); either dial ends
-      // unreachable below
-      await page.until(`!${q(`[data-ui-key="disconnect:${id}"]`)}`, "disconnected: the card's Disconnect gone");
-      await page.eval(`(() => { const b = ${q(`[data-ui-key="connect:${id}"]`)}; if (b && !b.disabled) b.click(); })()`);
+      // (Stage 10.6aj) the page's project list, asked again at the host's event, answered late as on macOS's runner under
+      // load: held until the failure is older than the server's default first backoff (2 s; the row never turned there —
+      // its answer came once the backoff had run out, and a failed host past its retryAt is available, src/ssh/remote.ts
+      // check, with no later event to ask again). The module's serverEnv gives this host a backoff that outlasts the step
+      const hold = await holdRequests(page, "*/api/projects*");
       const reason = await page.eval<string>(`PiaynLib.requestErrorText("ssh_unreachable", "", {})`);
       expect(reason.length > 0).toBe(true);
-      await page.until(`!!${card(id)} && ${card(id)}.dataset.tone === "warn" && (${statusText(id)} || "").includes(${JSON.stringify(reason)})`, "the card failed: unreachable", 20_000);
-      expect(await page.eval(`(${statusText(id)}).startsWith(${JSON.stringify(await tr(page, "ssh.st.failed"))})`)).toBe(true);
-      expect(await page.eval(`!!${q(`[data-ui-key="retry:${id}"]`)}`)).toBe(true);
+      let held = "";
+      try {
+        fake.fail("unreachable");
+        await openSshTab(ctx);
+        await page.until(`!!${q(`[data-ui-key="disconnect:${id}"]`)}`, "the card's Disconnect");
+        await page.eval(`${q(`[data-ui-key="disconnect:${id}"]`)}.click()`);
+        // (Stage 10.6n) the remote session open behind Settings asks for its host again on its own (its page's requests):
+        // on macOS's runner, under load, that dial came at once after Disconnect (the status "connecting" with Connect
+        // still drawn, Connect gone at the click, or idle never seen in 20 s). So: Disconnect taken (its button gone, the
+        // master down), then Connect clicked when it is there and enabled (on Linux it always was, idle); either dial ends
+        // unreachable below
+        await page.until(`!${q(`[data-ui-key="disconnect:${id}"]`)}`, "disconnected: the card's Disconnect gone");
+        await page.eval(`(() => { const b = ${q(`[data-ui-key="connect:${id}"]`)}; if (b && !b.disabled) b.click(); })()`);
+        await page.until(`!!${card(id)} && ${card(id)}.dataset.tone === "warn" && (${statusText(id)} || "").includes(${JSON.stringify(reason)})`, "the card failed: unreachable", 20_000);
+        expect(await page.eval(`(${statusText(id)}).startsWith(${JSON.stringify(await tr(page, "ssh.st.failed"))})`)).toBe(true);
+        expect(await page.eval(`!!${q(`[data-ui-key="retry:${id}"]`)}`)).toBe(true);
+        const h = (await hostsOf(ctx)).find((x) => x.id === id);
+        held = `the host ${h?.state} ${h?.reason ?? ""} since ${h?.since}, retry at ${h?.retryAt}; ${hold.ids.length} project list request(s) held`;
+        while (h && Date.now() < Number(h.since) + DEFAULT_BACKOFF_MS + 500) await Bun.sleep(50);
+      } finally { await hold.release(Math.max(1, hold.ids.length)).catch((e) => { throw new Error(`${held}: ${e}`); }); }
       // the project row follows the host's event (no session list refresh): unavailable, the reason in its tooltip
       const head = `document.querySelector('#sessions .proj-head[data-project="${made.pid}"]')`;
       const deny = await tr(page, "deny.ssh_unreachable");
-      await page.until(`!!${head} && ${head}.classList.contains("unavailable") && ${head}.querySelector(".proj-label").title.endsWith(${JSON.stringify(` · ${deny}`)})`, "the project row unavailable: unreachable");
+      await page.until(`!!${head} && ${head}.classList.contains("unavailable") && ${head}.querySelector(".proj-label").title.endsWith(${JSON.stringify(` · ${deny}`)})`, `the project row unavailable: unreachable (${held})`);
       await closeSettings(ctx);
       expect(await page.eval(`[!!${head}.querySelector(".proj-warn"), ${head}.querySelector(".proj-plus").getAttribute("aria-disabled"), ${head}.querySelector(".proj-plus").title]`))
         .toEqual([true, "true", await tr(page, "project.unavailable", { reason: deny })]);
