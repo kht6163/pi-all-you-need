@@ -156,7 +156,8 @@ describe("the page's registrations (at run time)", () => {
       "(id) => COMPOSER.forgetPastes(id)",
     ])).toEqual([]);
     const close = [
-      "() => { hub.closeSession(); SESSION.closed(); P.shownFor = null; }", // (Stage 8.6a: current and lastState, web/core/session.ts)
+      // (Stage 8.6a: current and lastState, web/core/session.ts; Stage 10.6at: the person's home unless forgetSession's)
+      "() => { hub.closeSession(); SESSION.closed(); P.shownFor = null; S.sessionClosed(); }",
       "syncHash",
       "() => SESSION.idle()", // (busy, compacting, queuedCount)
       // (hideEscHint 40: the session store's id, web/core/composer.ts, Stage 8.7a)

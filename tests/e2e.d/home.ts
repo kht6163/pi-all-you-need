@@ -5,9 +5,11 @@
 // step opens the asker again at the end (a session is open after it, as before it). Its second step: the composer row's
 // project and environment (F25, Q10). (Stage 10.6ak, macOS run 48050032720) Both leave the session for the home only
 // once no list refresh is on their way (listsLanded): one landing later opens the newest session again (the question's
-// send started one; on the loaded runner the home never showed, 37.5 s).
+// send started one; on the loaded runner the home never showed, 37.5 s). (Stage 10.6at) The app keeps the home from such a
+// refresh since (web/core/page/sessions.ts leftFor): the third step pins it without listsLanded.
 import { expect } from "bun:test";
-import { freshSession, listRequests, listsLanded, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, listRequests, listsLanded, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { holdRequests, type Hold } from "../helpers/browser.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "Home: how far should it go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
 const FILLED = `(() => { const probe = document.createElement("i"); probe.style.background = "var(--primary)"; document.body.append(probe); const pc = getComputedStyle(probe).backgroundColor; probe.remove();
@@ -84,6 +86,40 @@ export default [
         await page.until(`document.getElementById("hm-proj-menu").hidden && document.activeElement === document.getElementById("hm-proj")`, "Esc: closed, the focus back");
       } finally {
         await page.eval(`(__piayn.homeEnv = null, true)`);
+        if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    // (Stage 10.6at) the app's side of 10.6ak: no listsLanded here. A refresh held on its way while the session is left for
+    // the home, let go after: the home stays (before: the newest session opened again); one started at the home too.
+    name: "home (Stage 10.6at): a list refresh landing after the session was left for the home, and one started there, keep the home",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      let hold: Hold | null = null;
+      const home = `document.documentElement.dataset.view === "empty" && __piayn.current == null && !!document.getElementById("home")`;
+      const landed = async () => {
+        await page.until(`__piayn.listOrder.taken === __piayn.listOrder.asked`, "the list's newest answer taken");
+        await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(r, 60))))`);
+      };
+      try {
+        hold = await holdRequests(page, "*/api/sessions");
+        await page.eval(`(__piayn.refreshSessions().catch(() => {}), true)`);
+        await hold.paused(1, 15_000 * E2E_SLOW);
+        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+        await page.until(home, "the home", 15_000);
+        await hold.release();
+        hold = null;
+        await landed();
+        expect(await page.eval<unknown[]>(`[document.documentElement.dataset.view, __piayn.current, location.hash]`)).toEqual(["empty", null, ""]);
+        await page.eval(`__piayn.refreshSessions().then(() => true)`);
+        await landed();
+        expect(await page.eval<boolean>(home)).toBe(true);
+      } finally {
+        if (hold) await hold.release().catch(() => {});
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
       expect(page.errors).toEqual([]);

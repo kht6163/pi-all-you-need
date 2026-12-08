@@ -257,7 +257,8 @@ function makeApp(): PageApp {
   App.on("sessionMenu", (menu, s) => menu.item({ act: "rename", icon: "pencil", label: "menu.rename", hidden: !!s.rowless && s.id !== P.current && !shownRow(s.id), run: (x: any, row: any) => row ? renameInRow(x, row) : x.id === P.current ? editHeaderTitle() : renameInRow(x, shownRow(x.id)), refocus: false }), 10); // (a rowless menu — a card's ⋯, Stage 3.3e — renames the open session in the header, another in its sidebar row, else has no rename)
   // (Stage 8.5a, D421) out of every list, its own title gone, and (D242) left out of a list asked before it went
   App.on("sessionForget", (id) => LIST.forget(id), 10);
-  App.on("sessionClose", () => { hub.closeSession(); SESSION.closed(); P.shownFor = null; }, 10); // what was typed there stays in the composer, now the new-session one
+  // what was typed there stays in the composer, now the new-session one; (Stage 10.6at) the person's home unless deleted (sessionClosed)
+  App.on("sessionClose", () => { hub.closeSession(); SESSION.closed(); P.shownFor = null; S.sessionClosed(); }, 10);
   App.on("sessionClose", () => SESSION.idle(), 30);
 
   /** The composer moves to session `id` (web/core/composer.ts park): whether it held another session's text. */

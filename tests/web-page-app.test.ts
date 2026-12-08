@@ -114,6 +114,18 @@ describe("the page's glue (Stage 8.9d, D439: was tests/ui-* source checks of app
     expect(bridged(["syncHash"], () => handler("sessionClose", 20)())).toEqual([["syncHash"]]);
   });
 
+  test("(Stage 10.6at) a close (sessionClose 10) is the person's home, kept by the lists' refreshes; forgetSession's (a deleted one) is not", () => {
+    const real = P.hub.closeSession;
+    P.hub.closeSession = () => {};
+    try {
+      handler("sessionClose", 10)();
+      expect(P.S.homeKept()).toBe(true);
+      S.session.setState({ sid: "8" });
+      P.forgetSession("8");
+      expect([P.S.homeKept(), S.session.getState().sid]).toEqual([false, null]);
+    } finally { P.hub.closeSession = real; S.session.setState({ sid: null }); }
+  });
+
   test("the adapters the features call: a user row's fold, the head menu, the composer's put", () => {
     const u = { dataset: { key: "k1" }, __text: "long text" };
     expect(bridged(["userFold"], () => { P.setUserFold(u, true); P.setUserFold(u, false); })).toEqual([["userFold", "k1", "long text"], ["userFold", "k1", null]]);

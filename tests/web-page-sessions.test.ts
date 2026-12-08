@@ -482,6 +482,76 @@ describe("web/core/page/sessions.ts at run time (was source checks, Stage 8.9b)"
   });
 });
 
+// (Stage 10.6at) The person's home is kept: refreshSessions opens the most recent session by itself only on the page's
+// own ways to no session (the first load, a deleted one, a #id that is gone), not once the person left the open one for
+// the home (a sessionClose not through forgetSession: PiP took it, the e2e's close), whether the refresh started before
+// that close (a question's send, landing late: FX34's macOS failure) or after it (an unknown busy session's, a step's).
+describe("Stage 10.6at: a refresh does not take the person's home", () => {
+  const rows = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] };
+  const held = () => { let go!: (v: unknown) => void; const p = new Promise((r) => { go = r; }); return { p, go }; };
+  const opens = () => did.filter((d) => d[0] === "open");
+  let wired = false;
+  /** the page's own sessionClose 10 (web/core/page/app.ts): no session open, the sessions part told */
+  const wire = () => {
+    if (wired) return;
+    wired = true;
+    App.on("sessionClose", () => { S.session.setState({ sid: null }); (P as any).sessionClosed?.(); }, 10);
+  };
+
+  test("a refresh on its way when the person goes home lands: the home stays; a refresh after it too", async () => {
+    wire();
+    answers["/api/projects"] = { projects: [] };
+    S.session.setState({ sid: "5" });
+    const list = held();
+    answers["/api/sessions"] = list.p;
+    const r = P.refreshSessions(); // (a question's send started it)
+    await flush();
+    App.emit("sessionClose", "5"); // the person goes home
+    list.go(rows);
+    await r;
+    expect([S.session.getState().sid, opens(), document.documentElement.dataset.view]).toEqual([null, [], "empty"]);
+    answers["/api/sessions"] = rows;
+    await P.refreshSessions(); // (one started at the home)
+    expect([S.session.getState().sid, opens(), (P as any).homeKept()]).toEqual([null, [], true]);
+  });
+
+  test("the open session deleted (forgetSession, then the lists): the next one opens, as before — also one opened from the home, and with a refresh on its way", async () => {
+    wire();
+    answers["/api/projects"] = { projects: [] };
+    P.openSession("6", "six"); // (from the home)
+    did.length = 0;
+    answers["/api/sessions"] = { sessions: [{ id: "5", title: "five" }] };
+    P.forgetSession("6");
+    await P.refreshSessions();
+    expect([S.session.getState().sid, opens(), (P as any).homeKept()]).toEqual(["5", [["open", "5", "five"]], false]);
+    did.length = 0;
+    const list = held();
+    answers["/api/sessions"] = list.p;
+    const r = P.refreshSessions();
+    await flush();
+    P.forgetSession("5");
+    list.go({ sessions: [{ id: "6", title: "six" }] });
+    await r;
+    expect([S.session.getState().sid, opens()]).toEqual(["6", [["open", "6", "six"]]]);
+  });
+
+  test("after the home, a #id that is gone (404, kept through a login): dropped by the refresh itself, the first listed opens", async () => {
+    wire();
+    answers["/api/projects"] = { projects: [] };
+    App.emit("sessionClose", S.session.getState().sid); // the person goes home
+    expect((P as any).homeKept()).toBe(true);
+    S.session.setState({ sid: "99" }); // (signed out on #99: kept as the open one)
+    did.length = 0;
+    answers["/api/sessions"] = rows;
+    answers["/api/sessions?archived=1"] = { sessions: [] };
+    const was = g.fetch;
+    g.fetch = async () => new Response("", { status: 404 });
+    try { await P.refreshSessions(); } finally { g.fetch = was; }
+    expect([S.session.getState().sid, opens(), (P as any).homeKept()]).toEqual(["5", [["open", "5", "five"]], false]);
+    S.session.setState({ sid: null });
+  });
+});
+
 describe("Stage 8.9c (was ui-find's source check of resetEarlier)", () => {
   test("resetEarlier: another session (or none) closes find, its matches not this one's; the same one keeps it", () => {
     const before = S.session.getState().earlier;

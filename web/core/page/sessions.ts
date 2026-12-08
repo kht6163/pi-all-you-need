@@ -65,6 +65,21 @@ let draftsPruned = false, seenPruned = false;
 /** (Stage 9.1a, D441) the #id the newest hashchange is resolving (resolveHash on its way), else null: keepAsked. (Stage
  * 9.2a) A person's open after it (openSession: a row, the launcher, a fork...) is newer: null again. */
 let resolving: string | null = null;
+/**
+ * (Stage 10.6at) How the open session last closed — what a refresh's "none open: the most recent opens" may do. "next"
+ * (the load's start; the open one deleted, here or in another tab: forgetSession; a #id the refresh itself dropped,
+ * missing or PiP's): the most recent opens, as before. "home": the person left it for the home (a sessionClose not
+ * through forgetSession: PiP took it, a close), the home being the no-session view's own place (Stage 10.0b, D469): no
+ * refresh opens one — neither one on its way since before the close (a question's send, landing late) nor one after it.
+ * Every way to no session sets it again; a session open meanwhile is never replaced (the open needs none open).
+ */
+let leftFor: "next" | "home" = "next";
+/** forgetSession's sessionClose on its way (sessionClosed: a deleted one, not the person's home) */
+let forgetting = false;
+/** The open session closed (sessionClose 10, web/core/page/app.ts): the person's home unless forgetSession closes it. */
+function sessionClosed(): void { leftFor = forgetting ? "next" : "home"; }
+/** Whether the person's home is kept from the lists' refreshes (leftFor). */
+const homeKept = (): boolean => leftFor === "home";
 
 /** The page's one (made by app.js while it loads; a second call keeps the first env): the names app.js takes. */
 export function pageSessions(e: PageSessionsEnv) {
@@ -75,7 +90,7 @@ export function pageSessions(e: PageSessionsEnv) {
     ensureSession, renderSessions, syncHeader, fetchState, refreshSessions, loadingSessions,
     onActivity, onTitleEvent, onHashChange, keepAsked,
     renameInRow, shownRow, editHeaderTitle, renameSession, setDeleting, deletingNow,
-    forgetSession, openSession, openTitle, sessionGone, clipboardCopy: copyText, onLogClick,
+    forgetSession, sessionClosed, homeKept, openSession, openTitle, sessionGone, clipboardCopy: copyText, onLogClick,
     working, readyModelText, setView, sessionName, resetEarlier, drawState, syncBusy,
     branchPickable, openInWorktree, branchSwitched, syncBranchPicker,
   };
@@ -242,7 +257,8 @@ export async function sessionUsable(id: string): Promise<string> {
 }
 
 /**
- * The lists again (and the page after them: the open session checked, the first one opened when none is). `pre`: boot's
+ * The lists again (and the page after them: the open session checked, the first one opened when none is — not over the
+ * person's home, Stage 10.6at: leftFor). `pre`: boot's
  * requests already on their way ({ list: LIST.startActive(..), projects }), taken in place of new ones. The lists' order
  * rules (asked / taken, the events heard meanwhile, a session forgotten meanwhile): web/core/list.ts (D237–D243).
  */
@@ -271,7 +287,7 @@ async function refreshSessions(pre?: { list?: any; projects?: Promise<unknown> }
   // missing, or shown elsewhere ("notAPage": dropped as a missing one is, without a notice; its view opened it)
   if ((usable === "missing" || usable === "elsewhere") && current() === checked) {
     if (usable === "missing") LIST().forgotten(checked!); // (an older list that still has it: left out, as a deleted one)
-    head().hub.closeSession(); setCurrent(null);
+    head().hub.closeSession(); setCurrent(null); leftFor = "next"; // (not the person's: the first listed opens below)
     // as forgetSession: the composer's text is now the no-session one (else the next open parks it under the dead id)
     COMPOSER().missing(checked!); // (its stored draft goes; its pastes go with the text, Stage 2.5n)
     callPort("syncHash"); // (written once the back stack's own go(-n) has landed, if one is under way)
@@ -281,7 +297,8 @@ async function refreshSessions(pre?: { list?: any; projects?: Promise<unknown> }
   pruneStaleDrafts().catch(() => {}); // not awaited: the first open does not wait for the archived list
   // only the active list: sessionList holds the server's active sessions, so an archived one is never auto-opened
   const first = list().sessions[0];
-  if (!current() && first) SESSION().open(first.id, sessionTitle(first.title)); // (not a person's: openSession)
+  // (not a person's: openSession) — (Stage 10.6at) nor over the person's home, whenever this refresh started (leftFor)
+  if (!current() && first && leftFor !== "home") SESSION().open(first.id, sessionTitle(first.title));
   if (!current()) {
     COMPOSER().showNewDraft(); TOPBAR().none(); SESSION().closed(); resetEarlier(null);
     if (S().session.getState().liveSeen !== undefined) S().session.setState({ liveSeen: undefined });
@@ -392,7 +409,8 @@ async function renameSession(id: string, title: string): Promise<void> {
 function forgetSession(id: string, render = true): void {
   head().App.emit("sessionForget", id);
   if (current() !== id) { if (render) renderSessions(); return; }
-  head().App.emit("sessionClose", id);
+  forgetting = true; // (sessionClosed: a deleted one — the next refresh opens another, not the home)
+  try { head().App.emit("sessionClose", id); } finally { forgetting = false; }
 }
 
 /**
