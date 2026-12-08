@@ -58,6 +58,8 @@ export type FakeSsh = {
   calls: () => FakeSshCall[];
   /** replaces the failure list (read on every call) */
   fail: (text: string) => void;
+  /** (Stage 10.6v) what `uname -s` says from the next connection on (FAKE_SSH_UNAME's form; read on every call) */
+  uname: (spec: string) => void;
   /**
    * (Stage 10.6r) the host's fake security (/usr/bin/security there): its state folder (`password`, `settings`, `hang`,
    * `<conn>.unlocked`) and its calls
@@ -88,6 +90,7 @@ export function fakeSsh(root: string, o: FakeSshOptions = {}): FakeSsh {
     remoteHome: (host) => o.home ?? join(dir, "remote", host),
     calls: () => existsSync(join(dir, "log")) ? readFileSync(join(dir, "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],
     fail: (text) => writeFileSync(join(dir, "fail"), text),
+    uname: (spec) => writeFileSync(join(dir, "uname"), spec),
     security: {
       dir: join(dir, "security"),
       calls: () => existsSync(join(dir, "security", "log")) ? readFileSync(join(dir, "security", "log"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [],

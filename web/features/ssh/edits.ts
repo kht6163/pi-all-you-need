@@ -7,6 +7,7 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bump, errText, failed, focus, hostById, openAsk, path, S, setMsg, waiting, type Host, type Prompt } from "./model.ts";
 import { fetchList } from "./list.ts";
+import { keychainHost, osChangedText } from "./keychain.ts";
 import { sshAuthOf, sshDestText, sshDraftBody, sshEditBody, sshEditDraft, sshInstallKeyBody, sshKeyBody, sshSummaryBody, sshSummaryOf, sshVisible } from "../../lib/ssh.ts";
 
 const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
@@ -145,7 +146,7 @@ export async function installKey(h: Host): Promise<void> {
   await verb(h, "install-key", () => t("ssh.ik.done", { name: h.name }), { expect: pub.sha256 });
 }
 export function startEdit(h: Host): void {
-  S.edit = { ...sshEditDraft(h), err: null, kcAsk: h.keychainAsk !== false };
+  S.edit = { ...sshEditDraft(h), err: null, kcAsk: h.keychainAsk !== false, kcTrust: !!h.keychainTrustedAt, acceptOs: false };
   focus(`#st-ssh [data-ui-key=${JSON.stringify(`edit-name:${h.id}`)}]`);
 }
 export function cancelEdit(): void { S.edit = null; bump(); }
@@ -155,7 +156,10 @@ export async function saveEdit(h: Host): Promise<void> {
   const r = sshEditBody(h, d);
   if (r.error) { d.err = r; bump(); return; }
   // (Stage 10.6s, D527) a macOS host's "ask to unlock the keychain when it connects" (the form shows it for darwin only)
-  if (h.platform && h.platform.os === "darwin" && d.kcAsk !== (h.keychainAsk !== false)) r.body.keychainAsk = !!d.kcAsk;
+  if (keychainHost(h) && d.kcAsk !== (h.keychainAsk !== false)) r.body.keychainAsk = !!d.kcAsk;
+  // (Stage 10.6v, D529) the account's trust turned off (never on: the keychain dialog gives it); the OS change confirmed
+  if (keychainHost(h) && h.keychainTrustedAt && d.kcTrust === false) r.body.keychainTrust = false;
+  if (osChangedText(h) && d.acceptOs) r.body.acceptOs = true;
   if (!Object.keys(r.body).length) { S.edit = null; bump(); return; }
   const ok = await call(path(h.id), r.body, () => t("ssh.saved", { name: r.body.name || h.name }), { host: h });
   if (!ok) { if (fieldOf(fail.code) && S.edit === d) { d.err = { error: fail.code, params: fail.params, field: fieldOf(fail.code) }; bump(); } return; }
@@ -188,6 +192,10 @@ export async function unlockKeychain(h: Host): Promise<void> {
 export async function checkKeychain(h: Host): Promise<void> {
   const r = await call(path(h.id, "keychain-check"), {}, null, { host: h });
   if (r !== undefined) await fetchList();
+}
+/** (Stage 10.6v, F2) A card's [Lock again] (unlocked): the connection's login keychain locked (…/keychain-lock), then the list. */
+export async function lockKeychain(h: Host): Promise<void> {
+  await verb(h, "keychain-lock", () => t("ssh.kc.lockDone", { name: h.name }), {});
 }
 export async function remove(h: Host): Promise<void> {
   const yes = await confirm({ title: () => t("ssh.removeTitle", { name: h.name }), body: () => [["", t(h.projects ? "ssh.removeInUse" : "ssh.removeBody", { count: h.projects })]], ok: () => t("ssh.remove"), cancel: () => t("ssh.cancel") });

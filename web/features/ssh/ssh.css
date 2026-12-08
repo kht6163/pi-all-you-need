@@ -82,7 +82,14 @@
 .ssh-kc-hint{ margin:0; }
 .ssh-kc{ display:flex; align-items:center; gap:var(--s-2) var(--s-3); flex-wrap:wrap; margin:var(--s-2) 0 0; }
 .ssh-kc-text > svg{ width:14px; height:14px; flex:none; }
-.ssh-kc-ask{ margin-top:var(--s-2); }
+.ssh-kc-ask{ margin-top:var(--s-2); display:flex; flex-direction:column; gap:var(--s-2); }
+/* (Stage 10.6v, D529) the dialog's scope line and the account's trust box; a card's keychain detail line and the OS note;
+   the masked text field (its CSS is set inline too: this is for a stylesheet that came first) */
+.ssh-kc-scope{ margin:0; font-size:13px; line-height:1.5; color:var(--fg-muted); }
+.ssh-kc-trust{ margin:0; }
+.ssh-kc-detail{ flex-basis:100%; margin:0; }
+.ssh-os-changed{ margin:var(--s-2) 0 0; color:var(--fg); }
+.ssh-ask-field input[data-mask=disc]{ -webkit-text-security:disc; }
 
 /* elsewhere (the header's host chip #ssh-chip is hidden in the top bar since Stage 9.9a, D464: the overview's "where"
    row): the picker's remote group and path, a remote project row's mark */

@@ -11,8 +11,9 @@
 // - `-i`: stdin lines in security's own words (double quotes, "\" escapes); `unlock-keychain -p <pw> <path>` as above
 //   without the 128-byte cut; a line it cannot read: usage, 2; the exit is the last command's.
 // - `find-generic-password … -w`: locked 36 with no output (gh's call); unlocked 0 and `token-<the -a value>`.
+// - (Stage 10.6v) `lock-keychain <path>`: no such file 50; else this connection locked again, 0.
 // The file `hang` makes an unlock answer nothing until its caller is gone. Every call's argv (never stdin) goes to `log`, one JSON line each.
-import { appendFileSync, existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 
 const DIR = process.env.FAKE_SECURITY_DIR || "";
@@ -99,6 +100,12 @@ if (cmd === "-i") {
     last = unlock(w[3], w[2]);
   }
   exit(last);
+}
+if (cmd === "lock-keychain") {
+  const path = rest[0] || "";
+  if (!existsSync(path)) { err(`security: SecKeychainLock ${path}: The specified keychain could not be found.\n`); exit(50); }
+  rmSync(file(`${CONN}.unlocked`), { force: true });
+  exit(0);
 }
 if (cmd === "find-generic-password") {
   if (!unlocked()) exit(36);

@@ -8,6 +8,16 @@
  * The checks of every field (SSH_ERRORS codes): checkDest (the destination rule; with the user field, no "user@" in it
  * too), checkUser, checkPort, checkName, checkRuntime, checkChannels, checkIdle, checkShell. A destination cannot be
  * changed (a new destination is a new host: the confirm dialog's summary is another one).
+ *
+ * (Stage 10.6v, D529) Two fields for a macOS host's login keychain (src/ssh/keychain.ts):
+ * - `osPin`: the OS the first probe saw (setPlatform sets it once). A file from before it has none: a stored platform's
+ *   OS is taken as the pin (a host stored as darwin is pinned darwin; another OS, that one; no platform, none until the
+ *   next probe). A probe that says another OS later keeps the pin (and drops the trust); only the owner's edit moves it
+ *   (acceptOs: the OS the last probe saw). keychainHost: pinned darwin and saying darwin.
+ * - `keychainTrust` {at, target}: the owner said they trust the account (the keychain dialog's box; trustKeychain is
+ *   called once such an answer unlocked). It counts (keychainTrusted) only for a keychainHost and while `target` is
+ *   still the account (trustTarget: the destination, -l, -p and the approved summary's user, hostname and port); an
+ *   approve that changes those drops it, so does another OS; the edit turns it off (keychainTrust false) and never on.
  */
 import { randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
@@ -66,6 +76,16 @@ export function checkKeychainAsk(v: unknown): false | undefined {
   if (v === false) return false;
   throw new SshError("bad_keychain_ask", "keychainAsk is true or false");
 }
+/** (Stage 10.6v, D529) The edit turns the trust off only: false (or null) clears it; it is given in the keychain dialog alone. */
+export function checkKeychainTrust(v: unknown): undefined {
+  if (v === false || v === null) return undefined;
+  throw new SshError("bad_keychain_trust", "keychainTrust is false (the trust is given in the keychain dialog)");
+}
+/** (Stage 10.6v, D529) A macOS host's keychain features: pinned darwin (the first OS seen) and saying darwin now. */
+export const keychainHost = (h: Pick<SshHost, "osPin" | "platform"> | undefined): boolean => !!h && h.osPin === "darwin" && h.platform?.os === "darwin";
+/** (Stage 10.6v, D529) The account a trust is for: the destination with -l and -p, and what the approved summary resolved them to. */
+export const trustTarget = (h: StoredHost): string =>
+  `${h.user ? `${h.user}@` : ""}${h.dest}${h.port ? `:${h.port}` : ""} = ${h.summary ? `${h.summary.user}@${h.summary.hostname}:${h.summary.port}` : "?"}`;
 export function checkShell(s: unknown): SshShellChoice | undefined {
   if (s === undefined || s === null || s === "") return undefined;
   if (!(SSH_SHELL_CHOICES as readonly unknown[]).includes(s)) throw new SshError("bad_host_shell", "auto, bash, pwsh or powershell");
@@ -74,7 +94,7 @@ export function checkShell(s: unknown): SshShellChoice | undefined {
 
 /** What a request may set on a host (the add takes them all with dest; the edit the ones after dest). */
 export type HostInput = { dest?: unknown; user?: unknown; port?: unknown; name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown };
-export type HostEdit = { name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown; keychainAsk?: unknown };
+export type HostEdit = { name?: unknown; runtime?: unknown; channels?: unknown; idleMin?: unknown; shell?: unknown; keychainAsk?: unknown; keychainTrust?: unknown; acceptOs?: unknown };
 
 /** A stored host read back: every field checked again (a hand-edited file); undefined: the row is not one. */
 function rowOf(x: any): StoredHost | undefined {
@@ -93,6 +113,11 @@ function rowOf(x: any): StoredHost | undefined {
     const p = x.platform;
     if (p && typeof p === "object" && (SSH_OSES as readonly unknown[]).includes(p.os)) h.platform = p;
     if (x.summary && typeof x.summary === "object" && x.summary.hash === x.approved) h.summary = x.summary;
+    // (Stage 10.6v, D529) the pin; a file from before it: the stored platform's OS
+    if ((SSH_OSES as readonly unknown[]).includes(x.osPin)) h.osPin = x.osPin;
+    else if (h.platform) h.osPin = h.platform.os;
+    const kt = x.keychainTrust;
+    if (kt && typeof kt === "object" && Number.isFinite(kt.at) && typeof kt.target === "string" && kt.target.length <= 600) h.keychainTrust = { at: kt.at, target: kt.target };
     return h;
   } catch { return undefined; }
 }
@@ -147,6 +172,23 @@ export class SshHosts {
   /** (wave 7.6) Every host id the file holds, the skipped rows' too (the MCP routes' startup sweep keeps their servers). */
   knownIds(): string[] { return [...this.hosts.map((h) => h.id), ...this.skipped]; }
   get(id: string): StoredHost | undefined { const h = this.hosts.find((x) => x.id === id); return h && copy(h); }
+  /** (Stage 10.6v, D529) When the owner said they trust the host's account, if that still counts (see the module comment). */
+  keychainTrusted(id: string): number | undefined {
+    const h = this.hosts.find((x) => x.id === id);
+    return h && keychainHost(h) && h.keychainTrust && h.keychainTrust.target === trustTarget(h) ? h.keychainTrust.at : undefined;
+  }
+  /** (Stage 10.6v, D529) Saves the trust (an answer that carried it unlocked the keychain): keychain_unsupported unless a keychainHost. */
+  trustKeychain(id: string, at: number): Promise<StoredHost> {
+    return this.exclusive(() => {
+      this.writable();
+      const h = this.hosts.find((x) => x.id === id);
+      if (!h) throw new SshError("no_such_host", "no such host");
+      if (!keychainHost(h)) throw new SshError("keychain_unsupported", "this host has no login keychain piayn knows of");
+      const n: StoredHost = { ...copy(h), keychainTrust: { at, target: trustTarget(h) } };
+      this.save(this.hosts.map((x) => (x.id === id ? n : x)));
+      return copy(n);
+    });
+  }
   /** The remote helper's cache folder name on every host (T11): made with the first host. */
   server(): string { return this.serverId; }
 
@@ -207,13 +249,22 @@ export class SshHosts {
       set("idleMin", e.idleMin, checkIdle);
       set("shell", e.shell, checkShell);
       set("keychainAsk", e.keychainAsk, checkKeychainAsk);
+      set("keychainTrust", e.keychainTrust, checkKeychainTrust);
+      // (Stage 10.6v, D529) the owner confirms the OS the host says it is now: the pin moves (the trust stays off)
+      if ("acceptOs" in e) {
+        if (e.acceptOs !== true) throw new SshError("bad_accept_os", "acceptOs is true");
+        if (n.platform && n.osPin !== n.platform.os) { n.osPin = n.platform.os; delete n.keychainTrust; }
+      }
       this.save(this.hosts.map((x) => (x.id === id ? n : x)));
       return copy(n);
     });
   }
   /** The owner approved a new resolve summary (after config_changed). */
   approve(id: string, hash: string, summary?: SshResolveSummary): Promise<StoredHost> { return this.patch(id, { approved: hash, ...(summary ? { summary } : {}) }); }
-  /** The last probe (display only; 3.9e). */
+  /**
+   * The last probe (3.9e). (Stage 10.6v, D529) The first one pins its OS; one that says another OS than the pin keeps the
+   * pin and drops the keychain trust.
+   */
   setPlatform(id: string, platform: SshHost["platform"]): Promise<StoredHost> { return this.patch(id, { platform }); }
   private patch(id: string, p: Partial<StoredHost>): Promise<StoredHost> {
     return this.exclusive(() => {
@@ -222,6 +273,9 @@ export class SshHosts {
       if (!h) throw new SshError("no_such_host", "no such host");
       const n: StoredHost = { ...copy(h), ...p };
       if (p.approved !== undefined && !p.summary) delete n.summary;
+      if (p.platform) { n.osPin ??= p.platform.os; if (n.osPin !== p.platform.os) delete n.keychainTrust; }
+      // (an approve that names another account: the trust was for that one)
+      if (h.keychainTrust && trustTarget(n) !== trustTarget(h)) delete n.keychainTrust;
       this.save(this.hosts.map((x) => (x.id === id ? n : x)));
       return copy(n);
     });

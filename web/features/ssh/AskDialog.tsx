@@ -9,15 +9,28 @@
 // too — read the login keychain; the password is not kept), the Mac's password field (the DOM's own, as above), [Later]
 // (no more asking on this connection: the card keeps its button) and [Unlock]. A wrong password keeps it open with the
 // error line and the tries left; the hint says when it asks again (the connection ends after the host's idle minutes).
+// (Stage 10.6v, D529; review SR7 B1, F2, S2) The warning says what is true: the password passes the host account's
+// shell, so what runs as that account (an rc file an agent changed included) can take it — enter it only if you trust
+// that account; an admin account's password reaches sudo. The scope: the whole connection to the host (every project,
+// session, schedule, webhook and MCP server there). A host whose account the owner has not trusted yet shows the box
+// "I trust this host's account": [Unlock] is off until it is checked and the answer carries trust: true (the server
+// saves it once that answer unlocked). The field: where the browser has -webkit-text-security (CSS.supports), a text
+// field masked by that CSS (ssh.css `input[data-mask=disc]`: the dialog draws once that stylesheet loaded, web/core/css.ts
+// withCss) with autocomplete off — a password manager does not offer to save a text field's value as a
+// password (the Mac's login password synced to a browser account) — and the eye changes only the CSS; elsewhere the
+// password field it was (never the plain text).
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
-import { Icon } from "../../ui/controls.tsx";
+import { Icon, UiCheck } from "../../ui/controls.tsx";
 import { askExpired, bump, closeAsk, hostById, S, setMsg, sshUi, takeClosing } from "./model.ts";
 import { askCancel, askSend } from "./ask.ts";
 import { sshDestText, sshTimeLeft, sshVisible } from "../../lib/ssh.ts";
+
+/** (Stage 10.6v, S2) Whether the browser masks a text field with -webkit-text-security (else: a password field). */
+const cssMask = (): boolean => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("-webkit-text-security", "disc");
 
 function Left({ expires, kc }: { expires: { q: unknown }; kc?: boolean }) {
   const t = useT();
@@ -38,6 +51,7 @@ export function AskDialog({ box }: { box: HTMLElement }) {
   const s = S.ask;
   const field = useRef<HTMLInputElement>(null);
   const [shownValue, setShownValue] = useState(false);
+  const [trustOk, setTrustOk] = useState(false);
   // shown: a back-stack layer, #app inert behind it, the field focused; hidden: the layer gone, the focus back
   useLayoutEffect(() => {
     const app = document.getElementById("app") as (HTMLElement & { inert: boolean }) | null;
@@ -56,7 +70,7 @@ export function AskDialog({ box }: { box: HTMLElement }) {
       if (c && c.refocus) page.focusBack(c.refocus);
     }
   });
-  useLayoutEffect(() => { if (s) { setShownValue(false); field.current?.focus(); } }, [s?.q.id]);
+  useLayoutEffect(() => { if (s) { setShownValue(false); setTrustOk(false); field.current?.focus(); } }, [s?.q.id]);
   // the keys on the whole box (its backdrop and panel are its own children, as the other sheets')
   const keysRef = useRef<(e: globalThis.KeyboardEvent) => void>(() => {});
   useEffect(() => {
@@ -66,10 +80,14 @@ export function AskDialog({ box }: { box: HTMLElement }) {
   }, [box]);
   if (!s) return null;
   const h = hostById(s.q.hostId);
+  const kc = s.q.kind === "keychain";
+  // (Stage 10.6v, D529) the account not trusted yet: the box first (the server refuses an answer without it)
+  const needTrust = kc && !(h && h.keychainTrustedAt);
+  const send = () => void askSend(field.current, needTrust ? trustOk : undefined);
   keysRef.current = (e: globalThis.KeyboardEvent) => {
     if (!S.ask || e.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeAsk(true); return; }
-    if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT") { e.preventDefault(); void askSend(field.current); return; }
+    if (e.key === "Enter" && e.target === field.current) { e.preventDefault(); send(); return; }
     if (e.key === "Tab") {
       // the focus stays in the panel
       const stops = [...box.querySelectorAll<HTMLElement>("button:not([disabled]), input:not([disabled])")];
@@ -78,8 +96,8 @@ export function AskDialog({ box }: { box: HTMLElement }) {
       else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0]?.focus(); }
     }
   };
-  const kc = s.q.kind === "keychain";
   const secret = kc || !s.q.echo;
+  const mask = kc && cssMask();
   const eye = t(shownValue ? "ui.hideValue" : "ui.showValue");
   const name = h ? h.name : s.q.hostId;
   return (
@@ -93,12 +111,14 @@ export function AskDialog({ box }: { box: HTMLElement }) {
           <>
             <p id="ssh-ask-prompt" className="ssh-kc-lede">{t("ssh.kc.lede")}</p>
             <p className="cf-warn ssh-kc-warn"><Icon name="triangle-alert" /><span>{t("ssh.kc.warn")}</span></p>
+            <p className="ssh-kc-scope">{t("ssh.kc.scope")}</p>
           </>
         ) : <p id="ssh-ask-prompt" className="ssh-ask-prompt">{s.q.prompt || t("ssh.ask.noPrompt")}</p>}
         <div className="ssh-ask-field">
           <div className="ui-input" key={s.q.id}>
-            <input ref={field} className="ui-input-field" type={secret && !shownValue ? "password" : "text"} data-ui-key="ssh-ask"
-              autoComplete={secret ? "new-password" : "off"} spellCheck={false} autoCapitalize="off" aria-label={kc ? t("ssh.kc.password") : s.q.prompt || t("ssh.ask.answer")}
+            <input ref={field} className="ui-input-field" type={!mask && secret && !shownValue ? "password" : "text"} data-ui-key="ssh-ask"
+              data-mask={mask ? (shownValue ? "shown" : "disc") : undefined}
+              autoComplete={kc ? "off" : secret ? "new-password" : "off"} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-label={kc ? t("ssh.kc.password") : s.q.prompt || t("ssh.ask.answer")}
               placeholder={kc ? t("ssh.kc.password") : undefined}
               onInput={() => { if (S.ask && S.ask.err) { S.ask.err = ""; bump(); } }} />
             {secret ? (
@@ -110,10 +130,16 @@ export function AskDialog({ box }: { box: HTMLElement }) {
         </div>
         <Left expires={s} kc={kc} />
         <p className="pv-meta error ssh-ask-err" role="alert" hidden={!s.err}>{s.err}{s.err && kc && s.left ? ` ${t("ssh.kc.left", { count: s.left })}` : ""}</p>
-        {kc ? <p className="field-hint ssh-kc-hint">{t("ssh.kc.hint", { min: h && typeof h.idleMin === "number" ? h.idleMin : 10, field: t("ssh.f.idle") })}</p> : null}
+        {kc ? <p className="field-hint ssh-kc-hint">{t("ssh.kc.hint", { min: h && typeof h.idleMin === "number" ? h.idleMin : 10 })}</p> : null}
+        {needTrust ? (
+          <div className="ssh-kc-trust">
+            <UiCheck uiKey="ssh-kc-trust" label={t("ssh.kc.trustCheck")} checked={trustOk} disabled={s.sending}
+              onChange={(on) => { setTrustOk(on); if (S.ask && S.ask.err) { S.ask.err = ""; bump(); } }} />
+          </div>
+        ) : null}
         <div className="cf-actions">
           <button type="button" className="btn btn-outline" disabled={s.sending} onClick={() => void askCancel(field.current)}>{t(kc ? "ssh.kc.later" : "ssh.cancel")}</button>
-          <button type="button" className="btn btn-primary" disabled={s.sending} onClick={() => void askSend(field.current)}>{t(kc ? "ssh.kc.unlockOk" : "ssh.ask.send")}</button>
+          <button type="button" className="btn btn-primary" disabled={s.sending || (needTrust && !trustOk)} onClick={send}>{t(kc ? "ssh.kc.unlockOk" : "ssh.ask.send")}</button>
         </div>
       </div>
     </>

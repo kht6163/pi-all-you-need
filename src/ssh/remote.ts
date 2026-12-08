@@ -248,8 +248,13 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     infos.set(hostId, { family, runtime: pa.platform.runtime.path, platform: pa.platform, ...(shellPath ? { shellPath } : {}), env: captured.env, envSource: captured.source });
     for (const p of o.projects.listAll()) if (p.host === hostId) missing.delete(p.id);
     if (JSON.stringify(host.platform) !== JSON.stringify(pa.platform)) await o.hosts.setPlatform(hostId, pa.platform).catch(() => undefined);
-    // (Stage 10.6r, D527) a macOS host: its login keychain on this connection (one short channel; never fails the host)
-    if (pa.platform.os === "darwin") await keychain.probe(hostId, master, pa.platform.home, open);
+    // (Stage 10.6r, D527) a macOS host: its login keychain on this connection (one short channel; never fails the host).
+    // (Stage 10.6v, D529, F1) only a host first seen as macOS (its pin: `uname` is the account's to change)
+    if (pa.platform.os === "darwin") {
+      const pin = o.hosts.get(hostId)?.osPin;
+      if (pin === "darwin") await keychain.probe(hostId, master, pa.platform.home, open);
+      else o.log(`[ssh ${nameOf(hostId)}] says it is macOS but was first seen as ${pin ?? "unknown"}: its keychain is not used until the owner confirms the change ([Edit])`);
+    }
     o.log(`[ssh ${nameOf(hostId)}] helper ready (${pa.platform.os} ${pa.platform.arch}, ${pa.platform.runtime.kind} ${pa.platform.runtime.version}${captured.source === "login" ? "" : ", no login environment"})`);
   });
 

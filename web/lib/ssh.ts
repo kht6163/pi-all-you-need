@@ -21,7 +21,8 @@ const intIn = (x: any, min: any, max: any) => (Number.isInteger(x) && x >= min &
 const bool = (x: any) => x === true;
 const strs = (x: any) => (Array.isArray(x) ? x.filter((s) => typeof s === "string") : []);
 /** (Stage 10.6s, D527) A macOS host's login keychain on its connection (GET's host and the event's): its state, and when it locks again. */
-const kcOf = (x: any) => ({ keychain: oneOf(x.keychain, ["locked", "unlocked", "unknown"], null), keychainTimeout: numOrNull(x.keychainTimeout), keychainSleep: bool(x.keychainSleep) });
+// (Stage 10.6v) and, unlocked, since when and when it was last looked at
+const kcOf = (x: any) => ({ keychain: oneOf(x.keychain, ["locked", "unlocked", "unknown"], null), keychainTimeout: numOrNull(x.keychainTimeout), keychainSleep: bool(x.keychainSleep), keychainSince: numOrNull(x.keychainSince), keychainChecked: numOrNull(x.keychainChecked) });
 
 // ---- the view (GET /api/ssh): {enabled, auth, rev, boot, publicKey, hosts: [host + state + its info + projects]}
 /** A reason's params (the code's own): finite numbers and strings of at most 100 characters. */
@@ -69,6 +70,8 @@ function hostOf(h: any) {
     login: h.login === "password" || h.login === "key" ? h.login : null,
     summary: sshSummaryOf(h.summary),
     ...kcOf(h), keychainAsk: h.keychainAsk !== false,
+    // (Stage 10.6v, D529) the OS first seen (the keychain is a pinned darwin host's) and when the owner trusted the account
+    osPin: oneOf(h.osPin, SSH_OSES, null), keychainTrustedAt: numOrNull(h.keychainTrustedAt),
   };
 }
 /** GET /api/ssh's answer as the tab keeps it. */
@@ -121,6 +124,8 @@ export const SSH_ERROR_CODES = Object.freeze([
   // (Stage 10.6r, D527) a macOS host's login keychain
   "keychain_unsupported", "keychain_not_connected", "keychain_not_locked", "keychain_bad_password", "keychain_wrong_password", "keychain_rate",
   "keychain_stale", "keychain_failed", "bad_keychain_ask",
+  // (Stage 10.6v, D529) the account's trust, the OS pin
+  "keychain_trust_needed", "bad_keychain_trust", "bad_accept_os",
 ]);
 const SSH_DEST = /^[A-Za-z0-9_][A-Za-z0-9._@:+-]*$/;
 const SSH_USER = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$/;

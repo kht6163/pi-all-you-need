@@ -108,7 +108,20 @@ export type SshHost = {
    * keychain is locked (the card's button stays); absent: asked
    */
   keychainAsk?: false;
+  /** the last probe's platform (display; the path flavor) */
   platform?: SshPlatform;
+  /**
+   * (Stage 10.6v, D529) the OS the host was first seen as (set by the first probe; a file from before has its stored
+   * platform's OS): the keychain's features are a host's pinned darwin alone. A probe that says another OS keeps it (and
+   * drops keychainTrust); the owner moves it in the edit (acceptOs).
+   */
+  osPin?: SshOs;
+  /**
+   * (Stage 10.6v, D529) the owner said they trust this host's account with the Mac's password (its keychain dialog's box,
+   * saved once an answer that carried it unlocked): `at` then, `target` the account it was for (src/ssh/hosts.ts
+   * trustTarget: an approve that changes it, or another OS, drops it; the edit turns it off).
+   */
+  keychainTrust?: { at: number; target: string };
   /** the `ssh -G` summary hash the owner approved (§5.3: a master compares it every time it starts) */
   approved: string;
   createdAt: number;
@@ -337,7 +350,11 @@ export type SshHostStatus = { id: string; state: SshHostState; reason?: SshReaso
  * connected, or no login keychain): `keychainTimeout` its auto-lock seconds and `keychainSleep` its lock on sleep, as
  * show-keychain-info says once it is unlocked.
  */
-export type SshKeychainView = { keychain?: "locked" | "unlocked" | "unknown"; keychainTimeout?: number; keychainSleep?: true };
+export type SshKeychainView = {
+  keychain?: "locked" | "unlocked" | "unknown"; keychainTimeout?: number; keychainSleep?: true;
+  /** (Stage 10.6v) unlocked: since when (as piayn saw it) and when it was last looked at */
+  keychainSince?: number; keychainChecked?: number;
+};
 /**
  * `event: ssh` on both streams (a global event, like extensions). (Stage 6.6x, D361) A failed or latched host carries its
  * reason's params as GET /api/ssh has them (masked by the route): a card latched in the background says why at once.
@@ -414,6 +431,10 @@ export const SSH_ERRORS = {
   keychain_stale: c409(),
   keychain_failed: { status: 502, group: "request", params: ["code"] },
   bad_keychain_ask: c400(),
+  // (Stage 10.6v, D529) the owner's trust in the host's account; the OS pin
+  keychain_trust_needed: c400(),
+  bad_keychain_trust: c400(),
+  bad_accept_os: c400(),
 } as const satisfies Record<string, E>;
 export type SshErrorCode = keyof typeof SSH_ERRORS;
 /** A refusal's JSON body (codedError: {error, code, params?}). */

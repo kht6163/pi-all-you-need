@@ -13,10 +13,15 @@ import { bump, closeAsk, failed, hostById, S, setMsg } from "./model.ts";
  */
 const KC_ENDS = ["keychain_rate", "keychain_stale", "keychain_not_locked", "keychain_not_connected", "keychain_unsupported", "ssh_off"];
 
-/** Send: the typed answer is taken out of the field at once (never kept, never in the URL); one POST, once. */
-export async function askSend(field: HTMLInputElement | null): Promise<void> {
+/**
+ * Send: the typed answer is taken out of the field at once (never kept, never in the URL); one POST, once.
+ * (Stage 10.6v, D529) `trust`: a keychain question for an account not trusted yet — its box (false: nothing is sent,
+ * the field kept, the line says to check it first; true: the answer carries trust: true); undefined: not asked.
+ */
+export async function askSend(field: HTMLInputElement | null, trust?: boolean): Promise<void> {
   const s = S.ask;
   if (!s || s.sending || !field) return;
+  if (trust === false) { s.err = t("ssh.kc.trustFirst"); s.left = undefined; bump(); return; }
   const answer = field.value;
   field.value = "";
   if (!sshAnswerFits(answer)) { s.err = t("ssh.ask.tooLong"); bump(); return; }
@@ -24,7 +29,7 @@ export async function askSend(field: HTMLInputElement | null): Promise<void> {
   s.sending = true;
   bump();
   try {
-    await api(`/api/ssh/auth/${encodeURIComponent(s.q.id)}`, { method: "POST", body: JSON.stringify({ answer }) });
+    await api(`/api/ssh/auth/${encodeURIComponent(s.q.id)}`, { method: "POST", body: JSON.stringify(trust ? { answer, trust: true } : { answer }) });
     S.prompts.delete(s.q.id);
     if (S.ask === s) closeAsk(true, true);
     // (the keychain's: the server answered once it was unlocked and checked; the card's line follows the `ssh` event)

@@ -94,7 +94,7 @@ describe("the contract (src/ssh/types.ts)", () => {
       if (e.group === "reason") expect([c, e.status]).toEqual([c, 503]);
       if (c.startsWith("bad_")) expect([c, e.status, e.group]).toEqual([c, 400, "request"]);
     }
-    expect(codes.length).toBe(50); // (Stage 10.6r, D527: the keychain's nine)
+    expect(codes.length).toBe(53); // (Stage 10.6r, D527: the keychain's nine; Stage 10.6v, D529: three more)
     expect("ssh_unsafe_project" in T.SSH_ERRORS).toBe(false); // (Stage 6.6q: made by nothing since 6.6a, D355)
     expect(T.SSH_ERRORS.ssh_client_too_old.params).toEqual(["version", "min"]);
     expect(T.SSH_ERRORS.ssh_runtime_too_old.params).toEqual(["runtime", "min"]);

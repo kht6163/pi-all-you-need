@@ -40,6 +40,15 @@
  *        keychain_not_connected, keychain_not_locked, keychain_rate); /keychain-check {} -> {ok, keychain}. The edit
  *        takes keychainAsk (true | false: whether a person's first request on a locked connection asks). The password is
  *        in no log line, event, answer or error: it goes to the host's security on stdin and nowhere else.
+ * - (Stage 10.6v, D529) the owner's trust in the host's account and the OS pin (src/ssh/hosts.ts, src/ssh/keychain.ts):
+ *        a host's view carries osPin (the first OS seen) and keychainTrustedAt (when the owner said they trust the
+ *        account; the stored keychainTrust itself is not sent). Before the trust no question opens by itself and the
+ *        answer needs {trust: true} (400 keychain_trust_needed, nothing sent); the trust is saved when such an answer
+ *        unlocked. The keychain routes are a pinned darwin host's alone (else keychain_unsupported). The edit takes
+ *        keychainTrust (false only: 400 bad_keychain_trust) and acceptOs (true: the pin moves to the OS the host says it
+ *        is; 400 bad_accept_os). POST /api/ssh/hosts/<id>/keychain-lock {} -> {ok, keychain} ([Lock again]: the fixed
+ *        lock-keychain on the live master; keychain_unsupported, keychain_not_connected, keychain_failed {code}). An
+ *        unlocked view adds keychainSince and keychainChecked.
  * A host's answer (add, edit, approve, test, trust) is its view at the top level and as `host`.
  * - resolve, add, approve and 3.9c2's scan and install-key run the owner's config (-G, its Match exec), and so does every
  *        master start (-G, the master's ProxyCommand, a login on the remote), whatever asked for it: [test], the add's
@@ -156,8 +165,9 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   const remoteCount = (id: string) => d.projects.listAll().filter((p) => p.host === id).length;
   /** A host as the tab shows it: its fields, its state, its reason's params, how its master logged in, its projects. */
   const view = (h: StoredHost) => {
-    const { addedBy: _peer, ...rest } = h;
-    return { ...rest, ...transport.state(h.id)!, ...transport.detail(h.id), ...kc.view(h.id), id: h.id, projects: remoteCount(h.id) };
+    const { addedBy: _peer, keychainTrust: _trust, ...rest } = h;
+    const trustedAt = hosts.keychainTrusted(h.id);
+    return { ...rest, ...transport.state(h.id)!, ...transport.detail(h.id), ...kc.view(h.id), ...(trustedAt !== undefined ? { keychainTrustedAt: trustedAt } : {}), id: h.id, projects: remoteCount(h.id) };
   };
   /** A host's answer: its view at the top (the UI's shape) and as `host`. */
   const hostAnswer = (h: StoredHost) => { const v = view(h); return { ok: true, ...v, host: v }; };
@@ -231,9 +241,10 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         }
         const answer = b.answer;
         if (typeof answer !== "string") return json(400, { error: "send {answer}: a string", code: "bad_json_body" });
-        if (new TextEncoder().encode(answer).length > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
-        log(`ssh: a keychain password sent by ${peer ?? "?"}`);
-        return json(200, { ok: true, ...(await kc.answer(q[1]!, answer)) });
+        // (Stage 10.6v, S1: counted without another copy of the password's bytes)
+        if (Buffer.byteLength(answer, "utf8") > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
+        log(`ssh: a keychain password sent by ${peer ?? "?"}${b.trust === true ? " (the account trusted in the dialog)" : ""}`);
+        return json(200, { ok: true, ...(await kc.answer(q[1]!, answer, b.trust === true)) });
       }
       if (q) {
         on();
@@ -244,7 +255,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         }
         const answer = b.answer;
         if (typeof answer !== "string" || /[\0\r\n]/.test(answer)) return json(400, { error: "send {answer}: a string on one line", code: "bad_json_body" });
-        if (new TextEncoder().encode(answer).length > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
+        if (Buffer.byteLength(answer, "utf8") > SSH_LIMITS.answerBytes) return json(413, { error: `an answer is at most ${SSH_LIMITS.answerBytes} bytes`, code: "too_large" });
         if (!transport.answer(q[1]!, answer)) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
         log(`ssh: a login question answered by ${peer ?? "?"}`);
         return json(200, { ok: true });
@@ -254,7 +265,9 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       const id = m[1]!, verb = m[2];
       if (verb === undefined) {
         hostOf(id);
-        const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}) });
+        const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}), ...("keychainTrust" in b ? { keychainTrust: b.keychainTrust } : {}), ...("acceptOs" in b ? { acceptOs: b.acceptOs } : {}) });
+        if ("keychainTrust" in b) log(`ssh: host "${h.name}" (${id}): the keychain trust turned off by ${peer ?? "?"}`);
+        if ("acceptOs" in b) log(`ssh: host "${h.name}" (${id}): its OS (${h.osPin ?? "?"}) confirmed by ${peer ?? "?"}`);
         transport.edited(id);
         push();
         return json(200, maskDeep(hostAnswer(h)));
@@ -312,6 +325,14 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
         on();
         hostOf(id);
         return json(200, { ok: true, keychain: await kc.check(id) });
+      }
+      if (verb === "keychain-lock") {
+        // (Stage 10.6v, F2) [Lock again]
+        on();
+        const h = hostOf(id);
+        const keychain = await kc.lock(id);
+        log(`ssh: host "${h.name}" (${id}): the keychain locked again by ${peer ?? "?"}`);
+        return json(200, { ok: true, keychain });
       }
       if (verb === "disconnect") {
         hostOf(id);

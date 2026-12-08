@@ -25,13 +25,30 @@
  *   keychain may "unlock" with a wrong password when other factors exist: man security).
  * - Never registerSecret: the value goes nowhere an agent reads, and registering would keep it in memory for the
  *   server's life (D527).
+ * - (Stage 10.6v, S1) What "zeroed" covers: the two byte copies this code makes (the payload, the channel's retry copy).
+ *   The request's body, its JSON string `answer` and the -i line's template string are JS strings: in memory until
+ *   the GC takes them (best effort, as the design said).
+ *
+ * (Stage 10.6v, D529; review SR7 B1, F1, F2) The password passes the host account's login shell (sshd runs every
+ * command with it), so whatever runs as that account — an rc file an agent changed included — can take it: nothing
+ * here can stop that. So piayn asks for it only once the owner said they trust the account:
+ * - Only a keychain host (src/ssh/hosts.ts keychainHost: pinned darwin, the first OS seen, and saying darwin): a host
+ *   first seen as another OS whose `uname` says Darwin now is not probed, shows nothing, and refuses the routes
+ *   (keychain_unsupported) until the owner confirms the change in the edit (acceptOs).
+ * - The trust (hosts' keychainTrusted): before it no question opens by itself (only the card's button opens one) and an
+ *   answer without `trust: true` is refused before anything runs (keychain_trust_needed: the dialog's box); it is saved
+ *   when an answer that carried it unlocked the keychain (checked again), and at no other time: an agent cannot turn it
+ *   on with the API alone (it can still answer a question with trust itself — D348: the API is the owner's — which only
+ *   saves when its password unlocked that account's keychain, i.e. it knew it, or the account fakes security).
+ * - [Lock again] (lock): `/usr/bin/security lock-keychain "$HOME/…"` on the live master (no password), then looked at
+ *   again; not asked again by itself on that connection. An unlocked view says since when and when it was last looked at.
  */
 import { randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
 import { RollingWindow } from "../rate.ts";
 import { readCapped } from "./run.ts";
 import { SshError } from "./errors.ts";
-import type { SshHosts } from "./hosts.ts";
+import { keychainHost, type SshHosts } from "./hosts.ts";
 import type { SshTransport } from "./transport.ts";
 import { SSH_LIMITS, type SshAuthEvent, type SshChannel, type SshChannelRequest, type SshKeychainView } from "./types.ts";
 
@@ -45,6 +62,8 @@ export const PROBE_COMMAND = `${SECURITY} show-keychain-info "$HOME/${LOGIN_KEYC
 export const UNLOCK_COMMAND = `${SECURITY} unlock-keychain "$HOME/${LOGIN_KEYCHAIN}"`;
 /** The unlock of a longer password: security's own command line on stdin. */
 export const SHELL_COMMAND = `${SECURITY} -i`;
+/** (Stage 10.6v) [Lock again]: the connection's login keychain locked (fixed; no password). */
+export const LOCK_COMMAND = `${SECURITY} lock-keychain "$HOME/${LOGIN_KEYCHAIN}"`;
 
 /** A string as `security -i` reads one word: in double quotes, "\" and '"' escaped (KC0: both are escapes there). */
 export const quoteV1 = (s: string): string => `"${s.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
@@ -89,12 +108,12 @@ export function parseInfo(text: string): { timeoutSec?: number; sleep?: true } {
 }
 
 type State = "locked" | "unlocked" | "unknown" | "none";
-type View = { master: number; state: State; home: string; timeoutSec?: number; sleep?: true; checkedAt: number; asked: boolean; checking?: boolean };
+type View = { master: number; state: State; home: string; timeoutSec?: number; sleep?: true; checkedAt: number; asked: boolean; checking?: boolean; since?: number };
 type Ask = { ev: Extract<SshAuthEvent, { echo: boolean }>; master: number; timer: ReturnType<typeof setTimeout>; busy: boolean };
 
 export type KeychainOptions = {
   transport: SshTransport;
-  hosts: SshHosts;
+  hosts: Pick<SshHosts, "get" | "keychainTrusted" | "trustKeychain">;
   log: (line: string) => void;
   /** the server's environment: the tests' self switch (a test host that is this account is never probed) */
   env?: Record<string, string | undefined>;
@@ -113,8 +132,13 @@ export type Keychain = {
   has(id: string): boolean;
   /** Opens the host's question (or answers the open one's id); throws keychain_* / no_such_host. */
   ask(hostId: string): string;
-  /** The password for question `id`: unlocked, or throws (see the API in src/features/ssh.ts). */
-  answer(id: string, password: string): Promise<{ keychain: "unlocked" }>;
+  /**
+   * The password for question `id`: unlocked, or throws (see the API in src/features/ssh.ts). `trust`: the dialog's box
+   * (needed while the account is not trusted; saved when this answer unlocks).
+   */
+  answer(id: string, password: string, trust?: boolean): Promise<{ keychain: "unlocked" }>;
+  /** (Stage 10.6v) [Lock again] on the live master: the state after (locked), or throws. */
+  lock(hostId: string): Promise<"locked" | "unlocked" | "unknown">;
   cancel(id: string): boolean;
   /** show-keychain-info again on the live master. */
   check(hostId: string): Promise<"locked" | "unlocked" | "unknown">;
@@ -172,7 +196,8 @@ export function createKeychain(o: KeychainOptions): Keychain {
     const h = o.hosts.get(hostId);
     if (!h) throw new SshError("no_such_host", "no such host");
     const v = views.get(hostId);
-    if (v?.state === "none" || (!v && h.platform?.os !== "darwin")) throw new SshError("keychain_unsupported", "this host has no login keychain piayn knows of");
+    // (Stage 10.6v, F1) a host first seen as another OS: nothing, whatever it says now
+    if (!keychainHost(h) || v?.state === "none") throw new SshError("keychain_unsupported", "this host has no login keychain piayn knows of");
     const lv = liveView(hostId);
     if (!lv) throw new SshError("keychain_not_connected", "the host is not connected");
     if (lv.state === "none") throw new SshError("keychain_unsupported", "this host has no login keychain piayn knows of");
@@ -191,8 +216,11 @@ export function createKeychain(o: KeychainOptions): Keychain {
     if (k === "ok") return { state: "unlocked", ...parseInfo(r.text) };
     return { state: k === "locked" ? "locked" : k === "no_keychain" ? "none" : "unknown" };
   };
+  /** a view kept (an unlocked one keeps the time it was first seen unlocked on its master) */
   const setView = (hostId: string, v: View) => {
     const before = JSON.stringify(api.view(hostId));
+    const prev = views.get(hostId);
+    v.since = v.state !== "unlocked" ? undefined : prev && prev.master === v.master && prev.state === "unlocked" && prev.since !== undefined ? prev.since : now();
     views.set(hostId, v);
     if (JSON.stringify(api.view(hostId)) !== before) changed();
   };
@@ -216,14 +244,20 @@ export function createKeychain(o: KeychainOptions): Keychain {
     probe: async (hostId, master, home, open) => {
       // (tests: a host that is this server's own account — the private sshd on a Mac — is not probed: its keychain is the runner's)
       if (env.PIAYN_SSH_SELF === "allow" && home === userInfo().homedir) return;
+      // (the caller probes a keychain host only; again here: a host first seen as another OS is never probed)
+      if (!keychainHost(o.hosts.get(hostId))) return;
       const r = await look(open);
-      views.set(hostId, { master, state: r.state, home, ...(r.timeoutSec !== undefined ? { timeoutSec: r.timeoutSec } : {}), ...(r.sleep ? { sleep: r.sleep } : {}), checkedAt: now(), asked: false });
+      setView(hostId, { master, state: r.state, home, ...(r.timeoutSec !== undefined ? { timeoutSec: r.timeoutSec } : {}), ...(r.sleep ? { sleep: r.sleep } : {}), checkedAt: now(), asked: false });
       if (r.state !== "none") say(hostId, r.state);
     },
     view: (hostId) => {
       const v = liveView(hostId);
-      if (!v || v.state === "none") return {};
-      return { keychain: v.state, ...(v.state === "unlocked" && v.timeoutSec !== undefined ? { keychainTimeout: v.timeoutSec } : {}), ...(v.state === "unlocked" && v.sleep ? { keychainSleep: true as const } : {}) };
+      if (!v || v.state === "none" || !keychainHost(o.hosts.get(hostId))) return {};
+      if (v.state !== "unlocked") return { keychain: v.state };
+      return {
+        keychain: v.state, ...(v.timeoutSec !== undefined ? { keychainTimeout: v.timeoutSec } : {}), ...(v.sleep ? { keychainSleep: true as const } : {}),
+        ...(v.since !== undefined ? { keychainSince: v.since } : {}), keychainChecked: v.checkedAt,
+      };
     },
     onChange: (cb) => { changeFns.add(cb); return () => { changeFns.delete(cb); }; },
     onAuth: (cb) => { authFns.add(cb); return () => { authFns.delete(cb); }; },
@@ -239,11 +273,14 @@ export function createKeychain(o: KeychainOptions): Keychain {
       if (w?.full(t0)) throw new SshError("keychain_rate", "too many wrong passwords", { retryInSec: w.retryAfterSec(t0) });
       return openAsk(hostId, lv, false);
     },
-    answer: async (id, password) => {
+    answer: async (id, password, trust) => {
       const a = asks.get(id);
       if (!a) throw new SshError("no_such_prompt", "that question is not open (answered, cancelled or expired)");
       if (a.busy) throw new SshError("ssh_busy", "an answer to this question is being tried");
       const hostId = a.ev.hostId;
+      // (Stage 10.6v, D529) not trusted yet: the dialog's box, or nothing runs (the question stays)
+      const trusted = o.hosts.keychainTrusted(hostId) !== undefined;
+      if (!trusted && trust !== true) throw new SshError("keychain_trust_needed", "say first that you trust this host's account with the password");
       const v = views.get(hostId);
       if (!v || v.master !== a.master || t.masterNo(hostId) !== a.master) { close(id); throw new SshError("keychain_stale", "the connection the question was for is gone"); }
       // (throws keychain_bad_password before anything runs; the question stays)
@@ -286,8 +323,34 @@ export function createKeychain(o: KeychainOptions): Keychain {
         }
         close(id);
         say(hostId, "unlocked");
+        // (the trust is saved now, and only now: an answer that carried it unlocked the account's keychain)
+        if (!trusted) {
+          try { await o.hosts.trustKeychain(hostId, now()); say(hostId, "the owner trusts this account (saved)"); }
+          catch { say(hostId, "the owner's trust could not be saved"); }
+          changed();
+        }
         return { keychain: "unlocked" };
       } finally { a.busy = false; }
+    },
+    lock: async (hostId) => {
+      const v = liveOrThrow(hostId);
+      let code: number | null;
+      try {
+        const ch = await t.liveOpen(hostId, v.master, { command: LOCK_COMMAND, kind: "short" });
+        ch.end();
+        code = (await finish(ch, L.probeMs)).code;
+      } catch (e) {
+        if (e instanceof SshError && e.code === "ssh_stale") throw new SshError("keychain_not_connected", "the host is not connected");
+        throw e;
+      }
+      if (code !== 0) { say(hostId, `lock failed (${code === null ? "no answer in time" : `code ${code}`})`); throw new SshError("keychain_failed", "security could not lock the keychain", { code }); }
+      const r = await look((req) => t.liveOpen(hostId, v.master, req));
+      const state = r.state === "none" ? "unknown" : r.state;
+      // (locked by a person on purpose: not asked again by itself on this connection)
+      if (views.get(hostId) === v) setView(hostId, { ...v, state, timeoutSec: r.timeoutSec, sleep: r.sleep, checkedAt: now(), asked: true });
+      if (state !== "locked") { say(hostId, `lock failed (still ${state})`); throw new SshError("keychain_failed", "the keychain is still unlocked", { code: 0 }); }
+      say(hostId, "locked again by a person");
+      return state;
     },
     cancel: (id) => {
       const a = asks.get(id);
@@ -317,7 +380,7 @@ export function createKeychain(o: KeychainOptions): Keychain {
   // keychain is locked; one past an unlocked keychain's auto-lock time looks again (the card shows it, nobody is asked)
   t.setInteractive((hostId) => {
     const v = liveView(hostId);
-    if (!v) return;
+    if (!v || !keychainHost(o.hosts.get(hostId))) return;
     if (v.state === "unlocked" && v.timeoutSec !== undefined && !v.checking && now() - v.checkedAt > v.timeoutSec * 1000) {
       v.checking = true;
       void look((req) => t.liveOpen(hostId, v.master, req)).then((r) => {
@@ -330,6 +393,8 @@ export function createKeychain(o: KeychainOptions): Keychain {
       return;
     }
     if (v.state !== "locked" || v.asked || askOf(hostId) || o.hosts.get(hostId)?.keychainAsk === false) return;
+    // (Stage 10.6v, D529) never by itself before the owner said they trust the account: the card's button opens it then
+    if (o.hosts.keychainTrusted(hostId) === undefined) return;
     if (t.questions().some((q) => q.hostId === hostId)) return;
     const t0 = now();
     if (wrong.get(hostId)?.full(t0) || windowOf(opens, hostId, L.opensPerMin, 60_000).full(t0)) return;

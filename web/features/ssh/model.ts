@@ -23,12 +23,14 @@ export type Host = {
   summary?: unknown; login?: string;
   /** (Stage 10.6s, D527) a macOS host's login keychain on its connection (./keychain.ts); asked for at the first use or not */
   keychain?: "locked" | "unlocked" | "unknown" | null; keychainTimeout?: number | null; keychainSleep?: boolean; keychainAsk?: boolean;
+  /** (Stage 10.6v, D529) unlocked since / last looked at; the OS first seen; when the owner trusted the account (null: not yet) */
+  keychainSince?: number | null; keychainChecked?: number | null; osPin?: string | null; keychainTrustedAt?: number | null;
   [k: string]: unknown;
 };
 export type View = { enabled: boolean; auth: string; hosts: Host[]; publicKey?: { type: string; sha256: string } | null; [k: string]: unknown };
 export type Prompt = { id: string; hostId: string; prompt: string; echo: boolean; expires: number; done?: boolean; kind?: "keychain" };
 export type AddDraft = { dest: string; name: string; runtime: string; channels: string; idle: string; shell: string; adv: boolean; err: FieldErr | null };
-export type EditDraft = { id: string; name: string; runtime: string; channels: string; idle: string; shell: string; err: FieldErr | null; kcAsk?: boolean; [k: string]: unknown };
+export type EditDraft = { id: string; name: string; runtime: string; channels: string; idle: string; shell: string; err: FieldErr | null; kcAsk?: boolean; kcTrust?: boolean; acceptOs?: boolean; [k: string]: unknown };
 export type FieldErr = { error: string; params?: unknown; field: string };
 
 /** What the tab and the outside parts draw (module state: a change bump()s the store). */

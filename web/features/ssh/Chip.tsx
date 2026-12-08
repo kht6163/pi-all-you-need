@@ -18,7 +18,8 @@ export function Chip({ el }: { el: HTMLButtonElement }) {
   const name = h ? h.name : host ? host.name : "";
   // (Stage 10.6s, D527) a connected macOS host whose login keychain is locked (./keychain.ts keychainLine's "locked", not
   // imported: its own chunk otherwise): tone warn, the title says so (not a new state)
-  const locked = !!h && !!st && st.state === "ready" && !!h.platform && h.platform.os === "darwin" && h.keychain === "locked";
+  // (Stage 10.6v, F1: a host pinned darwin — ./keychain.ts keychainHost)
+  const locked = !!h && !!st && st.state === "ready" && !!h.platform && h.platform.os === "darwin" && h.osPin === "darwin" && h.keychain === "locked";
   useEffect(() => { if (host && !S.data) void ensure(); });
   useLayoutEffect(() => {
     el.hidden = !host;

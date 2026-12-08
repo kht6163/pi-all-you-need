@@ -3,16 +3,39 @@
 // keychain]), unlocked (for this connection; when it locks again) or not known ([Check again]). Only for a connected
 // darwin host the server sent a state for. Apart from web/lib/ssh-first.ts sshStateLine (the first screen's: the
 // picker's dots) so its words and code stay in the tab's and the chip's lazy chunks.
+// (Stage 10.6v, D529; review SR7 F1, F2) Only a host pinned darwin (osPin: the first OS seen) has it; one pinned another
+// OS that says macOS now gets a note instead (osChangedText: confirm it in [Edit]). Locked and the account not trusted
+// yet: a note that nothing asks by itself (the dialog asks for the trust once). Unlocked: the whole connection's — every
+// project, session and MCP server on the host reads it — since when, when it was last looked at, when it locks again,
+// and [Lock again].
 import { t } from "../../core/i18n.ts";
+import { fmtClock } from "../../lib/core-sessions.ts";
 import type { Host } from "./model.ts";
 
-export type KeychainLine = { state: "locked" | "unlocked" | "unknown"; tone: string; text: string; action: "unlockKeychain" | "checkKeychain" | null };
+export type KeychainLine = {
+  state: "locked" | "unlocked" | "unknown"; tone: string; text: string; detail: string;
+  action: "unlockKeychain" | "checkKeychain" | "lockKeychain" | null;
+};
 
-/** A card's keychain line, or null (not a connected macOS host, or no state yet). */
+/** (Stage 10.6v) A host whose keychain piayn uses: pinned darwin (the first OS seen) and saying darwin. */
+export const keychainHost = (h: Host): boolean => !!h.platform && h.platform.os === "darwin" && h.osPin === "darwin";
+/** An OS's name (the card's ssh.os.<os>). */
+export const osName = (os: string): string => t(`ssh.os.${os}`);
+/** (Stage 10.6v, F1) A host first seen as one OS that says another now: the card's note ("" when not). */
+export function osChangedText(h: Host): string {
+  if (!h.platform || !h.osPin || h.osPin === h.platform.os) return "";
+  return t("ssh.kc.osChanged", { first: osName(h.osPin), now: osName(h.platform.os) });
+}
+
+/** A card's keychain line, or null (not a connected keychain host, or no state yet). */
 export function keychainLine(h: Host): KeychainLine | null {
-  if (h.state !== "ready" || !h.platform || h.platform.os !== "darwin" || !h.keychain) return null;
-  if (h.keychain === "locked") return { state: "locked", tone: "warn", text: t("ssh.kc.locked"), action: "unlockKeychain" };
-  if (h.keychain === "unknown") return { state: "unknown", tone: "muted", text: t("ssh.kc.unknown"), action: "checkKeychain" };
+  if (h.state !== "ready" || !keychainHost(h) || !h.keychain) return null;
+  if (h.keychain === "locked") return { state: "locked", tone: "warn", text: t("ssh.kc.locked"), detail: h.keychainTrustedAt ? "" : t("ssh.kc.untrusted"), action: "unlockKeychain" };
+  if (h.keychain === "unknown") return { state: "unknown", tone: "muted", text: t("ssh.kc.unknown"), detail: "", action: "checkKeychain" };
   const when = [h.keychainTimeout ? t("ssh.kc.relockIdle", { min: Math.max(1, Math.round(h.keychainTimeout / 60)) }) : "", h.keychainSleep ? t("ssh.kc.relockSleep") : ""].filter(Boolean);
-  return { state: "unlocked", tone: "ok", text: when.length ? t("ssh.kc.unlockedRelock", { when: when.join(" · ") }) : t("ssh.kc.unlocked"), action: null };
+  const detail = [
+    h.keychainSince && h.keychainChecked ? t("ssh.kc.since", { time: fmtClock(h.keychainSince), checked: fmtClock(h.keychainChecked) }) : "",
+    when.length ? t("ssh.kc.relockWhen", { when: when.join(" · ") }) : "",
+  ].filter(Boolean).join(" · ");
+  return { state: "unlocked", tone: "ok", text: t("ssh.kc.unlocked"), detail, action: "lockKeychain" };
 }

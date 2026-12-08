@@ -7,11 +7,19 @@
 // false or a login question is up), 5 wrong passwords in 10 minutes close it (keychain_rate, the button refused too), 3
 // opens a minute, a connection that changed (before or during the unlock: keychain_stale), the master gone closes it,
 // the written bytes zeroed, an unlocked keychain looked at again past its auto-lock time (not asked again).
+// (Stage 10.6v, D529) The owner's trust in the host's account (asked once a host): no question by itself before it, an
+// answer without it refused before anything is written, saved only when an answer that carried it unlocked; the OS pin
+// (a host first seen as another OS that now says darwin has no keychain); [Lock again]; SshHosts' pin, trust and the
+// rule that moves old files (a host stored as darwin is pinned darwin).
 // Run:
 //   bun test tests/unit-ssh-keychain.test.ts
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SshError } from "../src/ssh/errors.ts";
-import { createKeychain, exitKind, LOGIN_KEYCHAIN, parseInfo, passwordOk, PROBE_COMMAND, quoteV1, SECURITY, SHELL_COMMAND, UNLOCK_COMMAND, unlockPayload } from "../src/ssh/keychain.ts";
+import { keychainHost, SshHosts } from "../src/ssh/hosts.ts";
+import { createKeychain, exitKind, LOCK_COMMAND, LOGIN_KEYCHAIN, parseInfo, passwordOk, PROBE_COMMAND, quoteV1, SECURITY, SHELL_COMMAND, UNLOCK_COMMAND, unlockPayload } from "../src/ssh/keychain.ts";
 import { SSH_LIMITS, type SshAuthEvent, type SshChannelRequest } from "../src/ssh/types.ts";
 
 /** security -i's words (as tests/fixtures/fake-security reads them): blanks split, "…" quotes, "\" escapes. */
@@ -43,7 +51,8 @@ describe("the templates", () => {
     expect(PROBE_COMMAND).toBe('/usr/bin/security show-keychain-info "$HOME/Library/Keychains/login.keychain-db"');
     expect(UNLOCK_COMMAND).toBe('/usr/bin/security unlock-keychain "$HOME/Library/Keychains/login.keychain-db"');
     expect(SHELL_COMMAND).toBe("/usr/bin/security -i");
-    for (const c of [PROBE_COMMAND, UNLOCK_COMMAND, SHELL_COMMAND]) expect([c, / -p\b/.test(c)]).toEqual([c, false]);
+    expect(LOCK_COMMAND).toBe('/usr/bin/security lock-keychain "$HOME/Library/Keychains/login.keychain-db"');
+    for (const c of [PROBE_COMMAND, UNLOCK_COMMAND, SHELL_COMMAND, LOCK_COMMAND]) expect([c, / -p\b/.test(c)]).toEqual([c, false]);
   });
 });
 
@@ -99,15 +108,18 @@ describe("what security says", () => {
 });
 
 /** A stub transport and host (one darwin host "h1"): security's exits by command, the bytes written, the hook. */
-function rig(o: { ask?: false } = {}) {
+function rig(o: { ask?: false; trusted?: false; pin?: "linux" } = {}) {
   const r = {
-    master: 1, live: true, now: 1_000_000, probeExit: 36 as number, probeText: "", unlockExit: 51 as number,
+    master: 1, live: true, now: 1_000_000, probeExit: 36 as number, probeText: "", unlockExit: 51 as number, lockExit: 0 as number,
+    trustAt: (o.trusted === false ? undefined : 1) as number | undefined, commands: [] as string[],
     written: [] as { bytes: Uint8Array; text: string }[], onWrite: undefined as undefined | (() => void),
     logins: [] as any[], events: [] as SshAuthEvent[], logs: [] as string[], hook: undefined as undefined | ((id: string) => void),
     stateFns: [] as ((s: any) => void)[],
   };
   const channel = (req: SshChannelRequest) => {
     const probe = req.command === PROBE_COMMAND;
+    r.commands.push(req.command);
+    if (req.command === LOCK_COMMAND) return { stdout: new Response("").body!, stderr: new Response("").body!, write: async () => { throw new Error("nothing is written to lock-keychain"); }, end: () => {}, kill: () => {}, exited: Promise.resolve({ code: r.lockExit, signal: null }) };
     return {
       stdout: new Response("").body!, stderr: new Response(probe ? r.probeText : "password to unlock x: ").body!,
       write: async (b: Uint8Array) => { r.written.push({ bytes: b, text: text(b) }); r.onWrite?.(); },
@@ -122,7 +134,11 @@ function rig(o: { ask?: false } = {}) {
     setInteractive: (fn: any) => { r.hook = fn; },
     questions: () => r.logins,
   };
-  const hosts: any = { get: (id: string) => (id === "h1" ? { id, name: "mac", platform: { os: "darwin" }, ...(o.ask === false ? { keychainAsk: false } : {}) } : id === "h2" ? { id, name: "lin", platform: { os: "linux" } } : undefined) };
+  const hosts: any = {
+    get: (id: string) => (id === "h1" ? { id, name: "mac", platform: { os: "darwin" }, osPin: o.pin ?? "darwin", ...(o.ask === false ? { keychainAsk: false } : {}) } : id === "h2" ? { id, name: "lin", platform: { os: "linux" }, osPin: "linux" } : undefined),
+    keychainTrusted: (id: string) => (id === "h1" && !o.pin ? r.trustAt : undefined),
+    trustKeychain: async (id: string, at: number) => { if (id === "h1") r.trustAt = at; },
+  };
   const kc = createKeychain({ transport: t, hosts, log: (l) => r.logs.push(l), now: () => r.now, env: {} });
   kc.onAuth((e) => r.events.push(e));
   const probe = () => kc.probe("h1", r.master, HOME, async (req) => channel(req) as any);
@@ -216,7 +232,7 @@ describe("the questions (a stub transport)", () => {
     r.probeExit = 0;
     r.probeText = `Keychain "${HOME}/${LOGIN_KEYCHAIN}" lock-on-sleep timeout=5s\n`;
     expect(await kc.answer(id, "pw-3")).toEqual({ keychain: "unlocked" });
-    expect([kc.has(id), kc.view("h1")]).toEqual([false, { keychain: "unlocked", keychainTimeout: 5, keychainSleep: true }]);
+    expect([kc.has(id), kc.view("h1")]).toEqual([false, { keychain: "unlocked", keychainTimeout: 5, keychainSleep: true, keychainSince: r.now, keychainChecked: r.now }]);
     expect(r.written.map((w) => [w.text, [...w.bytes].every((b) => b === 0)])).toEqual([["pw-2\n", true], ["pw-3\n", true]]);
     // a "yes" the probe does not confirm: keychain_failed {code: 0}, the question stays
     const s = rig();
@@ -235,13 +251,14 @@ describe("the questions (a stub transport)", () => {
     r.probeExit = 0;
     r.probeText = `Keychain "${HOME}/${LOGIN_KEYCHAIN}" timeout=5s\n`;
     await probe();
-    expect(kc.view("h1")).toEqual({ keychain: "unlocked", keychainTimeout: 5 });
+    const seen = { keychain: "unlocked", keychainTimeout: 5, keychainSince: r.now, keychainChecked: r.now };
+    expect(kc.view("h1")).toEqual(seen);
     let changed = 0;
     kc.onChange(() => changed++);
     r.probeExit = 36;
     r.hook!("h1");
     await Bun.sleep(10);
-    expect(kc.view("h1")).toEqual({ keychain: "unlocked", keychainTimeout: 5 }); // (within its 5 s: not looked at)
+    expect(kc.view("h1")).toEqual(seen); // (within its 5 s: not looked at)
     r.now += 6000;
     r.hook!("h1");
     await Bun.sleep(10);
@@ -264,6 +281,138 @@ describe("the questions (a stub transport)", () => {
     await probe();
     expect(await code(() => kc.ask("h1"))).toEqual(["keychain_not_locked", null]);
     expect(await kc.check("h1")).toBe("unlocked");
+  });
+});
+
+describe("(Stage 10.6v, D529) the account's trust, the OS pin, [Lock again] (a stub transport)", () => {
+  test("not trusted yet: a person's request asks nothing (the button does); an answer without trust is refused before anything is written, the question kept; a wrong one or an unconfirmed yes with trust saves nothing; the right one saves it; trusted, the next connection asks by itself", async () => {
+    const { r, kc, probe, opened, code } = rig({ trusted: false });
+    await probe();
+    r.hook!("h1");
+    expect(opened()).toEqual([]);
+    const id = kc.ask("h1");
+    expect(await code(kc.answer(id, "pw"))).toEqual(["keychain_trust_needed", null]);
+    expect(await code(kc.answer(id, "pw", false))).toEqual(["keychain_trust_needed", null]);
+    expect([r.written, r.commands, kc.has(id)]).toEqual([[], [PROBE_COMMAND], true]);
+    expect(await code(kc.answer(id, "wrong", true))).toEqual(["keychain_wrong_password", { left: 4 }]);
+    expect(r.trustAt).toBeUndefined();
+    r.unlockExit = 0; // (security says yes, the look after says locked)
+    expect(await code(kc.answer(id, "pw", true))).toEqual(["keychain_failed", { code: 0 }]);
+    expect(r.trustAt).toBeUndefined();
+    r.probeExit = 0;
+    r.now += 5;
+    expect(await kc.answer(id, "pw", true)).toEqual({ keychain: "unlocked" });
+    expect(r.trustAt).toBe(r.now);
+    expect(r.logs.some((l) => l === "[ssh mac] keychain: the owner trusts this account (saved)")).toBe(true);
+    r.master = 2; r.probeExit = 36; r.unlockExit = 51;
+    await probe();
+    r.hook!("h1");
+    expect(opened().length).toBe(2);
+  });
+
+  test("the OS pin: a host first seen as another OS that says darwin now — not probed, no view, no question by itself or from the button, no check, no lock", async () => {
+    const { r, kc, probe, opened, code } = rig({ pin: "linux" });
+    await probe();
+    r.hook!("h1");
+    expect([kc.view("h1"), opened(), r.commands]).toEqual([{}, [], []]);
+    expect([await code(() => kc.ask("h1")), await code(kc.check("h1")), await code(kc.lock("h1"))]).toEqual([["keychain_unsupported", null], ["keychain_unsupported", null], ["keychain_unsupported", null]]);
+    expect(r.commands).toEqual([]);
+  });
+
+  test("[Lock again]: lock-keychain on the live master (nothing written), looked at again: locked, not asked again by itself; a failure or still unlocked: keychain_failed; not connected", async () => {
+    const { r, kc, probe, opened, code } = rig();
+    r.probeExit = 0;
+    await probe();
+    expect(kc.view("h1").keychain).toBe("unlocked");
+    r.probeExit = 36;
+    expect(await kc.lock("h1")).toBe("locked");
+    expect([r.commands, kc.view("h1"), r.written]).toEqual([[PROBE_COMMAND, LOCK_COMMAND, PROBE_COMMAND], { keychain: "locked" }, []]);
+    expect(r.logs.at(-1)).toBe("[ssh mac] keychain: locked again by a person");
+    r.hook!("h1");
+    expect(opened()).toEqual([]);
+    r.lockExit = 2;
+    expect(await code(kc.lock("h1"))).toEqual(["keychain_failed", { code: 2 }]);
+    r.lockExit = 0; r.probeExit = 0;
+    expect(await code(kc.lock("h1"))).toEqual(["keychain_failed", { code: 0 }]);
+    r.live = false;
+    expect(await code(kc.lock("h1"))).toEqual(["keychain_not_connected", null]);
+  });
+
+  test("an unlocked view says since when (kept while it stays unlocked) and when it was last looked at", async () => {
+    const { r, kc, probe } = rig();
+    r.probeExit = 0;
+    await probe();
+    const t0 = r.now;
+    r.now += 60_000;
+    expect(await kc.check("h1")).toBe("unlocked");
+    expect(kc.view("h1")).toEqual({ keychain: "unlocked", keychainSince: t0, keychainChecked: r.now });
+  });
+});
+
+describe("(Stage 10.6v, D529) SshHosts: the OS pin and the account's trust", () => {
+  const H = (c: string) => c.repeat(64);
+  const sum = (user: string, hash: string, hostname = "192.0.2.91") => ({ hostname, user, port: 22, proxyJump: [], proxyCommand: false, knownHostsCommand: false, pkcs11: false, matchExec: false, identityFiles: [], userKnownHostsFiles: [], hash });
+  const plat = (os: "darwin" | "linux") => ({ os, arch: "arm64", flavor: "posix", home: "/h", family: "posix", shell: "zsh", runtime: { kind: "bun", path: "/b", version: "1.3.0" } }) as any;
+  const code = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return e.code; } };
+
+  test("the pin is the first OS seen; another OS later keeps it and drops the trust; acceptOs moves it; the trust is saved by trustKeychain alone, bound to the account (an approve that changes it drops it); the edit turns it off only", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "piayn-kc-hosts-"));
+    try {
+      const file = join(dir, "hosts.json");
+      const s = new SshHosts({ file });
+      s.load();
+      const h = await s.add({ dest: "mac" }, { approved: H("a"), addedBy: "t", summary: sum("u", H("a")) });
+      expect([h.osPin, keychainHost(h), s.keychainTrusted(h.id)]).toEqual([undefined, false, undefined]);
+      await s.setPlatform(h.id, plat("darwin"));
+      expect([s.get(h.id)!.osPin, keychainHost(s.get(h.id)), s.keychainTrusted(h.id)]).toEqual(["darwin", true, undefined]);
+      await s.trustKeychain(h.id, 1234);
+      expect(s.keychainTrusted(h.id)).toBe(1234);
+      const again = new SshHosts({ file });
+      again.load();
+      expect(again.keychainTrusted(h.id)).toBe(1234);
+      expect(await code(s.edit(h.id, { keychainTrust: true }))).toBe("bad_keychain_trust");
+      expect(await code(s.edit(h.id, { keychainTrust: "no" }))).toBe("bad_keychain_trust");
+      // an approve of the same account keeps it; one whose login name changed drops it
+      await s.approve(h.id, H("b"), sum("u", H("b")));
+      expect(s.keychainTrusted(h.id)).toBe(1234);
+      await s.approve(h.id, H("c"), sum("root", H("c")));
+      expect([s.keychainTrusted(h.id), "keychainTrust" in s.get(h.id)!]).toEqual([undefined, false]);
+      await s.trustKeychain(h.id, 5);
+      await s.edit(h.id, { keychainTrust: false });
+      expect([s.keychainTrusted(h.id), "keychainTrust" in s.get(h.id)!]).toEqual([undefined, false]);
+      // the host another OS now: the pin stays, the trust goes (and stays gone when it says darwin again)
+      await s.trustKeychain(h.id, 6);
+      await s.setPlatform(h.id, plat("linux"));
+      expect([s.get(h.id)!.osPin, keychainHost(s.get(h.id)), "keychainTrust" in s.get(h.id)!]).toEqual(["darwin", false, false]);
+      await s.setPlatform(h.id, plat("darwin"));
+      expect([keychainHost(s.get(h.id)), s.keychainTrusted(h.id)]).toEqual([true, undefined]);
+      // a Linux host that says darwin later: pinned linux, no trust can be saved; acceptOs moves the pin (no trust with it)
+      const l = await s.add({ dest: "lin" }, { approved: H("d"), addedBy: "t", summary: sum("u", H("d"), "192.0.2.92") });
+      await s.setPlatform(l.id, plat("linux"));
+      await s.setPlatform(l.id, plat("darwin"));
+      expect([s.get(l.id)!.osPin, keychainHost(s.get(l.id))]).toEqual(["linux", false]);
+      expect(await code(s.trustKeychain(l.id, 7))).toBe("keychain_unsupported");
+      expect(await code(s.edit(l.id, { acceptOs: "yes" }))).toBe("bad_accept_os");
+      await s.edit(l.id, { acceptOs: true });
+      expect([s.get(l.id)!.osPin, keychainHost(s.get(l.id)), s.keychainTrusted(l.id)]).toEqual(["darwin", true, undefined]);
+      expect(JSON.parse(readFileSync(file, "utf8")).hosts.map((x: any) => x.osPin)).toEqual(["darwin", "darwin"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("an older file (no pin): a host stored as darwin is pinned darwin, another OS to that one, none without a platform; a trust for another account is none", () => {
+    const dir = mkdtempSync(join(tmpdir(), "piayn-kc-hosts-"));
+    try {
+      const file = join(dir, "hosts.json");
+      const row = (id: string, dest: string, os?: "darwin" | "linux", more: object = {}) => ({ id, dest, name: dest, approved: H("a"), createdAt: 1, addedBy: "t", ...(os ? { platform: plat(os) } : {}), ...more });
+      writeFileSync(file, JSON.stringify({ v: 1, serverId: "0123456789abcdef", hosts: [
+        row("hmacmacmac1", "mac", "darwin"), row("hlinlinlin1", "lin", "linux"), row("hnonenonen1", "none"),
+        row("hforgedfor1", "forged", "darwin", { keychainTrust: { at: 9, target: "someone@elsewhere:22" } }),
+      ] }));
+      const s = new SshHosts({ file });
+      s.load();
+      expect(s.list().map((h) => [h.dest, h.osPin ?? null, keychainHost(h)])).toEqual([["mac", "darwin", true], ["lin", "linux", false], ["none", null, false], ["forged", "darwin", true]]);
+      expect(s.keychainTrusted("hforgedfor1")).toBeUndefined();
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
 

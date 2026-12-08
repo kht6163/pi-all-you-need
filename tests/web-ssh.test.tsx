@@ -417,7 +417,8 @@ describe("Stage 8.2f: SSH (React)", () => {
 // buttons, the question's dialog (its words the dictionary's, the password the DOM's only), the edit form's switch, the chip
 describe("Stage 10.6s: the Mac keychain (web)", () => {
   const MAC = { os: "darwin", arch: "arm64", flavor: "posix", home: "/Users/u", family: "posix", shell: "zsh", runtime: { kind: "bun", path: "/opt/bun", version: "1.2.3" } };
-  const mac = (o: Record<string, any> = {}) => host({ name: "mac", state: "ready", login: "key", platform: MAC, idleMin: 30, keychain: "locked", ...o });
+  // (Stage 10.6v, D529: pinned darwin — the first OS seen — and the account trusted, unless a test says otherwise)
+  const mac = (o: Record<string, any> = {}) => host({ name: "mac", state: "ready", login: "key", platform: MAC, osPin: "darwin", keychainTrustedAt: 1, idleMin: 30, keychain: "locked", ...o });
   const kcAsk = (o: Record<string, any> = {}) => ({ id: "k1", hostId: HID, kind: "keychain", prompt: `${EVIL} type it here`, echo: true, expires: Date.now() + 600_000, ...o });
   const line = (id = HID) => q(`[data-ssh-id="${id}"] .ssh-kc`);
 
@@ -431,7 +432,9 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
     ev("ssh", { hosts: [{ id: HID, state: "ready", since: 1, keychain: "unlocked", keychainTimeout: 300, keychainSleep: true }, { id: HID2, state: "ready", since: 1 }], rev: 4, boot: "b1" });
     await flush();
     const when = `${W.I18N.t("ssh.kc.relockIdle", { min: 5 })} · ${W.I18N.t("ssh.kc.relockSleep")}`;
-    expect([line()!.dataset.kc, line()!.textContent, line()!.querySelector("button")]).toEqual(["unlocked", W.I18N.t("ssh.kc.unlockedRelock", { when }), null]);
+    // (Stage 10.6v) the whole connection's, when it locks again, and [Lock again] (a plain button: not the screen's filled one)
+    expect([line()!.dataset.kc, q(`[data-ssh-id="${HID}"] .ssh-kc-text`)!.textContent, q(`[data-ssh-id="${HID}"] .ssh-kc-detail`)!.textContent, [...line()!.querySelectorAll("button")].map((b) => [b.textContent, b.className.includes("btn-primary")])])
+      .toEqual(["unlocked", W.I18N.t("ssh.kc.unlocked"), W.I18N.t("ssh.kc.relockWhen", { when }), [[W.I18N.t("ssh.kc.lock"), false]]]);
     ev("ssh", { hosts: [{ id: HID, state: "ready", since: 1, keychain: "unknown" }, { id: HID2, state: "ready", since: 1 }], rev: 4, boot: "b1" });
     await flush();
     fireEvent.click(q(`[data-ui-key="checkKeychain:${HID}"]`)!);
@@ -461,12 +464,19 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
     const box = q("#ssh-ask")!;
     await waitFor(() => expect(box.hidden).toBe(false));
     const panel = q("#ssh-ask .cf-panel")!;
-    expect([panel.dataset.kind, q("#ssh-ask-title")!.textContent, q("#ssh-ask .ssh-kc-warn")!.textContent, q("#ssh-ask-prompt")!.textContent]).toEqual(["keychain", W.I18N.t("ssh.kc.title", { name: "mac" }), W.I18N.t("ssh.kc.warn"), W.I18N.t("ssh.kc.lede")]);
-    expect([panel.textContent!.includes("type it here"), qa("#ssh-ask img").length, q("#ssh-ask .ssh-kc-hint")!.textContent]).toEqual([false, 0, W.I18N.t("ssh.kc.hint", { min: 30, field: W.I18N.t("ssh.f.idle") })]);
+    expect([panel.dataset.kind, q("#ssh-ask-title")!.textContent, q("#ssh-ask .ssh-kc-warn")!.textContent, q("#ssh-ask .ssh-kc-scope")!.textContent, q("#ssh-ask-prompt")!.textContent])
+      .toEqual(["keychain", W.I18N.t("ssh.kc.title", { name: "mac" }), W.I18N.t("ssh.kc.warn"), W.I18N.t("ssh.kc.scope"), W.I18N.t("ssh.kc.lede")]);
+    expect([panel.textContent!.includes("type it here"), qa("#ssh-ask img").length, q("#ssh-ask .ssh-kc-hint")!.textContent, q(`#ssh-ask [data-ui-key="ssh-kc-trust"]`)]).toEqual([false, 0, W.I18N.t("ssh.kc.hint", { min: 30 }), null]); // (trusted: no box)
     expect(qa("#ssh-ask .cf-actions button").map((b) => b.textContent)).toEqual([W.I18N.t("ssh.kc.later"), W.I18N.t("ssh.kc.unlockOk")]);
     expect(q("#ssh-ask .ssh-ask-left")).toBe(null); // (ten minutes: the seconds show in the last one only)
     const field = q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')!;
-    expect([field.type, field.autocomplete, field.getAttribute("aria-label"), document.activeElement === field]).toEqual(["password", "new-password", W.I18N.t("ssh.kc.password"), true]); // (echo: true from a host is not heeded)
+    // (Stage 10.6v, S2) masked by CSS in a text field (no browser offers to save it as a password): -webkit-text-security
+    expect([field.type, field.autocomplete, field.dataset.mask, field.getAttribute("aria-label"), document.activeElement === field]).toEqual(["text", "off", "disc", W.I18N.t("ssh.kc.password"), true]); // (echo: true from a host is not heeded)
+    fireEvent.click(q("#ssh-ask .ui-eye")!);
+    await flush();
+    expect([field.type, field.dataset.mask]).toEqual(["text", "shown"]); // (the eye changes the CSS only)
+    fireEvent.click(q("#ssh-ask .ui-eye")!);
+    await flush();
     // wrong: open, the error line with the tries left, the field empty
     answer = (p) => (p === "/api/ssh/auth/k1" ? coded("keychain_wrong_password", { left: 4 }) : list([mac()]));
     field.value = SECRET;
@@ -534,5 +544,64 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
     fireEvent.click(q(`[data-ui-key="edit:${HID2}"]`)!);
     await waitFor(() => expect(!!q(`[data-ui-key="edit-name:${HID2}"]`)).toBe(true));
     expect(q(`[data-ui-key="edit-kc:${HID2}"]`)).toBe(null);
+  });
+
+  test("(Stage 10.6v, D529) not trusted yet: the card's note; the dialog's trust box — [Unlock] off until it is checked (Enter sends nothing), then the answer carries trust: true; without -webkit-text-security a password field", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([mac({ keychainTrustedAt: undefined })]) : { ok: true });
+    await pane();
+    expect(q(`[data-ssh-id="${HID}"] .ssh-kc-detail`)!.textContent).toBe(W.I18N.t("ssh.kc.untrusted"));
+    // (a browser without -webkit-text-security: happy-dom's CSS is a getter, so the global is replaced for this test)
+    const real = Object.getOwnPropertyDescriptor(globalThis, "CSS");
+    Object.defineProperty(globalThis, "CSS", { value: { supports: () => false }, configurable: true, writable: true });
+    try {
+      ev("ssh-auth", kcAsk());
+      await waitFor(() => expect(q("#ssh-ask")!.hidden).toBe(false));
+      const field = q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')!;
+      expect([field.type, field.autocomplete, field.dataset.mask]).toEqual(["password", "off", undefined]);
+      const box = q<HTMLInputElement>('#ssh-ask [data-ui-key="ssh-kc-trust"]')!;
+      const unlock = qa("#ssh-ask .cf-actions button")[1] as HTMLButtonElement;
+      expect([box.checked, box.closest("label")!.textContent, unlock.disabled]).toEqual([false, W.I18N.t("ssh.kc.trustCheck"), true]);
+      field.value = SECRET;
+      fireEvent.keyDown(field, { key: "Enter" });
+      await flush();
+      expect([posts().filter((p) => p[0].startsWith("/api/ssh/auth")), field.value, q("#ssh-ask .ssh-ask-err")!.textContent]).toEqual([[], SECRET, W.I18N.t("ssh.kc.trustFirst")]);
+      fireEvent.click(box);
+      await flush();
+      expect(unlock.disabled).toBe(false);
+      answer = (p) => (p === "/api/ssh/auth/k1" ? { ok: true, keychain: "unlocked" } : list([mac()]));
+      fireEvent.click(unlock);
+      await waitFor(() => expect(q("#ssh-ask")!.hidden).toBe(true));
+      expect(posts().filter((p) => p[0] === "/api/ssh/auth/k1")).toEqual([["/api/ssh/auth/k1", { answer: SECRET, trust: true }]]);
+    } finally { if (real) Object.defineProperty(globalThis, "CSS", real); else delete (globalThis as any).CSS; }
+  });
+
+  test("(Stage 10.6v) [Lock again], since when and last looked at; a host pinned another OS that says macOS: the note, no keychain line, the edit's box sends acceptOs; the edit's trust box turns it off only", async () => {
+    const since = Date.UTC(2026, 11, 8, 3, 4), checked = since + 60_000;
+    answer = (p) => (p === "/api/ssh" ? list([mac({ keychain: "unlocked", keychainSince: since, keychainChecked: checked }), host({ id: HID2, name: "flip", state: "ready", platform: MAC, osPin: "linux", keychain: "locked" })]) : p.endsWith("/keychain-lock") ? { ok: true, keychain: "locked" } : { ok: true });
+    await pane();
+    const { fmtClock } = await import("../web/lib/core-sessions.ts");
+    expect(q(`[data-ssh-id="${HID}"] .ssh-kc-detail`)!.textContent).toBe(W.I18N.t("ssh.kc.since", { time: fmtClock(since), checked: fmtClock(checked) }));
+    fireEvent.click(q(`[data-ui-key="lockKeychain:${HID}"]`)!);
+    await flush();
+    expect(posts()).toEqual([[`/api/ssh/hosts/${HID}/keychain-lock`, {}]]);
+    expect(M.S.msg!.fn()).toBe(W.I18N.t("ssh.kc.lockDone", { name: "mac" }));
+    // pinned linux, says macOS now: no keychain line, the note; the edit's box sends acceptOs
+    expect([line(HID2), q(`[data-ssh-id="${HID2}"] .ssh-os-changed`)!.textContent]).toEqual([null, W.I18N.t("ssh.kc.osChanged", { first: W.I18N.t("ssh.os.linux"), now: W.I18N.t("ssh.os.darwin") })]);
+    fireEvent.click(q(`[data-ui-key="edit:${HID2}"]`)!);
+    await waitFor(() => expect(!!q(`[data-ui-key="edit-os:${HID2}"]`)).toBe(true));
+    expect([q(`[data-ui-key="edit-kc:${HID2}"]`), q(`[data-ui-key="edit-trust:${HID2}"]`)]).toEqual([null, null]);
+    fireEvent.click(q(`[data-ui-key="edit-os:${HID2}"]`)!);
+    calls = [];
+    await act(() => M.saveEdit(M.S.data!.hosts[1] as any));
+    expect(posts()).toEqual([[`/api/ssh/hosts/${HID2}`, { acceptOs: true }]]);
+    // the trust: checked while trusted, unchecking it sends keychainTrust false
+    fireEvent.click(q(`[data-ui-key="edit:${HID}"]`)!);
+    const tb = () => q<HTMLInputElement>(`[data-ui-key="edit-trust:${HID}"]`);
+    await waitFor(() => expect(tb()).not.toBe(null));
+    expect([tb()!.checked, tb()!.disabled]).toEqual([true, false]);
+    fireEvent.click(tb()!);
+    calls = [];
+    await act(() => M.saveEdit(M.S.data!.hosts[0] as any));
+    expect(posts()).toEqual([[`/api/ssh/hosts/${HID}`, { keychainTrust: false }]]);
   });
 });
