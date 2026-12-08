@@ -4,25 +4,43 @@
 // gives the focus to the row's ⋯; Shift+F10 on the focused row opens it under the row. 390 px with touch: a finger held
 // on another session's row opens the same menu there, inside the screen, and the press does not open that session.
 // The step puts the emulation back (touch off, the size cleared) in any case.
+// Stage 10.6ar: a right-click goes where the row is then, and again until the menu that opened is that row's (its ⋯
+// expanded): Recent's state zones move a row whenever another session's state changes (an earlier module's run ending
+// late: macOS CI, run 48052943193 — the second right-click, sent where the row had been, opened another row's menu,
+// and Mark unread went to that session). The step moves the row itself between the two (another session marked unread).
 import { expect } from "bun:test";
+import type { Page } from "../helpers/browser.ts";
 import { freshSession, menuActs, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const ROW = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
 const MENU = `document.getElementById("session-menu")`;
 const box = (expr: string) => `(() => { const r = ${expr}.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height, right: r.right, bottom: r.bottom }; })()`;
 type Box = { x: number; y: number; w: number; h: number; right: number; bottom: number };
+/**
+ * (Stage 10.6ar) A right-click on session `id`'s row link where it is now (40 px in, its middle), again until the menu
+ * that opened is that row's (its ⋯ expanded; another row's menu is closed first); the point it went to.
+ */
+async function rightClickRow(page: Page, id: string): Promise<{ x: number; y: number }> {
+  for (let i = 0; ; i++) {
+    const r = await page.eval<Box>(box(`${ROW(id)}.querySelector("a.session")`));
+    const x = Math.round(r.x + 40), y = Math.round(r.y + r.h / 2);
+    for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
+    const mine = `!${MENU}.hidden && ${ROW(id)}.querySelector(".s-more").getAttribute("aria-expanded") === "true"`;
+    if (await page.until(`!${MENU}.hidden`, "a menu opened", 2000).then(() => page.until(mine, "the row's own menu", 300)).then(() => true, () => false)) return { x, y };
+    const had = await page.eval<string>(`JSON.stringify({ open: !${MENU}.hidden, expanded: [...document.querySelectorAll('#sessions .s-row .s-more[aria-expanded="true"]')].map((b) => b.closest(".s-row").dataset.id), at: (document.elementFromPoint(${x}, ${y}) || {}).className || null })`);
+    if (i >= 4) throw new Error(`a right-click on row ${id} opened its own menu in none of ${i + 1} tries; last: ${had}`);
+    if (await page.eval<boolean>(`!${MENU}.hidden`)) { await page.key("Escape", "Escape", 27); await page.until(`${MENU}.hidden`, "another row's menu closed"); }
+  }
+}
 
 export default [
   {
     name: "session-ctx (Stage 4.1f): a right-click on a row opens its menu at the pointer: Copy link, Mark unread / read, Esc, Shift+F10",
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const other = await freshSession(ctx), sid = await freshSession(ctx);
       await page.until(`${ROW(sid)}`, "the new session's row");
-      const r = await page.eval<Box>(box(`${ROW(sid)}.querySelector("a.session")`));
-      const x = Math.round(r.x + 40), y = Math.round(r.y + r.h / 2);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
-      await page.until(`!${MENU}.hidden`, "the menu opened");
+      const { x, y } = await rightClickRow(page, sid);
       const m = await page.eval<Box>(box(MENU));
       // at the pointer: right of it (room there), below it, else above it, kept inside the window
       const win = await page.eval<{ w: number; h: number }>(`({ w: innerWidth, h: innerHeight })`);
@@ -40,8 +58,12 @@ export default [
       expect(await page.eval<string>(`navigator.clipboard.readText()`)).toBe(`${origin}/#${sid}`);
       expect(await page.eval<boolean>(`${MENU}.hidden`)).toBe(true);
       // Mark unread (the open session too): its row's dot, the tab title counts it; Mark read takes it away
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
-      await page.until(`!${MENU}.hidden`, "open again");
+      // (Stage 10.6ar) the row moves first: another session marked unread goes up into Recent's Ready-to-read zone (as an
+      // earlier module's run that ends now does); its mark goes again once the menu is open
+      await page.eval(`__piayn.markUnread(null, null, ${JSON.stringify(other)}, true)`);
+      await page.until(`Math.round(${ROW(sid)}.querySelector("a.session").getBoundingClientRect().top + ${ROW(sid)}.querySelector("a.session").getBoundingClientRect().height / 2) !== ${y}`, "the row moved");
+      await rightClickRow(page, sid);
+      await page.eval(`__piayn.markUnread(null, null, ${JSON.stringify(other)}, false)`);
       expect(await page.eval<string>(`${MENU}.querySelector('[data-act="unread"]').textContent`)).toBe(await tr(page, "menu.markUnread"));
       await page.eval(`${MENU}.querySelector('[data-act="unread"]').click()`);
       await page.until(`${ROW(sid)}.dataset.state === "unread" && localStorage.getItem("piayn.unread.${sid}") === "1" && document.title.startsWith("(")`, "marked unread");
@@ -56,9 +78,7 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`${MENU}.hidden && document.activeElement === ${ROW(sid)}.querySelector(".s-more")`, "Esc: closed, focus on the row's ⋯");
       // Mark read (Stage 10.0a: marked unread, the row went up into Recent's Ready-to-read zone — at its place now)
-      const r2 = await page.eval<Box>(box(`${ROW(sid)}.querySelector("a.session")`)), y2 = Math.round(r2.y + r2.h / 2);
-      for (const type of ["mousePressed", "mouseReleased"]) await page.send("Input.dispatchMouseEvent", { type, x, y: y2, button: "right", buttons: type === "mousePressed" ? 2 : 0, clickCount: 1 });
-      await page.until(`!${MENU}.hidden`, "open once more");
+      await rightClickRow(page, sid);
       await page.eval(`${MENU}.querySelector('[data-act="unread"]').click()`);
       await page.until(`!${ROW(sid)}.dataset.state && localStorage.getItem("piayn.unread.${sid}") === null`, "read again");
       // the ⋯ still toggles its own menu (no point)
