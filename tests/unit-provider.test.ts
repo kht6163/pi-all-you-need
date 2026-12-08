@@ -38,9 +38,12 @@ describe("Stage 2.2 provider", () => {
   const DUMMY = "DUMMY-NOT-REAL-cliproxy-0123456789abcdef";
   const DUMMY2 = "DUMMY-NOT-REAL-second-key-9876543210zyxw";
   type Hit = { path: string; auth: string | null; body?: string };
-  type Fake = { url: string; hits: Hit[]; cancels: number; mode: string; models: { id: string; owned_by: string }[]; rich?: any; listDelayMs: number; tag: string; stop: () => void };
+  // (Stage 10.6ay, wave 10.6 SW W7) `openSlow`: a SLOW_REPLY answer streams its first word, then waits until the test
+  // calls it (was 31 words 100 ms apart, 3.1 s of clock): the answer is still streaming whatever the test does meanwhile
+  type Fake = { url: string; hits: Hit[]; cancels: number; mode: string; models: { id: string; owned_by: string }[]; rich?: any; listDelayMs: number; tag: string; stop: () => void; slowOpen: Promise<void>; openSlow: () => void };
   const fake = (tag: string, models: { id: string; owned_by: string }[] = []): Fake => {
-    const f: Fake = { url: "", hits: [], cancels: 0, mode: "normal", models, rich: undefined, listDelayMs: 0, tag, stop: () => {} };
+    const gate = Promise.withResolvers<void>();
+    const f: Fake = { url: "", hits: [], cancels: 0, mode: "normal", models, rich: undefined, listDelayMs: 0, tag, stop: () => {}, slowOpen: gate.promise, openSlow: gate.resolve };
     const srv = Bun.serve({
       hostname: "127.0.0.1", port: 0, idleTimeout: 30,
       async fetch(req) {
@@ -79,9 +82,9 @@ describe("Stage 2.2 provider", () => {
           const chunk = (o: unknown) => enc.encode(`data: ${JSON.stringify(o)}\n\n`);
           return new Response(new ReadableStream({
             async start(c) {
-              for (const p of parts) {
+              for (const [i, p] of parts.entries()) {
                 c.enqueue(chunk({ id: "c1", object: "chat.completion.chunk", created: 1, model: b.model, choices: [{ index: 0, delta: { role: "assistant", content: p }, finish_reason: null }] }));
-                if (slow) await Bun.sleep(100);
+                if (slow && i === 0) await f.slowOpen;
               }
               c.enqueue(chunk({ id: "c1", object: "chat.completion.chunk", created: 1, model: b.model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }], usage: { prompt_tokens: 3, completion_tokens: 2, total_tokens: 5 } }));
               c.enqueue(enc.encode("data: [DONE]\n\n"));
@@ -426,13 +429,11 @@ describe("Stage 2.2 provider", () => {
       const sent = await post(`/api/sessions/${id}/messages`, { text });
       expect(sent.status).toBe(202);
       let st: any = {};
-      for (let i = 0; i < 150; i++) {
+      return poll(`a reply containing ${want}`, async () => {
         st = (await call(`/api/sessions/${id}/state`)).j;
         const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant" || x.type === "note");
-        if (!st.busy && last && JSON.stringify(last).includes(want)) return last.text as string;
-        await Bun.sleep(100);
-      }
-      throw new Error(`no reply containing ${want}: ${JSON.stringify(st).slice(-600)}`);
+        return !st.busy && last && JSON.stringify(last).includes(want) ? last.text as string : undefined;
+      }, { ms: 15_000, every: 20, last: () => JSON.stringify(st).slice(-600) });
     };
     try {
       await waitLog(s, "provider not configured");
@@ -482,12 +483,14 @@ describe("Stage 2.2 provider", () => {
       // a slow answer keeps streaming through a refresh (the swap does not touch a running request)
       const slowSent = await post(`/api/sessions/${id}/messages`, { text: "SLOW_REPLY please" });
       expect(slowSent.status).toBe(202);
-      // (Stage 9.3h) the refresh goes once the request reached B (its 3.2 s stream runs), not 700 ms after the send
+      // (Stage 9.3h) the refresh goes once the request reached B (its stream runs, held after its first word until
+      // B.openSlow, 10.6ay), not 700 ms after the send
       await poll("the slow request at B", () => b.hits.some((h) => h.path === "/v1/chat/completions" && String(h.body).includes("SLOW_REPLY")));
       const again = await post("/api/provider/refresh", {});
       expect([again.status, again.j.added, again.j.removed]).toEqual([200, 0, 0]); // the same list (2.5v)
-      let slow = "";
-      for (let i = 0; i < 100; i++) { const st = (await call(`/api/sessions/${id}/state`)).j; const last = [...st.items].reverse().find((x: any) => x.type === "assistant"); if (!st.busy && last?.text.includes("w29")) { slow = last.text; break; } await Bun.sleep(100); }
+      expect((await call(`/api/sessions/${id}/state`)).j.busy).toBe(true); // the answer still streams after the refresh
+      b.openSlow();
+      const slow = await poll("the slow answer whole", async () => { const st = (await call(`/api/sessions/${id}/state`)).j; const last = [...st.items].reverse().find((x: any) => x.type === "assistant"); return !st.busy && last?.text.includes("w29") ? String(last.text) : undefined; }, { ms: 10_000, every: 20 });
       expect(slow).toContain("w29 end-of-reply");
       // the upstream echoes the key: stored and shown masked
       const echoed = await reply(id, "ECHO_KEY", "the key is");

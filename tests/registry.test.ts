@@ -10,7 +10,7 @@ import type { AuthInteraction, AuthPrompt } from "@earendil-works/pi-ai";
 import { FileCredentialStore } from "../src/credentials.ts";
 import { containsKnownSecret } from "../src/mask.ts";
 import { ModelsError } from "@earendil-works/pi-ai/models";
-import { buildRegistry, isSignInRefusal, maskingAuthContext, preferredDefault, ProviderDirectory, registerRequestSecrets, resolveThinking, validateCredential, wrapProvider } from "../src/registry.ts";
+import { buildRegistry, DIRECTORY_CACHE_MS, directoryCacheMs, isSignInRefusal, maskingAuthContext, preferredDefault, ProviderDirectory, registerRequestSecrets, resolveThinking, validateCredential, wrapProvider } from "../src/registry.ts";
 import { createStubProviders } from "../src/stub-models.ts";
 import { registerCredentialSecrets } from "../src/credentials.ts";
 import { cleanEnv } from "./helpers/env.ts";
@@ -249,6 +249,29 @@ describe("ProviderDirectory", () => {
     expect((await d.list()).find((r) => r.id === "stub-key")!.configured).toBe(false); // cached
     d.invalidate("stub-key");
     expect((await d.list()).find((r) => r.id === "stub-key")!).toMatchObject({ configured: true, source: "stored" });
+  });
+
+  test("(10.6ay) the cache time: DIRECTORY_CACHE_MS, PIAYN_DIRECTORY_CACHE_MS only under PIAYN_STUB=1 (a whole number of ms)", async () => {
+    expect(DIRECTORY_CACHE_MS).toBe(5000);
+    expect([directoryCacheMs({}), directoryCacheMs({ PIAYN_DIRECTORY_CACHE_MS: "50" }), directoryCacheMs({ PIAYN_DIRECTORY_CACHE_MS: "50", PIAYN_STUB: "true" })]).toEqual([5000, 5000, 5000]); // a real server never reads it
+    expect(["50", "0", "-1", "2.5", "x", ""].map((v) => directoryCacheMs({ PIAYN_DIRECTORY_CACHE_MS: v, PIAYN_STUB: "1" }))).toEqual([50, 5000, 5000, 5000, 5000, 5000]);
+    // a directory made under the variable caches that long (the server's makes no cacheMs of its own)
+    const [stub, ms] = [process.env.PIAYN_STUB, process.env.PIAYN_DIRECTORY_CACHE_MS];
+    let t = 0;
+    try {
+      Object.assign(process.env, { PIAYN_STUB: "1", PIAYN_DIRECTORY_CACHE_MS: "50" });
+      const store = new InMemoryCredentialStore();
+      const d = new ProviderDirectory({ models: buildRegistry({ store, authContext: fakeCtx(), extraProviders: createStubProviders() }), store, now: () => t });
+      expect((await d.list()).find((r) => r.id === "stub-key")!.configured).toBe(false);
+      await store.modify("stub-key", async () => ({ type: "api_key", key: rnd("stubk") }));
+      t = 49;
+      expect((await d.list()).find((r) => r.id === "stub-key")!.configured).toBe(false); // cached
+      t = 50;
+      expect((await d.list()).find((r) => r.id === "stub-key")!.configured).toBe(true);
+    } finally {
+      if (stub === undefined) delete process.env.PIAYN_STUB; else process.env.PIAYN_STUB = stub;
+      if (ms === undefined) delete process.env.PIAYN_DIRECTORY_CACHE_MS; else process.env.PIAYN_DIRECTORY_CACHE_MS = ms;
+    }
   });
 
   test("availableModels: only configured providers, with thinking levels and vision", async () => {

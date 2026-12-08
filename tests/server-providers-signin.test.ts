@@ -213,7 +213,9 @@ describe("server: providers, sign-in, models, per-session models", () => {
 
   test("a run that fails on an expired sign-in marks its provider: event: providers on every stream, /api/me, the gate; logout clears it", async () => {
     const h = join(tmp, "runexp");
-    const s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
+    // (Stage 10.6ay, wave 10.6 SW W6) the provider directory's cache 50 ms (src/registry.ts directoryCacheMs, under
+    // PIAYN_STUB only): the sign-in written by hand below is seen at once instead of after the 5 s cache
+    const s = await startServer({ home: h, seedProject: true, env: { ...SERVER_ENV, PIAYN_DIRECTORY_CACHE_MS: "50" } });
     const c = client(s.base);
     const ac = new AbortController();
     const got: { ev: string; data: any }[] = [];
@@ -226,7 +228,7 @@ describe("server: providers, sign-in, models, per-session models", () => {
       const creds = join(h, "data", "credentials.json");
       writeFileSync(creds, JSON.stringify({ "stub-refresh-fail": { type: "oauth", access: `acc-${crypto.randomUUID()}`, refresh: `ref-${crypto.randomUUID()}`, expires: 0 } }), { mode: 0o600 });
       const id = (await c.post("/api/sessions", PJ)).j.id;
-      // the configured check is cached for a few seconds: until it sees the new sign-in
+      // the configured check is cached (50 ms here): until it sees the new sign-in
       let set: any = {};
       for (const end = Date.now() + 10000; ; ) {
         set = await c.post(`/api/sessions/${id}/model`, { provider: "stub-refresh-fail", modelId: "stub-refresh-fail-model" });

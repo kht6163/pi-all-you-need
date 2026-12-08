@@ -32,7 +32,12 @@ beforeAll(async () => {
   const projects = JSON.parse(readFileSync(pf, "utf8"));
   projects.projects[0].path = realpathSync(join(home, "workspace"));
   writeFileSync(pf, JSON.stringify(projects), { mode: 0o600 });
-  s = await startServer({ home, env: { HOME: fakeHome, PIAYN_STUB_TPS: "20", PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_PIP_GATHER_MS: "60" } });
+  // (Stage 10.6ay, wave 10.6 SW W5) the stub at the tests' speed (was PIAYN_STUB_TPS 20, about 6 s of streamed answers
+  // nothing here watches): each target's run was in a tool call when the old server stopped, so its queued message is
+  // answered only after the resumed run's own turn, and the reporters' one read comes first at the start (the server's
+  // log: every "failed" report within 60 ms of listening, the answers after); the test sees that order itself (each
+  // report "failed", once)
+  s = await startServer({ home, env: { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_STALL_LOOK_MS: "3600000", PIAYN_PIP_GATHER_MS: "60" } });
   c = client(s.base);
 }, 40_000);
 afterAll(async () => { await s?.stop(); });

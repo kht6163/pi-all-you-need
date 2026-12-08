@@ -108,8 +108,11 @@ describe("over HTTP (stub server)", () => {
   const tmp = tmpHome("piayn-stall-");
   const fakeHome = join(tmp, "fake-home");
   mkdirSync(fakeHome, { recursive: true });
-  // a child at work counts as stalled after 1 s (Stage 7.8c: was 1.5 s); the watch looks every 100 ms
-  const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_SUBAGENT_STALLED_MS: "1000", PIAYN_STALL_LOOK_MS: "100" };
+  // a child at work counts as stalled after STALLED ms (Stage 7.8c: 1 s, was 1.5 s; Stage 10.6ay: 600 ms — still many
+  // times a child's own start, its model's turn and its bash call starting, so no start counts as a stall); the watch
+  // looks every 100 ms. QUIET: "nothing more comes" is checked that long, more than the stalled time and a look.
+  const STALLED = 600, QUIET = STALLED + 200;
+  const ENV = { HOME: fakeHome, PIAYN_SUBAGENT_GATHER_MS: "60", PIAYN_SUBAGENT_STALLED_MS: String(STALLED), PIAYN_STALL_LOOK_MS: "100" };
   let srv: Srv, c: Client;
   beforeAll(async () => {
     srv = await startServer({ home: join(tmp, "home"), seedProject: true, env: ENV });
@@ -150,7 +153,7 @@ describe("over HTTP (stub server)", () => {
     // the idle parent's model read the news (a run started: the stub echoes it)
     expect(st.items.some((x: any) => x.type === "assistant" && String(x.text).startsWith("stub reply: [subagent ") && String(x.text).includes(" stalled: no progress for "))).toBe(true);
     // a while longer (more than the stalled time and a look): the sleeper still once, the talker twice
-    await Bun.sleep(1200);
+    await Bun.sleep(QUIET);
     const after = await state(parent);
     expect([stalledOf(after, "sleeper"), stalledOf(after, "talker")]).toEqual([1, 2]);
     expect(told(after).filter(([, s]) => s === "stalled").length).toBe(3);
@@ -186,8 +189,8 @@ describe("over HTTP (stub server)", () => {
     const spawns = [["subagent", { action: "spawn", name: "patient", message: bash(`sleep 30.${TAG}`, 60) }], ["subagent", { action: "spawn", name: "stuck", message: bash(`sleep 30.${TAG}`) }]];
     expect((await c.post(`/api/sessions/${parent}/messages`, { text: `STUB_CALLS:${JSON.stringify(spawns)}` })).status).toBe(202);
     await poll("the watch marks stuck", async () => (await rowOf(c, parent))?.stalledAgents?.includes("stuck"), { ms: 30_000 });
-    // patient's transcript quiet well past the stalled time (1 s here): still no mark, its call runs up to 60 s
-    const { s } = await poll("patient quiet for 1.8 s", async () => { const b = await boardOf(parent); const p = b.s?.agents.find((a: any) => a.name === "patient"); return p?.state === "working" && p.lastAt && b.now - p.lastAt >= 1800 ? b : undefined; }, { ms: 20_000 });
+    // patient's transcript quiet well past the stalled time (1.8 times it): still no mark, its call runs up to 60 s
+    const { s } = await poll("patient quiet for 1.8 x STALLED", async () => { const b = await boardOf(parent); const p = b.s?.agents.find((a: any) => a.name === "patient"); return p?.state === "working" && p.lastAt && b.now - p.lastAt >= 1.8 * STALLED ? b : undefined; }, { ms: 20_000 });
     expect(s.agents.map((a: any) => [a.name, a.state, typeof a.stalled])).toEqual([["patient", "working", "undefined"], ["stuck", "working", "number"]]);
     const listed = await listAll(parent);
     expect(listed).toMatch(/^patient \(session \d+\): working; .*; last activity \d+ s ago$/m);
@@ -232,7 +235,7 @@ describe("over HTTP (stub server)", () => {
     const st = await until(lead, (s) => !s.busy && stalls(s).length === 1 && s, 30_000);
     expect(stalls(st)[0]).toMatchObject({ from: "mate", fromId: mate, to: "lead" });
     expect(stalls(st)[0].text).toMatch(new RegExp(`^Team member "mate" \\(session ${mate}\\) stalled: no progress for \\d+ s, waiting on its bash call since \\d\\d:\\d\\d UTC\\. Nothing was stopped: wait, send to it, or tell the user\\.$`));
-    await Bun.sleep(1200);
+    await Bun.sleep(QUIET);
     const after = await state(lead);
     expect([stalls(after).length, after.team.relay.sent]).toEqual([1, relay]);
     await waitLog(srv, `session ${lead}: team member mate stalled (no progress), its lead told`);

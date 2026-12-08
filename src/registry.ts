@@ -359,6 +359,18 @@ export function extraKind(id: string): ProviderRow["extra"] {
 type StoreLike = CredentialStore;
 type Cached<T> = { at: number; value: T };
 
+/** How long a provider's configured check and the model rows are cached (ProviderDirectory). */
+export const DIRECTORY_CACHE_MS = 5000;
+/**
+ * (Stage 10.6ay, D409's shape) ProviderDirectory's cache time: DIRECTORY_CACHE_MS, or PIAYN_DIRECTORY_CACHE_MS (a whole
+ * number of ms) under PIAYN_STUB=1 only (tests: a sign-in written by hand is seen without waiting the cache out) — a
+ * real server never reads the variable.
+ */
+export function directoryCacheMs(env: Record<string, string | undefined>): number {
+  const v = Number(env.PIAYN_DIRECTORY_CACHE_MS);
+  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : DIRECTORY_CACHE_MS;
+}
+
 export type DirectoryOptions = {
   models: MutableModels;
   store: StoreLike;
@@ -400,7 +412,7 @@ export class ProviderDirectory {
   constructor(o: DirectoryOptions) {
     this.models = o.models; this.store = o.store; this.log = o.log ?? (() => {});
     this.customId = o.customId ?? CLIPROXY_ID; this.customName = o.customName ?? "CLIProxyAPI";
-    this.cacheMs = o.cacheMs ?? 5000; this.checkTimeoutMs = o.checkTimeoutMs ?? 20_000;
+    this.cacheMs = o.cacheMs ?? directoryCacheMs(process.env); this.checkTimeoutMs = o.checkTimeoutMs ?? 20_000;
     this.concurrency = o.sweepConcurrency ?? 4; this.staleSweepMs = o.staleSweepMs ?? 10 * 60_000;
     this.now = o.now ?? Date.now;
   }
