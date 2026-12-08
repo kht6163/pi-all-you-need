@@ -304,7 +304,9 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     const frame = readFileSync(join(ROOT, "web", "features", "settings", "Frame.tsx"), "utf8");
     // a new tab only (catchUp announces the same one again: a bar a person scrolled stays), only when the bar overflows
     expect(frame).toContain("if (!box || !box.clientWidth || tab === seen.current) return;");
-    expect(frame).toContain("box.scrollWidth > box.clientWidth");
+    expect(frame).toContain("box.scrollWidth <= box.clientWidth) return;");
+    // (Stage 10.6n) the bar's own scroll, not scrollIntoView (macOS's Chrome left the bar where it was)
+    expect([frame.includes("box.scrollLeft += Math.ceil(r.right - right)"), /\.scrollIntoView\(/.test(frame)]).toEqual([true, false]);
     expect(frame).toContain("for (const n of [box, ...box.querySelectorAll('[role=\"tab\"]')]) ro.observe(n);");
   });
 });

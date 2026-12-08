@@ -38,9 +38,16 @@ function usePhone(): boolean {
  */
 function useTabInView(bar: React.RefObject<HTMLDivElement | null>, tab: string, shown: number): void {
   const seen = useRef("");
+  // (Stage 10.6n) the bar's own scroll, by as much as the tab is past its edge (whole px: the tab's edge inside): not
+  // scrollIntoView({inline: "nearest"}), which on macOS's Chrome left the bar where it was (the chosen tab 10 px past
+  // its end at 390 px: Settings > MCP; called with the bar overflowing, its scrollLeft stayed 0), and which also
+  // scrolled the bar's ancestors
   const show = (b: Element | null | undefined) => {
     const box = bar.current;
-    if (b && box && box.clientWidth && box.scrollWidth > box.clientWidth && typeof (b as HTMLElement).scrollIntoView === "function") (b as HTMLElement).scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (!b || !box || !box.clientWidth || box.scrollWidth <= box.clientWidth) return;
+    const r = b.getBoundingClientRect(), left = box.getBoundingClientRect().left + box.clientLeft, right = left + box.clientWidth;
+    if (r.left < left) box.scrollLeft -= Math.ceil(left - r.left);
+    else if (r.right > right) box.scrollLeft += Math.ceil(r.right - right);
   };
   useLayoutEffect(() => {
     const box = bar.current;
@@ -51,7 +58,10 @@ function useTabInView(bar: React.RefObject<HTMLDivElement | null>, tab: string, 
   useEffect(() => {
     const box = bar.current;
     if (!box || typeof ResizeObserver !== "function") return;
-    const ro = new ResizeObserver(() => show(box.querySelector('[aria-selected="true"]')));
+    // (Stage 10.6n) and again two frames later: on macOS's runner the bar's scroll went back to 0 within the frames after
+    // a resize to a phone's width (two scroll events at 0, no resize after them), the chosen tab past the bar's end
+    const again = () => show(box.querySelector('[aria-selected="true"]'));
+    const ro = new ResizeObserver(() => { again(); requestAnimationFrame(() => requestAnimationFrame(again)); });
     for (const n of [box, ...box.querySelectorAll('[role="tab"]')]) ro.observe(n); // (a tab grows when its name comes: the language)
     return () => ro.disconnect();
   }, []);
