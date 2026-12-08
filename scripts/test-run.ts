@@ -15,6 +15,12 @@
 // (Stage 10.6u) PIAYN_TEST_E2E_APART=1: the browser e2e files (tests/e2e*.test.ts, E2E_APART) run in a step of their own
 // after the others (the same --parallel), so no other file shares the machine with their Chromes and servers (CI's macOS
 // job: 3 cores; there a 5 s hook or test of another file ran out while the three Chromes ran, .github/workflows/ci.yml).
+// (Stage 10.6aw, D530) For CI's jobs that split the suite (.github/workflows/ci.yml): PIAYN_TEST_SHARD=k/n adds
+// --shard=k/n to the parallel step (the one without the browser e2e when they are apart; bun splits the files left after
+// --path-ignore-patterns, balanced by --timings), several ("1/3,2/3") one after the other, each its own step and report;
+// PIAYN_TEST_SERIAL=0 leaves the serial step out; PIAYN_TEST_PART=e2e runs the browser e2e step alone (no serial),
+// PIAYN_TEST_PART=main every step but it (both: the e2e apart, as PIAYN_TEST_E2E_APART=1). The jobs together run each
+// file once: the e2e part, the main part's shards 1..n, the serial step in one of them.
 // The bun is the one that runs this script: `bun run` runs it with its own binary (${npm_execpath:-bun}), not the first
 // one on PATH.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -33,20 +39,46 @@ export type Step = { argv: string[]; env: Record<string, string | undefined> };
 /** (Stage 10.6u) The browser e2e files: the glob the first step leaves out with PIAYN_TEST_E2E_APART, and their own step's path filter. */
 export const E2E_APART = { glob: "**/e2e*.test.ts", filter: "tests/e2e" } as const;
 
-/** The steps of a run (two, three with PIAYN_TEST_E2E_APART): the bun to run, the caller's environment, the run's TMPDIR and the reports' folder. */
+/** (Stage 10.6aw) The shards PIAYN_TEST_SHARD names, in its order: "k/n", several with commas; [] when unset. A value not k/n (1 <= k <= n) throws. */
+export function shardsOf(value: string | undefined): string[] {
+  const out = (value ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  for (const s of out) {
+    const m = /^(\d+)\/(\d+)$/.exec(s);
+    if (!m || Number(m[1]) < 1 || Number(m[1]) > Number(m[2])) throw new Error(`PIAYN_TEST_SHARD: "${s}" is not k/n (1 <= k <= n)`);
+  }
+  return out;
+}
+
+/** A run's junit reports (in REPORTS): last.xml, last-e2e.xml, last-serial.xml, a further shard's last-<k>of<n>.xml. */
+export const isReport = (name: string) => /^last(-[\w-]+)?\.xml$/.test(name);
+
+/**
+ * The steps of a run: the bun to run, the caller's environment, the run's TMPDIR and the reports' folder. Two by default
+ * (the parallel step, the serial one); the browser e2e in a step of their own after the parallel one with
+ * PIAYN_TEST_E2E_APART=1 or PIAYN_TEST_PART; one parallel step per shard with PIAYN_TEST_SHARD (Stage 10.6aw).
+ */
 export function steps(bun: string, env: Record<string, string | undefined>, tmp: string, reports = REPORTS): Step[] {
   const jobs = env.PIAYN_TEST_JOBS || "8";
-  const apart = env.PIAYN_TEST_E2E_APART === "1";
-  const ignore = [...(env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : []), ...(apart ? [`--path-ignore-patterns=${E2E_APART.glob}`] : [])];
+  const part = env.PIAYN_TEST_PART || "";
+  if (part !== "" && part !== "e2e" && part !== "main") throw new Error(`PIAYN_TEST_PART: "${part}" is not e2e or main`);
+  const apart = env.PIAYN_TEST_E2E_APART === "1" || part !== "";
+  const own = env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : [];
+  const ignore = [...own, ...(apart ? [`--path-ignore-patterns=${E2E_APART.glob}`] : [])];
+  const shards = shardsOf(env.PIAYN_TEST_SHARD);
   const par = (more: string[], report: string): Step => ({
     argv: [bun, "test", `--parallel=${jobs}`, "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", ...more,
       "--reporter=junit", `--reporter-outfile=${join(reports, report)}`],
     env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, PIAYN_TEST_PORT: "", TMPDIR: tmp },
   });
+  const main = shards.length
+    ? shards.map((s, i) => par([...ignore, `--shard=${s}`], i === 0 ? "last.xml" : `last-${s.replace("/", "of")}.xml`))
+    : [par(ignore, "last.xml")];
   return [
-    par(ignore, "last.xml"),
-    ...(apart ? [par([...(env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : []), E2E_APART.filter], "last-e2e.xml")] : []),
-    { argv: [bun, "test", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, TMPDIR: tmp } },
+    ...(part === "e2e" ? [] : main),
+    ...(apart && part !== "main" ? [par([...own, E2E_APART.filter], "last-e2e.xml")] : []),
+    ...(env.PIAYN_TEST_SERIAL === "0" || part === "e2e" ? [] : [
+      { argv: [bun, "test", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, TMPDIR: tmp } },
+    ]),
   ];
 }
 
@@ -79,7 +111,7 @@ export async function leftAtEnd(dir: string, waitMs = 5000, againMs = 1000): Pro
 
 if (import.meta.main) {
   mkdirSync(REPORTS, { recursive: true });
-  for (const f of ["last.xml", "last-e2e.xml", "last-serial.xml"]) rmSync(join(REPORTS, f), { force: true }); // (never a former run's)
+  for (const f of readdirSync(REPORTS)) if (isReport(f)) rmSync(join(REPORTS, f), { force: true }); // (never a former run's)
   const tmp = mkdtempSync("/tmp/p");
   let child: ReturnType<typeof Bun.spawn> | undefined;
   const stop = (sig: NodeJS.Signals) => { child?.kill(sig); rmSync(tmp, { recursive: true, force: true }); process.exit(130); };

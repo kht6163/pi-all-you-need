@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
-import { E2E_APART, leftAtEnd, listing, steps, TEST_WEB_CACHE } from "../scripts/test-run.ts";
+import { E2E_APART, isReport, leftAtEnd, listing, shardsOf, steps, TEST_WEB_CACHE } from "../scripts/test-run.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -140,7 +140,6 @@ describe("scripts/test-run.ts (bun run test)", () => {
       .toEqual([["--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/e2e*.test.ts"], []]);
     // (Stage 10.6u) PIAYN_TEST_E2E_APART=1: the browser e2e in a step of their own between the two (the same --parallel,
     // their own report); the first step leaves them out. Without it: the two steps as above
-    const bare = (s: { argv: string[] }[]) => s.map((x) => x.argv.slice(2).filter((a) => !a.startsWith("--timings") && !a.startsWith("--reporter=")));
     expect(bare(steps("bun", { PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/e2e*.test.ts", "--reporter-outfile=/r/last.xml"],
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "tests/e2e", "--reporter-outfile=/r/last-e2e.xml"],
@@ -156,6 +155,83 @@ describe("scripts/test-run.ts (bun run test)", () => {
     const t = JSON.parse(readFileSync(join(ROOT, "tests", "timings.json"), "utf8"));
     expect(t.version).toBe(1);
     for (const [f, ms] of Object.entries(t.files)) expect([f, f.startsWith("tests/") && /\.test\.tsx?$/.test(f), typeof ms === "number" && ms >= 0]).toEqual([f, true, true]);
+  });
+
+  // (Stage 10.6aw, D530) CI's jobs split the suite: the e2e part, the main part's shards, the serial step in one of them
+  const bare = (s: { argv: string[] }[]) => s.map((x) => x.argv.slice(2).filter((a) => !a.startsWith("--timings") && !a.startsWith("--reporter=")));
+  const IGN = ["--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/e2e*.test.ts"];
+
+  test("steps: PIAYN_TEST_SHARD adds --shard to the parallel step (several one after the other, each its own report); PIAYN_TEST_SERIAL=0 leaves the serial step out", () => {
+    expect(bare(steps("bun", { PIAYN_TEST_SHARD: "2/3", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--shard=2/3", "--reporter-outfile=/r/last.xml"],
+      [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
+    ]);
+    expect(bare(steps("bun", { PIAYN_TEST_SHARD: "1/3, 2/3", PIAYN_TEST_SERIAL: "0", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--shard=1/3", "--reporter-outfile=/r/last.xml"],
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--shard=2/3", "--reporter-outfile=/r/last-2of3.xml"],
+    ]);
+    // with the e2e apart, the shards are of the other files; the e2e step is whole
+    expect(bare(steps("bun", { PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_SHARD: "3/3", PIAYN_TEST_SERIAL: "0", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
+      ["--parallel=3", ...IGN, "--shard=3/3", "--reporter-outfile=/r/last.xml"],
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "tests/e2e", "--reporter-outfile=/r/last-e2e.xml"],
+    ]);
+    // (any other PIAYN_TEST_SERIAL keeps it; the steps' env is the caller's, as before)
+    expect(steps("bun", { PIAYN_TEST_SERIAL: "1", PIAYN_TEST_SHARD: "1/2" }, "/t", "/r").map((s) => s.argv[2])).toEqual(["--parallel=8", ".serial.test.ts"]);
+    expect([shardsOf(undefined), shardsOf(""), shardsOf("1/1"), shardsOf("1/3,2/3")]).toEqual([[], [], ["1/1"], ["1/3", "2/3"]]);
+    for (const v of ["0/3", "4/3", "1", "a/b", "1/3;2/3"]) expect(() => shardsOf(v)).toThrow("PIAYN_TEST_SHARD");
+    expect(["last.xml", "last-e2e.xml", "last-serial.xml", "last-2of3.xml", "last.json", "first.xml", "last-.xml"].map(isReport)).toEqual([true, true, true, true, false, false, false]);
+  });
+
+  test("steps: PIAYN_TEST_PART=e2e is the browser e2e step alone (no serial, no shard); =main every step but it; another value throws", () => {
+    expect(bare(steps("bun", { PIAYN_TEST_PART: "e2e", PIAYN_TEST_SHARD: "1/2", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "tests/e2e", "--reporter-outfile=/r/last-e2e.xml"],
+    ]);
+    expect(bare(steps("bun", { PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "1/2", PIAYN_TEST_JOBS: "3", PIAYN_TEST_IGNORE: "**/x*.test.ts" }, "/t", "/r"))).toEqual([
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/x*.test.ts", "--path-ignore-patterns=**/e2e*.test.ts", "--shard=1/2", "--reporter-outfile=/r/last.xml"],
+      [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
+    ]);
+    expect(bare(steps("bun", { PIAYN_TEST_PART: "main" }, "/t", "/r"))).toEqual([["--parallel=8", ...IGN, "--reporter-outfile=/r/last.xml"], [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"]]);
+    expect(() => steps("bun", { PIAYN_TEST_PART: "rest" }, "/t", "/r")).toThrow("PIAYN_TEST_PART");
+  });
+
+  // What bun's --shard picks beside --parallel, --path-ignore-patterns and --timings (design-test-speed-2.md §5: not
+  // checked before): each job set's steps, run by this bun in a folder of small test files, together run every file once.
+  test("steps run by bun: each job set (Linux: e2e, main 1/2 with serial, 2/2; macOS: main 1/3,2/3 with serial, e2e and 3/3) runs every test file once", async () => {
+    const dir = join(tmp, "shards");
+    mkdirSync(join(dir, "tests", "sub"), { recursive: true });
+    const body = 'import { expect, test } from "bun:test";\ntest("one", () => expect(1).toBe(1));\n';
+    const names = [...Array.from({ length: 13 }, (_, i) => `tests/a${i + 1}.test.ts`), "tests/sub/b.test.ts", "tests/web-c.test.tsx",
+      "tests/e2e.test.ts", "tests/e2e-1.test.ts", "tests/e2e-2.test.ts", "tests/e2e-3.test.ts", "tests/x.serial.test.ts", "tests/y.serial.test.ts"];
+    for (const n of names) writeFileSync(join(dir, n), body);
+    // (known times for some, none for the others: as tests/timings.json, which lacks the newer files)
+    writeFileSync(join(dir, "tests", "timings.json"), JSON.stringify({ version: 1, files: { "tests/a1.test.ts": 9000, "tests/a2.test.ts": 5000, "tests/a3.test.ts": 4000, "tests/e2e-1.test.ts": 90000 } }));
+    const files = (xml: string) => [...new Set([...xml.matchAll(/<testsuite name="[^"]*" file="([^"]+)"/g)].map((m) => m[1]!.replace(/^\.\//, "")))];
+    const sets: Record<string, Record<string, string>[]> = {
+      linux: [{ PIAYN_TEST_PART: "e2e" }, { PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "1/2" }, { PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "2/2", PIAYN_TEST_SERIAL: "0" }],
+      mac: [{ PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "1/3,2/3" }, { PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_SHARD: "3/3", PIAYN_TEST_SERIAL: "0" }],
+    };
+    const ran: Record<string, string[][]> = {};
+    for (const [os, jobs] of Object.entries(sets)) {
+      ran[os] = [];
+      for (const [j, job] of jobs.entries()) {
+        const reports = join(dir, `r-${os}-${j}`);
+        mkdirSync(reports);
+        for (const s of steps(process.execPath, { PATH: process.env.PATH, HOME: dir, PIAYN_TEST_JOBS: "2", ...job }, tmp, reports)) {
+          const p = Bun.spawnSync(s.argv, { cwd: dir, env: { PATH: s.env.PATH, HOME: dir, TMPDIR: tmp } as Record<string, string>, stdout: "pipe", stderr: "pipe" });
+          expect([s.argv.slice(2).join(" "), p.exitCode]).toEqual([s.argv.slice(2).join(" "), 0]);
+          const report = s.argv.find((a) => a.startsWith("--reporter-outfile="))!.slice("--reporter-outfile=".length);
+          ran[os]!.push(files(readFileSync(report, "utf8")).sort());
+        }
+      }
+    }
+    for (const [os, lists] of Object.entries(ran)) {
+      const all = lists.flat();
+      expect([os, all.length, [...new Set(all)].sort()]).toEqual([os, names.length, [...names].sort()]); // (every file, none twice)
+      expect([os, lists.every((l) => l.length > 0)]).toEqual([os, true]); // (no step without a file: a shard of none)
+    }
+    // the e2e step of each set is the four browser e2e files; the shards of a set split the others
+    expect(ran.linux![0]).toEqual(["tests/e2e-1.test.ts", "tests/e2e-2.test.ts", "tests/e2e-3.test.ts", "tests/e2e.test.ts"]);
+    expect(ran.mac![4]).toEqual(ran.linux![0]!);
   });
 
   test("leftAtEnd: an empty folder that stays empty is []; one emptied while it waits is []; one written again late, or never emptied, says what is there", async () => {
