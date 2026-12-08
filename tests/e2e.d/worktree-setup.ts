@@ -62,7 +62,13 @@ export default [
       await page.until(`${SHEET}.hidden && __piayn.current !== ${JSON.stringify(before)} && ${PILL}.classList.contains("preparing")`, "the session open, preparing");
       const id = await page.eval<string>(`__piayn.current`);
       const step = await tr(page, "worktree.step.setup");
-      await page.until(`${BRANCH}.textContent === ${JSON.stringify(step)} && !document.getElementById("shell-bar").hidden`, "the pill: the setup command runs; its bar with Stop", 20_000);
+      // (Stage 10.6u) a wait that runs out says what the page showed, and opens the gate: the setup command ends, the next
+      // step does not fail for this one (macOS runner, run 47981613389: 50 s here, then the list never settled)
+      await page.until(`${BRANCH}.textContent === ${JSON.stringify(step)} && !document.getElementById("shell-bar").hidden`, "the pill: the setup command runs; its bar with Stop", 20_000).catch(async (e: any) => {
+        writeFileSync(join(gate, "open"), "");
+        const shown = await page.eval(`JSON.stringify({ current: __piayn.current, pill: ${PILL}.className, branch: ${BRANCH}.textContent, bar: document.getElementById("shell-bar").hidden ? null : document.getElementById("shell-bar").textContent.slice(0, 40), row: __piayn.sessionList.find((s) => s.id === __piayn.current) || null })`).catch(() => "(no answer)");
+        throw new Error(`${e?.message ?? e}; the page showed ${shown}`);
+      });
       writeFileSync(join(gate, "open"), "");
       await page.until(`!${PILL}.classList.contains("preparing") && ${BRANCH}.textContent === "wts/one"`, "the pill: the branch", 20_000);
       const wt = join(repo, ".piayn", "worktrees", id);

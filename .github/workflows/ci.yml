@@ -1,8 +1,9 @@
 # CI (Stage 10.5ab; the whole suite on both systems since Stage 10.6o). Why: wave 10.5's macOS regression (a macOS ps
 # line the Linux-only merge lane could not see turned off every reap on a Mac) was found only by a smoke run by hand on
 # a Mac. So each push and pull request runs, on Linux and on macOS, the whole suite (`bun run test`, which must pass as
-# the merge lane's does) and then the server smoke (scripts/mac-smoke.sh). User decision 2026-12-08: the whole suite on
-# macOS too, a job that fails the run (design .wt/notes/10.6/design-mac-tests.md §5). Tests written on Linux keep to
+# the merge lane's does; the browser e2e on macOS too since Stage 10.6u) and then the server smoke (scripts/mac-smoke.sh).
+# User decision 2026-12-08: the whole suite on macOS too, a job that fails the run (design
+# .wt/notes/10.6/design-mac-tests.md §5). Tests written on Linux keep to
 # what macOS has through tests/test-platform-lint.test.ts (L1-L3); what only Linux has skips elsewhere in one shape,
 # saying so (L2), so there is no separate list of platform test files to run (the former `platform` matrix job: the
 # same files twice and a list that went stale).
@@ -33,18 +34,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          # 4 cores: 3 jobs (each file has its servers, helpers and Chrome beside it; with 4 the load average was 9.9
-          # and a load-bound wait failed in 2 of 4 runs: design-tool's check, ssh-transport's budget, mcp's 390 px tab
-          # bar — Stage 10.6b)
-          - os: ubuntu-latest
-            ignore: ""
-          # arm64, 3 cores, 7 GB: 3 jobs. Without the browser e2e (tests/e2e.test.ts, tests/e2e-1..3.test.ts): headless
-          # Chrome on the macOS runner still fails about 40 of their 254 steps (no resize event after a metrics
-          # override, the Mac's shortcut keys, no backdrop-filter, ...: .wt/notes/10.6/M4.md). They join this job when
-          # track M4b (Stage 10.6n) has seen them pass here twice in a row: then this `ignore` goes.
-          - os: macos-latest
-            ignore: "**/e2e*.test.ts"
+        # 3 jobs on both: ubuntu-latest has 4 cores (each file has its servers, helpers and Chrome beside it; with 4 jobs
+        # the load average was 9.9 and a load-bound wait failed in 2 of 4 runs: design-tool's check, ssh-transport's
+        # budget, mcp's 390 px tab bar — Stage 10.6b); macos-latest is arm64 with 3 cores and 7 GB.
+        os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     # The tests pin what a runner differs in from a developer's machine (its XDG_CONFIG_HOME and dumb TERM:
@@ -77,14 +70,41 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends fonts-noto-cjk
           fc-match "Noto Sans CJK KR"
       - run: bun install --frozen-lockfile
+      # (Stage 10.6u) A macOS runner starts the job a minute after its VM booted, while the system still starts its own
+      # daemons (run 47987502759 at 1 minute up: load average 112, CPU 33 % idle, dasd, siriinferenced, mediaanalysisd,
+      # duetexpertd, siriactionsd, triald ... on top; M4b's: 104-127 before any test ran, Spotlight's mds and fseventsd).
+      # The same e2e took 112 s on a VM at 21 and 262-354 s at 60-150, and the slowest lost a first page load or a step's
+      # wait (47981613389). So Spotlight is turned off (it indexes what checkout and bun install just wrote) and the tests
+      # start once the 1-minute load is under 4 per core, at most 4 minutes (47987502759: 142 s, load 11.8, 77 % idle);
+      # what ran is in the log (top, before and after).
+      - name: the machine settles (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ncpu=$(sysctl -n hw.ncpu); limit=$((ncpu * 4)); start=$(date +%s)
+          echo "cores $ncpu, limit $limit; $(uptime)"
+          top -l 2 -s 1 -n 12 -o cpu -stats pid,command,cpu,th,state | tail -n 25
+          sudo mdutil -a -i off || true
+          while :; do
+            l=$(sysctl -n vm.loadavg | awk '{print $2}'); t=$(( $(date +%s) - start ))
+            echo "${t} s: load $l"
+            if awk -v l="$l" -v m="$limit" 'BEGIN { exit !(l < m) }'; then break; fi
+            if [ "$t" -ge 240 ]; then echo "still $l after $t s: the tests start anyway"; break; fi
+            sleep 10
+          done
+          top -l 2 -s 1 -n 12 -o cpu -stats pid,command,cpu,th,state | tail -n 25
       # bun run test (scripts/test-run.ts): every file in parallel (the browser e2e with the runner's Chrome: findChrome
       # knows Linux's names and macOS' app), then the serial ones; each step's junit report in
-      # node_modules/.cache/piayn-test/. PIAYN_TEST_IGNORE: a glob of files left out (above).
+      # node_modules/.cache/piayn-test/. On macOS the browser e2e run in a step of their own after the other files
+      # (PIAYN_TEST_E2E_APART, Stage 10.6u): with them among the others its 3 cores ran three Chromes, six servers and
+      # three test files at once, and a 5 s hook of another file ran out there (run 47994396295: mcp-remote's server
+      # stop, "killed 1 dangling process"; M4b's suite runs 47976412833 and 47978805572: host-launch's and mcp-install's
+      # 5 s, web-types' 60 s). Apart, each half is what passed there on its own (the suite without them, Stage 10.6o;
+      # the e2e alone, Stage 10.6n).
       - name: bun run test
         run: bun run test
         env:
           PIAYN_TEST_JOBS: "3"
-          PIAYN_TEST_IGNORE: ${{ matrix.ignore }}
+          PIAYN_TEST_E2E_APART: ${{ runner.os == 'macOS' && '1' || '' }}
       # The smoke: 20 steps, each with a server of its own under the work folder; on Linux 18 ok and 2 skip (7 and 19 are
       # macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners have one; without, it
       # skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the number of FAIL steps.

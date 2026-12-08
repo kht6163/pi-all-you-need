@@ -249,7 +249,7 @@ async function main(argv: string[]) {
   const p = pick({ ...w, changed, commits: history("HEAD", HISTORY).map((c) => c.files) });
   if (flag("--failed")) {
     const dir = join(ROOT, "node_modules", ".cache", "piayn-test");
-    const xml = ["last.xml", "last-serial.xml"].map((f) => join(dir, f)).filter(existsSync).map((f) => readFileSync(f, "utf8"));
+    const xml = ["last.xml", "last-e2e.xml", "last-serial.xml"].map((f) => join(dir, f)).filter(existsSync).map((f) => readFileSync(f, "utf8"));
     for (const f of failedFiles(...xml)) if (!p.files.includes(f)) { p.files.push(f); p.why.set(f, "failed last run"); }
   }
   console.log(`changed: ${changed.length} file(s)${changed.length ? `\n  ${changed.join("\n  ")}` : ""}`);

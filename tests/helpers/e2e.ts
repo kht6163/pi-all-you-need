@@ -237,7 +237,12 @@ export async function freshSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Prom
   // filled them a pushed entry dropped the oldest, so a layer's Back landed on another module's page (webhooks, pip)
   await pruneHistory(page);
   await page.send("Page.navigate", { url: `${server.base}/` });
-  await page.until(`!window.__e2eStale && document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib && !document.getElementById("new").disabled`, `the app (${server.base}) loaded afresh`);
+  // (Stage 10.6u) a load that does not end says what the document still waits for: its scripts and stylesheets with no
+  // timing entry yet (macOS runner, run 47981613389: readyState "interactive" 31 s after the navigation)
+  await page.until(`!window.__e2eStale && document.readyState === "complete" && !document.getElementById("app").hidden && window.PiaynLib && !document.getElementById("new").disabled`, `the app (${server.base}) loaded afresh`).catch(async (e: any) => {
+    const waits = await page.eval<string>(`(() => { const done = new Set(performance.getEntriesByType("resource").map((r) => r.name)); const urls = [...document.querySelectorAll('script[src], link[rel="stylesheet"], link[rel="preload"], link[rel="modulepreload"]')].map((x) => x.src || x.href); return JSON.stringify({ state: document.readyState, stale: !!window.__e2eStale, waiting: urls.filter((u) => !done.has(u)), resources: done.size }); })()`).catch(() => "(no answer)");
+    throw new Error(`${e?.message ?? e}; the document: ${waits}`);
+  });
   const r = await fetch(`${server.base}/api/sessions?all=1`);
   if (!r.ok) throw new Error(`freshSession: GET /api/sessions -> ${r.status}`);
   const before = ((await r.json()) as { sessions: { id: string }[] }).sessions.map((s) => String(s.id));

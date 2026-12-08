@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
-import { leftAtEnd, listing, steps, TEST_WEB_CACHE } from "../scripts/test-run.ts";
+import { E2E_APART, leftAtEnd, listing, steps, TEST_WEB_CACHE } from "../scripts/test-run.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
@@ -138,6 +138,19 @@ describe("scripts/test-run.ts (bun run test)", () => {
     // (Stage 10.6o) PIAYN_TEST_IGNORE: one more glob left out of the first step (CI's macOS job: the browser e2e)
     expect(steps("bun", { PIAYN_TEST_IGNORE: "**/e2e*.test.ts" }, "/t", "/r").map((x) => x.argv.filter((a) => a.startsWith("--path-ignore"))))
       .toEqual([["--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/e2e*.test.ts"], []]);
+    // (Stage 10.6u) PIAYN_TEST_E2E_APART=1: the browser e2e in a step of their own between the two (the same --parallel,
+    // their own report); the first step leaves them out. Without it: the two steps as above
+    const bare = (s: { argv: string[] }[]) => s.map((x) => x.argv.slice(2).filter((a) => !a.startsWith("--timings") && !a.startsWith("--reporter=")));
+    expect(bare(steps("bun", { PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/e2e*.test.ts", "--reporter-outfile=/r/last.xml"],
+      ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "tests/e2e", "--reporter-outfile=/r/last-e2e.xml"],
+      [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
+    ]);
+    expect(steps("bun", { PIAYN_TEST_E2E_APART: "" }, "/t", "/r").length).toBe(2);
+    // the e2e step's filter and the glob the first step leaves out name the same files (tests/e2e*.test.ts), and some
+    const files = require("node:fs").readdirSync(join(ROOT, "tests")).filter((f: string) => /\.test\.tsx?$/.test(f)).map((f: string) => `tests/${f}`);
+    const byFilter = files.filter((f: string) => f.includes(E2E_APART.filter)), byGlob = files.filter((f: string) => new Bun.Glob(E2E_APART.glob).match(f));
+    expect([byFilter.length > 1, byFilter]).toEqual([true, byGlob]);
     // (the serial files exist: the second step runs some)
     expect(require("node:fs").readdirSync(join(ROOT, "tests")).some((f: string) => f.endsWith(".serial.test.ts"))).toBe(true);
     const t = JSON.parse(readFileSync(join(ROOT, "tests", "timings.json"), "utf8"));

@@ -10,8 +10,11 @@
 // (Stage 8.1b, D414) Before the steps, the web build once (src/web-build.ts webBundle, its compressed forms too) into
 // TEST_WEB_CACHE, named to every test server by PIAYN_WEB_CACHE (tests/helpers/server.ts serverEnv): no test server
 // builds or compresses the bundle itself.
-// (Stage 10.6o) PIAYN_TEST_IGNORE, a glob, leaves those files out of the first step too (CI's macOS job: the browser e2e,
-// tests/e2e*.test.ts, until they pass there; .github/workflows/ci.yml).
+// (Stage 10.6o) PIAYN_TEST_IGNORE, a glob, leaves those files out of the first step too (CI's macOS job left the browser
+// e2e out with it until Stage 10.6u; now nothing sets it there).
+// (Stage 10.6u) PIAYN_TEST_E2E_APART=1: the browser e2e files (tests/e2e*.test.ts, E2E_APART) run in a step of their own
+// after the others (the same --parallel), so no other file shares the machine with their Chromes and servers (CI's macOS
+// job: 3 cores; there a 5 s hook or test of another file ran out while the three Chromes ran, .github/workflows/ci.yml).
 // The bun is the one that runs this script: `bun run` runs it with its own binary (${npm_execpath:-bun}), not the first
 // one on PATH.
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -27,16 +30,22 @@ export const TEST_WEB_CACHE = join(ROOT, "node_modules", ".cache", "piayn-web");
 
 export type Step = { argv: string[]; env: Record<string, string | undefined> };
 
-/** The two steps of a run: the bun to run, the caller's environment, the run's TMPDIR and the reports' folder. */
+/** (Stage 10.6u) The browser e2e files: the glob the first step leaves out with PIAYN_TEST_E2E_APART, and their own step's path filter. */
+export const E2E_APART = { glob: "**/e2e*.test.ts", filter: "tests/e2e" } as const;
+
+/** The steps of a run (two, three with PIAYN_TEST_E2E_APART): the bun to run, the caller's environment, the run's TMPDIR and the reports' folder. */
 export function steps(bun: string, env: Record<string, string | undefined>, tmp: string, reports = REPORTS): Step[] {
   const jobs = env.PIAYN_TEST_JOBS || "8";
-  const ignore = env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : [];
+  const apart = env.PIAYN_TEST_E2E_APART === "1";
+  const ignore = [...(env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : []), ...(apart ? [`--path-ignore-patterns=${E2E_APART.glob}`] : [])];
+  const par = (more: string[], report: string): Step => ({
+    argv: [bun, "test", `--parallel=${jobs}`, "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", ...more,
+      "--reporter=junit", `--reporter-outfile=${join(reports, report)}`],
+    env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, PIAYN_TEST_PORT: "", TMPDIR: tmp },
+  });
   return [
-    {
-      argv: [bun, "test", `--parallel=${jobs}`, "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", ...ignore,
-        "--reporter=junit", `--reporter-outfile=${join(reports, "last.xml")}`],
-      env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, PIAYN_TEST_PORT: "", TMPDIR: tmp },
-    },
+    par(ignore, "last.xml"),
+    ...(apart ? [par([...(env.PIAYN_TEST_IGNORE ? [`--path-ignore-patterns=${env.PIAYN_TEST_IGNORE}`] : []), E2E_APART.filter], "last-e2e.xml")] : []),
     { argv: [bun, "test", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, TMPDIR: tmp } },
   ];
 }
@@ -70,7 +79,7 @@ export async function leftAtEnd(dir: string, waitMs = 5000, againMs = 1000): Pro
 
 if (import.meta.main) {
   mkdirSync(REPORTS, { recursive: true });
-  for (const f of ["last.xml", "last-serial.xml"]) rmSync(join(REPORTS, f), { force: true }); // (never a former run's)
+  for (const f of ["last.xml", "last-e2e.xml", "last-serial.xml"]) rmSync(join(REPORTS, f), { force: true }); // (never a former run's)
   const tmp = mkdtempSync("/tmp/p");
   let child: ReturnType<typeof Bun.spawn> | undefined;
   const stop = (sig: NodeJS.Signals) => { child?.kill(sig); rmSync(tmp, { recursive: true, force: true }); process.exit(130); };
