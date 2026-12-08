@@ -28,10 +28,19 @@ const cpuNow = typeof threadCpuUsage === "function"
   ? () => { const u = threadCpuUsage.call(process); return (u.user + u.system) / 1000; }
   : () => { const u = process.cpuUsage(); return (u.user + u.system) / 1000; };
 
+// (Stage 10.6ac) A module instance of src/mask.ts of its own (a query no other import uses): its set of known values
+// starts empty. mask.ts's set only grows (knownSecretCount, and the caches keyed on its size, rely on that), and
+// `bun test --rerun-each N` runs this file again in the same process with the modules it loaded: 5.0c's 1000 values
+// stayed, so the second round's 1.9 and 1.6 guards masked with K=1001, the third's with K=2001 (maskAll of 10 MiB
+// prose 30 ms -> 2449 -> 4732 ms). So the guards that assume a few known values, and 5.0c that adds 1000, each
+// mask with such an instance and leave the shared one as they found it.
+const freshMask = async () => (await import(`../src/mask.ts?own-${crypto.randomUUID()}`)) as typeof import("../src/mask.ts");
+
 describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
   test("1 MiB of prose in 64-character chunks streams in < 1 s (StreamMasker and StreamingPrefix, exec and display masks)", async () => {
-    const { maskExec, maskAll, registerSecret, StreamMasker, StreamingPrefix } = await import("../src/mask.ts");
+    const { maskExec, maskAll, registerSecret, knownSecretCount, StreamMasker, StreamingPrefix } = await freshMask();
     registerSecret("serial-known-secret-24680-xyz"); // as in unit-mask-streams, where earlier tests had registered secrets
+    expect(knownSecretCount()).toBe(1);
     const prose = "the quick brown fox jumps over the lazy dog, then naps in the sun for a while\n".repeat(Math.ceil((1 << 20) / 80));
     const out: string[] = [];
     for (const mask of [maskExec, maskAll]) {
@@ -48,13 +57,13 @@ describe("Stage 1.9 (from unit-mask-streams.test.ts)", () => {
       expect(a).toBeLessThan(1000);
       expect(b).toBeLessThan(1000);
     }
-    console.log(`1.9 1 MiB prose, 64-char steps: ${out.join("; ")}`);
+    console.log(`1.9 1 MiB prose, 64-char steps (K=${knownSecretCount()}): ${out.join("; ")}`);
   }, 60000);
 });
 
 describe("Stage 1.6 (display masking; from unit-mask-streams.test.ts and unit-token-scan.test.ts in 5.4e)", () => {
   test("F1: every display regex and maskAll stay well under 1 s on every 1 MiB worst case", async () => {
-    const { DISPLAY_REGEXES, maskAll } = await import("../src/mask.ts");
+    const { DISPLAY_REGEXES, maskAll } = await freshMask();
     const { displayRegexWorst } = await import("./helpers/timing-cases.ts");
     const fns: [string, (s: string) => unknown][] = [...Object.entries(DISPLAY_REGEXES).map(([k, re]) => [k, (s: string) => s.replace(re, "x")] as [string, (s: string) => unknown]), ["maskAll", (s: string) => maskAll(s)]];
     const worst: Record<string, [number, string]> = {};
@@ -70,7 +79,8 @@ describe("Stage 1.6 (display masking; from unit-mask-streams.test.ts and unit-to
   }, 180000);
 
   test("maskAll of 10 MiB (prose, one base64url run) and maskSecrets of 1 MiB of the run stay well under 1 s each", async () => {
-    const { maskAll, maskSecrets } = await import("../src/mask.ts");
+    const { maskAll, maskSecrets, knownSecretCount } = await freshMask();
+    expect(knownSecretCount()).toBe(0);
     const { displayTenMiB } = await import("./helpers/timing-cases.ts");
     const { prose, b64 } = displayTenMiB();
     const time = (f: () => unknown) => { const t = cpuNow(); f(); return cpuNow() - t; };
@@ -408,10 +418,11 @@ describe("Stage 4.8g (from unit-sessions, unit-uploads, unit-auth, unit-mask)", 
 describe("Stage 5.0c (exact known values by one regular expression, src/mask.ts)", () => {
   test("with 1000 known values, maskExec of 100 KB takes well under half the old loop's time", async () => {
     let values0 = 0;
-    const { maskExec, registerSecret, containsKnownSecret } = await import("../src/mask.ts");
+    const { maskExec, registerSecret, containsKnownSecret, knownSecretCount } = await freshMask();
     const { randomBytes } = await import("node:crypto");
     const values = Array.from({ length: 1000 }, () => randomBytes(18 + (values0++ % 12)).toString("base64url")); // (tokens: no shared prefix)
     for (const v of values) registerSecret(v);
+    expect(knownSecretCount()).toBe(1000);
     const text = ("Some ordinary output of a tool, with paths /usr/lib/x and numbers 12345 in it. ".repeat(1300) + values[777]).slice(-100_000);
     const oldLoop = (t: string) => { let out = t; for (const s of values) if (out.includes(s)) out = out.split(s).join("[REDACTED]"); return out; };
     expect(maskExec(text)).toBe(oldLoop(text)); // (and the regular expression is made once, before the timing)
