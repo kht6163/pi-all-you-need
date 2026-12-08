@@ -92,6 +92,11 @@ export function createDeviceCache(env: DeviceCacheEnv) {
   let db: IDBDatabase | null = null; // the database once open (opening's answer), for a write that may not wait for one (flushAll)
   let loading: { id: string; p: Promise<any> } | null = null; // the opening session's state on its way from the device
   let seq = 0; // bumped by every session stream that opens: a state waiting for an older one's kept state is dropped
+  // (Stage 10.6ar) This page's transactions not ended yet (flushAll's own aside), the sessions whose write is under way
+  // and those being dropped: a tab that goes lets go of them (flushAll `leaving`) and stores, or drops, those itself.
+  const live = new Set<IDBTransaction>(), writing = new Map<string, number>(), dropping = new Set<string>();
+  const begin = (d: IDBDatabase, stores: string[], mode: IDBTransactionMode): IDBTransaction => { const tx = d.transaction(stores, mode); live.add(tx); return tx; };
+  const ended = (tx: IDBTransaction): Promise<void> => done(tx).finally(() => { live.delete(tx); });
   const dc = {
     mem, timers, noHave, noCursor,
     /** This load's prune and warm-up started. */
@@ -135,10 +140,10 @@ export function createDeviceCache(env: DeviceCacheEnv) {
     },
     /** A kept session {info, json}, marked used now unless `touch` is false (read ahead); undefined if none is. */
     async read(id: string, touch?: boolean): Promise<{ info: any; json: string } | undefined> {
-      const tx = (await dc.open()).transaction(["views", "info"], touch ? "readwrite" : "readonly");
+      const tx = begin(await dc.open(), ["views", "info"], touch ? "readwrite" : "readonly");
       const [info, json] = await Promise.all([req(tx.objectStore("info").get(id)), req(tx.objectStore("views").get(id))]);
       if (touch && info && typeof json === "string") tx.objectStore("info").put({ ...(info as object), usedAt: Date.now() }, id);
-      await done(tx);
+      await ended(tx);
       return info && typeof json === "string" ? { info, json } : undefined;
     },
     /** Everything kept on the device goes: the database is deleted (other tabs let go of it, see open), and its index. */
@@ -194,19 +199,27 @@ export function createDeviceCache(env: DeviceCacheEnv) {
      * stay: they store it if the page comes back or the tab only hid), else each as its timer does. (Stage 9.2g) It answers
      * once what it stored is on the device and in the index, the eviction after it done (a test waits for that, not for a
      * fixed time: the writes of a database not open yet end two of its answers later); the page's listeners do not wait.
+     * (Stage 10.6ar) Leaving, it first aborts this page's own transactions not ended yet (a load's boot, a show's read, a
+     * write or a drop waiting for an answer): frozen, the page would never see that answer, so such a one never ended
+     * and the one made here, behind it on the same stores, never began — both were aborted once the frozen page went
+     * (Linux CI under load: the boot, an idle moment after the load, was reading as the page went). A write it aborts is
+     * made here again (the session's state now), a drop too; the rest is done again at the next load.
      */
     flushAll(leaving?: boolean): Promise<void> {
       const d = db;
       if (!d) return Promise.all(leaving ? [] : [...timers.keys()].map((id) => flush(id))).then(() => {});
+      const again = leaving ? [...writing.keys()] : [], gone = leaving ? [...dropping] : [];
+      if (leaving) { for (const tx of live) try { tx.abort(); } catch {} live.clear(); }
       const recs: { id: string; json: string; info: object; have: string }[] = [];
-      for (const id of [...timers.keys()]) { const r = record(id); if (r) recs.push({ id, ...r }); }
-      if (!recs.length) return Promise.resolve();
+      for (const id of new Set([...timers.keys(), ...again])) { const r = record(id); if (r) recs.push({ id, ...r }); }
+      if (!recs.length && !gone.length) return Promise.resolve();
       try {
         const tx = d.transaction(["views", "info"], "readwrite");
+        for (const id of gone) { tx.objectStore("views").delete(id); tx.objectStore("info").delete(id); }
         for (const r of recs) { tx.objectStore("views").put(r.json, r.id); tx.objectStore("info").put({ id: r.id, ...r.info, usedAt: Date.now() }, r.id); }
         if (typeof tx.commit === "function") tx.commit(); // (now: not once its requests' answers are seen, which a frozen page never does)
       } catch { return Promise.resolve(); }
-      indexEdit((m) => { for (const r of recs) if (r.have) m.set(r.id, r.have); else m.delete(r.id); });
+      indexEdit((m) => { for (const id of gone) m.delete(id); for (const r of recs) if (r.have) m.set(r.id, r.have); else m.delete(r.id); });
       // (not before a frozen page wakes: what it stored may exceed the limit until then)
       return new Promise<void>((resolve) => setTimeout(() => { evict().catch(() => {}).then(resolve); }, 0));
     },
@@ -274,11 +287,11 @@ export function createDeviceCache(env: DeviceCacheEnv) {
     async diagram(key: string): Promise<string | undefined> {
       const ctx = dc.ctx();
       if (!ctx || !ctx.device || !idb()) return undefined;
-      const tx = (await dc.open()).transaction(["dviews", "dinfo"], "readwrite");
+      const tx = begin(await dc.open(), ["dviews", "dinfo"], "readwrite");
       const [info, svg] = await Promise.all([req(tx.objectStore("dinfo").get(key)), req(tx.objectStore("dviews").get(key))]);
       const ok = L().deviceCacheUsable(info, L().deviceCacheCtx(env.me(), signedOutMe)) && typeof svg === "string";
       if (ok) tx.objectStore("dinfo").put({ ...(info as object), usedAt: Date.now() }, key);
-      await done(tx);
+      await ended(tx);
       return ok ? (svg as string) : undefined;
     },
     /** Keep a diagram the frame drew for session `sid`'s log, then drop the ones used longest ago until all fits. */
@@ -287,11 +300,11 @@ export function createDeviceCache(env: DeviceCacheEnv) {
       if (!ctx || !ctx.device || !idb() || typeof svg !== "string" || svg.length > L().DEVICE_CACHE_DIAGRAM_MAX) return;
       const d = await dc.open();
       if (g !== gen) return; // signed out meanwhile
-      const tx = d.transaction(["dviews", "dinfo"], "readwrite"), all = tx.objectStore("dinfo");
+      const tx = begin(d, ["dviews", "dinfo"], "readwrite"), all = tx.objectStore("dinfo");
       tx.objectStore("dviews").put(svg, key);
       all.put({ id: key, v: L().DEVICE_CACHE_V, owner: ctx.owner, build: ctx.build, size: svg.length, usedAt: Date.now(), sid }, key);
       for (const k of L().deviceCacheEvict(await req(all.getAll()), L().DEVICE_CACHE_DIAGRAM_LIMIT)) { all.delete(k); tx.objectStore("dviews").delete(k); }
-      await done(tx);
+      await ended(tx);
     },
   };
 
@@ -314,33 +327,44 @@ export function createDeviceCache(env: DeviceCacheEnv) {
   }
   /** Keep a session's state (`have`: its cursor), then drop the sessions used longest ago until all fits (lib deviceCacheEvict). */
   async function write(id: string, json: string, info: object, g: number, have: string): Promise<void> {
-    const d = await dc.open();
-    if (g !== gen) return; // signed out meanwhile
-    const tx = d.transaction(["views", "info"], "readwrite"), all = tx.objectStore("info");
-    tx.objectStore("views").put(json, id);
-    all.put({ id, ...info, usedAt: Date.now() }, id);
-    const dropped: string[] = L().deviceCacheEvict(await req(all.getAll()), L().DEVICE_CACHE_LIMIT);
-    for (const x of dropped) { all.delete(x); tx.objectStore("views").delete(x); }
-    await done(tx);
-    if (g !== gen) return;
-    indexEdit((m) => { for (const x of dropped) m.delete(x); if (have && !dropped.includes(id)) m.set(id, have); else m.delete(id); });
+    writing.set(id, (writing.get(id) ?? 0) + 1); // (under way: a tab that goes stores it itself, flushAll)
+    try {
+      const d = await dc.open();
+      if (g !== gen) return; // signed out meanwhile
+      const tx = begin(d, ["views", "info"], "readwrite"), all = tx.objectStore("info");
+      tx.objectStore("views").put(json, id);
+      all.put({ id, ...info, usedAt: Date.now() }, id);
+      const dropped: string[] = L().deviceCacheEvict(await req(all.getAll()), L().DEVICE_CACHE_LIMIT);
+      for (const x of dropped) { all.delete(x); tx.objectStore("views").delete(x); }
+      await ended(tx);
+      if (g !== gen) return;
+      indexEdit((m) => { for (const x of dropped) m.delete(x); if (have && !dropped.includes(id)) m.set(id, have); else m.delete(id); });
+    } finally {
+      const n = (writing.get(id) ?? 1) - 1;
+      if (n > 0) writing.set(id, n); else writing.delete(id);
+    }
   }
   /** Drop the sessions used longest ago until all kept fits (lib deviceCacheEvict), after flushAll's write. */
   async function evict(): Promise<void> {
-    const tx = (await dc.open()).transaction(["views", "info"], "readwrite"), all = tx.objectStore("info");
+    const tx = begin(await dc.open(), ["views", "info"], "readwrite"), all = tx.objectStore("info");
     const dropped: string[] = L().deviceCacheEvict(await req(all.getAll()), L().DEVICE_CACHE_LIMIT);
     for (const x of dropped) { all.delete(x); tx.objectStore("views").delete(x); }
-    await done(tx);
+    await ended(tx);
     if (dropped.length) indexEdit((m) => { for (const x of dropped) m.delete(x); });
   }
   /** Drop the kept sessions `ids`, and the diagrams kept for them (Stage 5.7t4). */
   async function drop(ids: string[]): Promise<void> {
     if (!ids.length) return;
-    const tx = (await dc.open()).transaction(DC_STORES, "readwrite");
-    for (const id of ids) { tx.objectStore("info").delete(id); tx.objectStore("views").delete(id); }
-    for (const i of await req(tx.objectStore("dinfo").getAll()) as any[]) if (i && ids.includes(i.sid)) { tx.objectStore("dinfo").delete(i.id); tx.objectStore("dviews").delete(i.id); }
-    await done(tx);
-    indexEdit((m) => { for (const id of ids) m.delete(id); });
+    for (const id of ids) dropping.add(id); // (under way: a tab that goes drops it itself, flushAll)
+    try {
+      const tx = begin(await dc.open(), DC_STORES, "readwrite");
+      for (const id of ids) { tx.objectStore("info").delete(id); tx.objectStore("views").delete(id); }
+      for (const i of await req(tx.objectStore("dinfo").getAll()) as any[]) if (i && ids.includes(i.sid)) { tx.objectStore("dinfo").delete(i.id); tx.objectStore("dviews").delete(i.id); }
+      await ended(tx);
+      indexEdit((m) => { for (const id of ids) m.delete(id); });
+    } finally {
+      for (const id of ids) dropping.delete(id);
+    }
   }
   /**
    * A load's first context: records (and diagrams) of another owner or build go, the index loses the sessions it names
@@ -363,14 +387,14 @@ export function createDeviceCache(env: DeviceCacheEnv) {
       // (the index as it is when the read is asked: a write that set an entry before this was made before the read, and
       // the read sees it — IndexedDB runs transactions over the same stores in the order they were made)
       const before = dc.indexRead();
-      const tx = d.transaction(DC_STORES, "readwrite"), info = tx.objectStore("info"), dinfo = tx.objectStore("dinfo");
+      const tx = begin(d, DC_STORES, "readwrite"), info = tx.objectStore("info"), dinfo = tx.objectStore("dinfo");
       const infos = await req(info.getAll()) as any[];
       const stale: string[] = L().deviceCacheStale(infos, ctx);
       for (const id of stale) { info.delete(id); tx.objectStore("views").delete(id); }
       const dinfos = await req(dinfo.getAll()) as any[];
       const dstale = new Set(L().deviceCacheStale(dinfos, ctx) as string[]);
       for (const i of dinfos) if (i && (dstale.has(i.id) || stale.includes(i.sid))) { dinfo.delete(i.id); tx.objectStore("dviews").delete(i.id); }
-      await done(tx);
+      await ended(tx);
       if (g !== gen) return;
       const kept = new Set(infos.filter((i) => i && !stale.includes(i.id)).map((i) => i.id));
       // (a record gone another way: an entry not kept that nothing set again since the read)

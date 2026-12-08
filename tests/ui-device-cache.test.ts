@@ -139,11 +139,20 @@ describe("lib.d/device-cache.js", () => {
  */
 function fakeIdb() {
   const dbs = new Map<string, { stores: Map<string, Map<string, any>>; open: Set<any>; version: number; last: Promise<void> }>();
-  // (Stage 5.5n) what was asked of it, in order: "open", "tx", "put", "getAll", "commit", ...
+  // (Stage 5.5n) what was asked of it, in order: "open", "tx", "put", "getAll", "commit", "abort", ...
   const asked: string[] = [];
   const later = (f: () => void) => setTimeout(f, 0);
-  return {
+  // (Stage 10.6ar) a frozen page (Chrome's back/forward cache keeps it after its pagehide): the database still does what
+  // was asked, but no answer reaches the page; a transaction with an answer the page never saw is not committed (the
+  // page commits it once it saw its answers and asked nothing more, or with commit()), so it stays open with its locks
+  // until the page goes (gone: what is not done is aborted, its changes never made). `onAsk` runs as a request is asked.
+  let frozen = false;
+  const live = new Set<() => void>();
+  const fake = {
     dbs, asked,
+    onAsk: undefined as undefined | ((what: string) => void),
+    freeze() { frozen = true; },
+    gone() { for (const kill of [...live]) kill(); frozen = false; },
     open(name: string, version = 1) {
       asked.push("open");
       const r: any = {};
@@ -157,26 +166,34 @@ function fakeIdb() {
           close: () => d!.open.delete(db),
           transaction(names: string | string[]) {
             asked.push("tx");
-            const tx: any = { commit: () => { asked.push("commit"); } };
-            // (it starts once the one made before it completed; it completes a moment after its last request answered)
-            let timer: any, started = false, pending = 0, ended = false, end!: () => void;
-            const waiting: (() => void)[] = [];
+            let committed = false;
+            const tx: any = { commit: () => { asked.push("commit"); committed = true; settle(); }, abort: () => { if (ended) throw new Error("InvalidStateError: the transaction ended"); asked.push("abort"); kill(); if (!frozen) tx.onabort?.(); } };
+            // (it starts once the one made before it ended; it completes a moment after its last request answered, its
+            // changes made then; an abort drops them)
+            let timer: any, started = false, pending = 0, unseen = 0, ended = false, end!: () => void;
+            const waiting: (() => void)[] = [], changes: [string, string, any][] = []; // [store, key, value | undefined]
             const prev = d!.last;
             d!.last = new Promise<void>((r) => (end = r));
-            const settle = () => { clearTimeout(timer); if (started && !pending && !ended) timer = setTimeout(() => { if (pending || ended) return; ended = true; end(); tx.oncomplete?.(); }, 0); };
+            const kill = () => { if (ended) return; ended = true; clearTimeout(timer); waiting.length = 0; changes.length = 0; live.delete(kill); end(); };
+            live.add(kill);
+            const settle = () => { clearTimeout(timer); if (started && !pending && !ended && (committed || !unseen)) timer = setTimeout(() => { if (pending || ended) return; ended = true; live.delete(kill); for (const [n, k, v] of changes) if (v === undefined) d!.stores.get(n)!.delete(k); else d!.stores.get(n)!.set(k, v); end(); if (!frozen) tx.oncomplete?.(); }, 0); };
             void prev.then(() => { started = true; for (const run of waiting.splice(0)) run(); settle(); });
             tx.objectStore = (n: string) => {
               const s = d!.stores.get(n)!;
+              /** The store as this transaction sees it (its own changes on top). */
+              const seen = () => { const m = new Map(s); for (const [c, k, v] of changes) if (c === n) { if (v === undefined) m.delete(k); else m.set(k, v); } return m; };
               const op = (what: string, f: () => any) => {
+                if (ended) throw new Error("TransactionInactiveError: the transaction ended");
                 asked.push(what);
                 pending++;
                 clearTimeout(timer);
                 const r: any = {};
-                const run = () => queueMicrotask(() => { try { r.result = f(); r.onsuccess?.(); } catch (e) { r.error = e; r.onerror?.(); } pending--; settle(); });
+                const run = () => queueMicrotask(() => { if (ended) return; let ok = true; try { r.result = f(); } catch (e) { r.error = e; ok = false; } pending--; if (frozen) unseen++; else if (ok) r.onsuccess?.(); else r.onerror?.(); settle(); });
                 if (started) run(); else waiting.push(run);
+                fake.onAsk?.(what);
                 return r;
               };
-              return { get: (k: string) => op("get", () => structuredClone(s.get(k))), put: (v: any, k: string) => op("put", () => s.set(k, structuredClone(v))), delete: (k: string) => op("delete", () => s.delete(k)), getAll: () => op("getAll", () => [...s.values()].map((v) => structuredClone(v))) };
+              return { get: (k: string) => op("get", () => structuredClone(seen().get(k))), put: (v: any, k: string) => op("put", () => { changes.push([n, k, structuredClone(v)]); }), delete: (k: string) => op("delete", () => { changes.push([n, k, undefined]); }), getAll: () => op("getAll", () => [...seen().values()].map((v) => structuredClone(v))) };
             };
             void names;
             return tx;
@@ -192,6 +209,7 @@ function fakeIdb() {
     },
     deleteDatabase(name: string) { const d = dbs.get(name); if (d) for (const db of [...d.open]) db.onversionchange?.(); dbs.delete(name); return {}; },
   };
+  return fake;
 }
 
 /**
@@ -362,6 +380,38 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     // nothing waits: nothing asked
     await pagehide();
     expect(idb.asked).toEqual([]);
+  });
+  test("(Stage 10.6ar) a tab that goes while one of its own transactions waits for an answer: that one is let go and what waits is stored; a write or a drop under way is made by the tab's own", async () => {
+    // (the e2e device-cache step "stores it as the page went" failed on Linux CI under load, run 48047468073: the load's
+    // boot, an idle moment after it (up to 3 s), had its transaction waiting for its read's answer as the page went into
+    // the back/forward cache. Frozen, the page never saw that answer, so the boot's transaction never ended; pagehide's
+    // own transaction, made behind it on the same stores, never began, and when the frozen page went, both were aborted:
+    // what waited was lost. Same behind the 2 s timer's write waiting for its eviction's read, and a deleted session's drop.)
+    for (const which of ["boot", "write", "drop"] as const) {
+      const idb = fakeIdb(), storage = fakeStorage();
+      const { env, api } = runFragment(idb, {}, storage);
+      const on = (t: string) => Promise.all(env.listeners.filter(([n]: any) => n === t).map(([, fn]: any) => fn({ persisted: true })));
+      env.current = "1";
+      let left = false;
+      // the page goes (and is frozen at once) as the boot, the write or the drop asks for its read
+      const goes = () => { idb.onAsk = (what) => { if (what !== "getAll" || left) return; left = true; void on("pagehide"); idb.freeze(); }; };
+      if (which === "boot") goes();
+      api.dcSaw({ items: [{ type: "user", text: "waits" }], cursor: CUR }); // (its first context starts the boot)
+      if (which !== "boot") await api.dcBooting();
+      if (which === "drop") {
+        await api.dcFlushAll(); // ("1" kept; "2" waits, and "1" is deleted as the page goes)
+        env.current = "2";
+        api.dcSaw({ items: [{ type: "user", text: "two" }], cursor: CUR2 });
+        goes();
+        void api.dcForget("1");
+      } else if (which === "write") goes(); // (its 2 s timer's write)
+      for (let i = 0; i < 200 && !left; i++) await tick(20);
+      expect(left).toBe(true);
+      await tick(30); // (what the database does for the frozen page)
+      idb.gone(); // (the frozen page goes: what it had not finished is aborted)
+      const views = idb.dbs.get("piayn-sessions")!.stores.get("views")!, texts = Object.fromEntries([...views].map(([k, v]) => [k, JSON.parse(v).items[0].text]));
+      expect([which, texts, JSON.parse(storage.m.get("piayn.dcHave") ?? "null")]).toEqual(which === "drop" ? [which, { 2: "two" }, { 2: CUR2 }] : [which, { 1: "waits" }, { 1: CUR }]);
+    }
   });
   test("(Stage 5.5n) a load's boot that waits for an idle moment does nothing after a sign-out came: the database is not made again", async () => {
     const idb = fakeIdb();

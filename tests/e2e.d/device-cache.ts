@@ -171,7 +171,12 @@ export default [
       expect(await page.eval<boolean>(`__piayn.dcTimers.has(${JSON.stringify(sid)})`)).toBe(true);
       await go(page, `${ctx.srv.base}/`, "the other origin's page");
       await go(page, `${here}/#${sid}`, "a new page of the origin");
-      await settles(page, marked(sid, 1), "what waited, stored as the page went", 3000);
+      // (Stage 10.6ar: on Linux CI under load the load's boot was reading in its own transaction as the page went, and what
+      // waited was lost behind it; a timeout says what the device has)
+      await settles(page, marked(sid, 1), "what waited, stored as the page went", 3000).catch(async (e) => {
+        const had = await page.eval<string>(within(`__piayn.dcRead(${JSON.stringify(sid)}, false).then((r) => r ? JSON.stringify({ e2eLeft: JSON.parse(r.json).e2eLeft, items: JSON.parse(r.json).items.length, usedAt: r.info.usedAt }) : "nothing")`, 2000)).catch((x) => `unknown: ${x}`);
+        throw new Error(`${e.message}; the device has ${had}, the index ${await page.eval<string>(`JSON.stringify(__piayn.dcIndexRead().get(${JSON.stringify(sid)}) ?? null)`).catch(() => "unknown")}`);
+      });
       // nothing left behind (no store of this page's later states either: a timer's write would make it again; the frozen
       // page lets go of it)
       await page.eval(`__piayn.dcSignedOut(); __piayn.dcClear()`);
