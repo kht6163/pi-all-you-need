@@ -7,7 +7,7 @@
 // what the server's account cannot read. HOME of the commands is always a temporary folder (PIAYN_HOST_HOME): no test
 // runs anything with the developer's real HOME.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, pollState, runTools } from "./helpers/http.ts";
@@ -16,7 +16,9 @@ import { HOST_PATH, hostToolEnv } from "../src/host-shell.ts";
 import { ProjectStore } from "../src/projects.ts";
 
 cleanEnv();
-const OUR_PIDNS = readlinkSync("/proc/self/ns/pid");
+// (Stage 10.6d) "On this computer": the command sees this process' pid (a pid namespace, the old sandbox's, would not;
+// D348: none now) — on Linux and macOS, where there is no /proc/self/ns/pid
+const SEES_US = `kill -0 ${process.pid} && echo sees-us`;
 
 describe("the environment", () => {
   test("hostToolEnv: the PATH, HOME, the session's D-Bus / runtime / ssh agent variables; nothing else of the server's", () => {
@@ -90,8 +92,8 @@ describe("over HTTP", () => {
   });
 
   test("the agent's bash and file tools run on this computer; the preamble says so, with no word of a sandbox (Stage 6.5d)", async () => {
-    const out = await bash('readlink /proc/self/ns/pid; echo "HOME=$HOME"; hostname');
-    expect(out).toContain(OUR_PIDNS);
+    const out = await bash(`${SEES_US}; ` + 'echo "HOME=$HOME"; hostname');
+    expect(out).toContain("sees-us\n");
     expect(out).toContain(`HOME=${hostHome}`);
     expect(out).not.toContain("piayn-sandbox");
     const [w] = await runTools(c, sid, `STUB_TOOL:write ${JSON.stringify({ path: join(outside, "w.txt"), content: "from the agent" })}`);

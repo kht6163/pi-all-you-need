@@ -10,23 +10,28 @@
 // 4.7h). HOME is always a temporary folder: no test runs anything with the developer's real HOME. Run:
 //   bun test tests/host-runner.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { git, GIT_SAFE_ARGS, gitSafeEnv, ProjectRunners, run, RUN_KILL_GRACE_MS, spawnLong, type ProjectRunner, type RunResult } from "../src/project-runner.ts";
 import { createConfinedEnv } from "../src/confined-env.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { HOST_PATH, hostPidDir, hostShellScript, hostToolEnv } from "../src/host-shell.ts";
 import { reapProcessGroups } from "../src/reap.ts";
-import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { argsOf, startupEnvNames } from "../src/platform/proc.ts";
+import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-runner-");
-const OUR_PIDNS = readlinkSync("/proc/self/ns/pid");
+// (Stage 10.6d) Process facts from ps, on Linux and macOS (no /proc there): a zombie (state Z) is not alive. "On this
+// computer" is a command that sees this process' pid (a pid namespace, the old sandbox's, would not: D348, none now).
+const SEES_US = `kill -0 ${process.pid} && echo sees-us`;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
-const alive = (pid: number) => existsSync(`/proc/${pid}`) && !/^\S+ \S+ Z/.test((() => { try { return readFileSync(`/proc/${pid}/stat`, "utf8").replace(/\(.*\)/, "x"); } catch { return "1 x Z"; } })());
+const alive = (pid: number) => { const st = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim(); return st !== "" && !st.startsWith("Z"); };
 /** The live sleeps whose argument is `part` (not a shell whose command line names it). */
-const withMark = (part: string) => readdirSync("/proc").filter((n) => /^\d+$/.test(n) && alive(Number(n))).filter((n) => { try { return readFileSync(`/proc/${n}/cmdline`, "utf8") === `sleep\0${part}\0`; } catch { return false; } }).map(Number);
+const withMark = (part: string) => Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=,stat=,args="], { stdout: "pipe", stderr: "ignore" }).stdout.toString().split("\n").map((l) => /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(l)).filter((m) => m && !m[2]!.startsWith("Z") && m[3] === `sleep ${part}`).map((m) => Number(m![1]));
+/** setsid(1) on Linux and macOS (tests/fixtures/own-session). */
+const OWN_SESSION = join(ROOT, "tests", "fixtures", "own-session");
 const until = (f: () => boolean, ms: number, what: string) => poll(what, f, { ms, every: 15 });
 
 const runDir = join(tmp, "run"), pgids = join(runDir, "pgids"), hostHome = join(tmp, "hosthome"), outside = join(tmp, "outside");
@@ -45,12 +50,12 @@ beforeAll(async () => {
 afterAll(() => { runners?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41.", "47."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
 
 describe("a project's entry", () => {
-  test("run(): on this computer (our pid namespace), in the folder, exactly the project's environment (HOME the given one, none of the server's), umask 022; the shell script names no bwrap", async () => {
+  test("run(): on this computer (it sees this process), in the folder, exactly the project's environment (HOME the given one, none of the server's), umask 022; the shell script names no bwrap", async () => {
     expect(runner.env.HOME).toBe(hostHome);
-    const r = await run(runner, ["bash", "-c", 'readlink /proc/self/ns/pid; pwd; echo "HOME=$HOME LEAK=${HOSTRUN_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo new > made.txt'], { env: { EXTRA_VAR: "x y" } });
+    const r = await run(runner, ["bash", "-c", `${SEES_US}; ` + 'pwd; echo "HOME=$HOME LEAK=${HOSTRUN_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo new > made.txt'], { env: { EXTRA_VAR: "x y" } });
     const [ns, pwd, vars, names] = r.stdout.trim().split("\n");
     // (Stage 10.5b, D512) the one piayn variable: the server's marker, PIAYN_RUN=<nonce> (src/reap.ts sweeps it)
-    expect([r.code, ns, pwd, vars]).toEqual([0, OUR_PIDNS, proj.path, `HOME=${hostHome} LEAK=none PIAYN=1`]);
+    expect([r.code, ns, pwd, vars]).toEqual([0, "sees-us", proj.path, `HOME=${hostHome} LEAK=none PIAYN=1`]);
     expect(Object.keys(runner.env).filter((k) => !["PATH", "HOME", "LANG", "TERM", "TZ", "USER", "LOGNAME", "PIAYN_RUN"].includes(k))).toEqual([]);
     expect(runner.env.PIAYN_RUN).toBe(runners.nonce);
     expect(runners.nonce).toMatch(/^[0-9a-f]{32}$/);
@@ -256,7 +261,7 @@ describe("a project's entry", () => {
     const ac = new AbortController();
     // (Stage 10.5b: a setsid child whose parent still runs is below the leader, and the kill ends it with the group —
     // tests/lifeline.test.ts; this one's parent, the subshell, ended at once: out of the group and the tree)
-    const p = run(runner, ["bash", "-c", `(setsid sleep 40.${TAG} &); sleep 30`], { signal: ac.signal });
+    const p = run(runner, ["bash", "-c", `('${OWN_SESSION}' sleep 40.${TAG} &); sleep 30`], { signal: ac.signal });
     await until(() => withMark(`40.${TAG}`).length === 1, 5000, "the setsid child");
     const at = Date.now();
     ac.abort();
@@ -282,21 +287,23 @@ describe("a project's entry", () => {
     writeFileSync(join(hostHome, "h.txt"), "in home");
     const rh = await env.readTextFile("~/h.txt", {});
     expect([rh.ok, rh.value]).toEqual([true, "in home"]);
-    expect(runner.fs.helperPids.every((pid) => readlinkSync(`/proc/${pid}/ns/pid`) === OUR_PIDNS)).toBe(true);
+    // (the helpers: this computer's processes, seen here running bun on the helper)
+    expect(runner.fs.helperPids.every((pid) => argsOf(pid)?.endsWith(` ${join(runDir, "fs-helper.js")} /`))).toBe(true);
     // the bash tool's own shell (NodeExecutionEnv over the project's script) runs on the host too
     let seen = "";
-    const ex = await env.exec("readlink /proc/self/ns/pid", { onOutput: (t: string) => { seen += t; } }, { abortSignal: new AbortController().signal });
-    expect([ex.ok, seen.trim()]).toEqual([true, OUR_PIDNS]);
+    const ex = await env.exec(SEES_US, { onOutput: (t: string) => { seen += t; } }, { abortSignal: new AbortController().signal });
+    expect([ex.ok, seen.trim()]).toEqual([true, "sees-us"]);
     // (Stage 6.4i) an argv goes through that shell too (quoted into one command), so it gets the project's environment
     // only, never the server's (a bypass would hand it this process's whole environment)
     let names = "";
     const ax = await env.exec(["env"], { onOutput: (t: string) => { names += t; } }, { abortSignal: new AbortController().signal });
     const keys = names.trim().split("\n").map((l) => l.slice(0, l.indexOf("=")));
     expect([ax.ok, keys.includes("HOSTRUN_LEAK"), keys.filter((k) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(k)).sort()]).toEqual([true, false, Object.keys(runner.env).sort()]);
-    // the file helpers: exactly the commands' environment, none of the server's variables (/proc of each)
+    // the file helpers: exactly the commands' environment, none of the server's variables (ps' environment output of
+    // each: Linux `e`, macOS -E)
     expect(runner.fs.helperPids.length).toBeGreaterThan(0);
     for (const pid of runner.fs.helperPids) {
-      const henv = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0").filter(Boolean).map((l) => l.slice(0, l.indexOf("=")));
+      const henv = [...(startupEnvNames({ pid }) ?? [])];
       expect([pid, henv.sort()]).toEqual([pid, Object.keys(runner.env).sort()]);
     }
   });

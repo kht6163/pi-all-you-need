@@ -9,7 +9,7 @@
 // child, a setsid daemon) is the reapers' (src/reap.ts) and, in the service, its cgroup's (D350). Run:
 //   bun test tests/host-pdeath.test.ts
 import { afterAll, describe, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -17,16 +17,17 @@ import { poll } from "./helpers/poll.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-pdeath-");
 
-/** The live process whose command line is `sleep <arg>`, or (`helper`) bun's with `arg` as its third word (after --no-env-file, Stage 7.3f), or undefined. */
+/**
+ * The live process whose command line is `sleep <arg>`, or (`helper`) bun's with `arg` as its third word (after
+ * --no-env-file, Stage 7.3f), or undefined: one ps (Stage 10.6d: Linux and macOS; a zombie, state Z, is not live).
+ */
 function sleeping(arg: string, helper = false): number | undefined {
-  for (const n of readdirSync("/proc")) {
-    if (!/^\d+$/.test(n)) continue;
-    try {
-      const cmd = readFileSync(`/proc/${n}/cmdline`, "utf8");
-      if (helper ? cmd.split("\0")[2] !== arg : cmd !== `sleep\0${arg}\0`) continue;
-      if (/^\S+ \(.*\) Z/.test(readFileSync(`/proc/${n}/stat`, "utf8"))) continue;
-      return Number(n);
-    } catch {} // gone meanwhile
+  const r = Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=,stat=,args="], { stdout: "pipe", stderr: "ignore" });
+  for (const l of r.stdout.toString().split("\n")) {
+    const m = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(l);
+    if (!m || m[2]!.startsWith("Z")) continue;
+    if (helper ? m[3]!.split(" ")[2] !== arg : m[3] !== `sleep ${arg}`) continue;
+    return Number(m[1]);
   }
   return undefined;
 }

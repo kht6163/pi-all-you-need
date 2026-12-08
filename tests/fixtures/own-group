@@ -1,0 +1,13 @@
+#!/usr/bin/perl
+# coreutils `timeout 600 <cmd>`'s shape for the tests, on Linux and macOS (Stage 10.6d; macOS has no timeout command):
+# this process leaves its parent's process group for one of its own (setpgid(0, 0), as timeout does), starts the
+# program as its child in that group and waits for it, exiting with its code (128 + the signal when one ended it). Its
+# session stays the parent's. No time limit (the tests' timeout 600 never expired). Usage: own-group <program> [args...]
+use strict;
+use warnings;
+@ARGV or die "own-group: no program\n";
+setpgrp(0, 0) or die "own-group: setpgid: $!\n";
+my $pid = fork() // die "own-group: fork: $!\n";
+if ($pid == 0) { exec { $ARGV[0] } @ARGV or die "own-group: $ARGV[0]: $!\n"; }
+waitpid($pid, 0);
+exit($? & 127 ? 128 + ($? & 127) : $? >> 8);

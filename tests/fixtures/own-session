@@ -1,0 +1,15 @@
+#!/usr/bin/perl
+# setsid(1) for the tests, on Linux and macOS (Stage 10.6d; macOS has no setsid command): runs its arguments in a
+# session of their own — a process that left its parent's session and group, as `setsid <cmd>` from a tool does. As
+# setsid(1) does: a group leader forks first (the parent exits at once), otherwise no fork, so the program keeps this
+# pid (exec). Usage: own-session <program> [args...]
+use strict;
+use warnings;
+use POSIX ();
+@ARGV or die "own-session: no program\n";
+if (getpgrp() == $$) {
+  my $pid = fork() // die "own-session: fork: $!\n";
+  exit 0 if $pid;
+}
+defined(POSIX::setsid()) or die "own-session: setsid: $!\n";
+exec { $ARGV[0] } @ARGV or die "own-session: $ARGV[0]: $!\n";

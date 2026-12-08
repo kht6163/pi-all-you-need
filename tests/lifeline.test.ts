@@ -11,6 +11,9 @@
 //  6. the shell leads its group: the bash tool, !cmd, run() and spawnLong() ($$ is its group's id), the runner's
 //     spawns are detached;
 //  7. a killed run ends what left its group below it (timeout 600 sleep).
+// (Stage 10.6d) The same shapes on Linux and macOS (no timeout or setsid command there): tests/fixtures/own-group (a
+// process that leaves its group for one of its own and runs the command as its child there, as coreutils timeout) and
+// tests/fixtures/own-session (setsid(1): a session of its own, the same pid).
 // Run:
 //   bun test tests/lifeline.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -29,6 +32,9 @@ import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.t
 cleanEnv();
 const tmp = tmpHome("piayn-lifeline-");
 const CODE_OFF = ["--code-mode", "off"];
+const OWN_GROUP = join(ROOT, "tests", "fixtures", "own-group"), OWN_SESSION = join(ROOT, "tests", "fixtures", "own-session");
+/** own-group's command line as ps shows it (a #! script: its interpreter, the script, the arguments). */
+const ownGroupLine = (cmd: string) => `/usr/bin/perl ${OWN_GROUP} ${cmd}`;
 
 /** The live processes whose command line is exactly `want` (ps; a zombie's is [name] <defunct>). */
 function pidsOf(want: string): number[] {
@@ -62,7 +68,7 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 /** Starts the four kinds of 1 (sleep 60<n>1..4) and answers their command lines once all run. */
 async function leaveFour(c: ReturnType<typeof client>, sid: string, n: number): Promise<string[]> {
   const [inGroup, leftGroup, leftSession, bg] = [1, 2, 3, 4].map((k) => sleeper(6000 + n * 10 + k));
-  const t = await sh(c, sid, `${inGroup} > /dev/null 2>&1 & timeout 600 ${leftGroup} > /dev/null 2>&1 & setsid ${leftSession} > /dev/null 2>&1 & echo started`);
+  const t = await sh(c, sid, `${inGroup} > /dev/null 2>&1 & '${OWN_GROUP}' ${leftGroup} > /dev/null 2>&1 & '${OWN_SESSION}' ${leftSession} > /dev/null 2>&1 & echo started`);
   expect([t.status, String(t.output)]).toEqual(["done", expect.stringContaining("started")]);
   const b = await tool(c, sid, "background", { action: "start", command: bg });
   expect(String(b.output)).toMatch(/Started bg/);
@@ -321,11 +327,11 @@ describe("the commands' shell (6, 7)", () => {
   test("7: an aborted run ends what left its group below it (timeout 600 sleep)", async () => {
     const m = sleeper(6015);
     const ac = new AbortController();
-    const p = run(runner, ["bash", "-c", `timeout 600 ${m} & wait`], { signal: ac.signal });
-    await poll("the sleep", () => pidsOf(m).length === 1 && pidsOf(`timeout 600 ${m}`).length === 1, { ms: 5000 });
+    const p = run(runner, ["bash", "-c", `'${OWN_GROUP}' ${m} & wait`], { signal: ac.signal });
+    await poll("the sleep", () => pidsOf(m).length === 1 && pidsOf(ownGroupLine(m)).length === 1, { ms: 5000 });
     ac.abort();
     expect(await p).toMatchObject({ code: null, timedOut: false });
-    await poll("timeout and its sleep gone", () => pidsOf(m).length === 0 && pidsOf(`timeout 600 ${m}`).length === 0, { ms: 3000 });
+    await poll("own-group and its sleep gone", () => pidsOf(m).length === 0 && pidsOf(ownGroupLine(m)).length === 0, { ms: 3000 });
   });
 
   // (Stage 10.5b c2) the kill stops what it finds and looks again until nothing new turns up (src/ssh/remote-tree.ts
@@ -334,7 +340,7 @@ describe("the commands' shell (6, 7)", () => {
   test("7: a kill leaves nothing of a loop that left the group and keeps forking", async () => {
     const m = sleeper(6016);
     const ac = new AbortController();
-    const p = run(runner, ["bash", "-c", `timeout 600 bash -c 'while :; do ${m} & sleep 0.002; done' & wait`], { signal: ac.signal });
+    const p = run(runner, ["bash", "-c", `'${OWN_GROUP}' bash -c 'while :; do ${m} & sleep 0.002; done' & wait`], { signal: ac.signal });
     await poll("the loop forking", () => pidsOf(m).length >= 3, { ms: 5000, every: 10 });
     ac.abort();
     expect(await p).toMatchObject({ code: null, timedOut: false });

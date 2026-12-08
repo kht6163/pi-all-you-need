@@ -7,7 +7,7 @@
 // has read since Stage 7.0c, D376.)
 // Run: bun test tests/host-launch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARCHIFY_GIT_ENV, archifyRunEnv } from "../src/archify.ts";
 import { writeRequestFile } from "../src/features/archify.ts";
@@ -23,7 +23,10 @@ cleanEnv();
 const tmp = tmpHome("piayn-host-launch-");
 const pgids = join(tmp, "pgids");
 mkdirSync(pgids, { recursive: true });
-const alive = (pid: number) => { try { return !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return false; } };
+// (Stage 10.6d) ps, on Linux and macOS: alive = ps knows it and it is not a zombie (state Z)
+const alive = (pid: number) => { const st = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim(); return st !== "" && !st.startsWith("Z"); };
+/** "On this computer": the command sees this process' pid (a pid namespace, the old sandbox's, would not; D348: none now). */
+const SEES_US = `kill -0 ${process.pid} && echo sees-us`;
 const gone = (pid: number) => poll(`process ${pid} gone`, () => !alive(pid), { ms: 5000 });
 const base = { env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" }, cwd: tmp, pgids, tag: "testrun" };
 const files = () => readdirSync(pgids).filter((n) => n.startsWith("testrun-"));
@@ -32,10 +35,15 @@ describe("hostSpawn and hostRun", () => {
   test("exactly the environment given, the program first (no setpriv), its own session and group with a group file while it runs; the output capped", async () => {
     process.env.PIAYN_T1_SENTINEL = "server-only";
     try {
-      const r = await hostRun({ ...base, argv: ["/bin/sh", "-c", 'env; ps -o pid=,pgid=,sid= -p $$; ls "$0"', join(pgids)], timeoutMs: 10_000, maxBytes: 64 * 1024 });
+      // (Stage 10.6d) the environment as the program gets it: env itself, no shell between (a shell adds its own —
+      // PWD everywhere, SHLVL and _ where /bin/sh is bash, macOS)
+      const e = await hostRun({ ...base, argv: ["/usr/bin/env"], timeoutMs: 10_000, maxBytes: 64 * 1024 });
+      expect([e.code, e.stdout.trim().split("\n").sort()]).toEqual([0, ["LANG=C.UTF-8", "PATH=/usr/bin:/bin"]]);
+      // (its pid, group and session: the session from its child python3's os.getsid — a child shares its parent's; ps has
+      // no session id column on macOS)
+      const r = await hostRun({ ...base, argv: ["/bin/sh", "-c", 'echo "$$ $(ps -o pgid= -p $$) $(/usr/bin/python3 -c \'import os; print(os.getsid(0))\')"; ls "$0"', join(pgids)], timeoutMs: 10_000, maxBytes: 64 * 1024 });
       const lines = r.stdout.trim().split("\n");
       expect([r.code, r.timedOut, r.truncated]).toEqual([0, false, false]);
-      expect(lines.filter((l) => l.includes("=")).sort()).toEqual(["LANG=C.UTF-8", "PATH=/usr/bin:/bin", "PWD=" + tmp].sort());
       const [pid, pgid, sid] = lines.find((l) => /^\s*\d+\s+\d+\s+\d+\s*$/.test(l))!.trim().split(/\s+/).map(Number);
       expect([pgid, sid]).toEqual([pid, pid]);
       expect(lines.at(-1)).toBe(`testrun-${pid}`); // (its group file, while it ran)
@@ -161,17 +169,17 @@ describe("a project on the host (Stage 6.3f, D349)", () => {
     const p = await c.post("/api/projects", { path: plain });
     expect(p.status).toBe(201);
     const id = String((await c.post("/api/sessions", { projectId: p.j.id })).j.id);
-    const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: "readlink /proc/self/ns/pid; echo \"HOME=$HOME\"; pwd; hostname" })}`);
+    const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: `${SEES_US}; echo "HOME=$HOME"; pwd; hostname` })}`);
     const out = String(b.output);
-    expect([b.status, out.includes(readlinkSync("/proc/self/ns/pid")), out.includes(`HOME=${hostHomeOf(home)}`), out.includes(plain), out.includes("piayn-sandbox")]).toEqual(["done", true, true, true, false]);
+    expect([b.status, out.includes("sees-us\n"), out.includes(`HOME=${hostHomeOf(home)}`), out.includes(plain), out.includes("piayn-sandbox")]).toEqual(["done", true, true, true, false]);
     const [w] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: "tracked.md", content: "two\n" })}`);
     expect([w.status, readFileSync(join(plain, "tracked.md"), "utf8")]).toEqual(["done", "two\n"]);
     // the server's own git (the tree's change marks) and "!cmd" (the session's shell, src/shell.ts)
     const st = await c.get(`/api/sessions/${id}/tree/status`);
     expect([st.status, st.j.git, st.j.files]).toEqual([200, true, [{ path: "tracked.md", status: "M" }]]);
-    expect((await c.post(`/api/sessions/${id}/shell`, { command: "readlink /proc/self/ns/pid", context: false })).status).toBe(202);
+    expect((await c.post(`/api/sessions/${id}/shell`, { command: SEES_US, context: false })).status).toBe(202);
     const card = await pollState(c, id, (x) => !x.shell && (x.items ?? []).find((i: any) => i.type === "shell" && i.status === "done"), { what: "the !cmd card" });
-    expect([card.code, card.output]).toEqual([0, `${readlinkSync("/proc/self/ns/pid")}\n`]);
+    expect([card.code, card.output]).toEqual([0, "sees-us\n"]);
     // (Stage 6.4e: a server needs no bwrap: before, "bubblewrap (bwrap) is not usable here; refusing to run tools unsandboxed")
     expect(s.log()).not.toContain("orphaned sandbox"); // (Stage 7.0c, D376: no reaper of old sandboxes any more)
     expect(s.log()).not.toContain("warning: no /usr/bin/set"); // (Stage 6.4i: setsid and setpriv are here)

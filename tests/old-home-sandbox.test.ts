@@ -11,7 +11,7 @@
 // preamble every local project now has.
 //   bun test tests/old-home-sandbox.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
@@ -20,7 +20,9 @@ import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
 cleanEnv();
 const tmp = tmpHome("piayn-old-sb-home-");
 const home = join(tmp, "home");
-const OUR_PIDNS = readlinkSync("/proc/self/ns/pid");
+// (Stage 10.6d) "On this computer": the command sees this process' pid (a pid namespace, the old sandbox's, would not;
+// D348: none now) — on Linux and macOS, where there is no /proc/self/ns/pid
+const SEES_US = `kill -0 ${process.pid} && echo sees-us`;
 let s: Srv, c: Client, fx: any;
 const run = (f: string) => join(home, "data", "run", f);
 beforeAll(async () => {
@@ -69,8 +71,8 @@ describe("a home of the sandbox's last version (main 02b567f)", () => {
     for (const [name, id] of Object.entries(fx.sessions as Record<string, string>)) {
       const before = await pollState(c, id, (st) => !st.busy && st);
       expect([name, (before.items ?? []).some((i: any) => i.type === "tool" && String(i.output).includes("HOME="))]).toEqual([name, true]);
-      const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: 'readlink /proc/self/ns/pid; echo "HOME=$HOME"' })}`);
-      expect([name, b.status, String(b.output).trim()]).toEqual([name, "done", `${OUR_PIDNS}\nHOME=${hostHomeOf(home)}`]);
+      const [b] = await runTools(c, id, `STUB_TOOL:bash ${JSON.stringify({ command: `${SEES_US}; ` + 'echo "HOME=$HOME"' })}`);
+      expect([name, b.status, String(b.output).trim()]).toEqual([name, "done", `sees-us\nHOME=${hostHomeOf(home)}`]);
       expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_SECTION:preamble" })).status).toBe(202);
       const pre = await pollState(c, id, (st) => { const last = [...(st.items ?? [])].reverse().find((x: any) => x.type === "assistant"); return !st.busy && last && String(last.text).startsWith("preamble=") && String(last.text); });
       expect([name, pre.includes("\nbash and the file tools act on this computer as its user"), /sandbox/i.test(pre)]).toEqual([name, true, false]);
