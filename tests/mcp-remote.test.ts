@@ -213,6 +213,23 @@ describe("targets", () => {
       expect(await code(f(`http://127.0.0.1:${listening.port}/mcp`, post()))).toBe("mcp_self_target");
     } finally { devtools.kill(); listening.stop(true); forget(); }
   });
+  // (Stage 10.6m, SR6 S1) D523 took link-local addresses out of the own set (their class is "never"). A provider base URL
+  // written with one of this box's (a Mac's en0 169.254.x, fe80::...) still names a service of this box, which also
+  // listens at the LAN address: its port stays refused there. Another machine's link-local address adds no port.
+  test("a provider at one of this box's link-local addresses: its port is refused at this box's LAN address; another machine's link-local adds none", async () => {
+    const at = (address: string, family: "IPv4" | "IPv6", scopeid?: number) => ({ address, family, netmask: "", mac: "00:00:00:00:00:00", internal: false, cidr: null, ...(scopeid !== undefined ? { scopeid } : {}) });
+    const mac = { lo0: [at("127.0.0.1", "IPv4"), at("::1", "IPv6", 0), at("fe80::1", "IPv6", 1)], en0: [at("192.168.1.5", "IPv4"), at("169.254.7.7", "IPv4"), at("fe80::aa:bb", "IPv6", 4)] };
+    const home = join(tmp, "self-ll");
+    mkdirSync(join(home, "data"), { recursive: true });
+    writeFileSync(join(home, "data", "provider.json"), JSON.stringify({ v: 1, baseUrl: "http://169.254.7.7:18317" }));
+    writeFileSync(join(home, "models.json"), JSON.stringify({ providers: { a: { baseUrl: "http://[fe80::aa:bb]:18318/v1" }, b: { baseUrl: "http://169.254.9.9:18319/v1" }, c: { baseUrl: "http://[fe80::cc]:18320/v1" } } }));
+    try {
+      refreshOwnAddresses(mac as any);
+      const st = await selfTargets({ root: home, data: join(home, "data"), env: {} });
+      expect([18317, 18318, 18319, 18320].map((p) => [p, st.ports.has(p)])).toEqual([[18317, true], [18318, true], [18319, false], [18320, false]]);
+      expect([isSelfTarget("192.168.1.5", 18317, st), isSelfTarget("192.168.1.5", 18318, st), isSelfTarget("192.168.1.5", 18319, st)]).toEqual([true, true, false]);
+    } finally { refreshOwnAddresses(); }
+  });
 });
 
 describe("connections", () => {

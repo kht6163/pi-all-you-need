@@ -36,7 +36,7 @@ import { join, resolve } from "node:path";
 import { classifyHost, egressHeaders, isSelfTarget, isSelfTargetVia, normIp, pinAddress, pinnedTarget, type SelfTargets, tlsName, urlHost, urlPort } from "../egress.ts";
 import { maskClip } from "../mask.ts";
 import { expand } from "../home.ts";
-import { addressClass, DNS_TIMEOUT_MS, type LookupFn, refreshOwnAddresses } from "../addresses.ts";
+import { addressClass, DNS_TIMEOUT_MS, isOwnLinkLocal, type LookupFn, refreshOwnAddresses } from "../addresses.ts";
 import { checkUrl, McpRefused, refuse } from "./config.ts";
 import { MCP_LIMITS, type McpErrorCode, type McpNet } from "./types.ts";
 import { RollingWindow } from "../rate.ts";
@@ -179,7 +179,9 @@ function providerBases(o: { root: string; data: string; env: Record<string, stri
 /**
  * The targets a remote MCP server may never be (§4.2 selfTargets): ports refused on loopback and this box's own
  * addresses — piayn's listening ports, the port of every provider base URL on this box (CLIProxyAPI and models.json:
- * localhost, *.localhost or a loopback-class IP literal, which includes this box's own addresses), DevTools 9222-9229
+ * localhost, *.localhost or a loopback-class IP literal, which includes this box's own addresses; Stage 10.6m, SR6 S1:
+ * also a link-local address of this box's, which D523 left out of the own set — its class is "never", but the provider
+ * behind it listens on this box and is reached at its LAN address too), DevTools 9222-9229
  * and running --remote-debugging-port, docker 2375/2376 — and hosts refused on every port (SERVICE_HOSTS).
  */
 export async function selfTargets(o: { root: string; data: string; env?: Record<string, string | undefined> }): Promise<SelfTargets> {
@@ -189,7 +191,8 @@ export async function selfTargets(o: { root: string; data: string; env?: Record<
     try {
       const u = new URL(b);
       const h = urlHost(u).toLowerCase();
-      if (!(h === "localhost" || h.endsWith(".localhost") || (isIP(h) && addressClass(h) === "loopback"))) continue;
+      // this box: by name, by class (loopback and the own set), or one of its link-local addresses (not by class)
+      if (!(h === "localhost" || h.endsWith(".localhost") || (isIP(h.split("%")[0]) !== 0 && (addressClass(h) === "loopback" || isOwnLinkLocal(h))))) continue;
       ports.add(urlPort(u));
     } catch {}
   }

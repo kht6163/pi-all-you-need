@@ -105,8 +105,12 @@ export async function confinedPath(runner: Pick<ProjectBackend, "locate"> & Part
     // (POSIX paths only: a Windows SSH project's answer stays "denied")
     const name = POSIX_PATHS.basename(path), parent = POSIX_PATHS.dirname(path);
     if ((runner.path && runner.path !== POSIX_PATHS) || !runner.pathKind || !name || name === "." || name === ".." || path.endsWith("/..")) throw refuse("denied");
+    // (Stage 10.6m, SR6 O2) the confiner works the real path out before it looks where it is, so a path outside the
+    // project below a folder the server may not read (Linux: /root/a/b) failed as "denied" twice; said "outside" when its
+    // words alone leave the root ("denied" says nothing more: both 403, nothing was read)
+    const wordsOut = () => { const p = POSIX_PATHS.resolve(cwdReal, path); return p !== rootReal && !p.startsWith(rootReal === "/" ? "/" : `${rootReal}/`); };
     let parentReal: string;
-    try { parentReal = await safe(parent); } catch (e2: any) { throw refuse(outside(e2) ? "outside" : denied(e2) ? "denied" : "missing"); }
+    try { parentReal = await safe(parent); } catch (e2: any) { throw refuse(outside(e2) ? "outside" : denied(e2) ? (wordsOut() ? "outside" : "denied") : "missing"); }
     const at = parentReal === "/" ? `/${name}` : `${parentReal}/${name}`;
     const kind = await runner.pathKind(at).catch(() => "missing" as const);
     if (kind === "link" || kind === "missing") throw refuse("denied");

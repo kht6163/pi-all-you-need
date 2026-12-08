@@ -55,18 +55,31 @@ function isLinkLocal(ip: string): boolean {
 }
 
 let ownAddresses = new Set<string>();
+let ownLinkLocal = new Set<string>();
 /**
  * This box's own interface addresses (public and private, link-local ones left out: isLinkLocal), detected locally at
- * startup. `ifaces`: os.networkInterfaces()'s answer (tests give another machine's).
+ * startup. `ifaces`: os.networkInterfaces()'s answer (tests give another machine's). Its link-local ones are kept apart
+ * (isOwnLinkLocal, Stage 10.6m): never own (no class of their own), only where "a service of this box" is asked.
  */
 export function refreshOwnAddresses(ifaces: ReturnType<typeof networkInterfaces> = networkInterfaces()): string[] {
-  const out = new Set<string>();
+  const out = new Set<string>(), linkLocal = new Set<string>();
   for (const list of Object.values(ifaces)) for (const a of list ?? []) {
     const ip = a.address.split("%")[0].toLowerCase();
-    if (!isLinkLocal(ip)) out.add(ip);
+    (isLinkLocal(ip) ? linkLocal : out).add(ip);
   }
   ownAddresses = out;
+  ownLinkLocal = linkLocal;
   return [...out];
+}
+/**
+ * (Stage 10.6m, SR6 S1) Whether `ip` is a link-local address one of this box's interfaces has (zone left out, as the
+ * own set keys it). Not an own address (D523: its class stays "never", nothing connects to it): only for a provider
+ * base URL written with one, whose port is then a service of this box (src/mcp/fetch.ts selfTargets). The zone is not
+ * part of the key, so another machine's fe80::1 on another link reads as this box's lo0 fe80::1: a port refused more,
+ * never one let through.
+ */
+export function isOwnLinkLocal(ip: string): boolean {
+  return net.isIP(ip.split("%")[0]) !== 0 && ownLinkLocal.has(ip.split("%")[0].toLowerCase());
 }
 refreshOwnAddresses();
 

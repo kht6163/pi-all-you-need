@@ -66,6 +66,9 @@ describe("a path the server cannot work out (Stage 10.6g, D524; tree and view, u
     writeFileSync(join(R, "locked.txt"), "x");
     writeFileSync(join(R, "locked.html"), "<p>x</p>");
     symlinkSync("locked", join(R, "lnk"));
+    // (Stage 10.6m, SR6 O2) outside the project, below a folder the server may not read: "outside", as its words say
+    const OUT = join(tmp, "denied-out");
+    mkdirSync(join(OUT, "a"), { recursive: true });
     // macOS's realpath: EACCES for an entry whose mode lets the server read nothing (the path itself is opened)
     const macRealpath = (loc: Located): Located => ({ ...loc, safe: async (p) => {
       const full = resolve(loc.cwdReal, p);
@@ -96,6 +99,7 @@ describe("a path the server cannot work out (Stage 10.6g, D524; tree and view, u
     }, pathKind: localPathKind, fs: { call: fsCall } }) as any;
     const answer = async (p: Promise<any>) => { try { const v = await p; return v === undefined ? "none" : v.kind ?? (Array.isArray(v.entries) ? `entries ${v.entries.length}` : "ok"); } catch (e: any) { return `${e.status} ${e.code}`; } };
     for (const p of ["locked", "locked.txt", "locked.html"]) chmodSync(join(R, p), 0o000);
+    chmodSync(OUT, 0o000);
     const got: Record<string, Record<string, string>> = {};
     try {
       for (const how of ["mac", "linux", "ssh to a mac"]) {
@@ -106,14 +110,17 @@ describe("a path the server cannot work out (Stage 10.6g, D524; tree and view, u
           "view locked": await answer(viewFile(o, "locked")), "view locked.txt": await answer(viewFile(o, "locked.txt")), "view locked/inner": await answer(viewFile(o, "locked/inner")),
           "view lnk": await answer(viewFile(o, "lnk")), "html locked.html": await answer(rawHtml(o, "locked.html")), "html locked": await answer(rawHtml(o, "locked")),
           "view open/a.txt": await answer(viewFile(o, "open/a.txt")),
+          "view ../denied-out/a/b": await answer(viewFile(o, "../denied-out/a/b")), "tree ../denied-out/a/b": await answer(listTree(o, "../denied-out/a/b")),
+          "view ../denied-out": await answer(viewFile(o, "../denied-out")),
         };
       }
-    } finally { for (const p of ["locked", "locked.txt", "locked.html"]) chmodSync(join(R, p), 0o755); }
+    } finally { for (const p of ["locked", "locked.txt", "locked.html"]) chmodSync(join(R, p), 0o755); chmodSync(OUT, 0o755); }
     const want = {
       "tree locked": "403 folder_no_access", "tree locked/inner": "403 folder_no_access", "tree lnk": "403 folder_no_access",
       "tree open": "entries 1", "tree nope": "404 no_such_file", "tree open/nope": "404 no_such_file",
       "view locked": "403 folder_no_access", "view locked.txt": "403 file_no_access", "view locked/inner": "403 folder_no_access",
       "view lnk": "403 folder_no_access", "html locked.html": "403 file_no_access", "html locked": "none", "view open/a.txt": "text",
+      "view ../denied-out/a/b": "403 outside_project", "tree ../denied-out/a/b": "403 outside_project", "view ../denied-out": "403 outside_project",
     };
     expect(got).toEqual({ mac: want, linux: want, "ssh to a mac": want });
   });

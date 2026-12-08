@@ -165,7 +165,8 @@ describe("a remote project", () => {
   // the same 403 as for a local project (D230)
   test.skipIf(process.getuid?.() === 0)("what the host's account cannot read: /tree and /view 403 folder_no_access, /view, /raw and /html 403 file_no_access", async () => {
     const dir = join(root, "locked"), file = join(root, "locked.txt"), png = join(root, "locked.png"), page = join(root, "locked.html");
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(join(dir, "inner"), { recursive: true });
+    writeFileSync(join(dir, "in.txt"), "below\n");
     writeFileSync(file, "hidden\n");
     writeFileSync(png, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
     writeFileSync(page, "<p>page</p>");
@@ -175,6 +176,11 @@ describe("a remote project", () => {
     try {
       const got = await Promise.all([q("tree", "locked"), q("view", "locked"), q("view", "locked.txt"), q("raw", "locked.png"), q("html", "locked.html")]);
       expect(got.map((r) => [r.status, r.j])).toEqual([[403, NO_DIR], [403, NO_DIR], [403, NO_FILE], [403, NO_FILE], [403, NO_FILE]]);
+      // (Stage 10.6m, SR6 S2; D524 on an SSH project) an entry below the folder the account cannot read: the host's
+      // realpath fails there, its helper answers permission_denied, which the server takes as a denied realpath (403,
+      // as a local project answers it), not as missing (404)
+      const below = await Promise.all([q("tree", "locked/inner"), q("view", "locked/inner"), q("view", "locked/in.txt"), q("view", "locked/nope.txt")]);
+      expect(below.map((r) => [r.status, r.j.code])).toEqual([[403, "folder_no_access"], [403, "folder_no_access"], [403, "folder_no_access"], [403, "folder_no_access"]]);
       expect([(await q("view", "nope.txt")).status, (await q("view", "nope.txt")).j.code]).toEqual([404, "no_such_file"]);
     } finally {
       for (const p of [dir, file, png, page]) chmodSync(p, 0o755);
