@@ -89,7 +89,7 @@
 .proj-folder{ flex:none; width:16px; height:16px; color:var(--proj, var(--fg-muted)); } /* (Stage 3.6g) in the project's color */
 .proj-empty{ padding:2px var(--s-3) var(--s-1) calc(var(--s-3) + 18px); font-size:12px; }
 @media (hover: none), (pointer: coarse){
- .proj-btn{ width:36px; height:36px; }
+ .proj-btn{ width:44px; height:44px; } /* (Stage 10.6ae) 44 both ways: the + and the ⋯ are 2 px apart, no room for a wider touch area */
 } /* shown on phones too (a title is not reachable by touch): cut with an ellipsis */
 .s-wt{ width:12px; height:12px; color:var(--fg-muted); }
 .s-fork{ width:12px; height:12px; flex:none; color:var(--fg-muted); }
@@ -121,6 +121,10 @@
 .s-row[data-depth] .s-team{ display:none; } /* (Stage 10.6l) a member under its lead: the tree says it (the link's tooltip too) */
 .st-count{ flex:none; min-width:16px; padding:0 4px; border-radius:var(--r-sm); background:var(--active); color:var(--fg-muted); font-size:11px; line-height:16px; text-align:center; }
 @media (hover: none), (pointer: coarse){ .st-toggle{ width:36px; height:36px; } .s-row[data-depth="1"]:not([data-tree]){ padding-left:36px; } }
+/* (Stage 10.6ae) its touch area 44 x 44 while it still looks 36 x 36 (the tree lines and the members' indent keep its
+   width): 4 px above and below (the row's own 44 px on a phone) and 8 px on the right, over the link's own 8 px
+   padding before the title — the row's left edge clips anything left of it (content-visibility: paint containment) */
+@media (hover: none), (pointer: coarse){ .st-toggle{ position:relative; } .st-toggle::before{ content:""; position:absolute; inset:-4px -8px -4px 0; } }
 /* ---- tree lines (Stage 3.6g, D128): data-tree (lib.d sessionTreeLines; app.js sessionRow) = one char per column left of
    the row: "|" an ancestor's line goes on below, "_" it ended above, then the row's own "t" (├) or "l" (└). In a Projects
    view group (#sessions[data-grouped], app.js renderSessions) the first column sits under the project's fold chevron
@@ -139,4 +143,4 @@
 .s-row[data-tree$="l"]::before{ --vh:50%; }
 /* (Stage 6.8i) the header's path line (app.js projectHead) carries its rows' line on from under the chevron */
 #sessions[data-grouped] .proj-head:has(+ .s-row[data-tree]) > .proj-path{ background:linear-gradient(var(--tl), var(--tl)) no-repeat calc(var(--tc1) / 2) 0 / 1px 100%; }
-@media (hover: none), (pointer: coarse){ #sessions{ --tc1:36px; --tc2:36px; } }
+@media (hover: none), (pointer: coarse){ #sessions{ --tc1:44px; --tc2:36px; } } /* (Stage 10.6ae: --tc1 follows .proj-btn's 44) */

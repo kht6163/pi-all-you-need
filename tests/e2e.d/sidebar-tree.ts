@@ -72,7 +72,8 @@ export default [
           if (size) await viewport(page, size, { until: `document.querySelector("#sessions .s-row.active[data-tree]")`, what: "the list at 390 px" });
           const m = await page.eval<Record<string, unknown>>(HEAD_GEOMETRY);
           expect([size ? 390 : "desktop", { ...m, height: undefined }]).toEqual([size ? 390 : "desktop", { ...want, height: undefined }]);
-          expect(m.height as number).toBeLessThanOrEqual(56); // two lines, no more
+          // two lines, no more (Stage 10.6ae: 60 — headless Chrome matches (hover: none), whose buttons are 44 px: the name's line)
+          expect(m.height as number).toBeLessThanOrEqual(60);
         }
       } finally {
         await viewport(page, null);

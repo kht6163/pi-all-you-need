@@ -49,7 +49,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "change-comments": 2500, // (Stage 9.9g; the integrator sorts it in)
   "pr-create": 1800, // (Stage 9.9f; the integrator sorts it in)
   "board-view": 1500, // (Stage 10.0c; the integrator sorts it in)
-  "ssh-keychain": 1000, // (Stage 10.6s; the integrator sorts it in. 2500 put touch-targets after teams and sidebar-tree, whose team rows' 36 px .st-toggle it then counts)
+  "ssh-keychain": 2500, // (Stage 10.6s; the integrator sorts it in. Stage 10.6ae: back from 1000 — touch-targets makes its own team row now, its place in the files no longer matters)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time. */
 export const E2E_WEIGHT_NEW = 1500;

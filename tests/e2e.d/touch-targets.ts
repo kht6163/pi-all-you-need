@@ -9,6 +9,10 @@
 // target's touch area counts its ::before / ::after when it is absolutely placed around it (the mock's check.ts
 // targets(44)); a link inside running text is not a target (WCAG 2.5.8's inline exception). The home's cards are 16 px
 // from the screen's edges (mock p2).
+// Stage 10.6ae: the drawer has a team's lead row of the step's own (the "teams" switch on, left on as tests/e2e.d/teams.ts
+// does; the stub's team tool starts a member), so its fold button (.st-toggle) is checked whatever ran before in the
+// file (it was seen only after teams and sidebar-tree had left one); the drawer is checked in the Projects view too
+// (the headers' fold, + and ⋯ buttons), then back on Recent.
 import { expect } from "bun:test";
 import { freshSession, postFromPage, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
@@ -47,6 +51,11 @@ export default [
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
+      // a team's lead and its member: the lead's row has the fold button
+      const lead = await freshSession(ctx);
+      expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
+      expect(await postFromPage(page, `/api/sessions/${lead}/messages`, { text: `STUB_TOOL:team ${JSON.stringify({ action: "start", name: "e2e-touch", message: "hi" })}` })).toBe(202);
+      await page.until(`!__piayn.busy && document.querySelector('#sessions .s-row[data-id="${lead}"] .st-toggle')`, "the lead's fold button", 15_000);
       const sid = await freshSession(ctx);
       await submit(page, "STUB_READ_EDIT:a.txt");
       await page.until(`!__piayn.busy && !!document.querySelector("#col .tool-group")`, "the steps", 15_000);
@@ -73,6 +82,13 @@ export default [
         await page.until(`document.body.classList.contains("drawer-open") && !document.getElementById("sidebar").inert`, "the drawer");
         await page.eval(`new Promise((r) => setTimeout(r, 350))`);
         found.drawer = await page.eval<string[]>(small(`document.getElementById("sidebar")`));
+        found.toggle = [String(await page.eval<boolean>(`(() => { const r = document.querySelector('#sessions .s-row[data-id="${lead}"] .st-toggle').getBoundingClientRect(); return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight; })()`))];
+        await page.eval(`document.querySelector('.seg-btn[data-side="projects"]').click()`);
+        await page.until(`document.getElementById("sessions").dataset.grouped === "1" && !!document.querySelector("#sessions .proj-head .proj-more") && document.body.classList.contains("drawer-open")`, "the drawer's Projects view");
+        await settle(page);
+        found.projects = await page.eval<string[]>(small(`document.getElementById("sidebar")`));
+        await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`);
+        await page.until(`document.getElementById("sessions").dataset.grouped === undefined`, "the Recent view again");
         await page.key("Escape", "Escape", 27);
         await page.until(`!document.body.classList.contains("drawer-open")`, "the drawer closed");
         // the home with a question waiting
@@ -88,6 +104,7 @@ export default [
         // (mock p2) the home's cards 16 px from the screen's edges, as the log's column
         found.edges = await page.eval<string[]>(`(() => { const r = document.querySelector('#home .hm-ask[data-for="${asker}"] .ask-card').getBoundingClientRect(); return [String(Math.round(r.left)), String(Math.round(innerWidth - r.right))]; })()`);
       } finally {
+        await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`);
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
         await postFromPage(page, `/api/sessions/${sid}/abort`, {});
@@ -103,7 +120,7 @@ export default [
         }
         await page.eval(`(() => { ${setValue("#text", "")} })()`);
       }
-      expect(found).toEqual({ "p1@0": [], "p1@1000000": [], drawer: [], p2: [], edges: ["16", "16"] });
+      expect(found).toEqual({ "p1@0": [], "p1@1000000": [], drawer: [], toggle: ["true"], projects: [], p2: [], edges: ["16", "16"] });
       expect(page.errors).toEqual([]);
     },
   },
