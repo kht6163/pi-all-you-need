@@ -22,17 +22,27 @@ export function snapWrapped(path: string): boolean {
   } catch { return false; }
 }
 
+/** (Stage 10.6g) Where macOS keeps Chrome: an app bundle in /Applications, not a name on PATH. */
+export const MAC_CHROME_APPS = [
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  "/Applications/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing",
+  "/Applications/Chromium.app/Contents/MacOS/Chromium",
+];
+
 /**
  * The Chrome / Chromium binary: $CHROME_BIN (trusted as given), else the usual names on PATH that are not a snap
- * (snapWrapped); null when there is none.
+ * (snapWrapped), else on macOS its app bundles (MAC_CHROME_APPS); null when there is none. `o` (tests): another
+ * platform, PATH or file check.
  */
-export function findChrome(): string | null {
+export function findChrome(o: { platform?: NodeJS.Platform; PATH?: string; exists?: (p: string) => boolean } = {}): string | null {
+  const { platform = process.platform, exists = existsSync } = o;
   const env = process.env.CHROME_BIN;
-  if (env) return existsSync(env) ? env : null;
+  if (env) return exists(env) ? env : null;
   for (const name of ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]) {
-    const p = Bun.which(name);
+    const p = o.PATH !== undefined ? Bun.which(name, { PATH: o.PATH }) : Bun.which(name);
     if (p && !snapWrapped(p)) return p;
   }
+  if (platform === "darwin") for (const p of MAC_CHROME_APPS) if (exists(p)) return p;
   return null;
 }
 
@@ -139,6 +149,11 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
     "--password-store=basic", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--disable-background-networking",
     "--disable-sync", "--disable-component-update", "--mute-audio", "--window-size=1280,900", "--disable-ipc-flooding-protection", ...args];
   if (process.getuid?.() === 0) flags.push("--no-sandbox"); // Chrome refuses its sandbox as root (a CI container)
+  // (Stage 10.6g) macOS: --password-store is Linux's; there the cookie store's key is the login keychain's, and with no
+  // keychain to ask (GitHub's mac runner) the first http navigation never answered (Page.navigate, then every evaluate:
+  // the e2e's "page: no answer in 2000 ms"; data: URLs never notice). A mock keychain: http loads in tens of ms.
+  // (The background-throttling flags were measured too: no change.)
+  if (process.platform === "darwin") flags.push("--use-mock-keychain");
   // (Stage 3.7r) Chrome's process-singleton socket is $TMPDIR/.com.google.Chrome.XXXXXX/SingletonSocket, and a unix
   // socket's path has 107 bytes at most: under a longer TMPDIR (a deep scratch folder) Chrome hangs silently. It then
   // gets /tmp (it makes its own unique folder there; the profile stays where it is)
@@ -220,7 +235,7 @@ export function heldUntilAnswered(expr: string): string {
   return `((v) => { if (v instanceof Promise) { const h = globalThis.__e2eHeld || (globalThis.__e2eHeld = new Set()); h.add(v); const done = () => { setTimeout(() => h.delete(v)); }; v.then(done, done); } return v; })((${expr}\n))`;
 }
 
-function connect(ws: WebSocket): Page {
+function connect(ws: WebSocket, mac = process.platform === "darwin"): Page {
   let id = 0;
   const pending = new Map<number, { res: (v: any) => void; rej: (e: Error) => void; method: string }>();
   const errors: string[] = [], events: string[] = [];
@@ -270,7 +285,11 @@ function connect(ws: WebSocket): Page {
       }
     },
     async key(key, code, keyCode, text) {
-      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...(type === "keyDown" && text !== undefined ? { text } : {}) });
+      // (Stage 10.6g) the native key code only where it is the Windows one's (not macOS, whose virtual key codes differ:
+      // 65 is the keypad's decimal point there; on the mac runner a press of "a" this way replaced the page's document
+      // once and closed Chrome's DevTools connection the next run)
+      const native = mac ? {} : { nativeVirtualKeyCode: keyCode };
+      for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: keyCode, ...native, ...(type === "keyDown" && text !== undefined ? { text } : {}) });
     },
   };
 }

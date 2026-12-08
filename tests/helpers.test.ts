@@ -740,6 +740,10 @@ describe("browser (Stage 3.0g)", () => {
       expect(findChrome()).toBe(fake);
       process.env.CHROME_BIN = join(tmp, "no-such-chrome");
       expect(findChrome()).toBeNull();
+      // (Stage 10.6g) macOS: no name on PATH, the app bundle in /Applications; not on Linux
+      delete process.env.CHROME_BIN;
+      const app = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", at = (p: string) => p === app;
+      expect([findChrome({ platform: "darwin", PATH: tmp, exists: at }), findChrome({ platform: "linux", PATH: tmp, exists: at }), findChrome({ platform: "darwin", PATH: tmp, exists: () => false })]).toEqual([app, null, null]);
     } finally {
       if (before === undefined) delete process.env.CHROME_BIN; else process.env.CHROME_BIN = before;
     }
@@ -933,6 +937,10 @@ describe("browser (Stage 3.0g)", () => {
   }, E2E_STEP_MS);
   test.skipIf(!chrome)("Page.key (Stage 3.5x): text is what the keyDown types (a letter; \"\\r\" with Enter submits an <input>'s form); without it only key handlers see the press", async () => {
     const { page } = await shared();
+    // (Stage 10.6g) a document of its own, loaded (on the mac runner the shared page's about:blank lost the form after
+    // the first key press: a document that was still being replaced)
+    await page.send("Page.navigate", { url: "data:text/html,<p>keys" });
+    await page.until(`location.protocol === "data:" && document.readyState === "complete"`, "the data: page");
     await page.eval(`document.body.innerHTML = '<form><input id="in"></form>'; window.seen = []; document.forms[0].addEventListener("submit", (e) => { e.preventDefault(); seen.push("submit"); }); document.getElementById("in").addEventListener("keydown", (e) => seen.push(e.key)); document.getElementById("in").focus(); true`);
     await page.key("a", "KeyA", 65);
     expect(await page.eval(`[document.getElementById("in").value, seen.join()]`)).toEqual(["", "a"]); // seen, not typed
