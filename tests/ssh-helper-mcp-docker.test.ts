@@ -29,7 +29,7 @@ import { jsonFrame, syncLine } from "../src/ssh/frames.ts";
 import { buildRemoteHelper, ensureHelper, HelperError, newNonce, type HelperBundle, type HelperHost } from "../src/ssh/helper-client.ts";
 import { mcpCall, mcpContainers, mcpPrep, mcpSpawnParams, mcpStart, type McpProc } from "../src/ssh/helper-mcp.ts";
 import { checkMcpSpawn, McpOpError, mcpOp, mcpPinFiles, mcpScope, runMcp } from "../src/ssh/remote-mcp.ts";
-import { LINUX, type OsAdapter } from "../src/ssh/remote-os.ts";
+import { hostAdapter, type OsAdapter } from "../src/ssh/remote-os.ts";
 import type { RunIo } from "../src/ssh/remote-run.ts";
 import type { WinJobOpen } from "../src/ssh/remote-winjob.ts";
 import { SSH_FRAME, type SshChannel } from "../src/ssh/types.ts";
@@ -39,6 +39,8 @@ import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { helperRuntime } from "./helpers/ssh.ts";
 
 cleanEnv();
+// (Stage 10.6f) this machine's OS adapter (Linux or macOS): the helper run here reads start times and groups with it
+const HOST = hostAdapter();
 const tmp = tmpHome("piayn-ssh-helper-mcp-docker-");
 const BUN = "/usr/local/bin/bun";
 const FAKE_DOCKER = join(ROOT, "tests", "fixtures", "fake-docker");
@@ -108,7 +110,7 @@ function memIo() {
   return { io, json, push: (type: string, payload: Uint8Array = new Uint8Array(0)) => sub?.(type, payload), end: () => onEnd?.() };
 }
 const containers = (w: Where, o: { keep?: string[]; env?: Record<string, string>; docker?: string } = {}) =>
-  mcpOp({ op: "containers", serverId: TAG, docker: pinOf(o.docker ?? FAKE_DOCKER), env: { ...w.env, ...o.env }, keep: o.keep ?? [] }, LINUX, w.home) as Promise<{ removed: string[]; left: number }>;
+  mcpOp({ op: "containers", serverId: TAG, docker: pinOf(o.docker ?? FAKE_DOCKER), env: { ...w.env, ...o.env }, keep: o.keep ?? [] }, HOST, w.home) as Promise<{ removed: string[]; left: number }>;
 const rmCalls = (w: Where) => w.calls().filter((c) => c.argv[0] === "rm");
 
 describe("a docker run's container, removed by the helper when the run ends", () => {
@@ -123,7 +125,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
     for (const [what, act, o] of ends) {
       const { p, name, nonce } = spawnOf(w, FAKE_DOCKER);
       const m = memIo();
-      const run = runMcp(p, m.io, LINUX, w.home, o);
+      const run = runMcp(p, m.io, HOST, w.home, o);
       await poll(`${what}: ready`, () => m.json(SSH_FRAME.ready).length === 1, { ms: 10_000 });
       expect([what, m.json(SSH_FRAME.ready)[0]]).toEqual([what, { ok: true, value: { moved: [] } }]);
       expect(JSON.parse(readFileSync(join(w.runDir, `${nonce}.json`), "utf8"))).toMatchObject({ mcp: true, id: ID, container: name });
@@ -145,7 +147,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
     chmodSync(copy, 0o755);
     const { p, name } = spawnOf(w, copy, { env: { ...w.env, FAKE_MCP } });
     const m = memIo();
-    const run = runMcp(p, m.io, LINUX, w.home);
+    const run = runMcp(p, m.io, HOST, w.home);
     await poll("the container", () => w.has(name), { ms: 10_000 });
     appendFileSync(copy, "\n// changed on the host\n");
     m.end();
@@ -157,7 +159,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
     writeFileSync(v.runDir, "not a folder");
     const s = spawnOf(v, FAKE_DOCKER);
     const n = memIo();
-    await runMcp(s.p, n.io, LINUX, v.home);
+    await runMcp(s.p, n.io, HOST, v.home);
     expect([n.json(SSH_FRAME.ready)[0]?.error?.code, v.calls()]).toEqual(["spawn_failed", []]);
   }, 30_000);
 
@@ -195,7 +197,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
     const other = checkMcpSpawn({ ...base, argv: runArgv(FAKE_DOCKER, name, "f".repeat(16)) });
     expect(other.ok).toBe(true);
     const m = memIo();
-    await runMcp((other as any).value, m.io, LINUX, w.home);
+    await runMcp((other as any).value, m.io, HOST, w.home);
     expect([m.json(SSH_FRAME.ready)[0]?.error?.code, w.calls()]).toEqual(["invalid", []]);
     expect([w.scope(), w.scope()]).toEqual([expect.stringMatching(/^[0-9a-f]{16}$/), w.scope()]);
     expect(where("params-other").scope()).not.toBe(w.scope()); // (another account's home)
@@ -225,7 +227,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
       const v = checkMcpSpawn({ op: "spawn", argv: ["/bin/sh", "-c", "exit 0"], cwd: { kind: "neutral", id: ID }, env: w.env, pin: [], nonce, serverId: TAG, id: ID, root });
       expect(v.ok).toBe(true);
       const m = memIo();
-      await runMcp((v as any).value, m.io, LINUX, w.home);
+      await runMcp((v as any).value, m.io, HOST, w.home);
       expect([root, m.json(SSH_FRAME.ready)[0]?.error?.code]).toEqual([root, code]);
     }
     expect(checkMcpSpawn({ op: "spawn", argv: ["/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: newNonce(), serverId: TAG, root: "rel" })).toEqual({ ok: false, message: "invalid root" });
@@ -299,7 +301,7 @@ describe("the op `containers`: what runs that are gone left, of this home and th
     chmodSync(copy, 0o755);
     const pin = pinOf(copy);
     appendFileSync(copy, "\n// changed on the host\n");
-    const changed = await rejection(mcpOp({ op: "containers", serverId: TAG, docker: pin, env: w.env, keep: [] }, LINUX, w.home));
+    const changed = await rejection(mcpOp({ op: "containers", serverId: TAG, docker: pin, env: w.env, keep: [] }, HOST, w.home));
     expect([changed instanceof McpOpError, changed.code, w.calls()]).toEqual([true, "pin_changed", []]);
     for (const [file, reason] of [["fake-docker.down", "down"], ["fake-docker.denied", "denied"]] as const) {
       writeFileSync(join(w.dock, file), "");
@@ -311,7 +313,7 @@ describe("the op `containers`: what runs that are gone left, of this home and th
     expect((await containers(w)).removed).toEqual([]);
     // bad params: refused before docker runs
     for (const over of [{ serverId: "srv-mcp" }, { keep: ["x".repeat(5000)] }, { env: { "A-B": "1" } }, { docker: { path: "rel", real: "rel", sha256: "0".repeat(64), identity: "i" } }]) {
-      const e = await rejection(mcpOp({ op: "containers", serverId: TAG, docker: pinOf(FAKE_DOCKER), env: w.env, keep: [], ...over }, LINUX, w.home));
+      const e = await rejection(mcpOp({ op: "containers", serverId: TAG, docker: pinOf(FAKE_DOCKER), env: w.env, keep: [], ...over }, HOST, w.home));
       expect([over, e.code]).toEqual([over, "invalid"]);
     }
   }, 30_000);
@@ -324,11 +326,11 @@ describe("a Windows host (in process: its adapter here, a job object as this mac
     copyFileSync(FAKE_DOCKER, exe);
     chmodSync(exe, 0o755);
     const calls: string[] = [];
-    const winOs: OsAdapter = { ...LINUX, name: "windows", tree: undefined, envSource: "process", groupOf: (pid) => pid };
+    const winOs: OsAdapter = { ...HOST, name: "windows", tree: undefined, envSource: "process", groupOf: (pid) => pid };
     let name = "";
     const job: WinJobOpen = async () => ({
       job: true,
-      start: async (pid) => LINUX.startTime(pid),
+      start: async (pid) => HOST.startTime(pid),
       end: async () => { calls.push(`end ${w.has(name) ? "with" : "without"} the container`); return 0; },
       close: () => { calls.push("close"); },
       drop: () => {},

@@ -24,6 +24,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { argsOf, parentPid } from "../src/platform/proc.ts";
 import { encodeFrame, jsonFrame, syncLine } from "../src/ssh/frames.ts";
 import {
   buildRemoteHelper, ensureHelper, helperCommand, HelperError, newNonce, reapRemote, type HelperBundle, type HelperHost, type HelperOpen,
@@ -34,9 +35,9 @@ import {
 import { checkMcpSpawn, mcpPinFiles, runMcp, winWhichFile } from "../src/ssh/remote-mcp.ts";
 import { hostFlavor } from "../src/ssh/remote-fs.ts";
 import type { WinJobOpen } from "../src/ssh/remote-winjob.ts";
-import { darwinAdapter, LINUX, windowsAdapter, type OsAdapter, type OsRun } from "../src/ssh/remote-os.ts";
+import { darwinAdapter, hostAdapter, windowsAdapter, type OsAdapter, type OsRun } from "../src/ssh/remote-os.ts";
 import type { RunIo } from "../src/ssh/remote-run.ts";
-import { endTree, linuxTree, parsePsMarked, parsePsTable, trackTree, treeOf, type ProcTable, type TreeOs, type TreeTracking } from "../src/ssh/remote-tree.ts";
+import { endTree, parsePsMarked, parsePsTable, trackTree, treeOf, type ProcTable, type TreeOs, type TreeTracking } from "../src/ssh/remote-tree.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
@@ -47,6 +48,10 @@ import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, helperRuntime, sshEnv } from "./helpers/ssh.ts";
 
 cleanEnv();
+// (Stage 10.6f) this machine's OS adapter (Linux or macOS): the helper run here reads start times, groups and its tree with it
+const HOST = hostAdapter();
+const HOST_TREE = HOST.tree!;
+const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
 const tmp = tmpHome("piayn-shm-");
 const BUN = "/usr/local/bin/bun";
 const NODE = Bun.which("node") ?? undefined;
@@ -321,8 +326,9 @@ const leaver = (n: string, tail: string) => [
   tail,
 ].join("\n");
 const left = (n: string) => pidsOf(`/usr/bin/sleep 8${n}[0-2]\\.${TAG}`);
-const parentOf = (pid: number) => { try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return Number(s.slice(s.lastIndexOf(")") + 2).split(" ")[1]); } catch { return 0; } };
-const cmdlineOf = (pid: number) => { try { return readFileSync(`/proc/${pid}/cmdline`, "utf8"); } catch { return ""; } };
+const parentOf = (pid: number) => parentPid(pid);
+/** its command line as ps prints it (arguments joined by blanks), "" when it is gone */
+const cmdlineOf = (pid: number) => argsOf(pid) ?? "";
 /** the three are there and the empty-environment one is an orphan now (its parent, the shell that slept 0.6 s, ended) */
 const spread = async (n: string) => {
   await poll("its three children", () => left(n).length === 3, { ms: 5000 });
@@ -393,20 +399,24 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     await poll("the tracker's record", () => (JSON.parse(readFileSync(file, "utf8")).desc?.length ?? 0) >= 2, { ms: 5000 });
     const rec = JSON.parse(readFileSync(file, "utf8"));
     const helper = parentOf(rec.pid);
-    expect(cmdlineOf(helper).split("\0").filter(Boolean).at(-1)).toBe("mcp");
+    expect(cmdlineOf(helper).split(" ").at(-1)).toBe("mcp");
     process.kill(helper, "SIGKILL");
     expect(await p.ended).toEqual({ closed: true });
-    expect([left("8").length, existsSync(file), existsSync(`/proc/${rec.pid}`)]).toEqual([3, true, true]);
+    expect([left("8").length, existsSync(file), alive(rec.pid)]).toEqual([3, true, true]);
     writeFileSync(join(runDir(reaper.home), `${"c".repeat(32)}.json`), JSON.stringify({ pid: 1, pgid: 1, start: "x", mcp: true, desc: [[1, "x"], ["a", 2]] }));
-    // a record of another boot names a live process with its start: removed, nothing killed (its start counts from that boot)
+    // a record of another boot names a live process with its start: removed, nothing killed (its start counts from that boot).
+    // (Stage 10.6f) Only where start times count from the boot (Linux: ticks since it, the tree's bootId); macOS' are
+    // dates (ps lstart): no boot to tell, the record names the live process as itself — that part is Linux's alone.
+    const BOOT = HOST_TREE.bootId?.();
+    if (!BOOT) console.warn(`tests/ssh-helper-mcp.test.ts: "a record of another boot" skipped on ${process.platform} (Linux only: start times counted from the boot)`);
     const other = Bun.spawn(["/usr/bin/setsid", "/usr/bin/sleep", `879.${TAG}`], { stdio: ["ignore", "ignore", "ignore"] });
     await poll("the other process", () => pidsOf(`/usr/bin/sleep 879\\.${TAG}`).length === 1, { ms: 5000 });
     const [opid] = pidsOf(`/usr/bin/sleep 879\\.${TAG}`);
-    const ostart = readFileSync(`/proc/${opid}/stat`, "utf8").split(") ")[1]!.split(" ")[19];
-    writeFileSync(join(runDir(reaper.home), `${"d".repeat(32)}.json`), JSON.stringify({ pid: opid, pgid: opid, start: ostart, mcp: true, boot: "another-boot", desc: [[opid, ostart]] }));
-    expect(await reapRemote(rh)).toEqual({ killed: 1, removed: 3 });
+    const ostart = HOST.startTime(opid!);
+    if (BOOT) writeFileSync(join(runDir(reaper.home), `${"d".repeat(32)}.json`), JSON.stringify({ pid: opid, pgid: opid, start: ostart, mcp: true, boot: "another-boot", desc: [[opid, ostart]] }));
+    expect(await reapRemote(rh)).toEqual({ killed: 1, removed: BOOT ? 3 : 2 });
     await poll("everything it started", () => left("8").length === 0 && !cmdlineOf(rec.pid).includes("sleep"), { ms: 5000 });
-    expect([existsSync(file), rec.boot, pidsOf(`/usr/bin/sleep 879\\.${TAG}`)]).toEqual([false, readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim(), [opid!]]);
+    expect([existsSync(file), rec.boot, pidsOf(`/usr/bin/sleep 879\\.${TAG}`)]).toEqual([false, BOOT ?? null, [opid!]]);
     other.kill(9);
     // a SIGTERM or SIGHUP to the helper itself ends the server first: nothing is left for the reaper
     for (const [n, sig] of [["1", "SIGTERM"], ["2", "SIGHUP"]] as const) {
@@ -470,8 +480,9 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
   const procps: OsRun = (file, args, o) => {
     calls.push([file, ...args]);
     if (file !== "/bin/ps") return { status: 1, stdout: "" };
-    const a = args.includes("-E") ? ["-A", "-ww", "-o", "pid=,uid=,args=", "e"] : args;
-    const res = spawnSync("/usr/bin/ps", a, { encoding: "utf8", timeout: 5000, maxBuffer: o?.maxBuffer ?? 1024 * 1024 });
+    // (Stage 10.6f: on macOS its own ps as it is)
+    const a = args.includes("-E") && process.platform !== "darwin" ? ["-A", "-ww", "-o", "pid=,uid=,args=", "e"] : args;
+    const res = spawnSync("/bin/ps", a, { encoding: "utf8", timeout: 5000, maxBuffer: o?.maxBuffer ?? 1024 * 1024, ...(o?.env ? { env: { ...process.env, ...o.env } } : {}) });
     return { status: res.status, stdout: res.stdout ?? "" };
   };
 
@@ -555,21 +566,20 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
 });
 
 describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in a job object, by a Windows adapter on this machine", () => {
-  const statOf = (pid: number) => { try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" "); } catch { return undefined; } };
   /**
    * A Windows host's adapter here: the run mode's D374 parts (startTime, track, killTree) recorded in `calls` and done
-   * the Linux way (the fallback without a job), no posix tree (the mcp mode must not use one).
+   * this machine's way (the fallback without a job), no posix tree (the mcp mode must not use one).
    */
   const winOs = (calls: string[]): OsAdapter => ({
-    ...LINUX, name: "windows", tree: undefined, envSource: "process",
+    ...HOST, name: "windows", tree: undefined, envSource: "process",
     groupOf: (pid) => pid,
-    startTime: (pid) => { calls.push("startTime"); return LINUX.startTime(pid); },
+    startTime: (pid) => { calls.push("startTime"); return HOST.startTime(pid); },
     track: (_pid, start, every) => { calls.push(`track ${typeof start?.()} ${JSON.stringify(every)}`); return { stop: () => { calls.push("untrack"); }, seen: new Map() }; },
     killTree: (pid, o) => {
       calls.push(`killTree exited=${o?.exited} start=${typeof o?.start} tracked=${!!o?.tracked}`);
       // (the run mode's walk below it while its handle is held)
-      const start = o?.exited !== true ? LINUX.startTime(pid) : undefined;
-      if (start) endTree(linuxTree, { leader: { pid, start } });
+      const start = o?.exited !== true ? HOST.startTime(pid) : undefined;
+      if (start) endTree(HOST_TREE, { leader: { pid, start } });
     },
   });
   /**
@@ -586,14 +596,14 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
       start: async (pid) => {
         calls.push("start");
         if (o.startMs) await Bun.sleep(o.startMs);
-        const start = LINUX.startTime(pid);
-        if (start) { leader = { pid, start }; tracking = trackTree(linuxTree, leader, { first: 50, every: 50, firstFor: 0, max: 64 }); }
+        const start = HOST.startTime(pid);
+        if (start) { leader = { pid, start }; tracking = trackTree(HOST_TREE, leader, { first: 50, every: 50, firstFor: 0, max: 64 }); }
         return start;
       },
       end: async () => {
         calls.push("end");
         if (o.endFails) return undefined;
-        return endTree(linuxTree, { ...(leader ? { leader } : {}), ...(tracking ? { seen: tracking.seen } : {}), ...(o.nonce ? { nonce: o.nonce } : {}) }).killed;
+        return endTree(HOST_TREE, { ...(leader ? { leader } : {}), ...(tracking ? { seen: tracking.seen } : {}), ...(o.nonce ? { nonce: o.nonce } : {}) }).killed;
       },
       close: () => { calls.push("close"); tracking?.stop(); },
       drop: () => { calls.push("drop"); tracking?.stop(); },
@@ -612,15 +622,15 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     const calls: string[] = [];
     const home = winHome("win-run");
     const m = memIo();
-    const p = spawnIn([SH(), "-c", `/usr/bin/sleep 870.${TAG} & echo "pgid $(/usr/bin/cut -d' ' -f5 /proc/$$/stat)"; /usr/bin/env; read line; echo "got $line"`], home, { env: { Path: "C:\\Windows\\system32;.", PATH: "/usr/bin", NODE_PATH: "rel", SystemRoot: "C:\\Windows" } });
+    const p = spawnIn([SH(), "-c", `/usr/bin/sleep 870.${TAG} & echo "pgid $(( $(/bin/ps -o pgid= -p $$) ))"; /usr/bin/env; read line; echo "got $line"`], home, { env: { Path: "C:\\Windows\\system32;.", PATH: "/usr/bin", NODE_PATH: "rel", SystemRoot: "C:\\Windows" } });
     const run = runMcp(p, m.io, winOs(calls), home, { winJob: fakeJob(calls, { nonce: p.nonce }) });
     await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
     expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
     const rec = JSON.parse(readFileSync(join(runDir(home), `${p.nonce}.json`), "utf8"));
-    expect([rec.mcp, rec.job, rec.pgid, typeof rec.start, rec.start === LINUX.startTime(rec.pid)]).toEqual([true, true, rec.pid, "string", true]);
+    expect([rec.mcp, rec.job, rec.pgid, typeof rec.start, rec.start === HOST.startTime(rec.pid)]).toEqual([true, true, rec.pid, "string", true]);
     await poll("its output", () => m.text(SSH_FRAME.stdout).includes("PIAYN_MCP_RUN="), { ms: 5000 });
     // not detached: the helper's own process group (Windows has none; a new console would be another window)
-    expect(m.text(SSH_FRAME.stdout)).toContain(`pgid ${statOf(process.pid)![2]}\n`);
+    expect(m.text(SSH_FRAME.stdout)).toContain(`pgid ${HOST.groupOf(process.pid)}\n`);
     const env = m.text(SSH_FRAME.stdout).split("\n").filter((l) => /^[A-Za-z_]+=/.test(l));
     // D389's rules: one PATH (its first spelling's, absolute entries), NoDefaultCurrentDirectoryInExePath, NODE_PATH's relative entry gone
     expect(env.filter((l) => /^(path|PATH|Path)=/.test(l))).toEqual(["PATH="]);

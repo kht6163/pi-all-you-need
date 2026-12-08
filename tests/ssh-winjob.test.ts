@@ -21,7 +21,12 @@ const tmp = tmpHome("piayn-ssh-winjob-");
 const BUN = "/usr/local/bin/bun";
 const kids: ChildProcess[] = [];
 afterAll(() => { for (const k of kids) try { k.kill("SIGKILL"); } catch {} });
-const alive = (pid: number | undefined) => { if (!pid) return false; try { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s[s.lastIndexOf(")") + 2] !== "Z"; } catch { return false; } };
+/** (Stage 10.6f: by ps, Linux and macOS) running, not a zombie */
+const alive = (pid: number | undefined) => {
+  if (!pid) return false;
+  const st = Bun.spawnSync(["ps", "-o", "stat=", "-p", String(pid)]).stdout.toString().trim();
+  return st !== "" && !st.startsWith("Z");
+};
 
 /**
  * A fake keeper: a bun script that says `compiled` (or what o.compiled gives; null: nothing) when it starts, writes what

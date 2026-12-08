@@ -16,9 +16,10 @@
 //   malformed frames, wrong ids / extra lines / bytes or paths where they do not belong in fs mode) is cut off.
 // Run: bun test tests/ssh-helper.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { PoolOptions } from "../src/fs-pool.ts";
+import { argsOf, parentPid } from "../src/platform/proc.ts";
 import { encodeFrame, FrameDecoder, FrameError, FROM_HELPER, SyncStripper, TO_HELPER } from "../src/ssh/frames.ts";
 import {
   browseRemote, buildRemoteHelper, captureEnv, checkRuntime, ensureHelper, FAMILY_PROBE, frameCall, fsAnswerCheck, fsHelperSpawn, helperCommand, HelperError,
@@ -26,6 +27,7 @@ import {
   remoteHelperBundle, remoteRun, runParams, runRemote, runStream, type HelperBundle, type HelperHost, type HelperOpen,
 } from "../src/ssh/helper-client.ts";
 import { cleanEnv as dumpClean } from "../src/ssh/remote-helper.ts";
+import { hostAdapter } from "../src/ssh/remote-os.ts";
 import { windowCut } from "../src/ssh/remote-run.ts";
 import { SSH_LIMITS, type SshChannel } from "../src/ssh/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
@@ -49,6 +51,8 @@ const BUN = "/usr/local/bin/bun";
 const NODE = Bun.which("node") ?? undefined;
 const RUNTIMES = [BUN, ...(NODE && /^\/[A-Za-z0-9/._+-]+$/.test(NODE) ? [NODE] : [])];
 const HOSTILE = join(ROOT, "tests", "fixtures", "hostile-helper.ts");
+/** (Stage 10.6f) this machine's OS adapter: what the helper it runs reads a start time and a group with (Linux or macOS) */
+const HOST = hostAdapter();
 
 /**
  * (Stage 4.7v) The bound of a test that starts `n` helpers (each run, fs or reap channel is a bun process loading the
@@ -56,10 +60,20 @@ const HOSTILE = join(ROOT, "tests", "fixtures", "hostile-helper.ts");
  * bun's 5 s default timed out the watchdog (four helpers and a 0.8 s run; 4.7r: 5003 ms) and the reaper (4.7s).
  */
 const helpers = (n: number) => 5_000 + n * 2_500;
-/** (Stage 10.3y) The processes whose cwd is `dir` or under it (a fake host's commands and helpers run in its remote home). */
-const runningIn = (dir: string) => readdirSync("/proc").filter((n) => /^\d+$/.test(n)).filter((n) => {
-  try { const c = readlinkSync(`/proc/${n}/cwd`); return c === dir || c.startsWith(`${dir}/`); } catch { return false; }
-}).map(Number);
+/**
+ * (Stage 10.3y) The processes whose cwd is `dir` or under it (a fake host's commands and helpers run in its remote home).
+ * (Stage 10.6f) By lsof's cwd entries (this account's processes; Linux and macOS), `dir` as given and as its real path.
+ */
+const runningIn = (dir: string) => {
+  const dirs = [...new Set([dir, realpathSync(dir)])];
+  const pids: number[] = [];
+  let pid = 0;
+  for (const l of Bun.spawnSync(["lsof", "-w", "-n", "-P", "-d", "cwd", "-F", "pn"]).stdout.toString().split("\n")) {
+    if (l[0] === "p") pid = Number(l.slice(1));
+    else if (l[0] === "n" && dirs.some((d) => l.slice(1) === d || l.startsWith(`n${d}/`))) pids.push(pid);
+  }
+  return pids;
+};
 const pidsOf = (pattern: string) => Bun.spawnSync(["pgrep", "-xf", pattern]).stdout.toString().split("\n").filter(Boolean).map(Number);
 const enc = (s: string) => new TextEncoder().encode(s);
 const rejection = async (p: Promise<unknown>): Promise<any> => { try { await p; } catch (e) { return e; } throw new Error("expected a rejection"); };
@@ -400,12 +414,12 @@ describe("run mode (§6.5)", () => {
       }
       // found nowhere but in the folder: not started, as a name PATH does not have
       expect(await remoteRun(h, planted, ["only-here"], { env: { PATH: `.:bin::${gitDir}` } })).toEqual({ code: 127, stdout: "", stderr: "piayn: only-here: command not found\n", truncated: false, timedOut: false });
-      // the runtime starts the file found, not the name again (the folder's own cat would answer "planted"), and the
-      // command still sees the name as its argv[0]
-      const catDir = dirname(Bun.which("cat")!);
-      writeFileSync(join(planted, "cat"), "#!/bin/sh\necho planted\n");
-      chmodSync(join(planted, "cat"), 0o755);
-      expect((await remoteRun(h, planted, ["cat", "/proc/self/cmdline"], { env: { PATH: `.:${catDir}` } })).stdout.split("\0").slice(0, 2)).toEqual(["cat", "/proc/self/cmdline"]);
+      // the runtime starts the file found, not the name again (the folder's own sh would answer "planted"), and the
+      // command still sees the name as its argv[0] (a shell's $0 without words after the script)
+      const shDir = dirname(Bun.which("sh")!);
+      writeFileSync(join(planted, "sh"), "#!/bin/sh\necho planted\n");
+      chmodSync(join(planted, "sh"), 0o755);
+      expect((await remoteRun(h, planted, ["sh", "-c", 'printf "%s" "$0"'], { env: { PATH: `.:${shDir}` } })).stdout).toBe("sh");
       // a file PATH has that this account may not execute: refused as before (126), not passed over for "not found"
       mkdirSync(join(planted, "noexec"), { recursive: true });
       writeFileSync(join(planted, "noexec", "nox"), "#!/bin/sh\n");
@@ -510,13 +524,12 @@ describe("run mode (§6.5)", () => {
     const file = join(dir, `${params.nonce}.json`);
     await poll("the pidfile", () => existsSync(file), { ms: 5000 });
     const rec = JSON.parse(readFileSync(file, "utf8"));
-    const stat = readFileSync(`/proc/${rec.pid}/stat`, "utf8");
-    expect([rec.pgid, rec.start, statSync(dir).mode & 0o777, statSync(file).mode & 0o777]).toEqual([rec.pid, stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19], 0o700, 0o600]);
+    expect([rec.pgid, typeof rec.start, rec.start, statSync(dir).mode & 0o777, statSync(file).mode & 0o777]).toEqual([rec.pid, "string", HOST.startTime(rec.pid), 0o700, 0o600]);
     // the helper dies without its cleanup (SIGKILL): the command and its pidfile stay. The helper is the command's
     // parent (Stage 4.7i: not every process with the helper's command line — another test file's, another checkout's
     // run with the same bundle has the same one; a pgrep found two now and then and could kill the wrong one)
-    const helper = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-    expect(readFileSync(`/proc/${helper}/cmdline`, "utf8").split("\0").filter(Boolean)).toEqual([BUN, "--no-env-file", `.cache/piayn/helper/${bundle.sha12}.mjs`, "run"]);
+    const helper = parentPid(rec.pid);
+    expect(argsOf(helper)).toBe([BUN, "--no-env-file", `.cache/piayn/helper/${bundle.sha12}.mjs`, "run"].join(" "));
     process.kill(helper, "SIGKILL");
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
     expect([pidsOf(`sleep 76\\.${TAG}`).length, existsSync(file)]).toEqual([1, true]);

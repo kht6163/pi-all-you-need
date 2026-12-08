@@ -17,9 +17,11 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_REMOTE_ARGS, GIT_SAFE_ARGS, WORKTREE_SLOW_MS } from "../src/git-safe.ts";
+import { argsOf, parentPid } from "../src/platform/proc.ts";
 import { RUN_MAX_BYTES, RUN_TIMEOUT_MS } from "../src/project-runner.ts";
 import { buildRemoteHelper, ensureHelper, fsAnswerCheck, reapRemote, remoteFsPool, remoteFsSpawn, type HelperBundle, type HelperHost } from "../src/ssh/helper-client.ts";
 import { WORKTREE_CALL_MS } from "../src/ssh/remote.ts";
+import { hostAdapter } from "../src/ssh/remote-os.ts";
 import { ENV_PATHSPECS, isEnvFile, STEP_DEFAULTS, WORKTREES_SUBDIR } from "../src/ssh/remote-worktree.ts";
 import { isEnvFile as serverIsEnvFile } from "../src/worktree-loss.ts";
 import { WORKTREES_DIR } from "../src/worktrees.ts";
@@ -224,10 +226,10 @@ describe("worktreeAdd on the host's helper", () => {
     const two = start(fs2, root, "9");
     await poll("the slow checkout", () => pidsOf(`sleep 79\\.${TAG}`).length === 1, { ms: 10_000 });
     // the step's group leader is git, whose parent is the helper (its command line checked: never another one)
-    const fields = (pid: number) => { const s = readFileSync(`/proc/${pid}/stat`, "utf8"); return s.slice(s.lastIndexOf(")") + 2).split(" "); };
-    const gitPid = Number(fields(pidsOf(`sleep 79\\.${TAG}`)[0]!)[2]);
-    const helper = Number(fields(gitPid)[1]);
-    expect(readFileSync(`/proc/${helper}/cmdline`, "utf8").split("\0").filter(Boolean)).toEqual([BUN, "--no-env-file", `.cache/piayn/helper/${bundle.sha12}.mjs`, "fs"]);
+    // (Stage 10.6f: by ps and this machine's adapter, Linux and macOS)
+    const gitPid = hostAdapter().groupOf(pidsOf(`sleep 79\\.${TAG}`)[0]!)!;
+    const helper = parentPid(gitPid);
+    expect(argsOf(helper)).toBe([BUN, "--no-env-file", `.cache/piayn/helper/${bundle.sha12}.mjs`, "fs"].join(" "));
     process.kill(helper, "SIGKILL");
     expect(await two).toMatchObject({ ok: false });
     expect(pidsOf(`sleep 79\\.${TAG}`).length).toBe(1);

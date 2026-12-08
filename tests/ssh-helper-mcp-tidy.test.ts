@@ -16,10 +16,12 @@ import { createRemoteTidy, tidyParams } from "../src/mcp/remote-tidy.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { mcpSpawnParams, type McpTidyResult } from "../src/ssh/helper-mcp.ts";
 import { checkMcpSpawn, McpOpError, mcpOp, mcpTidy, removeTree } from "../src/ssh/remote-mcp.ts";
-import { LINUX } from "../src/ssh/remote-os.ts";
+import { hostAdapter } from "../src/ssh/remote-os.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
+// (Stage 10.6f) this machine's OS adapter (Linux or macOS): the helper run here reads start times and groups with it
+const HOST = hostAdapter();
 const tmp = tmpHome("piayn-ssh-mcp-tidy-");
 const SRV = "srv-tidy";
 const A = "ma000000000", B = "mb000000000", C = "mc000000000", D = "md000000000";
@@ -93,7 +95,7 @@ describe("tidy", () => {
       { keep: ["../x"], npm: true, uv: true }, { keep: "x", npm: true, uv: true }, { keep: [A], npm: false, uv: true }, { keep: [A], npm: [1], uv: true },
       { keep: [A], npm: ["a\0b"], uv: true }, { keep: [A], npm: true, uv: "no" }, { keep: Array.from({ length: 4097 }, () => A), npm: true, uv: true },
     ]) expect([bad, refusal(() => mcpTidy(h.home, SRV, { op: "tidy", ...bad }))]).toEqual([bad, "invalid"]);
-    expect(await mcpOp({ op: "tidy", serverId: "../x", keep: [], npm: true, uv: true }, LINUX, h.home).then(() => "none", (e) => e?.code)).toBe("invalid");
+    expect(await mcpOp({ op: "tidy", serverId: "../x", keep: [], npm: true, uv: true }, HOST, h.home).then(() => "none", (e) => e?.code)).toBe("invalid");
     expect(refusal(() => mcpTidy(h.home, "..", { keep: [], npm: true, uv: true }))).toBe("invalid");
   });
 
@@ -175,7 +177,7 @@ describe("tidy", () => {
 
   test("through mcpOp: the server id checked, the answer the same", async () => {
     const h = host([A, B]);
-    expect(await mcpOp({ op: "tidy", serverId: SRV, keep: [B], npm: true, uv: true }, LINUX, h.home)).toEqual({ removed: [A], npx: 0, caches: [], all: false, busy: false });
+    expect(await mcpOp({ op: "tidy", serverId: SRV, keep: [B], npm: true, uv: true }, HOST, h.home)).toEqual({ removed: [A], npx: 0, caches: [], all: false, busy: false });
   });
 
   test("a spawn names its server (the pidfile records it): a neutral folder of another id, or a bad id, refused", () => {

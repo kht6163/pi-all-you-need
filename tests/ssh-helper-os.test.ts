@@ -26,7 +26,7 @@ import {
   type HelperBundle, type HelperHost,
 } from "../src/ssh/helper-client.ts";
 import { authorizeKey, checkKeyLine, KeyError } from "../src/ssh/remote-keys.ts";
-import { darwinAdapter, LINUX, ticksOf, windowsAdapter, type OsAdapter, type OsRun, type Tracking } from "../src/ssh/remote-os.ts";
+import { darwinAdapter, hostAdapter, ticksOf, windowsAdapter, type OsAdapter, type OsRun, type Tracking } from "../src/ssh/remote-os.ts";
 import { checkRunParams, programFile, runCommand, type RunIo } from "../src/ssh/remote-run.ts";
 import { SSH_FRAME } from "../src/ssh/types.ts";
 import { absoluteWin32PathEntries } from "../src/search-path.ts";
@@ -37,6 +37,8 @@ import { fakeSsh, helperRuntime, sshCallEnv } from "./helpers/ssh.ts";
 import { privateSshd, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 
 cleanEnv();
+// (Stage 10.6f) this machine's OS adapter (Linux or macOS): the helper run here reads start times and groups with it
+const HOST = hostAdapter();
 const tmp = tmpHome("piayn-ssh-helper-os-");
 const BUN = "/usr/local/bin/bun";
 const chans: LocalChannels[] = [];
@@ -335,9 +337,9 @@ describe("runCommand and the OS adapter (Stage 6.9s, D374): the kill says whethe
     let tracking: Tracking | undefined;
     let stopped = 0;
     const os: OsAdapter = {
-      ...LINUX,
-      startTime: (pid) => (started = LINUX.startTime(pid)),
-      killTree: (pid, o) => { calls.push(`kill exited=${o?.exited === true} start=${o?.start === started} own=${o?.tracked === tracking}`); LINUX.killTree(pid, o); },
+      ...HOST,
+      startTime: (pid) => (started = HOST.startTime(pid)),
+      killTree: (pid, o) => { calls.push(`kill exited=${o?.exited === true} start=${o?.start === started} own=${o?.tracked === tracking}`); HOST.killTree(pid, o); },
       track: (pid, start) => { startSeen = start; tracking = { stop: () => { stopped++; } }; return tracking; },
     };
     const params = (argv: string[], timeoutMs: number) => {
@@ -425,9 +427,9 @@ describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's a
       if (!v.ok) throw new Error(v.message);
       return v.value;
     };
-    const win: OsAdapter = { ...LINUX, name: "windows", groupOf: (pid) => pid, killTree: (pid) => { try { process.kill(pid, "SIGKILL"); } catch {} } };
+    const win: OsAdapter = { ...HOST, name: "windows", groupOf: (pid) => pid, killTree: (pid) => { try { process.kill(pid, "SIGKILL"); } catch {} } };
     for (const [os, PATH, want] of [
-      [LINUX, `.:${gitDir}`, { code: 0, version: true }],
+      [HOST, `.:${gitDir}`, { code: 0, version: true }],
       [win, gitDir, { code: 127, version: false }], // "/usr/bin" is no Windows absolute path: nothing to look in
       [win, `.;${gitDir}`, { code: 127, version: false }],
     ] as const) {
@@ -440,7 +442,7 @@ describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's a
   test("(Stage 7.5b, D389) runCommand on a Windows host: the runtimes' and git's variables by Windows' rules, any spelling, NODE_OPTIONS' list; the user's own command as it is", async () => {
     mkdirSync(join(tmp, "run-win-env"), { recursive: true });
     const root = realpathSync(join(tmp, "run-win-env"));
-    const win: OsAdapter = { ...LINUX, name: "windows", groupOf: (pid) => pid, killTree: (pid) => { try { process.kill(pid, "SIGKILL"); } catch {} } };
+    const win: OsAdapter = { ...HOST, name: "windows", groupOf: (pid) => pid, killTree: (pid) => { try { process.kill(pid, "SIGKILL"); } catch {} } };
     const env = {
       Path: "C:\\Windows\\system32", node_options: "-r ./x --use-openssl-ca --import=file:///C:/corp/a.mjs", NODE_PATH: ".;C:\\lib", Node_Path: "C:\\other",
       GIT_CONFIG_GLOBAL: "g.cfg", HOME: "C:\\Users\\u", PYTHONPATH: "src", TZDIR: "zi",
