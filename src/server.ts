@@ -41,7 +41,7 @@ import { LSP_EXTENSION } from "./lsp/tool.ts";
 import { createAgentDefs, projectPlace } from "./agent-defs.ts"; // agent definitions (Stage 3.9l, D174)
 import { spendAllows } from "./cache-keeper.ts"; // prompt cache warming (Stage 3.9w, D181)
 import { stallSettings } from "./stall.ts"; // when a linked session at work counts as stalled (Stage 4.9i, D254)
-import { Auth } from "./auth.ts";
+import { Auth, tokenModeRefusal } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { announceStopping, RESTART_CODE } from "./supervise.ts";
 import { prepareRestart } from "./deps.ts";
@@ -300,8 +300,8 @@ export async function serve(opts: ServeOptions) {
   }
   const auth = new Auth(paths.data);
   if (authMode === "token") {
-    if (!auth.configured && auth.corrupt) { lock.release(); throw new Error(`${join(paths.data, "auth.json")} exists but cannot be used (unreadable, invalid JSON, or no valid tokenSha256): run \`piayn token\` to write a new login token`); }
-    if (!auth.configured) { lock.release(); throw new Error("no login token yet: run `piayn token` first (or serve without --auth token)"); }
+    const why = tokenModeRefusal(auth, paths.data); // (bin/piayn.ts asked this already, before these modules: Stage 10.6as)
+    if (why) { lock.release(); throw new Error(why); }
   } else if (auth.corrupt) {
     log(`warning: ${join(paths.data, "auth.json")} cannot be used (auth is off, so it is ignored for login; no login token is masked by hash)`);
   }

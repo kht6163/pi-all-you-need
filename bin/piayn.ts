@@ -133,7 +133,7 @@ if (cmd === "init") {
     const fix = (o: any) => { if (o && typeof o === "object" && "apiKey" in o && !isRef(o.apiKey)) { o.apiKey = "$CLIPROXYAPI_API_KEY"; replaced++; } };
     // Headers: a literal value that looks secret is never written; it becomes a "$PIAYN_HDR_<NAME>" reference that the
     // user must export (only header names are printed). Non-secret literals (e.g. X-Title) are kept.
-    const { headerLooksSecret } = await import("../src/models.ts");
+    const { headerLooksSecret } = await import("../src/models-config.ts");
     const hdrRefs: string[] = [];
     const fixHeaders = (o: any) => {
       if (!o?.headers || typeof o.headers !== "object") return;
@@ -183,6 +183,21 @@ if (cmd === "init") {
   const { NO_ENV_FILE } = await import("../src/bun-env.ts");
   process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup, ...(launched ? { rotate: launched.rotate } : {}) }));
 } else if (cmd === "serve") {
+  // (Stage 10.6as) what stops a start in this home's files, before the dependency check and the server's modules (serve()
+  // asks again, with the same words): a broken models.json (not with PIAYN_STUB=1, as serve()) and, with --auth token, no
+  // usable login token. They came after src/server.ts's 657 modules (285 of src/): 0.2 s a run here, and the three runs
+  // of unit-home's "broken models.json" went over 5 s on the macOS CI runner. The lock (exit 3) and the port (exit 4)
+  // stay in serve(): the lock is held by it, and a port looked at before the lock would answer 4 for a home in use.
+  {
+    const { modelsStartProblem } = await import("../src/models-config.ts");
+    const bad = process.env.PIAYN_STUB === "1" ? undefined : modelsStartProblem(modelsJsonPath(), join(paths.data, "provider-key"));
+    if (bad) fail(`model config: ${bad}`);
+    if (authMode === "token") {
+      const { Auth, tokenModeRefusal } = await import("../src/auth.ts");
+      const why = tokenModeRefusal(new Auth(paths.data), paths.data);
+      if (why) fail(why);
+    }
+  }
   // (Stage 9.7a, D454) node_modules against bun.lock before the server's modules (which fail first with the wrong
   // packages): bun install when they differ (src/deps.ts; a start after a failed install of the same lock waits
   // DEPS_RETRY_MS), and a reason that says so when that does not fix them. The supervised child too: every start.

@@ -27,6 +27,16 @@ export function createToken(dataDir: string): string {
   return token;
 }
 
+/**
+ * Why `serve --auth token` cannot start with this Auth, else undefined (Stage 10.6as: one wording for bin/piayn.ts, which
+ * asks before the server's modules load, and serve(), which asks again).
+ */
+export function tokenModeRefusal(auth: Auth, dataDir: string): string | undefined {
+  if (auth.configured) return undefined;
+  if (auth.corrupt) return `${join(dataDir, "auth.json")} exists but cannot be used (unreadable, invalid JSON, or no valid tokenSha256): run \`piayn token\` to write a new login token`;
+  return "no login token yet: run `piayn token` first (or serve without --auth token)";
+}
+
 export class Auth {
   private tokenHash: Buffer | undefined;
   private sessions = new Map<string, number>(); // sha256(cookie) hex -> expiry

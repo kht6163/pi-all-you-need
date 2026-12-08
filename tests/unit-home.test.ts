@@ -52,19 +52,32 @@ describe("PIAYN_HOME", () => {
     expect(mode(join(fakeHome, ".piayn"))).toBe("700");
   });
 
+  // (Stage 10.6as) and before the dependency check and the server's modules: models.json was read in serve(), after
+  // src/server.ts's 657 modules (285 of src/) loaded — 0.2 s a run here, and this test's three runs went over 5 s on the
+  // macOS CI runner (the second serve's output empty when bun ended it). The preload lists what the process loaded.
   test("broken models.json (plaintext key / bad JSON): serve still fails with a clear error, no fallback to ~/.pi", () => {
     // (a MISSING models.json is no longer fatal: see "Stage 2.2 provider" in unit-provider.test.ts for the unconfigured
     // start)
     const h = join(tmp, "badmodels");
     cli(["init", "--home", h]);
+    const preload = { BUN_OPTIONS: `--preload ${join(ROOT, "tests/fixtures/loaded-modules.ts")}` };
+    const srcLoaded = (out: string) => {
+      const loaded = JSON.parse(/^loaded-modules: (.*)$/m.exec(out)?.[1] ?? "null") as string[] | null;
+      const src = (loaded ?? []).filter((f) => f.startsWith(join(ROOT, "src") + "/")).map((f) => f.slice(ROOT.length + 1));
+      return [loaded !== null, src.includes("src/server.ts"), src.length < 10];
+    };
     writeFileSync(join(h, "models.json"), JSON.stringify({ providers: { cliproxyapi: { baseUrl: "http://127.0.0.1:1/v1", api: "openai-completions", apiKey: "DUMMY-PLAINTEXT-NOT-REAL-000", models: [{ id: "m" }] } } }));
-    const r = cli(["serve", "--home", h, "--port", String(TEST_PORT)]);
-    expect(r.code).not.toBe(0);
-    expect(r.out).toContain("must be an env reference");
-    expect(r.out).not.toContain("DUMMY-PLAINTEXT");
+    const r = cli(["serve", "--home", h, "--port", String(TEST_PORT)], preload);
+    expect([r.code, r.out.includes("model config: models.json apiKey for \"cliproxyapi\" must be an env reference"), r.out.includes("DUMMY-PLAINTEXT")]).toEqual([1, true, false]);
+    expect(srcLoaded(r.out)).toEqual([true, false, true]);
     writeFileSync(join(h, "models.json"), "{ not json");
-    const r2 = cli(["serve", "--home", h, "--port", String(TEST_PORT)]);
-    expect([r2.code !== 0, r2.out.includes("cannot parse")]).toEqual([true, true]);
+    const r2 = cli(["serve", "--home", h, "--port", String(TEST_PORT)], preload);
+    expect([r2.code, r2.out.includes(`model config: cannot parse ${join(h, "models.json")}`)]).toEqual([1, true]);
+    expect(srcLoaded(r2.out)).toEqual([true, false, true]);
+    // --auth token without a login token: the same (with the stub models.json is not read, as serve() does not)
+    const r3 = cli(["serve", "--home", h, "--port", String(TEST_PORT), "--auth", "token"], { ...preload, PIAYN_STUB: "1" });
+    expect([r3.code, r3.out.includes("no login token yet"), r3.out.includes("model config")]).toEqual([1, true, false]);
+    expect(srcLoaded(r3.out)).toEqual([true, false, true]);
   });
 
   test("init --import-pi: 600 file, $ENV reference kept, literal keys replaced, refuses overwrite without --force", () => {
