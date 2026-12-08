@@ -174,6 +174,14 @@ describe("createHostKeys: at once, and as the files change", () => {
     mkdirSync(dir, { recursive: true });
     const keys = createHostKeys({ piDir: dir, log: () => {}, checkMs: 0 });
     try {
+      // (Stage 10.6q) first the watch is up: on macOS bun's fs.watch is an FSEvents stream that its own thread starts
+      // ("since now") after watch() returned (bun 1.4.3 src/runtime/node/fs_events.rs), so a write right after
+      // createHostKeys was never seen there (checkMs 0 turns off the CHECK_MS look that reads it in the server); a
+      // file of ours written until the watch has read it (Linux: the first write)
+      await poll("the watch up", () => {
+        writeFileSync(join(dir, "probe.json"), JSON.stringify({ p: { type: "api_key", key: fake("w0") } }));
+        return containsKnownSecret(fake("w0"));
+      }, { ms: 5_000, every: 100 });
       writeFileSync(join(dir, "auth.json"), JSON.stringify({ p: { type: "api_key", key: fake("w1") } }));
       await poll("the new file registered", () => containsKnownSecret(fake("w1")), { ms: 5_000 });
     } finally { keys.close(); }
