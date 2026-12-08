@@ -31,25 +31,36 @@ export default {
     const port = freePort();
     const base = `http://127.0.0.1:${port}`;
     const target = `gui/${process.getuid!()}/${label}`;
-    const env = { PIAYN_LAUNCH_AGENTS_DIR: agents, PIAYN_SERVICE_LABEL: label };
+    // (Stage 10.6bc) the plist's ThrottleInterval 1 s, not the product's 10 (PIAYN_STUB=1 only: src/service-launchd.ts
+    // throttleS; the server itself runs without the stub, SERVICE_ENV has neither)
+    const env = { PIAYN_LAUNCH_AGENTS_DIR: agents, PIAYN_SERVICE_LABEL: label, PIAYN_STUB: "1", PIAYN_SERVICE_THROTTLE_S: "1" };
     const cli = (...a: string[]) => run([BUN, PIAYN, "service", ...a], { env, ms: 120_000 });
     const launchctl = (...a: string[]) => run(["/bin/launchctl", ...a], { ms: 20_000 });
     const pid = () => Number(/\n\s*pid = (\d+)/.exec(launchctl("print", target).out)?.[1] ?? 0);
     const answers = async () => { try { return (await fetch(`${base}/api/version`)).status === 200; } catch { return false; } };
     const notes: string[] = [];
+    // (Stage 10.6bc) how long each part took (ms), in the step's note: where the step's time goes on a runner
+    let t0 = Date.now();
+    const took: string[] = [];
+    const lap = (what: string) => { const t = Date.now(); took.push(`${what} ${t - t0}`); t0 = t; };
     try {
       const i = cli("install", "--home", home, "--host", "127.0.0.1", "--port", String(port));
       must(i.code === 0, `install: exit ${i.code} ${i.out.slice(-300)}`);
       const p = launchctl("print", target);
+      lap("install");
       must(p.code === 0 && /\bstate = running\b/.test(p.out), `print after install: exit ${p.code} ${p.out.slice(0, 200)}`);
       await until("/api/version", answers, 60_000, 200);
+      lap("up");
       const p1 = pid();
       const r = cli("restart");
       must(r.code === 0, `service restart: exit ${r.code} ${r.out.slice(-200)}`);
+      lap("restart");
       const p2 = await until("a new pid after service restart", async () => { const n = pid(); return n && n !== p1 && (await answers()) ? n : 0; }, 60_000, 200);
+      lap("up");
       const a = await fetch(`${base}/api/restart`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: "{}" });
       must(a.status === 200 || a.status === 202, `POST /api/restart: ${a.status}`);
       const p3 = await until("a new pid after the app's restart", async () => { const n = pid(); return n && n !== p2 && (await answers()) ? n : 0; }, 90_000, 200);
+      lap("app restart, up");
       const log = existsSync(join(home, "logs", "service.log")) ? readFileSync(join(home, "logs", "service.log"), "utf8") : "";
       must(/kickstart -k/.test(log), "the service log has no kickstart -k line (the supervisor's restart)");
       notes.push(`pids ${p1} -> ${p2} -> ${p3}`);
@@ -57,11 +68,13 @@ export default {
       must(l.code === 0 && l.out.trim().split("\n").length >= 1, `service logs: exit ${l.code}`);
       const u = cli("uninstall");
       must(u.code === 0, `uninstall: exit ${u.code} ${u.out.slice(-200)}`);
+      lap("logs, uninstall");
       must(launchctl("print", target).code !== 0, "print still answers after uninstall");
       must(!existsSync(plist), "the plist is still there after uninstall");
       await sleep(1000);
       const left = procs().filter((x) => x.args.includes(home));
       must(left.length === 0, `left after uninstall: ${left.map((x) => `${x.pid} ${x.args.slice(0, 60)}`).join(" | ")}`);
+      notes.push(`ms: ${took.join(", ")}`);
     } finally {
       launchctl("bootout", target);
       rmSync(plist, { force: true });

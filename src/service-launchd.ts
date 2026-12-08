@@ -36,6 +36,15 @@ export const TEST_LABEL_RE = /^local\.piayn-test-[A-Za-z0-9_.-]+$/;
 export const PLIST_HEADER = "<!-- piayn's launchd agent, written by `piayn service install` (src/service-launchd.ts; Stage 10.5i, D516). -->";
 /** launchd's ThrottleInterval (s): starts after a failure at least this far apart. */
 export const THROTTLE_S = 10;
+/**
+ * (Stage 10.6bc, D409's shape) The plist's ThrottleInterval: THROTTLE_S, or PIAYN_SERVICE_THROTTLE_S (whole seconds, 1 to
+ * THROTTLE_S) under PIAYN_STUB=1 only (the Mac smoke's launchd step, which restarts its job twice) — a real install
+ * never reads the variable.
+ */
+export function throttleS(env: Record<string, string | undefined>): number {
+  const v = Number(env.PIAYN_SERVICE_THROTTLE_S);
+  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v >= 1 && v <= THROTTLE_S ? v : THROTTLE_S;
+}
 /** How long a bootout may take before piayn gives up waiting for the job to be gone (ExitTimeOut 30 s, and more). */
 export const BOOTOUT_WAIT_MS = 40_000;
 /** service.log, under the home (StandardOutPath, StandardErrorPath). */
@@ -85,6 +94,8 @@ export type PlistSpec = {
   env: Record<string, string | undefined>;
   /** service.log (StandardOutPath and StandardErrorPath). */
   log: string;
+  /** ThrottleInterval (s): THROTTLE_S unless given (throttleS: the smoke's, under PIAYN_STUB=1). */
+  throttle?: number;
 };
 
 const absPath = (what: string, p: string) => { if (!isAbsolute(p)) throw new Error(`${what} must be absolute (got ${p})`); return xmlText(what, p); };
@@ -125,7 +136,7 @@ export function plistText(s: PlistSpec): string {
     "\t\t<false/>",
     "\t</dict>",
     "\t<key>ThrottleInterval</key>",
-    `\t<integer>${THROTTLE_S}</integer>`,
+    `\t<integer>${s.throttle ?? THROTTLE_S}</integer>`,
     "\t<key>ExitTimeOut</key>",
     `\t<integer>${SERVICE_WAIT_MS / 1000}</integer>`,
     "\t<key>ProcessType</key>",
@@ -308,7 +319,7 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
     if (p.sub === "install" || p.sub === "print") {
       checkServe(p.values, env);
       serveHome = p.values.has("home") ? absolute(p.values.get("home")!, { cwd: io.cwd, home }) : env.PIAYN_HOME ?? join(home, ".piayn");
-      text = plistText({ label, exec: io.exec, repo: io.repo, serve: p.serve, env, log: serviceLog(serveHome) });
+      text = plistText({ label, exec: io.exec, repo: io.repo, serve: p.serve, env, log: serviceLog(serveHome), throttle: throttleS(io.env) });
     }
   } catch (e: any) { complain(e?.message ?? String(e)); return 2; }
   if (p.sub === "print") { io.out(text); return 0; }

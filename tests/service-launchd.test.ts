@@ -8,7 +8,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { SERVE_PORT, serviceCommand, SERVICE_ENV } from "../src/service.ts";
-import { agentsDir, launchdLabel, launchdService, launchdSupervision, LIFELINE_WAIT_MS, LOG_KEEP, LOG_MAX, openOwnLog, parsePrint, PLIST_HEADER, plistServe, plistText, readPlist, reapLeft, rotateLog, shownPlistDiff, xmlText } from "../src/service-launchd.ts";
+import { agentsDir, THROTTLE_S, throttleS, launchdLabel, launchdService, launchdSupervision, LIFELINE_WAIT_MS, LOG_KEEP, LOG_MAX, openOwnLog, parsePrint, PLIST_HEADER, plistServe, plistText, readPlist, reapLeft, rotateLog, shownPlistDiff, xmlText } from "../src/service-launchd.ts";
 import { ROTATE_MS, supervise } from "../src/supervise.ts";
 import { LAUNCHCTL, launchctlArgs, launchctlProgram } from "../src/service-ctl.ts";
 import { acquireLock } from "../src/lock.ts";
@@ -127,6 +127,20 @@ describe("the plist", () => {
     expect(plistServe(plistText({ ...spec, serve: [], env: { PIAYN_PORT: "9001", PIAYN_HOME: "/h" } }), "/Users/u")).toEqual({ host: "127.0.0.1", port: 9001, home: "/h", log: spec.log });
     expect(plistServe(plistText({ ...spec, serve: [] }), "/Users/u")).toMatchObject({ host: "127.0.0.1", port: SERVE_PORT, home: "/Users/u/.piayn" });
     for (const bad of ["", "<plist><dict><key>x</key></dict></plist>", "not xml", plistText({ ...spec, serve: ["--port", "70000"] })]) expect(plistServe(bad, "/u")).toBeUndefined();
+  });
+  test("(Stage 10.6bc) ThrottleInterval: 10 s; PIAYN_SERVICE_THROTTLE_S (1-10, whole) under PIAYN_STUB=1 only (the smoke) — an install's plist without the stub is the product's", async () => {
+    expect(THROTTLE_S).toBe(10);
+    expect((readPlist(plistText(spec)) as any).ThrottleInterval).toBe(10);
+    expect((readPlist(plistText({ ...spec, throttle: 2 })) as any).ThrottleInterval).toBe(2);
+    expect([{}, { PIAYN_SERVICE_THROTTLE_S: "2" }, { PIAYN_STUB: "1" }, { PIAYN_STUB: "0", PIAYN_SERVICE_THROTTLE_S: "2" }, { PIAYN_STUB: "1", PIAYN_SERVICE_THROTTLE_S: "2" },
+      { PIAYN_STUB: "1", PIAYN_SERVICE_THROTTLE_S: "1" }, { PIAYN_STUB: "1", PIAYN_SERVICE_THROTTLE_S: "0" }, { PIAYN_STUB: "1", PIAYN_SERVICE_THROTTLE_S: "11" },
+      { PIAYN_STUB: "1", PIAYN_SERVICE_THROTTLE_S: "1.5" }, { PIAYN_STUB: "1", PIAYN_SERVICE_THROTTLE_S: "x" }].map(throttleS)).toEqual([10, 10, 10, 10, 2, 1, 10, 10, 10, 10]);
+    // what `service print` (the plist install writes) says: the knob without PIAYN_STUB changes nothing
+    const w = world();
+    const plain = await run(w, ["print", ...LIVE(w)], { PIAYN_STUB: undefined, PIAYN_SERVICE_THROTTLE_S: "2" });
+    const stub = await run(w, ["print", ...LIVE(w)], { PIAYN_SERVICE_THROTTLE_S: "2" });
+    expect([plain.code, (readPlist(plain.out) as any).ThrottleInterval, stub.code, (readPlist(stub.out) as any).ThrottleInterval]).toEqual([0, 10, 0, 2]);
+    expect(stub.out.replace("<integer>2</integer>", "<integer>10</integer>")).toBe(plain.out);
   });
   test("shownPlistDiff: an environment value piayn does not write (added by hand) is not shown", () => {
     const a = plistText(spec);
