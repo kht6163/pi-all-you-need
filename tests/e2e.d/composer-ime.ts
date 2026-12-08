@@ -5,11 +5,12 @@
 // the agent (web/core/composer.ts keydown / escKey: isComposing or keyCode 229) - and once it is committed Ctrl+Enter
 // sends exactly the committed words.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, MOD, postFromPage, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
-const CTRL = 2;
+// (Stage 10.6n) the send chord's modifier is the platform's, MOD (⌘ on a Mac, Ctrl elsewhere: "Ctrl" below)
+const CTRL = MOD;
 type Page = E2ECtx["page"];
-/** A key's down and up (CDP modifiers: Ctrl 2); `vk` the key code Blink reports (229 while an IME holds the key). */
+/** A key's down and up (CDP modifiers: Ctrl 2, Meta 4); `vk` the key code Blink reports (229 while an IME holds the key). */
 async function press(page: Page, key: string, code: string, vk: number, modifiers = 0) {
   for (const type of ["rawKeyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key, code, windowsVirtualKeyCode: vk, nativeVirtualKeyCode: vk, modifiers });
 }

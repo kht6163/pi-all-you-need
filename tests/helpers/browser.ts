@@ -174,7 +174,9 @@ export async function launchBrowser(chrome: string, args: string[] = [], timeout
   const close = async () => {
     const gone = (ms: number) => Promise.race([proc.exited.then(() => true), Bun.sleep(ms).then(() => false)]);
     if (page) page.send("Browser.close").catch(() => {});
-    if (!page || !(await gone(3000))) { proc.kill("SIGTERM"); if (!(await gone(3000))) { proc.kill("SIGKILL"); await proc.exited; } }
+    // (Stage 10.6n) 2 s and 1.5 s: a test file's afterAll has bun's 5 s (tests/e2e.test.ts's), and macOS's runner
+    // under load took longer than 3 + 3 s to see Chrome go ("(unnamed)" failed there)
+    if (!page || !(await gone(2000))) { proc.kill("SIGTERM"); if (!(await gone(1500))) { proc.kill("SIGKILL"); await proc.exited; } }
     try { ws?.close(); } catch {}
     rmSync(root, { recursive: true, force: true });
   };
@@ -260,6 +262,10 @@ function connect(ws: WebSocket, mac = process.platform === "darwin"): Page {
   ws.onclose = () => {
     event("devtools connection closed"); for (const p of pending.values()) p.rej(new Error(`${p.method}: devtools connection closed`)); pending.clear(); };
   const send = (method: string, params: Record<string, unknown> = {}, sessionId?: string) => new Promise<any>((res, rej) => {
+    // (Stage 10.6n) a key's nativeVirtualKeyCode is the Windows one in every caller (e2e modules send 13, 65, 9 ...);
+    // macOS's virtual key codes differ (65 is the keypad's decimal point there, 13 is "w"), so it is dropped on macOS:
+    // Chrome takes the key from `key`, `code` and windowsVirtualKeyCode (key() below never sent it there, Stage 10.6g)
+    if (mac && method === "Input.dispatchKeyEvent" && "nativeVirtualKeyCode" in params) { const { nativeVirtualKeyCode: _, ...rest } = params; params = rest; }
     const i = ++id;
     pending.set(i, { res, rej, method });
     ws.send(JSON.stringify({ id: i, method, params, ...(sessionId ? { sessionId } : {}) }));

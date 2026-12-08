@@ -1088,11 +1088,12 @@ describe("e2e step recovery (Stage 4.8b)", () => {
       release();
       for (const end = Date.now() + 3000; late === undefined && Date.now() < end;) await Bun.sleep(20);
       expect(String(late)).toContain("a late page call refused");
-      expect(sent).toEqual(["Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"]);
+      // (Stage 10.6n) the OS's media settings back to OS_MEDIA too (a step that asked for reduced motion and failed)
+      expect(sent).toEqual(["Emulation.setDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia"]);
       // one that throws: the same, nothing else (no navigation, no Fetch: the module's next steps see its page)
       sent.length = 0;
       await expect(runStep(ctx, "a: throws", async () => { throw new Error("its own"); }, 1000)).rejects.toThrow("its own");
-      expect(sent).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled"]);
+      expect(sent).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia"]);
     } finally { console.error = quiet; }
   });
 
@@ -1137,7 +1138,7 @@ describe("e2e step recovery (Stage 4.8b)", () => {
       expect(said).toContain("stopped");
       expect(said).toContain("limit gates dropped");
       expect(said).not.toContain("still going");
-      expect(sent).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Fetch.disable", "Page.navigate"]);
+      expect(sent).toEqual(["Emulation.clearDeviceMetricsOverride", "Emulation.setTouchEmulationEnabled", "Emulation.setEmulatedMedia", "Fetch.disable", "Page.navigate"]); // (media: Stage 10.6n)
       expect(await serverActivity(s)).toEqual({ busy: [], limited: [] });
       expect((await c.get("/api/limits")).j.hours).toBe(6); // (back where it was)
       const d = await session();
@@ -1203,6 +1204,9 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
   const OWN_SIZE_WAIT = new Set(["incoming.ts"]);
   // (README rule 14, Stage 5.9b) a module leaves its page through leave() (the manifest fetch first, then the new document)
   const leavesPage = (src: string) => /["'`]Page\.(?:reload|navigate)["'`]/.test(src);
+  // (README rule 15, Stage 10.6n) a module sets the OS's media settings through osMedia() (`features: []` would be the
+  // OS's own again: a Mac's Reduce motion / transparency)
+  const setsMedia = (src: string) => /["'`]Emulation\.setEmulatedMedia["'`]/.test(src);
 
   test("tests/e2e.d: every module loads with a valid shape (steps named once, serverEnv without conflicts), starts with freshSession, calls no test() / server / Chrome and takes only expect from bun:test", () => {
     for (const [s, want] of [["test(\"x\", () => {});", ["test"]], ["describe.skip(\"x\", f)", ["describe"]], ["await startServer({})", ["startServer"]], ["/^#\\d+$/.test(location.hash)", []],
@@ -1213,6 +1217,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
     expect([sendsSize(`await page.send("Emulation.setDeviceMetricsOverride", { width: 390 })`), sendsSize("p.send('Emulation.clearDeviceMetricsOverride', {})"),
       sendsSize("await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true }); await viewport(page, null)")]).toEqual([true, true, false]);
     expect([leavesPage(`await page.send("Page.reload", {})`), leavesPage("p.send('Page.navigate', { url })"), leavesPage("await leave(page); await leave(page, url); location.reload")]).toEqual([true, true, false]);
+    expect([setsMedia(`await page.send("Emulation.setEmulatedMedia", { features: [] })`), setsMedia("await osMedia(page, [{ name, value }]); await osMedia(page)")]).toEqual([true, false]);
     const all = readdirSync(E2E_DIR);
     // a .ts that the loader would skip (its name) is a mistake, not a silent no-op; README.md is the only other file
     expect(all.filter((f) => f !== "README.md" && !E2E_MODULE_NAME.test(f))).toEqual([]);
@@ -1225,6 +1230,7 @@ describe("browser e2e step modules (Stage 3.3b)", () => {
       for (const name of forbidden(src)) bad.push(`${m.file}: calls ${name}(`);
       if (sendsSize(src) && !OWN_SIZE_WAIT.has(m.file)) bad.push(`${m.file}: sends Emulation.*DeviceMetricsOverride itself (README rule 12: viewport())`);
       if (leavesPage(src)) bad.push(`${m.file}: sends Page.reload / Page.navigate itself (README rule 14: leave())`);
+      if (setsMedia(src)) bad.push(`${m.file}: sends Emulation.setEmulatedMedia itself (README rule 15: osMedia())`);
       for (const [, names] of src.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']bun:test["']/g))
         for (const n of names!.split(",").map((x) => x.trim()).filter(Boolean)) if (n !== "expect" && !n.startsWith("type ")) bad.push(`${m.file}: imports ${n} from bun:test`);
       if (/import\s+(?!type\b)[^{;]*from\s*["']bun:test["']/.test(src)) bad.push(`${m.file}: a default or namespace import of bun:test`);

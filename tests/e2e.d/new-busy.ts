@@ -5,7 +5,7 @@
 // The page's fetch holds the POST (not DevTools' Fetch: its pattern cannot tell the POST from the list's GET of the
 // same path).
 import { expect } from "bun:test";
-import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, osMedia, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const HOLD = `(() => {
   window.__nbPosts = 0; window.__nbFetch = window.fetch;
@@ -41,9 +41,9 @@ export default [
         expect(await page.eval<number>(`window.__nbPosts`)).toBe(1);
         // a ring that turns; with reduced motion it stands still
         expect(await page.eval<string>(`getComputedStyle(${plus}.querySelector(".i")).animationName`)).toBe("spin");
-        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+        await osMedia(page, [{ name: "prefers-reduced-motion", value: "reduce" }]);
         await page.until(`getComputedStyle(${plus}.querySelector(".i")).animationName === "none"`, "no turning with reduced motion");
-        await page.send("Emulation.setEmulatedMedia", { features: [] });
+        await osMedia(page);
         // New session's target is the open session's project: busy too
         expect(await page.eval<string | null>(`document.getElementById("new").getAttribute("aria-busy")`)).toBe("true");
         // the same project again: "+", New session, Alt N and the menu's entry (built while the POST is on its way:
@@ -70,7 +70,7 @@ export default [
         expect(await page.eval<number>(`window.__nbPosts`)).toBe(1);
         expect(await page.eval<number>(`__piayn.sessionList.filter((s) => s.projectId === ${JSON.stringify(pid)}).length`)).toBe(before + 1);
       } finally {
-        await page.send("Emulation.setEmulatedMedia", { features: [] }).catch(() => {});
+        await osMedia(page).catch(() => {});
         await page.eval(UNHOLD).catch(() => {});
         await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`).catch(() => {});
       }

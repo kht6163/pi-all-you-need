@@ -35,7 +35,9 @@ for (const d of readdirSync(tmpdir())) {
   const m = /^piayn-e2e-ssh-(\d+)-/.exec(d);
   if (m && Number(m[1]) !== process.pid && !alive(Number(m[1]))) rmSync(join(tmpdir(), d), { recursive: true, force: true });
 }
-const FAKE_ROOT = removedAtEnd(mkdtempSync(join(tmpdir(), `piayn-e2e-ssh-${process.pid}-`)));
+// (Stage 10.6n) its real path: the fake host's HOME and the folders browsed there (real paths) then agree under a TMPDIR
+// through a link (macOS' /tmp is /private/tmp: under `bun run test` the row said the whole path, not ~/e2e-remote-proj)
+const FAKE_ROOT = removedAtEnd(realpathSync(mkdtempSync(join(tmpdir(), `piayn-e2e-ssh-${process.pid}-`))));
 const HOSTNAME = "192.0.2.97";
 const ALIAS = "e2ebox";
 const fake = fakeSsh(FAKE_ROOT, {
@@ -203,9 +205,13 @@ export default [
       await openSshTab(ctx);
       await page.until(`!!${q(`[data-ui-key="disconnect:${id}"]`)}`, "the card's Disconnect");
       await page.eval(`${q(`[data-ui-key="disconnect:${id}"]`)}.click()`);
-      await page.until(`!!${q(`[data-ui-key="connect:${id}"]`)} && !${q(`[data-ui-key="connect:${id}"]`)}.disabled`, "not connected: the card's Connect");
-      expect(await page.eval(statusText(id))).toBe(await tr(page, "ssh.st.idle"));
-      await page.eval(`${q(`[data-ui-key="connect:${id}"]`)}.click()`);
+      // (Stage 10.6n) the remote session open behind Settings asks for its host again on its own (its page's requests):
+      // on macOS's runner, under load, that dial came at once after Disconnect (the status "connecting" with Connect
+      // still drawn, Connect gone at the click, or idle never seen in 20 s). So: Disconnect taken (its button gone, the
+      // master down), then Connect clicked when it is there and enabled (on Linux it always was, idle); either dial ends
+      // unreachable below
+      await page.until(`!${q(`[data-ui-key="disconnect:${id}"]`)}`, "disconnected: the card's Disconnect gone");
+      await page.eval(`(() => { const b = ${q(`[data-ui-key="connect:${id}"]`)}; if (b && !b.disabled) b.click(); })()`);
       const reason = await page.eval<string>(`PiaynLib.requestErrorText("ssh_unreachable", "", {})`);
       expect(reason.length > 0).toBe(true);
       await page.until(`!!${card(id)} && ${card(id)}.dataset.tone === "warn" && (${statusText(id)} || "").includes(${JSON.stringify(reason)})`, "the card failed: unreachable", 20_000);

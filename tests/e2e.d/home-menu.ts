@@ -5,7 +5,7 @@
 // (sessionClose: its stream ends, current null; the hash and the header follow) and opens it again at the end; the
 // emulation is put back in any case.
 import { expect } from "bun:test";
-import { freshSession, layers, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, MAC, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const BTN = `document.getElementById("home-menu")`;
 const shownNow = `(${BTN}.getClientRects().length > 0)`;
@@ -21,7 +21,7 @@ export default [
       try {
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
         await page.until(shownNow, "shown with no session");
-        const label = await tr(page, "home.menu", { keys: "Ctrl K" });
+        const label = await tr(page, "home.menu", { keys: MAC ? "⌘K" : "Ctrl K" }); // (Stage 10.6n: the platform's chord)
         expect(await page.eval<string[]>(`[${BTN}.getAttribute("aria-label"), ${BTN}.title, ${BTN}.getAttribute("aria-controls")]`)).toEqual([label, label, "launcher"]);
         // the bar's right end on a desktop (#new-top is phone-only)
         const ends = await page.eval<number[]>(`(() => { const b = ${BTN}.getBoundingClientRect(), bar = document.querySelector(".topbar").getBoundingClientRect(); return [bar.right - b.right, b.width]; })()`);

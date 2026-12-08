@@ -6,10 +6,12 @@
 // submit while the message before is still on its way is not sent and says so (the POST held with holdRequests).
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, MOD, OTHER_MOD, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
-// a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types
-const CTRL = 2, META = 4, SHIFT = 8;
+// a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types. (Stage
+// 10.6n) The chords use the platform's modifier, MOD (⌘ on a Mac, Ctrl elsewhere: "Ctrl" in the step names below);
+// OTHER_MOD is the one that never sends here
+const SHIFT = 8;
 const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => {
   for (const type of ["keyDown", "keyUp"]) await page.send("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13, modifiers, ...(type === "keyDown" && text !== undefined ? { text } : {}) });
 };
@@ -146,12 +148,12 @@ export default [
         await press(page, modifiers);
       };
       const Q = CHIP;
-      await key("by chord", CTRL | SHIFT);
+      await key("by chord", MOD | SHIFT);
       const queued = await tr(page, "queue.after");
       await page.until(`${Q("by chord")} && ${Q("by chord")}.querySelector(".q-mode").textContent === ${JSON.stringify(queued)}`, "queued, though Steer is chosen");
       expect(await page.eval<string>(MODE)).toBe("steer"); // the chosen mode stays
       await page.until(`document.getElementById("text").value === ""`, "the box emptied");
-      await key("by send", CTRL);
+      await key("by send", MOD);
       const steer = await tr(page, "queue.now");
       await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-mode").textContent === ${JSON.stringify(steer)}`, "Ctrl+Enter steers as chosen");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
@@ -196,11 +198,11 @@ export default [
       await type("line one");
       await press(page, 0, "\r"); // a real Enter: the textarea's own new line
       await press(page, SHIFT, "\r");
-      await press(page, META); // not this platform's modifier
+      await press(page, OTHER_MOD); // not this platform's modifier
       await type("line two");
       expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("line one\n\nline two");
       expect(await page.eval<number>(users)).toBe(0);
-      await press(page, CTRL);
+      await press(page, MOD);
       await page.until(`${bubble("line one\n\nline two")} && ${users} === 1 && document.getElementById("text").value === ""`, "Ctrl+Enter sent the lines as one message");
       await page.until(answered("stub reply: line one"), "answered");
       try {
@@ -211,8 +213,8 @@ export default [
         await page.eval(`document.getElementById("text").focus()`);
         await type("touch one");
         await press(page, 0, "\r");
-        await press(page, CTRL); // a hardware keyboard's chord: nothing either
-        await press(page, CTRL | SHIFT);
+        await press(page, MOD); // a hardware keyboard's chord: nothing either
+        await press(page, MOD | SHIFT);
         await type("touch two");
         expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("touch one\ntouch two");
         expect(await page.eval<number>(users)).toBe(1);

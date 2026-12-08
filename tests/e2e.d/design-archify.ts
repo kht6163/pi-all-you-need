@@ -127,9 +127,19 @@ export default [
       const type = async (text: string) => {
         await settle(page);
         const at = await inFrame<{ x: number; y: number }>(page, path, `(() => { const r = document.querySelector("h1").getBoundingClientRect(); return { x: r.left + 40, y: r.top + r.height / 2 }; })()`);
-        await clickIn(page, at);
+        // (Stage 10.6n) the click focuses the title (a sandboxed frame out of process: on macOS's runner under load a click
+        // sent right after the frame settled once left the focus outside, the words then went nowhere): clicked again,
+        // up to 5 times, until the title has the focus
+        for (let i = 0; i < 5; i++) {
+          await clickIn(page, at);
+          if (await inFrame<boolean>(page, path, `document.activeElement === document.querySelector("h1")`)) break;
+          await Bun.sleep(300);
+        }
         await inFrame(page, path, `(() => { const h = document.querySelector("h1"); const s = getSelection(); s.selectAllChildren(h); return h.isContentEditable; })()`);
         await page.send("Input.insertText", { text });
+        // (Stage 10.6n) typed into the title, its focus there, before Enter commits it (a failure says which went wrong)
+        for (let end = Date.now() + 5000; Date.now() < end && (await inFrame<string>(page, path, `document.querySelector("h1").textContent`)) !== text; ) await Bun.sleep(50);
+        expect(await inFrame<[string, boolean]>(page, path, `[document.querySelector("h1").textContent, document.activeElement === document.querySelector("h1")]`)).toEqual([text, true]);
         await page.key("Enter", "Enter", 13);
       };
       try {
@@ -146,8 +156,8 @@ export default [
         // Discard: the page as it was, no edit waiting
         await page.eval(`${bar}.querySelector(".dsn-discard").click()`);
         await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 0 && __piayn.dsn.ready && !${bar}.querySelector(".dsn-apply")`, "the page loaded again");
-        for (let end = Date.now() + 3000; Date.now() < end && !(await inFrame<boolean>(page, path, `document.querySelector("h1").isContentEditable`)); ) await Bun.sleep(50);
-        expect(await inFrame<string>(page, path, `document.querySelector("h1").textContent`)).toBe("Old title");
+        for (let end = Date.now() + 10000; Date.now() < end && !(await inFrame<boolean>(page, path, `document.querySelector("h1").isContentEditable`)); ) await Bun.sleep(50);
+        expect(await inFrame<[string, boolean]>(page, path, `[document.querySelector("h1").textContent, document.querySelector("h1").isContentEditable]`)).toEqual(["Old title", true]);
         await type("New title");
         await page.until(`__piayn.dsn.edits && __piayn.dsn.edits.size === 1 && ${bar}.querySelector(".dsn-apply")`, "the edit again");
         expect(await page.eval(`[...__piayn.dsn.edits.values()]`)).toEqual([{ kind: "pid", id: "hero-title", before: "Old title", after: "New title" }]);

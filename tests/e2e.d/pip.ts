@@ -39,7 +39,7 @@ import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { freshSession, layers, leave, postFromPage, setValue, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, leave, MAC, postFromPage, setValue, setValueAt, shown, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const pipOpen = `!document.getElementById("pip").hidden`;
 const pipClosed = `document.getElementById("pip").hidden`;
@@ -196,6 +196,14 @@ export default [
       await altA(ctx);
       await page.until(`${pipOpen} && document.activeElement === document.getElementById("pip-text")`, "Alt+A opened it");
       await altA(ctx);
+      if (MAC) {
+        // (Stage 10.6n) on a Mac Option+A types a character in a text box, so it is no shortcut while typing
+        // (web/lib/pip-first.ts pipShortcut): the window stays; from outside the box it closes it
+        await page.eval(`new Promise((r) => setTimeout(r, 150))`);
+        expect(await page.eval<boolean>(`${pipOpen} && document.activeElement === document.getElementById("pip-text")`)).toBe(true);
+        await page.eval(`document.activeElement.blur()`);
+        await altA(ctx);
+      }
       await page.until(pipClosed, "Alt+A closed it");
       await page.eval(`document.getElementById("launch-btn").click()`);
       await page.until(`!document.getElementById("launcher").hidden && ${layers(1)}`, "the launcher");

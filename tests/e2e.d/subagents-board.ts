@@ -6,9 +6,12 @@
 // subagent's session (the board closes), and so does Enter on a square. At 390 px it is one column filling the screen, nothing wider than it.
 // Stage 5.6b (D291): it is Running now's second tab (#rn-board, data-tab subagents): the tabs, their counts, one layer.
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, setValueAt, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, MAC, postFromPage, setValueAt, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const altB = async (ctx: E2ECtx) => {
+  // (Stage 10.6n) on a Mac Option+B types a character in a text box, so the app takes no Alt shortcut while typing there
+  // (web/lib/subagents-board-first.ts boardShortcut): the key comes from outside the box (a new session's composer has it)
+  if (MAC) await ctx.page.eval(`(() => { const a = document.activeElement; if (a && (a.matches("textarea, select, input:not([type=button], [type=checkbox], [type=radio], [type=submit], [type=reset], [type=range], [type=color], [type=file], [type=image])") || a.isContentEditable)) a.blur(); })()`);
   for (const type of ["keyDown", "keyUp"]) await ctx.page.send("Input.dispatchKeyEvent", { type, key: "b", code: "KeyB", modifiers: 1, windowsVirtualKeyCode: 66, nativeVirtualKeyCode: 66 });
 };
 const shown = `(!document.getElementById("rn-board").hidden && document.getElementById("rn-board").dataset.tab === "subagents")`;

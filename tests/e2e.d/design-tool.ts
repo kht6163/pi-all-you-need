@@ -42,6 +42,9 @@ export default [
         await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", html: PAGE })}`);
         await page.until(`${card}.length === 1 && ${card}[0].querySelector(".dsg-open")`, "the design card (drawn: a lazy part, Stage 8.8g2)", 60000);
         const want = `${await tr(page, "design.card.saved", { n: 1 })} · ${await tr(page, "design.card.pass")}`;
+        // (Stage 10.6n) the check as stored first: a skipped one says why
+        const v1 = await page.eval(`fetch("/api/sessions/${sid}/design/h-plans/v/1/check").then((r) => r.json())`) as any;
+        expect([v1.status, v1.reason]).toEqual(["pass", undefined]);
         expect(await page.eval(`(() => { const b = ${card}[0]; return [b.dataset.state, b.querySelector(".dsg-status").textContent, b.querySelector(".dsg-name").textContent, b.querySelector(".dsg-open").textContent]; })()`))
           .toEqual(["pass", want, "plans", await tr(page, "design.card.open")]);
         // (Stage 10.5h) the frame the tab measured in is gone
@@ -50,7 +53,7 @@ export default [
         await submit(page, `STUB_TOOL:design ${JSON.stringify({ action: "save", name: "plans", html: BAD })}`);
         await page.until(`${card}.length === 2 && ${card}[1].dataset.state === "fail"`, "the second card, failed", 60000);
         const r = await page.eval(`fetch("/api/sessions/${sid}/design/h-plans/v/2/check").then((r) => r.json())`) as any;
-        expect([r.status, r.viewports.map((v: any) => v.size)]).toEqual(["fail", ["390x844", "1280x800"]]);
+        expect([r.status, r.reason, r.viewports.map((v: any) => v.size)]).toEqual(["fail", undefined, ["390x844", "1280x800"]]);
         expect(r.viewports[0].overflow).toEqual([expect.stringMatching(/^div\[data-pid="wide"\] \(right edge 9\d\d px\)$/)]);
         expect(r.viewports[1].overflow).toEqual([]);
         expect(r.viewports[0].errors).toEqual([expect.stringContaining("uncaught: Error: boom")]);
@@ -78,7 +81,7 @@ export default [
         await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "themed", html: THEMED, viewports: ["phone"] })}`);
         await page.until(`${card}.length === 1 && ["pass", "fail"].includes(${card}[0].dataset.state)`, "the design card, checked", 60000);
         const r = await page.eval(`fetch("/api/sessions/${sid}/design/h-themed/v/1/check").then((r) => r.json())`) as any;
-        expect([r.status, r.viewports.map((v: any) => v.size)]).toEqual(["pass", ["390x844"]]); // (a note, not a failure)
+        expect([r.status, r.reason, r.viewports.map((v: any) => v.size)]).toEqual(["pass", undefined, ["390x844"]]); // (a note, not a failure)
         const sys = r.viewports[0].system;
         // the border's color and the system gradient's stops are the system's (rgb(0, 0, 255), rgb(0, 255, 0), rgb(255, 0, 255))
         expect([sys.offColors, sys.first, sys.colors >= 4]).toEqual([1, ['rgb(255, 0, 0) (1×, e.g. div[data-pid="h"] background-image)'], true]);
@@ -106,7 +109,7 @@ export default [
         await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "busy", html: BAD.replace(/<img[^>]*>|<script>.*?<\/script>/g, ""), viewports: ["phone"] })}`);
         await page.until(`${card}.length === 1 && ["pass", "fail", "skipped"].includes(${card}[0].dataset.state)`, "the design card, checked", 60000);
         const r = await page.eval(`fetch("/api/sessions/${sid}/design/h-busy/v/1/check").then((r) => r.json())`) as any;
-        expect([r.status, r.viewports[0]?.overflow]).toEqual(["fail", [expect.stringMatching(/^div\[data-pid="wide"\] \(right edge 9\d\d px\)$/)]]);
+        expect([r.status, r.reason, r.viewports[0]?.overflow]).toEqual(["fail", undefined, [expect.stringMatching(/^div\[data-pid="wide"\] \(right edge 9\d\d px\)$/)]]);
         expect(page.errors).toEqual([]);
       } finally {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: false })).toBe(200);
@@ -127,7 +130,7 @@ export default [
         await submit(page, `/skill:design STUB_TOOL:design ${JSON.stringify({ action: "save", name: "look", html: LOOK, viewports: ["phone"] })}`);
         await page.until(`${card}.length === 1 && ["pass", "fail", "skipped"].includes(${card}[0].dataset.state)`, "the design card, checked", 60000);
         const r = await page.eval(`fetch("/api/sessions/${sid}/design/h-look/v/1/check").then((r) => r.json())`) as any;
-        expect([r.status, r.viewports[0]?.errors]).toEqual(["fail", ["console.error: probe scripts: 0, in the markup: false"]]);
+        expect([r.status, r.reason, r.viewports[0]?.errors]).toEqual(["fail", undefined, ["console.error: probe scripts: 0, in the markup: false"]]);
         expect(page.errors).toEqual([]);
       } finally {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: false })).toBe(200);

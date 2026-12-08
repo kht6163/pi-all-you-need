@@ -9,7 +9,7 @@
 // modal on top (a modal under another one is the backdrop's: not counted), its scrim lighter than --scrim; reduced
 // transparency makes it opaque with the full scrim. Old code: the modals opaque.
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, osMedia, type E2EStep } from "../helpers/e2e.ts";
 
 /**
  * The mockup's checks (scripts/ui-shots.ts CHECKS): the glass in view, their backdrop-root ancestors, the filled buttons.
@@ -97,13 +97,13 @@ export default [
       }
       try {
         for (const [name, value] of [["prefers-reduced-transparency", "reduce"], ["prefers-contrast", "more"], ["forced-colors", "active"]]) {
-          await page.send("Emulation.setEmulatedMedia", { features: [{ name, value }] });
+          await osMedia(page, [{ name, value }]);
           await page.until(`matchMedia("(${name}: ${value})").matches && ${FORM_BF} === "none"`, `${name}: ${value}: opaque`);
-          await page.send("Emulation.setEmulatedMedia", { features: [] });
+          await osMedia(page);
           await page.until(`${FORM_BF} !== "none"`, `${name} gone: glass again`);
         }
       } finally {
-        await page.send("Emulation.setEmulatedMedia", { features: [] });
+        await osMedia(page);
       }
       expect(page.errors).toEqual([]);
     },
@@ -144,10 +144,10 @@ export default [
       expect([c.glass, c.roots, c.filled.length]).toEqual([["#form", "#sidebar", "cf-panel", "topbar"], [], 0]);
       expect(await page.eval<number>(ALPHA("#confirm .cf-backdrop"))).toBeLessThan(scrim);
       try {
-        await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-transparency", value: "reduce" }] });
+        await osMedia(page, [{ name: "prefers-reduced-transparency", value: "reduce" }]);
         await page.until(`${BF("#confirm .cf-panel")} === "none" && ${ALPHA("#confirm .cf-backdrop")} === ${scrim}`, "reduced: the confirmation opaque, the full scrim");
       } finally {
-        await page.send("Emulation.setEmulatedMedia", { features: [] });
+        await osMedia(page);
       }
       await page.until(`${BF("#confirm .cf-panel")} !== "none"`, "glass again");
       await page.key("Escape", "Escape", 27);

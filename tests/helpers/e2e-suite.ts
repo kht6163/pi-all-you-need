@@ -4,11 +4,13 @@
 // tests/e2e.test.ts keeps the app's shared flows and the fragment registries. Loading this file has no side effects:
 // e2eModuleFile registers the tests when a module file calls it.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { controlPathMax } from "../../src/platform/sun-path.ts";
 import { findChrome, launchBrowser, type Browser } from "./browser.ts";
-import { E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, loadE2ESteps, recoverAfterFailure, runStep, takeErrors, type E2ECtx, type E2EModule } from "./e2e.ts";
-import { cleanEnv, ROOT, tmpHome } from "./env.ts";
+import { E2E_RECOVER_MS, E2E_SLOW, E2E_STEP_MS, e2eServerEnv, loadE2ESteps, osMedia, recoverAfterFailure, runStep, takeErrors, type E2ECtx, type E2EModule } from "./e2e.ts";
+import { cleanEnv, removedAtEnd, ROOT, tmpHome } from "./env.ts";
 import { startServer, TEST_PROJECT, TEST_WEB_CACHE, type Srv } from "./server.ts";
 
 /**
@@ -97,6 +99,18 @@ export const E2E_FEATURE = join(ROOT, "tests", "fixtures", "web-feature");
 export const E2E_FEATURE_ENV = { PIAYN_WEB_EXTRA: E2E_FEATURE, PIAYN_WEB_CACHE: `${TEST_WEB_CACHE.PIAYN_WEB_CACHE}-e2e` } as const;
 
 /**
+ * (Stage 10.6n) The temp folder short enough for the servers' SSH control sockets: the fragment server's home is
+ * <tmp>/piayn-e2e-<n>-XXXXXX/frag-home and a host's socket <home>/data/run/ssh/<host id>.sock, which the app keeps
+ * under controlPathMax (86 bytes on macOS, 90 on Linux; longer: the host latches socket_path_long, the ssh and
+ * mcp-remote modules' first steps). macOS's own TMPDIR (/private/var/folders/xx/.../T/) is too long for it: this file's
+ * TMPDIR is then a fresh folder under /tmp, as `bun run test` gives every file (scripts/test-run.ts), removed at the end.
+ */
+function shortTmp(n: number): void {
+  const sock = join(realpathSync(tmpdir()), `piayn-e2e-${n}-XXXXXX`, "frag-home", "data/run/ssh", "h0123456789.sock");
+  if (Buffer.byteLength(sock) > controlPathMax()) process.env.TMPDIR = removedAtEnd(realpathSync(mkdtempSync("/tmp/p")));
+}
+
+/**
  * Module file `n` (tests/e2e-<n>.test.ts calls this, and nothing else): one headless Chrome (Korean) and two stub
  * servers, the fragment server (E2E_FEATURE_ENV: the test feature built in, the seeded TEST_PROJECT, every module's serverEnv, as in one file
  * before) and a main server with the seeded TEST_PROJECT (no fragments; a session made there is ctx.sid); then the steps
@@ -105,6 +119,7 @@ export const E2E_FEATURE_ENV = { PIAYN_WEB_EXTRA: E2E_FEATURE, PIAYN_WEB_CACHE: 
  */
 export function e2eModuleFile(n: number): void {
   cleanEnv();
+  shortTmp(n);
   const chrome = findChrome();
   if (!chrome) {
     console.warn(`tests/e2e-${n}.test.ts: skipped, no Chrome or Chromium found (set CHROME_BIN=/path/to/chrome to run it)`);
@@ -120,10 +135,12 @@ export function e2eModuleFile(n: number): void {
     let srv: Srv | undefined, fragSrv: Srv | undefined, browser: Browser | undefined;
     // registered before tmpHome's own afterAll (hooks run in registration order): Chrome and the servers stop first,
     // then their folders go
+    // (Stage 10.6n) its own timeout: Chrome's close may take 2 s for Browser.close and 1.5 s more for SIGTERM (macOS's
+    // runner, under load: bun's default 5 s for a hook ran out, "(unnamed)" failed and the processes were killed)
     afterAll(async () => {
       await browser?.close();
       await Promise.all([srv?.stop(), fragSrv?.stop()]);
-    });
+    }, 20_000);
     const tmp = tmpHome(`piayn-e2e-${n}-`);
     beforeAll(async () => {
       // all settle before a failure is thrown, so afterAll stops whichever did start
@@ -139,6 +156,8 @@ export function e2eModuleFile(n: number): void {
         launchBrowser(chrome, ["--lang=ko", "--accept-lang=ko"]).then((x) => (browser = x)),
       ]);
       for (const r of [s, f, b]) if (r.status === "rejected") throw r.reason;
+      // (Stage 10.6n) the OS's media settings fixed (OS_MEDIA: a Mac's Reduce motion / transparency are not the app's to test here)
+      await osMedia(browser!.page);
       const r = await fetch(`${srv!.base}/api/sessions`, { method: "POST", headers: { origin: srv!.base, "content-type": "application/json" }, body: JSON.stringify({ projectId: TEST_PROJECT }) });
       if (!r.ok) throw new Error(`the main server's first session: POST /api/sessions -> ${r.status}`);
       const sid = String(((await r.json()) as { id: string | number }).id);
@@ -151,7 +170,7 @@ export function e2eModuleFile(n: number): void {
     // the 17 steps after it that asked the stub model waited behind its gate), so a failure stays in its module
     let dirty: string | undefined;
     for (const m of mine) m.steps.forEach((s, i) => {
-      const name = `${m.file.replace(/\.ts$/, "")}: ${s.name}`, ms = s.timeout ?? E2E_STEP_MS;
+      const name = `${m.file.replace(/\.ts$/, "")}: ${s.name}`, ms = (s.timeout ?? E2E_STEP_MS) * E2E_SLOW;
       test(name, async () => {
         if (i === 0 && dirty !== undefined) {
           const after = dirty; dirty = undefined;

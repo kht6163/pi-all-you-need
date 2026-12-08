@@ -7,7 +7,7 @@
 // estimated height until drawn), and all of the above holds; in view, every part of every kind of row is where it is with
 // every item drawn (no containment: #log.log-drawn).
 import { expect } from "bun:test";
-import { freshSession, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, osMedia, type E2EStep } from "../helpers/e2e.ts";
 
 /** 400 items: 200 questions and answers of different lengths (answer 20 holds "lvneedle"). */
 const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
@@ -117,7 +117,7 @@ export default [
         const f = () => { same = l.scrollTop === last ? same + 1 : 0; last = l.scrollTop; if (same >= 10 && !l.classList.contains("log-drawn")) r(true); else requestAnimationFrame(f); }; requestAnimationFrame(f); })`;
       try {
         for (const reduce of [false, true]) {
-          await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }] });
+          await osMedia(page, [{ name: "prefers-reduced-motion", value: reduce ? "reduce" : "no-preference" }]);
           await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = l.scrollHeight; l.dispatchEvent(new Event("scroll")); })()`);
           await page.eval(FRAMES);
           await page.eval(go);
@@ -127,7 +127,7 @@ export default [
           await page.eval(`__piayn.closeFind(false)`);
         }
       } finally {
-        await page.send("Emulation.setEmulatedMedia", { features: [] });
+        await osMedia(page);
       }
       expect(page.errors).toEqual([]);
     },

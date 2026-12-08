@@ -137,6 +137,13 @@ Checked by `tests/helpers.test.ts` ("browser e2e step modules") unless marked *(
     (`manifestFetched`), reloads (or goes to `url`) and returns once the new document has committed; `freshSession`
     waits for it too. A module never sends `Page.reload` or `Page.navigate` itself; a change of the hash alone is
     `location.hash = ...` in the page (it loads nothing).
+15. **The OS's media settings go through `osMedia(page, features?)`** (Stage 10.6n). Headless Chrome takes reduced
+    motion, reduced transparency, contrast and forced colors from the OS (GitHub's mac runner has Reduce motion and
+    Reduce transparency on: the glass was opaque, the rings stood still). The suite fixes them at `OS_MEDIA`
+    (no preference); a step that needs another value calls `osMedia(page, [{ name, value }])` and `osMedia(page)` in its
+    `finally` (back to `OS_MEDIA`, not the OS's: `Emulation.setEmulatedMedia`'s `features: []` is never sent). A chord
+    with the app's modifier uses `MOD` (⌘ on a Mac, Ctrl elsewhere; `OTHER_MOD` the other), and a key's
+    `nativeVirtualKeyCode` (a Windows code) is not sent on macOS (`tests/helpers/browser.ts` drops it there).
 
 Run: `bun test --parallel tests/e2e` (the main file and the module files side by side, about 30 s;
 `CHROME_BIN=/path/to/chrome` when Chrome is not on PATH), `bun test tests/e2e -t '<module>:'` for one module (only the

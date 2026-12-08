@@ -152,6 +152,40 @@ export async function leave(page: Page, url?: string): Promise<void> {
   await page.until(`!window.__e2eLeaving`, `the page left for ${url ?? "its reload"}`);
 }
 
+/**
+ * (Stage 10.6n) The OS's media settings every step sees unless it asks for others: no reduced motion or transparency, no
+ * more contrast, no forced colors. Headless Chrome takes them from the OS (macOS's accessibility settings: GitHub's mac
+ * runner has Reduce motion and Reduce transparency on, so the app's glass was opaque and its rings stood still there),
+ * so the e2e fixes them: the suite sets these once per page (e2e-suite), and a module that needs another value goes
+ * through osMedia (README rule 15) — never Emulation.setEmulatedMedia's `features: []`, which is the OS's again.
+ */
+export const OS_MEDIA: readonly { name: string; value: string }[] = [
+  { name: "prefers-reduced-motion", value: "no-preference" },
+  { name: "prefers-reduced-transparency", value: "no-preference" },
+  { name: "prefers-contrast", value: "no-preference" },
+  { name: "forced-colors", value: "none" },
+];
+/** The page's OS media settings: OS_MEDIA with `features` in place of those of the same name (none: OS_MEDIA as it is). */
+export async function osMedia(page: Page, features: { name: string; value: string }[] = []): Promise<void> {
+  const named = new Set(features.map((f) => f.name));
+  await page.send("Emulation.setEmulatedMedia", { features: [...OS_MEDIA.filter((f) => !named.has(f.name)), ...features] });
+}
+
+/**
+ * (Stage 10.6n) The platform's modifier for the app's chords, as CDP modifiers (Alt 1, Ctrl 2, Meta 4, Shift 8): ⌘ on a
+ * Mac, Ctrl elsewhere (the app: web/lib/send-other.ts sendKey, core-ui.ts shortcutAction); OTHER_MOD the one that is
+ * not. The browser runs on this machine, so the test's platform is the page's.
+ */
+export const MAC = process.platform === "darwin";
+export const MOD = MAC ? 4 : 2, OTHER_MOD = MAC ? 2 : 4;
+/**
+ * (Stage 10.6n) How much longer a step's waits (a module page's until) and its deadline (e2e-suite) are: 2.5 on macOS
+ * (GitHub's mac runner: 3 cores, load average 45-120 with the three files' Chromes and servers, the page drawing 4-10
+ * frames in 300 ms; waits of 8 and 15 s ran out on a wait the page did finish), 1 elsewhere; PIAYN_E2E_SLOW sets it.
+ * Only the time: what a step waits for is the same.
+ */
+export const E2E_SLOW = Number(process.env.PIAYN_E2E_SLOW) > 0 ? Number(process.env.PIAYN_E2E_SLOW) : MAC ? 2.5 : 1;
+
 /** What viewport() sets: Emulation.setDeviceMetricsOverride's size (CSS px), scale and whether it is a phone. */
 export type ViewportSize = { width: number; height: number; deviceScaleFactor: number; mobile: boolean };
 /** The page's resize log (installed once per document by viewport(), emptied at each call): "<w>x<h>" per resize event. */
@@ -178,7 +212,7 @@ export async function viewport(page: Page, size: ViewportSize | null, o: { until
   const now = size ? `${size.width}x${size.height}` : await page.eval<string>(`innerWidth + "x" + innerHeight`);
   const label = `the viewport at ${size ? now : `the window's own size (${now})`}`;
   if (now !== before) await page.until(`window.__e2eViewport.log.includes(${JSON.stringify(now)}) && innerWidth + "x" + innerHeight === ${JSON.stringify(now)}`, `${label}: its resize event`, ms);
-  await within(page.eval(TWO_FRAMES), ms).catch((e: any) => { throw new Error(`${label}: two frames after it did not come: ${e?.message ?? e}`); });
+  await within(page.eval(TWO_FRAMES), ms * E2E_SLOW).catch((e: any) => { throw new Error(`${label}: two frames after it did not come: ${e?.message ?? e}`); });
   if (o.until) await page.until(o.until, `${label}: ${o.what ?? o.until}`, ms);
 }
 
@@ -235,7 +269,7 @@ export function guardPage(page: Page): { page: Page; end: () => void } {
     key: async (key, code, keyCode, text) => { check(); return page.key(key, code, keyCode, text); },
     // (page.until's loop, through the guarded eval: a late wait stops too)
     async until(expr, what, ms = 8000) {
-      const end = Date.now() + ms;
+      const end = Date.now() + ms * E2E_SLOW;
       for (;;) {
         if (await guarded.eval(`!!(${expr})`)) return;
         if (Date.now() > end) throw new Error(`timed out waiting for ${what} (${expr})`);
@@ -316,7 +350,7 @@ export async function recoverAfterFailure(ctx: E2ECtx): Promise<string> {
  */
 async function undoEmulation(page: Page): Promise<string> {
   const failed: string[] = [];
-  for (const [method, params] of [["Emulation.clearDeviceMetricsOverride", {}], ["Emulation.setTouchEmulationEnabled", { enabled: false }]] as const) {
+  for (const [method, params] of [["Emulation.clearDeviceMetricsOverride", {}], ["Emulation.setTouchEmulationEnabled", { enabled: false }], ["Emulation.setEmulatedMedia", { features: OS_MEDIA }]] as const) {
     try { await within(page.send(method, params), 3000); } catch (x: any) { failed.push(`${method} failed: ${String(x?.message ?? x).slice(0, 120)}`); }
   }
   return failed.join("; ");
@@ -343,7 +377,7 @@ async function recovery(ctx: E2ECtx): Promise<string> {
   };
   const page = async () => {
     const p = ctx.page, done: string[] = [];
-    for (const [method, params] of [["Emulation.clearDeviceMetricsOverride", {}], ["Emulation.setTouchEmulationEnabled", { enabled: false }], ["Fetch.disable", {}], ["Page.navigate", { url: "about:blank" }]] as const) {
+    for (const [method, params] of [["Emulation.clearDeviceMetricsOverride", {}], ["Emulation.setTouchEmulationEnabled", { enabled: false }], ["Emulation.setEmulatedMedia", { features: OS_MEDIA }], ["Fetch.disable", {}], ["Page.navigate", { url: "about:blank" }]] as const) {
       try { await within(p.send(method, params), 3000); } catch (x: any) { done.push(`${method} failed: ${String(x?.message ?? x).slice(0, 120)}`); }
     }
     return `page: ${done.join("; ") || "reset, at about:blank"}`;
@@ -379,8 +413,10 @@ export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => P
   } catch (e) {
     g.end();
     const ran = Date.now() - started;
-    const [page, srv, frag, srvAct, fragAct] = await Promise.all([
+    const [page, frames, srv, frag, srvAct, fragAct] = await Promise.all([
       said(() => ctx.page.eval(`[location.href, document.readyState, (history.state && history.state.piaynLayers) || 0]`)),
+      // (Stage 10.6n) whether the page still draws: animation frames in 300 ms, its visibility and focus, its size
+      said(() => ctx.page.eval(`new Promise((r) => { let n = 0; const t0 = performance.now(); const f = () => { n++; if (performance.now() - t0 < 300) requestAnimationFrame(f); else r([n, document.visibilityState, document.hasFocus(), innerWidth + "x" + innerHeight]); }; requestAnimationFrame(f); })`), 2000),
       said(async () => (await fetch(`${ctx.srv.base}/api/me`)).status),
       said(async () => (await fetch(`${ctx.fragSrv.base}/api/me`)).status),
       said(() => serverActivity(ctx.srv), 3000),
@@ -389,7 +425,7 @@ export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => P
     console.error([
       `[e2e] step failed: ${name}`,
       `[e2e]   started ${new Date(started).toISOString()}, failed after ${ran} ms (its timeout ${timeout} ms); load average ${loadavg().map((x) => x.toFixed(1)).join(" ")}`,
-      `[e2e]   page: ${page}`,
+      `[e2e]   page: ${page}; frames in 300 ms, visibility, focus, size: ${frames}`,
       `[e2e]   page events: ${ctx.page.events.length ? JSON.stringify(ctx.page.events.slice(-5)) : "none (no crash, detach or dialog)"}`,
       `[e2e]   errors in this step (${ctx.page.errors.length}): ${JSON.stringify(ctx.page.errors.slice(-5)).slice(0, 1500)}; reported by earlier steps: ${reportedErrors(ctx.page).length}`,
       `[e2e]   /api/me main ${srv}, fragment ${frag}`,

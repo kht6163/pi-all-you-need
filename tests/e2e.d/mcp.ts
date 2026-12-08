@@ -192,7 +192,10 @@ export default [
           // (waited for, Stage 3.9r: since Stage 3.9p's LSP tab the chosen tab may come into view a frame after the click)
           await page.eval(`document.getElementById("st-tab-mcp").click()`);
           await page.until(`(${tabBar("mcp")}).every(Boolean)`, `${w} px: mcp in view`).catch(() => {});
-          expect([w, "mcp", await page.eval(tabBar("mcp"))]).toEqual([w, "mcp", [true, true, true, true, true]]);
+          // (Stage 10.6n) where the tab and the bar are when it is not in view (once on macOS's runner)
+          const where = `(() => { const t = document.getElementById("st-tabs"), r = document.getElementById("st-tab-mcp").getBoundingClientRect(), tr = t.getBoundingClientRect(); return [r.left, r.right, tr.left, tr.right, t.scrollLeft, t.scrollWidth, t.clientWidth, document.activeElement && document.activeElement.id].map((x) => typeof x === "number" ? Math.round(x * 10) / 10 : x).join(" "); })()`;
+          const mcpNow = await page.eval<boolean[]>(tabBar("mcp"));
+          expect([w, "mcp", mcpNow, mcpNow.every(Boolean) ? "" : await page.eval<string>(where)]).toEqual([w, "mcp", [true, true, true, true, true], ""]);
           await page.eval(`document.getElementById("st-tab-general").click()`); // the last tab: it grows past the bar's edge, then comes into view
           await page.until(`(${tabBar("general")}).every(Boolean)`, `${w} px: general in view`).catch(() => {});
           expect([w, "general", await page.eval(tabBar("general"))]).toEqual([w, "general", [true, true, true, true, true]]);
