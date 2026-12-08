@@ -4038,6 +4038,30 @@
     "ssh.fix.jumpHops": "ProxyJump의 경유 호스트가 {hops}개예요. piayn은 {max}개까지만 다시 만들 수 있어요. ~/.ssh/config에서 줄여 주세요.",
     "ssh.fix.jumpForm": "piayn은 ProxyJump의 경유 호스트를 [user@]host[:port] 꼴로만 다시 만들어요. 다르게 쓴 경유 호스트(ssh:// 주소, IPv6 주소, 다른 문자가 든 사용자 이름)는 HostName(있으면 User와 Port도)을 가진 Host 별칭을 만들고 ProxyJump에 그 별칭을 쓰세요.",
     "ssh.fix.sftp_unavailable": "호스트의 sshd에서 SFTP 서브시스템을 켜 주세요.",
+    // (Stage 10.6s, D527) a macOS host's login keychain: its question's dialog, a card's line and buttons, the edit form's
+    // switch, the chip's title (web/features/ssh/{AskDialog.tsx,keychain.ts,SshPane.tsx,Chip.tsx}; lazy keys)
+    "ssh.kc.title": "Mac 키체인 잠금 풀기 — {name}",
+    "ssh.kc.lede": "이 호스트(macOS)의 로그인 키체인이 이 SSH 연결에서 잠겨 있어요. Mac 로그인 비밀번호를 넣으면 이 연결에서 잠금을 풀어요 — 그러면 gh·git 자격 증명처럼 키체인을 쓰는 명령이 돌아요.",
+    "ssh.kc.warn": "잠금을 풀면 이 연결에서 도는 명령(에이전트 포함)이 로그인 키체인 항목을 읽을 수 있어요. 비밀번호는 저장하지 않아요.",
+    "ssh.kc.password": "Mac 로그인 비밀번호",
+    "ssh.kc.later": "나중에", // SHORT
+    "ssh.kc.unlockOk": "잠금 풀기", // SHORT
+    "ssh.kc.unlock": "키체인 잠금 풀기",
+    "ssh.kc.check": "다시 확인", // SHORT
+    "ssh.kc.wrong": "비밀번호가 맞지 않아요. Mac 비밀번호를 다른 곳에서 바꿨다면 키체인 비밀번호가 옛 비밀번호일 수 있어요.",
+    "ssh.kc.left": "(남은 시도 {count}번)",
+    "ssh.kc.hint": "이 연결이 끝나면(쉰 지 {min}분) 다시 물어요. 덜 묻게 하려면 이 호스트의 [편집]에서 '{field}'을 늘리세요.",
+    "ssh.kc.expired": "키체인 질문의 시간이 지났어요. 호스트 카드의 [키체인 잠금 풀기]로 다시 열 수 있어요.",
+    "ssh.kc.done": "{name}의 키체인 잠금을 풀었어요(이 연결 동안).",
+    "ssh.kc.locked": "키체인: 잠김 — gh·git 자격 증명처럼 키체인을 쓰는 명령이 실패할 수 있어요",
+    "ssh.kc.lockedShort": "키체인 잠김",
+    "ssh.kc.unlocked": "키체인: 풀림 (이 연결 동안)",
+    "ssh.kc.unlockedRelock": "키체인: 풀림 (이 연결 동안, {when} 다시 잠김)",
+    "ssh.kc.relockIdle": "{min}분 쉬면",
+    "ssh.kc.relockSleep": "잠자기 때",
+    "ssh.kc.unknown": "키체인: 확인 못 함",
+    "ssh.kc.ask": "연결할 때 키체인 잠금 풀기 묻기",
+    "ssh.kc.askHint": "로그인 키체인이 잠겨 있으면 이 연결을 처음 쓸 때 Mac 비밀번호를 한 번 물어요. 끄면 카드의 [키체인 잠금 풀기]로만 풀어요.",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

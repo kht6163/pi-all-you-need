@@ -4018,6 +4018,28 @@
     "ssh.fix.jumpHops": "Its ProxyJump lists {hops} hops; piayn rebuilds a chain of at most {max}. Shorten it in ~/.ssh/config.",
     "ssh.fix.jumpForm": "piayn rebuilds each ProxyJump hop as [user@]host[:port]: for a hop written another way (an ssh:// address, an IPv6 address, a user name with other characters), add a Host alias with its HostName (and its User and Port when it has them) and name that alias in ProxyJump.",
     "ssh.fix.sftp_unavailable": "Turn on the SFTP subsystem in the host's sshd.",
+    "ssh.kc.title": "Unlock the Mac keychain — {name}",
+    "ssh.kc.lede": "This host's (macOS) login keychain is locked on this SSH connection. Enter the Mac's login password to unlock it on this connection — then commands that use the keychain, like gh and git credentials, work.",
+    "ssh.kc.warn": "Once unlocked, commands running on this connection (the agent's included) can read the login keychain's items. The password is not saved.",
+    "ssh.kc.password": "Mac login password",
+    "ssh.kc.later": "Later", // SHORT
+    "ssh.kc.unlockOk": "Unlock", // SHORT
+    "ssh.kc.unlock": "Unlock keychain",
+    "ssh.kc.check": "Check again", // SHORT
+    "ssh.kc.wrong": "The password is not correct. If the Mac's password was changed elsewhere, the keychain may still use the old one.",
+    "ssh.kc.left": "({count, plural, one {# try} other {# tries}} left)",
+    "ssh.kc.hint": "Asked again when this connection ends (after {min} idle minutes). To be asked less, raise '{field}' in this host's [Edit].",
+    "ssh.kc.expired": "The keychain question timed out. The host card's [Unlock keychain] opens it again.",
+    "ssh.kc.done": "Unlocked {name}'s keychain (for this connection).",
+    "ssh.kc.locked": "Keychain: locked — commands that use the keychain, like gh and git credentials, may fail",
+    "ssh.kc.lockedShort": "keychain locked",
+    "ssh.kc.unlocked": "Keychain: unlocked (for this connection)",
+    "ssh.kc.unlockedRelock": "Keychain: unlocked (for this connection; locks again {when})",
+    "ssh.kc.relockIdle": "after {min} idle minutes",
+    "ssh.kc.relockSleep": "on sleep",
+    "ssh.kc.unknown": "Keychain: could not check",
+    "ssh.kc.ask": "Ask to unlock the keychain when connecting",
+    "ssh.kc.askHint": "When the login keychain is locked, the Mac's password is asked once, the first time this connection is used. Off: only the card's [Unlock keychain] unlocks it.",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

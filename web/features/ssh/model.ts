@@ -20,12 +20,15 @@ import { sshAuthOf, sshJumpFix, sshProjectHost, sshTimeLeft } from "../../lib/ss
 export type Host = {
   id: string; name: string; dest: string; user?: string | null; port?: number | null; state: string; reason?: string;
   params?: Record<string, unknown>; platform?: { os: string; [k: string]: unknown }; runtime?: string; projects: number;
-  summary?: unknown; login?: string; [k: string]: unknown;
+  summary?: unknown; login?: string;
+  /** (Stage 10.6s, D527) a macOS host's login keychain on its connection (./keychain.ts); asked for at the first use or not */
+  keychain?: "locked" | "unlocked" | "unknown" | null; keychainTimeout?: number | null; keychainSleep?: boolean; keychainAsk?: boolean;
+  [k: string]: unknown;
 };
 export type View = { enabled: boolean; auth: string; hosts: Host[]; publicKey?: { type: string; sha256: string } | null; [k: string]: unknown };
-export type Prompt = { id: string; hostId: string; prompt: string; echo: boolean; expires: number; done?: boolean };
+export type Prompt = { id: string; hostId: string; prompt: string; echo: boolean; expires: number; done?: boolean; kind?: "keychain" };
 export type AddDraft = { dest: string; name: string; runtime: string; channels: string; idle: string; shell: string; adv: boolean; err: FieldErr | null };
-export type EditDraft = { id: string; name: string; runtime: string; channels: string; idle: string; shell: string; err: FieldErr | null; [k: string]: unknown };
+export type EditDraft = { id: string; name: string; runtime: string; channels: string; idle: string; shell: string; err: FieldErr | null; kcAsk?: boolean; [k: string]: unknown };
 export type FieldErr = { error: string; params?: unknown; field: string };
 
 /** What the tab and the outside parts draw (module state: a change bump()s the store). */
@@ -39,7 +42,7 @@ export const S = {
   hostBusy: new Set<string>(), autoKey: new Set<string>(),
   prompts: new Map<string, Prompt>(), parked: new Set<string>(),
   /** The open login question and where the focus was (null: closed). */
-  ask: null as null | { q: Prompt; opener: Element | null; prevInert: boolean; sending: boolean; err: string },
+  ask: null as null | { q: Prompt; opener: Element | null; prevInert: boolean; sending: boolean; err: string; left?: number },
   /** Selectors the tab tries after its next render. */
   focus: null as string[] | null,
 };

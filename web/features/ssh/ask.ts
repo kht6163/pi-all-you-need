@@ -4,7 +4,14 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { sshAnswerFits } from "../../lib/ssh-first.ts";
-import { bump, closeAsk, failed, S, setMsg } from "./model.ts";
+import { bump, closeAsk, failed, hostById, S, setMsg } from "./model.ts";
+
+/**
+ * (Stage 10.6s, D527) The keychain question's refusals that end it (too many wrong passwords, its connection gone,
+ * not locked any more, not connected, the switch off): closed with the reason. The others (a wrong password, one with a
+ * line break, the unlock failed, an answer already on its way) keep it open with the error line.
+ */
+const KC_ENDS = ["keychain_rate", "keychain_stale", "keychain_not_locked", "keychain_not_connected", "keychain_unsupported", "ssh_off"];
 
 /** Send: the typed answer is taken out of the field at once (never kept, never in the URL); one POST, once. */
 export async function askSend(field: HTMLInputElement | null): Promise<void> {
@@ -13,19 +20,24 @@ export async function askSend(field: HTMLInputElement | null): Promise<void> {
   const answer = field.value;
   field.value = "";
   if (!sshAnswerFits(answer)) { s.err = t("ssh.ask.tooLong"); bump(); return; }
+  const kc = s.q.kind === "keychain";
   s.sending = true;
   bump();
   try {
     await api(`/api/ssh/auth/${encodeURIComponent(s.q.id)}`, { method: "POST", body: JSON.stringify({ answer }) });
     S.prompts.delete(s.q.id);
     if (S.ask === s) closeAsk(true, true);
+    // (the keychain's: the server answered once it was unlocked and checked; the card's line follows the `ssh` event)
+    if (kc) { const h = hostById(s.q.hostId); setMsg(() => t("ssh.kc.done", { name: h ? h.name : s.q.hostId }), "ok"); }
   } catch (err) {
     if (S.ask !== s) return;
     if (loggedOut(err)) return;
     const e = err as ApiError;
-    if (e.code === "no_such_prompt") { S.prompts.delete(s.q.id); closeAsk(true, true); setMsg(failed(e), "warn"); return; }
+    if (e.code === "no_such_prompt" || (kc && KC_ENDS.includes(e.code || ""))) { S.prompts.delete(s.q.id); closeAsk(true, true); setMsg(failed(e), "warn"); return; }
     s.sending = false;
-    s.err = failed(e)();
+    const left = e.params && typeof e.params === "object" ? (e.params as { left?: unknown }).left : undefined;
+    s.left = typeof left === "number" && left > 0 ? left : undefined;
+    s.err = kc && e.code === "keychain_wrong_password" ? t("ssh.kc.wrong") : failed(e)();
     bump();
     field.focus();
   }

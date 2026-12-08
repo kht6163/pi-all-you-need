@@ -16,12 +16,15 @@ export function Chip({ el }: { el: HTMLButtonElement }) {
   const h = host ? hostById(host.id) : null;
   const st = h ? sshStateLine(h, S.data!.enabled, waiting(h.id).length > 0) : null;
   const name = h ? h.name : host ? host.name : "";
+  // (Stage 10.6s, D527) a connected macOS host whose login keychain is locked (./keychain.ts keychainLine's "locked", not
+  // imported: its own chunk otherwise): tone warn, the title says so (not a new state)
+  const locked = !!h && !!st && st.state === "ready" && !!h.platform && h.platform.os === "darwin" && h.keychain === "locked";
   useEffect(() => { if (host && !S.data) void ensure(); });
   useLayoutEffect(() => {
     el.hidden = !host;
     if (!host) return;
-    el.dataset.tone = st ? st.tone : "muted";
-    el.title = st ? t("ssh.chip.title", { name, state: st.text }) : t("ssh.chip.titlePlain", { name });
+    el.dataset.tone = locked ? "warn" : st ? st.tone : "muted";
+    el.title = st ? t("ssh.chip.title", { name, state: locked ? `${st.text} · ${t("ssh.kc.lockedShort")}` : st.text }) : t("ssh.chip.titlePlain", { name });
     el.setAttribute("aria-label", el.title);
     el.onclick = () => { const x = currentHost(); if (x) openSshHost(x.id); };
   });

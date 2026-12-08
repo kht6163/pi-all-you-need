@@ -98,7 +98,8 @@ export function sshAuthOf(data: any) {
   if (!isObj(ev) || typeof ev.id !== "string" || !PROMPT_ID.test(ev.id)) return null;
   if (ev.done === true) return { id: ev.id, done: true };
   if (typeof ev.hostId !== "string" || !SSH_HOST_ID.test(ev.hostId)) return null;
-  return { id: ev.id, hostId: ev.hostId, prompt: sshVisible(clip(str(ev.prompt), SSH_FORM_LIMITS.promptChars)), echo: ev.echo === true, expires: num(ev.expires) };
+  // (Stage 10.6s, D527) kind "keychain": the Mac's login keychain (its dialog's words are its own; the prompt is not shown)
+  return { id: ev.id, hostId: ev.hostId, prompt: sshVisible(clip(str(ev.prompt), SSH_FORM_LIMITS.promptChars)), echo: ev.echo === true, expires: num(ev.expires), ...(ev.kind === "keychain" && { kind: "keychain" }) };
 }
 /** Seconds left of a question at `now` (0 when it expired). */
 export const sshTimeLeft = (q: any, now: any) => Math.max(0, Math.ceil((num(q && q.expires) - now) / 1000));

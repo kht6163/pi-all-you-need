@@ -40,8 +40,11 @@ for (const d of readdirSync(tmpdir())) {
 const FAKE_ROOT = removedAtEnd(realpathSync(mkdtempSync(join(tmpdir(), `piayn-e2e-ssh-${process.pid}-`))));
 const HOSTNAME = "192.0.2.97";
 const ALIAS = "e2ebox";
-const fake = fakeSsh(FAKE_ROOT, {
+/** (Stage 10.6s) Also ssh-keychain.ts's (its macOS host, KC_HOSTNAME: `uname -s` says Darwin there only). */
+export const KC_HOSTNAME = "192.0.2.98";
+export const fake = fakeSsh(FAKE_ROOT, {
   hostKeys: true,
+  uname: `Darwin@${KC_HOSTNAME}`,
   config: `Host ${ALIAS}\n  HostName ${HOSTNAME}\n  IdentityFile ${join(FAKE_ROOT, "no-such-key")}\n  UserKnownHostsFile ${join(FAKE_ROOT, "no-such-kh")}\n`,
 });
 /** The fragment server's ssh: the fake (the only way a test server gets one). */

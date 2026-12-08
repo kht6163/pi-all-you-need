@@ -75,6 +75,14 @@
 .ssh-ask-prompt{ margin:0; font:500 14px/1.5 var(--font-mono); white-space:pre-wrap; overflow-wrap:anywhere; unicode-bidi:isolate; }
 .ssh-ask-left{ margin:0; }
 .ssh-ask-err{ margin:0; overflow-wrap:anywhere; }
+/* (Stage 10.6s, D527) the keychain question: its lede, the warning on a band, the hint; a card's keychain line */
+.ssh-kc-lede{ margin:0; font-size:13px; line-height:1.5; }
+.ssh-kc-warn{ display:flex; gap:8px; align-items:flex-start; margin:0; padding:var(--s-2) var(--s-3); border-radius:var(--r-md); background:var(--band); box-shadow:inset 0 0 0 1px var(--border); color:var(--fg); font-size:13px; line-height:1.5; }
+.ssh-kc-warn > svg{ width:16px; height:16px; flex:none; margin-top:2px; }
+.ssh-kc-hint{ margin:0; }
+.ssh-kc{ display:flex; align-items:center; gap:var(--s-2) var(--s-3); flex-wrap:wrap; margin:var(--s-2) 0 0; }
+.ssh-kc-text > svg{ width:14px; height:14px; flex:none; }
+.ssh-kc-ask{ margin-top:var(--s-2); }
 
 /* elsewhere (the header's host chip #ssh-chip is hidden in the top bar since Stage 9.9a, D464: the overview's "where"
    row): the picker's remote group and path, a remote project row's mark */

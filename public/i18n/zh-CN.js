@@ -4015,6 +4015,28 @@
     "ssh.fix.jumpHops": "该主机的 ProxyJump 有 {hops} 个跳板主机；piayn 最多只能重建 {max} 个。请在 ~/.ssh/config 中减少跳板主机。",
     "ssh.fix.jumpForm": "piayn 只能按 [user@]host[:port] 的形式重建 ProxyJump 的每个跳板主机：对写法不同的跳板主机（ssh:// 地址、IPv6 地址、含其他字符的用户名），请添加带 HostName（如有，也带 User 和 Port）的 Host 别名，并在 ProxyJump 中使用该别名。",
     "ssh.fix.sftp_unavailable": "请在主机的 sshd 中开启 SFTP 子系统。",
+    "ssh.kc.title": "解锁 Mac 钥匙串 — {name}",
+    "ssh.kc.lede": "这台主机（macOS）的登录钥匙串在此 SSH 连接中处于锁定状态。输入 Mac 登录密码即可在此连接中解锁 — 之后像 gh、git 凭据这样使用钥匙串的命令就能运行。",
+    "ssh.kc.warn": "解锁后，在此连接中运行的命令（包括智能体的）可以读取登录钥匙串中的项目。密码不会被保存。",
+    "ssh.kc.password": "Mac 登录密码",
+    "ssh.kc.later": "稍后", // SHORT
+    "ssh.kc.unlockOk": "解锁", // SHORT
+    "ssh.kc.unlock": "解锁钥匙串",
+    "ssh.kc.check": "重新检查", // SHORT
+    "ssh.kc.wrong": "密码不正确。如果在别处改过 Mac 密码，钥匙串的密码可能仍是旧密码。",
+    "ssh.kc.left": "（还剩 {count} 次）",
+    "ssh.kc.hint": "此连接结束后（闲置 {min} 分钟）会再次询问。若想少问几次，请在此主机的 [编辑] 中调大“{field}”。",
+    "ssh.kc.expired": "钥匙串询问已超时。可用主机卡片上的 [解锁钥匙串] 再次打开。",
+    "ssh.kc.done": "已解锁 {name} 的钥匙串（在此连接期间）。",
+    "ssh.kc.locked": "钥匙串：已锁定 — 像 gh、git 凭据这样使用钥匙串的命令可能失败",
+    "ssh.kc.lockedShort": "钥匙串已锁定",
+    "ssh.kc.unlocked": "钥匙串：已解锁（在此连接期间）",
+    "ssh.kc.unlockedRelock": "钥匙串：已解锁（在此连接期间，{when}再次锁定）",
+    "ssh.kc.relockIdle": "闲置 {min} 分钟后",
+    "ssh.kc.relockSleep": "睡眠时",
+    "ssh.kc.unknown": "钥匙串：无法检查",
+    "ssh.kc.ask": "连接时询问是否解锁钥匙串",
+    "ssh.kc.askHint": "登录钥匙串被锁定时，首次使用此连接时会询问一次 Mac 密码。关闭后只能通过卡片上的 [解锁钥匙串] 解锁。",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's

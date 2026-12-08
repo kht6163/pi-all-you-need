@@ -20,6 +20,8 @@ const numOrNull = (x: any) => (typeof x === "number" && Number.isFinite(x) ? x :
 const intIn = (x: any, min: any, max: any) => (Number.isInteger(x) && x >= min && x <= max ? x : null);
 const bool = (x: any) => x === true;
 const strs = (x: any) => (Array.isArray(x) ? x.filter((s) => typeof s === "string") : []);
+/** (Stage 10.6s, D527) A macOS host's login keychain on its connection (GET's host and the event's): its state, and when it locks again. */
+const kcOf = (x: any) => ({ keychain: oneOf(x.keychain, ["locked", "unlocked", "unknown"], null), keychainTimeout: numOrNull(x.keychainTimeout), keychainSleep: bool(x.keychainSleep) });
 
 // ---- the view (GET /api/ssh): {enabled, auth, rev, boot, publicKey, hosts: [host + state + its info + projects]}
 /** A reason's params (the code's own): finite numbers and strings of at most 100 characters. */
@@ -66,6 +68,7 @@ function hostOf(h: any) {
     // how the last master logged in (a password host gets the "install your public key" offer)
     login: h.login === "password" || h.login === "key" ? h.login : null,
     summary: sshSummaryOf(h.summary),
+    ...kcOf(h), keychainAsk: h.keychainAsk !== false,
   };
 }
 /** GET /api/ssh's answer as the tab keeps it. */
@@ -100,9 +103,10 @@ export function sshMerge(view: any, event: any) {
     // (Stage 6.6x, D361) the event's params when it has them (a host latched in the background says why at once); an
     // older server's event has none: kept while the reason stays
     const params = !reason ? null : isObj(e.params) ? paramsOf(e.params) : reason === h.reason ? h.params : null;
-    if (state === h.state && reason === h.reason && num(e.since, h.since) === h.since && numOrNull(e.retryAt) === h.retryAt && JSON.stringify(params) === JSON.stringify(h.params)) return h;
-    if (state !== h.state || reason !== h.reason) changed.push(h.id);
-    return { ...h, state, reason, params, since: num(e.since, h.since), retryAt: numOrNull(e.retryAt) };
+    const kc = kcOf(e);
+    if (state === h.state && reason === h.reason && num(e.since, h.since) === h.since && numOrNull(e.retryAt) === h.retryAt && JSON.stringify([params, kc]) === JSON.stringify([h.params, kcOf(h)])) return h;
+    if (state !== h.state || reason !== h.reason || kc.keychain !== h.keychain) changed.push(h.id);
+    return { ...h, state, reason, params, since: num(e.since, h.since), retryAt: numOrNull(e.retryAt), ...kc };
   });
   return { view: changed.length || hosts.some((h: any, i: any) => h !== view.hosts[i]) ? { ...view, hosts } : view, reload: false, changed };
 }

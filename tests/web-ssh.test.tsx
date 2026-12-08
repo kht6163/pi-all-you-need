@@ -412,3 +412,127 @@ describe("Stage 8.2f: SSH (React)", () => {
     });
   });
 });
+
+// (Stage 10.6s, D527; the keychain design §3.2, §3.4) a macOS host's login keychain on its connection: the card's line and
+// buttons, the question's dialog (its words the dictionary's, the password the DOM's only), the edit form's switch, the chip
+describe("Stage 10.6s: the Mac keychain (web)", () => {
+  const MAC = { os: "darwin", arch: "arm64", flavor: "posix", home: "/Users/u", family: "posix", shell: "zsh", runtime: { kind: "bun", path: "/opt/bun", version: "1.2.3" } };
+  const mac = (o: Record<string, any> = {}) => host({ name: "mac", state: "ready", login: "key", platform: MAC, idleMin: 30, keychain: "locked", ...o });
+  const kcAsk = (o: Record<string, any> = {}) => ({ id: "k1", hostId: HID, kind: "keychain", prompt: `${EVIL} type it here`, echo: true, expires: Date.now() + 600_000, ...o });
+  const line = (id = HID) => q(`[data-ssh-id="${id}"] .ssh-kc`);
+
+  test("the card: locked (its one filled button), unlocked (when it locks again), not known ([Check again]); none for Linux or a host not connected; the chip warns", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([mac(), host({ id: HID2, state: "ready", keychain: "locked" })]) : { ok: true });
+    await pane();
+    expect([line()!.dataset.kc, q(`[data-ssh-id="${HID}"] .ssh-kc-text`)!.textContent, line(HID2)]).toEqual(["locked", W.I18N.t("ssh.kc.locked"), null]);
+    const b = q<HTMLButtonElement>(`[data-ui-key="unlockKeychain:${HID}"]`)!;
+    expect([b.textContent, b.className.includes("btn-primary"), qa(`[data-ssh-id="${HID}"] .btn-primary`).length]).toEqual([W.I18N.t("ssh.kc.unlock"), true, 1]);
+    // the `ssh` event moves it: unlocked, locking again after 5 idle minutes and on sleep; then not known
+    ev("ssh", { hosts: [{ id: HID, state: "ready", since: 1, keychain: "unlocked", keychainTimeout: 300, keychainSleep: true }, { id: HID2, state: "ready", since: 1 }], rev: 4, boot: "b1" });
+    await flush();
+    const when = `${W.I18N.t("ssh.kc.relockIdle", { min: 5 })} · ${W.I18N.t("ssh.kc.relockSleep")}`;
+    expect([line()!.dataset.kc, line()!.textContent, line()!.querySelector("button")]).toEqual(["unlocked", W.I18N.t("ssh.kc.unlockedRelock", { when }), null]);
+    ev("ssh", { hosts: [{ id: HID, state: "ready", since: 1, keychain: "unknown" }, { id: HID2, state: "ready", since: 1 }], rev: 4, boot: "b1" });
+    await flush();
+    fireEvent.click(q(`[data-ui-key="checkKeychain:${HID}"]`)!);
+    await flush();
+    expect(posts().at(-1)).toEqual([`/api/ssh/hosts/${HID}/keychain-check`, {}]);
+    // not connected: no line (the server sends no state then, and an idle card says nothing of it)
+    ev("ssh", { hosts: [{ id: HID, state: "idle", since: 2, keychain: "locked" }, { id: HID2, state: "ready", since: 1 }], rev: 4, boot: "b1" });
+    await flush();
+    expect(line()).toBe(null);
+    // the session's chip: a locked keychain is tone warn and its title says so
+    ev("ssh", { hosts: [{ id: HID, state: "ready", since: 3, keychain: "locked" }, { id: HID2, state: "ready", since: 1 }], rev: 4, boot: "b1" });
+    ui.projects = [{ id: "p1", path: "/Users/u/p", host: { id: HID, name: "mac" } }];
+    ui.current = "s1"; ui.pid = "p1";
+    act(() => { fns["sessionOpen 199"]!(); });
+    const chip = q<HTMLButtonElement>("#ssh-chip")!;
+    await waitFor(() => expect([chip.hidden, chip.dataset.tone]).toEqual([false, "warn"]));
+    expect(chip.title.includes(W.I18N.t("ssh.kc.lockedShort"))).toBe(true);
+  });
+
+  test("the question: [Unlock keychain] asks the server, the dialog's own words (not the host's), a wrong password keeps it open with the tries left, the right one closes it; the password only ever in the field", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([mac()]) : p.endsWith("/keychain") ? { ok: true, id: "k1" } : { ok: true });
+    await pane();
+    fireEvent.click(q(`[data-ui-key="unlockKeychain:${HID}"]`)!);
+    await flush();
+    expect(posts()).toEqual([[`/api/ssh/hosts/${HID}/keychain`, {}]]);
+    ev("ssh-auth", kcAsk());
+    const box = q("#ssh-ask")!;
+    await waitFor(() => expect(box.hidden).toBe(false));
+    const panel = q("#ssh-ask .cf-panel")!;
+    expect([panel.dataset.kind, q("#ssh-ask-title")!.textContent, q("#ssh-ask .ssh-kc-warn")!.textContent, q("#ssh-ask-prompt")!.textContent]).toEqual(["keychain", W.I18N.t("ssh.kc.title", { name: "mac" }), W.I18N.t("ssh.kc.warn"), W.I18N.t("ssh.kc.lede")]);
+    expect([panel.textContent!.includes("type it here"), qa("#ssh-ask img").length, q("#ssh-ask .ssh-kc-hint")!.textContent]).toEqual([false, 0, W.I18N.t("ssh.kc.hint", { min: 30, field: W.I18N.t("ssh.f.idle") })]);
+    expect(qa("#ssh-ask .cf-actions button").map((b) => b.textContent)).toEqual([W.I18N.t("ssh.kc.later"), W.I18N.t("ssh.kc.unlockOk")]);
+    expect(q("#ssh-ask .ssh-ask-left")).toBe(null); // (ten minutes: the seconds show in the last one only)
+    const field = q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')!;
+    expect([field.type, field.autocomplete, field.getAttribute("aria-label"), document.activeElement === field]).toEqual(["password", "new-password", W.I18N.t("ssh.kc.password"), true]); // (echo: true from a host is not heeded)
+    // wrong: open, the error line with the tries left, the field empty
+    answer = (p) => (p === "/api/ssh/auth/k1" ? coded("keychain_wrong_password", { left: 4 }) : list([mac()]));
+    field.value = SECRET;
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(q("#ssh-ask .ssh-ask-err")!.hidden).toBe(false));
+    expect([box.hidden, field.value, q("#ssh-ask .ssh-ask-err")!.textContent]).toEqual([false, "", `${W.I18N.t("ssh.kc.wrong")} ${W.I18N.t("ssh.kc.left", { count: 4 })}`]);
+    expect(calls.find((c) => c.path === "/api/ssh/auth/k1")!.field).toBe(""); // emptied before the request went
+    // typing again clears the line; right: closed, the card's message
+    fireEvent.input(field, { target: { value: "x" } });
+    await waitFor(() => expect(q("#ssh-ask .ssh-ask-err")!.hidden).toBe(true));
+    answer = (p) => (p === "/api/ssh/auth/k1" ? { ok: true, keychain: "unlocked" } : list([mac()]));
+    field.value = SECRET;
+    fireEvent.click(qa("#ssh-ask .cf-actions button")[1]!);
+    await waitFor(() => expect(box.hidden).toBe(true));
+    expect(posts().filter((p) => p[0] === "/api/ssh/auth/k1")).toEqual([["/api/ssh/auth/k1", { answer: SECRET }], ["/api/ssh/auth/k1", { answer: SECRET }]]);
+    expect([M.S.ask, M.S.prompts.size, M.S.msg!.fn(), field.value, document.body.innerHTML.includes(SECRET)]).toEqual([null, 0, W.I18N.t("ssh.kc.done", { name: "mac" }), "", false]);
+    expect(JSON.stringify({ ...M.S, prompts: [...M.S.prompts.values()] })).not.toContain(SECRET);
+  });
+
+  test("Esc puts it aside (the card's button opens it again, no request); [Later] cancels; too many tries closes it with the reason", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([mac()]) : { ok: true });
+    await pane();
+    ev("ssh-auth", kcAsk());
+    const box = q("#ssh-ask")!;
+    await waitFor(() => expect(box.hidden).toBe(false));
+    fireEvent.keyDown(q("#ssh-ask input")!, { key: "Escape" });
+    await waitFor(() => expect(box.hidden).toBe(true));
+    calls = [];
+    fireEvent.click(q(`[data-ui-key="unlockKeychain:${HID}"]`)!);
+    await waitFor(() => expect(M.S.ask?.q.id).toBe("k1"));
+    expect(posts()).toEqual([]);
+    fireEvent.click(qa("#ssh-ask .cf-actions button")[0]!); // [Later]
+    await flush();
+    expect([posts(), M.S.ask, M.S.prompts.size]).toEqual([[["/api/ssh/auth/k1/cancel", {}]], null, 0]);
+    // the fifth wrong one: the server ends it (keychain_rate) — closed, the reason in the tab's line
+    answer = (p) => (p === "/api/ssh/auth/k2" ? coded("keychain_rate") : list([mac()]));
+    ev("ssh-auth", kcAsk({ id: "k2" }));
+    await waitFor(() => expect(box.hidden).toBe(false));
+    q<HTMLInputElement>("#ssh-ask input")!.value = "pw";
+    fireEvent.click(qa("#ssh-ask .cf-actions button")[1]!);
+    await waitFor(() => expect([M.S.ask, M.S.msg?.kind]).toEqual([null, "warn"]));
+    // a question opened before this page loaded (its event gone): the button's answer names it, GET's questions have it
+    answer = (p) => (p === "/api/ssh" ? list([mac()], { questions: [{ id: "k9", hostId: HID, kind: "keychain", prompt: "", echo: false, expires: Date.now() + 600_000 }] }) : p.endsWith("/keychain") ? { ok: true, id: "k9" } : { ok: true });
+    fireEvent.click(q(`[data-ui-key="unlockKeychain:${HID}"]`)!);
+    await waitFor(() => expect([M.S.ask?.q.id, M.S.ask?.q.kind, box.hidden]).toEqual(["k9", "keychain", false]));
+  });
+
+  test("the edit form: a macOS host's switch (on by default) sends keychainAsk only when it changed; none for another OS", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([mac(), host({ id: HID2, name: "lin", state: "ready" })]) : { ok: true });
+    await pane();
+    const [m, l] = M.S.data!.hosts as any[];
+    expect([m.keychainAsk, l.keychainAsk, l.keychain]).toEqual([true, true, null]);
+    fireEvent.click(q(`[data-ui-key="edit:${HID}"]`)!);
+    const kcBox = () => q<HTMLInputElement>(`[data-ui-key="edit-kc:${HID}"]`);
+    await waitFor(() => expect(kcBox()).not.toBe(null));
+    const box = kcBox()!;
+    expect([box.checked, box.closest("label")!.textContent!.includes(W.I18N.t("ssh.kc.ask"))]).toEqual([true, true]);
+    await act(() => M.saveEdit(m));
+    expect(posts()).toEqual([]); // (nothing changed)
+    fireEvent.click(q(`[data-ui-key="edit:${HID}"]`)!);
+    await waitFor(() => expect(kcBox()).not.toBe(null));
+    fireEvent.click(kcBox()!);
+    await act(() => M.saveEdit(m));
+    expect(posts()).toEqual([[`/api/ssh/hosts/${HID}`, { keychainAsk: false }]]);
+    fireEvent.click(q(`[data-ui-key="edit:${HID2}"]`)!);
+    await waitFor(() => expect(!!q(`[data-ui-key="edit-name:${HID2}"]`)).toBe(true));
+    expect(q(`[data-ui-key="edit-kc:${HID2}"]`)).toBe(null);
+  });
+});

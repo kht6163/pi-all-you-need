@@ -8,8 +8,9 @@ import { openExtension } from "../extensions/shared.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
-import { Icon, UiInput, UiSeg } from "../../ui/controls.tsx";
-import { addClose, addOpen, addSubmit, approve, cancelEdit, hostKey, installKey, remove, saveEdit, startEdit, test, verb } from "./edits.ts";
+import { Icon, UiCheck, UiInput, UiSeg } from "../../ui/controls.tsx";
+import { addClose, addOpen, addSubmit, approve, cancelEdit, checkKeychain, hostKey, installKey, remove, saveEdit, startEdit, test, unlockKeychain, verb } from "./edits.ts";
+import { keychainLine } from "./keychain.ts";
 import { answerHost, bump, dis, errText, loadSsh, S, sshUi, waiting, type AddDraft, type EditDraft, type FieldErr, type Host } from "./model.ts";
 import { sshDestText, sshPlatformText, sshStateLine, sshVisible } from "../../lib/ssh.ts";
 
@@ -109,6 +110,11 @@ function EditForm({ h }: { h: Host }) {
         <UiInput uiKey={`edit-name:${h.id}`} value={d.name} onInput={(v) => { d.name = v; bump(); }} label={t("ssh.f.name")} invalid={!!e("name")} disabled={off} />
       </Field>
       <Advanced d={d} k={`edit:${h.id}`} disabled={off} windows={!!(h.platform && h.platform.os === "windows")} />
+      {h.platform && h.platform.os === "darwin" ? (
+        <div className="field ssh-field ssh-kc-ask">
+          <UiCheck uiKey={`edit-kc:${h.id}`} label={t("ssh.kc.ask")} hint={t("ssh.kc.askHint")} checked={d.kcAsk !== false} onChange={(on) => { d.kcAsk = on; bump(); }} disabled={off} />
+        </div>
+      ) : null}
       <div className="ssh-actions">
         <Btn k={`edit-cancel:${h.id}`} text={t("ssh.cancel")} cls="btn-outline" run={cancelEdit} disabled={off} />
         <Btn k={`edit-save:${h.id}`} text={t("ssh.save")} cls="btn-primary" run={() => saveEdit(h)} disabled={off} />
@@ -124,6 +130,8 @@ function Card({ h }: { h: Host }) {
   const os = sshPlatformText(h);
   const off = dis(h);
   const primary = (a: string) => (a === st.actions[0] && st.state !== "ready" ? "btn-primary" : "btn-outline");
+  // (Stage 10.6s, D527) a connected macOS host's login keychain: its line under the state, and its one button
+  const kc = S.data!.enabled ? keychainLine(h) : null;
   const acts: ReactNode[] = (st.actions as string[]).map((a) => {
     const k = `${a}:${h.id}`;
     if (a === "connect") return <Btn key={a} k={k} text={t("ssh.connect")} cls={primary(a)} run={() => test(h)} disabled={off} icon="log-in" />;
@@ -150,6 +158,13 @@ function Card({ h }: { h: Host }) {
         {h.runtime ? <><span className="ssh-meta-k">{t("ssh.f.runtime")}</span><code className="ssh-mono">{sshVisible(h.runtime)}</code></> : null}
       </p>
       {st.fix ? <p className="field-hint ssh-fix">{st.fix}</p> : null}
+      {kc ? (
+        <div className="ssh-kc" data-kc={kc.state}>
+          <span className="ssh-status ssh-kc-text" data-tone={kc.tone}><Icon name={kc.state === "unlocked" ? "shield-check" : "lock"} /><span>{kc.text}</span></span>
+          {kc.action === "unlockKeychain" ? <Btn k={`unlockKeychain:${h.id}`} text={t("ssh.kc.unlock")} cls="btn-primary" run={() => unlockKeychain(h)} disabled={off} icon="key" />
+            : kc.action === "checkKeychain" ? <Btn k={`checkKeychain:${h.id}`} text={t("ssh.kc.check")} cls="btn-outline" run={() => checkKeychain(h)} disabled={off} icon="rotate-ccw" /> : null}
+        </div>
+      ) : null}
       {st.actions.includes("installKey") ? <p className="field-hint ssh-ik-hint">{t("ssh.ik.hint")}</p> : null}
       <div className="ssh-actions">
         {acts}

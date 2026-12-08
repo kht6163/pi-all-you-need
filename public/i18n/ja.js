@@ -4014,6 +4014,28 @@
     "ssh.fix.jumpHops": "ProxyJump の経由ホストが {hops} 台あります。piayn が組み立て直せるのは {max} 台までです。~/.ssh/config で減らしてください。",
     "ssh.fix.jumpForm": "piayn は ProxyJump の経由ホストを [user@]host[:port] の形でしか組み立て直せません。別の書き方の経由ホスト(ssh:// アドレス、IPv6 アドレス、ほかの文字を含むユーザー名)には HostName(あれば User と Port も)を持つ Host 別名を作り、ProxyJump ではその別名を使ってください。",
     "ssh.fix.sftp_unavailable": "ホストの sshd で SFTP サブシステムを有効にしてください。",
+    "ssh.kc.title": "Mac のキーチェーンのロック解除 — {name}",
+    "ssh.kc.lede": "このホスト（macOS）のログインキーチェーンは、この SSH 接続ではロックされています。Mac のログインパスワードを入力すると、この接続でロックを解除します — gh や git の資格情報のようにキーチェーンを使うコマンドが動くようになります。",
+    "ssh.kc.warn": "ロックを解除すると、この接続で動くコマンド（エージェントを含む）がログインキーチェーンの項目を読めます。パスワードは保存しません。",
+    "ssh.kc.password": "Mac のログインパスワード",
+    "ssh.kc.later": "あとで", // SHORT
+    "ssh.kc.unlockOk": "ロック解除", // SHORT
+    "ssh.kc.unlock": "キーチェーンのロック解除",
+    "ssh.kc.check": "再確認", // SHORT
+    "ssh.kc.wrong": "パスワードが正しくありません。Mac のパスワードを別の場所で変えた場合、キーチェーンのパスワードは古いままかもしれません。",
+    "ssh.kc.left": "（残り {count} 回）",
+    "ssh.kc.hint": "この接続が終わると（{min} 分使わないと）もう一度尋ねます。尋ねる回数を減らすには、このホストの [編集] で「{field}」を増やしてください。",
+    "ssh.kc.expired": "キーチェーンの質問の時間が切れました。ホストカードの [キーチェーンのロック解除] で再び開けます。",
+    "ssh.kc.done": "{name} のキーチェーンのロックを解除しました（この接続のあいだ）。",
+    "ssh.kc.locked": "キーチェーン: ロック中 — gh や git の資格情報のようにキーチェーンを使うコマンドが失敗することがあります",
+    "ssh.kc.lockedShort": "キーチェーンがロック中",
+    "ssh.kc.unlocked": "キーチェーン: 解除済み（この接続のあいだ）",
+    "ssh.kc.unlockedRelock": "キーチェーン: 解除済み（この接続のあいだ、{when}再びロック）",
+    "ssh.kc.relockIdle": "{min} 分使わないと",
+    "ssh.kc.relockSleep": "スリープ時に",
+    "ssh.kc.unknown": "キーチェーン: 確認できません",
+    "ssh.kc.ask": "接続時にキーチェーンのロック解除を尋ねる",
+    "ssh.kc.askHint": "ログインキーチェーンがロックされていれば、この接続を最初に使うときに Mac のパスワードを一度尋ねます。オフにするとカードの [キーチェーンのロック解除] からだけ解除します。",
 
     // ---- subagents
     // Subagents (Stage 3.2h): a spawn's card and the reports card in the parent, the header pill, the list, a child's
