@@ -42,7 +42,7 @@ const create = async (body: unknown) => {
 beforeAll(async () => {
   srv = await startServer({ home, seedProject: true });
   c = client(srv.base);
-});
+}, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
 describe("auth off", () => {

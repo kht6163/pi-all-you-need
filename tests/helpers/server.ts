@@ -2,7 +2,7 @@
 // on a free loopback port. Replaces the per-file startServer / freePort copies.
 import { existsSync, mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { reapHostSessions } from "../../src/reap.ts";
+import { reapHostSessions, type Reaped } from "../../src/reap.ts";
 import { NO_AGY } from "./agy.ts";
 import { ACCOUNT_DIR_VARS, ROOT, SESSION_VARS, STUB_FAST } from "./env.ts";
 import { poll, tail } from "./poll.ts";
@@ -100,12 +100,37 @@ const WITH_TEST: readonly string[] = existsSync("/usr/bin/setpriv") ? ["/usr/bin
  * next start would (never this test process's own session or group). Registered right after the spawn, so it runs
  * before stop() (or any later await of `exited`) goes on. (Stage 5.8i's sandboxes left with PPID 1 went with the
  * sandboxes, Stage 6.4a.)
+ * (Stage 10.8b) When ps could not be used (it ran past its time on a loaded machine, or printed a partial table) the
+ * reap decides nothing and keeps the pidfiles (`kept`): that is said on stderr in one line (the home and why), and it
+ * reads again `waits` apart (1 s, 1 s; the lifeline's again-reads, Stage 10.7b, D533) with a second line for how that
+ * ended — a later failure (a leftover process, a TMPDIR not empty) then says why. stop() waits for those reads. Only
+ * this helper's reap: the server's own start reap is as designed (it keeps and leaves them to the next start).
  */
-function reapAfterExit(p: { exited: Promise<unknown> }, home: string): void {
-  void p.exited.then(() => {
+export const REAP_AGAIN_MS: readonly number[] = [1000, 1000];
+export function reapAfterExit(p: { exited: Promise<unknown> }, home: string, o: {
+  reap?: (root: string) => Reaped; waits?: readonly number[]; write?: (line: string) => void;
+} = {}): Promise<void> {
+  const reap = o.reap ?? ((root: string) => reapHostSessions(root));
+  const write = o.write ?? ((line: string) => { process.stderr.write(`${line}\n`); });
+  const once = (root: string): Reaped | undefined => { try { return reap(root); } catch { return undefined; } };
+  return p.exited.then(async () => {
     let real = resolve(home);
     try { real = realpathSync(home); } catch {} // (the server's own: resolvePaths realpaths the home)
-    try { reapHostSessions(join(real, "data", "run", "pgids", "host")); } catch {}
+    const root = join(real, "data", "run", "pgids", "host");
+    let r = once(root); // (at once, before stop() or a later await of `exited` goes on)
+    if (!r?.kept) return;
+    const waits = o.waits ?? REAP_AGAIN_MS;
+    write(`piayn-test reap after a test server's exit (home ${home}): ${r.kept} — its sessions' processes not looked at; reading again ${waits.length} time(s)`);
+    let n = 0;
+    for (const ms of waits) {
+      await Bun.sleep(ms);
+      n++;
+      r = once(root);
+      if (!r?.kept) break;
+    }
+    write(r?.kept
+      ? `piayn-test reap after a test server's exit (home ${home}): still ${r.kept} after ${n} more read(s) — what its sessions left may still run`
+      : `piayn-test reap after a test server's exit (home ${home}): read on try ${n + 1} — killed ${r?.killed.length ?? 0}, pruned ${r?.pruned ?? 0}`);
   });
 }
 
@@ -294,7 +319,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   const probe = o.lagProbe ? ["--preload", join(import.meta.dir, "lag-probe.ts")] : [];
   const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
     { env: e, stdout: "pipe", stderr: "pipe" });
-  reapAfterExit(p, o.home);
+  const reaped = reapAfterExit(p, o.home);
   let out = "";
   const dec = new TextDecoder();
   const reader = (p.stdout as ReadableStream<Uint8Array>).getReader();
@@ -328,7 +353,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   (async () => { try { for (;;) { const { value, done } = await (pending ?? reader.read()); pending = undefined; if (done) break; out += dec.decode(value); } } catch {} })();
   const base = `http://${host.includes(":") ? `[${host}]` : host}:${port}`;
   // (stop: SIGCONT first, Stage 6.0f: a server a test left stopped with SIGSTOP would never take the SIGTERM)
-  return { srv: { base, port, pid: p.pid, log: () => out, stop: async () => { try { p.kill("SIGCONT"); } catch {} p.kill("SIGTERM"); await p.exited; } } };
+  return { srv: { base, port, pid: p.pid, log: () => out, stop: async () => { try { p.kill("SIGCONT"); } catch {} p.kill("SIGTERM"); await p.exited; await reaped; } } };
 }
 
 export type Proc = { p: ReturnType<typeof Bun.spawn>; port: number; base: string; out: () => string };
@@ -346,7 +371,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
     const e = serverEnv(o.home, o.env);
     const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, o.script ?? join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
       { env: e, stdout: "pipe", stderr: "pipe", ...(o.cwd ? { cwd: o.cwd } : {}) });
-    reapAfterExit(p, o.home);
+    void reapAfterExit(p, o.home);
     let out = "";
     const dec = new TextDecoder();
     for (const s of [p.stdout, p.stderr]) (async () => { try { for await (const c of s as ReadableStream<Uint8Array>) out += dec.decode(c); } catch {} })();
