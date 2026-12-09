@@ -442,7 +442,10 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
 
   test("Ctrl+C in a terminal (SIGINT to the foreground process group: the server and the supervisor both): exit 0, nothing left, one shutdown", async () => {
     const home = join(tmp, "home-ctrlc");
-    const s = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
+    // (Stage 10.9v) the server paused 300 ms right after its address line (PIAYN_STUB_LISTEN_HOLD_MS), as a busy core
+    // can: the signals land then, and it still shuts down by its own handler (they came after the line: a signal
+    // ended it by the default action — no shutdown line, the supervisor still exit 0)
+    const s = await spawnServe({ home, supervise: "default", env: { HOME: testHome, PIAYN_STUB_LISTEN_HOLD_MS: "300" } });
     let pid = 0;
     try {
       await poll("the server", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
@@ -455,7 +458,7 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
       expect(await s.p.exited).toBe(0);
       expect(alive(pid)).toBe(false);
       expect(serveProcs(home)).toEqual([]);
-      await poll("the shutdown line", () => s.out().includes("SIGINT: shutting down"), { ms: 5000, every: 50 });
+      await poll("the shutdown line", () => s.out().includes("SIGINT: shutting down"), { ms: 5000, every: 50, last: () => s.out() });
       expect([s.out().split("SIGINT: shutting down").length - 1, s.out().split("piayn listening on ").length - 1]).toEqual([1, 1]);
     } finally {
       s.p.kill("SIGKILL");

@@ -1615,13 +1615,6 @@ export async function serve(opts: ServeOptions) {
     throw listenError(e, opts.host, opts.port);
   }
   clock.mark("routes");
-  const ver = versionInfo();
-  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (version ${ver.version}${ver.commit ? ` ${ver.commit}` : ""}, auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
-  log(clock.line());
-
-  prices.start(); // (Stage 3.4f) a first fetch in the background when the table is missing or a day old, then hourly looks
-  update.start(); // (Stage 10.9o, D548) the first update look a minute after listen, then hourly (a check when the last is a day old)
-  void spend.start(); // (Stage 3.4g) read the spend doc and book what the ledger missed, in the background
   let closing = false;
   const shutdown = async (sig: string, code = 0) => {
     if (closing) return;
@@ -1633,15 +1626,29 @@ export async function serve(opts: ServeOptions) {
     await teardown(true);
     process.exit(code);
   };
+  // (Stage 10.9v) before the address line: whoever reads it (a terminal's Ctrl+C, the supervisor, a test) may signal at
+  // once, and a signal between the line and its handler ended the process by the default action — no shutdown line,
+  // no teardown (a busy core can pause a process right after its write). The handlers run after this synchronous
+  // stretch, so prices / update / spend below have started by then.
   process.on("SIGTERM", () => void shutdown("SIGTERM"));
   process.on("SIGINT", () => void shutdown("SIGINT"));
   process.on("SIGHUP", () => void shutdown("SIGHUP")); // the terminal closed (Bun's default would end it mid-write)
   if (supervised) {
-    // SIGUSR2: a restart from outside (the supervisor passes its own SIGUSR2 on). The IPC channel: "ready" tells the
-    // supervisor this start worked; its end (the supervisor was killed) stops this process instead of orphaning it.
+    // SIGUSR2: a restart from outside (the supervisor passes its own SIGUSR2 on). The IPC channel's end (the supervisor
+    // was killed) stops this process instead of orphaning it.
     process.on("SIGUSR2", () => void shutdown("SIGUSR2", RESTART_CODE));
-    process.send!({ type: "ready" });
     process.on("disconnect", () => void shutdown("supervisor gone"));
   }
+  const ver = versionInfo();
+  log(`piayn listening on ${originFor("http", opts.host, opts.port)} (version ${ver.version}${ver.commit ? ` ${ver.commit}` : ""}, auth ${authMode}, model ${(() => { const r = agent.modelRef(); return r ? `${r.provider}/${r.modelId}` : "(provider not configured)"; })()}, thinking ${agent.thinkingLevel}, bun ${Bun.version}, execPath ${process.execPath})`);
+  // (Stage 10.9v, tests only) the process paused right after its address line went out, as a busy core can (the
+  // signal handlers must already be there: tests/supervise.test.ts "Ctrl+C in a terminal")
+  if (opts.stub && Number(process.env.PIAYN_STUB_LISTEN_HOLD_MS) > 0) Bun.sleepSync(Number(process.env.PIAYN_STUB_LISTEN_HOLD_MS));
+  log(clock.line());
+
+  prices.start(); // (Stage 3.4f) a first fetch in the background when the table is missing or a day old, then hourly looks
+  update.start(); // (Stage 10.9o, D548) the first update look a minute after listen, then hourly (a check when the last is a day old)
+  void spend.start(); // (Stage 3.4g) read the spend doc and book what the ledger missed, in the background
+  if (supervised) process.send!({ type: "ready" }); // tells the supervisor this start worked
   return server;
 }
