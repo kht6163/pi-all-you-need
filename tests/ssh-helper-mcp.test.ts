@@ -317,12 +317,13 @@ describe("spawn", () => {
 /**
  * A server that starts, besides a child in its group: a setsid child carrying its PIAYN_MCP_RUN, orphaned at once (its
  * parent ends: only the nonce finds it); and one with an empty environment, orphaned after 0.6 s (only the tracker that
- * saw it below the server finds it). `tail`: what the server does then.
+ * saw it below the server finds it). `tail`: what the server does then. (Stage 10.8j) `hold`: a file — orphaned once it
+ * exists instead of after 0.6 s (a tracker whose looks are slow saw it by then: the test waits for its record first).
  */
-const leaver = (n: string, tail: string) => [
+const leaver = (n: string, tail: string, hold?: string) => [
   `/bin/sleep 8${n}0.${TAG} &`,
   `/bin/sh -c '${NEW_SESSION} /bin/sleep 8${n}1.${TAG} </dev/null >/dev/null 2>&1 &'`,
-  `/bin/sh -c '/usr/bin/env -i ${NEW_SESSION} /bin/sleep 8${n}2.${TAG} </dev/null >/dev/null 2>&1 & /bin/sleep 0.6' </dev/null >/dev/null 2>&1 &`,
+  `/bin/sh -c '/usr/bin/env -i ${NEW_SESSION} /bin/sleep 8${n}2.${TAG} </dev/null >/dev/null 2>&1 & ${hold ? `while [ ! -e ${hold} ]; do /bin/sleep 0.05; done` : "/bin/sleep 0.6"}' </dev/null >/dev/null 2>&1 &`,
   tail,
 ].join("\n");
 /** (Stage 10.6f) a new session, then exec of the rest (the same process: macOS has no setsid(1); perl is on both) */
@@ -331,10 +332,13 @@ const left = (n: string) => pidsOf(`/bin/sleep 8${n}[0-2]\\.${TAG}`);
 const parentOf = (pid: number) => parentPid(pid);
 /** its command line as ps prints it (arguments joined by blanks), "" when it is gone */
 const cmdlineOf = (pid: number) => argsOf(pid) ?? "";
-/** the three are there and the empty-environment one is an orphan now (its parent, the shell that slept 0.6 s, ended) */
-const spread = async (n: string) => {
+/**
+ * the three are there and the empty-environment one is an orphan now (its parent, the shell that slept 0.6 s — or held
+ * by `parent`, leaver's hold — ended)
+ */
+const spread = async (n: string, parent = "0.6") => {
   await poll("its three children", () => left(n).length === 3, { ms: 5000 });
-  await poll("the orphan", () => { const [pid] = pidsOf(`/bin/sleep 8${n}2\\.${TAG}`); return pid !== undefined && !cmdlineOf(parentOf(pid)).includes("0.6"); }, { ms: 5000 });
+  await poll("the orphan", () => { const [pid] = pidsOf(`/bin/sleep 8${n}2\\.${TAG}`); return pid !== undefined && !cmdlineOf(parentOf(pid)).includes(parent); }, { ms: 5000 });
 };
 /**
  * (Stage 7.8i) The tracker has the orphan in its record (the server's pidfile under `home`): what a cut must end besides
@@ -479,28 +483,48 @@ const spawnIn = (argv: string[], home: string, extra: Record<string, unknown> = 
 
 describe("macOS: the darwin adapter with this machine's ps (procps takes the same -A -o keywords; -E becomes procps' e)", () => {
   const calls: string[][] = [];
+  // (Stage 10.8j) each look at the table this long first (ps on a loaded host: the merge lane's failure), and each ps
+  // call with its status and time, for a failure's message
+  let slowMs = 0;
+  const psLog: string[] = [];
   const procps: OsRun = (file, args, o) => {
     calls.push([file, ...args]);
     if (file !== "/bin/ps") return { status: 1, stdout: "" };
+    const t0 = Date.now();
+    if (slowMs && args.includes("-A") && !args.includes("-E")) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, slowMs);
     // (Stage 10.6f: on macOS its own ps as it is)
     const a = args.includes("-E") && process.platform !== "darwin" ? ["-A", "-ww", "-o", "pid=,uid=,args=", "e"] : args;
     const res = spawnSync("/bin/ps", a, { encoding: "utf8", timeout: 5000, maxBuffer: o?.maxBuffer ?? 1024 * 1024, ...(o?.env ? { env: { ...process.env, ...o.env } } : {}) });
+    psLog.push(`${args.join(" ")} ${res.status} ${Date.now() - t0}ms`);
     return { status: res.status, stdout: res.stdout ?? "" };
   };
 
+  /**
+   * (Stage 10.8j) The orphan's parent is held until the tracker's record names it (was: orphaned after 0.6 s, then a
+   * fixed 300 ms — a look of 0.6 s or more missed it, as ps did under the merge lane's load: it was left, nothing else
+   * finds it), and the tracker's looks take 700 ms meanwhile: the order is the file's, not the clock's.
+   */
   test("the same cleanup by ps: the tree and the tracker by ps -A -o, the nonce by ps -E", async () => {
     const home = join(tmp, "mac");
     mkdirSync(home, { recursive: true });
+    const hold = join(home, "orphan-go");
     const mac = darwinAdapter(procps);
     const m = memIo();
-    const run = runMcp(spawnIn(["/bin/sh", "-c", leaver("9", "exec /bin/sleep 600")], home), m.io, mac, home, { track: { first: 100, every: 100, firstFor: 0 } });
-    await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
-    expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
-    await spread("9");
-    await Bun.sleep(300);
+    const p = spawnIn(["/bin/sh", "-c", leaver("9", "exec /bin/sleep 600", hold)], home);
+    slowMs = 700;
+    const run = runMcp(p, m.io, mac, home, { track: { first: 100, every: 100, firstFor: 0 } });
+    try {
+      await poll("ready", () => m.json(SSH_FRAME.ready).length === 1, { ms: 5000 });
+      expect(m.json(SSH_FRAME.ready)).toEqual([{ ok: true, value: { moved: [] } }]);
+      await poll("its three children", () => left("9").length === 3, { ms: 5000 });
+      const [orphan] = pidsOf(`/bin/sleep 892\\.${TAG}`);
+      const seen = () => { try { return (JSON.parse(readFileSync(join(runDir(home), `${p.nonce}.json`), "utf8")).desc as [number, string][]).map(([pid]) => pid); } catch { return []; } };
+      await poll("the orphan in the tracker's record", () => seen().includes(orphan!), { ms: 10_000, every: 20, last: () => ({ seen: seen(), orphan, ps: psLog }) });
+    } finally { slowMs = 0; writeFileSync(hold, ""); }
+    await spread("9", hold);
     m.end(); // the channel's stdin ended
     await run;
-    await poll("everything it started", () => left("9").length === 0, { ms: 5000 });
+    await poll("everything it started", () => left("9").length === 0, { ms: 5000, last: () => ({ left: left("9").map((pid) => [pid, cmdlineOf(pid)]), ps: psLog }) });
     expect(m.json(SSH_FRAME.exit)).toEqual([{ code: null, signal: "SIGKILL" }]);
     expect(calls.some((c) => c.join(" ") === "/bin/ps -A -o pid=,ppid=,pgid=,uid=,lstart=")).toBe(true);
     expect(calls.some((c) => c.join(" ") === "/bin/ps -A -E -ww -o pid=,uid=,command=")).toBe(true);
