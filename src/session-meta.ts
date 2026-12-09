@@ -8,6 +8,7 @@ import { GOAL_ENTRY_KIND, type GoalEnd, goalEndField, type GoalEvent, goalField,
 import { clearSchedules, sendWakes } from "./schedules.ts";
 import { hiddenLink, linkKind } from "./links.ts";
 import { HeldDoc } from "./held.ts";
+import { wakeWorkflows } from "./workflows.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { DeletedDoc, type Deleted, type GoneSpend, haltAt } from "./deleted-doc.ts";
 import { context, forkedField, linkField, normalizeTitle, projectOf, redactions, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, worktreeField } from "./session-base.ts";
@@ -402,6 +403,10 @@ export async function deleteSessionLocked(conv: any, o: { trash?: boolean } = {}
     // what a Stop held goes with it (Stage 5.0d): a reporter following one hears it withdrawn (Stage 6.1m, D343: one
     // following by notify is told it is gone, before this commit's first table write)
     const held = await tx.doc(HeldDoc, conv.id);
+    // (Stage 10.8h) its workflows' scheduler, asleep, passes now: it reads the session gone and ends (WAKE_POLL_MS later
+    // before; its children's deletes woke it only while it had some). Its reads (the workflow doc, the task) and its signal
+    // come after this commit's other reads, before the deliveries below (each a table write)
+    await wakeWorkflows(tx, conv.id);
     await Promise.all([sendWakes(tx, wakes, "deleted"), ...held.items.filter((it: any) => it.notify).map((it: any) => tx.signal(it.notify.taskId, MessageGone, it.notify.key, { why: "gone" }))]);
     if (held.items.length) held.items = [];
   }, context);

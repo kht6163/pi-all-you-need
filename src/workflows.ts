@@ -369,8 +369,8 @@ export type WorkflowDeps = {
 
 // ---- (Stage 10.4g, D495) the scheduler's wake ----
 /**
- * The longest a scheduler sleeps without a wake: one lost, a parent deleted or put in plan mode (nothing wakes it for
- * those: its next pass reads them), and a piayn rolled back to one whose scheduler waits by a watch (its pass then).
+ * The longest a scheduler sleeps without a wake: one lost, and a piayn rolled back to one whose scheduler waits by a
+ * watch (its pass then). (Stage 10.8h) A parent deleted wakes it (src/session-meta.ts deleteSessionLocked).
  */
 export const WAKE_POLL_MS = 120_000;
 const SCHEDULER_KIND = "piayn.workflow-scheduler";
@@ -394,7 +394,8 @@ const wakeDoc = async (tx: any, parentId: any, doc: WorkflowsState): Promise<{ l
 };
 /**
  * (Stage 10.4g, D495) Wakes parent `parentId`'s scheduler, if it has one (inside commit `tx`, before its first table
- * write): a child's record marked deleted or back (src/features/subagents.ts), plan mode changed (src/features/plan.ts).
+ * write): a child's record marked deleted or back (src/features/subagents.ts), plan mode changed (src/features/plan.ts),
+ * the parent itself deleted (src/session-meta.ts deleteSessionLocked: its pass ends it).
  * Whether it was asleep and woken.
  */
 export async function wakeWorkflows(tx: any, parentId: any): Promise<boolean> {

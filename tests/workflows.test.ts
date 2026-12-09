@@ -502,6 +502,28 @@ describe("Stage 10.4g (D495): the scheduler sleeps between its passes; what free
     const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 20_000);
     expect(wfReports(st)[0]).toStartWith("[workflow wf1 completed: 2/2 nodes");
   }, 60_000);
+
+  // (Stage 10.8h) the parent deleted while its scheduler sleeps: the delete wakes it (its pass reads the parent gone and
+  // ends), not WAKE_POLL_MS (120 s) later. Its children were deleted before (a child's delete wakes it too, src/features/
+  // subagents.ts: with a child left, the parent's delete deleting it would wake it anyway)
+  test("the parent deleted wakes it: the scheduler ends at once, not at its 120 s look", async () => {
+    const parent = await newSession(c);
+    const a = gate(folder(), "wake-gone-a");
+    await call(parent, wf("start", { nodes: [{ id: "a", brief: a.hold, toolset: "read-only" }, { id: "b", brief: "after the plan", dependsOn: ["a"], writes: ["scratch/**"] }] }));
+    await until(parent, (s) => kid(s, "wf1-a") && !s.busy);
+    expect((await c.post(`/api/sessions/${parent}/plan`, { on: true })).status).toBe(200);
+    a.open();
+    const node = (s: any, id: string) => s.workflows?.find((r: any) => r.id === "wf1")?.nodes.find((n: any) => n.id === id);
+    const st = await until(parent, (s) => node(s, "a")?.state === "completed" && node(s, "b")?.waitsFor === "plan" && s, 20_000);
+    const first = await asleep(parent);
+    // its one child goes first: that wakes it, it sleeps again on another key
+    expect((await c.post(`/api/sessions/${kid(st, "wf1-a").id}/delete`, {})).status).toBe(200);
+    await poll("asleep again", async () => { const r = (await records("piayn.workflow-scheduler", parent))[0]; return r?.status === "sleeping" && JSON.stringify(r.signals) !== JSON.stringify(first.signals); }, { ms: 10_000, every: 50 });
+    const t0 = Date.now();
+    expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
+    await poll("no scheduler once its parent is deleted", async () => (await records("piayn.workflow-scheduler", parent)).length === 0, { ms: 15_000, every: 50 });
+    expect(Date.now() - t0).toBeLessThan(15_000);
+  }, 60_000);
 });
 
 describe("a restart while a node works", () => {
