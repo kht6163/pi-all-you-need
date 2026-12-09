@@ -8,6 +8,7 @@
 // would (its TypeScript, a .venv's Python, Rust build scripts, bunfig.toml's preload: the owner's decision), but reads
 // none of the project's .env files: lspRuntime.
 import { BUN_OPTIONS_MIN_BUN, bunAtLeast, NO_ENV_FILE, NO_ENV_FILE_MIN_BUN, noEnvFileArgs } from "../bun-env.ts";
+import type { LspPackage } from "./bundle.ts";
 
 export type LspServerId = "typescript" | "python" | "rust";
 export type LspStart = { argv: string[]; init?: unknown };
@@ -22,8 +23,15 @@ export type LspServerDef = {
   /** a native binary piayn installs where the project is (Stage 3.9s, src/lsp/binaries.ts; lspBinary) */
   binary?: "rust-analyzer";
   /** runtime: the runtime's argv (lspRuntime; empty for a native server) */
-  start(o: { runtime: readonly string[]; bundle: string; projectTs?: string; binary?: string }): LspStart;
+  start(o: LspStartOptions): LspStart;
 };
+/**
+ * `bundle`: the folder holding the shipped packages (an SSH host's upload); (Stage 10.9s, D550) `pkg`: each package's
+ * own folder instead (a local backend: node's lookup finds them apart in a bun global install).
+ */
+export type LspStartOptions = { runtime: readonly string[]; bundle: string; pkg?: Partial<Record<LspPackage, string>>; projectTs?: string; binary?: string };
+/** A shipped package's folder for a start. */
+const pkgDir = (o: LspStartOptions, name: LspPackage) => o.pkg?.[name] ?? `${o.bundle}/${name}`;
 
 /** A backend's runtime for the shipped servers (src/backend.ts lspHost): the server's bun, or an SSH host's bun or node. */
 export type LspRuntimeHost = { runtime: string; kind: "bun" | "node"; version: string };
@@ -62,14 +70,14 @@ export const LSP_SERVERS: readonly LspServerDef[] = [
     id: "typescript", name: "typescript-language-server", bundled: true,
     exts: { ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "typescriptreact", ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascriptreact" },
     start: (o) => ({
-      argv: [...o.runtime, `${o.bundle}/typescript-language-server/lib/cli.mjs`, "--stdio"],
-      init: { tsserver: { path: o.projectTs ?? `${o.bundle}/typescript/lib`, logVerbosity: "off" }, locale: "en", preferences: { includeCompletionsForModuleExports: false } },
+      argv: [...o.runtime, `${pkgDir(o, "typescript-language-server")}/lib/cli.mjs`, "--stdio"],
+      init: { tsserver: { path: o.projectTs ?? `${pkgDir(o, "typescript")}/lib`, logVerbosity: "off" }, locale: "en", preferences: { includeCompletionsForModuleExports: false } },
     }),
   },
   {
     id: "python", name: "basedpyright", bundled: true,
     exts: { ".py": "python", ".pyi": "python" },
-    start: (o) => ({ argv: [...o.runtime, `${o.bundle}/basedpyright/langserver.index.js`, "--stdio"] }),
+    start: (o) => ({ argv: [...o.runtime, `${pkgDir(o, "basedpyright")}/langserver.index.js`, "--stdio"] }),
   },
   {
     id: "rust", name: "rust-analyzer", bundled: false, binary: "rust-analyzer",

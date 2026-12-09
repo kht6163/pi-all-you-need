@@ -6,6 +6,7 @@
 // a remote project goes through the same lines. Types only here, plus Backends (the one place a project gets its backend).
 import { ProjectError, type Project } from "./projects.ts";
 import type { BinaryName } from "./lsp/binaries.ts";
+import type { LspPackage } from "./lsp/bundle.ts";
 import type { LongProc, ProjectRunners, RunOptions, RunResult } from "./project-runner.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import type { PathFlavor } from "./path-flavor.ts";
@@ -63,8 +64,9 @@ export interface ProjectBackend {
    * runtime that runs them and the folder holding the packages (local: the server's bun and the packages' folder; an SSH host:
    * its helper's runtime and the installed archive, made on the first call). Absent: no shipped servers there.
    * kind / version: the runtime's (Stage 7.2a, D381: src/lsp/servers.ts lspRuntime starts bun with no .env file).
+   * pkg: (Stage 10.9s, D550) each package's own folder (local: node's lookup, apart in a bun global install).
    */
-  lspHost?(): Promise<{ runtime: string; kind: "bun" | "node"; version: string; bundle: string; env?: Record<string, string> }>;
+  lspHost?(): Promise<{ runtime: string; kind: "bun" | "node"; version: string; bundle: string; pkg?: Partial<Record<LspPackage, string>>; env?: Record<string, string> }>;
   /**
    * A native language server piayn installs on this backend's computer (Stage 3.9s, src/lsp/binaries.ts): its path
    * there, downloaded / uploaded on first use. Absent: none can be installed.

@@ -118,7 +118,8 @@ describe("Stage 2.5v: version metadata", () => {
     if (sha !== undefined) expect(sha).toMatch(/^[0-9a-f]{4,40}$/);
     expect(versionLine({ version: "1.0.0", commit: "abc1234", bun: "1.4.3" })).toBe("piayn 1.0.0 (abc1234, bun 1.4.3)");
     expect(versionLine({ version: "1.0.0", bun: "1.4.3" })).toBe("piayn 1.0.0 (bun 1.4.3)");
-    expect(Object.keys(versionInfo()).sort()).toEqual(sha ? ["bun", "commit", "version"] : ["bun", "version"]);
+    expect(Object.keys(versionInfo()).sort()).toEqual(sha ? ["bun", "commit", "install", "version"] : ["bun", "install", "version"]);
+    expect(versionInfo().install).toBe("checkout"); // (Stage 10.9s) this worktree / clone
   });
 });
 

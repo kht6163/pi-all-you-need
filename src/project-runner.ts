@@ -18,7 +18,7 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import type { Subprocess } from "bun";
 import { BackendError, type Located, type PathKind, type ProjectBackend } from "./backend.ts";
-import { lspPackagesDir } from "./lsp/bundle.ts";
+import { lspPackages, lspPackagesDir } from "./lsp/bundle.ts";
 import { binaryRel, ensureBinary, lspBinDir, targetOf } from "./lsp/binaries.ts";
 import { cwdInside, workspaceConfiner } from "./confined-env.ts";
 import { FS_HELPER_MAX, hostHelperPool, type HelperPool } from "./fs-pool.ts";
@@ -78,7 +78,9 @@ function localRunner(root: string, parts: Pick<ProjectRunner, "shellPath" | "she
     lspHost: async () => {
       const bundle = lspPackagesDir();
       if (!bundle) throw new Error("language servers are off (PIAYN_LSP_DIR=off)");
-      return { runtime: process.execPath, kind: "bun" as const, version: Bun.version, bundle };
+      // (Stage 10.9s) each package where node's lookup finds it (a bun global install: hoisted, maybe apart)
+      const pkg = lspPackages();
+      return { runtime: process.execPath, kind: "bun" as const, version: Bun.version, bundle, ...(pkg ? { pkg } : {}) };
     },
     lspBinary: async (name) => {
       const target = targetOf(process.platform, process.arch);

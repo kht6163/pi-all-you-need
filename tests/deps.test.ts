@@ -7,7 +7,8 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkDeps, DEPS_DETAIL_MAX, depsError, depsLine, detailOf, ensureDeps, INSTALL_ARGS, installCommand, installEnv, lockHash, lockKeyDir, prepareRestart } from "../src/deps.ts";
+import { checkDeps, checkPackageDeps, DEPS_DETAIL_MAX, depsError, depsLine, detailOf, ensureDeps, INSTALL_ARGS, installCommand, installEnv, lockHash, lockKeyDir, packageDepsError, prepareRestart } from "../src/deps.ts";
+import { installKind } from "../src/install-kind.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { spawnServe } from "./helpers/server.ts";
@@ -18,6 +19,8 @@ const ROOT = join(import.meta.dir, "..");
 const tmp = tmpHome("piayn-deps-");
 let n = 0;
 const fresh = (name: string) => { const d = join(tmp, `${name}-${++n}`); mkdirSync(d, { recursive: true }); return d; };
+/** (Stage 10.9s) A stand-in checkout: a folder with a .git (src/install-kind.ts) — only a checkout installs. */
+const checkout = (name: string) => { const d = fresh(name); mkdirSync(join(d, ".git")); return d; };
 
 /** A bun.lock (JSONC: trailing commas) and package.json for `deps` (name → version) with `packages` (key → [spec, meta]). */
 function writeLock(root: string, deps: Record<string, string>, packages: Record<string, [string, Record<string, unknown>?]>) {
@@ -140,7 +143,7 @@ describe("the install", () => {
   test("ensureDeps: nothing to do; off says why; a fake install in the checkout with the made environment; a failure, not tried again by a start for a while, by a person at once; a time limit; one at a time", async () => {
     const f = fakeInstall();
     const env = { PIAYN_STUB: "1", PIAYN_DEPS_INSTALL: f.prog, HOME: "/h", PATH: process.env.PATH, BUN_OPTIONS: "--smol" };
-    const r = fresh("ensure"), data = join(r, "data");
+    const r = checkout("ensure"), data = join(r, "data");
     onePackage(r, "1.0.0", "1.0.0");
     const o = (more: object = {}) => { const q = quiet(); return { q, opts: { dataDir: data, env, execPath: "/nonexistent/bun", log: q.log, ...more } }; };
     let x = o();
@@ -200,7 +203,7 @@ describe("the install", () => {
 
   test("prepareRestart: the dependencies, then the code on disk (src/start-check.ts in a child bun): what failed and its output", async () => {
     const f = fakeInstall();
-    const r = fresh("prepare");
+    const r = checkout("prepare");
     mkdirSync(join(r, "src"));
     const check = join(r, "src", "start-check.ts");
     onePackage(r, "1.0.0", "1.0.0");
@@ -218,10 +221,57 @@ describe("the install", () => {
   }, 30_000);
 });
 
+describe("a package install or an unpacked archive (Stage 10.9s, D550)", () => {
+  /** <t>/bun/install/global/node_modules/piayn with spec, package.json's dependencies, its packages hoisted beside it. */
+  const globalPkg = (spec: string, deps: Record<string, string>) => {
+    const G = join(fresh("global"), "bun", "install", "global"), r = join(G, "node_modules", "piayn");
+    mkdirSync(r, { recursive: true });
+    writeFileSync(join(G, "package.json"), JSON.stringify({ dependencies: { piayn: spec } }));
+    writeFileSync(join(r, "package.json"), JSON.stringify({ name: "piayn", version: "2026.12.10", dependencies: deps }));
+    return { G, r };
+  };
+  const hoisted = (G: string, name: string, version: string) => { mkdirSync(join(G, "node_modules", name), { recursive: true }); writeFileSync(join(G, "node_modules", name, "package.json"), JSON.stringify({ name, version })); };
+
+  test("checkPackageDeps: the direct dependencies by node's lookup (hoisted or nested), their versions; a reason with the command that installs piayn again", () => {
+    const { G, r } = globalPkg("2026.12.10", { "left-pad": "1.1.0", "@s/b": "2.0.0", g: "github:o/g" });
+    hoisted(G, "left-pad", "1.1.0");
+    mkdirSync(join(r, "node_modules", "@s", "b"), { recursive: true });
+    writeFileSync(join(r, "node_modules", "@s", "b", "package.json"), JSON.stringify({ version: "2.0.0" }));
+    hoisted(G, "g", "0.0.1");
+    expect(checkPackageDeps(r)).toEqual({ ok: true, checked: 3 });
+    hoisted(G, "left-pad", "1.0.0");
+    rmSync(join(r, "node_modules"), { recursive: true });
+    const c = checkPackageDeps(r);
+    expect(c).toEqual({ ok: false, kind: "modules", checked: 3, problems: [{ name: "left-pad", have: "1.0.0", want: "1.1.0" }, { name: "@s/b", have: null, want: "2.0.0" }] });
+    expect(packageDepsError(installKind(r), c)).toBe("piayn's packages are incomplete or changed: left-pad 1.0.0 → 1.1.0, @s/b (not installed) → 2.0.0 — install piayn again: `bun install -g piayn@2026.12.10`");
+    const gh = globalPkg("github:kht6163/pi-all-you-need#v2026.12.10", { zz: "1.0.0" });
+    expect(packageDepsError(installKind(gh.r), checkPackageDeps(gh.r))).toBe("piayn's packages are incomplete or changed: zz (not installed) → 1.0.0 — install piayn again: `bun install -g github:kht6163/pi-all-you-need#v2026.12.10`");
+    const tree = fresh("tree");
+    writeFileSync(join(tree, "package.json"), JSON.stringify({ version: "1.0.0", dependencies: { zz: "1.0.0" } }));
+    expect(packageDepsError(installKind(tree), checkPackageDeps(tree))).toBe(`piayn's packages are incomplete or changed: zz (not installed) → 1.0.0 — run \`bun install --production\` in ${tree}`);
+  });
+
+  test("ensureDeps never installs there, its bun.lock (a GitHub install's) aside: the check only, a log line that says so", async () => {
+    const f = fakeInstall();
+    f.set("ok", "1.1.0");
+    const { G, r } = globalPkg("github:kht6163/pi-all-you-need#v2026.12.10", { "left-pad": "1.1.0" });
+    writeLock(r, { "left-pad": "1.1.0" }, { "left-pad": ["left-pad@1.1.0"] }); // the repository's bun.lock and package.json, with no node_modules
+    writeFileSync(join(r, "package.json"), JSON.stringify({ name: "piayn", version: "2026.12.10", dependencies: { "left-pad": "1.1.0" } }));
+    hoisted(G, "left-pad", "1.1.0");
+    const q = quiet();
+    const opts = { dataDir: join(r, "..", "..", "data"), env: { PIAYN_STUB: "1", PIAYN_DEPS_INSTALL: f.prog }, execPath: "/nonexistent/bun", log: q.log };
+    expect(await ensureDeps(r, opts)).toEqual({ ok: true, installed: false, check: { ok: true, checked: 1 } });
+    expect(q.lines).toEqual(["dependencies: 1 of piayn's own packages found (a GitHub install: piayn installs none itself)"]);
+    hoisted(G, "left-pad", "1.0.0");
+    expect(await ensureDeps(r, { ...opts, person: true })).toEqual({ ok: false, installed: false, error: "piayn's packages are incomplete or changed: left-pad 1.0.0 → 1.1.0 — install piayn again: `bun install -g github:kht6163/pi-all-you-need#v2026.12.10`", detail: "" });
+    expect([f.runs(), existsSync(join(r, "node_modules"))]).toEqual([0, false]);
+  });
+});
+
 // ---- bin/piayn.ts in a stand-in checkout ---------------------------------------------------------------------------
 /** A stand-in checkout: bin/piayn.ts copied (its import.meta.dir is the stand-in's), src linked, left-pad in its lock. */
 function standIn(want: string, have?: string): string {
-  const r = fresh("checkout");
+  const r = checkout("checkout");
   mkdirSync(join(r, "bin"));
   copyFileSync(join(ROOT, "bin", "piayn.ts"), join(r, "bin", "piayn.ts"));
   symlinkSync(join(ROOT, "src"), join(r, "src"));

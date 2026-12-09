@@ -27,6 +27,8 @@
 //         prepareRestart: bun install when the dependencies differ, the code on disk loads); else the server goes on.
 //     Every serve (the supervised child too) first compares node_modules with bun.lock and runs bun install
 //         --frozen-lockfile in this checkout when they differ (src/deps.ts ensureDeps; PIAYN_DEPS_INSTALL=off: never).
+//         (Stage 10.9s, D550) A bun global package (npm, GitHub) or an unpacked archive (src/install-kind.ts): its
+//         direct dependencies are looked for by node's lookup, never installed (src/deps.ts checkPackageDeps).
 //     --auth off (default; env PIAYN_AUTH=off, alias "none"): no login screen, no token, no cookie. The bind address
 //         must be loopback (127.0.0.0/8, ::1, localhost) or Tailscale (100.64.0.0/10, fd7a:115c:a1e0::/48), and every
 //         request's peer address must be loopback/Tailscale too. Anyone on the tailnet (incl. shared-in users) and any
@@ -88,6 +90,18 @@ if (argv.includes("--workspace")) fail("--workspace was removed: there is no def
 if (cmd === "service") {
   const { serviceCommand } = await import("../src/service.ts");
   process.exit(await serviceCommand(argv.slice(1), { exec: process.execPath, repo: join(import.meta.dir, ".."), env: process.env, cwd: process.cwd(), out: (t) => process.stdout.write(t), err: (t) => process.stderr.write(t) }));
+}
+
+// (Stage 10.9s, D550) Bun against package.json's engines.bun, which bun does not hold an install to (`bun install -g
+// piayn` on any bun): below 1.4 serve stops here with a sentence (the server's modules would fail on node:sqlite and the
+// like), below engines a warning line.
+if (cmd === "serve") {
+  const { bunVersionProblem } = await import("../src/install-kind.ts");
+  let engines: string | undefined;
+  try { engines = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8"))?.engines?.bun; } catch {}
+  const bun = bunVersionProblem(Bun.version, typeof engines === "string" ? engines : undefined);
+  if (bun.stop) fail(bun.stop);
+  if (bun.warn) console.error(`piayn: warning: ${bun.warn}`);
 }
 
 // serve settings are validated here too, before initHome: an invalid value must not create a home directory.

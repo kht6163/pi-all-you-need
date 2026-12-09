@@ -37,7 +37,9 @@ Options:
 
 Dependencies: before it starts, serve compares this checkout's node_modules with its bun.lock and, when they
 differ, runs bun install --frozen-lockfile here (not again for 10 minutes after one that failed; env
-PIAYN_DEPS_INSTALL=off: never); when they still differ it exits 1 saying which packages.
+PIAYN_DEPS_INSTALL=off: never); when they still differ it exits 1 saying which packages. Installed with bun install -g
+(npm or GitHub), it only looks for its own packages and never installs them: when one is missing it exits 1 with the
+command that installs piayn again.
 Signals: SIGINT, SIGTERM and SIGHUP stop the server gracefully (exit 0; supervised, the supervisor passes them on
 and exits once the server has); SIGUSR2 restarts it (supervised only). Bun reads the .env files of the folder you
 start in once, in the supervisor; the server gets that environment and reads none itself.
@@ -105,7 +107,8 @@ Serve options passed on (checked as serve checks them): --host ADDR, --port N, -
   --supervise is always there. See piayn help serve.`;
 
 const VERSION = `piayn version   (also: piayn --version, piayn -V)
-  Print the version: package.json's version, the git commit of this checkout (when there is one) and Bun's version.`;
+  Print the version: package.json's version, the git commit of this checkout (when there is one; a GitHub install:
+  the commit bun installed, with "github"; an npm install: "npm") and Bun's version.`;
 
 const HELP = `piayn help [command]
   Show this help, or one command's.`;

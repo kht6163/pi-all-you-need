@@ -26,7 +26,7 @@ import { isAbsolute, join } from "node:path";
 import { lockHolder } from "./lock.ts";
 import { parentPid } from "./platform/proc.ts";
 import { absolutePathEntries } from "./search-path.ts";
-import { absolute, address, answers, checkServe, FAILED_LOG_LINES, lineDiff, parseServiceArgs, SERVE_PORT, SERVICE_ENV, SERVICE_WAIT_MS, type ServiceArgs, type ServiceIo, serviceLookMs, selfOf } from "./service.ts";
+import { absolute, address, answers, checkServe, FAILED_LOG_LINES, lineDiff, parseServiceArgs, SERVE_PORT, SERVICE_ENV, SERVICE_WAIT_MS, type ServiceArgs, type ServiceIo, serviceCwd, serviceLookMs, selfOf } from "./service.ts";
 import { type CtlResult, CTL_JOB_MS, CTL_QUERY_MS, LAUNCHD_LABEL, LAUNCHD_LABEL_RE, type LaunchctlCall, launchctlArgs, ownLaunchctl, runLaunchctl } from "./service-ctl.ts";
 
 export { LAUNCHD_LABEL };
@@ -88,6 +88,8 @@ export type PlistSpec = {
   exec: string;
   /** The checkout: the working directory and bin/piayn.ts. */
   repo: string;
+  /** (Stage 10.9s, D550) The working directory when not the checkout (src/service.ts serviceCwd). */
+  cwd?: string;
   /** serve's options after `serve --supervise`, as given (a --home already absolute). */
   serve: readonly string[];
   /** The installing shell's environment: SERVICE_ENV's that are set and not empty. */
@@ -126,7 +128,7 @@ export function plistText(s: PlistSpec): string {
     ...args.map((a) => `\t\t<string>${a}</string>`),
     "\t</array>",
     "\t<key>WorkingDirectory</key>",
-    `\t<string>${absPath("the checkout", s.repo)}</string>`,
+    `\t<string>${s.cwd !== undefined ? absPath("the working directory", s.cwd) : absPath("the checkout", s.repo)}</string>`,
     ...(env.length ? ["\t<key>EnvironmentVariables</key>", "\t<dict>", ...env, "\t</dict>"] : []),
     "\t<key>RunAtLoad</key>",
     "\t<true/>",
@@ -327,7 +329,7 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
     if (p.sub === "install" || p.sub === "print") {
       checkServe(p.values, env);
       serveHome = p.values.has("home") ? absolute(p.values.get("home")!, { cwd: io.cwd, home }) : env.PIAYN_HOME ?? join(home, ".piayn");
-      text = plistText({ label, exec: io.exec, repo: io.repo, serve: p.serve, env, log: serviceLog(serveHome), throttle: throttleS(io.env) });
+      text = plistText({ label, exec: io.exec, repo: io.repo, ...serviceCwd(io.repo, serveHome), serve: p.serve, env, log: serviceLog(serveHome), throttle: throttleS(io.env) });
     }
   } catch (e: any) { complain(e?.message ?? String(e)); return 2; }
   if (p.sub === "print") { io.out(text); return 0; }

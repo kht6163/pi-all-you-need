@@ -21,6 +21,7 @@ import { chmodSync, closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, open
 import { get as httpGet } from "node:http";
 import { isAbsolute, join, resolve } from "node:path";
 import { bindRefusal } from "./bind.ts";
+import { installKind } from "./install-kind.ts";
 import { lockHolder } from "./lock.ts";
 import { hostOs } from "./platform/index.ts";
 import { parentPid } from "./platform/proc.ts";
@@ -84,16 +85,31 @@ export type UnitSpec = {
   exec: string;
   /** The checkout (bin/piayn.ts's parent folder): the working directory and bin/piayn.ts. */
   repo: string;
+  /**
+   * (Stage 10.9s, D550) The working directory when it is not the checkout: a bun global package's or an unpacked
+   * archive's serve runs in its home (serviceCwd) — a reinstall replaces the package's folder, and a process left
+   * in a removed folder cannot start a bun.
+   */
+  cwd?: string;
   /** serve's options after `serve --supervise`, as given (a --home already absolute). */
   serve: readonly string[];
   /** The installing shell's environment: SERVICE_ENV's that are set and not empty. */
   env: Record<string, string | undefined>;
 };
 
+/**
+ * (Stage 10.9s, D550) The unit's (and the launchd agent's) working directory: the checkout's own (its .env, as before)
+ * for a checkout, else the serve's home (a bun global package's folder is replaced by every reinstall).
+ */
+export function serviceCwd(repo: string, serveHome: string): { cwd?: string } {
+  return installKind(repo).kind === "checkout" ? {} : { cwd: serveHome };
+}
+
 /** The unit file. Throws on what systemd could not take as one value (see execWord). */
 export function unitText(s: UnitSpec): string {
   unitPath("the bun path", s.exec);
   unitPath("the checkout", s.repo);
+  if (s.cwd !== undefined) unitPath("the working directory", s.cwd);
   const env: string[] = [];
   for (const k of SERVICE_ENV) {
     const v = s.env[k];
@@ -116,7 +132,7 @@ export function unitText(s: UnitSpec): string {
     "",
     "[Service]",
     "Type=simple",
-    `WorkingDirectory=${specifiers(s.repo)}`,
+    `WorkingDirectory=${specifiers(s.cwd ?? s.repo)}`,
     ...env,
     `ExecStart=${cmd.join(" ")}`,
     "SyslogIdentifier=piayn",
@@ -462,7 +478,7 @@ export async function serviceCommand(args: readonly string[], io: ServiceIo): Pr
     for (const k of ["PIAYN_HOME", "PIAYN_MODELS_JSON"]) env[k] = env[k]?.trim() ? absolute(env[k]!, { cwd: io.cwd, home }) : undefined;
     if (p.sub !== "uninstall") {
       checkServe(p.values, env);
-      text = unitText({ exec: io.exec, repo: io.repo, serve: p.serve, env });
+      text = unitText({ exec: io.exec, repo: io.repo, serve: p.serve, env, ...serviceCwd(io.repo, p.values.has("home") ? absolute(p.values.get("home")!, { cwd: io.cwd, home }) : env.PIAYN_HOME ?? join(home, ".piayn")) });
     }
     dir = unitDir(io.env);
     if (p.sub !== "print" && io.env.PIAYN_SERVICE_UNIT) throw new Usage(`PIAYN_SERVICE_UNIT is set: service ${p.sub} only ever acts on ${SERVICE_UNIT} (the variable names a check's transient unit, for start, stop, restart, status and logs)`);

@@ -168,7 +168,7 @@ describe("global routes by path (Stage 3.0v)", () => {
   test("version, me and restart answer as before (Stage 3.4d)", async () => {
     const v = await call("GET", "/api/version", { auth: true });
     expect(v.status).toBe(200);
-    expect(Object.keys(v.j).filter((k) => k !== "commit")).toEqual(["version", "bun"]);
+    expect(Object.keys(v.j).filter((k) => k !== "commit")).toEqual(["version", "bun", "install"]); // install: Stage 10.9s
     expect(typeof v.j.version).toBe("string");
     for (const method of ["POST", "PUT", "DELETE"]) {
       expect([method, await call(method, "/api/version", { auth: true, body: "{}" })]).toEqual([method, { status: 405, j: { error: "method not allowed" } }]);

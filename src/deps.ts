@@ -13,12 +13,17 @@
 // --frozen-lockfile --no-progress`, cwd the piayn checkout (never a project), a made environment (installEnv), no
 // stdin, DEPS_INSTALL_MS, output capped and masked. Tests: PIAYN_DEPS_INSTALL=off (every test server and CLI run), or a
 // fake program's absolute path, taken with PIAYN_STUB=1 only.
+// (Stage 10.9s, D550) All of the above is a checkout's (src/install-kind.ts). A bun global package (npm, GitHub) or an
+// unpacked archive has its packages where bun put them (a global install hoists them beside piayn, in a node_modules
+// that is bun's and the owner's, shared with other global packages; a GitHub install brings a bun.lock that nothing
+// installed): checkPackageDeps only looks for package.json's dependencies by node's lookup and never installs anything.
 // A leaf module: node: built-ins and leaf modules only (bin/piayn.ts runs it before the server's modules are imported:
 // with the wrong packages those are what fails).
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { noEnvFileArgs } from "./bun-env.ts";
+import { findPackage, installKind, type InstallKind } from "./install-kind.ts";
 import { acquireLock, LockHeld } from "./lock.ts";
 import { maskAll } from "./mask.ts";
 import { absolutePathEntries, FALLBACK_PATH } from "./search-path.ts";
@@ -112,6 +117,47 @@ export function checkDeps(root: string): DepsCheck {
     if (have.version !== want) problems.push({ name: key, have: typeof have.version === "string" ? have.version : null, want });
   }
   return problems.length ? { ok: false, kind: "modules", problems, checked } : { ok: true, checked };
+}
+
+/**
+ * (Stage 10.9s, D550) A package install's (or an unpacked archive's) dependencies: each of package.json's dependencies
+ * found by node's lookup from root, its version within the spec (exact in piayn's). No bun.lock, no install. Never throws.
+ */
+export function checkPackageDeps(root: string): DepsCheck {
+  const deps = readJson(join(root, "package.json"))?.dependencies;
+  if (!deps || typeof deps !== "object") return { ok: true, checked: 0, skipped: "package.json names no dependencies" };
+  const problems: DepsProblem[] = [];
+  let checked = 0;
+  for (const [name, spec] of Object.entries<unknown>(deps)) {
+    if (typeof spec !== "string") continue;
+    checked++;
+    const dir = findPackage(name, root);
+    const have = dir ? readJson(join(dir, "package.json")) : undefined;
+    if (!have) { problems.push({ name, have: null, want: spec }); continue; }
+    const v = typeof have.version === "string" ? have.version : null;
+    // a spec that is not a version or range (a git or file source) is only looked for
+    if (!/^[~^<>=]*\s*\d/.test(spec)) continue;
+    let fits = false;
+    try { fits = !!v && Bun.semver.satisfies(v, spec); } catch {}
+    if (!fits) problems.push({ name, have: v, want: spec });
+  }
+  return problems.length ? { ok: false, kind: "modules", problems, checked } : { ok: true, checked };
+}
+
+/** How a package install is named in a log line or a reason. */
+const installWords = (k: InstallKind) => k.kind === "tree" ? "an unpacked piayn" : k.kind !== "package" ? "a checkout" : k.via === "npm" ? "an npm install" : k.via === "github" ? "a GitHub install" : "a package install";
+
+/** The reason a person reads when a package install's packages are not there: what differs and how to install again. */
+export function packageDepsError(k: InstallKind, c: DepsCheck): string {
+  if (c.ok) return "";
+  const v = readJson(join(k.root, "package.json"))?.version;
+  const ver = typeof v === "string" && /^[\w.+-]+$/.test(v) ? v : "latest";
+  let how: string;
+  if (k.kind === "package" && k.via === "npm") how = `install piayn again: \`bun install -g piayn@${ver}\``;
+  else if (k.kind === "package" && k.via === "github") how = `install piayn again: \`bun install -g ${ver === "latest" ? k.spec : `${k.spec.replace(/#.*$/, "")}#v${ver}`}\``;
+  else if (k.kind === "package") how = `install piayn again the way it was installed (${k.spec || "its package"})`;
+  else how = `run \`bun install --production\` in ${k.root}`;
+  return `piayn's packages are incomplete or changed: ${depsLine(c)} — ${how}`;
 }
 
 /** A check's differences in one line: `a 1.7.0 → 1.8.0, b (not installed) → 0.1.1, … and N more`. */
@@ -221,6 +267,15 @@ export function ensureDeps(root: string, o: EnsureOptions): Promise<EnsureResult
 }
 
 async function ensure(root: string, o: EnsureOptions): Promise<EnsureResult> {
+  // (Stage 10.9s, D550) a package install or an unpacked archive: look, never install
+  const k = installKind(root);
+  if (k.kind !== "checkout") {
+    const c = checkPackageDeps(root);
+    if (c.ok) { o.log(c.skipped ? `dependencies not checked: ${c.skipped}` : `dependencies: ${c.checked} of piayn's own packages found (${installWords(k)}: piayn installs none itself)`); return { ok: true, installed: false, check: c }; }
+    const error = packageDepsError(k, c);
+    o.log(error);
+    return { ok: false, installed: false, error, detail: "" };
+  }
   const first = checkDeps(root);
   if (first.ok) { if (first.skipped) o.log(`dependencies not checked: ${first.skipped}`); return { ok: true, installed: false, check: first }; }
   const why = depsError(root, first);

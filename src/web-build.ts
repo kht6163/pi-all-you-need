@@ -360,10 +360,22 @@ export function firstScreenKeys(keys: Iterable<string>, sources: Iterable<string
 export function dictScript(l: string, entries: [string, string][]): string {
   return `"use strict";(function(r){var L=r.PiaynLocales=r.PiaynLocales||{};L[${JSON.stringify(l)}]=Object.assign(L[${JSON.stringify(l)}]||{},${JSON.stringify(Object.fromEntries(entries))})})(typeof window!=="undefined"?window:globalThis);\n`;
 }
-/** The source files of `outputs` (a build's metafile outputs, by name) `names` (paths relative to the build's cwd), virtual modules and packages left out. */
-function inputsOf(outputs: Record<string, { inputs: Record<string, unknown> }>, names: Iterable<string>): string[] {
+/**
+ * The source files of `outputs` (a build's metafile outputs, by name) `names` (paths relative to the build's cwd) that are
+ * root's own: virtual modules and packages left out. (Stage 10.9s, D550) A package is a node_modules under root or a
+ * file outside it, not any path with node_modules in it: a bun global install's root is <G>/node_modules/piayn, and
+ * every input was dropped (the first screen's keys went to the dictionary's rest).
+ */
+function inputsOf(outputs: Record<string, { inputs: Record<string, unknown> }>, names: Iterable<string>, root: string): string[] {
   const out = new Set<string>();
-  for (const n of names) for (const i of Object.keys(outputs[n]?.inputs ?? {})) if (!i.includes(":") && !i.includes("node_modules")) out.add(resolve(i));
+  for (const n of names) {
+    for (const i of Object.keys(outputs[n]?.inputs ?? {})) {
+      if (i.includes(":")) continue;
+      const abs = resolve(i), rel = relative(root, abs);
+      if (!rel || rel.startsWith("..") || isAbsolute(rel) || rel.split(/[\\/]/).includes("node_modules")) continue;
+      out.add(abs);
+    }
+  }
   return [...out];
 }
 /**
@@ -516,7 +528,7 @@ export async function buildWeb(root: string, hash = webSourceHash(root), extra?:
   // (Stage 8.8n) the first screen's code: the entry's and its static chunks' inputs (the metafile names outputs as the build's cwd sees them)
   const outs = (built as Meta).metafile?.outputs ?? {};
   const firstNames = new Set([main, ...preload]);
-  const code = inputsOf(outs, Object.keys(outs).filter((o) => firstNames.has(o.replace(/^.*\//, ""))));
+  const code = inputsOf(outs, Object.keys(outs).filter((o) => firstNames.has(o.replace(/^.*\//, ""))), root);
   const parts = await dictParts(root, code);
   if (parts) files.push(...parts.files);
   return { hash, files, main, preload, css, icons: iconsFile(root), ...(parts ? { dict: parts.dict } : {}) };

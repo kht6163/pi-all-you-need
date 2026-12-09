@@ -16,7 +16,8 @@
 // request path: src/static.ts gzipBody).
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
+import { findPackage } from "./install-kind.ts";
 import { gzipBody, SECURITY_HEADERS, type Gzipped } from "./static.ts";
 
 /** public/ files the server serves under /vendor/render/ (tests/helpers/source.ts unservedPublicFiles counts them served). */
@@ -40,11 +41,9 @@ export const EXCLUDED_CHUNK = 'throw new Error("piayn does not serve this Mermai
 
 /** Where package `name` is installed for code in `from` (node's lookup: from's node_modules, then each parent's). */
 function pkgDir(name: string, from: string): string {
-  for (let d = from; ; d = dirname(d)) {
-    const p = join(d, "node_modules", name);
-    if (existsSync(join(p, "package.json"))) return p;
-    if (dirname(d) === d) throw new Error(`${name}: not installed (from ${from})`);
-  }
+  const p = findPackage(name, from);
+  if (!p) throw new Error(`${name}: not installed (from ${from})`);
+  return p;
 }
 
 /**

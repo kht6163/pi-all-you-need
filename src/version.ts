@@ -3,8 +3,11 @@
 // GET /api/version and Settings > General > About. Read once per process (the server does not change under itself;
 // a restart reads them again). Only these three values: no paths, no environment. Idea from pi-pocket's
 // src/server/versions.ts (MIT); no code copied.
+// (Stage 10.9s, D550) And how it was installed (src/install-kind.ts): the commit is a checkout's only (a global package
+// inside a dotfiles repository showed that repository's), a GitHub install's is the one bun's global lock pins.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { installKind, installName } from "./install-kind.ts";
 import { ownCommandEnv } from "./search-path.ts";
 import type { VersionInfo } from "./shared/version.ts";
 
@@ -23,12 +26,14 @@ export function pkgVersion(root = ROOT): string {
 }
 
 /**
- * The short commit of HEAD (git rev-parse, 2 s at most), or undefined: not a checkout, no git, or a broken repo.
+ * The short commit of HEAD (git rev-parse, 2 s at most), or undefined: not a checkout (Stage 10.9s: root itself has no
+ * .git — git would answer a repository above it), no git, or a broken repo.
  * (Stage 7.1n, D380) git is the one PATH's absolute entries name, with only those in its PATH (src/search-path.ts
  * ownCommandEnv): an empty, "." or relative entry of the server's PATH (a systemd unit's is the installing shell's)
  * would be the checkout, where a `git` file is not git.
  */
 export function gitSha(root = ROOT): string | undefined {
+  if (installKind(root).kind !== "checkout") return undefined;
   try {
     const env = ownCommandEnv({ ...process.env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" }, { win: false });
     const git = Bun.which("git", { PATH: env.PATH!, cwd: "/" });
@@ -41,17 +46,25 @@ export function gitSha(root = ROOT): string | undefined {
   } catch { return undefined; }
 }
 
+/** { version, commit?, bun, install } of the piayn in root. */
+export function versionOf(root: string): VersionInfo {
+  const k = installKind(root);
+  const commit = k.kind === "checkout" ? gitSha(root) : k.kind === "package" && k.via === "github" ? k.commit : undefined;
+  return { version: pkgVersion(root), ...(commit ? { commit } : {}), bun: Bun.version, install: installName(k) };
+}
+
 let cached: VersionInfo | undefined;
-/** { version, commit?, bun }, computed on the first call. */
+/** This piayn's versionOf, computed on the first call. */
 export function versionInfo(): VersionInfo {
-  if (!cached) {
-    const commit = gitSha();
-    cached = { version: pkgVersion(), ...(commit ? { commit } : {}), bun: Bun.version };
-  }
+  if (!cached) cached = versionOf(ROOT);
   return cached;
 }
 
-/** The one line `piayn --version` prints: "piayn 2026.10.26 (abc1234, bun 1.4.3)". */
+/**
+ * The one line `piayn --version` prints: "piayn 2026.10.26 (abc1234, bun 1.4.3)" (a checkout), "(npm, bun 1.4.3)",
+ * "(github 9d24b82, bun 1.4.3)", "(package, bun …)", or "(bun 1.4.3)" (an unpacked archive).
+ */
 export function versionLine(v: VersionInfo = versionInfo()): string {
-  return `piayn ${v.version} (${v.commit ? `${v.commit}, ` : ""}bun ${v.bun})`;
+  const how = v.install === "npm" || v.install === "github" || v.install === "package" ? `${v.install}${v.commit ? ` ${v.commit}` : ""}, ` : v.commit ? `${v.commit}, ` : "";
+  return `piayn ${v.version} (${how}bun ${v.bun})`;
 }

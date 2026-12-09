@@ -15,7 +15,7 @@ import type { ProjectBackend } from "../backend.ts";
 import { maskAll, maskClip } from "../mask.ts";
 import { rssTreesKbAsync } from "../platform/proc.ts";
 import type { LongProc } from "../project-runner.ts";
-import { lspPackage, lspPackagesDir, LSP_PACKAGES } from "./bundle.ts";
+import { lspPackage, lspPackagesDir, LSP_PACKAGES, type LspPackage } from "./bundle.ts";
 import { lspBinDir } from "./binaries.ts";
 import { LspClient, LspError } from "./client.ts";
 import { hasCargo, rustProject } from "./rust-project.ts";
@@ -111,12 +111,12 @@ export class LspInstance {
     this.docs.clear(); this.diags.clear();
     this.quiescent = this.def.id === "rust" ? false : undefined; // (rust-analyzer reports its status: loading until it says so)
     const b = this.backend, root = this.project.path;
-    let host: { bundle: string; env?: Record<string, string> } = { bundle: "" };
+    let host: { bundle: string; pkg?: Partial<Record<LspPackage, string>>; env?: Record<string, string> } = { bundle: "" };
     // (Stage 7.2a, D381: bun with no .env file, for the server and the bun processes it starts; servers.ts lspRuntime)
     let runtime: { argv: string[]; env: Record<string, string> } = { argv: [], env: {} };
     if (this.def.bundled) {
       if (!b.lspHost) return this.unavailable(`${this.def.name} is not available for this project`);
-      if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder)`);
+      if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder, or install piayn again)`);
       try { const h = await b.lspHost(); host = h; runtime = lspRuntime(h); } catch (e: any) { return this.unavailable(`${this.def.name}: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
     }
     if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`);
@@ -131,7 +131,7 @@ export class LspInstance {
       projectTs = (await b.pathKind(`${lib}/tsserver.js`, { follow: true }).catch(() => "missing")) === "file" ? lib : undefined;
       this.typescript = projectTs ? "project" : "shipped";
     }
-    let { argv, init } = this.def.start({ runtime: runtime.argv, bundle: host.bundle, projectTs, binary });
+    let { argv, init } = this.def.start({ runtime: runtime.argv, bundle: host.bundle, ...(host.pkg ? { pkg: host.pkg } : {}), projectTs, binary });
     this.rustSettings = undefined;
     if (this.def.id === "rust" && !(await hasCargo(b))) {
       this.rustSettings = await this.rustConfig();
@@ -481,7 +481,9 @@ export function treeRssMB(pids: readonly number[]): Promise<Map<number, number |
  */
 export function hidePaths(text: string): string {
   let out = text;
-  for (const [dir, name] of [[lspBinDir(), "<piayn's language server binaries>"], [lspPackagesDir(), "<piayn's language server packages>"]] as const) {
+  // (Stage 10.9s) each package's parent too: node's lookup can find them apart (a bun global install)
+  const pkgDirs = [lspPackagesDir(), ...LSP_PACKAGES.map((n) => { const p = lspPackage(n); return p ? p.slice(0, p.lastIndexOf("/")) : undefined; })];
+  for (const [dir, name] of [[lspBinDir(), "<piayn's language server binaries>"], ...[...new Set(pkgDirs)].map((d) => [d, "<piayn's language server packages>"] as const)] as const) {
     if (dir && dir.length > 1) out = out.split(dir).join(name);
   }
   return out;
