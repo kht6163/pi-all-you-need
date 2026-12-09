@@ -27,7 +27,7 @@ import { addressClass, refreshOwnAddresses } from "../addresses.ts";
 import {
   LAUNCH_KINDS, MCP_ERRORS, MCP_LIMIT_DEFAULTS, MCP_LIMIT_RANGES, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX,
   MCP_MODERN, MCP_PROJECT_PLACEHOLDER, MCP_TOOL_PATTERN, MCP_DOCKER_START_SEC, RESOLVED_KEYS,
-  type ApprovalCtx, type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
+  type ApprovalCtx, type ApprovalLegacy, type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
   type McpRuntimeName, type McpRuntimeView, type McpSecretsDoc, type McpServer, type McpWarning, type ResolvedPaths,
 } from "./types.ts";
 import { Refusal } from "../refusal.ts";
@@ -308,13 +308,14 @@ export function approvalRuntimes(s: McpServer, ctx: ApprovalCtx): Record<string,
  * (wave 7.6, D392, D396) A server of an SSH host adds `remote` {hostId, dest} (its realpaths and class are the host's);
  * this computer's servers have no such key, so their hash is the one they had.
  * (Stage 10.7a, D531) `runtimeSet`: approvalRuntimes (the runtime paths a person set that it runs with), only when one is
- * set — without one the hash is D522's. `bare` (an approval before 10.7a, isApproved) and `older` leave it out.
+ * set — without one the hash is D522's. `bare` (an approval before 10.7a, isApproved) and `older` leave it out;
+ * `runtimeSet` (Stage 10.7g: an approval record's own, approvalLegacy) stands for the paths set now.
  * The confirm dialog shows exactly this object (GET .../approve).
  */
-export function approvalSpec(s: McpServer, ctx: ApprovalCtx, o: { older?: boolean; bare?: boolean } = {}): Record<string, unknown> {
+export function approvalSpec(s: McpServer, ctx: ApprovalCtx, o: { older?: boolean; bare?: boolean; runtimeSet?: Record<string, string> } = {}): Record<string, unknown> {
   const spec: Record<string, unknown> = { transport: s.transport, scope: s.scope, projectId: s.projectId ?? null, install: { seq: s.install.seq } };
   if (s.remote) spec.remote = { hostId: s.remote.hostId, dest: s.remote.dest };
-  const set = o.older || o.bare ? {} : approvalRuntimes(s, ctx);
+  const set = o.older || o.bare ? {} : o.runtimeSet ?? approvalRuntimes(s, ctx);
   if (Object.keys(set).length) spec.runtimeSet = set;
   if (s.stdio) {
     const st = s.stdio;
@@ -347,20 +348,43 @@ export const launchHash = (s: McpServer, ctx: ApprovalCtx) => sha256hex(canonica
 export const olderLaunchHash = (s: McpServer, ctx: ApprovalCtx) => sha256hex(canonicalJson(approvalSpec(s, ctx, { older: true })));
 /** (Stage 10.7a) The hash a piayn of 10.5v-10.6 recorded: D522's, no runtimeSet. */
 const bareLaunchHash = (s: McpServer, ctx: ApprovalCtx) => sha256hex(canonicalJson(approvalSpec(s, ctx, { bare: true })));
+/** (Stage 10.7g) The hash of a rule before 10.7a: "bare" (D522's), "older" (before 10.5v: an npm, PyPI or docker server's runtimes' realpaths in it). */
+const legacyHash = (s: McpServer, ctx: ApprovalCtx, rule: "bare" | "older") => (rule === "bare" ? bareLaunchHash(s, ctx) : !!s.stdio && s.stdio.launch.kind !== "command" ? olderLaunchHash(s, ctx) : undefined);
 /**
  * (Stage 10.7a, D531) An approval recorded before 10.7a (hash without runtimeSet: D522's, or SR5b O2's older one of an npm,
- * PyPI or docker server): the record of it stands for these runtime paths (the store's markApprovals (src/mcp/store.ts) writes them once).
+ * PyPI or docker server). Only for a record not marked yet (no `runtimes`: isApproved) and the mark itself (approvalLegacy).
  */
-export const approvedBefore = (s: McpServer, ctx: ApprovalCtx) => !!s.approval && (s.approval.hash === bareLaunchHash(s, ctx) || (!!s.stdio && s.stdio.launch.kind !== "command" && s.approval.hash === olderLaunchHash(s, ctx)));
+const approvedBefore = (s: McpServer, ctx: ApprovalCtx) => !!s.approval && (s.approval.hash === legacyHash(s, ctx, "bare") || s.approval.hash === legacyHash(s, ctx, "older"));
 /**
- * Approved: the recorded hash is the current one (the runtime paths set now in it, Stage 10.7a); or (an approval before
- * 10.7a) a hash without them, while the paths its record stands for (`approval.runtimes`; absent: none) are the ones set
- * now. A path set, changed or cleared since: not approved ("changed", a new approval).
+ * (Stage 10.7g, SR8 F1, SR5b O2) The upgrade's mark of a record (the store's markApprovals (src/mcp/store.ts), once): the
+ * rule its hash is under for the server as it is and `runtimes` (the paths the record will stand for) — undefined when it
+ * is the hash of now with those (a new approval's), "bare" or "older" (approved before 10.7a, by that rule), "changed"
+ * (no rule holds: edited since the approval; only a new approval, or the hash of now, approves it then).
+ */
+export function approvalLegacy(s: McpServer & { approval: NonNullable<McpServer["approval"]> }, runtimes: Record<string, string>, ctx: ApprovalCtx): ApprovalLegacy | undefined {
+  const h = s.approval.hash;
+  if (h === sha256hex(canonicalJson(approvalSpec(s, ctx, { runtimeSet: runtimes })))) return undefined;
+  return h === legacyHash(s, ctx, "bare") ? "bare" : h === legacyHash(s, ctx, "older") ? "older" : "changed";
+}
+/**
+ * Approved: the recorded hash is the current one (the runtime paths set now in it, Stage 10.7a). (Stage 10.7g, SR8 F1,
+ * SR5b O2) A record the upgrade marked "bare" or "older": only that rule's hash, while the paths it stands for
+ * (`approval.runtimes`) are the ones set now — never the hash of now (one marked over a path, then cleared, would match
+ * D522's). A record not marked yet (an older piayn's, until the boot, the SSH side or a put-back marks it): read as
+ * standing for none — the hash of now, or with no path set a rule before 10.7a. A path set, changed or cleared since: not
+ * approved ("changed", a new approval).
+ * When to remove the rules before 10.7a (SR5b O2): once no record carries legacy "bare" or "older" (the boot's log line
+ * "still hold on a hash from before 10.7a" no longer seen where piayn runs: each such server approved again once), and no
+ * piayn before 10.7a is run on that data again (its approvals have no `runtimes`). Then: legacyHash, bareLaunchHash,
+ * olderLaunchHash, approvedBefore and the two branches below go; a record still marked is "changed" (closed: one approval).
  */
 export function isApproved(s: McpServer, ctx: ApprovalCtx): s is McpServer & { approval: NonNullable<McpServer["approval"]> } {
-  if (!s.approval) return false;
-  if (s.approval.hash === launchHash(s, ctx)) return true;
-  return canonicalJson(s.approval.runtimes ?? {}) === canonicalJson(approvalRuntimes(s, ctx)) && approvedBefore(s, ctx);
+  const a = s.approval;
+  if (!a) return false;
+  const now = approvalRuntimes(s, ctx);
+  if (a.runtimes === undefined) return a.hash === launchHash(s, ctx) || (!Object.keys(now).length && approvedBefore(s, ctx));
+  if (a.legacy === "bare" || a.legacy === "older") return canonicalJson(a.runtimes) === canonicalJson(now) && a.hash === legacyHash(s, ctx, a.legacy);
+  return a.hash === launchHash(s, ctx);
 }
 
 // ---- scope merge (§2.7)

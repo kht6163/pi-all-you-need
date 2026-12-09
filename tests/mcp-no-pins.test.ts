@@ -88,7 +88,10 @@ describe("runtimes found at every start, never pinned", () => {
     for (const s of [n, p]) { await t.m.stop(s.id); expect([t.status(s.id), (await t.m.test(s.id)).ok]).toEqual(["ok", true]); }
     expect(readInstall(t.mp, n.id)?.unpinned).toBeUndefined();
     // an approval recorded by an older piayn (its runtimes' realpaths hashed) holds; then the runtimes move (nvm)
+    // ((Stage 10.7g, SR5b O2) as the upgrade's mark leaves it: that rule kept for the record, legacy "older")
     for (const s of [n, p]) t.store.setApproval(s.id, olderHash(t.store.get(s.id)!));
+    t.store.markApprovals(() => true);
+    for (const s of [n, p]) expect(t.store.get(s.id)!.approval!.legacy).toBe("older");
     t.env.PATH = `${b}:/usr/bin:/bin`;
     rmSync(a, { recursive: true, force: true });
     for (const s of [n, p]) {
@@ -120,6 +123,8 @@ describe("runtimes found at every start, never pinned", () => {
     expect([t.status(s.id), (await t.m.test(s.id)).ok]).toEqual(["ok", true]);
     await t.m.stop(s.id);
     t.store.setApproval(s.id, olderHash(t.store.get(s.id)!));
+    t.store.markApprovals(() => true); // (Stage 10.7g: as the upgrade's mark leaves it, legacy "older")
+    expect(t.store.get(s.id)!.approval!.legacy).toBe("older");
     t.env.PATH = `${b}:/usr/bin:/bin`;
     expect([t.status(s.id), (await t.m.test(s.id)).ok]).toEqual(["ok", true]);
     await t.m.stop(s.id);

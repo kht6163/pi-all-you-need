@@ -174,6 +174,18 @@ describe("a stdio MCP server of an SSH host", () => {
     expect((await c.post(`/api/mcp/${sid}/stop`, {})).status).toBe(200);
   }, 60_000);
 
+  test("(Stage 10.7a, D531; 10.7g SR8 S2) the host's edit setting its runtime answers mcpChanged with its approved servers, which are changed then; clearing it brings them back", async () => {
+    expect((await serverOf(id)).approval.state).toBe("approved");
+    const set = await c.post(`/api/ssh/hosts/${hostId}`, { runtime: BUN });
+    expect([set.status, set.j.mcpChanged]).toEqual([200, expect.arrayContaining([id])]);
+    expect((await serverOf(id)).approval.state).toBe("changed");
+    // an edit of another field: nothing changes for MCP (no mcpChanged)
+    expect((await c.post(`/api/ssh/hosts/${hostId}`, { idleMin: 30 })).j.mcpChanged).toBeUndefined();
+    const clear = await c.post(`/api/ssh/hosts/${hostId}`, { runtime: null });
+    expect([clear.status, clear.j.mcpChanged]).toEqual([200, undefined]);
+    expect((await serverOf(id)).approval.state).toBe("approved");
+  }, 30_000);
+
   test("three running a host take its MCP channels: a fourth waits for one; stopped while it waits, it never runs on (nothing left on the host)", async () => {
     // rfake runs; two more make three (SSH_LIMITS.longRunsPerSession)
     const marks: Record<string, string> = {};

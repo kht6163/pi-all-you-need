@@ -137,12 +137,18 @@ export type McpServer = {
    * (Stage 10.7a, D531) `runtimes`: the runtime paths a person set that this approval covers (approvalRuntimes: Settings
    * > MCP's node / uv / docker, an SSH host's runtime as `helper`), written by every approval since 10.7a ({} when none);
    * absent on one an older piayn wrote (taken as {} until the upgrade's mark, the store's markApprovals (src/mcp/store.ts)).
+   * (Stage 10.7g, SR8 F1, SR5b O2) `legacy`: written only by that mark (once per record), the rule its hash is under when
+   * that is not the hash of now with these runtimes — "bare" (D522's), "older" (before 10.5v), "changed" (none held at
+   * the mark: only the hash of now can approve it). Absent: the hash of now (every approval since 10.7a).
    */
-  approval?: { hash: string; at: number; runtimes?: Record<string, string> };
+  approval?: { hash: string; at: number; runtimes?: Record<string, string>; legacy?: ApprovalLegacy };
   createdAt: number;
   updatedAt: number;
   rev: number;
 };
+/** (Stage 10.7g) McpServer.approval.legacy's values. */
+export const APPROVAL_LEGACY = ["bare", "older", "changed"] as const;
+export type ApprovalLegacy = (typeof APPROVAL_LEGACY)[number];
 
 /** (Stage 9.6f, D453) The stateless MCP revision (no initialize, per-request _meta, server/discover, subscriptions/listen). */
 export const MCP_MODERN = "2026-07-28" as const;

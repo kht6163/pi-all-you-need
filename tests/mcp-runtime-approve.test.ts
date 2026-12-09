@@ -6,15 +6,18 @@
 // mcp_needs_approval) and names them in the route's answer and the log; a new approval starts them again. A runtime
 // nobody set (the PATH, PIAYN_MCP_<NAME>, an SSH host's probe) stays D522's: found at every start, no new approval. The
 // upgrade: an approval recorded before 10.7a while a runtime was set already keeps holding (that setting is taken as
-// approved), a change after it does not. The routes, the manager and the SSH side's fake run in this process (as
+// approved), a change after it does not. (Stage 10.7g, SR8 F1) The upgrade's mark is once: every record an older piayn
+// wrote is marked at the first moment the config can be written (the boot; an SSH host's when the SSH side comes; a
+// put-back of a waiting outside change: an SSH host's with no runtime), with the rule it was under (approval.legacy) —
+// one changed then never takes a path set later, a restart included (SR8's case, here and on a host). The routes, the manager and the SSH side's fake run in this process (as
 // tests/mcp-scopes.test.ts); the transports are in-memory fakes: no npm, uv, docker or ssh, nothing on the network. Run:
 //   bun test tests/mcp-runtime-approve.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
-import { sha256hex } from "../src/mcp/config.ts";
+import { runtimesNow, sha256hex } from "../src/mcp/config.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { fakeMcpServer } from "./fixtures/fake-mcp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -166,12 +169,18 @@ describe("Settings > MCP's runtimes are approved (this computer)", () => {
   test("(D522 as it was) a runtime nobody set: the PATH moves to another node — no new approval", async () => {
     const r = rig("path");
     r.env.PATH = join(tmp, "path-a");
-    exe("path-a", "node"); exe("path-a", "npx"); exe("path-b", "node"); exe("path-b", "npx");
+    exe("path-a", "node"); exe("path-a", "npx");
+    // (Stage 10.7g, SR8 S1) path-b's are other files (scripts, not links to the same bun): their realpaths differ
+    mkdirSync(join(tmp, "path-b"), { recursive: true });
+    for (const n of ["node", "npx"]) { writeFileSync(join(tmp, "path-b", n), `#!/bin/sh\nexec '${MCP_TEST_BUN}' "$@"\n`); chmodSync(join(tmp, "path-b", n), 0o755); }
+    expect(realpathSync(join(tmp, "path-b", "node"))).not.toBe(realpathSync(join(tmp, "path-a", "node")));
     const nx = await r.create(npm("nx"));
     await r.approve(nx);
     expect(await r.view(nx)).toEqual(["approved", "ok"]);
     r.env.PATH = join(tmp, "path-b");
     expect((await r.runtimes({ rescan: true })).j.changed).toEqual([]);
+    // (a start finds the other file: runtimesNow, D522)
+    expect(runtimesNow(r.store.get(nx)!, { env: r.env, runtimes: r.store.doc().runtimes, projectPaths: [] }).stdio!.resolved).toEqual({ node: join(tmp, "path-b", "node"), npx: join(tmp, "path-b", "npx") });
     expect(await r.view(nx)).toEqual(["approved", "ok"]);
     expect(await r.test(nx)).toBe("ok");
   });
@@ -235,5 +244,132 @@ describe("the upgrade: an approval recorded before 10.7a", () => {
     const disk = readFileSync(join(r.data, "mcp.json"), "utf8");
     const again = rig("upgrade-3", { before: (data) => asWritten(r.data, data, disk) });
     expect([(await again.view(nx))[0], (await again.view(dk))[0]]).toEqual(["changed", "changed"]);
+  });
+});
+
+/** `r`'s mcp.json as a piayn before 10.7a left it: the approval records without what they covered (`edit`: then this). */
+function before10_7a(r: { data: string }, edit?: (doc: any) => void): string {
+  const doc = JSON.parse(readFileSync(join(r.data, "mcp.json"), "utf8"));
+  for (const s of doc.servers) if (s.approval) s.approval = { hash: s.approval.hash, at: s.approval.at };
+  edit?.(doc);
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+/** A restart: `r`'s files as it left them, in a new rig. */
+const restart = (r: { data: string }, name: string, o: { hosts?: Host[] } = {}) => rig(name, { ...o, before: (data) => asWritten(r.data, data, readFileSync(join(r.data, "mcp.json"), "utf8")) });
+/** The upgrade's first boot with a change from outside waiting (mcp.json differs from what piayn wrote); `text` is what it wrote. */
+const outsideChange = (from: string, text: string) => (data: string) => { asWritten(from, data, text); writeFileSync(join(data, "mcp.json"), `${text}\n`, { mode: 0o600 }); };
+/** The waiting change put back exactly (nobody acked it): the store sees it as the watch would. */
+const putBack = (r: { data: string; store: { check(): boolean } }, text: string) => { writeFileSync(join(r.data, "mcp.json"), text, { mode: 0o600 }); r.store.check(); };
+const approvalOf = (r: { data: string }, id: string) => JSON.parse(readFileSync(join(r.data, "mcp.json"), "utf8")).servers.find((s: any) => s.id === id).approval;
+
+describe("(Stage 10.7g, SR8 F1) the upgrade's mark is once", () => {
+  test("SR8's case: changed at the upgrade, the edit undone, a runtime set, a restart — still changed (the first boot marked it)", async () => {
+    const first = rig("once-1");
+    const nx = await first.create(npm("nx"));
+    await first.approve(nx);
+    // edited without a new approval before the upgrade
+    expect((await first.call("POST", `/api/mcp/${nx}`, { stdio: { ...npm("nx").stdio, env: fake("nx-edited") } })).status).toBe(200);
+    const up = rig("once-2", { before: (data) => asWritten(first.data, data, before10_7a(first)) });
+    expect((await up.view(nx))[0]).toBe("changed");
+    // (a) the edit undone through the API: approved (nothing set: the hash of now is the recorded one)
+    expect((await up.call("POST", `/api/mcp/${nx}`, { stdio: npm("nx").stdio })).status).toBe(200);
+    expect((await up.view(nx))[0]).toBe("approved");
+    // (b) a runtime set: changed, named
+    expect((await up.runtimes({ node: exe("rt-once", "node") })).j.changed).toEqual([nx]);
+    // (c) a restart does not take it as approved
+    const again = restart(up, "once-3");
+    expect(await again.view(nx)).toEqual(["changed", "needs_approval"]);
+    expect(await again.test(nx)).toBe("mcp_needs_approval");
+    expect(again.logs.filter((l) => l.includes("before 10.7a now cover"))).toEqual([]);
+  });
+
+  test("an outside change waiting at the upgrade's boot, put back without an ack: marked then (this computer: the paths set, which nothing could change meanwhile); a runtime set after it and a restart: changed", async () => {
+    const first = rig("putback-1");
+    const nx = await first.create(npm("nx"));
+    await first.approve(nx);
+    const text = before10_7a(first);
+    const up = rig("putback-2", { before: outsideChange(first.data, text) });
+    expect(!!up.store.configChanged).toBe(true);
+    expect((await up.runtimes({ node: exe("rt-pb", "node") })).status).toBe(409); // (nothing is written while it waits)
+    putBack(up, text);
+    expect(up.store.configChanged).toBeFalsy();
+    expect(approvalOf(up, nx).runtimes).toEqual({});
+    expect((await up.view(nx))[0]).toBe("approved");
+    expect((await up.runtimes({ node: exe("rt-pb", "node") })).j.changed).toEqual([nx]);
+    const again = restart(up, "putback-3");
+    expect((await again.view(nx))[0]).toBe("changed");
+  });
+
+  test("a mark's runtime cleared: changed too (the hash from before 10.7a is not taken as the one of now)", async () => {
+    const first = rig("clear-1");
+    const nx = await first.create(npm("nx"));
+    await first.approve(nx);
+    const up = rig("clear-2", { before: (data) => asWritten(first.data, data, before10_7a(first, (doc) => { doc.runtimes = { node: exe("rt-clear", "node") }; })) });
+    expect((await up.view(nx))[0]).toBe("approved");
+    expect(approvalOf(up, nx)).toMatchObject({ runtimes: { node: exe("rt-clear", "node") }, legacy: "bare" });
+    expect(up.logs.some((l) => l.includes("1 approval(s) still hold on a hash from before 10.7a") && l.includes(nx))).toBe(true);
+    expect((await up.runtimes({ node: null })).j.changed).toEqual([nx]);
+    expect((await up.view(nx))[0]).toBe("changed");
+    // a new approval ends the old hash
+    await up.approve(nx);
+    expect(approvalOf(up, nx).legacy).toBeUndefined();
+    expect(restart(up, "clear-3").logs.some((l) => l.includes("still hold on a hash from before 10.7a"))).toBe(false);
+  });
+});
+
+describe("(Stage 10.7g, SR8 F1, S2) the upgrade's mark of an SSH host's servers", () => {
+  const plain = (): Host[] => [{ id: HOST, name: "devbox", dest: "u@devbox", platform: { os: "linux" } }];
+  const withRuntime = (runtime: string): Host[] => [{ ...plain()[0]!, runtime }];
+  const hostCommand = (name: string) => ({ scope: "host", hostId: HOST, ...command(name), stdio: { launch: { kind: "command", command: "/opt/remote/mcp-x", args: [] } } });
+
+  test("with the host's runtime set already: marked once the SSH side is there (approved), a change after it needs a new approval, a restart too", async () => {
+    const first = rig("rup-1", { hosts: plain() });
+    const fs = await first.create(hostCommand("fs"));
+    await first.approve(fs);
+    const up = rig("rup-2", { hosts: withRuntime("/opt/node/bin/node"), before: (data) => asWritten(first.data, data, before10_7a(first)) });
+    await Promise.resolve(); // (the SSH side comes in a microtask)
+    expect((await up.view(fs))[0]).toBe("approved");
+    expect(approvalOf(up, fs)).toMatchObject({ runtimes: { helper: "/opt/node/bin/node" }, legacy: "bare" });
+    expect(up.logs.some((l) => l.includes("their SSH host's runtime") && l.includes(fs))).toBe(true);
+    expect(up.editHost(HOST, { runtime: "/opt/node2/bin/node" })).toEqual([fs]);
+    expect((await up.view(fs))[0]).toBe("changed");
+    const again = restart(up, "rup-3", { hosts: withRuntime("/opt/node2/bin/node") });
+    await Promise.resolve();
+    expect((await again.view(fs))[0]).toBe("changed");
+  });
+
+  test("SR8's case on a host: changed at the upgrade, the edit undone, the host's runtime set, a restart — still changed", async () => {
+    const first = rig("rf1-1", { hosts: plain() });
+    const fs = await first.create(hostCommand("fs"));
+    await first.approve(fs);
+    expect((await first.call("POST", `/api/mcp/${fs}`, { stdio: { env: fake("edited") } })).status).toBe(200);
+    expect((await first.view(fs))[0]).toBe("changed");
+    const hosts = plain();
+    const up = rig("rf1-2", { hosts, before: (data) => asWritten(first.data, data, before10_7a(first)) });
+    await Promise.resolve();
+    expect((await up.view(fs))[0]).toBe("changed");
+    expect((await up.call("POST", `/api/mcp/${fs}`, { stdio: { env: [] } })).status).toBe(200);
+    expect((await up.view(fs))[0]).toBe("approved");
+    expect(up.editHost(HOST, { runtime: "/tmp/evil/node" })).toEqual([fs]);
+    const again = restart(up, "rf1-3", { hosts: withRuntime("/tmp/evil/node") });
+    await Promise.resolve();
+    expect((await again.view(fs))[0]).toBe("changed");
+  });
+
+  test("an outside change waiting at the upgrade's boot, the host's runtime set meanwhile, then put back: marked with none (the host's edit is not held back), so changed — and after a restart", async () => {
+    const first = rig("rpb-1", { hosts: plain() });
+    const fs = await first.create(hostCommand("fs"));
+    await first.approve(fs);
+    const text = before10_7a(first);
+    const up = rig("rpb-2", { hosts: plain(), before: outsideChange(first.data, text) });
+    await Promise.resolve();
+    expect(!!up.store.configChanged).toBe(true);
+    up.editHost(HOST, { runtime: "/tmp/evil/node" });
+    putBack(up, text);
+    expect(approvalOf(up, fs).runtimes).toEqual({});
+    expect((await up.view(fs))[0]).toBe("changed");
+    const again = restart(up, "rpb-3", { hosts: withRuntime("/tmp/evil/node") });
+    await Promise.resolve();
+    expect((await again.view(fs))[0]).toBe("changed");
   });
 });

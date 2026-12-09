@@ -269,8 +269,9 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (!m || !SSH_HOST_ID.test(m[1]!)) return json(404, { error: "no such host", code: "no_such_host" });
       const id = m[1]!, verb = m[2];
       if (verb === undefined) {
-        const before = hostOf(id);
-        const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}), ...("keychainTrust" in b ? { keychainTrust: b.keychainTrust } : {}), ...("acceptOs" in b ? { acceptOs: b.acceptOs } : {}) });
+        // (Stage 10.7g, SR8 S3) the host right before this edit, read in the edits' order (not before an earlier one lands)
+        let before = hostOf(id);
+        const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}), ...("keychainTrust" in b ? { keychainTrust: b.keychainTrust } : {}), ...("acceptOs" in b ? { acceptOs: b.acceptOs } : {}) }, (was) => { before = was; });
         if ("keychainTrust" in b) log(`ssh: host "${h.name}" (${id}): the keychain trust turned off by ${peer ?? "?"}`);
         if ("acceptOs" in b) log(`ssh: host "${h.name}" (${id}): its OS (${h.osPin ?? "?"}) confirmed by ${peer ?? "?"}`);
         transport.edited(id);

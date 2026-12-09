@@ -13,10 +13,10 @@ import { isAbsolute, join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, MIN_SECRET_LENGTH } from "../mask.ts";
 import {
-  approvalRuntimes, approvedBefore, canonicalJson, ENV_NAME, isObj, missingSecrets, PROJECT_ID_SHAPE, protectedLike, refuse, registerMcpSecret, sha256hex, urlSecrets, validateLaunch,
+  approvalLegacy, approvalRuntimes, canonicalJson, ENV_NAME, isObj, missingSecrets, PROJECT_ID_SHAPE, protectedLike, refuse, registerMcpSecret, sha256hex, urlSecrets, validateLaunch,
   type SecretRow,
 } from "./config.ts";
-import { MCP_DOC_VERSION, MCP_ID, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type ApprovalCtx, type McpDoc, type McpSecretsDoc, type McpServer, type ResolvedPaths } from "./types.ts";
+import { APPROVAL_LEGACY, MCP_DOC_VERSION, MCP_ID, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type ApprovalCtx, type McpDoc, type McpSecretsDoc, type McpServer, type ResolvedPaths } from "./types.ts";
 import { destOk } from "../ssh/argv.ts";
 import { SSH_HOST_ID } from "../ssh/types.ts";
 
@@ -51,6 +51,8 @@ function serverOk(s: any): s is McpServer {
     if (s.approval !== undefined && (!isObj(s.approval) || typeof s.approval.hash !== "string" || typeof s.approval.at !== "number")) return false;
     // (Stage 10.7a, D531) the runtime paths it covers: a map of paths, or absent (an older piayn's)
     if (s.approval?.runtimes !== undefined && (!isObj(s.approval.runtimes) || Object.values(s.approval.runtimes).some((v) => typeof v !== "string"))) return false;
+    // (Stage 10.7g) the upgrade's mark of the rule it was under: one of APPROVAL_LEGACY, only with `runtimes`
+    if (s.approval?.legacy !== undefined && (!(APPROVAL_LEGACY as readonly unknown[]).includes(s.approval.legacy) || s.approval.runtimes === undefined)) return false;
     if (s.transport === "stdio") {
       if (!isObj(s.stdio) || s.http !== undefined) return false;
       validateLaunch(s.stdio.launch);
@@ -213,6 +215,13 @@ export class McpStore {
       this.configChanged = null;
       this.lastDisk = disk;
       this.readFiles();
+      // (Stage 10.7g, SR8 F1) the upgrade's mark, held back while the change waited, is made now: this computer's with the
+      // paths set (setRuntimes refused meanwhile: the ones of the upgrade), an SSH host's with none (an SSH host's edit
+      // was not held back: its runtime may have changed meanwhile — closed, one approval if one is set)
+      try {
+        const local = this.markApprovals((s) => !s.remote, "now"), remote = this.markApprovals((s) => !!s.remote, "none");
+        if (local.length + remote.length) this.o.log(`mcp: the MCP config was put back; ${local.length + remote.length} approval(s) recorded before 10.7a marked now (${[...local, ...remote].join(", ")}; an SSH host's with no runtime)`);
+      } catch (e) { this.o.log(`mcp: the approvals recorded before 10.7a could not be marked (${errLine(e)})`); }
       this.changedNow();
       return true;
     }
@@ -361,25 +370,40 @@ export class McpStore {
     return s;
   }
   /**
-   * (Stage 10.7a, D531) The upgrade, once per approval: one an older piayn recorded (no `runtimes`) and approved by its rule
-   * (approvedBefore: D522's hash or the older one) takes the runtime paths set now as the ones it covers — an upgrade
-   * alone needs no new approval, a change after it does. Only the servers `which` picks (this computer's at the boot,
-   * an SSH host's once the SSH side is there to say its runtime). An approval that no longer holds is left as it is
-   * ("changed"). Nothing while the config cannot be written (an outside change: its ack clears every approval). Returns
-   * the ids marked.
+   * (Stage 10.7a, D531; Stage 10.7g, SR8 F1) The upgrade, once per approval, at the first moment the config can be written:
+   * every record an older piayn wrote (no `runtimes`) among the servers `which` picks gets `runtimes` — the paths set now
+   * (`take` "now": this computer's at the boot, an SSH host's once the SSH side is there to say its runtime, before any
+   * request) or none ("none": an SSH host's after a put-back, check()) — and `legacy`, the rule its hash is under then
+   * (approvalLegacy: "bare" / "older" keep it approved while those paths stay; "changed": no rule held, so undoing an edit
+   * later never takes the paths of that later time). An upgrade alone needs no new approval; a change after it does, a
+   * restart after it too (nothing is left unmarked to take a later path). (Stage 10.7g, SR5b O2) A record 10.7a marked
+   * (`runtimes`, no `legacy`, its hash not the one of now with its runtimes) gets its `legacy` the same way, once.
+   * Nothing while the config cannot be written (an outside change: its ack clears every approval; a put-back marks).
+   * Returns the ids given `runtimes` now.
    */
-  markApprovals(which: (s: McpServer) => boolean): string[] {
+  markApprovals(which: (s: McpServer) => boolean, take: "now" | "none" = "now"): string[] {
     if (this.problem || this.configChanged) return [];
     const ctx = this.approvalCtx();
     const doc = clone(this.d);
     const marked: string[] = [];
+    let changed = false;
     for (const s of doc.servers) {
-      if (!s.approval || s.approval.runtimes !== undefined || !which(s) || !approvedBefore(s, ctx)) continue;
-      s.approval.runtimes = approvalRuntimes(s, ctx);
-      marked.push(s.id);
+      const a = s.approval;
+      if (!a || a.legacy !== undefined || !which(s)) continue;
+      const runtimes = a.runtimes ?? (take === "now" ? approvalRuntimes(s, ctx) : {});
+      const legacy = approvalLegacy({ ...s, approval: a }, runtimes, ctx);
+      if (a.runtimes === undefined) marked.push(s.id);
+      else if (legacy === undefined) continue; // (an approval since 10.7a: the hash of now with its runtimes)
+      a.runtimes = runtimes;
+      if (legacy) a.legacy = legacy;
+      changed = true;
     }
-    if (marked.length) this.commit(doc, clone(this.sec));
+    if (changed) this.commit(doc, clone(this.sec));
     return marked;
+  }
+  /** (Stage 10.7g, SR5b O2) The approvals that still hold on a hash from before 10.7a (legacy "bare" / "older") among `which`'s. */
+  legacyApprovals(which: (s: McpServer) => boolean): string[] {
+    return this.d.servers.filter((s) => which(s) && (s.approval?.legacy === "bare" || s.approval?.legacy === "older")).map((s) => s.id);
   }
   /** A global server on or off in one project. */
   setProjectOff(id: string, projectId: string, off: boolean): void {

@@ -235,12 +235,17 @@ export class SshHosts {
       return copy(h);
     });
   }
-  /** Edits what may change (name, runtime, channels, idle minutes, shell, keychainAsk); null clears an optional field. */
-  edit(id: string, e: HostEdit): Promise<StoredHost> {
+  /**
+   * Edits what may change (name, runtime, channels, idle minutes, shell, keychainAsk); null clears an optional field.
+   * (Stage 10.7g, SR8 S3) `seen`: the host as it was right before this edit (a copy, inside the edits' order: another
+   * edit of it in between is not taken for this one's).
+   */
+  edit(id: string, e: HostEdit, seen?: (before: StoredHost) => void): Promise<StoredHost> {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
       if (!h) throw new SshError("no_such_host", "no such host");
+      seen?.(copy(h));
       const n: any = { ...copy(h) };
       if ("name" in e) n.name = checkName(e.name, h.dest);
       const set = (k: string, v: unknown, f: (v: unknown) => unknown) => { if (!(k in e)) return; const c = f(v); if (c === undefined) delete n[k]; else n[k] = c; };
