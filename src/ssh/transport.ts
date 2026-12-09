@@ -394,7 +394,9 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
     else if (m) killMaster(m);
     if (then !== "keep" && states.get(c.id)) {
       const s = stateOf(c.id);
-      if (then === "off") states.set(c.id, "off");
+      // (Stage 10.9q) the switch's off writes "off" only while the switch is still off: an on that came while this stop
+      // waited for the master (it set idle at once) is not undone
+      if (then === "off") { if (!o.enabled()) states.set(c.id, "off"); }
       else if (s.state === "ready" || s.state === "connecting" || s.state === "auth") states.set(c.id, "idle");
     }
   };
@@ -850,6 +852,8 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
       const ids = o.hosts.list().map((h) => h.id);
       if (!on) {
         await Promise.all(ids.map((id) => stop(conn(id), "off", new SshError("ssh_off", "SSH was turned off"))));
+        // (Stage 10.9q) the listener does not await this: an on while the masters stopped already made them idle
+        if (o.enabled()) return;
         for (const id of ids) states.set(id, "off");
         return;
       }

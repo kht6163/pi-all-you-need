@@ -298,6 +298,24 @@ describe("with the fake ssh", () => {
     expect(b.t.state(hid)!.state).toBe("idle");
     expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
   });
+
+  test("(Stage 10.9q) on again while the off still stops the master: the host stays idle (the off's late write does not undo the on)", async () => {
+    // (FX50) the switch's listener does not await setEnabled: an off that waits for its master's -O exit, then an on
+    // (synchronous: idle), then the off's end wrote "off" again — the row ssh_off with the switch on, until a request
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.19\n" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox");
+    await b.t.connect(hid);
+    expect(b.t.state(hid)!.state).toBe("ready");
+    b.on.v = false;
+    const off = b.t.setEnabled(false);
+    b.on.v = true;
+    await b.t.setEnabled(true);
+    expect(b.t.state(hid)!.state).toBe("idle");
+    await off;
+    expect(b.t.state(hid)!.state).toBe("idle");
+    expect((await b.t.channels.open(hid, { command: "true", kind: "short" }).then((c) => c.exited)).code).toBe(0);
+  });
 });
 
 describe("failures (§5.5): classified from ssh's own words; failed ones back off, latched ones wait for the owner", () => {
