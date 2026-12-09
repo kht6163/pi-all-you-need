@@ -403,6 +403,7 @@
     "bg.status.runaway": "输出过多",
     "bg.status.failed": "无法启动",
     "bg.status.quiet": "没有进展已停止",
+    "bg.status.waiting": "等待重任务的轮次",
     "bg.started": "{time}开始",
     "bg.runningFor": "已运行 {time}",
     "bg.ranFor": "运行了 {time}",
@@ -423,6 +424,7 @@
     "bg.showOutput": "输出", // SHORT
     "bg.copyOutput": "复制输出",
     "bg.limit": "每个会话的运行任务数",
+    "bg.heavy": "同时运行的重任务数（所有会话）",
     "bg.limitLess": "减少一个",
     "bg.limitMore": "增加一个",
     "bg.limitFailed": "未能保存上限：{error}",
@@ -432,6 +434,7 @@
     "err.background_limit": "此会话中运行的后台任务太多：请先停止一个",
     "err.no_such_task": "没有这个后台任务",
     "err.bad_background_limit": "上限是 1 到 {max} 的整数",
+    "err.bad_background_heavy": "重任务数是 1 到 {max} 的整数",
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
     "err.bad_background_quiet": "没有进展的时间是 0（从不）到 {max} 之间的整数分钟",
     "err.background_off": "后台任务已关闭（设置 > 扩展）",

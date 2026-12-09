@@ -425,6 +425,7 @@
     "bg.status.runaway": "출력이 너무 많음",
     "bg.status.failed": "시작 못 함",
     "bg.status.quiet": "진행 없어 멈춤",
+    "bg.status.waiting": "무거운 작업 차례 기다림",
     "bg.started": "{time} 시작",
     "bg.runningFor": "{time}째 실행 중",
     "bg.ranFor": "{time} 실행",
@@ -445,6 +446,7 @@
     "bg.showOutput": "출력", // SHORT
     "bg.copyOutput": "출력 복사",
     "bg.limit": "세션당 실행 작업 수",
+    "bg.heavy": "동시에 도는 무거운 작업 수 (모든 세션)",
     "bg.limitLess": "하나 줄이기",
     "bg.limitMore": "하나 늘리기",
     "bg.limitFailed": "한도를 저장하지 못했어요: {error}",
@@ -454,6 +456,7 @@
     "err.background_limit": "이 세션에서 실행 중인 백그라운드 작업이 너무 많아요. 먼저 하나를 중지해 주세요",
     "err.no_such_task": "그런 백그라운드 작업이 없어요",
     "err.bad_background_limit": "한도는 1부터 {max}까지의 정수예요",
+    "err.bad_background_heavy": "무거운 작업 수는 1부터 {max}까지의 정수예요",
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
     "err.bad_background_quiet": "진행 없음 시간은 0(멈추지 않음)부터 {max}분까지의 정수예요",
     "err.background_off": "백그라운드 작업이 꺼져 있어요(설정 > 확장)",

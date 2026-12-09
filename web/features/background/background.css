@@ -67,8 +67,8 @@
   .bg-copy, .bg-out-head .bg-stop{ min-height:36px; }
 }
 @media (hover: none), (pointer: coarse){
-  .bg-row .bg-stop, .bg-copy, .bg-out-head .bg-stop, .bg-back, .bg-close, .bg-limit-step{ min-height:44px; }
-  .bg-back, .bg-close, .bg-limit-step{ min-width:44px; }
+  .bg-row .bg-stop, .bg-copy, .bg-out-head .bg-stop, .bg-back, .bg-close, .bg-limit-step, .bg-heavy-step{ min-height:44px; }
+  .bg-back, .bg-close, .bg-limit-step, .bg-heavy-step{ min-width:44px; }
 }
 
 /* the transcript card (a fold card like "!cmd"'s) */
@@ -95,9 +95,9 @@
 .bg-group-head .badge{ flex:none; }
 @media (max-width: 600px){ .tool.bg-card .bg-card-ms{ display:none; } }
 
-/* Settings > Extensions: the running tasks per session */
-.bg-limit{ display:flex; align-items:center; gap:var(--s-2); margin-top:var(--s-2); }
-.bg-limit-label{ font-size:13px; color:var(--fg); flex:1; min-width:0; }
-.bg-limit-n{ min-width:2.5em; text-align:center; font:500 14px/1 var(--font-mono); }
-.bg-limit-step{ border:1px solid var(--border); }
-.bg-limit-step:disabled{ opacity:.4; }
+/* Settings > Extensions: the running tasks per session, (Stage 10.9g) the heavy tasks at once */
+.bg-limit, .bg-heavy{ display:flex; align-items:center; gap:var(--s-2); margin-top:var(--s-2); }
+.bg-limit-label, .bg-heavy-label{ font-size:13px; color:var(--fg); flex:1; min-width:0; }
+.bg-limit-n, .bg-heavy-n{ min-width:2.5em; text-align:center; font:500 14px/1 var(--font-mono); }
+.bg-limit-step, .bg-heavy-step{ border:1px solid var(--border); }
+.bg-limit-step:disabled, .bg-heavy-step:disabled{ opacity:.4; }

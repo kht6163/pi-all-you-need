@@ -213,7 +213,7 @@ describe("background tasks (React)", () => {
   });
 
   test("Settings > Extensions: the background card's limit (extCard), a step saves and the card is drawn again; another switch's card: nothing", async () => {
-    act(() => { S.bg.setState({ info: { enabled: true, limit: 4 } }); });
+    act(() => { S.bg.setState({ info: { enabled: true, limit: 4, heavy: 1 } }); });
     const card = document.createElement("section");
     page.fns.get("extCard")!({ id: "pip" }, card);
     expect(card.childNodes.length).toBe(0);
@@ -226,7 +226,13 @@ describe("background tasks (React)", () => {
     await act(async () => { (card.querySelector('.bg-limit-step[data-bg-step="1"]') as HTMLElement).click(); });
     await waitFor(() => expect(redrawn).toBe(1));
     expect(S.bg.getState().info.limit).toBe(5);
-    void held;
+    // (Stage 10.9g, D542) the heavy tasks at once: its own stepper after the limit's (1 is its least)
+    expect([[...card.children].map((n) => n.className), card.querySelector(".bg-heavy-n")!.textContent, [...card.querySelectorAll<HTMLButtonElement>(".bg-heavy-step")].map((b) => [b.dataset.bgStep, b.disabled])])
+      .toEqual([["bg-limit", "bg-heavy"], "1", [["-1", true], ["1", false]]]);
+    const held2 = holdApi(() => ({ heavy: 2 }));
+    await act(async () => { (card.querySelector('.bg-heavy-step[data-bg-step="1"]') as HTMLElement).click(); });
+    await waitFor(() => expect(S.bg.getState().info.heavy).toBe(2));
+    void held, held2;
     off();
   });
 

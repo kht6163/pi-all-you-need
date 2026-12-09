@@ -7,6 +7,8 @@ export const BG_VIEW_MAX = 256 * 1024;
 /** The badge of a task: the i18n key and params, and its tone (running, done, error, interrupted). */
 export function bgBadge(task: any) {
   const st = task && task.status;
+  // (Stage 10.9g, D542: a heavy task that waits for its turn says so)
+  if (st === "starting" && task.waiting) return { key: "bg.status.waiting", params: {}, tone: "running" };
   if (st === "running" || st === "starting") return { key: "bg.status.running", params: {}, tone: "running" };
   if (st === "exited") {
     const code = typeof task.code === "number" ? task.code : null;

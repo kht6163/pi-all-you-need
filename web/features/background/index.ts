@@ -61,38 +61,44 @@ function bgMarkHeads(): void {
 const nav = typeof document !== "undefined" ? document.getElementById("sessions") : null;
 if (nav && typeof MutationObserver === "function") new MutationObserver(() => bgMarkHeads()).observe(nav, { childList: true });
 
-// ---- Settings > Extensions: the running tasks per session on the background switch's card (1–50; the save and the
-// tab's redraw: ./requests.ts bgSaveLimit, redrawExtensions)
+// ---- Settings > Extensions: the running tasks per session on the background switch's card (1–50) and (Stage 10.9g,
+// D542) the heavy tasks at once on this server (1–16) (the save and the tab's redraw: ./requests.ts bgSaveLimit,
+// redrawExtensions)
 function bgLimitCard(row: { id: string }, card: HTMLElement): void {
   if (row.id !== "background") return;
-  const box = document.createElement("div");
-  box.className = "bg-limit";
-  const lab = document.createElement("span");
-  lab.className = "bg-limit-label";
-  lab.id = "bg-limit-label";
-  lab.textContent = t("bg.limit");
-  const lim = bg.getState().info.limit;
-  const n = Number.isSafeInteger(lim) ? (lim as number) : null;
-  const step = (d: number, ic: string, label: string) => {
-    const b = document.createElement("button");
-    b.className = "icon-btn bg-limit-step";
-    b.type = "button";
-    b.dataset.bgStep = String(d);
-    b.append(libIcon(document, ic));
-    b.setAttribute("aria-label", label);
-    b.title = label;
-    b.disabled = n === null || n + d < 1 || n + d > 50;
-    b.onclick = () => withReq((m) => void m.bgSaveLimit(n! + d, d));
-    return b;
+  const info = bg.getState().info;
+  const stepper = (key: "limit" | "heavy", max: number) => {
+    const box = document.createElement("div");
+    box.className = `bg-${key}`;
+    const lab = document.createElement("span");
+    lab.className = `bg-${key}-label`;
+    lab.id = `bg-${key}-label`;
+    lab.textContent = t(`bg.${key}`);
+    const v = info[key];
+    const n = Number.isSafeInteger(v) ? (v as number) : null;
+    const step = (d: number, ic: string, label: string) => {
+      const b = document.createElement("button");
+      b.className = `icon-btn bg-${key}-step`;
+      b.type = "button";
+      b.dataset.bgStep = String(d);
+      b.append(libIcon(document, ic));
+      b.setAttribute("aria-label", label);
+      b.title = label;
+      b.disabled = n === null || n + d < 1 || n + d > max;
+      b.onclick = () => withReq((m) => void m.bgSaveLimit(n! + d, d, key));
+      return b;
+    };
+    const val = document.createElement("output");
+    val.className = `bg-${key}-n`;
+    val.textContent = n === null ? "…" : String(n);
+    val.setAttribute("aria-labelledby", lab.id);
+    box.append(lab, step(-1, "minus", t("bg.limitLess")), val, step(1, "plus", t("bg.limitMore")));
+    card.append(box);
   };
-  const val = document.createElement("output");
-  val.className = "bg-limit-n";
-  val.textContent = n === null ? "…" : String(n);
-  val.setAttribute("aria-labelledby", lab.id);
-  box.append(lab, step(-1, "minus", t("bg.limitLess")), val, step(1, "plus", t("bg.limitMore")));
-  card.append(box);
+  stepper("limit", 50);
+  stepper("heavy", 16);
   // (Stage 5.6d) the quiet limit is the "No progress" card's (app.d/no-progress.js)
-  if (n === null) withReq((m) => void m.bgLoadCounts().then(() => { if (Number.isSafeInteger(bg.getState().info.limit)) m.redrawExtensions(); }));
+  if (!Number.isSafeInteger(info.limit)) withReq((m) => void m.bgLoadCounts().then(() => { if (Number.isSafeInteger(bg.getState().info.limit)) m.redrawExtensions(); }));
 }
 
 contribute("sessionRow", { order: 23, Component: BgRowMark }); // (a row's running tasks: the list's row, Stage 8.5d)

@@ -30,6 +30,14 @@ export const BACKGROUND_PREFIX = "[background] ";
 /** Running tasks per session: the default and the most the setting takes. */
 export const DEFAULT_BG_LIMIT = 10;
 export const MAX_BG_LIMIT = 50;
+/**
+ * (Stage 10.9g, D542; after pi-pocket (MIT) 0.33 a0bb2a90 #493) Heavy tasks (a start's `heavy: true`: a build or test
+ * run that loads the machine) that run at once on this server, across sessions: the default and the most the setting
+ * ($PIAYN_HOME/data/background.json heavy) takes. The others wait for a slot, in the order started.
+ */
+export const DEFAULT_BG_HEAVY = 1;
+export const MAX_BG_HEAVY = 16;
+export const validHeavy = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_BG_HEAVY;
 export const MAX_BG_COMMAND = 4000;
 /** What one read gives the agent (its end), and how much of the end its message holds. */
 export const READ_CHARS = 20_000;
@@ -102,9 +110,15 @@ export type BgRecord = {
    */
   kind?: string;
   key?: string;
+  /**
+   * (Stage 10.9g, D542) Started with heavy: true; `waiting` while it waits for a heavy slot (status "starting", nothing
+   * spawned, no quiet clock). Both absent on other tasks (their records stay as they were).
+   */
+  heavy?: true;
+  waiting?: true;
 };
 /** What the browser gets of a task (command display-masked by the caller). */
-export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person"; kind?: string };
+export type BgView = { id: string; command: string; status: BgStatus; code: number | null; startedAt: number; endedAt?: number; pid?: number; notify: boolean; bytes: number; error?: string; by?: "person"; kind?: string; heavy?: true; waiting?: true };
 
 // ---- kinds of task (Stage 9.5i, D451) ------------------------------------------------------------------------------
 /** A kind's name and a starter's key. */
@@ -197,9 +211,9 @@ export function bgDuration(ms: number): string {
   return `${Math.floor(s / 3600)}h ${p2(Math.floor(s / 60) % 60)}m ${p2(s % 60)}s`;
 }
 /** How a task stands, in words (the tool's texts and the agent's message). */
-export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error"> & { quietMs?: number; by?: "person" }): string {
+export function bgOutcome(r: Pick<BgRecord, "status" | "code" | "error"> & { quietMs?: number; by?: "person"; waiting?: true }): string {
   switch (r.status) {
-    case "starting": return "starting";
+    case "starting": return r.waiting ? "waiting for a heavy slot" : "starting";
     case "running": return "running";
     case "exited": return `exited with code ${r.code ?? "?"}`;
     case "stopped": return r.by === "person" ? "was stopped by a person" : "was stopped";
@@ -571,8 +585,11 @@ export class OutputLog {
 // ---- the agent's tool ------------------------------------------------------------------------------------------------
 /** What the tool needs from the server's tasks (src/features/background.ts). */
 export type BackgroundToolDeps = {
-  /** `quietMinutes` (Stage 4.9k): the start's own quiet limit; absent: the setting's. */
-  start(conversationId: string, command: string, notify: boolean, quietMinutes?: number): Promise<BgRecord>;
+  /**
+   * `quietMinutes` (Stage 4.9k): the start's own quiet limit; absent: the setting's. `heavy` (Stage 10.9g, D542): it
+   * waits for a heavy slot (the record answered `waiting`, its spawn later).
+   */
+  start(conversationId: string, command: string, notify: boolean, quietMinutes?: number, heavy?: boolean): Promise<BgRecord>;
   /** What it printed since the agent last read (moves the cursor); undefined: no such task in the session. */
   read(conversationId: string, id: string): Promise<{ r: BgRecord; text: string; skipped: number } | undefined>;
   list(conversationId: string): Promise<BgRecord[]>;
@@ -606,6 +623,8 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
       // (Stage 4.9k: no setting's value here: the tool's bytes stay as they are when the owner changes it)
       quietMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: MAX_BG_QUIET_MINUTES, description: "start: minutes with no output before it is stopped (default: the setting); 0: never, for a quiet server" })),
       id: Type.Optional(Type.String({ description: "output, stop: the task's id, from start or list" })),
+      // (Stage 10.9g, D542: the tool's bytes changed once; no setting's value here either)
+      heavy: Type.Optional(Type.Boolean({ description: "start: true for a build or test run that loads the machine; heavy tasks start one at a time, so it may wait for its turn" })),
     }),
     // (a read is at most READ_CHARS / READ_LINES plus two lines: never cut by the harness)
     outputLimits: { maxBytes: 64 * 1024, maxLines: READ_LINES + 20, retain: "head" },
@@ -620,11 +639,12 @@ export function createBackgroundTool(deps: BackgroundToolDeps) {
         if (args?.action === "start") {
           const q = args?.quietMinutes;
           if (q !== undefined && !validQuietMinutes(q)) return fail(`quietMinutes is a whole number from 0 (never) to ${MAX_BG_QUIET_MINUTES}.`);
-          const r = await deps.start(cid, bgCommand(args?.command), args?.notify !== false, q);
+          const r = await deps.start(cid, bgCommand(args?.command), args?.notify !== false, q, args?.heavy === true);
           if (r.status === "failed") return fail(`${r.id} ${bgOutcome(r)}.`);
           if (!bgLive(r.status)) return ok(`${r.id} started and has since ${bgOutcome(r)}. Read it with action output.`);
           // (the real value, the setting's or the start's)
           const quiet = r.quietMinutes ? ` It is stopped if it prints nothing for ${r.quietMinutes} minutes (quietMinutes 0: never).` : "";
+          if (r.waiting) return ok(`Queued ${r.id} in ${r.cwd}: it waits for a heavy slot (other heavy tasks run now) and starts by itself; its quiet limit counts from then. ${r.notify ? "You get a message when it ends." : "You get no message when it ends: check it with list."}${quiet} Read what it prints with action output, id ${r.id}.`);
           return ok(`Started ${r.id} in ${r.cwd}. ${r.notify ? "You get a message when it ends." : "You get no message when it ends: check it with list."}${quiet} Read what it prints with action output, id ${r.id}.`);
         }
         if (args?.action !== "output" && args?.action !== "stop") return fail("action is one of start, output, list, stop.");

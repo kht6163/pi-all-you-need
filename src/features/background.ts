@@ -12,7 +12,15 @@
  * QuietWatch, a monotonic clock) is stopped too ("quiet"), and told as an end; Stage 10.9g (D541) one whose processes
  * use CPU is not quiet (src/bg-cpu.ts: one ps for every task a look, its group, what is below it and what the lifeline
  * saw; a ps that fails leaves the limit to output). At most the setting's number
- * (default 10, $PIAYN_HOME/data/background.json {limit, quietMinutes}) run at once per session.
+ * (default 10, $PIAYN_HOME/data/background.json {limit, quietMinutes, heavy}) run at once per session.
+ *
+ * Stage 10.9g (D542; after pi-pocket (MIT) 0.33 a0bb2a90 #493): a start with heavy: true (a build or test run that
+ * loads the machine) takes a heavy slot; at most the setting's `heavy` (default 1) hold one at once on this server, in
+ * every session. The others wait in the order started, their records "starting" with `waiting` (nothing spawned: no
+ * quiet clock, no CPU looks; they count toward the session's limit), and start by themselves when a slot frees (a task
+ * that ends, a higher setting). A slot is the server's own (no file lock: the same on Linux and macOS); it frees when
+ * its task ends. A waiting task a stop ends goes without a spawn ("stopped"), a deleted session's go with it, and the
+ * server's stop marks them lost as it does the running ones (a restart finds none waiting).
  *
  * When one ends by itself (or runs away) and its start asked for it (notify), the session gets a message
  * ("[background] Task <id> exited with code 0 after 10m 00s." + the command and the end of its output; requestId
@@ -42,7 +50,9 @@
  *    agent is told "was stopped by a person" when the task was started with notify; the tool's stop tells nothing).
  *  - GET /api/background -> {enabled, limit, running: [view + sessionId]} (every session's running tasks: "Running now");
  *    POST /api/background {limit?, quietMinutes?} (1..MAX_BG_LIMIT; Stage 4.9k: 0..MAX_BG_QUIET_MINUTES) -> {ok, limit,
- *    quietMinutes} (400 bad_background_limit, bad_background_quiet); GET also says quietMinutes.
+ *    quietMinutes} (400 bad_background_limit, bad_background_quiet); GET also says quietMinutes. (Stage 10.9g, D542)
+ *    {heavy} too, 1..MAX_BG_HEAVY (400 bad_background_heavy), in both answers; a view of a heavy task says heavy, and
+ *    waiting while it waits for a slot.
  *  - state (order 63, hub): {background: {running, tasks}} while the session has any; event `background` {id, running}
  *    to every stream when a session's count changes; event `bg-output` {id, task, from, to, text} (display-masked,
  *    batched ~150 ms) to the session's own streams while a task prints.
@@ -51,7 +61,7 @@
 import { mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
-import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
+import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_HEAVY, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_HEAVY, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validHeavy, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
 import { BgCpu } from "../bg-cpu.ts";
 import { hostPidDir } from "../host-shell.ts";
@@ -120,6 +130,11 @@ export class BackgroundTasks {
   limit = DEFAULT_BG_LIMIT;
   /** (Stage 4.9k, D255) the quiet limit a start without its own gets (minutes; 0: none). */
   quietMinutes = DEFAULT_BG_QUIET_MINUTES;
+  /** (Stage 10.9g, D542) heavy tasks at once on this server (the setting). */
+  heavy = DEFAULT_BG_HEAVY;
+  /** The heavy tasks that hold a slot (spawning or running), and the ones that wait for one, the oldest first. */
+  private slots = new Set<string>();
+  private queue: { rec: BgRecord; go: () => void }[] = [];
   /** A minute's ms (PIAYN_BG_QUIET_UNIT_MS in tests). */
   readonly quietUnitMs: number;
   readonly dir: string;
@@ -153,6 +168,7 @@ export class BackgroundTasks {
       const s = JSON.parse(readFileSync(this.settingsFile, "utf8"));
       if (validLimit(s?.limit)) this.limit = s.limit;
       if (validQuietMinutes(s?.quietMinutes)) this.quietMinutes = s.quietMinutes;
+      if (validHeavy(s?.heavy)) this.heavy = s.heavy;
     } catch {}
     this.load();
   }
@@ -174,11 +190,42 @@ export class BackgroundTasks {
     try { writeFileAtomic(this.file, JSON.stringify(this.recs)); } catch (e: any) { this.deps.log(`background: tasks not saved: ${maskAll(String(e?.message ?? e))}`); }
   }
   /** The settings (data/background.json): what is not given stays. */
-  setSettings(o: { limit?: number; quietMinutes?: number }): void {
-    const next = { limit: o.limit ?? this.limit, quietMinutes: o.quietMinutes ?? this.quietMinutes };
+  setSettings(o: { limit?: number; quietMinutes?: number; heavy?: number }): void {
+    const next = { limit: o.limit ?? this.limit, quietMinutes: o.quietMinutes ?? this.quietMinutes, heavy: o.heavy ?? this.heavy };
     writeFileAtomic(this.settingsFile, JSON.stringify(next));
     this.limit = next.limit;
     this.quietMinutes = next.quietMinutes;
+    this.heavy = next.heavy;
+    this.nextHeavy(); // (a higher count starts the waiting ones now; a lower one leaves the running ones be)
+  }
+  /** (Stage 10.9g, D542) Heavy tasks that hold a slot now, and that wait for one. */
+  heavyCounts(): { running: number; waiting: number } { return { running: this.slots.size, waiting: this.queue.length }; }
+  /** The waiting heavy tasks that fit start, the oldest first (none while the server stops). */
+  private nextHeavy(): void {
+    while (!this.closing && this.queue.length && this.slots.size < this.heavy) {
+      const q = this.queue.shift()!;
+      if (q.rec.status !== "starting" || !q.rec.waiting) continue;
+      this.slots.add(q.rec.id);
+      q.go();
+    }
+  }
+  /** Its slot (if it held one) is free: the next waiting one starts. */
+  private freeSlot(id: string): void { if (this.slots.delete(id)) this.nextHeavy(); }
+  /**
+   * A waiting heavy task ended before it started: `status` "stopped" (a stop; `by` a person's: told when it was started
+   * with notify, as a running one's) or "lost" (the server stops). No spawn, no slot.
+   */
+  private endWaiting(r: BgRecord, status: "stopped" | "lost", by?: "person"): void {
+    this.queue = this.queue.filter((q) => q.rec !== r);
+    delete r.waiting;
+    const told = !(status === "stopped" && by === "person" && r.notify);
+    Object.assign(r, { status, code: null, endedAt: Date.now(), bytes: 0, told, ...(by ? { by } : {}) });
+    if (status === "lost") return;
+    this.prune(r.sid);
+    this.save();
+    this.deps.log(`session ${r.sid} background task ${r.id} stopped while it waited for a heavy slot`);
+    this.onChange(r.sid);
+    if (!told) this.tellSoon(r.sid);
   }
   enabled(): boolean { return this.deps.extensions.isEnabled(BACKGROUND_EXTENSION); }
   private logOf(id: string): OutputLog { return this.live.get(id)?.out.log ?? new OutputLog(join(this.logsDir, id), id, this.logBytes); }
@@ -192,14 +239,17 @@ export class BackgroundTasks {
     return {
       id: r.id, command: maskAll(r.command), status: r.status, code: r.code, startedAt: r.startedAt, ...(r.endedAt ? { endedAt: r.endedAt } : {}),
       ...(r.pid ? { pid: r.pid } : {}), notify: r.notify, bytes: l ? l.out.log.end : r.bytes ?? 0, ...(r.error ? { error: maskAll(r.error) } : {}), ...(r.by ? { by: r.by } : {}),
-      ...(r.kind ? { kind: r.kind } : {}),
+      ...(r.kind ? { kind: r.kind } : {}), ...(r.heavy ? { heavy: true as const } : {}), ...(r.waiting ? { waiting: true as const } : {}),
     };
   }
 
-  /** Starts `command` in the session's folder (see the head comment); throws BgRefused when it cannot. */
-  async start(conversationId: string, command: string, notify: boolean, quietMinutes?: number): Promise<BgRecord> {
+  /**
+   * Starts `command` in the session's folder (see the head comment); throws BgRefused when it cannot. `heavy` (Stage
+   * 10.9g, D542): it takes a heavy slot, or answers at once with its record waiting for one.
+   */
+  async start(conversationId: string, command: string, notify: boolean, quietMinutes?: number, heavy?: boolean): Promise<BgRecord> {
     const place = await this.place(conversationId);
-    return this.launch(place, { argv: shellArgv(place.backend, command), command, notify, quietMinutes });
+    return this.launch(place, { argv: shellArgv(place.backend, command), command, notify, quietMinutes, ...(heavy ? { heavy: true as const } : {}) });
   }
   /** (Stage 9.5i, D451) Starts a feature's argv in the session's folder (BgArgvStart); throws BgRefused when it cannot. */
   async startArgv(conversationId: string, o: BgArgvStart): Promise<BgRecord> {
@@ -245,27 +295,49 @@ export class BackgroundTasks {
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
     return { sid, cwd, backend: b, ...(this.deps.pgids ? { pidDir: hostPidDir(this.deps.pgids, p.id) } : {}) };
   }
-  private async launch(place: BgPlace, o: { argv: readonly string[]; command: string; notify: boolean; quietMinutes?: number; kind?: string; key?: string; env?: Record<string, string> }): Promise<BgRecord> {
-    const { sid, cwd, backend: b } = place, { command, notify, quietMinutes } = o;
+  private async launch(place: BgPlace, o: Launch): Promise<BgRecord> {
+    const { sid, cwd } = place, { command, notify, quietMinutes } = o;
     if (this.closing) throw new BgRefused("The server is stopping.", "background_off");
     // (no await from the key's look and the count to the record: two starts at once cannot both pass them)
     if (o.key) { const had = this.findKey(sid, o.key); if (had) return had; }
     if (this.running(sid).length >= this.limit) throw new BgRefused(`A session can run ${this.limit} background tasks at once. Stop one first.`, "background_limit", 409, { limit: this.limit });
     // (Stage 4.9k) its quiet limit: the start's, else the setting's now, fixed for the task
     const quiet = quietMinutes !== undefined && validQuietMinutes(quietMinutes) ? quietMinutes : this.quietMinutes;
-    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}) };
+    const rec: BgRecord = { id: `bg${Date.now().toString(36).slice(-5)}${(++this.seq).toString(36)}`, sid, command: maskExec(command), cwd, startedAt: Date.now(), status: "starting", code: null, notify, readAt: 0, quietMinutes: quiet, quietMs: quiet * this.quietUnitMs, ...(o.kind ? { kind: o.kind } : {}), ...(o.key ? { key: o.key } : {}), ...(o.heavy ? { heavy: true as const } : {}) };
     this.recs.push(rec);
+    // (Stage 10.9g, D542) a heavy one takes a free slot, else waits for one (in the order started); the start answers now
+    if (o.heavy && (this.queue.length || this.slots.size >= this.heavy)) {
+      rec.waiting = true;
+      this.queue.push({ rec, go: () => {
+        delete rec.waiting;
+        rec.startedAt = Date.now(); // (how long it ran counts from its spawn)
+        void this.spawnTask(place, o, rec, true);
+      } });
+      this.save();
+      this.onChange(sid);
+      this.deps.log(`session ${sid} background task ${rec.id} waits for a heavy slot (${this.slots.size} of ${this.heavy} taken, ${this.queue.length} waiting)`);
+      return rec;
+    }
+    if (o.heavy) this.slots.add(rec.id);
+    return this.spawnTask(place, o, rec, false);
+  }
+  /** Spawns a reserved task (`late`: a heavy one whose start answered while it waited: told if it cannot start). */
+  private async spawnTask(place: BgPlace, o: Launch, rec: BgRecord, late: boolean): Promise<BgRecord> {
+    const { sid, cwd, backend: b } = place, { command } = o, quiet = rec.quietMinutes ?? 0;
     this.save();
     this.onChange(sid);
     let proc: LongProc;
     try {
+      if (this.closing) throw new Error("the server is stopping");
       if (!b.spawn) throw new Error("this project cannot run background tasks");
       proc = await b.spawn(o.argv, { cwd, net: true, userCommand: true, ...(o.env ? { env: o.env } : {}) });
     } catch (e: any) {
-      Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: true, error: errLine(e, 300, { exec: true }) });
+      Object.assign(rec, { status: "failed" as BgStatus, endedAt: Date.now(), told: !(late && rec.notify), error: errLine(e, 300, { exec: true }) });
       this.save();
       this.onChange(sid);
       this.deps.log(`session ${sid} background task ${rec.id} could not start`);
+      this.freeSlot(rec.id);
+      if (!rec.told) this.tellSoon(sid);
       return rec;
     }
     proc.end(); // (stdin: nothing to read, as bash's /dev/null; a prompt never waits)
@@ -329,6 +401,7 @@ export class BackgroundTasks {
     } catch {} finally { try { reader.releaseLock(); } catch {} }
   }
   private finish(live: Live, code: number | null): void {
+    this.freeSlot(live.rec.id); // (Stage 10.9g, D542: the next heavy one starts)
     live.quiet?.stop();
     live.unwatch?.();
     live.out.end();
@@ -448,6 +521,8 @@ export class BackgroundTasks {
   async stop(sid: string, id: string, by: "agent" | "person" = "agent", o: { tell?: boolean } = {}): Promise<BgRecord | undefined> {
     const r = this.find(sid, id);
     if (!r) return undefined;
+    // (Stage 10.9g, D542) one that waits for a heavy slot ends without a spawn
+    if (r.waiting && r.status === "starting") { this.endWaiting(r, "stopped", by === "person" ? "person" : undefined); return r; }
     const l = this.live.get(id);
     if (l) {
       if (!l.reason) { l.reason = "stopped"; if (by === "person") l.by = "person"; if (o.tell) l.tell = true; }
@@ -471,7 +546,10 @@ export class BackgroundTasks {
     const ls = [...this.live.values()].filter((l) => l.rec.sid === sid && !l.reason);
     const hush = () => { let n = 0; for (const r of this.untold(sid)) if (!r.tellId) { r.told = true; n++; } if (n) this.save(); };
     hush();
-    if (!ls.length) return 0;
+    // (Stage 10.9g, D542) its heavy tasks that wait for a slot end too, nothing told
+    const waiting = this.queue.filter((q) => q.rec.sid === sid).map((q) => q.rec);
+    for (const r of waiting) this.endWaiting(r, "stopped");
+    if (!ls.length) return waiting.length;
     let grace = 0;
     for (const l of ls) {
       l.reason = "stopped";
@@ -481,8 +559,8 @@ export class BackgroundTasks {
     }
     await Promise.race([Promise.all(ls.map((l) => l.done)), Bun.sleep(5000 + grace)]);
     hush(); // (one that was already ending for its output or its quiet limit as the stop came)
-    this.deps.log(`session ${sid}: ${ls.length} background task(s) stopped with the session's work`);
-    return ls.length;
+    this.deps.log(`session ${sid}: ${ls.length + waiting.length} background task(s) stopped with the session's work`);
+    return ls.length + waiting.length;
   }
   /**
    * (Stage 9.5i) Whole lines it printed since the agent last read, at most `max` bytes from the cursor on (OutputLog
@@ -527,6 +605,7 @@ export class BackgroundTasks {
   /** A deleted session: its tasks stopped (their processes gone before its worktree is removed), records and logs gone. */
   async dropSession(sid: string): Promise<void> {
     const ls = [...this.live.values()].filter((l) => l.rec.sid === sid);
+    this.queue = this.queue.filter((q) => q.rec.sid !== sid); // (Stage 10.9g: its waiting heavy tasks go with it)
     for (const l of ls) { l.reason = "session"; l.proc.kill(); }
     await Promise.race([Promise.all(ls.map((l) => l.done)), Bun.sleep(5000)]);
     const had = this.recs.some((r) => r.sid === sid);
@@ -542,6 +621,8 @@ export class BackgroundTasks {
     this.closing = true;
     const now = Date.now(), all = [...this.live.values()];
     for (const l of all) { l.quiet?.stop(); l.unwatch?.(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, told: true }); }
+    // (Stage 10.9g, D542) the heavy tasks that wait for a slot never start
+    for (const q of [...this.queue]) this.endWaiting(q.rec, "lost");
     const soft = all.filter((l) => interruptOf(l.rec));
     if (soft.length) {
       for (const l of soft) l.proc.kill(interruptOf(l.rec));
@@ -554,7 +635,7 @@ export class BackgroundTasks {
   toolDeps(): BackgroundToolDeps {
     const sidOf = (cid: string) => String(Number(cid));
     return {
-      start: (cid, command, notify, quietMinutes) => this.start(cid, command, notify, quietMinutes),
+      start: (cid, command, notify, quietMinutes, heavy) => this.start(cid, command, notify, quietMinutes, heavy),
       read: async (cid, id) => this.read(sidOf(cid), id),
       list: async (cid) => this.of(sidOf(cid)),
       stop: (cid, id) => this.stop(sidOf(cid), id),
@@ -564,6 +645,8 @@ export class BackgroundTasks {
     };
   }
 }
+/** What a start spawns and keeps (launch, spawnTask). */
+type Launch = { argv: readonly string[]; command: string; notify: boolean; quietMinutes?: number; kind?: string; key?: string; env?: Record<string, string>; heavy?: true };
 /** (Stage 9.5i) A kind's stop: SIGINT, then SIGKILL after its interruptMs; none: at once. */
 const interruptOf = (r: BgRecord): LongKill | undefined => { const ms = bgKindOf(r)?.interruptMs; return ms && ms > 0 ? { signal: "SIGINT", graceMs: ms } : undefined; };
 const validLimit = (n: unknown): n is number => Number.isSafeInteger(n) && (n as number) >= 1 && (n as number) <= MAX_BG_LIMIT;
@@ -628,20 +711,22 @@ export function registerBackgroundRoutes({ route, sessionRoute, json, log, tasks
   route("/api/background", {}, async ({ req, smallJson }) => {
     if (req.method === "GET") {
       const running = tasks.running().sort((a, b) => a.startedAt - b.startedAt).map((r) => ({ sessionId: r.sid, ...tasks.view(r) }));
-      return json(200, { enabled: tasks.enabled(), limit: tasks.limit, quietMinutes: tasks.quietMinutes, running });
+      return json(200, { enabled: tasks.enabled(), limit: tasks.limit, quietMinutes: tasks.quietMinutes, heavy: tasks.heavy, running });
     }
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(256);
     if (error) return error;
-    // {limit} and / or (Stage 4.9k) {quietMinutes}
+    // {limit} and / or (Stage 4.9k) {quietMinutes} and / or (Stage 10.9g, D542) {heavy}
     const has = (k: string) => body !== null && typeof body === "object" && !Array.isArray(body) && Object.hasOwn(body, k);
-    const n = body?.limit, q = body?.quietMinutes;
-    if ((has("limit") || !has("quietMinutes")) && !validLimit(n)) return json(400, { error: `limit is a whole number from 1 to ${MAX_BG_LIMIT}`, code: "bad_background_limit", params: { max: MAX_BG_LIMIT } });
+    const n = body?.limit, q = body?.quietMinutes, h = body?.heavy;
+    if ((has("limit") || !(has("quietMinutes") || has("heavy"))) && !validLimit(n)) return json(400, { error: `limit is a whole number from 1 to ${MAX_BG_LIMIT}`, code: "bad_background_limit", params: { max: MAX_BG_LIMIT } });
     if (has("quietMinutes") && !validQuietMinutes(q)) return json(400, { error: `quietMinutes is a whole number from 0 (never) to ${MAX_BG_QUIET_MINUTES}`, code: "bad_background_quiet", params: { max: MAX_BG_QUIET_MINUTES } });
-    tasks.setSettings({ ...(has("limit") ? { limit: n } : {}), ...(has("quietMinutes") ? { quietMinutes: q } : {}) });
+    if (has("heavy") && !validHeavy(h)) return json(400, { error: `heavy is a whole number from 1 to ${MAX_BG_HEAVY}`, code: "bad_background_heavy", params: { max: MAX_BG_HEAVY } });
+    tasks.setSettings({ ...(has("limit") ? { limit: n } : {}), ...(has("quietMinutes") ? { quietMinutes: q } : {}), ...(has("heavy") ? { heavy: h } : {}) });
     if (has("limit")) log(`background: up to ${n} running tasks per session`);
     if (has("quietMinutes")) log(`background: a task with no output for ${q} min is stopped${q ? "" : " (never)"}`);
-    return json(200, { ok: true, limit: tasks.limit, quietMinutes: tasks.quietMinutes });
+    if (has("heavy")) log(`background: up to ${h} heavy tasks at once`);
+    return json(200, { ok: true, limit: tasks.limit, quietMinutes: tasks.quietMinutes, heavy: tasks.heavy });
   });
   // messages a restart kept from being sent go now (the agent is up: this runs after openAgent)
   setTimeout(() => tasks.resume(), 0);

@@ -43,7 +43,8 @@ describe("ps' CPU table", () => {
     expect([...lin.cpu]).toEqual([[1, 34970 * 60 + 17], [4100, 3], [4101, 750], [4102, 60], [4300, 0]]); // (4103's time did not read)
     expect(lin.table.get(4102)).toMatchObject({ ppid: 4101, pgid: 4150, uid: 1000 });
     expect(lin.table.has(4103)).toBe(true);
-    expect([...mac.cpu]).toEqual([[1, 754.56], [865, 0.03], [40410, 1.25], [40417, 3723.45], [40423, 0]]);
+    // (the Mac's shape, seen on macOS 27.2.1 arm64 2026-12-09: M:SS.ss, minutes past 59 with no hours, `-S` taken with -A)
+    expect([...mac.cpu]).toEqual([[1, 754.56], [865, 0.03], [40410, 1.25], [40417, 79 * 60 + 35.08], [40423, 3]]);
     expect(mac.table.get(865)).toMatchObject({ uid: -2 });
     // a ps that failed, did not finish or printed a cut table: why, never a table
     expect(await psCpuAsync({ ps: "/bin/ps", runAsync: async () => ({ status: null, stdout: "" }) })).toEqual({ why: "/bin/ps did not finish" });

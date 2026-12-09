@@ -38,10 +38,10 @@ function countsChanged(next: Record<string, number>): void {
 export async function bgLoadCounts(): Promise<void> {
   const ask = ++asked, h = heard.n;
   try {
-    const r = (await api("/api/background")) as { running?: Task[]; enabled?: boolean; limit?: number };
+    const r = (await api("/api/background")) as { running?: Task[]; enabled?: boolean; limit?: number; heavy?: number };
     const next = countsTaken(r, ask, h);
     if (!next) return;
-    bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null } });
+    bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null, heavy: r.heavy ?? null } });
     if (panel.getState().open && panel.getState().view === "all") panel.setState({ all: Array.isArray(r.running) ? r.running : [] });
     countsChanged(next);
   } catch {}
@@ -49,11 +49,11 @@ export async function bgLoadCounts(): Promise<void> {
 export async function bgLoadAll(): Promise<void> {
   const ask = ++asked, h = heard.n;
   try {
-    const r = (await api("/api/background")) as { running?: Task[]; enabled?: boolean; limit?: number };
+    const r = (await api("/api/background")) as { running?: Task[]; enabled?: boolean; limit?: number; heavy?: number };
     if (!panel.getState().open) return;
     const next = countsTaken(r, ask, h);
     if (!next) return; // (a newer answer is shown)
-    bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null } });
+    bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null, heavy: r.heavy ?? null } });
     panel.setState({ all: Array.isArray(r.running) ? r.running : [] });
     countsChanged(next);
   } catch (err) { if (panel.getState().open && !loggedOut(err)) panel.setState({ msg: t("bg.loadFailed", { error: errText(err) }) }); }
@@ -129,18 +129,19 @@ export const redrawExtensions = (): boolean => {
   renderExtensions(); // (Stage 8.9g: imported, was PiaynBridge.provided.extensionsRedraw)
   return true;
 };
-export async function bgSaveLimit(n: number, d: number): Promise<void> {
+/** A stepper's save: the running tasks per session (limit), or (Stage 10.9g, D542) the heavy tasks at once (heavy). */
+export async function bgSaveLimit(n: number, d: number, key: "limit" | "heavy" = "limit"): Promise<void> {
   try {
-    const r = (await api("/api/background", { method: "POST", body: JSON.stringify({ limit: n }) })) as { limit?: number };
-    bg.setState((x) => ({ info: { ...x.info, limit: r.limit ?? null } }));
+    const r = (await api("/api/background", { method: "POST", body: JSON.stringify({ [key]: n }) })) as { limit?: number; heavy?: number };
+    bg.setState((x) => ({ info: { ...x.info, [key]: r[key] ?? null } }));
   } catch (err) {
     const e = err as Error & { code?: string; params?: Record<string, unknown> };
     if (!(e.message === "unauthorized" && !e.code)) page.notice(() => t("bg.limitFailed", { error: requestErrorText(e.code, e.message, e.params) }));
   }
   if (redrawExtensions()) {
     // (the card's part was built again: the focus goes back to the button pressed, or the other one at an end)
-    const same = document.querySelector<HTMLButtonElement>(`#se-list .bg-limit-step[data-bg-step="${d}"]`);
-    const other = document.querySelector<HTMLButtonElement>(`#se-list .bg-limit-step[data-bg-step="${-d}"]`);
+    const same = document.querySelector<HTMLButtonElement>(`#se-list .bg-${key}-step[data-bg-step="${d}"]`);
+    const other = document.querySelector<HTMLButtonElement>(`#se-list .bg-${key}-step[data-bg-step="${-d}"]`);
     (same && !same.disabled ? same : other)?.focus();
   }
 }

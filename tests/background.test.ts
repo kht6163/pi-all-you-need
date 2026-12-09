@@ -215,7 +215,7 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     pid = p.j.project?.id ?? p.j.id;
     sid = await newSession(c, { projectId: pid });
     expect((await c.get("/api/background")).j.quietMinutes).toBe(60); // (the default)
-    expect((await c.post("/api/background", { quietMinutes: 0 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 0 });
+    expect((await c.post("/api/background", { quietMinutes: 0 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 0, heavy: 1 });
   }, 40000);
   afterAll(async () => { await s?.stop(); });
 
@@ -343,7 +343,12 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     const id = await newSession(c, { projectId: pid });
     expect((await c.post("/api/background", { limit: 0 })).j.code).toBe("bad_background_limit");
     expect((await c.post("/api/background", { limit: 51 })).status).toBe(400);
-    expect((await c.post("/api/background", { limit: 1 })).j).toEqual({ ok: true, limit: 1, quietMinutes: 0 });
+    expect((await c.post("/api/background", { limit: 1 })).j).toEqual({ ok: true, limit: 1, quietMinutes: 0, heavy: 1 });
+    // (Stage 10.9g, D542) heavy tasks at once: 1..16, alone or with the others; GET says it
+    expect([(await c.post("/api/background", { heavy: 0 })).j.code, (await c.post("/api/background", { heavy: 17 })).status, (await c.post("/api/background", { heavy: 1.5 })).j.code]).toEqual(["bad_background_heavy", 400, "bad_background_heavy"]);
+    expect((await c.post("/api/background", { heavy: 2 })).j).toEqual({ ok: true, limit: 1, quietMinutes: 0, heavy: 2 });
+    expect((await c.get("/api/background")).j.heavy).toBe(2);
+    expect((await c.post("/api/background", { heavy: 1 })).j.heavy).toBe(1);
     try {
       const tid = idOf(await call({ action: "start", command: "sleep 30" }, id));
       expect(await call({ action: "start", command: "sleep 30" }, id)).toContain("A session can run 1 background tasks at once. Stop one first.");
@@ -355,6 +360,18 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
       await waitLog(s, `background task ${tid}: a person's stop`);
     } finally { await c.post("/api/background", { limit: 10 }); }
     expect((await c.get("/api/background")).j.limit).toBe(10);
+  }, 40000);
+
+  test("(10.9g, D542) heavy: true through the tool: the second waits (Queued, the panel's view says waiting) and starts when the first is stopped", async () => {
+    const a = await newSession(c, { projectId: pid }), b = await newSession(c, { projectId: pid });
+    const first = idOf(await call({ action: "start", command: "sleep 30", heavy: true, notify: false }, a));
+    const queued = await call({ action: "start", command: "echo heavy-two", heavy: true, notify: false }, b);
+    expect(queued).toStartWith("Queued bg");
+    const second = idOf(queued);
+    expect(await task(second, b)).toMatchObject({ status: "starting", heavy: true, waiting: true });
+    expect((await c.get("/api/background")).j.running.find((t: any) => t.id === second)).toMatchObject({ sessionId: b, waiting: true });
+    await c.post(`/api/sessions/${a}/background/stop`, { id: first });
+    expect((await until("the second ran", () => task(second, b), (t: any) => t?.status === "exited")).waiting).toBeUndefined();
   }, 40000);
 
   test("(4.9k) a task that prints nothing for its quiet limit is stopped and told (one turn); output keeps it; 0 never; no quietMinutes: the setting's", async () => {
@@ -373,13 +390,13 @@ describe("background tasks over HTTP (a local project, on this computer)", () =>
     // printing every 50 ms keeps it (a 0.5 s limit, printing for 1 s), 0 is never, and a start without one gets the setting of the moment
     const ticks = idOf(await call({ action: "start", command: "for i in $(seq 1 20); do echo t$i; sleep 0.05; done", quietMinutes: 10, notify: false }, id));
     const never = idOf(await call({ action: "start", command: "sleep 0.8; echo woke", quietMinutes: 0, notify: false }, id));
-    expect((await c.post("/api/background", { quietMinutes: 3 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 3 });
+    expect((await c.post("/api/background", { quietMinutes: 3 })).j).toEqual({ ok: true, limit: 10, quietMinutes: 3, heavy: 1 });
     let set = "";
     try {
       set = await call({ action: "start", command: "sleep 30", notify: false }, id);
       expect(set).toContain("It is stopped if it prints nothing for 3 minutes");
     } finally { await c.post("/api/background", { quietMinutes: 0 }); }
-    expect(JSON.parse(readFileSync(join(home, "data", "background.json"), "utf8"))).toEqual({ limit: 10, quietMinutes: 0 });
+    expect(JSON.parse(readFileSync(join(home, "data", "background.json"), "utf8"))).toEqual({ limit: 10, quietMinutes: 0, heavy: 1 });
     await until("the setting's limit", () => task(idOf(set), id), (t: any) => t?.status === "quiet");
     expect([(await until("ticks", () => task(ticks, id), (t: any) => !["running", "starting"].includes(t?.status))).status, (await until("never", () => task(never, id), (t: any) => !["running", "starting"].includes(t?.status))).status]).toEqual(["exited", "exited"]);
     // refusals

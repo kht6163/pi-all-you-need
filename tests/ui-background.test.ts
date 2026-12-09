@@ -13,6 +13,8 @@ const UI = loadLib();
 describe("lib.d/background.js", () => {
   test("bgBadge: running, the exit code's tone, errors and interruptions", () => {
     expect(UI.bgBadge({ status: "running" })).toEqual({ key: "bg.status.running", params: {}, tone: "running" });
+    // (Stage 10.9g, D542) a heavy task that waits for its turn
+    expect([UI.bgBadge({ status: "starting", waiting: true }).key, UI.bgBadge({ status: "starting" }).key]).toEqual(["bg.status.waiting", "bg.status.running"]);
     expect(UI.bgBadge({ status: "exited", code: 0 })).toEqual({ key: "bg.status.exited", params: { code: 0 }, tone: "done" });
     expect(UI.bgBadge({ status: "exited", code: 3 }).tone).toBe("error");
     expect(["runaway", "failed"].map((s) => UI.bgBadge({ status: s }).tone)).toEqual(["error", "error"]);
@@ -69,7 +71,7 @@ describe("lib.d/background.js", () => {
   });
 
   test("the server's codes have texts", () => {
-    for (const code of ["bad_background", "background_limit", "no_such_task", "bad_background_limit", "background_off", "background_remote"]) expect([code, UI.requestErrorText(code, "x") !== "x"]).toEqual([code, true]);
+    for (const code of ["bad_background", "background_limit", "no_such_task", "bad_background_limit", "bad_background_heavy", "background_off", "background_remote"]) expect([code, UI.requestErrorText(code, "x") !== "x"]).toEqual([code, true]);
   });
 });
 

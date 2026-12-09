@@ -403,6 +403,7 @@
     "bg.status.runaway": "too much output",
     "bg.status.failed": "could not start",
     "bg.status.quiet": "stopped: no progress",
+    "bg.status.waiting": "waiting for a heavy slot",
     "bg.started": "started {time}",
     "bg.runningFor": "running {time}",
     "bg.ranFor": "ran {time}",
@@ -423,6 +424,7 @@
     "bg.showOutput": "Output", // SHORT
     "bg.copyOutput": "Copy the output",
     "bg.limit": "Running tasks per session",
+    "bg.heavy": "Heavy tasks at once (all sessions)",
     "bg.limitLess": "One fewer",
     "bg.limitMore": "One more",
     "bg.limitFailed": "The limit was not saved: {error}",
@@ -432,6 +434,7 @@
     "err.background_limit": "Too many background tasks run in this session: stop one first",
     "err.no_such_task": "No such background task",
     "err.bad_background_limit": "The limit is a whole number from 1 to {max}",
+    "err.bad_background_heavy": "Heavy tasks at once is a whole number from 1 to {max}",
     // Stage 4.9k: Settings > Extensions > Background, the quiet limit
     "err.bad_background_quiet": "The no-progress time is a whole number of minutes from 0 (never) to {max}",
     "err.background_off": "Background tasks are off (Settings > Extensions)",

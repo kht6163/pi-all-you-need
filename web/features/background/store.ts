@@ -18,7 +18,7 @@ export type BgPanel = SheetState & {
   /** Bumped when the output must be drawn whole again (a new buffer); `add`: the text a piece appended. */
   draw: { n: number; full: boolean };
 };
-export type BgData = { counts: Record<string, number>; session: { running?: number; limit?: number; tasks: Task[] } | null; info: { enabled: boolean | null; limit: number | null } };
+export type BgData = { counts: Record<string, number>; session: { running?: number; limit?: number; tasks: Task[] } | null; info: { enabled: boolean | null; limit: number | null; heavy?: number | null } };
 
 export const bg = createStore<BgData>(() => ({ counts: {}, session: null, info: { enabled: null, limit: null } }));
 export const panel = createStore<BgPanel>(() => ({ ...sheetClosed(), view: "session", sid: null, tasks: [], all: [], selected: null, want: null, buf: null, loading: false, again: false, queue: [], follow: true, msg: "", draw: { n: 0, full: true } }));
