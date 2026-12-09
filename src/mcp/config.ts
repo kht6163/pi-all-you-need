@@ -347,10 +347,14 @@ export const launchHash = (s: McpServer, ctx: ApprovalCtx) => sha256hex(canonica
  * piayn before 10.7a wrote it) or one still carrying the upgrade's `legacy` mark ("bare" / "older" / "changed") is not
  * approved, whatever its hash — closed: one approval writes a record of now. Its hash is never compared, so no hash of an
  * older rule (D522's without runtimeSet, the one before 10.5v with the runtimes' realpaths) approves anything.
+ * (Stage 10.9k, SR11 S1) The record's `runtimes` are the paths set now, by value: a record 10.7a-10.7f marked over a
+ * path (D522's hash, the path then in `runtimes`, no `legacy`) would match the hash once that path is cleared. One the
+ * store's setApproval wrote holds them whenever its hash does (they are the hash's runtimeSet), so this only narrows.
  */
 export function isApproved(s: McpServer, ctx: ApprovalCtx): s is McpServer & { approval: NonNullable<McpServer["approval"]> } {
   const a = s.approval;
   if (!a || a.runtimes === undefined || "legacy" in a) return false;
+  if (canonicalJson(a.runtimes) !== canonicalJson(approvalRuntimes(s, ctx))) return false;
   return a.hash === launchHash(s, ctx);
 }
 

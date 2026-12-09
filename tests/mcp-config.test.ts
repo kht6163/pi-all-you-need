@@ -390,6 +390,57 @@ describe("approval records (Stage 10.9d, D538: no rule before 10.7a)", () => {
     expect([isApproved(with_(s, { hash: olderHash(s), at: 1, runtimes: {} }), NO_RUNTIMES_SET), isApproved(with_(s, { hash: bareHash(s, NODE), at: 1, runtimes: { node: "/opt/set/node" } }), NODE)]).toEqual([false, false]);
   });
 
+  // (Stage 10.9k, SR11 S1) the record's runtimes are the paths set now, by value: a record 10.7a-10.7f marked over a path
+  // (D522's hash, the path then in `runtimes`, no `legacy`) never approves once that path is cleared
+  test("a record whose runtimes are not the paths set now is not approved, whatever its hash (10.7a's mark over a path, then cleared; an SSH host's helper)", () => {
+    const s = npmServer();
+    const marked = with_(s, { hash: bareHash(s, NODE), at: 1, runtimes: { node: "/opt/set/node" } });
+    expect([isApproved(marked, NO_RUNTIMES_SET), isApproved(marked, NODE)]).toEqual([false, false]);
+    // the hash of now with other runtimes in the record: not approved either
+    expect([
+      isApproved(with_(s, { hash: launchHash(s, NODE), at: 1, runtimes: {} }), NODE),
+      isApproved(with_(s, { hash: launchHash(s, NODE), at: 1, runtimes: { node: "/opt/other/node" } }), NODE),
+      isApproved(with_(s, { hash: launchHash(s, NO_RUNTIMES_SET), at: 1, runtimes: { uv: "/opt/set/uv" } }), NO_RUNTIMES_SET),
+    ]).toEqual([false, false, false]);
+    // an SSH host's server: its helper the same way
+    const HID = "habcdefghij";
+    const H: ApprovalCtx = { runtimes: {}, hostRuntime: (id) => (id === HID ? "/opt/h/bun" : undefined) };
+    const r: McpServer = { ...s, remote: { hostId: HID, dest: "devbox" } };
+    const rMarked = with_(r, { hash: launchHash(r, NO_RUNTIMES_SET), at: 1, runtimes: { helper: "/opt/h/bun" } });
+    expect([isApproved(rMarked, NO_RUNTIMES_SET), isApproved(rMarked, H)]).toEqual([false, false]);
+    const rNow = with_(r, { hash: launchHash(r, H), at: 1, runtimes: { helper: "/opt/h/bun" } });
+    const other: ApprovalCtx = { runtimes: {}, hostRuntime: () => "/opt/h2/bun" };
+    expect([isApproved(rNow, H), isApproved(rNow, other), isApproved(rNow, NO_RUNTIMES_SET)]).toEqual([true, false, false]);
+  });
+
+  test("the store: an approval's record (at, hash, runtimes) stays approved; a path set, changed or cleared takes it; 10.7a's mark over a path stays not approved when it is cleared", () => {
+    const data = join(tmp, "runtimes-by-value", "data");
+    mkdirSync(data, { recursive: true });
+    const a = { ...npmServer(), id: "mrtvalueaa1", name: "ra", enabled: true }, b = { ...npmServer(), id: "mrtvalueaa2", name: "rb", enabled: true };
+    a.approval = { hash: bareHash(a, NODE), at: 1, runtimes: { node: "/opt/set/node" } }; // (10.7a's mark)
+    const text = JSON.stringify({ version: 1, servers: [a, b], projects: {}, runtimes: { node: "/opt/set/node" } });
+    writeFileSync(join(data, "mcp.json"), text, { mode: 0o600 });
+    writeFileSync(join(data, "mcp-state.json"), JSON.stringify({ mcpSha: sha256hex(text), secretsSha: "none" }), { mode: 0o600 });
+    const st = new McpStore({ data, log: () => {} });
+    st.load();
+    st.setApproval(b.id, launchHash(st.get(b.id)!, st.approvalCtx()));
+    expect(Object.keys(st.get(b.id)!.approval!).sort()).toEqual(["at", "hash", "runtimes"]);
+    const ok = () => [a.id, b.id].map((id) => isApproved(st.get(id)!, st.approvalCtx()));
+    expect(ok()).toEqual([false, true]);
+    st.setRuntimes({ node: "/opt/other/node" }, {});
+    expect(ok()).toEqual([false, false]);
+    st.setRuntimes({}, {});
+    expect(ok()).toEqual([false, false]); // (a: approved before this fix)
+    st.setRuntimes({ node: "/opt/set/node" }, {});
+    expect(ok()).toEqual([false, true]); // (the path of the approval again: its hash and runtimes, as before)
+    // an approval with nothing set: approved; a path set takes it
+    st.setRuntimes({}, {});
+    st.setApproval(b.id, launchHash(st.get(b.id)!, st.approvalCtx()));
+    expect([st.get(b.id)!.approval!.runtimes, ok()]).toEqual([{}, [false, true]]);
+    st.setRuntimes({ node: "/opt/set/node" }, {});
+    expect(ok()).toEqual([false, false]);
+  });
+
   test("the store loads a marked record and one without runtimes (the server is kept), neither approved; an approval writes a record of now", () => {
     const data = join(tmp, "legacy-records", "data");
     mkdirSync(data, { recursive: true });
