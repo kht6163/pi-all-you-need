@@ -97,13 +97,13 @@ piayn service status                                           # also: start, st
 
 详细说明和撤销方法见指南中的 [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service) 和 [Running as a launchd agent (macOS)](GUIDE.md#running-as-a-launchd-agent-macos)（英文）。无论是否作为服务运行，服务器启动的东西（命令、后台任务、MCP 服务器、SSH 连接）都会随服务器一起结束，即使服务器崩溃或被 kill 也是如此；剩下的由下一次启动清理。
 
-**更新。** 有新发布时，设置 > 通用 > 关于 会显示它的版本和说明。如果是用 `bun install -g` 安装的，用同样的方式安装新发布并重启（设置 > 通用 > 重启服务器，或 `piayn service restart`；服务的 unit 保持不变）：
+**更新。** 有新发布时，设置 > 通用 > 关于 会显示它的版本和说明，**更新**按钮会安装并重启——用 `bun install -g`（npm 或 GitHub）安装的也和 git 检出一样（[Updating](GUIDE.md#updating)（英文））。手动更新时，用同样的方式安装新发布并重启（设置 > 通用 > 重启服务器，或 `piayn service restart`；服务的 unit 保持不变）：
 
 ```bash
 bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
-请用这些命令，而不是 `bun update -g`。在 git 检出目录中，**更新**按钮会快进到该发布并重启（[Updating](GUIDE.md#updating)（英文））。**卸载：** `piayn service uninstall`（如果安装了服务），然后 `bun remove -g piayn`；`~/.piayn` 中的 piayn 状态会保留，直到你自己删除。
+请用这些命令，而不是 `bun update -g`。**卸载：** `piayn service uninstall`（如果安装了服务），然后 `bun remove -g piayn`；`~/.piayn` 中的 piayn 状态会保留，直到你自己删除。
 
 ## 配置
 

@@ -41,6 +41,10 @@ describe("Stage 8.1d: the about card (React)", () => {
     expect(aboutRows({ version: "0.2.0", bun: "1.4.3" }, t)).toEqual([["about.version", "0.2.0", false], ["about.commit", "(not a git checkout)", true], ["about.bun", "1.4.3", false]]);
     expect(aboutRows({ version: "0.2.0", commit: 5 as any }, t)).toEqual([["about.version", "0.2.0", false], ["about.commit", "(not a git checkout)", true]]);
     for (const v of [null, undefined, {}, { version: "" }, { version: 1 as any }, { version: "x".repeat(81) }]) expect(aboutRows(v, t)).toEqual([]);
+    // (Stage 10.9o, D550/D551) how it was installed, after the commit; an unknown kind: no row
+    expect(aboutRows({ version: "0.2.0", bun: "1.4.3", install: "npm" }, t)).toEqual([["about.version", "0.2.0", false], ["about.commit", "(not a git checkout)", true], ["about.install", "npm package", false], ["about.bun", "1.4.3", false]]);
+    expect(aboutRows({ version: "0.2.0", commit: "9d24b82", install: "github" }, t)[2]).toEqual(["about.install", "package from GitHub", false]);
+    expect(aboutRows({ version: "0.2.0", install: "<b>" as any }, t).map((r) => r[0])).toEqual(["about.version", "about.commit"]);
   }));
 
   test("the same title, list and status line (ids, classes, ARIA); empty until the general tab shows", () => {

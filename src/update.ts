@@ -476,13 +476,16 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
 function lastOf(raw: unknown): UpdateLast | undefined {
   const r = rec(raw), from = rec(r?.from), to = rec(r?.to);
   const hex = (v: unknown) => typeof v === "string" && /^[0-9a-f]{40,64}$/.test(v);
-  if (!r || !from || !to || !num(r.at) || typeof r.ok !== "boolean" || !hex(from.sha) || !hex(to.sha) || typeof to.tag !== "string" || !RELEASE_TAG.test(to.tag)) return undefined;
+  // (D551) a package install's: specs instead of commits (printable, short)
+  const spec = (v: unknown) => typeof v === "string" && /^[\x21-\x7e]{1,200}$/.test(v);
+  const git = hex(from?.sha) && hex(to?.sha), pkg = !git && spec(to?.spec) && typeof from?.spec === "string" && from.spec.length <= 200;
+  if (!r || !from || !to || !num(r.at) || typeof r.ok !== "boolean" || !(git || pkg) || typeof to.tag !== "string" || !RELEASE_TAG.test(to.tag)) return undefined;
   return {
     at: r.at as number, ok: r.ok,
     ...(typeof r.code === "string" && CODE.test(r.code) ? { code: r.code } : {}),
     ...(r.pending === true ? { pending: true as const } : {}),
-    from: { sha: from.sha as string, version: typeof from.version === "string" ? cleanName(from.version).slice(0, 40) : "", ...(from.branch === "main" ? { branch: "main" } : {}) },
-    to: { sha: to.sha as string, tag: to.tag },
+    from: { ...(git ? { sha: from.sha as string } : { spec: cleanName(from.spec) }), version: typeof from.version === "string" ? cleanName(from.version).slice(0, 40) : "", ...(from.branch === "main" ? { branch: "main" } : {}) },
+    to: { ...(git ? { sha: to.sha as string } : { spec: to.spec as string }), tag: to.tag },
     ...(typeof r.rolledBack === "boolean" ? { rolledBack: r.rolledBack } : {}),
     ...(r.restart === "auto" || r.restart === "manual" ? { restart: r.restart } : {}),
   };

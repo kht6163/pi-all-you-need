@@ -204,6 +204,33 @@ describe("Stage 10.9o: the update block (web/features/about)", () => {
     expect(($("sg-update-apply") as HTMLButtonElement).disabled).toBe(false);
   });
 
+  test("(D551) a bun package install: the confirmation says bun installs it from npm or GitHub; a refusal's commands are a terminal's; its step and texts", async () => {
+    standIn(false);
+    let r = await block({ ...AVAIL(), supervised: true, apply: { ok: true, how: "package", via: "npm" } });
+    act(() => ($("sg-update-apply") as HTMLButtonElement).click());
+    await W.waitFor(() => expect(confirms.length).toBe(1));
+    expect(confirms[0].body).toEqual([["", t("update.confirmPackage", { from: "2026.12.9", to: "2026.12.11", where: "npm" })]]);
+    expect(confirms[0].body[0][1]).toContain("npm");
+    r.unmount();
+    r = await block({ ...AVAIL(), apply: { ok: true, how: "package", via: "github" } });
+    act(() => ($("sg-update-apply") as HTMLButtonElement).click());
+    await W.waitFor(() => expect(confirms.length).toBe(2));
+    expect(confirms[1].body).toEqual([["", t("update.confirmPackageManual", { from: "2026.12.9", to: "2026.12.11", where: "GitHub" })]]);
+    r.unmount();
+    const commands = ["bun install -g github:kht6163/pi-all-you-need#v2026.12.11"];
+    r = await block({ ...AVAIL(), apply: { ok: false, code: "update_fork_install", params: { repo: "someone/fork", commands } } });
+    expect([$("sg-update-apply"), text("sg-update-msg"), text("sg-update-commands")]).toEqual([null, t("update.err.fork_install", { repo: "someone/fork" }), commands[0]]);
+    expect(document.querySelector(".sg-update-hint")!.textContent).toBe(t("update.commandsHintPackage"));
+    r.unmount();
+    r = await block({ ...AVAIL(), apply: undefined, applying: { step: "install", since: Date.now() } });
+    expect(text("sg-update-status")).toBe(t("update.applying", { step: t("update.step.install") }));
+    r.unmount();
+    for (const l of ["ko", "en", "ja", "zh-CN"]) {
+      const d = (globalThis as any).PiaynLocales[l] as Record<string, string>;
+      for (const k of ["update.step.install", "update.confirmPackage", "update.confirmPackageManual", "update.commandsHintPackage", ...["unmanaged", "local_install", "fork_install", "not_writable", "not_published", "no_provenance", "registry", "install", "install_version"].map((c) => `update.err.${c}`), ...["", ".checkout", ".npm", ".github", ".package", ".tree"].map((s) => `about.install${s}`)]) expect([l, k, typeof d[k]]).toEqual([l, k, "string"]);
+    }
+  });
+
   test("the SSE event (the me store's update) fetches the status again; its step shows at once", async () => {
     await block(AVAIL());
     const n = sent.length;

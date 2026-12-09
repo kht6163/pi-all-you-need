@@ -12,4 +12,8 @@ registerErrors({
   update_busy_repo: "update.err.busy_repo", update_branch: "update.err.branch", update_detached: "update.err.detached", update_dirty: "update.err.dirty",
   update_not_ff: "update.err.not_ff", update_fetch: "update.err.fetch", update_tag_mismatch: "update.err.tag_mismatch", update_move: "update.err.move",
   update_check_failed: "update.err.check_failed", update_bad_body: "update.err.bad_body",
+  // (D551) a bun global package's [Update]: its checks, npm's answer, bun's install
+  update_unmanaged: "update.err.unmanaged", update_local_install: "update.err.local_install", update_fork_install: "update.err.fork_install",
+  update_not_writable: "update.err.not_writable", update_not_published: "update.err.not_published", update_no_provenance: "update.err.no_provenance",
+  update_registry: "update.err.registry", update_install: "update.err.install", update_install_version: "update.err.install_version",
 });

@@ -97,13 +97,13 @@ piayn service status                                           # also: start, st
 
 詳しい内容と元に戻す方法は、ガイドの [Running as a systemd user service (英語)](GUIDE.md#running-as-a-systemd-user-service) と [Running as a launchd agent (macOS) (英語)](GUIDE.md#running-as-a-launchd-agent-macos) にあります。サービスかどうかにかかわらず、サーバーが起動したもの (コマンド、バックグラウンドタスク、MCP サーバー、SSH 接続) は、サーバーがクラッシュしたり kill されたりしてもサーバーといっしょに終了し、残ったものは次の起動が片付けます。
 
-**アップデート:** 新しいリリースが出ると、設定 > 一般 > このアプリについて にそのバージョンとノートが表示されます。`bun install -g` でインストールした場合は、同じ方法で新しいリリースをインストールして再起動します (設定 > 一般 > サーバーを再起動、または `piayn service restart`。サービスの unit はそのまま):
+**アップデート:** 新しいリリースが出ると、設定 > 一般 > このアプリについて にそのバージョンとノートが表示され、**アップデート** ボタンがインストールして再起動します。`bun install -g` (npm・GitHub) でインストールした場合も git チェックアウトと同じです ([Updating (英語)](GUIDE.md#updating))。手動で行う場合は、同じ方法で新しいリリースをインストールして再起動します (設定 > 一般 > サーバーを再起動、または `piayn service restart`。サービスの unit はそのまま):
 
 ```bash
 bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
-`bun update -g` ではなくこのコマンドを使ってください。git チェックアウトでは **アップデート** ボタンがリリースまで fast-forward して再起動します ([Updating (英語)](GUIDE.md#updating))。**アンインストール:** `piayn service uninstall` (サービスをインストールした場合) のあと `bun remove -g piayn`。`~/.piayn` にある piayn の状態は、自分で消すまで残ります。
+`bun update -g` ではなくこのコマンドを使ってください。**アンインストール:** `piayn service uninstall` (サービスをインストールした場合) のあと `bun remove -g piayn`。`~/.piayn` にある piayn の状態は、自分で消すまで残ります。
 
 ## 設定
 

@@ -7,7 +7,9 @@
 // (page.confirmDanger: an outlined, red button), then POST /api/update/apply and holds the request: its step comes by the
 // SSE event; under a supervisor the server restarts and this tab reloads once a new process answers (as the restart
 // card), else the line says to restart it by hand. Notes are plain text — React text nodes only, no markup, no links
-// made from them; the one link per release is the server's GitHub URL (checked again here).
+// made from them; the one link per release is the server's GitHub URL (checked again here). (Stage 10.9o P2, D551) A bun
+// global package's [Update] (apply.how "package"): bun installs the release from npm or GitHub — the confirmation says so,
+// and what to run by hand is a terminal's `bun install -g …`, not the piayn folder's git.
 import { useEffect, useRef, useState } from "react";
 import type { UpdateStatus } from "../../../src/shared/update.ts";
 import { api } from "../../core/api.ts";
@@ -102,10 +104,12 @@ export function UpdateBlock() {
   };
   const apply = async () => {
     if (busy || !st.latest) return;
-    const p = { from: st.disk?.version ?? st.current.version, to: st.latest.version, repo: st.source }, tag = st.latest.tag;
+    const pk = a?.ok && a.how === "package" ? a : undefined;
+    const p = { from: st.disk?.version ?? st.current.version, to: st.latest.version, repo: st.source, where: pk?.via === "github" ? "GitHub" : "npm" }, tag = st.latest.tag;
+    const body = pk ? (st.supervised ? "update.confirmPackage" : "update.confirmPackageManual") : st.supervised ? "update.confirm" : "update.confirmManual";
     const yes = await page.confirmDanger({
       title: () => t("update.confirmTitle"),
-      body: () => [["", t(st.supervised ? "update.confirm" : "update.confirmManual", p)]],
+      body: () => [["", t(body, p)]],
       ok: () => t("update.apply"),
       cancel: () => t("ctx.cancel"),
     });
@@ -162,7 +166,7 @@ export function UpdateBlock() {
         {link ? <a className="sg-update-open btn btn-outline" href={link} target="_blank" rel="noopener noreferrer"><span>{t("update.openRelease")}</span><Icon name="external" /></a> : null}
       </div>
       <MsgLine id="sg-update-msg" msg={line ? { text: line.text(), kind: line.kind } : null} />
-      {hand ? <p className="field-hint sg-update-hint">{t("update.commandsHint")}</p> : null}
+      {hand ? <p className="field-hint sg-update-hint">{t(hand.some((c) => c.startsWith("bun ")) ? "update.commandsHintPackage" : "update.commandsHint")}</p> : null}
       <pre id="sg-update-commands" className="term sg-update-pre" hidden={!hand}>{hand ? hand.join("\n") : ""}</pre>
       <pre id="sg-update-detail" className="term sg-update-pre" hidden={!detail}>{detail}</pre>
       {st.releases.length ? (

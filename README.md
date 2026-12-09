@@ -150,16 +150,16 @@ piayn service status                                           # also: start, st
 to undo it. Whether or not it runs as a service, what the server started (commands, background tasks, MCP servers, SSH
 connections) ends with it, also when it crashes or is killed, and its next start clears what is left.
 
-**Updating.** When a newer release is out, Settings > General > About shows it and its notes. Installed with
-`bun install -g`, install the release the same way and restart (Settings > General > Restart server, or
-`piayn service restart`; the service's unit stays as it is):
+**Updating.** When a newer release is out, Settings > General > About shows it and its notes, and its **Update**
+button installs it and restarts: with `bun install -g` (npm or GitHub) as in a git checkout
+([Updating](GUIDE.md#updating)). By hand, install the release the same way and restart (Settings > General > Restart
+server, or `piayn service restart`; the service's unit stays as it is):
 
 ```bash
 bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
-Use these rather than `bun update -g`. In a git checkout the **Update** button fast-forwards to the release and
-restarts for you ([Updating](GUIDE.md#updating)). **Uninstall**: `piayn service uninstall` (if you installed the
+Use these rather than `bun update -g`. **Uninstall**: `piayn service uninstall` (if you installed the
 service), then `bun remove -g piayn`; piayn's state in `~/.piayn` stays until you delete it.
 
 ## Configuration
@@ -197,8 +197,9 @@ piayn runs an agent that can read, change and run things on your machine, so che
   from your own files, run piayn as a separate user.
 - The server asks GitHub once a day whether a newer piayn release is out (no credentials; switch it off in Settings >
   General > About, or `PIAYN_UPDATE_SOURCE=off`): see [Network](GUIDE.md#network). Its **Update** button runs git in
-  piayn's own checkout (a fast-forward to the release tag, as `git pull` would) and anyone who can use piayn can press
-  it: see [Updating](GUIDE.md#updating).
+  piayn's own checkout (a fast-forward to the release tag, as `git pull` would), or for a `bun install -g` install
+  `bun add -g` of the release (npm's only with CI provenance), and anyone who can use piayn can press it: see
+  [Updating](GUIDE.md#updating).
 
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
 > can run that agent, and so run commands on your machine as the server's user. It can also browse every folder that

@@ -1,0 +1,363 @@
+/**
+ * Update apply of a bun global package (Stage 10.9o, D551; design .wt/notes/10.9/design-package.md §5): when piayn was
+ * installed with `bun install -g piayn` (npm) or `bun install -g github:<official>` (src/install-kind.ts: a managed
+ * package), [Update] reinstalls it at the newest release with the server's bun — the same path, a new folder (bun's
+ * normal way; the service unit's ExecStart stays) — then checks it as a restart would (src/deps.ts prepareRestart: the
+ * direct packages found, the code on disk loads; nothing installed by piayn itself) and restarts, or installs the
+ * version before again.
+ *
+ * Steps:
+ * - preflight (packagePreflight, no network): the install is bun's global one (G = <BUN_INSTALL>/install/global names
+ *   piayn: else update_unmanaged), from npm or GitHub (a file or tarball: update_local_install), GitHub's being the
+ *   repository releases come from (update_fork_install {repo}), G, its node_modules and <BUN_INSTALL>/bin writable
+ *   (update_not_writable: never sudo). A refusal names what to run by hand (`params.commands`).
+ * - verify (npm only): GET <registry>/piayn (fetchPackument: no credentials or cookies, no redirect, 20 s, 8 MiB; only
+ *   that version's dist and time kept): the version is published (update_not_published), its integrity a sha512 and
+ *   its dist.attestations.provenance there (update_no_provenance: piayn is published by CI with trusted publishing, so a
+ *   version without provenance was not — a stolen token's).
+ * - install: installArgv `[<bun>, --no-env-file, add, --global, --ignore-scripts, --no-progress, --no-summary,
+ *   --minimum-release-age=<N>, piayn@<ver> | github:<repo>#v<ver>]` — N (gateSeconds) the seconds since that release was
+ *   published less a minute (npm's time, GitHub's publishedAt): nothing published after the release is taken (bun 1.4.3
+ *   takes whole seconds only, "3d" is ignored silently, and holds exact versions too — so N is always below piayn's own
+ *   age); cwd $PIAYN_HOME/data/run/update (an empty folder of the server's: no package.json, bunfig, .env or .npmrc);
+ *   a made environment (installPackageEnv: D454's list, BUN_INSTALL from where piayn is — a service's environment may
+ *   lack the owner's —, git's global and system config off for a GitHub spec, no token or npm variable, the server's
+ *   marker PIAYN_RUN); PACKAGE_INSTALL_MS; src/deps.ts runChild (its own process group, SIGTERM then SIGKILL to the
+ *   group at the limit, the pipes not waited for after the exit; Stage 10.9w); output capped, masked.
+ * - result: the same real path, package.json's version the release's (update_install_version {have, want}), G's
+ *   manifest naming the spec given; recorded (pending until checked), then prepareRestart.
+ * - roll back (a failed check, a wrong result, an install that failed after changing the folder): the same argv with
+ *   the version before (npm: piayn@<it>; GitHub: the commit G's bun.lock pinned) and that version's gate.
+ * The owner's ~/.npmrc and ~/.bunfig.toml are read by bun (HOME is passed): a registry there is the owner's trust, as a
+ * hand-run `bun install -g`; the version installed is checked, not its bytes against npm's. Tests: PIAYN_UPDATE_BUN and
+ * PIAYN_UPDATE_NPM (a loopback registry), taken with PIAYN_STUB=1 only — without both a stub server applies nothing.
+ */
+import { createHash } from "node:crypto";
+import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { detailOf, installEnv, runChild, type PrepareResult } from "./deps.ts";
+import type { InstallKind } from "./install-kind.ts";
+import { maskClip } from "./mask.ts";
+import { RUN_MARK } from "./platform/proc.ts";
+import { Refusal } from "./refusal.ts";
+import { readResponseCapped } from "./stream-read.ts";
+import { pkgVersion } from "./version.ts";
+import type { UpdateStep } from "./shared/update.ts";
+
+export const PACKAGE_NAME = "piayn";
+/** npm's registry: the packument GET (a stub's loopback fake: PIAYN_UPDATE_NPM). */
+export const NPM_REGISTRY = "https://registry.npmjs.org";
+export const PACKUMENT_TIMEOUT_MS = 20_000;
+/** The whole packument grows with every release (each version's manifest). */
+export const PACKUMENT_MAX_BYTES = 8 * 1024 * 1024;
+/** One `bun add -g` (a first install of the dependencies can take minutes; an update is seconds). */
+export const PACKAGE_INSTALL_MS = 600_000;
+/** bun takes --minimum-release-age (in seconds) from this version. */
+export const GATE_BUN = ">=1.4.3";
+/** What a supervisor that stays (tmux, a shell) runs: a change there needs the supervisor started again too. */
+export const SUPERVISOR_PATHS = ["bin", "src/supervise.ts", "src/deps.ts", "src/lock.ts", "src/service.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/bun-env.ts", "src/search-path.ts", "src/mask.ts", "src/start-check.ts", "src/install-kind.ts"] as const;
+
+const VERSION = /^\d{4}\.\d{1,2}\.\d{1,2}(?:-\d{1,3})?$/;
+const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;
+const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
+type Env = Readonly<Record<string, string | undefined>>;
+
+/** A refusal of [Update] (src/features/update.ts answers it with its status and params). */
+export class ApplyError extends Refusal {
+  constructor(code: string, status: number, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
+}
+const MESSAGES: Record<string, string> = {
+  update_off: "this server does not update its install (PIAYN_UPDATE_BUN, PIAYN_UPDATE_NPM)",
+  update_unmanaged: "piayn is installed outside bun's global folder: install the release by hand",
+  update_local_install: "piayn was installed from a file: install the release by hand",
+  update_fork_install: "piayn was installed from another repository than the one releases come from",
+  update_not_writable: "piayn's install folder is not writable by the server's user: install the release by hand (not with sudo)",
+  update_not_published: "that release is not on npm yet; try again in a few minutes",
+  update_no_provenance: "that release on npm has no provenance (piayn's releases are published by its CI): not installed",
+  update_registry: "npm's registry could not be asked",
+  update_install: "bun could not install the release",
+  update_install_version: "the install is not the release asked for",
+  update_none: "piayn is at that release already",
+};
+const refuse = (code: string, params?: Record<string, unknown>, status = 409) => new ApplyError(code, status, MESSAGES[code] ?? code, params);
+
+/** The spec `bun add -g` gets: npm's exact version, or the official repository's release tag. */
+export function packageSpec(via: "npm" | "github", repo: string, version: string): string {
+  if (!VERSION.test(version)) throw new Error("not a release version");
+  if (via === "npm") return `${PACKAGE_NAME}@${version}`;
+  if (!REPO.test(repo)) throw new Error("not a repository");
+  return `github:${repo}#v${version}`;
+}
+/** What G's package.json names after `bun add -g <spec>` (npm: the version only). */
+export function manifestSpecOf(spec: string): string {
+  return spec.startsWith(`${PACKAGE_NAME}@`) ? spec.slice(PACKAGE_NAME.length + 1) : spec;
+}
+/** The release gate: whole seconds since `publishedAt` less a minute (bun 1.4.3 takes seconds only), never below 0. */
+export function gateSeconds(publishedAt: number, now: number): number {
+  return Math.max(0, Math.floor((now - publishedAt) / 1000) - 60);
+}
+/** The install's argv (fixed): no gate when `gate` is undefined (an unknown release time, a bun without the option). */
+export function installArgv(bun: string, spec: string, gate: number | undefined): string[] {
+  if (gate !== undefined && (!Number.isSafeInteger(gate) || gate < 0)) throw new Error("the gate is whole seconds");
+  if (!/^(piayn@[\w.-]+|github:[\w.-]+\/[\w.-]+#[\w.-]+)$/.test(spec)) throw new Error("not a spec of piayn");
+  return [bun, "--no-env-file", "add", "--global", "--ignore-scripts", "--no-progress", "--no-summary", ...(gate !== undefined ? [`--minimum-release-age=${gate}`] : []), spec];
+}
+
+/** Who installs: the bun and the registry asked first (a stub's loopback fake: its URL is given to bun too). */
+export type PackageInstaller = { bun: string; registry: string; loopback: boolean };
+/**
+ * A real server: its own bun (process.execPath) and npm's registry — the variables are not read (as D371: the unit's
+ * environment does not choose the program the server runs). A stub server (PIAYN_STUB=1): an absolute PIAYN_UPDATE_BUN
+ * and a loopback http PIAYN_UPDATE_NPM, both, else none (off: a test server never runs bun on a real global folder).
+ */
+export function packageInstaller(env: Env, stub: boolean, execPath: string): { installer?: PackageInstaller; off?: string } {
+  if (!stub) return { installer: { bun: execPath, registry: NPM_REGISTRY, loopback: false } };
+  const bun = (env.PIAYN_UPDATE_BUN ?? "").trim(), npm = (env.PIAYN_UPDATE_NPM ?? "").trim();
+  if (!bun || !npm) return { off: "a stub server installs only with PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM" };
+  if (!bun.startsWith("/")) return { off: "PIAYN_UPDATE_BUN is not an absolute path" };
+  let u: URL;
+  try { u = new URL(npm); } catch { return { off: "PIAYN_UPDATE_NPM is not a URL" }; }
+  if (u.protocol !== "http:" || !LOOPBACK.has(u.hostname) || u.username || u.password || u.search || u.hash || (u.pathname !== "/" && u.pathname !== "")) return { off: "PIAYN_UPDATE_NPM is not a loopback http URL" };
+  return { installer: { bun, registry: u.origin, loopback: true } };
+}
+
+/**
+ * The install's environment (made): src/deps.ts installEnv (HOME, USER, LANG, TMPDIR, the caches, proxies, CA files;
+ * PATH's absolute entries; NO_COLOR), BUN_INSTALL where piayn is, git's global and system config off and no prompt (a
+ * GitHub spec: bun runs git — the owner's url.insteadOf, credential helper and prompts are not taken), the server's
+ * marker; NPM_CONFIG_REGISTRY only for a stub's loopback registry. No token or other npm / bun variable.
+ */
+export function installPackageEnv(env: Env, bunInstall: string, o: { mark?: string; registry?: string } = {}): Record<string, string> {
+  const out = installEnv(env);
+  Object.assign(out, {
+    BUN_INSTALL: bunInstall,
+    GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
+  });
+  if (o.registry) out.NPM_CONFIG_REGISTRY = `${o.registry.replace(/\/+$/, "")}/`;
+  if (o.mark && /^[0-9a-f]{32}$/.test(o.mark)) out[RUN_MARK] = o.mark;
+  return out;
+}
+
+export type Packument = { version: string; integrity: string; publishedAt: number; times: Record<string, number> };
+const registryError = (reason: string, extra: Record<string, unknown> = {}) => refuse("update_registry", { reason, ...extra }, 502);
+/**
+ * GET <registry>/piayn: `version`'s dist.integrity (sha512) and dist.attestations.provenance must be there, its time is
+ * kept (and the times of `also`); nothing else of the answer. No credentials or cookies, redirects refused, timeoutMs,
+ * maxBytes. ApplyError update_not_published / update_no_provenance (409), update_registry {reason, status?} (502).
+ */
+export async function fetchPackument(registry: string, version: string, o: { also?: string[]; fetch?: typeof fetch; timeoutMs?: number; maxBytes?: number; userAgent?: string; signal?: AbortSignal } = {}): Promise<Packument> {
+  const signal = AbortSignal.any([AbortSignal.timeout(o.timeoutMs ?? PACKUMENT_TIMEOUT_MS), ...(o.signal ? [o.signal] : [])]);
+  const timedOut = (e: any) => signal.aborted || e?.name === "TimeoutError" || e?.name === "AbortError";
+  let res: Response;
+  try {
+    res = await (o.fetch ?? fetch)(`${registry.replace(/\/+$/, "")}/${PACKAGE_NAME}`, { redirect: "manual", signal, credentials: "omit", headers: { accept: "application/json", "user-agent": o.userAgent ?? "piayn" } });
+  } catch (e) { throw registryError(timedOut(e) ? "timeout" : "unreachable"); }
+  let doc: any;
+  try {
+    if (res.status >= 300 && res.status < 400) throw registryError("redirect");
+    if (res.status === 404) throw refuse("update_not_published", { version });
+    if (res.status < 200 || res.status >= 300) throw registryError("http", { status: res.status });
+    let text: string;
+    try { text = await readResponseCapped(res, o.maxBytes ?? PACKUMENT_MAX_BYTES, () => registryError("too_large")); } catch (e) {
+      if (e instanceof ApplyError) throw e;
+      throw registryError(timedOut(e) ? "timeout" : "unreachable");
+    }
+    try { doc = JSON.parse(text); } catch { throw registryError("bad_answer"); }
+  } finally {
+    if (!res.bodyUsed) await res.body?.cancel().catch(() => {});
+  }
+  if (!doc || typeof doc !== "object" || doc.name !== PACKAGE_NAME || !doc.versions || typeof doc.versions !== "object") throw registryError("bad_answer");
+  const v = Object.hasOwn(doc.versions, version) ? doc.versions[version] : undefined;
+  if (!v || typeof v !== "object") throw refuse("update_not_published", { version });
+  const integrity = typeof v.dist?.integrity === "string" ? v.dist.integrity : "";
+  const prov = v.dist?.attestations?.provenance;
+  if (!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity) || !prov || typeof prov !== "object") throw refuse("update_no_provenance", { version });
+  const timeOf = (x: string) => { const t = typeof doc.time?.[x] === "string" ? Date.parse(doc.time[x]) : NaN; return Number.isFinite(t) ? t : undefined; };
+  const publishedAt = timeOf(version);
+  if (publishedAt === undefined) throw registryError("bad_answer");
+  const times: Record<string, number> = { [version]: publishedAt };
+  for (const a of o.also ?? []) { const t = Object.hasOwn(doc.versions, a) ? timeOf(a) : undefined; if (t !== undefined) times[a] = t; }
+  return { version, integrity, publishedAt, times };
+}
+
+/** The repository a GitHub spec names ("owner/name"), or undefined. */
+function specRepo(spec: string): string | undefined {
+  const s = spec.trim();
+  const m = /^github:([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:#|$)/i.exec(s)
+    ?? /github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[#/]|$)/i.exec(s)
+    ?? /^([\w-][\w.-]*)\/([\w.-]+?)(?:\.git)?(?:#|$)/.exec(s);
+  return m ? `${m[1]}/${m[2]}` : undefined;
+}
+const writable = (p: string) => { try { accessSync(p, constants.W_OK); return true; } catch { return false; } };
+
+export type PackagePreflight = { ok: true; via: "npm" | "github"; spec: string; bunInstall: string; globalDir: string } | { ok: false; code: string; params: Record<string, unknown> };
+/** The checks before an install (no network; see the head of this file). `repo`: where releases come from. */
+export function packagePreflight(k: InstallKind, tag: string, repo: string): PackagePreflight {
+  const version = tag.replace(/^v/, "");
+  const gh = k.kind === "package" && k.via === "github";
+  const hand = (useGithub = gh) => [`bun install -g ${packageSpec(useGithub ? "github" : "npm", repo, version)}`];
+  if (k.kind !== "package") return { ok: false, code: "update_not_git", params: {} };
+  if (!k.managed || !k.bunInstall) return { ok: false, code: "update_unmanaged", params: { commands: hand() } };
+  if (k.via !== "npm" && k.via !== "github") return { ok: false, code: "update_local_install", params: { commands: hand() } };
+  if (k.via === "github") {
+    const r = specRepo(k.spec);
+    if (!r || r.toLowerCase() !== repo.toLowerCase()) return { ok: false, code: "update_fork_install", params: { repo: maskClip(r ?? k.spec, 140), commands: hand(true) } };
+  }
+  const bin = join(k.bunInstall, "bin");
+  if (!writable(k.globalDir) || !writable(join(k.globalDir, "node_modules")) || !writable(existsSync(bin) ? bin : k.bunInstall)) return { ok: false, code: "update_not_writable", params: { commands: hand() } };
+  return { ok: true, via: k.via, spec: packageSpec(k.via, repo, version), bunInstall: k.bunInstall, globalDir: k.globalDir };
+}
+
+/** sha256 of the bytes a staying supervisor runs (SUPERVISOR_PATHS; a folder: its files in name order). */
+export function supervisorHash(root: string): string {
+  const h = createHash("sha256");
+  const add = (rel: string, depth = 0) => {
+    const p = join(root, rel);
+    let st;
+    try { st = statSync(p); } catch { h.update(`${rel}\0-\0`); return; }
+    if (st.isDirectory()) {
+      if (depth > 3) return;
+      for (const e of readdirSync(p).sort()) add(`${rel}/${e}`, depth + 1);
+      return;
+    }
+    h.update(`${rel}\0`);
+    try { h.update(readFileSync(p)); } catch { h.update("-"); }
+    h.update("\0");
+  };
+  for (const p of SUPERVISOR_PATHS) add(p);
+  return h.digest("hex");
+}
+
+/** The full commit G's bun.lock pins for piayn (a GitHub install's), or undefined. */
+function lockedCommit(G: string): string | undefined {
+  try { return /"piayn"\s*:\s*\[\s*"piayn@[^"#]*#([0-9a-f]{40})"/.exec(readFileSync(join(G, "bun.lock"), "utf8"))?.[1]; } catch { return undefined; }
+}
+const manifestSpec = (G: string): string | undefined => {
+  try { const v = JSON.parse(readFileSync(join(G, "package.json"), "utf8"))?.dependencies?.[PACKAGE_NAME]; return typeof v === "string" ? v : undefined; } catch { return undefined; }
+};
+const real = (p: string) => { try { return realpathSync(p); } catch { return ""; } };
+const lastLine = (out: string, code: number) => maskClip(((out.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>"), 200);
+
+export type PackageRecord = { from: { version: string; spec: string }; to: { tag: string; spec: string }; ok: boolean; pending?: true; code?: string; rolledBack?: boolean };
+export type PackageApplyOptions = {
+  root: string;
+  /** installKind(root) (a package). */
+  kind: InstallKind;
+  tag: string;
+  /** Where releases come from (the official repository, a fork's, a stub's loopback). */
+  source: { repo: string };
+  installer: PackageInstaller;
+  /** $PIAYN_HOME/data/run/update: the install's cwd (made empty, 700). */
+  runDir: string;
+  env: Env;
+  /** The server's run nonce (PIAYN_RUN). */
+  nonce?: string;
+  log: (line: string) => void;
+  /** When a release (its tag) was published, ms (the update book's list): a GitHub install's gate. */
+  published?: (tag: string) => number | undefined;
+  /** src/deps.ts prepareRestart of the root; onCheck: the start check begins. */
+  prepare: (onCheck: () => void) => Promise<PrepareResult>;
+  hooks: { step: (s: UpdateStep) => void; record: (r: PackageRecord) => void };
+  now?: () => number;
+  installMs?: number;
+  fetch?: typeof fetch;
+  /** The installer's bun version (whether it takes the gate); default this bun's. */
+  bunVersion?: string;
+};
+export type PackageDone = { from: { version: string; spec: string }; to: { tag: string; spec: string }; installed: false; supervisorChanged: boolean; how: "package" };
+
+/** One `bun add -g`: the result's exit and output (masked end), the argv logged. */
+async function install(o: PackageApplyOptions, bunInstall: string, spec: string, gate: number | undefined) {
+  const argv = installArgv(o.installer.bun, spec, gate);
+  try { mkdirSync(o.runDir, { recursive: true, mode: 0o700 }); } catch {}
+  o.log(`update: running ${["bun", ...argv.slice(1)].join(" ")} (BUN_INSTALL ${bunInstall})`);
+  const env = installPackageEnv(o.env, bunInstall, { mark: o.nonce, ...(o.installer.loopback ? { registry: o.installer.registry } : {}) });
+  const r = await runChild(argv, { cwd: o.runDir, env, ms: o.installMs ?? PACKAGE_INSTALL_MS });
+  o.log(`update: bun add finished in ${(r.ms / 1000).toFixed(1)} s (${r.timedOut ? "stopped at its time limit" : `exit ${r.code}`})`);
+  return r;
+}
+
+/**
+ * Back to the version before: the same argv with `prevSpec` (npm: piayn@<it>; GitHub: the commit G's lock pinned) and
+ * that version's gate; true when piayn's package.json says `fromVersion` again.
+ */
+export async function rollBackPackage(o: PackageApplyOptions, bunInstall: string, prevSpec: string | undefined, gate: number | undefined, fromVersion: string): Promise<boolean> {
+  if (!prevSpec) { o.log("update: the version before is not known: not rolled back"); return false; }
+  try {
+    const r = await install(o, bunInstall, prevSpec, gate);
+    const ok = r.code === 0 && !r.timedOut && pkgVersion(o.root) === fromVersion;
+    o.log(ok ? `update: back at ${fromVersion}` : `update: the roll back to ${fromVersion} failed: ${lastLine(r.out, r.code)}`);
+    return ok;
+  } catch (e: any) { o.log(`update: the roll back failed: ${e?.message ?? e}`); return false; }
+}
+
+/** Whether this bun takes --minimum-release-age. */
+const takesGate = (v: string) => { try { return Bun.semver.satisfies(v, GATE_BUN); } catch { return false; } };
+
+/** Applies `tag` to a managed package install (see the head of this file). ApplyError on a refusal or a failure. */
+export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone> {
+  const now = o.now ?? Date.now;
+  const k = o.kind;
+  if (k.kind !== "package") throw refuse("update_not_git");
+  const pre = packagePreflight(k, o.tag, o.source.repo);
+  if (!pre.ok) throw refuse(pre.code, pre.params);
+  const version = o.tag.slice(1);
+  const fromVersion = pkgVersion(o.root);
+  if (fromVersion === version) throw refuse("update_none");
+  const from = { version: fromVersion, spec: k.spec };
+  const to = { tag: o.tag, spec: pre.spec };
+  // the version before, to go back to: npm's exact one, the commit a GitHub install's lock pinned
+  const commit = pre.via === "github" ? lockedCommit(pre.globalDir) : undefined;
+  const prevSpec = pre.via === "npm" ? (VERSION.test(fromVersion) ? packageSpec("npm", o.source.repo, fromVersion) : undefined)
+    : commit ? `github:${o.source.repo}#${commit}` : VERSION.test(fromVersion) ? packageSpec("github", o.source.repo, fromVersion) : undefined;
+  const gates = takesGate(o.bunVersion ?? Bun.version);
+  if (!gates) o.log(`update: this bun (${o.bunVersion ?? Bun.version}) has no --minimum-release-age: installed without the release gate`);
+  // verify (npm): published, with provenance; the release times
+  let publishedAt: number | undefined, prevAt: number | undefined;
+  if (pre.via === "npm") {
+    o.hooks.step("verify");
+    const p = await fetchPackument(o.installer.registry, version, { also: [fromVersion], fetch: o.fetch, userAgent: `piayn/${fromVersion}` });
+    publishedAt = p.publishedAt;
+    prevAt = p.times[fromVersion];
+  } else {
+    publishedAt = o.published?.(o.tag);
+    prevAt = o.published?.(`v${fromVersion}`);
+    if (publishedAt === undefined) o.log(`update: no publication time for ${o.tag}: installed without the release gate`);
+  }
+  const gateOf = (t: number | undefined) => (gates && t !== undefined ? gateSeconds(t, now()) : undefined);
+  const hash0 = supervisorHash(o.root);
+  const back = () => rollBackPackage(o, pre.bunInstall, prevSpec, gateOf(prevAt), fromVersion);
+  const handBack = prevSpec ? [`bun install -g ${prevSpec}`] : undefined;
+  // install
+  o.hooks.step("install");
+  const r = await install(o, pre.bunInstall, pre.spec, gateOf(publishedAt));
+  if (r.code !== 0 || r.timedOut) {
+    // (bun refuses before it touches node_modules as a rule; when the folder changed after all, it goes back)
+    const changed = pkgVersion(o.root) !== fromVersion;
+    const rolledBack = changed ? await back() : undefined;
+    throw refuse("update_install", { line: lastLine(r.out, r.code), detail: detailOf(r.out), ...(r.timedOut ? { timeout: true } : {}), ...(changed ? { rolledBack, ...(!rolledBack && handBack ? { commands: handBack } : {}) } : {}) }, 500);
+  }
+  const have = pkgVersion(o.root), spec = manifestSpec(pre.globalDir);
+  if (real(o.root) !== k.root || have !== version || spec !== manifestSpecOf(pre.spec)) {
+    o.log(`update: after bun add piayn is ${have} (want ${version}), G names ${spec ?? "nothing"}${real(o.root) !== k.root ? ", at another path" : ""}`);
+    const rolledBack = await back();
+    throw refuse("update_install_version", { have, want: version, rolledBack, ...(!rolledBack && handBack ? { commands: handBack } : {}) }, 502);
+  }
+  o.hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" });
+  o.log(`update: piayn's install went from ${fromVersion} to ${version} (${pre.spec})`);
+  // the code on disk (D454's check: a package's direct dependencies, nothing installed; then the start check)
+  o.hooks.step("deps");
+  let ready: PrepareResult;
+  try { ready = await o.prepare(() => o.hooks.step("check")); } catch (e: any) {
+    ready = { ok: false, code: "restart_start", installed: false, error: `the check failed: ${e?.message ?? e}`, detail: "" };
+  }
+  if (!ready.ok) {
+    const rolledBack = await back();
+    o.hooks.record({ from, to, ok: false, code: "update_check_failed", rolledBack });
+    o.log(`update: ${o.tag} not kept (${ready.code}: ${ready.error})${rolledBack ? `; back at ${fromVersion}` : "; NOT rolled back"}`);
+    const deps = ready.code !== "restart_start";
+    throw new ApplyError("update_check_failed", 409, `the release does not ${deps ? "find its dependencies" : "start"}: ${ready.error}`, { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: false, ...(!rolledBack && handBack ? { commands: handBack } : {}) });
+  }
+  o.hooks.record({ from, to, ok: true });
+  return { from, to, installed: false, supervisorChanged: supervisorHash(o.root) !== hash0, how: "package" };
+}

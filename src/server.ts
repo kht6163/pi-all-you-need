@@ -125,7 +125,7 @@ import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
-import { createUpdateBook, createUpdater, registerUpdateRoutes, updateRoot } from "./features/update.ts";
+import { createUpdateBook, createUpdater, packageInstaller, registerUpdateRoutes, updateRoot } from "./features/update.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
 import { registerWorktreeRoutes, sweepWorktreeClaims } from "./features/worktree.ts";
@@ -996,7 +996,9 @@ export async function serve(opts: ServeOptions) {
   // (Stage 10.9o, D549) [Update]: the checkout's own git (src/update-apply.ts), only with a source and a checkout to move
   const uRoot = update.root, uSource = update.source;
   const depsOpts = { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l: string) => log(l) };
-  const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, nonce: runNonce, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck, start: { home: paths.root, auth: authMode } }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true, retryMs: 0 }) }) : undefined; // (Stage 10.9u) the roll back's install: the old lock's packages again, never held back
+  // (D551) a bun global package's [Update]: `bun add -g` by the server's bun (a stub server's: PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM, else off), cwd data/run/update
+  const pkg = { installer: packageInstaller(process.env, !!opts.stub, process.execPath).installer, runDir: join(paths.data, "run", "update"), published: (tag: string) => { const s = update.status(); return (s.releases.find((r) => r.tag === tag) ?? (s.latest?.tag === tag ? s.latest : undefined))?.publishedAt; } };
+  const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, nonce: runNonce, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck, start: { home: paths.root, auth: authMode } }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true, retryMs: 0 }), pkg }) : undefined; // (Stage 10.9u) the roll back's install: the old lock's packages again, never held back
   registerUpdateRoutes({ route, json, log, update, updater, gate: restartGate, dataDir: paths.data, supervised, service: supervised && !!opts.service, restart: () => void shutdown("update", RESTART_CODE) }); // the update check and [Update] (Stage 10.9o, D548, D549): /api/update, /api/update/check, /api/update/apply
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });

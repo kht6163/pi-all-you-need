@@ -141,15 +141,15 @@ piayn service status                                           # also: start, st
 띄운 것(명령, 백그라운드 작업, MCP 서버, SSH 연결)은 서버가 죽거나 kill되어도 서버와 함께 끝나고, 남은 것은 다음 시작이
 정리해요.
 
-**업데이트.** 새 릴리스가 나오면 설정 > 일반 > 정보에 그 버전과 노트가 보여요. `bun install -g`로 설치했다면 같은 방법으로
-새 릴리스를 설치하고 다시 시작하세요(설정 > 일반 > 서버 다시 시작, 또는 `piayn service restart`; 서비스 unit은 그대로):
+**업데이트.** 새 릴리스가 나오면 설정 > 일반 > 정보에 그 버전과 노트가 보이고, **업데이트** 버튼이 설치하고 다시 시작해 줘요 —
+`bun install -g`(npm·GitHub)로 설치했어도 git 체크아웃과 같아요([Updating(영어)](GUIDE.md#updating)). 손으로 하려면 같은
+방법으로 새 릴리스를 설치하고 다시 시작하세요(설정 > 일반 > 서버 다시 시작, 또는 `piayn service restart`; 서비스 unit은 그대로):
 
 ```bash
 bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
-`bun update -g` 대신 이 명령을 쓰세요. git 체크아웃에서는 **업데이트** 버튼이 릴리스로 fast-forward하고 다시 시작해 줘요
-([Updating(영어)](GUIDE.md#updating)). **지우기:** `piayn service uninstall`(서비스를 설치했다면) 뒤 `bun remove -g piayn`.
+`bun update -g` 대신 이 명령을 쓰세요. **지우기:** `piayn service uninstall`(서비스를 설치했다면) 뒤 `bun remove -g piayn`.
 `~/.piayn`의 piayn 상태는 직접 지울 때까지 남아요.
 
 ## 설정

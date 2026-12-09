@@ -17,6 +17,12 @@
  *                           update_check_failed {stage, detail, rolledBack}; 502 update_fetch, update_tag_mismatch,
  *                           GitHub's codes; 500 update_move. Under a supervisor the server restarts after the answer
  *                           (exit 75), else the page says to restart by hand.
+ *                           (D551) A bun global package install (src/update-package.ts): `bun add -g` of the release —
+ *                           from {version, spec}, to {tag, spec}; 409 update_unmanaged, update_local_install,
+ *                           update_fork_install {repo}, update_not_writable (params.commands), update_not_published,
+ *                           update_no_provenance; 502 update_registry {reason}, update_install_version {have, want};
+ *                           500 update_install {line, detail}; update_off also for a stub server without
+ *                           PIAYN_UPDATE_BUN / PIAYN_UPDATE_NPM.
  * /api/me's `update` (src/features/about.ts) and the SSE `update` event (src/server.ts) come from the same book.
  */
 import { join } from "node:path";
@@ -25,11 +31,12 @@ import { maskDeep } from "../mask.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
 import { createUpdateBook, UpdateError, updateRoot, type UpdateBook } from "../update.ts";
 import { ApplyError, createUpdater, type Updater } from "../update-apply.ts";
+import { packageInstaller } from "../update-package.ts";
 import type { UpdateApply } from "../shared/update.ts";
 import type { RestartGate } from "./about.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
-export { createUpdateBook, createUpdater, updateRoot };
+export { createUpdateBook, createUpdater, packageInstaller, updateRoot };
 
 export type UpdateRouteDeps = {
   route: RouteFn; json: Json; log: Log; update: UpdateBook;

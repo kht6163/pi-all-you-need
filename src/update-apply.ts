@@ -32,18 +32,22 @@
  * the group still holding them), and the server's marker PIAYN_RUN in its environment (the lifeline ends what carries
  * it when the server dies; src/lifeline.ts). Trust is a hand-run `git pull`'s: the tag is not signed (D549); the confirmation
  * is not a boundary (D348).
+ * (Stage 10.9o P2, D551) The checks start with how piayn was installed (src/install-kind.ts): a bun global package goes
+ * the package way instead (src/update-package.ts: `bun add -g` of the release, no git), with UpdaterOptions.pkg; an
+ * unpacked archive is update_not_git as before.
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { INSTALL_ENV_PASS, detailOf, type EnsureResult, type PrepareResult } from "./deps.ts";
 import { GIT_SAFE_ARGS } from "./git-safe.ts";
+import { installKind } from "./install-kind.ts";
 import { maskClip } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
 import { absolutePathEntries, FALLBACK_PATH } from "./search-path.ts";
 import { RUN_MARK } from "./platform/proc.ts";
 import { groupOrphaned } from "./reap.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RELEASE_TAG, type UpdateSource } from "./update.ts";
+import { ApplyError, applyPackage, packagePreflight, SUPERVISOR_PATHS, type PackageDone, type PackageInstaller, type PackageRecord } from "./update-package.ts";
 import type { UpdateApply, UpdateStep } from "./shared/update.ts";
 
 /** A read's time limit (rev-parse, status, cat-file, ...). */
@@ -54,8 +58,8 @@ export const UPDATE_MOVE_MS = 60_000;
 export const UPDATE_OUT_MAX = 64 * 1024;
 /** The release's package.json read from the tag: at most this much. */
 export const UPDATE_PKG_MAX = 64 * 1024;
-/** What a supervisor that stays (tmux, a shell) runs: a change there needs the supervisor started again too. */
-export const SUPERVISOR_PATHS = ["bin", "src/supervise.ts", "src/deps.ts", "src/lock.ts", "src/service.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/bun-env.ts", "src/search-path.ts", "src/mask.ts", "src/start-check.ts"] as const;
+/** What a supervisor that stays (tmux, a shell) runs (src/update-package.ts: a package install compares their bytes). */
+export { ApplyError, SUPERVISOR_PATHS };
 
 /**
  * The fetch's options before its subcommand (the loopback fake of a stub adds protocol.http.allow). credential.helper=
@@ -117,10 +121,8 @@ async function readPipe(stream: ReadableStream<Uint8Array>, max: number, cut: Pr
   return { buf: Buffer.concat(chunks), over: false };
 }
 
-export class ApplyError extends Refusal {
-  constructor(code: string, status: number, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
 const MESSAGES: Record<string, string> = {
+  update_off: "this server does not update its install (a stub server: PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM)",
   update_no_git: "git was not found",
   update_not_git: "piayn's folder is not a git checkout of its own (an unpacked archive): download the release instead",
   update_busy_repo: "a merge, rebase or cherry-pick is under way in piayn's checkout",
@@ -146,7 +148,7 @@ export function handCommands(tag: string, o: { branch?: string; shallow?: boolea
   ];
 }
 
-export type Preflight = { ok: true; how: "branch" | "detached"; head: string; branch?: string; shallow: boolean } | { ok: false; code: string; params: Record<string, unknown> };
+export type Preflight = { ok: true; how: "branch" | "detached"; head: string; branch?: string; shallow: boolean } | { ok: true; how: "package"; via: "npm" | "github" } | { ok: false; code: string; params: Record<string, unknown> };
 
 export type UpdaterOptions = {
   root: string;
@@ -161,13 +163,21 @@ export type UpdaterOptions = {
   ensureDeps: () => Promise<EnsureResult>;
   /** (Stage 10.9w) The server's run nonce: PIAYN_RUN in every update git's environment (src/lifeline.ts sweeps it). */
   nonce?: string;
+  /**
+   * (D551) A bun global package's install: who installs (src/update-package.ts packageInstaller; none: update_off — a
+   * stub server without PIAYN_UPDATE_BUN / PIAYN_UPDATE_NPM), the install's cwd ($PIAYN_HOME/data/run/update), when a
+   * release was published (the book's list: a GitHub install's gate). Tests: installMs, fetch.
+   */
+  pkg?: { installer?: PackageInstaller; runDir: string; published?: (tag: string) => number | undefined; installMs?: number; fetch?: typeof fetch };
   /** Tests: shorter limits. */
   gitMs?: number; fetchMs?: number; moveMs?: number;
 };
 
 /** over: stdout or stderr was longer than the cap (that text is then ""). */
 export type GitResult = { code: number; out: string; err: string; timedOut?: boolean; over?: boolean };
-export type ApplyDone = { from: { sha: string; version: string; branch?: string }; to: { sha: string; tag: string }; installed: boolean; supervisorChanged: boolean; how: "branch" | "detached" };
+export type GitDone = { from: { sha: string; version: string; branch?: string }; to: { sha: string; tag: string }; installed: boolean; supervisorChanged: boolean; how: "branch" | "detached" };
+export type ApplyDone = GitDone | PackageDone;
+export type GitRecord = { from: GitDone["from"]; to: GitDone["to"]; ok: boolean; pending?: true; code?: string; rolledBack?: boolean };
 
 export function createUpdater(o: UpdaterOptions) {
   const log = o.log ?? (() => {});
@@ -208,6 +218,13 @@ export function createUpdater(o: UpdaterOptions) {
 
   async function preflight(tag: string): Promise<Preflight> {
     const no = (code: string, params: Record<string, unknown> = {}): Preflight => ({ ok: false, code, params: { ...params, commands: handCommands(tag, params as any) } });
+    // (D551) a bun global package: no git — the package's checks
+    const k = installKind(o.root);
+    if (k.kind === "package") {
+      if (!o.pkg?.installer) return { ok: false, code: "update_off", params: {} };
+      const p = packagePreflight(k, tag, o.source.repo);
+      return p.ok ? { ok: true, how: "package", via: p.via } : { ok: false, code: p.code, params: p.params };
+    }
     if (!gitBin()) return no("update_no_git");
     if (!existsSync(o.root)) return no("update_not_git");
     const top = await git(["rev-parse", "--show-toplevel"]);
@@ -266,10 +283,18 @@ export function createUpdater(o: UpdaterOptions) {
    * result, written before the check runs. ApplyError on a refusal (409), a fetch or verify failure (502), a failed move
    * (500), a failed check (409 update_check_failed {stage, detail, rolledBack}).
    */
-  async function apply(tag: string, hooks: { step: (s: UpdateStep) => void; record: (r: { from: ApplyDone["from"]; to: ApplyDone["to"]; ok: boolean; pending?: true; code?: string; rolledBack?: boolean }) => void }): Promise<ApplyDone> {
+  async function apply(tag: string, hooks: { step: (s: UpdateStep) => void; record: (r: GitRecord | PackageRecord) => void }): Promise<ApplyDone> {
     if (!RELEASE_TAG.test(tag)) throw refuse("update_stale");
+    // (D551) a bun global package: reinstalled at the release (src/update-package.ts)
+    const kind = installKind(o.root);
+    if (kind.kind === "package") {
+      const pk = o.pkg;
+      if (!pk?.installer) throw refuse("update_off");
+      return applyPackage({ root: o.root, kind, tag, source: o.source, installer: pk.installer, runDir: pk.runDir, env: o.env, nonce: o.nonce, log, published: pk.published, prepare: o.prepare, hooks, installMs: pk.installMs, fetch: pk.fetch });
+    }
     const pre = await preflight(tag);
     if (!pre.ok) throw refuse(pre.code, pre.params);
+    if (pre.how === "package") throw refuse("update_not_git"); // (installKind said otherwise a moment ago)
     const fromVersion = (() => { try { return String(JSON.parse(readFileSync(join(o.root, "package.json"), "utf8")).version ?? ""); } catch { return ""; } })();
     const from = { sha: pre.head, version: fromVersion, ...(pre.branch ? { branch: pre.branch } : {}) };
     // fetch: the one tag
@@ -345,7 +370,8 @@ export function createUpdater(o: UpdaterOptions) {
   async function check(tag: string): Promise<UpdateApply> {
     try {
       const p = await preflight(tag);
-      return p.ok ? { ok: true, how: p.how } : { ok: false, code: p.code, params: p.params };
+      if (!p.ok) return { ok: false, code: p.code, params: p.params };
+      return p.how === "package" ? { ok: true, how: "package", via: p.via } : { ok: true, how: p.how };
     } catch (e: any) {
       if (e instanceof ApplyError) return { ok: false, code: e.code, params: e.params ?? {} };
       return { ok: false, code: "update_not_git", params: {} };

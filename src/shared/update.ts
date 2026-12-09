@@ -17,19 +17,24 @@ export type UpdateRelease = {
   url: string;
 };
 
-/** (D549) Whether [Update] can move this checkout, or why not (a code with its params; `params.commands`: what to run by hand). */
-export type UpdateApply = { ok: true; how: "branch" | "detached" } | { ok: false; code: string; params?: Record<string, unknown> };
-export type UpdateStep = "fetch" | "verify" | "move" | "deps" | "check";
+/**
+ * (D549) Whether [Update] can move this checkout, or why not (a code with its params; `params.commands`: what to run by
+ * hand). (D551) how "package": a bun global package, reinstalled at the release with `bun add -g`.
+ */
+export type UpdateApply = { ok: true; how: "branch" | "detached" } | { ok: true; how: "package"; via: "npm" | "github" } | { ok: false; code: string; params?: Record<string, unknown> };
+/** (D551) "install": a package install's `bun add -g` (it has verify, install, deps, check; a checkout fetch, verify, move, deps, check). */
+export type UpdateStep = "fetch" | "verify" | "move" | "install" | "deps" | "check";
 /**
  * (D549) The last [Update] this home made (data/update.json). (Stage 10.9w, SR13 O1) Written once the checkout moved,
  * before its check, as {ok: false, pending: true, code: "update_unchecked"}, then replaced by the result ({ok: true} or
  * update_check_failed with rolledBack): `pending` while no [Update] is under way (`applying` absent) means the server
  * ended in the middle — the checkout may be at `to` unchecked (back by hand: `git reset --keep <from.sha>`).
+ * (D551) A package install's has `spec` (G's spec of piayn before; the one installed) instead of the commits.
  */
 export type UpdateLast = {
   at: number; ok: boolean; code?: string; pending?: true;
-  from: { sha: string; version: string; branch?: string };
-  to: { sha: string; tag: string };
+  from: { sha?: string; version: string; branch?: string; spec?: string };
+  to: { sha?: string; tag: string; spec?: string };
   rolledBack?: boolean; restart?: "auto" | "manual";
 };
 
