@@ -4,6 +4,8 @@
 // here — but (Stage 10.4k, D501) what fills the context: web/features/ctx reads it while the body shows (watchCtx) and
 // draws it (its own lazy chunk) under the context row, the session's totals under the usage row. A lazy chunk
 // (./index.ts), its rules in overview.css (withCss).
+// (Stage 10.8d, R104 #8) Now has a "Commands" row while a "!cmd" or the agent's background tasks run: the overview hides
+// the third column that lists them (web/features/subagents Cmds), so its Open goes there (showCmds).
 import { useEffect, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -22,6 +24,25 @@ import { progUi } from "../progress/store.ts";
 import { ProgBar, progState } from "../progress/Bar.tsx";
 import { page } from "../../core/page-ref.ts";
 import { Slot } from "../../core/slots.ts";
+import { closeAside } from "../aside/aside.ts";
+import { bg } from "../background/store.ts";
+import { lpCmdCount, saFolded, saSheetOpen, saStore } from "../subagents/store.ts";
+import { areaChunk } from "../subagents/LpSheet.tsx";
+
+/** (Stage 10.8d) Where the running commands are listed: a phone's sheet (#lp-sheet); else the third column #lp — the
+ *  overview closes (the column shows only without the right panel), the column unfolds, its first command takes the focus. */
+export function showCmds(): void {
+  if (typeof matchMedia === "function" && matchMedia("(max-width: 899px)").matches) { saSheetOpen(); return; }
+  closeAside();
+  void areaChunk.then((m) => {
+    if (saFolded()) m.saFold(false, false);
+    const go = (n: number) => {
+      const b = document.querySelector<HTMLElement>("#lp-cmds button");
+      if (b) b.focus(); else if (n > 0) requestAnimationFrame(() => go(n - 1));
+    };
+    go(60);
+  });
+}
 
 /** (Stage 9.9a, OV2) The work's Details: the progress popover (web/features/progress WorkChip draws it into the box
  *  below the rows while the overview shows), opened and closed from here; the focus comes back to the button. */
@@ -85,6 +106,10 @@ export default function OverviewBody(): ReactNode {
   useStore(sshUi, (s) => s.rev);
   const changed = useStore(changes, (c) => (sid ? c.counts[sid] : undefined));
   const popOpen = useStore(progUi, (s) => s.open);
+  useStore(saStore, (s) => s.shell);
+  useStore(bg, (d) => d.session);
+  useStore(bg, (d) => d.counts);
+  const cmds = lpCmdCount();
   if (!sid) return <div className="ov"><p className="ov-none" id="ov-none">{t("overview.noSession")}</p></div>;
   const p = progressOf(state), w = workChipOf(state);
   const v = meterView(state ? state.usage : undefined);
@@ -101,6 +126,7 @@ export default function OverviewBody(): ReactNode {
           sub={w.goal ? t(w.goal.checking ? "progress.goalChecking" : "progress.goalState", { tries: w.goal.tries, max: w.goal.max }) : undefined}
           acts={p ? undefined : [{ id: "more", label: t("overview.more"), run: workMore, expanded: popOpen }]} /> : null}
         {w ? <WorkPopBox /> : null}
+        {cmds ? <Row id="cmds" name={t("lp.cmds")} value={t("lp.cmdCount", { count: cmds })} acts={[{ id: "open", label: t("overview.open"), run: showCmds }]} /> : null}
         <Row id="queue" name={t("overview.queue")} value={queued ? t("overview.queued", { count: queued }) : t("overview.none")} />
       </Group>
       {/* (Stage 10.0d, F26) other features' groups: the agents (web/features/subagents) */}

@@ -117,6 +117,42 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     await act(async () => { changes.setState({ open: false }); closeAside(); });
   });
 
+  test("(Stage 10.8d, R104 #8) the running commands: a row in Now while any runs (the \"!cmd\" and the agent's background tasks); Open goes where they are listed — the third column (the overview closes, the column unfolded), a phone's sheet", async () => {
+    const { saStore, sheetStore, saSheetClose, LP_KEY } = await import("../web/features/subagents/store.ts");
+    const { bg } = await import("../web/features/background/store.ts");
+    const { areaChunk } = await import("../web/features/subagents/LpSheet.tsx");
+    await session({ usage: USAGE });
+    await click($("meter"));
+    await W.waitFor(() => expect(document.getElementById("ov")).not.toBeNull());
+    expect(document.getElementById("ov-cmds")).toBe(null); // (none runs)
+    await act(async () => {
+      saStore.setState({ shell: { command: "sleep 30", at: Date.now() } });
+      bg.setState({ session: { running: 2, tasks: [{ id: "t1", command: "bun test", status: "running" }, { id: "t2", command: "tail -f x", status: "running" }] } as never });
+    });
+    expect([...$("ov-h-now").parentElement!.querySelectorAll(".ov-kv")].map((n) => n.id)).toEqual(["ov-doing", "ov-cmds", "ov-queue"]);
+    const row = $("ov-cmds");
+    expect([row.querySelector(".ov-k")!.textContent, row.querySelector(".ov-v")!.textContent, $("ov-cmds-open").textContent]).toEqual([tt("lp.cmds"), tt("lp.cmdCount", { count: 3 }), tt("overview.open")]);
+    // a wide screen: the overview closes (the column comes back under it), unfolded, its first command focused
+    localStorage.setItem(LP_KEY, "closed");
+    await areaChunk;
+    await click($("ov-cmds-open"));
+    await W.waitFor(() => expect(localStorage.getItem(LP_KEY)).toBe("open"));
+    expect(asideOpen()).toBe(null);
+    // a phone: the sheet that lists them
+    const mm = window.matchMedia;
+    try {
+      (window as any).matchMedia = (q: string) => ({ ...mm.call(window, q), matches: q.includes("max-width: 899px") });
+      await click($("meter"));
+      await W.waitFor(() => expect(document.getElementById("ov-cmds-open")).not.toBeNull());
+      await click($("ov-cmds-open"));
+      expect([sheetStore.getState().open, asideOpen()]).toEqual([true, "overview"]);
+    } finally {
+      (window as any).matchMedia = mm;
+      await act(async () => { saSheetClose(false); saStore.setState({ shell: null }); bg.setState({ session: null }); closeAside(); });
+      localStorage.removeItem(LP_KEY);
+    }
+  });
+
   test("(OV2) the work's Details: the progress popover in the overview (the steps, Hide focused); Esc closes it, the focus back on Details", async () => {
     await session({ usage: USAGE, progress: { done: 1, total: 2, now: "b", source: "answer", steps: [{ text: "a", state: "done" }, { text: "b", state: "open" }] } });
     await click($("meter"));
