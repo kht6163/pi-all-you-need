@@ -111,7 +111,8 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
  * 13,115 (about 4,770 tokens): code mode on's 9,306 (this home's cwd is 3 characters longer), tool team 3,183, section
  * team_lead 626 (LEAD_TEXT 601 and its tags); team-lead off it would be 12,489. The off, on and only budgets above stay:
  * teams is off by default. Stage 9.5e (D450: the stop action, +100 in the description, the reason parameter and the enum
- * +140): tool team 3,423, 13,355 (145 under).
+ * +140): tool team 3,423, 13,355 (145 under). Stage 10.9h (D543: LEAD_TEXT's "Answer first" line as pi-pocket 0.33.1,
+ * +87): section team_lead 713, 13,380 (120 under; code mode on's items 9,244 by then).
  */
 const LIMIT_TEAMS = 13_500;
 

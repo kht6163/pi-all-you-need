@@ -33,7 +33,7 @@ import { defineDoc, defineExtension, defineTask, defineTool, LiveDoc, InboxDoc }
 import { registerExtension } from "./features/extensions.ts";
 import { chooseLinkedModel, keyOf, type LinkedModelDeps } from "./linked-models.ts";
 import { LINK_NAME, linkKind, registerLinkKind } from "./links.ts";
-import { clipMasked, maskClip } from "./mask.ts";
+import { charCount, clipEnds, maskClip } from "./mask.ts";
 import { lineTidy, unfence } from "./fence.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
@@ -60,6 +60,8 @@ export const SUBAGENT_NAME = LINK_NAME;
 export const MAX_SUBAGENT_MESSAGE = 100_000;
 /** Longest answer text a report carries (the rest stays in the child's session). */
 export const MAX_REPORT = 20_000;
+/** (Stage 10.9h, D543; pi-pocket (MIT) 0.33.1 #524 CE-05) Of a longer answer: its first REPORT_HEAD characters, and the rest of MAX_REPORT from its end. */
+export const REPORT_HEAD = 3_000;
 /** What the parent's report message starts with, per report. */
 export const REPORT_PREFIX = "[subagent ";
 /**
@@ -152,11 +154,14 @@ export function modelFailure(reason: string, detail: unknown): boolean {
 }
 /** What a report of a child whose model failed tells the parent (pi-pocket MODEL_FAILED). */
 export const MODEL_FAILED = "Its model or provider failed. Do not start it again on another model, and do not work around it: stop, and tell the user what failed and why. Only the user chooses models, and signs in again.";
-/** A report's text: its head line, then (answered) the answer fenced as data, the cut note after the fence (ours, D278). */
+/**
+ * A report's text: its head line, then (answered) the answer fenced as data, the cut note after the fence (ours, D278).
+ * (Stage 10.9h, D543) An answer over MAX_REPORT keeps its start and its end (the conclusion), a line where the middle was left out.
+ */
 export function reportText(r: { name: string; status: ReportStatus; why?: string; answer?: string; modelFailed?: boolean; heldAs?: "waits" | "withdrawn" }): string {
   if (r.status === "answered") {
     const a = r.answer ?? "", cut = a.length > MAX_REPORT;
-    return `${REPORT_PREFIX}${r.name} answered, no reply needed]\n<${REPORT_TAG}>\n${unfence(cut ? clipMasked(a, MAX_REPORT) : a, REPORT_TAG)}\n</${REPORT_TAG}>${cut ? "\n… (cut: the rest is in its session)" : ""}`;
+    return `${REPORT_PREFIX}${r.name} answered, no reply needed]\n<${REPORT_TAG}>\n${unfence(cut ? clipEnds(a, MAX_REPORT, REPORT_HEAD, (n) => `\n… (${charCount(n)} left out here)\n`) : a, REPORT_TAG)}\n</${REPORT_TAG}>${cut ? "\n… (cut: the rest is in its session)" : ""}`;
   }
   // (Stage 5.0d, D263) a person's Stop held the message: it waits there; or the person withdrew it
   if (r.status === "stopped" && r.heldAs === "waits") return `${REPORT_PREFIX}${r.name} was stopped by the user; your message waits there, held, until the user sends or withdraws it; its answer then comes by itself]`;

@@ -1119,6 +1119,7 @@ describe("Stage 6.2n: more cuts of masked text are clipMasked's (no marker or pa
     const PIECES = ["[REDACTED]", "[CUT-REDACTED]", "[UNSCANNED]", "😀", "𝒳", "word", "x", "line", "ok", "é", "a.b", "😀ab"];
     const text = (len: number) => { let t = ""; while (t.length < len) t += PIECES[rnd(PIECES.length)]! + [" ", "", "\n", "  "][rnd(4)]!; return t; };
     const half = EXPORT_MAX_OUTPUT / 2;
+    const chars = (n: number) => `${n} character${n === 1 ? "" : "s"}`;
     // [name, the old code, the new site, a length to cut around]
     const sites: [string, (x: string) => string, (x: string) => string, number][] = [
       ["tailLines", (x) => { const t = x.slice(-200), nl = t.indexOf("\n"); return nl >= 0 && nl < t.length - 1 ? t.slice(nl + 1) : t; }, (x) => tailLines(x, 200).text, 200],
@@ -1126,8 +1127,9 @@ describe("Stage 6.2n: more cuts of masked text are clipMasked's (no marker or pa
       ["bgTail one line", (x) => x.replace(/\n/g, " ").replace(/\s+$/, "").slice(-150), (x) => bgTail(x.replace(/\n/g, " "), 150).text, 150],
       ["checkTail", (x) => { let t = maskExec(x).trim(); if (t.length > TAIL_CHARS) t = t.slice(-TAIL_CHARS).replace(/^[A-Za-z0-9_-]+/, "").replace(/^\s+/, ""); return t; }, (x) => checkTail(x), TAIL_CHARS],
       ["clipped", (x) => `${x.slice(0, half)}\n… ${x.length - EXPORT_MAX_OUTPUT} characters left out …\n${x.slice(-half)}`, (x) => clipped(x), EXPORT_MAX_OUTPUT],
-      ["teamAnswerText", (x) => x.trim().slice(0, 6000), (x) => /<team-message>\n([\s\S]*?)\n… \(/.exec(teamAnswerText({ name: "m", sessionId: "1", note: "answered" as any, body: x }))?.[1] ?? "", 6000],
-      ["reportText", (x) => x.slice(0, 20_000), (x) => /<subagent-answer>\n([\s\S]*)\n<\/subagent-answer>/.exec(reportText({ name: "c", status: "answered", answer: x }))?.[1] ?? "", 20_000],
+      // (Stage 10.9h, D543: the first 3,000 and the rest of the cap from the end, a line between)
+      ["teamAnswerText", (x) => { const t = x.trim(); return `${t.slice(0, 3000)}\n… (${chars(t.length - 6000)} left out here: open its session for the rest)\n${t.slice(-3000)}`; }, (x) => /<team-message>\n([\s\S]*)\n<\/team-message>/.exec(teamAnswerText({ name: "m", sessionId: "1", note: "answered" as any, body: x }))?.[1] ?? "", 6000],
+      ["reportText", (x) => `${x.slice(0, 3000)}\n… (${chars(x.length - 20_000)} left out here)\n${x.slice(-17_000)}`, (x) => /<subagent-answer>\n([\s\S]*)\n<\/subagent-answer>/.exec(reportText({ name: "c", status: "answered", answer: x }))?.[1] ?? "", 20_000],
       ["answerPart", (x) => { let end = Math.min(x.length, 12_000); if (end < x.length && end > 0 && /[\uD800-\uDBFF]/.test(x.charAt(end - 1))) end -= 1; return x.slice(0, end); }, (x) => answerPart(x, 0, "s").text, 12_000],
       ["titleRequest", (x) => x.trim().slice(0, 3000), (x) => /<message>\n([\s\S]*?)\n<\/message>/.exec(titleRequest(x))?.[1] ?? "", 3000],
     ];

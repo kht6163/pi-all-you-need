@@ -85,7 +85,11 @@ describe("the pure parts", () => {
     expect([childStatus(rec, { deleted: true, busy: true }), childStatus(rec, { deleted: false, busy: true }), childStatus({ ...rec, status: "failed" }, { deleted: false, busy: false }), childStatus({ ...rec, status: "stopped" }, { deleted: false, busy: false }), childStatus({ ...rec, status: "answered" }, { deleted: false, busy: false })])
       .toEqual(["deleted", "working", "failed", "stopped", "idle"]);
     expect(reportText({ name: "a", status: "answered", answer: "done" })).toBe(answered("a", "done"));
-    expect(reportText({ name: "a", status: "answered", answer: "x".repeat(MAX_REPORT + 5) })).toBe(`${answered("a", "x".repeat(MAX_REPORT))}\n… (cut: the rest is in its session)`);
+    // (Stage 10.9h, D543; pi-pocket (MIT) 0.33.1 #524 CE-05) over MAX_REPORT: the first 3,000 and the last 17,000 (the
+    // conclusion is at the end), a line where the middle was left out; the cut line after the fence as before
+    expect(reportText({ name: "a", status: "answered", answer: `${"h".repeat(3000)}${"m".repeat(5)}${"t".repeat(MAX_REPORT - 3000)}` })).toBe(`${answered("a", `${"h".repeat(3000)}\n… (5 characters left out here)\n${"t".repeat(MAX_REPORT - 3000)}`)}\n… (cut: the rest is in its session)`);
+    expect(reportText({ name: "a", status: "answered", answer: "x".repeat(MAX_REPORT + 1) })).toContain("\n… (1 character left out here)\n");
+    expect(reportText({ name: "a", status: "answered", answer: "x".repeat(MAX_REPORT) })).toBe(answered("a", "x".repeat(MAX_REPORT)));
     expect(reportText({ name: "a", status: "stopped" })).toBe("[subagent a was stopped and did not answer]");
     expect(reportText({ name: "a", status: "failed", why: "boom", modelFailed: true })).toBe(`[subagent a failed: boom] ${MODEL_FAILED}`);
     expect([whyUnanswered("aborted", undefined), whyUnanswered("no_model", undefined), whyUnanswered("model_error", "bad ]\n request")]).toEqual(["it was stopped", "its model is not available here", "bad ) request"]);

@@ -706,6 +706,19 @@ export function clipMasked(masked: string, max: number, o: { end?: boolean; more
 }
 
 /**
+ * (Stage 10.9h, D543; after pi-pocket (MIT) 0.33.1 #524 CE-05) A masked text over `max` characters as its first `head`
+ * and its last `max - head` characters (a report's conclusion is at its end), `gap(n)` between them (`n`: how many were
+ * left out), each end cut as clipMasked cuts (no marker or surrogate pair split). At most `max`: the text as it is.
+ */
+export function clipEnds(masked: string, max: number, head: number, gap: (left: number) => string): string {
+    if (masked.length <= max) return masked;
+    const start = clipMasked(masked, head), end = clipMasked(masked, max - head, { end: true });
+    return `${start}${gap(masked.length - start.length - end.length)}${end}`;
+}
+/** "1 character", "5 characters". */
+export const charCount = (n: number): string => `${n} character${n === 1 ? "" : "s"}`;
+
+/**
  * (Stage 5.6r) An error's message for a log line, a refusal or a tool's answer: `String(e?.message ?? e)` masked whole
  * (display level; exec for what the model reads or is stored) and cut to `max` as maskClip cuts.
  */

@@ -31,9 +31,10 @@ beforeAll(async () => {
 }, 40_000);
 afterAll(async () => { await srv?.stop(); });
 
-/** The model bytes, as pinned (a change here is a change of every lead's prompt: say it in the commit, D450). */
+/** The model bytes, as pinned (a change here is a change of every lead's prompt: say it in the commit, D450). (Stage
+ * 10.9h, D543: the "Answer first" line as pi-pocket (MIT) 0.33.1 4d584ebd / 800ccd67 says it: delegate in the same turn.) */
 const LEAD_BYTES = `You lead: the user talks to you, and members do the long work.
-- Answer first: before any tool call, say in 1 or 2 lines what you will do. When you start members, name each one, its task, its checks, and a rough time.
+- Answer first (after 1 or 2 quick reads if you are not sure of live facts): say in 1 or 2 lines what you will do, then call the team tool's start in the same turn, before you end it. Name each member, its task, its checks, and a rough time.
 - Stay free: hand real work (more than a few quick tool calls) to a member, briefed with the checks to run, then end your turn; the user can follow and steer it.
 - Read each answer before you report. Trust the checks a member says it ran: do not run them again. Add no review, audit, or test run the user did not ask for; if one seems needed, say what it costs in time and ask first.`;
 const WORKER_BYTES = "Do the task your lead gives you; its newest message wins. Run the checks it names (none named: the ones that cover your change) once, and again only after a change they cover. Add no review, audit, or test run of your own. Before your final answer, send the lead only a blocker or a changed expectation that affects its next decision.";
@@ -61,8 +62,8 @@ async function startMember(lead: string, name: string): Promise<string> {
 describe("the team_lead section and the worker lines (Stage 9.5d, D450)", () => {
   test("the texts' bytes; the switch is listed, on by default", async () => {
     expect([LEAD_TEXT, WORKER_TEXT]).toEqual([LEAD_BYTES, WORKER_BYTES]);
-    // (the lead's prompt grows by 601 characters and its tags, a member's by 334 and a newline)
-    expect([LEAD_TEXT.length, WORKER_TEXT.length]).toEqual([601, 334]);
+    // (the lead's prompt grows by 688 characters and its tags, a member's by 334 and a newline; Stage 10.9h: 601 -> 688)
+    expect([LEAD_TEXT.length, WORKER_TEXT.length]).toEqual([688, 334]);
     const list: any[] = (await c.get("/api/extensions")).j.extensions;
     expect(list.find((e) => e.id === "team-lead")).toMatchObject({ on: true, default: true });
     // beside teams in Settings > Extensions (the server's order)

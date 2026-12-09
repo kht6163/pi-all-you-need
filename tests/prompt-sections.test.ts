@@ -250,6 +250,36 @@ describe("pip_relay: the section in a session PiP has sent a message", () => {
   });
 });
 
+// Stage 10.9h (D543; D450): the team_lead section's bytes, with the teams switch on (team-lead on by default), in a
+// session the user talks to; the teams switch off (its default, as every agent above): no team_lead, the bytes stay.
+describe("team_lead: the lead's section (teams on)", () => {
+  const LEAD = `<team_lead>\nYou lead: the user talks to you, and members do the long work.
+- Answer first (after 1 or 2 quick reads if you are not sure of live facts): say in 1 or 2 lines what you will do, then call the team tool's start in the same turn, before you end it. Name each member, its task, its checks, and a rough time.
+- Stay free: hand real work (more than a few quick tool calls) to a member, briefed with the checks to run, then end your turn; the user can follow and steer it.
+- Read each answer before you report. Trust the checks a member says it ran: do not run them again. Add no review, audit, or test run the user did not ask for; if one seems needed, say what it costs in time and ask first.\n</team_lead>`;
+  let teamsOn = true, lead: Opened, ws: string;
+  beforeAll(async () => {
+    ws = join(tmp, "lead");
+    mkdirSync(ws, { recursive: true });
+    lead = await A.openAgent({ stub: true, dbPath: join(tmp, "lead.sqlite"), workspace: ws, shellPath: "/bin/sh", modelId: "x", log: () => {}, codeMode: "off", extraExtensions: [capture as any], teams: true, legacyProject: () => "p1",
+      extensions: { isEnabled: (id, sid) => id === "teams" ? teamsOn : extensionDefaults.isEnabled(id, sid) } });
+    lead.harness.resume();
+  });
+  afterAll(async () => { await lead?.harness.close(ctx).catch(() => {}); await lead?.codemode.close().catch(() => {}); });
+
+  test("teams on: team_lead between preamble and cwd; teams off: preamble and cwd only, as a plain session's", async () => {
+    const on: any = await A.createSession(lead, ws);
+    await turn(lead, on);
+    expect(lastSystem(on)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["team_lead", LEAD], ["cwd", cwd(ws)]]]]);
+    teamsOn = false;
+    try {
+      const off: any = await A.createSession(lead, ws);
+      await turn(lead, off);
+      expect(lastSystem(off)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["cwd", cwd(ws)]]]]);
+    } finally { teamsOn = true; }
+  });
+});
+
 describe("the section table (src/features/sections.ts)", () => {
   test("sections in ascending order whatever the registration order; tag only on an untagged one; frozen once built", async () => {
     const t = sectionTable();
