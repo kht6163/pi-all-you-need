@@ -77,7 +77,7 @@ bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi
 piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
 
-`bun install -g` 会把 piayn 安装为 Bun 的全局包，并把 `piayn` 命令放在 `~/.bun/bin`（如果该文件夹不在 `PATH` 中，请添加 bun 提示的那一行）。npm 包和 GitHub 地址得到的是同一个 piayn；GitHub 地址取的是仓库最新发布的提交（指定发布版本用 `#v<版本>`）。若要修改 piayn 本身的代码，请改为 clone（见[开发](#开发)）。
+`bun install -g` 会把 piayn 安装为 Bun 的全局包，并把 `piayn` 命令放在 `~/.bun/bin`（如果该文件夹不在 `PATH` 中，请添加 bun 提示的那一行）。npm 包和 GitHub 地址得到的是同一个 piayn；只写 GitHub 地址时取的是 `main` 分支，它可能领先于最新发布；要安装某个发布版本，请加上 `#v<版本>`（见[发布列表](https://github.com/kht6163/pi-all-you-need/releases)）。若要修改 piayn 本身的代码，请改为 clone（见[开发](#开发)）。
 
 1. **打开** `http://127.0.0.1:8788/`。默认不需要登录（`--auth off`），只有回环地址和 Tailscale 地址可以连接。在让其他设备访问该端口之前，请先阅读[安全](#安全)一节。
 2. **添加提供商。** 首次运行时，界面会打开**设置 > 提供商**。选择一个提供商，点击 **API 密钥** 粘贴密钥，或点击**使用 … 登录**来使用订阅。对于 CLIProxyAPI，在它的卡片上填写地址和密钥，然后点击**加载模型**。你添加的第一个提供商会成为默认模型。

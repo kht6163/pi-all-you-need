@@ -112,7 +112,8 @@ piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (t
 
 `bun install -g` installs piayn as a global Bun package and puts the `piayn` command in `~/.bun/bin` (when that folder
 is not on your `PATH`, add the line bun prints). The npm package and the GitHub address give the same piayn; the
-GitHub one takes the repository's newest release commit (`#v<version>` for a given release). To work on piayn's own
+GitHub address alone takes the `main` branch, which can be ahead of the newest release; add `#v<version>` (see
+[Releases](https://github.com/kht6163/pi-all-you-need/releases)) to install a release. To work on piayn's own
 code, clone it instead ([Development](#development)).
 
 1. **Open** `http://127.0.0.1:8788/`. By default there is no login (`--auth off`). Only loopback and Tailscale

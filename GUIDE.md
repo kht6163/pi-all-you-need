@@ -141,7 +141,7 @@ warns).
 | | Command | Where it is | `piayn --version` | To update |
 |---|---|---|---|---|
 | npm package | `bun install -g piayn` | `$BUN_INSTALL/install/global/node_modules/piayn` (`$BUN_INSTALL` is `~/.bun` by default), the command `$BUN_INSTALL/bin/piayn` | `(npm, bun …)` | `bun install -g piayn@latest`, then restart |
-| From GitHub | `bun install -g github:kht6163/pi-all-you-need` (`#v<version>` for one release) | the same place; the whole repository (bun applies `package.json`'s `files` to a registry package, not to a git one) | `(github <commit>, bun …)` | `bun install -g github:kht6163/pi-all-you-need#v<version>`, then restart |
+| From GitHub | `bun install -g github:kht6163/pi-all-you-need#v<version>` (without `#…`: the `main` branch, which can be ahead of the newest release) | the same place; the whole repository (bun applies `package.json`'s `files` to a registry package, not to a git one) | `(github <commit>, bun …)` | `bun install -g github:kht6163/pi-all-you-need#v<version>`, then restart |
 | git clone (development) | `git clone https://github.com/kht6163/pi-all-you-need.git`, `bun install --frozen-lockfile`, `bun link` | the checkout; `bun link` links it from the same global place | `(<commit>, bun …)` | Settings > General > About > **업데이트** ([Updating](#updating)), or `git pull && bun install --frozen-lockfile` and a restart |
 
 Restart after an update with Settings > General > **서버 다시 시작** or `piayn service restart`. A service needs no new

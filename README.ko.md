@@ -105,8 +105,8 @@ piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (t
 ```
 
 `bun install -g`는 piayn을 Bun 전역 패키지로 설치하고 `piayn` 명령을 `~/.bun/bin`에 둬요(그 폴더가 `PATH`에 없으면 bun이
-알려 주는 줄을 더하세요). npm 패키지와 GitHub 주소는 같은 piayn이에요. GitHub 주소는 저장소의 최신 릴리스 커밋을 받아요
-(특정 릴리스는 `#v<버전>`). piayn 코드를 고치려면 대신 clone하세요([개발](#개발)).
+알려 주는 줄을 더하세요). npm 패키지와 GitHub 주소는 같은 piayn이에요. GitHub 주소만 쓰면 `main` 브랜치를 받는데, 최신 릴리스보다
+앞서 있을 수 있어요. 릴리스를 받으려면 `#v<버전>`을 붙이세요([릴리스 목록](https://github.com/kht6163/pi-all-you-need/releases)). piayn 코드를 고치려면 대신 clone하세요([개발](#개발)).
 
 1. **열기.** `http://127.0.0.1:8788/`을 열어요. 기본값으로는 로그인이 없어요(`--auth off`). loopback과 Tailscale 주소만
    접속할 수 있어요. 다른 기기가 이 포트에 닿게 하기 전에 [보안](#보안)을 꼭 읽어 주세요.
