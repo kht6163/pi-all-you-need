@@ -236,6 +236,29 @@ describe("inconclusive (PPR §6-2): nothing is killed, the pidfile and its .seen
     return { r, sent, left: [existsSync(f), existsSync(`${f}.seen`)] };
   };
 
+  // (Stage 10.8h, FX48 H3) a local shell writes its pidfile itself (`printf > file`, src/host-shell.ts): between the open
+  // and the write it is empty. Dropped then, with its .seen, nothing named its process any more (a reap or the prune
+  // reading it at that moment). Empty and written within PIDFILE_BEFORE_MS: the next look's; empty for longer: dropped
+  test("an empty pidfile written just now is the next look's (kept with its .seen, nothing sent); its PID written, that look judges it; empty for longer than 5 s, dropped", () => {
+    for (const onlyDead of [true, false]) for (const blank of ["", "\n"]) {
+      const d = join(dir, `inc-${++n}`);
+      mkdirSync(d);
+      const f = join(d, "4500");
+      writeFileSync(f, blank);
+      writeFileSync(`${f}.seen`, `4501\t${S}\n`);
+      const first = reap(f, [base], onlyDead);
+      expect([onlyDead, blank, first.r.killed, first.r.pruned, first.sent, first.left]).toEqual([onlyDead, blank, [], 0, [], [true, true]]);
+      writeFileSync(f, "4500\n"); // (gone, its group with no member, its .seen's process gone)
+      const next = reap(f, [base], onlyDead);
+      expect([next.r.pruned, next.sent, next.left]).toEqual([1, [], [false, false]]);
+      writeFileSync(f, blank);
+      writeFileSync(`${f}.seen`, `4501\t${S}\n`);
+      utimesSync(f, (Date.now() - 6000) / 1000, (Date.now() - 6000) / 1000);
+      const old = reap(f, [base], onlyDead);
+      expect([old.r.pruned, old.sent, old.left]).toEqual([1, [], [false, false]]);
+    }
+  });
+
   test("a zombie leader (ps' table has no state: it reads as alive, its group with it): the prune keeps the pidfile and .seen", () => {
     const f = pidfile(500, `501\t${S}\n`);
     const { r, sent, left } = reap(f, [base + row(500, 40410, 500) + row(501, 1, 500)], true);

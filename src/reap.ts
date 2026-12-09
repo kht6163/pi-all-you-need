@@ -102,6 +102,19 @@ export function readSeen(file: string): Map<number, string> {
 }
 export const seenText = (seen: ReadonlyMap<number, string>) => [...seen].map(([p, s]) => `${p}\t${s}\n`).join("");
 const drop = (file: string) => { rmSync(file, { force: true }); rmSync(`${file}${SEEN}`, { force: true }); };
+/**
+ * (Stage 10.8h, FX48 H3) A pidfile its shell is writing: empty (blanks only) and written within PIDFILE_BEFORE_MS. A
+ * local shell writes its own (`printf > file`, src/host-shell.ts, within ms of its start): between the open, which
+ * empties it, and the write. A look then leaves it (and its .seen) to the next: dropped, nothing named the shell's
+ * process any more. Nothing is judged or killed on it. Still empty after PIDFILE_BEFORE_MS — the window a pidfile's
+ * process is named in (src/platform/proc.ts samePidfile) — it is no pidfile: dropped as before.
+ */
+const beingWritten = (file: string): boolean => {
+  try {
+    const age = Date.now() - statSync(file).mtimeMs;
+    return Math.abs(age) < PIDFILE_BEFORE_MS && readFileSync(file, "utf8").trim() === "";
+  } catch { return false; }
+};
 
 /** What a tracked launch's pidfile is named after (<pgids>/<tag>-<pid>). */
 const TRACK_TAG = /^[a-z]{1,20}$/;
@@ -234,7 +247,7 @@ export function reapFiles(files: readonly string[], o: ReapOptions = {}): Reaped
     const f = readPidfile(file);
     if (f && o.writtenBefore !== undefined && f.mtimeMs >= o.writtenBefore) continue; // (kept: the next look's)
     const p = pidfileProc(file, table);
-    if (!p) { done.push(file); continue; }
+    if (!p) { if (!beingWritten(file)) done.push(file); continue; }
     // (Stage 10.5t) written before this boot: whatever holds its PID or its group id now is not what it named
     if (f && boot !== undefined && f.mtimeMs < boot) { done.push(file); continue; }
     const seen = readSeen(file);

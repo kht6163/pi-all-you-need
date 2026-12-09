@@ -20,13 +20,13 @@
 // Run:
 //   bun test tests/lifeline.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { lookBelow, writeSeen } from "../src/lifeline.ts";
 import { ProjectRunners, run, spawnLong, type ProjectRunner } from "../src/project-runner.ts";
 import type { ProcTable, TreeOs } from "../src/platform/proc.ts";
-import { reapAll, SEEN } from "../src/reap.ts";
+import { dirPidfiles, reapAll, SEEN } from "../src/reap.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sh, tool } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -278,6 +278,30 @@ describe("the reaper (4, 5)", () => {
     expect(readFileSync(`${g}${SEEN}`, "utf8")).toBe("4303\tMon Dec  7 08:00:00 2026\n");
     writeSeen(f, new Map([[4301, "x"]])); // its pidfile gone: nothing written
     expect(existsSync(`${f}${SEEN}`)).toBe(false);
+  });
+
+  // (Stage 10.8h, FX48 H2) a .seen written in place (truncated, then written) was empty for a moment: a server and its
+  // lifeline killed together then left the next start an empty memory (a process without a marker lost for good)
+  test("a .seen is replaced whole, never emptied in place: a reader that opened the old one reads all of it; its temporary name is no pidfile and a left one is swept", () => {
+    const dir = join(tmp, "seen-whole");
+    const f = pidfile(dir, 4310, Date.now(), "push-4310");
+    writeSeen(f, new Map([[4311, "Mon Dec  7 08:00:00 2026"]]));
+    const fd = openSync(`${f}${SEEN}`, "r");
+    try {
+      writeSeen(f, new Map([[4312, "Mon Dec  7 08:00:01 2026"], [4313, "Mon Dec  7 08:00:02 2026"]]));
+      const buf = Buffer.alloc(4096);
+      expect(buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)).toString()).toBe("4311\tMon Dec  7 08:00:00 2026\n");
+    } finally { closeSync(fd); }
+    expect(readFileSync(`${f}${SEEN}`, "utf8")).toBe("4312\tMon Dec  7 08:00:01 2026\n4313\tMon Dec  7 08:00:02 2026\n");
+    expect(readdirSync(dir).sort()).toEqual(["push-4310", `push-4310${SEEN}`]);
+    // a lifeline killed between its write and the rename leaves <pidfile>.tmp.seen: no pidfile, swept with the .seen
+    // files whose pidfile is gone
+    const left = join(tmp, "seen-left");
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, `push-4320.tmp${SEEN}`), "4321\tMon Dec  7 08:00:00 2026\n");
+    expect(dirPidfiles(left)).toEqual([]);
+    reapAll(left, { run: () => ({ status: 1, stdout: "" }) });
+    expect(readdirSync(left)).toEqual([]);
   });
 
   test("4: a ps that cannot be used keeps every pidfile and its .seen, and says why", () => {

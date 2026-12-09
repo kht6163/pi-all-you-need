@@ -17,7 +17,7 @@
 // (and PIAYN_LIFELINE_NO_MARKS=1 when the server has it — tests: no marker sweep, as on macOS where a hardened
 // program's environment is hidden from ps; the pidfiles and their .seen must then do) and --no-env-file; a lifeline that dies alone is started again by the server (it reads the pidfiles anew).
 // The process part (import.meta.main) imports Node built-ins, src/reap.ts and what that imports only.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
 import { PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRunWithin, psTable, readPidfile, type ProcTable } from "./platform/proc.ts";
@@ -100,12 +100,17 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
  * meanwhile: a release (src/reap.ts trackPid's, reapFiles' drop) removes the pidfile, then its .seen — one that came
  * between this check and the write left a .seen nothing removes until the 60 s prune (MX2b: push-http's
  * `push-<pid>.seen` under load). Checked again after the write, every order of the two ends with no .seen.
+ * (Stage 10.8h, FX48 H2) Written whole: <pidfile>.tmp.seen, then renamed over the .seen — written in place (truncated,
+ * then written) it was empty for a moment, and a server and its lifeline killed together then left the next start an
+ * empty memory. The temporary name ends in .seen: never read as a pidfile (src/reap.ts dirPidfiles), and one a death
+ * between the write and the rename left is swept with the .seen files whose pidfile is gone (src/reap.ts reapAll).
  * `between`: tests (what happens after the check, before the write).
  */
 export function writeSeen(file: string, seen: ReadonlyMap<number, string>, between?: () => void): void {
   if (!existsSync(file)) return;
   between?.();
-  try { writeFileSync(`${file}${SEEN}`, seenText(seen), { mode: 0o600 }); } catch { return; }
+  const tmp = `${file}.tmp${SEEN}`;
+  try { writeFileSync(tmp, seenText(seen), { mode: 0o600 }); renameSync(tmp, `${file}${SEEN}`); } catch { try { rmSync(tmp, { force: true }); } catch {} return; }
   if (!existsSync(file)) rmSync(`${file}${SEEN}`, { force: true });
 }
 
