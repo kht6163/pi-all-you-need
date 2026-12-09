@@ -6,11 +6,14 @@
 //   #<id>-lb, groups by name): typing narrows it (the names that hold the text; a list the server cut asks it again,
 //   GET …/branches?q=), ↑ ↓ move, Enter picks, Esc closes the list only (never the sheet), Tab or a press outside
 //   closes it. Not web/ui's Listbox: it closes every overlay ("open:overlay") when it opens, the sheet with them.
+//   (Stage 10.8d; design 01 §3) a branch's row has a gray line under its name: the session that uses it ("In use in
+//   session #12"), its last commit's time (relative, "3 days ago") and subject — what the server's list already says
+//   (src/branches.ts projectBranches); the native select cannot draw it.
 // - CopyPreview: the files a new worktree's copy would take now (GET …/worktree's copyPreview): how many and their
 //   size, the names (a click opens them), the line that the base may still leave some out (the last filter is made
 //   in the new worktree, src/worktrees.ts ignoredIn).
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { useT } from "../../core/i18n.ts";
+import { t, useT } from "../../core/i18n.ts";
 import { PartSelect } from "../../ui/select.tsx";
 import { Icon } from "../../ui/controls.tsx";
 import { formatBytes } from "../../lib/core-errors.ts";
@@ -18,9 +21,30 @@ import { loadBranches, shortRef, type WtBranch, type WtBranches, type WtCopyPrev
 
 /** More branches to pick than this: the search list. */
 export const SEARCH_AT = 9;
-type Opt = { value: string; label: string };
+type Opt = { value: string; label: string; b?: WtBranch };
 const pickable = (l: WtBranch[] | undefined) => (l ?? []).filter((b) => !b.masked);
-const refOpt = (b: { name: string; ref: string }): Opt => ({ value: `ref:${b.ref}`, label: b.name });
+const refOpt = (b: WtBranch): Opt => ({ value: `ref:${b.ref}`, label: b.name, b });
+
+const I18N = (): { relative?: (n: number, u: Intl.RelativeTimeFormatUnit) => string } | undefined => (globalThis as any).PiaynI18n;
+/** (Stage 10.8d) How long ago `at` (ms) was, in the largest whole unit: "just now", "5 minutes ago", "3 days ago", "1 month ago"… */
+export function agoText(at: number, now = Date.now()): string {
+  const d = Math.max(0, now - at), m = 60_000, h = 60 * m, day = 24 * h;
+  const rel = (n: number, u: Intl.RelativeTimeFormatUnit) => I18N()?.relative?.(-n, u) ?? `-${n} ${u}`;
+  if (d < m) return t("time.justNow");
+  if (d < h) return rel(Math.floor(d / m), "minute");
+  if (d < day) return rel(Math.floor(d / h), "hour");
+  if (d < 30 * day) return rel(Math.floor(d / day), "day");
+  if (d < 365 * day) return rel(Math.floor(d / (30 * day)), "month");
+  return rel(Math.floor(d / (365 * day)), "year");
+}
+/** (Stage 10.8d) A branch row's gray line: the session using it (a session's worktree; the project folder's own branch
+ *  says nothing), when its last commit was, its subject; "" with none. */
+export function branchHint(b: WtBranch | undefined, now = Date.now()): string {
+  if (!b) return "";
+  const e = b.elsewhere;
+  const use = e?.where === "session" ? (e.sessionId ? t("worktree.base.inSession", { id: e.sessionId }) : t("worktree.base.inSessionAny")) : "";
+  return [use, b.at ? agoText(b.at, now) : "", b.subject ?? ""].filter(Boolean).join(" · ");
+}
 
 export function BasePick({ id, name, value, onPick, disabled, look, br, pid, wt }: {
   id: string; name: string; value: string; onPick: (v: string) => void; disabled: boolean; look: WtLook | null; br: WtBranches | null; pid: string; wt?: string;
@@ -100,11 +124,15 @@ function SearchPick({ id, name, value, onPick, disabled, top, local, remote, cut
     if (shown.length) setActive((a) => (e.key === "ArrowDown" ? Math.min(shown.length - 1, a + 1) : Math.max(0, a - 1)));
   };
   let n = 0;
+  const now = Date.now();
   const row = (o: Opt) => {
     const i = n++;
+    const hint = branchHint(o.b, now);
     return (
       <div key={o.value} id={`${id}-o${i}`} role="option" className={i === active ? "wts-opt is-active" : "wts-opt"} aria-selected={o.value === value}
-        onPointerDown={(e) => e.preventDefault()} onPointerEnter={() => setActive(i)} onClick={() => pick(o.value)}>{o.label}</div>
+        aria-label={hint ? `${o.label}, ${hint}` : undefined} onPointerDown={(e) => e.preventDefault()} onPointerEnter={() => setActive(i)} onClick={() => pick(o.value)}>
+        <span className="wts-opt-name">{o.label}</span>{hint ? <span className="wts-opt-hint" aria-hidden="true">{hint}</span> : null}
+      </div>
     );
   };
   return (
@@ -139,7 +167,7 @@ export function CopyPreview({ p }: { p: WtCopyPreview | null | undefined }): Rea
   return (
     <details className="wts-prev">
       <summary><Icon name="chevron" cls="wts-prev-chev" />{tr(p.more ? "worktree.copy.previewMore" : "worktree.copy.preview", { count: p.count, size })}</summary>
-      <ul className="wts-prev-list">{p.files.map((f) => <li key={f.path}>{`${f.path} · ${formatBytes(f.size)}`}</li>)}</ul>
+      <ul className="wts-prev-list">{p.files.map((f) => <li key={f.path}><span className="wts-prev-path">{f.path}</span><span className="wts-prev-size">{formatBytes(f.size)}</span></li>)}</ul>
       {p.count > p.files.length ? <p className="wts-prev-rest">{tr("worktree.copy.rest", { count: p.count - p.files.length })}</p> : null}
       {p.more || p.over ? <p className="wts-prev-cut">{tr("worktree.copy.cut")}</p> : null}
       <p className="wts-prev-note">{tr("worktree.copy.note")}</p>

@@ -23,6 +23,7 @@ import { SshHosts } from "../src/ssh/hosts.ts";
 import { createSshRemote, type SshRemote } from "../src/ssh/remote.ts";
 import { createSshTransport, type SshTransport } from "../src/ssh/transport.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
+import { projectBranches } from "../src/branches.ts";
 import { checkWorktreeSupport, createWorktree, planWorktree, previewCopy, statsText, WORKTREES_DIR, WorktreeError, type WorktreeStats } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -309,6 +310,10 @@ const LAG_MS = process.env.PIAYN_BENCH === "1" ? 25 : 5;
       const m = await createWorktree(b, root, "51", root, { checked: await checkWorktreeSupport(b, root), plan });
       expect([hostGit(m.worktree.path, ["rev-parse", "HEAD"]).trim(), readFileSync(join(m.worktree.path, "a.txt"), "utf8"), existsSync(join(m.worktree.path, "new.txt")), readFileSync(join(m.worktree.path, ".env"), "utf8")]).toEqual([at, "one\n", false, "KEY=1\n"]);
       got.push({ path: m.worktree.path.slice(root.length), branch: m.worktree.branch, skipped: m.skipped, base: m.base, copied: m.copied, files: m.copiedFiles?.map((f) => [f.path, f.size]), calls: w === "batch" ? names(m.stats) : undefined });
+      // (Stage 10.8d) the sheet's branches on the host: each with its last commit's time and subject, the session's own
+      // branch with the session using it (GET /api/projects/:id/branches, the same for-each-ref as on this computer)
+      const bs = await projectBranches(b, root);
+      expect([w, bs.local.find((x) => x.name === "piayn/51")]).toEqual([w, expect.objectContaining({ subject: "other", at: expect.any(Number), elsewhere: { where: "session", sessionId: "51" } })]);
       r.release(pid);
     }
     expect(got).toEqual([

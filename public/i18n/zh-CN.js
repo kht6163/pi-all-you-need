@@ -4585,6 +4585,8 @@
     "worktree.sheet.err.bad_setup": "设置命令的值无效",
     "worktree.base.search": "查找分支",
     "worktree.base.none": "没有匹配的分支",
+    "worktree.base.inSession": "会话 #{id} 正在使用",
+    "worktree.base.inSessionAny": "另一个会话正在使用",
     "worktree.copy.preview": "要复制的文件 {count} 个（{size}）",
     "worktree.copy.previewMore": "要复制的文件超过 {count} 个（{size}）",
     "worktree.copy.none": "现在没有要复制的文件",

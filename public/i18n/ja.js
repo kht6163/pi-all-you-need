@@ -4584,6 +4584,8 @@
     "worktree.sheet.err.bad_setup": "セットアップコマンドの値が正しくありません",
     "worktree.base.search": "ブランチを検索",
     "worktree.base.none": "一致するブランチがありません",
+    "worktree.base.inSession": "セッション #{id} で使用中",
+    "worktree.base.inSessionAny": "別のセッションで使用中",
     "worktree.copy.preview": "コピーするファイル {count} 件 ({size})",
     "worktree.copy.previewMore": "コピーするファイル {count} 件以上 ({size})",
     "worktree.copy.none": "今コピーするファイルはありません",

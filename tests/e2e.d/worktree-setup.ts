@@ -4,13 +4,15 @@
 // file. New session there (the sidebar's "+", New, Alt N) opens the sheet (a glass sheet, the base focused); origin/main as the base, a fetch first, a
 // branch name; Create: the session opens, the header's pill says the setup command runs (the running command's bar
 // too), then the branch; the file only origin/main has is there. The home's environment chip's "Worktree settings…"
-// opens the same sheet whose Apply keeps the choices for this tab's next session there. The project goes (rule 11).
+// opens the same sheet whose Apply keeps the choices for this tab's next session there (Stage 10.8d: with ten more
+// branches its base is the search list, the first session's branch's row saying that session; the copy's preview says
+// the ignored .env). The project goes (rule 11).
 import { expect } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freshSession, setValue, tr, type E2EStep } from "../helpers/e2e.ts";
 
-let made: { pid: string; gate: string; repo: string } | undefined;
+let made: { pid: string; gate: string; repo: string; git: (cwd: string, ...args: string[]) => void } | undefined;
 const H = (base: string) => ({ origin: base, "content-type": "application/json" });
 const PILL = `document.getElementById("wt-pill")`, BRANCH = `document.getElementById("wt-branch")`;
 const SHEET = `(document.getElementById("wts-sheet") || { hidden: true })`;
@@ -38,9 +40,12 @@ export default [
       git(root, "clone", "-q", bare, other);
       writeFileSync(join(other, "remote-only.txt"), "r\n");
       for (const a of [["add", "-A"], ["commit", "-qm", "ahead"], ["push", "-q", "origin", "main"]]) git(other, ...a);
+      // (Stage 10.8d) an ignored env file: the next step's copy preview (written before any sheet asks: an answer is kept 10 s)
+      writeFileSync(join(repo, ".env"), "KEY=1\n");
+      appendFileSync(join(repo, ".git", "info", "exclude"), ".env\n");
       const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
       const pid = String(p.project?.id ?? p.id);
-      made = { pid, gate, repo };
+      made = { pid, gate, repo, git };
       const setup = `i=0; while [ ! -e ${JSON.stringify(join(gate, "open"))} ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done; echo set > setup-ran.txt`;
       const s = await fetch(`${base}/api/projects/${pid}/worktree`, { method: "POST", headers: H(base), body: JSON.stringify({ env: "ask", setup: { command: setup } }) });
       expect(s.status).toBe(200);
@@ -87,11 +92,15 @@ export default [
     },
   },
   {
-    name: "worktree-setup: the home's Worktree settings… — the same sheet, Apply keeps its choices for this tab's next session there",
+    name: "worktree-setup: the home's Worktree settings… — the same sheet (Stage 10.8d: past 9 branches the search list, a row's gray line says the session using it; the copy's preview), Apply keeps its choices for this tab's next session there",
+    timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       if (!made) throw new Error("no project from the step before");
-      const { pid } = made;
+      const { pid, repo, git } = made;
+      // (Stage 10.8d) ten more branches: a search list
+      for (let i = 0; i < 10; i++) git(repo, "branch", `more-${i}`);
+      const sid = await page.eval<string>(`(__piayn.sessionList.find((s) => s.worktree && s.worktree.branch === "wts/one") || {}).id || ""`);
       // (the step before's session: listed with its branch, the list's refresh done — a refresh after the home showed
       // would open its first row again)
       await page.until(`!__piayn.busy && __piayn.sessionList.some((s) => s.worktree && s.worktree.branch === "wts/one") && __piayn.changeLooks.size === 0`, "the list settled");
@@ -105,6 +114,23 @@ export default [
       await page.until(press('#hm-env-menu [data-key="settings"]'), "Worktree settings… pressed");
       await page.until(`!${SHEET}.hidden && !!document.getElementById("wts-go") && !document.getElementById("wts-go").disabled`, "the sheet");
       expect(await page.eval<string>(`document.getElementById("wts-go").textContent`)).toBe(await tr(page, "worktree.sheet.apply"));
+      // the base: a search list; the step before's branch says its session
+      await page.until(`document.getElementById("wts-base").tagName === "BUTTON"`, "the base's search trigger");
+      await page.eval(`document.getElementById("wts-base").click()`);
+      await page.until(`!!document.getElementById("wts-base-q")`, "the search box");
+      await page.eval(setValue("#wts-base-q", "wts/one", { events: ["input"] }));
+      const inUse = await tr(page, "worktree.base.inSession", { id: sid });
+      await page.until(`[...document.querySelectorAll("#wts-base-lb [role=option]")].some((o) => o.querySelector(".wts-opt-name")?.textContent === "wts/one" && (o.querySelector(".wts-opt-hint")?.textContent || "").startsWith(${JSON.stringify(inUse + " · ")}))`, "wts/one's row: its session, its time");
+      expect(await page.eval<string>(`getComputedStyle(document.querySelector("#wts-base-lb .wts-opt-hint")).whiteSpace`)).toBe("nowrap");
+      await page.eval(`document.getElementById("wts-base-q").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+      await page.until(`!document.getElementById("wts-base-q") && !${SHEET}.hidden`, "the list closed, the sheet open");
+      // the copy's preview: on, it says the one ignored env file
+      await page.eval(`(document.getElementById("wts-copy").checked || document.getElementById("wts-copy").click(), true)`);
+      const one = await tr(page, "worktree.copy.preview", { count: 1, size: "6 B" });
+      await page.until(`(document.querySelector("#wts-sheet details.wts-prev summary") || {}).textContent === ${JSON.stringify(one)}`, "the copy's preview");
+      await page.eval(`document.querySelector("#wts-sheet details.wts-prev summary").click()`);
+      expect(await page.eval<[string, string, string]>(`(() => { const li = document.querySelector("#wts-sheet .wts-prev-list li"); return [li.querySelector(".wts-prev-path").textContent, li.querySelector(".wts-prev-size").textContent, getComputedStyle(li).fontFamily.includes("mono") ? "mono" : "sans"]; })()`))
+        .toEqual([".env", "6 B", "sans"]);
       await page.eval(setValue("#wts-branch", "wts/two", { events: ["input"] }));
       await page.eval(`document.getElementById("wts-go").click()`);
       await page.until(`${SHEET}.hidden && __piayn.homeEnv && __piayn.homeEnv.pid === ${JSON.stringify(pid)} && __piayn.homeEnv.env === "worktree" && __piayn.homeEnv.opts.branch === "wts/two"`, "kept for the next session");

@@ -4610,6 +4610,8 @@
     "worktree.sheet.err.bad_setup": "설정 명령 값이 올바르지 않아요",
     "worktree.base.search": "브랜치 찾기",
     "worktree.base.none": "맞는 브랜치 없음",
+    "worktree.base.inSession": "세션 #{id}에서 사용 중",
+    "worktree.base.inSessionAny": "다른 세션에서 사용 중",
     "worktree.copy.preview": "복사할 파일 {count}개 ({size})",
     "worktree.copy.previewMore": "복사할 파일 {count}개 넘음 ({size})",
     "worktree.copy.none": "지금 복사할 파일 없음",

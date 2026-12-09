@@ -118,8 +118,8 @@ describe("Stage 10.3d: a project's worktree settings", () => {
     await flush();
     expect(calls.filter((c) => c.path === "/api/projects/p1/worktree" && c.method === "GET").length).toBe(asked + 1);
     const prev = row().querySelector("details.wts-prev")!;
-    expect([prev.querySelector("summary")!.textContent, [...prev.querySelectorAll("li")].map((l) => l.textContent), !!prev.querySelector(".wts-prev-rest")])
-      .toEqual([tt("worktree.copy.preview", { count: 2, size: "10 B" }), [".env · 6 B", "a/.env · 4 B"], false]);
+    expect([prev.querySelector("summary")!.textContent, [...prev.querySelectorAll("li")].map((l) => [...l.children].map((c) => c.textContent)), !!prev.querySelector(".wts-prev-rest")])
+      .toEqual([tt("worktree.copy.preview", { count: 2, size: "10 B" }), [[".env", "6 B"], ["a/.env", "4 B"]], false]); // (Stage 10.8d: the name and its size apart)
   });
 
   test("each change saved at once: the env (the page's row follows), the base (fetch only from a remote one, carry only from HEAD), fetch, copying with its patterns, the setup command, the prefix; a refusal says why", async () => {

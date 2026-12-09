@@ -178,6 +178,32 @@ describe("the sheet", () => {
     expect(sessionPosts()[0].base).toEqual({ ref: "refs/heads/topic-10" });
   });
 
+  test("Stage 10.8d: the search list's rows have a gray line: the session that uses the branch, its last commit's time (relative) and subject", async () => {
+    const now = Date.now(), day = 86_400_000;
+    const many: any[] = Array.from({ length: 10 }, (_, i) => ({ name: `topic-${i}`, ref: `refs/heads/topic-${i}` }));
+    many[0] = { ...many[0], at: now - 3 * day - 60_000, subject: "Fix the list" };
+    many[1] = { ...many[1], at: now - 5 * 60_000, subject: "Wip", elsewhere: { where: "session", sessionId: "12" } };
+    many[2] = { ...many[2], elsewhere: { where: "session" } };
+    many[3] = { ...many[3], elsewhere: { where: "root" }, at: now - 400 * day };
+    answers["/api/projects/p1/branches"] = { head: "main", local: many, remote: [{ name: "origin/x", ref: "refs/remotes/origin/x", at: now - 40 * day, subject: "Remote one" }], more: false };
+    await opened();
+    await act(async () => { fireEvent.click($("wts-base")); });
+    const rel = (n: number, u: Intl.RelativeTimeFormatUnit) => new Intl.RelativeTimeFormat(W.I18N.locale(), { numeric: "always" }).format(-n, u);
+    const rows = [...document.querySelectorAll("#wts-base-lb [role=option]")].map((o) => [o.querySelector(".wts-opt-name")?.textContent ?? o.textContent, o.querySelector(".wts-opt-hint")?.textContent ?? null]);
+    expect(rows.slice(2, 6)).toEqual([
+      ["topic-0", `${rel(3, "day")} · Fix the list`],
+      ["topic-1", `${tt("worktree.base.inSession", { id: "12" })} · ${rel(5, "minute")} · Wip`],
+      ["topic-2", tt("worktree.base.inSessionAny")],
+      ["topic-3", rel(1, "year")], // (the project folder's own branch: no line for that)
+    ]);
+    expect(rows.slice(0, 2).map(([, h]) => h)).toEqual([null, null]); // (HEAD, origin's default)
+    expect(rows.at(-1)).toEqual(["origin/x", `${rel(1, "month")} · Remote one`]);
+    // the option's name for a screen reader: the branch, then its line
+    expect(document.querySelector("#wts-base-o3")!.getAttribute("aria-label")).toBe(`topic-1, ${tt("worktree.base.inSession", { id: "12" })} · ${rel(5, "minute")} · Wip`);
+    const css = (require("node:fs").readFileSync(new URL("../web/features/worktree-setup/worktree-setup.css", import.meta.url), "utf8") as string);
+    expect(/\.wts-opt-hint\{[^}]*color:var\(--fg-muted\)/.test(css)).toBe(true);
+  });
+
   test("Stage 10.4a (D490): the copy's preview under the copy row while it is on: how many, their size, the names (a click opens them), the last filter's line", async () => {
     const files = [{ path: ".env", size: 1024 }, { path: "api/.env", size: 1000 }, { path: "prod.env", size: 24 }];
     await opened({ ...LOOK(), copyPreview: { use: "auto", count: 25, bytes: 4096, files } } as any);
@@ -189,7 +215,9 @@ describe("the sheet", () => {
     // tall as the project's select (40 px)
     const css = (require("node:fs").readFileSync(new URL("../web/features/worktree-setup/worktree-setup.css", import.meta.url), "utf8") as string);
     expect([prev.querySelector("summary use")?.getAttribute("href"), css.includes(".wts-prev summary{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; list-style:none; }"), css.includes(".wts-prev summary::-webkit-details-marker{ display:none; }"), css.includes(".wts-prev[open] > summary .wts-prev-chev{ transform:rotate(90deg); }"), /\.wts-pick-btn\{[^}]*height:40px;/.test(css)]).toEqual(["#i-chevron", true, true, true, true]);
-    expect([...prev.querySelectorAll("li")].map((l) => l.textContent)).toEqual([".env · 1.0 KB", "api/.env · 1000 B", "prod.env · 24 B"]);
+    // (Stage 10.8d, R104 #12) a name and its size apart, in the sentence font (not mono, no middle dot)
+    expect([...prev.querySelectorAll("li")].map((l) => [l.querySelector(".wts-prev-path")?.textContent, l.querySelector(".wts-prev-size")?.textContent])).toEqual([[".env", "1.0 KB"], ["api/.env", "1000 B"], ["prod.env", "24 B"]]);
+    expect([/\.wts-prev-list\{[^}]*font-mono/.test(css), /\.wts-prev-size\{[^}]*tabular-nums/.test(css)]).toEqual([false, true]);
     expect([prev.querySelector(".wts-prev-rest")!.textContent, prev.querySelector(".wts-prev-note")!.textContent]).toEqual([tt("worktree.copy.rest", { count: 22 }), tt("worktree.copy.note")]);
     await act(async () => { fireEvent.click($("wts-copy")); });
     expect(document.querySelector("#wts-sheet .wts-prev")).toBe(null);

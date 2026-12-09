@@ -20,7 +20,9 @@ export type WtLook = {
   copyPreview?: WtCopyPreview | null;
 };
 export type WtCopyPreview = { use: "auto" | "custom"; count: number; bytes: number; more?: boolean; over?: boolean; files: { path: string; size: number }[] };
-export type WtBranch = { name: string; ref: string; masked?: boolean };
+/** (Stage 10.8d) at: its last commit's time (ms), subject: that commit's subject; elsewhere: a local branch checked out
+ *  in another worktree (a session's: its id when the folder is one of piayn's), as src/branches.ts projectBranches says. */
+export type WtBranch = { name: string; ref: string; masked?: boolean; at?: number; subject?: string; elsewhere?: { where: string; sessionId?: string } };
 export type WtBranches = { head?: string; local: WtBranch[]; remote: WtBranch[]; more?: boolean };
 
 const at = (pid: string, what: string) => `/api/projects/${encodeURIComponent(pid)}/${what}`;

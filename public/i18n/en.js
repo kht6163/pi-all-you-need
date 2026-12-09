@@ -4588,6 +4588,8 @@
     "worktree.sheet.err.bad_setup": "The setup command choice is not valid",
     "worktree.base.search": "Find a branch",
     "worktree.base.none": "No branch matches",
+    "worktree.base.inSession": "In use in session #{id}",
+    "worktree.base.inSessionAny": "In use in another session",
     "worktree.copy.preview": "{count, plural, one {# file} other {# files}} to copy ({size})",
     "worktree.copy.previewMore": "More than {count} files to copy ({size})",
     "worktree.copy.none": "No files to copy now",

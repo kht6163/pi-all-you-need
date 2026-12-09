@@ -125,7 +125,11 @@ describe("the project's worktree settings (Stage 10.3a, D484)", () => {
     expect(r.j.head).toEqual({ branch: "main" });
     expect(r.j.local.map((b: any) => b.ref).filter((x: string) => !x.startsWith("refs/heads/piayn/")).sort()).toEqual(["refs/heads/main", "refs/heads/topic"]);
     expect(r.j.local.find((b: any) => b.name === "main")).toMatchObject({ current: true, subject: "init" });
-    expect(r.j.local.find((b: any) => b.name.startsWith("piayn/"))?.elsewhere).toMatchObject({ where: "session" });
+    // (Stage 10.8d) what the sheet's search list says under a row: the session using it, the last commit's time and subject
+    const used = r.j.local.find((b: any) => b.name.startsWith("piayn/"));
+    expect(used?.elsewhere).toEqual({ where: "session", sessionId: used.name.slice("piayn/".length) });
+    expect([typeof used.at, used.at > Date.now() - 600_000, typeof used.subject]).toEqual(["number", true, "string"]);
+    expect(r.j.remote.find((b: any) => b.name === "origin/main")).toMatchObject({ subject: "remote", at: expect.any(Number) });
     expect(r.j.remote.map((b: any) => [b.name, b.ref]).sort()).toEqual([["origin/feature", "refs/remotes/origin/feature"], ["origin/main", "refs/remotes/origin/main"]]);
     expect(r.j.more).toBe(0);
   }, 30_000);
