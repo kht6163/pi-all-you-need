@@ -12,6 +12,7 @@
 // data-ln-old / data-ln-new (the numbers it has), its number cells .no tabindex -1 (focus by a click or a script).
 import { createElement, Fragment, useLayoutEffect, useSyncExternalStore, type ReactNode } from "react";
 import { PartBoundary } from "../../core/places.tsx";
+import { useSheetShown } from "../../core/sheet.tsx";
 import { list, slotsVersion, subscribeSlots } from "../../core/slots.ts";
 import type { ChangeList, ChangeRow } from "./store.ts";
 
@@ -85,16 +86,23 @@ export function footPrimary(): string | null {
   for (const [id, w] of wants) if (w > top) { best = id; top = w; }
   return best;
 }
-/** A band part's ask to be its primary button (want > 0; the largest wins); true while it is. */
-export function useFootPrimary(id: string, want: number): boolean {
+/**
+ * A band part's ask to be its primary button (want > 0; the largest wins): its button's classes — "btn btn-primary"
+ * while it is, "btn btn-outline" while it is but a sheet shows over the band (Stage 10.8e, R104 #16: the sheet's own
+ * filled button is the screen's one), else "btn".
+ */
+export function useFootLook(id: string, want: number): string {
   useLayoutEffect(() => {
     wants.set(id, want);
     wantsChanged();
   }, [id, want]);
   useLayoutEffect(() => () => { wants.delete(id); wantsChanged(); }, [id]);
   const primary = useSyncExternalStore(subscribeWants, () => footPrimary(), () => footPrimary());
-  return want > 0 && primary === id;
+  const covered = useSheetShown();
+  return want > 0 && primary === id ? (covered ? "btn btn-outline" : "btn btn-primary") : "btn";
 }
+/** Whether the part's button is the band's filled one now (useFootLook). */
+export const useFootPrimary = (id: string, want: number): boolean => useFootLook(id, want) === "btn btn-primary";
 /** (Stage 10.1r, review R100 fix 3) Whether the band shows a primary button now: the composer's Send is outlined then. */
 export const useFootHasPrimary = (): boolean => useSyncExternalStore(subscribeWants, () => footPrimary() !== null, () => false);
 /** Test only: no decorators, no wants. */

@@ -9,7 +9,7 @@ import { createPortal } from "react-dom";
 import { useLocale, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { anchorComment, sentQuote, type Anchor, type CommentItem, type DiffLine } from "../../lib/change-comments.ts";
-import { useFootPrimary, type DiffProps, type FootProps, type RowProps } from "../changes/slots.ts";
+import { useFootLook, type DiffProps, type FootProps, type RowProps } from "../changes/slots.ts";
 import { addComment, anchors, clearSent, comments, deleteComment, editBox, editComment, ensureComments, openBox, sendComments, tooLong, unsentOf, type Spot } from "./store.ts";
 
 function useComments(sid: string) {
@@ -29,7 +29,7 @@ export function SendBar({ sid, data, file }: FootProps) {
   const t = useT();
   const s = useComments(sid);
   const unsent = unsentOf(s.items), n = unsent.length;
-  const primary = useFootPrimary("comments", n > 0 ? 30 : 0);
+  const look = useFootLook("comments", n > 0 ? 30 : 0);
   const long = useMemo(() => n > 0 && tooLong(s.items), [s.items, n]); // eslint-disable-line react-hooks/exhaustive-deps
   const paths = new Set((data?.files ?? []).map((f) => f.path));
   const away = data && !file ? unsent.filter((c) => !paths.has(c.path)).length : 0;
@@ -38,7 +38,7 @@ export function SendBar({ sid, data, file }: FootProps) {
     <>
       {note}
       {n > 0 ? (
-        <button id="cc-send" type="button" className={primary ? "btn btn-primary" : "btn"} disabled={s.sending || long} onClick={() => { void sendComments(sid); }}>
+        <button id="cc-send" type="button" className={look} disabled={s.sending || long} onClick={() => { void sendComments(sid); }}>
           {long ? t("comments.tooLong") : s.sending ? t("comments.sending") : t("comments.send", { count: n })}
         </button>
       ) : null}

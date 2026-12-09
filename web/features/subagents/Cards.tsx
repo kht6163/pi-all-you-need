@@ -76,19 +76,8 @@ export function MoreButton({ cls, sid, title, row, onOpen }: { cls: string; sid?
   );
 }
 
-/** (Stage 3.9l, D174) a card's line for the agent definition it came from: which, where, who called; what the call replaced. */
-function AgentLines({ a }: { a: any }) {
-  const t = useT();
-  if (!a || typeof a.name !== "string") return null;
-  return (
-    <>
-      <div className="ag-def"><Icon name="file" /><span>{t(a.by === "person" ? "agents.card.byPerson" : "agents.card.def", { name: a.name, scope: t(a.scope === "global" ? "agents.scope.global" : "agents.scope.project") })}</span></div>
-      {Array.isArray(a.over) && a.over.length ? (
-        <div className="ag-over"><span className="ag-over-t">{t("agents.card.replaced")}</span>{a.over.map((k: string) => <span className="ag-chip ag-chip-over" key={k}>{t(`agents.over.${k}`)}</span>)}</div>
-      ) : null}
-    </>
-  );
-}
+/** (Stage 10.8e, SM) The agent definition a card came from (Stage 3.9l, D174; src/subagents.ts CardAgent), for its link: the preview's head says it (web/features/peek AgentLine). */
+const agentData = (a: any): string | undefined => (a && typeof a.name === "string" ? JSON.stringify(a) : undefined);
 
 /** (Stage 5.2c) A group's head (in its first card): its counts, and its fold's button when it has one. */
 function RunHead({ run }: { run: SaRun }) {
@@ -129,14 +118,13 @@ export const SaCardRow: RowView = ({ item, rowKey, rowRef }) => {
       <div className="sa-head">
         <span className="verb">{t(team ? "team.verb" : "sa.verb")}</span>
         {/* (Stage 5.8s, D320) its plain click previews the session (web/features/peek); a new tab: the href */}
-        {status !== "deleted" ? <a className="sa-label sa-open" href={`#${sid}`} data-peek={sid} data-peek-name={name} data-peek-kind={kind} title={t("peek.openTitle")}>{name}</a> : <span className="sa-label">{name}</span>}
+        {status !== "deleted" ? <a className="sa-label sa-open" href={`#${sid}`} data-peek={sid} data-peek-name={name} data-peek-kind={kind} data-peek-agent={agentData(item.agent)} title={t("peek.openTitle")}>{name}</a> : <span className="sa-label">{name}</span>}
         {status && TONE[status] ? <Badge status={status} team={team} /> : null}
         {now ? <span className="r sa-now" title={now}>{now}</span> : null}
         {turn ? <span className="tm sa-turn">{turn}</span> : null}
         {p && p.since ? <Elapsed since={p.since} cls=" tm sa-elapsed" /> : null}
         {s && status !== "deleted" ? <MoreButton cls="sa-more" title={name} row={() => ({ id: sid, title: name })} /> : null}
       </div>
-      <AgentLines a={item.agent} />
     </div>
   );
 };

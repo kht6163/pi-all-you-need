@@ -2431,7 +2431,7 @@
     "peek.failed": "无法打开预览：{error}",
     "peek.textLabel": "发给此会话的消息",
     "peek.placeholder": "发消息给 {name}",
-    "peek.placeholderBusy": "发消息给 {name} · 运行中：{mode}",
+    "peek.placeholderBusy": "{mode}：发消息给 {name}",
     "peek.send": "发送", // SHORT
 
     // ---- pip

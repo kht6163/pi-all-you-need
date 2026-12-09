@@ -65,9 +65,15 @@ export default [
       await page.key("Enter", "Enter", 13);
       await page.until(`document.getElementById("text").value === "@${NAME} " && document.getElementById("mention").hidden`, "picked: @name and a space");
       await submit(page, `@${NAME} STUB_CWD`);
-      await page.until(`!!document.querySelector("#col .ag-call") && !!document.querySelector("#col .sa-card .ag-def") && !!document.querySelector("#col .sa-report, #col [data-itype='subagent-report']")`, "the call, the card, the report", 30000);
+      await page.until(`!!document.querySelector("#col .ag-call") && !!document.querySelector("#col .sa-card .sa-open[data-peek-agent]") && !!document.querySelector("#col .sa-report, #col [data-itype='subagent-report']")`, "the call, the card, the report", 30000);
       expect(await page.eval<string>(`document.querySelector("#col .ag-call .ag-at").textContent`)).toBe(`@${NAME}`);
-      expect(await page.eval<string>(`document.querySelector("#col .sa-card .ag-def").textContent`)).toBe(await tr(page, "agents.card.byPerson", { name: NAME, scope: await tr(page, "agents.scope.project") }));
+      // (Stage 10.8e, SM) the definition's line is the preview's head's, not the row's
+      expect(await page.eval(`!!document.querySelector("#col .sa-card .ag-def")`)).toBe(false);
+      await page.eval(`document.querySelector("#col .sa-card .sa-open[data-peek-agent]").click()`);
+      await page.until(`!document.getElementById("peek").hidden && !!document.querySelector("#peek .peek-head .ag-def")`, "the preview, its head's definition line", 15000);
+      expect(await page.eval<string>(`document.querySelector("#peek .peek-head .ag-def").textContent`)).toBe(await tr(page, "agents.card.byPerson", { name: NAME, scope: await tr(page, "agents.scope.project") }));
+      await page.eval(`document.getElementById("peek-close").click()`);
+      await page.until(`document.getElementById("peek").hidden`, "the preview closed");
       expect(page.errors).toEqual([]);
     },
   },

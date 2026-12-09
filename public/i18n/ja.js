@@ -2430,7 +2430,7 @@
     "peek.failed": "プレビューを開けませんでした: {error}",
     "peek.textLabel": "このセッションへのメッセージ",
     "peek.placeholder": "{name} へのメッセージ",
-    "peek.placeholderBusy": "{name} へのメッセージ · 作業中: {mode}",
+    "peek.placeholderBusy": "{mode}: {name} へのメッセージ",
     "peek.send": "送信", // SHORT
 
     // ---- pip

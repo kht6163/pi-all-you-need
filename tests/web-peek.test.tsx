@@ -217,6 +217,33 @@ describe("the preview (web/features/peek)", () => {
     a.remove(); own.remove();
   });
 
+  test("(Stage 10.8e, SM) a spawn card's link names its agent definition: the head's line says which and what the call replaced; another link's preview has none; the busy box's words one line", async () => {
+    await fresh();
+    const def = { name: "reviewer", scope: "global", by: "agent", over: ["model", "thinking"] };
+    const a = link("16", { peekName: "helper", peekKind: "subagent", peekAgent: JSON.stringify(def) });
+    await act(async () => { fireEvent.click(a); });
+    await waitFor(() => expect($("peek-log")).not.toBeNull());
+    const line = document.querySelector("#peek .peek-head .ag-def") as HTMLElement;
+    expect([line?.textContent, [...document.querySelectorAll("#peek .peek-head .ag-over .chip")].map((c) => c.textContent), document.querySelector("#peek .ag-over-t")?.textContent])
+      .toEqual([T("agents.card.def", { name: "reviewer", scope: T("agents.scope.global") }), [T("agents.over.model"), T("agents.over.thinking")], T("agents.card.replaced")]);
+    // a person's call: its own words; a link inside switches to another session: that one's (none)
+    const b = link("17", { peekName: "mine", peekAgent: JSON.stringify({ name: "reviewer", scope: "project", by: "person" }) });
+    await act(async () => { fireEvent.click(b); });
+    expect([document.querySelector("#peek .ag-def")?.textContent, document.querySelector("#peek .ag-over")]).toEqual([T("agents.card.byPerson", { name: "reviewer", scope: T("agents.scope.project") }), null]);
+    const c = link("18", { peekName: "plain" }), d = link("19", { peekName: "odd", peekAgent: "{not json" });
+    await act(async () => { fireEvent.click(c); });
+    expect(document.querySelector("#peek .ag-def")).toBeNull();
+    await act(async () => { fireEvent.click(d); });
+    expect([document.querySelector("#peek .peek-name")!.textContent, document.querySelector("#peek .ag-def")]).toEqual(["odd", null]);
+    // (R104 #17) the busy box's words: no second clause after a middle dot (the head says it works already)
+    for (const l of ["en", "ko", "ja", "zh-CN"]) {
+      const src = require("node:fs").readFileSync(new URL(`../public/i18n/${l}.js`, import.meta.url), "utf8") as string;
+      expect([l, /"peek\.placeholderBusy": "[^"]*·/.test(src)]).toEqual([l, false]);
+    }
+    await act(async () => { S.peekClose(false); });
+    a.remove(); b.remove(); c.remove(); d.remove();
+  });
+
   test("a third aux stream is refused: the line says so, no loading row; a deleted session says so and takes nothing, the focus moved off its box to Close", async () => {
     await fresh();
     rec.full = true;

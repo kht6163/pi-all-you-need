@@ -2453,7 +2453,7 @@
     "peek.failed": "미리보기를 열지 못했어요: {error}",
     "peek.textLabel": "이 세션에 보낼 메시지",
     "peek.placeholder": "{name}에게 메시지",
-    "peek.placeholderBusy": "{name}에게 메시지 · 작업 중: {mode}",
+    "peek.placeholderBusy": "{mode}: {name}에게 메시지",
     "peek.send": "보내기", // SHORT
 
     // ---- pip

@@ -224,7 +224,10 @@ describe("the chat's cards", () => {
     expect([n.dataset.kind, n.dataset.status, n.querySelector(".sa-head .verb")!.textContent, n.querySelector(".sa-label")!.textContent, (n.querySelector(".sa-open") as HTMLElement).dataset.peekKind]).toEqual(["team", "working", T("team.verb"), "rev", "team"]);
     expect(card("17", "rev", "team-member").dataset.status).toBeUndefined(); // (a subagent with that id is not a member)
     const a = card("18", "def", "subagent", { name: "reviewer", scope: "global", by: "agent", over: ["model"] });
-    expect([a.querySelector(".ag-def")!.textContent, a.querySelector(".ag-over .ag-chip-over")!.textContent, (a as any).__agent.name]).toEqual([T("agents.card.def", { name: "reviewer", scope: T("agents.scope.global") }), T("agents.over.model"), "reviewer"]);
+    // (Stage 10.8e, SM) the definition's line is the preview's head's (web/features/peek), not the row's: the row's link names it
+    expect([a.querySelector(".ag-def"), a.querySelector(".ag-over"), JSON.parse((a.querySelector(".sa-open") as HTMLElement).dataset.peekAgent!), (a as any).__agent.name])
+      .toEqual([null, null, { name: "reviewer", scope: "global", by: "agent", over: ["model"] }, "reviewer"]);
+    expect((n.querySelector(".sa-open") as HTMLElement).dataset.peekAgent).toBeUndefined();
   });
 
   test("the model chip (Stage 3.4s: the list's name once loaded, the key in its title) and the read-only chip (3.4v): not on the chat's row (10.0d) but on the area's; none when deleted", async () => {
@@ -536,6 +539,10 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
       src.includes(".lp-sheet .lp-cmd-btn{ padding-left:var(--s-4); }"),
       /\.sa-rows \.ln-detail\{[^}]*-webkit-line-clamp:1;/.test(src),
     ]).toEqual([true, true, true, true, true, true]);
+    // (Stage 10.8e) the sheet's Close: on touch its area 44 x 44 around the button that still looks as before (an
+    // absolutely placed ::before, Stage 10.6ae's way; a tablet's 36 px .icon-btn too)
+    const flat = src.replace(/\s+/g, " ");
+    expect([/@media \(hover: none\), \(pointer: coarse\)\{ #sa-close\{ position:relative; \} #sa-close::before\{ content:""; position:absolute; inset:calc\(50% - 22px\); \} \}/.test(flat)]).toEqual([true]);
   });
 
   test("the rules: the panel #app's last column (a rail folded; none under an open right panel), the line a phone's (no pill under the composer: Stage 10.4m); a preview a modal in the middle on every screen", () => {

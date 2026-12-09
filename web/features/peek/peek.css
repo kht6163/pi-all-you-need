@@ -4,7 +4,7 @@
    team: web/features/teams/teams.css .tm-msg) and a box that sends it a message; a phone's fills the screen. */
 .peek{ place-items:center; }
 .peek-panel{ width:min(760px, 100%); height:min(86vh, 860px); max-height:100%; padding:0; gap:0; border-top-color:var(--border-strong); overflow:hidden; }
-.peek-head{ display:flex; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }
+.peek-head{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }
 .peek-title{ display:flex; align-items:center; gap:var(--s-2); min-width:0; flex:1; margin:0; font-size:16px; }
 .peek-title .i{ flex:none; color:var(--fg); }
 .peek-name{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -25,6 +25,14 @@
 /* (Stage 10.4m, D502; the user, 2026-12-07) a modal in the middle on every screen (10.0d's place on the right went); its
    head's model and read-only chips (D471) keep their size */
 .peek-head .sa-model, .peek-head .sa-ro{ flex:none; }
+/* (Stage 10.8e, SM; was the spawn card's row) the agent definition the child came from: the head's second line, under the
+   name (its icon's column), muted; what the call replaced as plain chips */
+.peek-def{ flex-basis:100%; display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-1) var(--s-3); min-width:0; margin-top:calc(-1 * var(--s-1)); padding-bottom:2px; font-size:12px; color:var(--fg-muted); }
+.peek-def .ag-def{ display:flex; align-items:center; gap:6px; min-width:0; }
+.peek-def .ag-def > span{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.peek-def .ag-def .i{ width:12px; height:12px; flex:none; }
+.peek-def .ag-over{ display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.peek-def .ag-over-t{ color:var(--fg-subtle); }
 /* a phone: the whole screen, the safe areas kept */
 @media (max-width: 699px){
   .peek{ padding:0; }

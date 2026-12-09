@@ -7,7 +7,7 @@
 // the close said so, the focus back to where the sheet was opened from (app.js focusBack: still in the page, shown).
 //   const s = sheetState();                                 // the feature's store: { open, opener, refocus }
 //   openSheet(store)  /  closeSheet(store, refocus)          // app.js sheetOpener() before it opens
-import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { StoreApi } from "zustand/vanilla";
 import { useLayer } from "./layers.ts";
@@ -32,6 +32,19 @@ export function closeSheet<S extends SheetState>(store: StoreApi<S>, refocus = f
   if (!store.getState().open) return;
   store.setState({ ...more, open: false, refocus } as Partial<S>);
 }
+
+// (Stage 10.8e, R104 #16) the sheets that show now, by id: a sheet's own filled button is the screen's one (D458), so
+// what is behind it (the Changes band's primary, web/features/changes/slots.ts) is outlined meanwhile
+const shown = new Set<string>();
+const shownSubs = new Set<() => void>();
+const subscribeShown = (f: () => void) => { shownSubs.add(f); return () => { shownSubs.delete(f); }; };
+function setShown(id: string, on: boolean): void {
+  if (on === shown.has(id)) return;
+  if (on) shown.add(id); else shown.delete(id);
+  for (const f of [...shownSubs]) f();
+}
+/** Whether a sheet shows now. */
+export const useSheetShown = (): boolean => useSyncExternalStore(subscribeShown, () => shown.size > 0, () => false);
 
 const TAB_STOPS = 'button:not([disabled]), a[href], input:not([disabled]), textarea:not([disabled]), summary, [tabindex="0"]';
 
@@ -77,6 +90,7 @@ export function Sheet(p: SheetProps) {
   useLayer(open, p.layer, p.onBack);
   useLayoutEffect(() => {
     const app = document.getElementById("app");
+    setShown(p.id, open);
     if (open) { if (app) app.inert = true; was.current = true; return; }
     if (!was.current) return;
     was.current = false;
@@ -89,6 +103,7 @@ export function Sheet(p: SheetProps) {
       else if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
     }
   }, [open]);
+  useLayoutEffect(() => () => setShown(p.id, false), [p.id]);
   const key = (e: KeyboardEvent<HTMLDivElement>) => {
     if (!open || e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Escape") {

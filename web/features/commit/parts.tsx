@@ -2,12 +2,12 @@
 // (place "changes.rowLead": a git change only; a masked path, a conflict and a folder show a box that cannot be
 // checked, with why) and the band (place "changes.foot"): its line — "{branch} into {base}: n files picked", or
 // after a commit "Commit abc1234 made" with Undo — and "Commit…", the band's one filled button while files are
-// picked (useFootPrimary "commit", want 20; design 06c §6.4a).
+// picked (useFootLook "commit", want 20; design 06c §6.4a; outlined while a sheet shows over it, Stage 10.8e).
 import { useEffect } from "react";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { useFootPrimary, type FootProps, type RowProps } from "../changes/slots.ts";
+import { useFootLook, type FootProps, type RowProps } from "../changes/slots.ts";
 import { commitKey, commitPickable, commitPicked, commitPickedText } from "../../lib/commit.ts";
 import { commit, keepUnpicked, loadCommitInfo, openCommitSheet, setPicked, undoLastCommit, unpickedOf } from "./store.ts";
 
@@ -41,7 +41,7 @@ export function CommitBar({ sid, data }: FootProps) {
   useEffect(() => { if (commit.getState().line) commit.setState({ line: null }); }, [sid]);
   const picked = data?.git ? commitPicked(data.files, unpicked) : [];
   const info = s.info[sid], off = info?.unavailable;
-  const primary = useFootPrimary("commit", picked.length > 0 && !off ? 20 : 0);
+  const look = useFootLook("commit", picked.length > 0 && !off ? 20 : 0);
   if (!data?.git) return null;
   const line = s.line && s.line.sid === sid ? s.line : null;
   const text = line ? line.text() : off ? t("commit.unavailable", { reason: t(`commit.reason.${off}`) }) : commitPickedText(picked.length, info?.branch, info?.base);
@@ -50,7 +50,7 @@ export function CommitBar({ sid, data }: FootProps) {
     <>
       <span id="cmt-text" className={`pf-text cmt-text${line && !line.ok ? " cmt-err" : ""}`} aria-live="polite" title={text}>{text}</span>
       {undo ? <button id="cmt-undo" className="btn" type="button" disabled={s.undoing} onClick={() => { void undoLastCommit(sid); }}>{t("commit.undo")}</button> : null}
-      <button id="cmt-open" className={primary ? "btn btn-primary" : "btn"} type="button" disabled={!picked.length || !!off}
+      <button id="cmt-open" className={look} type="button" disabled={!picked.length || !!off}
         onClick={(e) => { e.currentTarget.focus(); openCommitSheet(sid, picked); }}>{t("commit.button")}</button>
     </>
   );

@@ -65,6 +65,27 @@ export async function send(other: boolean): Promise<void> {
   }
 }
 
+/**
+ * (Stage 10.8e, SM; was the spawn card's row, Stage 3.9l D174) The head's second line when the link named the agent
+ * definition the child came from: which, where, who called; what the call replaced.
+ */
+function AgentLine({ raw }: { raw: string }) {
+  const t = useT();
+  let a: { name?: unknown; scope?: unknown; by?: unknown; over?: unknown } | null = null;
+  try { a = raw ? JSON.parse(raw) : null; } catch {}
+  if (!a || typeof a.name !== "string") return null;
+  const over = Array.isArray(a.over) ? a.over.filter((k): k is string => typeof k === "string") : [];
+  const scope = t(a.scope === "global" ? "agents.scope.global" : "agents.scope.project");
+  return (
+    <div className="peek-def">
+      <span className="ag-def"><Icon name="file" /><span>{t(a.by === "person" ? "agents.card.byPerson" : "agents.card.def", { name: a.name, scope })}</span></span>
+      {over.length ? (
+        <span className="ag-over"><span className="ag-over-t">{t("agents.card.replaced")}</span>{over.map((k) => <span className="chip" key={k}>{t(`agents.over.${k}`)}</span>)}</span>
+      ) : null}
+    </div>
+  );
+}
+
 /** The log: the session's last state's rows (a deleted one: that line; nothing yet: loading, or nothing after a failure). */
 function Log() {
   const t = useT();
@@ -122,6 +143,7 @@ export default function Body() {
           <Icon name="external" /><span className="peek-go-text">{t("peek.go")}</span>
         </a>
         <button className="icon-btn peek-close" id="peek-close" type="button" aria-label={t("peek.close")} title={t("peek.close")} ref={close} onClick={() => peekClose(true)}><Icon name="x" /></button>
+        <AgentLine raw={s.agent} />
       </div>
       <Log />
       <p className="peek-line" id="peek-line" role="status" hidden={!err}>{err}</p>

@@ -2432,7 +2432,7 @@
     "peek.failed": "The preview could not open: {error}",
     "peek.textLabel": "Message to this session",
     "peek.placeholder": "Message {name}",
-    "peek.placeholderBusy": "Message {name} · it works: {mode}",
+    "peek.placeholderBusy": "{mode}: message {name}",
     "peek.send": "Send", // SHORT
 
     // ---- pip

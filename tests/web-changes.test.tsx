@@ -307,8 +307,7 @@ describe("the tab in #aside (Stage 9.9b, D465) and its places (D481)", () => {
     const Tail = ({ row: r }: { row: { path: string } }) => createElement("span", { className: "t-tail" }, r.path);
     const Foot = ({ id, start }: { id: string; start: number }) => {
       const [want, setWant] = useState(start);
-      const primary = slots.useFootPrimary(id, want);
-      return createElement("button", { type: "button", id: `t-${id}`, className: primary ? "btn btn-primary" : "btn", onClick: () => setWant(30) }, id);
+      return createElement("button", { type: "button", id: `t-${id}`, className: slots.useFootLook(id, want), onClick: () => setWant(30) }, id);
     };
     const seen: unknown[] = [];
     let undone = 0;
@@ -333,6 +332,21 @@ describe("the tab in #aside (Stage 9.9b, D465) and its places (D481)", () => {
     expect([...band.querySelectorAll("button")].map((b) => [b.id, b.className])).toEqual([["t-a", "btn btn-primary"], ["t-b", "btn"]]);
     await act(async () => { $("t-b").click(); });
     expect([...band.querySelectorAll("button")].map((b) => b.className)).toEqual(["btn", "btn btn-primary"]);
+    // (Stage 10.8e, R104 #16) a sheet over the band (push's, commit's, a PR's) has the screen's one filled button: the
+    // band's is outlined while one shows (a hairline, not filled), and filled again once it closed
+    const { Sheet } = await import("../web/core/sheet.tsx");
+    const sheetAt = document.createElement("div");
+    document.body.append(sheetAt);
+    const sheet = (open: boolean) => createElement(Sheet, { id: "t-sheet", box: "t-box", panel: "t-pnl", title: "t-title", layer: "t-sheet", state: { open, opener: null, refocus: false }, onBack: () => {} });
+    const shown = W.render(sheet(true), { container: sheetAt });
+    expect([...band.querySelectorAll("button")].map((b) => b.className)).toEqual(["btn", "btn btn-outline"]);
+    await act(async () => { shown.rerender(sheet(false)); });
+    expect([...band.querySelectorAll("button")].map((b) => b.className)).toEqual(["btn", "btn btn-primary"]);
+    await act(async () => { shown.rerender(sheet(true)); });
+    expect(band.querySelector(".btn-primary")).toBeNull();
+    await act(async () => { shown.unmount(); });
+    expect([...band.querySelectorAll("button")].map((b) => b.className)).toEqual(["btn", "btn btn-primary"]);
+    sheetAt.remove();
     // a diff: each line's side and numbers, its number cells focusable by a click; the parts see its root
     W.fakeApi({ [URL7]: LIST, [diffUrl("src/a.ts")]: DIFF });
     await act(async () => { row("src/a.ts").click(); });

@@ -14,11 +14,14 @@ import { sendIdDrop } from "../../lib/send-id.ts";
 
 type Aux = { id: string; close(): void };
 
+
 export type PeekState = SheetState & {
   /** The session shown, its name from the link and its kind (the icon: "team", "workflow", "session", else a subagent's). */
   id: string;
   label: string;
   kind: string;
+  /** (Stage 10.8e, SM) A spawn card's link's data-peek-agent (JSON of the agent definition: its head's line, Body.tsx), or "". */
+  agent: string;
   /** The sheets made inert behind it. */
   under: Element[];
   h: Aux | null;
@@ -33,7 +36,7 @@ export type PeekState = SheetState & {
   /** Asks the log to its end (a message sent). */
   bottom: number;
 };
-const initial = (): PeekState => ({ ...sheetClosed(), id: "", label: "", kind: "", under: [], h: null, last: null, conn: "", gone: false, sending: false, err: null, text: "", bottom: 0 });
+const initial = (): PeekState => ({ ...sheetClosed(), id: "", label: "", kind: "", agent: "", under: [], h: null, last: null, conn: "", gone: false, sending: false, err: null, text: "", bottom: 0 });
 export const peekStore = createStore<PeekState>(() => initial());
 /** session id -> the box's unsent words (this page). */
 export const drafts = new Map<string, string>();
@@ -53,11 +56,11 @@ function start(): void {
  * Opens the preview of session `id` (another one's while it shows: that one in its place). `label`: its name; `kind`:
  * the icon; `opener`: where the focus goes back to.
  */
-export function peekOpen(id: unknown, o: { label?: string; kind?: string; opener?: Element | null } = {}): void {
+export function peekOpen(id: unknown, o: { label?: string; kind?: string; agent?: string; opener?: Element | null } = {}): void {
   const sid = String(id || "");
   if (!/^\d{1,15}$/.test(sid) || sid === page.currentSession()) return;
-  const s = get(), label = String(o.label || ""), kind = String(o.kind || "");
-  if (s.open) { if (s.id !== sid) peekSwitch(sid, label, kind); return; }
+  const s = get(), label = String(o.label || ""), kind = String(o.kind || ""), agent = String(o.agent || "");
+  if (s.open) { if (s.id !== sid) peekSwitch(sid, label, kind, agent); return; }
   // over another sheet (a board): that one stays, inert behind this one; else what a sheet's opening closes closes
   const box = document.getElementById("peek");
   const under = [...document.querySelectorAll(OPEN_MODALS)].filter((b) => b !== box);
@@ -65,15 +68,15 @@ export function peekOpen(id: unknown, o: { label?: string; kind?: string; opener
   for (const b of under) (b as HTMLElement).inert = true;
   if (box) document.body.append(box); // (after every sheet: it shows above the one it opened over)
   const opener = o.opener || (was && was !== document.body ? was : null);
-  set({ open: true, refocus: false, opener, under, id: sid, label, kind, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "" });
+  set({ open: true, refocus: false, opener, under, id: sid, label, kind, agent, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "" });
   start();
 }
 /** Another session in the open preview (a link inside it): the stream, the box and the log are that one's. */
-function peekSwitch(sid: string, label: string, kind: string): void {
+function peekSwitch(sid: string, label: string, kind: string, agent: string): void {
   const h = get().h;
   set({ h: null });
   h?.close();
-  set({ id: sid, label, kind, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "" });
+  set({ id: sid, label, kind, agent, last: null, conn: "connecting", gone: false, sending: false, err: null, text: drafts.get(sid) || "" });
   start();
 }
 /** Closes it; refocus: the focus goes back to where it was opened from (the frame does it, after the sheets under it are live again). */
@@ -126,7 +129,7 @@ export function linkClick(e: MouseEvent): void {
   const a = (e.target as Element | null)?.closest?.("a[data-peek]") as HTMLElement | null;
   if (!a || e.defaultPrevented || !plainClick(e) || a.dataset.peek === page.currentSession()) return;
   e.preventDefault();
-  peekOpen(a.dataset.peek, { label: a.dataset.peekName || "", kind: a.dataset.peekKind || "", opener: a });
+  peekOpen(a.dataset.peek, { label: a.dataset.peekName || "", kind: a.dataset.peekKind || "", agent: a.dataset.peekAgent || "", opener: a });
 }
 
 /** Test only: closed and nothing kept. */
