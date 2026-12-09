@@ -125,6 +125,7 @@ import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
+import { createUpdateBook, registerUpdateRoutes, updateRoot } from "./features/update.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
 import { registerWorktreeRoutes, sweepWorktreeClaims } from "./features/worktree.ts";
@@ -446,6 +447,9 @@ export async function serve(opts: ServeOptions) {
   let teamsChanged = (_id: string) => {}; // a lead's team changed (Stage 3.3g): set once the hubs exist
   // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
   const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL, active: () => extensions.isEnabled(SPEND_EXTENSION) });
+  // (Stage 10.9o, D548) the update check (src/update.ts): GitHub's release list of the official repository (PIAYN_UPDATE_SOURCE)
+  // in data/update.json (600), 60 s after listen and daily; the checkout it reads is this one (a stub server's: PIAYN_UPDATE_ROOT only)
+  const update = createUpdateBook({ file: join(paths.data, "update.json"), log, stub: !!opts.stub, source: process.env.PIAYN_UPDATE_SOURCE, current: versionInfo, root: updateRoot(process.env.PIAYN_UPDATE_ROOT, !!opts.stub, opts.repo ?? join(import.meta.dir, "..")), supervised, service: supervised && !!opts.service });
   // The server's gh (Stage 3.5a, D115): one set of checks and one read runner (src/github.ts: gh's pinned file and
   // config), shared by every feature that runs the host's gh
   const ghRunners = githubRunners({ runDir: paths.run, log });
@@ -696,6 +700,9 @@ export async function serve(opts: ServeOptions) {
     const d = JSON.stringify(maskDeep({ provider: { id: c.providerId, name: c.name }, needsSignIn: c.needsSignIn, count: c.count }));
     for (const st of streams) st.notify?.(d, "providers");
   });
+  // notify(data, "update") sends `event: update` {available, version?, applying?, restartNeeded} (Stage 10.9o, D548): what
+  // the settings button's dot and the About card show changed (a check's result, the switch)
+  update.onChange((b) => { const d = JSON.stringify(maskDeep(b)); for (const st of streams) st.notify?.(d, "update"); });
   // notify(data, "title") sends `event: title` {id, title} (Stage 2.5r): the model wrote a session's title (agent.ts
   // writeTitle; display-masked again here, as list rows are), so every open tab renames the row and the header at once.
   titleWritten = (id, title) => { const d = JSON.stringify({ id, title: maskAll(title) }); for (const st of streams) st.notify?.(d, "title"); };
@@ -984,7 +991,8 @@ export async function serve(opts: ServeOptions) {
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l) }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }) }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l) }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge() }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
+  registerUpdateRoutes({ route, json, log, update }); // the update check (Stage 10.9o, D548): /api/update, /api/update/check
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
@@ -1295,6 +1303,7 @@ export async function serve(opts: ServeOptions) {
     await mcp.close().catch(() => {}); // (Stage 3.7b) every MCP instance stopped, the config watch closed
     await ssh.close().catch(() => {}); // (Stage 3.9c) every SSH master stopped
     prices.close();
+    update.close(); // (Stage 10.9o) no look after this; a check under way is cut off
     limits.gate.close(); // (Stage 3.9u) the refusing gates' timers
     // the title jobs end at once now (aborted, or cut before their request); waited for so no commit lands on a closing
     // harness, at most 5 s (one may wait for a session lock)
@@ -1606,6 +1615,7 @@ export async function serve(opts: ServeOptions) {
   log(clock.line());
 
   prices.start(); // (Stage 3.4f) a first fetch in the background when the table is missing or a day old, then hourly looks
+  update.start(); // (Stage 10.9o, D548) the first update look a minute after listen, then hourly (a check when the last is a day old)
   void spend.start(); // (Stage 3.4g) read the spend doc and book what the ledger missed, in the background
   let closing = false;
   const shutdown = async (sig: string, code = 0) => {

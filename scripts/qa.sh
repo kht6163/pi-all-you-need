@@ -23,7 +23,7 @@ QROOT=${QA_HOME:-$(mktemp -d /tmp/piayn-qa-home.XXXXXX)}
 QA_MODES=${QA_MODES:-off token}; FIRST_MODE=${QA_MODES%% *}
 QH=$QROOT/unit; mkdir -p "$QH"
 QHOME=$QROOT/home; mkdir -p "$QHOME"   # (Stage 6.5m) the servers' and the CLI's HOME: never yours
-ISOLATE=(env -u GH_TOKEN -u GITHUB_TOKEN -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS -u SSH_AUTH_SOCK -u SSH_AGENT_PID -u GPG_AGENT_INFO -u GNOME_KEYRING_CONTROL -u GNOME_KEYRING_PID -u KRB5CCNAME -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u TMUX -u TMUX_PANE -u INVOCATION_ID -u SYSTEMD_EXEC_PID -u JOURNAL_STREAM HOME="$QHOME" PI_CODING_AGENT_DIR=/nonexistent/piayn-qa-pi-agent PIAYN_GH=/nonexistent/piayn-qa-gh GH_CONFIG_DIR=/nonexistent/piayn-qa-gh-config)
+ISOLATE=(env -u GH_TOKEN -u GITHUB_TOKEN -u XDG_RUNTIME_DIR -u DBUS_SESSION_BUS_ADDRESS -u SSH_AUTH_SOCK -u SSH_AGENT_PID -u GPG_AGENT_INFO -u GNOME_KEYRING_CONTROL -u GNOME_KEYRING_PID -u KRB5CCNAME -u DISPLAY -u WAYLAND_DISPLAY -u XAUTHORITY -u TMUX -u TMUX_PANE -u INVOCATION_ID -u SYSTEMD_EXEC_PID -u JOURNAL_STREAM HOME="$QHOME" PI_CODING_AGENT_DIR=/nonexistent/piayn-qa-pi-agent PIAYN_GH=/nonexistent/piayn-qa-gh GH_CONFIG_DIR=/nonexistent/piayn-qa-gh-config PIAYN_UPDATE_SOURCE=off)
 # Default host: this machine's Tailscale IPv4 (`tailscale ip -4`), else 127.0.0.1.
 TS_DEFAULT=$(tailscale ip -4 2>/dev/null | head -n1); TS_DEFAULT=${TS_DEFAULT:-127.0.0.1}
 HOST=${PIAYN_QA_HOST:-${QA_HOST:-$TS_DEFAULT}}; TS=${PIAYN_QA_TAILSCALE:-$TS_DEFAULT}

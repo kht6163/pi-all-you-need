@@ -560,6 +560,7 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/lock/home.db`, `data/piayn.lock` | single-instance lock (since Stage 10.5a: an exclusive SQLite lock on `home.db`, held for the server's life; `piayn.lock` holds `v2 <pid> <start time>` for messages only) |
 | `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed, legacy?, defaultModel?}]}` (600, atomic writes). `legacy: "default"` marks the project that took over the old default project's sessions (see below). `defaultModel: {provider, modelId, thinkingLevel?}` is the project's default model (a malformed one is ignored). A file that does not parse is logged once and never overwritten: the server runs with no project and every project change answers 503 `projects_unreadable` until you fix or remove it |
 | `$PIAYN_HOME/data/compaction.json` | when a model's context compacts, general and per model (`modelOverrides`); written by hand, optional (see "Usage meter") |
+| `$PIAYN_HOME/data/update.json` | the update check (600): the daily check's switch, when the last check worked or failed, and the releases it kept (tag, title, plain-text notes, date; at most 20) |
 | `$PIAYN_HOME/data/extensions.json`, `prices.json`, `webhooks.json` | global extension switches (`extensions.json`, 600), cached `models.dev` price table (`prices.json`, 600), and webhook definitions with their secrets (`webhooks.json`, 600) |
 | `$PIAYN_HOME/data/memory/<project id>.json` | approved project notes and pending proposals for each project (600, dir 700; removed when its project is removed) |
 | `$PIAYN_HOME/data/pip.json`, `data/pip/uploads/<PiP id>/` | PiP's session id and persisted rate-limit state (`pip.json`, 600), and images attached in the PiP panel (up to 50 kept, written through the server's file helpers; deleted when PiP is reset) |
@@ -1102,6 +1103,17 @@ allowlist. Until Stage 6.4 the sandbox had a network of its own, reached through
 `--sandbox-net` nor `PIAYN_SANDBOX_NET` (as any option it does not read) and `service install` refuses the option; an old `$PIAYN_HOME/sandbox-allowlist.txt` and `logs/proxy.log` stay where
 they are, unused. The **server's own** requests (the price list, saved endpoints, remote MCP servers, package
 registries, GitHub) keep their checks, described with each feature.
+
+**Update check** (since Stage 10.9o): the server asks GitHub whether a newer piayn release is out —
+`GET https://api.github.com/repos/kht6163/pi-all-you-need/releases?per_page=20`, a minute after it starts and then once
+a day (a failure waits about an hour; GitHub's rate limit until its reset, also across restarts), and when you press
+**업데이트 확인** (at most once a minute). No credentials or cookies are sent, redirects are not followed, 20 s and
+2 MiB at most; only each release's tag, title, notes (plain text) and date are kept, in `data/update.json`. GitHub sees
+your address once a day. Switch the daily check off in Settings > General > About (the button still works), or set
+`PIAYN_UPDATE_SOURCE=off` in the server's environment to never ask (the card then says it does not check).
+`PIAYN_UPDATE_SOURCE=<owner>/<name>` makes a fork look at its own github.com repository's releases. A release is newer
+when its version is above `package.json`'s: a checkout with commits after the latest release, at that release's
+version, is not told to update.
 
 ### MCP servers on SSH hosts
 
@@ -2387,7 +2399,8 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 |---|---|
 | `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
 | `GET /api/version` | `{version, commit?, bun}`: package.json's version, the git commit of the checkout (short; absent outside a git checkout), Bun's version; read once per process, no paths. 405 for other methods |
-| `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts); the UI skips the login screen when it answers (always with auth off) |
+| `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts; `update`: `{available: true, version}` when a newer release is out, else absent); the UI skips the login screen when it answers (always with auth off) |
+| `GET /api/update`, `POST /api/update` `{auto}`, `POST /api/update/check` | the update check (Settings > General > About): its status (`source`, `auto`, `checking`, `checkedAt`, `lastError`, `current`, `disk`, `restartNeeded`, `latest`, `releases` newer than this checkout with their plain-text notes, `available`), the daily check's switch (400 `update_bad_body`), and a check now (409 `update_off` when the server does not check, 429 `update_too_soon` within a minute of the last or `update_rate_limited`, 502 the fetch's code: `update_redirect`, `update_http`, `update_rate_limited`, `update_timeout`, `update_unreachable`, `update_too_large`, `update_bad_answer`). Every event stream gets `event: update` `{available, version?, restartNeeded}` when it changes |
 | `POST /api/restart` `{}` | restarts the server (only when supervised: `serve`'s default, not `--no-supervise`): `{ok}`, then the process shuts down as on SIGTERM and exits 75, and the supervisor starts a new one (an answer being written continues there, as after any restart); 409 `not_supervised` otherwise. `/api/me` reports `supervised` and `boot` (a random id per process) |
 
 ### Providers, models and settings

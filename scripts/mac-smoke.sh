@@ -70,7 +70,7 @@ export PIAYN_WEB_CACHE="$CACHE/web"
 export BUN_RUNTIME_TRANSPILER_CACHE_PATH="$CACHE/transpiler"
 export PIAYN_STUB=1 PIAYN_STUB_TPS=0
 export PIAYN_GH=/nonexistent/piayn-test-gh GH_CONFIG_DIR=/nonexistent/piayn-test-gh-config
-export PIAYN_PRICES_URL=off PIAYN_CACHE_KEEPER=off
+export PIAYN_PRICES_URL=off PIAYN_CACHE_KEEPER=off PIAYN_UPDATE_SOURCE=off
 export PIAYN_MCP_NODE=/nonexistent/piayn-test-mcp-node PIAYN_MCP_NPM=/nonexistent/piayn-test-mcp-npm \
   PIAYN_MCP_UV=/nonexistent/piayn-test-mcp-uv PIAYN_MCP_DOCKER=/nonexistent/piayn-test-mcp-docker \
   PIAYN_MCP_NPX=/nonexistent/piayn-test-mcp-npx PIAYN_MCP_UVX=/nonexistent/piayn-test-mcp-uvx \

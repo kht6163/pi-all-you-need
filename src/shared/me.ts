@@ -18,5 +18,7 @@ export type MeInfo = {
   service?: boolean;
   provider?: MeProvider;
   providers?: { configured?: number; needsSignIn?: number };
+  /** (Stage 10.9o, D548) A newer piayn release is out (absent: none, or no check). */
+  update?: { available: true; version: string };
   [k: string]: unknown;
 };

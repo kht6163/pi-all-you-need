@@ -8,16 +8,17 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT, SESSION_VARS } from "./helpers/env.ts";
+import { NO_UPDATE } from "./helpers/server.ts";
 
 const QA = readFileSync(join(ROOT, "scripts", "qa.sh"), "utf8");
 const lines = QA.split("\n");
 
 describe("scripts/qa.sh", () => {
-  test("ISOLATE: a HOME under the QA root, no Pi folder, no gh, no gh token, none of the login session's variables (the tests' SESSION_VARS); defined before any use", () => {
+  test("ISOLATE: a HOME under the QA root, no Pi folder, no gh, no gh token, no update check, none of the login session's variables (the tests' SESSION_VARS); defined before any use", () => {
     const def = lines.findIndex((l) => l.startsWith("ISOLATE=("));
     expect(def).toBeGreaterThan(0);
     const unset = ["GH_TOKEN", "GITHUB_TOKEN", ...SESSION_VARS].map((v) => `-u ${v}`).join(" ");
-    expect(lines[def]).toBe(`ISOLATE=(env ${unset} HOME="$QHOME" PI_CODING_AGENT_DIR=/nonexistent/piayn-qa-pi-agent PIAYN_GH=/nonexistent/piayn-qa-gh GH_CONFIG_DIR=/nonexistent/piayn-qa-gh-config)`);
+    expect(lines[def]).toBe(`ISOLATE=(env ${unset} HOME="$QHOME" PI_CODING_AGENT_DIR=/nonexistent/piayn-qa-pi-agent PIAYN_GH=/nonexistent/piayn-qa-gh GH_CONFIG_DIR=/nonexistent/piayn-qa-gh-config ${Object.entries(NO_UPDATE).map(([k, v]) => `${k}=${v}`).join(" ")})`); // (Stage 10.9o) no update check
     expect(lines.slice(0, def).some((l) => l.startsWith('QHOME=$QROOT/home; mkdir -p "$QHOME"'))).toBe(true);
     expect(lines.slice(0, def).some((l) => l.includes("ISOLATE[@]"))).toBe(false);
   });

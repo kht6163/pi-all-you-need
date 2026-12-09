@@ -1,0 +1,71 @@
+// (Stage 10.9o, D548) GET /api/update's answer, the SSE `update` event and /api/me's `update`, shared by the server
+// (src/update.ts, src/features/update.ts) and the web UI (web/features/about). Types only (D415): no node: or Bun API.
+
+/** One GitHub release kept from the list (src/update.ts pickReleases): plain text only, the link built by the server. */
+export type UpdateRelease = {
+  /** The tag, vYYYY.M.D[-n]. */
+  tag: string;
+  /** The tag without its "v". */
+  version: string;
+  /** The release's title (at most 200 characters). */
+  name: string;
+  /** The release notes as plain text (control and bidi characters removed, at most 32 000 characters). */
+  notes: string;
+  /** When it was published, ms (absent when GitHub gave no date). */
+  publishedAt?: number;
+  /** https://github.com/<owner>/<name>/releases/tag/<tag>, made by the server (never the answer's own URL). */
+  url: string;
+};
+
+/** (D549) Whether [Update] can move this checkout, or why not (a code with its params; `params.commands`: what to run by hand). */
+export type UpdateApply = { ok: true; how: "branch" | "detached" } | { ok: false; code: string; params?: Record<string, unknown> };
+export type UpdateStep = "fetch" | "verify" | "move" | "deps" | "check";
+/** (D549) The last [Update] this home made (data/update.json). */
+export type UpdateLast = {
+  at: number; ok: boolean; code?: string;
+  from: { sha: string; version: string; branch?: string };
+  to: { sha: string; tag: string };
+  rolledBack?: boolean; restart?: "auto" | "manual";
+};
+
+export type UpdateStatus = {
+  /** The repository releases are looked up in ("owner/name"), or "off" (PIAYN_UPDATE_SOURCE=off, a stub server without one, a refused value). */
+  source: string;
+  /** The daily look (Settings > General > About; data/update.json). [Check for updates] works either way. */
+  auto: boolean;
+  /** A check is under way. */
+  checking: boolean;
+  /** The last check that worked, ms. */
+  checkedAt?: number;
+  /** The last check's failure (resetAt: GitHub's rate limit lifts then, ms). */
+  lastError?: { code: string; at: number; resetAt?: number };
+  /** The running server's version (read when it started). */
+  current: { version: string; commit?: string };
+  /** The checkout on disk (absent when this server updates no checkout: a stub server without PIAYN_UPDATE_ROOT). */
+  disk?: { version: string; commit?: string };
+  /** The checkout's version is not the running one: a restart takes it. */
+  restartNeeded: boolean;
+  /** Under a supervisor (a restart can be made from the page); `service`: a systemd / launchd service's. */
+  supervised: boolean;
+  service: boolean;
+  /** The newest release (without its notes). */
+  latest?: Omit<UpdateRelease, "notes">;
+  /** The releases newer than this checkout, newest first (at most 20). */
+  releases: UpdateRelease[];
+  /** Every release on the list's page is newer: older ones are on GitHub only. */
+  more?: true;
+  /** The newest release is newer than this checkout. */
+  available: boolean;
+  /** This checkout is newer than the newest release (a development checkout). */
+  ahead?: true;
+  /** (D549) Only while `available`. */
+  apply?: UpdateApply;
+  /** (D549) An [Update] under way: its step and since when. */
+  applying?: { step: UpdateStep; since: number };
+  last?: UpdateLast;
+};
+
+/** The SSE `update` event (every open stream gets it, so no notes). */
+export type UpdateBadge = { available: boolean; version?: string; applying?: { step: UpdateStep; since: number }; restartNeeded: boolean };
+/** /api/me's `update` (absent when there is nothing to update to): the settings button's dot. */
+export type MeUpdate = { available: true; version: string };

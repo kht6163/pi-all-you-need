@@ -10,6 +10,7 @@ import type { DeviceCacheInfo } from "../device-cache.ts";
 import { maskDeep } from "../mask.ts";
 import type { ProviderStore } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
+import type { MeUpdate } from "../shared/update.ts";
 import { UPLOAD_MAX_BYTES } from "../upload.ts";
 import { versionInfo } from "../version.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
@@ -39,9 +40,11 @@ export type AboutRouteDeps = {
   cache: () => DeviceCacheInfo;
   /** (Stage 8.1b, D414) /api/me's `webBuild`: whether this server's web build is its sources' (src/web-build.ts), why not. */
   webBuild: () => { ok: boolean; error?: string };
+  /** (Stage 10.9o, D548) /api/me's `update`: a newer release is out (src/update.ts badge; the settings button's dot), else absent. */
+  update?: () => MeUpdate | undefined;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, update }: AboutRouteDeps): void {
   let preparing = false; // (Stage 9.7a) one restart's check at a time
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
@@ -61,6 +64,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     const sum = await directory.summary();
     const configured = stub || sum.configured > 0;
     const st = await refState(ref);
+    const upd = update?.();
     return json(200, maskDeep({
       ok: true, auth, supervised, service, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, vision, uploadMax: UPLOAD_MAX_BYTES,
       provider: {
@@ -70,6 +74,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
       providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
       cache: cache(),
       webBuild: webBuild(),
+      ...(upd ? { update: upd } : {}),
     }));
   });
   // Restart (Stage 2.5g): only when supervised (serve's default since Stage 10.9l, D547; else, --no-supervise: 409

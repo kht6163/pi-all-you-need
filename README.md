@@ -180,6 +180,8 @@ piayn runs an agent that can read, change and run things on your machine, so che
   in the loop; they do not stop an agent that follows bad instructions (a web page, a file, an MCP server's answer).
   Known keys are masked in what it reads, which hides their exact values and nothing more. To keep the agent away
   from your own files, run piayn as a separate user.
+- The server asks GitHub once a day whether a newer piayn release is out (no credentials; switch it off in Settings >
+  General > About, or `PIAYN_UPDATE_SOURCE=off`): see [Network](GUIDE.md#network).
 
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
 > can run that agent, and so run commands on your machine as the server's user. It can also browse every folder that
