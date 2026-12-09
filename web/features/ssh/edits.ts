@@ -161,7 +161,7 @@ export async function saveEdit(h: Host): Promise<void> {
   if (keychainHost(h) && h.keychainTrustedAt && d.kcTrust === false) r.body.keychainTrust = false;
   if (osChangedText(h) && d.acceptOs) r.body.acceptOs = true;
   if (!Object.keys(r.body).length) { S.edit = null; bump(); return; }
-  const ok = await call(path(h.id), r.body, () => t("ssh.saved", { name: r.body.name || h.name }), { host: h });
+  const ok = await call(path(h.id), r.body, (a) => (Array.isArray(a?.mcpChanged) && a.mcpChanged.length ? t("mcp.rt.hostSaved", { name: r.body.name || h.name, count: a.mcpChanged.length }) : t("ssh.saved", { name: r.body.name || h.name })), { host: h }); // (Stage 10.8f: a runtime that took MCP approvals, D531)
   if (!ok) { if (fieldOf(fail.code) && S.edit === d) { d.err = { error: fail.code, params: fail.params, field: fieldOf(fail.code) }; bump(); } return; }
   S.edit = null;
   await fetchList();

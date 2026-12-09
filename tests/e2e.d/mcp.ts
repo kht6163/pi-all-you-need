@@ -427,4 +427,50 @@ export default [
       }
     },
   },
+  {
+    // (Stage 10.8f, D531) Settings > MCP's runtime path fields: a path that an approved npm server would run asks first
+    // (#confirm names it), then the card says approve again; cleared from the test process the card is approved again by
+    // `event: mcp` alone; set from there and cleared in the tab: nothing approved to lose, so no question
+    name: "mcp: a runtime path chosen in the tab — #confirm names the approved server, the card says approve again; cleared elsewhere, approved again (event: mcp); cleared in the tab with no question",
+    timeout: 45000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const base = ctx.fragSrv.base;
+      let passed = false;
+      try {
+        const id = await create(ctx, { name: "e2e-rt", scope: "global", transport: "stdio", stdio: { line: "npx -y @piayn-test/fake-mcp@0.0.1" } });
+        await approveForTest(base, id);
+        await openTab(ctx, id);
+        const card = cardOf(id);
+        const state = (s: string) => `${card}.querySelector(".smc-ap").dataset.state === ${JSON.stringify(s)}`;
+        await page.until(state("approved"), "approved");
+        await page.eval(`${q('[data-ui-key="rt:paths"]')}.click()`);
+        await page.until(`!!document.getElementById("smc-rt-paths")`, "the runtime paths");
+        await page.eval(setValueAt(q('[data-ui-key="rt:node"]'), MCP_TEST_BUN));
+        await page.eval(`${q('[data-ui-key="rt:save:node"]')}.click()`);
+        await page.until(`!document.getElementById("confirm").hidden`, "the runtime path's dialog");
+        const body = await page.eval<string[]>(`[...document.getElementById("cf-body").children].map((n) => n.textContent)`);
+        expect(body).toEqual([await tr(page, "mcp.rt.lose", { count: 1, names: "e2e-rt" }), MCP_TEST_BUN]);
+        await page.eval(`document.getElementById("cf-ok").click()`);
+        const lost = await tr(page, "mcp.rt.savedLost", { name: "node", count: 1 });
+        await page.until(`${state("needed")} && document.getElementById("smc-msg").textContent === ${JSON.stringify(lost)} && !!${q('[data-ui-key="rt:clear:node"]')}`, "saved: approve again");
+        expect((await client(base).get("/api/mcp")).j.runtimeSet).toEqual({ node: { path: MCP_TEST_BUN, servers: 0 } });
+        expect((await client(base).post("/api/mcp/runtimes", { node: null })).status).toBe(200);
+        await page.until(`${state("approved")} && !${q('[data-ui-key="rt:clear:node"]')}`, "cleared elsewhere: approved again");
+        expect((await client(base).post("/api/mcp/runtimes", { node: MCP_TEST_BUN })).status).toBe(200);
+        await page.until(`${state("needed")} && !!${q('[data-ui-key="rt:clear:node"]')}`, "set elsewhere: approve again");
+        await page.eval(`${q('[data-ui-key="rt:clear:node"]')}.click()`);
+        const cleared = await tr(page, "mcp.rt.cleared", { name: "node" });
+        await page.until(`${state("approved")} && document.getElementById("smc-msg").textContent === ${JSON.stringify(cleared)}`, "cleared in the tab");
+        expect(await page.eval(`document.getElementById("confirm").hidden`)).toBe(true);
+        await closeTab(ctx);
+        expect(page.errors).toEqual([]);
+        passed = true;
+      } finally {
+        await client(base).post("/api/mcp/runtimes", { node: null }).catch(() => undefined);
+        await cleanup(ctx, passed);
+      }
+    },
+  },
 ] satisfies E2EStep[];

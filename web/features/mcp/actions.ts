@@ -8,7 +8,7 @@ import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { bumpSeq, fetchList, get, hostName, isHost, load, projectOf, projects, redraw, scopeNow, set, setMsg, shown } from "./store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { mcpDraftBody, mcpDraftOf, mcpLaunchLine, mcpPastedSecrets, MCP_LIMIT_RANGES, mcpAckBody, mcpApprovalBody, mcpLimitError, mcpToolList, mcpToolPlain, mcpView } from "../../lib/mcp.ts";
+import { mcpDraftBody, mcpDraftOf, mcpLaunchLine, mcpPastedSecrets, MCP_LIMIT_RANGES, MCP_RUNTIME_PATH_MAX, mcpAckBody, mcpApprovalBody, mcpLimitError, mcpRuntimeLost, mcpRuntimePathError, mcpToolList, mcpToolPlain, mcpView, mcpVisible } from "../../lib/mcp.ts";
 
 const confirm = (o: Record<string, unknown>): Promise<boolean> => page.confirmDanger(o);
 const enc = encodeURIComponent;
@@ -146,6 +146,36 @@ export async function run(s: any, verb: "start" | "stop" | "restart"): Promise<v
 export async function rescan(): Promise<void> {
   const r = await change("/api/mcp/runtimes", "POST", { rescan: true }, null);
   if (r) setMsg(() => (Array.isArray(r.changed) && r.changed.length ? t("mcp.rt.changed", { count: r.changed.length }) : t("mcp.rt.same")), r.changed && r.changed.length ? "warn" : "ok");
+}
+/** (Stage 10.8f) Why a runtime path is refused, under its field. */
+const runtimePathText = (e: "absolute" | "long") => () => (e === "long" ? t("mcp.rt.tooLong", { max: MCP_RUNTIME_PATH_MAX }) : t("mcp.rt.notAbsolute"));
+/**
+ * (Stage 10.8f; D531: a runtime path set in Settings is in the approval of the servers that run it) Set a runtime's path
+ * (`value`, trimmed by the caller) or clear it (null: found on the PATH again). The path is checked first as the route
+ * checks it (nothing sent when refused); then the route says what the save would do (dry: true) and, when approved
+ * servers would need approving again, #confirm names them before the save (cancel: nothing saved); none: no question.
+ * The answer's `changed` is the line. Returns {saved}, or {field}: the text for under the field (a refused path).
+ */
+export async function setRuntime(name: "node" | "uv" | "docker", value: string | null): Promise<{ saved: boolean; field?: () => string }> {
+  if (get().busy) return { saved: false };
+  if (value !== null) { const e = mcpRuntimePathError(value); if (e) return { saved: false, field: runtimePathText(e) }; }
+  const refused = () => (failCode === "bad_mcp" && failParams && failParams.field === name ? (setMsg(null), { saved: false, field: runtimePathText("absolute") }) : { saved: false });
+  const dry = await change("/api/mcp/runtimes", "POST", { [name]: value, dry: true }, null, { noReload: true, inline: true });
+  if (!dry) return refused();
+  const lost = mcpRuntimeLost(dry);
+  if (lost.length) {
+    const yes = await confirm({
+      title: () => t(value === null ? "mcp.rt.clearTitle" : "mcp.rt.setTitle", { name }),
+      body: () => [["cf-warn", t("mcp.rt.lose", { count: lost.length, names: lost.join(", ") })], ["cf-note", value === null ? t("mcp.rt.toPath", { name }) : mcpVisible(value)]],
+      ok: () => t(value === null ? "mcp.rt.clear" : "mcp.save"), cancel: () => t("mcp.cancel"),
+    });
+    if (!yes) return { saved: false };
+  }
+  const r = await change("/api/mcp/runtimes", "POST", { [name]: value }, null, { inline: true });
+  if (!r) return refused();
+  const n = Array.isArray(r.changed) ? r.changed.length : 0;
+  setMsg(() => (n ? t("mcp.rt.savedLost", { name, count: n }) : t(value === null ? "mcp.rt.cleared" : "mcp.rt.saved", { name })), n ? "warn" : "ok");
+  return { saved: true };
 }
 /**
  * A tool's "use" / "allowed in plan" switch: only the list it changes goes, the stored list with the tool's original

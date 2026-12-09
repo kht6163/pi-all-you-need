@@ -7,12 +7,12 @@
 // card and the list. Every string a server sends is set as text; a secret's field is a password input emptied after a
 // save; no secret or command goes to the URL or storage (localStorage keeps only the chosen view). Colours come from
 // data-* attributes and web/features/mcp/mcp.css.
-import { useEffect, useLayoutEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { openExtension } from "../extensions/shared.ts";
 import { useT } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
-import { Icon, MsgLine } from "../../ui/controls.tsx";
+import { Icon, MsgLine, UiInput } from "../../ui/controls.tsx";
 import * as A from "./actions.ts";
 import { AddCard } from "./AddCard.tsx";
 import { Card, GlobalRow, ReadRow } from "./Card.tsx";
@@ -38,8 +38,50 @@ function scopeOptions(st: McpState, t: (k: string, p?: Record<string, unknown>) 
   return options;
 }
 
+const SETTABLE = ["node", "uv", "docker"] as const;
+type Settable = (typeof SETTABLE)[number];
+/**
+ * (Stage 10.8f; D531) The runtime paths a person sets (node, uv, docker: what POST /api/mcp/runtimes takes): a row each —
+ * the path set (empty: found on the PATH), [Save] (A.setRuntime: checked, the dry run, #confirm when approvals go), [Use
+ * the PATH] while one is set. What is typed is this component's (not the store's: a list loaded meanwhile keeps it).
+ */
+function RuntimePaths({ st }: { st: McpState }) {
+  const t = useT();
+  const [typed, setTyped] = useState<Partial<Record<Settable, string>>>({});
+  const [errs, setErrs] = useState<Partial<Record<Settable, () => string>>>({});
+  const setOf = (name: Settable): string => { const x = (st.data.runtimeSet || []).find((r: any) => r.name === name); return x ? x.path : ""; };
+  const forget = (name: Settable) => { setTyped((o) => { const n = { ...o }; delete n[name]; return n; }); setErrs((o) => { const n = { ...o }; delete n[name]; return n; }); };
+  const save = async (name: Settable, value: string | null) => {
+    const r = await A.setRuntime(name, value);
+    if (r.saved) forget(name);
+    else if (r.field) setErrs((o) => ({ ...o, [name]: r.field }));
+  };
+  return (
+    <div id="smc-rt-paths" className="smc-rt-paths">
+      {SETTABLE.map((name) => {
+        const now = setOf(name), v = typed[name] ?? now, err = errs[name];
+        const env = st.data.runtimes[name] && st.data.runtimes[name].source === "env";
+        const go = () => { if (v.trim() && v.trim() !== now) void save(name, v.trim()); };
+        return (
+          <div key={name} className="smc-rt-row" data-rt={name}>
+            <span className="smc-rt-name" aria-hidden="true">{name}</span>
+            <UiInput uiKey={`rt:${name}`} cls="smc-rt-input" mono value={v} placeholder={t("mcp.rt.pathPh")} label={t("mcp.rt.pathLabel", { name })} invalid={!!err} disabled={st.busy}
+              onInput={(x) => { setTyped((o) => ({ ...o, [name]: x })); if (err) setErrs((o) => { const n = { ...o }; delete n[name]; return n; }); }}
+              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); go(); } }} />
+            <Btn k={`rt:save:${name}`} text={t("mcp.save")} cls="btn-outline" run={go} disabled={!v.trim() || v.trim() === now} busy={st.busy} />
+            {now ? <Btn k={`rt:clear:${name}`} text={t("mcp.rt.clear")} cls="btn-ghost" run={() => save(name, null)} busy={st.busy} /> : null}
+            {err ? <p id={`smc-rt-err-${name}`} className="field-hint smc-rt-err" role="alert">{err()}</p> : null}
+            {env ? <p className="field-hint smc-rt-env">{t("mcp.rt.envWins", { env: `PIAYN_MCP_${name.toUpperCase()}` })}</p> : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 function Runtimes({ st }: { st: McpState }) {
   const t = useT();
+  const [paths, setPaths] = useState(false);
   const rt = st.data && st.data.runtimes;
   return (
     <div id="smc-runtimes" className="smc-runtimes">
@@ -51,10 +93,12 @@ function Runtimes({ st }: { st: McpState }) {
             return <span key={name} className="chip smc-rt" data-found={String(!!r)} title={r ? r.path : undefined}>{r ? (r.version ? `${name} ${r.version}` : t("mcp.rt.found", { name })) : t("mcp.rt.missing", { name })}</span>;
           })}
           <Btn k="rescan" text={t("mcp.rt.rescan")} cls="btn-ghost" run={A.rescan} busy={st.busy} />
+          <button type="button" className="btn btn-sm btn-ghost" data-ui-key="rt:paths" aria-expanded={paths ? "true" : "false"} aria-controls={paths ? "smc-rt-paths" : undefined} onClick={() => setPaths((x) => !x)}><span>{t("mcp.rt.choose")}</span></button>
           {/* (Stage 10.7a, D531) a path chosen in Settings is in the approvals of the servers that run it */}
           {(st.data.runtimeSet || []).filter((x: any) => x.servers > 0).map((x: any) => (
             <p key={x.name} className="field-hint smc-rt-bound" data-rt={x.name}>{t("mcp.rt.setBound", { name: x.name, path: mcpVisible(x.path), count: x.servers })}</p>
           ))}
+          {paths ? <RuntimePaths st={st} /> : null}
         </>
       ) : null}
     </div>

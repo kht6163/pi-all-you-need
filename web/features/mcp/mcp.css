@@ -57,6 +57,18 @@
 .smc-runtimes:empty{ display:none; }
 .smc-rt-bound{ flex-basis:100%; margin:0; }
 .smc-rt[data-found=false]{ opacity:.6; }
+/* (Stage 10.8f) the paths a person sets: a row each — the name, the path (mono), [Save], [Use the PATH]; a refusal or a
+   note under the field */
+.smc-rt-paths{ flex-basis:100%; display:flex; flex-direction:column; gap:var(--s-2); }
+.smc-rt-row{ display:grid; grid-template-columns:4.5em minmax(0, 1fr) auto auto; align-items:center; gap:var(--s-1) var(--s-2); }
+.smc-rt-name{ font-family:var(--font-mono); color:var(--fg); }
+.smc-rt-row > .field-hint{ grid-column:2 / -1; margin:0; }
+.smc-rt-err{ color:var(--danger); }
+@media (max-width: 560px){
+  .smc-rt-row{ grid-template-columns:minmax(0, 1fr) auto auto; }
+  .smc-rt-name{ grid-column:1 / -1; }
+  .smc-rt-row > .field-hint{ grid-column:1 / -1; }
+}
 
 /* the list and the cards */
 .smc-list{ display:flex; flex-direction:column; gap:var(--s-4); min-width:0; }
@@ -181,6 +193,7 @@
 }
 @media (hover: none), (pointer: coarse){
   .smc-card .btn-sm, .smc-add .btn-sm, .smc-actions .btn-sm, #smc-runtimes .btn-sm{ height:44px; }
+  .smc-rt-row .ui-input{ min-height:44px; }
   #smc-off .link-btn{ min-height:44px; display:inline-flex; align-items:center; }
   .smc-listbox [role=option]{ min-height:44px; }
   .smc-more{ width:44px; height:44px; }

@@ -373,3 +373,40 @@ describe("(Stage 10.7g, SR8 F1, S2) the upgrade's mark of an SSH host's servers"
     expect((await again.view(fs))[0]).toBe("changed");
   });
 });
+
+// (Stage 10.8f) Settings > MCP's runtime fields ask before a save that takes an approval: they read POST /api/mcp/runtimes
+// {…, dry: true} — what that save would do (the servers it would leave needing approval, by id and name), nothing written —
+// and check a path before sending it with web/lib/mcp.ts mcpRuntimePathError, the route's own rule (they must agree).
+describe("Settings > MCP's runtime fields (Stage 10.8f)", () => {
+  test("a dry run names the approved servers a save would leave needing approval and writes nothing; set, change and clear alike (a clear back to the approved state: none)", async () => {
+    const r = rig("dry");
+    const nx = await r.create(npm("nx")), dk = await r.create(docker("dk")), cm = await r.create(command("cm"));
+    for (const id of [nx, dk, cm]) await r.approve(id);
+    const rev = r.store.rev();
+    const dry = await r.runtimes({ node: exe("rt-d", "node"), dry: true });
+    expect([dry.status, dry.j.dry, dry.j.changed, dry.j.names]).toEqual([200, true, [nx], ["nx"]]);
+    expect([r.store.rev(), r.store.doc().runtimes, await r.view(nx)]).toEqual([rev, {}, ["approved", "ok"]]);
+    expect(r.logs.some((l) => l.includes("need a new approval"))).toBe(false);
+    expect((await r.runtimes({ docker: exe("rt-d", "docker"), uv: exe("rt-d", "uv"), dry: true })).j.names).toEqual(["dk"]);
+    // the save does what the dry run said
+    expect((await r.runtimes({ node: exe("rt-d", "node") })).j.changed).toEqual([nx]);
+    // nx needs approval now: clearing takes nothing (it holds again); approved under the path, clearing takes it
+    expect((await r.runtimes({ node: null, dry: true })).j).toMatchObject({ changed: [], names: [] });
+    await r.approve(nx);
+    expect((await r.runtimes({ node: null, dry: true })).j).toMatchObject({ changed: [nx], names: ["nx"] });
+    expect((await r.runtimes({ node: exe("rt-d2", "node"), dry: true })).j.names).toEqual(["nx"]);
+    expect(r.store.doc().runtimes).toEqual({ node: exe("rt-d", "node") });
+    expect((await r.runtimes({ node: null, dry: "yes" })).status).toBe(400);
+  });
+
+  test("the web's path check (mcpRuntimePathError) refuses exactly what the route refuses", async () => {
+    const { mcpRuntimePathError } = await import("../web/lib/mcp.ts");
+    const r = rig("check");
+    const cases = ["/usr/bin/node", "/", "node", "./node", "~/bin/node", "", " /usr/bin/node", "C:\\node.exe", "/a\0b", `/${"a".repeat(4095)}`, `/${"a".repeat(4096)}`, "/한글/node"];
+    for (const v of cases) {
+      const res = await r.runtimes({ node: v, dry: true });
+      expect([v.slice(0, 20), v.length, res.status === 200]).toEqual([v.slice(0, 20), v.length, mcpRuntimePathError(v) === null]);
+    }
+    expect(r.store.doc().runtimes).toEqual({});
+  });
+});

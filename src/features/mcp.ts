@@ -34,14 +34,15 @@
  *        drops that image pin, /trust keeps it (a new approval pins the CLI again).
  * - POST /api/mcp/import {text, scope, projectId?, apply, pick?, values?} (values[<text's name>]: {env?, headers?, bearer?,
  *        version?, name?} — name: created under it, Stage 3.7r), /api/mcp/ack {at}, /api/mcp/runtimes {node|uv|docker:
- *        path|null, rescan?} -> {ok, runtimes, changed: ids, rev} (Stage 10.7a, D531: a path set, changed or cleared takes
+ *        path|null, rescan?, dry?} -> {ok, runtimes, changed: ids, rev} (Stage 10.8f: dry -> {ok, dry, changed, names, rev}: the
+ *        approved servers that save would leave needing approval, nothing written) (Stage 10.7a, D531: a path set, changed or cleared takes
  *        the approval of every approved server that runs it — named in `changed` and the log).
  * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
 import { errLine, maskDeep } from "../mask.ts";
 import {
-  applySecrets, approvalNeeded, approvalRuntimes, approvalSpec, buildServer, effectiveServers, isApproved, launchHash, McpRefused,
+  applySecrets, approvalNeeded, approvalRuntimes, approvalSpec, buildServer, canonicalJson, effectiveServers, isApproved, launchHash, McpRefused,
   refuse, resolvedFor, resolveRuntime, runtimeFound, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
 } from "../mcp/config.ts";
 import { dockerProgram } from "../mcp/docker-paths.ts";
@@ -741,6 +742,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           next[k] = b[k];
         }
         if (b.rescan !== undefined && typeof b.rescan !== "boolean") throw refuse("bad_mcp", "rescan: true", { field: "rescan" });
+        if (b.dry !== undefined && typeof b.dry !== "boolean") throw refuse("bad_mcp", "dry: true", { field: "dry" });
         const projectPaths = [...projectMap().values()];
         // (a server of an SSH host keeps the host's realpaths: this computer's runtimes are not its, wave 7.6)
         // ((Stage 10.5v, D522) a command server's only: an npm, PyPI or docker server finds its runtimes at every start, so
@@ -748,6 +750,14 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         const resolved = Object.fromEntries(doc.servers.filter((s) => s.stdio?.launch.kind === "command" && !s.remote).map((s) => [s.id, resolvedFor(s.stdio!.launch, { env, runtimes: next, projectPaths })]));
         // (Stage 10.7a, D531) a runtime path set, changed or cleared: the approved servers that run it need a new approval
         const before = store.approvalCtx(), servers = store.list();
+        // (Stage 10.8f) dry: what this save would do — the servers it would leave needing approval, by id and name (Settings >
+        // MCP's runtime fields ask with them first) — nothing written. The same sums as the save's, on the same state.
+        if (b.dry === true) {
+          const after: ApprovalCtx = { ...before, runtimes: { ...next } };
+          const held = (s: McpServer, c: ApprovalCtx): boolean => approvalNeeded(s) && isApproved(s, c);
+          const lost = servers.filter((s) => held(s, before) && ((resolved[s.id] && canonicalJson(resolved[s.id]) !== canonicalJson(s.stdio!.resolved)) || !held(s, after)));
+          return ok(200, { ok: true, dry: true, changed: lost.map((s) => s.id), names: lost.map((s) => s.name), rev: store.rev() });
+        }
         const moved = store.setRuntimes(next, resolved);
         const changed = [...new Set([...moved, ...unapproved(servers, before)])];
         if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.map((i) => `${i} ${store.get(i)?.name ?? ""}`.trim()).join(", ")})`);

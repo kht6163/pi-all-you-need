@@ -653,3 +653,22 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
     expect([/any time/i.test(W.I18N.t("ssh.kc.hint", { min: 10 })), /after.*end/i.test(W.I18N.t("ssh.kc.scope"))]).toEqual([false, true]);
   });
 });
+
+// (Stage 10.8f) An edit of a host's runtime whose answer names the MCP servers that lost their approval (mcpChanged,
+// Stage 10.7a, D531): the line says how many need approving again, not only "saved"
+describe("Stage 10.8f: a host's edit that took MCP approvals", () => {
+  test("mcpChanged in the edit's answer: the line says the host's MCP servers need approving again; none: saved", async () => {
+    let changed: string[] = ["mabcdefghij", "mbcdefghijk"];
+    answer = (p) => (p === "/api/ssh" ? list([host({ state: "ready" })]) : p === `/api/ssh/hosts/${HID}` ? { ...host({ state: "ready", runtime: "/opt/bun" }), ...(changed.length ? { mcpChanged: changed } : {}) } : { ok: true });
+    await pane();
+    for (const [rt, want] of [["/opt/bun", W.I18N.t("mcp.rt.hostSaved", { name: "devbox", count: 2 })], ["", W.I18N.t("ssh.saved", { name: "devbox" })]] as const) {
+      fireEvent.click(q(`[data-ui-key="edit:${HID}"]`)!);
+      await waitFor(() => expect(M.S.edit).not.toBe(null));
+      M.S.edit!.runtime = rt;
+      await act(() => M.saveEdit(M.S.data!.hosts[0] as any));
+      expect(M.S.msg!.fn()).toBe(want);
+      changed = [];
+      M.S.data!.hosts[0]!.runtime = "/opt/bun";
+    }
+  });
+});

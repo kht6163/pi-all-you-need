@@ -116,6 +116,19 @@ function serverOf(s: any) {
   };
 }
 const runtimeOf = (r: any) => (isObj(r) && typeof r.path === "string" ? { path: r.path, version: strOrNull(r.version), source: oneOf(r.source, ["env", "doc", "path"], "path") } : null);
+/** (Stage 10.8f) The longest runtime path the route takes (= src/mcp/types.ts MCP_LIMITS.commandChars). */
+export const MCP_RUNTIME_PATH_MAX = 4096;
+/**
+ * (Stage 10.8f) A runtime path for Settings > MCP's fields, checked as POST /api/mcp/runtimes checks it (an absolute path:
+ * starts with "/", at most MCP_RUNTIME_PATH_MAX characters, no NUL): null, or why not ("absolute" | "long"). The
+ * server's answer is final; tests/mcp-runtime-approve.test.ts holds the two equal. The caller trims first.
+ */
+export function mcpRuntimePathError(v: string): null | "absolute" | "long" {
+  if (!v.startsWith("/") || v.includes("\0")) return "absolute";
+  return v.length > MCP_RUNTIME_PATH_MAX ? "long" : null;
+}
+/** (Stage 10.8f) A dry run's answer (POST /api/mcp/runtimes {…, dry: true}): the names of the servers that would need approving again. */
+export const mcpRuntimeLost = (b: any): string[] => (isObj(b) && Array.isArray(b.names) ? b.names.filter((x: unknown) => typeof x === "string").map((x: string) => mcpClip(mcpVisible(x), 60)) : []);
 /** GET /api/mcp's answer as the tab keeps it (McpListResponse, whitelisted). */
 export function mcpView(body: any) {
   const b = isObj(body) ? body : {};
@@ -730,5 +743,6 @@ export function install(r: any): void {
     mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,
     mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, MCP_ERROR_CODES,
     mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact, mcpLaunchLine, mcpWhere,
+    MCP_RUNTIME_PATH_MAX, mcpRuntimePathError, mcpRuntimeLost,
   });
 }
