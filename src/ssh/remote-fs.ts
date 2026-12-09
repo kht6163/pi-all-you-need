@@ -107,7 +107,8 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     /** lstat (or stat with follow) of an absolute path, inside the root or not (worktrees look at the root's .git): its kind only. */
     kind: async (o) => {
       const p = String(o?.path ?? "");
-      if (!P.isAbsolute(p) || p.includes("\0")) return "missing";
+      // (Stage 10.8l, SR9 O4) rootState's rule: on Windows a UNC or device path (\\srv\share, \\?\) is never looked at
+      if (!P.isAbsolute(p) || p.includes("\0") || (flavor.name === "win32" && /^[\\/]{2}/.test(p))) return "missing";
       try {
         const st = o?.follow ? statSync(p) : (await lstat(p));
         return st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : st.isFile() ? "file" : "other";

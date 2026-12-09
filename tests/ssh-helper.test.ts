@@ -675,6 +675,8 @@ describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => 
     expect([check("listDir", { ok: true, value: [{ name: "x", path: "/r/x", kind: "file", size: 1, mtimeMs: 1 }] }), check("listDir", { ok: true, value: [{ name: { __b64: "" }, path: "/r/x", kind: "file", size: 1, mtimeMs: 1 }] })]).toEqual([true, false]);
     expect([check("x", { ok: false, error: { code: "not_found", message: "m" } }), check("x", { ok: false, error: { code: "BAD", message: "m" } }), check("x", { ok: false, error: { code: "a", message: "m", extra: {} } })]).toEqual([true, false, false]);
     expect([check("writeFile", { ok: true }), check("writeFile", { ok: true, value: "x" }), check("unknownMethod", { ok: true, value: 1 }), check("readTextFile", "x")]).toEqual([true, false, false, false]);
+    // (Stage 10.8l, SR9 S3) rootState answers one of its three words, never a path or an object
+    expect(["ok", "project_missing", "project_replaced", "/etc", "/r", {}, null, 1].map((v) => check("rootState", { ok: true, value: v }))).toEqual([true, true, true, false, false, false, false, false]);
   });
 });
 

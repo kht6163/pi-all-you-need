@@ -43,6 +43,17 @@ const SECRET = "ssh.window.6-2g.Kq4Zp8Vx2W";
 const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
 const row = async () => (await c.get("/api/projects")).j.projects.find((p: any) => p.id === pid);
 const hostState = async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId)?.state;
+/** (Stage 10.8l) The fs-mode channels opened since `t` (any helper's: a project's or the host's own). */
+const fsChans = (t: number) => f.calls().filter((x) => x.mode === "channel" && x.command?.endsWith(" fs'") && x.t >= t);
+/** Whether a channel's fake ssh client is still running (its helper there with it). */
+const alive = (p: number) => { try { process.kill(p, 0); return true; } catch { return false; } };
+/** The fs channels opened since `t` that still run, once there are `n` of them (a refused helper's channel ends soon). */
+const liveFs = async (t: number, n: number) => {
+  let live: number[] = [];
+  await poll(`${n} live fs channel(s)`, () => (live = fsChans(t).map((x) => x.pid).filter(alive)).length === n, { ms: 5000 }).catch(() => undefined);
+  expect(live.length).toBe(n);
+  return live;
+};
 
 beforeAll(async () => {
   f = fakeSsh(tmp, { config: `Host devbox\n  HostName 192.0.2.90\n  IdentityFile ${join(tmp, "no-such-key")}\n  UserKnownHostsFile ${join(tmp, "no-such-kh")}\n` });
@@ -358,19 +369,22 @@ describe("a remote project", () => {
       return { status: 202, done: await poll("the ! command", async () => ((await c.get(`/api/sessions/${sc}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.at === at && x.status !== "running"), { ms: 15_000 }) };
     };
     rmSync(pc, { recursive: true });
+    const tRm = Date.now();
     const gone = await bang("echo never");
     expect([gone.status, (gone as any).done?.status]).toEqual([202, "failed"]);
     expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
     // still gone: the row stays unavailable (a look on the host answers project_missing again). (Stage 10.8a) The looks
     // start no helper of the project: its host's own one answers them (at most one started, by the first look); before,
     // every look started a new one there, which refused at once (0.5-1.7 s a look under load, Stage 10.7 SW2)
-    const fsOpens = () => f.calls().filter((x) => x.command?.endsWith(" fs'")).length;
-    const opens0 = fsOpens();
+    // (Stage 10.8l, SR9 S3) the host's own helper and a project's have the same command: told apart by their channels'
+    // lives — a project helper started where the folder is gone refuses its root and ends, the host's own stays
+    const t0 = Date.now();
     for (let k = 0; k < 2; k++) {
       await Bun.sleep(320); // (past MISSING_FRESHEN_MS: the list's freshen looks again)
       expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
     }
-    expect(fsOpens() - opens0).toBeLessThanOrEqual(1);
+    expect(fsChans(t0).length).toBeLessThanOrEqual(1);
+    const hostPids = await liveFs(tRm, 1);
     expect((await c.post(`/api/sessions/${sc}/shell`, { command: "echo never" })).j).toMatchObject({ code: "project_unavailable", params: { reason: "project_missing" } });
     mkdirSync(pc);
     expect(await hostState()).toBe("ready");
@@ -378,6 +392,8 @@ describe("a remote project", () => {
     const back = await bang("echo back-$((6*7))");
     expect([back.status, (back as any).done?.status, (back as any).done?.output]).toEqual([202, "done", "back-42\n"]);
     expect(await rowc()).toMatchObject({ available: true });
+    // (SR9 S3) no project of the host marked: its own helper stopped (its channel closed; the master may idle out)
+    await poll("the host's own helper stopped", () => hostPids.every((x) => !alive(x)), { ms: 5000 });
     // gone again, then back: the list itself (its first read) shows the row available
     rmSync(pc, { recursive: true });
     expect((await bang("echo never") as any).done?.status).toBe("failed");
@@ -395,6 +411,54 @@ describe("a remote project", () => {
     await Bun.sleep(350);
     expect(await rowc()).toMatchObject({ available: false, reason: "project_replaced" });
     expect((await c.post(`/api/sessions/${sc}/shell`, { command: "echo never" })).j).toMatchObject({ code: "project_unavailable", params: { reason: "project_replaced" } });
+  }, 60_000);
+
+  test("(Stage 10.8l) two marked projects: one helper of the host answers both looks; back through a session's own tools: it stops", async () => {
+    // (SR9 S1, S3) a mark cleared by a project call that worked (note), not by a look, stops the host's own helper too.
+    // No project of the host marked first (the test above left projc a link: project_replaced)
+    rmSync(join(rhome, "projc")); mkdirSync(join(rhome, "projc"));
+    await poll("no row marked", async () => (await c.get("/api/projects")).j.projects.every((p: any) => !/^project_/.test(p.reason ?? "")), { ms: 10_000 });
+    const pd = join(rhome, "projd"), pe = join(rhome, "proje");
+    mkdirSync(pd); mkdirSync(pe);
+    const pdid = (await c.post("/api/projects", { host: hostId, path: "~/projd" })).j.id;
+    const peid = (await c.post("/api/projects", { host: hostId, path: "~/proje" })).j.id;
+    const sd = String((await c.post("/api/sessions", { projectId: pdid })).j.id);
+    const sd2 = String((await c.post("/api/sessions", { projectId: pdid })).j.id);
+    const se = String((await c.post("/api/sessions", { projectId: peid })).j.id);
+    const rows = async () => { const l = (await c.get("/api/projects")).j.projects; return [pdid, peid].map((id) => l.find((p: any) => p.id === id)?.reason ?? "ok"); };
+    const failed = async (s: string) => {
+      const r = await c.post(`/api/sessions/${s}/shell`, { command: "echo never" });
+      expect(r.status).toBe(202);
+      return poll("the ! command", async () => ((await c.get(`/api/sessions/${s}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.at === r.j.run.at && x.status !== "running")?.status, { ms: 15_000 });
+    };
+    // a run of projd: its bash waits (the folders are removed meanwhile), makes its folder again, then it writes there
+    // (one tool at a time)
+    const g = gate(tmp, "projd-back"), started = join(tmp, "projd-bash-started");
+    const calls = [["bash", { command: `touch '${started}' && ${g.cmd} && mkdir '${pd}'` }], ["write", { path: "w.txt", content: "back\n" }]];
+    expect((await c.post(`/api/sessions/${sd}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).status).toBe(202);
+    await poll("the run's bash", () => existsSync(started), { ms: 15_000 });
+    rmSync(pd, { recursive: true }); rmSync(pe, { recursive: true });
+    const tRm = Date.now();
+    expect([await failed(sd2), await failed(se)]).toEqual(["failed", "failed"]);
+    expect(await rows()).toEqual(["project_missing", "project_missing"]);
+    const t0 = Date.now();
+    for (let k = 0; k < 2; k++) {
+      await Bun.sleep(320); // (past MISSING_FRESHEN_MS: the list's freshen looks at both again)
+      expect(await rows()).toEqual(["project_missing", "project_missing"]);
+    }
+    // four looks: at most one helper started for them, and one runs (the host's own: the projects' refused and ended)
+    expect(fsChans(t0).length).toBeLessThanOrEqual(1);
+    const hostPids = await liveFs(tRm, 1);
+    // proje back by a look: projd is still marked, the helper stays
+    mkdirSync(pe);
+    await Bun.sleep(320);
+    expect(await rows()).toEqual(["project_missing", "ok"]);
+    expect(hostPids.every(alive)).toBe(true);
+    // projd back by the run's own tools (no request looks): its write clears the mark, and the helper stops
+    g.open();
+    await poll("the run's write", () => existsSync(join(pd, "w.txt")), { ms: 15_000 });
+    await poll("the host's own helper stopped", () => hostPids.every((x) => !alive(x)), { ms: 5000 });
+    expect(await rows()).toEqual(["ok", "ok"]);
   }, 60_000);
 
   test("the switch off: the row is unavailable ssh_off, the picker on the host 409 ssh_off", async () => {

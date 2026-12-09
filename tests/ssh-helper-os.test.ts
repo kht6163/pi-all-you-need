@@ -19,7 +19,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, win32 } from "node:path";
-import { confineWith, folderOf, win32Bad, WIN32, type ConfineIo } from "../src/ssh/confine.ts";
+import { confineWith, folderOf, POSIX, win32Bad, WIN32, type ConfineIo } from "../src/ssh/confine.ts";
+import { createRemoteFs, rootState } from "../src/ssh/remote-fs.ts";
 import {
   authorizeRemote, buildRemoteHelper, encodePowerShell, ensureHelper, FAMILY_PROBE, flavorOf, parseFamily, parseProbe, platformOf,
   probeCommandWindows, remoteFsPool, remoteFsSpawn, sftpInstallBatch, windowsShell, windowsShellArgv, HelperError,
@@ -141,6 +142,20 @@ describe("the win32 flavor of the helper's confinement (§6.9, §7.8)", () => {
 });
 
 // ---- OS adapters --------------------------------------------------------------------------------------------------------
+
+describe("(Stage 10.8l, SR9 O4) the helper's kind and rootState: one rule for a Windows host's UNC and device paths", () => {
+  test("kind (lstat or stat) answers missing for them without looking, as rootState does; a posix host's // is a path", async () => {
+    const d = join(tmp, "o4-dir");
+    mkdirSync(d, { recursive: true });
+    // (this machine is posix: `//<dir>` is that folder here, so only the rule can make it missing)
+    const paths = [`/${d}`, `//?/${d}`, `\\\\srv\\share\\x`, `\\\\?\\C:\\x`];
+    const win = createRemoteFs(tmp, WIN32), posix = createRemoteFs(tmp, POSIX);
+    const kinds = async (fs: typeof win, follow: boolean) => Promise.all(paths.map(async (path) => ((await fs.call("kind", [{ path, follow }], undefined)) as any).value));
+    expect([await kinds(win, false), await kinds(win, true)]).toEqual([paths.map(() => "missing"), paths.map(() => "missing")]);
+    expect(paths.map((p) => rootState(p, WIN32))).toEqual(paths.map(() => "project_missing"));
+    expect([(await kinds(posix, false))[0], rootState(`/${d}`, POSIX)]).toEqual(["dir", "project_replaced"]);
+  });
+});
 
 describe("the OS adapters (§6.9): macOS ps, Windows taskkill / Win32_Process / whoami, with fake runners", () => {
   const recorder = (answer: (file: string, args: string[]) => { status: number | null; stdout: string }) => {

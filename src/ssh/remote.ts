@@ -170,6 +170,11 @@ export type SshRemote = RemoteBackends & {
 export const MISSING_RECHECK_MS = 2000;
 /** The same, awaited before a request's checks (Stage 3.9o: freshen): a request at most this long after the last look waits for none. */
 export const MISSING_FRESHEN_MS = 300;
+/** (Stage 10.8l, SR9 S2) A look's rootState call on the host's own helper: its deadline (the pool's is 30 s). */
+export const LOOK_MS = 5000;
+
+/** (Stage 10.8l, SR9 O1) A host's own look helper as the looks hold it: rootState and its life, never the pool. */
+type HostLook = { readonly root: string; look(path: string): Promise<any>; stop(): void; dropIdle(): boolean; readonly isStopped: boolean };
 
 /**
  * (Stage 6.8d) A remote worktreeAdd's deadline (SSH_LIMITS.worktree.callMs): the helper's budget for its steps and a
@@ -214,8 +219,10 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
    * (Windows: the home its probe found), one helper, made on a look and stopped when no project of the host is marked.
    * Before, each look went through the project's pool: its helper refused to start where the folder is gone (rootState),
    * so every look started a new one on the host (a channel and a runtime: 0.5-1.7 s under load, Stage 10.7 SW2).
+   * (Stage 10.8l, SR9 O1) Held as a HostLook, never as its pool: this helper is for rootState only. On the host it is a
+   * whole fs-mode helper confined to the root / (every method, writes too), so no other call may reach it.
    */
-  const hostPools = new Map<string, { root: string; pool: HelperPool }>();
+  const hostPools = new Map<string, HostLook>();
   /** hosts whose own helper refused its root (a home that is not its real path): their looks go through the project's pool */
   const noHostLook = new Set<string>();
   let bundleP: Promise<HelperBundle> | undefined;
@@ -278,9 +285,11 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   });
 
   // ---- an idle fs helper of another project of the host gives its channel back (§5.4) ----------------------------
+  // (Stage 10.8l, SR9 O2) the host's own look helper first: background work, started again without a backoff
   t.setReclaim(async (hostId) => {
+    if (hostPools.get(hostId)?.dropIdle()) return true;
     for (const e of pools.values()) if (e.hostId === hostId && e.pool._dropIdle()) return true;
-    return !!hostPools.get(hostId)?.pool._dropIdle();
+    return false;
   });
 
   // ---- the server user's public key into the host's authorized_keys (§6.10) ---------------------------------------
@@ -328,8 +337,32 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
 
   function dropHostPool(hostId: string) {
     const e = hostPools.get(hostId);
-    if (e) { e.pool.stop(); hostPools.delete(hostId); }
+    if (e) { e.stop(); hostPools.delete(hostId); }
   }
+  /**
+   * (Stage 10.8l, SR9 O1) A host's own look helper: rootState of a path and nothing else (its pool stays in here).
+   * (SR9 S2) A look waits LOOK_MS at most once its helper is there (not the pool's 30 s): rootState is a sync
+   * realpath + stat in the helper, so a hung file system above a marked project stops that helper; its timeout kills it
+   * and the mark stays (the closed side). One helper (max 1), not two: the looks of a host's marked projects are served
+   * in turn, so k hung paths cost k x LOOK_MS (and a start each) per freshen; a second helper would halve that for a rare
+   * case at the price of a second channel held from the host's budget while two projects are marked.
+   */
+  const hostLookHelper = (hostId: string, root: string, flavor: "posix" | "win32"): HostLook => {
+    const spawn = async () => {
+      let hi: HostInfo;
+      try { hi = await ready(hostId, false); } catch (x) { throw new HelperStartError(codeOf(x), String((x as any)?.message ?? x)); }
+      const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive: false } as SshChannelRequest);
+      return fsHelperSpawn(open, helperCommand(hi.family, hi.platform.runtime, (await bundle()).sha12, "fs"), root)();
+    };
+    const pool = remoteFsPool(spawn, root, (l) => o.log(`[ssh ${nameOf(hostId)}] ${l}`), { max: 1, maxIdle: 1 }, flavor);
+    return {
+      root,
+      look: (path) => pool.call("rootState", [{ path }], undefined, { timeoutMs: LOOK_MS }),
+      stop: () => pool.stop(),
+      dropIdle: () => pool._dropIdle(),
+      get isStopped() { return pool.isStopped; },
+    };
+  };
   /** The host's own helper (hostPools) stopped once no project of it is marked. */
   const tidyHostPool = (hostId: string) => {
     if (hostPools.has(hostId) && ![...missing.keys()].some((id) => o.projects.get(id)?.host === hostId)) dropHostPool(hostId);
@@ -345,18 +378,9 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const flavor = i.family === "posix" ? "posix" : "win32";
     const root = flavor === "posix" ? "/" : i.platform.home;
     let e = hostPools.get(hostId);
-    if (e && (e.root !== root || e.pool.isStopped)) { dropHostPool(hostId); e = undefined; }
-    if (!e) {
-      const spawn = async () => {
-        let hi: HostInfo;
-        try { hi = await ready(hostId, false); } catch (x) { throw new HelperStartError(codeOf(x), String((x as any)?.message ?? x)); }
-        const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive: false } as SshChannelRequest);
-        return fsHelperSpawn(open, helperCommand(hi.family, hi.platform.runtime, (await bundle()).sha12, "fs"), root)();
-      };
-      e = { root, pool: remoteFsPool(spawn, root, (l) => o.log(`[ssh ${nameOf(hostId)}] ${l}`), { max: 1, maxIdle: 1 }, flavor) };
-      hostPools.set(hostId, e);
-    }
-    const r = await e.pool.call("rootState", [{ path: p.path }]);
+    if (e && (e.root !== root || e.isStopped)) { dropHostPool(hostId); e = undefined; }
+    if (!e) { e = hostLookHelper(hostId, root, flavor); hostPools.set(hostId, e); }
+    const r = await e.look(p.path);
     if (r?.ok) return r.value;
     const c = r?.error?.code;
     if (c === "project_missing" || c === "project_replaced") {
@@ -373,7 +397,9 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const note = (r: any) => {
       const c = r?.ok === false ? r.error?.code : undefined;
       if (c === "project_missing" || c === "project_replaced") missing.set(p.id, c);
-      else if (r?.ok === true) missing.delete(p.id);
+      // (Stage 10.8l, SR9 S1) a mark cleared by a call that worked (a session's tool, no look): the host's own helper
+      // stops too once no project of the host is marked
+      else if (r?.ok === true && missing.delete(p.id)) tidyHostPool(p.host!);
       return r;
     };
     const pre = async (): Promise<any | undefined> => {
@@ -814,7 +840,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         commands: (cwd, root, top) => f.commands(cwd, root, top),
       };
     },
-    stop: () => { keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.pool.stop(); hostPools.clear(); backends.clear(); },
+    stop: () => { keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.stop(); hostPools.clear(); backends.clear(); },
   };
   return remote;
 }
