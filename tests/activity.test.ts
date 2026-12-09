@@ -142,6 +142,43 @@ describe("activity.ts", () => {
     a.close();
   });
 
+  // (Stage 10.9j, D546) a look from one device at a run's end, shared with the person's other devices
+  test("(10.9j) seen: a look at a run's end kept beside it (the larger wins, never past the end), in the row, the snapshot and the next event; forgotten", async () => {
+    let clock = 1000;
+    const a = new SessionActivity(() => clock);
+    let listener: (() => void) | undefined;
+    const st: any = { value: graph(node(3)), subscribe: (fn: () => void) => { listener = fn; return () => {}; } };
+    a.follow(st);
+    const events: any[] = [];
+    a.onChange((e) => events.push(e));
+    expect(a.setSeen("3", 500)).toBe(false); // no run of it ended in this process: nothing to have seen
+    clock = 2000;
+    st.value = graph();
+    listener!();
+    expect(a.setSeen("3", 1500)).toBe(true);
+    expect(a.setSeen("3", 1200)).toBe(false); // an older look does not move it back
+    expect(a.setSeen("3", 9e12)).toBe(true); // past the run's end: cut to it (a later run stays new)
+    expect(a.setSeen("3", 2000)).toBe(false);
+    expect(a.setSeen("4", 2000)).toBe(false);
+    expect(a.field("3")).toEqual({ endedAt: 2000, seenAt: 2000 });
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect(events.map((e) => e.seen)).toEqual([{ "3": 2000 }]); // (one coalesced push with the run's end)
+    expect(a.snapshot().seen).toEqual({ "3": 2000 });
+    a.setLimited(["9"]);
+    await Bun.sleep(PUSH_DELAY_MS + 50);
+    expect(events.at(-1)).not.toHaveProperty("seen"); // only the looks that changed
+    // a later run: new again until looked at
+    clock = 3000;
+    st.value = graph(node(3));
+    listener!();
+    st.value = graph();
+    listener!();
+    expect(a.field("3")).toEqual({ endedAt: 3000, seenAt: 2000 });
+    a.forgetSeen("3"); // (the session deleted)
+    expect([a.field("3"), a.snapshot()]).toEqual([{ endedAt: 3000 }, expect.not.objectContaining({ seen: expect.anything() })]);
+    a.close();
+  });
+
   // (Stage 5.3h) a list asks field() once per row: the parents' stalled subagents are gathered once per change, not per row
   test("stalled subagents by parent: gathered once for many rows, again after a change", () => {
     const a = new SessionActivity(() => 1000);
@@ -201,6 +238,19 @@ describe("row status helpers (lib.js)", () => {
     expect(UI.rowStatus({ id: "1", endedAt: 50 }, {}, null)).toBe(""); // since unknown: nothing unread
     expect(UI.rowStatus({ id: "1" }, {}, 0)).toBe("");
     expect(UI.rowStatus(undefined, {}, 0)).toBe("");
+  });
+  test("(10.9j, D546) rowStatus counts a look from another device (row.seenAt); applyActivity raises it, never lowers it; a hand mark stays this browser's", () => {
+    const row: any = { id: "1", endedAt: 100 };
+    expect(UI.rowStatus(row, {}, 50, new Set())).toBe("unread");
+    expect(UI.applyActivity([row], { busy: [], ended: {}, seen: { "1": 100, "2": 7 } }).changed).toBe(true);
+    expect(row).toEqual({ id: "1", endedAt: 100, seenAt: 100 });
+    expect(UI.rowStatus(row, {}, 50, new Set())).toBe("");
+    expect(UI.rowStatus(row, {}, 50, new Set(["1"]))).toBe("unread");
+    expect(UI.applyActivity([row], { busy: [], ended: {}, seen: { "1": 90 } }).changed).toBe(false);
+    expect(UI.applyActivity([row], { busy: [], ended: {}, seen: { "1": "200" } }).changed).toBe(false);
+    expect(row.seenAt).toBe(100);
+    UI.applyActivity([row], { busy: [], ended: { "1": 300 } });
+    expect(UI.rowStatus(row, {}, 50, new Set())).toBe("unread"); // a later run is new again
   });
   test("applyActivity: patches every list's row, reports ids no row holds", () => {
     const a = { id: "1" }, a2 = { id: "1" }, b: any = { id: "2", busy: true }, c: any = { id: "3", endedAt: 90 };
@@ -365,6 +415,38 @@ describe("busy / endedAt over HTTP and the sessions event", () => {
     ac.abort();
     await reading;
     expect((await fetch(`${s.base}/api/sessions/events`, { method: "POST", headers: J() })).status).not.toBe(200);
+  }, 40000);
+
+  test("(10.9j, D546) POST /seen: a look at a run's end goes to every stream and the rows; the body checked; another session's id refused; forgotten on delete", async () => {
+    const b = await session();
+    const ac = new AbortController(), got: any[] = [];
+    const reading = sessionEvents(null, ac.signal, (x) => got.push(x));
+    expect(await until(() => got.length > 0)).toBe(true);
+    const seen = (id: string, body: unknown, method = "POST") => fetch(`${s.base}/api/sessions/${id}/seen`, { method, headers: J(), ...(method === "POST" ? { body: typeof body === "string" ? body : JSON.stringify(body) } : {}) });
+    const r0 = await seen(b, { at: 5 }); // no run of it ended yet: nothing kept
+    expect([r0.status, await r0.json()]).toEqual([200, { ok: true, seenAt: null }]);
+    expect((await fetch(`${s.base}/api/sessions/${b}/messages`, { method: "POST", headers: J(), body: JSON.stringify({ text: "STUB_BASH:true" }) })).status).toBeLessThan(300);
+    expect(await until(() => got.some((x) => typeof x.ended[b] === "number"))).toBe(true);
+    const ended = got.find((x) => typeof x.ended[b] === "number").ended[b];
+    const r1 = await seen(b, { at: ended });
+    expect([r1.status, await r1.json()]).toEqual([200, { ok: true, seenAt: ended }]);
+    expect(await until(() => got.some((x) => x.seen?.[b] === ended))).toBe(true);
+    expect((await list()).sessions.find((x: any) => x.id === b)).toMatchObject({ endedAt: ended, seenAt: ended });
+    expect(await (await seen(b, { at: ended + 1e9 })).json()).toEqual({ ok: true, seenAt: ended }); // never past the run's end
+    for (const bad of [{}, { at: "1" }, { at: -1 }, { at: 1.5 }, { at: 1, x: 2 }, [1], "nope"]) {
+      const r = await seen(b, bad);
+      expect([JSON.stringify(bad), r.status, ((await r.json()) as any).code]).toEqual([JSON.stringify(bad), 400, expect.stringMatching(/^bad_seen$|^bad_json_body$/)]);
+    }
+    expect((await seen(b, JSON.stringify({ at: 1, pad: "x".repeat(300) }))).status).toBe(413);
+    expect((await seen(b, null, "GET")).status).toBe(405);
+    expect((await seen("987654", { at: 1 })).status).toBe(404); // no such session
+    // a stream opened afterwards starts with it; once the session is deleted it is gone
+    const first = async () => { const c = new AbortController(), g: any[] = []; const rd = sessionEvents(null, c.signal, (x) => g.push(x)); await until(() => g.length > 0); c.abort(); await rd; return g[0]; };
+    expect((await first()).seen?.[b]).toBe(ended);
+    expect((await fetch(`${s.base}/api/sessions/${b}/delete`, { method: "POST", headers: J(), body: "{}" })).status).toBe(200);
+    expect(await until(async () => (await first()).seen?.[b] === undefined)).toBe(true);
+    ac.abort();
+    await reading;
   }, 40000);
 
   test("the favicon variants are served", async () => {

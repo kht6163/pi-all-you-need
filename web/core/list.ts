@@ -18,7 +18,7 @@ const LIB: Record<string, any> = { applyActivity: libApplyActivity, applyTitle: 
 
 export type ListDeps = {
   /** A server call: the parsed JSON, or a thrown Error with .code / .params (app.js api: a 401 shows the login). */
-  api: (path: string) => Promise<unknown>;
+  api: (path: string, init?: RequestInit) => Promise<unknown>;
   /** localStorage, or null when refused. */
   storage: () => Storage | null;
   /** web/lib: readSeen, markSeen, applyActivity, ... (default: its named imports, LIB, Stage 8.8v). */
@@ -238,12 +238,13 @@ export function createList(store: StoreApi<ListState>, deps: ListDeps) {
       return true;
     },
 
-    // ---- seen and unread (this browser)
+    // ---- seen and unread (this browser; a seen mark that moved is told to the server for the person's other devices,
+    // Stage 10.9j, D546: src/features/seen.ts, their rows' seenAt)
     /** A session's finished run seen (lib markSeen on a copy). Whether the mark moved. */
     markSeen(id: string, at: number): boolean {
       const seen = { ...get().seen };
       const moved = !!L().markSeen(deps.storage(), seen, id, at);
-      if (moved) set({ seen }); // (unchanged: no new object, the list is not drawn again)
+      if (moved) { set({ seen }); deps.api(`/api/sessions/${id}/seen`, { method: "POST", body: JSON.stringify({ at: seen[id] }) }).catch(() => {}); } // (unchanged: no new object, the list is not drawn again)
       return moved;
     },
     /** Marked unread by hand (on) or not (lib markUnread on a copy). Whether it changed. */

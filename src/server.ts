@@ -112,6 +112,7 @@ import { registerQueueRoutes } from "./features/queue.ts";
 import { ID_SUB, routeTable, type SessionRoute, type SessionRouteFn } from "./features/route.ts";
 import { registerRunningRoutes } from "./features/running.ts";
 import { registerScheduleRoutes } from "./features/schedules.ts";
+import { registerSeenRoutes } from "./features/seen.ts";
 import { registerSessionTagRoutes } from "./features/session-tags.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes, runSetupCommand, stopSessionCommand } from "./features/shell.ts";
@@ -1231,6 +1232,7 @@ export async function serve(opts: ServeOptions) {
   registerBackgroundRoutes({ route, sessionRoute, json, log, tasks: background.tasks, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, notifySession: (sid, d, ev) => { for (const st of streams) if (st.sessionId !== undefined && String(Number(st.sessionId)) === sid) st.notify?.(d, ev); } }); // background tasks (Stage 3.9v, D180)
   registerAntigravityRoutes({ route, sessionRoute, json, log, agent, svc: antigravity.svc, extensions, registerState: sessionState.register, refreshState }); // Antigravity runs, their approval and cards (Stage 9.5j, D451)
   registerSessionTagRoutes({ sessionRoute, json, log, agent, extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // session tags (Stage 3.8h, D151)
+  registerSeenRoutes({ sessionRoute, json, agent }); // seen marks shared between devices, in the `sessions` event (Stage 10.9j, D546)
   registerDesignRoutes({ sessionRoute, json, log, codedError, store: designs, checker: designCheck, extensions, registerState: sessionState.register, archifyFolder: (cid) => archify.folderOf(cid), archifyJail: (cid) => archify.jail(cid), viewTarget: async (conv) => { const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null }); return { runner: backends.get(p), root: p.path, cwd: await sessionFolder(agent, conv, p.path, remotePaths(p)) }; } }); // design mode (Stage 4.0a, D189)
   registerContextUsageRoutes({ sessionRoute, json, agent }); // the meter's context detail (Stage 3.9i, D171)
   registerFastRoutes({ sessionRoute, json, log, agent }); // a session's Fast / Ultra Fast (Stage 10.4s, D505)

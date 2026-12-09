@@ -22,15 +22,17 @@ export const PUSH_DELAY_MS = 100;
 
 /** The row fields of one session: busy only while it works, endedAt once a run ended in this process; limited while
  * its run waits for a provider's limit (Stage 3.9u, src/limit-gate.ts). */
-export type RowStatus = { busy?: true; startedAt?: number; diff?: Diff; endedAt?: number; limited?: true; asking?: true; failed?: string; failedAgents?: string[]; linkedBusy?: true; stalled?: number; stalledAgents?: string[] };
+export type RowStatus = { busy?: true; startedAt?: number; diff?: Diff; endedAt?: number; seenAt?: number; limited?: true; asking?: true; failed?: string; failedAgents?: string[]; linkedBusy?: true; stalled?: number; stalledAgents?: string[] };
 /** What a `sessions` event says: every working session, the endedAt of those that ended since the last one (all
  * recent ones in a stream's first event), the server's clock, and (Stage 3.9u) the sessions whose run waits for a
  * provider's limit (absent: none; every event names them all, as `busy`), and (Stage 4.1d) the sessions whose run waits
  * for the person's answer on an Ask card (src/ask.ts; absent: none); (Stage 4.1e, src/features/priority.ts) the sessions
  * whose last run failed (why, cut short) and those with failed subagents (their names), all of them in every event;
  * (Stage 4.3b, D204, src/features/priority.ts) the sessions whose linked sessions (subagents, team members), at any
- * depth, work: they wait for their reports, so they count as at work too (absent: none; every event names them all). */
-export type ActivityEvent = { busy: string[]; started?: Record<string, number>; diff?: Record<string, Diff>; ended: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[]; stalled?: Record<string, number>; stalledAgents?: Record<string, string[]>; progress?: Record<string, ProgressNumbers> };
+ * depth, work: they wait for their reports, so they count as at work too (absent: none; every event names them all);
+ * (Stage 10.9j, D546) `seen`: the run ends a device looked at (setSeen; the ones that changed, all recent ones in a
+ * stream's first event; absent: none). */
+export type ActivityEvent = { busy: string[]; started?: Record<string, number>; diff?: Record<string, Diff>; ended: Record<string, number>; seen?: Record<string, number>; now: number; limited?: string[]; asking?: string[]; failed?: Record<string, string>; failedAgents?: Record<string, string[]>; linkedBusy?: string[]; stalled?: Record<string, number>; stalledAgents?: Record<string, string[]>; progress?: Record<string, ProgressNumbers> };
 /**
  * (Stage 5.2d, D274, src/progress.ts) A session's plan progress as the `sessions` event carries it: [done, total, blocked],
  * or 0 for none (cleared). Numbers only. Every event carries the PROGRESS_KEEP latest changes made in this process; the
@@ -91,6 +93,14 @@ export class SessionActivity {
   private progress = new Map<string, ProgressNumbers>();
   private ended = new Map<string, number>();
   private pending: Record<string, number> = {};
+  /**
+   * (Stage 10.9j, D546) The newest run end a device of the person looked at, per session (POST /api/sessions/<id>/seen,
+   * src/features/seen.ts): every page counts a run read when its end is at or before it (web/lib rowStatus row.seenAt),
+   * beside its own stored mark. In this process only, as `ended` (after pi-pocket (MIT) a085aa5e src/server/seen.ts): a
+   * restart forgets both, and each browser's own marks stay. One person (auth off or one token), so one map.
+   */
+  private seen = new Map<string, number>();
+  private pendingSeen: Record<string, number> = {};
   private listeners = new Set<(e: ActivityEvent) => void>();
   private graphFns = new Set<(graph: Graph) => void>();
   private timer: ReturnType<typeof setTimeout> | undefined;
@@ -234,6 +244,22 @@ export class SessionActivity {
     this.pendingDiff.add(id);
     this.kick();
   }
+  /**
+   * (Stage 10.9j, D546) A device looked at session `id`'s run that ended at `at`: kept when later than the look kept, and
+   * never past the session's last run end in this process (a later run stays new; none ended: nothing to keep). Pushed
+   * (coalesced). Whether it moved.
+   */
+  setSeen(id: string, at: number): boolean {
+    const end = this.ended.get(id), v = Math.min(at, end ?? 0);
+    if (end === undefined || !(v > (this.seen.get(id) ?? 0))) return false;
+    this.seen.delete(id); // re-inserted last: the Map's order is the drop order
+    this.seen.set(id, v);
+    while (this.seen.size > ENDED_KEEP) this.seen.delete(this.seen.keys().next().value!);
+    if (this.listeners.size) { this.pendingSeen[id] = v; this.kick(); }
+    return true;
+  }
+  /** (Stage 10.9j) A deleted session's look goes. */
+  forgetSeen(id: string) { this.seen.delete(id); delete this.pendingSeen[id]; }
   /** Whether a session's changed lines are known (src/features/changes.ts counts them again when its run ends). */
   hasDiff(id: string): boolean { return this.diffs.has(id); }
   private pendingDiff = new Set<string>();
@@ -254,19 +280,19 @@ export class SessionActivity {
   }
   /** One session's row fields. */
   field(id: string): RowStatus {
-    const at = this.ended.get(id);
+    const at = this.ended.get(id), sa = this.seen.get(id);
     const st = this.stalled.get(id), kids = this.stalled.size ? this.stalledAgentsMap().get(id) : undefined;
     const since = this.since.get(id), d = this.diffs.get(id);
     return {
-      ...(st ? { stalled: st.since } : {}), ...(kids?.length ? { stalledAgents: [...kids] } : {}), ...(this.busy.has(id) ? { busy: true as const, ...(since !== undefined ? { startedAt: since } : {}) } : {}), ...(d ? { diff: [d[0], d[1]] as Diff } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
+      ...(st ? { stalled: st.since } : {}), ...(kids?.length ? { stalledAgents: [...kids] } : {}), ...(this.busy.has(id) ? { busy: true as const, ...(since !== undefined ? { startedAt: since } : {}) } : {}), ...(d ? { diff: [d[0], d[1]] as Diff } : {}), ...(at !== undefined ? { endedAt: at } : {}), ...(sa !== undefined ? { seenAt: sa } : {}), ...(this.limited.has(id) ? { limited: true as const } : {}), ...(this.asking.has(id) ? { asking: true as const } : {}),
       ...(this.linkedBusy.has(id) ? { linkedBusy: true as const } : {}),
       ...(this.failed.has(id) ? { failed: this.failed.get(id)! } : {}), ...(this.failedAgents.has(id) ? { failedAgents: [...this.failedAgents.get(id)!] } : {}) };
   }
   /** A stream's first event: every working session and the most recent endedAt. */
   snapshot(): ActivityEvent {
     const recent = [...this.ended].slice(-ENDED_FIRST);
-    const diff = [...this.diffs].slice(-DIFF_KEEP);
-    return { busy: [...this.busy], ...this.startedField(), ...(diff.length ? { diff: Object.fromEntries(diff) } : {}), ended: Object.fromEntries(recent), now: this.now(), ...this.limitedField() };
+    const diff = [...this.diffs].slice(-DIFF_KEEP), seen = [...this.seen].slice(-ENDED_FIRST);
+    return { busy: [...this.busy], ...this.startedField(), ...(diff.length ? { diff: Object.fromEntries(diff) } : {}), ended: Object.fromEntries(recent), ...(seen.length ? { seen: Object.fromEntries(seen) } : {}), now: this.now(), ...this.limitedField() };
   }
   /** Called with each change (busy set, ended sessions); returns the unsubscribe. */
   onChange(fn: (e: ActivityEvent) => void): () => void {
@@ -276,8 +302,10 @@ export class SessionActivity {
   private flush() {
     this.timer = undefined;
     const diff = Object.fromEntries([...this.pendingDiff].map((id) => [id, this.diffs.get(id) ?? [0, 0]]));
-    const e: ActivityEvent = { busy: [...this.busy], ...this.startedField(), ...(this.pendingDiff.size ? { diff } : {}), ended: this.pending, now: this.now(), ...this.limitedField() };
+    const seen = this.pendingSeen;
+    const e: ActivityEvent = { busy: [...this.busy], ...this.startedField(), ...(this.pendingDiff.size ? { diff } : {}), ended: this.pending, ...(Object.keys(seen).length ? { seen } : {}), now: this.now(), ...this.limitedField() };
     this.pending = {};
+    this.pendingSeen = {};
     this.pendingDiff.clear();
     for (const fn of this.listeners) { try { fn(e); } catch {} }
   }

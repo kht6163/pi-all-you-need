@@ -18,8 +18,8 @@ const UI = loadLib();
 
 /** Requests held until let go: api() answers one when go(answer) / fail(err) is called. */
 function holder() {
-  const held: { path: string; go: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
-  const api = (path: string) => new Promise((go, fail) => held.push({ path, go, fail }));
+  const held: { path: string; init?: RequestInit; go: (v: unknown) => void; fail: (e: unknown) => void }[] = [];
+  const api = (path: string, init?: RequestInit) => new Promise((go, fail) => held.push({ path, ...(init ? { init } : {}), go, fail }));
   return { held, api };
 }
 /** A storage stand-in (localStorage's calls the lib uses). */
@@ -249,6 +249,34 @@ describe("this browser's marks: seen, unread by hand, folded projects, the view"
     storage.setItem("piayn.unread.9", "1");
     x.list.readMarks();
     expect([...x.s().marked]).toEqual(["9"]);
+  });
+
+  // (Stage 10.9j, D546) two devices' pages: the server keeps the larger look and sends it in every stream's `sessions` event
+  test("(10.9j) a look on one device tells the server; another device's rows hear it and the run is read there too (its own stored marks and a hand mark as they were)", async () => {
+    const a = make(), b = make();
+    for (const x of [a, b]) {
+      const r = x.list.startActive();
+      x.h.held[0]!.go({ sessions: [{ id: "1", endedAt: 100 }, { id: "2", endedAt: 100 }], more: false, now: 50 });
+      expect(x.list.takeActive(r.ask, (await r.answer) as any)).toBe(true);
+    }
+    const status = (x: ReturnType<typeof make>, id: string) => UI.rowStatus(x.list.knownSessions().find((r) => r.id === id), x.s().seen, x.s().since, x.s().marked);
+    b.list.markUnread("2", true);
+    expect([status(a, "1"), status(b, "1"), status(b, "2")]).toEqual(["unread", "unread", "unread"]);
+    expect(a.list.markSeen("1", 100)).toBe(true);
+    expect(a.h.held.filter((r) => r.init).map((r) => [r.path, r.init])).toEqual([["/api/sessions/1/seen", { method: "POST", body: JSON.stringify({ at: 100 }) }]]);
+    a.h.held.at(-1)!.fail(new Error("offline")); // (a failure is the page's own: nothing thrown)
+    expect(a.list.markSeen("1", 100)).toBe(false);
+    expect(a.h.held.filter((r) => r.init)).toHaveLength(1); // a mark that did not move tells nothing
+    // the server's `sessions` event reaches both pages (the looking one too: no change there)
+    const ev = { busy: [], ended: {}, seen: { "1": 100, "2": 100 }, now: 200 };
+    a.list.applyActivity(ev);
+    b.list.applyActivity(ev);
+    expect([status(a, "1"), status(b, "1"), status(b, "2")]).toEqual(["", "", "unread"]); // a hand mark is this browser's
+    expect([b.storage.getItem("piayn.seen.1"), b.h.held.filter((r) => r.init).length]).toEqual([null, 0]); // b tells nothing back
+    // a later run is new on both; an older look does not take it back
+    b.list.applyActivity({ busy: [], ended: { "1": 300 }, seen: { "1": 90 }, now: 300 });
+    expect(status(b, "1")).toBe("unread");
+    await flush();
   });
 
   test("dropProject: out of the projects, its own list and its folded mark", () => {

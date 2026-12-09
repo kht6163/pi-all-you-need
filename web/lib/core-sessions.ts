@@ -400,14 +400,15 @@ export function pruneSeen(storage: any, keepIds: any) {
 }
 /** A row's status: "asking" while its run waits for the person's answer on an Ask card (Stage 4.1d), "busy" while it
  * works ("limited" while its run waits for a provider's limit, Stage 3.9u), "unread" for a run that ended since it was
- * last seen or one marked unread by hand (`marked`, a Set of ids), else "". */
+ * last seen or one marked unread by hand (`marked`, a Set of ids), else "". Seen: this browser's mark or (Stage 10.9j,
+ * D546) row.seenAt, the run end another device of the person looked at (src/activity.ts setSeen). */
 export function rowStatus(row: any, seen: any, since: any, marked: any) {
   if (!row) return "";
   if (row.asking) return "asking";
   if (row.busy) return row.limited ? "limited" : "busy";
   if (marked && marked.has(String(row.id))) return "unread";
   const at = row.endedAt;
-  return since !== null && since !== undefined && typeof at === "number" && at > Math.max(since, (seen && seen[row.id]) || 0) ? "unread" : "";
+  return since !== null && since !== undefined && typeof at === "number" && at > Math.max(since, (seen && seen[row.id]) || 0, row.seenAt || 0) ? "unread" : "";
 }
 /** A row's status mark (Stage 4.3b, D204; after pi-pocket (MIT) 71416647): rowStatus, but "linked" over "unread" and
  * "" while its linked sessions (subagents, team members), at any depth, work (row.linkedBusy, src/features/priority.ts):
@@ -456,8 +457,9 @@ export function applyActivity(rows: any, ev: any) {
     put(r, "linkedBusy", on(linked, id));
     put(r, "failed", typeof failed[id] === "string" ? failed[id] : undefined);
     put(r, "failedAgents", kids.length ? kids : undefined);
-    const at = ended[id];
+    const at = ended[id], sa = ev?.seen?.[id];
     if (typeof at === "number" && !(r.endedAt >= at)) { r.endedAt = at; changed = true; }
+    if (typeof sa === "number" && !(r.seenAt >= sa)) { r.seenAt = sa; changed = true; } // (Stage 10.9j: another device's look, only raised)
   }
   return { changed, unknown: [...busy].filter((id) => !seenIds.has(id)) };
 }

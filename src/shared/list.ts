@@ -11,6 +11,8 @@ export type ListRow = {
   /** src/activity.ts: working now, the newest run's end, waiting on a limit or an Ask card, linked sessions working. */
   busy?: boolean;
   endedAt?: number;
+  /** (Stage 10.9j, D546) the run end another device of the person looked at (src/features/seen.ts). */
+  seenAt?: number;
   limited?: boolean;
   asking?: boolean;
   linkedBusy?: boolean;

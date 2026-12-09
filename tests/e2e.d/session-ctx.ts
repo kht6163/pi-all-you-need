@@ -10,7 +10,7 @@
 // and Mark unread went to that session). The step moves the row itself between the two (another session marked unread).
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, menuActs, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, menuActs, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const ROW = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
 const MENU = `document.getElementById("session-menu")`;
@@ -153,6 +153,30 @@ export default [
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    // (Stage 10.9j, D546) the other device is the test process: it read the run (POST /seen); the server's `sessions`
+    // event takes the row's unread mark away here, without this browser's own stored mark
+    name: "session-ctx (Stage 10.9j, D546): a run read on another device is read here too once the server's sessions event lands; this browser's stored marks stay",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const sid = await freshSession(ctx);
+      try {
+        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+        await page.until(`document.documentElement.dataset.view === "empty"`, "no session open");
+        expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "read elsewhere" })).toBe(202);
+        await page.until(`${ROW(sid)} && ${ROW(sid)}.dataset.state === "unread"`, "its run ended unseen: unread", 20_000);
+        const ended = await page.eval<number>(`__piayn.knownSessions().find((r) => r.id === ${JSON.stringify(sid)}).endedAt`);
+        const r = await fetch(`${ctx.fragSrv.base}/api/sessions/${sid}/seen`, { method: "POST", headers: { origin: ctx.fragSrv.base, "content-type": "application/json" }, body: JSON.stringify({ at: ended }) });
+        expect([r.status, await r.json()]).toEqual([200, { ok: true, seenAt: ended }]);
+        await page.until(`${ROW(sid)} && !${ROW(sid)}.dataset.state && __piayn.knownSessions().find((r) => r.id === ${JSON.stringify(sid)}).seenAt === ${ended}`, "read here too", 15_000);
+        expect(await page.eval<string | null>(`localStorage.getItem("piayn.seen.${sid}")`)).toBe(null);
+      } finally {
+        if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
       expect(page.errors).toEqual([]);
     },

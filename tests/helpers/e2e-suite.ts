@@ -44,7 +44,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "memory-call": 4900, "new-busy": 2300, "no-progress": 1800, "one-root": 2100, overview: 2100, "page-scroll": 12700,
   peek: 13600, "phone-keyboard": 28900, pip: 36500, "pr-comment": 4000, "pr-create": 7100, "pr-watch": 4300,
   priority: 5600, progress: 9900, push: 7200, "queue-modes": 12100, "queue-phone": 4400, "quote-reply": 9000,
-  render: 4400, "run-failure": 5500, "running-now": 6100, schedules: 5300, "session-ctx": 8200, "session-gone": 3400,
+  render: 4400, "run-failure": 5500, "running-now": 6100, schedules: 5300, "session-ctx": 9000, "session-gone": 3400,
   "session-tags": 3300, "sidebar-tree": 2100, spend: 13900, ssh: 12900, "ssh-keychain": 9300, "ssh-warm": 1700,
   "stream-park": 2100, "stream-watch": 3500, subagents: 14800, "subagents-board": 13000, teams: 20800, thinking: 2300,
   "top-menu": 2500, "touch-targets": 9500, webhooks: 1500, workflow: 3400, "worktree-later": 4800,

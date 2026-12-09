@@ -144,7 +144,7 @@ function makeApp(): PageApp {
     branchPickable, openInWorktree, branchSwitched, syncBranchPicker,
   } = S as any;
   // The sidebar's data actions (web/core/list.ts): the lists' order rules, the projects, the seen marks
-  const LIST: any = pageList({ api: (p: string) => api(p), storage: () => store(), onProjects: () => syncReady() } as any);
+  const LIST: any = pageList({ api: (p: string, init?: RequestInit) => api(p, init), storage: () => store(), onProjects: () => syncReady() } as any);
   // The open session's actions (web/core/session.ts, Stage 8.6a, D424): what they do to the page
   const SESSION: any = pageSession({
     notAPage: (id: string) => { if (!App.first("notAPage", id)) return false; syncHash(); return true; },
