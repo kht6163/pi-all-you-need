@@ -141,7 +141,8 @@ function makeMe(env: PageMeEnv) {
     const st = blockState();
     s.providerReady = st === "ok";
     const attention = !s.anyConfigured || s.meNeedsSignIn > 0;
-    $("settings-btn").toggleAttribute("data-unread", attention); // (the unread dot: web/styles/parts.css [data-unread])
+    // (the unread dot: web/styles/parts.css [data-unread]; Stage 10.9o, D548: a newer release too — General's tab has its own)
+    $("settings-btn").toggleAttribute("data-unread", attention || !!s.lastMe?.update);
     $("st-tab-providers").toggleAttribute("data-unread", attention);
     $("setup-bar").hidden = s.providerReady;
     $("setup-text").textContent = s.providerReady ? "" : blockText();
@@ -185,6 +186,19 @@ function makeMe(env: PageMeEnv) {
     }
     if (!callPort("flowActive")) afterProviderChange(); // (a running sign-in refreshes everything when it ends)
   }
+  /**
+   * `event: update` (Stage 10.9o, D548; src/shared/update.ts UpdateBadge): /api/me's `update` follows it (the gear's dot),
+   * the me store keeps the event (Settings > General > About's block reads it again).
+   */
+  function onUpdate(data: string) {
+    let b: any;
+    try { b = JSON.parse(data); } catch { return; }
+    const me = { ...s.lastMe };
+    if (b?.available && b.version) me.update = { available: true, version: b.version }; else delete me.update;
+    s.lastMe = me;
+    stores.me.setState({ me, update: b });
+    syncReady();
+  }
   /** After a sign-in, logout or CLIProxyAPI change: the list, /api/me, the models and the open session's chip. */
   function afterProviderChange() {
     stores.me.setState({ modelsAt: 0 } as any);
@@ -206,14 +220,14 @@ function makeMe(env: PageMeEnv) {
   /** Opening a session (list click, new session, search Enter) leaves settings without growing the history. */
   const leaveSettings = () => { callPort("leaveSettings"); };
   // the gear: the providers tab while something needs attention there (its dot), else the tab used last
-  $("settings-btn").onclick = () => openSettings(!s.anyConfigured || s.meNeedsSignIn > 0 ? "providers" : ui().settingsTab);
+  $("settings-btn").onclick = () => openSettings(!s.anyConfigured || s.meNeedsSignIn > 0 ? "providers" : s.lastMe?.update ? "general" : ui().settingsTab);
   $("setup-cta").onclick = () => openSettings("providers");
   // the setup bar's link: a missing default model is chosen in the model menu, everything else in settings > providers
   $("setup-link").onclick = () => { if (needsChoice()) openModelMenu(); else openSettings("providers"); };
 
   return {
     s, applyMe, refreshMe, blockState, blockText, syncReady, refreshSessionModel,
-    chipRef, findModel, renderChip, loadModels, openModelMenu, closeModelMenu, keepNotice, onSignInChange, afterProviderChange,
+    chipRef, findModel, renderChip, loadModels, openModelMenu, closeModelMenu, keepNotice, onSignInChange, onUpdate, afterProviderChange,
     showSettings, hideSettings, syncHash, openSettings, closeSettings, leaveSettings,
   };
 }

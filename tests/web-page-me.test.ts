@@ -97,6 +97,30 @@ describe("pageMe", () => {
     me.applyMe({ provider: { configured: true, modelState: "ok" } });
   });
 
+  test("(Stage 10.9o, D548) a newer release: the gear's dot (not the providers tab's), the gear opens General; the SSE event sets and clears it, the me store's update with it", () => {
+    const dot = (id: string) => document.getElementById(id)!.hasAttribute("data-unread");
+    const U = { available: true, version: "2026.12.11" };
+    me.applyMe({ provider: { configured: true, modelState: "ok" }, update: U });
+    expect([dot("settings-btn"), dot("st-tab-providers")]).toEqual([true, false]);
+    log.length = 0;
+    document.getElementById("settings-btn")!.click();
+    expect(log.at(-1)).toEqual(["settings", "general"]);
+    const ms = () => pageStores().me.getState() as any;
+    me.onUpdate(JSON.stringify({ available: false, restartNeeded: true }));
+    expect([dot("settings-btn"), g.lastMe.update, ms().me.update, ms().update]).toEqual([false, undefined, undefined, { available: false, restartNeeded: true }]);
+    me.onUpdate(JSON.stringify({ available: true, version: "2026.12.12", restartNeeded: false }));
+    expect([dot("settings-btn"), g.lastMe.update, ms().me.update]).toEqual([true, { available: true, version: "2026.12.12" }, { available: true, version: "2026.12.12" }]);
+    me.onUpdate("{not json"); // (dropped)
+    expect(dot("settings-btn")).toBe(true);
+    // the providers' attention comes first: their tab
+    me.applyMe({ provider: { configured: false }, update: U });
+    expect([dot("settings-btn"), dot("st-tab-providers")]).toEqual([true, true]);
+    document.getElementById("settings-btn")!.click();
+    expect(log.at(-1)).toEqual(["settings", "providers"]);
+    me.applyMe({ provider: { configured: true, modelState: "ok" } });
+    expect(dot("settings-btn")).toBe(false);
+  });
+
   test("an expired sign-in: the notice names it with its link and stays through a send's clear; it moves to the next mark and goes with the last", () => {
     log.length = 0;
     const ev = (id: string, on: boolean, count: number) => JSON.stringify({ provider: { id, name: id.toUpperCase() }, needsSignIn: on, count });

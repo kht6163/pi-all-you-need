@@ -13,7 +13,8 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { fakeGithub, ghRelease, type FakeGithub } from "./helpers/fake-github.ts";
 import { copyRepo, GIT_PATH, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client } from "./helpers/http.ts";
-import { startServer, type Srv } from "./helpers/server.ts";
+import { poll } from "./helpers/poll.ts";
+import { spawnServe, startServer, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-update-apply-");
@@ -275,4 +276,35 @@ describe.skipIf(!have)("HTTP: POST /api/update/apply", () => {
     expect(await c.post("/api/update/apply", { tag: "v2026.1.3" })).toMatchObject({ status: 409, j: { code: "update_off" } });
     expect(rootHead()).toBe(rootBefore);
   });
+});
+
+// (Stage 10.9o U3) the supervised path: serve's default (D547) is a supervisor with the server as its child — [Update]
+// answers restart "auto", the server exits 75 after the answer and the supervisor starts a new one (another boot id),
+// which reads the moved checkout. Once (a real supervised server: seconds).
+describe.skipIf(!have)("HTTP: [Update] under serve's supervisor", () => {
+  test("restart auto: a new server (another boot id) answers; the checkout at the tag, its version on disk, nothing to restart for; applied once", async () => {
+    const dir = checkout();
+    const fakeHome = join(tmp, "sv-fake-home");
+    mkdirSync(fakeHome, { recursive: true });
+    const s = await spawnServe({ home: join(tmp, "h-sv"), supervise: "default", env: { HOME: fakeHome, PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${gh.port}/piayn-test/piayn`, PIAYN_UPDATE_ROOT: dir } });
+    try {
+      const c = client(s.base);
+      const before = (await c.get("/api/me")).j;
+      expect([before.supervised, typeof before.boot]).toEqual([true, "string"]);
+      expect((await c.post("/api/update/check", {})).status).toBe(200);
+      expect((await c.get("/api/update")).j).toMatchObject({ available: true, supervised: true, disk: { version: "2026.1.1" }, apply: { ok: true, how: "branch" } });
+      const r = await c.post("/api/update/apply", { tag: "v2026.1.2" });
+      expect([r.status, r.j.restart, r.j.to?.tag, r.j.installed]).toEqual([200, "auto", "v2026.1.2", false]);
+      let next: any;
+      await poll("a new server", async () => {
+        try { const m = await (await fetch(`${s.base}/api/me`)).json() as any; if (m?.boot && m.boot !== before.boot) next = m; } catch {}
+        return !!next;
+      }, { ms: 30_000, every: 100 });
+      expect(next.supervised).toBe(true);
+      const st = (await c.get("/api/update")).j;
+      expect([head(dir), gitIn(dir, ["symbolic-ref", "HEAD"]).trim(), st.disk, st.restartNeeded, st.available, st.last?.ok, st.last?.restart]).toEqual([commitOf["2026.1.2"], "refs/heads/main", { version: "2026.1.2" }, false, false, true, "auto"]);
+      expect(s.out().match(/update: v2026\.1\.2 applied/g)?.length).toBe(1);
+      expect(s.out().match(/piayn listening on /g)?.length).toBe(2);
+    } finally { s.p.kill("SIGTERM"); await s.p.exited; }
+  }, 90_000);
 });

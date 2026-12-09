@@ -96,6 +96,8 @@ export function SettingsFrame() {
   const shown = useStore(stores().ui, (s) => s.tabShown);
   const open = useStore(stores().ui, (s) => s.page === "settings");
   const onPhone = usePhone();
+  // (Stage 10.9o, D548) a newer release: General's tab has the gear's dot (the providers tab's: web/core/page/me.ts)
+  const update = useStore(stores().me, (s) => !!s.me?.update);
   const bar = useRef<HTMLDivElement>(null);
   useTabInView(bar, tab, shown);
   const list = tabs();
@@ -120,7 +122,7 @@ export function SettingsFrame() {
               const on = x === tab;
               return (
                 <button key={x} id={`st-tab-${x}`} className="st-tab" type="button" role="tab" data-tab={x} aria-controls={`st-${x}`} aria-selected={on ? "true" : "false"}
-                  tabIndex={on ? 0 : -1} aria-describedby={x === "agent-models" ? "sml-badge-sr" : undefined} onClick={(e) => selectTab(x, !!e.currentTarget.parentElement?.contains(document.activeElement))}>
+                  tabIndex={on ? 0 : -1} aria-describedby={x === "agent-models" ? "sml-badge-sr" : undefined} data-unread={x === "general" && update ? "" : undefined} onClick={(e) => selectTab(x, !!e.currentTarget.parentElement?.contains(document.activeElement))}>
                   <Icon name={ICONS[x] ?? "settings"} /><span>{t(`settings.${x}`)}</span>
                   {/* (Stage 3.8k, D153) the number of allowed models (a dot on a phone's icon tab): web/features/subagent-models writes it */}
                   {x === "agent-models" ? <b id="sml-badge" className="cnt st-badge" aria-hidden="true" hidden /> : null}

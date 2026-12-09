@@ -20,10 +20,10 @@ export default [
       await freshSession(ctx); // a fresh load of the app (an earlier module may leave about:blank)
       const v = await page.eval<{ version: string; commit?: string; bun: string }>(`fetch("/api/version").then((r) => r.json())`);
       await page.eval(`location.hash = "#settings/general"`);
-      await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-general").hidden && document.querySelectorAll("#sg-about dd").length === 3`, "Settings > General with the about rows");
+      await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-general").hidden && document.querySelectorAll("#sg-about dd").length === 3 && !!document.getElementById("sg-update")`, "Settings > General with the about rows and the update block");
       const commit = v.commit ?? await tr(page, "about.noCommit");
       expect(await page.eval(CARD)).toEqual({
-        labelled: "sg-about-h", kids: ["H3#sg-about-h.card-title", "DL#sg-about.about-list", "P#sg-about-msg.pv-meta error"],
+        labelled: "sg-about-h", kids: ["H3#sg-about-h.card-title", "DL#sg-about.about-list", "P#sg-about-msg.pv-meta error", "DIV#sg-update.sg-update"], // (Stage 10.9o: the update block)
         h: await tr(page, "settings.about"),
         rows: [`DT:${await tr(page, "about.version")}`, `DD:${v.version}`, `DT:${await tr(page, "about.commit")}`, `DD:${commit}`, `DT:${await tr(page, "about.bun")}`, `DD:${v.bun}`],
         msg: ["status", true], islands: true,

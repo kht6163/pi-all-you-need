@@ -38,13 +38,14 @@ export function ghRelease(tag: string, body = `notes of ${tag}`, extra: Record<s
   };
 }
 
-export function fakeGithub(o: { repo?: string; releases?: unknown; git?: { base: string } } = {}): FakeGithub {
+/** `port`: a fixed one (an e2e module names it in the fragment server's env at load, before the fake starts); else any free one. */
+export function fakeGithub(o: { repo?: string; releases?: unknown; git?: { base: string }; port?: number } = {}): FakeGithub {
   const repo = o.repo ?? "piayn-test/piayn";
   const requests: FakeRequest[] = [];
   const self = { releases: o.releases ?? [], tagRefs: new Map(), requests } as unknown as FakeGithub;
   const server = Bun.serve({
     hostname: "127.0.0.1",
-    port: 0,
+    port: o.port ?? 0,
     async fetch(req) {
       const url = new URL(req.url);
       requests.push({ method: req.method, path: url.pathname + url.search, ua: req.headers.get("user-agent") ?? "", auth: req.headers.has("authorization"), cookie: req.headers.has("cookie") });

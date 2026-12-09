@@ -31,6 +31,8 @@ function card() {
 }
 const rows = () => [...document.querySelectorAll("#sg-about > *")].map((n) => `${n.tagName.toLowerCase()}${n.className ? `.${n.className}` : ""}:${n.textContent}`);
 const msg = () => document.getElementById("sg-about-msg") as HTMLElement;
+/** (Stage 10.9o) GET /api/version's calls (the update block under the rows asks /api/update: tests/web-update.test.tsx). */
+const versionCalls = () => W.calls.filter((c) => c === "/api/version");
 
 describe("Stage 8.1d: the about card (React)", () => {
   test("aboutRows: version, commit (or a muted note), bun; odd values dropped", () => withLocale("en", () => {
@@ -70,7 +72,7 @@ describe("Stage 8.1d: the about card (React)", () => {
     showTab("models");
     showTab("general");
     await act(async () => {});
-    expect(W.calls).toEqual(["/api/version"]); // once per page (a restart reloads it)
+    expect(versionCalls()).toEqual(["/api/version"]); // once per page (a restart reloads it)
     expect(msg().hidden).toBe(true);
   });
 
@@ -87,14 +89,14 @@ describe("Stage 8.1d: the about card (React)", () => {
     await waitFor(() => expect(msg().hidden).toBe(true));
     expect(msg().textContent).toBe("");
     expect(rows().length).toBe(6);
-    expect(W.calls).toEqual(["/api/version", "/api/version"]);
+    expect(versionCalls()).toEqual(["/api/version", "/api/version"]);
   });
 
   test("api's unauthorized (the login shows) leaves the status line hidden", async () => {
     W.fakeApi({ "/api/version": new Error("unauthorized") });
     card();
     showTab("general");
-    await waitFor(() => expect(W.calls.length).toBe(1));
+    await waitFor(() => expect(versionCalls().length).toBe(1));
     await act(async () => {});
     expect(msg().hidden).toBe(true);
   });
@@ -113,7 +115,7 @@ describe("Stage 8.1d: the about card (React)", () => {
       act(() => { W.I18N.setLocale("ko", { persist: false }); });
       expect(document.getElementById("sg-about-h")!.textContent).toBe(withLocale("ko", () => W.I18N.t("settings.about")));
       expect(rows()[3]).toBe(`dd.muted:${withLocale("ko", () => W.I18N.t("about.noCommit"))}`);
-      expect(W.calls).toEqual(["/api/version"]);
+      expect(versionCalls()).toEqual(["/api/version"]);
     } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
   });
 

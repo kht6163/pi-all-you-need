@@ -187,7 +187,7 @@ function makeApp(): PageApp {
   document.addEventListener("visibilitychange", () => { if (document.hidden) DC.flushAll(true); });
 
   // The composer, /api/me, the send gate and the model chip (Stage 8.8i): web/core/page/me.ts and composer.ts
-  const { applyMe, refreshMe, blockText, syncReady, refreshSessionModel, chipRef, renderChip, loadModels, closeModelMenu, onSignInChange, afterProviderChange, showSettings, hideSettings, syncHash, openSettings, closeSettings, leaveSettings } = pageMe({
+  const { applyMe, refreshMe, blockText, syncReady, refreshSessionModel, chipRef, renderChip, loadModels, closeModelMenu, onSignInChange, onUpdate, afterProviderChange, showSettings, hideSettings, syncHash, openSettings, closeSettings, leaveSettings } = pageMe({
     api, currentProjectId, newTarget: () => newTarget(), projectById: (id) => projectById(id), ensureSession: () => ensureSession(), askedForProject: (err) => askedForProject(err),
     loadProjects: () => loadProjects(), showLogin: () => showLogin(), loggedOut, readyModelText, syncComposer: () => syncComposer(), notice: (msg, kind, action) => notice(msg, kind, action), noticeAction: () => noticeNow().action,
   }) as any;
@@ -315,6 +315,7 @@ function makeApp(): PageApp {
   App.on("relocalize", () => { if (M().s.lastMe) applyMe(M().s.lastMe); }, 60);
   App.on("sessionOpen", refreshSessionModel, 200); // the chip: this session's own model or the default
   App.onSse("providers", (ev) => onSignInChange(ev.data), { stream: "both", order: 20 }); // a provider's sign-in expired or works again
+  App.onSse("update", (ev) => onUpdate(ev.data), { stream: "both", order: 128 }); // (Stage 10.9o, D548) a newer release, an update's step
   /** The confirmation of a destructive action (web/features/frame confirm.ts): true when the person said yes. */
   function confirmDanger(o: unknown): Promise<boolean> { return callPort("confirmDanger", o) || Promise.resolve(false); }
   App.on("relocalize", syncReady, 130); // the send gate

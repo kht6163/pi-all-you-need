@@ -16,3 +16,19 @@
 .about-list dt{ color:var(--fg-muted); }
 .about-list dd{ margin:0; font-family:var(--font-mono); overflow-wrap:anywhere; }
 .about-list dd.muted{ font-family:inherit; color:var(--fg-muted); }
+
+/* (Stage 10.9o, D548) About's update block (web/features/about/UpdateBlock.tsx): under a hairline; the notes plain text
+   (pre-wrap), a box at most 40% of the window high that scrolls */
+.sg-update{ display:flex; flex-direction:column; align-items:flex-start; gap:var(--s-2); margin-top:var(--s-3); padding-top:var(--s-3); border-top:1px solid var(--border); font-size:13px; min-width:0; }
+.sg-update > *{ max-width:100%; }
+.sg-update-h{ margin:0; font-size:13px; font-weight:500; color:var(--fg-muted); }
+.sg-update-status{ margin:0; font-size:14px; color:var(--fg); }
+.sg-update-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); }
+.sg-update-hint{ margin:0; }
+.sg-update-pre{ align-self:stretch; font-size:12px; max-height:18em; overflow:auto; border-radius:var(--r-sm); }
+.sg-update-toggle[aria-expanded="true"] .i{ transform:rotate(90deg); }
+.sg-update-notes{ align-self:stretch; max-height:40vh; overflow:auto; display:flex; flex-direction:column; gap:var(--s-3); }
+.sg-update-rel-h{ margin:0 0 var(--s-1); }
+.sg-update-ver{ font-family:var(--font-mono); font-weight:500; }
+.sg-update-link{ color:var(--fg); text-underline-offset:2px; }
+.sg-update-note{ white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }

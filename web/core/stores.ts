@@ -5,6 +5,7 @@
 // zustand's vanilla createStore: setState is synchronous (a write is read back at once), a listener runs on each write.
 import { createStore, type StoreApi } from "zustand/vanilla";
 import type { MeInfo } from "../../src/shared/me.ts";
+import type { UpdateBadge } from "../../src/shared/update.ts";
 import type { ListProject, ListRow, ProjectListEntry } from "../../src/shared/list.ts";
 
 export type ModelRef = { provider: string; modelId: string };
@@ -29,6 +30,8 @@ export type MeState = {
   chip: { c: ChipRef; warn: boolean; def: (ModelRef & { thinkingLevel?: string }) | null; follow: ModelRef | null; rev: number };
   /** The model menu's message line. */
   modelMsg: { fn: () => string; kind: string } | null;
+  /** (Stage 10.9o, D548) The last SSE `update` event (none before one): Settings > General > About's block fetches again. */
+  update?: UpdateBadge;
 };
 
 export type UiState = {

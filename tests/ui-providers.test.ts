@@ -290,7 +290,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     const drawer = readFileSync(join(ROOT, "web", "features", "frame", "drawer.ts"), "utf8"); // (syncInert: Stage 8.7i)
     expect(drawer).toContain('if (side) side.inert = st || (isMobile() && !document.body.classList.contains("drawer-open"));');
     expect(drawer).toContain('for (const n of $("app")?.children ?? []) if (n !== side && n.id !== "settings") (n as HTMLElement).inert = st;'); // (Stage 10.4y: all of #app behind settings but it: tests/web-frame.test.tsx)
-    expect(pageSource()).toContain('$("settings-btn").toggleAttribute("data-unread", attention);'); // (web/core/page/me.ts syncReady, Stage 8.8i)
+    expect(pageSource()).toContain('$("settings-btn").toggleAttribute("data-unread", attention || !!s.lastMe?.update);'); // (web/core/page/me.ts syncReady, Stage 8.8i; a newer release since Stage 10.9o: tests/web-page-me.test.ts)
     // the queue bar's toggle is scoped: the settings radios are .seg-btn too
     const page = code(pageFiles()); // (AST)
     expect(callsOf(page, "querySelectorAll", ".seg-btn")).toEqual([]);
