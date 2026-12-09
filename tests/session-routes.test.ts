@@ -187,8 +187,8 @@ describe("global routes by path (Stage 3.0v)", () => {
     for (const method of ["GET", "PUT", "DELETE"]) {
       expect([method, await call(method, "/api/restart", { auth: true, ...(method === "GET" ? {} : { body: "{}" }) })]).toEqual([method, { status: 405, j: { error: "method not allowed" } }]);
     }
-    // startServer runs without --supervise: nothing would start it again
-    expect(await call("POST", "/api/restart", { auth: true, body: "{}" })).toEqual({ status: 409, j: { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" } });
+    // startServer runs with --no-supervise (Stage 10.9l): nothing would start it again
+    expect(await call("POST", "/api/restart", { auth: true, body: "{}" })).toEqual({ status: 409, j: { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" } });
     for (const path of ["/api/version/", "/api/version/x", "/api/versionx", "/api/me/", "/api/me/x", "/api/mex", "/api/restart/", "/api/restart/x", "/api/restartx"]) {
       for (const method of ["GET", "POST"]) {
         const r = await call(method, path, { auth: true, ...(method === "POST" ? { body: "{}" } : {}) });

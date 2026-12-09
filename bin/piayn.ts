@@ -10,8 +10,11 @@
 //                                       OAuth entries only with --include-oauth: the refresh token is then SHARED with
 //                                       Pi, and whichever side refreshes first makes the other sign in again.
 //   piayn serve [--host 127.0.0.1|<Tailscale IP>] [--port 8788] [--model PROVIDER/ID or a CLIProxyAPI ID (pins the model for every session; default: the saved default)] [--thinking off|minimal|low|medium|high|xhigh|max]
-//               [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie] [--supervise]
-//     --supervise: run the server as a child of this process (src/supervise.ts) and start it again when it asks to
+//               [--code-mode off|on|only|auto] [--auth off|token] [--allowed-host NAME[:PORT][,…]] [--secure-cookie] [--no-supervise]
+//     (Stage 10.9l, D547) Supervised by default; --no-supervise: the server is this process (--supervise, which the
+//         service units give, is the default said again; both: exit 2). The supervised child (PIAYN_SUPERVISED=1 with
+//         the supervisor's IPC channel) is never a supervisor itself; the variable alone is not a child.
+//     supervised: run the server as a child of this process (src/supervise.ts) and start it again when it asks to
 //         (exit 75: POST /api/restart, Settings > General > Restart server, or SIGUSR2) or after a crash (backoff 1 s,
 //         2 s, 4 s ... 30 s). Ctrl+C / SIGTERM stop both. PIAYN_SUPERVISE_BACKOFF_MS changes the first backoff (tests).
 //         A child that said it is stopping and has not exited 30 s later is killed (Stage 6.0c; PIAYN_SUPERVISE_STOP_MS, tests).
@@ -94,7 +97,12 @@ let authMode: "off" | "token" = "off";
 let port = 8788;
 let host = "127.0.0.1";
 let allowedHosts: string[] = [];
+let supervising = false;
 if (cmd === "serve") {
+  // (Stage 10.9l, D547) supervised unless --no-supervise, or this is the supervised child (the variable and the IPC
+  // channel: src/server.ts counts the same two)
+  if (argv.includes("--supervise") && argv.includes("--no-supervise")) fail("--supervise and --no-supervise: give one (supervised is the default)", 2);
+  supervising = !argv.includes("--no-supervise") && !(process.env.PIAYN_SUPERVISED === "1" && typeof process.send === "function");
   const p = flag("port", process.env.PIAYN_PORT || undefined) ?? "8788";
   if (!/^\d{1,5}$/.test(p) || Number(p) > 65535) fail(`--port must be a number from 0 to 65535 (got ${p})`, 2);
   port = Number(p);
@@ -160,8 +168,37 @@ if (cmd === "init") {
   process.stdout.write(`${createToken(paths.data)}\n`);
 } else if (cmd === "import-pi-auth") {
   await importPiAuth();
-} else if (cmd === "serve" && argv.includes("--supervise")) {
-  // the settings above were checked here already: a typo exits 2 before any child runs
+} else if (cmd === "serve") {
+  // (Stage 10.6as) what stops a start in this home's files, before the dependency check and the server's modules (serve()
+  // asks again, with the same words): a broken models.json (not with PIAYN_STUB=1, as serve()) and, with --auth token, no
+  // usable login token. They came after src/server.ts's 657 modules (285 of src/): 0.2 s a run here, and the three runs
+  // of unit-home's "broken models.json" went over 5 s on the macOS CI runner. The lock (exit 3) and the port (exit 4)
+  // stay in serve(): the lock is held by it, and a port looked at before the lock would answer 4 for a home in use.
+  // (Stage 10.9l) In the supervisor too, before any child (as the settings above): a start that would only be refused
+  // starts no server; the child asks again (each start: models.json may have changed since).
+  {
+    const { modelsStartProblem } = await import("../src/models-config.ts");
+    const bad = process.env.PIAYN_STUB === "1" ? undefined : modelsStartProblem(modelsJsonPath(), join(paths.data, "provider-key"));
+    if (bad) fail(`model config: ${bad}`);
+    if (authMode === "token") {
+      const { Auth, tokenModeRefusal } = await import("../src/auth.ts");
+      const why = tokenModeRefusal(new Auth(paths.data), paths.data);
+      if (why) fail(why);
+    }
+  }
+  if (supervising) await superviseServe();
+  else await serveHere();
+} else {
+  process.stderr.write(helpText());
+  process.exit(2);
+}
+
+/**
+ * serve, supervised (the default; Stage 10.9l, D547): the server runs as this process's child (src/supervise.ts) and
+ * this process exits with what supervision ends with. The settings were checked already: a typo exits 2 before any
+ * child runs.
+ */
+async function superviseServe(): Promise<never> {
   const { supervise, childArgs, serverChildEnv, startupNames } = await import("../src/supervise.ts");
   // (Stage 6.4o, D350) the main process of a piayn systemd service only: what a server leaves in its cgroup is stopped
   const { reapCgroup, serviceCgroup } = await import("../src/service-cgroup.ts");
@@ -182,22 +219,10 @@ if (cmd === "init") {
   // stays out (serverChildEnv: bun reads it before .env, so this process never had those options)
   const { NO_ENV_FILE } = await import("../src/bun-env.ts");
   process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup, ...(launched ? { rotate: launched.rotate } : {}) }));
-} else if (cmd === "serve") {
-  // (Stage 10.6as) what stops a start in this home's files, before the dependency check and the server's modules (serve()
-  // asks again, with the same words): a broken models.json (not with PIAYN_STUB=1, as serve()) and, with --auth token, no
-  // usable login token. They came after src/server.ts's 657 modules (285 of src/): 0.2 s a run here, and the three runs
-  // of unit-home's "broken models.json" went over 5 s on the macOS CI runner. The lock (exit 3) and the port (exit 4)
-  // stay in serve(): the lock is held by it, and a port looked at before the lock would answer 4 for a home in use.
-  {
-    const { modelsStartProblem } = await import("../src/models-config.ts");
-    const bad = process.env.PIAYN_STUB === "1" ? undefined : modelsStartProblem(modelsJsonPath(), join(paths.data, "provider-key"));
-    if (bad) fail(`model config: ${bad}`);
-    if (authMode === "token") {
-      const { Auth, tokenModeRefusal } = await import("../src/auth.ts");
-      const why = tokenModeRefusal(new Auth(paths.data), paths.data);
-      if (why) fail(why);
-    }
-  }
+}
+
+/** serve in this process: --no-supervise, or the supervised child. */
+async function serveHere() {
   // (Stage 9.7a, D454) node_modules against bun.lock before the server's modules (which fail first with the wrong
   // packages): bun install when they differ (src/deps.ts; a start after a failed install of the same lock waits
   // DEPS_RETRY_MS), and a reason that says so when that does not fix them. The supervised child too: every start.
@@ -229,7 +254,7 @@ if (cmd === "init") {
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
       stubProviders: process.env.PIAYN_STUB_PROVIDERS === "1", // tests / smoke checks: stub-key, stub-oauth, ... (no network)
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
-      supervised: process.env.PIAYN_SUPERVISED === "1", // set by --supervise for its child (POST /api/restart)
+      supervised: process.env.PIAYN_SUPERVISED === "1", // set by the supervisor for its child (POST /api/restart)
       service: !!process.env.PIAYN_SUPERVISED_UNIT, // (Stage 6.7e) and as a systemd service's: a restart is the whole unit's
       repo, // (Stage 9.7a) the checkout a restart checks and installs in
       importMs,
@@ -237,9 +262,6 @@ if (cmd === "init") {
   } catch (e: any) {
     fail(e?.message ?? String(e), e instanceof LockHeld ? 3 : e instanceof PortInUse ? 4 : 1);
   }
-} else {
-  process.stderr.write(helpText());
-  process.exit(2);
 }
 
 /**

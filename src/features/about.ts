@@ -20,7 +20,7 @@ export type AboutRouteDeps = {
   refState: (ref: { provider: string; modelId: string } | undefined) => Promise<string>;
   /** src/server.ts defaultInfo: the default model with its effective thinking level, or null. */
   defaultInfo: () => unknown;
-  /** Fixed at start: the auth mode, `serve --supervise`, this process's boot id. */
+  /** Fixed at start: the auth mode, supervised (serve's default; not --no-supervise), this process's boot id. */
   auth: "off" | "token"; supervised: boolean; boot: string;
   /** (Stage 6.7e, D363) The supervisor is a piayn systemd service's: a restart is the whole unit's, the supervisor too. */
   service: boolean;
@@ -72,7 +72,8 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
       webBuild: webBuild(),
     }));
   });
-  // Restart (Stage 2.5g): only under `serve --supervise` (else 409 not_supervised: nothing would start it again).
+  // Restart (Stage 2.5g): only when supervised (serve's default since Stage 10.9l, D547; else, --no-supervise: 409
+  // not_supervised, nothing would start it again).
   // Answers first, then the usual shutdown with exit 75 (RESTART_CODE); the supervisor starts a new process, which
   // resumes what the shutdown leaves (as after a SIGTERM). Behind the Host, peer, Origin, 415 and auth checks.
   // (Stage 9.7a, D454) Only once the new process could come up: piayn's dependencies match bun.lock (installed when
@@ -80,7 +81,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   // or the check's output, masked) and this server goes on. Another POST meanwhile: 409 restart_busy.
   route("/api/restart", {}, async ({ req, srv }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
-    if (!supervised) return json(409, { error: "not running under `piayn serve --supervise`; restart the server by hand", code: "not_supervised" });
+    if (!supervised) return json(409, { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" });
     if (preparing) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
     preparing = true;
     let ready: PrepareResult;

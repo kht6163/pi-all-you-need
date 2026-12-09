@@ -39,13 +39,14 @@ check(){ local name=$1; shift; if "$@" >/dev/null; then ok "$name"; else bad "$n
 piayn(){ "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" "$@" --home "$QH"; }
 rtpid(){ awk 'NR==1{print ($1=="v2" ? $2 : $1)}' "$QH/data/piayn.lock" 2>/dev/null; }  # (Stage 10.5a) v2 <pid> <ISO>
 urlhost(){ case $1 in *:*) echo "[$1]";; *) echo "$1";; esac; }
-start(){ # $1 host, then extra serve args; stub model unless REAL=1; --auth $MODE always
+start(){ # $1 host, then extra serve args; stub model unless REAL=1; --auth $MODE always; --no-supervise (Stage 10.9l: the
+  # server is the process this script signals and finds by the lock's pid)
   local h=$1; shift
   mkdir -p "$QH/host-home"   # (Stage 6.4h) the commands' HOME (PIAYN_HOST_HOME): this run's, never the user's
   if [ "${REAL:-0}" = 1 ]; then
-    PIAYN_HOST_HOME="$QH/host-home" setsid "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_HOST_HOME="$QH/host-home" setsid "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" --no-supervise "$@" >> "$LOG" 2>&1 < /dev/null &
   else
-    PIAYN_HOST_HOME="$QH/host-home" PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" "$@" >> "$LOG" 2>&1 < /dev/null &
+    PIAYN_HOST_HOME="$QH/host-home" PIAYN_STUB=1 PIAYN_STUB_PROVIDERS=1 PIAYN_STUB_SECRET=$STUB_SECRET PIAYN_STUB_TPS=${TPS:-400} setsid "${ISOLATE[@]}" "$BUN" "$REPO/bin/piayn.ts" serve --home "$QH" --host "$h" --port $PORT --auth "$MODE" --no-supervise "$@" >> "$LOG" 2>&1 < /dev/null &
   fi
   for _ in $(seq 1 100); do curl -s -o /dev/null "http://$(urlhost "$h"):$PORT/" && return 0; sleep 0.1; done; return 1; }
 stop(){ local p; p=$(rtpid); [ -n "$p" ] && kill "$p" 2>/dev/null; for _ in $(seq 1 50); do [ -n "$p" ] && kill -0 "$p" 2>/dev/null || break; sleep 0.1; done; }

@@ -130,7 +130,8 @@ describe("the program and its environment", () => {
     expect([sd.calls(), sd.trapped()]).toEqual([[], []]);
     // bin/piayn.ts's supervisor restarts through it, and through nothing else of src/service-ctl.ts
     const bin = readFileSync(join(ROOT, "bin", "piayn.ts"), "utf8");
-    const sup = bin.slice(bin.indexOf('cmd === "serve" && argv.includes("--supervise")'), bin.indexOf('} else if (cmd === "serve") {'));
+    const sup = bin.slice(bin.indexOf("async function superviseServe("), bin.indexOf("async function serveHere("));
+    expect(sup.length).toBeGreaterThan(100);
     expect([sup.includes(".restartOwnUnit(unit, { env: process.env })"), /runSystemctl|runJournalctl|ctlProgram/.test(sup)]).toEqual([true, false]);
   }, 30_000);
 

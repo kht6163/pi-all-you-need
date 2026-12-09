@@ -1,5 +1,6 @@
-// `piayn serve --supervise` (Stage 2.5g): this process runs the server as a child (the same command line without
-// --supervise, env PIAYN_SUPERVISED=1, stdio inherited, an IPC channel) and starts it again:
+// `piayn serve --supervise` (Stage 2.5g; serve's default since Stage 10.9l, D547 — `--no-supervise` turns it off): this
+// process runs the server as a child (the same command line without --supervise, env PIAYN_SUPERVISED=1, stdio
+// inherited, an IPC channel: bin/piayn.ts never supervises from such a child) and starts it again:
 //   - exit 75 (RESTART_CODE: POST /api/restart, or SIGUSR2 to either process): at once;
 //   - any other exit after the server was up once (a crash, a start that fails after an edit to the code): after a
 //     backoff of 1 s, 2 s, 4 s, ... capped at 30 s; a run that lasted 60 s or more starts the count again.

@@ -1,4 +1,5 @@
-// `piayn serve --supervise` and POST /api/restart (Stage 2.5g): src/supervise.ts nextStep (restart at once on 75,
+// `piayn serve` supervised (--supervise; the default since Stage 10.9l, D547 — --no-supervise is the one process) and
+// POST /api/restart (Stage 2.5g): src/supervise.ts nextStep (restart at once on 75,
 // backoff 1 s, 2 s, 4 s ... 30 s after crashes, reset after a stable run, the codes that end it) and supervise() with a
 // small stand-in child; a real supervised server (PIAYN_STUB=1, temp PIAYN_HOME and HOME, 127.0.0.1, random port)
 // restarted from the API, after a SIGKILL, and stopped with SIGTERM; /api/restart's refusals on a plain serve; the
@@ -6,12 +7,13 @@
 //   bun test tests/supervise.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { childArgs, createStopWatchdog, MAX_BACKOFF_MS, nextStep, RESTART_CODE, serverChildEnv, STABLE_MS, startupNames, STOP_KILL_MS, supervise, type SuperviseState } from "../src/supervise.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { spawnServe } from "./helpers/server.ts";
+import { reapAfterExit, serverEnv, spawnServe } from "./helpers/server.ts";
 import { htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
@@ -363,6 +365,106 @@ if (process.env.PIAYN_SUPERVISED === "1" && !existsSync(${JSON.stringify(entered
   }, 60000);
 });
 
+// (Stage 10.9l, D547) serve's default is supervised; --no-supervise is the one process
+/** The pids of this home's `bin/piayn.ts serve` processes (the supervisor and its server; nothing else runs that line). */
+const serveProcs = (home: string) => {
+  const r = Bun.spawnSync(["ps", "-A", "-ww", "-o", "pid=,args="], { stdout: "pipe", stderr: "pipe", timeout: 10_000 });
+  return r.stdout.toString().split("\n").filter((l) => l.includes("bin/piayn.ts serve") && l.includes(` --home ${home} `)).map((l) => Number(l.trim().split(/\s+/)[0])).sort((a, b) => a - b);
+};
+describe("serve's default: supervised (Stage 10.9l, D547)", () => {
+  test("no flag: the server is the supervisor's child (/api/me supervised), its address line once, no supervisor under it; SIGTERM stops both", async () => {
+    const home = join(tmp, "home-def");
+    const s = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
+    try {
+      await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
+      const [pid] = listening(s.out());
+      expect(pid).not.toBe(s.p.pid);
+      expect((await me(s.base))!.supervised).toBe(true);
+      // the child supervises nothing (PIAYN_SUPERVISED=1 and the IPC channel): two processes, one address line
+      expect(serveProcs(home)).toEqual([s.p.pid, pid].sort((a, b) => a - b));
+      expect(s.out().match(/piayn listening on /g)?.length).toBe(1);
+      expect(s.out()).not.toContain("[supervisor"); // a start that went well: the supervisor says nothing
+      s.p.kill("SIGTERM");
+      expect(await s.p.exited).toBe(0);
+      expect(alive(pid)).toBe(false);
+    } finally { s.p.kill("SIGKILL"); await s.p.exited; }
+  }, 60_000);
+
+  test("--no-supervise: one process, not supervised; PIAYN_SUPERVISED=1 left in the shell does not stop a no-flag serve from supervising", async () => {
+    const plain = await spawnServe({ home: join(tmp, "home-nosv"), args: ["--no-supervise"], env: { HOME: testHome } });
+    try {
+      await poll("the plain server", () => listening(plain.out()).length === 1, { ms: 30_000, every: 50 });
+      expect(listening(plain.out())).toEqual([plain.p.pid]);
+      expect((await me(plain.base))!.supervised).toBe(false);
+      expect(await restart(plain.base)).toMatchObject({ status: 409, j: { code: "not_supervised" } });
+    } finally { plain.p.kill("SIGTERM"); await plain.p.exited; }
+    const left = await spawnServe({ home: join(tmp, "home-left"), supervise: "default", env: { HOME: testHome, PIAYN_SUPERVISED: "1" } });
+    try {
+      await poll("the supervised server", () => listening(left.out()).length === 1, { ms: 30_000, every: 50 });
+      expect(listening(left.out())[0]).not.toBe(left.p.pid);
+      expect((await me(left.base))!.supervised).toBe(true);
+    } finally { left.p.kill("SIGTERM"); await left.p.exited; }
+  }, 60_000);
+
+  test("--supervise with --no-supervise: exit 2 before the home", () => {
+    const home = join(tmp, "home-both");
+    const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", home, "--port", "0", "--supervise", "--no-supervise"], { env: serverEnv(join(tmp, "home-both-env"), { HOME: testHome }), stdout: "pipe", stderr: "pipe", timeout: 20_000 });
+    expect([r.exitCode, r.stderr.toString().includes("--supervise and --no-supervise"), existsSync(home)]).toEqual([2, true, false]);
+  }, 30_000);
+
+  test("a held home (exit 3), a taken port (exit 4), an address not up (exit 1): the supervisor ends with the code, the server started once", async () => {
+    const once = (out: string, code: number, last: string) => [out.split("\n").filter((l) => l.startsWith("piayn: ")).length, out.split(last).length - 1, /starting it again|restarting the server/.test(out), code];
+    const home = join(tmp, "home-def-lock");
+    const a = await spawnServe({ home, args: ["--no-supervise"], env: { HOME: testHome } });
+    try {
+      await poll("the plain server", () => listening(a.out()).length === 1, { ms: 30_000, every: 50 });
+      const b = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
+      const code = await b.p.exited;
+      await poll("the supervisor's last line", () => b.out().includes("(code 3); exiting"), { ms: 5000, every: 50 });
+      expect(once(b.out(), code, "the server cannot start (code 3); exiting")).toEqual([1, 1, false, 3]);
+    } finally { a.p.kill("SIGTERM"); await a.p.exited; }
+    const held = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    try {
+      const c = await spawnServe({ home: join(tmp, "home-def-port"), supervise: "default", port: held.port, env: { HOME: testHome } });
+      const code = await c.p.exited;
+      await poll("the supervisor's last line", () => c.out().includes("(code 4); exiting"), { ms: 5000, every: 50 });
+      expect(once(c.out(), code, "the server cannot start (code 4); exiting")).toEqual([1, 1, false, 4]);
+    } finally { held.stop(true); }
+    // (a Tailscale address this computer does not have: EADDRNOTAVAIL before the first start completed)
+    const LATE = "100.64.0.1";
+    if (Object.values(networkInterfaces()).flat().some((x) => x?.address === LATE)) return;
+    const d = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), "serve", "--home", join(tmp, "home-def-late"), "--host", LATE, "--port", "18793"], { env: serverEnv(join(tmp, "home-def-late"), { HOME: testHome }), stdout: "pipe", stderr: "pipe" });
+    const reaped = reapAfterExit(d, join(tmp, "home-def-late"));
+    const [out, err, code] = await Promise.all([new Response(d.stdout).text(), new Response(d.stderr).text(), d.exited]);
+    await reaped;
+    expect(once(out + err, code, "the server could not start (code 1); exiting")).toEqual([1, 1, false, 1]);
+  }, 90_000);
+
+  test("Ctrl+C in a terminal (SIGINT to the foreground process group: the server and the supervisor both): exit 0, nothing left, one shutdown", async () => {
+    const home = join(tmp, "home-ctrlc");
+    const s = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
+    let pid = 0;
+    try {
+      await poll("the server", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
+      [pid] = listening(s.out());
+      expect(pid).not.toBe(s.p.pid);
+      // (the terminal's line discipline sends the group's every process the signal: the server gets one from it and
+      // one the supervisor passes on, and stops once)
+      process.kill(pid, "SIGINT");
+      s.p.kill("SIGINT");
+      expect(await s.p.exited).toBe(0);
+      expect(alive(pid)).toBe(false);
+      expect(serveProcs(home)).toEqual([]);
+      await poll("the shutdown line", () => s.out().includes("SIGINT: shutting down"), { ms: 5000, every: 50 });
+      expect([s.out().split("SIGINT: shutting down").length - 1, s.out().split("piayn listening on ").length - 1]).toEqual([1, 1]);
+    } finally {
+      s.p.kill("SIGKILL");
+      await s.p.exited;
+      if (pid && alive(pid)) process.kill(pid, "SIGKILL");
+    }
+  }, 60_000);
+});
+
 describe("POST /api/restart without --supervise", () => {
   test("409 not_supervised; the usual Origin / content-type / method checks", async () => {
     const s = await serveProc(join(tmp, "home-plain"), []);
@@ -378,7 +480,7 @@ describe("POST /api/restart without --supervise", () => {
     } finally { s.p.kill("SIGTERM"); await s.p.exited; }
   }, 60000);
 
-  test("PIAYN_SUPERVISED=1 alone (no IPC channel, no supervisor): not supervised, 409, still running", async () => {
+  test("PIAYN_SUPERVISED=1 alone (no IPC channel, no supervisor) with --no-supervise: not supervised, 409, still running", async () => {
     const s = await serveProc(join(tmp, "home-flag"), [], { PIAYN_SUPERVISED: "1" });
     try {
       await poll("the server", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
@@ -418,6 +520,12 @@ describe("Settings > General > Restart server", () => {
     expect(withLocale("en", () => I18N.t("settings.restart.hintService"))).toContain("(git pull; bun install runs by itself when needed)");
     expect(withLocale("en", () => I18N.t("settings.restart.hint"))).toContain("if the new code would not start, the server keeps running and says why");
     expect(withLocale("ko", () => I18N.t("settings.restart.hintService"))).toContain("감독 프로세스까지");
+    // (Stage 10.9l, D547) /api/me says a service, not which: the words fit systemd's and launchd's; a server that is not
+    // supervised was started with --no-supervise (the default is supervised)
+    for (const loc of I18N_LOCALES) withLocale(loc, () => {
+      expect([loc, I18N.t("settings.restart.hintService").includes("systemd"), I18N.t("settings.restart.hintService").includes("launchd")]).toEqual([loc, true, true]);
+      expect([loc, I18N.t("err.not_supervised").includes("--no-supervise")]).toEqual([loc, true]);
+    });
   });
 
   test("Settings > General's card (React since Stage 8.7g, web/features/general): hidden unless /api/me says supervised; POST /api/restart, then a reload", () => {

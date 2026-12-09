@@ -117,7 +117,8 @@ export async function serve(o: { home?: string; env?: Record<string, string | un
     const env = { ...process.env, ...(o.env ?? {}) } as NodeJS.ProcessEnv;
     for (const [k, v] of Object.entries(o.env ?? {})) if (v === undefined) delete env[k];
     delete env.MAC_SMOKE_REAL_HOME; // (the account's own home: step 19's listing only)
-    const p = spawn(BUN, [PIAYN, "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), "--code-mode", "off"], { stdio: ["ignore", "pipe", "pipe"], env });
+    // (Stage 10.9l, D547: serve is supervised by default) the server is this process: its pid is the one the steps signal
+    const p = spawn(BUN, [PIAYN, "serve", "--home", home, "--host", "127.0.0.1", "--port", String(port), "--code-mode", "off", "--no-supervise"], { stdio: ["ignore", "pipe", "pipe"], env });
     let out = "";
     const take = (b: Buffer) => { const t = b.toString("utf8"); out += t; appendFileSync(file, t); };
     p.stdout!.on("data", take);

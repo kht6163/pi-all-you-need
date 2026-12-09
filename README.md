@@ -123,6 +123,10 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
 4. **Chat.** Choose a model with the model chip in the composer, type `/` to see the commands, and press **Esc** twice
    to stop a run.
 
+`serve` runs supervised: a small supervisor process starts the server as its child, starts it again after a crash, and
+gives Settings > General a **Restart server** button (use it after `git pull`). Ctrl+C stops both. To run the server
+in one process instead, add `--no-supervise`.
+
 `piayn --help` lists every command and option (`piayn help serve` shows one command), and `piayn --version` prints the
 version, the git commit and Bun's version. Run `bun link` once to get the `piayn` command. Until then, use
 `bun bin/piayn.ts`.
@@ -157,7 +161,7 @@ The main options of `serve`, as a flag or an environment variable (a flag wins o
 | `--thinking LEVEL` | `PIAYN_THINKING` | default thinking level (`off` … `max`) |
 | `--code-mode MODE` | `PIAYN_CODE_MODE` | `off`, `on`, `only` or `auto` for this process |
 | `--allowed-host LIST` | `PIAYN_ALLOWED_HOSTS` | extra Host names, e.g. your MagicDNS name (flag and variable are merged) |
-| `--supervise` | | restart on request (Settings > General) or after a crash |
+| `--no-supervise` | | no supervisor: no restart from Settings > General, none after a crash (supervised is the default) |
 
 All of piayn's state lives under the home folder: sessions, provider sign-ins, settings and logs. The
 [guide](GUIDE.md#piayn_home-all-runtime-state) lists every file in it, and [Quick start](GUIDE.md#quick-start)

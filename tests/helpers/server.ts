@@ -56,6 +56,12 @@ export type ServerOptions = {
   env?: Record<string, string | undefined>;
   /** Extra serve arguments (after --home/--host/--port). */
   args?: string[];
+  /**
+   * (Stage 10.9l, D547) serve runs supervised by default (a supervisor, the server its child). A test server is the one
+   * process: --no-supervise is added (its pid is the server's, a signal reaches the server, no supervisor's lines)
+   * unless `args` has --supervise or --no-supervise, or this is "default": no flag, serve's own default.
+   */
+  supervise?: "default";
   host?: string;
   /** A fixed port: no retry when it is in use. Without it a free port is picked (and picked again on exit 4). */
   port?: number;
@@ -81,6 +87,12 @@ export type ServerOptions = {
 };
 
 const ATTEMPTS = 3;
+
+/** (Stage 10.9l, D547) The serve arguments a test gives, with --no-supervise unless it chose (ServerOptions.supervise). */
+export function serveArgs(o: Pick<ServerOptions, "args" | "supervise">): string[] {
+  const a = o.args ?? [];
+  return o.supervise === "default" || a.includes("--supervise") || a.includes("--no-supervise") ? a : [...a, "--no-supervise"];
+}
 
 /**
  * (Stage 6.4g) In front of every test server: util-linux setpriv arms the parent-death signal, so a server goes (SIGTERM:
@@ -317,7 +329,7 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
   if (o.seedProject) seedTestProject(o.home);
   const e = serverEnv(o.home, o.env);
   const probe = o.lagProbe ? ["--preload", join(import.meta.dir, "lag-probe.ts")] : [];
-  const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...(o.args ?? [])],
+  const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, ...probe, join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", host, "--port", String(port), ...serveArgs(o)],
     { env: e, stdout: "pipe", stderr: "pipe" });
   const reaped = reapAfterExit(p, o.home);
   let out = "";
@@ -359,7 +371,8 @@ async function startOnce(o: ServerOptions, port: number): Promise<{ srv: Srv } |
 export type Proc = { p: ReturnType<typeof Bun.spawn>; port: number; base: string; out: () => string };
 
 /**
- * `piayn serve` (PIAYN_STUB=1) as a raw child process, for tests that signal it, read its exit code or run --supervise:
+ * `piayn serve` (PIAYN_STUB=1) as a raw child process, for tests that signal it, read its exit code or run --supervise
+ * (or serve's default, supervised: `supervise: "default"`; else --no-supervise, ServerOptions.supervise):
  * stdout and stderr together in out(). Resolves once it printed "piayn listening" or exited (or after `timeoutMs`;
  * the caller's own wait then fails). Like startServer, a picked port that another process (a parallel test worker)
  * takes before the bind (exit 4) is picked again; a fixed `port` (or PIAYN_TEST_PORT in the environment) is not.
@@ -369,7 +382,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
   for (let attempt = 1; ; attempt++) {
     const port = o.port ?? (o.pickPort ? o.pickPort(freePort) : freePort());
     const e = serverEnv(o.home, o.env);
-    const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, o.script ?? join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...(o.args ?? [])],
+    const p = Bun.spawn([...WITH_TEST, o.bin ?? process.execPath, o.script ?? join(ROOT, "bin/piayn.ts"), "serve", "--home", o.home, "--host", "127.0.0.1", "--port", String(port), ...serveArgs(o)],
       { env: e, stdout: "pipe", stderr: "pipe", ...(o.cwd ? { cwd: o.cwd } : {}) });
     void reapAfterExit(p, o.home);
     let out = "";

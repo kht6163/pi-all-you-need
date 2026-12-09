@@ -56,7 +56,7 @@ describe("Stage 2.5v: --help", () => {
     opts.delete("workspace"); // removed in 2.1i: only its refusal remains
     // which command reads which option (the rest are global)
     const by: Record<string, string[]> = {
-      serve: ["host", "port", "model", "thinking", "code-mode", "auth", "allowed-host", "secure-cookie", "supervise"],
+      serve: ["host", "port", "model", "thinking", "code-mode", "auth", "allowed-host", "secure-cookie", "supervise", "no-supervise"],
       init: ["import-pi", "force"],
       "import-pi-auth": ["providers", "include-oauth", "force"],
     };

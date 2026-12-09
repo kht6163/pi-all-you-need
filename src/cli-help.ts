@@ -27,16 +27,20 @@ Options:
   --allowed-host LIST   extra Host header names to accept, NAME[:PORT][,...] (merged with env PIAYN_ALLOWED_HOSTS);
                         a name without a port means the bound port. A foreign Host gets 421
   --secure-cookie       mark the login cookie Secure (behind an HTTPS proxy; env PIAYN_SECURE_COOKIE=1)
-  --supervise           run the server as a child and start it again on request (exit 75: Settings > General >
-                        Restart server, POST /api/restart, SIGUSR2) or after a crash (backoff 1 s ... 30 s); as
-                        piayn's systemd service (piayn help service) it first stops what the old server left in
-                        the service's cgroup. Settings > General > Restart server first checks that the new
-                        process could start (bun install when the dependencies changed); if not, it says why
+  --no-supervise        run the server in this process only. By default serve is supervised: the server runs as
+                        a child of this process, which starts it again on request (exit 75: Settings > General >
+                        Restart server, POST /api/restart, SIGUSR2) or after a crash (backoff 1 s ... 30 s), and
+                        stops with it on 0, 2, 3 or 4 or when its first start fails; as piayn's service (piayn
+                        help service) it first stops what the old server left. Settings > General > Restart server
+                        first checks that the new process could start (bun install when the dependencies changed);
+                        if not, it says why. --supervise says the default again (the service units give it)
 
 Dependencies: before it starts, serve compares this checkout's node_modules with its bun.lock and, when they
 differ, runs bun install --frozen-lockfile here (not again for 10 minutes after one that failed; env
 PIAYN_DEPS_INSTALL=off: never); when they still differ it exits 1 saying which packages.
-Signals: SIGINT, SIGTERM and SIGHUP stop the server gracefully (exit 0); SIGUSR2 restarts it under --supervise.
+Signals: SIGINT, SIGTERM and SIGHUP stop the server gracefully (exit 0; supervised, the supervisor passes them on
+and exits once the server has); SIGUSR2 restarts it (supervised only). Bun reads the .env files of the folder you
+start in once, in the supervisor; the server gets that environment and reads none itself.
 Exit codes: 0 stopped, 1 error, 2 bad option, 3 the home is in use by another piayn, 4 the port is in use.
 Environment: PIAYN_ALLOWED_ORIGINS (extra Origins, comma-separated), PIAYN_MODELS_JSON (a models.json managed
 outside piayn), PIAYN_SESSION_CACHE=off (browsers keep opened sessions in each tab's memory only, not on the

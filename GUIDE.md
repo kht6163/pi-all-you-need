@@ -129,6 +129,10 @@ bun bin/piayn.ts --help                                  # every command and opt
 bun bin/piayn.ts --version                               # e.g. "piayn 0.2.0 (e15bfb4, bun 1.4.3)"
 ```
 
+`serve` runs supervised (since Stage 10.9l): a small supervisor process starts the server as its child, so Settings >
+General has **서버 다시 시작** and a crashed server comes back (see
+[Running under a supervisor](#running-under-a-supervisor)); `--no-supervise` runs the server in the one process.
+
 ### Linux and macOS
 
 The server runs on **Linux** and, since Stage 10.5, on **macOS** (Apple silicon and Intel), with the same features on
@@ -165,8 +169,9 @@ On macOS:
 (package.json's version, the git commit of this checkout when there is one, Bun's version; also in Settings > General >
 **정보** and `GET /api/version`) never create a home directory. A port that is already taken stops `serve` with
 "port N on HOST is already in use" and **exit 4**, before anything else starts (exit codes: 1 error, 2 bad option or
-`--port` outside 0–65535, 3 the home is in use by another piayn, 4 the port is in use). SIGINT, SIGTERM and **SIGHUP**
-(the terminal closed) all stop the server gracefully (exit 0).
+`--port` outside 0–65535, 3 the home is in use by another piayn, 4 the port is in use; the supervisor ends with the
+server's 2, 3 and 4 instead of starting it again). SIGINT, SIGTERM and **SIGHUP** (the terminal closed) all stop the
+server gracefully (exit 0); supervised, Ctrl+C stops the server and then the supervisor, and nothing is left.
 
 ### First run: add a provider
 
@@ -279,8 +284,10 @@ Any Bun 1.4 binary runs the server: its file helpers (`src/fs-helper.ts`) and la
 `/usr/local/bin/bun`.) The Bun processes the server starts for itself (the file helpers, the lifeline, ssh's askpass,
 Archify, the Antigravity worker) read no `.env` of the folder they start in (`--no-env-file`; since Stage 7.3f and 7.4g).
 
-**`serve --supervise`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
-arguments and `PIAYN_SUPERVISED=1`). Bun reads the `.env` files of the folder you start it in once, in the supervisor,
+**`serve`** runs the server as a child of a small supervisor (`src/supervise.ts`; the child gets the same
+arguments and `PIAYN_SUPERVISED=1`). This is the default since Stage 10.9l (D547) for a server you start by hand too
+(before, only `serve --supervise` and the services did); `--supervise` is still taken (the service units give it) and
+`--no-supervise` runs the server in the one process (both together: exit 2). Bun reads the `.env` files of the folder you start it in once, in the supervisor,
 as a plain `serve` reads them; the child gets that environment and reads none itself (since Stage 7.4f:
 `--no-env-file`; a `BUN_OPTIONS` only `.env` gave is not applied, as in a plain `serve`), so every start has the same
 variables (a change to `.env` counts from the supervisor's next start; as a systemd service, a restart from the app is
@@ -292,9 +299,11 @@ changes the first step, for tests). It stops with the child's code when the chil
 child and the supervisor exits once it has (a second one kills it); a child whose supervisor is gone stops too. Before it
 closes, the child tells the supervisor the code it will exit with; a child that has not exited **30 s** later (a close or
 an exit that hangs) is killed (SIGKILL) and that code still decides: a restart starts it again, a stop ends supervision
-(`PIAYN_SUPERVISE_STOP_MS` changes the 30 s, for tests). Without
-`--supervise` the restart route answers 409 `not_supervised` and the settings card is hidden. `PIAYN_SUPERVISED=1`
-counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on. As
+(`PIAYN_SUPERVISE_STOP_MS` changes the 30 s, for tests). With
+`--no-supervise` the restart route answers 409 `not_supervised` and the settings card is hidden. `PIAYN_SUPERVISED=1`
+counts only together with the supervisor's IPC channel, so the variable left in a shell does not turn restarts on (and
+does not keep a `serve` from supervising: only the supervisor's own child never supervises). A server started by hand
+reads `.env` this way now as well: once, in the supervisor. As
 piayn's systemd service, a restart asked for is the whole service's (below).
 
 ### Running as a systemd user service
@@ -1497,7 +1506,7 @@ model name under the status opens the models tab.
   sessions" below).
 - **일반** (general): the language menu, the theme (라이트 / 다크 / 시스템) and the busy-input mode (끼어들기 / 대기열,
   the same setting as the toggle above the composer). These three are kept in this browser's `localStorage` only.
-  Under `serve --supervise` (`/api/me` `supervised`) a **서버 다시 시작** card: after a confirmation it calls
+  When supervised (`serve`'s default; `/api/me` `supervised`) a **서버 다시 시작** card: after a confirmation it calls
   `POST /api/restart`, waits for a new process (`/api/me` `boot` changes; 60 s at most) and reloads that page (other
   open tabs and devices only reconnect; reload them by hand). An **정보** (About) card shows piayn's version, the git
   commit and Bun's version (`GET /api/version`).
@@ -2379,7 +2388,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
 | `GET /api/version` | `{version, commit?, bun}`: package.json's version, the git commit of the checkout (short; absent outside a git checkout), Bun's version; read once per process, no paths. 405 for other methods |
 | `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts); the UI skips the login screen when it answers (always with auth off) |
-| `POST /api/restart` `{}` | restarts the server (only under `serve --supervise`): `{ok}`, then the process shuts down as on SIGTERM and exits 75, and the supervisor starts a new one (an answer being written continues there, as after any restart); 409 `not_supervised` otherwise. `/api/me` reports `supervised` and `boot` (a random id per process) |
+| `POST /api/restart` `{}` | restarts the server (only when supervised: `serve`'s default, not `--no-supervise`): `{ok}`, then the process shuts down as on SIGTERM and exits 75, and the supervisor starts a new one (an answer being written continues there, as after any restart); 409 `not_supervised` otherwise. `/api/me` reports `supervised` and `boot` (a random id per process) |
 
 ### Providers, models and settings
 
