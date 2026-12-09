@@ -426,7 +426,7 @@ export async function serve(opts: ServeOptions) {
   setLspBinDir(join(paths.data, "lsp", "bin"), log); // rust-analyzer installed here (Stage 3.9s, src/lsp/binaries.ts)
   const lsp = lspService({ projects, backends, extensions, log, agent: () => agent });
   // Background tasks (Stage 3.9v, D180, src/features/background.ts): the background tool's tasks in the projects' folders
-  const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent });
+  const background = backgroundService({ projects, backends, extensions, log, dataDir: paths.data, agent: () => agent, pgids: paths.pgids });
   // Antigravity (Stage 9.5j, D451, src/features/antigravity.ts): the owner's agy as background tasks of its own kind
   const antigravity = antigravityService({ tasks: background.tasks, extensions, log, dataDir: paths.data, agent: () => agent, hostHome, runDir: paths.run, pgids: paths.pgids });
   // When a linked session at work counts as stalled (Stage 4.9i, D254, src/stall.ts): data/stall.json, Settings > Extensions;

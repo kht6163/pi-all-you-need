@@ -9,7 +9,9 @@
  * stripped, known secrets masked; each write shown at once, 3.9z3 — a secret split across writes may show) into an OutputLog of its own ($PIAYN_HOME/data/background/logs/<id>/, capped at BG_LOG_BYTES); one
  * that writes more than BG_RUNAWAY_BYTES within BG_RUNAWAY_MS is stopped ("runaway"); Stage 4.9k (D255) one that prints
  * nothing for its quiet limit (the start's quietMinutes, else the setting's, default 60, 0: none; src/background.ts
- * QuietWatch, a monotonic clock) is stopped too ("quiet"), and told as an end. At most the setting's number
+ * QuietWatch, a monotonic clock) is stopped too ("quiet"), and told as an end; Stage 10.9g (D541) one whose processes
+ * use CPU is not quiet (src/bg-cpu.ts: one ps for every task a look, its group, what is below it and what the lifeline
+ * saw; a ps that fails leaves the limit to output). At most the setting's number
  * (default 10, $PIAYN_HOME/data/background.json {limit, quietMinutes}) run at once per session.
  *
  * When one ends by itself (or runs away) and its start asked for it (notify), the session gets a message
@@ -51,6 +53,8 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { getSession, onSessionDeleted, QueueFull, SendRefused, sendMessage, SessionGone, sessionFolder, sessionProject, sessionWorking, type Agent } from "../agent.ts";
 import { BACKGROUND_ENTRY_KIND, BACKGROUND_EXTENSION, BG_CLOSE_GRACE_MS, BG_DISPLAY_TAIL, BG_KEY, BG_SUPERVISE_CHARS, bgSupervision, BG_GATHER_MS, BG_TELL_MAX, BG_KEEP_ENDED, BG_LOG_BYTES, BG_RUNAWAY_BYTES, BG_RUNAWAY_MS, BgLines, BgOutput, BgRefused, bgEndParts, bgKindOf, bgLive, DEFAULT_BG_LIMIT, DEFAULT_BG_QUIET_MINUTES, MAX_BG_LIMIT, MAX_BG_QUIET_MINUTES, OutputLog, QuietWatch, validQuietMinutes, READ_CHARS, READ_LINES, TELL_CHARS, type BackgroundToolDeps, type BgRecord, type BgStatus, type BgView } from "../background.ts";
 import { shellArgv, type Backends } from "../backend.ts";
+import { BgCpu } from "../bg-cpu.ts";
+import { hostPidDir } from "../host-shell.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, maskAll, maskExec } from "../mask.ts";
 import type { LongKill, LongProc } from "../project-runner.ts";
@@ -70,6 +74,8 @@ type Live = {
   reason?: "stopped" | "runaway" | "quiet" | "session";
   /** (Stage 4.9k) its quiet limit's watch (none: no limit). */
   quiet?: QuietWatch;
+  /** (Stage 10.9g, D541) stops the CPU looks' following of it. */
+  unwatch?: () => void;
   /** (Stage 4.9l) the stop was a person's. */
   by?: "person";
   /** (Stage 9.5j) a stop the agent is told of all the same (a kind's own stop: Antigravity's mode check). */
@@ -91,12 +97,19 @@ export type BgArgvStart = {
   kind: string; key: string; argv: readonly string[]; command: string;
   env?: Record<string, string>; folder?: string; notify?: boolean; quietMinutes?: number;
 };
-/** Where a session's task runs: its id, folder and backend. */
-export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, "spawn" | "shell"> };
+/**
+ * Where a session's task runs: its id, folder and backend; (Stage 10.9g) the folder its shell writes its pidfile in
+ * (src/host-shell.ts hostPidDir: the lifeline's .seen beside it), when known.
+ */
+export type BgPlace = { sid: string; cwd: string; backend: Pick<ProjectBackend, "spawn" | "shell">; pidDir?: string };
 
 export type BackgroundDeps = {
   projects: Pick<ProjectStore, "resolveChecked">; backends: Pick<Backends, "get">;
   extensions: Pick<ExtensionSettings, "isEnabled">; log: Log; dataDir: string; agent: () => Agent;
+  /** (Stage 10.9g, D541) data/run/pgids (the projects' shells' pidfiles); absent: the CPU looks see no .seen. */
+  pgids?: string;
+  /** (Stage 10.9g, D541) the CPU looks (tests: their own); absent: one of the server's. */
+  cpu?: BgCpu;
 };
 
 export class BackgroundTasks {
@@ -121,8 +134,11 @@ export class BackgroundTasks {
   /** A session's tasks changed (state, counts); a task printed (the viewers). Set by the routes. */
   onChange: (sid: string) => void = () => {};
   onOutput: (sid: string, id: string, from: number, to: number, text: string) => void = () => {};
+  /** (Stage 10.9g, D541) The CPU looks of the tasks with a quiet limit (src/bg-cpu.ts). */
+  readonly cpu: BgCpu;
 
   constructor(private deps: BackgroundDeps) {
+    this.cpu = deps.cpu ?? new BgCpu({ log: deps.log });
     this.dir = join(deps.dataDir, "background");
     this.logsDir = join(this.dir, "logs");
     this.file = join(this.dir, "tasks.json");
@@ -227,7 +243,7 @@ export class BackgroundTasks {
     const b = this.deps.backends.get(p);
     if (!b.spawn) throw new BgRefused("This project cannot run background tasks.", "background_remote");
     const cwd = (await sessionFolder(agent, conv, p.path, false)) ?? p.path;
-    return { sid, cwd, backend: b };
+    return { sid, cwd, backend: b, ...(this.deps.pgids ? { pidDir: hostPidDir(this.deps.pgids, p.id) } : {}) };
   }
   private async launch(place: BgPlace, o: { argv: readonly string[]; command: string; notify: boolean; quietMinutes?: number; kind?: string; key?: string; env?: Record<string, string> }): Promise<BgRecord> {
     const { sid, cwd, backend: b } = place, { command, notify, quietMinutes } = o;
@@ -272,9 +288,11 @@ export class BackgroundTasks {
     if (rec.quietMs) live.quiet = new QuietWatch(rec.quietMs, () => {
       if (live.reason) return;
       live.reason = "quiet";
-      this.deps.log(`session ${sid} background task ${rec.id} stopped: no output for ${quiet} min, its quiet limit`);
+      this.deps.log(`session ${sid} background task ${rec.id} stopped: no output for ${quiet} min, its quiet limit (its processes at work by CPU: no, or ps could not tell)`);
       live.proc.kill();
-    });
+    }, { busy: () => this.cpu.busyNow(rec.id) });
+    // (Stage 10.9g, D541) its processes at work: its quiet limit counts again (the looks start after the spawn, never at it)
+    if (live.quiet && proc.pid) live.unwatch = this.cpu.add(rec.id, { pid: proc.pid, quietMs: rec.quietMs, ...(place.pidDir ? { pidfile: join(place.pidDir, String(proc.pid)) } : {}) }, () => live.quiet?.grew());
     this.live.set(rec.id, live);
     Object.assign(rec, { status: "running" as BgStatus, ...(proc.pid ? { pid: proc.pid } : {}) });
     this.save();
@@ -312,6 +330,7 @@ export class BackgroundTasks {
   }
   private finish(live: Live, code: number | null): void {
     live.quiet?.stop();
+    live.unwatch?.();
     live.out.end();
     live.lines?.end();
     this.live.delete(live.rec.id);
@@ -522,7 +541,7 @@ export class BackgroundTasks {
   async close(): Promise<void> {
     this.closing = true;
     const now = Date.now(), all = [...this.live.values()];
-    for (const l of all) { l.quiet?.stop(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, told: true }); }
+    for (const l of all) { l.quiet?.stop(); l.unwatch?.(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, told: true }); }
     const soft = all.filter((l) => interruptOf(l.rec));
     if (soft.length) {
       for (const l of soft) l.proc.kill(interruptOf(l.rec));

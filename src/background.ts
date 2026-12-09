@@ -412,14 +412,20 @@ export class BgOutput {
  * clock, performance.now(), so a wall clock that jumps neither stops a task early nor keeps it). It looks every
  * max(50, min(limit / 4, 15 s)) ms (an unref'd timer: it keeps no process alive); `check()` is that look (tests call it
  * with their own `mono`). `stop()` ends it.
+ * (Stage 10.9g, D541) `busy`: asked once the limit has passed, before `onQuiet` — true (the task's processes are at
+ * work: src/bg-cpu.ts) counts again from then; false, or an error, stops it as before. Its CPU found by the looks
+ * between calls `grew()` too.
  */
 export class QuietWatch {
   private last: number;
   private timer: ReturnType<typeof setInterval> | undefined;
   private done = false;
+  private asking = false;
   private readonly mono: () => number;
-  constructor(readonly limitMs: number, private onQuiet: () => void, o: { mono?: () => number; timer?: boolean } = {}) {
+  private readonly busy?: () => Promise<boolean>;
+  constructor(readonly limitMs: number, private onQuiet: () => void, o: { mono?: () => number; timer?: boolean; busy?: () => Promise<boolean> } = {}) {
     this.mono = o.mono ?? (() => performance.now());
+    this.busy = o.busy;
     this.last = this.mono();
     if (o.timer !== false) {
       this.timer = setInterval(() => this.check(), Math.max(50, Math.min(limitMs / 4, 15_000)));
@@ -429,7 +435,17 @@ export class QuietWatch {
   /** Something came (bytes, kept or not): it counts again from now. */
   grew(): void { this.last = this.mono(); }
   check(): void {
-    if (this.done || this.mono() - this.last < this.limitMs) return;
+    if (this.done || this.asking || this.mono() - this.last < this.limitMs) return;
+    if (!this.busy) return this.fire();
+    this.asking = true;
+    void this.busy().catch(() => false).then((atWork) => {
+      this.asking = false;
+      if (atWork) this.grew();
+      // (output that came meanwhile counts too)
+      else if (!this.done && this.mono() - this.last >= this.limitMs) this.fire();
+    });
+  }
+  private fire(): void {
     this.stop();
     try { this.onQuiet(); } catch {}
   }

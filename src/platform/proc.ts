@@ -348,6 +348,36 @@ export async function groupHasMembersAsync(pgid: number, o?: PsAsyncOpts): Promi
   for (const [pid, row] of r.table) if (row.pgid === pgid && pid !== pgid) return true;
   return false;
 }
+// ---- CPU time (Stage 10.9g, D541) -----------------------------------------------------------------------------------
+/**
+ * ps' table with each process' CPU time, user and system, its own and that of the children it waited for (a `make` whose
+ * compilers each lived between two looks still shows their work): Linux procps `bsdtime` ("MMM:SS", whole seconds) with
+ * the BSD option S — procps' `time` and `cputime` do not take S (measured with procps-ng 4.0.4: `ps S -o time` 0 where
+ * `bsdtime` showed 0:02) —, macOS `-S` with `time` ("M:SS.ss"). The table's columns come first, so readTable checks it
+ * whole as psTable's; the time is each row's text after lstart.
+ */
+const cpuArgs = (os: Os | undefined) =>
+  os === "darwin" ? ["-A", "-S", "-o", "pid=,ppid=,pgid=,uid=,lstart=,time="] : ["-A", "-o", "pid=,ppid=,pgid=,uid=,lstart=,bsdtime=", "S"];
+/** A CPU time ps printed ("[DD-][HH:]MM:SS[.ss]", Linux' bsdtime "MMM:SS", macOS' "M:SS.ss") in seconds; undefined: another shape. */
+export function parseCpuTime(s: string): number | undefined {
+  const m = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+(?:\.\d+)?)$/.exec(s.trim());
+  if (!m) return undefined;
+  const t = Number(m[1] ?? 0) * 86400 + Number(m[2] ?? 0) * 3600 + Number(m[3]) * 60 + Number(m[4]);
+  return Number.isFinite(t) ? t : undefined;
+}
+/** What psCpuAsync reads: the table, and each process' CPU time in seconds (a row whose time did not read has none). */
+export type CpuTable = { table: ProcTable; cpu: Map<number, number> };
+/** ps' table with CPU times (cpuArgs), without blocking (psAsync: 5 s, 16 MiB at most), or why it could not be read. */
+export async function psCpuAsync(o?: PsAsyncOpts & { os?: Os }): Promise<CpuTable | { why: string }> {
+  const r = await psAsync(cpuArgs(o?.os ?? hostOs()), o);
+  if ("why" in r) return r;
+  const t = readTable(r.out, o);
+  if ("why" in t) return t;
+  const cpu = new Map<number, number>();
+  for (const [pid, text] of t.rest) { const s = parseCpuTime(text); if (s !== undefined) cpu.set(pid, s); }
+  return { table: t.table, cpu };
+}
+
 /** rssTreeKb of each of `pids` from one ps table read without blocking (rssTreeKb itself over its output). */
 export async function rssTreesKbAsync(pids: readonly number[], o?: PsAsyncOpts): Promise<Map<number, number | undefined>> {
   const out = new Map<number, number | undefined>();
