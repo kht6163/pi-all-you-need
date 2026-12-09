@@ -4465,6 +4465,7 @@
     "update.err.bad_body": "요청이 올바르지 않아요",
     "update.err.unmanaged": "piayn이 bun 전역 폴더 밖에 설치돼 있어 여기서 업데이트할 수 없어요",
     "update.err.local_install": "piayn을 파일에서 설치해서 여기서 업데이트할 수 없어요",
+    "update.err.legacy_name": "piayn이 패키지의 옛 이름(piayn)으로 설치돼 있어 여기서 업데이트할 수 없어요. 아래 명령으로 지우고 pi-all-you-need로 다시 설치하세요",
     "update.err.fork_install": "piayn을 다른 저장소({repo})에서 설치했어요",
     "update.err.not_writable": "서버가 piayn 설치 폴더에 쓸 수 없어요(sudo로 하지 마세요)",
     "update.err.not_published": "이 버전이 아직 npm에 없어요. 몇 분 뒤에 다시 해 보세요",

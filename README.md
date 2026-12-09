@@ -106,7 +106,7 @@ where they left off.
 ## Quick start
 
 ```bash
-bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi-all-you-need
+bun install -g pi-all-you-need # or from GitHub: bun install -g github:kht6163/pi-all-you-need
 piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
 
@@ -156,11 +156,13 @@ button installs it and restarts: with `bun install -g` (npm or GitHub) as in a g
 server, or `piayn service restart`; the service's unit stays as it is):
 
 ```bash
-bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
+bun install -g pi-all-you-need@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
 Use these rather than `bun update -g`. **Uninstall**: `piayn service uninstall` (if you installed the
-service), then `bun remove -g piayn`; piayn's state in `~/.piayn` stays until you delete it.
+service), then `bun remove -g pi-all-you-need`; piayn's state in `~/.piayn` stays until you delete it. Installed from GitHub
+before the package took this name (Stage 11.0a: `<global>/node_modules/piayn`)? Run `bun remove -g piayn && bun install -g pi-all-you-need`
+(the **Update** button refuses that install: two packages would share the `piayn` command).
 
 ## Configuration
 
@@ -251,7 +253,7 @@ bun link                                   # the `piayn` command runs this check
 piayn serve --host 127.0.0.1 --port 8788   # without bun link: bun bin/piayn.ts serve …
 ```
 
-`bun link` and `bun install -g piayn` use the same place (the global package `piayn`): the one you ran last is the
+`bun link` and `bun install -g pi-all-you-need` use the same place (the global package `pi-all-you-need`): the one you ran last is the
 `piayn` command. After `git pull && bun install --frozen-lockfile`, Settings > General > Restart server (or
 `piayn service restart`) restarts all of it; on a clean `main` the **Update** button does the fast-forward for you.
 

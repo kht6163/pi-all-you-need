@@ -100,7 +100,7 @@ describe(".github/workflows/release.yml", () => {
     const s = steps(REL.jobs.publish);
     expect(s.filter((x) => x.uses?.startsWith("actions/download-artifact@")).map((x) => x.with.name)).toEqual(["npm-tarball"]);
     const check = s.find((x) => x.name === "the tarball is the one packed and smoked");
-    for (const w of ['= "$SUM" ]', 'piayn-${TAG#v}.tgz', '[ "v$v" = "$TAG" ]', "11.5.1"]) expect([w, check.run.includes(w)]).toEqual([w, true]);
+    for (const w of ['= "$SUM" ]', '"pi-all-you-need-${TAG#v}.tgz"', 'p.name !== "pi-all-you-need"', '[ "v$v" = "$TAG" ]', "11.5.1"]) expect([w, check.run.includes(w)]).toEqual([w, true]);
     const pub = s.at(-1);
     expect(pub.run).toBe('npm publish "$RUNNER_TEMP/pack/$FILE" --provenance --access public --tag latest');
     expect(s.indexOf(check)).toBeLessThan(s.indexOf(pub));
@@ -151,7 +151,7 @@ describe("scripts/package-smoke.sh", () => {
     const pkg = join(tmp, "fake", "package");
     mkdirSync(join(pkg, "bin"), { recursive: true });
     const version = JSON.parse(read("package.json")).version;
-    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "piayn", version, bin: { piayn: "bin/piayn.ts" } }));
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "pi-all-you-need", version, bin: { piayn: "bin/piayn.ts" } }));
     writeFileSync(join(pkg, "bin", "piayn.ts"), "#!/usr/bin/env bun\nconsole.log('not piayn');\n");
     const tgz = join(tmp, "fake", "piayn-fake.tgz");
     expect(Bun.spawnSync(["tar", "-czf", tgz, "-C", join(tmp, "fake"), "package"]).exitCode).toBe(0);

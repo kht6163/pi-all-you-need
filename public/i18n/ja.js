@@ -4439,6 +4439,7 @@
     "update.err.bad_body": "リクエストが正しくありません",
     "update.err.unmanaged": "piayn が bun のグローバルフォルダーの外にインストールされているため、ここでは更新できません",
     "update.err.local_install": "piayn はファイルからインストールされたため、ここでは更新できません",
+    "update.err.legacy_name": "piayn がパッケージの旧名 (piayn) でインストールされているため、ここでは更新できません。下のコマンドで削除し、pi-all-you-need をインストールし直してください",
     "update.err.fork_install": "piayn は別のリポジトリ（{repo}）からインストールされています",
     "update.err.not_writable": "サーバーが piayn のインストールフォルダーに書き込めません（sudo は使わないでください）",
     "update.err.not_published": "このバージョンはまだ npm にありません。数分後にもう一度お試しください",

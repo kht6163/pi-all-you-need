@@ -73,7 +73,7 @@ piayn（Pi All You Need）是一个小巧的 Web 编程工具，运行在 **Bun*
 ## 快速开始
 
 ```bash
-bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi-all-you-need
+bun install -g pi-all-you-need # or from GitHub: bun install -g github:kht6163/pi-all-you-need
 piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
 
@@ -100,10 +100,10 @@ piayn service status                                           # also: start, st
 **更新。** 有新发布时，设置 > 通用 > 关于 会显示它的版本和说明，**更新**按钮会安装并重启——用 `bun install -g`（npm 或 GitHub）安装的也和 git 检出一样（[Updating](GUIDE.md#updating)（英文））。手动更新时，用同样的方式安装新发布并重启（设置 > 通用 > 重启服务器，或 `piayn service restart`；服务的 unit 保持不变）：
 
 ```bash
-bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
+bun install -g pi-all-you-need@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
-请用这些命令，而不是 `bun update -g`。**卸载：** `piayn service uninstall`（如果安装了服务），然后 `bun remove -g piayn`；`~/.piayn` 中的 piayn 状态会保留，直到你自己删除。
+请用这些命令，而不是 `bun update -g`。**卸载：** `piayn service uninstall`（如果安装了服务），然后 `bun remove -g pi-all-you-need`；`~/.piayn` 中的 piayn 状态会保留，直到你自己删除。
 
 ## 配置
 
@@ -167,7 +167,7 @@ bun link                                   # the `piayn` command runs this check
 piayn serve --host 127.0.0.1 --port 8788   # without bun link: bun bin/piayn.ts serve …
 ```
 
-`bun link` 和 `bun install -g piayn` 使用同一个位置（全局包 `piayn`）：最后运行的那个就是 `piayn` 命令。执行 `git pull && bun install --frozen-lockfile` 之后，用 设置 > 通用 > 重启服务器（或 `piayn service restart`）即可全部重启；在没有改动的 `main` 上，**更新**按钮会替你完成快进。
+`bun link` 和 `bun install -g pi-all-you-need` 使用同一个位置（全局包 `pi-all-you-need`）：最后运行的那个就是 `piayn` 命令。执行 `git pull && bun install --frozen-lockfile` 之后，用 设置 > 通用 > 重启服务器（或 `piayn service restart`）即可全部重启；在没有改动的 `main` 上，**更新**按钮会替你完成快进。
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

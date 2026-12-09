@@ -124,7 +124,7 @@ Pinned: `@earendil-works/pi-durable@1.3.0`, `@earendil-works/pi-ai@1.3.0`, `@ear
 ### Install and run
 
 ```bash
-bun install -g piayn                          # or: bun install -g github:kht6163/pi-all-you-need
+bun install -g pi-all-you-need                # or: bun install -g github:kht6163/pi-all-you-need
 piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 piayn --help                                  # every command and option (piayn help serve: one command's)
 piayn --version                               # e.g. "piayn 2026.12.10 (npm, bun 1.4.3)"
@@ -140,7 +140,7 @@ warns).
 
 | | Command | Where it is | `piayn --version` | To update |
 |---|---|---|---|---|
-| npm package | `bun install -g piayn` | `$BUN_INSTALL/install/global/node_modules/piayn` (`$BUN_INSTALL` is `~/.bun` by default), the command `$BUN_INSTALL/bin/piayn` | `(npm, bun …)` | `bun install -g piayn@latest`, then restart |
+| npm package | `bun install -g pi-all-you-need` | `$BUN_INSTALL/install/global/node_modules/pi-all-you-need` (`$BUN_INSTALL` is `~/.bun` by default), the command `$BUN_INSTALL/bin/piayn` | `(npm, bun …)` | `bun install -g pi-all-you-need@latest`, then restart |
 | From GitHub | `bun install -g github:kht6163/pi-all-you-need#v<version>` (without `#…`: the `main` branch, which can be ahead of the newest release) | the same place; the whole repository (bun applies `package.json`'s `files` to a registry package, not to a git one) | `(github <commit>, bun …)` | `bun install -g github:kht6163/pi-all-you-need#v<version>`, then restart |
 | git clone (development) | `git clone https://github.com/kht6163/pi-all-you-need.git`, `bun install --frozen-lockfile`, `bun link` | the checkout; `bun link` links it from the same global place | `(<commit>, bun …)` | Settings > General > About > **업데이트** ([Updating](#updating)), or `git pull && bun install --frozen-lockfile` and a restart |
 
@@ -148,9 +148,13 @@ Restart after an update with Settings > General > **서버 다시 시작** or `p
 unit: the package's path stays the same across versions.
 
 - **How piayn tells which** (`src/install-kind.ts`, no git run): a folder with `.git` is a **checkout**; a folder
-  `<G>/node_modules/piayn` whose `<G>/package.json` names `piayn` among its dependencies is a **package** (its spec
-  there says npm, GitHub, or a file / other source; `<G>` ending in `/install/global` is bun's own global folder); anything
-  else is an unpacked archive (a **tree**). `GET /api/version`'s `install` is `checkout`, `npm`, `github`, `package` (a
+  `<G>/node_modules/pi-all-you-need` whose `<G>/package.json` names `pi-all-you-need` among its dependencies is a
+  **package** (its spec there says npm, GitHub, or a file / other source; `<G>` ending in `/install/global` is bun's own
+  global folder); anything else is an unpacked archive (a **tree**). `pi-all-you-need` is the npm package's name since
+  Stage 11.0a (D554: npm refused `piayn` as too like `pify`); the command is still `piayn`. A package at
+  `<G>/node_modules/piayn`, the name before (a GitHub install of v2026.12.9-4 or the `main` of then), is told apart:
+  **Update** refuses it and names `bun remove -g piayn` then `bun install -g pi-all-you-need`, as the two packages would
+  share the `piayn` command. `GET /api/version`'s `install` is `checkout`, `npm`, `github`, `package` (a
   file or another source) or `tree`. Only a checkout shows a git commit (a package inside another repository, such as
   a home folder kept in git, does not show that repository's).
 - **Dependencies**: piayn's direct dependencies are exact versions. What they need in turn bun picks when it installs,
@@ -161,19 +165,19 @@ unit: the package's path stays the same across versions.
   no install scripts.
 - **Holding back newer packages (optional)**: to keep out every package version published after the piayn release you
   install, give bun that release's age in seconds:
-  `bun install -g piayn@<version> --minimum-release-age=<seconds since that version was published, less a minute>`.
+  `bun install -g pi-all-you-need@<version> --minimum-release-age=<seconds since that version was published, less a minute>`.
   Bun 1.4.3 takes a number of seconds only (`3d` is ignored without a word) and holds back piayn itself too when it
   is younger than that, so the number has to be smaller than piayn's own age (the release's date is on its GitHub page).
   The versions bun had already put in its global `bun.lock` stay as they are.
-- **Not `bun update -g`**: `bun install -g piayn` records a range (`^2026.12.9-3`), and a second release on one day is
+- **Not `bun update -g`**: `bun install -g pi-all-you-need` records a range (`^2026.12.9-3`), and a second release on one day is
   `-2`, `-3` …, which semver counts as a prerelease of that day, below `2026.12.9`; `bun update -g` can pick another
-  version than the newest release. `bun install -g piayn@latest` follows npm's `latest` tag, which every release sets.
-- **`bun link` and a package use one place**: `bun link` in a checkout and `bun install -g piayn` (or `github:`) both
-  put `piayn` at `<global>/node_modules/piayn`, and the last one replaces the other without asking. To go back to the
-  checkout, run `bun link` in it again; to the package, `bun install -g piayn`.
+  version than the newest release. `bun install -g pi-all-you-need@latest` follows npm's `latest` tag, which every release sets.
+- **`bun link` and a package use one place**: `bun link` in a checkout and `bun install -g pi-all-you-need` (or `github:`) both
+  put it at `<global>/node_modules/pi-all-you-need`, and the last one replaces the other without asking. To go back to the
+  checkout, run `bun link` in it again; to the package, `bun install -g pi-all-you-need`.
 - **Do not run two installs at once**: bun's global folder is shared by every global package; run one
   `bun install -g` at a time.
-- **Uninstall**: `piayn service uninstall` (if you installed the service), then `bun remove -g piayn` (or, for a
+- **Uninstall**: `piayn service uninstall` (if you installed the service), then `bun remove -g pi-all-you-need` (or, for a
   checkout, `bun unlink` in it). `$PIAYN_HOME` (`~/.piayn`) stays until you delete it.
 
 ### Linux and macOS
@@ -369,7 +373,7 @@ piayn service logs -f                                          # its log (logs/s
 (`package.json` → `bin.piayn`); without it, write `bun bin/piayn.ts` where these say `piayn`. That file starts with
 `#!/usr/bin/env bun`, so `piayn` runs on the first `bun` on your `PATH`, and the unit records that Bun's absolute path:
 to have the service run on `/usr/local/bin/bun`, install with `/usr/local/bin/bun bin/piayn.ts service install …`.
-Installed as a package (`bun install -g piayn`, see [Install and run](#install-and-run)), the `piayn` command is there
+Installed as a package (`bun install -g pi-all-you-need`, see [Install and run](#install-and-run)), the `piayn` command is there
 already: skip `bun link` (with another Bun: `/usr/local/bin/bun "$(command -v piayn)" service install …`).
 
 `service install [--force] [serve options]` goes to the end, saying each step:
@@ -380,7 +384,7 @@ already: skip `bun link` (with another Bun: `/usr/local/bin/bun "$(command -v pi
    stops before it writes anything: stop that one first (Ctrl+C, until the supervisor and the server have exited).
 2. It writes `piayn.service` (644) in `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`):
    `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this checkout (a package:
-   its folder `…/node_modules/piayn`, and the unit's `WorkingDirectory` is the serve's home, `$PIAYN_HOME`, because
+   its folder `…/node_modules/pi-all-you-need`, and the unit's `WorkingDirectory` is the serve's home, `$PIAYN_HOME`, because
    every reinstall replaces the package's folder; so that service's Bun reads `$PIAYN_HOME/.env`, a checkout's reads
    the checkout's `.env`), `KillMode=mixed`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the home in use:
    starting again changes neither), `After=network-online.target`, `StartLimitIntervalSec=0` (a few restarts from the
@@ -496,12 +500,12 @@ folder), the button reinstalls piayn at the release instead, with no git of piay
 1. checks the install: in bun's global folder (`$BUN_INSTALL/install/global`, not a project's `node_modules` or
    another global folder), from npm or from this repository on GitHub (not a file, a tarball or a fork), and that the
    server's user can write there (never with sudo);
-2. for npm, asks `https://registry.npmjs.org/piayn` (no credentials, no redirects, 20 s) whether that version is
+2. for npm, asks `https://registry.npmjs.org/pi-all-you-need` (no credentials, no redirects, 20 s) whether that version is
    published with a sha512 integrity and **provenance made by this repository's CI** — piayn's releases are published
    by its GitHub Actions with npm's trusted publishing, and npm takes a provenance only from the CI of the repository
    the version names; a version without provenance, or naming another repository (a token used elsewhere), is not
    installed. For GitHub, asks GitHub's API which commit the release's tag is;
-3. runs `bun add --global --ignore-scripts --minimum-release-age=<N> piayn@<version>` (or
+3. runs `bun add --global --ignore-scripts --minimum-release-age=<N> pi-all-you-need@<version>` (or
    `github:kht6163/pi-all-you-need#v<version>`) with the server's bun, from an empty folder under
    `$PIAYN_HOME/data/run/update`, with `BUN_INSTALL` set to where piayn is, git's global config off and no tokens
    (10 minutes at most). N is the seconds since the release was published, less a minute: no package (piayn's
@@ -520,10 +524,10 @@ and not `$XDG_CONFIG_HOME/.bunfig.toml` (a registry set only there is not used b
 you run yourself). A registry set there is where the packages come from, but piayn's own files must still be npm's.
 **With a mirror or another registry**, the button may not work: a mirror that gives other bytes is refused (the
 version before is installed again), and one that lists the release later than npm makes the release gate refuse
-piayn itself (nothing changes) — run `bun install -g piayn@<version>` in a terminal instead. It refuses, with the
+piayn itself (nothing changes) — run `bun install -g pi-all-you-need@<version>` in a terminal instead. It refuses, with the
 command to run in a terminal, for an install outside bun's global folder, from a file or from a fork, or in a folder
 the server cannot write. Do not run `bun install -g` yourself while it updates. `last` in `data/update.json` then
-holds the specs (`piayn@<version>`) instead of commits; it says the install is under way from before bun runs, so a
+holds the specs (`pi-all-you-need@<version>`) instead of commits; it says the install is under way from before bun runs, so a
 server that ended in the middle leaves `pending` there (run the `bun install -g <spec>` of `from` to go back).
 
 ## Providers and models
@@ -1230,7 +1234,7 @@ your address once a day. Switch the daily check off in Settings > General > Abou
 `PIAYN_UPDATE_SOURCE=<owner>/<name>` makes a fork look at its own github.com repository's releases. A release is newer
 when its version is above `package.json`'s: a checkout with commits after the latest release, at that release's
 version, is not told to update. Pressing **업데이트** adds, in a git checkout, one `GET …/git/ref/tags/<tag>` and the
-tag's fetch from github.com; in a `bun install -g` install, one `GET https://registry.npmjs.org/piayn` (npm installs
+tag's fetch from github.com; in a `bun install -g` install, one `GET https://registry.npmjs.org/pi-all-you-need` (npm installs
 only: no credentials, no redirects, 20 s, 8 MiB, only that version's integrity, provenance, repository and date kept)
 and bun's downloads from your registry, or for a GitHub install one `GET …/git/ref/tags/<tag>` (and `git/tags/<sha>`
 for an annotated tag) and bun's tarball download from `api.github.com` and `codeload.github.com`

@@ -18,4 +18,6 @@ registerErrors({
   update_registry: "update.err.registry", update_install: "update.err.install", update_install_version: "update.err.install_version",
   // (Stage 10.9zc, SR15) npm's version from another repository's CI; bytes other than npm's
   update_wrong_repository: "update.err.wrong_repository", update_install_integrity: "update.err.install_integrity",
+  // (Stage 11.0a, D554) installed under the package's old name, piayn
+  update_legacy_name: "update.err.legacy_name",
 });

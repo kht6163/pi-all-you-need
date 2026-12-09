@@ -1,6 +1,7 @@
 #!/bin/bash
 # The package smoke (Stage 10.9s, D550; .wt design-package.md §7.2): piayn as a bun global package, the way a user gets
-# it with `bun install -g piayn`, started from that place. CI's `package` job runs it on Linux and macOS, and
+# it with `bun install -g pi-all-you-need` (the package's name, Stage 11.0a D554; the command is piayn), started from
+# that place. CI's `package` job runs it on Linux and macOS, and
 # .github/workflows/release.yml runs it on the tarball it is about to publish.
 #   bash scripts/package-smoke.sh [--tgz <file>] [--github] [--link-deps] [--work <folder>] [--keep]
 # 1. the tarball: `bun pm pack` of this checkout (or --tgz: one packed before, the one release.yml publishes);
@@ -8,8 +9,8 @@
 #    `bun add -g --ignore-scripts <tgz>` (the registry: piayn's dependencies), or with --github
 #    `bun add -g git+file://<this checkout>#<HEAD>` (what `github:` gives: the whole repository, its bun.lock too);
 #    --link-deps: no network (for a run on a developer's machine): the tarball unpacked at
-#    <work>/bun/install/global/node_modules/piayn, this checkout's node_modules entries linked beside it, the global
-#    package.json naming piayn@<version> as `bun install -g piayn@<version>` would;
+#    <work>/bun/install/global/node_modules/pi-all-you-need, this checkout's node_modules entries linked beside it, the
+#    global package.json naming pi-all-you-need@<version> as `bun install -g pi-all-you-need@<version>` would;
 # 3. `piayn --version` through the global bin link: this version, how it was installed, this bun, no commit;
 # 4. `piayn serve --no-supervise` (stub model, the test servers' NO_* environment, a free loopback port): GET
 #    /api/version (version, install), /api/me (the web build ok), the log's dependency line (a package checks its
@@ -145,7 +146,8 @@ fi
 
 # 2. the global install
 G="$W/bun/install/global"
-PKG="$G/node_modules/piayn"
+NAME=pi-all-you-need
+PKG="$G/node_modules/$NAME"
 BIN="$W/bun/bin/piayn"
 if [ "$LINK" -eq 1 ]; then
   mkdir -p "$PKG" "$W/bun/bin" || finish
@@ -154,8 +156,8 @@ if [ "$LINK" -eq 1 ]; then
     [ -e "$e" ] || continue
     ln -s "$e" "$G/node_modules/$(basename "$e")" || { fail "link $e"; finish; }
   done
-  printf '{"dependencies":{"piayn":"%s"}}\n' "$VERSION" > "$G/package.json"
-  ln -s ../install/global/node_modules/piayn/bin/piayn.ts "$BIN" || finish
+  printf '{"dependencies":{"%s":"%s"}}\n' "$NAME" "$VERSION" > "$G/package.json"
+  ln -s "../install/global/node_modules/$NAME/bin/piayn.ts" "$BIN" || finish
   WANT_INSTALL=npm
   ok "unpacked at $PKG, this checkout's node_modules linked beside it (no network)"
 elif [ "$GITHUB" -eq 1 ]; then

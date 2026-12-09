@@ -100,7 +100,7 @@ piayn(Pi All You Need)은 **Bun**과
 ## 빠르게 시작하기
 
 ```bash
-bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi-all-you-need
+bun install -g pi-all-you-need # or from GitHub: bun install -g github:kht6163/pi-all-you-need
 piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
 
@@ -146,10 +146,10 @@ piayn service status                                           # also: start, st
 방법으로 새 릴리스를 설치하고 다시 시작하세요(설정 > 일반 > 서버 다시 시작, 또는 `piayn service restart`; 서비스 unit은 그대로):
 
 ```bash
-bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
+bun install -g pi-all-you-need@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
-`bun update -g` 대신 이 명령을 쓰세요. **지우기:** `piayn service uninstall`(서비스를 설치했다면) 뒤 `bun remove -g piayn`.
+`bun update -g` 대신 이 명령을 쓰세요. **지우기:** `piayn service uninstall`(서비스를 설치했다면) 뒤 `bun remove -g pi-all-you-need`.
 `~/.piayn`의 piayn 상태는 직접 지울 때까지 남아요.
 
 ## 설정
@@ -232,7 +232,7 @@ bun link                                   # the `piayn` command runs this check
 piayn serve --host 127.0.0.1 --port 8788   # without bun link: bun bin/piayn.ts serve …
 ```
 
-`bun link`와 `bun install -g piayn`은 같은 자리(전역 패키지 `piayn`)를 써요: 마지막에 실행한 것이 `piayn` 명령이 돼요.
+`bun link`와 `bun install -g pi-all-you-need`은 같은 자리(전역 패키지 `pi-all-you-need`)를 써요: 마지막에 실행한 것이 `piayn` 명령이 돼요.
 `git pull && bun install --frozen-lockfile` 뒤에는 설정 > 일반 > 서버 다시 시작(또는 `piayn service restart`)으로 전부 다시
 시작해요. 깨끗한 `main`이면 **업데이트** 버튼이 fast-forward를 대신 해 줘요.
 

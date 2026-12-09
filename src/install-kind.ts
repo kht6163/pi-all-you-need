@@ -1,8 +1,10 @@
 // (Stage 10.9s, D550) How this piayn was installed, from the files around its folder (no git, no network; < 1 ms):
-// - checkout: the folder has a .git (a clone, a worktree's .git file; `bun link` too: its global node_modules/piayn is a
-//   link to the checkout and the folder given is resolved first);
-// - package: <G>/node_modules/piayn, G's package.json naming it (bun's global install: G = $BUN_INSTALL/install/global,
-//   `managed`; a project's `bun add piayn` or a BUN_INSTALL_GLOBAL_DIR elsewhere: not managed). `via` from that spec:
+// - checkout: the folder has a .git (a clone, a worktree's .git file; `bun link` too: its global
+//   node_modules/pi-all-you-need is a link to the checkout and the folder given is resolved first);
+// - package: <G>/node_modules/pi-all-you-need, G's package.json naming it (bun's global install: G =
+//   $BUN_INSTALL/install/global, `managed`; a project's `bun add pi-all-you-need` or a BUN_INSTALL_GLOBAL_DIR elsewhere:
+//   not managed). (Stage 11.0a, D554) <G>/node_modules/piayn, the package's name until npm refused it, is `legacy`: a
+//   `bun install -g github:…` of v2026.12.9-4 or the main of then. `via` from that spec:
 //   npm (a version, range or dist-tag), github (bun's GitHub tarball install: the whole repository, its bun.lock along —
 //   the commit is the one G's bun.lock pins), file (a path, file: or a .tgz) or other;
 // - tree: neither (an unpacked release archive).
@@ -13,6 +15,14 @@
 // are (findPackage). A leaf module: node: built-ins only (bin/piayn.ts and src/deps.ts load it before anything else).
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+
+/**
+ * (Stage 11.0a, D554) The package's name on npm and in a global node_modules; the command (bin) stays `piayn`. npm
+ * refused "piayn" ("Package name too similar to existing package pify").
+ */
+export const PACKAGE_NAME = "pi-all-you-need";
+/** The package's name before (a GitHub install of v2026.12.9-4 or the main of then): [Update] refuses it by hand. */
+export const LEGACY_PACKAGE_NAME = "piayn";
 
 export type InstallVia = "npm" | "github" | "file" | "other";
 export type InstallKind =
@@ -29,6 +39,11 @@ export type InstallKind =
     bunInstall?: string;
     /** (via github) the short commit G's bun.lock pins. */
     commit?: string;
+    /**
+     * Installed under LEGACY_PACKAGE_NAME (node_modules/piayn): a reinstall under PACKAGE_NAME would leave both, one
+     * bin `piayn` between them — [Update] refuses and names `bun remove -g piayn` first.
+     */
+    legacy?: true;
   }
   | { kind: "tree"; root: string };
 
@@ -51,7 +66,7 @@ export function specVia(spec: string): InstallVia {
 }
 
 /**
- * The commit G's bun.lock pins for piayn (`piayn@<spec>#<hex>`: bun 1.4.3's `github:` install writes GitHub's short
+ * The commit G's bun.lock pins for the package `name` (`<name>@<spec>#<hex>`: bun 1.4.3's `github:` install writes GitHub's short
  * commit, the tarball folder's <owner>-<name>-<7 hex>; a git URL's install the full one), short; undefined when none.
  */
 function lockedCommit(G: string, name: string): string | undefined {
@@ -76,7 +91,7 @@ export function installKind(root: string): InstallKind {
       const g = /^(.*)[/\\]install[/\\]global$/.exec(G);
       const managed = !!(g && spec);
       const commit = via === "github" ? lockedCommit(G, name) : undefined;
-      return { kind: "package", root: r, via, spec, globalDir: G, managed, ...(managed ? { bunInstall: g![1]! } : {}), ...(commit ? { commit } : {}) };
+      return { kind: "package", root: r, via, spec, globalDir: G, managed, ...(managed ? { bunInstall: g![1]! } : {}), ...(commit ? { commit } : {}), ...(name === LEGACY_PACKAGE_NAME ? { legacy: true as const } : {}) };
     }
   }
   return { kind: "tree", root: r };

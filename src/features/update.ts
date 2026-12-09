@@ -19,6 +19,7 @@
  *                           (exit 75), else the page says to restart by hand.
  *                           (D551) A bun global package install (src/update-package.ts): `bun add -g` of the release —
  *                           from {version, spec}, to {tag, spec}; 409 update_unmanaged, update_local_install,
+ *                           update_legacy_name (Stage 11.0a, D554: installed as `piayn`, the package's old name),
  *                           update_fork_install {repo}, update_not_writable (params.commands), update_not_published,
  *                           update_no_provenance, update_wrong_repository {repo}; 502 update_registry {reason},
  *                           update_install_version {have, want}, update_install_integrity {registry}, (GitHub)

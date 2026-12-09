@@ -4444,6 +4444,7 @@
     "update.err.bad_body": "The request is not valid",
     "update.err.unmanaged": "piayn is installed outside bun's global folder, so it cannot be updated here",
     "update.err.local_install": "piayn was installed from a file, so it cannot be updated here",
+    "update.err.legacy_name": "piayn is installed under the package's old name (piayn), so it cannot be updated here. Remove it and install pi-all-you-need with the commands below",
     "update.err.fork_install": "piayn was installed from another repository ({repo})",
     "update.err.not_writable": "The server cannot write to piayn's install folder (do not use sudo)",
     "update.err.not_published": "This version is not on npm yet. Try again in a few minutes",

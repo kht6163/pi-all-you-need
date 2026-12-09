@@ -4440,6 +4440,7 @@
     "update.err.bad_body": "请求无效",
     "update.err.unmanaged": "piayn 安装在 bun 全局文件夹之外，无法在此更新",
     "update.err.local_install": "piayn 是从文件安装的，无法在此更新",
+    "update.err.legacy_name": "piayn 是以软件包的旧名称 (piayn) 安装的，无法在此更新。请用下面的命令删除它并重新安装 pi-all-you-need",
     "update.err.fork_install": "piayn 是从另一个仓库（{repo}）安装的",
     "update.err.not_writable": "服务器无法写入 piayn 的安装文件夹（不要使用 sudo）",
     "update.err.not_published": "此版本尚未发布到 npm。请几分钟后再试",

@@ -310,12 +310,12 @@ describe("a person's install and the restart's checks (Stage 10.9u)", () => {
 });
 
 describe("a package install or an unpacked archive (Stage 10.9s, D550)", () => {
-  /** <t>/bun/install/global/node_modules/piayn with spec, package.json's dependencies, its packages hoisted beside it. */
+  /** <t>/bun/install/global/node_modules/pi-all-you-need with spec, package.json's dependencies, its packages hoisted beside it. */
   const globalPkg = (spec: string, deps: Record<string, string>) => {
-    const G = join(fresh("global"), "bun", "install", "global"), r = join(G, "node_modules", "piayn");
+    const G = join(fresh("global"), "bun", "install", "global"), r = join(G, "node_modules", "pi-all-you-need");
     mkdirSync(r, { recursive: true });
-    writeFileSync(join(G, "package.json"), JSON.stringify({ dependencies: { piayn: spec } }));
-    writeFileSync(join(r, "package.json"), JSON.stringify({ name: "piayn", version: "2026.12.10", dependencies: deps }));
+    writeFileSync(join(G, "package.json"), JSON.stringify({ dependencies: { "pi-all-you-need": spec } }));
+    writeFileSync(join(r, "package.json"), JSON.stringify({ name: "pi-all-you-need", version: "2026.12.10", dependencies: deps }));
     return { G, r };
   };
   const hoisted = (G: string, name: string, version: string) => { mkdirSync(join(G, "node_modules", name), { recursive: true }); writeFileSync(join(G, "node_modules", name, "package.json"), JSON.stringify({ name, version })); };
@@ -331,7 +331,7 @@ describe("a package install or an unpacked archive (Stage 10.9s, D550)", () => {
     rmSync(join(r, "node_modules"), { recursive: true });
     const c = checkPackageDeps(r);
     expect(c).toEqual({ ok: false, kind: "modules", checked: 3, problems: [{ name: "left-pad", have: "1.0.0", want: "1.1.0" }, { name: "@s/b", have: null, want: "2.0.0" }] });
-    expect(packageDepsError(installKind(r), c)).toBe("piayn's packages are incomplete or changed: left-pad 1.0.0 → 1.1.0, @s/b (not installed) → 2.0.0 — install piayn again: `bun install -g piayn@2026.12.10`");
+    expect(packageDepsError(installKind(r), c)).toBe("piayn's packages are incomplete or changed: left-pad 1.0.0 → 1.1.0, @s/b (not installed) → 2.0.0 — install piayn again: `bun install -g pi-all-you-need@2026.12.10`");
     const gh = globalPkg("github:kht6163/pi-all-you-need#v2026.12.10", { zz: "1.0.0" });
     expect(packageDepsError(installKind(gh.r), checkPackageDeps(gh.r))).toBe("piayn's packages are incomplete or changed: zz (not installed) → 1.0.0 — install piayn again: `bun install -g github:kht6163/pi-all-you-need#v2026.12.10`");
     const tree = fresh("tree");
@@ -344,7 +344,7 @@ describe("a package install or an unpacked archive (Stage 10.9s, D550)", () => {
     f.set("ok", "1.1.0");
     const { G, r } = globalPkg("github:kht6163/pi-all-you-need#v2026.12.10", { "left-pad": "1.1.0" });
     writeLock(r, { "left-pad": "1.1.0" }, { "left-pad": ["left-pad@1.1.0"] }); // the repository's bun.lock and package.json, with no node_modules
-    writeFileSync(join(r, "package.json"), JSON.stringify({ name: "piayn", version: "2026.12.10", dependencies: { "left-pad": "1.1.0" } }));
+    writeFileSync(join(r, "package.json"), JSON.stringify({ name: "pi-all-you-need", version: "2026.12.10", dependencies: { "left-pad": "1.1.0" } }));
     hoisted(G, "left-pad", "1.1.0");
     const q = quiet();
     const opts = { dataDir: join(r, "..", "..", "data"), env: { PIAYN_STUB: "1", PIAYN_DEPS_INSTALL: f.prog }, execPath: "/nonexistent/bun", log: q.log };

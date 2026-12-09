@@ -363,7 +363,7 @@ export function dictScript(l: string, entries: [string, string][]): string {
 /**
  * The source files of `outputs` (a build's metafile outputs, by name) `names` (paths relative to the build's cwd) that are
  * root's own: virtual modules and packages left out. (Stage 10.9s, D550) A package is a node_modules under root or a
- * file outside it, not any path with node_modules in it: a bun global install's root is <G>/node_modules/piayn, and
+ * file outside it, not any path with node_modules in it: a bun global install's root is <G>/node_modules/pi-all-you-need, and
  * every input was dropped (the first screen's keys went to the dictionary's rest).
  */
 function inputsOf(outputs: Record<string, { inputs: Record<string, unknown> }>, names: Iterable<string>, root: string): string[] {

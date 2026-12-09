@@ -1,6 +1,6 @@
 /**
  * Update apply of a bun global package (Stage 10.9o, D551; design .wt/notes/10.9/design-package.md §5): when piayn was
- * installed with `bun install -g piayn` (npm) or `bun install -g github:<official>` (src/install-kind.ts: a managed
+ * installed with `bun install -g pi-all-you-need` (npm) or `bun install -g github:<official>` (src/install-kind.ts: a managed
  * package), [Update] reinstalls it at the newest release with the server's bun — the same path, a new folder (bun's
  * normal way; the service unit's ExecStart stays) — then checks it as a restart would (src/deps.ts prepareRestart: the
  * direct packages found, the code on disk loads; nothing installed by piayn itself) and restarts, or installs the
@@ -8,10 +8,12 @@
  *
  * Steps:
  * - preflight (packagePreflight, no network): the install is bun's global one (G = <BUN_INSTALL>/install/global names
- *   piayn: else update_unmanaged), from npm or GitHub (a file or tarball: update_local_install), GitHub's being the
+ *   piayn: else update_unmanaged), under the package's name (Stage 11.0a, D554: node_modules/piayn, the name before,
+ *   update_legacy_name — `bun remove -g piayn` first, by hand: two packages would share the bin), from npm or GitHub (a
+ *   file or tarball: update_local_install), GitHub's being the
  *   repository releases come from (update_fork_install {repo}), G, its node_modules and <BUN_INSTALL>/bin writable
  *   (update_not_writable: never sudo). A refusal names what to run by hand (`params.commands`).
- * - verify, npm: GET <registry>/piayn (fetchPackument: no credentials or cookies, no redirect, 20 s, 8 MiB; only that
+ * - verify, npm: GET <registry>/pi-all-you-need (fetchPackument: no credentials or cookies, no redirect, 20 s, 8 MiB; only that
  *   version's dist, repository and time kept): the version is published (update_not_published), its integrity a sha512
  *   and its dist.attestations.provenance there (update_no_provenance), and its manifest's repository the source's on
  *   github.com (update_wrong_repository {repo}; Stage 10.9zc, SR15 F1): npm takes a provenance from the CI of the
@@ -20,7 +22,7 @@
  * - verify, GitHub (Stage 10.9zc): the tag's commit from GitHub's API (GET <api>/git/ref/tags/<tag>, an annotated tag's
  *   object GET <api>/git/tags/<sha>; the update check's way, src/update.ts getGithubJson).
  * - install: installArgv `[<bun>, --no-env-file, add, --global, --ignore-scripts, --no-progress, --no-summary,
- *   --minimum-release-age=<N>, piayn@<ver> | github:<repo>#v<ver>]` — N (gateSeconds) the seconds since that release was
+ *   --minimum-release-age=<N>, pi-all-you-need@<ver> | github:<repo>#v<ver>]` — N (gateSeconds) the seconds since that release was
  *   published less a minute (npm's time, GitHub's publishedAt): nothing published after the release is taken (bun 1.4.3
  *   takes whole seconds only, "3d" is ignored silently, and holds exact versions too — so N is always below piayn's own
  *   age); cwd $PIAYN_HOME/data/run/update (an empty folder of the server's: no package.json, bunfig, .env or .npmrc);
@@ -36,7 +38,7 @@
  *   records (bun takes it from the tarball's folder, <owner>-<name>-<commit>) the start of the tag's commit
  *   (update_tag_mismatch {fetched, listed}); recorded (pending until checked), then prepareRestart.
  * - roll back (a failed check, a wrong result, an install that failed after changing the folder): the same argv with
- *   the version before (npm: piayn@<it>; GitHub: the commit G's bun.lock pinned) and that version's gate.
+ *   the version before (npm: pi-all-you-need@<it>; GitHub: the commit G's bun.lock pinned) and that version's gate.
  * What bun 1.4.3 reads (SR15 O1, tried): ~/.npmrc and ~/.bunfig.toml (HOME is passed: registry, globalBinDir — the bin
  * link goes there, to the same G), G/.npmrc and G/bunfig.toml (G is `-g`'s project: registry); not the cwd's or its
  * parent's, not $XDG_CONFIG_HOME/.bunfig.toml (XDG_CONFIG_HOME is not passed: a registry set there is not used by
@@ -50,7 +52,7 @@ import { createHash } from "node:crypto";
 import { accessSync, constants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { detailOf, installEnv, runChild, type PrepareResult } from "./deps.ts";
-import type { InstallKind } from "./install-kind.ts";
+import { LEGACY_PACKAGE_NAME, PACKAGE_NAME, type InstallKind } from "./install-kind.ts";
 import { maskClip } from "./mask.ts";
 import { RUN_MARK } from "./platform/proc.ts";
 import { Refusal } from "./refusal.ts";
@@ -59,7 +61,12 @@ import { pkgVersion } from "./version.ts";
 import type { UpdateStep } from "./shared/update.ts";
 import type { UpdateSource } from "./update.ts";
 
-export const PACKAGE_NAME = "piayn";
+export { LEGACY_PACKAGE_NAME, PACKAGE_NAME };
+/** PACKAGE_NAME in a RegExp. */
+const NAME_RE = PACKAGE_NAME.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const SPEC_RE = new RegExp(`^(${NAME_RE}@[\\w.-]+|github:[\\w.-]+\\/[\\w.-]+#[\\w.-]+)$`);
+const LOCK_LINE_RE = new RegExp(`^[ \\t]*"${NAME_RE}"[ \\t]*:[ \\t]*(\\[.*\\])[ \\t]*,?[ \\t]*$`, "m");
+const LOCK_COMMIT_RE = new RegExp(`^${NAME_RE}@[^#]*#([0-9a-f]{7,40})$`);
 /** npm's registry: the packument GET (a stub's loopback fake: PIAYN_UPDATE_NPM). */
 export const NPM_REGISTRY = "https://registry.npmjs.org";
 export const PACKUMENT_TIMEOUT_MS = 20_000;
@@ -85,6 +92,7 @@ const MESSAGES: Record<string, string> = {
   update_off: "this server does not update its install (PIAYN_UPDATE_BUN, PIAYN_UPDATE_NPM)",
   update_unmanaged: "piayn is installed outside bun's global folder: install the release by hand",
   update_local_install: "piayn was installed from a file: install the release by hand",
+  update_legacy_name: "piayn is installed under the package's old name (piayn): remove it and install pi-all-you-need by hand",
   update_fork_install: "piayn was installed from another repository than the one releases come from",
   update_not_writable: "piayn's install folder is not writable by the server's user: install the release by hand (not with sudo)",
   update_not_published: "that release is not on npm yet; try again in a few minutes",
@@ -116,7 +124,7 @@ export function gateSeconds(publishedAt: number, now: number): number {
 /** The install's argv (fixed): no gate when `gate` is undefined (an unknown release time, a bun without the option). */
 export function installArgv(bun: string, spec: string, gate: number | undefined): string[] {
   if (gate !== undefined && (!Number.isSafeInteger(gate) || gate < 0)) throw new Error("the gate is whole seconds");
-  if (!/^(piayn@[\w.-]+|github:[\w.-]+\/[\w.-]+#[\w.-]+)$/.test(spec)) throw new Error("not a spec of piayn");
+  if (!SPEC_RE.test(spec)) throw new Error("not a spec of piayn");
   return [bun, "--no-env-file", "add", "--global", "--ignore-scripts", "--no-progress", "--no-summary", ...(gate !== undefined ? [`--minimum-release-age=${gate}`] : []), spec];
 }
 
@@ -172,7 +180,7 @@ export function repositoryOf(repository: unknown): string {
 }
 
 /**
- * GET <registry>/piayn: `version`'s dist.integrity (sha512) and dist.attestations.provenance must be there and its
+ * GET <registry>/pi-all-you-need: `version`'s dist.integrity (sha512) and dist.attestations.provenance must be there and its
  * manifest's repository `repo` on github.com (SR15 F1), its time is kept (and the times of `also`); nothing else of the
  * answer. No credentials or cookies, redirects refused, timeoutMs, maxBytes. ApplyError update_not_published /
  * update_no_provenance / update_wrong_repository {repo} (409), update_registry {reason, status?} (502).
@@ -232,6 +240,8 @@ export function packagePreflight(k: InstallKind, tag: string, repo: string): Pac
   const hand = (useGithub = gh) => [`bun install -g ${packageSpec(useGithub ? "github" : "npm", repo, version)}`];
   if (k.kind !== "package") return { ok: false, code: "update_not_git", params: {} };
   if (!k.managed || !k.bunInstall) return { ok: false, code: "update_unmanaged", params: { commands: hand() } };
+  // (D554) the old name: `bun add -g` would put pi-all-you-need beside it, both linking the bin piayn
+  if (k.legacy) return { ok: false, code: "update_legacy_name", params: { commands: [`bun remove -g ${LEGACY_PACKAGE_NAME}`, ...hand()] } };
   if (k.via !== "npm" && k.via !== "github") return { ok: false, code: "update_local_install", params: { commands: hand() } };
   if (k.via === "github") {
     const r = specRepo(k.spec);
@@ -263,21 +273,21 @@ export function supervisorHash(root: string): string {
 }
 
 /**
- * G's bun.lock entry for piayn (one line: `"piayn": ["piayn@<spec>", …]`), or undefined. bun 1.4.3: npm
- * ["piayn@<ver>", "<tarball URL, or \"\" for the default registry>", {…}, "<integrity>"]; GitHub
- * ["piayn@github:<o>/<n>#<short commit>", {…}, "<o>-<n>-<short commit>", "<integrity>"].
+ * G's bun.lock entry for the package (one line: `"pi-all-you-need": ["pi-all-you-need@<spec>", …]`), or undefined.
+ * bun 1.4.3: npm ["pi-all-you-need@<ver>", "<tarball URL, or \"\" for the default registry>", {…}, "<integrity>"];
+ * GitHub ["pi-all-you-need@github:<o>/<n>#<short commit>", {…}, "<o>-<n>-<short commit>", "<integrity>"].
  */
 export function lockEntry(G: string): unknown[] | undefined {
   let text = "";
   try { text = readFileSync(join(G, "bun.lock"), "utf8"); } catch { return undefined; }
-  const m = /^[ \t]*"piayn"[ \t]*:[ \t]*(\[.*\])[ \t]*,?[ \t]*$/m.exec(text);
+  const m = LOCK_LINE_RE.exec(text);
   if (!m) return undefined;
   try { const a = JSON.parse(m[1]!.replace(/,\s*([\]}])/g, "$1")); return Array.isArray(a) && typeof a[0] === "string" ? a : undefined; } catch { return undefined; }
 }
 /** The commit G's bun.lock pins for piayn (a GitHub install's: bun 1.4.3 writes GitHub's short one), or undefined. */
 function lockedCommit(G: string): string | undefined {
   const e = lockEntry(G);
-  return e ? /^piayn@[^#]*#([0-9a-f]{7,40})$/.exec(e[0] as string)?.[1] : undefined;
+  return e ? LOCK_COMMIT_RE.exec(e[0] as string)?.[1] : undefined;
 }
 /** The tag's commit as GitHub's API lists it (an annotated tag: its object's); ApplyError update_tag_mismatch else. */
 async function tagCommit(getJson: (url: string) => Promise<unknown>, api: string, tag: string): Promise<string> {
@@ -336,7 +346,7 @@ async function install(o: PackageApplyOptions, bunInstall: string, spec: string,
 }
 
 /**
- * Back to the version before: the same argv with `prevSpec` (npm: piayn@<it>; GitHub: the commit G's lock pinned) and
+ * Back to the version before: the same argv with `prevSpec` (npm: pi-all-you-need@<it>; GitHub: the commit G's lock pinned) and
  * that version's gate; true when piayn's package.json says `fromVersion` again.
  */
 export async function rollBackPackage(o: PackageApplyOptions, bunInstall: string, prevSpec: string | undefined, gate: number | undefined, fromVersion: string): Promise<boolean> {
@@ -422,7 +432,7 @@ export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone>
       throw failed("update_install_integrity", { registry }, 502, await back());
     }
   } else {
-    const fetched = entry ? /^piayn@[^#]*#([0-9a-f]{7,40})$/.exec(entry[0] as string)?.[1] : undefined;
+    const fetched = entry ? LOCK_COMMIT_RE.exec(entry[0] as string)?.[1] : undefined;
     if (!fetched || !commit!.startsWith(fetched)) {
       o.log(`update: bun installed ${o.tag} as commit ${fetched ?? "unknown"}, GitHub lists ${commit}: not kept`);
       throw failed("update_tag_mismatch", { fetched: fetched ?? null, listed: commit }, 502, await back());

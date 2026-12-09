@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { bunVersionProblem, findPackage, installKind, installName, specVia } from "../src/install-kind.ts";
 import { serviceCwd, unitText } from "../src/service.ts";
 import { plistText } from "../src/service-launchd.ts";
+import { packagePreflight } from "../src/update-package.ts";
 import { gitSha, versionLine, versionOf } from "../src/version.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -20,16 +21,18 @@ const hostGit = hostGitFor(tmp, { trim: true });
 const git = (cwd: string, ...args: string[]) => hostGit(cwd, ["-c", "commit.gpgsign=false", ...args]);
 let n = 0;
 const fresh = (name: string) => { const d = join(tmp, `${name}-${++n}`); mkdirSync(d, { recursive: true }); return d; };
-const piayn = (dir: string, version = "2026.12.10") => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "piayn", version })); return dir; };
-/** <base>/install/global/node_modules/piayn, G's package.json naming spec (and a bun.lock when given). */
-function global(base: string, spec: string | undefined, lock?: string) {
-  const G = join(base, "install", "global"), r = piayn(join(G, "node_modules", "piayn"));
-  writeFileSync(join(G, "package.json"), JSON.stringify({ dependencies: spec === undefined ? {} : { piayn: spec } }));
+/** (Stage 11.0a, D554) the package's name (npm refused "piayn"; the command stays piayn) */
+const NAME = "pi-all-you-need";
+const piayn = (dir: string, version = "2026.12.10", name = NAME) => { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version })); return dir; };
+/** <base>/install/global/node_modules/<name>, G's package.json naming spec (and a bun.lock when given). */
+function global(base: string, spec: string | undefined, lock?: string, name = NAME) {
+  const G = join(base, "install", "global"), r = piayn(join(G, "node_modules", name), undefined, name);
+  writeFileSync(join(G, "package.json"), JSON.stringify({ dependencies: spec === undefined ? {} : { [name]: spec } }));
   if (lock) writeFileSync(join(G, "bun.lock"), lock);
   return { G, r };
 }
 const SHA = "0123456789abcdef0123456789abcdef01234567";
-const ghLock = (spec: string, sha = SHA) => `{\n  "lockfileVersion": 1,\n  "packages": {\n    "piayn": ["piayn@${spec.replace(/#.*$/, "")}#${sha}", {}, "x"],\n  },\n}\n`;
+const ghLock = (spec: string, sha = SHA, name = NAME) => `{\n  "lockfileVersion": 1,\n  "packages": {\n    "${name}": ["${name}@${spec.replace(/#.*$/, "")}#${sha}", {}, "x"],\n  },\n}\n`;
 
 describe("installKind", () => {
   test("a checkout (a .git folder, a worktree's .git file, bun link's global link to it); an unpacked archive", () => {
@@ -39,12 +42,12 @@ describe("installKind", () => {
     const wt = piayn(fresh("wt"));
     writeFileSync(join(wt, ".git"), "gitdir: /elsewhere\n");
     expect(installKind(wt).kind).toBe("checkout");
-    // bun link: the global node_modules/piayn is a link to the checkout
+    // bun link: the global node_modules/pi-all-you-need is a link to the checkout
     const G = join(fresh("link"), "install", "global");
     mkdirSync(join(G, "node_modules"), { recursive: true });
-    writeFileSync(join(G, "package.json"), JSON.stringify({ dependencies: { piayn: `link:piayn` } }));
-    symlinkSync(co, join(G, "node_modules", "piayn"));
-    expect(installKind(join(G, "node_modules", "piayn"))).toEqual({ kind: "checkout", root: co });
+    writeFileSync(join(G, "package.json"), JSON.stringify({ dependencies: { [NAME]: `link:${NAME}` } }));
+    symlinkSync(co, join(G, "node_modules", NAME));
+    expect(installKind(join(G, "node_modules", NAME))).toEqual({ kind: "checkout", root: co });
     const tree = piayn(fresh("tree"));
     expect(installKind(tree)).toEqual({ kind: "tree", root: tree });
     expect(installName(installKind(tree))).toBe("tree");
@@ -61,21 +64,36 @@ describe("installKind", () => {
     expect(installKind(r)).toEqual({ kind: "package", root: r, via: "github", spec, globalDir: G, managed: true, bunInstall: base, commit: SHA.slice(0, 7) });
     expect(installName(installKind(r))).toBe("github");
     // (Stage 10.9zc) bun 1.4.3's `github:` install pins the short commit of GitHub's tarball folder (owner-name-<7 hex>)
-    const short = global(fresh("gh"), spec, `{\n  "packages": {\n    "piayn": ["piayn@github:kht6163/pi-all-you-need#7e517b7", { "bin": { "piayn": "bin/piayn.ts" } }, "kht6163-pi-all-you-need-7e517b7", "sha512-x"],\n  }\n}\n`);
+    const short = global(fresh("gh"), spec, `{\n  "packages": {\n    "pi-all-you-need": ["pi-all-you-need@github:kht6163/pi-all-you-need#7e517b7", { "bin": { "piayn": "bin/piayn.ts" } }, "kht6163-pi-all-you-need-7e517b7", "sha512-x"],\n  }\n}\n`);
     expect(installKind(short.r)).toMatchObject({ via: "github", commit: "7e517b7" });
     expect(installKind(global(fresh("gh"), spec, ghLock(spec, "7e517b")).r)).not.toHaveProperty("commit");
-    const file = global(fresh("file"), "file:/tmp/piayn-2026.12.10.tgz");
+    const file = global(fresh("file"), "file:/tmp/pi-all-you-need-2026.12.10.tgz");
     expect(installKind(file.r)).toMatchObject({ kind: "package", via: "file", managed: true });
     expect(installName(installKind(file.r))).toBe("package");
   });
 
   test("not bun's global folder (a project's bun add, BUN_INSTALL_GLOBAL_DIR elsewhere) or no spec: a package, not managed", () => {
     const proj = fresh("proj");
-    piayn(join(proj, "node_modules", "piayn"));
-    writeFileSync(join(proj, "package.json"), JSON.stringify({ dependencies: { piayn: "2026.12.10" } }));
-    expect(installKind(join(proj, "node_modules", "piayn"))).toEqual({ kind: "package", root: join(proj, "node_modules", "piayn"), via: "npm", spec: "2026.12.10", globalDir: proj, managed: false });
+    piayn(join(proj, "node_modules", NAME));
+    writeFileSync(join(proj, "package.json"), JSON.stringify({ dependencies: { [NAME]: "2026.12.10" } }));
+    expect(installKind(join(proj, "node_modules", NAME))).toEqual({ kind: "package", root: join(proj, "node_modules", NAME), via: "npm", spec: "2026.12.10", globalDir: proj, managed: false });
     const nospec = global(fresh("nospec"), undefined);
     expect(installKind(nospec.r)).toMatchObject({ kind: "package", via: "other", spec: "", managed: false });
+  });
+
+  test("(Stage 11.0a, D554) the old name: a GitHub install of v2026.12.9-4 at node_modules/piayn is legacy, and [Update] refuses it with the commands that remove it first", () => {
+    const spec = "github:kht6163/pi-all-you-need#v2026.12.9-4";
+    const old = global(fresh("legacy"), spec, ghLock(spec, SHA, "piayn"), "piayn");
+    const k = installKind(old.r);
+    expect(k).toMatchObject({ kind: "package", via: "github", spec, managed: true, commit: SHA.slice(0, 7), legacy: true });
+    expect(installName(k)).toBe("github");
+    expect(packagePreflight(k, "v2026.12.11", "kht6163/pi-all-you-need")).toEqual({ ok: false, code: "update_legacy_name", params: { commands: ["bun remove -g piayn", "bun install -g github:kht6163/pi-all-you-need#v2026.12.11"] } });
+    const npm = global(fresh("legacy"), "2026.12.9-4", undefined, "piayn");
+    expect(packagePreflight(installKind(npm.r), "v2026.12.11", "kht6163/pi-all-you-need")).toEqual({ ok: false, code: "update_legacy_name", params: { commands: ["bun remove -g piayn", "bun install -g pi-all-you-need@2026.12.11"] } });
+    // the new name: not legacy, and the spec [Update] installs names it
+    const now = global(fresh("npm"), "2026.12.9-4");
+    expect(installKind(now.r)).not.toHaveProperty("legacy");
+    expect(packagePreflight(installKind(now.r), "v2026.12.11", "kht6163/pi-all-you-need")).toMatchObject({ ok: true, via: "npm", spec: "pi-all-you-need@2026.12.11" });
   });
 
   test("specVia", () => {

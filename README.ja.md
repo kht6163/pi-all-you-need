@@ -73,7 +73,7 @@ piayn (Pi All You Need) は、**Bun** と [@earendil-works/pi-durable](https://w
 ## クイックスタート
 
 ```bash
-bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi-all-you-need
+bun install -g pi-all-you-need # or from GitHub: bun install -g github:kht6163/pi-all-you-need
 piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
 
@@ -100,10 +100,10 @@ piayn service status                                           # also: start, st
 **アップデート:** 新しいリリースが出ると、設定 > 一般 > このアプリについて にそのバージョンとノートが表示され、**アップデート** ボタンがインストールして再起動します。`bun install -g` (npm・GitHub) でインストールした場合も git チェックアウトと同じです ([Updating (英語)](GUIDE.md#updating))。手動で行う場合は、同じ方法で新しいリリースをインストールして再起動します (設定 > 一般 > サーバーを再起動、または `piayn service restart`。サービスの unit はそのまま):
 
 ```bash
-bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
+bun install -g pi-all-you-need@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
 ```
 
-`bun update -g` ではなくこのコマンドを使ってください。**アンインストール:** `piayn service uninstall` (サービスをインストールした場合) のあと `bun remove -g piayn`。`~/.piayn` にある piayn の状態は、自分で消すまで残ります。
+`bun update -g` ではなくこのコマンドを使ってください。**アンインストール:** `piayn service uninstall` (サービスをインストールした場合) のあと `bun remove -g pi-all-you-need`。`~/.piayn` にある piayn の状態は、自分で消すまで残ります。
 
 ## 設定
 
@@ -167,7 +167,7 @@ bun link                                   # the `piayn` command runs this check
 piayn serve --host 127.0.0.1 --port 8788   # without bun link: bun bin/piayn.ts serve …
 ```
 
-`bun link` と `bun install -g piayn` は同じ場所 (グローバルパッケージ `piayn`) を使います: 最後に実行したほうが `piayn` コマンドになります。`git pull && bun install --frozen-lockfile` のあとは、設定 > 一般 > サーバーを再起動 (または `piayn service restart`) ですべてを再起動できます。変更のない `main` では **アップデート** ボタンが fast-forward を代わりに行います。
+`bun link` と `bun install -g pi-all-you-need` は同じ場所 (グローバルパッケージ `pi-all-you-need`) を使います: 最後に実行したほうが `piayn` コマンドになります。`git pull && bun install --frozen-lockfile` のあとは、設定 > 一般 > サーバーを再起動 (または `piayn service restart`) ですべてを再起動できます。変更のない `main` では **アップデート** ボタンが fast-forward を代わりに行います。
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

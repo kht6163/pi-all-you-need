@@ -255,7 +255,7 @@ jobs:
 
   # (Stage 10.9s, D550) piayn as a bun global package, on each system: scripts/package-smoke.sh packs this commit
   # (bun pm pack, package.json's `files`), installs the tarball with `bun add -g` into a HOME and BUN_INSTALL of its
-  # own (the registry for piayn's dependencies: what a user's `bun install -g piayn` gets), runs `piayn --version` and
+  # own (the registry for piayn's dependencies: what a user's `bun install -g pi-all-you-need` gets), runs `piayn --version` and
   # a stub `piayn serve --no-supervise` through the global bin link (its version and install kind, the web build, a
   # dependency check that installs nothing, nothing written into the installed folder), stops it and leaves no
   # process. Then the same from `git+file://` of this commit (what `bun install -g github:…` gets: the whole

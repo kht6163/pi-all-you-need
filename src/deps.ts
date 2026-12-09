@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { noEnvFileArgs } from "./bun-env.ts";
-import { findPackage, installKind, type InstallKind } from "./install-kind.ts";
+import { findPackage, installKind, PACKAGE_NAME, type InstallKind } from "./install-kind.ts";
 import { acquireLock, LockHeld } from "./lock.ts";
 import { maskAll } from "./mask.ts";
 import { absolutePathEntries, FALLBACK_PATH } from "./search-path.ts";
@@ -165,7 +165,7 @@ export function packageDepsError(k: InstallKind, c: DepsCheck): string {
   const v = readJson(join(k.root, "package.json"))?.version;
   const ver = typeof v === "string" && /^[\w.+-]+$/.test(v) ? v : "latest";
   let how: string;
-  if (k.kind === "package" && k.via === "npm") how = `install piayn again: \`bun install -g piayn@${ver}\``;
+  if (k.kind === "package" && k.via === "npm") how = `install piayn again: \`bun install -g ${PACKAGE_NAME}@${ver}\``;
   else if (k.kind === "package" && k.via === "github") how = `install piayn again: \`bun install -g ${ver === "latest" ? k.spec : `${k.spec.replace(/#.*$/, "")}#v${ver}`}\``;
   else if (k.kind === "package") how = `install piayn again the way it was installed (${k.spec || "its package"})`;
   else how = `run \`bun install --production\` in ${k.root}`;

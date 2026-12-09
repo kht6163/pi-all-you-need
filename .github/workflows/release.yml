@@ -1,5 +1,6 @@
 # npm release (Stage 10.9s, D550): when a GitHub release is published (`gh release create v<version> …`), this puts
-# that tag's package on npm as `piayn@<version>` with npm trusted publishing: no npm token anywhere (npm takes the
+# that tag's package on npm as `pi-all-you-need@<version>` (Stage 11.0a, D554: npm refused the name piayn; the command
+# stays piayn) with npm trusted publishing: no npm token anywhere (npm takes the
 # job's short-lived GitHub OIDC token, for this repository, this workflow file and the environment `npm` only, as set on
 # npmjs.com) and a provenance statement tying the package to this run.
 # Off until the repository variable NPM_PUBLISH is "1": the first version goes to npm by hand (trusted publishing is set
@@ -60,7 +61,7 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "the checkout $(git rev-parse HEAD) is not the release's commit $GITHUB_SHA"; exit 1; }
-          v=$(bun -e 'const p = require("./package.json"); if (p.name !== "piayn" || p.private) process.exit(1); console.log(p.version)') || { echo "package.json is not the public package piayn"; exit 1; }
+          v=$(bun -e 'const p = require("./package.json"); if (p.name !== "pi-all-you-need" || p.private) process.exit(1); console.log(p.version)') || { echo "package.json is not the public package pi-all-you-need"; exit 1; }
           [ "$TAG" = "v$v" ] || { echo "the tag $TAG is not v$v (package.json's version)"; exit 1; }
           echo "piayn $v"
       - name: pack
@@ -145,9 +146,9 @@ jobs:
           SUM: ${{ needs.pack.outputs.sha256 }}
         run: |
           t="$RUNNER_TEMP/pack/$FILE"
-          [ "$FILE" = "piayn-${TAG#v}.tgz" ] || { echo "the tarball $FILE is not piayn-${TAG#v}.tgz"; exit 1; }
+          [ "$FILE" = "pi-all-you-need-${TAG#v}.tgz" ] || { echo "the tarball $FILE is not pi-all-you-need-${TAG#v}.tgz"; exit 1; }
           [ "$(sha256sum "$t" | cut -d' ' -f1)" = "$SUM" ] || { echo "the tarball's sha256 is not the one packed"; exit 1; }
-          v=$(tar -xzOf "$t" package/package.json | node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { const p = JSON.parse(s); if (p.name !== "piayn" || p.private) process.exit(1); console.log(p.version); })') || { echo "the tarball's package.json is not piayn's"; exit 1; }
+          v=$(tar -xzOf "$t" package/package.json | node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { const p = JSON.parse(s); if (p.name !== "pi-all-you-need" || p.private) process.exit(1); console.log(p.version); })') || { echo "the tarball's package.json is not pi-all-you-need's"; exit 1; }
           [ "v$v" = "$TAG" ] || { echo "the tarball's version $v is not the tag $TAG"; exit 1; }
           n=$(npm --version)
           node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$n" || { echo "npm $n: trusted publishing needs 11.5.1 or newer"; exit 1; }

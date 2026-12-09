@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "piayn",
+      "name": "pi-all-you-need",
       "dependencies": {
         "@earendil-works/chord": "1.8.0",
         "@earendil-works/pi-ai": "1.8.0",

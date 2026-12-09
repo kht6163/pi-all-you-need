@@ -1,7 +1,7 @@
-// (Stage 10.9s, D550) piayn as a bun global package (`bun install -g piayn` / `github:kht6163/pi-all-you-need`): what
+// (Stage 10.9s, D550) piayn as a bun global package (`bun install -g pi-all-you-need` / `github:kht6163/pi-all-you-need`): what
 // `bun pm pack` puts in the tarball (what the runtime reads, nothing else), package.json's shape (no lifecycle script,
 // exact dependencies, engines), and a start from a global install's layout without the network (the design's E20): the
-// tarball unpacked at <t>/bun/install/global/node_modules/piayn, this checkout's node_modules entries linked beside it
+// tarball unpacked at <t>/bun/install/global/node_modules/pi-all-you-need (Stage 11.0a, D554: the package's name), this checkout's node_modules entries linked beside it
 // (bun hoists piayn's dependencies there), the global package.json naming its spec. Never the real ~/.bun, npm or a
 // registry: the pack goes to a temporary folder, nothing is installed with bun.
 // Run: bun run t tests/package.test.ts
@@ -60,8 +60,8 @@ describe("the tarball (bun pm pack)", () => {
     expect(tops.filter((t) => !t.endsWith("/") ? !/^(LICENSE|README(\.[a-z-]+)?\.md|THIRD_PARTY_NOTICES\.md|package\.json)$/i.test(t) : !["bin/", "src/", "web/", "public/", "vendor/"].includes(t))).toEqual([]);
   });
 
-  test("package.json: the name piayn, published (no private), its bin, engines, the files, exact dependencies and no lifecycle script", () => {
-    expect(PKG.name).toBe("piayn");
+  test("package.json: the name pi-all-you-need (D554; the command piayn), published (no private), its bin, engines, the files, exact dependencies and no lifecycle script", () => {
+    expect(PKG.name).toBe("pi-all-you-need");
     expect("private" in PKG).toBe(false);
     expect(PKG.bin).toEqual({ piayn: "bin/piayn.ts" });
     expect(readFileSync(join(ROOT, "bin", "piayn.ts"), "utf8").split("\n")[0]).toBe("#!/usr/bin/env bun");
@@ -82,16 +82,16 @@ describe("the tarball (bun pm pack)", () => {
 });
 
 // ---- a start from a global install's layout ------------------------------------------------------------------------
-/** <t>/<name>/bun/install/global: the tarball (or `extra` over it) in node_modules/piayn, the checkout's packages beside it. */
+/** <t>/<name>/bun/install/global: the tarball (or `extra` over it) in node_modules/pi-all-you-need, the checkout's packages beside it. */
 function globalInstall(name: string, spec: string, o: { lock?: string; extra?: (pkg: string) => void } = {}): { bun: string; G: string; pkg: string } {
-  const bun = join(tmp, name, "bun"), G = join(bun, "install", "global"), pkg = join(G, "node_modules", "piayn");
+  const bun = join(tmp, name, "bun"), G = join(bun, "install", "global"), pkg = join(G, "node_modules", "pi-all-you-need");
   mkdirSync(pkg, { recursive: true });
   expect(run(["tar", "-xzf", tgz, "-C", pkg, "--strip-components=1"]).code).toBe(0);
   for (const e of readdirSync(join(ROOT, "node_modules"))) {
-    if (e === ".bin" || e === ".cache" || e === "piayn") continue;
+    if (e === ".bin" || e === ".cache" || e === "pi-all-you-need") continue;
     symlinkSync(join(ROOT, "node_modules", e), join(G, "node_modules", e));
   }
-  writeFileSync(join(G, "package.json"), `${JSON.stringify({ dependencies: { piayn: spec } }, null, 2)}\n`);
+  writeFileSync(join(G, "package.json"), `${JSON.stringify({ dependencies: { "pi-all-you-need": spec } }, null, 2)}\n`);
   if (o.lock) writeFileSync(join(G, "bun.lock"), o.lock);
   o.extra?.(pkg);
   return { bun, G, pkg };
@@ -149,7 +149,7 @@ describe("a global install (the design's E20: no network)", () => {
     writeFileSync(fake, `#!/bin/sh\necho ran >> "${fake}.ran"\nexit 1\n`);
     chmodSync(fake, 0o755);
     const spec = "github:kht6163/pi-all-you-need#v" + PKG.version;
-    const lock = `{\n  "lockfileVersion": 1,\n  "workspaces": { "": { "dependencies": { "piayn": "${spec}" } } },\n  "packages": {\n    "piayn": ["piayn@github:kht6163/pi-all-you-need#${SHA}", {}, "kht6163-pi-all-you-need-${SHA.slice(0, 7)}"],\n  },\n}\n`;
+    const lock = `{\n  "lockfileVersion": 1,\n  "workspaces": { "": { "dependencies": { "pi-all-you-need": "${spec}" } } },\n  "packages": {\n    "pi-all-you-need": ["pi-all-you-need@github:kht6163/pi-all-you-need#${SHA}", {}, "kht6163-pi-all-you-need-${SHA.slice(0, 7)}"],\n  },\n}\n`;
     const { pkg } = globalInstall("github", spec, { lock, extra: (p) => { for (const f of ["bun.lock", "bunfig.toml"]) writeFileSync(join(p, f), readFileSync(join(ROOT, f))); mkdirSync(join(p, "tests")); } });
     const bin = join(pkg, "bin", "piayn.ts");
     expect(run([process.execPath, bin, "--version"])).toEqual({ code: 0, out: `piayn ${PKG.version} (github ${SHA.slice(0, 7)}, bun ${Bun.version})\n` });
