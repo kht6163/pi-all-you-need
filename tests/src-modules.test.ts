@@ -20,13 +20,12 @@ import ts from "typescript";
 import * as agent from "../src/agent.ts";
 import { cleanEnv, ROOT } from "./helpers/env.ts";
 import { missingFrom } from "./helpers/source.ts";
+import { missingNames, nodeTypeFiles } from "./helpers/src-names.ts";
 
 cleanEnv();
 
 const SRC = join(ROOT, "src");
 const files = (readdirSync(SRC, { recursive: true }) as string[]).filter((f) => f.endsWith(".ts")).map((f) => join(SRC, f)).sort();
-/** Bun's globals: TypeScript does not know them without Bun's type definitions. */
-const RUNTIME_GLOBALS = new Set(["Bun", "HTMLRewriter"]);
 const rel = (f: string) => f.slice(ROOT.length + 1);
 
 /** The relative modules a file imports for values: import / export ... from, not `import type` and not dynamic import(). */
@@ -49,36 +48,18 @@ function valueImports(file: string): string[] {
 
 describe("src/ modules (Stage 5.7s1)", () => {
   test("every name src/ uses is declared or imported in its file (the compiler's Cannot find name: none)", () => {
-    // (node's types are given as files: with noResolve their own references are not followed)
-    // (Stage 10.6ay, wave 10.6 SW W2) only the files that declare global names: a script file (no `declare module`) or
-    // a module's `global { }` block (Buffer, process, setImmediate, ...); a module's own exports are not needed, as an
-    // import declares its names itself (above). Leaving a global's file out could only add "Cannot find name" lines,
-    // never hide one (the check would fail, not pass, without them).
-    const NODE_TYPES = join(ROOT, "node_modules/@types/node");
-    const declaresGlobals = (t: string) => !/\bdeclare module ["']/.test(t) || /^\s*(?:declare\s+)?global\s*\{/m.test(t);
-    const allNodeTypes = (readdirSync(NODE_TYPES, { recursive: true }) as string[]).filter((f) => f.endsWith(".d.ts") && !/^ts\d/.test(f)).map((f) => join(NODE_TYPES, f));
-    const nodeTypes = allNodeTypes.filter((f) => declaresGlobals(readFileSync(f, "utf8")));
-    expect([nodeTypes.length > 10, nodeTypes.length < allNodeTypes.length, nodeTypes.some((f) => f.endsWith("/globals.d.ts")), nodeTypes.some((f) => f.endsWith("/process.d.ts"))]).toEqual([true, true, true, true]);
-    const prog = ts.createProgram([...files, ...nodeTypes], {
-      noEmit: true, target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler,
-      allowImportingTsExtensions: true, skipLibCheck: true, types: ["node"], typeRoots: [join(ROOT, "node_modules/@types")], lib: ["lib.esnext.d.ts", "lib.dom.d.ts"],
-      // (Stage 7.8e) src/'s files only, not the packages they import: a name an import brings is declared by the import
-      // itself, so "Cannot find name" is the same without the packages' types, and the check costs a fraction
-      noResolve: true,
-    });
-    const missing: string[] = [];
-    let checked = 0;
-    for (const sf of prog.getSourceFiles()) {
-      if (!sf.fileName.startsWith(SRC + "/")) continue;
-      checked++;
-      for (const d of prog.getSemanticDiagnostics(sf)) {
-        const name = /^Cannot find name '([^']+)'/.exec(ts.flattenDiagnosticMessageText(d.messageText, " "))?.[1];
-        if (!name || RUNTIME_GLOBALS.has(name)) continue;
-        missing.push(`${rel(sf.fileName)}:${sf.getLineAndCharacterOfPosition(d.start ?? 0).line + 1} ${name}`);
-      }
-    }
-    expect(checked).toBe(files.length);
-    expect(missing).toEqual([]);
+    // (node's types are given as files: with noResolve their own references are not followed; the ones that declare
+    // global names only, Stage 10.6ay)
+    // (Stage 10.9e) through tests/helpers/src-names.ts: each file's result kept by its text and the global context, so a
+    // run checks only the files that changed (tests/ast-cache.test.ts pins that a cached pass hides nothing)
+    const nodeTypes = nodeTypeFiles(ROOT);
+    expect([nodeTypes.globals.length > 10, nodeTypes.globals.length < nodeTypes.all.length, nodeTypes.globals.some((f) => f.endsWith("/globals.d.ts")),
+      nodeTypes.globals.some((f) => f.endsWith("/process.d.ts"))]).toEqual([true, true, true, true]);
+    const run = missingNames({ root: ROOT, files, nodeTypes });
+    expect(run.checked).toBe(files.length);
+    expect(run.missing).toEqual([]);
+    // the check is not vacuous, from the cache too: Bun's globals are the names it finds and leaves out
+    expect(run.all.some((l) => l.endsWith(" Bun"))).toBe(true);
   }, 120_000);
 
   test("no value-import cycle in src/ (a module split from agent.ts imports it with import type)", () => {

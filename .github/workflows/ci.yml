@@ -116,6 +116,23 @@ jobs:
           key: piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json') }}-${{ hashFiles('web/**/*.ts', 'web/**/*.tsx') }}
           restore-keys: |
             piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json') }}-
+      # (Stage 10.9e) The AST lints' per-file results (tests/helpers/ast-cache.ts, node_modules/.cache/piayn-ast; the
+      # "bun run test" step turns them on here with PIAYN_AST_CACHE=1): src-modules' "every name" check took 4-36 s on the
+      # runners and checks only the files that changed when the cache is warm. Each entry is a result for one file's exact
+      # text, the lint's own code, TypeScript's version and (src-names) the global context: an entry made for other text
+      # never matches, so a restored cache can only spare work, not pass a file it was not made for. Who can write it: a
+      # run saves to its own ref's scope only and reads its own, its base's and the default branch's (GitHub's cache
+      # access rules) — a pull request (pull_request, never _target) writes refs/pull/<n>/merge's, which main never reads;
+      # what main reads was saved by main's own runs. Keyed per job (each job runs other files, and the first job to save a
+      # key would keep it), restored from any job's when its own has none.
+      - name: the AST lints' cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.cache/piayn-ast
+          key: piayn-ast-${{ runner.os }}-${{ hashFiles('bun.lock', 'tests/helpers/ast-cache.ts', 'tests/helpers/src-names.ts') }}-${{ matrix.id }}-${{ hashFiles('src/**/*.ts') }}
+          restore-keys: |
+            piayn-ast-${{ runner.os }}-${{ hashFiles('bun.lock', 'tests/helpers/ast-cache.ts', 'tests/helpers/src-names.ts') }}-${{ matrix.id }}-
+            piayn-ast-${{ runner.os }}-${{ hashFiles('bun.lock', 'tests/helpers/ast-cache.ts', 'tests/helpers/src-names.ts') }}-
       # (Stage 8.1b) the web build the test servers share (scripts/test-run.ts builds it too, then finds it here); before
       # the settling, with the install and Chrome's first start: what reads a cold disk runs while the VM is still busy.
       # (Stage 10.8b) In a job with the browser e2e the fragment server's build too (scripts/test-run.ts webBuilds).
@@ -202,6 +219,7 @@ jobs:
           PIAYN_TEST_UPDATE_TIMINGS: "1"
           PIAYN_TEST_KEEP_GOING: "1"
           PIAYN_TEST_SETUP_LOG: "1"
+          PIAYN_AST_CACHE: "1"
       # The smoke (in one job per system): 20 steps, each with a server of its own under the work folder; on Linux 18 ok
       # and 2 skip (7 and 19 are macOS-only), on macOS 20 ok (19, launchd, needs a login session: GitHub's macOS runners
       # have one; without, it skips). --fixture keeps step 20's ps lines (logs/ps-fixture-<os>.txt). The exit code is the

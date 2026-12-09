@@ -7,7 +7,9 @@
 // - cached: a per-file result on disk under node_modules/.cache/piayn-ast (the checkout's, not TMPDIR, which every run
 //   makes anew), keyed by the file's text, the computing code's own text and TypeScript's version — a changed file, a
 //   changed lint or a new TypeScript computes again; written to a temporary file and renamed (parallel test files).
-//   Not on CI (CI set: GitHub's runners check out anew each run, so no later run would read it — writing is all cost).
+//   Not on CI (CI set: GitHub's runners check out anew each run, so no later run would read it — writing is all cost)
+//   unless PIAYN_AST_CACHE=1 (Stage 10.9e: .github/workflows/ci.yml keeps the folder between runs with actions/cache).
+// - readEntry / writeEntry: the same entries for a lint that computes many files' results at once (tests/helpers/src-names.ts).
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,19 +46,33 @@ export function cacheKey(version: string, file: string, text: string): string {
 }
 
 /**
- * `compute()` for `file` with `text`, kept on disk as JSON under `kind` (one entry per file, replaced when its key
- * changes). `version` is the computing code's own text (a function's toString(), with what it depends on): a changed
- * lint never reads an old result. An entry that cannot be read or parsed is computed again.
+ * PIAYN_AST_CACHE as this process started with it: tests/helpers/env.ts cleanEnv, which a test file calls in its body
+ * (after its imports, so after this module loaded), drops every PIAYN_ variable from process.env (CI's first runs with
+ * the cache kept read it there and wrote nothing).
  */
-export function cached<T>(kind: string, version: string, file: string, text: string, compute: () => T): T {
-  if (process.env.CI && CACHE_DIR === DEFAULT_DIR) return compute();
-  const key = cacheKey(version, file, text);
-  const path = join(CACHE_DIR, kind, `${file.replace(/[^\w.-]/g, "_")}.json`);
+const ASKED = process.env.PIAYN_AST_CACHE;
+
+/** Whether the cache is read and written: always off the CI, on the CI only with PIAYN_AST_CACHE=1 (or a test's own folder). */
+export function cacheOn(env: Record<string, string | undefined> = { ...process.env, PIAYN_AST_CACHE: process.env.PIAYN_AST_CACHE ?? ASKED }): boolean {
+  return !env.CI || CACHE_DIR !== DEFAULT_DIR || env.PIAYN_AST_CACHE === "1";
+}
+
+const entryPath = (kind: string, file: string) => join(CACHE_DIR, kind, `${file.replace(/[^\w.-]/g, "_")}.json`);
+
+/** `file`'s entry under `kind` if it was written with `key` (none: not there, another key, unreadable, the cache off). */
+export function readEntry<T>(kind: string, file: string, key: string): { value: T } | undefined {
+  if (!cacheOn()) return undefined;
   try {
-    const e = JSON.parse(readFileSync(path, "utf8")) as { key?: string; value?: T };
-    if (e.key === key && "value" in e) return e.value as T;
+    const e = JSON.parse(readFileSync(entryPath(kind, file), "utf8")) as { key?: string; value?: T };
+    if (e && e.key === key && "value" in e) return { value: e.value as T };
   } catch {}
-  const value = compute();
+  return undefined;
+}
+
+/** Replaces `file`'s entry under `kind`: a temporary file renamed over it (a reader sees the old entry or the new one). */
+export function writeEntry<T>(kind: string, file: string, key: string, value: T): void {
+  if (!cacheOn()) return;
+  const path = entryPath(kind, file);
   const tmp = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
     mkdirSync(dirname(path), { recursive: true });
@@ -65,5 +81,18 @@ export function cached<T>(kind: string, version: string, file: string, text: str
   } catch {
     rmSync(tmp, { force: true });
   }
+}
+
+/**
+ * `compute()` for `file` with `text`, kept on disk as JSON under `kind` (one entry per file, replaced when its key
+ * changes). `version` is the computing code's own text (a function's toString(), with what it depends on): a changed
+ * lint never reads an old result. An entry that cannot be read or parsed is computed again.
+ */
+export function cached<T>(kind: string, version: string, file: string, text: string, compute: () => T): T {
+  const key = cacheKey(version, file, text);
+  const hit = readEntry<T>(kind, file, key);
+  if (hit) return hit.value;
+  const value = compute();
+  writeEntry(kind, file, key, value);
   return value;
 }

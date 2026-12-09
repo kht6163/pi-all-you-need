@@ -1,10 +1,13 @@
 // (Stage 10.6bb) tests/helpers/ast-cache.ts: the lints' per-file cache never gives an old result (a changed file, a
 // changed lint, a broken entry compute again), leaves no temporary file, and its cut before parsing (mayName) is sound.
+// (Stage 10.9e) tests/helpers/src-names.ts (src-modules' "every name" check through the cache): a cached pass never
+// hides a name a changed file or a changed global context leaves undeclared, and a cold run gives what a warm one does.
 // Run: bun test tests/ast-cache.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cached, CACHE_DIR, mayName, parsed, setCacheDir } from "./helpers/ast-cache.ts";
+import { cached, CACHE_DIR, cacheOn, mayName, parsed, setCacheDir } from "./helpers/ast-cache.ts";
+import { globalPart, missingNames, OWN_TEXT } from "./helpers/src-names.ts";
 import { codeOf, codeOfSource, codeSource } from "./helpers/code-of.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 
@@ -47,6 +50,88 @@ describe("cached", () => {
     expect(codeOf("tests/x.ts", b)).toBe(bCode);
     expect(readdirSync(join(tmp, "c2", "code-of"))).toEqual(["tests_x.ts.json"]);
     expect(JSON.parse(readFileSync(join(tmp, "c2", "code-of", "tests_x.ts.json"), "utf8")).value).toBe(bCode);
+  });
+});
+
+describe("cacheOn", () => {
+  test("the checkout's cache: on off the CI, on the CI only with PIAYN_AST_CACHE=1; a test's own folder always", () => {
+    setCacheDir(DEFAULT_DIR);
+    const off = [cacheOn({}), cacheOn({ CI: "true" }), cacheOn({ CI: "true", PIAYN_AST_CACHE: "1" }), cacheOn({ CI: "true", PIAYN_AST_CACHE: "0" })];
+    setCacheDir(join(tmp, "c0"));
+    expect([...off, cacheOn({ CI: "true" })]).toEqual([true, false, true, false, true]);
+  });
+
+  test("PIAYN_AST_CACHE=1 holds after cleanEnv drops the PIAYN_ variables in a test file's body", () => {
+    const code = `import { cacheOn } from ${JSON.stringify(join(ROOT, "tests/helpers/ast-cache.ts"))}; import { cleanEnv } from ${JSON.stringify(join(ROOT, "tests/helpers/env.ts"))};
+      cleanEnv(); console.log(JSON.stringify([process.env.PIAYN_AST_CACHE ?? null, cacheOn()]));`;
+    // (without PIAYN_AST_CACHE: cacheOn({ CI: "true" }) above)
+    const env: Record<string, string> = { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: tmp, TMPDIR: tmp, CI: "true", PIAYN_AST_CACHE: "1" };
+    const p = Bun.spawnSync([process.execPath, "--no-env-file", "-e", code], { cwd: ROOT, env, stdout: "pipe", stderr: "pipe" });
+    expect(p.stdout.toString().trim() || p.stderr.toString()).toBe(JSON.stringify([null, true]));
+  });
+});
+
+describe("src-names (Stage 10.9e)", () => {
+  test("globalPart: a script's whole text, a module's top-level module blocks only, nothing for a plain module", () => {
+    expect(globalPart("src/s.ts", "function f() {}\nawait g();\n")).toBe("function f() {}\nawait g();\n");
+    expect(globalPart("src/m.ts", "import { x } from \"./x.ts\";\nexport const y = x;\n")).toBe("");
+    expect(globalPart("src/m.ts", "export {};\nconst z = 1;\ndeclare global { function gg(): void; }\n")).toBe("declare global { function gg(): void; }");
+    expect(globalPart("src/t.d.ts", "export declare const t: number;\n")).toBe("export declare const t: number;\n");
+    expect(OWN_TEXT).toBe(readFileSync(join(ROOT, "tests/helpers/src-names.ts"), "utf8"));
+  });
+
+  test("a file's cached pass: a changed file, a changed script or global block, a changed check, a broken entry check again; cold = warm", () => {
+    const root = join(tmp, "tree");
+    mkdirSync(join(root, "src"), { recursive: true });
+    const SRC: Record<string, string> = {
+      "a.ts": "export const a = useG();\n",
+      "b.ts": "import { q } from \"./q.ts\";\nexport const b = q + 1;\n",
+      "c.ts": "export const c = () => gg();\nexport const d = Bun.version;\n",
+      "g.ts": "function useG(): number { return 1; }\n", // a script: its names are global
+      "m.ts": "export {};\ndeclare global { function gg(): void; }\n",
+    };
+    const put = (f: string, text: string) => writeFileSync(join(root, "src", f), text);
+    for (const [f, t] of Object.entries(SRC)) put(f, t);
+    const files = Object.keys(SRC).map((f) => join(root, "src", f));
+    const run = (extra?: string) => {
+      const r = missingNames({ root, files, nodeTypes: { all: [], globals: [] }, extra });
+      return [r.checked, r.computed.map((f) => f.slice(4)), r.missing, r.all];
+    };
+    setCacheDir(join(tmp, "c3"));
+    const all5 = ["a.ts", "b.ts", "c.ts", "g.ts", "m.ts"];
+    const clean = [5, all5, [], ["src/c.ts:2 Bun"]];
+    expect(run()).toEqual(clean);
+    expect(run()).toEqual([5, [], [], ["src/c.ts:2 Bun"]]);
+    // a violation planted in a file whose pass is cached: that file is checked again and the name is found
+    put("b.ts", "import { q } from \"./q.ts\";\nexport const b = q + zz;\n");
+    expect(run()).toEqual([5, ["b.ts"], ["src/b.ts:2 zz"], ["src/b.ts:2 zz", "src/c.ts:2 Bun"]]);
+    expect(run()).toEqual([5, [], ["src/b.ts:2 zz"], ["src/b.ts:2 zz", "src/c.ts:2 Bun"]]);
+    put("b.ts", SRC["b.ts"]!);
+    expect(run()).toEqual([5, ["b.ts"], [], ["src/c.ts:2 Bun"]]);
+    // a script's change (the global scope): every file again, and the unchanged a.ts now lacks its name
+    put("g.ts", "function useH(): number { return 1; }\n");
+    expect(run()).toEqual([5, all5, ["src/a.ts:1 useG"], ["src/a.ts:1 useG", "src/c.ts:2 Bun"]]);
+    put("g.ts", SRC["g.ts"]!);
+    expect(run()).toEqual(clean);
+    // a module's declare global block went: the unchanged c.ts lacks gg
+    put("m.ts", "export {};\n");
+    expect(run()).toEqual([5, all5, ["src/c.ts:1 gg"], ["src/c.ts:1 gg", "src/c.ts:2 Bun"]]);
+    put("m.ts", SRC["m.ts"]!);
+    expect(run()).toEqual(clean);
+    // a changed check (its own text, or what the caller adds to the key) reads no old result
+    expect(run("another check")).toEqual(clean);
+    expect(run("another check")).toEqual([5, [], [], ["src/c.ts:2 Bun"]]);
+    expect(run()).toEqual(clean);
+    expect(run()).toEqual([5, [], [], ["src/c.ts:2 Bun"]]);
+    // broken entries (each written with this key) are computed again; no temporary file stays
+    const dir = join(tmp, "c3", "src-names");
+    for (const f of readdirSync(dir)) writeFileSync(join(dir, f), "{ broken");
+    writeFileSync(join(dir, readdirSync(dir)[0]!), JSON.stringify({ key: "x", value: [] }));
+    expect(run()).toEqual(clean);
+    for (const kind of ["src-names", "src-global"]) expect(readdirSync(join(tmp, "c3", kind)).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+    // a cold run (an empty cache) gives what the warm one does
+    setCacheDir(join(tmp, "c4"));
+    expect(run()).toEqual(clean);
   });
 });
 
