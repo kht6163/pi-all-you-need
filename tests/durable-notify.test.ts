@@ -45,7 +45,7 @@ describe("the reporters' tasks", () => {
     const deps: any = { meta: {}, projectOf: () => "", log: () => {}, levels: ["off"], clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, harness: () => undefined, enabled: () => true, removeTools: () => [] };
     const r: any = (createSubagents(deps).Reporter as any).definition;
     expect([r.name, r.version, r.initial({}), Object.keys(r.phases)]).toEqual(["piayn.subagent-reporter", 1, { phase: "send" }, ["send", "settle", "moved", "deliver", "follow"]]);
-    const n: any = (createWorkflows({ ...deps, subagentsDoc: {}, models: {}, maxChildren: 8, messageKind: "k", childInstructions: () => "", onChange: () => {} }).NodeTask as any).definition;
+    const n: any = (createWorkflows({ ...deps, subagentsDoc: {}, models: {}, messageKind: "k", childInstructions: () => "", onChange: () => {} }).NodeTask as any).definition;
     expect([n.name, n.version, n.initial({}), Object.keys(n.phases)]).toEqual(["piayn.workflow-node", 1, { phase: "send" }, ["send", "settle", "held", "moved", "deliver", "follow"]]);
   });
   test("PiP's follow: a follow of PiP's message starts at call, one of a session's work (no message) at wait, as before", async () => {

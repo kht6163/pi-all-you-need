@@ -2,7 +2,7 @@
 // model: nodes start once their dependencies completed (independent ones at once), each one's answer goes to
 // <folder>/.piayn/workflows/<run>/<node>.md and the nodes after it read it there (their read tool), overlapping writes run
 // one after the other, a failed node blocks only those after it (skipped once the run is quiet), the parent hears ONE
-// report per run, the slots are shared with the session's other children (and a spawn is refused while they are full),
+// report per run, independent nodes all start at once (no slots since Stage 10.9t, nor a cap on the session's children),
 // wf<n>- names are the workflows', and a restart while a node works finishes the run once. A node that has to be at
 // work while the test looks waits for a gate the test opens (Stage 5.4c, tests/helpers/gate.ts: a command, or a held
 // stub answer for a read-only node), not for a sleep of seconds or a long STUB_LONG. Run:
@@ -56,38 +56,41 @@ const kid = (st: any, name: string) => (st.subagents ?? []).find((s: any) => s.n
 const folder = () => realpathSync(join(home, "workspace"));
 
 describe("the pure parts", () => {
-  test("scheduling: dependencies, slots, overlapping writes, plan mode, the skip cascade only when quiet, the run's status", () => {
+  test("scheduling: dependencies, no slots, overlapping writes, plan mode, the skip cascade only when quiet, the run's status", () => {
     const defs: any = { wf1: { def: { nodes: [{ id: "a", brief: "x", writes: ["src/**"] }, { id: "b", brief: "x", dependsOn: ["a"], toolset: "read-only" }, { id: "c", brief: "x", writes: ["src/c.ts"] }, { id: "d", brief: "x", toolset: "read-only" }] } } };
     const fresh = (): Record<string, WorkflowRun> => ({ wf1: { gen: 1, round: 1, status: "running", createdAt: 1, waves: 2, nodes: { a: { state: "pending", wave: 1, attempt: 1 }, b: { state: "pending", wave: 2, attempt: 1 }, c: { state: "pending", wave: 1, attempt: 1 }, d: { state: "pending", wave: 1, attempt: 1 } } } });
     let runs = fresh();
     // a starts; c writes under a's src/**: it waits for a; d starts (read-only); b waits for a
-    expect(scheduleRuns(runs, defs, { slots: 8, planOn: false, now: 5, overlap: writesOverlap })).toEqual([{ run: "wf1", node: "a" }, { run: "wf1", node: "d" }]);
+    expect(scheduleRuns(runs, defs, { planOn: false, now: 5, overlap: writesOverlap })).toEqual([{ run: "wf1", node: "a" }, { run: "wf1", node: "d" }]);
     expect(runs.wf1!.nodes.c).toMatchObject({ state: "queued", waitsFor: "scope", scopeWith: "a", queuedAt: 5 });
     expect(runs.wf1!.nodes.b).toMatchObject({ state: "pending" });
-    // one slot only: the first in order
-    runs = fresh();
-    expect(scheduleRuns(runs, defs, { slots: 1, planOn: false, now: 5, overlap: writesOverlap })).toEqual([{ run: "wf1", node: "a" }]);
-    expect(runs.wf1!.nodes.d).toMatchObject({ state: "queued", waitsFor: "slot" });
+    // (Stage 10.9t, D552) no slots: twelve independent nodes (with nodes of another run at work) all start in one pass
+    const many: any = { wf2: { def: { nodes: Array.from({ length: 12 }, (_, i) => ({ id: `n${i}`, brief: "x", toolset: "read-only" })) } } };
+    const wide: Record<string, WorkflowRun> = { ...fresh(), wf2: { gen: 1, round: 1, status: "running", createdAt: 2, waves: 1, nodes: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`n${i}`, { state: i === 11 ? "queued" : "pending", waitsFor: i === 11 ? "slot" : undefined, wave: 1, attempt: 1 }])) as any } };
+    for (const n of Object.values(wide.wf1!.nodes)) n.state = "running";
+    expect(scheduleRuns(wide, { ...defs, ...many }, { planOn: false, now: 5, overlap: writesOverlap })).toEqual(Array.from({ length: 12 }, (_, i) => ({ run: "wf2", node: `n${i}` })));
+    expect(Object.values(wide.wf2!.nodes).every((n) => n.state === "running" && n.waitsFor === undefined)).toBe(true); // (an old document's "slot" wait too)
+    expect(activeNodes({ runs: wide })).toBe(16);
     // plan mode: writing nodes wait, read-only ones start
     runs = fresh();
-    expect(scheduleRuns(runs, defs, { slots: 8, planOn: true, now: 5, overlap: writesOverlap })).toEqual([{ run: "wf1", node: "d" }]);
+    expect(scheduleRuns(runs, defs, { planOn: true, now: 5, overlap: writesOverlap })).toEqual([{ run: "wf1", node: "d" }]);
     expect(runs.wf1!.nodes.a).toMatchObject({ state: "queued", waitsFor: "plan" });
     // a fails while d still runs: b is not skipped yet (quiet only); once d ended, b is skipped and the run failed
     runs = fresh();
     runs.wf1!.nodes.a!.state = "failed"; runs.wf1!.nodes.c!.state = "completed"; runs.wf1!.nodes.d!.state = "running";
-    expect(scheduleRuns(runs, defs, { slots: 8, planOn: false, now: 6, overlap: writesOverlap })).toEqual([]);
+    expect(scheduleRuns(runs, defs, { planOn: false, now: 6, overlap: writesOverlap })).toEqual([]);
     expect([runs.wf1!.nodes.b!.state, runs.wf1!.status]).toEqual(["pending", "running"]);
     runs.wf1!.nodes.d!.state = "completed";
-    scheduleRuns(runs, defs, { slots: 8, planOn: false, now: 7, overlap: writesOverlap });
+    scheduleRuns(runs, defs, { planOn: false, now: 7, overlap: writesOverlap });
     expect([runs.wf1!.nodes.b, runs.wf1!.status, runs.wf1!.endedAt]).toEqual([{ state: "skipped", wave: 2, attempt: 1, skippedFor: "a", endedAt: 7 }, "failed", 7]);
     // all completed: completed; a held node with nothing else to do: paused
     runs = fresh();
     for (const n of Object.values(runs.wf1!.nodes)) n.state = "completed";
-    scheduleRuns(runs, defs, { slots: 8, planOn: false, now: 8, overlap: writesOverlap });
+    scheduleRuns(runs, defs, { planOn: false, now: 8, overlap: writesOverlap });
     expect(runs.wf1!.status).toBe("completed");
     runs = fresh();
     runs.wf1!.nodes.a!.state = "held"; runs.wf1!.nodes.c!.state = "completed"; runs.wf1!.nodes.d!.state = "completed";
-    scheduleRuns(runs, defs, { slots: 8, planOn: false, now: 9, overlap: writesOverlap });
+    scheduleRuns(runs, defs, { planOn: false, now: 9, overlap: writesOverlap });
     expect([runs.wf1!.status, runs.wf1!.pauseWhy, activeNodes({ runs })]).toEqual(["paused", "held", 1]);
   });
 
@@ -184,23 +187,24 @@ describe("over HTTP (stub server)", () => {
     await waitLog(srv, `session ${parent}: workflow wf1 node bad`);
   }, 60_000);
 
-  test("the slots are shared: seven children leave one for the nodes, and a spawn is refused while a node works; wf<n>- names are the workflows'", async () => {
+  test("no slots (Stage 10.9t, D552): beside two children, ten independent nodes all work at once and a spawn meanwhile starts; wf<n>- names are the workflows'", async () => {
     const parent = await newSession(c);
-    const names = Array.from({ length: 7 }, (_, i) => `k${i}`);
+    const names = ["k0", "k1"];
     await send(c, parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", { action: "spawn", name: n, message: `job ${n}` }]))}`);
-    await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 7 && s.subagents.every((x: any) => x.status === "idle"));
+    await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 2 && s.subagents.every((x: any) => x.status === "idle"));
     expect((await call(parent, { action: "spawn", name: "wf1-x", message: "x" })).output).toBe("Names starting wf<number>- belong to workflows' nodes: pick another name.");
-    const one = gate(folder(), "slot-one");
-    await call(parent, wf("start", { nodes: [{ id: "one", brief: one.hold, toolset: "read-only" }, { id: "two", brief: "STUB_LONG:150", toolset: "read-only" }] }));
-    await until(parent, (s) => kid(s, "wf1-one") && !s.busy);
-    // one at work (the eighth slot, its answer held until the checks are done): two waits for it; a spawn now is refused
-    expect((await call(parent, wf("status", { run: "wf1" }))).output).toContain("- two: queued");
-    expect((await call(parent, { action: "spawn", name: "late", message: "x" })).output).toStartWith("You have 8 subagents already");
-    one.open();
-    const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
-    expect(kid(st, "wf1-two").askedAt).toBeGreaterThanOrEqual(kid(st, "wf1-one").answeredAt);
-    // the run is over: its idle nodes hold no slot
+    const held = gate(folder(), "no-slots");
+    const ids = Array.from({ length: 10 }, (_, i) => `n${i}`);
+    await call(parent, wf("start", { nodes: ids.map((id) => ({ id, brief: held.hold, toolset: "read-only" })) }));
+    // every node at work together (their answers held until the checks are done): none queued
+    await until(parent, (s) => ids.every((id) => kid(s, `wf1-${id}`)) && !s.busy);
+    const status = (await call(parent, wf("status", { run: "wf1" }))).output;
+    expect([status.includes("0/10 completed, 10 running"), status.includes("queued")]).toEqual([true, false]);
+    // a spawn while they work starts (the thirteenth child)
     expect((await call(parent, { action: "spawn", name: "late", message: "x" })).output).toStartWith("Started late");
+    held.open();
+    const st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    expect(wfReports(st)[0]).toStartWith("[workflow wf1 completed: 10/10 nodes");
   }, 60_000);
 });
 
@@ -456,35 +460,34 @@ describe("Stage 5.2l: Running now, the board, Priority", () => {
   }, 60_000);
 });
 
-describe("Stage 10.4g (D495): the scheduler sleeps between its passes; what frees a slot or ends plan mode wakes it", () => {
+describe("Stage 10.4g (D495): the scheduler sleeps between its passes; a node ending or plan mode ending wakes it", () => {
   /** The live tasks of `kind` in `parent` (the stub's debug route: state, checkpoint, wake keys, ownership). */
   const records = async (kind: string, parent: string) => ((await c.get(`/api/debug/tasks?kind=${kind}`)).j.records ?? []).filter((r: any) => String(r.conversationId) === parent);
   const asleep = (parent: string) => poll("the scheduler asleep", async () => (await records("piayn.workflow-scheduler", parent)).find((r: any) => r.status === "sleeping"), { ms: 10_000, every: 50 });
 
-  test("no invocation while it waits: sleeping on one wake key, 120 s at most, owned as before; a plain child deleted lets the queued node start at once", async () => {
+  // (Stage 10.9t, D552: no slots — a node waits here for one at work writing the same files)
+  test("no invocation while it waits: sleeping on one wake key, 120 s at most, owned as before; the node it waits for ending lets it start at once", async () => {
     const parent = await newSession(c);
-    const names = Array.from({ length: 8 }, (_, i) => `p${i}`);
-    await send(c, parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", { action: "spawn", name: n, message: `job ${n}` }]))}`);
-    const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 8 && s.subagents.every((x: any) => x.status === "idle") && s, 30_000);
-    const one = gate(folder(), "wake-one");
-    await call(parent, wf("start", { nodes: [{ id: "one", brief: one.hold, toolset: "read-only" }] }));
-    expect((await call(parent, wf("status", { run: "wf1" }))).output).toContain("- one: queued");
+    const one = gate(folder(), "wake-one"), two = gate(folder(), "wake-two");
+    await call(parent, wf("start", { nodes: [{ id: "one", brief: `STUB_BASH:${one.cmd}`, writes: ["scratch/**"] }, { id: "two", brief: `STUB_BASH:${two.cmd}`, writes: ["scratch/two.md"] }] }));
+    await until(parent, (x) => kid(x, "wf1-one") && !x.busy);
+    expect((await call(parent, wf("status", { run: "wf1" }))).output).toContain("- two: queued");
     const t0 = Date.now();
     let s = await asleep(parent);
     expect([s.checkpoint, s.signals.map((k: any) => k.signal), s.background, s.owner]).toEqual([{ phase: "admit" }, ["piayn.workflow-wake"], true, undefined]);
     expect(s.until).toBeGreaterThan(t0 - 5_000);
     expect(s.until).toBeLessThanOrEqual(Date.now() + 120_000);
-    // a plain child goes: its slot is the node's now (a wake, not the 120 s)
-    expect((await c.post(`/api/sessions/${kid(st, "p0").id}/delete`, {})).status).toBe(200);
-    await until(parent, (x) => kid(x, "wf1-one")?.id, 10_000);
-    s = await asleep(parent);
-    expect(s.signals.map((k: any) => k.signal)).toEqual(["piayn.workflow-wake"]);
     // the node's task as before: a background task of the parent, no owner (Stop and cancel stop its session)
     const node = await poll("the node's task", async () => (await records("piayn.workflow-node", parent))[0], { every: 50 });
     expect([node.background, node.owner]).toEqual([true, undefined]);
+    // one ends: two starts at once (a wake, not the 120 s)
     one.open();
+    await until(parent, (x) => kid(x, "wf1-two")?.id, 10_000);
+    s = await asleep(parent);
+    expect(s.signals.map((k: any) => k.signal)).toEqual(["piayn.workflow-wake"]);
+    two.open();
     const end = await until(parent, (x) => !x.busy && wfReports(x).length === 1 && x, 30_000);
-    expect(wfReports(end)[0]).toStartWith("[workflow wf1 completed: 1/1 nodes");
+    expect(wfReports(end)[0]).toStartWith("[workflow wf1 completed: 2/2 nodes");
     await poll("no scheduler once the run is over", async () => (await records("piayn.workflow-scheduler", parent)).length === 0, { every: 50 });
   }, 90_000);
 

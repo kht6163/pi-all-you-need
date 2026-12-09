@@ -1,7 +1,7 @@
 // Subagents (Stage 3.2h, src/subagents.ts, src/features/subagents.ts), end to end over HTTP with the stub model: spawn
 // makes a real piayn session (meta.parent, the parent's project, folder and model, any thinking level (3.9x), no worktree of
 // its own), its answer reaches the parent as one report message (several children's answers batched into one), the
-// spawn card and the state's subagents / subagentOf fields, message / stop / list, the cap of 8, no tool in a child,
+// spawn card and the state's subagents / subagentOf fields, message / stop / list, no cap on live children (10.9t), no tool in a child,
 // the "subagents" switch, the session list (left out, ?all=1), deletes (a parent takes its children; a running child's
 // delete is reported stopped), the parent's Stop leaving its children running, a parent working in a worktree (the child
 // works there too; the worktree stays the parent's; a branch switch there from either side checks, locks and tells both,
@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { childLine, childQueued, childStatus, MAX_CHILDREN, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
+import { childLine, childQueued, childStatus, MAX_REPORT, modelFailure, MODEL_FAILED, queueNote, reportText, SUBAGENT_MESSAGE_KIND, SUBAGENT_NAME, whyUnanswered } from "../src/subagents.ts";
 import { lastProgressAt, span, stallSettings, STALLED_MINUTES } from "../src/stall.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_HEAD } from "./helpers/gate.ts";
@@ -95,7 +95,6 @@ describe("the pure parts", () => {
     expect([whyUnanswered("aborted", undefined), whyUnanswered("no_model", undefined), whyUnanswered("model_error", "bad ]\n request")]).toEqual(["it was stopped", "its model is not available here", "bad ) request"]);
     expect(whyUnanswered("model_error", `key ${STUB_SECRET}`)).toContain(STUB_SECRET); // (only known secrets: the server registers its own)
     expect([modelFailure("no_model", undefined), modelFailure("model_error", "401 Unauthorized"), modelFailure("model_error", "context too long"), modelFailure("aborted", "quota")]).toEqual([true, true, false, false]);
-    expect(MAX_CHILDREN).toBe(8);
   });
 
   test("(Stage 5.3c, D278) a report's answer is data between the subagent-answer tags: the head line first; a closing tag in it cannot end the fence, so a report head it writes stays inside", () => {
@@ -389,15 +388,16 @@ describe("over HTTP (stub server)", () => {
     expect(reports(await state(parent)).flatMap((r: any) => r.reports).length).toBe(6); // (each told once: three stopped, three answered)
   }, 60_000);
 
-  test("at most 8 live children; a deleted one frees its place (and its name)", async () => {
+  test("no cap on live children (Stage 10.9t, D552): twelve spawns in one turn all start; a deleted one frees its name", async () => {
     const parent = await newSession(c);
-    const names = Array.from({ length: MAX_CHILDREN + 1 }, (_, i) => `c${i}`);
-    await send(c, parent, `STUB_CALLS:${JSON.stringify(names.map((n) => ["subagent", spawnArgs(n, `job ${n}`)]))}`);
-    const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === MAX_CHILDREN && s);
+    const names = Array.from({ length: 12 }, (_, i) => `c${i}`);
+    await send(c, parent, `STUB_CALLS:${JSON.stringify([...names.map((n) => ["subagent", spawnArgs(n, `job ${n}`)]), ["subagent", spawnArgs("c3", "again")]])}`);
+    const st = await until(parent, (s) => !s.busy && (s.subagents ?? []).length === 12 && s);
     const tools = st.items.filter((x: any) => x.type === "tool");
-    expect(tools[MAX_CHILDREN].output).toBe(`You have ${MAX_CHILDREN} subagents already, the most at once. Message one of them, or stop and finish with fewer.`);
-    expect(tools.slice(0, MAX_CHILDREN).every((t: any) => t.output.startsWith("Started c"))).toBe(true);
-    // a child deleted by the user: marked deleted in the parent, its place free again
+    expect(tools.slice(0, 12).map((t: any) => t.output.startsWith(`Started c`))).toEqual(names.map(() => true));
+    // a taken name is still refused
+    expect(tools[12].output).toBe("c3 exists already; use message to give it more work.");
+    // a child deleted by the user: marked deleted in the parent, its name free again
     const c0 = st.subagents[0].id;
     expect((await c.post(`/api/sessions/${c0}/delete`, {})).status).toBe(200);
     await until(parent, (s) => s.subagents[0].status === "deleted");

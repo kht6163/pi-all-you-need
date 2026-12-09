@@ -4,8 +4,9 @@
 // failure). Server-free: the constants and the tools' descriptions. The spawn answer's bytes are pinned in
 // tests/subagents*.test.ts. Run: bun test tests/agent-guides.test.ts
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { defsSection } from "../src/agent-defs.ts";
-import { createSubagents, MAX_CHILDREN, SPAWNED, SUBAGENT_GUIDE } from "../src/subagents.ts";
+import { createSubagents, SPAWNED, SUBAGENT_GUIDE } from "../src/subagents.ts";
 import { createTeams, MAX_RELAYED, TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, teamMessageText } from "../src/teams.ts";
 import { PIP_RELAY_NOTE, PIP_RULES } from "../src/pip.ts";
 import { summaryPrompt } from "../src/pip-compact.ts";
@@ -45,8 +46,12 @@ describe("agent guides (D148)", () => {
       "If one fails because of its model or provider, stop and tell the user.",
       "Do not poll.",
       "does not see this conversation",
-      `At most ${MAX_CHILDREN} at once.`,
     ]) expect(SUBAGENT_GUIDE).toContain(s);
+    // (Stage 10.9t, D552, the user's "no cap on subagents") the guide's last sentence " At most 8 at once." went, and only
+    // it: the guide with it put back is byte for byte the guide before (its sha256 then)
+    expect(SUBAGENT_GUIDE).not.toContain("At most");
+    expect(SUBAGENT_GUIDE).toEndWith("(parts where some wait on others, up to 32: call op guide first).");
+    expect(createHash("sha256").update(`${SUBAGENT_GUIDE} At most 8 at once.`).digest("hex")).toBe("f59c467620fc7d5a0c65bb1146a647829ccaf0514ab50d5836cbd16071266a3c");
     // piayn has no "first allowed model" rule: left out, the model is the parent's
     expect(SUBAGENT_GUIDE).not.toContain("first listed");
     expect(SUBAGENT_GUIDE).not.toContain("first on the list");

@@ -187,7 +187,8 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
       await pconv?.commit(async (tx: any) => {
         const doc = await tx.doc(SubagentsDoc, pconv.id);
         const r = Object.hasOwn(doc.agents, link.name) ? doc.agents[link.name] : undefined;
-        // (Stage 10.4g, D495) its slot is free: the parent's workflow scheduler, asleep, passes again
+        // (Stage 10.4g, D495) the parent's workflow scheduler, asleep, passes again (a node's child gone; since Stage
+        // 10.9t there are no slots, so a plain child's wake only costs a pass)
         if (r && r.sessionId === String(Number(cid))) { r.deletedAt = Date.now(); await wakeWorkflows(tx, pconv.id); }
       }, context).catch((e: any) => log(`session ${cid}: its parent's record not updated: ${errLine(e)}`));
       changed(link.sessionId);

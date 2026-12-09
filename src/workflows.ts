@@ -1,8 +1,8 @@
 /**
  * Workflows (Stage 5.2g, D276): the `subagent` tool's workflow action runs a definition of up to 32 nodes (src/
  * workflow-graph.ts) as subagent children of the session that started it. A node starts once every node it depends on
- * completed, a slot is free (MAX_CHILDREN, shared with the session's other children) and no node of this session at
- * work writes files its writes overlap; its final answer goes to <session folder>/.piayn/workflows/<run>/<node>.md for
+ * completed and no node of this session at work writes files its writes overlap (no slots since Stage 10.9t, D552: the
+ * independent ones all start at once); its final answer goes to <session folder>/.piayn/workflows/<run>/<node>.md for
  * the nodes after it. The parent hears once, when a run ends or stops (one report through the subagents' courier), not
  * per node. A failed, stopped or cancelled node blocks only the nodes that depend on it; they are skipped once nothing of
  * the run works any more (a failed node could come back meanwhile).
@@ -71,7 +71,8 @@ export type WorkflowNode = {
   sessionId?: string;
   /** Earlier attempts' sessions (a retry starts a new one), at most 5. */
   attempts?: string[];
-  /** Why a queued node waits: a free slot, a node at work writing the same files (scopeWith), plan mode. */
+  /** Why a queued node waits: a node at work writing the same files (scopeWith), plan mode, a model failure; "slot" (a
+   * free slot) only in a document from before Stage 10.9t, until the scheduler's next pass. */
   waitsFor?: "slot" | "scope" | "plan" | "model";
   scopeWith?: string;
   /** (send, Stage 5.2h) the message a finished node is revived with when it starts again. */
@@ -143,7 +144,7 @@ export const runOrder = (ids: Iterable<string>) => [...ids].sort((a, b) => Numbe
 export const nodeChildName = (run: string, node: string) => `${run}-${node}`;
 /** A node's handoff file, from the session's folder. */
 export const handoffPath = (run: string, node: string) => `${WORKFLOWS_DIR}/${run}/${node}.md`;
-/** Nodes of all runs at work (running or held): they hold slots. */
+/** Nodes of all runs at work (running or held). */
 export function activeNodes(doc: Pick<WorkflowsState, "runs"> | undefined): number {
   let n = 0;
   for (const r of Object.values(doc?.runs ?? {})) for (const x of Object.values(r.nodes)) if (x.state === "running" || x.state === "held") n++;
@@ -154,18 +155,17 @@ const unset = <O extends object>(o: O, k: keyof O) => { if (Object.hasOwn(o, k))
 
 /**
  * One scheduling pass over a parent's runs (pure over the documents' values; the scheduler's commit, tests). Pending and
- * queued nodes whose dependencies all completed start in order (runs in start order, nodes as defined) while slots are
- * free, unless plan mode holds a writing node, a node at work writes overlapping files, or the run paused for a model
- * failure; each started one becomes "running" here (the caller makes its child). A run with nothing at work and nothing
+ * queued nodes whose dependencies all completed start in order (runs in start order, nodes as defined; no slots since
+ * Stage 10.9t), unless plan mode holds a writing node, a node at work writes overlapping files, or the run paused for a
+ * model failure; each started one becomes "running" here (the caller makes its child). A run with nothing at work and nothing
  * started skips the nodes behind a dead one (the cascade), then its status follows its nodes. Returns the started nodes.
  */
 export function scheduleRuns(
   runs: Record<string, WorkflowRun>,
   defs: WorkflowDefs["runs"],
-  o: { slots: number; planOn: boolean; now: number; overlap: (a: readonly string[] | undefined, b: readonly string[] | undefined) => boolean },
+  o: { planOn: boolean; now: number; overlap: (a: readonly string[] | undefined, b: readonly string[] | undefined) => boolean },
 ): { run: string; node: string }[] {
   const started: { run: string; node: string }[] = [];
-  let slots = o.slots;
   const nodeDef = (run: string, id: string): WorkflowNodeInput | undefined => own(defs, run)?.def.nodes.find((n) => n.id === id);
   // the writes of every node at work, across runs (read-only nodes write nothing)
   const atWork: { run: string; id: string; writes?: string[] }[] = [];
@@ -196,8 +196,6 @@ export function scheduleRuns(
       if (o.planOn && nd.writes?.length) { wait("plan"); continue; }
       const clash = nd.writes?.length ? atWork.find((w) => o.overlap(w.writes, nd.writes)) : undefined;
       if (clash) { wait("scope", clash.run === rid ? clash.id : `${clash.run}/${clash.id}`); continue; }
-      if (slots <= 0) { wait("slot"); continue; }
-      slots--;
       startedHere++;
       n.state = "running";
       unset(n, "waitsFor"); unset(n, "scopeWith");
@@ -341,7 +339,6 @@ export type WorkflowDeps = {
   projectOf: (meta: any) => string;
   levels: readonly string[];
   models: LinkedModelDeps;
-  maxChildren: number;
   /** The kind of the parent agent's message in a child (src/subagents.ts SUBAGENT_MESSAGE_KIND). */
   messageKind: string;
   /** A child's instructions (src/subagents.ts childInstructions). */
@@ -639,15 +636,8 @@ export function createWorkflows(deps: WorkflowDeps) {
           const sa: SubagentsState = await tx.doc(deps.subagentsDoc, parentId);
           const meta = await tx.doc(deps.meta, parentId);
           if (!meta.createdAt || meta.deletedAt) { delete doc.scheduler; return terminal; }
-          // the slots: the parent's live children that are not nodes, and the nodes at work (of every run)
-          let plain = 0;
-          for (const r of Object.values(sa.agents)) {
-            if (r.workflow || r.deletedAt) continue;
-            const m = await tx.doc(deps.meta, Number(r.sessionId));
-            if (m.createdAt && !m.deletedAt) plain++;
-          }
           const before = JSON.stringify(doc.runs);
-          const admit = scheduleRuns(doc.runs, defs.runs, { slots: deps.maxChildren - plain - activeNodes(doc), planOn: meta.plan?.on === true, now: Date.now(), overlap: writesOverlap });
+          const admit = scheduleRuns(doc.runs, defs.runs, { planOn: meta.plan?.on === true, now: Date.now(), overlap: writesOverlap });
           // the reports due (table reads: before any table write)
           const reports: PendingReport[] = [];
           for (const rid of runOrder(Object.keys(doc.runs))) {
