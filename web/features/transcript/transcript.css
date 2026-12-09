@@ -76,6 +76,24 @@
 .tool summary .target[data-path]{ text-decoration:none; }
 .tool summary .target[data-path]:hover{ text-decoration:underline; }
 .tool-body{ margin:2px 0 var(--s-2) 44px; border-radius:var(--r-md); background:var(--code-bg); max-height:360px; overflow:auto; }
+/* (Stage 10.9x, D553) a folded card's preview: up to 3 lines under the row (a command's last ones, a script's calls),
+   in the summary's own room — padding per line, so the row stays one flex line and its height is the lines' count (it
+   only grows while the card runs); quiet mono under a 1px guide, each line cut at the edge; open, the body instead. */
+.tool.tr > summary{ position:relative; }
+.tool.tr:not([open]) > summary[data-peek="1"]{ padding-bottom:calc(5px + 1 * 18px); }
+.tool.tr:not([open]) > summary[data-peek="2"]{ padding-bottom:calc(5px + 2 * 18px); }
+.tool.tr:not([open]) > summary[data-peek="3"]{ padding-bottom:calc(5px + 3 * 18px); }
+.tool-peek{ display:none; }
+.tool.tr:not([open]) > summary > .tool-peek{ display:block; position:absolute; left:44px; right:0; bottom:3px; padding-left:10px; box-shadow:inset 1px 0 0 var(--border); overflow:hidden; }
+.pk-line{ display:block; height:18px; font:12px/18px var(--font-mono); color:var(--fg-subtle); white-space:pre; overflow:hidden; text-overflow:ellipsis; }
+.pk-call{ display:flex; align-items:center; gap:6px; min-width:0; }
+.pk-call .cst{ width:12px; height:12px; flex:none; color:var(--fg-subtle); }
+.pk-call[data-status=ok] .cst{ color:var(--success); }
+.pk-call[data-status=error] .cst{ color:var(--danger); }
+.pk-verb{ flex:none; font-family:var(--font-sans); }
+.pk-target{ min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:pre; color:var(--fg-muted); }
+/* there is more than the preview: the chevron stays (else only on hover, as a one-line row's) */
+.tool.tr:not([open]) > summary[data-more] > .chev{ opacity:1; }
 /* the output on the body's one face (no terminal box inside it), quiet mono */
 .tool-body > .term{ background:none; color:var(--fg-muted); font-size:var(--fs-sm); padding:var(--s-2) var(--s-3); }
 /* images a tool returned (Stage 2.5m): thumbnails above the output, counted on the summary */
@@ -173,6 +191,7 @@
   .attach-row{ max-width:88%; }
   .att-img img{ max-width:160px; max-height:120px; }
   .tool-body{ margin-left:0; }
+  .tool.tr:not([open]) > summary > .tool-peek{ left:2px; }
 }
 /* a sent template / skill command: what was typed, the text it became folded below */
 .cmd-msg{ min-width:0; }

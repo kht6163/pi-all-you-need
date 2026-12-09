@@ -706,6 +706,7 @@
     "tool.calls": "{count, plural, one {# tool call} other {# tool calls}}",
     "tool.callsLabel": "Tool calls made by the script ({n})",
     "tool.callsDropped": "{count, plural, one {# more call not shown} other {# more calls not shown}}",
+    "tool.peekMore": "{count, plural, other {… # more}}", // SHORT
     "tool.call.cancelled": "Cancelled", // SHORT
     "tool.call.running": "Running", // SHORT
     "tool.call.pending": "Waiting", // SHORT

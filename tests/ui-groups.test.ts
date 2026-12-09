@@ -141,7 +141,7 @@ describe("groupItems", () => {
   test("Keep activity folded: groups, cards and thinking stay folded, also while running; a reader's choice still wins; off by default", () => {
     expect([UI.groupOpen({ live: true }, undefined, true), UI.groupOpen({ recent: true }, undefined, true), UI.groupOpen({ live: true }, true, true), UI.groupOpen({ live: true }, undefined, false)]).toEqual([false, false, true, true]);
     expect(["running", "error", "interrupted", "done"].map((s) => UI.toolOpen(s, true))).toEqual([false, false, false, false]);
-    expect(["running", "error", "done"].map((s) => UI.toolOpen(s, false))).toEqual([true, true, false]);
+    expect(["running", "error", "done"].map((s) => UI.toolOpen(s, false))).toEqual([false, false, false]); // (Stage 10.9x, D553: folded in every state, its preview instead)
     expect([UI.thinkingShown(true, true), UI.thinkingShown(true, false), UI.thinkingShown(false, false)]).toEqual([false, true, false]);
     expect([UI.foldActivityChoice(null), UI.foldActivityChoice("0"), UI.foldActivityChoice("junk"), UI.foldActivityChoice("1")]).toEqual([false, false, false, true]);
     const dicts = (globalThis as any).PiaynLocales;

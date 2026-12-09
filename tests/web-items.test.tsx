@@ -102,27 +102,73 @@ describe("messages, notes and answers", () => {
 });
 
 describe("folding cards", () => {
-  test("a tool card opens while it runs and folds when done; a reader's toggle is kept by key; Keep activity folded folds what nobody chose", () => {
+  test("a tool card stays folded in every state, its preview under the row (Stage 10.9x, D553); a reader's toggle is kept by key; Keep activity folded: no preview", () => {
     act(() => { stores().session.setState({ sid: "2" }); });
     fold = false; stores().ui.setState({ foldActivity: fold });
-    const tool = (status: string) => ({ type: "tool", id: "a", name: "bash", args: { command: "ls" }, status, output: "out" });
+    const tool = (status: string, output = "out") => ({ type: "tool", id: "a", name: "bash", args: { command: "ls" }, status, output });
     const d = draw([["t:a", tool("running")]]);
     const card = () => d.col.firstElementChild as HTMLDetailsElement;
-    expect([card().tagName, card().open, card().dataset.status, card().querySelector("summary .target")!.textContent, card().querySelector(".term")!.textContent]).toEqual(["DETAILS", true, "running", "ls", "out"]); // (Stage 9.9d: the verb says it ran; no "$ ")
-    d.again([["t:a", tool("done")]]);
-    expect(card().open).toBe(false);
-    // the reader opens it: kept when it changes again
+    const peek = (n: HTMLElement = card()) => { const s = n.querySelector(":scope > summary") as HTMLElement; return [s.dataset.peek ?? null, [...s.querySelectorAll(":scope > .tool-peek > .pk-line")].map((l) => l.textContent)]; };
+    // running: folded (it no longer opens and folds again a moment later), its output under the row; the body has it all
+    expect([card().tagName, card().open, card().dataset.status, card().querySelector("summary .target")!.textContent, card().querySelector(".term")!.textContent, peek()]).toEqual(["DETAILS", false, "running", "ls", "out", ["1", ["out"]]]); // (Stage 9.9d: the verb says it ran; no "$ ")
+    expect(card().querySelector(".tool-peek")!.getAttribute("aria-hidden")).toBe("true");
+    // the lines grow up to 3 and then follow the newest; done, the same 3 (the row's height never changes back)
+    const seen: unknown[] = [];
+    for (const out of ["a", "a\nb", "a\nb\nc\n", "a\nb\nc\nd"]) { d.again([["t:a", tool("running", out)]]); seen.push(peek()); }
+    d.again([["t:a", tool("done", "a\nb\nc\nd\n\n")]]);
+    seen.push(peek(), card().open);
+    expect(seen).toEqual([["1", ["a"]], ["2", ["a", "b"]], ["3", ["a", "b", "c"]], ["3", ["b", "c", "d"]], ["3", ["b", "c", "d"]], false]);
+    expect(card().querySelector(":scope > summary")!.hasAttribute("data-more")).toBe(true); // (a 4th line: the chevron stays)
+    // the reader opens it: kept when it changes again (opened, the CSS shows the body instead of the preview)
     act(() => { card().open = true; card().dispatchEvent(new Event("toggle")); });
     expect(folds.cardChoice("t:a")).toBe(true);
     d.again([["t:a", { ...tool("done"), output: "more" }]]);
     expect([card().open, card().dataset.user]).toEqual([true, "1"]);
-    // Keep activity folded: a running card nobody chose stays folded
-    const d2 = draw([["t:b", { ...tool("running"), id: "b" }]]);
+    // a failure folds too: its tail (a command's exit line is last); Keep activity folded: the one line, no preview
+    const d2 = draw([["t:b", { ...tool("error", "x\ny\nz\n\n  \nCommand exited with code 1"), id: "b" }]]); // (blank lines left out)
+    const b = () => d2.col.firstElementChild as HTMLDetailsElement;
+    expect([b().open, peek(b())]).toEqual([false, ["3", ["y", "z", "Command exited with code 1"]]]);
     fold = true; stores().ui.setState({ foldActivity: fold });
     act(() => { folds.foldsChanged(); });
-    expect([(d2.col.firstElementChild as HTMLDetailsElement).open, card().open]).toEqual([false, true]);
+    expect([b().open, peek(b()), card().open]).toEqual([false, [null, []], true]);
     fold = false; stores().ui.setState({ foldActivity: fold });
+    act(() => { folds.foldsChanged(); });
+    expect(peek(b())[0]).toBe("3");
     d.done(); d2.done();
+  });
+
+  test("previews by tool (D553): none before any output; 3 lines or fewer whole, no chevron kept; a script's calls with '… N more'; read / write / edit one line unless failed; another tool's first lines", () => {
+    act(() => { stores().session.setState({ sid: "2" }); });
+    const tt = W.I18N.t;
+    const calls = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i + 1, name: i % 2 ? "bash" : "read", target: `t${i}`, path: `t${i}`, status: i === n - 1 ? "running" : "ok" }));
+    const d = draw([
+      ["t:p", { type: "tool", id: "p", name: "bash", args: { command: "sleep 1" }, status: "running", output: "" }],
+      ["t:q", { type: "tool", id: "q", name: "bash", args: { command: "ls" }, status: "done", output: "a\nb" }],
+      ["t:s", { type: "tool", id: "s", name: "codemode", args: { code: "x" }, status: "running", calls: calls(5), output: "" }],
+      ["t:s2", { type: "tool", id: "s2", name: "codemode", args: { code: "x" }, status: "done", calls: calls(2), output: "" }],
+      ["t:s3", { type: "tool", id: "s3", name: "codemode", args: { code: "x" }, status: "done", output: "1\n2\n3\n4" }],
+      ["t:r", { type: "tool", id: "r", name: "read", args: { path: "a.ts" }, status: "done", output: "l1\nl2\nl3\nl4" }],
+      ["t:e", { type: "tool", id: "e", name: "edit", args: { path: "a.ts", oldText: "a", newText: "b" }, status: "error", output: "Could not find the text\nin a.ts" }],
+      ["t:m", { type: "tool", id: "m", name: "mcp__x__q", args: {}, status: "done", output: `first\nsecond\nthird\nfourth\n${"w".repeat(900)}` }],
+    ]);
+    const [p, q, s, s2, s3, r, e, m] = [...d.col.children] as HTMLElement[];
+    const sum = (n: HTMLElement) => n.querySelector(":scope > summary") as HTMLElement;
+    const lines = (n: HTMLElement) => [...sum(n).querySelectorAll(":scope > .tool-peek > .pk-line")].map((l) => l.textContent);
+    const look = (n: HTMLElement) => [sum(n).dataset.peek ?? null, sum(n).hasAttribute("data-more"), lines(n)];
+    expect(look(p!)).toEqual([null, false, []]); // (no room held: a command with no output stays one line throughout)
+    expect(look(q!)).toEqual(["2", false, ["a", "b"]]);
+    // a script: "… 3 more" then its newest 2 calls, each one line (its status, verb and target; no path link)
+    expect(look(s!)).toEqual(["3", true, [tt("tool.peekMore", { count: 3 }), `${tt("tool.verb.bash")}t3`, `${tt("tool.verb.read")}t4`]]);
+    expect([[...s!.querySelectorAll(".pk-call")].map((c) => (c as HTMLElement).dataset.status), !!sum(s!).querySelector(".tool-peek [data-path]")]).toEqual([["ok", "running"], false]);
+    expect(look(s2!)).toEqual(["2", true, [`${tt("tool.verb.read")}t0`, `${tt("tool.verb.bash")}t1`]]);
+    expect(look(s3!)).toEqual(["3", true, ["2", "3", "4"]]);
+    expect([look(r!), look(e!)]).toEqual([[null, false, []], ["2", false, ["Could not find the text", "in a.ts"]]]);
+    // another tool's output comes at once: its first lines (a long line is cut; the CSS ends it at the row's edge)
+    expect(look(m!)).toEqual(["3", true, ["first", "second", "third"]]);
+    // the preview's room: padding per line on a folded row's summary, the lines one 18px mono line each, cut at the edge
+    expect([1, 2, 3].map((n) => cssValues(null, `.tool.tr:not([open]) > summary[data-peek="${n}"]`, "padding-bottom"))).toEqual([["calc(5px + 1 * 18px)"], ["calc(5px + 2 * 18px)"], ["calc(5px + 3 * 18px)"]]);
+    expect([cssValues(null, ".pk-line", "height"), cssValues(null, ".pk-line", "white-space"), cssValues(null, ".pk-line", "text-overflow"), cssValues(null, ".tool-peek", "display")]).toEqual([["18px"], ["pre"], ["ellipsis"], ["none"]]);
+    d.done();
   });
 
   test("a tool call is a row: verb, target, result — no .tool card", () => {
@@ -139,12 +185,12 @@ describe("folding cards", () => {
     const row = (n: HTMLElement) => [...n.querySelector(":scope > summary")!.children].map((c) => `${c.tagName.toLowerCase()}.${[...c.classList].join(".")}:${c.textContent}`);
     const tt = W.I18N.t;
     expect([e!.className, row(e!)]).toEqual(["tool tr", [`span.verb:${tt("trace.edit")}`, "code.target:src/a.ts", "span.r.num.count:+2 −1", "svg.i.chev:"]]);
-    expect(row(b!)).toEqual([`span.verb:${tt("trace.bash")}`, "code.target:bun test", `span.r.badge.bad.st-fail:${tt("tool.badge.error")}`, "svg.i.chev:"]);
+    expect(row(b!)).toEqual([`span.verb:${tt("trace.bash")}`, "code.target:bun test", `span.r.badge.bad.st-fail:${tt("tool.badge.error")}`, "svg.i.chev:", "span.tool-peek:2 fail"]);
     expect([r!.className, row(r!)]).toEqual(["tool tr live", [`span.verb:${tt("trace.bash")}`, "code.target:bun run lint", `span.r:${tt("trace.running")}`, "svg.i.chev:"]]);
     // (Stage 10.1c, review R100 small 15) a running one without output yet: no "(running…)" box under its head (the
     // head says it), and its state word is not the verb again ("실행 … 실행 중")
     expect([[...r!.querySelectorAll("pre.term")].every((p) => (p as HTMLElement).hidden), tt("trace.running", {}) !== "" && !W.I18N.t("trace.bash").includes(W.I18N.t("trace.running").split(" ")[0]!)]).toEqual([true, true]);
-    expect(row(w!)).toEqual(["span.verb:web_search", 'span.target.plain:{"query":"zod"}', "svg.i.chev:"]);
+    expect(row(w!)).toEqual(["span.verb:web_search", 'span.target.plain:{"query":"zod"}', "svg.i.chev:", "span.tool-peek:x"]);
     // no card: the row has no frame, face or radius of its own; a failure is its word, not a red frame
     for (const p of ["border", "border-width", "border-style", "background", "background-color", "border-radius", "box-shadow"]) expect([p, cssValues(null, ".tool", p)]).toEqual([p, []]);
     expect(cssValues(null, ".tool summary .r.bad", "color")).toEqual(["var(--danger)"]);

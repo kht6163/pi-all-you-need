@@ -25,7 +25,7 @@ import { diffDom } from "../../lib/core-highlight.ts";
 import { carryFold, codeBlock } from "../../lib/core-markdown.ts";
 import { thinkingShown } from "../../lib/core-models.ts";
 import { fullTime, msgTime } from "../../lib/core-sessions.ts";
-import { CALL_STATUS, fmtDuration, groupCut, groupOpen, groupSummary, speedView, TOOL, toolHunks, toolOpen, toolSummary } from "../../lib/core-tools.ts";
+import { CALL_STATUS, fmtDuration, groupCut, groupOpen, groupSummary, speedView, TOOL, toolHunks, toolOpen, toolPeek, toolSummary } from "../../lib/core-tools.ts";
 
 const PATH_TOOLS = new Set(["read", "write", "edit"]);
 /**
@@ -254,8 +254,8 @@ const ThinkingView: RowView = ({ item, rowKey, rowRef }) => {
   </details>;
 };
 
-// ---- a tool card: <details> folded once completed, open while running and on failure unless toggled; summary, diff and
-// output are separate nodes, so streaming output only rewrites the output text
+// ---- a tool card: <details> folded in every state unless toggled (Stage 10.9x, D553), its preview under the row;
+// summary, diff and output are separate nodes, so streaming output only rewrites the output text
 function Diff({ hunks, sig }: { hunks: unknown[]; sig: string }): ReactNode {
   const ref = useAdopt<HTMLDivElement>(() => diffDom(document, hunks), [sig]);
   return <div ref={ref} />;
@@ -303,6 +303,21 @@ function CallRow({ c }: { c: any }): ReactNode {
     {status === "running" && c.output && c.truncated ? <div className="call-cut">{t("tool.callCut")}</div> : null}
     {status === "running" && c.output ? <pre className="term mini">{c.output}</pre> : null}
   </li>;
+}
+/**
+ * (Stage 10.9x, D553) A folded card's preview (lib toolPeek): its lines under the row, in the summary (a folded details
+ * draws only that; a click on it opens the card). Hidden from a screen reader: the summary's name stays the row, and the
+ * open card has it all. A script's calls are one line each (status, verb, target: no path link inside the summary).
+ */
+function Peek({ p }: { p: NonNullable<ReturnType<typeof toolPeek>> }): ReactNode {
+  if (!p.calls) return <span className="tool-peek" aria-hidden="true">{p.lines!.map((l, i) => <span key={i} className="pk-line">{l}</span>)}</span>;
+  return <span className="tool-peek" aria-hidden="true">
+    {p.rest ? <span className="pk-line pk-more">{t("tool.peekMore", { count: p.rest })}</span> : null}
+    {p.calls.map((c, i) => {
+      const tool = TOOL[c.name], status = CALL_STATUS[c.status] ? c.status : "pending";
+      return <span key={c.id ?? i} className="pk-line pk-call" data-status={status}><Icon name={CALL_STATUS[status]} cls="cst" /><span className="pk-verb">{tool ? t(tool.verb) : c.name || t("tool.verb.generic")}</span><span className="pk-target">{c.target || ""}</span></span>;
+    })}
+  </span>;
 }
 const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   const sid = useSid();
@@ -369,8 +384,12 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   const verb = TRACE_VERB[item.name] ? t(TRACE_VERB[item.name]!) : sm.verb;
   const target = item.name === "bash" ? sm.target.replace(/^\$ /, "") : sm.target;
   const live = item.status === "running" || item.status === "pending";
+  // (Stage 10.9x, D553) the preview's lines (data-peek: the summary's room for them, so its height is the lines'), none
+  // with Keep activity folded (the card's one line, as that setting says)
+  const peek = foldActivity() ? null : toolPeek(item);
+  const peekN = peek ? (peek.calls ? peek.calls.length + (peek.rest ? 1 : 0) : peek.lines!.length) : 0;
   return <details ref={cb} className={`tool tr${live ? " live" : ""}`} data-status={item.status} open={open} onToggle={toggle} data-user={choice === undefined ? undefined : "1"} data-key={rowKey} {...eidOf(item)}>
-    <summary title={sm.target}>
+    <summary title={sm.target} data-peek={peekN || undefined} data-more={peek?.more ? "1" : undefined}>
       <span className="verb">{verb}</span><Target text={target} path={path} plain={!MONO_TARGET.has(item.name)} />
       {sm.chip ? <span className="r">{sm.chip}</span> : null}
       {sm.count && (sm.count.add || sm.count.del) ? <span className="r num count">{sm.count.add ? <span className="add">+{sm.count.add}</span> : null}{sm.count.add && sm.count.del ? " " : null}{sm.count.del ? <span className="del">−{sm.count.del}</span> : null}</span> : null}
@@ -379,6 +398,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       {/* images the tool returned (Stage 2.5m): counted on the summary, so a folded row says it has them */}
       {item.images > 0 ? <span className="img-count"><Icon name="image" /><span>{t("tool.images", { count: item.images })}</span></span> : null}
       <Icon name="chevron" cls="chev" />
+      {peek ? <Peek p={peek} /> : null}
     </summary>
     <div className="tool-body" ref={body}>{inner}</div>
   </details>;

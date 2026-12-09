@@ -703,6 +703,7 @@
     "tool.calls": "{count, plural, other {ツール呼び出し # 件}}",
     "tool.callsLabel": "スクリプトが実行したツール呼び出し ({n})",
     "tool.callsDropped": "{count, plural, other {表示されていない呼び出し # 件}}",
+    "tool.peekMore": "{count, plural, other {… ほか # 件}}", // SHORT
     "tool.call.cancelled": "キャンセル", // SHORT
     "tool.call.running": "実行中", // SHORT
     "tool.call.pending": "待機中", // SHORT

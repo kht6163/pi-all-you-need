@@ -704,6 +704,7 @@
     "tool.calls": "{count, plural, other {# 次工具调用}}",
     "tool.callsLabel": "脚本发起的工具调用 ({n})",
     "tool.callsDropped": "{count, plural, other {另有 # 次调用未显示}}",
+    "tool.peekMore": "{count, plural, other {… 另有 # 次}}", // SHORT
     "tool.call.cancelled": "已取消", // SHORT
     "tool.call.running": "运行中", // SHORT
     "tool.call.pending": "等待中", // SHORT

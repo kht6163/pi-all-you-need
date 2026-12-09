@@ -80,7 +80,13 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     expect(UI.toolSummary({ name: "bash", status: "error", args: { command: "bun test\n  && echo ok" } })).toMatchObject({ target: "$ bun test ⏎ && echo ok", badge: "실패", tone: "danger", statusIcon: "alert", count: null });
     expect(UI.toolSummary({ name: "read", status: "running", args: { path: "x", offset: 60, limit: 16 } })).toMatchObject({ chip: "L60–75", statusIcon: "loader" });
     expect(UI.toolSummary({ name: "grep", status: "interrupted", args: { q: 1 } })).toMatchObject({ icon: "wrench", verb: "grep", target: '{"q":1}', badge: "중단됨" });
-    expect(["pending", "running", "done", "error", "interrupted", "aborted"].map((s) => UI.toolOpen(s))).toEqual([false, true, false, true, true, false]);
+    // (Stage 10.9x, D553) folded in every state: what it did is its preview (toolPeek), not an open card that folds again
+    expect(["pending", "running", "done", "error", "interrupted", "aborted"].map((s) => UI.toolOpen(s))).toEqual([false, false, false, false, false, false]);
+    expect([UI.PEEK_LINES, UI.toolPeek({ name: "bash", status: "running", output: "" }), UI.toolPeek({ name: "bash", status: "done", output: "\n\n" }), UI.toolPeek(null)]).toEqual([3, null, null, null]);
+    expect(UI.toolPeek({ name: "bash", status: "done", output: `a\r\n${"x".repeat(500)}\r\nz\r\n`, truncated: true })).toEqual({ lines: ["a", "x".repeat(240), "z"], more: true });
+    expect(UI.toolPeek({ name: "grep", status: "done", output: "m1\nm2", images: 1 })).toEqual({ lines: ["m1", "m2"], more: true });
+    expect([UI.toolPeek({ name: "write", status: "done", output: "ok" }), UI.toolPeek({ name: "read", status: "interrupted", output: "stopped" })]).toEqual([null, { lines: ["stopped"], more: false }]);
+    expect(UI.toolPeek({ name: "codemode", status: "done", calls: [{ id: 1 }], callsDropped: 300 })).toEqual({ calls: [{ id: 1 }], rest: 299, more: true });
   });
   test("markdown: DOM nodes only (no HTML parsing), blocks, inline formatting, safe links, masked text literal", () => {
     const md = (t: string) => UI.renderMarkdown(fakeDoc, t).map(ser).join("");

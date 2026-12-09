@@ -211,6 +211,7 @@ describe("Antigravity's run card (React)", () => {
   const CARD = { id: "bgq1:call-1", callId: "call-1", createdAt: 1, action: "start", task: "Look at the notes and report.", taskChars: 2600, folder: "", mode: "skip-permissions", sandbox: true, model: "gemini-4-flash", agent: "" };
   const toolCard = async (id: string, name = "antigravity") => {
     const n = document.createElement("details"), body = document.createElement("div");
+    n.className = "tool";
     n.append(body);
     document.body.append(n);
     await act(async () => { page.fns.get("toolCard:54")!(n, { name, id }, body); });
@@ -230,6 +231,8 @@ describe("Antigravity's run card (React)", () => {
     expect(body.querySelector(".agy-card-pre")!.textContent).toBe(CARD.task);
     expect(body.querySelector(".agy-card-task .field-hint")!.textContent).toBe(tt("agy.card.taskMore", { count: 2600 - CARD.task.length }));
     expect([other.querySelector(".agy-card"), notAgy.children.length]).toEqual([null, 0]);
+    // (Stage 10.9x, D553: tool cards stay folded while they run) the waiting run opens its card; the others stay folded
+    expect([body, other, notAgy].map((b) => (b.parentElement as HTMLDetailsElement).open)).toEqual([true, false, false]);
     const asked = fake({ "/api/sessions/5/antigravity/allow": { ok: true } });
     await act(async () => { body.querySelector<HTMLButtonElement>(".agy-card-allow")!.click(); });
     await waitFor(() => expect(asked).toEqual([{ path: "/api/sessions/5/antigravity/allow", method: "POST", body: { card: CARD.id, allow: true } }]));
@@ -242,10 +245,11 @@ describe("Antigravity's run card (React)", () => {
   test("a resume: its conversation; Decline posts allow false; a card gone is said in words and the buttons come back", async () => {
     stores().session.setState({ sid: "5" });
     const body = await toolCard("call-3");
+    (body.parentElement as HTMLDetailsElement).dataset.user = "1"; // (folded by hand: stays folded)
     await state([{ ...CARD, id: "bgq2:call-3", callId: "call-3", action: "resume", taskChars: CARD.task.length, mode: "plan", sandbox: false, conversation: "0b8d5a3e-1f2a-4c3b-9d8e-7f6a5b4c3d2e", resumes: "bgold1" }]);
     await waitFor(() => expect(body.querySelector(".agy-card-title")?.textContent).toBe(tt("agy.card.titleResume")));
     expect([body.querySelector(".agy-card-isolate")!.textContent, body.querySelector(".agy-card-task .field-hint"), body.querySelector(".agy-card .st-fail")]).toEqual([tt("agy.card.notIsolated", { flag: "--sandbox" }), null, null]);
-    expect(body.querySelector(".agy-card-facts")!.textContent).toContain("0b8d5a3e (bgold1)");
+    expect([body.querySelector(".agy-card-facts")!.textContent!.includes("0b8d5a3e (bgold1)"), (body.parentElement as HTMLDetailsElement).open]).toEqual([true, false]);
     const asked = fake({ "/api/sessions/5/antigravity/allow": () => err("agy_card_gone", "no such Antigravity run waits in this session") });
     await act(async () => { body.querySelector<HTMLButtonElement>(".agy-card-decline")!.click(); });
     await waitFor(() => expect(body.querySelector(".agy-card-msg")!.textContent).toBe(tt("agy.err.cardGone")));

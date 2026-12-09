@@ -5,7 +5,7 @@
 // and agent, the task's start (masked by the server; how much more there is) — with Allow and Decline (POST
 // /api/sessions/:id/antigravity/allow {card, allow}; the server logs the peer). The card leaves with the next state.
 // Nothing while the call does not wait. Every server string goes in as text.
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { api } from "../../core/api.ts";
 import { domRender, domUnmount } from "../../core/dom-root.ts";
 import { t as tr, useT } from "../../core/i18n.ts";
@@ -32,8 +32,15 @@ function Waiting({ sid, c }: { sid: string; c: AgyAsk }) {
     }
   };
   const more = c.taskChars - c.task.length;
+  // (Stage 10.9x, D553: tool cards no longer open while they run) the run waits for the owner: its card opens for it,
+  // unless the reader folded it by hand (as memory's and a PR comment's waiting decision do)
+  const root = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const d = root.current?.closest<HTMLDetailsElement>("details.tool");
+    if (d && !d.dataset.user) d.open = true;
+  }, []);
   return (
-    <div className="agy-card" data-state="waiting" data-card={c.id} role="group" aria-labelledby={`agy-card-h-${c.callId}`}>
+    <div ref={root} className="agy-card" data-state="waiting" data-card={c.id} role="group" aria-labelledby={`agy-card-h-${c.callId}`}>
       <p id={`agy-card-h-${c.callId}`} className="agy-card-title">{t(c.action === "resume" ? "agy.card.titleResume" : "agy.card.title")}</p>
       <dl className="agy-card-facts">
         <div><dt>{t("agy.card.folder")}</dt><dd><code className="agy-card-folder">{c.folder || t("agy.card.folderSession")}</code></dd></div>

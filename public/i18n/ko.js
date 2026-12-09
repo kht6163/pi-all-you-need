@@ -726,6 +726,7 @@
     "tool.calls": "{count, plural, other {도구 호출 #개}}",
     "tool.callsLabel": "스크립트가 실행한 도구 호출 ({n})",
     "tool.callsDropped": "{count, plural, other {표시되지 않은 호출 #개}}",
+    "tool.peekMore": "{count, plural, other {… #개 더}}", // SHORT
     "tool.call.cancelled": "취소됨", // SHORT
     "tool.call.running": "실행 중", // SHORT
     "tool.call.pending": "대기 중", // SHORT

@@ -40,10 +40,46 @@ const STATUS: Record<string, any> = {
   aborted: { icon: "circle-stop", badge: "tool.badge.aborted", tone: "muted" },
 };
 /**
- * Cards start collapsed once completed; running ones and failures (error, interrupted) are expanded. `fold`: Settings
- * > General > Thinking's "Keep activity folded" (Stage 3.9z2, D185, foldActivityChoice): every card starts folded.
+ * Cards start folded in every state (Stage 10.9x, D553; before, running ones and failures opened and folded once done:
+ * a quick command's card opened and closed at once). What a folded card did shows under its line (toolPeek). Only a
+ * reader opens one, or a feature part that waits for the reader (memory, PR comment, Antigravity's run card). `fold`:
+ * Settings > General > Thinking's "Keep activity folded" (Stage 3.9z2, D185): no preview either (the card's one line).
  */
-export const toolOpen = (status: any, fold: any) => !fold && (status === "running" || status === "error" || status === "interrupted");
+export const toolOpen = (_status: any, _fold: any) => false;
+
+/** (Stage 10.9x, D553) A folded card's preview: at most this many lines, each cut to PEEK_CHARS (CSS ends it at the row's edge). */
+export const PEEK_LINES = 3;
+const PEEK_CHARS = 240;
+const PEEK_SKIP = new Set(["read", "write", "edit"]);
+/** An output's lines that say something: blank ones left out (a failed command's "\n\nCommand exited with code 1"). */
+const outLines = (s: unknown): string[] => (typeof s === "string" ? s.replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim() !== "") : []);
+const cutLine = (s: string) => (s.length > PEEK_CHARS ? s.slice(0, PEEK_CHARS) : s);
+/**
+ * (Stage 10.9x, D553) What a folded tool card shows under its line, at most PEEK_LINES lines, so it says what it did
+ * without opening (and its height does not jump: while it runs the lines only grow, up to PEEK_LINES; done, it keeps
+ * the same output's lines; blank ones left out). A command's output follows its newest lines (bash: the last ones; a failed command's exit
+ * line is last); a script shows its calls (codemode: up to 3, or "N more" and the newest 2) or, with none, its output's
+ * last lines; any other tool's output comes at once: its first lines (a failure's message is its first line). A read,
+ * write or edit stays one line (its +/- counts and lines say it) unless it failed: its error's first lines. null: no
+ * preview (no output yet, or nothing to show). `more`: opening shows more than the preview (the chevron stays shown).
+ * Returns {lines} or {calls, rest} (rest: the earlier calls left out), and more.
+ */
+export function toolPeek(item: any): { lines?: string[]; calls?: any[]; rest?: number; more: boolean } | null {
+  if (!item || typeof item !== "object") return null;
+  const failed = item.status === "error" || item.status === "interrupted";
+  if (item.name === "codemode") {
+    const calls = Array.isArray(item.calls) ? item.calls : [];
+    const total = calls.length + (Number(item.callsDropped) || 0);
+    if (total) return total <= PEEK_LINES ? { calls, rest: 0, more: true } : { calls: calls.slice(-(PEEK_LINES - 1)), rest: total - (PEEK_LINES - 1), more: true };
+    const ls = outLines(item.output);
+    return ls.length ? { lines: ls.slice(-PEEK_LINES).map(cutLine), more: true } : null; // (the script is in the body)
+  }
+  if (PEEK_SKIP.has(item.name) && !failed) return null;
+  const ls = outLines(item.output);
+  if (!ls.length) return null;
+  const shown = item.name === "bash" ? ls.slice(-PEEK_LINES) : ls.slice(0, PEEK_LINES);
+  return { lines: shown.map(cutLine), more: ls.length > PEEK_LINES || !!item.truncated || item.images > 0 };
+}
 
 /**
  * Line diff of one replacement: shared leading/trailing lines are context, the rest is removed/added.
@@ -392,7 +428,7 @@ export function groupHides(group: any, whole: any, entryId: any) {
 export function install(root: any): void {
   const api = root.PiaynLib;
   Object.assign(api, { itemKeys });
-  Object.assign(api, { TOOL, CALL_STATUS, toolOpen, lineDiff, parseEditDiff, parseUnifiedDiff, capHunks, toolHunks,
+  Object.assign(api, { TOOL, CALL_STATUS, toolOpen, PEEK_LINES, toolPeek, lineDiff, parseEditDiff, parseUnifiedDiff, capHunks, toolHunks,
     scriptHead, fmtDuration, fmtElapsed, liveClock, speedView, liveLine, toolSummary });
   Object.assign(api, { groupSummary, GROUP_MIN, groupItems, groupOpen });
   Object.assign(api, { GROUP_STEPS, groupCut, groupHides });
