@@ -1,0 +1,63 @@
+gui/501/local.piayn-test-lo = {
+	active count = 0
+	path = /Users/someone/work/lo/local.piayn-test-lo.plist
+	type = LaunchAgent
+	state = spawn scheduled
+
+	program = /bin/sleep
+	arguments = {
+		/bin/sleep
+		60
+	}
+
+	working directory = /Users/someone/work/lo
+
+	stdout path = /Users/someone/work/lo/out.log
+	stderr path = /Users/someone/work/lo/out.log
+	inherited environment = {
+	}
+
+	default environment = {
+	}
+
+	environment = {
+	}
+
+	domain = gui/501 [100018]
+	asid = 100018
+	minimum runtime = 10
+	exit timeout = 20
+	runs = 1
+	last terminating signal = Terminated: 15
+
+	semaphores = {
+		successful exit => 0
+	}
+
+	resource coalition = {
+		ID = 63971
+		type = resource
+		state = active
+		active count = 1
+		name = local.piayn-test-lo
+	}
+
+	jetsam coalition = {
+		ID = 63972
+		type = jetsam
+		state = active
+		active count = 1
+		name = local.piayn-test-lo
+	}
+
+	spawn type = daemon (3)
+	jetsam priority = 40
+	jetsam memory limit (active) = (unlimited)
+	jetsam memory limit (inactive) = (unlimited)
+	jetsamproperties category = daemon
+	jetsam thread limit = 32
+	cpumon = default
+	sanitizer flags = 0x0
+
+	properties = runatload | inferred program
+}

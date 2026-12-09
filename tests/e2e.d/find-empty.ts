@@ -49,14 +49,18 @@ export default [
       await page.until(`document.getElementById("session-menu").hidden && !document.getElementById("find").hidden && ${layers(1)}`, "the find bar open");
       // the bar shows (drawn, inside the screen) and its field has the focus
       expect(await page.eval<string>(`(() => { const r = document.getElementById("find").getBoundingClientRect(); return [r.height > 0 && r.top >= 0 && r.bottom <= innerHeight, document.activeElement === document.getElementById("find-q")].join(); })()`)).toBe("true,true");
-      // (Stage 8.6i, the bar as React) an IME composing Korean in the box: Enter and Esc are the IME's (no search, the bar
-      // stays), the composed text is whole; once committed, Enter searches (its count shows)
+      // (Stage 8.6i, the bar as React) an IME composing Korean in the box: Enter and Esc are the IME's (no move, the bar
+      // stays), the composed text is whole; once committed, Enter searches (its count shows). (Stage 10.8h, FX4) waited
+      // for, not read once: the composing text is typing too (the box's input), and Esc ends the composition with the box
+      // empty again — under load more than FIND_DEBOUNCE (250 ms) apart, the composing text's search runs in between
+      // ("no match"), and the empty box's, 250 ms later, clears the count
       await page.eval(`window.__findKeys = []; document.getElementById("find-q").addEventListener("keydown", (e) => __findKeys.push(e.key + ":" + e.isComposing))`);
       await page.send("Input.imeSetComposition", { text: "찾", selectionStart: 1, selectionEnd: 1 });
       await page.key("Enter", "Enter", 13);
       await page.key("Escape", "Escape", 27);
       await page.until(`__findKeys.length === 2`, "the keys while composing");
-      expect([await page.eval<string[]>("__findKeys"), await page.eval<boolean>(`!document.getElementById("find").hidden && document.getElementById("find-count").textContent === ""`)]).toEqual([["Enter:true", "Escape:true"], true]);
+      await page.until(`!document.getElementById("find").hidden && document.getElementById("find-q").value === "" && document.getElementById("find-count").textContent === ""`, "the bar open, its box and count empty");
+      expect(await page.eval<string[]>("__findKeys")).toEqual(["Enter:true", "Escape:true"]);
       await page.send("Input.insertText", { text: "찾기" });
       await page.until(`document.getElementById("find-q").value === "찾기"`, "the composed text whole");
       await page.key("Enter", "Enter", 13);

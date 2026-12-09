@@ -386,7 +386,8 @@ writes `~/Library/LaunchAgents/local.piayn.plist` (644; label `local.piayn`) to 
   next login; `service uninstall` unloads it and removes the plist.
 - **After a failure** launchd starts it again, at least 10 s apart (`KeepAlive` on an unsuccessful exit,
   `ThrottleInterval 10`). launchd cannot leave out exit 2 (a bad option) or 3 (the home in use), as systemd does: those
-  are tried again every 10 s too, which `piayn service status` shows (its state, pid and last exit code).
+  are tried again every 10 s too, which `piayn service status` shows (its state, pid and last exit code — or the signal that ended it,
+  "last ended by signal Terminated: 15").
 - **Its log** is `$PIAYN_HOME/logs/service.log` (600; the server's stdout and stderr): the supervisor cuts it when it
   grows past 10 MiB, keeping its last 1 MiB in `service.log.1`.
 - **Its environment** is launchd's with the installing shell's `PATH` and `PIAYN_*` settings, never a key: a key your

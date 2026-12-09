@@ -11,6 +11,7 @@
 #   jobs/<label>.state      running | not running (none: not running)
 #   jobs/<label>.exit       its last exit code (none: "(never exited)")
 #   jobs/<label>.runs       how many times it was started
+#   jobs/<label>.print      there: print says this text as it is (a Mac's own output, tests/fixtures/launchctl-print*.txt)
 #   disabled/<label>        there: disabled (launchctl disable; enable removes it; bootstrap of a disabled one: 5)
 #   start-exit              a start leaves the job not running with this last exit code (a server that exits at once)
 #   server-lock             a lock file: a start runs a pretend server (tests/fixtures/hold-lock.ts in a session of its
@@ -64,6 +65,7 @@ case $verb in
     [ "$1" = "gui/$uid" ] && { printf 'gui/%s = {\n\ttype = user\n\thandle = %s\n\tactive count = 1\n}\n' "$uid" "$uid"; exit 0; }
     l=$(label_of "$1") || exit 64; J="$S/jobs/$l"
     [ -f "$J.path" ] || not_found "$l"
+    [ -f "$J.print" ] && { cat "$J.print"; exit 0; }
     state=$(cat "$J.state" 2>/dev/null || echo "not running")
     printf '%s = {\n\tactive count = %s\n\tpath = %s\n\ttype = LaunchAgent\n\tstate = %s\n\n\tprogram = /usr/local/bin/bun\n\targuments = {\n\t\t/usr/local/bin/bun\n\t\tserve\n\t\tpid = 1\n\t}\n\n\tdefault environment = {\n\t\tPATH => /usr/bin:/bin:/usr/sbin:/sbin\n\t}\n\n\tdomain = gui/%s [100005]\n\truns = %s\n' \
       "$1" "$([ "$state" = running ] && echo 1 || echo 0)" "$(cat "$J.path")" "$state" "$uid" "$(cat "$J.runs" 2>/dev/null || echo 0)"

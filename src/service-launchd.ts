@@ -223,11 +223,13 @@ export function plistServe(text: string, home: string): PlistServed | undefined 
   return { host: opt.get("--host") ?? env("PIAYN_HOST") ?? "127.0.0.1", port: Number(port), home: opt.get("--home") ?? env("PIAYN_HOME") ?? join(home, ".piayn"), ...(log ? { log } : {}) };
 }
 
-export type LaunchdJob = { state?: string; pid?: number; path?: string; lastExit?: string; runs?: number };
+export type LaunchdJob = { state?: string; pid?: number; path?: string; lastExit?: string; lastSignal?: string; runs?: number };
 
 /**
- * `launchctl print gui/<uid>/<label>`'s top-level "name = value" lines (its nested blocks — arguments, environment —
- * skipped): state, pid (while it runs), path (its plist), last exit code, runs.
+ * `launchctl print gui/<uid>/<label>`'s top-level "name = value" lines (its nested blocks — arguments, environment, the
+ * resource and jetsam coalitions with a `state = active` of their own — skipped): state, pid (while it runs), path (its
+ * plist), last exit code, runs; (Stage 10.8h) last terminating signal ("Terminated: 15": a job a signal ended has it
+ * instead of an exit code — after a SIGTERM with KeepAlive, "spawn scheduled" and no pid; tests/fixtures/launchctl-print*).
  */
 export function parsePrint(text: string): LaunchdJob {
   const job: LaunchdJob = {};
@@ -242,11 +244,17 @@ export function parsePrint(text: string): LaunchdJob {
       else if (k === "pid" && /^\d+$/.test(v!)) job.pid = Number(v);
       else if (k === "path") job.path = v;
       else if (k === "last exit code") job.lastExit = v;
+      else if (k === "last terminating signal") job.lastSignal = v;
       else if (k === "runs" && /^\d+$/.test(v!)) job.runs = Number(v);
     }
     if (l.endsWith("{")) depth++;
   }
   return job;
+}
+/** A job's state, pid and how it last ended (`service status`, a start that did not come up): its exit code or signal. */
+function jobLine(j: LaunchdJob): string {
+  const ended = j.lastSignal !== undefined ? `last ended by signal ${j.lastSignal}` : `last exit code ${j.lastExit ?? "?"}`;
+  return `${j.state ?? "?"}${j.pid ? `, pid ${j.pid}` : ""}, ${ended}`;
 }
 
 /**
@@ -496,7 +504,7 @@ export async function launchdCommand(args: readonly string[], io: ServiceIo & { 
   }
   if (p.sub === "status") {
     const j = now.job;
-    say(j ? `${target}: ${j.state ?? "?"}${j.pid ? `, pid ${j.pid}` : ""}, last exit code ${j.lastExit ?? "?"}${j.runs !== undefined ? `, ${j.runs} run${j.runs === 1 ? "" : "s"}` : ""}` : `${target}: not loaded (stopped; ${file} loads again at the next login, or with \`${self} service start\`)`);
+    say(j ? `${target}: ${jobLine(j)}${j.runs !== undefined ? `, ${j.runs} run${j.runs === 1 ? "" : "s"}` : ""}` : `${target}: not loaded (stopped; ${file} loads again at the next login, or with \`${self} service start\`)`);
     say(`  plist: ${j?.path ?? file}`);
     if (s?.log) say(`  log:   ${s.log}`);
     if (s?.port) say(`address ${address(s.host, s.port)}: ${(await answers(s.host, s.port)) ? "answers" : "does not answer"}`);
@@ -559,7 +567,7 @@ async function comeUp(o: { host: string; port: number; home: string; log: string
   if (!why) why = other ? "something answers there, but no piayn holds the home's lock (is the port another program's?)" : `it did not answer within ${Math.round(ms / 1000)} s`;
   io.err(`piayn: piayn did not come up at ${addr}: ${why}\n`);
   job ??= (await o.look()).job;
-  if (job) say(`launchd: ${job.state ?? "?"}${job.pid ? `, pid ${job.pid}` : ""}, last exit code ${job.lastExit ?? "?"}`);
+  if (job) say(`launchd: ${jobLine(job)}`);
   const tail = lastLines(o.log, FAILED_LOG_LINES);
   if (tail?.trim()) io.out(tail);
   say(`The agent stays installed (launchd starts it again after a failure, ${THROTTLE_S} s apart). Fix what its log (${o.log}) says, then \`${selfOf(io)} service restart\`.`);

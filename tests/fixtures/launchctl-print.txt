@@ -1,61 +1,74 @@
-gui/501/local.piayn-test-ab12 = {
+gui/501/local.piayn-test-lo = {
 	active count = 1
-	path = /Users/someone/work/.mac-smoke/agents/local.piayn-test-ab12.plist
+	path = /Users/someone/work/lo/local.piayn-test-lo.plist
 	type = LaunchAgent
 	state = running
 
-	program = /Users/someone/.bun/bin/bun
+	program = /bin/sleep
 	arguments = {
-		/Users/someone/.bun/bin/bun
-		/Users/someone/project/piayn/bin/piayn.ts
-		serve
-		--supervise
-		--host
-		127.0.0.1
-		--port
-		48231
+		/bin/sleep
+		60
 	}
 
-	working directory = /Users/someone/project/piayn
+	working directory = /Users/someone/work/lo
 
-	stdout path = /Users/someone/work/.mac-smoke/home/logs/service.log
-	stderr path = /Users/someone/work/.mac-smoke/home/logs/service.log
+	stdout path = /Users/someone/work/lo/out.log
+	stderr path = /Users/someone/work/lo/out.log
 	inherited environment = {
-		SSH_AUTH_SOCK => /private/tmp/com.apple.launchd.AbCdEf1234/Listeners
 	}
 
 	default environment = {
-		PATH => /usr/bin:/bin:/usr/sbin:/sbin
 	}
 
-	domain = gui/501 [100005]
-	asid = 100005
+	environment = {
+	}
+
+	domain = gui/501 [100018]
+	asid = 100018
 	minimum runtime = 10
-	exit timeout = 30
-	runs = 2
-	pid = 48812
+	exit timeout = 20
+	runs = 1
+	pid = 61693
 	immediate reason = speculative
-	forks = 3
+	forks = 0
 	execs = 1
 	initialized = 1
 	trampolined = 1
 	started suspended = 0
 	proxy started suspended = 0
-	last exit code = 0
+	checked allocations = 0 (queried = 1)
+	checked allocations reason = no host
+	checked allocations flags = 0x0
+	last exit code = (never exited)
 
-	spawn type = interactive (4)
+	semaphores = {
+		successful exit => 0
+	}
+
+	resource coalition = {
+		ID = 63971
+		type = resource
+		state = active
+		active count = 1
+		name = local.piayn-test-lo
+	}
+
+	jetsam coalition = {
+		ID = 63972
+		type = jetsam
+		state = active
+		active count = 1
+		name = local.piayn-test-lo
+	}
+
+	spawn type = daemon (3)
 	jetsam priority = 40
 	jetsam memory limit (active) = (unlimited)
 	jetsam memory limit (inactive) = (unlimited)
 	jetsamproperties category = daemon
-	submitted job. ignore execute allowed
 	jetsam thread limit = 32
 	cpumon = default
-	job state = running
-	probabilistic guard malloc policy = {
-		activation rate = 1/1000
-		sample rate = 1/0
-	}
+	sanitizer flags = 0x0
 
-	properties = keepalive | runatload | inferred program
+	properties = runatload | inferred program
 }

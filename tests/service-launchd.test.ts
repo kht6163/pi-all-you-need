@@ -180,9 +180,15 @@ describe("launchctl (src/service-ctl.ts)", () => {
     expect(LAUNCHCTL).toBe("/bin/launchctl");
     expect(launchctlProgram({ PATH: join(tmp, "nothing") })).toBe(existsSync("/bin/launchctl") ? "/bin/launchctl" : undefined);
   });
-  test("parsePrint: the job's state, pid, plist, runs and last exit code (nested blocks skipped)", () => {
+  // (Stage 10.8h) the fixtures are a Mac's own output (a test label running /bin/sleep; names and paths taken out): one
+  // running, one after a SIGTERM with KeepAlive (spawn scheduled, a terminating signal and no exit code, no pid). Their
+  // nested coalition blocks have a `state = active` of their own: never the job's
+  test("parsePrint: the job's state, pid, plist, runs, last exit code and last terminating signal (nested blocks skipped)", () => {
     const text = readFileSync(join(ROOT, "tests", "fixtures", "launchctl-print.txt"), "utf8");
-    expect(parsePrint(text)).toEqual({ path: "/Users/someone/work/.mac-smoke/agents/local.piayn-test-ab12.plist", state: "running", runs: 2, pid: 48812, lastExit: "0" });
+    expect(text).toContain("\tresource coalition = {\n\t\tID = 63971\n\t\ttype = resource\n\t\tstate = active\n");
+    expect(parsePrint(text)).toEqual({ path: "/Users/someone/work/lo/local.piayn-test-lo.plist", state: "running", runs: 1, pid: 61693, lastExit: "(never exited)" });
+    const killed = readFileSync(join(ROOT, "tests", "fixtures", "launchctl-print-sigterm.txt"), "utf8");
+    expect(parsePrint(killed)).toEqual({ path: "/Users/someone/work/lo/local.piayn-test-lo.plist", state: "spawn scheduled", runs: 1, lastSignal: "Terminated: 15" });
     expect(parsePrint("gui/501/local.piayn = {\n\tstate = not running\n\targuments = {\n\t\tpid = 3\n\t}\n\tlast exit code = (never exited)\n}\n")).toEqual({ state: "not running", lastExit: "(never exited)" });
   });
 });
@@ -330,6 +336,20 @@ describe("piayn service on macOS (the fake launchctl)", () => {
     expect(r.out).toContain("launchd: not running, last exit code 3");
     expect(r.out).toContain("piayn: the home is in use\n");
     expect(existsSync(w.plist)).toBe(true);
+  });
+
+  // (Stage 10.8h) status says how the job last ended: an exit code, or the signal that ended it (launchd prints no exit
+  // code then); a Mac's own print output, given whole by the fake (jobs/<label>.print)
+  test("status: a job a signal ended says so (spawn scheduled, last ended by signal Terminated: 15), exit 3; a running one its pid", async () => {
+    const w = world();
+    const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8");
+    w.ld.set("jobs/local.piayn.path", w.plist);
+    w.ld.set("jobs/local.piayn.print", fixture("launchctl-print-sigterm.txt"));
+    const killed = await run(w, ["status"]);
+    expect([killed.code, killed.out.split("\n").slice(0, 2)]).toEqual([3, ["gui/501/local.piayn: spawn scheduled, last ended by signal Terminated: 15, 1 run", "  plist: /Users/someone/work/lo/local.piayn-test-lo.plist"]]);
+    w.ld.set("jobs/local.piayn.print", fixture("launchctl-print.txt"));
+    const running = await run(w, ["status"]);
+    expect([running.code, running.out.split("\n")[0]]).toEqual([0, "gui/501/local.piayn: running, pid 61693, last exit code (never exited), 1 run"]);
   });
 
   test("logs: the log's last -n lines; -f follows what is added (and a cut log from its start)", async () => {

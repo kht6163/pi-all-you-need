@@ -88,4 +88,59 @@ export default [
       } finally { fake.stop(); }
     },
   },
+  {
+    // (Stage 10.8h; Stage 10.4r, D506) the Responses switch under the model list: off says GPT goes through Chat
+    // Completions again and the server keeps it; on again says how many models go through Responses. The test server
+    // has no CLIProxyAPI provider (no models.json: the card shows only with a model list), and saving one would put its
+    // models in every later module's pickers: the page's answers of /api/provider (GET and the switch's POST, the server's
+    // own, at DevTools' response stage) get one pure Codex model in their empty list. The switch, its request and what
+    // the server keeps are real.
+    name: "responses (Stage 10.8h, D506): Settings > Providers' \"Send GPT through Responses\" off and on again, kept by the server",
+    timeout: 20_000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      const BOX = `document.querySelector('#pv-responses-card input[data-ui-key="pv-responses"]')`;
+      const MSG = `document.getElementById("pv-responses-msg")`;
+      const MODEL = { id: "e2e-codex", name: "E2E Codex", api: "openai-responses", reasoning: true, vision: false, contextWindow: 0, hidden: false, codex: true };
+      let pending = 0, patched = 0;
+      const off = page.on("Fetch.requestPaused", (p) => {
+        pending++;
+        void (async () => {
+          const r = await page.send("Fetch.getResponseBody", { requestId: p.requestId });
+          let text: string = r.base64Encoded ? Buffer.from(r.body, "base64").toString("utf8") : r.body;
+          const j = JSON.parse(text);
+          if (Array.isArray(j.models) && !j.models.length) { j.models = [MODEL]; text = JSON.stringify(j); patched++; }
+          const headers = (p.responseHeaders ?? []).filter((h: any) => !/^content-(length|encoding)$/i.test(h.name));
+          await page.send("Fetch.fulfillRequest", { requestId: p.requestId, responseCode: p.responseStatusCode, responseHeaders: headers, body: Buffer.from(text).toString("base64") });
+        })().catch(() => page.send("Fetch.continueRequest", { requestId: p.requestId }).catch(() => {})).finally(() => { pending--; });
+      });
+      await page.send("Fetch.enable", { patterns: [{ urlPattern: "*/api/provider", requestStage: "Response" }, { urlPattern: "*/api/provider/responses", requestStage: "Response" }] });
+      // (the server's own, never patched: what it keeps)
+      const kept = () => page.eval<any>(`fetch("/api/provider?kept=1").then((r) => r.json()).then((j) => ({ on: j.responses, codex: j.codexCount }))`);
+      try {
+        await page.eval(`__piayn.openSettings("providers")`);
+        await page.until(`${BOX} && !document.getElementById("pv-responses-card").hidden && !${BOX}.disabled && ${BOX}.checked`, "the switch, on by default");
+        expect((await kept()).on).toBe(true);
+        await page.eval(`${BOX}.click()`);
+        await page.until(`!${BOX}.checked && !${BOX}.disabled && !${MSG}.hidden && ${MSG}.textContent === PiaynI18n.t("pv.responsesOff")`, "off, said");
+        expect((await kept()).on).toBe(false);
+        await page.eval(`${BOX}.click()`);
+        const { codex } = await kept();
+        await page.until(`${BOX}.checked && !${BOX}.disabled && ${MSG}.textContent === PiaynI18n.t("pv.responsesOn", { count: ${Number(codex) || 0} })`, "on again, said");
+        expect(await kept()).toEqual({ on: true, codex });
+        expect(patched).toBeGreaterThanOrEqual(3); // (the GET, both POSTs)
+      } finally {
+        for (let i = 0; pending > 0 && i < 400; i++) await Bun.sleep(5);
+        off();
+        await page.send("Fetch.disable", {});
+      }
+      // the page's provider as the server has it again (no model list: the card hides) for the modules after
+      await page.eval(`__piayn.closeSettings()`);
+      await page.eval(`__piayn.openSettings("providers")`);
+      await page.until(`document.getElementById("pv-responses-card")?.hidden === true`, "the provider loaded again, unpatched");
+      await page.eval(`__piayn.closeSettings()`);
+      expect(page.errors).toEqual([]);
+    },
+  },
 ] satisfies E2EStep[];
