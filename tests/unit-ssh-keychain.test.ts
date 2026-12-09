@@ -232,7 +232,7 @@ describe("the questions (a stub transport)", () => {
     r.probeExit = 0;
     r.probeText = `Keychain "${HOME}/${LOGIN_KEYCHAIN}" lock-on-sleep timeout=5s\n`;
     expect(await kc.answer(id, "pw-3")).toEqual({ keychain: "unlocked" });
-    expect([kc.has(id), kc.view("h1")]).toEqual([false, { keychain: "unlocked", keychainTimeout: 5, keychainSleep: true, keychainSince: r.now, keychainChecked: r.now }]);
+    expect([kc.has(id), kc.view("h1")]).toEqual([false, { keychain: "unlocked", keychainTimeout: 5, keychainSleep: true, keychainSince: r.now, keychainChecked: r.now, keychainEarlier: r.now }]); // (Stage 10.7h: pw-2 went to master 2 before it changed)
     expect(r.written.map((w) => [w.text, [...w.bytes].every((b) => b === 0)])).toEqual([["pw-2\n", true], ["pw-3\n", true]]);
     // a "yes" the probe does not confirm: keychain_failed {code: 0}, the question stays
     const s = rig();
@@ -346,6 +346,50 @@ describe("(Stage 10.6v, D529) the account's trust, the OS pin, [Lock again] (a s
     r.now += 60_000;
     expect(await kc.check("h1")).toBe("unlocked");
     expect(kc.view("h1")).toEqual({ keychain: "unlocked", keychainSince: t0, keychainChecked: r.now });
+  });
+
+  // (Stage 10.7h; SF9's O2 measure on a Mac) the unlock is the connection's security session: what was started on it
+  // outlives it and still reads the keychain, and [Lock again] on a later connection does not reach it — so a later
+  // connection's view says when an earlier one was last seen unlocked (not when it was locked again before it ended)
+  test("an earlier connection last seen unlocked: the later ones' views say when (whatever their own state); locked before it ended: none", async () => {
+    const { r, kc, probe } = rig();
+    r.probeExit = 0;
+    await probe();
+    r.now += 60_000;
+    expect(await kc.check("h1")).toBe("unlocked");
+    const seen = r.now;
+    r.master = 2; r.probeExit = 36; r.now += 60_000;
+    await probe();
+    expect(kc.view("h1")).toEqual({ keychain: "locked", keychainEarlier: seen });
+    // [Lock again] here does not reach the earlier one: kept; so does a third connection
+    expect(await kc.lock("h1")).toBe("locked");
+    expect(kc.view("h1")).toEqual({ keychain: "locked", keychainEarlier: seen });
+    r.master = 3; r.probeExit = 0; r.now += 60_000;
+    await probe();
+    expect(kc.view("h1")).toEqual({ keychain: "unlocked", keychainSince: r.now, keychainChecked: r.now, keychainEarlier: seen });
+    // locked again (by a person) while connection 3 was live: connection 4 carries the earlier one only
+    r.probeExit = 36;
+    expect(await kc.lock("h1")).toBe("locked");
+    r.master = 4;
+    await probe();
+    expect(kc.view("h1")).toEqual({ keychain: "locked", keychainEarlier: seen });
+    // never unlocked on any connection: none
+    const n = rig();
+    await n.probe();
+    n.r.master = 2;
+    await n.probe();
+    expect(n.kc.view("h1")).toEqual({ keychain: "locked" });
+    // a password written to a connection that then changed (keychain_stale): it may have unlocked that one
+    const s = rig();
+    await s.probe();
+    const id = s.kc.ask("h1");
+    s.r.unlockExit = 0;
+    s.r.onWrite = () => { s.r.master = 2; };
+    expect(await s.code(s.kc.answer(id, "pw"))).toEqual(["keychain_stale", null]);
+    const sent = s.r.now;
+    s.r.now += 1000;
+    await s.probe();
+    expect(s.kc.view("h1")).toEqual({ keychain: "locked", keychainEarlier: sent });
   });
 });
 

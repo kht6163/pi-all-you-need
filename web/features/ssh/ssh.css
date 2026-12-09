@@ -87,7 +87,7 @@
    the masked text field (its CSS is set inline too: this is for a stylesheet that came first) */
 .ssh-kc-scope{ margin:0; font-size:13px; line-height:1.5; color:var(--fg-muted); }
 .ssh-kc-trust{ margin:0; }
-.ssh-kc-detail{ flex-basis:100%; margin:0; }
+.ssh-kc-detail, .ssh-kc-note{ flex-basis:100%; margin:0; }
 .ssh-os-changed{ margin:var(--s-2) 0 0; color:var(--fg); }
 .ssh-ask-field input[data-mask=disc]{ -webkit-text-security:disc; }
 

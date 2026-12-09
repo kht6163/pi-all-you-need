@@ -25,6 +25,8 @@ export type Host = {
   keychain?: "locked" | "unlocked" | "unknown" | null; keychainTimeout?: number | null; keychainSleep?: boolean; keychainAsk?: boolean;
   /** (Stage 10.6v, D529) unlocked since / last looked at; the OS first seen; when the owner trusted the account (null: not yet) */
   keychainSince?: number | null; keychainChecked?: number | null; osPin?: string | null; keychainTrustedAt?: number | null;
+  /** (Stage 10.7h) an earlier connection was last seen unlocked then (./keychain.ts: the card's note) */
+  keychainEarlier?: number | null;
   [k: string]: unknown;
 };
 export type View = { enabled: boolean; auth: string; hosts: Host[]; publicKey?: { type: string; sha256: string } | null; [k: string]: unknown };

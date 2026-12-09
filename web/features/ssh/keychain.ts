@@ -11,12 +11,18 @@
 // (Stage 10.7c, review SR7 O4) The server looks again only on a person's request to that host (not when this card is read),
 // so past its auto-lock time since the last look the card does not say unlocked: "unlocked at the last look ({checked})",
 // it may be locked now, and [Check again] (stale).
+// (Stage 10.7h; SF9's O2 measure on a Mac, the user's "only the words, as they are") the unlock is the connection's
+// security session: what was started on it still reads the keychain after the connection ended, and [Lock again] reaches
+// that only while the connection is live. Notes under the line: unlocked, [Lock again] before the connection ends
+// (lockNote); any state of a later connection whose server view says an earlier one was unlocked (keychainEarlier).
 import { t } from "../../core/i18n.ts";
 import { fmtClock } from "../../lib/core-sessions.ts";
 import type { Host } from "./model.ts";
 
 export type KeychainLine = {
   state: "locked" | "unlocked" | "unknown" | "stale"; tone: string; text: string; detail: string;
+  /** (Stage 10.7h) the sentences under the detail, one paragraph each */
+  notes: string[];
   action: "unlockKeychain" | "checkKeychain" | "lockKeychain" | null;
 };
 
@@ -33,15 +39,16 @@ export function osChangedText(h: Host): string {
 /** A card's keychain line, or null (not a connected keychain host, or no state yet). `at` is now (ms, tests). */
 export function keychainLine(h: Host, at = Date.now()): KeychainLine | null {
   if (h.state !== "ready" || !keychainHost(h) || !h.keychain) return null;
-  if (h.keychain === "locked") return { state: "locked", tone: "warn", text: t("ssh.kc.locked"), detail: h.keychainTrustedAt ? "" : t("ssh.kc.untrusted"), action: "unlockKeychain" };
-  if (h.keychain === "unknown") return { state: "unknown", tone: "muted", text: t("ssh.kc.unknown"), detail: "", action: "checkKeychain" };
+  const earlier = h.keychainEarlier ? [t("ssh.kc.earlier", { time: fmtClock(h.keychainEarlier) })] : [];
+  if (h.keychain === "locked") return { state: "locked", tone: "warn", text: t("ssh.kc.locked"), detail: h.keychainTrustedAt ? "" : t("ssh.kc.untrusted"), notes: earlier, action: "unlockKeychain" };
+  if (h.keychain === "unknown") return { state: "unknown", tone: "muted", text: t("ssh.kc.unknown"), detail: "", notes: earlier, action: "checkKeychain" };
   if (h.keychainTimeout && h.keychainChecked && at - h.keychainChecked > h.keychainTimeout * 1000) {
-    return { state: "stale", tone: "muted", text: t("ssh.kc.stale", { checked: fmtClock(h.keychainChecked) }), detail: t("ssh.kc.staleDetail", { min: Math.max(1, Math.round(h.keychainTimeout / 60)) }), action: "checkKeychain" };
+    return { state: "stale", tone: "muted", text: t("ssh.kc.stale", { checked: fmtClock(h.keychainChecked) }), detail: t("ssh.kc.staleDetail", { min: Math.max(1, Math.round(h.keychainTimeout / 60)) }), notes: earlier, action: "checkKeychain" };
   }
   const when = [h.keychainTimeout ? t("ssh.kc.relockIdle", { min: Math.max(1, Math.round(h.keychainTimeout / 60)) }) : "", h.keychainSleep ? t("ssh.kc.relockSleep") : ""].filter(Boolean);
   const detail = [
     h.keychainSince && h.keychainChecked ? t("ssh.kc.since", { time: fmtClock(h.keychainSince), checked: fmtClock(h.keychainChecked) }) : "",
     when.length ? t("ssh.kc.relockWhen", { when: when.join(" · ") }) : "",
   ].filter(Boolean).join(" · ");
-  return { state: "unlocked", tone: "ok", text: t("ssh.kc.unlocked"), detail, action: "lockKeychain" };
+  return { state: "unlocked", tone: "ok", text: t("ssh.kc.unlocked"), detail, notes: [t("ssh.kc.lockNote"), ...earlier], action: "lockKeychain" };
 }

@@ -177,6 +177,7 @@ function Card({ h }: { h: Host }) {
             : kc.action === "checkKeychain" ? <Btn k={`checkKeychain:${h.id}`} text={t("ssh.kc.check")} cls="btn-outline" run={() => checkKeychain(h)} disabled={off} icon="rotate-ccw" />
             : kc.action === "lockKeychain" ? <Btn k={`lockKeychain:${h.id}`} text={t("ssh.kc.lock")} cls="btn-outline" run={() => lockKeychain(h)} disabled={off} icon="lock" /> : null}
           {kc.detail ? <p className="field-hint ssh-kc-detail">{kc.detail}</p> : null}
+          {kc.notes.map((n, i) => <p key={i} className="field-hint ssh-kc-note">{n}</p>)}
         </div>
       ) : null}
       {st.actions.includes("installKey") ? <p className="field-hint ssh-ik-hint">{t("ssh.ik.hint")}</p> : null}

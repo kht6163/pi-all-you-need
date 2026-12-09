@@ -22,7 +22,7 @@ const bool = (x: any) => x === true;
 const strs = (x: any) => (Array.isArray(x) ? x.filter((s) => typeof s === "string") : []);
 /** (Stage 10.6s, D527) A macOS host's login keychain on its connection (GET's host and the event's): its state, and when it locks again. */
 // (Stage 10.6v) and, unlocked, since when and when it was last looked at
-const kcOf = (x: any) => ({ keychain: oneOf(x.keychain, ["locked", "unlocked", "unknown"], null), keychainTimeout: numOrNull(x.keychainTimeout), keychainSleep: bool(x.keychainSleep), keychainSince: numOrNull(x.keychainSince), keychainChecked: numOrNull(x.keychainChecked) });
+const kcOf = (x: any) => ({ keychain: oneOf(x.keychain, ["locked", "unlocked", "unknown"], null), keychainTimeout: numOrNull(x.keychainTimeout), keychainSleep: bool(x.keychainSleep), keychainSince: numOrNull(x.keychainSince), keychainChecked: numOrNull(x.keychainChecked), keychainEarlier: numOrNull(x.keychainEarlier) });
 
 // ---- the view (GET /api/ssh): {enabled, auth, rev, boot, publicKey, hosts: [host + state + its info + projects]}
 /** A reason's params (the code's own): finite numbers and strings of at most 100 characters. */

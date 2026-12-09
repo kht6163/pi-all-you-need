@@ -354,6 +354,11 @@ export type SshKeychainView = {
   keychain?: "locked" | "unlocked" | "unknown"; keychainTimeout?: number; keychainSleep?: true;
   /** (Stage 10.6v) unlocked: since when (as piayn saw it) and when it was last looked at */
   keychainSince?: number; keychainChecked?: number;
+  /**
+   * (Stage 10.7h) an earlier connection to the host was last seen unlocked then (whatever this one's state): what was
+   * started on it may still read the keychain, and [Lock again] here does not reach it (src/ssh/keychain.ts)
+   */
+  keychainEarlier?: number;
 };
 /**
  * `event: ssh` on both streams (a global event, like extensions). (Stage 6.6x, D361) A failed or latched host carries its

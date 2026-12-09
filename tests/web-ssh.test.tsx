@@ -627,4 +627,29 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
       expect([k, all]).toEqual([k, [true, true, true, true]]);
     }
   });
+
+  // (Stage 10.7h; SF9's O2 measure on a Mac, the user's "only the words, as they are") the unlock is the connection's
+  // security session: what was started on it still reads the keychain after it ended, and [Lock again] reaches it only
+  // while that connection is live. An unlocked card says so under [Lock again]; a later connection's card (any state)
+  // says an earlier one was unlocked (keychainEarlier: when piayn last saw it so)
+  test("(Stage 10.7h) an unlocked card: [Lock again] works while the connection is live; a later connection's card: what the earlier one started may still read it", async () => {
+    const { fmtClock } = await import("../web/lib/core-sessions.ts");
+    const earlier = Date.UTC(2026, 11, 9, 1, 2);
+    answer = (p) => (p === "/api/ssh" ? list([mac({ keychain: "unlocked" }), host({ id: HID2, name: "mac2", state: "ready", platform: MAC, osPin: "darwin", keychainTrustedAt: 1, keychain: "locked", keychainEarlier: earlier })]) : { ok: true });
+    await pane();
+    const notes = (id: string) => [...line(id)!.querySelectorAll(".ssh-kc-note")].map((n) => n.textContent);
+    const was = W.I18N.t("ssh.kc.earlier", { time: fmtClock(earlier) });
+    expect([notes(HID), notes(HID2), line(HID2)!.dataset.kc]).toEqual([[W.I18N.t("ssh.kc.lockNote")], [was], "locked"]);
+    // the later connection unlocked too, or not known: both notes / the earlier one alone
+    ev("ssh", { hosts: [{ id: HID, state: "ready", since: 1, keychain: "unknown", keychainEarlier: earlier }, { id: HID2, state: "ready", since: 1, keychain: "unlocked", keychainEarlier: earlier }], rev: 4, boot: "b1" });
+    await flush();
+    expect([notes(HID), notes(HID2)]).toEqual([[was], [W.I18N.t("ssh.kc.lockNote"), was]]);
+    // every dictionary has its own words for the two
+    for (const k of ["ssh.kc.lockNote", "ssh.kc.earlier"]) {
+      const all = await Promise.all(["ko", "en", "ja", "zh-CN"].map(async (l) => (await Bun.file(`${import.meta.dir}/../public/i18n/${l}.js`).text()).includes(`"${k}":`)));
+      expect([k, all]).toEqual([k, [true, true, true, true]]);
+    }
+    // the dialog's hint no longer says the connection's end locks it, nor that [Lock again] works any time
+    expect([/any time/i.test(W.I18N.t("ssh.kc.hint", { min: 10 })), /after.*end/i.test(W.I18N.t("ssh.kc.scope"))]).toEqual([false, true]);
+  });
 });

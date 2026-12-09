@@ -48,7 +48,8 @@
  *        keychainTrust (false only: 400 bad_keychain_trust) and acceptOs (true: the pin moves to the OS the host says it
  *        is; 400 bad_accept_os). POST /api/ssh/hosts/<id>/keychain-lock {} -> {ok, keychain} ([Lock again]: the fixed
  *        lock-keychain on the live master; keychain_unsupported, keychain_not_connected, keychain_failed {code}). An
- *        unlocked view adds keychainSince and keychainChecked.
+ *        unlocked view adds keychainSince and keychainChecked. (Stage 10.7h) A view of any state adds keychainEarlier when an
+ *        earlier connection to the host was last seen unlocked (what was started on it may still read the keychain).
  * A host's answer (add, edit, approve, test, trust) is its view at the top level and as `host`.
  * - resolve, add, approve and 3.9c2's scan and install-key run the owner's config (-G, its Match exec), and so does every
  *        master start (-G, the master's ProxyCommand, a login on the remote), whatever asked for it: [test], the add's

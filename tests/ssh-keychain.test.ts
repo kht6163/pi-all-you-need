@@ -134,6 +134,9 @@ describe("a macOS host's login keychain", () => {
     expect(await c.post(`/api/ssh/hosts/${mac}/keychain`, {})).toMatchObject({ status: 409, j: { code: "keychain_not_connected" } });
     expect((await c.post("/api/ssh/warm", { hosts: [mac] })).j.started).toEqual([mac]);
     await poll("locked", async () => (await host(mac))?.keychain === "locked", { ms: 30_000 });
+    // (Stage 10.7h, SF9's O2) the first connection ended unlocked: what was started on it may still read it — the view says when it was last seen so
+    const lastSeen = (await host(mac)).keychainEarlier;
+    expect([typeof lastSeen, lastSeen <= Date.now()]).toEqual(["number", true]);
     await Bun.sleep(300);
     expect(await questions()).toEqual([]);
     expect((await c.post(`/api/ssh/hosts/${mac}/test`, {})).status).toBe(200);
@@ -150,7 +153,7 @@ describe("a macOS host's login keychain", () => {
     const lockAt = f.security.calls().length;
     expect(await c.post(`/api/ssh/hosts/${mac}/keychain-lock`, {})).toEqual({ status: 200, j: { ok: true, keychain: "locked" } });
     expect(f.security.calls().slice(lockAt).map((x) => x.argv)).toEqual([["lock-keychain", join(f.remoteHome("192.0.2.91"), "Library/Keychains/login.keychain-db")], ["show-keychain-info", expect.any(String)]]);
-    expect(await host(mac)).toMatchObject({ keychain: "locked" });
+    expect(await host(mac)).toMatchObject({ keychain: "locked", keychainEarlier: lastSeen }); // (this lock does not reach the first connection)
     expect("keychainSince" in (await host(mac))).toBe(false);
     expect((await c.post(`/api/ssh/hosts/${mac}/test`, {})).status).toBe(200);
     await Bun.sleep(200);

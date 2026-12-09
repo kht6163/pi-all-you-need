@@ -42,6 +42,15 @@
  *   saves when its password unlocked that account's keychain, i.e. it knew it, or the account fakes security).
  * - [Lock again] (lock): `/usr/bin/security lock-keychain "$HOME/…"` on the live master (no password), then looked at
  *   again; not asked again by itself on that connection. An unlocked view says since when and when it was last looked at.
+ *
+ * (Stage 10.7h; SF9's O2 measure on a Mac) The unlock is the connection's security (audit) session: a process started on
+ * it (`nohup … & disown`, screen — by a person, an agent or a tool) still reads the keychain after the connection ended,
+ * for as long as it runs; [Lock again] while that connection is live stops it too, but on a later connection it does
+ * not reach the earlier session. Nothing here changes that (the user's call: the words only). So a later connection's
+ * view says when piayn last saw an earlier one unlocked (keychainEarlier, whatever the later one's own state; carried
+ * on to the next connections until the host is removed or the server restarts): an earlier connection locked again
+ * while live adds nothing, and a password written to a connection that then changed (keychain_stale) counts as
+ * unlocked at that time (it may have unlocked it, review SR7 O3).
  */
 import { randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
@@ -108,7 +117,8 @@ export function parseInfo(text: string): { timeoutSec?: number; sleep?: true } {
 }
 
 type State = "locked" | "unlocked" | "unknown" | "none";
-type View = { master: number; state: State; home: string; timeoutSec?: number; sleep?: true; checkedAt: number; asked: boolean; checking?: boolean; since?: number };
+/** unlockedAt: this master's last look that saw it unlocked (cleared when one sees it locked); earlier: an earlier master's (keychainEarlier) */
+type View = { master: number; state: State; home: string; timeoutSec?: number; sleep?: true; checkedAt: number; asked: boolean; checking?: boolean; since?: number; unlockedAt?: number; earlier?: number };
 type Ask = { ev: Extract<SshAuthEvent, { echo: boolean }>; master: number; timer: ReturnType<typeof setTimeout>; busy: boolean };
 
 export type KeychainOptions = {
@@ -221,7 +231,21 @@ export function createKeychain(o: KeychainOptions): Keychain {
     const before = JSON.stringify(api.view(hostId));
     const prev = views.get(hostId);
     v.since = v.state !== "unlocked" ? undefined : prev && prev.master === v.master && prev.state === "unlocked" && prev.since !== undefined ? prev.since : now();
+    const same = !!prev && prev.master === v.master;
+    // (Stage 10.7h) this master's last unlocked look (an unknown one keeps it), and an earlier master's carried on
+    v.unlockedAt = v.state === "unlocked" ? v.checkedAt : v.state === "locked" ? undefined : same ? prev!.unlockedAt : undefined;
+    v.earlier = !prev ? undefined : same ? prev.earlier : Math.max(prev.unlockedAt ?? 0, prev.earlier ?? 0) || undefined;
     views.set(hostId, v);
+    if (JSON.stringify(api.view(hostId)) !== before) changed();
+  };
+
+  /** (Stage 10.7h) a password went to `master`'s keychain and the connection changed before piayn could look: maybe unlocked */
+  const sentTo = (hostId: string, master: number) => {
+    const v = views.get(hostId);
+    if (!v) return;
+    if (v.master === master) { v.unlockedAt = now(); return; }
+    const before = JSON.stringify(api.view(hostId));
+    v.earlier = Math.max(v.earlier ?? 0, now());
     if (JSON.stringify(api.view(hostId)) !== before) changed();
   };
 
@@ -253,10 +277,11 @@ export function createKeychain(o: KeychainOptions): Keychain {
     view: (hostId) => {
       const v = liveView(hostId);
       if (!v || v.state === "none" || !keychainHost(o.hosts.get(hostId))) return {};
-      if (v.state !== "unlocked") return { keychain: v.state };
+      const earlier = v.earlier !== undefined ? { keychainEarlier: v.earlier } : {};
+      if (v.state !== "unlocked") return { keychain: v.state, ...earlier };
       return {
         keychain: v.state, ...(v.timeoutSec !== undefined ? { keychainTimeout: v.timeoutSec } : {}), ...(v.sleep ? { keychainSleep: true as const } : {}),
-        ...(v.since !== undefined ? { keychainSince: v.since } : {}), keychainChecked: v.checkedAt,
+        ...(v.since !== undefined ? { keychainSince: v.since } : {}), keychainChecked: v.checkedAt, ...earlier,
       };
     },
     onChange: (cb) => { changeFns.add(cb); return () => { changeFns.delete(cb); }; },
@@ -295,8 +320,9 @@ export function createKeychain(o: KeychainOptions): Keychain {
         try { await ch.write(p.bytes); } finally { p.bytes.fill(0); }
         ch.end();
         const r = await finish(ch, L.unlockMs);
-        // (its connection ended meanwhile: whatever security said is that connection's, gone with it)
-        if (t.masterNo(hostId) !== a.master) { close(id); say(hostId, "its connection ended during the unlock"); throw new SshError("keychain_stale", "the connection the question was for is gone"); }
+        // (its connection ended meanwhile: whatever security said is that connection's, gone with it — but it may have
+        // unlocked it, and what was started on it may outlive it: Stage 10.7h, counted as unlocked now)
+        if (t.masterNo(hostId) !== a.master) { sentTo(hostId, a.master); close(id); say(hostId, "its connection ended during the unlock"); throw new SshError("keychain_stale", "the connection the question was for is gone"); }
         const k = exitKind(r.code);
         if (k === "wrong") {
           const t0 = now();
