@@ -36,11 +36,16 @@ export const PIDFILE_AFTER_MS = 1000;
 export const RUN_MARK = "PIAYN_RUN";
 
 const PS_SPAWN_ENV = { ...PS_ENV, PATH: "/usr/bin:/bin" };
-/** ps through spawnSync: no shell, 5 s at most, ps' own environment (C locale, UTC). */
-export const psRun: OsRun = (file, args, o) => {
-  const r = spawnSync(file, args, { encoding: "utf8", timeout: 5000, maxBuffer: o?.maxBuffer ?? 16 * 1024 * 1024, env: { ...PS_SPAWN_ENV, ...o?.env } });
+/**
+ * ps through spawnSync: no shell, `ms` at most, ps' own environment (C locale, UTC). (Stage 10.7b) `ms` other than psRun's
+ * 5 s: the lifeline's reap tried again (src/lifeline.ts — a process that waits for nothing else).
+ */
+export const psRunWithin = (ms: number): OsRun => (file, args, o) => {
+  const r = spawnSync(file, args, { encoding: "utf8", timeout: ms, maxBuffer: o?.maxBuffer ?? 16 * 1024 * 1024, env: { ...PS_SPAWN_ENV, ...o?.env } });
   return { status: r.error ? null : r.status, stdout: r.stdout ?? "" };
 };
+/** ps through spawnSync: no shell, 5 s at most, ps' own environment (C locale, UTC). */
+export const psRun: OsRun = psRunWithin(5000);
 
 /** How a caller reaches ps: the runner and the program (tests give fakes; `ps` null: there is none). */
 export type PsOpts = { run?: OsRun; ps?: string | null; os?: Os; caller?: number };

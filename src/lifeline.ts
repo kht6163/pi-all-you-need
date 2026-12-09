@@ -4,7 +4,8 @@
 // src/reap.ts reapAll over data/run/pgids (each pidfile's group, what is below its process, what it saw) and every
 // process carrying one of the markers in data/run/lifeline/nonces (PIAYN_RUN=<nonce>) or (Stage 10.5e, D515) an MCP
 // run's (PIAYN_MCP_RUN=<the nonce a data/run/mcp/runs/<nonce>.json file is named after>; the records stay: the next
-// start's docker reap reads them), then it exits. The next start
+// start's docker reap reads them), then it exits (Stage 10.7b, D533: a reap that could not read ps — nothing killed — is
+// tried again first, AGAIN). The next start
 // runs the same reapAll (a server and its lifeline killed together: nothing ends them until then, but a service's
 // cgroup). "bye" (a server stopping: it has reaped already) ends it at once.
 // While it runs it looks at the pidfiles (every second for 10 s after a new one, else every 5 s, only while there is
@@ -19,7 +20,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
-import { PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psTable, readPidfile, type ProcTable } from "./platform/proc.ts";
+import { PIDFILE_AFTER_MS, PIDFILE_BEFORE_MS, pidfileProc, psRunWithin, psTable, readPidfile, type ProcTable } from "./platform/proc.ts";
 import { inGroupWindow, mcpRunMarks, pidfiles, reapAll, readSeen, SEEN, seenText } from "./reap.ts";
 import { groupOk, treeOf } from "./ssh/remote-tree.ts";
 
@@ -30,6 +31,12 @@ export const lifelineDir = (run: string) => join(run, "lifeline");
 export const mcpRunsOf = (dir: string) => join(dirname(dir), "mcp", "runs");
 /** The test switch the server passes on to its lifeline (no marker sweep). */
 const NO_MARKS = "PIAYN_LIFELINE_NO_MARKS";
+/**
+ * (Stage 10.7b) A tests' switch: the ps program the lifeline's reap runs (an absolute path; tests/lifeline.test.ts: one that
+ * does not finish), passed on only by a stub server (PIAYN_STUB=1) — the looks run the real one.
+ */
+const TEST_PS = "PIAYN_LIFELINE_PS";
+const testPs = (): string | undefined => { const v = process.env[TEST_PS]; return process.env.PIAYN_STUB === "1" && v?.startsWith("/") ? v : undefined; };
 /** The markers not swept yet (this run's and a previous run's that died). */
 export function readNonces(dir: string): string[] {
   try { return readFileSync(join(dir, "nonces"), "utf8").split("\n").filter((n) => NONCE.test(n)); } catch { return []; }
@@ -60,7 +67,7 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
     starts.push(now);
     const p = Bun.spawn([process.execPath, NO_ENV_FILE, o.js, o.pgids, o.dir], {
       stdin: "pipe", stdout: "ignore", stderr: "ignore", detached: true,
-      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0", ...(process.env[NO_MARKS] === "1" ? { [NO_MARKS]: "1" } : {}) },
+      env: { PATH: "/usr/bin:/bin", LC_ALL: "C", TZ: "UTC0", ...(process.env[NO_MARKS] === "1" ? { [NO_MARKS]: "1" } : {}), ...(testPs() ? { [TEST_PS]: testPs()! } : {}) },
     });
     proc = p;
     try { writeFileSync(join(o.dir, "pid"), `${p.pid} ${process.pid}\n`, { mode: 0o600 }); } catch {}
@@ -73,6 +80,7 @@ export function startLifeline(o: { js: string; dir: string; pgids: string; log: 
   mkdirSync(o.dir, { recursive: true, mode: 0o700 });
   // (Stage 10.5r, SR5 O8) a tests' switch read from the server's own environment: said at the start, never silent
   if (process.env[NO_MARKS] === "1") o.log(`lifeline: ${NO_MARKS}=1 (a tests' switch) is set: the marker sweep is off, what the server leaves is found by its pidfiles only; unset it unless this is a test`);
+  if (testPs()) o.log(`lifeline: ${TEST_PS} (a tests' switch, PIAYN_STUB=1) is set: its reap runs ${testPs()} for ps`);
   spawn();
   return {
     get pid() { return proc?.pid; },
@@ -136,6 +144,14 @@ function pidfileGroup(file: string, pid: number): number | undefined {
 }
 /** How many processes a pidfile's memory keeps. */
 const SEEN_MAX = 512;
+/**
+ * (Stage 10.7b, FX48, D533) A reap at the server's death that could not read ps (src/reap.ts `kept`: nothing killed, every
+ * pidfile kept) is tried again this many times, a second apart, each ps given AGAIN_PS_MS (psRun's 5 s was not enough on
+ * a loaded core: 5.4 s) — over the pidfiles there at the death, each only while it is the file it was then (its mtime;
+ * a PID taken again by a new server's command is that server's), and the markers read then. A new server's lifeline
+ * (data/run/lifeline/pid names another) ends the tries: its start reaps. Undecided still kills nothing.
+ */
+const AGAIN = 3, AGAIN_PS_MS = 20_000, AGAIN_PAUSE_MS = 1000;
 
 function lifeline(pgids: string, dir: string): void {
   const tracked = new Map<string, Tracked>();
@@ -214,12 +230,25 @@ function lifeline(pgids: string, dir: string): void {
       for (const g of held.groups) { try { process.kill(-g, "SIGSTOP"); } catch {} }
       for (const pid of held.pids.keys()) { try { process.kill(pid, "SIGSTOP"); } catch {} }
       const marks = process.env[NO_MARKS] !== "1";
-      const r = reapAll(pgids, { ...(marks ? { nonces: readNonces(dir), marks: mcpRunMarks(mcpRunsOf(dir)) } : {}), held });
+      const ps = process.env[TEST_PS];
+      const o = { ...(marks ? { nonces: readNonces(dir), marks: mcpRunMarks(mcpRunsOf(dir)) } : {}), ...(ps ? { ps } : {}) };
+      const files = pidfiles(pgids), written = new Map(files.map((f) => [f, readPidfile(f)?.mtimeMs]));
+      let r = reapAll(pgids, { ...o, held }, files);
       if (r.kept) {
         for (const g of held.groups) { try { process.kill(-g, "SIGCONT"); } catch {} }
         for (const pid of held.pids.keys()) { try { process.kill(pid, "SIGCONT"); } catch {} }
       }
-      note(`${why}: reaped ${r.killed.length} process(es) ${JSON.stringify(r.killed)}, pruned ${r.pruned} pidfile(s)${r.kept ? `; ${r.kept}` : ""}`);
+      const said = (k: number) => note(`${why}: reaped ${r.killed.length} process(es) ${JSON.stringify(r.killed)}, pruned ${r.pruned} pidfile(s)${r.kept ? `; ${r.kept}` : ""}${k > 0 ? ` (try ${k + 1})` : ""}${r.kept && k < AGAIN ? `: trying again in ${AGAIN_PAUSE_MS / 1000} s` : ""}`);
+      said(0);
+      const ours = () => { try { return readFileSync(join(dir, "pid"), "utf8").trim().split(/\s+/)[0] === String(process.pid); } catch { return false; } };
+      for (let k = 1; r.kept && k <= AGAIN; k++) {
+        Bun.sleepSync(AGAIN_PAUSE_MS);
+        if (!ours()) { note(`${why}: another server's lifeline is there: its start reaps what is left`); break; }
+        const same = files.filter((f) => { const m = readPidfile(f)?.mtimeMs; return m !== undefined && m === written.get(f); });
+        // (caller: the real ps through another runner — a table without this process is still a partial one)
+        r = reapAll(pgids, { ...o, run: psRunWithin(AGAIN_PS_MS), caller: process.pid }, same);
+        said(k);
+      }
     }
     process.exit(0);
   };

@@ -11,14 +11,16 @@
 //     process, its ancestors and their group never;
 //  6. the shell leads its group: the bash tool, !cmd, run() and spawnLong() ($$ is its group's id), the runner's
 //     spawns are detached;
-//  7. a killed run ends what left its group below it (timeout 600 sleep).
+//  7. a killed run ends what left its group below it (timeout 600 sleep);
+//  8. (Stage 10.7b) a lifeline whose reap could not read ps (it did not finish) reads it again, over what was there at
+//     the death only.
 // (Stage 10.6d) The same shapes on Linux and macOS (no timeout or setsid command there): tests/fixtures/own-group (a
 // process that leaves its group for one of its own and runs the command as its child there, as coreutils timeout) and
 // tests/fixtures/own-session (setsid(1): a session of its own, the same pid).
 // Run:
 //   bun test tests/lifeline.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { lookBelow, writeSeen } from "../src/lifeline.ts";
@@ -180,6 +182,70 @@ describe("a server and its lifeline killed together (2)", () => {
   test("the same when the second try loses its port as well: three tries, the reap summed over all", async () => {
     const { picks, before } = await killedThenStarted("two-b", 3, 2);
     expect([picks, before.length]).toEqual([3, 2]);
+  }, 60_000);
+});
+
+// (Stage 10.7b, FX48) A lifeline whose reap could not read ps at its server's death kept everything and ended: what the
+// server left ran on until the next start. Under load a ps takes more than its 5 s (psRun's timeout: "/bin/ps did not
+// finish" — the test helper's reap of FX32's variant of 2 on one loaded core, 5.4 s; a lifeline's reap is the same
+// reapAll). In order, by a ps of the test's (PIAYN_LIFELINE_PS, a stub's switch) whose first call does not finish — the
+// reap's table (no marker sweep, PIAYN_LIFELINE_NO_MARKS=1: one ps a look; the pidfile finds what hostRun left): the
+// lifeline reads it again.
+describe("a lifeline whose reap cannot read ps at first (8)", () => {
+  const procs: number[] = [];
+  afterAll(() => { for (const pid of procs) try { process.kill(pid, "SIGKILL"); } catch {} });
+  const SLOW_PS = `#!/bin/sh
+# tests/lifeline.test.ts 8: the ps of the lifeline's reap; its first <hangs> calls do not finish (killed at their timeout)
+d=$(dirname "$0")
+n=$(cat "$d/count" 2>/dev/null || echo 0)
+echo $((n + 1)) > "$d/count"
+[ "$n" -lt "$(cat "$d/hangs")" ] && exec /bin/sleep 59
+exec /bin/ps "$@"
+`;
+
+  /** The stand-in (tests/fixtures/lifeline-stand-in.ts hostrun) with the slow ps, once its launch runs. */
+  async function slowStandIn(name: string) {
+    const dir = join(tmp, name), run = join(dir, "run"), fake = join(dir, "ps", "ps");
+    mkdirSync(join(dir, "ps"), { recursive: true });
+    writeFileSync(join(dir, "ps", "hangs"), "1\n");
+    writeFileSync(fake, SLOW_PS, { mode: 0o755 });
+    const names = [`sleep 6021.${TAG}`, `sleep 6022.${TAG}`];
+    marks.push(...names);
+    const p = Bun.spawn([process.execPath, join(ROOT, "tests", "fixtures", "lifeline-stand-in.ts"), "hostrun", run, TAG], {
+      env: { PATH: "/usr/bin:/bin", HOME: tmp, PIAYN_STUB: "1", PIAYN_LIFELINE_PS: fake, PIAYN_LIFELINE_NO_MARKS: "1" }, stdout: "pipe", stderr: "pipe",
+    });
+    procs.push(p.pid);
+    const first = await Promise.race([p.stdout.getReader().read(), Bun.sleep(30_000).then(() => undefined)]);
+    const line = first && !first.done ? new TextDecoder().decode(first.value) : "";
+    if (!line.includes("started")) throw new Error(`the stand-in did not start: ${line} ${await new Response(p.stderr).text()}`);
+    const life = JSON.parse(line.trim().split("\n")[0]!).lifeline as number;
+    procs.push(life);
+    await poll("running", () => names.every((n) => pidsOf(n).length === 1), { ms: 10_000 });
+    return { dir, run, names, p, life };
+  }
+
+  test("8: the server SIGKILLed while the reap's ps does not finish: the lifeline reads it again and nothing is left; its log says why", async () => {
+    const { dir, run, names, p, life } = await slowStandIn("eight");
+    process.kill(p.pid, "SIGKILL");
+    await poll("the lifeline ended", () => !alive(life), { ms: 45_000 });
+    const log = readFileSync(join(run, "lifeline", "log"), "utf8");
+    expect([left(names), Number(readFileSync(join(dir, "ps", "count"), "utf8")) >= 2, log]).toEqual([[], true, expect.stringMatching(/ps unusable \(.*did not finish\)/)]);
+    expect(log).toMatch(/reaped [1-9]\d* process/);
+  }, 60_000);
+
+  // what is tried again is only what was there at the death: a pidfile written again since (its PID a new server's
+  // command now) is that server's
+  test("8: a pidfile written again while the first ps hangs is not taken by the next try", async () => {
+    const { dir, run, names, p, life } = await slowStandIn("eight-b");
+    const pidfile = join(run, "pgids", readdirSync(join(run, "pgids")).find((n) => /^test-\d+$/.test(n))!);
+    process.kill(p.pid, "SIGKILL");
+    await poll("the first ps hanging", () => existsSync(join(dir, "ps", "count")), { ms: 10_000, every: 10 });
+    await Bun.sleep(20); // (a new mtime: whole ms)
+    writeFileSync(pidfile, readFileSync(pidfile, "utf8"));
+    await poll("the lifeline ended", () => !alive(life), { ms: 45_000 });
+    const log = readFileSync(join(run, "lifeline", "log"), "utf8");
+    expect([left(names), log]).toEqual([names, expect.stringMatching(/reaped 0 process\(es\) \[\], pruned 0 pidfile\(s\) \(try 2\)/)]);
+    for (const n of names) for (const pid of pidsOf(n)) process.kill(pid, "SIGKILL");
   }, 60_000);
 });
 
