@@ -463,17 +463,25 @@
     "board.off": "Off", // SHORT
     "board.scheduled": "Scheduled",
     "board.v.now": "Now", // SHORT
-    "board.v.asked": "Asked", // SHORT
     "board.v.agents": "Agents", // SHORT
-    "board.v.plan": "Plan", // SHORT
-    "board.v.flow": "Flow", // SHORT
-    "board.v.turns": "Run", // SHORT
     "board.agents.working": "{count} working",
     "board.agents.queued": "{count} waiting",
     "board.agents.done": "{count} done",
     "board.agents.failed": "{count} failed",
     "board.agents.stopped": "{count} stopped",
-    "board.turns": "{turns, plural, one {# turn} other {# turns}}, {tools, plural, one {# tool call} other {# tool calls}}",
+    // (Stage 10.8i, D536) a running row's steps: a result in words, the meta line
+    "board.r.steps": "Newest steps",
+    "board.r.pass": "{count} passed", // SHORT
+    "board.r.fail": "{count} failed", // SHORT
+    "board.r.skip": "{count} skipped", // SHORT
+    "board.r.exit": "exit {code}", // SHORT
+    "board.r.timeout": "timed out", // SHORT
+    "board.r.lines": "{count, plural, one {# line} other {# lines}}", // SHORT
+    "board.r.failed": "failed", // SHORT
+    "board.r.stopped": "stopped", // SHORT
+    "board.r.plan": "plan {done}/{total}", // SHORT
+    "board.r.turns": "{turns, plural, one {# turn} other {# turns}}", // SHORT
+    "board.r.tools": "{tools, plural, one {# tool call} other {# tool calls}}", // SHORT
     // ---- branches
     // branch picker (Stage 3.1e): the header's branch pill opens it; switches the session's folder or makes a branch
     "branch.menu": "Switch branch…",

@@ -180,10 +180,17 @@
 .bv-s2{ overflow:hidden; color:var(--fg-muted); font-size:var(--fs-sm); text-overflow:ellipsis; white-space:nowrap; }
 .bv-end{ flex:none; color:var(--fg-subtle); font-size:var(--fs-sm); font-variant-numeric:tabular-nums; }
 .bv-mini{ margin:2px 0 8px 20px; color:var(--fg-muted); font-size:var(--fs-sm); }
-.bv-ml{ display:flex; gap:8px; padding:2px 0; white-space:nowrap; }
-.bv-v{ flex:none; width:32px; color:var(--fg-subtle); }
-.bv-o{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; }
-.bv-x{ color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+/* (Stage 10.8i, D536, U1) a running row's newest steps: (a child's name,) the verb, the target (mono), the result —
+   colour only for a failure (.st-fail) and an edit's +/−; a hairline on the left as the Trace's group; then one meta line */
+.bv-steps{ display:flex; flex-direction:column; padding-left:8px; box-shadow:inset 1px 0 0 var(--border); }
+.bv-step{ display:flex; align-items:baseline; gap:8px; min-width:0; padding:2px 0; white-space:nowrap; }
+.bv-sa{ flex:none; max-width:6em; overflow:hidden; text-overflow:ellipsis; color:var(--fg-muted); }
+.bv-sv{ flex:none; min-width:28px; color:var(--fg-muted); }
+.bv-so{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; color:var(--fg); font:var(--fs-xs)/1.5 var(--font-mono); }
+.bv-so.bv-now{ font:inherit; color:var(--fg-muted); }
+.bv-sr{ flex:none; max-width:45%; overflow:hidden; text-overflow:ellipsis; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
+.bv-sr.st-fail{ color:var(--danger); } /* (.st-fail's own rule comes first: the first stylesheet) */
+.bv-meta{ padding:4px 0 0 8px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--fg-subtle); font-variant-numeric:tabular-nums; }
 .bv-diff{ font-variant-numeric:tabular-nums; }
 .bv-add{ color:var(--success); }
 .bv-del{ color:var(--danger); }

@@ -7,7 +7,14 @@
 // list back. The busy run is stopped at the end. (Stage 10.1r, review R100 fix 2) the right panel open (the overview),
 // Board closes it: the board has the main place's whole width (it was 528 px at 1440 beside the 640 px Changes panel,
 // its columns cut a word a letter), and its head's Details is what a point on it hits.
+// (Stage 10.8i, D536, U1) The second step: a held run's row says its newest three steps — a passed test run (no
+// colour), a failed one (2 failed, .st-fail red), the call at work ("running") — and one meta line; the gate opens and
+// the row leaves Running.
 import { expect } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gate } from "../helpers/gate.ts";
 import { freshSession, layers, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const BV = `document.getElementById("board-view")`;
@@ -53,7 +60,7 @@ export default [
       // (Stage 10.1c, R100 small 10; mock d3) the sidebar's foot (settings) stays at its bottom with the list hidden
       expect(await page.eval(`Math.abs(document.querySelector(".side-foot").getBoundingClientRect().bottom - document.getElementById("sidebar").getBoundingClientRect().bottom) <= 2`)).toBe(true);
       // the busy row's mini log: what it does now, its message (GET /api/running while the board shows)
-      await page.until(`${col("running")}.querySelectorAll(".bv-mini .bv-ml").length >= 1`, "the busy row's mini log", 15000);
+      await page.until(`${col("running")}.querySelectorAll(".bv-mini .bv-step").length >= 1`, "the busy row's mini log", 15000);
       // a project narrows the board; the head names it
       const p = await page.eval<{ id: string; name: string }>(`(() => { const b = document.querySelector('#bv-filter .bv-f[data-project]:not([data-project=""])'); return { id: b.dataset.project, name: b.querySelector(".bv-ft").textContent }; })()`);
       await page.eval(`document.querySelector('#bv-filter .bv-f[data-project="${p.id}"]').click()`);
@@ -74,6 +81,42 @@ export default [
       await page.eval(`document.getElementById("bv-list").click()`);
       await page.until(`!${BV} && !document.getElementById("bv-filter") && ${shown("#sessions")} && ${shown("#side-view")} && getComputedStyle(document.getElementById("log")).visibility === "visible"`, "the list back");
       expect(await postFromPage(page, `/api/sessions/${busy}/abort`, {})).toBe(200);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "board-view (Stage 10.8i, D536): a running row's newest three steps (verb, target, result: a failure red, the call at work running) and its meta line",
+    timeout: 40000,
+    async run(ctx) {
+      const { page } = ctx;
+      const tmp = mkdtempSync(join(tmpdir(), "piayn-e2e-steps-"));
+      const g = gate(tmp, "board-steps");
+      try {
+        const sid = await freshSession(ctx);
+        const calls = [["bash", { command: "printf ' 3 pass\\n 0 fail\\n'" }], ["bash", { command: "printf ' 12 pass\\n 2 fail\\n'; exit 1" }], ["bash", { command: g.cmd }]];
+        expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);
+        await page.until(`document.querySelector('#sessions .s-row[data-id="${sid}"]')`, "the busy session listed");
+        await page.eval(`document.getElementById("bv-board").click()`);
+        const RUN = `document.querySelector('#board-view .bv-col[data-col="running"] .bv-li[data-id="${sid}"]')?.parentElement`;
+        await page.until(`${RUN} && ${RUN}.querySelectorAll(".bv-step").length === 3 && ${RUN}.querySelectorAll(".bv-step")[1].dataset.s === "fail" && ${RUN}.querySelectorAll(".bv-step")[2].dataset.s === "run"`, "the row's three steps", 20000);
+        const look = await page.eval<any>(`(() => {
+          const r = ${RUN}, steps = [...r.querySelectorAll(".bv-step")];
+          const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const danger = getComputedStyle(probe).color; probe.remove();
+          const res = (s) => s.querySelector(".bv-sr");
+          return { verbs: steps.map((s) => s.querySelector(".bv-sv").textContent), results: steps.map((s) => res(s).textContent), red: steps.map((s) => getComputedStyle(res(s)).color === danger),
+            fail: res(steps[1]).classList.contains("st-fail"), mono: getComputedStyle(steps[0].querySelector(".bv-so")).fontFamily !== getComputedStyle(steps[0].querySelector(".bv-sv")).fontFamily,
+            list: r.querySelector(".bv-steps").getAttribute("role"), meta: !!r.querySelector(".bv-meta") && r.querySelector(".bv-meta").textContent.length > 0 };
+        })()`);
+        const ran = await tr(page, "trace.bash");
+        expect(look).toEqual({ verbs: [ran, ran, ran], results: [await tr(page, "board.r.pass", { count: 3 }), await tr(page, "board.r.fail", { count: 2 }), await tr(page, "trace.running")], red: [false, true, false], fail: true, mono: true, list: "list", meta: true });
+        g.open();
+        await page.until(`!document.querySelector('#board-view .bv-col[data-col="running"] .bv-li[data-id="${sid}"]')`, "the run ended: off Running", 20000);
+        await page.eval(`document.getElementById("bv-list").click()`);
+        await page.until(`!${BV}`, "the list back");
+      } finally {
+        g.open();
+        rmSync(tmp, { recursive: true, force: true });
+      }
       expect(page.errors).toEqual([]);
     },
   },

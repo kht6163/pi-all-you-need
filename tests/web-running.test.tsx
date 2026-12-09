@@ -373,7 +373,12 @@ describe("the board view", () => {
     setApi((path) => {
       asks.push(path);
       if (path === "/api/sessions/11/ask") return Promise.resolve({ asks: [{ id: "c1", questions: [{ header: "Retry", question: "Backoff or fixed?", options: [{ label: "Backoff" }, { label: "Fixed" }] }] }] });
-      if (path === "/api/running") return Promise.resolve({ now, sessions: [{ id: "13", title: "Busy one", busy: true, prompt: { text: "make the login form" }, agents: { working: 2, done: 1 }, progress: { turns: 3, tools: 7, now: { tool: "bash", arg: "bun test" } } }, { id: "16", title: "Read one" }], schedules: [{ sid: "16", id: "1", text: "check deps", next: now + H }] });
+      if (path === "/api/running") return Promise.resolve({ now, sessions: [
+        { id: "13", title: "Busy one", busy: true, prompt: { text: "make the login form" }, agents: { working: 2, done: 1 }, progress: { turns: 3, tools: 7, now: { tool: "bash", arg: "bun test" } },
+          // (Stage 10.8i, D536) its newest steps (one too many: three shown)
+          steps: [{ tool: "read", arg: "old.ts", s: "ok", lines: 9 }, { tool: "edit", arg: "src/login.tsx", at: now, s: "ok", add: 12, del: 3 }, { tool: "bash", arg: "bun test src/login", at: now, s: "fail", exit: 1, pass: 12, failed: 2 }, { tool: "bash", arg: "bun run lint", at: now, s: "run" }] },
+        { id: "19", title: "Lead", linked: true, agents: { working: 1 }, agentSteps: [{ name: "w1", step: { tool: "read", arg: "a.md", s: "ok", lines: 48 } }, { name: "bad", step: { tool: "x", s: "nope" } }] },
+        { id: "16", title: "Read one" }], schedules: [{ sid: "16", id: "1", text: "check deps", next: now + H }] });
       if (path === "/api/sessions/14/changes") return Promise.resolve({ git: true, files: [{ path: "a.ts", added: 42, removed: 7 }, { path: "b.ts", added: 1 }], more: 0, piOnly: [] });
       if (path === "/api/sessions/15/changes") return Promise.resolve({ git: true, files: [], more: 0, piOnly: [] });
       return Promise.reject(new Error("HTTP 404"));
@@ -390,6 +395,7 @@ describe("the board view", () => {
             { id: "15", title: "Unread clean", projectId: "b", endedAt: now - H, updatedAt: now - H },
             { id: "16", title: "Read one", projectId: "b", endedAt: now - 30 * H, updatedAt: now - 30 * H },
             { id: "17", title: "Child", projectId: "a", link: { sessionId: "13" }, endedAt: now - 2 * H, updatedAt: now - 2 * H },
+            { id: "19", title: "Lead", projectId: "b", linkedBusy: true, updatedAt: now - 60_000 },
             { id: "18", title: "Archived", projectId: "a", archived: true, endedAt: now, updatedAt: now },
           ],
         } as any);
@@ -406,20 +412,37 @@ describe("the board view", () => {
       expect([$("bv-board").getAttribute("aria-selected"), [...document.querySelectorAll("#board-view .bv-col h2")].map((h) => h.firstChild!.textContent)])
         .toEqual(["true", [T("board.col.needs"), T("board.col.running"), T("board.col.review"), T("board.col.done")]]);
       // cards only for a question, a failure and a review; the running row with its mini log; Done's rows dated
-      expect([cards("needs"), ids("running"), ids("review"), ids("done")]).toEqual([["ask:11", "fail:12"], ["row:13"], ["review:14"], ["row:15", "row:17", "row:16"]]);
+      expect([cards("needs"), ids("running"), ids("review"), ids("done")]).toEqual([["ask:11", "fail:12"], ["row:13", "row:19"], ["review:14"], ["row:15", "row:17", "row:16"]]);
       // (Stage 10.1c, integrator) a board card's head: the project's dot (named) and the time, no project name — the title has the room
       const metas = [...col("needs").querySelectorAll(".hm-meta")].map((e) => e.textContent);
       expect([metas.length, metas.some((m) => m!.includes("·")), [...col("needs").querySelectorAll(".hm-dot")].every((d) => !!d.getAttribute("aria-label"))]).toEqual([2, false, true]);
       expect([col("needs").querySelector(".hm-fail .hm-fail-l code")?.textContent, col("needs").querySelectorAll(".btn-primary").length, col("review").querySelector(".bv-diff")!.textContent, col("done").querySelectorAll(".bv-when").length]).toEqual(["context_overflow", 1, "+43 −7", 3]);
-      await waitFor(() => expect(col("running").querySelectorAll(".bv-mini > div").length).toBe(5));
-      expect([...col("running").querySelectorAll(".bv-mini .bv-v")].map((e) => e.textContent)).toEqual([T("board.v.now"), T("board.v.asked"), T("board.v.agents"), T("board.v.agents"), T("board.v.turns")]);
+      // (Stage 10.8i, D536, U1) the running row: its message on the row's second line; its newest three steps (verb,
+      // target, result: a failure in red, an edit's +/−, the call at work); one meta line. A linked row: its working
+      // child's newest step, by name
+      const run13 = () => q('#board-view .bv-li[data-id="13"]').parentElement!;
+      await waitFor(() => expect(run13().querySelectorAll(".bv-step").length).toBe(3));
+      const lines = (el: Element) => [...el.querySelectorAll(".bv-step")].map((s) => [...s.children].map((c) => c.textContent));
+      expect([run13().querySelector(".bv-li .bv-s2")!.textContent, run13().querySelector(".bv-steps")!.getAttribute("role"), run13().querySelector(".bv-steps")!.getAttribute("aria-label")]).toEqual(["make the login form", "list", T("board.r.steps")]);
+      expect(lines(run13())).toEqual([
+        [T("trace.edit"), "src/login.tsx", "+12 −3"],
+        [T("trace.bash"), "bun test src/login", T("board.r.fail", { count: 2 })],
+        [T("trace.bash"), "bun run lint", T("trace.running")],
+      ]);
+      const fails = [...run13().querySelectorAll(".st-fail")];
+      expect([fails.length, fails[0]!.closest(".bv-step")!.getAttribute("data-s"), fails[0]!.getAttribute("title"), run13().querySelectorAll(".bv-step")[0]!.querySelector(".bv-add")!.textContent, run13().querySelectorAll(".bv-step")[0]!.querySelector(".bv-del")!.textContent])
+        .toEqual([1, "fail", [T("board.r.fail", { count: 2 }), T("board.r.pass", { count: 12 }), T("board.r.exit", { code: 1 })].join(" · "), "+12", "−3"]);
+      expect(run13().querySelectorAll(".bv-step")[1]!.getAttribute("aria-label")).toBe(`${T("trace.bash")} bun test src/login, ${[T("board.r.fail", { count: 2 }), T("board.r.pass", { count: 12 }), T("board.r.exit", { code: 1 })].join(" · ")}`);
+      expect(run13().querySelector(".bv-meta")!.textContent).toBe([T("board.r.turns", { turns: 3 }), T("board.r.tools", { tools: 7 }), `${T("board.v.agents")} ${T("board.agents.working", { count: 2 })}`, `${T("board.v.agents")} ${T("board.agents.done", { count: 1 })}`].join(" · "));
+      const run19 = q('#board-view .bv-li[data-id="19"]').parentElement!;
+      expect([run19.querySelector(".bv-s2")!.textContent, lines(run19), run19.querySelectorAll(".st-fail").length]).toEqual([T("board.linked"), [["w1", T("trace.read"), "a.md", T("board.r.lines", { count: 48 })]], 0]);
       // a row's title previews (data-peek, D320); the changes asked once per ended unread run, not for a read one
       expect([q('#board-view .bv-li[data-id="13"] a.bv-t').dataset.peek, asks.filter((p) => p.endsWith("/changes")).sort()]).toEqual(["13", ["/api/sessions/14/changes", "/api/sessions/15/changes", "/api/sessions/17/changes"]]);
       // the sidebar is the filter: a project picks its sessions; the linked sessions off; the schedules
-      expect([...document.querySelectorAll("#bv-filter .bv-f[data-project]")].map((b) => `${b.querySelector(".bv-ft")!.textContent}:${b.querySelector(".bv-fn")!.textContent}`)).toEqual([`${T("board.allProjects")}:7`, "web-app:4", "api:3"]);
+      expect([...document.querySelectorAll("#bv-filter .bv-f[data-project]")].map((b) => `${b.querySelector(".bv-ft")!.textContent}:${b.querySelector(".bv-fn")!.textContent}`)).toEqual([`${T("board.allProjects")}:8`, "web-app:4", "api:4"]);
       await waitFor(() => expect(q("#bv-filter .bv-sched .bv-ft")?.textContent).toBe("Read one"));
       await act(async () => { q('#bv-filter .bv-f[data-project="b"]').click(); });
-      expect([q(".bv-scope").textContent, cards("needs"), ids("running"), ids("done")]).toEqual(["api", ["fail:12"], [], ["row:15", "row:16"]]);
+      expect([q(".bv-scope").textContent, cards("needs"), ids("running"), ids("done")]).toEqual(["api", ["fail:12"], ["row:19"], ["row:15", "row:16"]]);
       await act(async () => { q('#bv-filter .bv-f[data-project=""]').click(); });
       await act(async () => { $("bv-expand").click(); });
       expect([$("bv-expand").getAttribute("aria-pressed"), ids("done")]).toEqual(["false", ["row:15", "row:16"]]);
