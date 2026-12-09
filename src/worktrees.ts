@@ -75,6 +75,35 @@ export type WorktreeCheck = { root: string; top: string; stats: WorktreeStats };
 /** The part of a backend the worktree code calls (`fs`: a claim's file, Stage 6.9a). */
 type WtBackend = Pick<ProjectBackend, "kind" | "path" | "run" | "pathKind" | "repoAbove" | "batch"> & Partial<Pick<ProjectBackend, "fs">>;
 
+/** (Stage 10.9i) Each repository's gate: the end of the last step waiting or running, by its git folder. */
+const gates = new Map<string, Promise<void>>();
+/**
+ * (Stage 10.9i, D545; after pi-pocket (MIT) #523 ddaecfa5) `f` once every earlier step of the same repository's gate
+ * has ended: one local repository's worktree steps (worktree add with its prune and claim, the carry's stash create,
+ * stash apply and new-file list, worktree remove / prune, branch -D, branch -m, a claim's drop) one at a time across
+ * its sessions (the session lock, src/features/worktree.ts, is each session's own). Two makes from one source at once
+ * failed on .git/index.lock (both stash creates refresh the source's index): 4 of 30 rounds in
+ * tests/worktree-gate.test.ts before. The key is the repository's git folder: a project root is its repository's top
+ * with its own .git folder (checkSupport, not_main), so <root>/.git is git's common dir. A local project only: an SSH
+ * host's helper makes a worktree in one call there. Not in it: a fetch (10.3a: up to 20 s of network, refs/remotes
+ * only), the checks' rev-parse, the copy of the new and ignored files (files, no git lock), and every git the user or
+ * an agent runs (their commands, not the server's). A step inside never takes the gate again (it would wait for itself).
+ */
+async function repoGate<T>(runner: Pick<WtBackend, "kind">, root: string, f: () => Promise<T>): Promise<T> {
+  if (runner.kind !== "local") return f();
+  const key = join(root, ".git");
+  const before = gates.get(key) ?? Promise.resolve();
+  let done!: () => void;
+  const mine = new Promise<void>((r) => { done = r; });
+  const tail = before.then(() => mine); // (`before` never rejects: each `mine` only resolves)
+  gates.set(key, tail);
+  await before;
+  try { return await f(); } finally {
+    done();
+    if (gates.get(key) === tail) gates.delete(key);
+  }
+}
+
 /**
  * (Stage 6.9a, D368) A worktree make's claim: a file <root>/.piayn/worktrees/.claim-<name> (one JSON line, ClaimText)
  * that reserves the folder <name> and the branch piayn/<name> (name: <sessionId> or <sessionId>-<n>, both picked
@@ -168,6 +197,9 @@ export const dropText = (d: ClaimDrop): string =>
  */
 export async function dropClaim(runner: WtBackend, root: string, sessionId: string, claim: string, o: { stopSteps?: boolean } = {}): Promise<ClaimDrop> {
   if (!NUM_ID.test(sessionId) || !CLAIM.test(claim)) throw new Error("bad claim");
+  return repoGate(runner, root, () => dropClaimNow(runner, root, sessionId, claim, o));
+}
+async function dropClaimNow(runner: WtBackend, root: string, sessionId: string, claim: string, o: { stopSteps?: boolean }): Promise<ClaimDrop> {
   if (!runner.fs) throw new Error("no file calls for the worktree's claim");
   const P = runner.path ?? POSIX_PATHS, dir = P.join(root, WORKTREES_DIR);
   if (o.stopSteps) await runner.batch?.stopSteps?.(claim);
@@ -549,7 +581,7 @@ function* parentsOf(f: string): Generator<string> {
  */
 export async function renameWorktreeBranch(runner: WtBackend, root: string, wt: Worktree, to: string): Promise<string | undefined> {
   if (!refNameOk(to) || to.startsWith("-") || !wt.branch.startsWith("piayn/")) return "not a branch name git takes";
-  const r = await git(runner, root, ["branch", "-m", wt.branch, to]);
+  const r = await repoGate(runner, root, () => git(runner, root, ["branch", "-m", wt.branch, to]));
   return r.code === 0 && !r.timedOut ? undefined : why(r);
 }
 
@@ -790,6 +822,28 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     source = top.stdout.trim();
   }
   stats.checksMs += lap();
+  // (Stage 10.9i, D545) from the prune to the carry's list of new files: in the repository's gate (repoGate)
+  const { worktree, listed } = await repoGate(runner, root, () => addAndCarry(runner, root, sessionId, source, at, stats, lap, plan, claim));
+  const path = worktree.path;
+  // (Stage 10.3b, D486) the ignored files asked for, after the carry (other files: those are not ignored); never fatal
+  const copyIgnored = async () => { if (!plan.copy) return {}; hear.step?.("copy"); return copyIgnoredFiles(runner, source, path, plan.copy); };
+  if (!listed) return { worktree, skipped: [], stats, ...extra, ...await copyIgnored() }; // (no carry: the source's changes stay there)
+  try {
+    const skipped = await copyNewFiles(runner, source, path, MAX_COPIED_BYTES, listed);
+    stats.carryMs += lap();
+    return { worktree, skipped, stats, ...extra, ...await copyIgnored() };
+  } catch (e: any) {
+    await discardWorktree(runner, root, worktree).catch(() => undefined);
+    throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+  }
+}
+
+/**
+ * makeWorktree's steps in the repository's gate: the exclude, prune, the names, git worktree add; with the carry, the
+ * source's changes (stash create, apply) and its new files' list (`listed`; undefined without the carry). A carry that
+ * fails discards the worktree (still in the gate) and throws.
+ */
+async function addAndCarry(runner: WtBackend, root: string, sessionId: string, source: string, at: string, stats: WorktreeStats, lap: () => number, plan: WorktreePlan, claim?: string): Promise<{ worktree: Worktree; listed?: Promise<string[]> }> {
   // (Stage 6.8c) at once: none of the four waits for another's answer (an SSH host: one command's round trip for them
   // all). The two file calls one after the other: together a command's time, and a second call at once would start a
   // second file helper on the host.
@@ -812,12 +866,10 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   if (add.code !== 0) throw new WorktreeError(500, "worktree_failed", `git worktree add failed: ${why(add)}`);
   const worktree: Worktree = { path, branch, source };
   stats.addMs = lap();
-  // (Stage 10.3b, D486) the ignored files asked for, after the carry (other files: those are not ignored); never fatal
-  const copyIgnored = async () => { if (!plan.copy) return {}; hear.step?.("copy"); return copyIgnoredFiles(runner, source, path, plan.copy); };
-  if (!plan.carry) return { worktree, skipped: [], stats, ...extra, ...await copyIgnored() }; // (the source's changes stay there)
+  if (!plan.carry) return { worktree };
   // (Stage 6.8c) an SSH project's list of new files beside the stash (neither changes what the other reads)
-  const listed = runner.batch ? listNew(runner, source) : undefined;
-  listed?.catch(() => undefined); // awaited below; never an unhandled rejection meanwhile
+  let listed = runner.batch ? listNew(runner, source) : undefined;
+  listed?.catch(() => undefined); // awaited by the copy; never an unhandled rejection meanwhile
   try {
     // uncommitted changes to tracked files, as a commit object that changes nothing in the source; empty when none
     const stash = await git(runner, source, ["stash", "create"], { env: IDENTITY, timeoutMs: SLOW_MS });
@@ -827,11 +879,12 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
       const apply = await git(runner, path, ["stash", "apply", "-q", changes], { env: IDENTITY, timeoutMs: SLOW_MS });
       if (apply.code !== 0) throw new Error(`git stash apply failed: ${why(apply)}`);
     }
-    const skipped = await copyNewFiles(runner, source, path, MAX_COPIED_BYTES, listed);
+    // (a local project's list in the gate too: git reads the source's index while no other step writes it)
+    if (!listed) { const files = await listNew(runner, source); listed = Promise.resolve(files); }
     stats.carryMs = lap();
-    return { worktree, skipped, stats, ...extra, ...await copyIgnored() };
+    return { worktree, listed };
   } catch (e: any) {
-    await discardWorktree(runner, root, worktree).catch(() => undefined);
+    await discardNow(runner, root, worktree).catch(() => undefined);
     throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
   }
 }
@@ -884,6 +937,9 @@ function remoteMade(out: RemoteWorktreeAdd, root: string, sessionId: string, sou
  * masked).
  */
 export async function removeWorktree(runner: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
+  return repoGate(runner, root, () => removeNow(runner, root, wt));
+}
+async function removeNow(runner: WtBackend, root: string, wt: Pick<Worktree, "path">): Promise<void> {
   if (await runner.pathKind(wt.path, { follow: true }) === "dir") {
     const r = await git(runner, root, ["worktree", "remove", "--force", "--force", wt.path], { timeoutMs: SLOW_MS });
     if (r.code !== 0) throw new Error(`git worktree remove failed: ${why(r)}`);
@@ -894,7 +950,10 @@ export async function removeWorktree(runner: WtBackend, root: string, wt: Pick<W
 
 /** Undoes a worktree a session never got: its folder and its branch. */
 export async function discardWorktree(runner: WtBackend, root: string, wt: Worktree): Promise<void> {
-  await removeWorktree(runner, root, wt).catch(() => undefined);
+  return repoGate(runner, root, () => discardNow(runner, root, wt));
+}
+async function discardNow(runner: WtBackend, root: string, wt: Worktree): Promise<void> {
+  await removeNow(runner, root, wt).catch(() => undefined);
   await git(runner, root, ["branch", "-D", "-q", wt.branch]);
 }
 
