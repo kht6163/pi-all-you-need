@@ -66,25 +66,27 @@ piayn (Pi All You Need) は、**Bun** と [@earendil-works/pi-durable](https://w
 ## 動作要件
 
 - **Linux** または **macOS** (Apple silicon、Intel)。どちらでも機能は同じです。Windows はサーバーにはなれず、リモートプロジェクトの SSH ホストとしてだけ使えます。
-- **[Bun](https://bun.sh) 1.4** 以降。`/usr/local/bin/bun` のように Bun はひとつにしてください: サーバーは自分を起動した Bun でヘルパーを動かし、サービスはその Bun を記録します。piayn はネイティブモジュールを使いません。SQLite は Bun の `node:sqlite` です。
+- **[Bun](https://bun.sh) 1.4.3** 以降。`/usr/local/bin/bun` のように Bun はひとつにしてください: サーバーは自分を起動した Bun でヘルパーを動かし、サービスはその Bun を記録します。piayn はネイティブモジュールを使いません。SQLite は Bun の `node:sqlite` です。
 - `/bin/bash`、`ps` (Linux では procps パッケージ)、**git** (worktree、ブランチ、「変更」ビューに使います)。macOS では Xcode Command Line Tools をインストールしてください (`xcode-select --install`): push は root が所有する Apple の git (Command Line Tools か Xcode のもの) だけを使い、Homebrew の git は使いません。macOS ではプロジェクトのコマンドはシェルの `PATH` ではなく、Homebrew の `/opt/homebrew/bin` と `/etc/paths` のフォルダーを受け取ります (ガイドの [Linux and macOS (英語)](GUIDE.md#linux-and-macos))。
 - オプション: piayn をサービスとして動かすための systemd (Linux) または Mac の画面でのログイン (launchd)、ほかの端末から piayn に接続するための [Tailscale](https://tailscale.com)、PR 監視・PR コメント・Push 用の GitHub CLI `gh` (サインイン済み)、デザインモードのチェック用のデスクトップの Chromium 系ブラウザー (Chrome、Edge、Arc など 128 以降)、ブラウザの E2E テスト用の Chrome または Chromium。
 
 ## クイックスタート
 
 ```bash
-git clone https://github.com/kht6163/pi-all-you-need.git
-cd pi-all-you-need
-bun install --frozen-lockfile
-bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
+bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi-all-you-need
+piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
+
+`bun install -g` は piayn を Bun のグローバルパッケージとしてインストールし、`piayn` コマンドを `~/.bun/bin` に置きます (そのフォルダーが `PATH` になければ、bun が表示する行を追加してください)。npm パッケージと GitHub のアドレスは同じ piayn です。GitHub のアドレスはリポジトリの最新リリースのコミットを取ります (特定のリリースは `#v<バージョン>`)。piayn 自体のコードを触る場合は、代わりに clone してください ([開発](#開発))。
 
 1. **開く:** `http://127.0.0.1:8788/` を開きます。デフォルトではログインはありません (`--auth off`)。接続できるのはループバックと Tailscale のアドレスだけです。ほかの端末からポートに届くようにする前に、[セキュリティ](#セキュリティ) を読んでください。
 2. **プロバイダーを追加する:** 初回起動時、UI は **設定 > プロバイダー** を開きます。プロバイダーを選び、**API キー** を押してキーを貼り付けるか、**… でサインイン** を押してサブスクリプションを使います。CLIProxyAPI の場合は、そのカードにアドレスとキーを入力して **モデルを読み込む** を押します。最初に追加したプロバイダーがデフォルトのモデルになります。
 3. **プロジェクトを追加する:** **新しいセッション** を押すとフォルダーピッカーが開きます。リポジトリなどのフォルダーを選ぶと、そこでセッションが始まります。そのツールはそのフォルダーから始まりますが、コンピューターのほかの場所にも届きます ([セキュリティ](#セキュリティ) を参照)。
 4. **会話する:** 入力欄のモデルチップでモデルを選び、`/` を入力するとコマンド一覧が出ます。実行を止めるには **Esc** を 2 回押します。
 
-`piayn --help` はすべてのコマンドとオプションを一覧表示し (`piayn help serve` はひとつのコマンドだけを表示)、`piayn --version` はバージョン、git コミット、Bun のバージョンを表示します。一度 `bun link` を実行すると `piayn` コマンドが使えるようになります。それまでは `bun bin/piayn.ts` を使ってください。
+`serve` は監視 (supervise) 付きで動きます: 小さな監視プロセスがサーバーを子プロセスとして起動し、クラッシュ後に起動し直し、設定 > 一般に **サーバーを再起動** ボタンを出します (アップデートのあとに使います)。Ctrl+C で両方が止まります。このボタンは起動時の環境をそのまま使います: `.env` や `serve` のオプションを変えた場合は、Ctrl+C で止めてもう一度実行してください。サーバーをひとつのプロセスで動かすには `--no-supervise` を付けます。
+
+`piayn --help` はすべてのコマンドとオプションを一覧表示し (`piayn help serve` はひとつのコマンドだけを表示)、`piayn --version` はバージョン、インストールの方法 (`npm`、`github <コミット>`、またはチェックアウトの git コミット)、Bun のバージョンを表示します。
 
 動かし続けるには (ログイン時に開始、linger を有効にすれば起動時にも。クラッシュ後に再起動、piayn が起動したプロセスは piayn といっしょに終了)、Linux では systemd のユーザーサービス、macOS では launchd のエージェントとしてインストールします。コマンドひとつで unit (macOS では `~/Library/LaunchAgents/local.piayn.plist`、ログは `$PIAYN_HOME/logs/service.log`) を書き、システムに読み込ませて起動し、アドレスが応答するまで待ちます:
 
@@ -93,7 +95,15 @@ piayn service install --host <your Tailscale IP> --port 8788   # stop a server y
 piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-`git pull && bun install --frozen-lockfile` のあとは、設定 > 一般 > サーバーを再起動 (または `piayn service restart`) ですべてを再起動できます。詳しい内容と元に戻す方法は、ガイドの [Running as a systemd user service (英語)](GUIDE.md#running-as-a-systemd-user-service) と [Running as a launchd agent (macOS) (英語)](GUIDE.md#running-as-a-launchd-agent-macos) にあります。サービスかどうかにかかわらず、サーバーが起動したもの (コマンド、バックグラウンドタスク、MCP サーバー、SSH 接続) は、サーバーがクラッシュしたり kill されたりしてもサーバーといっしょに終了し、残ったものは次の起動が片付けます。
+詳しい内容と元に戻す方法は、ガイドの [Running as a systemd user service (英語)](GUIDE.md#running-as-a-systemd-user-service) と [Running as a launchd agent (macOS) (英語)](GUIDE.md#running-as-a-launchd-agent-macos) にあります。サービスかどうかにかかわらず、サーバーが起動したもの (コマンド、バックグラウンドタスク、MCP サーバー、SSH 接続) は、サーバーがクラッシュしたり kill されたりしてもサーバーといっしょに終了し、残ったものは次の起動が片付けます。
+
+**アップデート:** 新しいリリースが出ると、設定 > 一般 > このアプリについて にそのバージョンとノートが表示されます。`bun install -g` でインストールした場合は、同じ方法で新しいリリースをインストールして再起動します (設定 > 一般 > サーバーを再起動、または `piayn service restart`。サービスの unit はそのまま):
+
+```bash
+bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
+```
+
+`bun update -g` ではなくこのコマンドを使ってください。git チェックアウトでは **アップデート** ボタンがリリースまで fast-forward して再起動します ([Updating (英語)](GUIDE.md#updating))。**アンインストール:** `piayn service uninstall` (サービスをインストールした場合) のあと `bun remove -g piayn`。`~/.piayn` にある piayn の状態は、自分で消すまで残ります。
 
 ## 設定
 
@@ -126,8 +136,8 @@ piayn はあなたのマシン上で読み取り・変更・実行ができる�
 ログインを必須にするには:
 
 ```bash
-bun bin/piayn.ts token                                          # prints a new login token once
-bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the token in the UI
+piayn token                                          # prints a new login token once
+piayn serve --auth token --host <your Tailscale IP>  # paste the token in the UI
 ```
 
 セキュリティモデルの全体 (リクエストの検査、マスキング、エージェントが届く範囲、アップロード) は [ガイド (英語)](GUIDE.md#security-model) にあります。
@@ -147,7 +157,17 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 
 ## 開発
 
-UI は `web/` にある React と TypeScript で、サーバーが起動時に Bun でバンドルします。別のビルド手順も CDN もありません。サーバーは Bun が直接実行する TypeScript です (`bin/piayn.ts`、`src/`)。
+UI は `web/` にある React と TypeScript で、サーバーが起動時に Bun でバンドルします。別のビルド手順も CDN もありません。サーバーは Bun が直接実行する TypeScript です (`bin/piayn.ts`、`src/`)。開発するには git clone から動かします:
+
+```bash
+git clone https://github.com/kht6163/pi-all-you-need.git
+cd pi-all-you-need
+bun install --frozen-lockfile
+bun link                                   # the `piayn` command runs this checkout
+piayn serve --host 127.0.0.1 --port 8788   # without bun link: bun bin/piayn.ts serve …
+```
+
+`bun link` と `bun install -g piayn` は同じ場所 (グローバルパッケージ `piayn`) を使います: 最後に実行したほうが `piayn` コマンドになります。`git pull && bun install --frozen-lockfile` のあとは、設定 > 一般 > サーバーを再起動 (または `piayn service restart`) ですべてを再起動できます。変更のない `main` では **アップデート** ボタンが fast-forward を代わりに行います。
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

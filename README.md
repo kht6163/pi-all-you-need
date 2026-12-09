@@ -92,7 +92,7 @@ where they left off.
 
 - **Linux** or **macOS** (Apple silicon or Intel), with the same features on both. Windows is not a server: it can be
   an SSH host for remote projects.
-- **[Bun](https://bun.sh) 1.4** or newer, one Bun such as `/usr/local/bin/bun`: the server runs its helpers on the Bun
+- **[Bun](https://bun.sh) 1.4.3** or newer, one Bun such as `/usr/local/bin/bun`: the server runs its helpers on the Bun
   that started it, and a service records that one. piayn has no native modules: SQLite is Bun's `node:sqlite`.
 - `/bin/bash`, `ps` (on Linux the procps package) and **git**, for worktrees, branches and the Changes view. On macOS,
   install the Xcode Command Line Tools (`xcode-select --install`): push runs only Apple's git that root owns (the
@@ -106,11 +106,14 @@ where they left off.
 ## Quick start
 
 ```bash
-git clone https://github.com/kht6163/pi-all-you-need.git
-cd pi-all-you-need
-bun install --frozen-lockfile
-bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
+bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi-all-you-need
+piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
+
+`bun install -g` installs piayn as a global Bun package and puts the `piayn` command in `~/.bun/bin` (when that folder
+is not on your `PATH`, add the line bun prints). The npm package and the GitHub address give the same piayn; the
+GitHub one takes the repository's newest release commit (`#v<version>` for a given release). To work on piayn's own
+code, clone it instead ([Development](#development)).
 
 1. **Open** `http://127.0.0.1:8788/`. By default there is no login (`--auth off`). Only loopback and Tailscale
    addresses can connect. Read [Security](#security) before you let other devices reach the port.
@@ -124,13 +127,12 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
    to stop a run.
 
 `serve` runs supervised: a small supervisor process starts the server as its child, starts it again after a crash, and
-gives Settings > General a **Restart server** button (use it after `git pull`). Ctrl+C stops both. The button keeps the
-environment of the start: if you changed `.env` or the `serve` options, stop with Ctrl+C and run it again. To run the
-server in one process instead, add `--no-supervise`.
+gives Settings > General a **Restart server** button (use it after an update). Ctrl+C stops both. The button keeps
+the environment of the start: if you changed `.env` or the `serve` options, stop with Ctrl+C and run it again. To run
+the server in one process instead, add `--no-supervise`.
 
 `piayn --help` lists every command and option (`piayn help serve` shows one command), and `piayn --version` prints the
-version, the git commit and Bun's version. Run `bun link` once to get the `piayn` command. Until then, use
-`bun bin/piayn.ts`.
+version, how piayn was installed (`npm`, `github <commit>`, or a checkout's git commit) and Bun's version.
 
 To keep it running (started when you log in, or at boot with linger; restarted after a crash; every process it started
 stopped with it), install it as a systemd user service on Linux or a launchd agent on macOS. One command writes the
@@ -142,11 +144,22 @@ piayn service install --host <your Tailscale IP> --port 8788   # stop a server y
 piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-After `git pull && bun install --frozen-lockfile`, Settings > General > Restart server (or `piayn service restart`)
-restarts all of it. [Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service) and
+[Running as a systemd user service](GUIDE.md#running-as-a-systemd-user-service) and
 [Running as a launchd agent (macOS)](GUIDE.md#running-as-a-launchd-agent-macos) in the guide have the details and how
 to undo it. Whether or not it runs as a service, what the server started (commands, background tasks, MCP servers, SSH
 connections) ends with it, also when it crashes or is killed, and its next start clears what is left.
+
+**Updating.** When a newer release is out, Settings > General > About shows it and its notes. Installed with
+`bun install -g`, install the release the same way and restart (Settings > General > Restart server, or
+`piayn service restart`; the service's unit stays as it is):
+
+```bash
+bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
+```
+
+Use these rather than `bun update -g`. In a git checkout the **Update** button fast-forwards to the release and
+restarts for you ([Updating](GUIDE.md#updating)). **Uninstall**: `piayn service uninstall` (if you installed the
+service), then `bun remove -g piayn`; piayn's state in `~/.piayn` stays until you delete it.
 
 ## Configuration
 
@@ -200,8 +213,8 @@ piayn runs an agent that can read, change and run things on your machine, so che
 To require a login:
 
 ```bash
-bun bin/piayn.ts token                                          # prints a new login token once
-bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the token in the UI
+piayn token                                          # prints a new login token once
+piayn serve --auth token --host <your Tailscale IP>  # paste the token in the UI
 ```
 
 The full security model (request checks, masking, what the agent can reach, uploads) is in the
@@ -225,7 +238,20 @@ The full security model (request checks, masking, what the agent can reach, uplo
 ## Development
 
 The UI is React and TypeScript in `web/`, which the server bundles with Bun when it starts: there is no separate build
-step and no CDN. The server is TypeScript run directly by Bun (`bin/piayn.ts`, `src/`).
+step and no CDN. The server is TypeScript run directly by Bun (`bin/piayn.ts`, `src/`). To work on it, run it from a
+git clone:
+
+```bash
+git clone https://github.com/kht6163/pi-all-you-need.git
+cd pi-all-you-need
+bun install --frozen-lockfile
+bun link                                   # the `piayn` command runs this checkout
+piayn serve --host 127.0.0.1 --port 8788   # without bun link: bun bin/piayn.ts serve …
+```
+
+`bun link` and `bun install -g piayn` use the same place (the global package `piayn`): the one you ran last is the
+`piayn` command. After `git pull && bun install --frozen-lockfile`, Settings > General > Restart server (or
+`piayn service restart`) restarts all of it; on a clean `main` the **Update** button does the fast-forward for you.
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

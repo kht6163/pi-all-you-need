@@ -87,7 +87,7 @@ piayn(Pi All You Need)은 **Bun**과
 
 - **Linux** 또는 **macOS**(Apple silicon, Intel). 두 곳에서 기능이 같아요. Windows는 서버가 될 수 없고, 원격 프로젝트의
   SSH 호스트로만 쓸 수 있어요.
-- **[Bun](https://bun.sh) 1.4** 이상. `/usr/local/bin/bun`처럼 bun 하나를 쓰세요: 서버는 자기를 띄운 Bun으로 helper를
+- **[Bun](https://bun.sh) 1.4.3** 이상. `/usr/local/bin/bun`처럼 bun 하나를 쓰세요: 서버는 자기를 띄운 Bun으로 helper를
   돌리고, 서비스는 그 Bun을 기록해요. piayn에는 네이티브 모듈이 없어요: SQLite는 Bun의 `node:sqlite`를 써요.
 - `/bin/bash`, `ps`(Linux는 procps 패키지), **git**(worktree, 브랜치, **변경 사항** 화면). macOS에서는 Xcode Command Line
   Tools를 설치하세요(`xcode-select --install`): push는 root가 가진 Apple의 git(Command Line Tools나 Xcode의 것)만 쓰고
@@ -100,11 +100,13 @@ piayn(Pi All You Need)은 **Bun**과
 ## 빠르게 시작하기
 
 ```bash
-git clone https://github.com/kht6163/pi-all-you-need.git
-cd pi-all-you-need
-bun install --frozen-lockfile
-bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
+bun install -g piayn          # or from GitHub: bun install -g github:kht6163/pi-all-you-need
+piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
 ```
+
+`bun install -g`는 piayn을 Bun 전역 패키지로 설치하고 `piayn` 명령을 `~/.bun/bin`에 둬요(그 폴더가 `PATH`에 없으면 bun이
+알려 주는 줄을 더하세요). npm 패키지와 GitHub 주소는 같은 piayn이에요. GitHub 주소는 저장소의 최신 릴리스 커밋을 받아요
+(특정 릴리스는 `#v<버전>`). piayn 코드를 고치려면 대신 clone하세요([개발](#개발)).
 
 1. **열기.** `http://127.0.0.1:8788/`을 열어요. 기본값으로는 로그인이 없어요(`--auth off`). loopback과 Tailscale 주소만
    접속할 수 있어요. 다른 기기가 이 포트에 닿게 하기 전에 [보안](#보안)을 꼭 읽어 주세요.
@@ -115,8 +117,13 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
    도구는 그 폴더에서 시작하지만, 컴퓨터의 다른 곳에도 닿을 수 있어요([보안](#보안) 참고).
 4. **대화.** 입력창의 모델 칩으로 모델을 고르고, `/`를 입력하면 명령 목록이 보여요. 실행을 멈추려면 **Esc**를 두 번 눌러요.
 
-`piayn --help`는 모든 명령과 옵션을 보여 주고(`piayn help serve`는 명령 하나만), `piayn --version`은 버전, git 커밋,
-Bun 버전을 출력해요. `bun link`를 한 번 실행하면 `piayn` 명령이 생겨요. 그전까지는 `bun bin/piayn.ts`를 쓰면 돼요.
+`serve`는 감독(supervise) 모드로 돌아요: 작은 감독 프로세스가 서버를 자식으로 띄우고, 크래시 뒤에 다시 띄우고, 설정 >
+일반에 **서버 다시 시작** 버튼을 줘요(업데이트 뒤에 쓰세요). Ctrl+C는 둘 다 멈춰요. 이 버튼은 시작할 때의
+환경을 그대로 써요: `.env`나 `serve` 옵션을 바꿨다면 Ctrl+C로 멈추고 다시 실행하세요. 서버를 프로세스 하나로 돌리려면
+`--no-supervise`를 붙이세요.
+
+`piayn --help`는 모든 명령과 옵션을 보여 주고(`piayn help serve`는 명령 하나만), `piayn --version`은 버전, 설치 방식
+(`npm`, `github <커밋>`, 또는 체크아웃의 git 커밋), Bun 버전을 출력해요.
 
 계속 돌게 하려면(로그인할 때 시작, linger를 켜면 부팅할 때도. 크래시 뒤 재시작, piayn이 띄운 프로세스는 piayn과 함께
 종료) Linux에서는 systemd 사용자 서비스로, macOS에서는 launchd 에이전트로 설치하세요. 명령 하나가 unit(macOS는
@@ -128,12 +135,22 @@ piayn service install --host <your Tailscale IP> --port 8788   # stop a server y
 piayn service status                                           # also: start, stop, restart, logs -f, uninstall
 ```
 
-`git pull && bun install --frozen-lockfile` 뒤에는 설정 > 일반 > 서버 다시 시작(또는 `piayn service restart`)으로 전부
-다시 시작해요. 자세한 내용과 되돌리는 법은 가이드의
+자세한 내용과 되돌리는 법은 가이드의
 [Running as a systemd user service(영어)](GUIDE.md#running-as-a-systemd-user-service)와
 [Running as a launchd agent (macOS)(영어)](GUIDE.md#running-as-a-launchd-agent-macos)에 있어요. 서비스로 돌든 아니든 서버가
 띄운 것(명령, 백그라운드 작업, MCP 서버, SSH 연결)은 서버가 죽거나 kill되어도 서버와 함께 끝나고, 남은 것은 다음 시작이
 정리해요.
+
+**업데이트.** 새 릴리스가 나오면 설정 > 일반 > 정보에 그 버전과 노트가 보여요. `bun install -g`로 설치했다면 같은 방법으로
+새 릴리스를 설치하고 다시 시작하세요(설정 > 일반 > 서버 다시 시작, 또는 `piayn service restart`; 서비스 unit은 그대로):
+
+```bash
+bun install -g piayn@latest     # or: bun install -g github:kht6163/pi-all-you-need#v<version>
+```
+
+`bun update -g` 대신 이 명령을 쓰세요. git 체크아웃에서는 **업데이트** 버튼이 릴리스로 fast-forward하고 다시 시작해 줘요
+([Updating(영어)](GUIDE.md#updating)). **지우기:** `piayn service uninstall`(서비스를 설치했다면) 뒤 `bun remove -g piayn`.
+`~/.piayn`의 piayn 상태는 직접 지울 때까지 남아요.
 
 ## 설정
 
@@ -182,8 +199,8 @@ piayn은 내 컴퓨터에서 파일을 읽고 바꾸고 명령을 실행할 수 
 로그인을 요구하려면:
 
 ```bash
-bun bin/piayn.ts token                                          # prints a new login token once
-bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the token in the UI
+piayn token                                          # prints a new login token once
+piayn serve --auth token --host <your Tailscale IP>  # paste the token in the UI
 ```
 
 요청 검사, 마스킹, 에이전트가 닿는 범위, 업로드까지 포함한 전체 보안 모델은
@@ -205,7 +222,19 @@ bun bin/piayn.ts serve --auth token --host <your Tailscale IP>  # paste the toke
 ## 개발
 
 UI는 `web/`에 있는 React와 TypeScript이고, 서버가 시작할 때 Bun으로 묶어요: 따로 빌드하는 단계도, CDN도 없어요.
-서버는 Bun이 바로 실행하는 TypeScript예요(`bin/piayn.ts`, `src/`).
+서버는 Bun이 바로 실행하는 TypeScript예요(`bin/piayn.ts`, `src/`). 고치려면 git clone에서 돌리세요:
+
+```bash
+git clone https://github.com/kht6163/pi-all-you-need.git
+cd pi-all-you-need
+bun install --frozen-lockfile
+bun link                                   # the `piayn` command runs this checkout
+piayn serve --host 127.0.0.1 --port 8788   # without bun link: bun bin/piayn.ts serve …
+```
+
+`bun link`와 `bun install -g piayn`은 같은 자리(전역 패키지 `piayn`)를 써요: 마지막에 실행한 것이 `piayn` 명령이 돼요.
+`git pull && bun install --frozen-lockfile` 뒤에는 설정 > 일반 > 서버 다시 시작(또는 `piayn service restart`)으로 전부 다시
+시작해요. 깨끗한 `main`이면 **업데이트** 버튼이 fast-forward를 대신 해 줘요.
 
 ```bash
 bun run test                        # the whole suite in parallel (PIAYN_TEST_JOBS workers, default 8); no provider calls

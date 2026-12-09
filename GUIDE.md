@@ -124,20 +124,62 @@ Pinned: `@earendil-works/pi-durable@1.3.0`, `@earendil-works/pi-ai@1.3.0`, `@ear
 ### Install and run
 
 ```bash
-bun install --frozen-lockfile
-bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
-bun bin/piayn.ts --help                                  # every command and option (piayn help serve: one command's)
-bun bin/piayn.ts --version                               # e.g. "piayn 0.2.0 (e15bfb4, bun 1.4.3)"
+bun install -g piayn                          # or: bun install -g github:kht6163/pi-all-you-need
+piayn serve --host 127.0.0.1 --port 8788      # or --host <your Tailscale IP> (tailscale ip -4)
+piayn --help                                  # every command and option (piayn help serve: one command's)
+piayn --version                               # e.g. "piayn 2026.12.10 (npm, bun 1.4.3)"
 ```
 
 `serve` runs supervised (since Stage 10.9l): a small supervisor process starts the server as its child, so Settings >
 General has **서버 다시 시작** and a crashed server comes back (see
 [Running under a supervisor](#running-under-a-supervisor)); `--no-supervise` runs the server in the one process.
 
+There are three ways to install piayn (since Stage 10.9s, D550). All three need Bun 1.4.3 or newer: bun does not
+enforce `package.json`'s `engines`, so `serve` checks it at start (below 1.4 it stops with exit 1; below 1.4.3 it
+warns).
+
+| | Command | Where it is | `piayn --version` | To update |
+|---|---|---|---|---|
+| npm package | `bun install -g piayn` | `$BUN_INSTALL/install/global/node_modules/piayn` (`$BUN_INSTALL` is `~/.bun` by default), the command `$BUN_INSTALL/bin/piayn` | `(npm, bun …)` | `bun install -g piayn@latest`, then restart |
+| From GitHub | `bun install -g github:kht6163/pi-all-you-need` (`#v<version>` for one release) | the same place; the whole repository (bun applies `package.json`'s `files` to a registry package, not to a git one) | `(github <commit>, bun …)` | `bun install -g github:kht6163/pi-all-you-need#v<version>`, then restart |
+| git clone (development) | `git clone https://github.com/kht6163/pi-all-you-need.git`, `bun install --frozen-lockfile`, `bun link` | the checkout; `bun link` links it from the same global place | `(<commit>, bun …)` | Settings > General > About > **업데이트** ([Updating](#updating)), or `git pull && bun install --frozen-lockfile` and a restart |
+
+Restart after an update with Settings > General > **서버 다시 시작** or `piayn service restart`. A service needs no new
+unit: the package's path stays the same across versions.
+
+- **How piayn tells which** (`src/install-kind.ts`, no git run): a folder with `.git` is a **checkout**; a folder
+  `<G>/node_modules/piayn` whose `<G>/package.json` names `piayn` among its dependencies is a **package** (its spec
+  there says npm, GitHub, or a file / other source; `<G>` ending in `/install/global` is bun's own global folder); anything
+  else is an unpacked archive (a **tree**). `GET /api/version`'s `install` is `checkout`, `npm`, `github`, `package` (a
+  file or another source) or `tree`. Only a checkout shows a git commit (a package inside another repository, such as
+  a home folder kept in git, does not show that repository's).
+- **Dependencies**: piayn's direct dependencies are exact versions. What they need in turn bun picks when it installs,
+  within their ranges: a global install ignores a package's `bun.lock`, `overrides` and `npm-shrinkwrap.json`, so it is
+  not exactly the release's `bun.lock`. A package's `serve` checks that the direct dependencies are there at their
+  versions and installs nothing itself (only a checkout runs `bun install --frozen-lockfile`, when `bun.lock` changed);
+  when one is missing or another version, it stops (exit 1) and names the command that installs piayn again. piayn has
+  no install scripts.
+- **Holding back newer packages (optional)**: to keep out every package version published after the piayn release you
+  install, give bun that release's age in seconds:
+  `bun install -g piayn@<version> --minimum-release-age=<seconds since that version was published, less a minute>`.
+  Bun 1.4.3 takes a number of seconds only (`3d` is ignored without a word) and holds back piayn itself too when it
+  is younger than that, so the number has to be smaller than piayn's own age (the release's date is on its GitHub page).
+  The versions bun had already put in its global `bun.lock` stay as they are.
+- **Not `bun update -g`**: `bun install -g piayn` records a range (`^2026.12.9-3`), and a second release on one day is
+  `-2`, `-3` …, which semver counts as a prerelease of that day, below `2026.12.9`; `bun update -g` can pick another
+  version than the newest release. `bun install -g piayn@latest` follows npm's `latest` tag, which every release sets.
+- **`bun link` and a package use one place**: `bun link` in a checkout and `bun install -g piayn` (or `github:`) both
+  put `piayn` at `<global>/node_modules/piayn`, and the last one replaces the other without asking. To go back to the
+  checkout, run `bun link` in it again; to the package, `bun install -g piayn`.
+- **Do not run two installs at once**: bun's global folder is shared by every global package; run one
+  `bun install -g` at a time.
+- **Uninstall**: `piayn service uninstall` (if you installed the service), then `bun remove -g piayn` (or, for a
+  checkout, `bun unlink` in it). `$PIAYN_HOME` (`~/.piayn`) stays until you delete it.
+
 ### Linux and macOS
 
 The server runs on **Linux** and, since Stage 10.5, on **macOS** (Apple silicon and Intel), with the same features on
-both: every extension switch can be turned on on either. Besides one Bun (1.4 or newer: the server, its helpers and its
+both: every extension switch can be turned on on either. Besides one Bun (1.4.3 or newer: the server, its helpers and its
 language servers all run on the Bun that started it, so a service records one, such as `/usr/local/bin/bun`) it needs
 only `/bin/bash`, `/bin/sh`, `/usr/bin/env`, `ps` (`/bin/ps` or `/usr/bin/ps`; on Linux the procps package) and git.
 Nothing Linux-only is left (no `setpriv`, `setsid`, `/proc` or native calls): what the server knows of its processes it
@@ -167,7 +209,8 @@ On macOS:
 ### Help, version, exit codes and signals
 
 `piayn --help` / `piayn help [command]` / `piayn <command> --help` and `piayn --version` / `piayn version` / `-V`
-(package.json's version, the git commit of this checkout when there is one, Bun's version; also in Settings > General >
+(package.json's version, the git commit of this checkout when there is one or how piayn was installed — `npm`,
+`github <commit>` — and Bun's version; also in Settings > General >
 **정보** and `GET /api/version`) never create a home directory. A port that is already taken stops `serve` with
 "port N on HOST is already in use" and **exit 4**, before anything else starts (exit codes: 1 error, 2 bad option or
 `--port` outside 0–65535, 3 the home is in use by another piayn, 4 the port is in use; the supervisor ends with the
@@ -280,7 +323,7 @@ off). See **Security model > Code mode**.
 
 ### Running under a supervisor
 
-Any Bun 1.4 binary runs the server: its file helpers (`src/fs-helper.ts`) and language servers run with the same one
+Any Bun 1.4.3 binary or newer runs the server: its file helpers (`src/fs-helper.ts`) and language servers run with the same one
 (`process.execPath`). (Until Stage 6.4 the sandbox showed only `/usr`, so the server's Bun had to live there, such as
 `/usr/local/bin/bun`.) The Bun processes the server starts for itself (the file helpers, the lifeline, ssh's askpass,
 Archify, the Antigravity worker) read no `.env` of the folder they start in (`--no-env-file`; since Stage 7.3f and 7.4g).
@@ -326,6 +369,8 @@ piayn service logs -f                                          # its log (logs/s
 (`package.json` → `bin.piayn`); without it, write `bun bin/piayn.ts` where these say `piayn`. That file starts with
 `#!/usr/bin/env bun`, so `piayn` runs on the first `bun` on your `PATH`, and the unit records that Bun's absolute path:
 to have the service run on `/usr/local/bin/bun`, install with `/usr/local/bin/bun bin/piayn.ts service install …`.
+Installed as a package (`bun install -g piayn`, see [Install and run](#install-and-run)), the `piayn` command is there
+already: skip `bun link` (with another Bun: `/usr/local/bin/bun "$(command -v piayn)" service install …`).
 
 `service install [--force] [serve options]` goes to the end, saying each step:
 
@@ -334,8 +379,10 @@ to have the service run on `/usr/local/bin/bun`, install with `/usr/local/bin/bu
    another piayn holds the home the service would use (a server you run in tmux, say: the service would exit 3), it
    stops before it writes anything: stop that one first (Ctrl+C, until the supervisor and the server have exited).
 2. It writes `piayn.service` (644) in `$XDG_CONFIG_HOME/systemd/user` (default `~/.config/systemd/user`):
-   `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this checkout,
-   `KillMode=mixed`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the home in use:
+   `ExecStart=<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>` in this checkout (a package:
+   its folder `…/node_modules/piayn`, and the unit's `WorkingDirectory` is the serve's home, `$PIAYN_HOME`, because
+   every reinstall replaces the package's folder; so that service's Bun reads `$PIAYN_HOME/.env`, a checkout's reads
+   the checkout's `.env`), `KillMode=mixed`, `Restart=on-failure` with `RestartSec=5` (not after exit 2, a bad option, or 3, the home in use:
    starting again changes neither), `After=network-online.target`, `StartLimitIntervalSec=0` (a few restarts from the
    app in a row would otherwise reach systemd's 5 starts in 10 s and leave it failed; a unit written before Stage 6.7h
    lacks it: run `service install` again). The unit gets this shell's `PATH` and the `PIAYN_*`
@@ -388,7 +435,8 @@ On macOS the same `piayn service …` commands (since Stage 10.5i, D516; `src/se
 **LaunchAgent** of your account: `piayn service install --host <address> --port 8788` (after `bun link`, as on Linux)
 writes `~/Library/LaunchAgents/local.piayn.plist` (644; label `local.piayn`) to run
 `<this Bun> <this checkout>/bin/piayn.ts serve --supervise <serve options>`, loads it in your login's domain
-(`gui/<uid>`), and waits until the address answers with the home's lock held. `status`, `logs [-f] [-n N]`, `start`,
+(`gui/<uid>`), and waits until the address answers with the home's lock held. Installed as a package, it runs in the
+serve's home (`WorkingDirectory` `$PIAYN_HOME`, as on Linux), and an update of the package needs no new plist. `status`, `logs [-f] [-n N]`, `start`,
 `stop`, `restart` and `uninstall` work as on Linux; `/bin/launchctl` is the only program they run.
 
 - **When it runs**: from your login on the Mac's screen on (`RunAtLoad`, `LimitLoadToSessionType Aqua`), not at boot
