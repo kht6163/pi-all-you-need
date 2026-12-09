@@ -179,4 +179,29 @@ describe("the home (Stage 10.0b, D469)", () => {
     await click(row().querySelector(".hm-retry-now")!);
     expect(posts).toEqual([["/api/sessions/3/limit", {}]]);
   });
+
+  test("(Stage 10.8i, D536, P-a) a running row's newest step under its line (its newest ended one; a linked row's child's, by name); GET /api/running only while a running row shows", async () => {
+    const asked: string[] = [];
+    const running = { now: NOW, schedules: [], sessions: [
+      { id: "4", title: "Login form", busy: true, steps: [{ tool: "read", arg: "src/a.ts", s: "ok", lines: 9 }, { tool: "bash", arg: "bun test src/login", s: "fail", exit: 1, pass: 12, failed: 2 }, { tool: "bash", arg: "bun run lint", s: "run" }] },
+      { id: "9", title: "Lead", linked: true, agentSteps: [{ name: "w1", step: { tool: "edit", arg: "a.md", s: "ok", add: 3, del: 1 } }] },
+    ] };
+    setApi(async (path) => { asked.push(path); if (path === "/api/running") return running; throw new Error("HTTP 404"); });
+    // no running row: nothing asked
+    await list([ROWS[4], ROWS[5]]);
+    await act(async () => { await new Promise((f) => setTimeout(f, 20)); });
+    expect(asked.filter((p) => p === "/api/running")).toEqual([]);
+    await list([...ROWS.slice(3, 6), { id: "9", title: "Lead", projectId: "pa", updatedAt: NOW - 5_000, linkedBusy: true }]);
+    const step = (id: string) => document.querySelector<HTMLElement>(`#hm-running [data-id="${id}"] .hm-step`);
+    await W.waitFor(() => expect(step("4")).not.toBeNull());
+    const parts = (n: HTMLElement) => [...n.children].map((c) => c.textContent);
+    expect([parts(step("4")!), step("4")!.querySelectorAll(".st-fail").length, step("4")!.getAttribute("aria-label"), document.querySelector('#hm-running [data-id="4"] .hm-s2')!.textContent])
+      .toEqual([[tt("trace.bash"), "bun test src/login", tt("board.r.fail", { count: 2 })], 1, `${tt("trace.bash")} bun test src/login, ${[tt("board.r.fail", { count: 2 }), tt("board.r.pass", { count: 12 }), tt("board.r.exit", { code: 1 })].join(" · ")}`, "Running the linter"]);
+    await W.waitFor(() => expect(step("9")).not.toBeNull());
+    expect([parts(step("9")!), step("9")!.querySelector(".a")!.textContent, step("9")!.querySelectorAll(".st-fail").length]).toEqual([["w1", tt("trace.edit"), "a.md", "+3 −1"], "+3", 0]);
+    expect(asked.filter((p) => p === "/api/running").length).toBe(1);
+    // no running row again: the next ask's timer stopped (none within the 5 s it would wait)
+    await list([ROWS[4], ROWS[5]]);
+    expect(document.querySelector("#hm-running")).toBeNull();
+  });
 });

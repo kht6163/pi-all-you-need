@@ -7,7 +7,10 @@
 //                cause; "View log" opens it); a run waiting for a provider's limit, "Retry now" (POST /limit); the
 //                other questions, failed subagents and stalls as rows.
 //   Running n    at work (lib/priority's working group but the limits): what it does now (the plan's step, the list
-//                row's progress.now), since when (startedAt, each second).
+//                row's progress.now), since when (startedAt, each second). (Stage 10.8i, D536, P-a) Under that line
+//                its newest step (its newest ended one, else the one at work; a linked row's working child's, by
+//                name): verb, target, result (web/features/running/steps.ts), from GET /api/running asked only while
+//                a running row shows and the tab is seen (web/features/running/poll.ts: 5 s / 15 s, as the board).
 //   Finished     ended since this browser looked (the unread dot), its changed lines (the row's diff).
 //   Recent       the rest, the newest few.
 // (Stage 10.1c, mock d2) Needs you always comes first: nothing waiting (no session yet either), one quiet line; one open: nothing. Every row: its project's dot (named: aria-label, title), the title
@@ -25,6 +28,8 @@ import { projectColor, projectLabel, sessionProject, sessionTitle } from "../../
 import { priorityGroups, priorityNeed, priorityStalledText } from "../../lib/priority.ts";
 import { useNow } from "../../core/tick.ts";
 import { clockText } from "../topbar/Topbar.tsx";
+import { useRunning, run as runPoll } from "../running/poll.ts";
+import { stepResult, stepVerb, type Step, type Steps } from "../running/steps.ts";
 
 export { Tools } from "./Tools.tsx"; // (the composer row's part, ./index.ts: the same chunk)
 
@@ -67,14 +72,38 @@ function Dot({ p }: { p: Proj }): ReactNode {
   return <span className="hm-dot" data-color={projectColor(p)} role="img" aria-label={name} title={name} />;
 }
 
-function Row({ s, p, s2, end, unread }: { s: any; p: Proj; s2: ReactNode; end?: ReactNode; unread?: boolean }): ReactNode {
+function Row({ s, p, s2, end, unread, s3 }: { s: any; p: Proj; s2: ReactNode; end?: ReactNode; unread?: boolean; s3?: ReactNode }): ReactNode {
   const t = useT();
   return <div className="hm-row" data-id={s.id}>
     <Dot p={p} />
     <a className="hm-t" href={`#${s.id}`} onClick={(e) => { e.preventDefault(); open(s); }}>{sessionTitle(s.title)}{unread ? <i className="unread" role="img" aria-label={t("sessions.unread")} /> : null}</a>
     <span className="hm-s2">{s2}</span>
     <span className="hm-end">{end}</span>
+    {s3}
   </div>;
+}
+
+/** (Stage 10.8i, D536, P-a) A running row's newest step: its newest ended one, else the one at work; a linked row's first working child's. */
+export function newestStep(st: Steps | undefined): { step: Step; name?: string } | undefined {
+  if (!st) return undefined;
+  const done = [...st.steps].reverse().find((x) => x.s !== "run") ?? st.steps.at(-1);
+  if (done) return { step: done };
+  const a = st.agentSteps[0];
+  return a ? { step: a.step, name: a.name } : undefined;
+}
+/** Its line: (the child's name,) the verb, the target (mono), the result (a failure .st-fail; an edit's +/−). */
+function StepLine({ st }: { st: Steps | undefined }): ReactNode {
+  const n = newestStep(st);
+  if (!n) return null;
+  const { step, name } = n, verb = stepVerb(step), r = stepResult(step);
+  return <span className="hm-step" data-s={step.s} aria-label={[name, verb, step.arg].filter(Boolean).join(" ") + (r.title || r.text ? `, ${r.title || r.text}` : "")}>
+    {name ? <span className="hm-sa" aria-hidden="true">{name}</span> : null}
+    <span className="hm-sv" aria-hidden="true">{verb}</span>
+    <code className="hm-so" aria-hidden="true">{step.arg}</code>
+    {r.tone === "diff"
+      ? <span className="hm-sr hm-diff" aria-hidden="true"><span className="a">+{step.add ?? 0}</span> <span className="d">−{step.del ?? 0}</span></span>
+      : r.text ? <span className={r.tone === "fail" ? "hm-sr st-fail" : "hm-sr"} aria-hidden="true" title={r.title || undefined}>{r.text}</span> : null}
+  </span>;
 }
 
 /** A card's head: the dot, the session's title, its project and time. */
@@ -153,6 +182,8 @@ export function Home(): ReactNode {
   const l = useStore(stores().list, (s) => s);
   const sid = useStore(stores().session, (s) => s.sid);
   const rows = (l.sessions as any[]).filter((s) => s && !s.archived);
+  // (Stage 10.8i, P-a) GET /api/running only while a running row shows (the home drawn, one at work, not on a limit)
+  useRunning(!sid && rows.some((s) => (s.busy && !s.limited) || s.linkedBusy));
   if (sid) return null;
   const proj = (s: any): Proj => (l.projects as any[]).find((p) => p.id === sessionProject(s));
   const by: Record<string, any[]> = { needs: [], ready: [], working: [], quiet: [] };
@@ -172,7 +203,7 @@ export function Home(): ReactNode {
   const place = (s: any) => { const p = proj(s); return [p ? projectLabel(p) : "", s.worktree && s.worktree.branch ? s.worktree.branch : ""].filter(Boolean).join(" · "); };
   return <div className="hm-root" id="home" aria-label={t("home.label")}>
     <Section id="hm-needs" head={t("home.needs")} n={needs.length || undefined}>{needs.length ? needs : <p className="hm-quiet">{t("home.quiet")}</p>}</Section>
-    {running.length ? <Section id="hm-running" head={t("home.running")} n={running.length}>{running.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={work(s)} end={Number.isFinite(s.startedAt) ? <Clock at={s.startedAt} /> : relTime(s.updatedAt)} />)}</Section> : null}
+    {running.length ? <Section id="hm-running" head={t("home.running")} n={running.length}>{running.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={work(s)} end={Number.isFinite(s.startedAt) ? <Clock at={s.startedAt} /> : relTime(s.updatedAt)} s3={<StepLine st={runPoll.steps.get(s.id)} />} />)}</Section> : null}
     {by.ready!.length ? <Section id="hm-finished" head={t("home.finished")}>{by.ready!.map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={<>{Array.isArray(s.diff) && s.diff[0] + s.diff[1] > 0 ? <Diff d={s.diff} /> : null}{relTime(s.endedAt || s.updatedAt)}</>} unread />)}</Section> : null}
     {by.quiet!.length ? <Section id="hm-recent" head={t("home.recent")}>{by.quiet!.slice(0, RECENT_MAX).map((s) => <Row key={s.id} s={s} p={proj(s)} s2={place(s)} end={relTime(s.updatedAt)} />)}</Section> : null}
   </div>;

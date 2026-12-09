@@ -7,8 +7,14 @@
 // once no list refresh is on their way (listsLanded): one landing later opens the newest session again (the question's
 // send started one; on the loaded runner the home never showed, 37.5 s). (Stage 10.6at) The app keeps the home from such a
 // refresh since (web/core/page/sessions.ts leftFor): the third step pins it without listsLanded.
+// (Stage 10.8i, D536, P-a) The fourth step: a held run's Running row says its newest ended step under its line (Ran
+// …, 2 failed in red), from GET /api/running asked while the home shows a running row; the gate opens, it leaves Running.
 import { expect } from "bun:test";
-import { E2E_SLOW, freshSession, listRequests, listsLanded, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { gate } from "../helpers/gate.ts";
+import { E2E_SLOW, freshSession, listRequests, listsLanded, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 import { holdRequests, type Hold } from "../helpers/browser.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "Home: how far should it go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
@@ -120,6 +126,36 @@ export default [
         expect(await page.eval<boolean>(home)).toBe(true);
       } finally {
         if (hold) await hold.release().catch(() => {});
+        if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
+      }
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "home (Stage 10.8i, D536, P-a): a running row's newest ended step under its line, a failure in red; off Running once it ends",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      const tmp = mkdtempSync(join(tmpdir(), "piayn-e2e-hsteps-"));
+      const g = gate(tmp, "home-steps");
+      const sid = await freshSession(ctx);
+      try {
+        const calls = [["bash", { command: "printf ' 12 pass\\n 2 fail\\n'; exit 1" }], ["bash", { command: g.cmd }]];
+        expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);
+        await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
+        const STEP = `document.querySelector('#hm-running .hm-row[data-id="${sid}"] .hm-step')`;
+        await page.until(`document.documentElement.dataset.view === "empty" && ${STEP} && ${STEP}.dataset.s === "fail"`, "the running row's newest ended step", 20_000);
+        const look = await page.eval<any>(`(() => {
+          const s = ${STEP}, r = s.querySelector(".hm-sr"), row = s.closest(".hm-row").getBoundingClientRect(), b = s.getBoundingClientRect();
+          const probe = document.createElement("i"); probe.style.color = "var(--danger)"; document.body.append(probe); const danger = getComputedStyle(probe).color; probe.remove();
+          return { verb: s.querySelector(".hm-sv").textContent, target: s.querySelector(".hm-so").textContent, result: r.textContent, red: getComputedStyle(r).color === danger, inside: b.right <= row.right + 0.5 && b.top >= row.top };
+        })()`);
+        expect(look).toEqual({ verb: await tr(page, "trace.bash"), target: "printf ' 12 pass\\n 2 fail\\n'; exit 1", result: await tr(page, "board.r.fail", { count: 2 }), red: true, inside: true });
+        g.open();
+        await page.until(`!document.querySelector('#hm-running .hm-row[data-id="${sid}"]')`, "the run ended: off Running", 20_000);
+      } finally {
+        g.open();
+        rmSync(tmp, { recursive: true, force: true });
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
       expect(page.errors).toEqual([]);

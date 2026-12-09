@@ -23,9 +23,9 @@ import { stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { fmtClock, projectColor, projectLabel, rowStatus, sessionProject, sessionTitle, relTime } from "../../lib/core-sessions.ts";
 import { priorityNeed, priorityStalledText } from "../../lib/priority.ts";
-import { runningView } from "../../lib/running.ts";
 import { subagentNowText } from "../../lib/subagents.ts";
-import { metaLine, stepResult, stepVerb, stepsView, type Step, type Steps } from "./steps.ts";
+import { metaLine, stepResult, stepVerb, type Step, type Steps } from "./steps.ts";
+import { run, useRunning } from "./poll.ts";
 import { openChanges } from "../changes/store.ts";
 import { bvStore, openRunning, showBoardView } from "./store.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
@@ -55,28 +55,7 @@ function askChanges(id: string, at: number): void {
 }
 const changesOf = (s: any): Ch | null => asked.get(`${s.id}:${s.endedAt}`) ?? null;
 
-// ---- GET /api/running while the board shows (the Running column's mini logs, the filter's schedules)
-const run: { view: any; steps: Map<string, Steps>; subs: Set<() => void> } = { view: null, steps: new Map(), subs: new Set() };
-function useRunning(): any {
-  const [, draw] = useState(0);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | 0 = 0, live = true;
-    const f = () => draw((n) => n + 1);
-    run.subs.add(f);
-    const ask = async () => {
-      timer = 0;
-      if (!document.hidden) {
-        try { const raw = await api("/api/running"); run.view = runningView(raw); run.steps = stepsView(raw); } catch {}
-        if (!live) return;
-        for (const g of run.subs) g();
-      }
-      if (live) timer = setTimeout(ask, run.view && run.view.sessions.some((s: any) => s.busy || s.linked) ? 5000 : 15000);
-    };
-    void ask();
-    return () => { live = false; run.subs.delete(f); clearTimeout(timer || undefined); };
-  }, []);
-  return run.view;
-}
+// ---- GET /api/running while the board shows (the Running column's mini logs, the filter's schedules): poll.ts
 
 /** The rows the board looks at: the active list's, not archived; the filter's project; linked sessions or not. */
 function boardRows(): any[] {
