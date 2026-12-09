@@ -42,14 +42,16 @@
 .cxp-error{ color:var(--danger); }
 
 .cxp-big{ display:flex; align-items:baseline; gap:6px; min-width:0; }
-.cxp-big b{ flex:none; white-space:nowrap; font:600 20px/1 var(--font-mono); letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
-.cxp-of{ font:12px var(--font-mono); color:var(--fg-muted); white-space:nowrap; }
-.cxp-model{ margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:11px var(--font-mono); color:var(--fg-subtle); }
+/* (Stage 10.8e, R104 #9) the body's font: the numbers tabular (they line up), the words and the model's name plain (mono
+   is a tool's name's: .cxp-item .cxp-name) */
+.cxp-big b{ flex:none; white-space:nowrap; font-size:20px; font-weight:600; line-height:1; letter-spacing:-.01em; font-variant-numeric:tabular-nums; }
+.cxp-of{ font-size:12px; font-variant-numeric:tabular-nums; color:var(--fg-muted); white-space:nowrap; }
+.cxp-model{ margin-left:auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--fg-subtle); }
 .cxp-bar{ display:block; width:100%; height:10px; margin-top:var(--s-2); border-radius:var(--r-full); background:var(--active); overflow:hidden; }
 .cxp-mini{ display:block; flex:none; width:44px; height:4px; border-radius:var(--r-full); background:var(--active); overflow:hidden; }
 .cxp-mark-bg{ fill:currentColor; }
 .cxp-mark-at{ fill:var(--danger); }
-.cxp-legend{ display:flex; flex-wrap:wrap; gap:4px var(--s-3); margin-top:6px; font:11px var(--font-mono); color:var(--fg-subtle); }
+.cxp-legend{ display:flex; flex-wrap:wrap; gap:4px var(--s-3); margin-top:6px; font-size:12px; font-variant-numeric:tabular-nums; color:var(--fg-subtle); }
 .cxp-legend > span{ display:inline-flex; align-items:center; gap:5px; }
 .cxp-lg{ width:3px; height:11px; border-radius:1px; }
 .cxp-lg-bg{ background:var(--fg-muted); }
@@ -70,7 +72,6 @@
 .cxp-warn .i{ width:16px; height:16px; flex:none; margin-top:1px; color:var(--danger); }
 
 .cxp-sec h5{ display:flex; gap:var(--s-2); margin:0 0 2px; font-size:var(--fs-sm); font-weight:500; color:var(--fg-subtle); }
-.cxp-sec h5 small{ margin-left:auto; font-weight:400; font-size:11px; }
 .cxp-rows{ display:flex; flex-direction:column; }
 .cxp-row{ display:flex; align-items:center; gap:var(--s-2); width:calc(100% + 2 * var(--s-2)); min-height:30px; margin:0 calc(-1 * var(--s-2)); padding:0 var(--s-2); box-sizing:border-box;
   border-radius:var(--r-sm); font-size:var(--fs-md); color:var(--fg); text-align:left; }
@@ -79,8 +80,8 @@ button.cxp-row:focus-visible{ box-shadow:0 0 0 2px var(--ring); }
 .cxp-sw{ flex:none; width:10px; height:10px; border-radius:3px; }
 .cxp-name{ flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .cxp-name small{ margin-left:6px; font-size:var(--fs-sm); color:var(--fg-subtle); }
-.cxp-tok{ flex:none; min-width:40px; text-align:right; font:12px var(--font-mono); font-variant-numeric:tabular-nums; }
-.cxp-share{ flex:none; width:34px; text-align:right; font:11px var(--font-mono); color:var(--fg-subtle); }
+.cxp-tok{ flex:none; min-width:40px; text-align:right; font-size:12px; font-variant-numeric:tabular-nums; }
+.cxp-share{ flex:none; width:34px; text-align:right; font-size:12px; font-variant-numeric:tabular-nums; color:var(--fg-subtle); }
 .cxp-chev{ flex:none; width:14px; height:14px; color:var(--fg-subtle); transition:transform var(--dur-fast) var(--ease-out); }
 .cxp-row[aria-expanded=true] .cxp-chev{ transform:rotate(90deg); }
 .cxp-flat .cxp-chev{ visibility:hidden; }
@@ -95,7 +96,7 @@ button.cxp-row:focus-visible{ box-shadow:0 0 0 2px var(--ring); }
 .cxp-grid{ display:grid; grid-template-columns:1fr 1fr; gap:4px var(--s-4); font-size:var(--fs-sm); }
 .cxp-grid > div{ display:flex; justify-content:space-between; gap:var(--s-2); min-width:0; }
 .cxp-grid span{ color:var(--fg-muted); }
-.cxp-grid b{ font:500 12px var(--font-mono); font-variant-numeric:tabular-nums; }
+.cxp-grid b{ font-size:12px; font-weight:500; font-variant-numeric:tabular-nums; }
 .cxp-hint{ margin:var(--s-1) 0 0; font-size:11px; color:var(--fg-subtle); }
 /* a tool output shown in the log: outlined for a moment */
 #log [data-cxp-hit]{ outline:2px solid var(--ring); outline-offset:4px; border-radius:var(--r-md); transition:outline-color 600ms var(--ease-out); }

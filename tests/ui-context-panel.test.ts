@@ -28,7 +28,8 @@ const B = {
 describe("ctxView / ctxUsage (lib.d/context-panel.js)", () => {
   test("the total, the window, the thresholds as marks and level, the rows in order with their shares and parts", () => withLocale("en", () => {
     const v = UI.ctxView(B);
-    expect([v.total, v.window, v.pctText, v.level, v.model, v.windowShort, v.warn]).toEqual(["104,300", "200,000", "52%", "", "claude-sonnet-5", "200k", ""]);
+    // (Stage 10.8e) no windowShort: the window is the big line's (the model's line was "model · 200k", the same number twice)
+    expect([v.total, v.window, v.pctText, v.level, v.model, "windowShort" in v, v.warn]).toEqual(["104,300", "200,000", "52%", "", "claude-sonnet-5", false, ""]);
     expect(v.marks.map((m: any) => [m.kind, m.at, m.text])).toEqual([["bg", 0.7, "Summary prep 140k"], ["at", 0.85, "Auto-summary 170k"]]);
     // images (0 tokens) are left out; each row's bar part is its share of the window
     expect(v.rows.map((r: any) => [r.kind, r.tokens, r.share])).toEqual([["system", "6.4k", "6%"], ["tools", "13k", "13%"], ["summary", "4.2k", "4%"], ["messages", "18k", "17%"], ["results", "63k", "60%"]]);
@@ -43,14 +44,14 @@ describe("ctxView / ctxUsage (lib.d/context-panel.js)", () => {
     expect(UI.ctxSectionLabel("")).toBe("Other");
     // the biggest outputs: their share of the biggest; one without its answer entry cannot be shown (entryId null)
     expect(v.largest.map((x: any) => [x.name, x.label, x.tokens, x.frac, x.entryId, x.callId])).toEqual([["read", "src/agent.ts", "18k", 1, 14, "c1"], ["bash", "bun test", "9.1k", 0.5, null, "c2"]]);
-    expect(v.estimate).toBe("As of the last answer · the 2 messages after it and the parts are estimates");
+    expect(v.estimate).toBe("As of the last answer; the 2 messages after it and the parts are estimates");
   }));
 
   test("levels and lines: warn from the background threshold, high (with its warning) from the auto-summary one; estimates", () => withLocale("en", () => {
     expect(UI.ctxView({ ...B, context: 150_000 }).level).toBe("warn");
     const h = UI.ctxView({ ...B, context: 171_000 });
     expect([h.level, h.warn.startsWith("Past the auto-summary point (170k)")]).toEqual(["high", true]);
-    expect(UI.ctxView({ ...B, after: 0 }).estimate).toBe("As of the last answer · the parts are estimates");
+    expect(UI.ctxView({ ...B, after: 0 }).estimate).toBe("As of the last answer; the parts are estimates");
     expect(UI.ctxView({ ...B, measured: false }).estimate).toBe("No answer yet: all estimated");
     // an unknown window: no percentage, no marks; the bar parts are shares of the whole
     const u = UI.ctxView({ ...B, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 });

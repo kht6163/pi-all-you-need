@@ -88,6 +88,8 @@ function Body({ s }: { s: PrState }) {
   if (s.phase === "done" && s.made) return (
     <><p className="pcr-done">{t("prCreate.done", { n: s.made.number })}</p>
       <p><Ext href={s.made.url}>{t("prCreate.open")}</Ext></p>
+      {/* (Stage 10.8e) GitHub made it on a newer tip than the preview's (a push between the server's last look and the write) */}
+      {s.made.headMoved ? <p className="pcr-warn" data-kind="moved" role="status">{t("prCreate.headMoved")}</p> : null}
       {s.watched === "ok" ? <p className="pcr-note" data-watched="ok">{t("prCreate.watching")}</p> : s.watched === "failed" ? <p className="pcr-error">{t("prCreate.watchFailed", { error: errText(s.watchErr) })}</p> : null}
       <div className="pcr-actions"><Close primary /></div></>
   );

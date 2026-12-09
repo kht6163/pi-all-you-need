@@ -292,7 +292,18 @@ describe("web/features/ctx", () => {
     const css = require("node:fs").readFileSync(new URL("../web/features/ctx/ctx.css", import.meta.url), "utf8") as string;
     const kinds = ["system", "tools", "summary", "messages", "results", "images"].map((k) => new RegExp(`\\.cxp-c-${k}\\{ fill:([^;]+); background:([^;]+); \\}`).exec(css));
     expect([css.includes("--proj-"), kinds.every((m) => !!m && m[1] === m[2] && /^color-mix\(in oklch, var\(--fg\) \d+%, transparent\)$/.test(m[1]!)), new Set(kinds.map((m) => m?.[1])).size]).toEqual([false, true, 6]);
-    expect([$("ov-cx").querySelector(".cxp-total")!.textContent, $("ov-cx").querySelector(".cxp-model")!.textContent]).toEqual(["104,300", "m1 · 200k"]);
+    // (Stage 10.8e, R104 #9) the model's name alone (the window is the big line's "/ 200,000"); the numbers tabular in the
+    // body's font, the words and the model's name in it too (mono is a tool's name's and code's); no middle-dot clauses,
+    // no how-to line over the biggest results (their rows show the arrow)
+    expect([$("ov-cx").querySelector(".cxp-total")!.textContent, $("ov-cx").querySelector(".cxp-model")!.textContent, $("ov-cx").querySelector(".cxp-largest h5 small")]).toEqual(["104,300", "m1", null]);
+    const rule = (sel: string) => new RegExp(`(?:^|\\})${sel.replace(/[.*]/g, "\\$&")}\\{([^}]*)\\}`).exec(css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n/g, ""))?.[1] ?? "";
+    expect([".cxp-big b", ".cxp-of", ".cxp-model", ".cxp-legend", ".cxp-tok", ".cxp-share"].map((s) => [s, rule(s).includes("--font-mono")]))
+      .toEqual([".cxp-big b", ".cxp-of", ".cxp-model", ".cxp-legend", ".cxp-tok", ".cxp-share"].map((s) => [s, false]));
+    expect([".cxp-big b", ".cxp-of", ".cxp-legend", ".cxp-tok", ".cxp-share"].filter((s) => !rule(s).includes("font-variant-numeric:tabular-nums"))).toEqual([]);
+    for (const l of ["en", "ko", "ja", "zh-CN"]) {
+      const src = require("node:fs").readFileSync(new URL(`../public/i18n/${l}.js`, import.meta.url), "utf8") as string;
+      expect([l, ["cxp.estMeasured", "cxp.estAfter", "cxp.estAll"].filter((k) => new RegExp(`"${k.replace(".", "\\.")}": "[^"]*·`).test(src)), src.includes('"cxp.largestHint"')]).toEqual([l, [], false]);
+    }
     // (Stage 10.6l) a long model name is cut (an ellipsis), never the number: the total on one line
     expect([/\.cxp-big b\{[^}]*flex:none;[^}]*white-space:nowrap;/.test(css), /\.cxp-model\{[^}]*min-width:0;[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap;/.test(css)]).toEqual([true, true]);
     // no close button, no footer (compact / new context are the overview row's, instructions the settings group's)

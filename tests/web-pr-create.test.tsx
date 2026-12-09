@@ -142,7 +142,7 @@ describe("Stage 9.9f: PR create (React)", () => {
     await waitFor(() => expect(phase()).toBe("done"));
     expect(prPosts().at(-1)).toEqual({ action: "create", token: TOK, expect: HASH });
     const a = document.querySelector("#pcr-body .pcr-link") as HTMLAnchorElement;
-    expect([document.querySelector("#pcr-body .pcr-done")!.textContent, a.href, a.target, a.rel]).toEqual([tt("prCreate.done", { n: 12 }), "https://github.com/acme/api/pull/12", "_blank", "noopener noreferrer"]);
+    expect([document.querySelector("#pcr-body .pcr-done")!.textContent, a.href, a.target, a.rel, document.querySelector('#pcr-body .pcr-warn[data-kind="moved"]')]).toEqual([tt("prCreate.done", { n: 12 }), "https://github.com/acme/api/pull/12", "_blank", "noopener noreferrer", null]);
     await waitFor(() => expect(document.querySelector('#pcr-body [data-watched="ok"]')).not.toBe(null));
     expect(calls.filter((c) => c.path === "/api/sessions/s1/watch").map((c) => [c.method, c.body])).toEqual([["POST", { pr: "https://github.com/acme/api/pull/12" }]]);
     // Esc closes it
@@ -175,10 +175,12 @@ describe("Stage 9.9f: PR create (React)", () => {
     expect(prPosts().at(-1)).toEqual({ action: "preview", title: "Add login", body: "Adds the login form.", draft: true });
     await act(async () => { fireEvent.click(btn("go")!); });
     await waitFor(() => expect(phase()).toBe("done"));
-    // (Stage 10.1c) no "the branch moved" line on a made PR: the server refuses a moved head before it writes (409
-    // pr_head_moved, its own words); the answer's headMoved is only logged
-    expect([prPosts().at(-1), document.querySelector('#pcr-body .pcr-warn[data-kind="moved"]'), calls.some((c) => c.path.endsWith("/watch"))])
-      .toEqual([{ action: "create", token: TOK, expect: HASH }, null, false]);
+    // (Stage 10.8e; 10.1c had none) the server refuses a head moved before it writes (409 pr_head_moved), but GitHub
+    // may still make the PR on a newer tip (a push between that check and the write: src/pr-create.ts headMoved) — the
+    // made PR's line says so, under the link
+    expect([prPosts().at(-1), document.querySelector('#pcr-body .pcr-warn[data-kind="moved"]')?.textContent, calls.some((c) => c.path.endsWith("/watch"))])
+      .toEqual([{ action: "create", token: TOK, expect: HASH }, tt("prCreate.headMoved"), false]);
+    expect(tt("prCreate.headMoved")).not.toBe("prCreate.headMoved");
   });
 
   test("an open PR already there (its link, Watch); a maybe-made one: the compare link, no retry; the switch off: a link to its card", async () => {

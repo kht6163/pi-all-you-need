@@ -251,4 +251,16 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
       expect([typeof port("loadProviders"), port("flowActive"), S.paneWaits("providers"), !!S.paneOf("providers")]).toEqual(["function", P.flowActive, false, true]);
     } finally { S.resetPanes(); }
   });
+
+  test("(Stage 10.8e, R104 #14) one name for a provider in each dictionary: the Settings tab's (what the owner sees first), no other word", () => {
+    const fs = require("node:fs") as typeof import("node:fs");
+    // [locale, the tab's word, the other words that named it]
+    const names: [string, string, string[]][] = [["ko", "프로바이더", ["제공자", "제공사"]], ["ja", "プロバイダー", ["提供元"]], ["zh-CN", "提供商", ["服务商", "提供方"]]];
+    const out = names.map(([l, word, others]) => {
+      const src = fs.readFileSync(new URL(`../public/i18n/${l}.js`, import.meta.url), "utf8");
+      const tab = /"settings\.providers": "([^"]*)"/.exec(src)?.[1];
+      return [l, tab === word, others.filter((o) => src.includes(o))];
+    });
+    expect(out).toEqual(names.map(([l]) => [l, true, []]));
+  });
 });

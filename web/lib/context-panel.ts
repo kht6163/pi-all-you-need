@@ -62,7 +62,7 @@ export function ctxView(b: any) {
   const estimate = !total ? t("cxp.empty") : b.measured ? (num(b.after) ? t("cxp.estAfter", { count: b.after }) : t("cxp.estMeasured")) : t("cxp.estAll");
   return {
     total: group(total), window: win ? group(win) : "", pct, pctText: pct === null ? "" : pct > 0 && pct < 1 ? "<1%" : `${Math.round(pct)}%`,
-    level, marks, rows, largest, estimate, model: String(b.model || ""), windowShort: win ? fmtTokens(win) : "",
+    level, marks, rows, largest, estimate, model: String(b.model || ""),
     warn: level === "high" ? t("cxp.warnHigh", { tokens: fmtTokens(at) }) : "",
   };
 }

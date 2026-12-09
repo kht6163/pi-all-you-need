@@ -2246,7 +2246,8 @@ session's branch into its `github.com` repository's default branch. A branch pia
 older) goes through the push dialog first (above); then the sheet shows the repository, its visibility, the base and
 head, the pushed commit, a title and description to edit (links in them warned about) and draft, and creates it with
 the server's logged-in `gh` only when you press it (bound to that preview: a moved branch or a changed text is
-refused and shown again). An open pull request of the branch is shown with its link instead, and **지켜보기** starts
+refused and shown again; if another push lands between the last check and the write, GitHub opens it on the newer tip and
+the made pull request says so under its link). An open pull request of the branch is shown with its link instead, and **지켜보기** starts
 PR watch on it. A repository you have not made one in before asks once more (`data/pr-create.json`). Like PR
 comments and push it works in both auth modes: with `--auth off` anyone who can reach the server can create a pull
 request under your GitHub account. The sheet is your review of what goes out; it is **not a boundary** against an
