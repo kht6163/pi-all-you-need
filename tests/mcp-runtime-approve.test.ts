@@ -4,12 +4,9 @@
 // SSH host's runtime (the bun or node its helper runs on — the program that gets a server's env and starts it) in the
 // hash of every server of that host. Setting, changing or clearing one makes those servers "changed" (a start refused
 // mcp_needs_approval) and names them in the route's answer and the log; a new approval starts them again. A runtime
-// nobody set (the PATH, PIAYN_MCP_<NAME>, an SSH host's probe) stays D522's: found at every start, no new approval. The
-// upgrade: an approval recorded before 10.7a while a runtime was set already keeps holding (that setting is taken as
-// approved), a change after it does not. (Stage 10.7g, SR8 F1) The upgrade's mark is once: every record an older piayn
-// wrote is marked at the first moment the config can be written (the boot; an SSH host's when the SSH side comes; a
-// put-back of a waiting outside change: an SSH host's with no runtime), with the rule it was under (approval.legacy) —
-// one changed then never takes a path set later, a restart included (SR8's case, here and on a host). The routes, the manager and the SSH side's fake run in this process (as
+// nobody set (the PATH, PIAYN_MCP_<NAME>, an SSH host's probe) stays D522's: found at every start, no new approval.
+// (Stage 10.9d, D538) An approval recorded before 10.7a (no `runtimes`) or one 10.7a-10.9c's upgrade marked (`legacy`)
+// is changed until one approval; nothing marks or rewrites it. The routes, the manager and the SSH side's fake run in this process (as
 // tests/mcp-scopes.test.ts); the transports are in-memory fakes: no npm, uv, docker or ssh, nothing on the network. Run:
 //   bun test tests/mcp-runtime-approve.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -17,7 +14,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
-import { runtimesNow, sha256hex } from "../src/mcp/config.ts";
+import { approvalSpec, canonicalJson, runtimesNow, sha256hex } from "../src/mcp/config.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { fakeMcpServer } from "./fixtures/fake-mcp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -230,31 +227,6 @@ describe("an SSH host's runtime is approved", () => {
   });
 });
 
-describe("the upgrade: an approval recorded before 10.7a", () => {
-  test("with a runtime set already: still approved after the upgrade (the setting taken as approved); a change after it needs a new approval; one with nothing set gets its mark too", async () => {
-    // a first piayn run writes the servers; then its mcp.json is rewritten as a piayn before 10.7a left it: the approval
-    // records without what they covered, the runtime set already
-    const first = rig("upgrade-1");
-    const nx = await first.create(npm("nx")), dk = await first.create(docker("dk"));
-    for (const id of [nx, dk]) await first.approve(id);
-    const doc = JSON.parse(readFileSync(join(first.data, "mcp.json"), "utf8"));
-    for (const s of doc.servers) s.approval = { hash: s.approval.hash, at: s.approval.at };
-    doc.runtimes = { node: exe("rt-up", "node") };
-    const r = rig("upgrade-2", { before: (data) => asWritten(first.data, data, `${JSON.stringify(doc, null, 2)}\n`) });
-    expect(r.store.configChanged).toBeFalsy();
-    expect([await r.view(nx), await r.view(dk)]).toEqual([["approved", "ok"], ["approved", "needs_install"]]);
-    expect(await r.test(nx)).toBe("ok");
-    // the setting changes after the upgrade: changed
-    expect((await r.runtimes({ node: exe("rt-up2", "node") })).j.changed).toEqual([nx]);
-    // dk (nothing set for docker before the upgrade) is marked too: a docker path set now needs its approval
-    expect((await r.runtimes({ docker: exe("rt-up2", "docker") })).j.changed).toEqual([dk]);
-    // and a restart does not take the new values as approved
-    const disk = readFileSync(join(r.data, "mcp.json"), "utf8");
-    const again = rig("upgrade-3", { before: (data) => asWritten(r.data, data, disk) });
-    expect([(await again.view(nx))[0], (await again.view(dk))[0]]).toEqual(["changed", "changed"]);
-  });
-});
-
 /** `r`'s mcp.json as a piayn before 10.7a left it: the approval records without what they covered (`edit`: then this). */
 function before10_7a(r: { data: string }, edit?: (doc: any) => void): string {
   const doc = JSON.parse(readFileSync(join(r.data, "mcp.json"), "utf8"));
@@ -264,121 +236,98 @@ function before10_7a(r: { data: string }, edit?: (doc: any) => void): string {
 }
 /** A restart: `r`'s files as it left them, in a new rig. */
 const restart = (r: { data: string }, name: string, o: { hosts?: Host[] } = {}) => rig(name, { ...o, before: (data) => asWritten(r.data, data, readFileSync(join(r.data, "mcp.json"), "utf8")) });
-/** The upgrade's first boot with a change from outside waiting (mcp.json differs from what piayn wrote); `text` is what it wrote. */
+/** The first boot with a change from outside waiting (mcp.json differs from what piayn wrote); `text` is what it wrote. */
 const outsideChange = (from: string, text: string) => (data: string) => { asWritten(from, data, text); writeFileSync(join(data, "mcp.json"), `${text}\n`, { mode: 0o600 }); };
 /** The waiting change put back exactly (nobody acked it): the store sees it as the watch would. */
 const putBack = (r: { data: string; store: { check(): boolean } }, text: string) => { writeFileSync(join(r.data, "mcp.json"), text, { mode: 0o600 }); r.store.check(); };
 const approvalOf = (r: { data: string }, id: string) => JSON.parse(readFileSync(join(r.data, "mcp.json"), "utf8")).servers.find((s: any) => s.id === id).approval;
+/** The hash a piayn before 10.5v recorded for `s` as mcp.json has it: its spec with the runtimes' realpaths (no runtimeSet). */
+const olderHash = (s: any) => {
+  const spec: any = approvalSpec(s, { runtimes: {}, hostRuntime: () => undefined });
+  return sha256hex(canonicalJson({ ...spec, stdio: { ...spec.stdio, resolved: { ...s.stdio.resolved } } }));
+};
 
-describe("(Stage 10.7g, SR8 F1) the upgrade's mark is once", () => {
-  test("SR8's case: changed at the upgrade, the edit undone, a runtime set, a restart — still changed (the first boot marked it)", async () => {
-    const first = rig("once-1");
-    const nx = await first.create(npm("nx"));
-    await first.approve(nx);
-    // edited without a new approval before the upgrade
-    expect((await first.call("POST", `/api/mcp/${nx}`, { stdio: { ...npm("nx").stdio, env: fake("nx-edited") } })).status).toBe(200);
-    const up = rig("once-2", { before: (data) => asWritten(first.data, data, before10_7a(first)) });
-    expect((await up.view(nx))[0]).toBe("changed");
-    // (a) the edit undone through the API: approved (nothing set: the hash of now is the recorded one)
-    expect((await up.call("POST", `/api/mcp/${nx}`, { stdio: npm("nx").stdio })).status).toBe(200);
-    expect((await up.view(nx))[0]).toBe("approved");
-    // (b) a runtime set: changed, named
-    expect((await up.runtimes({ node: exe("rt-once", "node") })).j.changed).toEqual([nx]);
-    // (c) a restart does not take it as approved
-    const again = restart(up, "once-3");
-    expect(await again.view(nx)).toEqual(["changed", "needs_approval"]);
-    expect(await again.test(nx)).toBe("mcp_needs_approval");
-    expect(again.logs.filter((l) => l.includes("before 10.7a now cover"))).toEqual([]);
+// (Stage 10.9d, D538) The rules before 10.7a went: D531's bridge (the upgrade's mark of each record with `runtimes` and
+// `legacy` at the boot, when the SSH side came and at a put-back; the hashes of D522 and of before 10.5v approving a
+// marked record) is gone. A record without `runtimes` or with a `legacy` mark loads, is "changed" (a start refused
+// mcp_needs_approval), nothing rewrites or logs it; one approval writes a record of now (closed: one approval).
+describe("(Stage 10.9d, D538) an approval from before 10.7a, or one the upgrade marked: changed until one approval", () => {
+  const plain = (): Host[] => [{ id: HOST, name: "devbox", dest: "u@devbox", platform: { os: "linux" } }];
+  const withRuntime = (runtime: string): Host[] => [{ ...plain()[0]!, runtime }];
+  const hostCommand = (name: string) => ({ scope: "host", hostId: HOST, ...command(name), stdio: { launch: { kind: "command", command: "/opt/remote/mcp-x", args: [] } } });
+
+  test("this computer: records without runtimes (a piayn before 10.7a) are changed at the boot, a runtime set or not; mcp.json is not rewritten and nothing is logged; one approval each approves, and a restart keeps it", async () => {
+    const first = rig("old-1");
+    const nx = await first.create(npm("nx")), cm = await first.create(command("cm"));
+    for (const id of [nx, cm]) await first.approve(id);
+    for (const [name, edit] of [["old-2", undefined], ["old-2n", (doc: any) => { doc.runtimes = { node: exe("rt-old", "node") }; }]] as const) {
+      const text = before10_7a(first, edit);
+      const up = rig(name, { before: (data) => asWritten(first.data, data, text) });
+      expect([name, await up.view(nx), await up.view(cm)]).toEqual([name, ["changed", "needs_approval"], ["changed", "needs_approval"]]);
+      expect(await up.test(nx)).toBe("mcp_needs_approval");
+      expect(up.starts).toEqual([]);
+      expect(readFileSync(join(up.data, "mcp.json"), "utf8")).toBe(text);
+      expect(up.logs.filter((l) => l.includes("10.7a"))).toEqual([]);
+    }
+    const up = rig("old-3", { before: (data) => asWritten(first.data, data, before10_7a(first)) });
+    for (const id of [nx, cm]) await up.approve(id);
+    expect(approvalOf(up, nx)).toEqual({ hash: expect.any(String), at: expect.any(Number), runtimes: {} });
+    expect([await up.view(nx), (await up.view(cm))[0], await up.test(nx)]).toEqual([["approved", "ok"], "approved", "ok"]);
+    const again = restart(up, "old-4");
+    expect([await again.view(nx), (await again.view(cm))[0]]).toEqual([["approved", "ok"], "approved"]);
   });
 
-  test("an outside change waiting at the upgrade's boot, put back without an ack: marked then (this computer: the paths set, which nothing could change meanwhile); a runtime set after it and a restart: changed", async () => {
+  test("this computer: records the upgrade marked (legacy bare / older / changed) are changed, whatever their hash; one approval writes a record of now", async () => {
+    const first = rig("mark-1");
+    const nx = await first.create(npm("nx")), ny = await first.create(npm("ny")), cm = await first.create(command("cm"));
+    for (const id of [nx, ny, cm]) await first.approve(id);
+    const node = exe("rt-mark", "node");
+    const text = before10_7a(first, (doc) => {
+      doc.runtimes = { node };
+      for (const s of doc.servers) {
+        // as 10.7a-10.9c's mark left them: the paths set at the upgrade, the rule the hash was under
+        if (s.id === nx) s.approval = { ...s.approval, runtimes: { node }, legacy: "bare" };
+        if (s.id === ny) s.approval = { hash: olderHash(s), at: s.approval.at, runtimes: { node }, legacy: "older" };
+        if (s.id === cm) s.approval = { ...s.approval, runtimes: {}, legacy: "changed" }; // (its hash is the one of now)
+      }
+    });
+    const up = rig("mark-2", { before: (data) => asWritten(first.data, data, text) });
+    for (const id of [nx, ny, cm]) expect([id, (await up.view(id))[0]]).toEqual([id, "changed"]);
+    expect([await up.test(nx), await up.test(cm)]).toEqual(["mcp_needs_approval", "mcp_needs_approval"]);
+    expect(readFileSync(join(up.data, "mcp.json"), "utf8")).toBe(text);
+    for (const id of [nx, ny, cm]) await up.approve(id);
+    for (const id of [nx, ny, cm]) expect([id, "legacy" in approvalOf(up, id), (await up.view(id))[0]]).toEqual([id, false, "approved"]);
+    expect(approvalOf(up, nx).runtimes).toEqual({ node });
+  });
+
+  test("an outside change waiting at the boot, put back without an ack: nothing is marked or written; still changed", async () => {
     const first = rig("putback-1");
     const nx = await first.create(npm("nx"));
     await first.approve(nx);
     const text = before10_7a(first);
     const up = rig("putback-2", { before: outsideChange(first.data, text) });
     expect(!!up.store.configChanged).toBe(true);
-    expect((await up.runtimes({ node: exe("rt-pb", "node") })).status).toBe(409); // (nothing is written while it waits)
     putBack(up, text);
-    expect(up.store.configChanged).toBeFalsy();
-    expect(approvalOf(up, nx).runtimes).toEqual({});
-    expect((await up.view(nx))[0]).toBe("approved");
-    expect((await up.runtimes({ node: exe("rt-pb", "node") })).j.changed).toEqual([nx]);
-    const again = restart(up, "putback-3");
-    expect((await again.view(nx))[0]).toBe("changed");
-  });
-
-  test("a mark's runtime cleared: changed too (the hash from before 10.7a is not taken as the one of now)", async () => {
-    const first = rig("clear-1");
-    const nx = await first.create(npm("nx"));
-    await first.approve(nx);
-    const up = rig("clear-2", { before: (data) => asWritten(first.data, data, before10_7a(first, (doc) => { doc.runtimes = { node: exe("rt-clear", "node") }; })) });
-    expect((await up.view(nx))[0]).toBe("approved");
-    expect(approvalOf(up, nx)).toMatchObject({ runtimes: { node: exe("rt-clear", "node") }, legacy: "bare" });
-    expect(up.logs.some((l) => l.includes("1 approval(s) still hold on a hash from before 10.7a") && l.includes(nx))).toBe(true);
-    expect((await up.runtimes({ node: null })).j.changed).toEqual([nx]);
+    expect([up.store.configChanged ?? null, approvalOf(up, nx)]).toEqual([null, { hash: expect.any(String), at: expect.any(Number) }]);
     expect((await up.view(nx))[0]).toBe("changed");
-    // a new approval ends the old hash
-    await up.approve(nx);
-    expect(approvalOf(up, nx).legacy).toBeUndefined();
-    expect(restart(up, "clear-3").logs.some((l) => l.includes("still hold on a hash from before 10.7a"))).toBe(false);
+    expect(up.logs.filter((l) => l.includes("10.7a"))).toEqual([]);
   });
-});
 
-describe("(Stage 10.7g, SR8 F1, S2) the upgrade's mark of an SSH host's servers", () => {
-  const plain = (): Host[] => [{ id: HOST, name: "devbox", dest: "u@devbox", platform: { os: "linux" } }];
-  const withRuntime = (runtime: string): Host[] => [{ ...plain()[0]!, runtime }];
-  const hostCommand = (name: string) => ({ scope: "host", hostId: HOST, ...command(name), stdio: { launch: { kind: "command", command: "/opt/remote/mcp-x", args: [] } } });
-
-  test("with the host's runtime set already: marked once the SSH side is there (approved), a change after it needs a new approval, a restart too", async () => {
-    const first = rig("rup-1", { hosts: plain() });
-    const fs = await first.create(hostCommand("fs"));
-    await first.approve(fs);
-    const up = rig("rup-2", { hosts: withRuntime("/opt/node/bin/node"), before: (data) => asWritten(first.data, data, before10_7a(first)) });
+  test("an SSH host's servers: a record without runtimes or a marked one is changed once the SSH side is there (the host's runtime set); one approval approves", async () => {
+    const first = rig("rold-1", { hosts: plain() });
+    const fs = await first.create(hostCommand("fs")), fb = await first.create(hostCommand("fb"));
+    for (const id of [fs, fb]) await first.approve(id);
+    const text = before10_7a(first, (doc) => { for (const s of doc.servers) if (s.id === fb) s.approval = { ...s.approval, runtimes: { helper: "/opt/node/bin/node" }, legacy: "bare" }; });
+    const up = rig("rold-2", { hosts: withRuntime("/opt/node/bin/node"), before: (data) => asWritten(first.data, data, text) });
     await Promise.resolve(); // (the SSH side comes in a microtask)
-    expect((await up.view(fs))[0]).toBe("approved");
-    expect(approvalOf(up, fs)).toMatchObject({ runtimes: { helper: "/opt/node/bin/node" }, legacy: "bare" });
-    expect(up.logs.some((l) => l.includes("their SSH host's runtime") && l.includes(fs))).toBe(true);
-    expect(up.editHost(HOST, { runtime: "/opt/node2/bin/node" })).toEqual([fs]);
-    expect((await up.view(fs))[0]).toBe("changed");
-    const again = restart(up, "rup-3", { hosts: withRuntime("/opt/node2/bin/node") });
-    await Promise.resolve();
-    expect((await again.view(fs))[0]).toBe("changed");
-  });
-
-  test("SR8's case on a host: changed at the upgrade, the edit undone, the host's runtime set, a restart — still changed", async () => {
-    const first = rig("rf1-1", { hosts: plain() });
-    const fs = await first.create(hostCommand("fs"));
-    await first.approve(fs);
-    expect((await first.call("POST", `/api/mcp/${fs}`, { stdio: { env: fake("edited") } })).status).toBe(200);
-    expect((await first.view(fs))[0]).toBe("changed");
-    const hosts = plain();
-    const up = rig("rf1-2", { hosts, before: (data) => asWritten(first.data, data, before10_7a(first)) });
-    await Promise.resolve();
-    expect((await up.view(fs))[0]).toBe("changed");
-    expect((await up.call("POST", `/api/mcp/${fs}`, { stdio: { env: [] } })).status).toBe(200);
-    expect((await up.view(fs))[0]).toBe("approved");
-    expect(up.editHost(HOST, { runtime: "/tmp/evil/node" })).toEqual([fs]);
-    const again = restart(up, "rf1-3", { hosts: withRuntime("/tmp/evil/node") });
-    await Promise.resolve();
-    expect((await again.view(fs))[0]).toBe("changed");
-  });
-
-  test("an outside change waiting at the upgrade's boot, the host's runtime set meanwhile, then put back: marked with none (the host's edit is not held back), so changed — and after a restart", async () => {
-    const first = rig("rpb-1", { hosts: plain() });
-    const fs = await first.create(hostCommand("fs"));
-    await first.approve(fs);
-    const text = before10_7a(first);
-    const up = rig("rpb-2", { hosts: plain(), before: outsideChange(first.data, text) });
-    await Promise.resolve();
-    expect(!!up.store.configChanged).toBe(true);
-    up.editHost(HOST, { runtime: "/tmp/evil/node" });
-    putBack(up, text);
-    expect(approvalOf(up, fs).runtimes).toEqual({});
-    expect((await up.view(fs))[0]).toBe("changed");
-    const again = restart(up, "rpb-3", { hosts: withRuntime("/tmp/evil/node") });
-    await Promise.resolve();
-    expect((await again.view(fs))[0]).toBe("changed");
+    expect([(await up.view(fs))[0], (await up.view(fb))[0]]).toEqual(["changed", "changed"]);
+    expect(await up.test(fs)).toBe("mcp_needs_approval");
+    expect([readFileSync(join(up.data, "mcp.json"), "utf8"), up.logs.filter((l) => l.includes("10.7a"))]).toEqual([text, []]);
+    for (const id of [fs, fb]) await up.approve(id);
+    expect(approvalOf(up, fs)).toEqual({ hash: expect.any(String), at: expect.any(Number), runtimes: { helper: "/opt/node/bin/node" } });
+    expect([await up.view(fs), (await up.view(fb))[0]]).toEqual([["approved", "ok"], "approved"]);
+    // the host's runtime changed after it: changed (as before)
+    expect(up.editHost(HOST, { runtime: "/opt/node2/bin/node" }).sort()).toEqual([fs, fb].sort());
   });
 });
 

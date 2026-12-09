@@ -1,8 +1,8 @@
 // (Stage 10.5v, D522, user decision 2026-12-07: "no version pin for docker either, and none for agy") The runtimes a
 // server of this computer runs with — docker's CLI, npx, uvx, node — are found at every start (PIAYN_MCP_* for the
 // tests' fakes, else the PATH's absolute entries) and neither their bytes nor their realpaths are approved: an update of
-// Docker Desktop, node or uv needs no new approval. An approval an older piayn recorded (its runtimes' realpaths in the
-// hash) still holds. A docker image written with a tag runs as the digest its install pulled (image@<recorded digest>,
+// Docker Desktop, node or uv needs no new approval. (Stage 10.9d, D538: an approval an older piayn recorded, its
+// runtimes' realpaths in the hash, no longer holds — tests/mcp-config.test.ts.) A docker image written with a tag runs as the digest its install pulled (image@<recorded digest>,
 // --pull=never; Stage 10.5x, SR5b F1: never whatever the tag points at now on this daemon); [Check for updates] pulls it
 // again and records the new digest. What stays pinned: a command server's own files, an exact npm /
 // PyPI version's install, an image written @sha256. Only the committed fakes run (fake-npx, fake-uvx, fake-docker
@@ -11,7 +11,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applySecrets, approvalSpec, buildServer, canonicalJson, launchHash, McpRefused, runtimeFound, sha256hex, type ValidateCtx } from "../src/mcp/config.ts";
+import { applySecrets, buildServer, launchHash, McpRefused, runtimeFound, type ValidateCtx } from "../src/mcp/config.ts";
 import { installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { McpStore } from "../src/mcp/store.ts";
@@ -70,14 +70,9 @@ function rig(name: string, bin: string) {
   return { root, env, store, m, add, status, mp, dockerCalls, install, cacheDir };
 }
 const fake = (name: string) => [{ name: "FAKE_MCP", secret: false, value: FAKE_MCP }, { name: "FAKE_NAME", secret: false, value: name }];
-/** The approval hash an older piayn recorded: its spec with every resolved runtime realpath (approvalSpec before 10.5v). */
-const olderHash = (s: McpServer) => {
-  const spec: any = approvalSpec(s, NO_RUNTIMES_SET);
-  return sha256hex(canonicalJson({ ...spec, stdio: { ...spec.stdio, resolved: { ...s.stdio!.resolved } } }));
-};
 
 describe("runtimes found at every start, never pinned", () => {
-  test("npx / uvx / node: other bytes, then another folder on the PATH — still approved, no pin_changed, runs the one found now; an older approval holds", async () => {
+  test("npx / uvx / node: other bytes, then another folder on the PATH — still approved, no pin_changed, runs the one found now", async () => {
     const a = binDir("bin-a"), b = binDir("bin-b");
     const t = rig("runners", a);
     const n = t.add({ name: "nx", stdio: { launch: { kind: "npm", package: "@piayn-test/fake-mcp", version: "", args: ["--name", "nx"] }, env: fake("nx") } });
@@ -87,11 +82,7 @@ describe("runtimes found at every start, never pinned", () => {
     for (const f of ["npx", "uvx", "uv"]) writeFileSync(join(a, f), `${readFileSync(join(a, f), "utf8")}\n// updated\n`);
     for (const s of [n, p]) { await t.m.stop(s.id); expect([t.status(s.id), (await t.m.test(s.id)).ok]).toEqual(["ok", true]); }
     expect(readInstall(t.mp, n.id)?.unpinned).toBeUndefined();
-    // an approval recorded by an older piayn (its runtimes' realpaths hashed) holds; then the runtimes move (nvm)
-    // ((Stage 10.7g, SR5b O2) as the upgrade's mark leaves it: that rule kept for the record, legacy "older")
-    for (const s of [n, p]) t.store.setApproval(s.id, olderHash(t.store.get(s.id)!));
-    t.store.markApprovals(() => true);
-    for (const s of [n, p]) expect(t.store.get(s.id)!.approval!.legacy).toBe("older");
+    // the runtimes move (nvm)
     t.env.PATH = `${b}:/usr/bin:/bin`;
     rmSync(a, { recursive: true, force: true });
     for (const s of [n, p]) {
@@ -122,9 +113,6 @@ describe("runtimes found at every start, never pinned", () => {
     writeFileSync(join(a, "docker"), `#!/bin/sh\n# updated\nexec ${fakeBin("docker")} "$@"\n`);
     expect([t.status(s.id), (await t.m.test(s.id)).ok]).toEqual(["ok", true]);
     await t.m.stop(s.id);
-    t.store.setApproval(s.id, olderHash(t.store.get(s.id)!));
-    t.store.markApprovals(() => true); // (Stage 10.7g: as the upgrade's mark leaves it, legacy "older")
-    expect(t.store.get(s.id)!.approval!.legacy).toBe("older");
     t.env.PATH = `${b}:/usr/bin:/bin`;
     expect([t.status(s.id), (await t.m.test(s.id)).ok]).toEqual(["ok", true]);
     await t.m.stop(s.id);

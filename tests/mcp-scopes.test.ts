@@ -154,7 +154,7 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     const row = r.store.get(p.id)!;
     const { remote: _r, ...bare } = row;
     const moved = { ...row, remote: { hostId: HOST2, dest: "other" } };
-    for (const x of [bare, moved] as any[]) expect(r.m.statusOf({ ...x, enabled: true, approval: { hash: launchHash(x, NO_RUNTIMES_SET), at: 1 } }).config).toBe("no_host");
+    for (const x of [bare, moved] as any[]) expect(r.m.statusOf({ ...x, enabled: true, approval: { hash: launchHash(x, NO_RUNTIMES_SET), at: 1, runtimes: {} } }).config).toBe("no_host");
     // the same name: in this computer's globals, in the other host, and in a local project — each its own scope key
     for (const b of [{ scope: "global" }, { scope: "host", hostId: HOST2 }, { scope: "project", projectId: LOCAL }]) await r.create({ name: "fs", ...b });
     const again = await r.call("POST", "/api/mcp", { name: "fs", scope: "host", hostId: HOST, transport: "stdio", stdio: { launch: cmd } });

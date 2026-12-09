@@ -120,20 +120,6 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   store.load();
   store.watch();
   /**
-   * (Stage 10.7a, D531) The upgrade's mark of approvals an older piayn recorded (McpStore.markApprovals: every one, once),
-   * logged; (Stage 10.7g, SR5b O2) then those that still hold on a hash from before 10.7a (legacy "bare" / "older": the
-   * count that has to reach 0 before those rules go, src/mcp/config.ts isApproved).
-   */
-  const markApprovals = (which: (s: McpServer) => boolean, what: string) => {
-    try {
-      const ids = store.markApprovals(which);
-      if (ids.length) log(`mcp: ${ids.length} approval(s) recorded before 10.7a now cover ${what} as set now (${ids.join(", ")})`);
-    } catch (e) { log(`mcp: the approvals recorded before 10.7a could not be marked (${e instanceof McpRefused ? e.code : String(e)})`); }
-    const old = store.legacyApprovals(which);
-    if (old.length) log(`mcp: ${old.length} approval(s) still hold on a hash from before 10.7a (${old.join(", ")}); a new approval of each ends it`);
-  };
-  markApprovals((s) => !s.remote, "Settings > MCP's runtime paths");
-  /**
    * (Stage 10.7a, D531) The approved servers among `servers` that a change took out of their approval: approved as they
    * were under `before`, not as `after` has them under `ctx`. (Stage 10.8n, SR10 S1) The one count of the runtime save, its
    * dry run and an SSH host's edit (and its dry run): a server never approved is never in it, whatever moved.
@@ -160,7 +146,6 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     if (!sshF) return undefined;
     const f = sshF;
     hostRuntime = (id) => f.hosts.get(id)?.runtime;
-    markApprovals((s) => !!s.remote, "their SSH host's runtime");
     // (Stage 10.7a, D531) the owner set, changed or cleared a host's runtime: its servers' approvals no longer hold
     f.onHostEdited?.((hid, before) => {
       const was = store.approvalCtx();
