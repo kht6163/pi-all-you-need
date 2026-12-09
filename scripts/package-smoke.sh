@@ -17,7 +17,10 @@
 #    and no process naming the work folder is left.
 # bash 3.2 and POSIX tools (macOS' /bin/bash; no `timeout` command: limits are kept here, the caller wraps the run;
 # tests/mac-smoke-lint.test.ts checks this file too). No npm, no publish, no token: nothing here signs in anywhere.
-# Exit: 0 every check passed, 1 one failed (it says which), 2 it could not start (arguments, no bun, a folder).
+# Exit: 0 every check passed, 1 one failed (it says which) or a signal stopped it, 2 it could not start (arguments, no
+# bun, a folder). (Stage 10.9za, SR14) INT, TERM or HUP end in the same clean-up as a failure (the server, what names
+# the work folder, the folder); the account's XDG folders and BUN_CONFIG_* never reach an install (a global bunfig's
+# globalBinDir would put the bin link in the account's own folder); a --work that is a file is refused.
 
 set -u
 
@@ -34,7 +37,7 @@ while [ $# -gt 0 ]; do
     --link-deps) LINK=1; shift ;;
     --work) [ $# -ge 2 ] || { echo "package-smoke: --work needs a folder" >&2; exit 2; }; W="$2"; shift 2 ;;
     --keep) KEEP=1; shift ;;
-    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "package-smoke: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -49,7 +52,11 @@ VERSION=$("$BUN" -e 'console.log(JSON.parse(require("fs").readFileSync(process.a
 
 if [ -z "$W" ]; then W=$(mktemp -d "${TMPDIR:-/tmp}/piayn-package-smoke.XXXXXX") || exit 2; fi
 case "$W" in /*) ;; *) W="$PWD/$W" ;; esac
-# only a folder this script made is emptied (never a --work typo like the home folder)
+# only a folder this script made is emptied (never a --work typo like the home folder or a file)
+if [ -e "$W" ] && [ ! -d "$W" ]; then
+  echo "package-smoke: $W is not a folder" >&2
+  exit 2
+fi
 if [ -d "$W" ] && [ -n "$(ls -A "$W" 2>/dev/null)" ] && [ ! -e "$W/.package-smoke-work" ]; then
   echo "package-smoke: $W is not empty and not a smoke work folder" >&2
   exit 2
@@ -61,6 +68,7 @@ W=$(cd "$W" && pwd -P)
 
 FAILS=0
 SERVER=""
+LIMITED=""
 fail() { echo "package-smoke: FAIL: $*" >&2; FAILS=$((FAILS + 1)); }
 ok() { echo "package-smoke: ok: $*"; }
 
@@ -69,30 +77,37 @@ limit() {
   _s=$1; shift
   "$@" &
   _p=$!
+  LIMITED=$_p
   _i=0
   while kill -0 "$_p" 2>/dev/null; do
     if [ "$_i" -ge "$_s" ]; then
       echo "package-smoke: $1 ran past ${_s} s: stopped" >&2
       kill -TERM "$_p" 2>/dev/null; sleep 5; kill -KILL "$_p" 2>/dev/null
       wait "$_p" 2>/dev/null
+      LIMITED=""
       return 124
     fi
     sleep 1
     _i=$((_i + 1))
   done
   wait "$_p"
+  _r=$?
+  LIMITED=""
+  return $_r
 }
 
-# Every process whose command line names the work folder, but this script (its subshells too: this sweep's own) and
-# its ancestors (a caller's --work names the folder).
+# Every process whose command line names a path in the work folder ("$W/": not a longer name beside it), but this
+# script (its subshells too: this sweep's own) and its ancestors (a caller's --work names the folder).
 left() {
   ps -A -o pid=,ppid=,args= | SWEEP="$W" ME="$$" awk '
-    { up[$1] = $2; if (index($0, ENVIRON["SWEEP"]) > 0 && index($0, "package-smoke.sh") == 0) hit[$1] = 1 }
+    { up[$1] = $2; if (index($0, ENVIRON["SWEEP"] "/") > 0 && index($0, "package-smoke.sh") == 0) hit[$1] = 1 }
     END { p = ENVIRON["ME"]; n = 0; while (p > 1 && !(p in mine) && n < 1000) { mine[p] = 1; p = up[p]; n++ }
           for (q in hit) if (!(q in mine)) print q }'
 }
 
 finish() {
+  trap - INT TERM HUP
+  if [ -n "$LIMITED" ] && kill -0 "$LIMITED" 2>/dev/null; then kill -KILL "$LIMITED" 2>/dev/null; fi
   if [ -n "$SERVER" ] && kill -0 "$SERVER" 2>/dev/null; then kill -KILL "$SERVER" 2>/dev/null; fi
   n=0
   for p in $(left); do kill -KILL "$p" 2>/dev/null && n=$((n + 1)); done
@@ -102,13 +117,17 @@ finish() {
   echo "package-smoke: $FAILS check(s) failed"
   exit 1
 }
+# a signal (the caller's timeout, ^C) ends here too: no server, lifeline or folder is left behind
+trap 'fail "stopped by a signal"; finish' INT TERM HUP
 
 # what a server and the installs never get: the caller's piayn settings, tokens and login session
-for v in $(env | sed -n 's/^\(PIAYN_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(GH_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(NPM_CONFIG_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(npm_config_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
+for v in $(env | sed -n 's/^\(PIAYN_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(GH_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(NPM_CONFIG_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(npm_config_[A-Za-z0-9_]*\)=.*/\1/p; s/^\(BUN_CONFIG_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$v"; done
 unset GITHUB_TOKEN NODE_AUTH_TOKEN NPM_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL \
   BUN_INSTALL_GLOBAL_DIR BUN_INSTALL_BIN PI_CODING_AGENT_DIR SSH_AUTH_SOCK SSH_AGENT_PID XDG_RUNTIME_DIR \
   DBUS_SESSION_BUS_ADDRESS DISPLAY WAYLAND_DISPLAY TMUX TMUX_PANE INVOCATION_ID SYSTEMD_EXEC_PID JOURNAL_STREAM
 export HOME="$W/home" BUN_INSTALL="$W/bun" BUN_INSTALL_CACHE_DIR="$W/cache" TMPDIR="$W/tmp" LANG=C.UTF-8
+# bun reads $XDG_CONFIG_HOME/.bunfig.toml (registry, token, globalBinDir) and git $XDG_CONFIG_HOME/git/config
+export XDG_CONFIG_HOME="$W/home/.config" XDG_CACHE_HOME="$W/cache/xdg" XDG_DATA_HOME="$W/home/.local/share"
 echo "package-smoke: $(uname -s) $(uname -m), bun $BV, piayn $VERSION, work $W"
 
 # 1. the tarball

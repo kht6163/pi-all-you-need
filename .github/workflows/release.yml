@@ -1,19 +1,23 @@
 # npm release (Stage 10.9s, D550): when a GitHub release is published (`gh release create v<version> …`), this puts
 # that tag's package on npm as `piayn@<version>` with npm trusted publishing: no npm token anywhere (npm takes the
-# job's short-lived GitHub OIDC token, for this repository and this workflow file only, as set on npmjs.com) and a
-# provenance statement tying the package to this run.
+# job's short-lived GitHub OIDC token, for this repository, this workflow file and the environment `npm` only, as set on
+# npmjs.com) and a provenance statement tying the package to this run.
 # Off until the repository variable NPM_PUBLISH is "1": the first version goes to npm by hand (trusted publishing is set
-# on a package that exists), then the variable is turned on. Public repository: no `pull_request` trigger (only a
-# release, which needs write access to this repository), third-party actions pinned to a commit, no checkout
-# credentials, no cache.
-# Two jobs, so the one that can get the OIDC token runs no package's code: `pack` (read-only) checks that the tag is
-# package.json's version, packs (bun pm pack: package.json's `files`), keeps the tarball as an artifact with its sha256
-# before anything else runs, and smokes that tarball (scripts/package-smoke.sh: a `bun add -g` of it and its
-# dependencies from the registry into a folder of its own, `piayn --version` and a stub `serve`). `publish` (id-token)
-# downloads the artifact, checks its sha256 against the one `pack` measured, its name and version against the tag, and
-# runs `npm publish <tgz> --provenance --access public --tag latest` (--tag: a same-day `-n` version is a semver
-# prerelease, which npm 11 publishes only with a tag). A version on npm cannot be published again: after a failed
-# publish, release a new version.
+# on a package that exists), then the variable is turned on. A release marked as a prerelease is not published (Stage
+# 10.9za: a prerelease on GitHub is a trial; published here it would be npm's `latest`). Public repository: no
+# `pull_request` trigger (only a release, which needs write access to this repository), third-party actions pinned to a
+# commit, no checkout credentials, no Actions cache restored or saved (setup-bun no-cache, setup-node no package-manager
+# cache: a cache main's CI runs wrote could hand the packing job another bun — Stage 10.9za, SR14 F1).
+# Three jobs, so the one that can get the OIDC token runs no package's code and the one that runs a package's code has
+# no token (Stage 10.9za): `pack` (contents: read) checks that the checkout is the release's tag commit and the tag is
+# package.json's version, packs (bun pm pack: package.json's `files`) and keeps the tarball as an artifact with its
+# sha256, and the smoke script with package.json as another; `smoke` (no permissions, no checkout) takes both artifacts,
+# checks the tarball's sha256 and smokes it (scripts/package-smoke.sh: a `bun add -g` of it and its dependencies from
+# the registry into a folder of its own, `piayn --version` and a stub `serve`); `publish` (id-token, environment `npm`:
+# its deployment rule lets only `v*` tags in) downloads the tarball, checks its sha256 against the one `pack` measured,
+# its name and version against the tag, and runs `npm publish <tgz> --provenance --access public --tag latest` (--tag: a
+# same-day `-n` version is a semver prerelease, which npm 11 publishes only with a tag). A version on npm cannot be
+# published again: after a failed publish, release a new version.
 name: Release
 
 on:
@@ -22,7 +26,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
 
 concurrency:
   group: release-npm
@@ -33,27 +36,30 @@ env:
 
 jobs:
   pack:
-    name: pack and smoke
-    if: vars.NPM_PUBLISH == '1'
+    name: pack
+    if: vars.NPM_PUBLISH == '1' && !github.event.release.prerelease
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
       file: ${{ steps.pack.outputs.file }}
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
+      # no ref: a release event's checkout is refs/tags/<tag> at the event's commit (GITHUB_SHA); a bare tag name would
+      # take a branch of that name first and fetch the tag as it is when the job runs
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.release.tag_name }}
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
       - name: the tag is package.json's version
         env:
           TAG: ${{ github.event.release.tag_name }}
         run: |
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "the checkout $(git rev-parse HEAD) is not the release's commit $GITHUB_SHA"; exit 1; }
           v=$(bun -e 'const p = require("./package.json"); if (p.name !== "piayn" || p.private) process.exit(1); console.log(p.version)') || { echo "package.json is not the public package piayn"; exit 1; }
           [ "$TAG" = "v$v" ] || { echo "the tag $TAG is not v$v (package.json's version)"; exit 1; }
           echo "piayn $v"
@@ -68,29 +74,66 @@ jobs:
           echo "$f $sum"
           echo "file=$f" >> "$GITHUB_OUTPUT"
           echo "sha256=$sum" >> "$GITHUB_OUTPUT"
-      # kept before the smoke runs the dependencies' code
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-tarball
           path: ${{ runner.temp }}/pack/${{ steps.pack.outputs.file }}
           if-no-files-found: error
           retention-days: 7
+      # the smoke job has no checkout (no token): it gets the script and the version it checks from here
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-smoke
+          path: |
+            scripts/package-smoke.sh
+            package.json
+          if-no-files-found: error
+          retention-days: 7
+
+  smoke:
+    name: smoke the tarball
+    needs: pack
+    if: vars.NPM_PUBLISH == '1' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: package-smoke
+          path: ${{ runner.temp }}/kit
       - name: smoke the tarball
         env:
-          FILE: ${{ steps.pack.outputs.file }}
-        run: bash scripts/package-smoke.sh --tgz "$RUNNER_TEMP/pack/$FILE" --work "$RUNNER_TEMP/smoke"
+          FILE: ${{ needs.pack.outputs.file }}
+          SUM: ${{ needs.pack.outputs.sha256 }}
+        run: |
+          [ "$(sha256sum "$RUNNER_TEMP/pack/$FILE" | cut -d' ' -f1)" = "$SUM" ] || { echo "the tarball's sha256 is not the one packed"; exit 1; }
+          bash "$RUNNER_TEMP/kit/scripts/package-smoke.sh" --tgz "$RUNNER_TEMP/pack/$FILE" --work "$RUNNER_TEMP/smoke"
 
   publish:
     name: npm publish
-    needs: pack
-    if: vars.NPM_PUBLISH == '1'
+    needs: [pack, smoke]
+    if: vars.NPM_PUBLISH == '1' && !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
     steps:
       # npm 11.5.1 or newer publishes with trusted publishing (Node 24.11.1 brings npm 11.6)
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.11.1"
+          package-manager-cache: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: npm-tarball
