@@ -34,7 +34,7 @@ describe("the session's context in the UI", () => {
     expect(css).toContain(".note .handoff{");
     expect(css).toContain(".cx-panel{");
     // the caps the dialog counts against are the server's
-    const dialog = readFileSync(join(ROOT, "web", "features", "ctx", "dialog.ts"), "utf8");
+    const dialog = readFileSync(join(ROOT, "web", "features", "ctx", "late.ts"), "utf8"); // (Stage 10.9c: the caps are the first chunk's side's)
     expect(dialog).toContain(`export const CX_MAX = { instructions: ${MAX_INSTRUCTIONS}, compact: ${MAX_INSTRUCTIONS}, reset: ${MAX_HANDOFF} } as const;`);
   });
 

@@ -42,6 +42,11 @@ export function findTarget(cands: any, match: any) {
   const same = cands.find((c) => c.type === match.type);
   return (same || cands[0]).node;
 }
+/** (Stage 10.9c: was web/lib/peek.ts's, which re-exports it) A click the page takes (the left button, no modifier); any
+ *  other is the browser's (its link's href). The session preview's link click (web/features/peek, first chunk) asks it. */
+export function plainClick(e: any) {
+  return !!e && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+}
 /** Who a match is from, for its line under the find bar: the tool's name for a call, else a dictionary text. */
 export function findWho(match: any) {
   const m = match || {};

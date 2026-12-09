@@ -11,11 +11,13 @@ import { api } from "../../core/api.ts";
 import { type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
-import { find, sync, view, now, type Match } from "./store.ts";
+import { find, sync, view, now } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { oldestEntryId } from "../../lib/core-sessions.ts";
-import { findNeedle, findRanges, findStep, findTarget } from "../../lib/core-ui.ts";
+import { findNeedle, findRanges, findStep } from "../../lib/core-ui.ts";
+import { findNode, plugLogic } from "./late.ts";
+// (Stage 10.9c) A lazy chunk: ./late.ts (first chunk) holds Ctrl+F, findShows and findNode and calls what is here.
 
 export const FIND_PAGES = 25, FIND_PAINT_MAX = 2000, FIND_DEBOUNCE = 250;
 
@@ -24,13 +26,6 @@ const session = () => pageStores().session.getState();
 const current = () => session().sid;
 const box = () => $("find-q") as HTMLInputElement | null;
 const log = () => $("log");
-
-/**
- * (Stage 7.3a, D382) Whether find is offered: a session is open and its log shows (data-view "chat"). An empty session
- * (no message yet) shows the empty view instead, which hides #find with the log (a .view-chat part): there is nothing
- * to find. Ctrl+F / ⌘F leaves such a page to the browser's own find; the menu's and the launcher's Find are not there.
- */
-export function findShows(): boolean { return !!current() && document.documentElement.dataset.view === "chat"; }
 
 let observer: MutationObserver | null = null, paintQueued = false;
 
@@ -85,17 +80,6 @@ export async function runFind(load: boolean): Promise<void> {
   Object.assign(find, { q, matches: Array.isArray(r.matches) ? r.matches : [], total: Number(r.total) || 0, i: -1, loading: false, error: "" });
   sync();
   if (find.matches.length) await findGo(0, load);
-}
-
-/** The log node of a match (one of its entry's items), or undefined while it is not in the log. */
-export function findNode(m: Match): Element | undefined {
-  // a step a long group leaves out (Stage 3.8d, groupCut): the group shows whole first, and stays so
-  const eid = Number(m.entryId);
-  page.groupReveal(eid);
-  const lg = log();
-  if (!lg) return undefined;
-  const cands = [...lg.querySelectorAll<HTMLElement>(`[data-eid="${eid}"]`)].map((node) => ({ type: node.dataset.itype, node }));
-  return findTarget(cands, m);
 }
 
 /** Show match `i`: placed in the log (`load`: loading earlier history until it is there), unfolded, outlined, in view. */
@@ -186,13 +170,4 @@ export function typed(): void {
   queuePaint();
 }
 
-const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
-/** Ctrl+F / ⌘F over the chat with a log: the bar (a second one while its box has the focus: the browser's own find). */
-export function onFindKey(e: KeyboardEvent): void {
-  if ((e.key || "").toLowerCase() !== "f" || e.altKey || e.shiftKey || !(isMac ? e.metaKey : e.ctrlKey)) return;
-  const app = $("app") as (HTMLElement & { inert?: boolean }) | null, ui = pageStores().ui.getState();
-  if (!app || app.hidden || app.inert || ui.page === "settings" || ui.picker || !current() || document.documentElement.dataset.view !== "chat") return;
-  if (document.activeElement === box()) return; // a second Ctrl+F: the browser's own find
-  e.preventDefault();
-  openFind();
-}
+plugLogic({ openFind, closeFind, findGo, findMove, typed, queuePaint }); // (Stage 10.9c: ./late.ts's moves and the bar call these from now on)

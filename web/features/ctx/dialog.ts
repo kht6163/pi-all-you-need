@@ -8,7 +8,7 @@
 // openCtxDialog / renderCtxDialog / closeCtxDialog / cxFailed / CX_MAX are one-line adapters.
 // A write is drawn before it returns (flushSync). ./Dialog.tsx is its own chunk, loaded at the first opening (the dialog
 // is not on the first screen): the box shows once it is drawn, with the field focused (the page and the e2e read both).
-import type { ComponentType } from "react";
+// (Stage 10.9c) A lazy chunk itself: ./late.ts (first chunk) keeps the caps, cxFailed and ctxDialogDrawn and calls this.
 import { flushSync } from "react-dom";
 import { createStore } from "zustand/vanilla";
 import { type ApiError } from "../../core/globals.ts";
@@ -16,6 +16,9 @@ import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
+import { ctxDialogDrawn, plugDialog } from "./late.ts";
+
+export { CX_MAX, ctxDialogDrawn, cxFailed } from "./late.ts";
 
 const $ = (id: string) => document.getElementById(id);
 
@@ -53,19 +56,11 @@ export type CtxDialogState = {
 };
 export const ctxDialog = createStore<CtxDialogState>(() => ({ open: null, o: null, n: 0, busy: false, msg: null, count: 0, rev: 0 }));
 
-/** The caps the dialog counts against: agent.ts MAX_INSTRUCTIONS / MAX_HANDOFF. */
-export const CX_MAX = { instructions: 8000, compact: 8000, reset: 20000 } as const;
-
 /** A store write drawn before it returns, unless called while React renders. */
 export function now(f: () => void): void {
   try { flushSync(f); } catch { f(); }
 }
 
-/** The error of a request made from the dialog (a 401 already showed the login form: the dialog closed with it). */
-export const cxFailed = (err: ApiError) => (): string => requestErrorText(err.code, err.message, err.params);
-
-/** (Stage 8.9f, D438; design 8.9 S1 §2.5) #ctx-dialog's inside once its chunk came: the part (./index.ts) draws it. */
-export const ctxDialogDrawn = createStore<{ C: ComponentType | null }>(() => ({ C: null }));
 let drawn: Promise<void> | null = null;
 /** #ctx-dialog's inside, loaded and drawn once (its chunk at the first opening). */
 export function drawDialog(): Promise<void> {
@@ -153,3 +148,5 @@ export function ctxKeys(e: KeyboardEvent): void {
     stops[(i + (e.shiftKey ? -1 : 1) + stops.length) % stops.length]!.focus();
   }
 }
+
+plugDialog({ openCtxDialog, closeCtxDialog, renderCtxDialog, ctxKeys }); // (Stage 10.9c: ./late.ts's moves call these from now on)

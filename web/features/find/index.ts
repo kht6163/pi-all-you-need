@@ -9,7 +9,7 @@ import { entry, type LaunchBuilder, type MenuBuilder } from "../../core/entries.
 import { t } from "../../core/i18n.ts";
 import { pageStores } from "../../core/stores.ts";
 import { FindBar } from "./FindBar.tsx";
-import { closeFind, findGo, findNode, findShows, onFindKey, openFind } from "./logic.ts";
+import { closeFind, findGo, findNode, findShows, onFindKey, openFind } from "./late.ts"; // (Stage 10.9c: ./logic.ts is a lazy chunk)
 import { find } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 

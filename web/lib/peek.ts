@@ -4,13 +4,12 @@
 // one line per run of tool calls, notes, a working row), with the parent's brief and a team's messages as bubbles that
 // say who sent them, and a subagents' report batch as its own row; plainClick tells a link's plain click (the preview)
 // from one the browser keeps (a new tab or window: Ctrl, ⌘, Shift, Alt, another button).
-import { pipRows } from "./pip-first";
+// (Stage 10.9c) plainClick is core-ui.ts's (the first chunk's link click asks it); this module is the preview's chunk's.
+import { plainClick } from "./core-ui";
+import { pipRows } from "./pip-rows";
+export { plainClick };
 const ID = /^\d{1,15}$/;
 const str = (x: any) => (typeof x === "string" ? x : "");
-/** A click the page takes (the left button, no modifier); any other is the browser's (its link's href). */
-export function plainClick(e: any) {
-  return !!e && e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
-}
 /**
  * The items pipRows leaves to its caller: the parent's brief in a subagent (item "subagent-message", Stage 4.7n) and a
  * team's message (item "team-message", Stage 3.3g) are bubbles with `from` ({ kind: "parent" | "lead" | "member",

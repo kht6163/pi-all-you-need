@@ -3,7 +3,9 @@
 // "run"), the way asked about ("worktrees" | "sessions"), the run's progress and its result.
 import { createStore } from "zustand/vanilla";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
-import { CLEANUP_AGE_FIRST } from "./plan.ts";
+
+/** The age the sheet starts on (days not used; ./plan.ts CLEANUP_AGES has the others). */
+export const CLEANUP_AGE_FIRST = 30;
 
 export type Mode = "worktrees" | "sessions";
 export type Result = { mode: Mode; done: string[]; stayed: unknown[]; err: (Error & { code?: string; params?: Record<string, unknown> }) | null };

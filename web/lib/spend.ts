@@ -4,8 +4,76 @@
 // the model's price is unknown. Costs come from the server as integer micro-dollars. Stage 3.4i: token limits (a session's,
 // today's): "/spend <tokens>|off" and the helpers the header chip, the dialog and the tab use.
 import type { LibRoot } from "./core";
-import { spendCount, n0, I18N, spendSessionView, spendView, spendTeams, pctBucket, sessionLinkId, SPEND_RANGES, SPEND_GROUPS, spendLimitView, limitState, parseTokenLimit, SPEND_MAX_LIMIT } from "./spend-first";
-export { spendCount, spendSessionView, spendView, spendTeams, pctBucket, SPEND_RANGES, SPEND_GROUPS, spendLimitView, limitState, parseTokenLimit, SPEND_MAX_LIMIT };
+import { spendCount, n0, I18N, pctBucket, sessionLinkId, SPEND_RANGES, SPEND_GROUPS, spendLimitView, limitState, parseTokenLimit, SPEND_MAX_LIMIT } from "./spend-first";
+export { spendCount, pctBucket, SPEND_RANGES, SPEND_GROUPS, spendLimitView, limitState, parseTokenLimit, SPEND_MAX_LIMIT };
+// (Stage 10.9c) the tab's and the Usage dialog's views (were spend-first.ts's: the first screen reads none of them)
+const s0 = (x: any, max: any) => (typeof x === "string" ? x.slice(0, max) : "");
+const nums = (r: any) => ({ input: n0(r && r.input), output: n0(r && r.output), cacheRead: n0(r && r.cacheRead), cacheWrite: n0(r && r.cacheWrite), tokens: n0(r && r.tokens), costMicro: n0(r && r.costMicro), unpriced: n0(r && r.unpriced), ...(n0(r && r.billedMicro) ? { billedMicro: n0(r.billedMicro) } : {}) });
+/** One row of GET /api/spend (malformed: null): its key, numbers, title and marks (no `pct` yet). */
+const spendRow = (r: any) => (r && typeof r === "object" && typeof r.key === "string" ? {
+  key: s0(r.key, 300), ...nums(r), title: s0(r.title, 300),
+  ...(r.deleted === true ? { deleted: true } : {}), ...(r.pip === true ? { pip: true } : {}), ...(r.team === true ? { team: true } : {}),
+  ...(r.session === false ? { session: false } : {}), ...(r.removed === true ? { removed: true } : {}),
+  ...(n0(r.folded) ? { folded: n0(r.folded) } : {}), ...(n0(r.other) ? { other: n0(r.other) } : {}),
+  // (Stage 6.0q) a team member's lead (its id); in a team's rows, the lead's own row and a member's name
+  ...(sessionLinkId(r.lead) ? { lead: sessionLinkId(r.lead) } : {}), ...(r.role === "lead" || r.role === "member" ? { role: r.role } : {}),
+  ...(typeof r.name === "string" && r.name ? { name: s0(r.name, 60) } : {}),
+} : null);
+/**
+ * (Stage 6.0q, D336; after pi-pocket (MIT) 73fb61d2) GET /api/spend's `teams` by session (malformed dropped): [{lead,
+ * title, deleted?, …numbers, members: [rows, the lead's first, each with `pct` of the team's tokens], more}], the
+ * largest first as the server sent them.
+ */
+export function spendTeams(list: any) {
+  return (Array.isArray(list) ? list : []).filter((x) => x && typeof x === "object" && sessionLinkId(x.lead) && Array.isArray(x.members)).slice(0, 50).map((x) => {
+    const total = nums(x);
+    const members = x.members.map(spendRow).filter(Boolean).slice(0, 50);
+    for (const r of members) r.pct = pctBucket(r.tokens, total.tokens);
+    return { lead: sessionLinkId(x.lead), title: s0(x.title, 300), ...(x.deleted === true ? { deleted: true } : {}), ...total, members, more: n0(x.more) };
+  });
+}
+/**
+ * GET /api/spend's answer as the tab shows it (malformed parts dropped): {enabled, loaded, days, by, from, to, since,
+ * totals, rows: [{key, …numbers, title, …marks, pct}], series: [{date, tokens, costMicro, pct}], before?, prices?,
+ * teams (by session, Stage 6.0q: spendTeams)}. `pct`: the share of the largest row (day), bucketed (pctBucket).
+ */
+export function spendView(body: any) {
+  const b = body && typeof body === "object" ? body : {};
+  const by = SPEND_GROUPS.includes(b.by) ? b.by : "model";
+  const range = b.range && typeof b.range === "object" ? b.range : {};
+  const days = SPEND_RANGES.includes(range.days) ? range.days : 1;
+  const rows = (Array.isArray(b.rows) ? b.rows : []).map(spendRow).filter(Boolean).slice(0, 200);
+  const top = rows.reduce((m: any, r: any) => Math.max(m, r.tokens), 0);
+  for (const r of rows) r.pct = pctBucket(r.tokens, top);
+  const series = (Array.isArray(b.series) ? b.series : []).filter((d: any) => d && typeof d.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d.date)).slice(-400)
+    .map((d: any) => ({ date: d.date, tokens: n0(d.tokens), costMicro: n0(d.costMicro), ...(n0(d.billedMicro) ? { billedMicro: n0(d.billedMicro) } : {}) }));
+  const peak = series.reduce((m: any, d: any) => Math.max(m, d.tokens), 0);
+  for (const d of series) d.pct = pctBucket(d.tokens, peak);
+  const before = b.before && typeof b.before === "object" && n0(b.before.tokens) ? { ...nums(b.before), since: n0(b.before.since) } : null;
+  return {
+    enabled: b.enabled !== false, loaded: b.loaded !== false, days, by, from: s0(range.from, 10), to: s0(range.to, 10), since: n0(b.since),
+    totals: nums(b.totals), rows, series, before, prices: b.prices && typeof b.prices === "object" ? b.prices : null, teams: by === "session" ? spendTeams(b.teams) : [],
+    // Stage 3.4i: the daily limit (0: none) and today's tokens toward it; whether cache reads count
+    limits: { daily: n0(b.limits && b.limits.daily), todayUsed: n0(b.limits && b.limits.todayUsed) },
+    settings: { cacheReads: b.settings && b.settings.cacheReads === "exclude" ? "exclude" : "count" },
+  };
+}
+/** GET /api/sessions/<id>/spend as the Usage dialog shows it: {enabled, used, own, totals (by model, summed), models, children, more}. */
+export function spendSessionView(body: any) {
+  const b = body && typeof body === "object" ? body : {};
+  const models = spendView({ rows: b.models, by: "model" }).rows;
+  const totals: any = nums({});
+  for (const r of models) for (const k of Object.keys(totals)) totals[k] += r[k];
+  const children = (Array.isArray(b.children) ? b.children : []).filter((c: any) => c && typeof c.id === "string").slice(0, 50)
+    .map((c: any) => ({ id: s0(c.id, 40), name: s0(c.name, 200), tokens: n0(c.tokens), ...(c.deleted === true ? { deleted: true } : {}) }));
+  // Stage 3.4i: its own limit (0: none) and its tokens toward it; the limits that apply to it ({session?: {of, used,
+  // limit}, daily?: {used, limit}})
+  const L = b.limits && typeof b.limits === "object" ? b.limits : {};
+  const ul = (x: any) => (x && typeof x === "object" && n0(x.limit) ? { used: n0(x.used), limit: n0(x.limit) } : null);
+  const ls = ul(L.session), ld = ul(L.daily);
+  const limits = { ...(ls ? { session: { ...ls, ...(typeof L.session.of === "string" ? { of: s0(L.session.of, 40) } : {}) } } : {}), ...(ld ? { daily: ld } : {}) };
+  return { enabled: b.enabled !== false, used: n0(b.used), own: n0(b.own), totals, models, children, more: n0(b.moreChildren), limit: n0(b.limit), limitUsed: n0(b.limitUsed), limits };
+}
 let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const has = (key: any) => !!(I18N() && I18N().has(key));

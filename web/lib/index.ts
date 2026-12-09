@@ -57,6 +57,7 @@ import { install as memory } from "./memory";
 import { install as panels } from "./panels";
 import { install as peek } from "./peek";
 import { install as pipFirst } from "./pip-first";
+import { install as pipRows } from "./pip-rows";
 import { install as pip } from "./pip";
 import { install as prComment } from "./pr-comment";
 import { install as prCreate } from "./pr-create";
@@ -140,6 +141,7 @@ const FEATURES: ((root: any) => void)[] = [
   panels,
   peek,
   pipFirst,
+  pipRows,
   pip,
   prComment,
   prCreate,

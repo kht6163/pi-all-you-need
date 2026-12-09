@@ -19,9 +19,8 @@ import { entry } from "../../core/entries.ts";
 import { onState } from "../../core/lifecycle.ts";
 import { t } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { closeCtxDialog, ctxDialogDrawn, ctxKeys, cxFailed, openCtxDialog, renderCtxDialog } from "./dialog.ts";
-import { compactDialog, editInstructions, resetDialog, runCompact, runReset, stopCompaction, watchCompaction } from "./flows.ts";
-import { ctxPanelState } from "./panel.ts";
+// (Stage 10.9c) the dialog, the flows and the breakdown are lazy chunks: ./late.ts is their first-chunk side
+import { closeCtxDialog, compactDialog, ctxDialogDrawn, ctxKeys, cxFailed, editInstructions, openCtxDialog, panelState, renderCtxDialog, resetDialog, runCompact, runReset, stopCompaction, watchCompaction } from "./late.ts";
 import { Meter } from "./Meter.tsx";
 import { page } from "../../core/page-ref.ts";
 
@@ -58,6 +57,6 @@ if (typeof document !== "undefined" && page.has("on")) {
   entry("sessionMenu", 130, (menu: Menu) => menu.item({ act: "reset", icon: "rotate-ccw", label: "menu.reset", run: (s: { id: string }) => resetDialog(s.id) }));
   entry("launcher", 60, (Lr: { act: (label: string, icon: string, run: () => void) => void }) => { const id = current(); if (id) Lr.act(t("menu.instructions"), "file", () => { page.leaveSettings(); void editInstructions(id); }); });
   onState(160, watchCompaction);
-  onState(191, ctxPanelState);
+  onState(191, (state: unknown) => panelState?.(state));
   overlay("ctx-dialog", closeCtxDialog, { login: 30 });
 }

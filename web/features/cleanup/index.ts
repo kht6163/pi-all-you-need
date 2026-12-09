@@ -12,9 +12,23 @@ import { entry } from "../../core/entries.ts";
 import { t } from "../../core/i18n.ts";
 import { CleanupCard } from "./CleanupCard.tsx";
 import { CleanupSheet } from "./CleanupSheet.tsx";
-import { cleanupDeleteLines } from "./lines.ts";
 import { closeCleanup, openCleanup } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
+import { chunk } from "../../core/chunk.ts";
+import { afterBoot } from "../../core/after-boot.ts";
+
+type Add = (p: Promise<() => [string, string] | null>) => void;
+/** (Stage 10.9c) hook deleteConfirm 6: ./lines.ts cleanupDeleteLines, a lazy chunk (with ./plan.ts) asked for when a
+ *  session in its own worktree is to be deleted (fetched at the first idle after boot, so it is here by then). */
+let linesMod: ReturnType<typeof loadLines> | null = null;
+function loadLines() { return chunk(import("./lines.ts")); }
+const lines = () => (linesMod ??= loadLines());
+afterBoot(lines);
+function deleteLines(s: { id: string; worktree?: { branch?: string } } | null, add: Add): void {
+  if (!(s && s.worktree && s.worktree.branch)) return;
+  const got = lines().then((m) => { const out: Promise<() => [string, string] | null>[] = []; m.cleanupDeleteLines(s, (p) => { out.push(p); }); return out; });
+  for (let i = 0; i < 3; i++) add(got.then((out) => out[i] ?? (() => null)));
+}
 
 part("layers", CleanupSheet, { order: 40 }); // (Stage 8.9g, D438)
 
@@ -25,7 +39,7 @@ function CuCardPart() {
 contribute("settingsProjects", { order: 26, Component: CuCardPart });
 
 if (page.has("on")) {
-  hook("deleteConfirm", 6, cleanupDeleteLines);
+  hook("deleteConfirm", 6, deleteLines);
   entry("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { page.leaveSettings(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space" }));
   overlay("cleanup", () => closeCleanup(), { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 });
 }

@@ -100,6 +100,17 @@ beforeEach(async () => {
   $("opener").focus();
 });
 
+describe("(Stage 10.9c) web/features/ctx's chunks", () => {
+  test("the dialog, the flows and the breakdown are lazy: the first chunk's side (late.ts) opens the dialog once they came; the breakdown's state hook is plugged in by panel.ts", async () => {
+    const late = await import("../web/features/ctx/late.ts");
+    expect([late.F, late.D !== null, late.panelState === P.ctxPanelState]).toEqual([null, true, true]); // (this file imported dialog.ts and panel.ts itself)
+    await within(() => provided.compactDialog("1")); // (a first opening: the flows' chunk, then the dialog)
+    expect([late.F !== null, shown(), $("cx-title").textContent]).toEqual([true, true, tt("ctx.compactTitle", { title: "S1" })]);
+    await key($("cx-text"), "Escape");
+    expect(shown()).toBe(false);
+  });
+});
+
 describe("web/features/ctx", () => {
   test("registered at app.d's numbers; the overlays and what the page calls", async () => {
     // (Stage 10.4k, D501) no panel of its own: no overlay "cxp", no sessionOpen 191 / sessionClose 186 (the overview's body

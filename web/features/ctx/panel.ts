@@ -22,6 +22,7 @@ import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { oldestEntryId } from "../../lib/core-sessions.ts";
 import { closeAside } from "../aside/aside.ts";
+import { plugPanel } from "./late.ts";
 
 const $ = (id: string) => document.getElementById(id);
 export const CXP_REFRESH_MS = 1200, CXP_JUMP_PAGES = 25;
@@ -96,6 +97,8 @@ export function ctxPanelState(state: any): void {
     if (cxp.getState().sid && !(st && st.busy)) void loadCtx();
   }, CXP_REFRESH_MS);
 }
+
+plugPanel(ctxPanelState); // (Stage 10.9c: the overview's chunk brings this module; ./index.ts's state 191 calls it from now on)
 
 /** A row's parts opened or closed. */
 export function toggleKind(kind: string): void {

@@ -47,7 +47,7 @@ export function cleanupTotalLines(tot: any): Line[] {
 // ---- the archived sessions' cleanup (Stage 6.0l, D334; after pi-pocket (MIT) 0.30.0 #367): GET /api/cleanup's plan
 /** The ages the sheet offers (days not used; 0: any), in its order, and the one it starts on. */
 export const CLEANUP_AGES = [7, 30, 90, 0];
-export const CLEANUP_AGE_FIRST = 30;
+export { CLEANUP_AGE_FIRST } from "./store.ts"; // (Stage 10.9c: the store's, which is in the first chunk; this module is not)
 /** How many sessions one POST /api/cleanup takes: the sheet shows its progress between them. */
 export const CLEANUP_BATCH = 10;
 

@@ -7,7 +7,7 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
-import { CX_MAX } from "../ctx/dialog.ts"; // (Stage 8.9i: imported, was the page's lent cxMax)
+import { CX_MAX } from "../ctx/late.ts"; // (Stage 8.9i: imported, was the page's lent cxMax; 10.9c: from the first-chunk side)
 import { qrGet, qrGoing, qrLetGo, qrSet } from "../quote-reply/store.ts";
 import * as geo from "./geo.ts";
 import { pipGet, pipPut, pipStorage } from "./storage.ts";

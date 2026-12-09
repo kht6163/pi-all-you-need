@@ -9,7 +9,7 @@ import { OPEN_MODALS } from "../../core/host-modal.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
 import { sheetClosed, type SheetState } from "../../core/sheet.tsx";
-import { plainClick } from "../../lib/peek.ts";
+import { plainClick } from "../../lib/core-ui.ts"; // (Stage 10.9c: not lib/peek.ts, the preview's chunk's)
 import { sendIdDrop } from "../../lib/send-id.ts";
 
 type Aux = { id: string; close(): void };

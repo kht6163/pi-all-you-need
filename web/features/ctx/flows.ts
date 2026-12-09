@@ -8,7 +8,11 @@ import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { stores } from "../../core/store.ts";
-import { CX_MAX, cxFailed, openCtxDialog } from "./dialog.ts";
+import { openCtxDialog } from "./dialog.ts";
+// (Stage 10.9c) A lazy chunk: what tells a compaction's end from the state (watchCompaction, stopCompaction) is ./late.ts's
+import { compactEnded, compactPending, CX_MAX, cxFailed } from "./late.ts";
+
+export { resetFlows, stopCompaction, watchCompaction } from "./late.ts";
 import { page } from "../../core/page-ref.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 
@@ -42,41 +46,6 @@ export async function saveInstructions(id: string, text: string): Promise<(() =>
     page.notice(() => t(r.text ? "ctx.instructionsSaved" : "ctx.instructionsCleared", { title: name }), "info");
   } catch (err) { return cxFailed(err as ApiError); }
   return undefined;
-}
-
-const compactPending = new Map<string, number>(); // session id -> compaction task id still summarizing
-const seenFailures = new Map<string, number | null>(); // session id -> the compactionFailure taskId already known
-
-/** Stop aborted session `id`'s compaction: its pending one is forgotten (app.js's composer env). */
-export const stopCompaction = (id: string): boolean => compactPending.delete(String(id));
-
-/** The open session's state (hook state 160): a pending compaction's end, a new failure, each told once. */
-export function watchCompaction(state: any): void {
-  const cur = session().sid;
-  if (!cur || !state) return;
-  if (compactPending.has(cur)) compactEnded(cur, compactPending.get(cur)!, state);
-  const f = state.compactionFailure, known = seenFailures.get(cur); // (after compactEnded: it may have told f)
-  const fid = f && typeof f.taskId === "number" ? f.taskId : null;
-  // the first state of a session only learns the failure that is already there (it was shown before, or never ours)
-  if (known === undefined) seenFailures.set(cur, fid);
-  else if (fid !== null && fid !== known) {
-    seenFailures.set(cur, fid);
-    page.notice(() => t("ctx.compactFailed", { error: f.error || "" }));
-  }
-}
-
-/** Whether pending compaction `task` of session `id` has ended in `state` (then told once and forgotten). */
-function compactEnded(id: string, task: number, state: any): boolean {
-  const f = state.compactionFailure;
-  if (f && f.taskId === task) {
-    compactPending.delete(id);
-    if (seenFailures.get(id) !== task) { seenFailures.set(id, task); page.notice(() => t("ctx.compactFailed", { error: f.error || "" })); }
-    return true;
-  }
-  if (state.compacting) return false;
-  compactPending.delete(id);
-  page.notice(() => t("ctx.compacted"), "info");
-  return true;
 }
 
 /** The compaction dialog of session `id` (optional instructions for the summary). */
@@ -134,6 +103,3 @@ export async function runReset(id: string, text: string): Promise<(() => string)
   page.notice(() => t("ctx.resetDone"), "info");
   return undefined;
 }
-
-/** Test only: the pending compactions and known failures forgotten. */
-export function resetFlows(): void { compactPending.clear(); seenFailures.clear(); }

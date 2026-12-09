@@ -8,7 +8,8 @@ import { t } from "../../core/i18n.ts";
 import { editing, usage, type Dlg, type SpendMsg } from "./store.ts";
 import { closeSpendDialog, focus, resetDialog } from "./dialog.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { parseTokenLimit, spendSessionView } from "../../lib/spend-first.ts";
+import { parseTokenLimit } from "../../lib/spend-first.ts";
+import { spendSessionView } from "../../lib/spend.ts"; // (Stage 10.9c: the view is spend.ts's, out of the first chunk as this module is)
 
 export * from "./dialog.ts";
 

@@ -613,6 +613,13 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     // (the session and head menus' boxes, the project chooser), the fork menu, the Usage sheet's requests. Their frames
     // (ids, hidden) stay first; an opening shows once the chunk is here (web/core/after-boot.ts fetches it at idle)
     for (const f of ["web/features/general/GeneralPane.tsx", "web/features/about/AboutCard.tsx", "web/features/menus/Menus.tsx", "web/features/menus/ProjectMenu.tsx", "web/features/fork/ForkMenu.tsx", "web/features/spend/usage.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, false]);
+    // (Stage 10.9c) the first JS's headroom: find's search and moves (find/late.ts keeps Ctrl+F, findShows, findNode),
+    // the context dialog and its flows (ctx/late.ts keeps watchCompaction and the caps) and the overview's breakdown, a
+    // delete's worktree lines with the cleanup plan, the spend tab's and the Usage dialog's views (lib/spend.ts), PiP's
+    // rows (lib/pip-rows.ts) and the session preview's lib (lib/peek.ts) leave the first chunk; their first-chunk side
+    // fetches them at the first idle after boot (web/core/after-boot.ts) or when first used
+    for (const f of ["web/features/find/logic.ts", "web/features/ctx/dialog.ts", "web/features/ctx/flows.ts", "web/features/ctx/panel.ts", "web/features/cleanup/lines.ts", "web/features/cleanup/plan.ts", "web/lib/pip-rows.ts", "web/lib/peek.ts"]) expect([f, existsSync(join(ROOT, f)), inFirst(join(ROOT, f))]).toEqual([f, true, false]);
+    for (const f of ["web/features/find/late.ts", "web/features/ctx/late.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, true]);
     // (Stage 8.8w2) a web/lib module X.ts with an X-first.ts (what the first screen takes of it: registrations, the eager
     // stores' names) stays out of the first chunk: a chunk takes a module whole, so one name imported from X.ts by a
     // first-screen module would bring all of X.ts back (import that name from X-first.ts, or move it there)

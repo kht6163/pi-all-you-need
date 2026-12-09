@@ -84,6 +84,22 @@ beforeEach(async () => {
   document.body.classList.remove("drawer-open");
 });
 
+describe("(Stage 10.9c) the search's chunk", () => {
+  test("the search and the moves (logic.ts) are a lazy chunk: an opening before it came opens the bar once it came (hidden until then, nothing half drawn); after it, at once", async () => {
+    const late = await import("../web/features/find/late.ts");
+    expect(late.L).toBe(null);
+    let before: unknown[] = [];
+    // (read within the call: the chunk may come before act returns)
+    await act(() => { provided.find.open(); before = [host.hidden, view.getState().open, [...page.layers]]; });
+    expect(before).toEqual([true, false, []]);
+    await act(async () => { await late.logic(); });
+    expect([late.L !== null, host.hidden, view.getState().open, document.activeElement === $("find-q"), page.layers]).toEqual([true, false, true, true, ["find"]]);
+    await close();
+    await open(); // (here now: the bar shows within the call, as before)
+    expect([host.hidden, page.layers]).toEqual([false, ["find"]]);
+  });
+});
+
 describe("the bar", () => {
   test("its markup in #find: the box (search, Enter key hint, 200 at most, no autocomplete or spellcheck), the count, the arrows, close, the snippet", async () => {
     expect(host.hidden).toBe(true);
