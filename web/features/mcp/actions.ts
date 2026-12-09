@@ -155,27 +155,44 @@ const runtimePathText = (e: "absolute" | "long") => () => (e === "long" ? t("mcp
  * checks it (nothing sent when refused); then the route says what the save would do (dry: true) and, when approved
  * servers would need approving again, #confirm names them before the save (cancel: nothing saved); none: no question.
  * The answer's `changed` is the line. Returns {saved}, or {field}: the text for under the field (a refused path).
+ * (Stage 10.8n, SR10) The save carries the dry run's rev: 409 mcp_changed (the config changed since) asks again on it (O1);
+ * a dry answer without dry: true is a server that saved it — taken as saved, nothing sent again (O2); PIAYN_MCP_<NAME>
+ * set (the runtime's source "env"): a clear says that value is used, not the PATH (S2).
  */
 export async function setRuntime(name: "node" | "uv" | "docker", value: string | null): Promise<{ saved: boolean; field?: () => string }> {
   if (get().busy) return { saved: false };
   if (value !== null) { const e = mcpRuntimePathError(value); if (e) return { saved: false, field: runtimePathText(e) }; }
   const refused = () => (failCode === "bad_mcp" && failParams && failParams.field === name ? (setMsg(null), { saved: false, field: runtimePathText("absolute") }) : { saved: false });
-  const dry = await change("/api/mcp/runtimes", "POST", { [name]: value, dry: true }, null, { noReload: true, inline: true });
-  if (!dry) return refused();
-  const lost = mcpRuntimeLost(dry);
-  if (lost.length) {
-    const yes = await confirm({
-      title: () => t(value === null ? "mcp.rt.clearTitle" : "mcp.rt.setTitle", { name }),
-      body: () => [["cf-warn", t("mcp.rt.lose", { count: lost.length, names: lost.join(", ") })], ["cf-note", value === null ? t("mcp.rt.toPath", { name }) : mcpVisible(value)]],
-      ok: () => t(value === null ? "mcp.rt.clear" : "mcp.save"), cancel: () => t("mcp.cancel"),
-    });
-    if (!yes) return { saved: false };
+  const env = runtimeEnv(name);
+  const done = (r: any) => {
+    const n = Array.isArray(r.changed) ? r.changed.length : 0;
+    setMsg(() => (n ? t("mcp.rt.savedLost", { name, count: n }) : value !== null ? t("mcp.rt.saved", { name }) : env ? t("mcp.rt.clearedEnv", { name, env }) : t("mcp.rt.cleared", { name })), n ? "warn" : "ok");
+    return { saved: true };
+  };
+  for (let tries = 0; tries < 3; tries++) {
+    const dry = await change("/api/mcp/runtimes", "POST", { [name]: value, dry: true }, null, { noReload: true, inline: true });
+    if (!dry) return refused();
+    if (dry.dry !== true) { await fetchList(); return done(dry); }
+    const lost = mcpRuntimeLost(dry);
+    if (lost.length) {
+      const yes = await confirm({
+        title: () => (value !== null ? t("mcp.rt.setTitle", { name }) : env ? t("mcp.rt.clearTitleEnv", { name, env }) : t("mcp.rt.clearTitle", { name })),
+        body: () => [["cf-warn", t("mcp.rt.lose", { count: lost.length, names: lost.join(", ") })], ["cf-note", value !== null ? mcpVisible(value) : env ? t("mcp.rt.toEnv", { name, env }) : t("mcp.rt.toPath", { name })]],
+        ok: () => (value !== null ? t("mcp.save") : t(env ? "mcp.rt.clearEnv" : "mcp.rt.clear")), cancel: () => t("mcp.cancel"),
+      });
+      if (!yes) return { saved: false };
+    }
+    const r = await change("/api/mcp/runtimes", "POST", { [name]: value, ...(Number.isInteger(dry.rev) ? { rev: dry.rev } : {}) }, null, { inline: true });
+    if (!r && failCode === "mcp_changed") { setMsg(() => t("mcp.rt.stale"), "warn"); continue; }
+    if (!r) return refused();
+    return done(r);
   }
-  const r = await change("/api/mcp/runtimes", "POST", { [name]: value }, null, { inline: true });
-  if (!r) return refused();
-  const n = Array.isArray(r.changed) ? r.changed.length : 0;
-  setMsg(() => (n ? t("mcp.rt.savedLost", { name, count: n }) : t(value === null ? "mcp.rt.cleared" : "mcp.rt.saved", { name })), n ? "warn" : "ok");
-  return { saved: true };
+  return { saved: false };
+}
+/** (Stage 10.8n, SR10 S2) PIAYN_MCP_<NAME> when it is what the server runs for `name` (the runtime's source "env"), else "". */
+export function runtimeEnv(name: string): string {
+  const r = get().data?.runtimes?.[name];
+  return r && r.source === "env" ? `PIAYN_MCP_${name.toUpperCase()}` : "";
 }
 /**
  * A tool's "use" / "allowed in plan" switch: only the list it changes goes, the stored list with the tool's original

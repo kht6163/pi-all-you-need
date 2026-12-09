@@ -108,12 +108,15 @@ export type SshRouteDeps = {
  * (Stage 7.7c, D406): fn(id) awaited before a connected host with no remote project is removed, at most REMOVING_MS (the
  * MCP routes stop its servers and remove MCP's folder there while it can still be reached). onHostEdited (Stage 10.7a,
  * D531): fn(id, the host before) after the owner's edit; it answers the ids of MCP servers whose approval that took
- * (the host's runtime is in their approval), named in the edit's answer as `mcpChanged`.
+ * (the host's runtime is in their approval), named in the edit's answer as `mcpChanged`. onHostEditDry (Stage 10.8n):
+ * fn(id, the host as the edit would leave it) for an edit asked first ({…, dry: true}: checked, nothing saved); it
+ * answers the MCP servers whose approval that edit would take, by id and name (the answer's `mcpChanged`, `mcpNames`).
  */
 export type SshFeature = {
   transport: SshTransport; hosts: SshHosts; remote: SshRemote; close: () => Promise<void>; onHostRemoved(fn: (id: string) => void): void;
   onHostRemoving(fn: (id: string) => Promise<void>): void;
   onHostEdited(fn: (id: string, before: StoredHost) => string[] | void): void;
+  onHostEditDry(fn: (id: string, after: StoredHost) => { id: string; name: string }[]): void;
 };
 /** (Stage 7.7c) How long a host's removal waits for its onHostRemoving listeners. */
 export const REMOVING_MS = 20_000;
@@ -132,6 +135,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
   const removedFns: ((id: string) => void)[] = [];
   const removingFns: ((id: string) => Promise<void>)[] = [];
   const editedFns: ((id: string, before: StoredHost) => string[] | void)[] = [];
+  const editDryFns: ((id: string, after: StoredHost) => { id: string; name: string }[])[] = [];
   const hosts = new SshHosts({ file: join(d.home, SSH_PATHS.hosts), log: (l) => log(l) });
   hosts.load();
   const transport = createSshTransport({
@@ -271,7 +275,16 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (verb === undefined) {
         // (Stage 10.7g, SR8 S3) the host right before this edit, read in the edits' order (not before an earlier one lands)
         let before = hostOf(id);
-        const h = await hosts.edit(id, { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}), ...("keychainTrust" in b ? { keychainTrust: b.keychainTrust } : {}), ...("acceptOs" in b ? { acceptOs: b.acceptOs } : {}) }, (was) => { before = was; });
+        if (b.dry !== undefined && typeof b.dry !== "boolean") return json(400, { error: "dry: true or false", code: "bad_json_body" });
+        const fields = { ...("name" in b ? { name: b.name } : {}), ...("runtime" in b ? { runtime: b.runtime } : {}), ...("channels" in b ? { channels: b.channels } : {}), ...("idleMin" in b ? { idleMin: b.idleMin } : {}), ...("shell" in b ? { shell: b.shell } : {}), ...("keychainAsk" in b ? { keychainAsk: b.keychainAsk } : {}), ...("keychainTrust" in b ? { keychainTrust: b.keychainTrust } : {}), ...("acceptOs" in b ? { acceptOs: b.acceptOs } : {}) };
+        // (Stage 10.8n, SR10 O3) asked first: the same checks, nothing saved, logged or sent; the MCP servers it would take
+        if (b.dry === true) {
+          const after = await hosts.edit(id, fields, undefined, { dry: true });
+          const lost: { id: string; name: string }[] = [];
+          for (const fn of editDryFns) { try { lost.push(...fn(id, after)); } catch (e) { log(`ssh: host ${id}: an edit's dry listener failed (${e instanceof Error ? e.message : String(e)})`); } }
+          return json(200, maskDeep({ ok: true, dry: true, mcpChanged: lost.map((x) => x.id), mcpNames: lost.map((x) => x.name) }));
+        }
+        const h = await hosts.edit(id, fields, (was) => { before = was; });
         if ("keychainTrust" in b) log(`ssh: host "${h.name}" (${id}): the keychain trust turned off by ${peer ?? "?"}`);
         if ("acceptOs" in b) log(`ssh: host "${h.name}" (${id}): its OS (${h.osPin ?? "?"}) confirmed by ${peer ?? "?"}`);
         transport.edited(id);
@@ -377,5 +390,6 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
     transport, hosts, remote, close: async () => { remote.stop(); await transport.close(); }, onHostRemoved: (fn) => { removedFns.push(fn); },
     onHostRemoving: (fn) => { removingFns.push(fn); },
     onHostEdited: (fn) => { editedFns.push(fn); },
+    onHostEditDry: (fn) => { editDryFns.push(fn); },
   };
 }

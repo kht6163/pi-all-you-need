@@ -238,9 +238,10 @@ export class SshHosts {
   /**
    * Edits what may change (name, runtime, channels, idle minutes, shell, keychainAsk); null clears an optional field.
    * (Stage 10.7g, SR8 S3) `seen`: the host as it was right before this edit (a copy, inside the edits' order: another
-   * edit of it in between is not taken for this one's).
+   * edit of it in between is not taken for this one's). (Stage 10.8n) `dry`: every check, nothing saved — the host as
+   * this edit would leave it.
    */
-  edit(id: string, e: HostEdit, seen?: (before: StoredHost) => void): Promise<StoredHost> {
+  edit(id: string, e: HostEdit, seen?: (before: StoredHost) => void, o: { dry?: boolean } = {}): Promise<StoredHost> {
     return this.exclusive(() => {
       this.writable();
       const h = this.hosts.find((x) => x.id === id);
@@ -260,7 +261,7 @@ export class SshHosts {
         if (e.acceptOs !== true) throw new SshError("bad_accept_os", "acceptOs is true");
         if (n.platform && n.osPin !== n.platform.os) { n.osPin = n.platform.os; delete n.keychainTrust; }
       }
-      this.save(this.hosts.map((x) => (x.id === id ? n : x)));
+      if (!o.dry) this.save(this.hosts.map((x) => (x.id === id ? n : x)));
       return copy(n);
     });
   }

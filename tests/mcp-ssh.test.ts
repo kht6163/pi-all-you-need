@@ -188,6 +188,13 @@ describe("a stdio MCP server of an SSH host", () => {
 
   test("(Stage 10.7a, D531; 10.7g SR8 S2) the host's edit setting its runtime answers mcpChanged with its approved servers, which are changed then; clearing it brings them back", async () => {
     expect((await serverOf(id)).approval.state).toBe("approved");
+    // (Stage 10.8n, SR10 O3) asked first (dry): the servers it would take by id and name, nothing saved; dry is a boolean
+    const runtimeNow = async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId).runtime ?? null;
+    const dry = await c.post(`/api/ssh/hosts/${hostId}`, { runtime: BUN, dry: true });
+    expect([dry.status, dry.j.dry, dry.j.mcpChanged, dry.j.mcpNames?.length === dry.j.mcpChanged?.length, await runtimeNow(), (await serverOf(id)).approval.state]).toEqual([200, true, expect.arrayContaining([id]), true, null, "approved"]);
+    expect(dry.j.mcpNames).toContain((await serverOf(id)).name);
+    expect((await c.post(`/api/ssh/hosts/${hostId}`, { runtime: BUN, dry: "yes" })).status).toBe(400);
+    expect((await c.post(`/api/ssh/hosts/${hostId}`, { runtime: "relative/node", dry: true })).j.code).toBe("bad_runtime");
     const set = await c.post(`/api/ssh/hosts/${hostId}`, { runtime: BUN });
     expect([set.status, set.j.mcpChanged]).toEqual([200, expect.arrayContaining([id])]);
     expect((await serverOf(id)).approval.state).toBe("changed");

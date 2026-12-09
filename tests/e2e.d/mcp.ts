@@ -460,8 +460,10 @@ export default [
         await page.until(`${state("approved")} && !${q('[data-ui-key="rt:clear:node"]')}`, "cleared elsewhere: approved again");
         expect((await client(base).post("/api/mcp/runtimes", { node: MCP_TEST_BUN })).status).toBe(200);
         await page.until(`${state("needed")} && !!${q('[data-ui-key="rt:clear:node"]')}`, "set elsewhere: approve again");
+        // (Stage 10.8n, SR10 S2) this server runs PIAYN_MCP_NODE (serverEnv): [clear] and its line name that, not the PATH
+        expect(await page.eval(`${q('[data-ui-key="rt:clear:node"]')}.textContent`)).toBe(await tr(page, "mcp.rt.clearEnv"));
         await page.eval(`${q('[data-ui-key="rt:clear:node"]')}.click()`);
-        const cleared = await tr(page, "mcp.rt.cleared", { name: "node" });
+        const cleared = await tr(page, "mcp.rt.clearedEnv", { name: "node", env: "PIAYN_MCP_NODE" });
         await page.until(`${state("approved")} && document.getElementById("smc-msg").textContent === ${JSON.stringify(cleared)}`, "cleared in the tab");
         expect(await page.eval(`document.getElementById("confirm").hidden`)).toBe(true);
         await closeTab(ctx);

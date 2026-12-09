@@ -161,8 +161,28 @@ export async function saveEdit(h: Host): Promise<void> {
   if (keychainHost(h) && h.keychainTrustedAt && d.kcTrust === false) r.body.keychainTrust = false;
   if (osChangedText(h) && d.acceptOs) r.body.acceptOs = true;
   if (!Object.keys(r.body).length) { S.edit = null; bump(); return; }
-  const ok = await call(path(h.id), r.body, (a) => (Array.isArray(a?.mcpChanged) && a.mcpChanged.length ? t("mcp.rt.hostSaved", { name: r.body.name || h.name, count: a.mcpChanged.length }) : t("ssh.saved", { name: r.body.name || h.name })), { host: h }); // (Stage 10.8f: a runtime that took MCP approvals, D531)
-  if (!ok) { if (fieldOf(fail.code) && S.edit === d) { d.err = { error: fail.code, params: fail.params, field: fieldOf(fail.code) }; bump(); } return; }
+  const savedText = (a: any) => (Array.isArray(a?.mcpChanged) && a.mcpChanged.length ? t("mcp.rt.hostSaved", { name: r.body.name || h.name, count: a.mcpChanged.length }) : t("ssh.saved", { name: r.body.name || h.name })); // (Stage 10.8f: a runtime that took MCP approvals, D531)
+  const refused = () => { if (fieldOf(fail.code) && S.edit === d) { d.err = { error: fail.code, params: fail.params, field: fieldOf(fail.code) }; bump(); } };
+  // (Stage 10.8n, SR10 O3) a runtime set, changed or cleared takes the approval of this host's MCP servers (D531): asked
+  // first as Settings > MCP's runtime paths are — the same edit with dry: true names them, #confirm before the save
+  if ("runtime" in r.body) {
+    const dry = await call(path(h.id), { ...r.body, dry: true }, null, { host: h });
+    if (!dry) { refused(); return; }
+    // (a server that does not know dry saved it: taken as saved)
+    if (dry.dry !== true) { setMsg(() => savedText(dry), "ok"); S.edit = null; await fetchList(); return; }
+    const names: string[] = Array.isArray(dry.mcpNames) ? dry.mcpNames.filter((x: unknown) => typeof x === "string").map((x: string) => sshVisible(x).slice(0, 60)) : [];
+    if (names.length) {
+      const rt = r.body.runtime;
+      const yes = await confirm({
+        title: () => t("mcp.rt.hostTitle", { name: h.name }),
+        body: () => [["cf-warn", t("mcp.rt.hostLose", { count: names.length, names: names.join(", ") })], ["cf-note", rt ? sshVisible(rt) : t("mcp.rt.hostProbe")]],
+        ok: () => t("ssh.save"), cancel: () => t("ssh.cancel"),
+      });
+      if (!yes || S.edit !== d) return;
+    }
+  }
+  const ok = await call(path(h.id), r.body, savedText, { host: h });
+  if (!ok) { refused(); return; }
   S.edit = null;
   await fetchList();
 }

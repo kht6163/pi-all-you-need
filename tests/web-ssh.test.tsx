@@ -672,3 +672,62 @@ describe("Stage 10.8f: a host's edit that took MCP approvals", () => {
     }
   });
 });
+
+// (Stage 10.8n, SR10 O3) A host's runtime edit takes the approval of that host's MCP servers (D531): asked first, as
+// Settings > MCP's runtime paths are — POST /api/ssh/hosts/<id> {…, dry: true} names them (mcpChanged, mcpNames), #confirm
+// before the save (cancel: nothing saved, the form stays); none: no question; an edit that leaves the runtime: no dry run.
+// (The Stage 10.8f test above: a server that answers the dry run without dry: true saved it — taken as saved.)
+describe("Stage 10.8n: a host's runtime edit asked first", () => {
+  test("the dry run, #confirm with the MCP servers it would take (cancel: nothing saved); none: no question; another field: no dry run", async () => {
+    let names: string[] = ["fs", "<b>git</b>"], rt: string | null = null;
+    const P = `/api/ssh/hosts/${HID}`;
+    answer = (p, init) => {
+      if (p === "/api/ssh") return list([host({ state: "ready", ...(rt ? { runtime: rt } : {}) })]);
+      if (p !== P) return { ok: true };
+      const b = JSON.parse(String(init!.body));
+      const ids = names.map((_, i) => `m${i}bcdefghij`);
+      if (b.dry === true) return { ok: true, dry: true, mcpChanged: ids, mcpNames: names };
+      if ("runtime" in b) rt = b.runtime;
+      return { ...host({ state: "ready", ...(rt ? { runtime: rt } : {}) }), ...("runtime" in b && ids.length ? { mcpChanged: ids } : {}) };
+    };
+    await pane();
+    const T = (k: string, o?: Record<string, unknown>) => W.I18N.t(k, o) as string;
+    const open = async (patch: Record<string, unknown>) => {
+      fireEvent.click(q(`[data-ui-key="edit:${HID}"]`)!);
+      await waitFor(() => expect(M.S.edit).not.toBe(null));
+      Object.assign(M.S.edit!, patch);
+      calls = []; ui.confirms = [];
+    };
+    const save = () => act(() => M.saveEdit(M.S.data!.hosts[0] as any));
+    ui.answer = false;
+    await open({ runtime: "/opt/node/bin/node" });
+    await save();
+    expect(posts()).toEqual([[P, { runtime: "/opt/node/bin/node", dry: true }]]);
+    expect(ui.confirms.map((c) => [c.title, c.ok, c.body.map((r: string[]) => r[1]), c.body[0][0]])).toEqual([[T("mcp.rt.hostTitle", { name: "devbox" }), T("ssh.save"), [T("mcp.rt.hostLose", { count: 2, names: "fs, <b>git</b>" }), "/opt/node/bin/node"], "cf-warn"]]);
+    expect([rt, M.S.edit !== null]).toEqual([null, true]);
+    ui.answer = true;
+    calls = []; ui.confirms = [];
+    await save();
+    expect([posts(), ui.confirms.length, rt, M.S.edit]).toEqual([[[P, { runtime: "/opt/node/bin/node", dry: true }], [P, { runtime: "/opt/node/bin/node" }]], 1, "/opt/node/bin/node", null]);
+    expect(M.S.msg!.fn()).toBe(T("mcp.rt.hostSaved", { name: "devbox", count: 2 }));
+    // cleared: the note says the runtime piayn finds is used; nothing would be taken: no question
+    names = [];
+    await open({ runtime: "" });
+    await save();
+    expect([posts(), ui.confirms.length, rt]).toEqual([[[P, { runtime: null, dry: true }], [P, { runtime: null }]], 0, null]);
+    expect(M.S.msg!.fn()).toBe(T("ssh.saved", { name: "devbox" }));
+    names = ["fs"];
+    rt = "/opt/node/bin/node";
+    await act(() => M.fetchList());
+    ui.answer = false;
+    await open({ runtime: "" });
+    await save();
+    expect(ui.confirms.map((c) => c.body.map((r: string[]) => r[1]))).toEqual([[T("mcp.rt.hostLose", { count: 1, names: "fs" }), T("mcp.rt.hostProbe")]]);
+    // another field only: saved with no dry run
+    ui.answer = true;
+    act(() => M.cancelEdit());
+    await open({ name: "box2" });
+    await save();
+    expect([posts(), ui.confirms.length]).toEqual([[[P, { name: "box2" }]], 0]);
+  });
+});

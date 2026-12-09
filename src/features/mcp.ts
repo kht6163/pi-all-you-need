@@ -34,9 +34,10 @@
  *        drops that image pin, /trust keeps it (a new approval pins the CLI again).
  * - POST /api/mcp/import {text, scope, projectId?, apply, pick?, values?} (values[<text's name>]: {env?, headers?, bearer?,
  *        version?, name?} — name: created under it, Stage 3.7r), /api/mcp/ack {at}, /api/mcp/runtimes {node|uv|docker:
- *        path|null, rescan?, dry?} -> {ok, runtimes, changed: ids, rev} (Stage 10.8f: dry -> {ok, dry, changed, names, rev}: the
+ *        path|null, rescan?, dry?, rev?} -> {ok, runtimes, changed: ids, rev} (Stage 10.8f: dry -> {ok, dry, changed, names, rev}: the
  *        approved servers that save would leave needing approval, nothing written) (Stage 10.7a, D531: a path set, changed or cleared takes
- *        the approval of every approved server that runs it — named in `changed` and the log).
+ *        the approval of every approved server that runs it — named in `changed` and the log; Stage 10.8n: `changed` is those
+ *        only, the dry run's count; a save with the dry run's `rev` is refused 409 mcp_changed once the config changed since).
  * Logs name ids, names, scopes and what changed (launch / secrets / toggle / filters), never values or arguments.
  * Nothing here imports src/server.ts or src/agent.ts.
  */
@@ -93,6 +94,8 @@ export type McpRouteDeps = {
     onHostRemoved: SshFeature["onHostRemoved"];
     /** (Stage 10.7a, D531) after the owner edited a host (its runtime: the approvals of its servers); absent in older fakes */
     onHostEdited?: SshFeature["onHostEdited"];
+    /** (Stage 10.8n) the owner's edit asked first (POST /api/ssh/hosts/<id> {…, dry: true}); absent in older fakes */
+    onHostEditDry?: SshFeature["onHostEditDry"];
     /** (Stage 7.7c) before a connected host is removed (absent in tests' fakes) */
     onHostRemoving?: SshFeature["onHostRemoving"];
     /**
@@ -131,14 +134,17 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   };
   markApprovals((s) => !s.remote, "Settings > MCP's runtime paths");
   /**
-   * (Stage 10.7a, D531) The approved servers among `ids` that a change of the runtime paths a person set took out of
-   * their approval (approved under `before`, not under the store's context now).
+   * (Stage 10.7a, D531) The approved servers among `servers` that a change took out of their approval: approved as they
+   * were under `before`, not as `after` has them under `ctx`. (Stage 10.8n, SR10 S1) The one count of the runtime save, its
+   * dry run and an SSH host's edit (and its dry run): a server never approved is never in it, whatever moved.
    */
-  const unapproved = (servers: readonly McpServer[], before: ApprovalCtx): string[] => {
-    const now = store.approvalCtx();
-    const held = (s: McpServer, c: ApprovalCtx): boolean => isApproved(s, c);
-    return servers.filter((s) => approvalNeeded(s) && held(s, before) && !held(s, now)).map((s) => s.id);
+  const lostBy = (servers: readonly McpServer[], before: ApprovalCtx, ctx: ApprovalCtx, after: (s: McpServer) => McpServer | undefined = (s) => s): McpServer[] => {
+    const held = (s: McpServer | undefined, c: ApprovalCtx): boolean => !!s && approvalNeeded(s) && isApproved(s, c);
+    return servers.filter((s) => held(s, before) && !held(after(s), ctx));
   };
+  /** (Stage 10.7a, D531) lostBy after a write: each server as the store has it now, under the store's context now (ids). */
+  const unapproved = (servers: readonly McpServer[], before: ApprovalCtx): string[] =>
+    lostBy(servers, before, store.approvalCtx(), (s) => store.get(s.id)).map((s) => s.id);
   const mp = mcpPaths(paths);
   const enabled = () => extensions.isEnabled(MCP_EXTENSION);
   // (wave 7.6) the SSH side: the switch, the hosts (a host's name for views, the prompt and the approval notes), and a
@@ -161,6 +167,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       const ids = unapproved(store.list().filter((s) => s.remote?.hostId === hid), { ...was, hostRuntime: (id) => (id === hid ? before.runtime : was.hostRuntime(id)) });
       if (ids.length) log(`mcp: SSH host ${hid}'s runtime changed; ${ids.length} server(s) need a new approval (${ids.join(", ")})`);
       return ids;
+    });
+    // (Stage 10.8n, SR10 O3) the owner's edit asked first (dry): the servers it would take, nothing written or logged
+    f.onHostEditDry?.((hid, after) => {
+      const now = store.approvalCtx();
+      return lostBy(store.list().filter((s) => s.remote?.hostId === hid), now, { ...now, hostRuntime: (id) => (id === hid ? after.runtime : now.hostRuntime(id)) })
+        .map((s) => ({ id: s.id, name: s.name }));
     });
     tidy = createRemoteTidy({
       servers: () => store.list(),
@@ -743,6 +755,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         }
         if (b.rescan !== undefined && typeof b.rescan !== "boolean") throw refuse("bad_mcp", "rescan: true", { field: "rescan" });
         if (b.dry !== undefined && typeof b.dry !== "boolean") throw refuse("bad_mcp", "dry: true", { field: "dry" });
+        if (b.rev !== undefined && !Number.isInteger(b.rev)) throw refuse("bad_mcp", "rev: the dry run's rev", { field: "rev" });
         const projectPaths = [...projectMap().values()];
         // (a server of an SSH host keeps the host's realpaths: this computer's runtimes are not its, wave 7.6)
         // ((Stage 10.5v, D522) a command server's only: an npm, PyPI or docker server finds its runtimes at every start, so
@@ -751,15 +764,18 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         // (Stage 10.7a, D531) a runtime path set, changed or cleared: the approved servers that run it need a new approval
         const before = store.approvalCtx(), servers = store.list();
         // (Stage 10.8f) dry: what this save would do — the servers it would leave needing approval, by id and name (Settings >
-        // MCP's runtime fields ask with them first) — nothing written. The same sums as the save's, on the same state.
+        // MCP's runtime fields ask with them first) — nothing written. (Stage 10.8n, SR10 S1) The same count as the save's
+        // (lostBy): each server as the save would leave it (its resolved paths moved), under the new paths.
         if (b.dry === true) {
           const after: ApprovalCtx = { ...before, runtimes: { ...next } };
-          const held = (s: McpServer, c: ApprovalCtx): boolean => approvalNeeded(s) && isApproved(s, c);
-          const lost = servers.filter((s) => held(s, before) && ((resolved[s.id] && canonicalJson(resolved[s.id]) !== canonicalJson(s.stdio!.resolved)) || !held(s, after)));
+          const lost = lostBy(servers, before, after, (s) => (resolved[s.id] && canonicalJson(resolved[s.id]) !== canonicalJson(s.stdio!.resolved) ? { ...s, stdio: { ...s.stdio!, resolved: resolved[s.id]! } } : s));
           return ok(200, { ok: true, dry: true, changed: lost.map((s) => s.id), names: lost.map((s) => s.name), rev: store.rev() });
         }
-        const moved = store.setRuntimes(next, resolved);
-        const changed = [...new Set([...moved, ...unapproved(servers, before)])];
+        // (Stage 10.8n, SR10 O1) a save that carries the dry run's rev: refused when the config changed since (the tab asks
+        // again on it); no rev (an agent, the API): saved as before — the dialog is no boundary (D348), the hash is (D531)
+        if (b.rev !== undefined && b.rev !== store.rev()) throw refuse("mcp_changed", "the MCP config changed since the dry run: ask again");
+        store.setRuntimes(next, resolved);
+        const changed = unapproved(servers, before);
         if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.map((i) => `${i} ${store.get(i)?.name ?? ""}`.trim()).join(", ")})`);
         return ok(200, { ok: true, runtimes: runtimes(), changed, rev: store.rev() });
       }

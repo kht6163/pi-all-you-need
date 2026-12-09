@@ -14,7 +14,7 @@
 //   bun test tests/mcp-runtime-approve.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { InMemoryTransport } from "@modelcontextprotocol/client";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
 import { runtimesNow, sha256hex } from "../src/mcp/config.ts";
@@ -53,6 +53,7 @@ function rig(name: string, o: { hosts?: Host[]; before?: (data: string) => void 
   let handler!: (c: any) => Promise<Response>;
   const hosts: Host[] = o.hosts ?? [{ id: HOST, name: "devbox", dest: "u@devbox", platform: { os: "linux" } }];
   const edited: ((id: string, before: any) => string[] | void)[] = [];
+  const dryEdits: ((id: string, after: any) => { id: string; name: string }[])[] = [];
   const store = registerMcpRoutes({
     route: (_p, _o, h) => { handler = h; }, json: (status, body) => Response.json(body, { status }), log: (l: string) => logs.push(l), paths,
     extensions: { isEnabled: (id: string) => id === "mcp" || id === "ssh", onChange: () => {} } as any,
@@ -63,6 +64,7 @@ function rig(name: string, o: { hosts?: Host[]; before?: (data: string) => void 
       transport: { state: (id: string) => ({ id, state: "ready", since: 1 }) },
       onHostRemoved: () => {},
       onHostEdited: (fn: (id: string, before: any) => string[] | void) => { edited.push(fn); },
+      onHostEditDry: (fn: (id: string, after: any) => { id: string; name: string }[]) => { dryEdits.push(fn); },
       remote: { mcpHost: () => ({}) },
     }) as any,
   });
@@ -116,7 +118,13 @@ function rig(name: string, o: { hosts?: Host[]; before?: (data: string) => void 
     for (const k of Object.keys(patch) as (keyof Host)[]) if (patch[k] === undefined) delete h[k];
     return edited.flatMap((f) => f(id, before) ?? []);
   };
-  return { m, store, call, create, approve, view, runtimes, test: test_, editHost, logs, starts, env, root, data };
+  /** (Stage 10.8n) The owner's edit of a host asked first (POST /api/ssh/hosts/<id> {…, dry: true}): nothing changes. */
+  const editHostDry = (id: string, patch: Partial<Host>) => {
+    const after: Host = { ...hosts.find((x) => x.id === id)!, ...patch };
+    for (const k of Object.keys(patch) as (keyof Host)[]) if (patch[k] === undefined) delete after[k];
+    return dryEdits.flatMap((f) => f(id, after));
+  };
+  return { m, store, call, create, approve, view, runtimes, test: test_, editHost, editHostDry, logs, starts, env, root, data };
 }
 
 /** The MCP files of `from` written into `data` as piayn itself left them (mcp.json's text given; the state's shas match). */
@@ -408,5 +416,71 @@ describe("Settings > MCP's runtime fields (Stage 10.8f)", () => {
       expect([v.slice(0, 20), v.length, res.status === 200]).toEqual([v.slice(0, 20), v.length, mcpRuntimePathError(v) === null]);
     }
     expect(r.store.doc().runtimes).toEqual({});
+  });
+});
+
+// (Stage 10.8n, SR10 S1 / O1 / O3) The save's `changed` is what the dry run names (the approved servers that save takes —
+// not a command server never approved whose program moved); a save may carry the dry run's `rev` (409 mcp_changed when the
+// config changed since: the tab asks again; no rev, as an agent's or the API's: saved as before, D348); an SSH host's edit
+// is asked first the same way (the MCP side's onHostEditDry: the servers of that host its runtime would take, nothing changed).
+describe("Stage 10.8n: a save counts what the dry run counts; rev; an SSH host's edit asked first", () => {
+  test("(S1) a save's changed = the dry run's: a command server never approved whose program moved is not in it, an approved one is", async () => {
+    const r = rig("s1");
+    const dir = join(tmp, "s1-links");
+    mkdirSync(dir, { recursive: true });
+    const other = join(dir, "other-bun");
+    writeFileSync(other, `#!/bin/sh\nexec '${MCP_TEST_BUN}' "$@"\n`);
+    chmodSync(other, 0o755);
+    const link = (n: string) => { const p = join(dir, n); symlinkSync(MCP_TEST_BUN, p); return p; };
+    const a = link("cmd-a"), b = link("cmd-b");
+    const never = await r.create({ name: "never", stdio: { launch: { kind: "command", command: a, args: [FAKE_MCP] } } });
+    const held = await r.create({ name: "held", stdio: { launch: { kind: "command", command: b, args: [FAKE_MCP] } } });
+    const nx = await r.create(npm("nx"));
+    for (const id of [held, nx]) await r.approve(id);
+    // both programs are another file now
+    for (const p of [a, b]) { unlinkSync(p); symlinkSync(other, p); }
+    const dk = exe("rt-s1", "docker");
+    const dry = await r.runtimes({ docker: dk, dry: true });
+    expect([dry.j.changed, dry.j.names]).toEqual([[held], ["held"]]);
+    const save = await r.runtimes({ docker: dk });
+    expect([save.status, save.j.changed]).toEqual([200, [held]]);
+    expect(r.logs.filter((l) => l.includes("need a new approval")).some((l) => l.includes(never))).toBe(false);
+    expect([(await r.view(never))[0], (await r.view(held))[0], (await r.view(nx))[0]]).toEqual(["needed", "changed", "approved"]);
+  });
+
+  test("(O1) a save with the dry run's rev: 409 mcp_changed when the config changed since (nothing written), saved when not; no rev: saved as before", async () => {
+    const r = rig("rev");
+    const nx = await r.create(npm("nx"));
+    await r.approve(nx);
+    const p = exe("rt-rev", "node");
+    const dry = await r.runtimes({ node: p, dry: true });
+    expect([dry.j.names, typeof dry.j.rev]).toEqual([["nx"], "number"]);
+    // another tab approves a server meanwhile
+    const ny = await r.create(npm("ny"));
+    await r.approve(ny);
+    const late = await r.runtimes({ node: p, rev: dry.j.rev });
+    expect([late.status, late.j.code, r.store.doc().runtimes, (await r.view(ny))[0]]).toEqual([409, "mcp_changed", {}, "approved"]);
+    const again = await r.runtimes({ node: p, dry: true });
+    expect(again.j.names).toEqual(["nx", "ny"]);
+    const save = await r.runtimes({ node: p, rev: again.j.rev });
+    expect([save.status, [...save.j.changed].sort()]).toEqual([200, [nx, ny].sort()]);
+    expect((await r.runtimes({ node: null, rev: "1" })).status).toBe(400);
+    expect([(await r.runtimes({ node: null })).status, r.store.doc().runtimes]).toEqual([200, {}]);
+  });
+
+  test("(O3) an SSH host's edit asked first: the approved servers of that host its runtime would take, by id and name; nothing changes", async () => {
+    const r = rig("hostdry", { hosts: [{ id: HOST, name: "devbox", dest: "u@devbox", platform: { os: "linux" } }, { id: HOST2, name: "other", dest: "other", platform: { os: "linux" } }] });
+    const on = (hostId: string, name: string) => ({ scope: "host", hostId, name, stdio: { launch: { kind: "command", command: "/opt/remote/mcp-x", args: [] } } });
+    const fs = await r.create(on(HOST, "fs")), fresh = await r.create(on(HOST, "fresh")), ot = await r.create(on(HOST2, "ot"));
+    for (const id of [fs, ot]) await r.approve(id);
+    expect(r.editHostDry(HOST, { runtime: "/opt/node/bin/node" })).toEqual([{ id: fs, name: "fs" }]);
+    expect([await r.view(fs), (await r.view(fresh))[0], (await r.view(ot))[0]]).toEqual([["approved", "ok"], "needed", "approved"]);
+    expect(r.logs.some((l) => l.includes("need a new approval"))).toBe(false);
+    expect(r.editHostDry(HOST, { name: "renamed" })).toEqual([]);
+    // set and approved under it: clearing it would take it
+    r.editHost(HOST, { runtime: "/opt/node/bin/node" });
+    await r.approve(fs);
+    expect(r.editHostDry(HOST, { runtime: undefined })).toEqual([{ id: fs, name: "fs" }]);
+    expect(await r.view(fs)).toEqual(["approved", "ok"]);
   });
 });

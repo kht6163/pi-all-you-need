@@ -128,3 +128,62 @@ describe("Stage 10.8f: Settings > MCP's runtime paths", () => {
     expect([h.confirms.length, h.posts().at(-1), msg()]).toEqual([0, { docker: "/usr/local/bin/docker" }, ["pv-meta ok", T("mcp.rt.saved", { name: "docker" })]]);
   });
 });
+
+// (Stage 10.8n, SR10 S2 / O1 / O2) PIAYN_MCP_<NAME> set (the runtime's source "env"): the empty field, [clear], its dialog
+// and its line say that variable's value is used, not the PATH; the save carries the dry run's rev (409 mcp_changed: the
+// dry run and the dialog again); a dry answer without dry: true (a server that does not know dry saved it) is taken as saved.
+describe("Stage 10.8n: Settings > MCP's runtime paths (SR10)", () => {
+  test("(S2) PIAYN_MCP_DOCKER set: the field, [clear], its dialog and its line name the variable, not the PATH", async () => {
+    let set: string | null = "/opt/docker/bin/docker", lose = true;
+    const env = "PIAYN_MCP_DOCKER";
+    const h = setup((path, b) => {
+      if (path !== "/api/mcp/runtimes") return list(set ? { runtimeSet: { docker: { path: set, servers: 1 } } } : {});
+      if (b.dry) return { ok: true, dry: true, changed: lose ? ["m1"] : [], names: lose ? ["dk"] : [], rev: 5 };
+      set = b.docker;
+      return { ok: true, changed: lose ? ["m1"] : [], rev: 6 };
+    });
+    await pane();
+    await click("rt:paths");
+    expect([key("rt:clear:docker")!.textContent, (key("rt:uv") as HTMLInputElement).placeholder]).toEqual([T("mcp.rt.clearEnv"), T("mcp.rt.pathPh")]);
+    await click("rt:clear:docker");
+    const c = h.confirms[0]!;
+    expect([c.title, c.ok, c.body.map((r) => r[1])]).toEqual([T("mcp.rt.clearTitleEnv", { name: "docker", env }), T("mcp.rt.clearEnv"), [T("mcp.rt.lose", { count: 1, names: "dk" }), T("mcp.rt.toEnv", { name: "docker", env })]]);
+    expect((key("rt:docker") as HTMLInputElement).placeholder).toBe(T("mcp.rt.pathPhEnv", { env }));
+    // set again and cleared with nothing taken: the line names the variable
+    set = "/opt/docker/bin/docker";
+    lose = false;
+    await act(async () => { await S.load(); });
+    await flush();
+    await click("rt:clear:docker");
+    expect(msg()).toEqual(["pv-meta ok", T("mcp.rt.clearedEnv", { name: "docker", env })]);
+    // the PATH's runtime (node): the PATH words as before
+    expect([T("mcp.rt.toEnv", { name: "x", env: "E" }).includes("PATH"), T("mcp.rt.clearedEnv", { name: "x", env: "E" }).includes("PATH")]).toEqual([false, false]);
+  });
+
+  test("(O1) the save carries the dry run's rev; 409 mcp_changed: the dry run and #confirm again on the config as it is now", async () => {
+    let n = 0;
+    const h = setup((path, b) => {
+      if (path !== "/api/mcp/runtimes") return list();
+      if (b.dry) { n++; return { ok: true, dry: true, changed: n === 1 ? ["m1"] : ["m1", "m2"], names: n === 1 ? ["fs"] : ["fs", "git"], rev: 5 + n }; }
+      if (b.rev === 6) throw Object.assign(new Error("the MCP config changed"), { code: "mcp_changed" });
+      return { ok: true, changed: ["m1", "m2"], rev: 9 };
+    });
+    await pane();
+    await click("rt:paths");
+    await type("rt:node", NODE);
+    await click("rt:save:node");
+    expect(h.posts()).toEqual([{ node: NODE, dry: true }, { node: NODE, rev: 6 }, { node: NODE, dry: true }, { node: NODE, rev: 7 }]);
+    expect(h.confirms.map((c) => c.body[0]![1])).toEqual([T("mcp.rt.lose", { count: 1, names: "fs" }), T("mcp.rt.lose", { count: 2, names: "fs, git" })]);
+    expect(msg()).toEqual(["pv-meta warn", T("mcp.rt.savedLost", { name: "node", count: 2 })]);
+  });
+
+  test("(O2) a dry answer without dry: true (a server that saved it): taken as saved — no second request, no dialog, the list again", async () => {
+    const h = setup((path) => (path !== "/api/mcp/runtimes" ? list() : { ok: true, changed: ["m1"], rev: 6 }));
+    await pane();
+    await click("rt:paths");
+    await type("rt:node", NODE);
+    await click("rt:save:node");
+    expect([h.posts(), h.confirms.length, h.calls.at(-1)!.path]).toEqual([[{ node: NODE, dry: true }], 0, "/api/mcp"]);
+    expect(msg()).toEqual(["pv-meta warn", T("mcp.rt.savedLost", { name: "node", count: 1 })]);
+  });
+});

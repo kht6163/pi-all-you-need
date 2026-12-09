@@ -60,18 +60,19 @@ function RuntimePaths({ st }: { st: McpState }) {
     <div id="smc-rt-paths" className="smc-rt-paths">
       {SETTABLE.map((name) => {
         const now = setOf(name), v = typed[name] ?? now, err = errs[name];
-        const env = st.data.runtimes[name] && st.data.runtimes[name].source === "env";
+        // (Stage 10.8n, SR10 S2) PIAYN_MCP_<NAME> wins: the empty field and [clear] say its value is used, not the PATH
+        const envName = A.runtimeEnv(name), env = !!envName;
         const go = () => { if (v.trim() && v.trim() !== now) void save(name, v.trim()); };
         return (
           <div key={name} className="smc-rt-row" data-rt={name}>
             <span className="smc-rt-name" aria-hidden="true">{name}</span>
-            <UiInput uiKey={`rt:${name}`} cls="smc-rt-input" mono value={v} placeholder={t("mcp.rt.pathPh")} label={t("mcp.rt.pathLabel", { name })} invalid={!!err} disabled={st.busy}
+            <UiInput uiKey={`rt:${name}`} cls="smc-rt-input" mono value={v} placeholder={env ? t("mcp.rt.pathPhEnv", { env: envName }) : t("mcp.rt.pathPh")} label={t("mcp.rt.pathLabel", { name })} invalid={!!err} disabled={st.busy}
               onInput={(x) => { setTyped((o) => ({ ...o, [name]: x })); if (err) setErrs((o) => { const n = { ...o }; delete n[name]; return n; }); }}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); go(); } }} />
             <Btn k={`rt:save:${name}`} text={t("mcp.save")} cls="btn-outline" run={go} disabled={!v.trim() || v.trim() === now} busy={st.busy} />
-            {now ? <Btn k={`rt:clear:${name}`} text={t("mcp.rt.clear")} cls="btn-ghost" run={() => save(name, null)} busy={st.busy} /> : null}
+            {now ? <Btn k={`rt:clear:${name}`} text={t(env ? "mcp.rt.clearEnv" : "mcp.rt.clear")} cls="btn-ghost" run={() => save(name, null)} busy={st.busy} /> : null}
             {err ? <p id={`smc-rt-err-${name}`} className="field-hint smc-rt-err" role="alert">{err()}</p> : null}
-            {env ? <p className="field-hint smc-rt-env">{t("mcp.rt.envWins", { env: `PIAYN_MCP_${name.toUpperCase()}` })}</p> : null}
+            {env ? <p className="field-hint smc-rt-env">{t("mcp.rt.envWins", { env: envName })}</p> : null}
           </div>
         );
       })}
