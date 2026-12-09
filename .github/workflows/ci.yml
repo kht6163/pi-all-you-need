@@ -252,3 +252,31 @@ jobs:
           if-no-files-found: ignore
           include-hidden-files: true
           retention-days: 14
+
+  # (Stage 10.9s, D550) piayn as a bun global package, on each system: scripts/package-smoke.sh packs this commit
+  # (bun pm pack, package.json's `files`), installs the tarball with `bun add -g` into a HOME and BUN_INSTALL of its
+  # own (the registry for piayn's dependencies: what a user's `bun install -g piayn` gets), runs `piayn --version` and
+  # a stub `piayn serve --no-supervise` through the global bin link (its version and install kind, the web build, a
+  # dependency check that installs nothing, nothing written into the installed folder), stops it and leaves no
+  # process. Then the same from `git+file://` of this commit (what `bun install -g github:…` gets: the whole
+  # repository with its bun.lock). Nothing is published here: release.yml does that, on a release only.
+  package:
+    name: package (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: the npm package's install (bun pm pack, bun add -g the tarball)
+        run: bash scripts/package-smoke.sh --work "$RUNNER_TEMP/package-smoke"
+      - name: the GitHub install's shape (bun add -g git+file of this commit)
+        if: ${{ !cancelled() }}
+        run: bash scripts/package-smoke.sh --github --work "$RUNNER_TEMP/package-smoke-github"

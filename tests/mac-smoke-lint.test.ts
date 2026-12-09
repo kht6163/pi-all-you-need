@@ -126,13 +126,17 @@ describe("scripts/mac-smoke.sh stays bash 3.2 and BSD-tool clean", () => {
     expect(offences(plain)).toEqual([]);
   });
 
-  test("the script has none of them", () => {
+  // (Stage 10.9s, D550) scripts/package-smoke.sh runs on CI's macOS runner and in release.yml: the same rules
+  test("the script (and scripts/package-smoke.sh) has none of them", () => {
     expect(offences(readFileSync(SCRIPT, "utf8"))).toEqual([]);
+    expect(offences(readFileSync(join(ROOT, "scripts", "package-smoke.sh"), "utf8"))).toEqual([]);
   });
 
-  test("bash -n accepts it", () => {
-    const r = Bun.spawnSync(["/bin/bash", "-n", SCRIPT], { stderr: "pipe" });
-    expect([r.exitCode, r.stderr.toString()]).toEqual([0, ""]);
+  test("bash -n accepts it (and scripts/package-smoke.sh)", () => {
+    for (const f of [SCRIPT, join(ROOT, "scripts", "package-smoke.sh")]) {
+      const r = Bun.spawnSync(["/bin/bash", "-n", f], { stderr: "pipe" });
+      expect([f, r.exitCode, r.stderr.toString()]).toEqual([f, 0, ""]);
+    }
   });
 
   test("an older bun than 1.4 is refused (exit 2) before any folder is made", () => {

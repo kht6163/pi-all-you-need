@@ -1,0 +1,115 @@
+# npm release (Stage 10.9s, D550): when a GitHub release is published (`gh release create v<version> …`), this puts
+# that tag's package on npm as `piayn@<version>` with npm trusted publishing: no npm token anywhere (npm takes the
+# job's short-lived GitHub OIDC token, for this repository and this workflow file only, as set on npmjs.com) and a
+# provenance statement tying the package to this run.
+# Off until the repository variable NPM_PUBLISH is "1": the first version goes to npm by hand (trusted publishing is set
+# on a package that exists), then the variable is turned on. Public repository: no `pull_request` trigger (only a
+# release, which needs write access to this repository), third-party actions pinned to a commit, no checkout
+# credentials, no cache.
+# Two jobs, so the one that can get the OIDC token runs no package's code: `pack` (read-only) checks that the tag is
+# package.json's version, packs (bun pm pack: package.json's `files`), keeps the tarball as an artifact with its sha256
+# before anything else runs, and smokes that tarball (scripts/package-smoke.sh: a `bun add -g` of it and its
+# dependencies from the registry into a folder of its own, `piayn --version` and a stub `serve`). `publish` (id-token)
+# downloads the artifact, checks its sha256 against the one `pack` measured, its name and version against the tag, and
+# runs `npm publish <tgz> --provenance --access public --tag latest` (--tag: a same-day `-n` version is a semver
+# prerelease, which npm 11 publishes only with a tag). A version on npm cannot be published again: after a failed
+# publish, release a new version.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: release-npm
+  cancel-in-progress: false
+
+env:
+  BUN_VERSION: "1.4.3"
+
+jobs:
+  pack:
+    name: pack and smoke
+    if: vars.NPM_PUBLISH == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      file: ${{ steps.pack.outputs.file }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: the tag is package.json's version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          v=$(bun -e 'const p = require("./package.json"); if (p.name !== "piayn" || p.private) process.exit(1); console.log(p.version)') || { echo "package.json is not the public package piayn"; exit 1; }
+          [ "$TAG" = "v$v" ] || { echo "the tag $TAG is not v$v (package.json's version)"; exit 1; }
+          echo "piayn $v"
+      - name: pack
+        id: pack
+        run: |
+          mkdir -p "$RUNNER_TEMP/pack"
+          bun pm pack --destination "$RUNNER_TEMP/pack" --ignore-scripts --quiet
+          f=$(cd "$RUNNER_TEMP/pack" && ls *.tgz)
+          [ "$(printf '%s\n' "$f" | wc -l)" -eq 1 ] || { echo "not one tarball: $f"; exit 1; }
+          sum=$(sha256sum "$RUNNER_TEMP/pack/$f" | cut -d' ' -f1)
+          echo "$f $sum"
+          echo "file=$f" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+      # kept before the smoke runs the dependencies' code
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack/${{ steps.pack.outputs.file }}
+          if-no-files-found: error
+          retention-days: 7
+      - name: smoke the tarball
+        env:
+          FILE: ${{ steps.pack.outputs.file }}
+        run: bash scripts/package-smoke.sh --tgz "$RUNNER_TEMP/pack/$FILE" --work "$RUNNER_TEMP/smoke"
+
+  publish:
+    name: npm publish
+    needs: pack
+    if: vars.NPM_PUBLISH == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # npm 11.5.1 or newer publishes with trusted publishing (Node 24.11.1 brings npm 11.6)
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24.11.1"
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/pack
+      - name: the tarball is the one packed and smoked
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          FILE: ${{ needs.pack.outputs.file }}
+          SUM: ${{ needs.pack.outputs.sha256 }}
+        run: |
+          t="$RUNNER_TEMP/pack/$FILE"
+          [ "$FILE" = "piayn-${TAG#v}.tgz" ] || { echo "the tarball $FILE is not piayn-${TAG#v}.tgz"; exit 1; }
+          [ "$(sha256sum "$t" | cut -d' ' -f1)" = "$SUM" ] || { echo "the tarball's sha256 is not the one packed"; exit 1; }
+          v=$(tar -xzOf "$t" package/package.json | node -e 'let s = ""; process.stdin.on("data", (d) => (s += d)).on("end", () => { const p = JSON.parse(s); if (p.name !== "piayn" || p.private) process.exit(1); console.log(p.version); })') || { echo "the tarball's package.json is not piayn's"; exit 1; }
+          [ "v$v" = "$TAG" ] || { echo "the tarball's version $v is not the tag $TAG"; exit 1; }
+          n=$(npm --version)
+          node -e 'const [a, b, c] = process.argv[1].split(".").map(Number); process.exit(a > 11 || (a === 11 && (b > 5 || (b === 5 && c >= 1))) ? 0 : 1)' "$n" || { echo "npm $n: trusted publishing needs 11.5.1 or newer"; exit 1; }
+          echo "piayn $v, npm $n"
+      - name: npm publish
+        env:
+          FILE: ${{ needs.pack.outputs.file }}
+        run: npm publish "$RUNNER_TEMP/pack/$FILE" --provenance --access public --tag latest
