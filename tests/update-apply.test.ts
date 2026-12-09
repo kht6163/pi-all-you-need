@@ -7,7 +7,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { createUpdater, fetchArgs, updateGitEnv, type UpdaterOptions } from "../src/update-apply.ts";
+import { createRestartGate, registerAboutRoutes } from "../src/features/about.ts";
+import { createUpdater, fetchArgs, fetchConfig, updateGitEnv, type UpdaterOptions } from "../src/update-apply.ts";
 import { getGithubJson, updateSource } from "../src/update.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { fakeGithub, ghRelease, type FakeGithub } from "./helpers/fake-github.ts";
@@ -98,6 +99,34 @@ describe.skipIf(!have)("the git it runs", () => {
       GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
     });
   });
+
+  test("(Stage 10.9w, SR13 S1) keys limited to the fixed URL beat the checkout's own for that URL: no header, no cookies, no redirect, TLS checked, objects checked; a stalled transfer ends (lowSpeed)", () => {
+    const s = updateSource("me/fork", false).source!;
+    const a = fetchConfig(s);
+    const u = "https://github.com/me/fork.git";
+    for (const c of [`http.${u}.extraHeader=`, `http.${u}.followRedirects=false`, `http.${u}.sslVerify=true`, `http.${u}.cookieFile=`, "http.cookieFile=", "fetch.fsckObjects=true", "http.lowSpeedLimit=1000", "http.lowSpeedTime=60"]) expect([c, a.includes(c)]).toEqual([c, true]);
+    expect(() => fetchConfig({ ...s, git: "https://github.com/a=b/c.git" })).toThrow();
+    expect(() => fetchConfig({ ...s, git: "https://github.com/a b/c.git" })).toThrow();
+    // the checkout's config for that URL, as git reads it under the fetch's -c
+    const dir = checkout();
+    const url = source().git;
+    gitIn(dir, ["config", `http.${url}.extraHeader`, "Authorization: Basic eDp5"]);
+    gitIn(dir, ["config", `http.${url}.followRedirects`, "true"]);
+    gitIn(dir, ["config", `http.${url}.sslVerify`, "false"]);
+    gitIn(dir, ["config", `http.${url}.cookieFile`, join(tmp, "cookies.txt")]);
+    gitIn(dir, ["config", "http.cookieFile", join(tmp, "cookies.txt")]);
+    gitIn(dir, ["config", "fetch.fsckObjects", "false"]);
+    const env = updateGitEnv({ PATH: GIT_PATH, HOME: join(tmp, "home") });
+    const read = (args: string[]) => { const r = Bun.spawnSync([Bun.which("git", { PATH: GIT_PATH })!, ...fetchConfig(source()), "config", ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
+    expect(["extraHeader", "followRedirects", "sslVerify", "cookieFile"].map((k) => [k, read(["--get-urlmatch", `http.${k}`, url])])).toEqual([["extraHeader", ""], ["followRedirects", "false"], ["sslVerify", "true"], ["cookieFile", ""]]);
+    expect(read(["fetch.fsckObjects"])).toBe("true");
+  });
+
+  test("(Stage 10.9w, SR13 F1) the server's marker in the update git's environment: the lifeline ends it and what it started when the server dies", async () => {
+    const { u } = updater(checkout(), { nonce: "ab".repeat(16) });
+    const r = await u.git(["-c", "alias.envdump=!env", "envdump"]);
+    expect(r.out.split("\n")).toContain(`PIAYN_RUN=${"ab".repeat(16)}`);
+  });
 });
 
 describe.skipIf(!have)("apply", () => {
@@ -124,13 +153,29 @@ describe.skipIf(!have)("apply", () => {
     expect(gitIn(dir, ["rev-parse", "refs/tags/v2026.1.2"]).trim()).toBe(tagObj["2026.1.2"]);
     expect(gitIn(dir, ["tag", "--list"]).trim().split("\n")).toEqual(["v2026.1.1", "v2026.1.2"]); // --no-tags: only that one
     expect(rec.steps).toEqual(["fetch", "verify", "move", "deps", "check"]);
-    expect(rec.records).toEqual([{ from: done.from, to: done.to, ok: true }]);
+    // (Stage 10.9w, SR13 O1) written before the check as not checked yet, then the result
+    expect(rec.records).toEqual([{ from: done.from, to: done.to, ok: false, pending: true, code: "update_unchecked" }, { from: done.from, to: done.to, ok: true }]);
     expect(fetchHead(dir)).toBe(fetchHeadBefore); // --no-write-fetch-head
     expect(existsSync(marker) ? require("node:fs").readdirSync(marker) : []).toEqual([]);
     const sent = gh.requests.slice(g0);
     expect(sent.some((r) => r.path === `/repos/${REPO}/git/ref/tags/v2026.1.2`)).toBe(true);
     expect(sent.filter((r) => r.path.startsWith("/git/")).every((r) => !r.auth && !r.cookie)).toBe(true);
     expect(sent.filter((r) => r.path.startsWith("/git/")).length).toBeGreaterThan(0);
+  });
+
+  test("(Stage 10.9w, SR13 S1) the checkout's header and cookies for exactly that URL are not sent", async () => {
+    const dir = checkout();
+    const url = source().git;
+    const jar = join(tmp, `jar-${n}.txt`);
+    writeFileSync(jar, `127.0.0.1\tFALSE\t/\tFALSE\t0\tsid\tsekret\n`);
+    gitIn(dir, ["config", `http.${url}.extraHeader`, "Authorization: Basic eDp5"]);
+    gitIn(dir, ["config", `http.${url}.cookieFile`, jar]);
+    gitIn(dir, ["config", "http.cookieFile", jar]);
+    const g0 = gh.requests.length;
+    await updater(dir).apply("v2026.1.2");
+    const sent = gh.requests.slice(g0).filter((r) => r.path.startsWith("/git/"));
+    expect(sent.length).toBeGreaterThan(0);
+    expect(sent.map((r) => [r.auth, r.cookie])).toEqual(sent.map(() => [false, false]));
   });
 
   test("detached at a release: detached at the new one", async () => {
@@ -147,6 +192,10 @@ describe.skipIf(!have)("apply", () => {
       ["branch", (d) => { gitIn(d, ["switch", "-q", "-c", "feature"]); return d; }, "update_branch", { branch: "feature" }],
       ["dirty", (d) => { writeFileSync(join(d, "notes.txt"), "changed\n"); return d; }, "update_dirty", { count: 1, files: ["notes.txt"] }],
       ["merge", (d) => { writeFileSync(join(d, ".git", "MERGE_HEAD"), `${commitOf["2026.1.1"]}\n`); return d; }, "update_busy_repo"],
+      // (Stage 10.9w, SR13 O5) a revert, a sequence of picks or reverts, a bisect
+      ["revert", (d) => { writeFileSync(join(d, ".git", "REVERT_HEAD"), `${commitOf["2026.1.1"]}\n`); return d; }, "update_busy_repo"],
+      ["sequencer", (d) => { mkdirSync(join(d, ".git", "sequencer")); writeFileSync(join(d, ".git", "sequencer", "todo"), ""); return d; }, "update_busy_repo"],
+      ["bisect", (d) => { writeFileSync(join(d, ".git", "BISECT_LOG"), "git bisect start\n"); return d; }, "update_busy_repo"],
       ["detached", (d) => { gitIn(d, ["commit", "-q", "--allow-empty", "-m", "mine"]); gitIn(d, ["checkout", "-q", "--detach"]); return d; }, "update_detached"],
       ["tarball", () => { const d = join(tmp, `tar-${++n}`); put(d, "package.json", "{}"); return d; }, "update_not_git"],
       ["tarball in a repository", () => { const outer = join(tmp, `outer-${++n}`); mkdirSync(outer); gitIn(outer, ["init", "-q"]); const d = join(outer, "piayn"); put(d, "package.json", "{}"); return d; }, "update_not_git"],
@@ -214,8 +263,69 @@ describe.skipIf(!have)("apply", () => {
     const r: any = await refusal(apply("v2026.1.2"));
     expect(r).toMatchObject({ code: "update_check_failed", status: 409, params: { stage: "start", detail: "boom", rolledBack: true, installed: true } });
     expect([head(dir), gitIn(dir, ["symbolic-ref", "HEAD"]).trim(), ensured]).toEqual([commitOf["2026.1.1"], "refs/heads/main", 1]);
-    expect(rec.records.map((x) => [x.ok, x.code, x.rolledBack])).toEqual([[true, undefined, undefined], [false, "update_check_failed", true]]);
+    expect(rec.records.map((x) => [x.ok, x.code, x.rolledBack, x.pending])).toEqual([[false, "update_unchecked", undefined, true], [false, "update_check_failed", true, undefined]]);
     expect(gitIn(dir, ["status", "--porcelain"]).trim()).toBe("");
+  });
+});
+
+describe.skipIf(!have)("(Stage 10.9w) SR13: a stalled fetch, a long status, the restart's gate", () => {
+  const left = (port: number) => {
+    const r = Bun.spawnSync(["ps", "-A", "-o", "pid=,args="], { stdout: "pipe" });
+    return r.stdout.toString().split("\n").filter((l) => l.includes(`127.0.0.1:${port}/`) && !l.includes("ps -A"));
+  };
+
+  test("F1: GitHub's git side never answers: update_fetch {timeout} within the limit and a grace, nothing moved, no git or helper left", async () => {
+    const dir = checkout();
+    const hung: Array<() => void> = [];
+    gh.answer = (_req, url) => (url.pathname.startsWith("/git/") ? new Promise<Response>((r) => { hung.push(() => r(new Response(null, { status: 500 }))); }) : undefined);
+    const t0 = Date.now();
+    try {
+      const r: any = await Promise.race([refusal(updater(dir, { fetchMs: 1500 }).apply("v2026.1.2")), Bun.sleep(12_000).then(() => "still waiting after 12 s")]);
+      expect(r).toMatchObject({ code: "update_fetch", status: 502, params: { timeout: true } });
+      expect(Date.now() - t0).toBeLessThan(8000);
+      expect(hung.length).toBeGreaterThan(0); // it was the git side that stalled
+      expect(head(dir)).toBe(commitOf["2026.1.1"]);
+      expect(left(gh.port)).toEqual([]);
+    } finally {
+      gh.answer = undefined;
+      for (const h of hung) h();
+      for (const l of left(gh.port)) { try { process.kill(Number(l.trim().split(/\s+/)[0]), "SIGKILL"); } catch {} }
+    }
+  }, 30_000);
+
+  test("S2: more changed files than the status output holds: update_dirty {count: \"many\"}, every time", async () => {
+    const dir = checkout();
+    const long = "d".repeat(60);
+    for (let i = 0; i < 1000; i++) put(dir, `${long}/${"f".repeat(30)}-${i}.txt`, "a\n");
+    gitIn(dir, ["add", "-A"]);
+    gitIn(dir, ["commit", "-q", "-m", "many"]);
+    for (let i = 0; i < 1000; i++) writeFileSync(join(dir, long, `${"f".repeat(30)}-${i}.txt`), "b\n");
+    const { u } = updater(dir);
+    const got: unknown[] = [];
+    for (let i = 0; i < 5; i++) { const p: any = await u.preflight("v2026.1.2"); got.push(p.ok ? "ok" : `${p.code}:${p.params.count}`); }
+    expect(got).toEqual(Array(5).fill("update_dirty:many"));
+  }, 30_000);
+
+  test("S3: a restart whose check passed keeps the gate until the process ends (an update in its last 100 ms: 409); one that failed lets it go", async () => {
+    const routes = new Map<string, (c: any) => Promise<Response>>();
+    const gate = createRestartGate();
+    let restarts = 0;
+    let ready: any = { ok: true, installed: false };
+    registerAboutRoutes({
+      route: ((path: string, _o: unknown, h: any) => { routes.set(path, h); }) as any, json: (s: number, b: unknown) => Response.json(b, { status: s }), log: () => {},
+      supervised: true, service: false, restart: () => { restarts++; }, prepareRestart: async () => ready, gate,
+    } as any);
+    const post = () => routes.get("/api/restart")!({ req: new Request("http://127.0.0.1/api/restart", { method: "POST" }) });
+    expect((await post()).status).toBe(200);
+    expect([gate.busy(), gate.take("update")]).toEqual(["restart", false]);
+    for (let i = 0; i < 50 && !restarts; i++) await Bun.sleep(10);
+    expect(restarts).toBe(1);
+    const failing = createRestartGate();
+    routes.clear();
+    ready = { ok: false, code: "restart_start", installed: false, error: "no", detail: "" };
+    registerAboutRoutes({ route: ((path: string, _o: unknown, h: any) => { routes.set(path, h); }) as any, json: (s: number, b: unknown) => Response.json(b, { status: s }), log: () => {}, supervised: true, service: false, restart: () => { restarts++; }, prepareRestart: async () => ready, gate: failing } as any);
+    expect((await post()).status).toBe(409);
+    expect(failing.busy()).toBeUndefined();
   });
 });
 

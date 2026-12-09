@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { checkDeps, checkPackageDeps, DEPS_DETAIL_MAX, depsError, depsLine, detailOf, ensureDeps, INSTALL_ARGS, installCommand, installEnv, lockHash, lockKeyDir, packageDepsError, prepareRestart } from "../src/deps.ts";
+import { checkDeps, checkPackageDeps, DEPS_DETAIL_MAX, depsError, depsLine, detailOf, ensureDeps, INSTALL_ARGS, installCommand, installEnv, lockHash, lockKeyDir, packageDepsError, prepareRestart, runChild } from "../src/deps.ts";
 import { installKind } from "../src/install-kind.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
@@ -130,6 +130,27 @@ describe("the install", () => {
     expect(e).toEqual({ HOME: "/h", USER: "u", LANG: "C", HTTPS_PROXY: "http://p:1", no_proxy: "x", SSL_CERT_FILE: "/c", BUN_INSTALL_CACHE_DIR: "/cache", PATH: "/usr/bin:/bin", NO_COLOR: "1" });
     expect(installEnv({}).PATH).toBe("/usr/bin:/bin");
   });
+
+  test("(Stage 10.9w, SR13 O6) runChild ends what the child left holding its pipes: at the time limit (the group), and after a child that exited", async () => {
+    const dir = fresh("pipes");
+    const script = (name: string, rest: string) => { const p = join(dir, name); writeFileSync(p, `#!/bin/sh\nsleep 30 &\necho $! > ${join(dir, `${name}.gc`)}\necho started\n${rest}\n`); chmodSync(p, 0o755); return p; };
+    const alive = (name: string) => { const pid = Number(readFileSync(join(dir, `${name}.gc`), "utf8")); try { process.kill(pid, 0); return pid; } catch { return 0; } };
+    const gone = async (name: string) => { for (let i = 0; i < 100 && alive(name); i++) await Bun.sleep(20); return alive(name); };
+    try {
+      let t0 = Date.now();
+      const slow = await runChild([script("slow", "sleep 30")], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, ms: 300 });
+      expect([slow.timedOut, slow.out.includes("started")]).toEqual([true, true]);
+      expect(Date.now() - t0).toBeLessThan(6000);
+      expect(await gone("slow")).toBe(0);
+      t0 = Date.now();
+      const quick = await runChild([script("quick", "echo done\nexit 0")], { cwd: dir, env: { PATH: "/usr/bin:/bin" }, ms: 20_000 });
+      expect([quick.code, quick.timedOut, quick.out.includes("done")]).toEqual([0, undefined, true]);
+      expect(Date.now() - t0).toBeLessThan(6000);
+      expect(await gone("quick")).toBe(0);
+    } finally {
+      for (const n of ["slow", "quick"]) { const p = existsSync(join(dir, `${n}.gc`)) ? alive(n) : 0; if (p) try { process.kill(p, "SIGKILL"); } catch {} }
+    }
+  }, 30_000);
 
   test("detailOf: the end, masked", () => {
     const long = `${"x".repeat(DEPS_DETAIL_MAX)}\nthe end ghp_${"a".repeat(36)}\n`;

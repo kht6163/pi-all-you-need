@@ -20,9 +20,14 @@ export type UpdateRelease = {
 /** (D549) Whether [Update] can move this checkout, or why not (a code with its params; `params.commands`: what to run by hand). */
 export type UpdateApply = { ok: true; how: "branch" | "detached" } | { ok: false; code: string; params?: Record<string, unknown> };
 export type UpdateStep = "fetch" | "verify" | "move" | "deps" | "check";
-/** (D549) The last [Update] this home made (data/update.json). */
+/**
+ * (D549) The last [Update] this home made (data/update.json). (Stage 10.9w, SR13 O1) Written once the checkout moved,
+ * before its check, as {ok: false, pending: true, code: "update_unchecked"}, then replaced by the result ({ok: true} or
+ * update_check_failed with rolledBack): `pending` while no [Update] is under way (`applying` absent) means the server
+ * ended in the middle — the checkout may be at `to` unchecked (back by hand: `git reset --keep <from.sha>`).
+ */
 export type UpdateLast = {
-  at: number; ok: boolean; code?: string;
+  at: number; ok: boolean; code?: string; pending?: true;
   from: { sha: string; version: string; branch?: string };
   to: { sha: string; tag: string };
   rolledBack?: boolean; restart?: "auto" | "manual";

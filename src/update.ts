@@ -73,17 +73,19 @@ export function compareVersions(a: string, b: string): number {
 // ---- the list (plain text only) -------------------------------------------------------------------------------------
 
 const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/g;
-const BIDI = /[\u202A-\u202E\u2066-\u2069]/g;
-/** Notes as plain text: no \r, no control characters but \n and \t, no bidi overrides, at most NOTES_MAX characters. */
+// (Stage 10.9w, SR13 O3) every format character (bidi overrides, isolates and marks, zero widths, BOM, soft hyphen, tags:
+// \p{Cf}, as web/lib/mcp.ts mcpVisible) and the line and paragraph separators
+const INVISIBLE = /[\p{Cf}\u2028\u2029]/gu;
+/** Notes as plain text: no \r, no control characters but \n and \t, no format characters, at most NOTES_MAX characters. */
 export function cleanNotes(s: unknown): string {
   if (typeof s !== "string") return "";
-  const t = s.toWellFormed().replace(/\r/g, "").replace(CONTROL, "").replace(BIDI, "");
+  const t = s.toWellFormed().replace(/\r/g, "").replace(CONTROL, "").replace(INVISIBLE, "");
   return t.length > NOTES_MAX ? `${t.slice(0, NOTES_MAX)}…` : t;
 }
 /** A title: one line of plain text, at most NAME_MAX characters. */
 export function cleanName(s: unknown): string {
   if (typeof s !== "string") return "";
-  const t = s.toWellFormed().replace(/[\r\n\t]+/g, " ").replace(CONTROL, "").replace(BIDI, "").trim();
+  const t = s.toWellFormed().replace(/[\r\n\t]+/g, " ").replace(CONTROL, "").replace(INVISIBLE, "").trim();
   return t.length > NAME_MAX ? `${t.slice(0, NAME_MAX)}…` : t;
 }
 export const releaseUrl = (repo: string, tag: string) => `${GITHUB_WEB}/${repo}/releases/tag/${tag}`;
@@ -319,7 +321,7 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
       if (typeof raw.auto === "boolean") auto = raw.auto;
       checkedAt = num(raw.checkedAt);
       const e = rec(raw.lastError);
-      if (e && typeof e.code === "string" && CODE.test(e.code) && num(e.at)) lastError = { code: e.code, at: e.at as number, ...(num(e.resetAt) ? { resetAt: Math.min(e.resetAt as number, (e.at as number) + UPDATE_MAX_WAIT_MS) } : {}) };
+      if (e && typeof e.code === "string" && CODE.test(e.code) && num(e.at)) lastError = { code: e.code, at: e.at as number, ...(num(e.resetAt) ? { resetAt: Math.min(e.resetAt as number, now() + UPDATE_MAX_WAIT_MS) } : {}) }; // (SR13 O4: from now — the file's `at` may be ahead)
       // the kept list is checked again (the file is not trusted more than GitHub's answer); another source's is dropped
       if (repo && raw.repo === repo && Array.isArray(raw.releases)) {
         releases = newestFirst(raw.releases.slice(0, 100).map((r: any) => (rec(r) ? keep(repo, r.tag, r.name, r.notes, r.publishedAt) : undefined)).filter((r: UpdateRelease | undefined): r is UpdateRelease => !!r));
@@ -478,6 +480,7 @@ function lastOf(raw: unknown): UpdateLast | undefined {
   return {
     at: r.at as number, ok: r.ok,
     ...(typeof r.code === "string" && CODE.test(r.code) ? { code: r.code } : {}),
+    ...(r.pending === true ? { pending: true as const } : {}),
     from: { sha: from.sha as string, version: typeof from.version === "string" ? cleanName(from.version).slice(0, 40) : "", ...(from.branch === "main" ? { branch: "main" } : {}) },
     to: { sha: to.sha as string, tag: to.tag },
     ...(typeof r.rolledBack === "boolean" ? { rolledBack: r.rolledBack } : {}),

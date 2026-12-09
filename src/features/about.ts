@@ -103,6 +103,8 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   // or the check's output, masked) and this server goes on. Another POST meanwhile: 409 restart_busy. (Stage 10.9u) Within
   // a minute of a failed install of the same bun.lock: 409 restart_deps_wait with params.retryInSec (seconds), no install;
   // the home's files that would stop the new process (models.json, --auth token's token): 409 restart_start.
+  // (Stage 10.9w, SR13 S3) A check that passed keeps the gate until the process ends, as an update that restarts does: an
+  // [Update] in the 100 ms before the shutdown would have been cut off in its fetch or merge.
   route("/api/restart", {}, async ({ req, srv }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     if (!supervised) return json(409, { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" });
@@ -114,8 +116,9 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
       ready = await prepareRestart();
     } catch (e: any) {
       ready = { ok: false, code: "restart_start", installed: false, error: `the restart's check failed: ${e?.message ?? e}`, detail: "" };
-    } finally { gate.release(); }
+    }
     if (!ready.ok) {
+      gate.release();
       log(`restart requested from the web UI, not made: ${ready.error}`);
       return json(409, maskDeep({ error: ready.error, code: ready.code, params: { detail: ready.detail, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } }));
     }

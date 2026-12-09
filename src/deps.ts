@@ -216,13 +216,30 @@ export function installCommand(env: Env, execPath: string): { argv: string[] } |
 
 export type ChildResult = { code: number; out: string; ms: number; timedOut?: boolean };
 
-/** Runs argv to its end: stdout and stderr together, the last DEPS_OUTPUT_MAX bytes kept; SIGTERM at ms, SIGKILL 2 s later. */
+/** How long the pipes may stay open after the child exited (src/stream-read.ts PIPE_GRACE_MS; this module is a leaf). */
+const CHILD_PIPE_GRACE_MS = 1000;
+/** (src/reap.ts groupOrphaned, here for the leaf) Group `pgid` has a process while none holds its leader's PID. */
+function groupLeft(pgid: number): boolean {
+  const probe = (t: number) => { try { process.kill(t, 0); return "ok"; } catch (e) { return (e as NodeJS.ErrnoException).code ?? "E"; } };
+  const g = probe(-pgid);
+  return (g === "ok" || g === "EPERM") && probe(pgid) === "ESRCH";
+}
+
+/**
+ * Runs argv to its end: stdout and stderr together, the last DEPS_OUTPUT_MAX bytes kept; SIGTERM at ms, SIGKILL 2 s
+ * later. (Stage 10.9w, SR13 O6) In its own process group, the signals sent to the group; the wait is for the child's
+ * exit, then what it left in its group is killed and the pipes get CHILD_PIPE_GRACE_MS (something outside the group
+ * holding them kept the read, and so the time limit, from ever ending).
+ */
 export async function runChild(argv: string[], o: { cwd: string; env: Record<string, string | undefined>; ms: number }): Promise<ChildResult> {
   const t0 = Date.now();
   let proc: ReturnType<typeof Bun.spawn>;
   try {
-    proc = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    proc = Bun.spawn(argv, { cwd: o.cwd, env: o.env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   } catch (e: any) { return { code: 127, out: String(e?.message ?? e), ms: Date.now() - t0 }; }
+  const pid = proc.pid;
+  // (before the child is reaped the group is still ours)
+  const signal = (sig: NodeJS.Signals) => { try { process.kill(-pid, sig); } catch {} try { proc.kill(sig); } catch {} };
   const chunks: string[] = [];
   let size = 0;
   const keep = (s: string) => {
@@ -230,18 +247,34 @@ export async function runChild(argv: string[], o: { cwd: string; env: Record<str
     size += s.length;
     while (size > DEPS_OUTPUT_MAX && chunks.length > 1) size -= chunks.shift()!.length;
   };
-  const dec = () => new TextDecoder();
-  const pump = async (s: ReadableStream<Uint8Array>) => { const d = dec(); try { for await (const c of s) keep(d.decode(c, { stream: true })); } catch {} };
+  const exited = proc.exited.then(() => {});
+  const cut = exited.then(() => Bun.sleep(CHILD_PIPE_GRACE_MS)).then(() => "cut" as const);
+  const pump = async (s: ReadableStream<Uint8Array>) => {
+    const d = new TextDecoder();
+    const reader = s.getReader();
+    try {
+      for (;;) {
+        const got = await Promise.race([reader.read(), cut]);
+        if (got === "cut") { await reader.cancel().catch(() => {}); break; }
+        if (got.done) break;
+        keep(d.decode(got.value, { stream: true }));
+      }
+    } catch {}
+  };
   let timedOut = false;
   let hard: ReturnType<typeof setTimeout> | undefined;
   const soft = setTimeout(() => {
     timedOut = true;
-    try { proc.kill("SIGTERM"); } catch {}
-    hard = setTimeout(() => { try { proc.kill("SIGKILL"); } catch {} }, 2000);
+    signal("SIGTERM");
+    hard = setTimeout(() => signal("SIGKILL"), 2000);
   }, o.ms);
-  await Promise.all([pump(proc.stdout as ReadableStream<Uint8Array>), pump(proc.stderr as ReadableStream<Uint8Array>), proc.exited]);
+  const pumps = Promise.all([pump(proc.stdout as ReadableStream<Uint8Array>), pump(proc.stderr as ReadableStream<Uint8Array>)]);
+  await exited;
   clearTimeout(soft);
   if (hard) clearTimeout(hard);
+  // (reaped: a member keeps the group id from being reused, so a group without its leader is still this one's)
+  if (groupLeft(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
+  await pumps;
   let out = chunks.join("");
   if (out.length > DEPS_OUTPUT_MAX) out = out.slice(-DEPS_OUTPUT_MAX);
   const code = proc.exitCode ?? 128;

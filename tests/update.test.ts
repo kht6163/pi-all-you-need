@@ -8,7 +8,7 @@ import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   cleanNotes, compareVersions, createUpdateBook, getGithubJson, MAX_RELEASES, NOTES_MAX, parseVersion, pickReleases, UPDATE_CHECK_MIN_MS,
-  UPDATE_FIRST_MS, UPDATE_REPO, updateRoot, updateSource, type UpdateBadge,
+  UPDATE_FIRST_MS, UPDATE_MAX_WAIT_MS, UPDATE_REPO, updateRoot, updateSource, type UpdateBadge,
 } from "../src/update.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { fakeGithub, ghRelease, type FakeGithub } from "./helpers/fake-github.ts";
@@ -62,6 +62,10 @@ describe("pickReleases: the kept fields only", () => {
     expect(pickReleases("o/n", many)!.map((r) => r.tag)).toEqual(Array.from({ length: MAX_RELEASES }, (_, i) => `v2026.1.${30 - i}`));
     expect(pickReleases("o/n", { message: "Not Found" })).toBeUndefined();
     expect(cleanNotes(undefined)).toBe("");
+  });
+
+  test("(Stage 10.9w, SR13 O3) format characters gone too — bidi marks, zero widths, BOM, soft hyphen — and the line and paragraph separators; tab and newline stay", () => {
+    expect(cleanNotes("a\u200Eb\u200Fc\u061Cd\u200Be\u200Cf\u200Dg\uFEFFh\u2028i\u2029j\u00ADk\tl\nm\u{E0001}n")).toBe("abcdefghijk\tl\nmn");
   });
 });
 
@@ -260,6 +264,29 @@ describe("the book", () => {
     expect(book({ file: f, current: () => ({ version: "2099.1.1" }) }).status()).toMatchObject({ available: false, releases: [] });
     expect(book({ file: f, current: () => ({ version: "2099.1.1-2" }) }).status()).toMatchObject({ available: false, ahead: true });
     expect(book({ file: f, current: () => ({ version: "0.0.0" }) }).status()).toMatchObject({ available: true, latest: { tag: "v2099.1.1" } });
+  });
+
+  test("(Stage 10.9w, SR13 O4) a file's rate limit reset far ahead (its `at` in the future): at most UPDATE_MAX_WAIT_MS from now", async () => {
+    const c = clock();
+    const f = file();
+    const far = c.now() + 30 * 24 * 3600_000;
+    writeFileSync(f, JSON.stringify({ v: 1, repo: gh.repo, lastError: { code: "update_rate_limited", at: far, resetAt: far + 3600_000 }, releases: [] }));
+    const b = book({ file: f, now: c.now });
+    expect(b.status().lastError).toEqual({ code: "update_rate_limited", at: far, resetAt: c.now() + UPDATE_MAX_WAIT_MS });
+    c.add(UPDATE_MAX_WAIT_MS);
+    gh.releases = [];
+    await b.tick(); // not held back past a day
+    expect(b.status().lastError).toBeUndefined();
+    b.close();
+  });
+
+  test("(Stage 10.9w, SR13 O1) the last [Update] as written before its check (pending) survives the file; an unknown pending is dropped", () => {
+    const f = file();
+    const from = { sha: "a".repeat(40), version: "2026.1.1", branch: "main" }, to = { sha: "b".repeat(40), tag: "v2026.1.2" };
+    writeFileSync(f, JSON.stringify({ v: 1, last: { at: 5, ok: false, pending: true, code: "update_unchecked", from, to, restart: "manual" } }));
+    expect(book({ file: f }).status().last).toEqual({ at: 5, ok: false, pending: true, code: "update_unchecked", from, to, restart: "manual" });
+    writeFileSync(f, JSON.stringify({ v: 1, last: { at: 5, ok: true, pending: "yes", from, to } }));
+    expect(book({ file: f }).status().last).toEqual({ at: 5, ok: true, from, to });
   });
 
   test("the checkout on disk: its package.json version; another than at the start says restartNeeded", () => {

@@ -13,17 +13,24 @@
  *   overwritten: update_tag_mismatch), https only (http for a stub's loopback), no credential helper, no extra header,
  *   no redirect, ext / fd / file transports refused, objects checked, the repository's uploadpack replaced
  *   (--upload-pack: git takes the repository's first), no tags or submodules, no FETCH_HEAD, no maintenance; 120 s.
+ *   (Stage 10.9w, SR13 S1) The header, cookie, redirect and TLS keys also limited to that URL: git takes a key for a URL
+ *   over a plain one whatever their order (urlmatch), so the checkout's http.<url>.* would win over a plain -c; a
+ *   stalled transfer ends itself (http.lowSpeedLimit/Time, as src/git-host.ts's push).
  * - verify: the tag's id against GitHub's API (GET <api>/git/ref/tags/<tag>: what the checkout's own .git/config —
  *   url.insteadOf, http.proxy — could have swapped is caught; an accident guard, not a boundary: whoever writes that
  *   config writes src/ as well), the tagged commit's package.json version = the tag's, HEAD an ancestor of it.
  * - move: `main` fast-forwarded (merge --ff-only), or a new detached checkout of the tag; the result written first
- *   (data/update.json `last`), then src/deps.ts prepareRestart (D454: bun install when bun.lock differs, the code on
+ *   (data/update.json `last`; Stage 10.9w, SR13 O1: as {ok: false, pending: true, code: "update_unchecked"} until the
+ *   check is over — a server that died meanwhile leaves it so), then src/deps.ts prepareRestart (D454: bun install when bun.lock differs, the code on
  *   disk loads). It failing: back to the commit before (reset --keep / checkout --detach), the dependencies checked
  *   again; nothing on disk that would not start.
  * Every git: the server's git found in PATH's absolute entries, GIT_SAFE_ARGS (no fsmonitor, no hooks, no pager or
  * colour), a made environment (no global or system config: a public repository needs no credentials, and the owner's
  * url.insteadOf https -> ssh is not taken; LANG=C; no prompt, no askpass; none of the server's GIT_* variables), cwd the
- * root, stdin closed, output capped. Trust is a hand-run `git pull`'s: the tag is not signed (D549); the confirmation
+ * root, stdin closed, output capped; (Stage 10.9w, SR13 F1) its own process group, SIGKILLed whole at the time limit
+ * (a fetch's remote helper with it), the pipes given PIPE_GRACE_MS after the git ended and no more (something that left
+ * the group still holding them), and the server's marker PIAYN_RUN in its environment (the lifeline ends what carries
+ * it when the server dies; src/lifeline.ts). Trust is a hand-run `git pull`'s: the tag is not signed (D549); the confirmation
  * is not a boundary (D348).
  */
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -33,7 +40,9 @@ import { GIT_SAFE_ARGS } from "./git-safe.ts";
 import { maskClip } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 import { absolutePathEntries, FALLBACK_PATH } from "./search-path.ts";
-import { readAllCapped } from "./stream-read.ts";
+import { RUN_MARK } from "./platform/proc.ts";
+import { groupOrphaned } from "./reap.ts";
+import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RELEASE_TAG, type UpdateSource } from "./update.ts";
 import type { UpdateApply, UpdateStep } from "./shared/update.ts";
 
@@ -48,26 +57,36 @@ export const UPDATE_PKG_MAX = 64 * 1024;
 /** What a supervisor that stays (tmux, a shell) runs: a change there needs the supervisor started again too. */
 export const SUPERVISOR_PATHS = ["bin", "src/supervise.ts", "src/deps.ts", "src/lock.ts", "src/service.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/bun-env.ts", "src/search-path.ts", "src/mask.ts", "src/start-check.ts"] as const;
 
-/** The fetch's options before its subcommand (the loopback fake of a stub adds protocol.http.allow). */
-export function fetchConfig(loopback: boolean): string[] {
+/**
+ * The fetch's options before its subcommand (the loopback fake of a stub adds protocol.http.allow). credential.helper=
+ * empties every helper, a URL's too (helpers are a list); the http keys are taken by urlmatch, the most specific
+ * winning and a tie going to the later (the command line): so each also limited to the fetch's fixed URL (its whole
+ * path: no key of the checkout can be more specific). fetch.fsckObjects: it wins over transfer.fsckObjects.
+ */
+export function fetchConfig(source: Pick<UpdateSource, "git" | "loopback">): string[] {
+  const u = source.git;
+  // (a fixed, checked URL — src/update.ts updateSource; "=" would end -c's key, a space or control character is no URL)
+  if (!/^[\x21-\x7e]+$/.test(u) || u.includes("=")) throw new Error("not a URL to fetch from");
   return [
-    "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", ...(loopback ? ["-c", "protocol.http.allow=always"] : []),
+    "-c", "protocol.allow=never", "-c", "protocol.https.allow=always", ...(source.loopback ? ["-c", "protocol.http.allow=always"] : []),
     "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never", "-c", "protocol.file.allow=never",
-    "-c", "credential.helper=", "-c", "http.extraHeader=", "-c", "http.followRedirects=false", "-c", "http.sslVerify=true",
-    "-c", "transfer.fsckObjects=true", "-c", "fetch.recurseSubmodules=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+    "-c", "credential.helper=", "-c", "http.extraHeader=", "-c", "http.followRedirects=false", "-c", "http.sslVerify=true", "-c", "http.cookieFile=",
+    "-c", `http.${u}.extraHeader=`, "-c", `http.${u}.followRedirects=false`, "-c", `http.${u}.sslVerify=true`, "-c", `http.${u}.cookieFile=`,
+    "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60",
+    "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "fetch.recurseSubmodules=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
   ];
 }
 /** The fetch of one tag (after GIT_SAFE_ARGS). */
 export function fetchArgs(source: UpdateSource, tag: string): string[] {
   if (!RELEASE_TAG.test(tag)) throw new Error("not a release tag");
   // (not --quiet: a refusal's reason, "would clobber existing tag", is on stderr only then)
-  return [...fetchConfig(source.loopback), "fetch", "--no-progress", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance",
+  return [...fetchConfig(source), "fetch", "--no-progress", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance",
     "--upload-pack=git-upload-pack", "--end-of-options", source.git, `refs/tags/${tag}:refs/tags/${tag}`];
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
-/** The update git's environment: made, not the server's (see the head of this file). */
-export function updateGitEnv(env: Env): Record<string, string> {
+/** The update git's environment: made, not the server's (see the head of this file); `mark`: the server's run nonce. */
+export function updateGitEnv(env: Env, mark?: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const k of INSTALL_ENV_PASS) { const v = env[k]; if (v !== undefined && v !== "" && k !== "LANG" && k !== "LC_ALL" && k !== "LC_CTYPE") out[k] = v; }
   Object.assign(out, {
@@ -75,7 +94,27 @@ export function updateGitEnv(env: Env): Record<string, string> {
     GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1",
     GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
   });
+  if (mark && /^[0-9a-f]{32}$/.test(mark)) out[RUN_MARK] = mark;
   return out;
+}
+
+/** A pipe's first `max` bytes until its end, or `cut` (what still holds it after the git: cancelled), or `over`. */
+async function readPipe(stream: ReadableStream<Uint8Array>, max: number, cut: Promise<unknown>): Promise<{ buf: Buffer; over: boolean }> {
+  const reader = stream.getReader();
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  const stop = cut.then(() => "cut" as const);
+  try {
+    for (;;) {
+      const got = await Promise.race([reader.read(), stop]);
+      if (got === "cut") { await reader.cancel().catch(() => {}); break; }
+      if (got.done) break;
+      n += got.value.byteLength;
+      if (n > max) { await reader.cancel().catch(() => {}); return { buf: Buffer.alloc(0), over: true }; }
+      chunks.push(got.value);
+    }
+  } catch {}
+  return { buf: Buffer.concat(chunks), over: false };
 }
 
 export class ApplyError extends Refusal {
@@ -120,32 +159,48 @@ export type UpdaterOptions = {
   prepare: (onCheck: () => void) => Promise<PrepareResult>;
   /** After a roll back that followed an install: the old bun.lock's dependencies again (best effort). */
   ensureDeps: () => Promise<EnsureResult>;
+  /** (Stage 10.9w) The server's run nonce: PIAYN_RUN in every update git's environment (src/lifeline.ts sweeps it). */
+  nonce?: string;
   /** Tests: shorter limits. */
   gitMs?: number; fetchMs?: number; moveMs?: number;
 };
 
-export type GitResult = { code: number; out: string; err: string; timedOut?: boolean };
+/** over: stdout or stderr was longer than the cap (that text is then ""). */
+export type GitResult = { code: number; out: string; err: string; timedOut?: boolean; over?: boolean };
 export type ApplyDone = { from: { sha: string; version: string; branch?: string }; to: { sha: string; tag: string }; installed: boolean; supervisorChanged: boolean; how: "branch" | "detached" };
 
 export function createUpdater(o: UpdaterOptions) {
   const log = o.log ?? (() => {});
-  const env = updateGitEnv(o.env);
+  const env = updateGitEnv(o.env, o.nonce);
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
-  /** One git in the root: GIT_SAFE_ARGS, the made environment, stdin closed, stdout capped; SIGKILL at `ms`. */
+  /**
+   * One git in the root: GIT_SAFE_ARGS, the made environment, stdin closed, output capped; its own process group,
+   * SIGKILLed whole at `ms` (SR13 F1: a fetch's remote helper held the pipes after its git was killed, and the read
+   * waited for their end for ever). The wait is for the git's exit; then what it left in its group is killed and the
+   * pipes get PIPE_GRACE_MS, no more.
+   */
   async function git(args: string[], ms = o.gitMs ?? UPDATE_GIT_MS, max = UPDATE_OUT_MAX): Promise<GitResult> {
     const bin = gitBin();
     if (!bin) throw refuse("update_no_git", undefined, 409);
     let proc: ReturnType<typeof Bun.spawn>;
     try {
-      proc = Bun.spawn([bin, ...GIT_SAFE_ARGS, ...args], { cwd: o.root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+      proc = Bun.spawn([bin, ...GIT_SAFE_ARGS, ...args], { cwd: o.root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
     } catch (e: any) { return { code: 127, out: "", err: String(e?.message ?? e) }; }
+    const pid = proc.pid;
     let timedOut = false;
-    const t = setTimeout(() => { timedOut = true; try { proc.kill("SIGKILL"); } catch {} }, ms);
-    const [out, err] = await Promise.all([readAllCapped(proc.stdout as ReadableStream<Uint8Array>, max), readAllCapped(proc.stderr as ReadableStream<Uint8Array>, max), proc.exited]);
+    // (not reaped yet: the group is still ours)
+    const t = setTimeout(() => { timedOut = true; try { process.kill(-pid, "SIGKILL"); } catch {} try { proc.kill("SIGKILL"); } catch {} }, ms);
+    const exited = proc.exited.then(() => {});
+    const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
+    const reads = Promise.all([readPipe(proc.stdout as ReadableStream<Uint8Array>, max, cut), readPipe(proc.stderr as ReadableStream<Uint8Array>, max, cut)]);
+    await exited;
     clearTimeout(t);
-    const text = (b: Buffer | "over" | "timeout") => (typeof b === "string" ? "" : b.toString("utf8"));
-    return { code: proc.exitCode ?? 128, out: text(out), err: text(err), ...(timedOut ? { timedOut } : {}) };
+    // (reaped: a member keeps the group id from being reused, so a group without its leader is still this one's)
+    if (groupOrphaned(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
+    const [out, err] = await reads;
+    const text = (r: { buf: Buffer; over: boolean }) => (r.over ? "" : r.buf.toString("utf8"));
+    return { code: proc.exitCode ?? 128, out: text(out), err: text(err), ...(timedOut ? { timedOut } : {}), ...(out.over || err.over ? { over: true } : {}) };
   }
   const line = (r: GitResult) => maskClip(((`${r.err}\n${r.out}`.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${r.code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>"), 200);
   // (every ref given here is HEAD, refs/tags/<release tag> or a commit id: none starts with "-")
@@ -160,7 +215,8 @@ export function createUpdater(o: UpdaterOptions) {
     try { same = top.code === 0 && realpathSync(top.out.trim()) === realpathSync(o.root); } catch {}
     if (!same) return { ok: false, code: "update_not_git", params: {} };
     const shallow = (await git(["rev-parse", "--is-shallow-repository"])).out.trim() === "true";
-    const paths = await git(["rev-parse", "--git-path", "MERGE_HEAD", "--git-path", "rebase-merge", "--git-path", "rebase-apply", "--git-path", "CHERRY_PICK_HEAD"]);
+    // (Stage 10.9w, SR13 O5) a revert, a sequence of picks or reverts and a bisect too
+    const paths = await git(["rev-parse", ...["MERGE_HEAD", "rebase-merge", "rebase-apply", "CHERRY_PICK_HEAD", "REVERT_HEAD", "sequencer", "BISECT_LOG"].flatMap((p) => ["--git-path", p])]);
     if (paths.code !== 0) return { ok: false, code: "update_not_git", params: {} };
     for (const p of paths.out.split("\n").map((x) => x.trim()).filter(Boolean)) if (existsSync(isAbsolute(p) ? p : resolve(o.root, p))) return no("update_busy_repo");
     const sym = await git(["symbolic-ref", "-q", "HEAD"]);
@@ -178,6 +234,8 @@ export function createUpdater(o: UpdaterOptions) {
     const head = await sha("HEAD^{commit}");
     if (!head) return { ok: false, code: "update_not_git", params: {} };
     const st = await git(["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=all"]);
+    // (Stage 10.9w, SR13 S2) a list longer than the cap: more changed files than it holds, never "none"
+    if (st.over) return no("update_dirty", { count: "many", files: [] });
     if (st.code !== 0) return no("update_dirty", { count: 0, files: [] });
     // -z entries "XY path"; a rename or copy is followed by its old path as an entry of its own
     const changed: string[] = [];
@@ -208,7 +266,7 @@ export function createUpdater(o: UpdaterOptions) {
    * result, written before the check runs. ApplyError on a refusal (409), a fetch or verify failure (502), a failed move
    * (500), a failed check (409 update_check_failed {stage, detail, rolledBack}).
    */
-  async function apply(tag: string, hooks: { step: (s: UpdateStep) => void; record: (r: { from: ApplyDone["from"]; to: ApplyDone["to"]; ok: boolean; code?: string; rolledBack?: boolean }) => void }): Promise<ApplyDone> {
+  async function apply(tag: string, hooks: { step: (s: UpdateStep) => void; record: (r: { from: ApplyDone["from"]; to: ApplyDone["to"]; ok: boolean; pending?: true; code?: string; rolledBack?: boolean }) => void }): Promise<ApplyDone> {
     if (!RELEASE_TAG.test(tag)) throw refuse("update_stale");
     const pre = await preflight(tag);
     if (!pre.ok) throw refuse(pre.code, pre.params);
@@ -221,7 +279,7 @@ export function createUpdater(o: UpdaterOptions) {
       const text = `${f.err}\n${f.out}`;
       const clobber = /would clobber existing tag|\[rejected\]|already exists/i.test(text);
       log(`update: fetch of ${tag} failed (${f.timedOut ? "timeout" : `exit ${f.code}`}): ${line(f)}`);
-      throw refuse(clobber ? "update_tag_mismatch" : "update_fetch", { line: line(f), detail: detailOf(text), ...(clobber ? { local: true } : {}) }, 502);
+      throw refuse(clobber ? "update_tag_mismatch" : "update_fetch", { line: line(f), detail: detailOf(text), ...(clobber ? { local: true } : {}), ...(f.timedOut ? { timeout: true } : {}) }, 502);
     }
     // verify: GitHub's id of the tag, the commit, its version, fast-forward
     hooks.step("verify");
@@ -249,7 +307,7 @@ export function createUpdater(o: UpdaterOptions) {
       throw refuse("update_move", { line: line(mv), detail: detailOf(`${mv.err}\n${mv.out}`) }, 500);
     }
     const to = { sha: t, tag };
-    hooks.record({ from, to, ok: true });
+    hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" }); // the check's result replaces it
     log(`update: piayn's checkout moved from ${from.sha.slice(0, 12)} to ${tag} (${t.slice(0, 12)})`);
     // the dependencies and the code on disk (D454)
     hooks.step("deps");
@@ -268,6 +326,7 @@ export function createUpdater(o: UpdaterOptions) {
       const deps = ready.code !== "restart_start";
       throw new ApplyError("update_check_failed", 409, `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) });
     }
+    hooks.record({ from, to, ok: true });
     return { from, to, installed: ready.installed, supervisorChanged: await supervisorChanged(pre.head, t).catch(() => false), how: pre.how };
   }
 
