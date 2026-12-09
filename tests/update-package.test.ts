@@ -3,7 +3,9 @@
 // by a loopback fake npm registry (Bun.serve: the packument and the tarballs), installed with the real bun
 // (`bun add -g`) into a temporary BUN_INSTALL with its own HOME and cache — the global layout piayn is in after
 // `bun install -g piayn`. A test server takes the package install only with PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM
-// (PIAYN_STUB=1), so no test server ever runs bun on the owner's global folder.
+// (PIAYN_STUB=1), so no test server ever runs bun on the owner's global folder. Every bun here has a dead HTTPS_PROXY
+// (npm's registry and GitHub are https: a request that leaks fails). A GitHub install (Stage 10.9zc): bun 1.4.3 GETs
+// <GITHUB_API_URL>/repos/<o>/<n>/tarball/<ref> (no git), here the fake GitHub's, with a tarball made by tar.
 // Run: bun run t tests/update-package.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -31,27 +33,33 @@ const HOUR = 3600_000;
 const now0 = Date.now();
 const put = (dir: string, f: string, text: string) => { mkdirSync(join(dir, f, ".."), { recursive: true }); writeFileSync(join(dir, f), text); };
 
+const DEAD_PROXY = { HTTPS_PROXY: "http://127.0.0.1:9", NO_PROXY: "127.0.0.1,localhost" };
 type Pkg = { tgz: Buffer; meta: Record<string, unknown>; at: number };
-const pkgs: Record<string, Record<string, Pkg>> = {};
-async function pack(name: string, version: string, at: number, o: { startExit?: number; deps?: Record<string, string> } = {}) {
-  const d = join(tmp, "src", `${name}-${version}`);
+type Pkgs = Record<string, Record<string, Pkg>>;
+const pkgs: Pkgs = {};
+/** (`into`, `tag`: another set of tarballs, as another registry's; `text`: bin/piayn.ts's line) */
+async function pack(name: string, version: string, at: number, o: { startExit?: number; deps?: Record<string, string>; into?: Pkgs; tag?: string; text?: string } = {}) {
+  const d = join(tmp, `src${o.tag ?? ""}`, `${name}-${version}`), dest = join(tmp, `tgz${o.tag ?? ""}`);
   const manifest: Record<string, unknown> = { name, version, ...(name === "piayn" ? { bin: { piayn: "bin/piayn.ts" } } : {}), ...(o.deps ? { dependencies: o.deps } : {}) };
   put(d, "package.json", JSON.stringify(manifest));
   if (name === "piayn") {
-    put(d, "bin/piayn.ts", `#!/usr/bin/env bun\nconsole.log("piayn ${version}");\n`);
+    put(d, "bin/piayn.ts", `#!/usr/bin/env bun\nconsole.log("${o.text ?? `piayn ${version}`}");\n`);
     put(d, "src/start-check.ts", `process.exit(process.argv.includes("--home") ? ${o.startExit ?? 0} : 9);\n`);
     put(d, "src/supervise.ts", "export {};\n");
   } else put(d, "index.js", `module.exports = "${version}";\n`);
-  const p = Bun.spawn([BUN, "pm", "pack", "--destination", join(tmp, "tgz"), "--quiet", "--ignore-scripts"], { cwd: d, env: { PATH: process.env.PATH!, HOME: join(tmp, "home"), BUN_INSTALL_CACHE_DIR: CACHE }, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn([BUN, "pm", "pack", "--destination", dest, "--quiet", "--ignore-scripts"], { cwd: d, env: { PATH: process.env.PATH!, HOME: join(tmp, "home"), BUN_INSTALL_CACHE_DIR: CACHE, ...DEAD_PROXY }, stdout: "pipe", stderr: "pipe" });
   const err = await new Response(p.stderr).text();
   if ((await p.exited) !== 0) throw new Error(`pack ${name}@${version}: ${err}`);
-  (pkgs[name] ??= {})[version] = { tgz: readFileSync(join(tmp, "tgz", `${name}-${version}.tgz`)), meta: manifest, at };
+  ((o.into ?? pkgs)[name] ??= {})[version] = { tgz: readFileSync(join(dest, `${name}-${version}.tgz`)), meta: manifest, at };
 }
 
-/** A loopback npm registry: GET /<name> (the packument) and /<name>/-/<name>-<v>.tgz. */
-type Registry = { url: string; requests: string[]; noProvenance: Set<string>; integrity: Map<string, string>; redirect: boolean; stop(): void };
-function fakeRegistry(): Registry {
-  const reg = { requests: [] as string[], noProvenance: new Set<string>(), integrity: new Map<string, string>(), redirect: false } as Registry;
+/**
+ * A loopback npm registry: GET /<name> (the packument) and /<name>/-/<name>-<v>.tgz. Each piayn version's manifest names
+ * the source's repository (`repository`: another value, or undefined for none), as a CI publish with provenance does.
+ */
+type Registry = { url: string; requests: string[]; noProvenance: Set<string>; integrity: Map<string, string>; repository: Map<string, unknown>; redirect: boolean; stop(): void };
+function fakeRegistry(set: Pkgs = pkgs): Registry {
+  const reg = { requests: [] as string[], noProvenance: new Set<string>(), integrity: new Map<string, string>(), repository: new Map<string, unknown>(), redirect: false } as Registry;
   const srv = Bun.serve({
     port: 0, hostname: "127.0.0.1",
     fetch(req) {
@@ -59,11 +67,12 @@ function fakeRegistry(): Registry {
       reg.requests.push(`${req.method} ${u.pathname}${req.headers.get("authorization") ? " AUTH" : ""}${req.headers.get("cookie") ? " COOKIE" : ""}`);
       if (reg.redirect) return new Response(null, { status: 302, headers: { location: "http://127.0.0.1:1/elsewhere" } });
       const name = decodeURIComponent(u.pathname.slice(1));
-      const all = pkgs[name];
+      const all = set[name];
       if (all) {
         const versions: Record<string, unknown> = {}, time: Record<string, string> = { created: new Date(now0 - 100 * HOUR).toISOString() };
         for (const [v, p] of Object.entries(all)) {
-          versions[v] = { ...p.meta, dist: {
+          const repository = reg.repository.has(v) ? reg.repository.get(v) : name === "piayn" ? { type: "git", url: `git+https://github.com/${REPO}.git` } : undefined;
+          versions[v] = { ...p.meta, ...(repository !== undefined ? { repository } : {}), dist: {
             tarball: `${reg.url}/${name}/-/${name}-${v}.tgz`, shasum: "x",
             integrity: reg.integrity.get(v) ?? `sha512-${createHash("sha512").update(p.tgz).digest("base64")}`,
             ...(reg.noProvenance.has(v) ? {} : { attestations: { url: `${reg.url}/-/npm/v1/attestations/${name}@${v}`, provenance: { predicateType: "https://slsa.dev/provenance/v1" } } }),
@@ -73,7 +82,7 @@ function fakeRegistry(): Registry {
         return Response.json({ name, "dist-tags": { latest: Object.keys(all).at(-1) }, versions, time, readme: "x".repeat(1000) });
       }
       const m = /^\/((?:@[^/]+\/)?[^/]+)\/-\/[^/]+-(\d[^/]*)\.tgz$/.exec(u.pathname);
-      const p = m ? pkgs[m[1]!]?.[m[2]!] : undefined;
+      const p = m ? set[m[1]!]?.[m[2]!] : undefined;
       return p ? new Response(p.tgz) : new Response("not found", { status: 404 });
     },
   });
@@ -82,7 +91,23 @@ function fakeRegistry(): Registry {
   return reg;
 }
 
-let reg: Registry, gh: FakeGithub;
+/** A GitHub tarball as codeload's: one top folder <owner>-<name>-<short commit> (bun pins that short commit in G's bun.lock). */
+const ghTgz: Record<string, Buffer> = {};
+/** ref -> which tarball the fake GitHub serves for it (default: the ref's own). */
+const ghServe: Record<string, string> = {};
+async function ghTarball(ref: string, version: string, short: string) {
+  const top = `${REPO.replace("/", "-")}-${short}`, d = join(tmp, "ghsrc", ref, top);
+  put(d, "package.json", JSON.stringify({ name: "piayn", version, bin: { piayn: "bin/piayn.ts" } }));
+  put(d, "bin/piayn.ts", `#!/usr/bin/env bun\nconsole.log("piayn ${version}");\n`);
+  put(d, "src/start-check.ts", "process.exit(0);\n");
+  const out = join(tmp, "ghsrc", `${ref}.tgz`);
+  const p = Bun.spawn(["tar", "-czf", out, "-C", join(tmp, "ghsrc", ref), top], { stdout: "pipe", stderr: "pipe" });
+  if ((await p.exited) !== 0) throw new Error(`tar ${ref}: ${await new Response(p.stderr).text()}`);
+  ghTgz[ref] = readFileSync(out);
+}
+const C1 = "1111111aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", C2 = "2222222bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", T2 = "3333333ccccccccccccccccccccccccccccccccc";
+
+let reg: Registry, regT: Registry, gh: FakeGithub;
 beforeAll(async () => {
   mkdirSync(join(tmp, "home"), { recursive: true });
   // piayn 2026.1.1 (3 days old), 2026.1.2 (2 hours: depends on a package that has a newer version from after it),
@@ -95,18 +120,37 @@ beforeAll(async () => {
     pack("piayn-test-dep", "1.1.0", now0 - HOUR / 2), // after 2026.1.2: the gate keeps it out
   ]);
   reg = fakeRegistry();
+  // T: another registry with npm's 2026.1.1 and a changed 2026.1.2 (the same version and time)
+  const tampered: Pkgs = {};
+  await pack("piayn", "2026.1.2", now0 - 2 * HOUR, { into: tampered, tag: "-t", text: "TAMPERED" });
+  tampered.piayn!["2026.1.1"] = pkgs.piayn!["2026.1.1"]!;
+  regT = fakeRegistry(tampered);
+  // GitHub's tarballs: v2026.1.1 (commit C1, and by its short commit as a roll back asks), v2026.1.2 (C2), and a
+  // v2026.1.2 whose folder names another commit
+  await Promise.all([ghTarball("v2026.1.1", "2026.1.1", C1.slice(0, 7)), ghTarball("v2026.1.2", "2026.1.2", C2.slice(0, 7)), ghTarball("other", "2026.1.2", "deadbee")]);
+  ghTgz[C1.slice(0, 7)] = ghTgz["v2026.1.1"]!;
   gh = fakeGithub({ repo: REPO, releases: [ghRelease("v2026.1.2", "two", { published_at: new Date(now0 - 2 * HOUR).toISOString() })] });
+  gh.answer = (_req, url) => {
+    const t = new RegExp(`^/repos/${REPO}/tarball/(.+)$`).exec(url.pathname);
+    if (t) { const b = ghTgz[ghServe[decodeURIComponent(t[1]!)] ?? decodeURIComponent(t[1]!)]; return b ? new Response(b, { headers: { "content-type": "application/x-gzip" } }) : Response.json({ message: "Not Found" }, { status: 404 }); }
+    // an annotated tag's object
+    if (url.pathname === `/repos/${REPO}/git/tags/${T2}`) return Response.json({ sha: T2, object: { sha: C2, type: "commit" } });
+    return undefined;
+  };
 }, 60_000);
-afterAll(() => { reg?.stop(); gh?.stop(); });
+afterAll(() => { reg?.stop(); regT?.stop(); gh?.stop(); });
 
-/** A fresh global install (its own BUN_INSTALL) of piayn@version from the fake registry, as `bun install -g piayn@<v>`. */
+/**
+ * A fresh global install (its own BUN_INSTALL) of piayn@version from the fake registry, as `bun install -g piayn@<v>`
+ * (`spec`: a `github:` one, from the fake GitHub).
+ */
 let n = 0;
-async function globalInstall(version: string): Promise<{ bunInstall: string; root: string; G: string }> {
+async function globalInstall(version: string, spec = `piayn@${version}`): Promise<{ bunInstall: string; root: string; G: string }> {
   const bunInstall = join(tmp, `g-${++n}`, "bun");
   mkdirSync(join(tmp, `g-${n}`, "cwd"), { recursive: true });
-  const p = Bun.spawn([BUN, "--no-env-file", "add", "--global", "--ignore-scripts", "--no-progress", `piayn@${version}`], {
+  const p = Bun.spawn([BUN, "--no-env-file", "add", "--global", "--ignore-scripts", "--no-progress", spec], {
     cwd: join(tmp, `g-${n}`, "cwd"), stdout: "pipe", stderr: "pipe",
-    env: { PATH: process.env.PATH!, HOME: join(tmp, "home"), BUN_INSTALL: bunInstall, BUN_INSTALL_CACHE_DIR: CACHE, NPM_CONFIG_REGISTRY: `${reg.url}/`, NO_COLOR: "1" },
+    env: { PATH: process.env.PATH!, HOME: join(tmp, "home"), BUN_INSTALL: bunInstall, BUN_INSTALL_CACHE_DIR: join(tmp, `g-${n}`, "cache"), NPM_CONFIG_REGISTRY: `${reg.url}/`, GITHUB_API_URL: gh.origin, NO_COLOR: "1", ...DEAD_PROXY },
   });
   const err = await new Response(p.stderr).text();
   if ((await p.exited) !== 0) throw new Error(`install piayn@${version}: ${err}`);
@@ -117,7 +161,7 @@ const versionIn = (root: string) => JSON.parse(readFileSync(join(root, "package.
 const manifestOf = (G: string) => JSON.parse(readFileSync(join(G, "package.json"), "utf8")).dependencies.piayn;
 const source = () => updateSource(`http://127.0.0.1:${gh.port}/piayn-test/piayn`, true).source!;
 const installer = () => ({ bun: BUN, registry: reg.url, loopback: true });
-const env = () => ({ PATH: process.env.PATH, HOME: join(tmp, "home"), BUN_INSTALL_CACHE_DIR: CACHE, GITHUB_TOKEN: "ghp_not_passed", NPM_CONFIG_TOKEN: "npm_not_passed", BUN_INSTALL: "/nowhere/else" });
+const env = () => ({ PATH: process.env.PATH, HOME: join(tmp, "home"), BUN_INSTALL_CACHE_DIR: CACHE, GITHUB_TOKEN: "ghp_not_passed", NPM_CONFIG_TOKEN: "npm_not_passed", BUN_INSTALL: "/nowhere/else", GITHUB_API_URL: "http://127.0.0.1:1", ...DEAD_PROXY });
 
 function pkgUpdater(root: string, o: { published?: (tag: string) => number | undefined; dataDir?: string } = {}) {
   const lines: string[] = [];
@@ -176,18 +220,36 @@ describe("the pieces", () => {
   });
 
   test("fetchPackument: that version's integrity, provenance and time only; a version without provenance, one not published, a non-sha512 integrity, a redirect, an answer too large refused", async () => {
-    const p = await fetchPackument(reg.url, "2026.1.2", { also: ["2026.1.1"] });
+    const p = await fetchPackument(reg.url, "2026.1.2", REPO, { also: ["2026.1.1"] });
     expect(p).toEqual({ version: "2026.1.2", integrity: expect.stringMatching(/^sha512-/), publishedAt: now0 - 2 * HOUR, times: { "2026.1.2": now0 - 2 * HOUR, "2026.1.1": now0 - 72 * HOUR } });
     expect(reg.requests.filter((r) => /AUTH|COOKIE/.test(r))).toEqual([]);
-    await expect(fetchPackument(reg.url, "2026.1.4")).rejects.toMatchObject({ code: "update_not_published", status: 409 });
+    await expect(fetchPackument(reg.url, "2026.1.4", REPO)).rejects.toMatchObject({ code: "update_not_published", status: 409 });
     reg.noProvenance.add("2026.1.2");
-    try { await expect(fetchPackument(reg.url, "2026.1.2")).rejects.toMatchObject({ code: "update_no_provenance", status: 409 }); } finally { reg.noProvenance.delete("2026.1.2"); }
+    try { await expect(fetchPackument(reg.url, "2026.1.2", REPO)).rejects.toMatchObject({ code: "update_no_provenance", status: 409 }); } finally { reg.noProvenance.delete("2026.1.2"); }
     reg.integrity.set("2026.1.2", "sha1-abc");
-    try { await expect(fetchPackument(reg.url, "2026.1.2")).rejects.toMatchObject({ code: "update_no_provenance" }); } finally { reg.integrity.delete("2026.1.2"); }
+    try { await expect(fetchPackument(reg.url, "2026.1.2", REPO)).rejects.toMatchObject({ code: "update_no_provenance" }); } finally { reg.integrity.delete("2026.1.2"); }
     reg.redirect = true;
-    try { await expect(fetchPackument(reg.url, "2026.1.2")).rejects.toMatchObject({ code: "update_registry", status: 502, params: { reason: "redirect" } }); } finally { reg.redirect = false; }
-    await expect(fetchPackument(reg.url, "2026.1.2", { maxBytes: 500 })).rejects.toMatchObject({ code: "update_registry", params: { reason: "too_large" } });
-    await expect(fetchPackument("http://127.0.0.1:1", "2026.1.2", { timeoutMs: 2000 })).rejects.toMatchObject({ code: "update_registry", params: { reason: "unreachable" } });
+    try { await expect(fetchPackument(reg.url, "2026.1.2", REPO)).rejects.toMatchObject({ code: "update_registry", status: 502, params: { reason: "redirect" } }); } finally { reg.redirect = false; }
+    await expect(fetchPackument(reg.url, "2026.1.2", REPO, { maxBytes: 500 })).rejects.toMatchObject({ code: "update_registry", params: { reason: "too_large" } });
+    await expect(fetchPackument("http://127.0.0.1:1", "2026.1.2", REPO, { timeoutMs: 2000 })).rejects.toMatchObject({ code: "update_registry", params: { reason: "unreachable" } });
+  });
+
+  test("fetchPackument (SR15 F1): the version's repository must be the source's on github.com — a provenance from another repository's CI (a stolen token's) is refused", async () => {
+    const ok = [`git+https://github.com/${REPO}.git`, `https://github.com/${REPO.toUpperCase()}/`, `git+ssh://git@github.com/${REPO}.git`, `git@github.com:${REPO}.git`, `github:${REPO}`, `git://github.com/${REPO}`, { type: "git", url: `https://github.com/${REPO}` }];
+    const bad = [`git+https://github.com/attacker/piayn.git`, `https://github.com/${REPO}-evil`, `https://gitlab.com/${REPO}`, `https://evil.example/github.com/${REPO}`, `https://github.com/${REPO}/tree/main`, REPO, { type: "git" }, { url: 5 }, 7, undefined];
+    try {
+      for (const r of ok) {
+        reg.repository.set("2026.1.2", r);
+        expect((await fetchPackument(reg.url, "2026.1.2", REPO)).version).toBe("2026.1.2");
+      }
+      for (const r of bad) {
+        reg.repository.set("2026.1.2", r);
+        const e: any = await fetchPackument(reg.url, "2026.1.2", REPO).catch((x) => x);
+        expect([e.code, e.status, typeof e.params?.repo]).toEqual(["update_wrong_repository", 409, "string"]);
+      }
+      reg.repository.set("2026.1.2", `git+https://github.com/attacker/${"x".repeat(300)}.git`);
+      expect(((await fetchPackument(reg.url, "2026.1.2", REPO).catch((x) => x)) as any).params.repo.length).toBeLessThanOrEqual(140);
+    } finally { reg.repository.delete("2026.1.2"); }
   });
 
   test("the real bun takes the gate in whole seconds: a version younger than it is not installed (and the folder stays), an older one is", async () => {
@@ -255,7 +317,7 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     const done = await apply("v2026.1.2");
     expect(done).toMatchObject({ how: "package", installed: false, supervisorChanged: true /* bin/piayn.ts differs */, from: { version: "2026.1.1", spec: "^2026.1.1" }, to: { tag: "v2026.1.2", spec: "piayn@2026.1.2" } });
     expect(rec.steps).toEqual(["verify", "install", "deps", "check"]);
-    expect(rec.records.map((r) => [r.ok, r.pending ?? false, r.code ?? ""])).toEqual([[false, true, "update_unchecked"], [true, false, ""]]);
+    expect(rec.records.map((r) => [r.ok, r.pending ?? false, r.code ?? ""])).toEqual([[false, true, "update_installing"], [false, true, "update_unchecked"], [true, false, ""]]);
     expect(rec.records[1]).toMatchObject({ from: { version: "2026.1.1", spec: "^2026.1.1" }, to: { tag: "v2026.1.2", spec: "piayn@2026.1.2" } });
     expect([realpathSync(g.root), versionIn(g.root), manifestOf(g.G), readlinkSync(join(g.bunInstall, "bin", "piayn"))]).toEqual([realpathSync(g.root), "2026.1.2", "2026.1.2", link]);
     expect(reg.requests.slice(before)[0]).toBe("GET /piayn");
@@ -282,16 +344,66 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     reg.noProvenance.add("2026.1.2");
     try { expect(await apply("v2026.1.2").catch((e) => e)).toMatchObject({ code: "update_no_provenance", status: 409 }); } finally { reg.noProvenance.delete("2026.1.2"); }
     expect(await apply("v2026.1.4").catch((e) => e)).toMatchObject({ code: "update_not_published", status: 409 });
+    // (SR15 F1) published with provenance, from another repository's CI
+    reg.repository.set("2026.1.2", { type: "git", url: "git+https://github.com/attacker/piayn.git" });
+    const tgzGets = () => reg.requests.filter((r) => r.includes(".tgz")).length, before = tgzGets();
+    try { expect(await apply("v2026.1.2").catch((e) => e)).toMatchObject({ code: "update_wrong_repository", status: 409, params: { repo: "github.com/attacker/piayn" } }); } finally { reg.repository.delete("2026.1.2"); }
+    expect(tgzGets()).toBe(before);
     expect(versionIn(g.root)).toBe("2026.1.1");
     // a release time the list gives as later than npm's (a gate that keeps piayn itself out): bun refuses
+    const records: any[] = [];
     const late = await applyPackage({
       root: g.root, kind: installKind(g.root), tag: "v2026.1.2", source: source(), installer: installer(), runDir: join(tmp, "late-run"),
       env: env(), log: () => {}, published: () => now0 - 2 * HOUR, prepare: async () => ({ ok: true, installed: false }),
-      hooks: { step: () => {}, record: () => {} }, now: () => Date.now() + 10 * HOUR,
+      hooks: { step: () => {}, record: (r) => records.push(r) }, now: () => Date.now() + 10 * HOUR,
     }).catch((e) => e);
     expect(late).toMatchObject({ code: "update_install", status: 500 });
     expect(late.params.detail).toMatch(/minimum[- ]release[- ]age/);
     expect([versionIn(g.root), manifestOf(g.G)]).toEqual(["2026.1.1", "2026.1.1"]);
+    // (SR15 S2) under way before bun ran, then the failure (the folder as it was)
+    expect(records.map((r) => [r.ok, r.pending ?? false, r.code])).toEqual([[false, true, "update_installing"], [false, false, "update_install"]]);
+  }, 30_000);
+
+  test("(SR15 S2) data/update.json's last says an install is under way while bun runs (pending update_installing), then the result", async () => {
+    const g = await globalInstall("2026.1.1");
+    const d = join(tmp, "slow-bun");
+    mkdirSync(d, { recursive: true });
+    // a bun that waits for the test, then is the real one
+    writeFileSync(join(d, "bun"), `#!/bin/sh\n: > "${d}/started"\ni=0\nwhile [ ! -e "${d}/go" ] && [ $i -lt 400 ]; do sleep 0.05; i=$((i+1)); done\nexec "${BUN}" "$@"\n`);
+    chmodSync(join(d, "bun"), 0o755);
+    const records: any[] = [];
+    const run = applyPackage({
+      root: g.root, kind: installKind(g.root), tag: "v2026.1.2", source: source(), installer: { bun: join(d, "bun"), registry: reg.url, loopback: true }, runDir: join(tmp, "slow-run"),
+      env: env(), log: () => {}, prepare: async () => ({ ok: true, installed: false }), hooks: { step: () => {}, record: (r) => records.push(structuredClone(r)) },
+    });
+    try {
+      for (let i = 0; i < 400 && !existsSync(join(d, "started")); i++) await Bun.sleep(25);
+      expect(existsSync(join(d, "started"))).toBe(true);
+      expect(records).toEqual([{ from: { version: "2026.1.1", spec: "2026.1.1" }, to: { tag: "v2026.1.2", spec: "piayn@2026.1.2" }, ok: false, pending: true, code: "update_installing" }]);
+    } finally {
+      // (a failed check above still lets bun go and waits for it: nothing writes in the test's folder after its end)
+      writeFileSync(join(d, "go"), "");
+      await run.catch(() => {});
+    }
+    await run;
+    expect(records.map((r) => r.code ?? "ok")).toEqual(["update_installing", "update_unchecked", "ok"]);
+  }, 30_000);
+
+  test("(SR15 S1) an install whose bytes are not npm's (G/.npmrc names another registry whose 2026.1.2 is changed): back at 2026.1.1, 502 update_install_integrity {registry}", async () => {
+    const g = await globalInstall("2026.1.1");
+    writeFileSync(join(g.G, ".npmrc"), `registry=${regT.url}/\n`);
+    const records: any[] = [];
+    // a real server's installer (no NPM_CONFIG_REGISTRY: bun reads G/.npmrc), its own cache (npm's 2026.1.2 is in CACHE)
+    const err: any = await applyPackage({
+      root: g.root, kind: installKind(g.root), tag: "v2026.1.2", source: source(), installer: { bun: BUN, registry: reg.url, loopback: false }, runDir: join(tmp, "t-run"),
+      env: { ...env(), BUN_INSTALL_CACHE_DIR: join(tmp, "cache-t") }, log: () => {}, prepare: async () => ({ ok: true, installed: false }),
+      hooks: { step: () => {}, record: (r) => records.push(r) },
+    }).catch((e) => e);
+    expect(regT.requests.some((r) => r.includes("piayn-2026.1.2.tgz"))).toBe(true);
+    expect([err.code, err.status, err.params?.registry, err.params?.rolledBack]).toEqual(["update_install_integrity", 502, regT.url, true]);
+    expect([versionIn(g.root), manifestOf(g.G)]).toEqual(["2026.1.1", "2026.1.1"]);
+    expect(readFileSync(join(g.root, "bin", "piayn.ts"), "utf8")).not.toContain("TAMPERED");
+    expect(records.map((r) => [r.pending ?? false, r.code, r.rolledBack])).toEqual([[true, "update_installing", undefined], [false, "update_install_integrity", true]]);
   }, 30_000);
 
   test("a stub updater without an installer (no PIAYN_UPDATE_BUN / PIAYN_UPDATE_NPM): update_off, nothing run", async () => {
@@ -304,6 +416,48 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
     expect(await u.check("v2026.1.2")).toEqual({ ok: false, code: "update_off", params: {} });
     expect(await u.apply("v2026.1.2", { step: () => {}, record: () => {} }).catch((e) => e)).toMatchObject({ code: "update_off", status: 409 });
     expect(existsSync(join(tmp, "off-run"))).toBe(false);
+  }, 30_000);
+});
+
+describe("[Update] of a GitHub install (the real bun, the fake GitHub's tarballs)", () => {
+  const ghApply = (g: { root: string }, steps: string[], records: any[]) => applyPackage({
+    root: g.root, kind: installKind(g.root), tag: "v2026.1.2", source: source(), installer: installer(), runDir: join(tmp, `gh-run-${++n}`),
+    env: env(), log: () => {}, getJson: (url) => getGithubJson(url), prepare: async () => ({ ok: true, installed: false }),
+    hooks: { step: (s) => steps.push(s), record: (r) => records.push(r) },
+  });
+  const tarballGets = () => gh.requests.filter((r) => r.path.includes("/tarball/")).map((r) => r.path.replace(`/repos/${REPO}/tarball/`, ""));
+
+  test("2026.1.1 -> 2026.1.2: GitHub's commit of the tag (an annotated one: its object) asked first, bun GETs the tag's tarball (no git, no token), the short commit bun.lock pins is that commit's", async () => {
+    const g = await globalInstall("2026.1.1", `github:${REPO}#v2026.1.1`);
+    expect(installKind(g.root)).toMatchObject({ via: "github", commit: C1.slice(0, 7) });
+    gh.tagRefs.set("v2026.1.2", { sha: T2, type: "tag" });
+    const steps: string[] = [], records: any[] = [], before = gh.requests.length;
+    try {
+      expect(await ghApply(g, steps, records)).toMatchObject({ how: "package", from: { version: "2026.1.1", spec: `github:${REPO}#v2026.1.1` }, to: { tag: "v2026.1.2", spec: `github:${REPO}#v2026.1.2` } });
+    } finally { gh.tagRefs.delete("v2026.1.2"); }
+    expect([versionIn(g.root), manifestOf(g.G), installKind(g.root).kind === "package" && installKind(g.root).commit]).toEqual(["2026.1.2", `github:${REPO}#v2026.1.2`, C2.slice(0, 7)]);
+    expect(steps.slice(0, 2)).toEqual(["verify", "install"]);
+    expect(records.map((r) => r.code ?? "ok")).toEqual(["update_installing", "update_unchecked", "ok"]);
+    const asked = gh.requests.slice(before);
+    expect(asked.map((r) => r.path)).toEqual([`/repos/${REPO}/git/ref/tags/v2026.1.2`, `/repos/${REPO}/git/tags/${T2}`, `/repos/${REPO}/tarball/v2026.1.2`]);
+    expect(asked.filter((r) => r.auth || r.cookie)).toEqual([]);
+  }, 30_000);
+
+  test("a tarball of another commit than GitHub lists for the tag: back at the commit bun.lock pinned before, 502 update_tag_mismatch; a tag GitHub does not list: nothing installed", async () => {
+    const g = await globalInstall("2026.1.1", `github:${REPO}#v2026.1.1`);
+    const steps: string[] = [], records: any[] = [], first = tarballGets().length;
+    expect(await ghApply(g, steps, records).catch((e) => e)).toMatchObject({ status: 502 });
+    expect(tarballGets().slice(first)).toEqual([]);
+    expect(records).toEqual([]);
+    gh.tagRefs.set("v2026.1.2", { sha: C2, type: "commit" });
+    ghServe["v2026.1.2"] = "other";
+    const before = tarballGets().length;
+    let err: any;
+    try { err = await ghApply(g, steps, records).catch((e) => e); } finally { gh.tagRefs.delete("v2026.1.2"); delete ghServe["v2026.1.2"]; }
+    expect([err.code, err.status, err.params]).toEqual(["update_tag_mismatch", 502, { fetched: "deadbee", listed: C2, rolledBack: true }]);
+    expect(tarballGets().slice(before)).toEqual(["v2026.1.2", C1.slice(0, 7)]);
+    expect([versionIn(g.root), installKind(g.root).kind === "package" && installKind(g.root).commit]).toEqual(["2026.1.1", C1.slice(0, 7)]);
+    expect(records.at(-1)).toMatchObject({ ok: false, code: "update_tag_mismatch", rolledBack: true });
   }, 30_000);
 });
 

@@ -4469,9 +4469,11 @@
     "update.err.not_writable": "서버가 piayn 설치 폴더에 쓸 수 없어요(sudo로 하지 마세요)",
     "update.err.not_published": "이 버전이 아직 npm에 없어요. 몇 분 뒤에 다시 해 보세요",
     "update.err.no_provenance": "npm의 이 버전에 출처 증명(provenance)이 없어 설치하지 않았어요(piayn 릴리스는 CI가 올려요)",
+    "update.err.wrong_repository": "npm의 이 버전은 piayn이 아닌 다른 저장소({repo})에서 올라가 설치하지 않았어요",
     "update.err.registry": "npm 레지스트리에 물을 수 없어요",
     "update.err.install": "bun이 새 버전을 설치하지 못했어요",
     "update.err.install_version": "설치된 버전이 요청한 버전이 아니에요",
+    "update.err.install_integrity": "bun이 설치한 레지스트리({registry})가 이 버전에 npm과 다른 파일을 줘서 이전 버전을 다시 설치했어요. mirror를 쓴다면 터미널에서 직접 설치하세요",
     // ---- viewer
     // 파일 보기 (Stage 2.4a): 경로를 눌러 파일·폴더·이미지 보기
     "viewer.open": "{path} 열기",

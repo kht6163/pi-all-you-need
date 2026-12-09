@@ -20,9 +20,10 @@
  *                           (D551) A bun global package install (src/update-package.ts): `bun add -g` of the release —
  *                           from {version, spec}, to {tag, spec}; 409 update_unmanaged, update_local_install,
  *                           update_fork_install {repo}, update_not_writable (params.commands), update_not_published,
- *                           update_no_provenance; 502 update_registry {reason}, update_install_version {have, want};
- *                           500 update_install {line, detail}; update_off also for a stub server without
- *                           PIAYN_UPDATE_BUN / PIAYN_UPDATE_NPM.
+ *                           update_no_provenance, update_wrong_repository {repo}; 502 update_registry {reason},
+ *                           update_install_version {have, want}, update_install_integrity {registry}, (GitHub)
+ *                           update_tag_mismatch {fetched, listed} and GitHub's codes; 500 update_install {line, detail};
+ *                           update_off also for a stub server without PIAYN_UPDATE_BUN / PIAYN_UPDATE_NPM.
  * /api/me's `update` (src/features/about.ts) and the SSE `update` event (src/server.ts) come from the same book.
  */
 import { join } from "node:path";

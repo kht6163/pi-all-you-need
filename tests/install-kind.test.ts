@@ -29,7 +29,7 @@ function global(base: string, spec: string | undefined, lock?: string) {
   return { G, r };
 }
 const SHA = "0123456789abcdef0123456789abcdef01234567";
-const ghLock = (spec: string) => `{\n  "lockfileVersion": 1,\n  "packages": {\n    "piayn": ["piayn@${spec.replace(/#.*$/, "")}#${SHA}", {}, "x"],\n  },\n}\n`;
+const ghLock = (spec: string, sha = SHA) => `{\n  "lockfileVersion": 1,\n  "packages": {\n    "piayn": ["piayn@${spec.replace(/#.*$/, "")}#${sha}", {}, "x"],\n  },\n}\n`;
 
 describe("installKind", () => {
   test("a checkout (a .git folder, a worktree's .git file, bun link's global link to it); an unpacked archive", () => {
@@ -60,6 +60,10 @@ describe("installKind", () => {
     const { G, r } = global(base, spec, ghLock(spec));
     expect(installKind(r)).toEqual({ kind: "package", root: r, via: "github", spec, globalDir: G, managed: true, bunInstall: base, commit: SHA.slice(0, 7) });
     expect(installName(installKind(r))).toBe("github");
+    // (Stage 10.9zc) bun 1.4.3's `github:` install pins the short commit of GitHub's tarball folder (owner-name-<7 hex>)
+    const short = global(fresh("gh"), spec, `{\n  "packages": {\n    "piayn": ["piayn@github:kht6163/pi-all-you-need#7e517b7", { "bin": { "piayn": "bin/piayn.ts" } }, "kht6163-pi-all-you-need-7e517b7", "sha512-x"],\n  }\n}\n`);
+    expect(installKind(short.r)).toMatchObject({ via: "github", commit: "7e517b7" });
+    expect(installKind(global(fresh("gh"), spec, ghLock(spec, "7e517b")).r)).not.toHaveProperty("commit");
     const file = global(fresh("file"), "file:/tmp/piayn-2026.12.10.tgz");
     expect(installKind(file.r)).toMatchObject({ kind: "package", via: "file", managed: true });
     expect(installName(installKind(file.r))).toBe("package");

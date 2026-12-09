@@ -290,7 +290,7 @@ export function createUpdater(o: UpdaterOptions) {
     if (kind.kind === "package") {
       const pk = o.pkg;
       if (!pk?.installer) throw refuse("update_off");
-      return applyPackage({ root: o.root, kind, tag, source: o.source, installer: pk.installer, runDir: pk.runDir, env: o.env, nonce: o.nonce, log, published: pk.published, prepare: o.prepare, hooks, installMs: pk.installMs, fetch: pk.fetch });
+      return applyPackage({ root: o.root, kind, tag, source: o.source, getJson: o.getJson, installer: pk.installer, runDir: pk.runDir, env: o.env, nonce: o.nonce, log, published: pk.published, prepare: o.prepare, hooks, installMs: pk.installMs, fetch: pk.fetch });
     }
     const pre = await preflight(tag);
     if (!pre.ok) throw refuse(pre.code, pre.params);

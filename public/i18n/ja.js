@@ -4443,9 +4443,11 @@
     "update.err.not_writable": "サーバーが piayn のインストールフォルダーに書き込めません（sudo は使わないでください）",
     "update.err.not_published": "このバージョンはまだ npm にありません。数分後にもう一度お試しください",
     "update.err.no_provenance": "npm のこのバージョンには来歴証明（provenance）がないため、インストールしませんでした（piayn のリリースは CI が公開します）",
+    "update.err.wrong_repository": "npm のこのバージョンは piayn ではない別のリポジトリ（{repo}）から公開されたため、インストールしませんでした",
     "update.err.registry": "npm レジストリに問い合わせできませんでした",
     "update.err.install": "bun が新しいバージョンをインストールできませんでした",
     "update.err.install_version": "インストールされたバージョンが要求したものと違います",
+    "update.err.install_integrity": "bun がインストールしたレジストリ（{registry}）がこのバージョンに npm と異なるファイルを返したため、以前のバージョンを入れ直しました。ミラーを使っている場合はターミナルで手動でインストールしてください",
     // ---- viewer
     // ファイルビューア (Stage 2.4a)
     "viewer.open": "{path} を開く",

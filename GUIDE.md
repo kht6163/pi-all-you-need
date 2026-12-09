@@ -497,23 +497,34 @@ folder), the button reinstalls piayn at the release instead, with no git of piay
    another global folder), from npm or from this repository on GitHub (not a file, a tarball or a fork), and that the
    server's user can write there (never with sudo);
 2. for npm, asks `https://registry.npmjs.org/piayn` (no credentials, no redirects, 20 s) whether that version is
-   published with a sha512 integrity and **provenance** — piayn's releases are published by its GitHub Actions with
-   npm's trusted publishing, so a version without provenance was not, and is not installed;
+   published with a sha512 integrity and **provenance made by this repository's CI** — piayn's releases are published
+   by its GitHub Actions with npm's trusted publishing, and npm takes a provenance only from the CI of the repository
+   the version names; a version without provenance, or naming another repository (a token used elsewhere), is not
+   installed. For GitHub, asks GitHub's API which commit the release's tag is;
 3. runs `bun add --global --ignore-scripts --minimum-release-age=<N> piayn@<version>` (or
    `github:kht6163/pi-all-you-need#v<version>`) with the server's bun, from an empty folder under
    `$PIAYN_HOME/data/run/update`, with `BUN_INSTALL` set to where piayn is, git's global config off and no tokens
    (10 minutes at most). N is the seconds since the release was published, less a minute: no package (piayn's
-   dependencies' dependencies included) published after the release is taken;
-4. checks that piayn's folder is at the release (the same path: the service's unit stays) and runs the restart's
-   check (piayn's direct packages found, the new code loads — nothing installed by piayn itself); if that fails, the
-   version before is installed again the same way and the server goes on;
+   dependencies' dependencies included) published after the release is taken. For GitHub, bun runs no git: it
+   downloads the tag's tarball (`api.github.com`, then `codeload.github.com`, without a token);
+4. checks that piayn's folder is at the release (the same path: the service's unit stays), that the files bun
+   installed are the release's — npm: the integrity bun recorded in `$BUN_INSTALL/install/global/bun.lock` is npm's;
+   GitHub: the commit bun recorded is the tag's — and runs the restart's check (piayn's direct packages found, the new
+   code loads — nothing installed by piayn itself); if any of that fails, the version before is installed again the
+   same way and the server goes on;
 5. restarts as above.
 
-Your `~/.npmrc` and `~/.bunfig.toml` apply to that `bun add` as to one you run yourself (a registry set there is
-where the packages come from; the version installed is checked, not its bytes against npm's). It refuses, with the
+bun reads, for that `bun add`, your `~/.npmrc` and `~/.bunfig.toml` (a registry; `globalBinDir`, where the `piayn`
+link goes) and the `.npmrc` and `bunfig.toml` in `$BUN_INSTALL/install/global` (a registry), not the server's folder's
+and not `$XDG_CONFIG_HOME/.bunfig.toml` (a registry set only there is not used by the button, unlike a `bun install -g`
+you run yourself). A registry set there is where the packages come from, but piayn's own files must still be npm's.
+**With a mirror or another registry**, the button may not work: a mirror that gives other bytes is refused (the
+version before is installed again), and one that lists the release later than npm makes the release gate refuse
+piayn itself (nothing changes) — run `bun install -g piayn@<version>` in a terminal instead. It refuses, with the
 command to run in a terminal, for an install outside bun's global folder, from a file or from a fork, or in a folder
 the server cannot write. Do not run `bun install -g` yourself while it updates. `last` in `data/update.json` then
-holds the specs (`piayn@<version>`) instead of commits.
+holds the specs (`piayn@<version>`) instead of commits; it says the install is under way from before bun runs, so a
+server that ended in the middle leaves `pending` there (run the `bun install -g <spec>` of `from` to go back).
 
 ## Providers and models
 
@@ -1220,8 +1231,10 @@ your address once a day. Switch the daily check off in Settings > General > Abou
 when its version is above `package.json`'s: a checkout with commits after the latest release, at that release's
 version, is not told to update. Pressing **업데이트** adds, in a git checkout, one `GET …/git/ref/tags/<tag>` and the
 tag's fetch from github.com; in a `bun install -g` install, one `GET https://registry.npmjs.org/piayn` (npm installs
-only: no credentials, no redirects, 20 s, 8 MiB, only that version's integrity, provenance and date kept) and bun's
-downloads from your registry (or github.com for a GitHub install) ([Updating](#updating)).
+only: no credentials, no redirects, 20 s, 8 MiB, only that version's integrity, provenance, repository and date kept)
+and bun's downloads from your registry, or for a GitHub install one `GET …/git/ref/tags/<tag>` (and `git/tags/<sha>`
+for an annotated tag) and bun's tarball download from `api.github.com` and `codeload.github.com`
+([Updating](#updating)).
 
 ### MCP servers on SSH hosts
 
@@ -2509,7 +2522,7 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `GET /api/version` | `{version, commit?, bun}`: package.json's version, the git commit of the checkout (short; absent outside a git checkout), Bun's version; read once per process, no paths. 405 for other methods |
 | `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts; `update`: `{available: true, version}` when a newer release is out, else absent); the UI skips the login screen when it answers (always with auth off) |
 | `GET /api/update`, `POST /api/update` `{auto}`, `POST /api/update/check` | the update check (Settings > General > About): its status (`source`, `auto`, `checking`, `checkedAt`, `lastError`, `current`, `disk`, `restartNeeded`, `latest`, `releases` newer than this checkout with their plain-text notes, `available`), the daily check's switch (400 `update_bad_body`), and a check now (409 `update_off` when the server does not check, 429 `update_too_soon` within a minute of the last or `update_rate_limited`, 502 the fetch's code: `update_redirect`, `update_http`, `update_rate_limited`, `update_timeout`, `update_unreachable`, `update_too_large`, `update_bad_answer`). While a newer release is out the status has `apply`: `{ok: true, how: "branch" \| "detached"}` or `{ok: false, code, params: {commands}}`. Every event stream gets `event: update` `{available, version?, applying?, restartNeeded}` when it changes |
-| `POST /api/update/apply` `{tag}` | [Updating](#updating): moves piayn's checkout to the newest release (the tag the page showed): `{ok, from: {sha, version, branch?}, to: {sha, tag}, installed, restart: "auto" \| "manual", supervisorChanged?}`, then a supervised server restarts. The request stays open while it runs (its step in `applying`). 409 `update_off`, `update_none`, `update_stale` (another release is newest), `update_busy` / `restart_busy`, `update_not_git`, `update_busy_repo`, `update_branch`, `update_detached`, `update_dirty`, `update_not_ff` (with `params.commands`), `update_check_failed` `{stage, detail, rolledBack}`; 502 `update_fetch`, `update_tag_mismatch` and GitHub's codes; 500 `update_move`. A `bun install -g` install (`apply.how` `"package"` in `GET /api/update`): `from: {version, spec}`, `to: {tag, spec}`; 409 `update_unmanaged`, `update_local_install`, `update_fork_install` `{repo}`, `update_not_writable` (with `params.commands`), `update_not_published`, `update_no_provenance`; 502 `update_registry` `{reason}`, `update_install_version` `{have, want}`; 500 `update_install` |
+| `POST /api/update/apply` `{tag}` | [Updating](#updating): moves piayn's checkout to the newest release (the tag the page showed): `{ok, from: {sha, version, branch?}, to: {sha, tag}, installed, restart: "auto" \| "manual", supervisorChanged?}`, then a supervised server restarts. The request stays open while it runs (its step in `applying`). 409 `update_off`, `update_none`, `update_stale` (another release is newest), `update_busy` / `restart_busy`, `update_not_git`, `update_busy_repo`, `update_branch`, `update_detached`, `update_dirty`, `update_not_ff` (with `params.commands`), `update_check_failed` `{stage, detail, rolledBack}`; 502 `update_fetch`, `update_tag_mismatch` and GitHub's codes; 500 `update_move`. A `bun install -g` install (`apply.how` `"package"` in `GET /api/update`): `from: {version, spec}`, `to: {tag, spec}`; 409 `update_unmanaged`, `update_local_install`, `update_fork_install` `{repo}`, `update_not_writable` (with `params.commands`), `update_not_published`, `update_no_provenance`, `update_wrong_repository` `{repo}`; 502 `update_registry` `{reason}`, `update_install_version` `{have, want}`, `update_install_integrity` `{registry}`, `update_tag_mismatch` `{fetched, listed}` (GitHub); 500 `update_install` |
 | `POST /api/restart` `{}` | restarts the server (only when supervised: `serve`'s default, not `--no-supervise`): `{ok}`, then the process shuts down as on SIGTERM and exits 75, and the supervisor starts a new one (an answer being written continues there, as after any restart); 409 `not_supervised` otherwise. `/api/me` reports `supervised` and `boot` (a random id per process) |
 
 ### Providers, models and settings

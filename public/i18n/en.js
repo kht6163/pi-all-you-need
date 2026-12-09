@@ -4448,9 +4448,11 @@
     "update.err.not_writable": "The server cannot write to piayn's install folder (do not use sudo)",
     "update.err.not_published": "This version is not on npm yet. Try again in a few minutes",
     "update.err.no_provenance": "This version on npm has no provenance (piayn's releases are published by its CI), so it was not installed",
+    "update.err.wrong_repository": "This version on npm was published from another repository ({repo}), not piayn's, so it was not installed",
     "update.err.registry": "Could not ask npm's registry",
     "update.err.install": "bun could not install the new version",
     "update.err.install_version": "The installed version is not the one asked for",
+    "update.err.install_integrity": "The registry bun installed from ({registry}) gave other files than npm's for this version, so the version before was installed again. If you use a mirror, install it yourself in a terminal",
     // ---- viewer
     // file viewer (Stage 2.4a): a path opens the file, folder or image
     "viewer.open": "Open {path}",

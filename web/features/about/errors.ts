@@ -16,4 +16,6 @@ registerErrors({
   update_unmanaged: "update.err.unmanaged", update_local_install: "update.err.local_install", update_fork_install: "update.err.fork_install",
   update_not_writable: "update.err.not_writable", update_not_published: "update.err.not_published", update_no_provenance: "update.err.no_provenance",
   update_registry: "update.err.registry", update_install: "update.err.install", update_install_version: "update.err.install_version",
+  // (Stage 10.9zc, SR15) npm's version from another repository's CI; bytes other than npm's
+  update_wrong_repository: "update.err.wrong_repository", update_install_integrity: "update.err.install_integrity",
 });

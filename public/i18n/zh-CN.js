@@ -4444,9 +4444,11 @@
     "update.err.not_writable": "服务器无法写入 piayn 的安装文件夹（不要使用 sudo）",
     "update.err.not_published": "此版本尚未发布到 npm。请几分钟后再试",
     "update.err.no_provenance": "npm 上的此版本没有来源证明（provenance），因此未安装（piayn 的发布由 CI 完成）",
+    "update.err.wrong_repository": "npm 上的此版本是从另一个仓库（{repo}）而不是 piayn 的仓库发布的，因此未安装",
     "update.err.registry": "无法访问 npm 注册表",
     "update.err.install": "bun 无法安装新版本",
     "update.err.install_version": "安装的版本不是所请求的版本",
+    "update.err.install_integrity": "bun 安装所用的注册表（{registry}）为此版本提供了与 npm 不同的文件，因此已重新安装之前的版本。如果使用镜像，请在终端中手动安装",
     // ---- viewer
     // 文件查看器 (Stage 2.4a)
     "viewer.open": "打开 {path}",

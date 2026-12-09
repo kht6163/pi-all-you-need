@@ -3,8 +3,8 @@
 //   link to the checkout and the folder given is resolved first);
 // - package: <G>/node_modules/piayn, G's package.json naming it (bun's global install: G = $BUN_INSTALL/install/global,
 //   `managed`; a project's `bun add piayn` or a BUN_INSTALL_GLOBAL_DIR elsewhere: not managed). `via` from that spec:
-//   npm (a version, range or dist-tag), github (bun's git install: the whole repository, its bun.lock along — the commit
-//   is the one G's bun.lock pins), file (a path, file: or a .tgz) or other;
+//   npm (a version, range or dist-tag), github (bun's GitHub tarball install: the whole repository, its bun.lock along —
+//   the commit is the one G's bun.lock pins), file (a path, file: or a .tgz) or other;
 // - tree: neither (an unpacked release archive).
 // What it decides (the design's 3.1): the commit shown (a checkout's only: a package inside a dotfiles repository showed
 // that repository's), the dependency check at a start (src/deps.ts: a checkout's against its bun.lock with bun install,
@@ -50,12 +50,15 @@ export function specVia(spec: string): InstallVia {
   return "other";
 }
 
-/** The commit G's bun.lock pins for piayn (`piayn@<spec>#<40 hex>`), short; undefined when none. */
+/**
+ * The commit G's bun.lock pins for piayn (`piayn@<spec>#<hex>`: bun 1.4.3's `github:` install writes GitHub's short
+ * commit, the tarball folder's <owner>-<name>-<7 hex>; a git URL's install the full one), short; undefined when none.
+ */
 function lockedCommit(G: string, name: string): string | undefined {
   let text = "";
   try { text = readFileSync(join(G, "bun.lock"), "utf8"); } catch { return undefined; }
   const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const m = new RegExp(`"${esc}"\\s*:\\s*\\[\\s*"${esc}@[^"#]*#([0-9a-f]{40})"`).exec(text);
+  const m = new RegExp(`"${esc}"\\s*:\\s*\\[\\s*"${esc}@[^"#]*#([0-9a-f]{7,40})"`).exec(text);
   return m ? m[1]!.slice(0, 7) : undefined;
 }
 
