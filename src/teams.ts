@@ -44,6 +44,7 @@ import { modelFailure, MODEL_FAILED, whyUnanswered, type CardAgent, type StallNe
 import { clock, span, type StallMark } from "./stall.ts";
 import { within } from "./projects.ts";
 import { heldCount } from "./held.ts";
+import { sameFileHook, sameFileTracker } from "./team-same-file.ts";
 
 /** The switch (Settings > Extensions; src/features/extensions.ts orders: subagents 40, team-lead 41, teams 42). Off by default: it lets
  * one session start runs in others. */
@@ -726,13 +727,18 @@ export function createTeams(deps: TeamDeps) {
     },
   });
 
+  /**
+   * (Stage 10.9h, D544) The same-file note (src/team-same-file.ts): an edit or write of a session of a team, after another
+   * one's of the same file within the hour, gets a line. In the tool's extensions, so only while the switch is on.
+   */
+  const sameFile = sameFileHook({ meta: deps.meta, lead: LEAD, tracker: sameFileTracker() });
   /** The tool, in an extension of its own (installed while the switch is on; D84's pattern). No tasks: sends are the call's. */
-  const toolExtension = defineExtension({ name: "piayn-team", tools: [tool] });
+  const toolExtension = defineExtension({ name: "piayn-team", tools: [tool], hooks: [sameFile] });
   /**
    * (Stage 5.6f) The same tool with TEAM_GUIDE_WITH_SUBAGENTS, installed instead while the subagent tool is too (agent.ts
    * switched). Same extension name: a session's stored selection and a child's removeTools hold names, so either fits.
    */
-  const toolExtensionWithSubagents = defineExtension({ name: "piayn-team", tools: [{ ...tool, description: TEAM_GUIDE_WITH_SUBAGENTS }] });
+  const toolExtensionWithSubagents = defineExtension({ name: "piayn-team", tools: [{ ...tool, description: TEAM_GUIDE_WITH_SUBAGENTS }], hooks: [sameFile] });
   /**
    * The section (order 72): the lead, its live members' names and sessions; a member, the lead's session and the others'
    * names (its own name is in its instructions). Names only (statuses would patch the prompt on every change); no team,
