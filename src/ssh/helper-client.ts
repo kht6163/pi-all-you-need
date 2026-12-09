@@ -665,6 +665,7 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     writeFile: nothing, appendFile: nothing, truncateFile: nothing, flushFile: nothing, flushDir: nothing, createDir: nothing, remove: nothing,
     renameFile: nothing, createNewFile: nothing, "r.close": nothing,
     kind: (v) => ["file", "dir", "link", "other", "missing"].includes(v),
+    rootState: (v) => ["ok", "project_missing", "project_replaced"].includes(v),
     repoAbove: (v) => typeof v === "boolean",
     readCapped: (v) => plainObj(v) && isB64(v.bytes) && num(v.size) && num(v.mtimeMs) && typeof v.truncated === "boolean" && Object.keys(v).length === 4,
     scanContext: (v) => Array.isArray(v) && v.every(found),

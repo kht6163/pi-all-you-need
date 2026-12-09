@@ -113,6 +113,13 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
         return st.isSymbolicLink() ? "link" : st.isDirectory() ? "dir" : st.isFile() ? "file" : "other";
       } catch { return "missing"; }
     },
+    /**
+     * (Stage 10.8a) A helper's start check (rootState) of an absolute path, inside the root or not: a marked remote
+     * project's look, answered by its host's own helper (src/ssh/remote.ts hostLook) instead of a helper of that
+     * project started for it. Its answer is the three values a helper started at that path gives (ok, project_missing,
+     * project_replaced) — nothing it reads; like kind above.
+     */
+    rootState: async (o) => rootState(o?.path, flavor),
     /** Whether a folder above the root has a .git (worktrees.ts repositoryAbove; existence only, review I10). */
     repoAbove: async () => {
       for (let d = P.dirname(root); ; d = P.dirname(d)) {

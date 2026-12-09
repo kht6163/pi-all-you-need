@@ -361,9 +361,16 @@ describe("a remote project", () => {
     const gone = await bang("echo never");
     expect([gone.status, (gone as any).done?.status]).toEqual([202, "failed"]);
     expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
-    // still gone: the row stays unavailable (a look on the host answers project_missing again)
-    await Bun.sleep(50);
-    expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
+    // still gone: the row stays unavailable (a look on the host answers project_missing again). (Stage 10.8a) The looks
+    // start no helper of the project: its host's own one answers them (at most one started, by the first look); before,
+    // every look started a new one there, which refused at once (0.5-1.7 s a look under load, Stage 10.7 SW2)
+    const fsOpens = () => f.calls().filter((x) => x.command?.endsWith(" fs'")).length;
+    const opens0 = fsOpens();
+    for (let k = 0; k < 2; k++) {
+      await Bun.sleep(320); // (past MISSING_FRESHEN_MS: the list's freshen looks again)
+      expect(await rowc()).toMatchObject({ available: false, reason: "project_missing" });
+    }
+    expect(fsOpens() - opens0).toBeLessThanOrEqual(1);
     expect((await c.post(`/api/sessions/${sc}/shell`, { command: "echo never" })).j).toMatchObject({ code: "project_unavailable", params: { reason: "project_missing" } });
     mkdirSync(pc);
     expect(await hostState()).toBe("ready");

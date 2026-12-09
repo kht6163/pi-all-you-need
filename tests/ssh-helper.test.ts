@@ -322,6 +322,10 @@ describe("fs mode (§6.3, §6.4)", () => {
       expect(kinds.map((k) => k.value)).toEqual(["file", "dir", "link", "missing"]);
       expect((await fs.call("kind", [{ path: join(r, "link-out"), follow: true }])).value).toBe("dir");
       expect((await fs.call("kind", [{ path: "relative" }])).value).toBe("missing");
+      // (Stage 10.8a) a helper's start check of a path, inside the root or not (a marked project's look from its host's
+      // own helper): the root itself and a real folder outside it ok, gone, a link and a file not the folder
+      const states = await Promise.all([r, realpathSync(join(main.home, "outside")), join(r, "missing"), join(r, "link-out"), join(r, "a.txt"), "relative"].map((p) => fs.call("rootState", [{ path: p }])));
+      expect(states.map((s) => s.value)).toEqual(["ok", "ok", "project_missing", "project_replaced", "project_replaced", "project_missing"]);
       expect(await fs.call("repoAbove", [{}])).toEqual({ ok: true, value: true });
       const cap = await fs.call("readCapped", [{ path: "a.txt", max: 3 }]);
       expect([cap.value.bytes, cap.value.size, cap.value.truncated]).toEqual([{ __b64: Buffer.from("hel").toString("base64") }, 5, true]);
