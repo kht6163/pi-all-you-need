@@ -347,6 +347,11 @@ export type WorkflowDeps = {
   removeTools: () => any[];
   /** Stops session `id`'s current work (src/subagents.ts SubagentDeps.stop). */
   stop: (id: string) => Promise<void>;
+  /**
+   * (Stage 10.9g; D540's way) Stops session `id`'s running background tasks, nothing told (src/features/background.ts
+   * stopSession), before a cancel's `stop`: one that ends later must not start a run in a cancelled node. How many ran.
+   */
+  stopBackground?: (id: string) => Promise<number>;
   /** src/subagents.ts SubagentDeps.send (`how.notify`, Stage 6.1o: the node task that follows it). */
   send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { notify?: Notify }) => Promise<string | undefined>;
   /** (Stage 6.1o) The outcome of a settled message (src/subagents.ts reportOf). */
@@ -854,7 +859,8 @@ export function createWorkflows(deps: WorkflowDeps) {
 
   /**
    * cancel (Stage 5.2h): the named nodes (none: the whole run) that have not ended are cancelled; those at work are
-   * stopped. The run's report says so once it is over.
+   * stopped (Stage 10.9g: their background tasks first, nothing told, as a subagent stop does, D540). The run's report
+   * says so once it is over.
    */
   const cancel = async (io: Io, rid: string, nodes: unknown, by?: "user"): Promise<OpResult> => {
     const list = nodeList(nodes);
@@ -884,7 +890,11 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (by) note(run, `cancelled by the user: ${list ? hit.join(", ") || "nothing left to cancel" : "the whole workflow"}`);
       out = done(list ? `Cancelled ${hit.join(", ") || "nothing (those nodes had ended)"} of ${rid}. The nodes after them will be skipped; the report comes by itself.` : `Cancelled workflow ${rid}${stop.length ? `; ${stop.length} node${stop.length === 1 ? "" : "s"} at work stopped` : ""}. Finished nodes keep their results; the report comes by itself.`);
     });
-    for (const sid of stop) await deps.stop(sid).catch((e: any) => deps.log(`workflow ${rid}: session ${sid} not stopped: ${errLine(e)}`));
+    for (const sid of stop) {
+      const jobs = await (deps.stopBackground?.(sid) ?? Promise.resolve(0)).catch(() => 0);
+      if (jobs) deps.log(`workflow ${rid}: session ${sid}: ${jobs} background task(s) stopped with the cancel`);
+      await deps.stop(sid).catch((e: any) => deps.log(`workflow ${rid}: session ${sid} not stopped: ${errLine(e)}`));
+    }
     if (out.ok) { changed(io.parentId); deps.log(`session ${io.parentId}: workflow ${rid} cancel${list ? ` (${list.join(", ")})` : ""}${by ? " by the user" : ""}`); }
     return out;
   };

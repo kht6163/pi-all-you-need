@@ -79,6 +79,23 @@ describe("an agent's stop stops the linked session's background tasks (Stage 10.
     await stillQuiet(child, "go-sub", turns);
   }, 60_000);
 
+  test("a workflow's cancel: the node at work has its notify task stopped too, nothing told, no run later in the node's session", async () => {
+    const parent = await newSession(c, { projectId: pid });
+    await runTools(c, parent, `STUB_TOOL:subagent ${JSON.stringify({ action: "workflow", workflow: { op: "guide" } })}`);
+    const flag = join(P, "go-wf");
+    const calls = [["background", { action: "start", command: `until [ -e ${flag} ]; do sleep 0.05; done; echo done` }], ["bash", { command: "sleep 20", timeout: 60 }]];
+    const [t] = await runTools(c, parent, `STUB_TOOL:subagent ${JSON.stringify({ action: "workflow", workflow: { op: "start", nodes: [{ id: "a", brief: `STUB_CALLS:${JSON.stringify(calls)}`, writes: ["scratch/**"] }] } })}`);
+    expect(t.status).toBe("done");
+    const node = await pollState(c, parent, (s) => (s.subagents ?? []).find((x: any) => x.name === "wf1-a")?.id, { ms: 15_000 });
+    const task = await pollState(c, node, async () => { const ts = await tasks(node); return ts.length === 1 && ts[0].status === "running" && ts[0].id; }, { ms: 15_000 });
+    await pollState(c, node, (s) => s.busy, { ms: 15_000 });
+    const r = await c.post(`/api/sessions/${parent}/workflows/wf1/cancel`, {});
+    expect(r.status).toBe(200);
+    expect((await tasks(node)).map((x) => [x.id, x.status, x.by])).toEqual([[task, "stopped", undefined]]);
+    const turns = (await pollState(c, node, (s) => !s.busy && s, { ms: 15_000 })).items.filter((x: any) => x.type === "assistant").length;
+    await stillQuiet(node, "go-wf", turns);
+  }, 60_000);
+
   test("a person's Stop leaves the session's tasks running (the person sees them in the panel)", async () => {
     const id = await newSession(c, { projectId: pid });
     await runTools(c, id, waiting("go-person"));

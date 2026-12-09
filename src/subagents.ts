@@ -537,6 +537,7 @@ export function createSubagents(deps: SubagentDeps) {
     meta: deps.meta, subagentsDoc: SubagentsDoc, log: deps.log, harness: deps.harness, projectOf: deps.projectOf,
     levels: deps.levels, models, messageKind: SUBAGENT_MESSAGE_KIND, childInstructions,
     removeTools: () => [tool, ...(deps.removeTools?.() ?? [])], send: (id, text, requestId, signal, entry, how) => deps.send(id, text, requestId, signal, entry, how), stop: deps.stop,
+    ...(deps.stopBackground ? { stopBackground: deps.stopBackground } : {}), // (a cancel stops a node's background tasks first: Stage 10.9g)
     reportOf: (context, sid, s) => reportOf(context, sid, s) as any, // (Stage 6.1o: a node followed by notify)
     errorOutcome: (e, signal) => errorReport(e, signal) as any, putReports, modelFailed: MODEL_FAILED,
     ...(deps.files ? { files: deps.files } : {}), onChange: (id) => { changed(id); try { deps.onWorkflows?.(id); } catch {} },
