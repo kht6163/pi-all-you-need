@@ -232,7 +232,17 @@ async function superviseServe(): Promise<never> {
   // to .env since) — another set than the first start's, and one more after each restart; a BUN_OPTIONS only .env gave
   // stays out (serverChildEnv: bun reads it before .env, so this process never had those options)
   const { NO_ENV_FILE } = await import("../src/bun-env.ts");
-  process.exit(await supervise({ cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup, ...(launched ? { rotate: launched.rotate } : {}) }));
+  // (Stage 10.9u) so a restart made here says when a .env changed since (its keys only; src/env-files.ts)
+  const envNote = await envFilesWatch();
+  process.exit(await supervise({ onRestart: envNote, cmd: [process.execPath, NO_ENV_FILE, import.meta.path, ...childArgs(argv)], env: serverChildEnv(process.env, startupNames()), base: Number(process.env.PIAYN_SUPERVISE_BACKOFF_MS) || undefined, stopMs: Number(process.env.PIAYN_SUPERVISE_STOP_MS) || undefined, cgroup, ...(launched ? { rotate: launched.rotate } : {}) }));
+}
+
+/** (Stage 10.9u) The .env files of this folder as bun read them at this start; at a restart, the line naming what changed. */
+async function envFilesWatch(): Promise<() => string | undefined> {
+  const { envChangeNote, readEnvFiles } = await import("../src/env-files.ts");
+  const dir = process.cwd(), nodeEnv = process.env.NODE_ENV;
+  const first = readEnvFiles(dir, nodeEnv);
+  return () => envChangeNote(first, readEnvFiles(dir, nodeEnv));
 }
 
 /** serve in this process: --no-supervise, or the supervised child. */

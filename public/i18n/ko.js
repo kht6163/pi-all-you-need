@@ -2574,8 +2574,9 @@
     "err.plan_off": "플랜 모드가 켜져 있지 않아요",
     "err.not_supervised": "서버가 --no-supervise로 실행되어 여기서 다시 시작할 수 없어요",
     "err.restart_deps": "piayn 의존성이 bun.lock과 다르고 bun install로도 맞추지 못했어요. 서버는 계속 돌아요",
-    "err.restart_start": "새 코드가 시작되지 않아요. 서버는 계속 돌아요",
+    "err.restart_start": "새 서버가 시작되지 않아요. 서버는 계속 돌아요",
     "err.restart_busy": "이미 다시 시작을 준비하고 있어요",
+    "err.restart_deps_wait": "이 의존성 설치가 방금 실패했어요. {retryInSec}초 뒤에 다시 해 보세요. 서버는 계속 돌아요",
 
     // ---- pr-comment
     // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
@@ -3601,8 +3602,8 @@
     "settings.busyHint": "에이전트가 일하는 동안 보낸 메시지를 어떻게 전달할지 정해요. 입력창 위의 전환 버튼과 같은 설정이에요.",
     "general.busyModeHint": "에이전트가 일하는 동안 보낸 메시지를 언제 전달할지 정해요: 지금 반영(지금 단계 뒤) 또는 끝나고(작업이 끝난 뒤). 대기 중인 메시지는 입력창의 칩에서 하나씩 바꿀 수 있고, Alt+Enter는 반대로 보내요.",
     "settings.restart": "서버 다시 시작",
-    "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요.",
-    "settings.restart.hintService": "piayn을 감독 프로세스까지 완전히 다시 시작해요. 서비스 관리자(Linux는 systemd, macOS는 launchd)가 서비스를 새로 띄우므로 piayn 파일이나 의존성을 업데이트한 뒤(git pull; bun install은 필요하면 알아서 실행돼요)에도 이것 하나면 돼요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요.",
+    "settings.restart.hint": "piayn 서버 프로세스를 다시 시작해요. 서버 파일을 고친 뒤에 쓰세요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요. .env나 serve 옵션을 바꾼 것은 들어가지 않아요. 그럴 때는 piayn을 멈추고(Ctrl+C) 다시 실행하세요.",
+    "settings.restart.hintService": "piayn을 감독 프로세스까지 완전히 다시 시작해요. 서비스 관리자(Linux는 systemd, macOS는 launchd)가 서비스를 새로 띄우므로 piayn 파일이나 의존성을 업데이트한 뒤(git pull; bun install은 필요하면 알아서 실행돼요)에도 이것 하나면 돼요. 작성 중인 답변은 잠깐 끊겼다가 새 서버에서 이어지고, 이 화면은 서버가 돌아오면 다시 불러오고, 다른 탭이나 기기에서 열린 화면은 직접 새로 고치세요. 다시 시작하기 전에 새 코드가 시작되는지 확인하고, piayn 의존성이 bun.lock과 다르면 bun install을 실행해요. 새 코드가 시작되지 않으면 서버는 그대로 돌고 이유를 보여 줘요. 바뀐 .env도 다시 읽어요. serve 옵션은 서비스의 것이라 piayn service install로 바꿔요.",
     "settings.newVersion": "새 버전의 piayn이 실행 중이에요. 이 화면을 다시 불러와 주세요.",
     "settings.newVersionReload": "다시 불러오기",
     "settings.about": "정보",

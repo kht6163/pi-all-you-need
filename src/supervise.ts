@@ -129,6 +129,8 @@ type Opts = {
   rotate?: () => unknown;
   /** (Stage 6.7e) FULL_RESTART_MS (tests). */
   fullRestartMs?: number;
+  /** (Stage 10.9u) A restart asked for (exit 75) that this process makes: a line to log after its own, if any. */
+  onRestart?: () => string | undefined;
 };
 
 /**
@@ -255,8 +257,12 @@ export function supervise(opts: Opts): Promise<number> {
           log(`${mgr} did not take the restart (${r.why}): starting the server again here`);
         }
       }
-      if (step.delay === 0) log("restarting the server");
-      else log(`the server stopped (${how}); starting it again in ${step.delay / 1000} s`);
+      if (step.delay === 0) {
+        log("restarting the server");
+        let note: string | undefined;
+        try { note = opts.onRestart?.(); } catch {}
+        if (note) log(note);
+      } else log(`the server stopped (${how}); starting it again in ${step.delay / 1000} s`);
       timer = setTimeout(() => { if (!st.quitting) start(); }, step.delay);
     });
   };

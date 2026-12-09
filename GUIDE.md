@@ -292,7 +292,8 @@ arguments and `PIAYN_SUPERVISED=1`). This is the default since Stage 10.9l (D547
 as a plain `serve` reads them; the child gets that environment and reads none itself (since Stage 7.4f:
 `--no-env-file`; a `BUN_OPTIONS` only `.env` gave is not applied, as in a plain `serve`), so every start has the same
 variables (a change to `.env` counts from the supervisor's next start; as a systemd service, a restart from the app is
-one). The child is started again **at once** when it exits 75 (a restart asked for by
+one; else stop piayn with Ctrl+C and start it again — at a restart from the app the supervisor logs the names of the
+`.env` keys that changed since its start, never their values: `src/env-files.ts`, Stage 10.9u). The child is started again **at once** when it exits 75 (a restart asked for by
 `POST /api/restart`, Settings > General > **서버 다시 시작**, or `kill -USR2` of either process) and **after a crash** with a
 backoff of 1 s, 2 s, 4 s, … up to 30 s (a run of 60 s or more starts the count again; `PIAYN_SUPERVISE_BACKOFF_MS`
 changes the first step, for tests). It stops with the child's code when the child exits 0, exits 2 (bad arguments), 3

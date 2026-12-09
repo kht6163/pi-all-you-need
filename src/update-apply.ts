@@ -264,7 +264,9 @@ export function createUpdater(o: UpdaterOptions) {
       }
       hooks.record({ from, to, ok: false, code: "update_check_failed", rolledBack });
       log(`update: ${tag} not kept (${ready.code}: ${ready.error})${rolledBack ? "; back at the commit before" : "; NOT rolled back"}`);
-      throw new ApplyError("update_check_failed", 409, `the release does not ${ready.code === "restart_deps" ? "get its dependencies" : "start"}: ${ready.error}`, { stage: ready.code === "restart_deps" ? "deps" : "start", detail: ready.detail, rolledBack, installed: ready.installed });
+      // (Stage 10.9u) restart_deps_wait: an install of that release's bun.lock failed less than a minute ago (retryInSec s)
+      const deps = ready.code !== "restart_start";
+      throw new ApplyError("update_check_failed", 409, `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) });
     }
     return { from, to, installed: ready.installed, supervisorChanged: await supervisorChanged(pre.head, t).catch(() => false), how: pre.how };
   }

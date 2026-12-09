@@ -140,7 +140,7 @@ describe("the install", () => {
     expect(d).not.toContain(`ghp_${"a".repeat(36)}`);
   });
 
-  test("ensureDeps: nothing to do; off says why; a fake install in the checkout with the made environment; a failure, not tried again by a start for a while, by a person at once; a time limit; one at a time", async () => {
+  test("ensureDeps: nothing to do; off says why; a fake install in the checkout with the made environment; a failure, not tried again by a start for a while, by a person a minute later (Stage 10.9u); a time limit; one at a time", async () => {
     const f = fakeInstall();
     const env = { PIAYN_STUB: "1", PIAYN_DEPS_INSTALL: f.prog, HOME: "/h", PATH: process.env.PATH, BUN_OPTIONS: "--smol" };
     const r = checkout("ensure"), data = join(r, "data");
@@ -181,7 +181,7 @@ describe("the install", () => {
     x = o({ now: () => Date.now() + 600_001 });
     expect((await ensureDeps(r, x.opts)).ok).toBe(false);
     expect(f.runs()).toBe(3);
-    x = o({ person: true });
+    x = o({ person: true, now: () => Date.now() + 600_001 + 60_001 });
     f.set("ok", "1.2.0");
     expect(await ensureDeps(r, x.opts)).toMatchObject({ ok: true, installed: true });
     expect(f.runs()).toBe(4);
@@ -195,7 +195,8 @@ describe("the install", () => {
     expect(Date.now() - t0).toBeLessThan(10_000);
 
     // one at a time: the second waits for the first and finds nothing to do
-    f.set("slow-ok", "1.3.0");
+    onePackage(r, "1.3.1"); // (1.3.0's install failed a moment ago: a person waits a minute for that bun.lock)
+    f.set("slow-ok", "1.3.1");
     const runs = f.runs();
     const [a, b] = await Promise.all([ensureDeps(r, o({ person: true }).opts), ensureDeps(r, o({ person: true }).opts)]);
     expect([a.ok, a.installed, b.ok, b.installed, f.runs() - runs]).toEqual([true, true, true, false, 1]);
@@ -216,9 +217,75 @@ describe("the install", () => {
     onePackage(r, "1.1.0");
     f.set("fail");
     expect(await prepareRestart(r, opts())).toMatchObject({ ok: false, code: "restart_deps", installed: true, detail: expect.stringContaining("503") });
-    f.set("ok", "1.1.0");
+    onePackage(r, "1.1.1");
+    f.set("ok", "1.1.1");
     expect(await prepareRestart(r, opts())).toMatchObject({ ok: false, code: "restart_start", installed: true, error: expect.stringContaining("; the dependencies were installed;") });
   }, 30_000);
+});
+
+describe("a person's install and the restart's checks (Stage 10.9u)", () => {
+  test("after a failed install of the same bun.lock a person waits DEPS_PERSON_RETRY_MS (the time left, 409 restart_deps_wait); another bun.lock at once; a success of another keeps that failure; a start keeps its ten minutes; retryMs 0 (an update's roll back) at once; two at once install once", async () => {
+    const f = fakeInstall();
+    const env = { PIAYN_STUB: "1", PIAYN_DEPS_INSTALL: f.prog, PATH: process.env.PATH };
+    const r = checkout("person"), data = join(r, "data");
+    let t = 1_800_000_000_000;
+    const o = (more: object = {}) => ({ dataDir: data, env, execPath: "/nonexistent/bun", log: quiet().log, person: true, now: () => t, ...more });
+    onePackage(r, "1.1.0", "1.0.0");
+    f.set("fail");
+    expect((await ensureDeps(r, o())).ok).toBe(false);
+    expect(f.runs()).toBe(1);
+    t += 15_000;
+    const wait = await ensureDeps(r, o());
+    expect(wait).toEqual({ ok: false, installed: false, retryInSec: 45, error: expect.stringMatching(/\(an install for this bun\.lock failed at \S+; try again in 45 s\)$/), detail: "" });
+    expect(await prepareRestart(r, o())).toEqual({ ok: false, code: "restart_deps_wait", installed: false, retryInSec: 45, error: (wait as { error: string }).error, detail: "" });
+    expect(f.runs()).toBe(1);
+    t += 45_000;
+    f.set("ok", "1.1.0");
+    expect(await ensureDeps(r, o())).toMatchObject({ ok: true, installed: true });
+    expect(f.runs()).toBe(2);
+
+    // another bun.lock (an update moved the checkout): at once, whatever failed before
+    onePackage(r, "1.2.0");
+    f.set("fail");
+    expect((await ensureDeps(r, o())).ok).toBe(false);
+    onePackage(r, "1.3.0");
+    f.set("ok", "1.3.0");
+    t += 1000;
+    expect(await ensureDeps(r, o())).toMatchObject({ ok: true, installed: true });
+    expect(f.runs()).toBe(4);
+    // back at 1.2.0 within the minute (an update that failed, was rolled back and is asked for again): still waits
+    onePackage(r, "1.2.0");
+    expect(await ensureDeps(r, o())).toMatchObject({ ok: false, installed: false, retryInSec: 59 });
+    expect(f.runs()).toBe(4);
+    expect(((await ensureDeps(r, o({ person: false }))) as { error: string }).error).toMatch(/; a start tries again after 10 minutes\)$/);
+    f.set("ok", "1.2.0");
+    expect(await ensureDeps(r, o({ retryMs: 0 }))).toMatchObject({ ok: true, installed: true });
+    expect(f.runs()).toBe(5);
+
+    // two at once: the second waits for the first, which failed, and does not install again
+    onePackage(r, "1.4.0");
+    f.set("fail-slow");
+    const [a, b] = await Promise.all([ensureDeps(r, o()), ensureDeps(r, o())]);
+    expect([a.ok, a.installed, b.ok, b.installed, (b as { retryInSec?: number }).retryInSec, f.runs()]).toEqual([false, true, false, false, 60, 6]);
+  }, 30_000);
+
+  test("prepareRestart asks what a start asks of the home (src/start-check.ts --home, --auth): a broken models.json, --auth token without a login token: restart_start with the reason", async () => {
+    const r = standIn("1.0.0", "1.0.0"); // src: the checkout's, so the real start check
+    const home = join(r, "home"), data = join(home, "data");
+    mkdirSync(data, { recursive: true });
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== "PIAYN_STUB" && k !== "PIAYN_MODELS_JSON" && k !== "PIAYN_HOME") env[k] = v;
+    env.PIAYN_DEPS_INSTALL = "off";
+    const opts = (auth: "off" | "token", more: Record<string, string> = {}) => ({ dataDir: data, env: { ...env, ...more }, execPath: process.execPath, log: quiet().log, start: { home, auth } });
+    expect(await prepareRestart(r, opts("off"))).toEqual({ ok: true, installed: false });
+    writeFileSync(join(home, "models.json"), "{ not json");
+    const bad = await prepareRestart(r, opts("off"));
+    expect(bad).toMatchObject({ ok: false, code: "restart_start", installed: false, error: expect.stringMatching(/^the new server would not start: model config: .+; the running server goes on$/) });
+    // a stub server's start does not ask models.json, nor does its check
+    expect(await prepareRestart(r, opts("off", { PIAYN_STUB: "1" }))).toEqual({ ok: true, installed: false });
+    rmSync(join(home, "models.json"));
+    expect(await prepareRestart(r, opts("token"))).toMatchObject({ ok: false, code: "restart_start", error: "the new server would not start: no login token yet: run `piayn token` first (or serve without --auth token); the running server goes on" });
+  }, 60_000);
 });
 
 describe("a package install or an unpacked archive (Stage 10.9s, D550)", () => {
@@ -337,10 +404,21 @@ describe("Settings > General > Restart server (POST /api/restart under --supervi
       expect(a.j).toMatchObject({ code: "restart_deps", error: expect.stringContaining("left-pad 1.0.0 → 1.1.0"), params: { installed: true, detail: expect.stringContaining("registry.npmjs.org/left-pad - 503") } });
       // (the log line goes out before the answer, but this process reads the server's output on its own time)
       await poll("the log line", () => s.out().includes("restart requested from the web UI, not made: dependencies differ from bun.lock"), { ms: 10_000, every: 20 });
+      // (Stage 10.9u) asked again and again: no install for that bun.lock within the minute, the time left
+      const runsAfter = f.runs();
+      for (let i = 0; i < 3; i++) {
+        const again = await restart(s.base);
+        const left = again.j.params?.retryInSec; // (read first: bun's toMatchObject puts an asymmetric matcher in its place)
+        expect([typeof left, left > 0 && left <= 60]).toEqual(["number", true]);
+        expect(again).toMatchObject({ status: 409, j: { code: "restart_deps_wait", params: { installed: false, retryInSec: left } } });
+        expect(again.j.error).toEndWith(`; try again in ${left} s)`);
+      }
+      expect(f.runs()).toBe(runsAfter);
 
-      // installed, but the code does not load
+      // installed (another bun.lock: at once), but the code does not load
       writeFileSync(marker, "");
-      f.set("ok", "1.1.0");
+      onePackage(r, "1.1.1");
+      f.set("ok", "1.1.1");
       const c = await restart(s.base);
       expect(c).toMatchObject({ status: 409, j: { code: "restart_start", params: { installed: true, detail: expect.stringContaining("piayn-test: the new code does not load") } } });
       expect(c.j.error).toBe("the server's code on disk does not load (exit 1); the dependencies were installed; the running server goes on");
@@ -361,6 +439,31 @@ describe("Settings > General > Restart server (POST /api/restart under --supervi
       expect(await restart(s.base)).toEqual({ status: 200, j: { ok: true } });
       await poll("the second restart", () => listening(s.out()).length === 3, { ms: 30_000, every: 50 });
       expect(f.runs()).toBe(runs + 1);
+      s.p.kill("SIGTERM");
+      expect(await s.p.exited).toBe(0);
+    } finally { s.p.kill("SIGKILL"); await s.p.exited; }
+  }, 120_000);
+
+  test("(Stage 10.9u) supervised, not a stub: a broken models.json is 409 restart_start and the server goes on; a .env changed since the start: the restart's log names its keys, never a value", async () => {
+    const r = standIn("1.0.0", "1.0.0");
+    writeFileSync(join(r, ".env"), "PIAYN_TEST_NOTE_A=first-a\nPIAYN_TEST_NOTE_B=same-b\n");
+    const home = join(r, "home");
+    const s = await spawnServe({ home, script: join(r, "bin", "piayn.ts"), cwd: r, args: ["--supervise"], env: { PIAYN_STUB: undefined, PIAYN_SUPERVISE_BACKOFF_MS: "50" } });
+    try {
+      await poll("the first start", () => listening(s.out()).length === 1, { ms: 30_000, every: 50 });
+      const first = (await me(s.base))!;
+      writeFileSync(join(home, "models.json"), "{ not json");
+      const bad = await restart(s.base);
+      expect(bad).toMatchObject({ status: 409, j: { code: "restart_start", error: expect.stringMatching(/^the new server would not start: model config: .+; the running server goes on$/) } });
+      await Bun.sleep(300);
+      expect([listening(s.out()).length, (await me(s.base))?.boot]).toEqual([1, first.boot]);
+
+      rmSync(join(home, "models.json"));
+      writeFileSync(join(r, ".env"), "PIAYN_TEST_NOTE_A=changed-a-value\nPIAYN_TEST_NOTE_B=same-b\nexport PIAYN_TEST_NOTE_C='new-c'\n");
+      expect(await restart(s.base)).toEqual({ status: 200, j: { ok: true } });
+      await poll("the restart", () => listening(s.out()).length === 2, { ms: 30_000, every: 50 });
+      expect(s.out()).toContain("a .env file changed since piayn started (PIAYN_TEST_NOTE_A, PIAYN_TEST_NOTE_C): the restarted server keeps the environment of that start; stop piayn (Ctrl+C) and start it again to use the change");
+      expect([s.out().includes("changed-a-value"), s.out().includes("new-c")]).toEqual([false, false]);
       s.p.kill("SIGTERM");
       expect(await s.p.exited).toBe(0);
     } finally { s.p.kill("SIGKILL"); await s.p.exited; }

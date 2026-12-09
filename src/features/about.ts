@@ -100,7 +100,9 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   // resumes what the shutdown leaves (as after a SIGTERM). Behind the Host, peer, Origin, 415 and auth checks.
   // (Stage 9.7a, D454) Only once the new process could come up: piayn's dependencies match bun.lock (installed when
   // they did not) and its code on disk loads; else 409 restart_deps / restart_start with params.detail (the install's
-  // or the check's output, masked) and this server goes on. Another POST meanwhile: 409 restart_busy.
+  // or the check's output, masked) and this server goes on. Another POST meanwhile: 409 restart_busy. (Stage 10.9u) Within
+  // a minute of a failed install of the same bun.lock: 409 restart_deps_wait with params.retryInSec (seconds), no install;
+  // the home's files that would stop the new process (models.json, --auth token's token): 409 restart_start.
   route("/api/restart", {}, async ({ req, srv }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     if (!supervised) return json(409, { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" });
@@ -115,7 +117,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     } finally { gate.release(); }
     if (!ready.ok) {
       log(`restart requested from the web UI, not made: ${ready.error}`);
-      return json(409, maskDeep({ error: ready.error, code: ready.code, params: { detail: ready.detail, installed: ready.installed } }));
+      return json(409, maskDeep({ error: ready.error, code: ready.code, params: { detail: ready.detail, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } }));
     }
     log(`restart requested from the web UI${ready.installed ? " (dependencies installed)" : ""}${service ? " (systemd restarts the whole service)" : ""}`);
     setTimeout(() => restart(), 100); // after the answer has gone out

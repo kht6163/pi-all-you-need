@@ -2551,8 +2551,9 @@
     "err.plan_off": "プランモードはオンになっていません",
     "err.not_supervised": "サーバーが --no-supervise で起動されているため、ここからは再起動できません",
     "err.restart_deps": "piayn の依存関係が bun.lock と異なり、bun install でも揃えられませんでした。サーバーは動き続けます",
-    "err.restart_start": "新しいコードが起動しません。サーバーは動き続けます",
+    "err.restart_start": "新しいサーバーが起動しません。サーバーは動き続けます",
     "err.restart_busy": "すでに再起動を準備しています",
+    "err.restart_deps_wait": "この依存関係のインストールが少し前に失敗しました。{retryInSec} 秒後にもう一度試してください。サーバーは動き続けます",
 
     // ---- pr-comment
     // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
@@ -3577,8 +3578,8 @@
     "settings.busyHint": "エージェントの作業中に送ったメッセージの渡し方です。入力欄の上の切り替えボタンと同じ設定です。",
     "general.busyModeHint": "エージェントの作業中に送ったメッセージをいつ渡すかです：今すぐ反映（今のステップの後）か終わったら（作業の終了後）。待機中のメッセージは入力欄のチップで1件ずつ変えられ、Alt+Enterは逆の方で送ります。",
     "settings.restart": "サーバーを再起動",
-    "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。",
-    "settings.restart.hintService": "piayn を監視プロセスごと完全に再起動します。サービスマネージャー（Linux では systemd、macOS では launchd）がサービスを新しく起動し直すので、piayn のファイルや依存関係を更新したあと（git pull。bun install は必要なら自動で実行されます）もこれだけで済みます。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。",
+    "settings.restart.hint": "piayn サーバーのプロセスを再起動します。サーバーのファイルを更新したあとに使います。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。.env や serve のオプションを変えた場合は反映されません。piayn を止めて（Ctrl+C）もう一度起動してください。",
+    "settings.restart.hintService": "piayn を監視プロセスごと完全に再起動します。サービスマネージャー（Linux では systemd、macOS では launchd）がサービスを新しく起動し直すので、piayn のファイルや依存関係を更新したあと（git pull。bun install は必要なら自動で実行されます）もこれだけで済みます。作成中の回答はいったん中断され、新しいプロセスで続きます。このページはサーバーが戻ると再読み込みされます。ほかのタブや端末で開いているページは手動で再読み込みしてください。再起動の前に新しいコードが起動するか確認し、piayn の依存関係が bun.lock と異なれば bun install を実行します。起動しない場合、サーバーはそのまま動き続け、理由を表示します。変更した .env も読み直されます。serve のオプションはサービスのもので、piayn service install で変えます。",
     "settings.newVersion": "新しいバージョンの piayn が動いています。この画面を再読み込みしてください。",
     "settings.newVersionReload": "再読み込み",
     "settings.about": "このアプリについて",

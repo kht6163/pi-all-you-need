@@ -161,7 +161,7 @@ export type ServeOptions = {
   allowedHosts?: string[];
   /** PIAYN_STUB_PROVIDERS=1 (tests, smoke checks): the registry also holds stub-key, stub-oauth, ... (no network). */
   stubProviders?: boolean;
-  /** Run by `serve --supervise` (env PIAYN_SUPERVISED=1; counts only with the IPC channel, process.send): POST /api/restart exits 75 and the supervisor starts it again. */
+  /** The supervised child of `serve` (its default since Stage 10.9l; env PIAYN_SUPERVISED=1, counts only with the IPC channel, process.send): POST /api/restart exits 75 and the supervisor starts it again. */
   supervised?: boolean;
   /** (Stage 6.7e, D363) That supervisor is a piayn systemd service's main process (env PIAYN_SUPERVISED_UNIT): a restart is the whole unit's (/api/me `service`). */
   service?: boolean;
@@ -992,11 +992,11 @@ export async function serve(opts: ServeOptions) {
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   const restartGate = createRestartGate(); // (Stage 10.9o) one restart's check or one update at a time
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l) }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge(), gate: restartGate }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l), start: { home: paths.root, auth: authMode } }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge(), gate: restartGate }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
   // (Stage 10.9o, D549) [Update]: the checkout's own git (src/update-apply.ts), only with a source and a checkout to move
   const uRoot = update.root, uSource = update.source;
   const depsOpts = { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l: string) => log(l) };
-  const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true }) }) : undefined;
+  const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck, start: { home: paths.root, auth: authMode } }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true, retryMs: 0 }) }) : undefined; // (Stage 10.9u) the roll back's install: the old lock's packages again, never held back
   registerUpdateRoutes({ route, json, log, update, updater, gate: restartGate, dataDir: paths.data, supervised, service: supervised && !!opts.service, restart: () => void shutdown("update", RESTART_CODE) }); // the update check and [Update] (Stage 10.9o, D548, D549): /api/update, /api/update/check, /api/update/apply
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });

@@ -6,9 +6,11 @@
 //   version: about 6 ms for 257 packages. One limited to other platforms (os, cpu, libc) or only ever optional may be
 //   missing. package.json against bun.lock's workspace: a difference there is not something a frozen install fixes.
 // - ensureDeps: check, install when they differ (at most one at a time, a start does not try again for a while after a
-//   failed install of the same bun.lock: DEPS_RETRY_MS), check again; the reason, worded for a person, when they still differ.
-// - prepareRestart (Settings > General > Restart server): that, then whether the code on disk loads at all
-//   (src/start-check.ts in a child bun), so that a restart that could not come up is not made.
+//   failed install of the same bun.lock: DEPS_RETRY_MS; a person: DEPS_PERSON_RETRY_MS), check again; the reason,
+//   worded for a person, when they still differ.
+// - prepareRestart (Settings > General > Restart server, an update's check): that, then whether the code on disk loads
+//   at all and the home's files let it start (src/start-check.ts in a child bun), so that a restart that could not come
+//   up is not made.
 // The install (D454, the owner's approved exception, 2026-12-06): fixed argv `<the server's bun> --no-env-file install
 // --frozen-lockfile --no-progress`, cwd the piayn checkout (never a project), a made environment (installEnv), no
 // stdin, DEPS_INSTALL_MS, output capped and masked. Tests: PIAYN_DEPS_INSTALL=off (every test server and CLI run), or a
@@ -38,6 +40,16 @@ export const DEPS_OUTPUT_MAX = 1 << 20;
 export const DEPS_DETAIL_MAX = 4000;
 /** A start does not install again this long after an install of the same bun.lock failed. */
 export const DEPS_RETRY_MS = 600_000;
+/**
+ * (Stage 10.9u) Nor a person (the restart button, an update) this long: POST /api/restart asked again and again (a
+ * tailnet peer with auth off can) ran one install after another, each up to DEPS_INSTALL_MS of registry traffic. A
+ * minute: an install that fails (a registry that answers 503, a lock bun cannot fetch) fails in seconds, so the button
+ * runs it at most once a minute, and a person who fixed the network waits no longer than that; a changed bun.lock (a
+ * fixed one, an update's) is another lock and is installed at once.
+ */
+export const DEPS_PERSON_RETRY_MS = 60_000;
+/** (Stage 10.9u) src/start-check.ts's exit when the home's files would stop a start (models.json, --auth token's token). */
+export const START_REFUSED_CODE = 78;
 /** The arguments after the program. */
 export const INSTALL_ARGS = ["install", "--frozen-lockfile", "--no-progress"] as const;
 /** The variables the install gets from the server's environment (PATH: its absolute entries). */
@@ -242,17 +254,34 @@ export function detailOf(out: string): string {
   return t.length > DEPS_DETAIL_MAX ? `…${t.slice(-DEPS_DETAIL_MAX)}` : t;
 }
 
-type Stamp = { lock: string; at: number; ok: boolean };
+/**
+ * The last install: its bun.lock and package.json (lockHash), when, whether it worked. (Stage 10.9u) `failed`: the
+ * failure before it, of another lock, kept when that one worked — an update whose install failed, rolled back (the old
+ * lock installed again) and asked for again finds its failure still there.
+ */
+type Stamp = { lock: string; at: number; ok: boolean; failed?: { lock: string; at: number } };
 const stampFile = (dataDir: string) => join(dataDir, "deps-install.json");
+/** When an install of this lock failed last, as far as the stamp knows. */
+function failedAt(s: Stamp | undefined, hash: string): number | undefined {
+  if (!s || typeof s !== "object") return undefined;
+  if (s.lock === hash && !s.ok && typeof s.at === "number") return s.at;
+  if (s.failed?.lock === hash && typeof s.failed.at === "number") return s.failed.at;
+  return undefined;
+}
 
-export type EnsureResult = { ok: true; installed: boolean; check: DepsCheck } | { ok: false; installed: boolean; error: string; detail: string };
+/** retryInSec (Stage 10.9u): a person's install not run, seconds until it may be. */
+export type EnsureResult = { ok: true; installed: boolean; check: DepsCheck } | { ok: false; installed: boolean; error: string; detail: string; retryInSec?: number };
 export type EnsureOptions = {
   /** $PIAYN_HOME/data: the install's lock and its last result. */
   dataDir: string;
   env: Env; execPath: string; log: Log;
-  /** A person asked (the restart button): an install that failed a moment ago is tried again. */
+  /** A person asked (the restart button, an update): an install that failed is tried again after DEPS_PERSON_RETRY_MS. */
   person?: boolean;
-  /** Tests: DEPS_INSTALL_MS, DEPS_RETRY_MS, the clock. */
+  /**
+   * How long after a failed install of the same lock none runs (default DEPS_RETRY_MS, a person's DEPS_PERSON_RETRY_MS);
+   * 0: an update's roll back (the old lock's packages again, which this process's own update just replaced). Tests:
+   * DEPS_INSTALL_MS and the clock too.
+   */
   installMs?: number; retryMs?: number; now?: () => number;
 };
 
@@ -285,9 +314,17 @@ async function ensure(root: string, o: EnsureOptions): Promise<EnsureResult> {
   const now = o.now ?? Date.now;
   const hash = lockHash(root);
   const last = readJson(stampFile(o.dataDir)) as Stamp | undefined;
-  const retryMs = o.retryMs ?? DEPS_RETRY_MS;
-  if (!o.person && last && last.lock === hash && !last.ok && now() - last.at < retryMs) {
-    const err = `${why} (an install for this bun.lock failed at ${new Date(last.at).toISOString()}; a start tries again after ${Math.round(retryMs / 60_000)} minutes)`;
+  const retryMs = o.retryMs ?? (o.person ? DEPS_PERSON_RETRY_MS : DEPS_RETRY_MS);
+  const failed = failedAt(last, hash);
+  if (failed !== undefined && now() - failed < retryMs) {
+    const when = new Date(failed).toISOString();
+    if (o.person) {
+      const retryInSec = Math.max(1, Math.ceil((retryMs - (now() - failed)) / 1000));
+      const err = `${why} (an install for this bun.lock failed at ${when}; try again in ${retryInSec} s)`;
+      o.log(err);
+      return { ok: false, installed: false, error: err, detail: "", retryInSec };
+    }
+    const err = `${why} (an install for this bun.lock failed at ${when}; a start tries again after ${Math.round(retryMs / 60_000)} minutes)`;
     o.log(err);
     return { ok: false, installed: false, error: err, detail: "" };
   }
@@ -303,7 +340,10 @@ async function ensure(root: string, o: EnsureOptions): Promise<EnsureResult> {
     o.log(`bun install finished in ${(r.ms / 1000).toFixed(1)} s (${r.timedOut ? `stopped after ${((o.installMs ?? DEPS_INSTALL_MS) / 1000)} s` : `exit ${r.code}`})`);
     const after = checkDeps(root);
     const ok = r.code === 0 && !r.timedOut && after.ok;
-    try { writeFileSync(stampFile(o.dataDir), `${JSON.stringify({ lock: hash, at: now(), ok } satisfies Stamp)}\n`, { mode: 0o600 }); } catch {}
+    // (Stage 10.9u) the failure before, of another lock, stays (a success of this lock forgets this lock's)
+    const before = last && typeof last === "object" ? (!last.ok ? { lock: last.lock, at: last.at } : last.failed) : undefined;
+    const stamp: Stamp = { lock: hash, at: now(), ok, ...(before && before.lock !== hash ? { failed: before } : {}) };
+    try { writeFileSync(stampFile(o.dataDir), `${JSON.stringify(stamp)}\n`, { mode: 0o600 }); } catch {}
     if (ok) return { ok: true, installed: true, check: after };
     const detail = detailOf(r.out);
     const how = r.timedOut ? `bun install did not finish within ${((o.installMs ?? DEPS_INSTALL_MS) / 1000)} s` : r.code !== 0 ? `bun install exited ${r.code}` : "bun install finished, but they still differ";
@@ -313,20 +353,31 @@ async function ensure(root: string, o: EnsureOptions): Promise<EnsureResult> {
   } finally { lock.release(); }
 }
 
-export type PrepareResult = { ok: true; installed: boolean } | { ok: false; code: "restart_deps" | "restart_start"; installed: boolean; error: string; detail: string };
+/** restart_deps_wait (Stage 10.9u): an install of this bun.lock failed less than DEPS_PERSON_RETRY_MS ago; retryInSec: seconds. */
+export type PrepareResult = { ok: true; installed: boolean } | { ok: false; code: "restart_deps" | "restart_deps_wait" | "restart_start"; installed: boolean; error: string; detail: string; retryInSec?: number };
 
 /**
  * (Settings > General > Restart server) ensureDeps as a person's, then whether the code on disk loads: a child bun
  * (--no-env-file, the server's environment but PIAYN_SUPERVISED, cwd root) imports src/start-check.ts, which imports the
- * server's modules and exits 0. When that fails nothing is restarted: the server running now goes on.
+ * server's modules and exits 0. (Stage 10.9u) `start`: the server's home and auth mode — the check also asks what
+ * bin/piayn.ts asks of them before a start (a broken models.json, --auth token without a login token), with the code
+ * on disk's own functions, and exits START_REFUSED_CODE with the reason. When that fails nothing is restarted: the
+ * server running now goes on.
  */
-export async function prepareRestart(root: string, o: EnsureOptions & { checkMs?: number; onCheck?: () => void }): Promise<PrepareResult> {
+export async function prepareRestart(root: string, o: EnsureOptions & { checkMs?: number; onCheck?: () => void; start?: { home: string; auth: "off" | "token" } }): Promise<PrepareResult> {
   const d = await ensureDeps(root, { ...o, person: true });
-  if (!d.ok) return { ok: false, code: "restart_deps", installed: d.installed, error: d.error, detail: d.detail };
+  if (!d.ok) return { ok: false, code: d.retryInSec !== undefined ? "restart_deps_wait" : "restart_deps", installed: d.installed, error: d.error, detail: d.detail, ...(d.retryInSec !== undefined ? { retryInSec: d.retryInSec } : {}) };
   o.onCheck?.(); // (Stage 10.9o) an update's step: the dependencies are done, the code on disk is checked now
-  const argv = [o.execPath, ...noEnvFileArgs("bun", Bun.version, "posix"), join(root, "src", "start-check.ts")];
+  const start = o.start ? ["--home", o.start.home, "--auth", o.start.auth] : [];
+  const argv = [o.execPath, ...noEnvFileArgs("bun", Bun.version, "posix"), join(root, "src", "start-check.ts"), ...start];
   const r = await runChild(argv, { cwd: root, env: { ...o.env, PIAYN_SUPERVISED: "", PIAYN_SUPERVISED_UNIT: "" }, ms: o.checkMs ?? START_CHECK_MS });
   if (r.code === 0 && !r.timedOut) return { ok: true, installed: d.installed };
+  const refused = r.code === START_REFUSED_CODE && !r.timedOut ? [...r.out.matchAll(/^piayn: (.+)$/gm)].at(-1)?.[1] : undefined;
+  if (refused) {
+    const error = `the new server would not start: ${maskAll(refused).trim()}${d.installed ? "; the dependencies were installed" : ""}; the running server goes on`;
+    o.log(`restart not made: ${error}`);
+    return { ok: false, code: "restart_start", installed: d.installed, error, detail: "" };
+  }
   const how = r.timedOut ? `did not load within ${((o.checkMs ?? START_CHECK_MS) / 1000)} s` : `does not load (exit ${r.code})`;
   const error = `the server's code on disk ${how}${d.installed ? "; the dependencies were installed" : ""}; the running server goes on`;
   o.log(`restart not made: ${error}`);

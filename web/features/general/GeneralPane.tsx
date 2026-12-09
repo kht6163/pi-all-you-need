@@ -2,7 +2,7 @@
 // syncSettingsGeneral, radioGroup wiring and restart). The ids, classes, data-*-opt, ARIA and texts it had: the language
 // (a native select, as the login card's), the theme, the appearance (text size, width, density) with the shortcuts
 // list's button, the thinking (shown or hidden, keep activity folded), the busy-input mode, the server's restart (only
-// under `serve --supervise`) and About. Each row of choices is a role="radio" group: arrows, Home and End move and
+// when supervised: serve's default, not --no-supervise) and About. Each row of choices is a role="radio" group: arrows, Home and End move and
 // choose, Space / Enter / a click choose. The choices are this browser's: app.js applies and stores them (setTheme,
 // setAppearance, setShowThinking, setFoldActivity, setBusyMode) and the ui store holds them.
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";

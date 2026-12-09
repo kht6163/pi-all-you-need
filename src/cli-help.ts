@@ -41,8 +41,10 @@ PIAYN_DEPS_INSTALL=off: never); when they still differ it exits 1 saying which p
 (npm or GitHub), it only looks for its own packages and never installs them: when one is missing it exits 1 with the
 command that installs piayn again.
 Signals: SIGINT, SIGTERM and SIGHUP stop the server gracefully (exit 0; supervised, the supervisor passes them on
-and exits once the server has); SIGUSR2 restarts it (supervised only). Bun reads the .env files of the folder you
-start in once, in the supervisor; the server gets that environment and reads none itself.
+and exits once the server has); SIGUSR2 restarts it (supervised only). Supervised, bun reads the .env files of the
+folder you start in once, in the supervisor; the server gets that environment and reads none itself, so a restart
+keeps it: after changing .env or serve's options, stop piayn (Ctrl+C) and start it again (the supervisor's log names
+the .env keys that changed). With --no-supervise the server reads them itself.
 Exit codes: 0 stopped, 1 error, 2 bad option, 3 the home is in use by another piayn, 4 the port is in use.
 Environment: PIAYN_ALLOWED_ORIGINS (extra Origins, comma-separated), PIAYN_MODELS_JSON (a models.json managed
 outside piayn), PIAYN_SESSION_CACHE=off (browsers keep opened sessions in each tab's memory only, not on the

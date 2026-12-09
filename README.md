@@ -124,8 +124,9 @@ bun bin/piayn.ts serve --host 127.0.0.1 --port 8788      # or --host <your Tails
    to stop a run.
 
 `serve` runs supervised: a small supervisor process starts the server as its child, starts it again after a crash, and
-gives Settings > General a **Restart server** button (use it after `git pull`). Ctrl+C stops both. To run the server
-in one process instead, add `--no-supervise`.
+gives Settings > General a **Restart server** button (use it after `git pull`). Ctrl+C stops both. The button keeps the
+environment of the start: if you changed `.env` or the `serve` options, stop with Ctrl+C and run it again. To run the
+server in one process instead, add `--no-supervise`.
 
 `piayn --help` lists every command and option (`piayn help serve` shows one command), and `piayn --version` prints the
 version, the git commit and Bun's version. Run `bun link` once to get the `piayn` command. Until then, use

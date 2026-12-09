@@ -2554,8 +2554,9 @@
     "err.plan_off": "Plan mode is not on",
     "err.not_supervised": "The server was started with --no-supervise, so it can't restart from here",
     "err.restart_deps": "piayn's dependencies differ from bun.lock and bun install did not fix them; the server keeps running",
-    "err.restart_start": "The new code would not start; the server keeps running",
+    "err.restart_start": "The new server process would not start; the server keeps running",
     "err.restart_busy": "A restart is being prepared already",
+    "err.restart_deps_wait": "An install of these dependencies failed a moment ago; try again in {retryInSec} s. The server keeps running",
 
     // ---- pr-comment
     // PR comment (Stage 3.5b): the part of a pr_comment card under the call, its confirm dialog, the outcome notes, the
@@ -3581,8 +3582,8 @@
     "settings.busyHint": "How a message sent while the agent works is delivered. Same setting as the toggle above the composer.",
     "general.busyModeHint": "How a message sent while the agent works is delivered: Now (after the current step) or After it (when the run ends). A queued message's chip in the composer changes its own; Alt+Enter sends the other way.",
     "settings.restart": "Restart server",
-    "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why.",
-    "settings.restart.hintService": "Restarts piayn completely, its supervising process too: the service manager (systemd on Linux, launchd on macOS) starts its service afresh, so this is all it takes after piayn's files or its dependencies were updated (git pull; bun install runs by itself when needed). An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why.",
+    "settings.restart.hint": "Restarts the piayn server process, for example after its files were updated. An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why. A changed .env or serve option is not taken: stop piayn (Ctrl+C) and start it again.",
+    "settings.restart.hintService": "Restarts piayn completely, its supervising process too: the service manager (systemd on Linux, launchd on macOS) starts its service afresh, so this is all it takes after piayn's files or its dependencies were updated (git pull; bun install runs by itself when needed). An answer being written is interrupted and continues in the new process; this page reloads once it is back; reload other open pages and devices by hand. Before it restarts, it checks that the new code starts, and runs bun install when piayn's dependencies differ from bun.lock; if the new code would not start, the server keeps running and says why. A changed .env is read again; the serve options are the service's (piayn service install changes them).",
     "settings.newVersion": "A new version of piayn is running. Reload this page.",
     "settings.newVersionReload": "Reload",
     "settings.about": "About",

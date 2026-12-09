@@ -106,6 +106,8 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     expect([card().hidden, document.getElementById("sg-restart-hint")!.textContent]).toEqual([false, W.I18N.t("settings.restart.hintService")]);
     act(() => stores().me.setState({ me: { boot: "b1", supervised: true } as any }));
     expect(document.getElementById("sg-restart-hint")!.textContent).toBe(W.I18N.t("settings.restart.hint"));
+    // (Stage 10.9u) a restart made by the supervisor keeps the environment of the start; a service's reads .env again
+    expect([W.I18N.t("settings.restart.hint"), W.I18N.t("settings.restart.hintService")].map((s: string) => s.includes(".env"))).toEqual([true, true]);
     // no: nothing sent
     const posts: string[] = [];
     let fail: Error | null = Object.assign(new Error("busy"), { code: "nope_code" });
@@ -133,6 +135,11 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     setApi(async (path) => { posts.push(path); throw Object.assign(new Error("a restart is being prepared already"), { code: "restart_busy" }); });
     await act(async () => { document.getElementById("sg-restart")!.click(); });
     expect([line.textContent, detail().hidden]).toEqual([W.I18N.t("settings.restart.error", { error: W.I18N.t("err.restart_busy") }), true]);
+    // (Stage 10.9u) a failed install of that bun.lock a moment ago: the time left, in the UI's language
+    setApi(async (path) => { posts.push(path); throw Object.assign(new Error("(… try again in 42 s)"), { code: "restart_deps_wait", params: { installed: false, detail: "", retryInSec: 42 } }); });
+    await act(async () => { document.getElementById("sg-restart")!.click(); });
+    expect([line.textContent, detail().hidden]).toEqual([W.I18N.t("settings.restart.error", { error: W.I18N.t("err.restart_deps_wait", { retryInSec: 42 }) }), true]);
+    expect(line.textContent).toContain("42");
     setApi(async (path) => { posts.push(path); if (fail) throw fail; return {}; });
     // yes: waiting, /api/me until another boot, then a reload
     fail = null;

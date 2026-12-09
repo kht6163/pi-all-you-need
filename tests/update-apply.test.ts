@@ -31,7 +31,8 @@ beforeAll(() => {
   const work = join(tmp, "work");
   mkdirSync(work);
   gitIn(work, ["init", "-q", "-b", "main"]);
-  const release = (version: string, check = "process.exit(0);\n", pkgVersion = version) => {
+  // (Stage 10.9u) a release's start check is asked of the server's home (--home), as a restart's
+  const release = (version: string, check = "process.exit(process.argv.includes(\"--home\") ? 0 : 9);\n", pkgVersion = version) => {
     put(work, "package.json", JSON.stringify({ name: "piayn-test", version: pkgVersion }));
     put(work, "src/start-check.ts", check);
     put(work, "notes.txt", `release ${version}\n`);
