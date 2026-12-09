@@ -563,6 +563,11 @@ export type BackgroundToolDeps = {
   stop(conversationId: string, id: string): Promise<BgRecord | undefined>;
   /** (Stage 6.0r, D338) Session `sessionId`'s tasks as a lead's list shows them (bgSupervision; read-only). */
   supervise?(sessionId: string, detail: boolean): Promise<string[]>;
+  /**
+   * (Stage 10.9g, D540) A lead's team stop or a parent's subagent stop of session `sessionId`, before its run is aborted:
+   * its running tasks stopped as the tool's stop does (nothing told), so none that ends later wakes it. How many ran.
+   */
+  stopSession?(sessionId: string): Promise<number>;
 };
 
 const DESCRIPTION = [

@@ -216,6 +216,11 @@ export type SubagentDeps = {
   send: (id: string, text: string, requestId: string, signal: AbortSignal | undefined, entry?: { kind: string; data: Record<string, unknown> }, how?: { whenBusy?: "steer" | "followUp"; notify?: Notify }) => Promise<string | undefined>;
   /** Stops session `id` (agent.ts stopSession: its transcript says "Stopped."). */
   stop: (id: string) => Promise<void>;
+  /**
+   * (Stage 10.9g, D540) Stops session `id`'s running background tasks, nothing told (src/features/background.ts
+   * stopSession), before the tool's `stop`: one that ends later must not start a run in a stopped child. How many ran.
+   */
+  stopBackground?: (id: string) => Promise<number>;
   /** The open harness. */
   harness: () => any;
   /** The switch: off, no section (the tool is uninstalled by agent.ts). */
@@ -786,10 +791,12 @@ export function createSubagents(deps: SubagentDeps) {
       // (Stage 5.2i) a workflow's node goes through the workflow action: its result and its run follow it there
       if (rec!.workflow) return reply(`${name} is node ${rec!.workflow.node} of workflow ${rec!.workflow.run}: use the workflow action (op send to give it more, op cancel to stop it).`, true);
       if (action === "stop") {
+        // (Stage 10.9g, D540) its background tasks before the abort: one that ended in between would start a run in it
+        const jobs = await deps.stopBackground?.(rec!.sessionId).catch(() => 0) ?? 0;
         await deps.stop(rec!.sessionId);
-        deps.log(`session ${parentId}: subagent ${name} (session ${rec!.sessionId}) stopped by the agent`);
+        deps.log(`session ${parentId}: subagent ${name} (session ${rec!.sessionId}) stopped by the agent; ${jobs} background task(s) stopped`);
         changed(parentId);
-        return reply(`Stopped ${name}. Its current work is aborted; message it to give it more.`, false, { action, name, sessionId: rec!.sessionId });
+        return reply(`Stopped ${name}. Its current work is aborted${jobs ? `; ${jobs} background task${jobs === 1 ? "" : "s"} stopped` : ""}; message it to give it more.`, false, { action, name, sessionId: rec!.sessionId });
       }
       if (action !== "message") return reply(`Unknown action ${action}: spawn, message, stop or list.`, true);
       const message = typeof args?.message === "string" ? args.message : "";

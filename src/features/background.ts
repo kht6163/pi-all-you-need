@@ -441,6 +441,31 @@ export class BackgroundTasks {
     return r;
   }
   /**
+   * (Stage 10.9g, D540; after pi-pocket (MIT) 0.33 c7ed30fb #513 / #494) An agent's stop of session `sid` (a lead's
+   * team stop, a parent's subagent stop), called before its run is aborted: every running task is stopped as the tool's
+   * stop does (record "stopped", nothing told; a kind's SIGINT first), and an ended task whose message has not started
+   * to go is not told either — a stopped session is not woken by a task that ends a moment later (a new run its lead
+   * never asked for). Resolves once they ended (at most 5 s past the longest SIGINT grace); answers how many ran. A
+   * person's Stop (the session's Stop button) leaves the tasks alone: the person sees them in the panel.
+   */
+  async stopSession(sid: string): Promise<number> {
+    const ls = [...this.live.values()].filter((l) => l.rec.sid === sid && !l.reason);
+    const hush = () => { let n = 0; for (const r of this.untold(sid)) if (!r.tellId) { r.told = true; n++; } if (n) this.save(); };
+    hush();
+    if (!ls.length) return 0;
+    let grace = 0;
+    for (const l of ls) {
+      l.reason = "stopped";
+      const soft = interruptOf(l.rec);
+      grace = Math.max(grace, soft?.graceMs ?? 0);
+      l.proc.kill(soft);
+    }
+    await Promise.race([Promise.all(ls.map((l) => l.done)), Bun.sleep(5000 + grace)]);
+    hush(); // (one that was already ending for its output or its quiet limit as the stop came)
+    this.deps.log(`session ${sid}: ${ls.length} background task(s) stopped with the session's work`);
+    return ls.length;
+  }
+  /**
    * (Stage 9.5i) Whole lines it printed since the agent last read, at most `max` bytes from the cursor on (OutputLog
    * readLines: a line still being written waits; an ended task's last one goes); moves the cursor to the answer's end.
    */
@@ -514,6 +539,7 @@ export class BackgroundTasks {
       read: async (cid, id) => this.read(sidOf(cid), id),
       list: async (cid) => this.of(sidOf(cid)),
       stop: (cid, id) => this.stop(sidOf(cid), id),
+      stopSession: (id) => this.stopSession(sidOf(id)),
       // (Stage 6.0r, D338) a lead's list of a linked session's tasks: the end of each log, its read cursor left as it is
       supervise: async (cid, detail) => bgSupervision(this.of(sidOf(cid)), (r) => this.logOf(r.id).read(0, BG_SUPERVISE_CHARS * 4, true).text, Date.now(), detail),
     };

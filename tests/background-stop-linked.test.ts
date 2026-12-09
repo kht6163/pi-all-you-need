@@ -1,0 +1,92 @@
+// (Stage 10.9g, D540; after pi-pocket (MIT) 0.33 c7ed30fb #513 / #494) A lead's team stop and a parent's subagent stop
+// stop the linked session's background tasks too, before its run is aborted: a notify task that ended later would send
+// its message there and start a run the lead never asked for. End to end over HTTP with the stub model, one server,
+// one local project, "teams" on:
+// - a member starts a notify task (it waits for a flag file) and goes idle; the lead's stop: "1 background task
+//   stopped", the task "stopped"; the flag made after it: no card, no new run in the member.
+// - the same for a subagent's stop.
+// - a person's Stop of a session (the Stop button) leaves its tasks running, as before.
+// Run: bun run t tests/background-stop-linked.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { client, newSession, pollState, runTools, stateOf, type Client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-bg-stop-");
+const P = join(tmp, "proj");
+mkdirSync(P, { recursive: true });
+let srv: Srv, c: Client, pid = "";
+beforeAll(async () => {
+  srv = await startServer({ home: join(tmp, "home"), env: { PIAYN_SUBAGENT_GATHER_MS: "50", PIAYN_BG_GATHER_MS: "100" }, args: ["--code-mode", "off"] });
+  c = client(srv.base);
+  expect((await c.post("/api/extensions", { id: "teams", on: true })).status).toBe(200);
+  const p = await c.post("/api/projects", { path: P });
+  pid = p.j.project?.id ?? p.j.id;
+}, 40_000);
+afterAll(async () => { await srv?.stop(); });
+
+const sidOf = (t: any) => /\(session (\d+)/.exec(String(t.output))?.[1] ?? "";
+/** A notify task that ends once `flag` exists in the project. */
+const waiting = (flag: string) => `STUB_TOOL:background ${JSON.stringify({ action: "start", command: `until [ -e ${flag} ]; do sleep 0.05; done; echo done` })}`;
+const tasks = async (id: string) => (await c.get(`/api/sessions/${id}/background`)).j.tasks as any[];
+/** The linked session `id` after its first run: its one task running, the session idle. */
+async function idleWithTask(id: string): Promise<{ turns: number; task: string }> {
+  const st = await pollState(c, id, (s) => !s.busy && (s.items ?? []).some((x: any) => x.type === "tool" && x.status === "done") && s, { ms: 20_000 });
+  const ts = await tasks(id);
+  expect(ts.map((t) => t.status)).toEqual(["running"]);
+  return { turns: st.items.filter((x: any) => x.type === "assistant").length, task: ts[0].id };
+}
+/** After `flag` is made: the task stays stopped, and no card nor new turn comes to `id` (the gather is 100 ms). */
+async function stillQuiet(id: string, flag: string, turns: number) {
+  writeFileSync(join(P, flag), "");
+  await Bun.sleep(1200);
+  const st = await stateOf(c, id);
+  expect([st.busy, (st.items ?? []).some((x: any) => x.type === "background"), st.items.filter((x: any) => x.type === "assistant").length]).toEqual([false, false, turns]);
+}
+
+describe("an agent's stop stops the linked session's background tasks (Stage 10.9g, D540)", () => {
+  test("the lead's team stop: an idle member's notify task stopped first, nothing told, no run later", async () => {
+    const lead = await newSession(c, { projectId: pid });
+    const [t] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "start", name: "bg-w", message: "hello" })}`);
+    expect(t.status).toBe("done");
+    const m = sidOf(t);
+    // (its first answer back at the lead; the stub runs a tool only from a typed message: the task is started there)
+    await pollState(c, lead, (s) => !s.busy && (s.items ?? []).some((x: any) => x.type === "team-message" && x.from === "bg-w" && x.note) && s, { ms: 15_000 });
+    await runTools(c, m, waiting("go-team"));
+    const { turns, task } = await idleWithTask(m);
+    const [s] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "stop", name: "bg-w" })}`);
+    expect([s.status, s.output]).toEqual(["done", "bg-w was not at work; 1 background task stopped. No answer comes back for this stop; send to bg-w to give it more work."]);
+    expect((await tasks(m)).map((x) => [x.id, x.status, x.by])).toEqual([[task, "stopped", undefined]]);
+    await stillQuiet(m, "go-team", turns);
+    // nothing left: nothing to stop
+    const [again] = await runTools(c, lead, `STUB_TOOL:team ${JSON.stringify({ action: "stop", name: "bg-w" })}`);
+    expect(again.output).toBe("bg-w is not at work and has nothing queued: nothing to stop.");
+  }, 60_000);
+
+  test("a parent's subagent stop: the child's notify task stopped first, nothing told, no run later", async () => {
+    const parent = await newSession(c, { projectId: pid });
+    const [t] = await runTools(c, parent, `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "bg-sa", message: waiting("go-sub") })}`);
+    expect(t.status).toBe("done");
+    const child = sidOf(t);
+    const { turns, task } = await idleWithTask(child);
+    await pollState(c, parent, (s) => !s.busy && s, { ms: 15_000 });
+    const [s] = await runTools(c, parent, `STUB_TOOL:subagent ${JSON.stringify({ action: "stop", name: "bg-sa" })}`);
+    expect([s.status, s.output]).toEqual(["done", "Stopped bg-sa. Its current work is aborted; 1 background task stopped; message it to give it more."]);
+    expect((await tasks(child)).map((x) => [x.id, x.status])).toEqual([[task, "stopped"]]);
+    await stillQuiet(child, "go-sub", turns);
+  }, 60_000);
+
+  test("a person's Stop leaves the session's tasks running (the person sees them in the panel)", async () => {
+    const id = await newSession(c, { projectId: pid });
+    await runTools(c, id, waiting("go-person"));
+    const { task } = await idleWithTask(id);
+    expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBeLessThan(300);
+    await Bun.sleep(300);
+    expect((await tasks(id)).map((x) => [x.id, x.status])).toEqual([[task, "running"]]);
+    writeFileSync(join(P, "go-person"), "");
+    await pollState(c, id, (s) => (s.items ?? []).some((x: any) => x.type === "background" && x.task === task) && s, { ms: 15_000 });
+  }, 60_000);
+});

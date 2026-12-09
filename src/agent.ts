@@ -1015,6 +1015,8 @@ export async function openAgent(opts: AgentOptions) {
   const activity = new SessionActivity();
   /** (Stage 6.0r, D338) A linked session's background tasks as its lead's list shows them (src/background.ts bgSupervision). */
   const superviseBackground = opts.background?.supervise ? (id: string, detail: boolean) => opts.background!.supervise!(id, detail) : undefined;
+  /** (Stage 10.9g, D540) A linked session's background tasks stopped before a lead's or a parent's stop aborts its run. */
+  const stopBackground = opts.background?.stopSession ? (id: string) => opts.background!.stopSession!(id) : undefined;
   const subagents = createSubagents({
     meta: SessionMeta, projectOf: (m) => projectOf(m, opts.legacyProject?.()), log: opts.log, levels: THINKING_LEVELS,
     clampThinking: (ref, level) => clampThinking(ref, level), send: sendInto, harness: () => harnessRef,
@@ -1027,6 +1029,7 @@ export async function openAgent(opts: AgentOptions) {
     ...(opts.projectBackend ? { files: opts.projectBackend } : {}), // (workflows' handoff files, Stage 5.2g)
     onWorkflows: (id) => opts.onWorkflows?.(id), // (Stage 5.2h)
     background: superviseBackground, // (list's background tasks of a child, read-only: Stage 6.0r, D338)
+    stopBackground, // (the stop action stops a child's background tasks first: Stage 10.9g, D540)
   });
   // the parent's live children by name (none: no section, so a session without children keeps its prompt bytes)
   prompt.register("subagents", { order: 60, render: subagents.section });
@@ -1077,6 +1080,7 @@ export async function openAgent(opts: AgentOptions) {
     defs: opts.agentDefs, // (a start's agent definition, Stage 3.9l)
     harness: () => harnessRef, // (the team reporter, Stage 5.0h)
     background: superviseBackground, // (the lead's list: its members' background tasks, read-only: Stage 6.0r, D338)
+    stopBackground, // (the lead's stop stops a member's background tasks first: Stage 10.9g, D540)
   });
   // the lead's members, or a member's lead and peers, by name (no team: no section, the prompt bytes stay)
   // (Stage 9.5d, D450) a session the user talks to leads: answer first, hand the long work to members, trust their checks
