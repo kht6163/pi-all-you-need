@@ -265,9 +265,10 @@ export type PrepareResult = { ok: true; installed: boolean } | { ok: false; code
  * (--no-env-file, the server's environment but PIAYN_SUPERVISED, cwd root) imports src/start-check.ts, which imports the
  * server's modules and exits 0. When that fails nothing is restarted: the server running now goes on.
  */
-export async function prepareRestart(root: string, o: EnsureOptions & { checkMs?: number }): Promise<PrepareResult> {
+export async function prepareRestart(root: string, o: EnsureOptions & { checkMs?: number; onCheck?: () => void }): Promise<PrepareResult> {
   const d = await ensureDeps(root, { ...o, person: true });
   if (!d.ok) return { ok: false, code: "restart_deps", installed: d.installed, error: d.error, detail: d.detail };
+  o.onCheck?.(); // (Stage 10.9o) an update's step: the dependencies are done, the code on disk is checked now
   const argv = [o.execPath, ...noEnvFileArgs("bun", Bun.version, "posix"), join(root, "src", "start-check.ts")];
   const r = await runChild(argv, { cwd: root, env: { ...o.env, PIAYN_SUPERVISED: "", PIAYN_SUPERVISED_UNIT: "" }, ms: o.checkMs ?? START_CHECK_MS });
   if (r.code === 0 && !r.timedOut) return { ok: true, installed: d.installed };

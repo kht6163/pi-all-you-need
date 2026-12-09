@@ -20,6 +20,7 @@ overview, screenshots and a quick start, see the [README](README.md).
   - [Running under a supervisor](#running-under-a-supervisor)
   - [Running as a systemd user service](#running-as-a-systemd-user-service)
   - [Running as a launchd agent (macOS)](#running-as-a-launchd-agent-macos)
+  - [Updating](#updating)
 - [Providers and models](#providers-and-models)
   - [Adding a provider](#adding-a-provider)
   - [Signing in when piayn runs on another machine](#signing-in-when-piayn-runs-on-another-machine)
@@ -410,6 +411,36 @@ writes `~/Library/LaunchAgents/local.piayn.plist` (644; label `local.piayn`) to 
   MCP servers, SSH connections; see [Crash safety for processes](#crash-safety-for-processes)) before it starts the
   server again and before it exits, and `service stop` and `uninstall` do the same after the unload.
 
+### Updating
+
+The server checks GitHub's releases once a day (see [Network](#network)). When a newer release is out, the settings
+button carries a dot and Settings > General > About shows the new version, its release notes and an **업데이트** button
+(since Stage 10.9o). After a confirmation the server, in its own checkout only:
+
+1. checks the checkout: a git checkout of its own (not an unpacked archive, not a folder inside another repository), no
+   merge, rebase or cherry-pick under way, on `main` (or detached at a release tag), no changed tracked files (untracked
+   files are left alone);
+2. fetches that one tag from `https://github.com/kht6163/pi-all-you-need.git` (https only, no credentials, no
+   redirects, no global or system git config, the checkout's hooks and fsmonitor off, 120 s) and compares its id with
+   the one GitHub's API lists for the tag, and the version in its `package.json` with the tag's;
+3. fast-forwards `main` to it (`git merge --ff-only`; a checkout detached at a release is detached at the new one) —
+   the same commit `git pull` would give, since `main` moves only at releases; `origin/main` is left for your next
+   `git fetch` (until then `git status` may say `main` is ahead of it);
+4. runs the restart's check: `bun install --frozen-lockfile` when `bun.lock` changed, then whether the new code loads.
+   If that fails, the checkout goes back to the commit before (`git reset --keep`) and the server goes on;
+5. restarts: as a systemd service or launchd agent the whole unit (a new supervisor too); under `serve`'s own
+   supervisor only the server (if the release changed the supervisor's code, the card says to stop `serve` with Ctrl+C
+   and start it again); with `--no-supervise` nothing restarts — the card says to restart it by hand.
+
+It refuses, with the reason and the commands to run by hand in piayn's folder, when the checkout is on another branch,
+has changed files or commits the release does not have, or is a shallow clone that cannot tell (`git fetch
+--unshallow origin` first). Without git, or from an unpacked archive, the card shows the release and a link to its
+page; download it yourself. The trust is the same as a hand-run `git pull` (release tags are not signed); anyone who
+can use piayn's API (an allowed peer with `--auth off`, the agent) can press it, and it only ever moves to the newest
+official release. `PIAYN_UPDATE_SOURCE=off` turns the check and the button off. The last update's result is kept in
+`data/update.json` (`last`: from which commit to which tag, whether it was rolled back) — if the server died in the
+middle, `git reset --keep <that commit>` in piayn's folder goes back by hand.
+
 ## Providers and models
 
 piayn uses pi-ai's built-in providers (about 40: Anthropic, OpenAI, Google, xAI, OpenRouter, Groq, Mistral, DeepSeek,
@@ -560,7 +591,7 @@ error). The path is normalized at startup (`~` expanded, relative paths resolved
 | `$PIAYN_HOME/data/lock/home.db`, `data/piayn.lock` | single-instance lock (since Stage 10.5a: an exclusive SQLite lock on `home.db`, held for the server's life; `piayn.lock` holds `v2 <pid> <start time>` for messages only) |
 | `$PIAYN_HOME/data/projects.json` | the project list `{v: 1, projects: [{id, path (realpath), name, color, createdAt, lastUsed, legacy?, defaultModel?}]}` (600, atomic writes). `legacy: "default"` marks the project that took over the old default project's sessions (see below). `defaultModel: {provider, modelId, thinkingLevel?}` is the project's default model (a malformed one is ignored). A file that does not parse is logged once and never overwritten: the server runs with no project and every project change answers 503 `projects_unreadable` until you fix or remove it |
 | `$PIAYN_HOME/data/compaction.json` | when a model's context compacts, general and per model (`modelOverrides`); written by hand, optional (see "Usage meter") |
-| `$PIAYN_HOME/data/update.json` | the update check (600): the daily check's switch, when the last check worked or failed, and the releases it kept (tag, title, plain-text notes, date; at most 20) |
+| `$PIAYN_HOME/data/update.json`, `data/update.lock` | the update check (600): the daily check's switch, when the last check worked or failed, the releases it kept (tag, title, plain-text notes, date; at most 20) and the last update's result (`last`); `update.lock` is held while an update runs |
 | `$PIAYN_HOME/data/extensions.json`, `prices.json`, `webhooks.json` | global extension switches (`extensions.json`, 600), cached `models.dev` price table (`prices.json`, 600), and webhook definitions with their secrets (`webhooks.json`, 600) |
 | `$PIAYN_HOME/data/memory/<project id>.json` | approved project notes and pending proposals for each project (600, dir 700; removed when its project is removed) |
 | `$PIAYN_HOME/data/pip.json`, `data/pip/uploads/<PiP id>/` | PiP's session id and persisted rate-limit state (`pip.json`, 600), and images attached in the PiP panel (up to 50 kept, written through the server's file helpers; deleted when PiP is reset) |
@@ -2400,7 +2431,8 @@ API and SSE responses are `Cache-Control: private, no-store`; SSE is never compr
 | `POST /api/login` `{token}` / `POST /api/logout` | cookie session (`--auth token`; 404 with auth off) |
 | `GET /api/version` | `{version, commit?, bun}`: package.json's version, the git commit of the checkout (short; absent outside a git checkout), Bun's version; read once per process, no paths. 405 for other methods |
 | `GET /api/me` | `{ok, auth, supervised, boot, model, thinking, vision, uploadMax, provider, providers}` (`model`: the default as `provider/id`, `""` when there is none; `thinking`: the server's `--thinking`; `vision`: that model takes images; `uploadMax`: bytes per upload; `provider`: `{configured (any provider, CLIProxyAPI included), status: "unconfigured"\|"ready"\|"error" (CLIProxyAPI), modelAvailable, modelState: "ok"\|"provider_unconfigured"\|"model_unavailable"\|"needs_sign_in", pinned, modelSource: "flag"\|"env"\|"saved"\|"default"\|null, default: {provider, modelId, thinkingLevel}\|null}`; `providers`: `{configured, needsSignIn}` counts; `update`: `{available: true, version}` when a newer release is out, else absent); the UI skips the login screen when it answers (always with auth off) |
-| `GET /api/update`, `POST /api/update` `{auto}`, `POST /api/update/check` | the update check (Settings > General > About): its status (`source`, `auto`, `checking`, `checkedAt`, `lastError`, `current`, `disk`, `restartNeeded`, `latest`, `releases` newer than this checkout with their plain-text notes, `available`), the daily check's switch (400 `update_bad_body`), and a check now (409 `update_off` when the server does not check, 429 `update_too_soon` within a minute of the last or `update_rate_limited`, 502 the fetch's code: `update_redirect`, `update_http`, `update_rate_limited`, `update_timeout`, `update_unreachable`, `update_too_large`, `update_bad_answer`). Every event stream gets `event: update` `{available, version?, restartNeeded}` when it changes |
+| `GET /api/update`, `POST /api/update` `{auto}`, `POST /api/update/check` | the update check (Settings > General > About): its status (`source`, `auto`, `checking`, `checkedAt`, `lastError`, `current`, `disk`, `restartNeeded`, `latest`, `releases` newer than this checkout with their plain-text notes, `available`), the daily check's switch (400 `update_bad_body`), and a check now (409 `update_off` when the server does not check, 429 `update_too_soon` within a minute of the last or `update_rate_limited`, 502 the fetch's code: `update_redirect`, `update_http`, `update_rate_limited`, `update_timeout`, `update_unreachable`, `update_too_large`, `update_bad_answer`). While a newer release is out the status has `apply`: `{ok: true, how: "branch" \| "detached"}` or `{ok: false, code, params: {commands}}`. Every event stream gets `event: update` `{available, version?, applying?, restartNeeded}` when it changes |
+| `POST /api/update/apply` `{tag}` | [Updating](#updating): moves piayn's checkout to the newest release (the tag the page showed): `{ok, from: {sha, version, branch?}, to: {sha, tag}, installed, restart: "auto" \| "manual", supervisorChanged?}`, then a supervised server restarts. The request stays open while it runs (its step in `applying`). 409 `update_off`, `update_none`, `update_stale` (another release is newest), `update_busy` / `restart_busy`, `update_not_git`, `update_busy_repo`, `update_branch`, `update_detached`, `update_dirty`, `update_not_ff` (with `params.commands`), `update_check_failed` `{stage, detail, rolledBack}`; 502 `update_fetch`, `update_tag_mismatch` and GitHub's codes; 500 `update_move` |
 | `POST /api/restart` `{}` | restarts the server (only when supervised: `serve`'s default, not `--no-supervise`): `{ok}`, then the process shuts down as on SIGTERM and exits 75, and the supervisor starts a new one (an answer being written continues there, as after any restart); 409 `not_supervised` otherwise. `/api/me` reports `supervised` and `boot` (a random id per process) |
 
 ### Providers, models and settings

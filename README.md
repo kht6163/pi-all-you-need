@@ -181,7 +181,9 @@ piayn runs an agent that can read, change and run things on your machine, so che
   Known keys are masked in what it reads, which hides their exact values and nothing more. To keep the agent away
   from your own files, run piayn as a separate user.
 - The server asks GitHub once a day whether a newer piayn release is out (no credentials; switch it off in Settings >
-  General > About, or `PIAYN_UPDATE_SOURCE=off`): see [Network](GUIDE.md#network).
+  General > About, or `PIAYN_UPDATE_SOURCE=off`): see [Network](GUIDE.md#network). Its **Update** button runs git in
+  piayn's own checkout (a fast-forward to the release tag, as `git pull` would) and anyone who can use piayn can press
+  it: see [Updating](GUIDE.md#updating).
 
 > **WARNING:** any peer allowed to reach piayn (with `--auth off`: every allowed loopback / Tailscale peer, no login)
 > can run that agent, and so run commands on your machine as the server's user. It can also browse every folder that

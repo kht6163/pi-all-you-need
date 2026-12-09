@@ -15,6 +15,21 @@ import { UPLOAD_MAX_BYTES } from "../upload.ts";
 import { versionInfo } from "../version.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
+/**
+ * (Stage 10.9o, D549) One restart's check or one update at a time in this process: POST /api/restart and POST
+ * /api/update/apply take it (a restart while an update runs: 409 update_busy; an update while a restart is prepared:
+ * 409 restart_busy). An update that ends in a restart keeps it until the process exits.
+ */
+export type RestartGate = { busy(): "restart" | "update" | undefined; take(kind: "restart" | "update"): boolean; release(): void };
+export function createRestartGate(): RestartGate {
+  let held: "restart" | "update" | undefined;
+  return {
+    busy: () => held,
+    take(kind) { if (held) return false; held = kind; return true; },
+    release() { held = undefined; },
+  };
+}
+
 export type AboutRouteDeps = {
   route: RouteFn; json: Json; log: Log; agent: Agent; directory: ProviderDirectory; provider: ProviderStore;
   /** src/server.ts refState: the model's state ("ok" when it can be used) for /api/me's provider.modelState. */
@@ -42,10 +57,12 @@ export type AboutRouteDeps = {
   webBuild: () => { ok: boolean; error?: string };
   /** (Stage 10.9o, D548) /api/me's `update`: a newer release is out (src/update.ts badge; the settings button's dot), else absent. */
   update?: () => MeUpdate | undefined;
+  /** (Stage 10.9o) The gate shared with POST /api/update/apply (default: one of its own). */
+  gate?: RestartGate;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, update }: AboutRouteDeps): void {
-  let preparing = false; // (Stage 9.7a) one restart's check at a time
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, update, gate = createRestartGate() }: AboutRouteDeps): void {
+  // (Stage 9.7a) one restart's check at a time; (Stage 10.9o) and not while an update runs
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -87,15 +104,15 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   route("/api/restart", {}, async ({ req, srv }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     if (!supervised) return json(409, { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" });
-    if (preparing) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
-    preparing = true;
+    if (gate.busy() === "update") return json(409, { error: "an update is under way", code: "update_busy" });
+    if (!gate.take("restart")) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
     let ready: PrepareResult;
     try {
       srv?.timeout(req, 0); // an install can take minutes
       ready = await prepareRestart();
     } catch (e: any) {
       ready = { ok: false, code: "restart_start", installed: false, error: `the restart's check failed: ${e?.message ?? e}`, detail: "" };
-    } finally { preparing = false; }
+    } finally { gate.release(); }
     if (!ready.ok) {
       log(`restart requested from the web UI, not made: ${ready.error}`);
       return json(409, maskDeep({ error: ready.error, code: ready.code, params: { detail: ready.detail, installed: ready.installed } }));

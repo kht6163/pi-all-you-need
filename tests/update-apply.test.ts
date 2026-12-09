@@ -1,0 +1,277 @@
+// Update apply (Stage 10.9o, D549): src/update-apply.ts (the checks of the checkout, the one tag's fetch from the fixed
+// URL, its id against GitHub's, the fast-forward or detached move, the roll back when the check fails) and POST
+// /api/update/apply. Offline: an "official" bare repository behind an anonymous loopback git-http-backend, served with
+// the REST answers by tests/helpers/fake-github.ts; the checkouts are temporary clones. A test server moves only the
+// checkout PIAYN_UPDATE_ROOT names (stub only), never the worktree it runs from.
+// Run: bun run t tests/update-apply.test.ts
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { createUpdater, fetchArgs, updateGitEnv, type UpdaterOptions } from "../src/update-apply.ts";
+import { getGithubJson, updateSource } from "../src/update.ts";
+import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { fakeGithub, ghRelease, type FakeGithub } from "./helpers/fake-github.ts";
+import { copyRepo, GIT_PATH, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
+import { client } from "./helpers/http.ts";
+import { startServer, type Srv } from "./helpers/server.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-update-apply-");
+const REPO = "piayn-test/piayn";
+const have = !!HTTP_BACKEND;
+let remote: GitHttpRemote, gh: FakeGithub, bare: string, template: string;
+const tagObj: Record<string, string> = {}, commitOf: Record<string, string> = {};
+const put = (dir: string, f: string, text: string) => { mkdirSync(join(dir, f, ".."), { recursive: true }); writeFileSync(join(dir, f), text); };
+
+beforeAll(() => {
+  if (!have) return;
+  remote = gitHttpRemote(join(tmp, "remote"), null);
+  gh = fakeGithub({ repo: REPO, git: remote, releases: [ghRelease("v2026.1.2")] });
+  bare = remote.repo(REPO);
+  const work = join(tmp, "work");
+  mkdirSync(work);
+  gitIn(work, ["init", "-q", "-b", "main"]);
+  const release = (version: string, check = "process.exit(0);\n", pkgVersion = version) => {
+    put(work, "package.json", JSON.stringify({ name: "piayn-test", version: pkgVersion }));
+    put(work, "src/start-check.ts", check);
+    put(work, "notes.txt", `release ${version}\n`);
+    gitIn(work, ["add", "-A"]);
+    gitIn(work, ["commit", "-q", "-m", `release ${version}`]);
+    gitIn(work, ["tag", "-a", `v${version}`, "-m", `notes of ${version}`]);
+  };
+  release("2026.1.1");
+  gitIn(work, ["branch", "old"]);
+  release("2026.1.2");
+  release("2026.1.3", "process.exit(3);\n"); // does not start
+  gitIn(work, ["checkout", "-q", "-b", "odd", "v2026.1.1"]);
+  release("2026.1.4", "process.exit(0);\n", "2026.1.9"); // package.json says another version
+  gitIn(work, ["checkout", "-q", "main"]);
+  gitIn(work, ["push", "-q", bare, "main", "old", "odd", "--tags"]);
+  for (const v of ["2026.1.1", "2026.1.2", "2026.1.3", "2026.1.4"]) {
+    tagObj[v] = gitIn(bare, ["rev-parse", `refs/tags/v${v}`]).trim();
+    commitOf[v] = gitIn(bare, ["rev-parse", `refs/tags/v${v}^{commit}`]).trim();
+    gh.tagRefs.set(`v${v}`, { sha: tagObj[v]!, type: "tag" });
+  }
+  // the checkout as a README user has it: main at v2026.1.1, its tag, origin's main
+  template = join(tmp, "template");
+  gitIn(tmp, ["clone", "-q", "--single-branch", "--branch", "old", "--no-tags", bare, template]);
+  gitIn(template, ["branch", "-q", "-m", "old", "main"]);
+  gitIn(template, ["fetch", "-q", "--no-tags", "--no-write-fetch-head", bare, "refs/tags/v2026.1.1:refs/tags/v2026.1.1"]);
+  if (gitIn(template, ["tag", "--list"]).trim() !== "v2026.1.1") throw new Error(`the template's tags: ${gitIn(template, ["tag", "--list"])}`);
+});
+afterAll(() => { gh?.stop(); remote?.stop(); });
+
+let n = 0;
+const checkout = () => copyRepo(template, join(tmp, `co-${++n}`));
+const head = (dir: string) => gitIn(dir, ["rev-parse", "HEAD"]).trim();
+const source = () => updateSource(gh.source, true).source!;
+type Rec = { steps: string[]; records: any[] };
+function updater(root: string, o: Partial<UpdaterOptions> = {}) {
+  const lines: string[] = [];
+  const u = createUpdater({
+    root, source: source(), env: { PATH: GIT_PATH, HOME: join(tmp, "home") }, log: (l) => lines.push(l),
+    getJson: (url) => getGithubJson(url), prepare: async (onCheck) => { onCheck(); return { ok: true, installed: false }; },
+    ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }), ...o,
+  });
+  const rec: Rec = { steps: [], records: [] };
+  const apply = (tag: string) => u.apply(tag, { step: (s) => rec.steps.push(s), record: (r) => rec.records.push(r) });
+  return { u, rec, apply, lines };
+}
+const refusal = async (p: Promise<unknown>) => { try { await p; return "ok"; } catch (e: any) { return { code: e.code, status: e.status, params: e.params }; } };
+
+describe.skipIf(!have)("the git it runs", () => {
+  test("the fetch's argv and environment: one tag, https only (http for a stub's loopback), no helper or header, no global config", () => {
+    const s = updateSource("me/fork", false).source!;
+    const a = fetchArgs(s, "v2026.1.2");
+    expect(a.slice(-3)).toEqual(["--end-of-options", "https://github.com/me/fork.git", "refs/tags/v2026.1.2:refs/tags/v2026.1.2"]);
+    for (const c of ["protocol.allow=never", "protocol.https.allow=always", "protocol.ext.allow=never", "protocol.fd.allow=never", "protocol.file.allow=never", "credential.helper=", "http.extraHeader=", "http.followRedirects=false", "http.sslVerify=true", "transfer.fsckObjects=true"]) expect(a).toContain(c);
+    expect(a).not.toContain("protocol.http.allow=always");
+    expect(fetchArgs(source(), "v2026.1.2")).toContain("protocol.http.allow=always");
+    for (const f of ["--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--no-recurse-submodules"]) expect(a).toContain(f);
+    expect(a.some((x) => x.startsWith("+"))).toBe(false);
+    expect(() => fetchArgs(s, "main")).toThrow();
+    const env = updateGitEnv({ PATH: ":.:bin:/usr/bin", HOME: "/h", GIT_DIR: "/x", GIT_SSH_COMMAND: "evil", GIT_ALLOW_PROTOCOL: "ext", LANG: "ko_KR.UTF-8", HTTPS_PROXY: "http://p:1" });
+    expect(env).toEqual({
+      PATH: "/usr/bin", HOME: "/h", HTTPS_PROXY: "http://p:1", LANG: "C", LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
+    });
+  });
+});
+
+describe.skipIf(!have)("apply", () => {
+  test("main fast-forwarded to the tag; origin's ref untouched; the steps; the checkout's hooks, fsmonitor, helper and uploadpack never run", async () => {
+    const dir = checkout();
+    const marker = join(tmp, "markers");
+    mkdirSync(marker, { recursive: true });
+    const prog = (name: string) => { const p = join(tmp, `prog-${name}`); writeFileSync(p, `#!/bin/sh\necho ran > ${join(marker, name)}\n`); chmodSync(p, 0o755); return p; };
+    const hooks = join(dir, ".git", "hooks");
+    mkdirSync(hooks, { recursive: true });
+    for (const h of ["post-merge", "post-checkout", "reference-transaction", "pre-auto-gc"]) { writeFileSync(join(hooks, h), `#!/bin/sh\necho ran > ${join(marker, h)}\n`); chmodSync(join(hooks, h), 0o755); }
+    gitIn(dir, ["config", "core.fsmonitor", prog("fsmonitor")]);
+    gitIn(dir, ["config", "credential.helper", prog("credential")]);
+    gitIn(dir, ["config", "remote.origin.uploadpack", prog("uploadpack")]);
+    gitIn(dir, ["config", "http.extraHeader", "Authorization: Basic eDp5"]);
+    const originRef = gitIn(dir, ["rev-parse", "refs/remotes/origin/old"]).trim();
+    const fetchHead = (d: string) => (existsSync(join(d, ".git", "FETCH_HEAD")) ? readFileSync(join(d, ".git", "FETCH_HEAD"), "utf8") : "");
+    const fetchHeadBefore = fetchHead(dir);
+    const { rec, apply } = updater(dir);
+    const g0 = gh.requests.length;
+    const done = await apply("v2026.1.2");
+    expect(done).toMatchObject({ from: { sha: commitOf["2026.1.1"], version: "2026.1.1", branch: "main" }, to: { sha: commitOf["2026.1.2"], tag: "v2026.1.2" }, installed: false, how: "branch", supervisorChanged: false });
+    expect([head(dir), gitIn(dir, ["symbolic-ref", "HEAD"]).trim(), gitIn(dir, ["rev-parse", "refs/remotes/origin/old"]).trim()]).toEqual([commitOf["2026.1.2"], "refs/heads/main", originRef]);
+    expect(gitIn(dir, ["rev-parse", "refs/tags/v2026.1.2"]).trim()).toBe(tagObj["2026.1.2"]);
+    expect(gitIn(dir, ["tag", "--list"]).trim().split("\n")).toEqual(["v2026.1.1", "v2026.1.2"]); // --no-tags: only that one
+    expect(rec.steps).toEqual(["fetch", "verify", "move", "deps", "check"]);
+    expect(rec.records).toEqual([{ from: done.from, to: done.to, ok: true }]);
+    expect(fetchHead(dir)).toBe(fetchHeadBefore); // --no-write-fetch-head
+    expect(existsSync(marker) ? require("node:fs").readdirSync(marker) : []).toEqual([]);
+    const sent = gh.requests.slice(g0);
+    expect(sent.some((r) => r.path === `/repos/${REPO}/git/ref/tags/v2026.1.2`)).toBe(true);
+    expect(sent.filter((r) => r.path.startsWith("/git/")).every((r) => !r.auth && !r.cookie)).toBe(true);
+    expect(sent.filter((r) => r.path.startsWith("/git/")).length).toBeGreaterThan(0);
+  });
+
+  test("detached at a release: detached at the new one", async () => {
+    const dir = checkout();
+    gitIn(dir, ["checkout", "-q", "--detach", "v2026.1.1"]);
+    const { apply } = updater(dir);
+    expect((await apply("v2026.1.2")).how).toBe("detached");
+    expect(head(dir)).toBe(commitOf["2026.1.2"]);
+    expect(() => gitIn(dir, ["symbolic-ref", "-q", "HEAD"])).toThrow();
+  });
+
+  test("refused before anything moves: another branch, changed files, a merge under way, a detached commit that is no release, not a checkout of its own; with what to run by hand", async () => {
+    const cases: Array<[string, (d: string) => string, string, Record<string, unknown>?]> = [
+      ["branch", (d) => { gitIn(d, ["switch", "-q", "-c", "feature"]); return d; }, "update_branch", { branch: "feature" }],
+      ["dirty", (d) => { writeFileSync(join(d, "notes.txt"), "changed\n"); return d; }, "update_dirty", { count: 1, files: ["notes.txt"] }],
+      ["merge", (d) => { writeFileSync(join(d, ".git", "MERGE_HEAD"), `${commitOf["2026.1.1"]}\n`); return d; }, "update_busy_repo"],
+      ["detached", (d) => { gitIn(d, ["commit", "-q", "--allow-empty", "-m", "mine"]); gitIn(d, ["checkout", "-q", "--detach"]); return d; }, "update_detached"],
+      ["tarball", () => { const d = join(tmp, `tar-${++n}`); put(d, "package.json", "{}"); return d; }, "update_not_git"],
+      ["tarball in a repository", () => { const outer = join(tmp, `outer-${++n}`); mkdirSync(outer); gitIn(outer, ["init", "-q"]); const d = join(outer, "piayn"); put(d, "package.json", "{}"); return d; }, "update_not_git"],
+    ];
+    for (const [name, make, code, params] of cases) {
+      const dir = make(checkout());
+      const before = existsSync(join(dir, ".git")) ? head(dir) : "";
+      const { apply, rec } = updater(dir);
+      const r: any = await refusal(apply("v2026.1.2"));
+      expect([name, r.code, r.status]).toEqual([name, code, 409]);
+      if (params) expect(r.params).toMatchObject(params);
+      if (code !== "update_not_git") expect(r.params.commands).toContain("git merge --ff-only v2026.1.2");
+      if (code === "update_branch") expect(r.params.commands[0]).toBe("git switch main");
+      expect(rec.steps).toEqual([]);
+      if (before) expect(head(dir)).toBe(before);
+    }
+  });
+
+  test("refused after the fetch: local commits (not a fast-forward), already there; GitHub's id differs; a local tag of that name; another version inside", async () => {
+    let dir = checkout();
+    gitIn(dir, ["commit", "-q", "--allow-empty", "-m", "mine"]);
+    let before = head(dir);
+    expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_not_ff", status: 409, params: { shallow: false } });
+    expect(head(dir)).toBe(before);
+    dir = checkout();
+    await updater(dir).apply("v2026.1.2");
+    expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_none", status: 409 });
+    dir = checkout();
+    before = head(dir);
+    gh.tagRefs.set("v2026.1.2", { sha: "0".repeat(40), type: "tag" });
+    try {
+      const r: any = await refusal(updater(dir).apply("v2026.1.2"));
+      expect(r).toMatchObject({ code: "update_tag_mismatch", status: 502, params: { fetched: tagObj["2026.1.2"], listed: "0".repeat(40) } });
+      expect(head(dir)).toBe(before);
+    } finally { gh.tagRefs.set("v2026.1.2", { sha: tagObj["2026.1.2"]!, type: "tag" }); }
+    dir = checkout();
+    gitIn(dir, ["tag", "v2026.1.2"]); // a local tag of that name, on another object
+    expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_tag_mismatch", status: 502, params: { local: true } });
+    expect(gitIn(dir, ["rev-parse", "v2026.1.2"]).trim()).toBe(commitOf["2026.1.1"]); // not overwritten
+    dir = checkout();
+    expect(await refusal(updater(dir).apply("v2026.1.4"))).toMatchObject({ code: "update_tag_mismatch", params: { version: "2026.1.9" } });
+    expect(head(dir)).toBe(commitOf["2026.1.1"]);
+  });
+
+  test("a redirecting git server, or the checkout's url.insteadOf to elsewhere: update_fetch, nothing moved", async () => {
+    let dir = checkout();
+    gh.answer = (_req, url) => (url.pathname.startsWith("/git/") ? new Response(null, { status: 302, headers: { location: "http://127.0.0.1:1/x" } }) : undefined);
+    try { expect(await refusal(updater(dir).apply("v2026.1.2"))).toMatchObject({ code: "update_fetch", status: 502 }); } finally { gh.answer = undefined; }
+    expect(head(dir)).toBe(commitOf["2026.1.1"]);
+    dir = checkout();
+    gitIn(dir, ["config", "url.http://127.0.0.1:1/.insteadOf", source().git]);
+    const r: any = await refusal(updater(dir).apply("v2026.1.2"));
+    expect(r).toMatchObject({ code: "update_fetch", status: 502 });
+    expect(r.params.line).not.toContain("http://"); // URLs left out of the line
+    expect(head(dir)).toBe(commitOf["2026.1.1"]);
+  });
+
+  test("the check fails: back to the commit before, the dependencies again after an install; the record says so", async () => {
+    const dir = checkout();
+    let ensured = 0;
+    const { apply, rec } = updater(dir, {
+      prepare: async () => ({ ok: false, code: "restart_start", installed: true, error: "does not load", detail: "boom" }),
+      ensureDeps: async () => { ensured++; return { ok: true, installed: true, check: { ok: true, checked: 0 } }; },
+    });
+    const r: any = await refusal(apply("v2026.1.2"));
+    expect(r).toMatchObject({ code: "update_check_failed", status: 409, params: { stage: "start", detail: "boom", rolledBack: true, installed: true } });
+    expect([head(dir), gitIn(dir, ["symbolic-ref", "HEAD"]).trim(), ensured]).toEqual([commitOf["2026.1.1"], "refs/heads/main", 1]);
+    expect(rec.records.map((x) => [x.ok, x.code, x.rolledBack])).toEqual([[true, undefined, undefined], [false, "update_check_failed", true]]);
+    expect(gitIn(dir, ["status", "--porcelain"]).trim()).toBe("");
+  });
+});
+
+describe.skipIf(!have)("HTTP: POST /api/update/apply", () => {
+  let ok: Srv, bad: Srv, none: Srv, gh2: FakeGithub;
+  let okDir: string, badDir: string;
+  const rootHead = () => gitIn(ROOT, ["rev-parse", "HEAD"]).trim();
+  let rootBefore = "";
+  beforeAll(async () => {
+    rootBefore = rootHead();
+    okDir = checkout();
+    badDir = checkout();
+    gh2 = fakeGithub({ repo: REPO, git: remote, releases: [ghRelease("v2026.1.3"), ghRelease("v2026.1.2")] });
+    for (const [t, s] of Object.entries(tagObj)) gh2.tagRefs.set(`v${t}`, { sha: s, type: "tag" });
+    [ok, bad, none] = await Promise.all([
+      startServer({ home: join(tmp, "h-ok"), env: { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${gh.port}/piayn-test/piayn`, PIAYN_UPDATE_ROOT: okDir } }),
+      startServer({ home: join(tmp, "h-bad"), env: { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${gh2.port}/piayn-test/piayn`, PIAYN_UPDATE_ROOT: badDir } }),
+      startServer({ home: join(tmp, "h-none"), env: { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${gh2.port}/piayn-test/piayn` } }),
+    ]);
+  }, 60_000);
+  afterAll(() => { ok?.stop(); bad?.stop(); none?.stop(); gh2?.stop(); });
+
+  test("not supervised: moved and checked, restart by hand; the status says restartNeeded; a stale tag 409", async () => {
+    const c = client(ok.base);
+    expect((await c.post("/api/update/check", {})).status).toBe(200);
+    const g = await c.get("/api/update");
+    expect(g.j).toMatchObject({ available: true, disk: { version: "2026.1.1" }, latest: { tag: "v2026.1.2" }, apply: { ok: true, how: "branch" }, supervised: false });
+    expect(await c.post("/api/update/apply", { tag: "v2026.1.1" })).toMatchObject({ status: 409, j: { code: "update_stale", params: { latest: "v2026.1.2" } } });
+    expect(await c.post("/api/update/apply", { tag: 7 })).toMatchObject({ status: 400, j: { code: "update_bad_body" } });
+    const r = await c.post("/api/update/apply", { tag: "v2026.1.2" });
+    expect([r.status, r.j]).toEqual([200, { ok: true, from: { sha: commitOf["2026.1.1"], version: "2026.1.1", branch: "main" }, to: { sha: commitOf["2026.1.2"], tag: "v2026.1.2" }, installed: false, restart: "manual" }]);
+    expect(head(okDir)).toBe(commitOf["2026.1.2"]);
+    const after = (await c.get("/api/update")).j;
+    expect(after).toMatchObject({ available: false, restartNeeded: true, disk: { version: "2026.1.2" }, last: { ok: true, to: { tag: "v2026.1.2" }, restart: "manual" } });
+    expect(after.applying).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(tmp, "h-ok", "data", "update.json"), "utf8")).last.to.sha).toBe(commitOf["2026.1.2"]);
+    expect(await c.post("/api/update/apply", { tag: "v2026.1.2" })).toMatchObject({ status: 409, j: { code: "update_none" } });
+  });
+
+  test("a release that does not start: rolled back (the real start check), 409 update_check_failed; two at once: one 409 update_busy", async () => {
+    const c = client(bad.base);
+    expect((await c.post("/api/update/check", {})).status).toBe(200);
+    const [a, b] = await Promise.all([c.post("/api/update/apply", { tag: "v2026.1.3" }), c.post("/api/update/apply", { tag: "v2026.1.3" })]);
+    const codes = [a.j.code, b.j.code].sort();
+    expect(codes).toEqual(["update_busy", "update_check_failed"]);
+    const failed = a.j.code === "update_check_failed" ? a : b;
+    expect([failed.status, failed.j.params.stage, failed.j.params.rolledBack]).toEqual([409, "start", true]);
+    expect([head(badDir), gitIn(badDir, ["symbolic-ref", "HEAD"]).trim()]).toEqual([commitOf["2026.1.1"], "refs/heads/main"]);
+    const st = (await c.get("/api/update")).j;
+    expect([st.available, st.restartNeeded, st.last]).toEqual([true, false, expect.objectContaining({ ok: false, code: "update_check_failed", rolledBack: true })]);
+  });
+
+  test("a stub server without PIAYN_UPDATE_ROOT: 409 update_off, and the worktree the tests run from is where it was", async () => {
+    const c = client(none.base);
+    expect((await c.post("/api/update/check", {})).status).toBe(200);
+    const g = (await c.get("/api/update")).j;
+    expect([g.disk, g.available]).toEqual([undefined, false]); // the running version (this worktree's) is newer than these
+    expect(await c.post("/api/update/apply", { tag: "v2026.1.3" })).toMatchObject({ status: 409, j: { code: "update_off" } });
+    expect(rootHead()).toBe(rootBefore);
+  });
+});

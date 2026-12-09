@@ -97,12 +97,14 @@ const run = (args: string[], cwd?: string) => {
 
 /**
  * Starts the remote (port chosen by the system, or `at`: Stage 3.5e, an e2e module's port fixed at its load for the
- * fragment server's PIAYN_PUSH_REMOTE). `token`: the password it takes (default FAKE_GH_TOKEN).
+ * fragment server's PIAYN_PUSH_REMOTE). `token`: the password it takes (default FAKE_GH_TOKEN); null (Stage 10.9o: the
+ * update's fake GitHub, a public repository): anonymous reads, no Authorization asked for (a request that carries one
+ * is still recorded).
  */
-export function gitHttpRemote(root: string, token = FAKE_GH_TOKEN, at = 0): GitHttpRemote {
+export function gitHttpRemote(root: string, token: string | null = FAKE_GH_TOKEN, at = 0): GitHttpRemote {
   if (!HTTP_BACKEND) throw new Error("git-http-backend is not installed");
   mkdirSync(root, { recursive: true });
-  const want = `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
+  const want = token === null ? null : `Basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`;
   const requests: GitHttpRemote["requests"] = [];
   const self: Partial<GitHttpRemote> = { delayMs: 0 };
   const server = Bun.serve({
@@ -113,7 +115,7 @@ export function gitHttpRemote(root: string, token = FAKE_GH_TOKEN, at = 0): GitH
       const auth = req.headers.get("authorization") ?? "";
       requests.push({ method: req.method, path: url.pathname, auth });
       if (self.delayMs) await Bun.sleep(self.delayMs);
-      if (auth !== want) return new Response("no\n", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="piayn-test"' } });
+      if (want !== null && auth !== want) return new Response("no\n", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="piayn-test"' } });
       const body = new Uint8Array(await req.arrayBuffer());
       const p = Bun.spawn([HTTP_BACKEND!], {
         cwd: root,

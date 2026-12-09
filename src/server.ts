@@ -44,7 +44,7 @@ import { stallSettings } from "./stall.ts"; // when a linked session at work cou
 import { Auth, tokenModeRefusal } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { announceStopping, RESTART_CODE } from "./supervise.ts";
-import { prepareRestart } from "./deps.ts";
+import { ensureDeps, prepareRestart } from "./deps.ts";
 import { versionInfo } from "./version.ts";
 import { errLine, maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { createGhTokenReader } from "./github.ts"; // gh's stored token, read for the masking only (Stage 6.4u, D352)
@@ -67,7 +67,7 @@ import { loadVendor } from "./vendor.ts";
 import { webBundle, webCacheRoot, type WebBuild } from "./web-build.ts";
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
-import { registerAboutRoutes } from "./features/about.ts";
+import { createRestartGate, registerAboutRoutes } from "./features/about.ts";
 import { registerAgentDefRoutes } from "./features/agent-defs.ts";
 import { registerAllDesignsRoutes } from "./features/all-designs.ts";
 import { antigravityService, registerAntigravityRoutes } from "./features/antigravity.ts";
@@ -125,7 +125,7 @@ import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
-import { createUpdateBook, registerUpdateRoutes, updateRoot } from "./features/update.ts";
+import { createUpdateBook, createUpdater, registerUpdateRoutes, updateRoot } from "./features/update.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
 import { registerWorktreeRoutes, sweepWorktreeClaims } from "./features/worktree.ts";
@@ -990,9 +990,14 @@ export async function serve(opts: ServeOptions) {
   // ahead of every route.
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
+  const restartGate = createRestartGate(); // (Stage 10.9o) one restart's check or one update at a time
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l) }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge() }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
-  registerUpdateRoutes({ route, json, log, update }); // the update check (Stage 10.9o, D548): /api/update, /api/update/check
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l) }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge(), gate: restartGate }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
+  // (Stage 10.9o, D549) [Update]: the checkout's own git (src/update-apply.ts), only with a source and a checkout to move
+  const uRoot = update.root, uSource = update.source;
+  const depsOpts = { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l: string) => log(l) };
+  const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true }) }) : undefined;
+  registerUpdateRoutes({ route, json, log, update, updater, gate: restartGate, dataDir: paths.data, supervised, service: supervised && !!opts.service, restart: () => void shutdown("update", RESTART_CODE) }); // the update check and [Update] (Stage 10.9o, D548, D549): /api/update, /api/update/check, /api/update/apply
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)

@@ -262,12 +262,15 @@ describe("the book", () => {
     expect(book({ file: f, current: () => ({ version: "0.0.0" }) }).status()).toMatchObject({ available: true, latest: { tag: "v2099.1.1" } });
   });
 
-  test("the checkout on disk: its package.json version; another than the running one says restartNeeded", () => {
+  test("the checkout on disk: its package.json version; another than at the start says restartNeeded", () => {
     const root = join(tmp, "checkout");
     require("node:fs").mkdirSync(root, { recursive: true });
     writeFileSync(join(root, "package.json"), JSON.stringify({ version: "2026.12.10" }));
-    const s = book({ file: file(), root }).status();
-    expect([s.disk?.version, s.restartNeeded]).toEqual(["2026.12.10", true]);
+    const b = book({ file: file(), root });
+    expect([b.status().disk?.version, b.status().restartNeeded]).toEqual(["2026.12.10", false]);
+    writeFileSync(join(root, "package.json"), JSON.stringify({ version: "2026.12.11" }));
+    b.refreshDisk();
+    expect([b.status().disk?.version, b.status().restartNeeded]).toEqual(["2026.12.11", true]);
   });
 });
 

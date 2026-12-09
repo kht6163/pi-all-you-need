@@ -25,9 +25,9 @@ import { errLine } from "./mask.ts";
 import { Refusal } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
 import { pkgVersion } from "./version.ts";
-import type { MeUpdate, UpdateBadge, UpdateRelease, UpdateStatus } from "./shared/update.ts";
+import type { MeUpdate, UpdateBadge, UpdateLast, UpdateRelease, UpdateStatus, UpdateStep } from "./shared/update.ts";
 
-export type { MeUpdate, UpdateBadge, UpdateRelease, UpdateStatus };
+export type { MeUpdate, UpdateBadge, UpdateLast, UpdateRelease, UpdateStatus, UpdateStep };
 
 /** The official repository (README's). */
 export const UPDATE_REPO = "kht6163/pi-all-you-need";
@@ -268,6 +268,16 @@ export type UpdateBook = {
   close(): void;
   readonly source: UpdateSource | undefined;
   readonly root: string | undefined;
+  /** (D549) GitHub's REST GET with this book's limits (the apply's tag check). */
+  getJson(url: string): Promise<unknown>;
+  /** (D549) An [Update]'s step (undefined: none under way): in the status and the SSE event; a check meanwhile is 409 update_busy. */
+  setApplying(step: UpdateStep | undefined): void;
+  /** (D549) The last [Update]'s result, kept in data/update.json. */
+  setLast(last: UpdateLast): void;
+  /** (D549) The checkout's package.json is read again at the next status (after a move). */
+  refreshDisk(): void;
+  /** Resolves once no check is under way (an apply waits for one to land, and judges by its result). */
+  idle(): Promise<void>;
 };
 
 const timersReal = {
@@ -298,6 +308,8 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
   const closer = new AbortController();
   const listeners: Array<(b: UpdateBadge) => void> = [];
   let sentBadge = "";
+  let applying: { step: UpdateStep; since: number } | undefined;
+  let last: UpdateLast | undefined;
 
   // data/update.json (a missing or broken file: the defaults, the daily look on)
   if (existsSync(o.file)) {
@@ -312,19 +324,23 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
       if (repo && raw.repo === repo && Array.isArray(raw.releases)) {
         releases = newestFirst(raw.releases.slice(0, 100).map((r: any) => (rec(r) ? keep(repo, r.tag, r.name, r.notes, r.publishedAt) : undefined)).filter((r: UpdateRelease | undefined): r is UpdateRelease => !!r));
       } else checkedAt = undefined;
+      last = lastOf(raw.last);
     } catch (e: any) {
       log(`update: ${o.file} unreadable (${errLine(e, 120)}); starting with the defaults`);
     }
   }
   const save = () => {
     try {
-      writeFileAtomic(o.file, JSON.stringify({ v: 1, auto, ...(repo ? { repo } : {}), ...(checkedAt !== undefined ? { checkedAt } : {}), ...(lastError ? { lastError } : {}), releases }));
+      writeFileAtomic(o.file, JSON.stringify({ v: 1, auto, ...(repo ? { repo } : {}), ...(checkedAt !== undefined ? { checkedAt } : {}), ...(lastError ? { lastError } : {}), releases, ...(last ? { last } : {}) }));
     } catch (e: any) { log(`update: cannot write ${o.file}: ${errLine(e, 120)}`); }
   };
 
   // the checkout on disk: package.json's version, read again at most every 10 s (no git here: /api/me asks on the request
   // path, and a synchronous git would hold the server)
   let diskAt = -Infinity, diskCached: { version: string } | undefined;
+  // the checkout's version when this server started: another one now means an update (or a hand-run pull) since
+  const startDisk = o.root ? pkgVersion(o.root) : undefined;
+  const getJson = (url: string) => getGithubJson(url, { fetch: o.fetch, timeoutMs: o.timeoutMs, maxBytes: o.maxBytes, signal: closer.signal, userAgent: `piayn/${o.current().version}`, now });
   const disk = () => {
     if (!o.root) return undefined;
     if (now() - diskAt >= 10_000 || now() < diskAt) { diskCached = { version: pkgVersion(o.root) }; diskAt = now(); }
@@ -344,13 +360,15 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
       ...(lastError ? { lastError: { ...lastError } } : {}),
       current: { version: current.version, ...(current.commit ? { commit: current.commit } : {}) },
       ...(d ? { disk: { ...d } } : {}),
-      restartNeeded: !!d && d.version !== current.version,
+      restartNeeded: !!d && startDisk !== undefined && d.version !== startDisk,
       supervised: !!o.supervised, service: !!o.service,
       ...(top ? { latest: { tag: top.tag, version: top.version, name: top.name, ...(top.publishedAt ? { publishedAt: top.publishedAt } : {}), url: top.url } } : {}),
       releases: newer,
       ...(available && newer.length === releases.length && releases.length >= MAX_RELEASES ? { more: true as const } : {}),
       available,
       ...(top && parseVersion(base) && compareVersions(base, top.version) > 0 ? { ahead: true as const } : {}),
+      ...(applying ? { applying: { ...applying } } : {}),
+      ...(last ? { last: { ...last } } : {}),
     };
   };
   const badgeOf = (s: UpdateStatus): UpdateBadge => ({ available: s.available, ...(s.available && s.latest ? { version: s.latest.version } : {}), ...(s.applying ? { applying: s.applying } : {}), restartNeeded: s.restartNeeded });
@@ -368,7 +386,7 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
     const was = releases[0]?.tag;
     inflight = (async () => {
       try {
-        const json = await getGithubJson(`${source!.api}/releases?per_page=${MAX_RELEASES}`, { fetch: o.fetch, timeoutMs: o.timeoutMs, maxBytes: o.maxBytes, signal: closer.signal, userAgent: `piayn/${o.current().version}`, now });
+        const json = await getJson(`${source!.api}/releases?per_page=${MAX_RELEASES}`);
         const list = pickReleases(source!.repo, json);
         if (!list) throw fetchError("update_bad_answer");
         if (closer.signal.aborted) return settled();
@@ -418,6 +436,7 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
     check() {
       if (!source) return Promise.reject(new UpdateError("update_off", 409, "this server does not check for updates (PIAYN_UPDATE_SOURCE)"));
       if (inflight) return inflight;
+      if (applying) return Promise.reject(new UpdateError("update_busy", 409, "an update is under way"));
       if (now() - lastAttempt < checkMinMs) return Promise.reject(new UpdateError("update_too_soon", 429, "updates were just checked; try again in a minute"));
       if (lastError?.resetAt !== undefined && now() < lastError.resetAt) return Promise.reject(new UpdateError("update_rate_limited", 429, FETCH_MESSAGES.update_rate_limited!, { resetAt: lastError.resetAt }));
       return run();
@@ -440,5 +459,28 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
     },
     source,
     root: o.root,
+    getJson,
+    setApplying(step) {
+      applying = step ? { step, since: applying?.since ?? now() } : undefined; // since: when the [Update] began
+      tell();
+    },
+    setLast(l) { last = l; save(); },
+    refreshDisk() { diskAt = -Infinity; tell(); },
+    async idle() { try { await inflight; } catch {} },
+  };
+}
+
+/** data/update.json's `last`, checked again (undefined: none or not that shape). */
+function lastOf(raw: unknown): UpdateLast | undefined {
+  const r = rec(raw), from = rec(r?.from), to = rec(r?.to);
+  const hex = (v: unknown) => typeof v === "string" && /^[0-9a-f]{40,64}$/.test(v);
+  if (!r || !from || !to || !num(r.at) || typeof r.ok !== "boolean" || !hex(from.sha) || !hex(to.sha) || typeof to.tag !== "string" || !RELEASE_TAG.test(to.tag)) return undefined;
+  return {
+    at: r.at as number, ok: r.ok,
+    ...(typeof r.code === "string" && CODE.test(r.code) ? { code: r.code } : {}),
+    from: { sha: from.sha as string, version: typeof from.version === "string" ? cleanName(from.version).slice(0, 40) : "", ...(from.branch === "main" ? { branch: "main" } : {}) },
+    to: { sha: to.sha as string, tag: to.tag },
+    ...(typeof r.rolledBack === "boolean" ? { rolledBack: r.rolledBack } : {}),
+    ...(r.restart === "auto" || r.restart === "manual" ? { restart: r.restart } : {}),
   };
 }

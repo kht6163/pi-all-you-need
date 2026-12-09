@@ -43,7 +43,7 @@ export type UpdateStatus = {
   current: { version: string; commit?: string };
   /** The checkout on disk (absent when this server updates no checkout: a stub server without PIAYN_UPDATE_ROOT). */
   disk?: { version: string; commit?: string };
-  /** The checkout's version is not the running one: a restart takes it. */
+  /** The checkout's version is not the one it had when this server started (an update, a hand-run pull): a restart takes it. */
   restartNeeded: boolean;
   /** Under a supervisor (a restart can be made from the page); `service`: a systemd / launchd service's. */
   supervised: boolean;

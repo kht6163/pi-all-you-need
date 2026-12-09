@@ -1,27 +1,64 @@
 /**
- * Update check (Stage 10.9o, D548; src/update.ts): Settings > General > About's update block. Registered by
- * registerUpdateRoutes with src/server.ts route (global route table), behind the Host, peer, Origin, 415 and auth checks.
- *   GET  /api/update        the status (src/shared/update.ts UpdateStatus)
+ * Update check and apply (Stage 10.9o, D548, D549; src/update.ts, src/update-apply.ts): Settings > General > About's
+ * update block. Registered by registerUpdateRoutes with src/server.ts route (global route table), behind the Host,
+ * peer, Origin, 415 and auth checks.
+ *   GET  /api/update        the status (src/shared/update.ts UpdateStatus); while a newer release is out, `apply`: whether
+ *                           [Update] can move this checkout or why not (no network, at most every 10 s)
  *   POST /api/update        {auto: boolean} -> {ok, status}: the daily check's switch, kept in data/update.json; another
  *                           body: 400 update_bad_body
- *   POST /api/update/check  -> {ok, status}; 409 update_off (this server checks nothing: PIAYN_UPDATE_SOURCE), 429
- *                           update_too_soon (a check less than a minute ago) / update_rate_limited {resetAt}, 502 the
- *                           fetch's code (the last good list stays)
+ *   POST /api/update/check  -> {ok, status}; 409 update_off (this server checks nothing: PIAYN_UPDATE_SOURCE) or
+ *                           update_busy (an update runs), 429 update_too_soon (a check less than a minute ago) /
+ *                           update_rate_limited {resetAt}, 502 the fetch's code (the last good list stays)
+ *   POST /api/update/apply  {tag} (the newest release the page showed) -> {ok, from, to, installed, restart: "auto" |
+ *                           "manual", supervisorChanged?}; held open while it runs (its step in the status and the SSE
+ *                           event). 409 update_off (no source, or a stub server without PIAYN_UPDATE_ROOT), update_none,
+ *                           update_stale (another release is newest now), update_busy / restart_busy, a refusal of the
+ *                           checkout (update_not_git, update_branch, update_dirty, ... with params.commands),
+ *                           update_check_failed {stage, detail, rolledBack}; 502 update_fetch, update_tag_mismatch,
+ *                           GitHub's codes; 500 update_move. Under a supervisor the server restarts after the answer
+ *                           (exit 75), else the page says to restart by hand.
  * /api/me's `update` (src/features/about.ts) and the SSE `update` event (src/server.ts) come from the same book.
  */
+import { join } from "node:path";
+import { acquireLock, LockHeld } from "../lock.ts";
 import { maskDeep } from "../mask.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
 import { createUpdateBook, UpdateError, updateRoot, type UpdateBook } from "../update.ts";
+import { ApplyError, createUpdater, type Updater } from "../update-apply.ts";
+import type { UpdateApply } from "../shared/update.ts";
+import type { RestartGate } from "./about.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
-export { createUpdateBook, updateRoot };
+export { createUpdateBook, createUpdater, updateRoot };
 
-export type UpdateRouteDeps = { route: RouteFn; json: Json; log: Log; update: UpdateBook };
+export type UpdateRouteDeps = {
+  route: RouteFn; json: Json; log: Log; update: UpdateBook;
+  /** (D549) The checkout's updater (undefined: this server moves no checkout — no source, or a stub without PIAYN_UPDATE_ROOT). */
+  updater?: Updater;
+  /** Shared with POST /api/restart (src/features/about.ts). */
+  gate: RestartGate;
+  /** $PIAYN_HOME/data: data/update.lock (another server of this home). */
+  dataDir: string;
+  supervised: boolean; service: boolean;
+  /** Shuts the server down with exit 75 (as POST /api/restart). */
+  restart: () => void;
+  now?: () => number;
+};
 
-export function registerUpdateRoutes({ route, json, log, update }: UpdateRouteDeps): void {
+export function registerUpdateRoutes({ route, json, log, update, updater, gate, dataDir, supervised, service, restart, now = Date.now }: UpdateRouteDeps): void {
   const failed = (e: unknown) => {
+    if (e instanceof ApplyError) return json(e.status, refusalBody(e, "all"));
     if (e instanceof UpdateError) return json(e.status, refusalBody(e, "none"));
     throw e;
+  };
+  // GET's `apply`: the checks before a fetch, kept 10 s (each is a few local gits)
+  let cached: { tag: string; at: number; v: UpdateApply } | undefined;
+  const applyOf = async (tag: string): Promise<UpdateApply> => {
+    if (!updater) return { ok: false, code: "update_off", params: {} };
+    if (cached && cached.tag === tag && now() - cached.at < 10_000 && now() >= cached.at) return cached.v;
+    const v = await updater.check(tag);
+    cached = { tag, at: now(), v };
+    return v;
   };
   route("/api/update", {}, async ({ req, smallJson, peer }) => {
     if (req.method === "POST") {
@@ -32,10 +69,56 @@ export function registerUpdateRoutes({ route, json, log, update }: UpdateRouteDe
       return json(200, maskDeep({ ok: true, status: update.setAuto(body.auto) }));
     }
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
-    return json(200, maskDeep(update.status()));
+    const s = update.status();
+    if (s.available && s.latest && !s.applying) s.apply = await applyOf(s.latest.tag);
+    return json(200, maskDeep(s));
   });
   route("/api/update/check", {}, async ({ req }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     try { return json(200, maskDeep({ ok: true, status: await update.check() })); } catch (e) { return failed(e); }
+  });
+  route("/api/update/apply", {}, async ({ req, srv, smallJson, peer }) => {
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(256);
+    if (error) return error;
+    if (!isJsonObject(body) || typeof body.tag !== "string" || body.tag.length > 40) return json(400, { error: "send {tag: \"v<version>\"}", code: "update_bad_body" });
+    if (!updater) return json(409, { error: "this server does not update its checkout (PIAYN_UPDATE_SOURCE, PIAYN_UPDATE_ROOT)", code: "update_off" });
+    const busy = gate.busy();
+    if (busy) return json(409, busy === "update" ? { error: "an update is under way", code: "update_busy" } : { error: "a restart is being prepared", code: "restart_busy" });
+    await update.idle(); // a check under way: judged by its result
+    const s = update.status();
+    if (!s.available || !s.latest) return json(409, { error: "no newer release to update to", code: "update_none" });
+    if (body.tag !== s.latest.tag) return json(409, maskDeep({ error: "another release is the newest now; look again", code: "update_stale", params: { latest: s.latest.tag } }));
+    if (!gate.take("update")) return json(409, { error: "an update is under way", code: "update_busy" });
+    let lock: { release: () => void } | undefined;
+    try { lock = acquireLock(join(dataDir, "update.lock")); } catch (e: any) {
+      gate.release();
+      if (e instanceof LockHeld) return json(409, { error: "another piayn process of this home is updating", code: "update_busy" });
+      throw e;
+    }
+    let restarting = false;
+    try {
+      srv?.timeout(req, 0); // a fetch and an install can take minutes
+      cached = undefined;
+      log(`update: ${body.tag} requested from the web UI${peer ? ` (peer ${peer})` : ""}`);
+      const done = await updater.apply(body.tag, {
+        step: (st) => update.setApplying(st),
+        record: (r) => update.setLast({ at: now(), ...r, restart: supervised ? "auto" : "manual" }),
+      });
+      update.setApplying(undefined);
+      update.refreshDisk();
+      const restartHow = supervised ? "auto" : "manual";
+      log(`update: ${body.tag} applied${done.installed ? " (dependencies installed)" : ""}; ${supervised ? `restarting${service ? " (the whole service)" : ""}` : "restart the server by hand to run it"}`);
+      if (supervised) { restarting = true; setTimeout(() => restart(), 100); } // after the answer has gone out
+      return json(200, maskDeep({ ok: true, from: done.from, to: done.to, installed: done.installed, restart: restartHow, ...(supervised && !service && done.supervisorChanged ? { supervisorChanged: true } : {}) }));
+    } catch (e) {
+      return failed(e);
+    } finally {
+      cached = undefined;
+      update.setApplying(undefined);
+      update.refreshDisk();
+      lock.release();
+      if (!restarting) gate.release();
+    }
   });
 }

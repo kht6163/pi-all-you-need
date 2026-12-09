@@ -1,6 +1,8 @@
 // (Stage 10.9o, D548) A GitHub stand-in for the update check: an in-process Bun.serve on 127.0.0.1 answering
 //   GET /repos/<owner>/<name>/releases           -> `releases` (what the test set: an array, or anything else)
 //   GET /repos/<owner>/<name>/git/ref/tags/<tag> -> {ref, object: {sha, type}} from `tagRefs` (404 when not set)
+//   /git/<owner>/<name>.git/...                  -> (Stage 10.9o, D549, with `git`) that anonymous git-http-backend's
+//                                                   <owner>/<name>.git (tests/helpers/git-remote.ts gitHttpRemote(root, null))
 // A test server reaches it when PIAYN_UPDATE_SOURCE is set to its `source` (http://127.0.0.1:<port>/<owner>/<name>, taken on
 // a stub server only — src/update.ts updateSource). `answer` may take a request first (a status, a redirect, a delay, a size bomb, rate
 // limit headers). Every request is kept (`requests`: method, path with its query, user-agent, whether it carried an
@@ -36,7 +38,7 @@ export function ghRelease(tag: string, body = `notes of ${tag}`, extra: Record<s
   };
 }
 
-export function fakeGithub(o: { repo?: string; releases?: unknown } = {}): FakeGithub {
+export function fakeGithub(o: { repo?: string; releases?: unknown; git?: { base: string } } = {}): FakeGithub {
   const repo = o.repo ?? "piayn-test/piayn";
   const requests: FakeRequest[] = [];
   const self = { releases: o.releases ?? [], tagRefs: new Map(), requests } as unknown as FakeGithub;
@@ -48,6 +50,14 @@ export function fakeGithub(o: { repo?: string; releases?: unknown } = {}): FakeG
       requests.push({ method: req.method, path: url.pathname + url.search, ua: req.headers.get("user-agent") ?? "", auth: req.headers.has("authorization"), cookie: req.headers.has("cookie") });
       const taken = await self.answer?.(req, url);
       if (taken) return taken;
+      if (o.git && url.pathname.startsWith(`/git/${repo}.git/`)) {
+        // the smart-HTTP requests passed on as they came (the body may be gzip: its header goes along)
+        const headers = new Headers();
+        for (const k of ["content-type", "content-encoding", "git-protocol", "accept"]) { const v = req.headers.get(k); if (v) headers.set(k, v); }
+        const body = req.method === "GET" || req.method === "HEAD" ? undefined : new Uint8Array(await req.arrayBuffer());
+        const r = await fetch(`${o.git.base}${url.pathname.slice("/git/".length)}${url.search}`, { method: req.method, headers, body, redirect: "manual" });
+        return new Response(await r.arrayBuffer(), { status: r.status, headers: { "content-type": r.headers.get("content-type") ?? "application/octet-stream", "cache-control": "no-cache" } });
+      }
       if (req.method !== "GET") return new Response("no", { status: 405 });
       if (url.pathname === `/repos/${repo}/releases`) return Response.json(self.releases);
       const m = new RegExp(`^/repos/${repo.replace(/[.]/g, "\\.")}/git/ref/tags/(.+)$`).exec(url.pathname);
