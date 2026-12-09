@@ -118,11 +118,14 @@ jobs:
             piayn-tsc-${{ runner.os }}-${{ hashFiles('bun.lock', 'web/tsconfig.json') }}-
       # (Stage 8.1b) the web build the test servers share (scripts/test-run.ts builds it too, then finds it here); before
       # the settling, with the install and Chrome's first start: what reads a cold disk runs while the VM is still busy.
+      # (Stage 10.8b) In a job with the browser e2e the fragment server's build too (scripts/test-run.ts webBuilds).
       - name: the web build
+        env:
+          PIAYN_TEST_PART: ${{ matrix.part }}
         run: |
-          bun -e 'import { webBundle } from "./src/web-build.ts"; import { TEST_WEB_CACHE } from "./scripts/test-run.ts";
-            const w = await webBundle({ root: process.cwd(), cacheRoot: TEST_WEB_CACHE }); await w.compressed;
-            console.log(`web build: ${w.from}${w.ok ? "" : ` (failed: ${w.error})`}, ${w.ms} ms`); if (!w.ok) process.exit(1);'
+          bun -e 'import { webBundle } from "./src/web-build.ts"; import { TEST_WEB_CACHE, webBuilds } from "./scripts/test-run.ts";
+            for (const b of webBuilds(process.env, TEST_WEB_CACHE)) { const w = await webBundle({ root: process.cwd(), ...b }); await w.compressed;
+              console.log(`web build${b.extra ? " with the e2e feature" : ""}: ${w.from}${w.ok ? "" : ` (failed: ${w.error})`}, ${w.ms} ms`); if (!w.ok) process.exit(1); }'
       # (Stage 10.6w) The VM's first Chrome start reads its program from a cold disk: 7.8 and 12.2 s on the Linux runner
       # (Stage 10.6a's smoke timings), the next ones 0.2-0.3 s. In the suite the first ones are the browser e2e files' own,
       # two or three at once beside servers and other files, and their launchBrowser has 15 s: "chrome did not start" in

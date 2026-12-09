@@ -10,6 +10,10 @@
 // (Stage 8.1b, D414) Before the steps, the web build once (src/web-build.ts webBundle, its compressed forms too) into
 // TEST_WEB_CACHE, named to every test server by PIAYN_WEB_CACHE (tests/helpers/server.ts serverEnv): no test server
 // builds or compresses the bundle itself.
+// (Stage 10.8b) With the browser e2e in the run, the e2e fragment server's build too, beside it (webBuilds: the test
+// feature tests/fixtures/web-feature built in, its cache <TEST_WEB_CACHE>-e2e — tests/helpers/e2e-suite.ts
+// E2E_FEATURE_ENV): each e2e file's fragment server found none (a cold cache: CI, a changed web/) and built it in its
+// start (one under the lock, the other two waiting) and compressed it beside the e2e's Chromes.
 // (Stage 10.6o) PIAYN_TEST_IGNORE, a glob, leaves those files out of the first step too (CI's macOS job left the browser
 // e2e out with it until Stage 10.6u; now nothing sets it there).
 // (Stage 10.6u) PIAYN_TEST_E2E_APART=1: the browser e2e files (tests/e2e*.test.ts, E2E_APART) run in a step of their own
@@ -46,6 +50,16 @@ export const REPORTS = join(ROOT, "node_modules", ".cache", "piayn-test");
 export const TEST_WEB_CACHE = join(ROOT, "node_modules", ".cache", "piayn-web");
 
 export type Step = { argv: string[]; env: Record<string, string | undefined> };
+
+/** (Stage 10.8b) The e2e fragment server's feature folder (tests/helpers/e2e-suite.ts E2E_FEATURE: the same folder). */
+export const E2E_WEB_EXTRA = join(ROOT, "tests", "fixtures", "web-feature");
+/**
+ * (Stage 10.8b) The web builds to make before a run with `env` (and CI's web build step): the test servers' in `base`,
+ * and when the run has the browser e2e (PIAYN_TEST_PART not main) the fragment server's in `<base>-e2e` with the feature.
+ */
+export function webBuilds(env: Record<string, string | undefined>, base: string): { cacheRoot: string; extra?: string }[] {
+  return [{ cacheRoot: base }, ...((env.PIAYN_TEST_PART || "") === "main" ? [] : [{ cacheRoot: `${base}-e2e`, extra: E2E_WEB_EXTRA }])];
+}
 
 /** (Stage 10.6u) The browser e2e files: the glob the first step leaves out with PIAYN_TEST_E2E_APART, and their own step's path filter. */
 export const E2E_APART = { glob: "**/e2e*.test.ts", filter: "tests/e2e" } as const;
@@ -195,9 +209,14 @@ if (import.meta.main) {
   process.on("SIGTERM", () => stop("SIGTERM"));
   let code = 0;
   try {
-    const web = await webBundle({ root: ROOT, cacheRoot: process.env.PIAYN_WEB_CACHE || TEST_WEB_CACHE });
-    await web.compressed;
-    console.error(`web build: ${web.from}${web.ok ? "" : ` (failed: ${web.error})`}, ${web.ms} ms`);
+    const [web, ...more] = await Promise.all(webBuilds(process.env, process.env.PIAYN_WEB_CACHE || TEST_WEB_CACHE).map(async (b) => {
+      const w = await webBundle({ root: ROOT, ...b });
+      await w.compressed;
+      return w;
+    }));
+    console.error(`web build: ${web!.from}${web!.ok ? "" : ` (failed: ${web!.error})`}, ${web!.ms} ms`);
+    // (a failed e2e build fails nothing here: the fragment server tries it again and says so)
+    for (const w of more) console.error(`web build with the e2e feature: ${w.from}${w.ok ? "" : ` (failed: ${w.error})`}, ${w.ms} ms`);
     const ran = await runSteps(steps(process.execPath, process.env, tmp), ROOT, keepGoing, (c) => { child = c; });
     code = ran.code;
     const failed = ran.failed;

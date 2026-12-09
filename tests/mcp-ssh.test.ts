@@ -21,6 +21,7 @@ import { approveForTest, FAKE_MCP } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 import { fakeSsh, keepLoginPath, procRunning, sshEnv, type FakeSsh } from "./helpers/ssh.ts";
+import { mcpStopWaitMs, STOP_START_WAIT_MS } from "../src/mcp/manager.ts";
 import { backoffMs, HostStates, sshBackoffFirstMs } from "../src/ssh/state.ts";
 import { SSH_LIMITS } from "../src/ssh/types.ts";
 
@@ -68,7 +69,8 @@ beforeAll(async () => {
   copyFileSync(FAKE_MCP, srvCopy);
   mark = join(tmp, "marker.json");
   // (Stage 7.9d, D412) a dropped master's host is tried again after 200 ms, not 2 s (a stub server's PIAYN_SSH_BACKOFF_MS)
-  srv = await startServer({ home, env: { ...sshEnv(f), PIAYN_SSH_BACKOFF_MS: "200" } });
+  // (Stage 10.8b) a stop of a start held back for a channel answers after 300 ms, not 5 s (a stub server's PIAYN_MCP_STOP_WAIT_MS)
+  srv = await startServer({ home, env: { ...sshEnv(f), PIAYN_SSH_BACKOFF_MS: "200", PIAYN_MCP_STOP_WAIT_MS: "300" } });
   c = client(srv.base);
   for (const id of ["ssh", "mcp"]) expect((await c.post("/api/extensions", { id, on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -92,6 +94,16 @@ describe("(Stage 7.9d, D412) the SSH backoff's first step", () => {
     const states = new HostStates(() => t, 200);
     const steps = [1, 2, 3].map(() => { t += 1; const s = states.set("h", "failed", "unreachable"); return s.retryAt! - s.since; });
     expect([steps, backoffMs(1), backoffMs(10, 200)]).toEqual([[200, 400, 800], 2000, 60_000]);
+  });
+});
+
+describe("(Stage 10.8b) a stop's wait for a start in flight", () => {
+  test("5 s; PIAYN_MCP_STOP_WAIT_MS only in a stub server (PIAYN_STUB=1) and only a positive whole number", () => {
+    expect(STOP_START_WAIT_MS).toBe(5000);
+    expect([
+      mcpStopWaitMs({}), mcpStopWaitMs({ PIAYN_MCP_STOP_WAIT_MS: "300" }), mcpStopWaitMs({ PIAYN_STUB: "0", PIAYN_MCP_STOP_WAIT_MS: "300" }),
+      ...["0", "-5", "1.5", "x", ""].map((v) => mcpStopWaitMs({ PIAYN_STUB: "1", PIAYN_MCP_STOP_WAIT_MS: v })), mcpStopWaitMs({ PIAYN_STUB: "1", PIAYN_MCP_STOP_WAIT_MS: "300" }),
+    ]).toEqual([5000, 5000, 5000, 5000, 5000, 5000, 5000, 5000, 300]);
   });
 });
 
@@ -199,6 +211,7 @@ describe("a stdio MCP server of an SSH host", () => {
     for (const x of ids.slice(0, 2)) expect((await test1(x)).j.ok).toBe(true);
     const fourth = test1(ids[2]!); // (waits for a channel)
     await poll("the fourth starting", async () => (await serverOf(ids[2]!)).instances.some((i: any) => i.state === "starting"), { ms: 10_000 });
+    // (its start still waits for a channel: the stop answers after its wait for that start, PIAYN_MCP_STOP_WAIT_MS here)
     expect((await c.post(`/api/mcp/${ids[2]}/stop`, {})).status).toBe(200);
     expect((await c.post(`/api/mcp/${ids[1]}/stop`, {})).status).toBe(200); // a channel frees: the fourth's spawn goes on, then ends
     const r = await fourth;

@@ -335,6 +335,18 @@ const errorOf = (err: McpRefused, at = Date.now()): NonNullable<McpInstanceView[
   ({ code: err.code, text: maskClip(String(err.message), 300), at, ...errorParams(err) });
 /** How long a failed start waits for the exit of a process that is already ending (see the start's catch). */
 const EXIT_SETTLE_MS = 2000;
+/** How long a stop waits for a start in flight to settle before it answers (a factory that hangs is not waited for long). */
+export const STOP_START_WAIT_MS = 5000;
+/**
+ * (Stage 10.8b) The stop's wait for a start in flight: STOP_START_WAIT_MS (5 s), but a stub server's (PIAYN_STUB=1)
+ * PIAYN_MCP_STOP_WAIT_MS (a positive whole number of ms) when set, so a test that stops a start held back on purpose
+ * (an SSH host's fourth server waiting for a channel) does not wait 5 s. Read nowhere else: a server that is not a stub
+ * keeps 5 s whatever the variable says (D409's rule, sshBackoffFirstMs's shape).
+ */
+export function mcpStopWaitMs(env: Record<string, string | undefined> = process.env): number {
+  const v = Number(env.PIAYN_MCP_STOP_WAIT_MS);
+  return env.PIAYN_STUB === "1" && Number.isInteger(v) && v > 0 ? v : STOP_START_WAIT_MS;
+}
 /** The stderr ring (§3.2): 400 lines / 128 KiB; the log tail (§2.9): 40 lines / 8 KiB. */
 const RING_LINES = 400, RING_BYTES = 128 * 1024, TAIL_LINES = 40, TAIL_BYTES = 8 * 1024;
 
@@ -394,6 +406,7 @@ export function initRefused(e: unknown): boolean {
 export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   let a: Attached | undefined;
   const env = o.env ?? process.env;
+  const stopWaitMs = mcpStopWaitMs(env);
   const mp = mcpPaths(o.paths);
   const projectsFile = o.paths.projectsFile ?? join(o.paths.data, "projects.json");
   const maxRunning = o.maxRunning ?? 8, perInstance = o.inflight ?? 16, waitRunningMs = o.waitRunningMs ?? 30_000;
@@ -1327,7 +1340,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     try { await i.client?.close(); } catch {}
     try { await i.transport?.close(); } catch {}
     // a start in flight settles (closing what it made) before the stop answers; a factory that hangs is not waited for long
-    if (starting) await Promise.race([starting.catch(() => {}), Bun.sleep(5000)]);
+    if (starting) await Promise.race([starting.catch(() => {}), Bun.sleep(stopWaitMs)]);
     pruneAfter(id);
     changed();
   }

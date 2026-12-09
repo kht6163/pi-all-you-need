@@ -6,7 +6,9 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
-import { E2E_APART, e2eFiles, e2eOutcome, e2eShort, isReport, isTimings, leftAtEnd, listing, runSteps, shardsOf, stepName, steps, TEST_WEB_CACHE, timingsOf } from "../scripts/test-run.ts";
+import { E2E_APART, e2eFiles, e2eOutcome, e2eShort, isReport, isTimings, leftAtEnd, listing, runSteps, shardsOf, stepName, steps, TEST_WEB_CACHE, timingsOf, E2E_WEB_EXTRA, webBuilds } from "../scripts/test-run.ts";
+import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
+import { TEST_WEB_CACHE as HELPER_WEB_CACHE } from "./helpers/server.ts";
 import { matrixJobs, mean, merge, osOfJob, partsIn, reportFiles } from "../scripts/ci-timings.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { setupLog } from "./helpers/setup-log.ts";
@@ -194,6 +196,17 @@ describe("scripts/test-run.ts (bun run test)", () => {
     ]);
     expect(bare(steps("bun", { PIAYN_TEST_PART: "main" }, "/t", "/r"))).toEqual([["--parallel=8", ...IGN, "--reporter-outfile=/r/last.xml"], [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"]]);
     expect(() => steps("bun", { PIAYN_TEST_PART: "rest" }, "/t", "/r")).toThrow("PIAYN_TEST_PART");
+  });
+
+  test("(Stage 10.8b) webBuilds: the e2e fragment server's build beside the test servers' when the run has the browser e2e — E2E_FEATURE_ENV's folder and cache; CI's web build step makes them by its matrix part", () => {
+    const e2e = { cacheRoot: "/w-e2e", extra: join(ROOT, "tests", "fixtures", "web-feature") };
+    expect([webBuilds({}, "/w"), webBuilds({ PIAYN_TEST_PART: "e2e" }, "/w"), webBuilds({ PIAYN_TEST_PART: "main" }, "/w"), webBuilds({ PIAYN_TEST_E2E_APART: "1" }, "/w")])
+      .toEqual([[{ cacheRoot: "/w" }, e2e], [{ cacheRoot: "/w" }, e2e], [{ cacheRoot: "/w" }], [{ cacheRoot: "/w" }, e2e]]);
+    expect(E2E_WEB_EXTRA).toBe(E2E_FEATURE);
+    expect(webBuilds({}, HELPER_WEB_CACHE.PIAYN_WEB_CACHE)[1]).toEqual({ cacheRoot: E2E_FEATURE_ENV.PIAYN_WEB_CACHE, extra: E2E_FEATURE_ENV.PIAYN_WEB_EXTRA });
+    const ci = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8")) as any;
+    const build = ci.jobs.suite.steps.find((s: any) => s.name === "the web build");
+    expect([build.env, build.run.includes("webBuilds(process.env, TEST_WEB_CACHE)")]).toEqual([{ PIAYN_TEST_PART: "${{ matrix.part }}" }, true]);
   });
 
   // What bun's --shard picks beside --parallel, --path-ignore-patterns and --timings (design-test-speed-2.md §5: not
