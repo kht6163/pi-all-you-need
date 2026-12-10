@@ -1432,6 +1432,18 @@
     "ext.context-files.desc": "将会话文件夹到项目根目录之间的 AGENTS.md / CLAUDE.md 文件加入系统提示词。",
     "ext.system-files.title": "SYSTEM.md / APPEND_SYSTEM.md",
     "ext.system-files.desc": "SYSTEM.md 替换系统提示词开头的 piayn 默认指令；APPEND_SYSTEM.md 加在末尾。项目 .piayn/ 中的文件优先于 piayn 主目录（$PIAYN_HOME）中的文件。没有这些文件时不会有任何变化。",
+    // (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md in use (web/features/system-files)
+    "sysfiles.title": "系统提示词文件",
+    "sysfiles.hint": "piayn 主目录（$PIAYN_HOME）中的 SYSTEM.md 和 APPEND_SYSTEM.md。项目的 .piayn/ 中有同名文件时，该项目改用那个文件（设置 > 项目）。",
+    "sysfiles.project": "正在使用项目文件",
+    "sysfiles.global": "正在使用全局文件",
+    "sysfiles.none": "无",
+    "sysfiles.off": "已关闭（设置 > 扩展）",
+    "sysfiles.cut": "只使用前 64 KB",
+    "sysfiles.copy": "复制 {name} 的路径",
+    "sysfiles.copied": "已复制 {name} 的路径。",
+    "sysfiles.copyFailed": "无法复制路径。",
+    "sysfiles.error": "无法加载文件状态。",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "这四项使用本机已登录的 gh。每项都是独立的开关，默认均为关闭。",

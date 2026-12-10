@@ -14,7 +14,12 @@ const W = await webEnv();
 const { act, render } = W;
 const { default: GeneralPane } = await import("../web/features/general/GeneralPane.tsx");
 const { stores } = await import("../web/core/store.ts");
-const { setApi } = await import("../web/core/api.ts");
+const { setApi: setApi0, setApiBase } = await import("../web/core/api.ts");
+// (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md card's request (web/features/system-files; its own test:
+// tests/web-system-files.test.tsx) never answers here: not in this file's request lists, no late redraw
+const quiet = <F extends (path: string, init?: RequestInit) => Promise<unknown>>(f: F) => (path: string, init?: RequestInit) => (path.startsWith("/api/system-files") ? new Promise<unknown>(() => {}) : f(path, init));
+setApiBase(quiet(async (path) => { throw new Error(`no fake api for ${path} (tests/helpers/web.ts)`); }));
+const setApi = (f: Parameters<typeof setApi0>[0]) => setApi0(f && quiet(f));
 const g = globalThis as any;
 
 /** app.js's side: the setters write the ui store (as its store-backed globals do), each call recorded. */
@@ -44,7 +49,7 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     render(<GeneralPane />);
     const col = document.querySelector(".pv-col")!;
     await W.waitFor(() => expect(document.getElementById("sg-about-card")).not.toBeNull()); // (Stage 10.2b: About a chunk of its own)
-    expect([...col.children].map((n) => `${n.tagName}${n.id ? `#${n.id}` : ""}`)).toEqual(["P", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION#sg-restart-card", "SECTION#sg-about-card"]);
+    expect([...col.children].map((n) => `${n.tagName}${n.id ? `#${n.id}` : ""}`)).toEqual(["P", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION#sg-system-card", "SECTION#sg-restart-card", "SECTION#sg-about-card"]);
     for (const [id, attr, want] of [["sg-theme", "theme-opt", ["light", "dark", "system"]], ["sg-font", "font-opt", ["s", "m", "l"]], ["sg-width", "width-opt", ["normal", "wide", "full"]], ["sg-density", "density-opt", ["comfortable", "compact"]], ["sg-think", "think-opt", ["show", "hide"]], ["sg-busy", "busy-opt", ["steer", "followUp"]]] as const) {
       const grp = document.getElementById(id)!;
       expect([id, grp.className, grp.getAttribute("role"), grp.getAttribute("aria-labelledby"), radios(id).map((b) => b.getAttribute(`data-${attr}`))]).toEqual([id, "seg st-seg", "radiogroup", `${id}-h`, [...want]]);

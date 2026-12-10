@@ -6,6 +6,7 @@
 // (arrows move between the rows without choosing; a choice saves at once; locked under --model), delete. (Stage 10.3d,
 // D484) A Worktree button opens the project's worktree group under the row (web/features/worktree-setup, a lazy chunk:
 // what a new session starts in and how a new worktree is made, saved at once); the row says when it is not this folder.
+// (Stage 11.1l) Under the model line: the SYSTEM.md / APPEND_SYSTEM.md the project's sessions use (read-only).
 import { Suspense, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
@@ -16,6 +17,7 @@ import { Icon, MsgLine } from "../../ui/controls.tsx";
 import { ModelRow, modelKeys, radioKeys } from "../../ui/model-rows.tsx";
 import { openPicker } from "../picker/store.ts"; // (Stage 8.9h: a feature imports another, D438)
 import { WorktreePanel } from "../worktree-setup/lazy.ts";
+import { SystemFilesLines } from "../system-files/lazy.ts";
 import { deleteProject, loadSettingsProjects, patchProject, recolorProject, renameProject, setProjectModel, setSpMsg, sp, spFocus, type SpRow } from "./store.ts";
 import { filterModelRows, groupModelRows, modelKey, modelRefLabel, projectModelText, thinkingLabel } from "../../lib/core-models.ts";
 import { normalizeTitle, PROJECT_COLORS, projectColor, projectLabel, projectPlace, projectReasonText } from "../../lib/core-sessions.ts";
@@ -151,6 +153,8 @@ function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; qu
           </span>
           <span className={st ? "sp-model warn" : "sp-model"}>{t("project.model.current", { model: projectModelText(p, page.modelRows) })}</span>
           {env === "worktree" || env === "ask" ? <span className="sp-model sp-wtenv">{t("settings.projects.wt.meta", { env: t(env === "ask" ? "settings.projects.wt.envAsk" : "settings.projects.wt.envWorktree") })}</span> : null}
+          {/* (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md its sessions use (web/features/system-files, a lazy part) */}
+          <Suspense fallback={null}><SystemFilesLines tab="projects" project={p.id} /></Suspense>
         </div>
         <div className="sp-actions">
           <button type="button" className="btn btn-sm btn-ghost sp-color" data-act="color" aria-expanded={s.color === p.id} title={t("settings.projects.colorOf", { color: colorName })} aria-label={t("settings.projects.colorOf", { color: colorName })} onClick={() => act("color")}>

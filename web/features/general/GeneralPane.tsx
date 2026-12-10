@@ -17,6 +17,7 @@ import { PartSelect } from "../../ui/select.tsx";
 import { openKeys } from "../launcher/store.ts";
 import { restartedServer } from "../../lib/core-composer.ts";
 import { errText, stepIndex } from "../../lib/core-models.ts";
+import { SystemFilesLines } from "../system-files/lazy.ts";
 
 type T = ReturnType<typeof useT>;
 
@@ -194,6 +195,12 @@ export default function GeneralPane() {
           <p className="field-hint">{t("general.busyModeHint")}</p></div>
           <Radios id="sg-busy" labelledBy="sg-busy-h" attr="busy-opt" value={busyMode} pick={(v) => page.setBusyMode(v)}
             choices={[{ v: "steer", label: t("queue.now"), title: t("queue.steerTitle") }, { v: "followUp", label: t("queue.after"), title: t("queue.followUpTitle") }]} /></div>
+      </section>
+      {/* (Stage 11.1l) the global SYSTEM.md / APPEND_SYSTEM.md in use ($PIAYN_HOME's; a project's own: Settings > Projects) */}
+      <section id="sg-system-card" className="card st-card" aria-labelledby="sg-system-h">
+        <div className="gp-row"><div className="gp-text"><h3 id="sg-system-h" className="card-title">{t("sysfiles.title")}</h3>
+          <p className="field-hint">{t("sysfiles.hint")}</p>
+          <Suspense fallback={null}><SystemFilesLines tab="general" /></Suspense></div></div>
       </section>
       <RestartCard t={t} />
       {/* GET /api/version: piayn's version, the git commit of this checkout, Bun's version */}

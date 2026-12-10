@@ -44,7 +44,7 @@ import { stallSettings } from "./stall.ts"; // when a linked session at work cou
 import { Auth, tokenModeRefusal } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { announceStopping, RESTART_CODE } from "./supervise.ts";
-import { createSystemFiles } from "./system-files.ts"; // the owner's SYSTEM.md / APPEND_SYSTEM.md (Stage 11.1k, D564)
+import { createSystemFiles, SYSTEM_FILES_EXTENSION } from "./system-files.ts"; // the owner's SYSTEM.md / APPEND_SYSTEM.md (Stage 11.1k, D564)
 import { ensureDeps, prepareRestart } from "./deps.ts";
 import { versionInfo } from "./version.ts";
 import { errLine, maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
@@ -129,6 +129,7 @@ import { logOldPhases, registerStranded } from "./features/stranded.ts";
 import { registerSubagentModelRoutes } from "./features/subagent-models.ts";
 import { registerSubagentBoardRoutes } from "./features/subagents-board.ts";
 import { registerSubagentRoutes } from "./features/subagents.ts";
+import { registerSystemFileRoutes } from "./features/system-files.ts";
 import { registerTeamRoutes } from "./features/teams.ts";
 import { createUpdateBook, createUpdater, packageInstaller, registerUpdateRoutes, updateRoot } from "./features/update.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
@@ -1270,6 +1271,7 @@ export async function serve(opts: ServeOptions) {
   registerStranded({ agent, log }); // followed messages left queued in a session gone idle, taken back (Stage 6.1m, D343)
   registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
   registerSkillRoutes({ route, json, log, modes: skillModes, projects, skillsOf: async (p) => (p.host ? (sshRemote ? sshRemote.prompt(p).commands(p.path, p.path) : commands.findGlobal(p.id)) : commands.find(p.path, p.path, undefined, p.id)), own: () => commands.findGlobal(undefined, false), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // the skills' list and load modes, event: skills (Stage 11.1b, D558, D559)
+  registerSystemFileRoutes({ route, json, log, projects, files: systemFiles, enabled: () => extensions.isEnabled(SYSTEM_FILES_EXTENSION), remote: (p) => sshRemote?.prompt(p).system(p.path) }); // the SYSTEM.md / APPEND_SYSTEM.md in use, read-only (Stage 11.1l, D564)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   workflowsChanged = registerWorkflowRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // workflows' state, a person's retry and cancel (Stage 5.2h, D276)

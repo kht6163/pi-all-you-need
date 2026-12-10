@@ -1434,6 +1434,18 @@
     "ext.context-files.desc": "Adds the AGENTS.md / CLAUDE.md files from the session's folder up to the project root to the system prompt.",
     "ext.system-files.title": "SYSTEM.md / APPEND_SYSTEM.md",
     "ext.system-files.desc": "SYSTEM.md replaces piayn's own instructions at the top of the system prompt; APPEND_SYSTEM.md is added at its end. The project's .piayn/ file wins over the one in piayn's home ($PIAYN_HOME). Nothing changes until such a file exists.",
+    // (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md in use (web/features/system-files)
+    "sysfiles.title": "System prompt files",
+    "sysfiles.hint": "SYSTEM.md and APPEND_SYSTEM.md in piayn's home ($PIAYN_HOME). A project with a file of the same name in its .piayn/ uses that one instead (Settings > Projects).",
+    "sysfiles.project": "Using the project's file",
+    "sysfiles.global": "Using the global file",
+    "sysfiles.none": "None",
+    "sysfiles.off": "Off (Settings > Extensions)",
+    "sysfiles.cut": "only the first 64 KB is used",
+    "sysfiles.copy": "Copy the path of {name}",
+    "sysfiles.copied": "Copied the path of {name}.",
+    "sysfiles.copyFailed": "Couldn't copy the path.",
+    "sysfiles.error": "Couldn't load the files' state.",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "These four use the gh signed in on this machine. Each is a switch of its own, and all start off.",

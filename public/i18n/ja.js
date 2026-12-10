@@ -1431,6 +1431,18 @@
     "ext.context-files.desc": "セッションのフォルダからプロジェクトのルートまでの AGENTS.md / CLAUDE.md をシステムプロンプトに加えます。",
     "ext.system-files.title": "SYSTEM.md / APPEND_SYSTEM.md",
     "ext.system-files.desc": "SYSTEM.md はシステムプロンプト冒頭の piayn の基本の指示を置き換え、APPEND_SYSTEM.md は末尾に加わります。プロジェクトの .piayn/ のファイルが piayn のホーム ($PIAYN_HOME) のものより優先します。ファイルがなければ何も変わりません。",
+    // (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md in use (web/features/system-files)
+    "sysfiles.title": "システムプロンプトのファイル",
+    "sysfiles.hint": "piayn のホーム ($PIAYN_HOME) の SYSTEM.md と APPEND_SYSTEM.md です。プロジェクトの .piayn/ に同じ名前のファイルがあれば、そのプロジェクトはそちらを使います (設定 > プロジェクト)。",
+    "sysfiles.project": "プロジェクトのファイルを使用中",
+    "sysfiles.global": "全体のファイルを使用中",
+    "sysfiles.none": "なし",
+    "sysfiles.off": "オフ (設定 > 拡張機能)",
+    "sysfiles.cut": "先頭 64 KB のみ使用",
+    "sysfiles.copy": "{name} のパスをコピー",
+    "sysfiles.copied": "{name} のパスをコピーしました。",
+    "sysfiles.copyFailed": "パスをコピーできませんでした。",
+    "sysfiles.error": "ファイルの状態を読み込めませんでした。",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "この 4 つはこのマシンでログイン済みの gh を使います。スイッチはそれぞれ別で、どれも初期設定はオフです。",

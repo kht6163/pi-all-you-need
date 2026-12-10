@@ -3,6 +3,8 @@
 // Settings > General's pane draws the about card in its #sg-about-card; it shows GET /api/version's rows there with the vanilla card's ids, classes and ARIA, and a language switch redraws it
 // through useT.
 import { expect } from "bun:test";
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { freshSession, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const CARD = `(() => {
@@ -43,6 +45,47 @@ export default [
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    // (Stage 11.1l; D564's files) Settings > General: the global SYSTEM.md / APPEND_SYSTEM.md; Settings > Projects: each
+    // project's (its .piayn/ file winning), the path's copy button the size of the row's other icon buttons
+    name: "about card: the SYSTEM.md / APPEND_SYSTEM.md in use, global and per project, with Copy path (Stage 11.1l)",
+    run: async (ctx) => {
+      const { page } = ctx;
+      const home = realpathSync(join(ctx.tmp, "frag-home")), proj = join(home, "workspace");
+      const sys = join(home, "SYSTEM.md"), app = join(proj, ".piayn", "APPEND_SYSTEM.md");
+      writeFileSync(sys, "global system words");
+      mkdirSync(join(proj, ".piayn"), { recursive: true });
+      writeFileSync(app, "project append words");
+      const lines = (sel: string) => `[...document.querySelectorAll(${JSON.stringify(sel)} + " .sysf-line .sysf-text")].map((n) => n.textContent)`;
+      try {
+        await freshSession(ctx);
+        await page.eval(`location.hash = "#settings/general"`);
+        await page.until(`${lines("#sg-system-card")}.length === 2`, "Settings > General's two lines");
+        expect(await page.eval(`[document.getElementById("sg-system-h").textContent, ${lines("#sg-system-card")}]`)).toEqual([
+          await tr(page, "sysfiles.title"),
+          [`SYSTEM.md: ${await tr(page, "sysfiles.global")} · ${sys}`, `APPEND_SYSTEM.md: ${await tr(page, "sysfiles.none")}`],
+        ]);
+        await page.eval(`document.getElementById("st-tab-projects").click()`);
+        const row = `[...document.querySelectorAll(".sp-row")].find((r) => r.querySelector(".sp-path")?.textContent === ${JSON.stringify(proj)})`;
+        await page.until(`(${row})?.querySelectorAll(".sysf-line").length === 2`, "the project's two lines");
+        expect(await page.eval(`[...(${row}).querySelectorAll(".sysf-line .sysf-text")].map((n) => n.textContent)`)).toEqual([
+          `SYSTEM.md: ${await tr(page, "sysfiles.global")} · ${sys}`, `APPEND_SYSTEM.md: ${await tr(page, "sysfiles.project")} · ${app}`,
+        ]);
+        // the copy button: the row's icon-btn size; a click copies the path (the page's copyText, replaced here)
+        expect(await page.eval(`(() => { const r = ${row}, a = r.querySelector('[data-sysf-copy="append"]').getBoundingClientRect(), b = r.querySelector(".sp-actions .icon-btn").getBoundingClientRect(); return [a.width === b.width, a.height === b.height]; })()`)).toEqual([true, true]);
+        await page.eval(`(() => { window.__realCopy = window.copyText; window.copyText = async (s) => { window.__copied = s; return true; }; (${row}).querySelector('[data-sysf-copy="append"]').click(); })()`);
+        try {
+          await page.until(`window.__copied === ${JSON.stringify(app)} && !(${row}).querySelector(".sysf-msg").hidden`, "the path copied");
+        } finally { await page.eval(`(() => { window.copyText = window.__realCopy; delete window.__copied; delete window.__realCopy; })()`); }
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden`, "settings closed");
+        expect(page.errors).toEqual([]);
+      } finally {
+        rmSync(sys, { force: true });
+        rmSync(app, { force: true });
+      }
     },
   },
 ] satisfies E2EStep[];

@@ -57,6 +57,9 @@ let answers: Record<string, unknown> = {};
 let calls: { path: string; method: string; body: any }[] = [];
 const coded = (code: string, params?: Record<string, unknown>) => Object.assign(new Error(code), { code, params });
 const fakeApi = async (path: string, init?: RequestInit) => {
+  // (Stage 11.1l) a row's SYSTEM.md / APPEND_SYSTEM.md lines (web/features/system-files; their own test:
+  // tests/web-system-files.test.tsx): never answered here, not in this file's request list
+  if (path.startsWith("/api/system-files")) return new Promise<unknown>(() => {});
   calls.push({ path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : undefined });
   let a = answers[path];
   if (typeof a === "function") a = await (a as (i?: RequestInit) => unknown)(init);
