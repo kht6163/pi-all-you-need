@@ -52,7 +52,7 @@ import { basename, dirname, isAbsolute, join } from "node:path";
 import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, forcedCut, maskClip } from "../mask.ts";
-import { spawnStart, trackPid } from "../reap.ts";
+import { trackPid } from "../reap.ts";
 import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, npmSpecOf, packagePinned, PEP440_EXACT, pypiSpecOf, refuse, sha256hex, McpRefused } from "./config.ts";
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
 import { killGroup, newNonce, removeRun, sweepByNonce, writeRun } from "./procs.ts";
@@ -318,7 +318,7 @@ const OUT_MORE = " [...]";
 /**
  * Runs one host program as 3.7c runs a server (§3.2): the run record before the spawn, detached (its own group), the
  * pidfile at once (trackPid: the lifeline ends it when the server dies, Stage 10.5f, D518); on the time limit or the signal SIGTERM then SIGKILL to
- * the group (its leader checked by start time); after it ends the group and the nonce's processes are killed and the
+ * the group (from the spawn's handle); after it ends the group and the nonce's processes are killed and the
  * files removed. stdin is closed. A missing program is mcp_runtime_missing {runtime}.
  */
 export async function runHost(o: RunOptions): Promise<RunResult> {
@@ -336,9 +336,6 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   const pid = proc.pid;
   let untrack = () => {};
   try { untrack = trackPid(o.mp.pgids, "mcp", pid); } catch {}
-  // (Stage 10.5j) the start from the clock, not a synchronous ps right after the spawn (src/mcp/stdio.ts start)
-  const start = spawnStart();
-  try { writeRun(o.mp, o.nonce, { id: o.id, createdAt: Date.now(), pid, start }); } catch {}
   let stdout = "", kept = 0, timedOut = false, aborted = false;
   const lines = async (stream: ReadableStream<Uint8Array>, keep: boolean) => {
     const dec = new TextDecoder();
@@ -360,8 +357,8 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   };
   const readers = Promise.all([lines(proc.stdout as ReadableStream<Uint8Array>, true), lines(proc.stderr as ReadableStream<Uint8Array>, false)]);
   const stop = () => {
-    if (!start || !killGroup(pid, start, "SIGTERM", proc)) { try { proc.kill("SIGTERM"); } catch {} }
-    const t = setTimeout(() => { if (!start || !killGroup(pid, start, "SIGKILL", proc)) { try { proc.kill("SIGKILL"); } catch {} } }, 2000);
+    if (!killGroup(pid, "SIGTERM", proc)) { try { proc.kill("SIGTERM"); } catch {} }
+    const t = setTimeout(() => { if (!killGroup(pid, "SIGKILL", proc)) { try { proc.kill("SIGKILL"); } catch {} } }, 2000);
     (t as any).unref?.();
   };
   const timer = setTimeout(() => { timedOut = true; stop(); }, o.timeoutMs);
@@ -373,7 +370,7 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener("abort", onAbort);
-    if (start) killGroup(pid, start, "SIGKILL", proc); // what the leader left in its group (no ps: Stage 10.5e)
+    killGroup(pid, "SIGKILL", proc); // what the leader left in its group (no ps: Stage 10.5e)
     await sweepByNonce([o.nonce]); // and what left the group (setsid)
     await Promise.race([readers, Bun.sleep(2000)]);
     untrack();

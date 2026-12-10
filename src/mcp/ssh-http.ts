@@ -33,7 +33,7 @@ import { classifyVia, isSelfTarget, isSelfTargetVia, pinVia, type SelfTargets } 
 import { McpRefused, refuse } from "./config.ts";
 import type { McpNet } from "./types.ts";
 import { checkMcpUrl, selfTargets, type McpVia } from "./fetch.ts";
-import { createHttpTransport, type HttpTransportOptions } from "./http.ts";
+import { createHttpTransport, httpTarget, type HttpTransportOptions } from "./http.ts";
 import { registerTransport, type TransportContext } from "./manager.ts";
 
 export type { SshHttpDeps, SshHttpFeature, SshWay } from "./ssh-http-deps.ts";
@@ -192,10 +192,7 @@ const sharesNetwork = (addresses: readonly string[]) => {
 export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDeps, o: { self?: () => SelfTargets | Promise<SelfTargets>; env?: Record<string, string | undefined>; probeMs?: number } & Pick<HttpTransportOptions, "baseFetch" | "limits"> = {}): Promise<Transport & { route: SshRoute }> {
   const s = ctx.server, h = s.http;
   if (s.transport !== "http" || !h || !s.remote) throw refuse("mcp_transport_missing", "not an http server of an SSH host");
-  const url = ctx.secrets.url;
-  let sameOrigin = false;
-  try { sameOrigin = !!url && new URL(url).origin === h.origin && ctx.secrets.origin === h.origin; } catch {}
-  if (!url || !sameOrigin) throw refuse("mcp_needs_value", "the server's URL is not set", { names: ["url"] });
+  const target = httpTarget(ctx), url = target.url;
   const env = o.env ?? process.env;
   // (the tests' limit, before the host is asked anything; createMcpFetch holds it for every request too)
   const only = env.PIAYN_MCP_NET;
@@ -219,13 +216,8 @@ export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDe
   if (shared && isSelfTarget(ip, port, st)) throw selfRefusal();
   if (!reached.reached) throw refuse("mcp_unreachable", "the MCP server could not be reached from the SSH host");
   const route = new SshRoute(ip, port, d, { log: ctx.log, shared, ...(o.probeMs !== undefined ? { probeMs: o.probeMs } : {}) });
-  const headers: Record<string, string> = {};
-  for (const { name } of h.headers) { const v = ctx.secrets.headers?.[name]; if (typeof v === "string") headers[name] = v; }
   const t = await createHttpTransport({
-    url, name: s.name, origin: h.origin, net: h.net,
-    bearer: h.auth === "bearer" ? ctx.secrets.bearer : undefined, headers,
-    callMaxMs: s.limits.callMaxMin * 60_000,
-    log: ctx.log, home: { root: ctx.paths.root, data: ctx.paths.data }, via: route,
+    ...target, via: route,
     ...(o.self ? { self: o.self } : {}), ...(o.env ? { env: o.env } : {}), ...(o.baseFetch ? { baseFetch: o.baseFetch } : {}), ...(o.limits ? { limits: o.limits } : {}),
   });
   const close = t.close.bind(t);

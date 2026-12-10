@@ -307,9 +307,9 @@ describe("pure parts", () => {
     // hardened system program's)
     const sleeper = (nonce: string) => { const p = Bun.spawn([process.execPath, "--no-env-file", "-e", "setTimeout(() => {}, 600_000)"], { env: { PIAYN_MCP_RUN: nonce }, detached: true, stdio: ["ignore", "ignore", "ignore"] }); strays.push(p.pid); return p; };
     const a = sleeper(newNonce());
-    expect(killGroup(a.pid, "x", "SIGKILL", a)).toBe(true);
+    expect(killGroup(a.pid, "SIGKILL", a)).toBe(true);
     await a.exited;
-    expect(killGroup(a.pid, "x", "SIGKILL", a)).toBe(false); // reaped, its group empty: the PID may come round again
+    expect(killGroup(a.pid, "SIGKILL", a)).toBe(false); // reaped, its group empty: the PID may come round again
     const n1 = newNonce(), n2 = newNonce();
     const b = sleeper(n1), c = sleeper(n2);
     await waitFor(() => psEnv(b.pid).includes(n1) && psEnv(c.pid).includes(n2)); // (exec'd: the marker is in its environment)
@@ -320,7 +320,7 @@ describe("pure parts", () => {
     ensureMcpDirs(mp);
     // (Stage 3.7r) npm's user and global config: two empty 600 files (npm 11 refuses one file loaded as both)
     expect([mp.npmrc !== mp.npmrcGlobal, statSync(mp.npmrc).mode & 0o777, statSync(mp.npmrcGlobal).mode & 0o777, readFileSync(mp.npmrcGlobal, "utf8")]).toEqual([true, 0o600, 0o600, ""]);
-    writeRun(mp, n2, { id: "mreaptest01", createdAt: 1, pid: c.pid });
+    writeRun(mp, n2, { id: "mreaptest01", createdAt: 1 });
     writeFileSync(join(mp.runs, `${"f".repeat(32)}.json`), "{}"); // a forged record: kills nothing that does not carry it
     expect(await reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)
     await c.exited;
@@ -355,7 +355,7 @@ describe("the host stdio transport through the manager", () => {
     expect(readFileSync(join(r.mp.pgids, `mcp-${mk.pid}`), "utf8")).toBe(`${mk.pid} ${mk.pid}\n`); // (Stage 10.5f: trackPid's)
     const runs = readdirSync(r.mp.runs);
     expect(runs.length).toBe(1);
-    expect(JSON.parse(readFileSync(join(r.mp.runs, runs[0]!), "utf8"))).toMatchObject({ id: s.id, pid: mk.pid });
+    expect(JSON.parse(readFileSync(join(r.mp.runs, runs[0]!), "utf8"))).toMatchObject({ id: s.id });
     await r.m.stop(s.id);
     expect([alive(mk.pid), existsSync(join(r.mp.pgids, `mcp-${mk.pid}`)), readdirSync(r.mp.runs)]).toEqual([false, false, []]);
   }, starts(1));
@@ -440,7 +440,7 @@ describe("the host stdio transport through the manager", () => {
     await t.close();
   }, starts(2));
 
-  test("(Stage 10.5j, 10.5f) a start asks ps nothing (a synchronous ps stalled the event loop 20-50 ms): the pidfile is trackPid's, the run record holds the clock's start, the boot reap names the process by the pidfile (its older forms too)", async () => {
+  test("(Stage 10.5j, 10.5f) a start asks ps nothing (a synchronous ps stalled the event loop 20-50 ms): the pidfile is trackPid's, the run record is the one written before the spawn (Stage 11.4f: no pid or start, nothing read them), the boot reap names the process by the pidfile (its older forms too)", async () => {
     const mpRoot = join(tmp, "nops");
     const mp = mcpPaths({ root: mpRoot, run: join(mpRoot, "run"), logs: join(mpRoot, "logs") });
     const host = { env: {}, mp, messageMax: 1 << 20, projectPaths: () => [], recheck() {}, stderr() {}, exited() {}, grace: () => ({ stdinMs: 100, termMs: 100 }), once() {} } as any;
@@ -454,9 +454,7 @@ describe("the host stdio transport through the manager", () => {
     expect(asked).toBe(0);
     const file = join(mp.pgids, `mcp-${pid}`);
     expect(readFileSync(file, "utf8")).toBe(`${pid} ${pid}\n`); // (Stage 10.5f: src/reap.ts trackPid's)
-    const run = JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8"));
-    const start: string = run.start;
-    expect([run.pid, /^\d+$/.test(start)]).toEqual([pid, true]);
+    expect(Object.keys(JSON.parse(readFileSync(join(mp.runs, `${nonce}.json`), "utf8")))).toEqual(["id", "createdAt"]);
     // the boot reap names the process by the file's mtime, whatever its start says (an older version's /proc ticks)
     writeFileSync(file, `${pid} ${pid} 123456789\n`);
     expect(reapProcessGroups(mp.pgids).killed).toContain(pid);

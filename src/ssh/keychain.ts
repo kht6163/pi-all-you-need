@@ -55,7 +55,7 @@
 import { randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
 import { RollingWindow } from "../rate.ts";
-import { readCapped } from "./run.ts";
+import { readCapped } from "../stream-read.ts";
 import { SshError } from "./errors.ts";
 import { keychainHost, type SshHosts } from "./hosts.ts";
 import type { SshTransport } from "./transport.ts";

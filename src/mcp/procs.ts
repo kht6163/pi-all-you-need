@@ -25,9 +25,9 @@ import type { McpPaths } from "./host.ts";
 export const newNonce = () => randomBytes(16).toString("hex");
 export const NONCE = /^[0-9a-f]{32}$/;
 
-export type RunRecord = { id: string; createdAt: number; pid?: number; start?: string; container?: string };
+export type RunRecord = { id: string; createdAt: number; container?: string };
 const runFile = (mp: McpPaths, nonce: string) => join(mp.runs, `${nonce}.json`);
-/** Writes (or rewrites) a run record, 600. The first write comes before the spawn. */
+/** Writes a run record, 600, before the spawn. */
 export function writeRun(mp: McpPaths, nonce: string, rec: RunRecord): void {
   writeFileAtomic(runFile(mp, nonce), `${JSON.stringify(rec)}\n`);
 }
@@ -42,9 +42,9 @@ export type Spawned = { exitCode: number | null; signalCode: unknown };
  * still ours; reaped, the group's members only while no process holds the leader's PID (src/reap.ts groupOrphaned: a
  * group id is not reused while it has a member) — a PID taken again is never signalled. A leader gone and its group
  * empty or its PID reused: nothing is sent; the nonce sweep catches the rest. (Stage 10.5d c2) The handle is required:
- * the synchronous ps path without it had no caller left; `start` (the run record's) is not consulted.
+ * the synchronous ps path without it had no caller left.
  */
-export function killGroup(pgid: number, _start: string, signal: NodeJS.Signals, proc: Spawned): boolean {
+export function killGroup(pgid: number, signal: NodeJS.Signals, proc: Spawned): boolean {
   if (!(pgid > 1)) return false;
   const reaped = proc.exitCode !== null || proc.signalCode !== null;
   if (reaped && !groupOrphaned(pgid)) return false;

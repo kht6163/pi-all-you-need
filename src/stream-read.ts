@@ -3,14 +3,41 @@
  * over the cap — a request's body (src/server.ts readBody, src/webhooks.ts readBytes with its deadline), a response's
  * (src/provider.ts and src/endpoints.ts readCapped, with the declared Content-Length first; the MCP registry's answer in
  * src/mcp/install.ts) — are readAllCapped / readResponseCapped. The readers with other meanings stay where they are:
- * the tail-keeping, cut-short pipe reads (src/github.ts drain, src/ssh/run.ts readCapped), the per-chunk consumer
+ * the tail-keeping pipe read (src/github.ts drain), the per-chunk consumer
  * (src/git-host.ts consumeAll), the head an error answer shows (src/mcp/fetch.ts readCapped), a project run's output
- * (src/project-runner.ts collect). PIPE_GRACE_MS: how long a process's pipes may stay open after it exited (gh, ssh).
- * No imports.
+ * (src/project-runner.ts collect). readCapped: a process's pipe, its head kept and cut short (ssh, the host's own
+ * programs: src/ssh/run.ts, src/host-launch.ts). PIPE_GRACE_MS: how long a process's pipes may stay open after it
+ * exited (gh, ssh). No imports.
  */
 
 /** How long the pipes may stay open after a host process (gh, ssh, git) exited or was killed. */
 export const PIPE_GRACE_MS = 1000;
+
+/**
+ * Reads a stream to its end, keeping at most `max` bytes (the rest is drained, `more` set). `cut` settles: the reading
+ * stops there (a child left outside the group holding the pipe does not keep the caller waiting).
+ */
+export async function readCapped(s: ReadableStream<Uint8Array> | null | undefined, max: number, cut?: Promise<unknown>): Promise<{ bytes: Uint8Array; more: boolean }> {
+  if (!s) return { bytes: new Uint8Array(), more: false };
+  const parts: Uint8Array[] = [];
+  let n = 0, more = false;
+  const reader = s.getReader();
+  const stop = cut?.then(() => "cut" as const);
+  try {
+    for (;;) {
+      const got = await (stop ? Promise.race([reader.read(), stop]) : reader.read());
+      if (got === "cut") { await reader.cancel().catch(() => {}); break; }
+      if (got.done) break;
+      const c = got.value;
+      if (n >= max) { more = true; continue; }
+      const take = c.subarray(0, max - n);
+      parts.push(take);
+      n += take.byteLength;
+      if (take.byteLength < c.byteLength) more = true;
+    }
+  } catch {} finally { try { reader.releaseLock(); } catch {} }
+  return { bytes: Buffer.concat(parts), more };
+}
 
 /**
  * Every byte of `stream` (none: an empty buffer), or "over" once more than `max` came (a body that declares no length

@@ -68,13 +68,9 @@ export function procStat(pid: number, o?: PsOpts): { pgid: number; start: string
 let selfGroup: number | undefined;
 export const ownPgid = (): number | undefined => (selfGroup ??= procStat(process.pid)?.pgid);
 /**
- * The start of a process this one spawned a moment ago, in procStat's form — from the clock, not ps (a synchronous ps
- * right after every spawn stalled the loop: an SSH call or master start took 3 of them). It is the second the spawn
- * returned; sameStart takes the process' lstart within the pidfile window around it, as a pidfile's mtime
- * (src/platform/proc.ts samePidfile).
+ * Whether procStat's `seen` start is the process recorded with `recorded`: the same, or a second count within the
+ * pidfile window around it, as a pidfile's mtime (src/platform/proc.ts samePidfile).
  */
-export const spawnStart = (now = Date.now()): string => String(Math.floor(now / 1000));
-/** Whether procStat's `seen` start is the process recorded with `recorded` (procStat's, or spawnStart's: the window). */
 export function sameStart(recorded: string, seen: string): boolean {
   if (recorded === seen) return true;
   if (!/^\d{1,12}$/.test(recorded) || !/^\d{1,12}$/.test(seen)) return false;

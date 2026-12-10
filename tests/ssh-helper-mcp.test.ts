@@ -316,27 +316,26 @@ describe("spawn", () => {
 
 /**
  * A server that starts, besides a child in its group: a setsid child carrying its PIAYN_MCP_RUN, orphaned at once (its
- * parent ends: only the nonce finds it); and one with an empty environment, orphaned after 0.6 s (only the tracker that
- * saw it below the server finds it). `tail`: what the server does then. (Stage 10.8j) `hold`: a file — orphaned once it
- * exists instead of after 0.6 s (a tracker whose looks are slow saw it by then: the test waits for its record first).
+ * parent ends: only the nonce finds it); and one with an empty environment, orphaned once the file `hold` exists (only
+ * the tracker that saw it below the server finds it: the test waits for its record first, letGo). `tail`: what the
+ * server does then. (Stage 11.4f: no fixed 0.6 s any more, 10.8j's hold everywhere)
  */
-const leaver = (n: string, tail: string, hold?: string) => [
+const leaver = (n: string, tail: string, hold: string) => [
   `/bin/sleep 8${n}0.${TAG} &`,
   `/bin/sh -c '${NEW_SESSION} /bin/sleep 8${n}1.${TAG} </dev/null >/dev/null 2>&1 &'`,
-  `/bin/sh -c '/usr/bin/env -i ${NEW_SESSION} /bin/sleep 8${n}2.${TAG} </dev/null >/dev/null 2>&1 & ${hold ? `while [ ! -e ${hold} ]; do /bin/sleep 0.05; done` : "/bin/sleep 0.6"}' </dev/null >/dev/null 2>&1 &`,
+  `/bin/sh -c '/usr/bin/env -i ${NEW_SESSION} /bin/sleep 8${n}2.${TAG} </dev/null >/dev/null 2>&1 & ${waitFile(hold)}' </dev/null >/dev/null 2>&1 &`,
   tail,
 ].join("\n");
+const waitFile = (f: string) => `while [ ! -e ${f} ]; do /bin/sleep 0.05; done`;
+const holdFile = (n: string, k = "") => join(tmp, `hold-${n}${k}`);
 /** (Stage 10.6f) a new session, then exec of the rest (the same process: macOS has no setsid(1); perl is on both) */
 const NEW_SESSION = '/usr/bin/perl -MPOSIX -e "POSIX::setsid();exec@ARGV"';
 const left = (n: string) => pidsOf(`/bin/sleep 8${n}[0-2]\\.${TAG}`);
 const parentOf = (pid: number) => parentPid(pid);
 /** its command line as ps prints it (arguments joined by blanks), "" when it is gone */
 const cmdlineOf = (pid: number) => argsOf(pid) ?? "";
-/**
- * the three are there and the empty-environment one is an orphan now (its parent, the shell that slept 0.6 s — or held
- * by `parent`, leaver's hold — ended)
- */
-const spread = async (n: string, parent = "0.6") => {
+/** the three are there and the empty-environment one is an orphan now (its parent, the shell held by `parent`, leaver's hold, ended) */
+const spread = async (n: string, parent: string) => {
   await poll("its three children", () => left(n).length === 3, { ms: 5000 });
   await poll("the orphan", () => { const [pid] = pidsOf(`/bin/sleep 8${n}2\\.${TAG}`); return pid !== undefined && !cmdlineOf(parentOf(pid)).includes(parent); }, { ms: 5000 });
 };
@@ -350,6 +349,13 @@ const tracked = async (n: string, home: string, p: McpProc) => {
     try { return (JSON.parse(readFileSync(pidfile(home, p), "utf8")).desc as [number, string][]).some(([pid]) => pid === orphan); } catch { return false; }
   }, { ms: 5000, every: 20 });
 };
+/** (Stage 11.4f) leaver's three children, the orphan in the tracker's record, then let go (its hold) and an orphan */
+const letGo = async (n: string, home: string, p: McpProc) => {
+  await poll("its three children", () => left(n).length === 3, { ms: 5000 });
+  await tracked(n, home, p);
+  writeFileSync(holdFile(n), "");
+  await spread(n, holdFile(n));
+};
 
 describe("the end: the watchdog, `k`, its own exit, and what it started", () => {
   test("the channel gone or the heartbeat lost kills it; heartbeats keep it", async () => {
@@ -358,10 +364,10 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     p.kill();
     expect(await p.ended).toEqual({ closed: true });
     await poll("the watchdog", () => pidsOf(`/bin/sleep 81\\.${TAG}`).length === 0, { ms: 5000 });
-    const lost = await start(["/bin/sh", "-c", `exec /bin/sleep 82.${TAG}`], { hooks: { __idleMs: 300 } });
+    const lost = await start(["/bin/sh", "-c", `exec /bin/sleep 82.${TAG}`], { hooks: { __idleMs: 150 } });
     expect(await lost.ended).toEqual({ exit: { code: null, signal: "SIGKILL" } });
     expect(pidsOf(`/bin/sleep 82\\.${TAG}`)).toEqual([]);
-    const kept = await start(["/bin/sleep", "0.8"], { hooks: { __idleMs: 300 }, heartbeatMs: 100 });
+    const kept = await start(["/bin/sleep", "0.5"], { hooks: { __idleMs: 300 }, heartbeatMs: 100 });
     expect(await kept.ended).toEqual({ exit: { code: 0, signal: null } });
   }, helpers(3));
 
@@ -379,18 +385,20 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     const twice = await start(["/bin/sh", "-c", `trap "" TERM; /bin/sleep 85.${TAG} & wait`], { termMs: 30_000 });
     await poll("the server", () => pidsOf(`/bin/sleep 85\\.${TAG}`).length === 1, { ms: 5000 });
     twice.terminate();
-    await Bun.sleep(200);
+    await Bun.sleep(100);
     twice.terminate();
     expect(await Promise.race([twice.ended, Bun.sleep(10_000).then(() => "still running")])).toEqual({ exit: { code: null, signal: "SIGKILL" } });
   }, helpers(3) + 10_000);
 
   test("what left its group goes with it: on its own exit, and when the channel is gone", async () => {
-    const own = await start(["/bin/sh", "-c", leaver("6", "/bin/sleep 1.5; exit 0")], { hooks: { __trackMs: 100 } });
+    // (its own exit once the orphan was let go: the file holdFile("6", "-end"))
+    const own = await start(["/bin/sh", "-c", leaver("6", `${waitFile(holdFile("6", "-end"))}; exit 0`, holdFile("6"))], { hooks: { __trackMs: 100 } });
+    await letGo("6", main.home, own);
+    writeFileSync(holdFile("6", "-end"), "");
     expect(await own.ended).toEqual({ exit: { code: 0, signal: null } });
     await poll("everything it started", () => left("6").length === 0, { ms: 5000 });
-    const cut = await start(["/bin/sh", "-c", leaver("7", "exec /bin/sleep 600")], { hooks: { __trackMs: 100 } });
-    await spread("7");
-    await tracked("7", main.home, cut);
+    const cut = await start(["/bin/sh", "-c", leaver("7", "exec /bin/sleep 600", holdFile("7"))], { hooks: { __trackMs: 100 } });
+    await letGo("7", main.home, cut);
     cut.kill();
     await poll("everything it started", () => left("7").length === 0, { ms: 5000 });
   }, helpers(2) + 5_000);
@@ -399,8 +407,8 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     const reaper = host("reaper");
     const rh = hostOf(reaper.c.open);
     await ensureHelper(rh);
-    const p = await start(["/bin/sh", "-c", leaver("8", "exec /bin/sleep 600")], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
-    await spread("8");
+    const p = await start(["/bin/sh", "-c", leaver("8", "exec /bin/sleep 600", holdFile("8"))], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
+    await letGo("8", reaper.home, p);
     const file = pidfile(reaper.home, p);
     await poll("the tracker's record", () => (JSON.parse(readFileSync(file, "utf8")).desc?.length ?? 0) >= 2, { ms: 5000 });
     const rec = JSON.parse(readFileSync(file, "utf8"));
@@ -426,9 +434,8 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     other.kill(9);
     // a SIGTERM or SIGHUP to the helper itself ends the server first: nothing is left for the reaper
     for (const [n, sig] of [["1", "SIGTERM"], ["2", "SIGHUP"]] as const) {
-      const q = await start(["/bin/sh", "-c", leaver(n, "exec /bin/sleep 600")], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
-      await spread(n);
-      await tracked(n, reaper.home, q);
+      const q = await start(["/bin/sh", "-c", leaver(n, "exec /bin/sleep 600", holdFile(n))], { hooks: { __trackMs: 100 }, env: { PATH, HOME: reaper.home }, on: rh });
+      await letGo(n, reaper.home, q);
       const qrec = JSON.parse(readFileSync(pidfile(reaper.home, q), "utf8"));
       process.kill(parentOf(qrec.pid), sig);
       expect([sig, await q.ended]).toEqual([sig, { exit: { code: null, signal: "SIGKILL" } }]);
@@ -449,9 +456,8 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     const capped = await start(["/bin/sh", "-c", `exec /bin/sleep 80.${TAG}`], { rt: NODE, hooks: { __stdinHeld: 256 * 1024 } });
     for (let i = 0; i < 4; i++) void capped.write(new Uint8Array(512 * 1024)).catch(() => {});
     expect(await capped.ended).toEqual({ exit: { code: null, signal: "SIGKILL" } });
-    const cut = await start(["/bin/sh", "-c", leaver("5", "exec /bin/sleep 600")], { rt: NODE, hooks: { __trackMs: 100 } });
-    await spread("5");
-    await tracked("5", main.home, cut);
+    const cut = await start(["/bin/sh", "-c", leaver("5", "exec /bin/sleep 600", holdFile("5"))], { rt: NODE, hooks: { __trackMs: 100 } });
+    await letGo("5", main.home, cut);
     cut.kill();
     await poll("everything it started", () => left("5").length === 0, { ms: 5000 });
   }, helpers(3) + 5_000);

@@ -148,15 +148,15 @@ describe("the floor's parts (3-7)", () => {
     try {
       const live = Bun.spawn(["/bin/sleep", `6031.${TAG}`], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
       procs.push(live.pid);
-      expect(killGroup(live.pid, "not-its-start", "SIGKILL", live)).toBe(true);
+      expect(killGroup(live.pid, "SIGKILL", live)).toBe(true);
       await live.exited;
       wanted.push(`sleep 6032.${TAG}`);
       const left = Bun.spawn(["/bin/sh", "-c", `sleep 6032.${TAG} > /dev/null 2>&1 & exit 0`], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
       await left.exited;
       expect(pidsOf(`sleep 6032.${TAG}`).length).toBe(1);
-      expect(killGroup(left.pid, "x", "SIGKILL", left)).toBe(true); // (the member it left in its group)
+      expect(killGroup(left.pid, "SIGKILL", left)).toBe(true); // (the member it left in its group)
       await poll("the member gone", () => pidsOf(`sleep 6032.${TAG}`).length === 0, { ms: 5000 });
-      await poll("the group empty", () => !killGroup(left.pid, "x", "SIGCONT", left), { ms: 5000 });
+      await poll("the group empty", () => !killGroup(left.pid, "SIGCONT", left), { ms: 5000 });
       expect(spy).toHaveBeenCalledTimes(0);
     } finally { spy.mockRestore(); }
   });
@@ -169,10 +169,10 @@ describe("the floor's parts (3-7)", () => {
     expect(/\bprocStat\(/.test(hl)).toBe(false);
     // procs.ts: no procStat at all (Stage 10.5d c2: leaderIs, killGroup's no-handle path, is gone)
     expect(/\bprocStat\b|\bleaderIs\b/.test(procs)).toBe(false);
-    // every killGroup of MCP's processes gives its handle (no ps): four arguments
+    // every killGroup of MCP's processes gives its handle (no ps): three arguments
     for (const f of ["src/mcp/stdio.ts", "src/mcp/install.ts"]) {
       const calls = [...src(f).matchAll(/\bkillGroup\(([^()]*)\)/g)].map((m) => m[1]!.split(",").length);
-      expect([f, calls.length > 0, calls.every((n) => n === 4)]).toEqual([f, true, true]);
+      expect([f, calls.length > 0, calls.every((n) => n === 3)]).toEqual([f, true, true]);
     }
   });
   test("7: the antigravity switch runs on macOS (no platforms)", async () => {

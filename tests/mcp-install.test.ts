@@ -176,7 +176,7 @@ describe("pure parts", () => {
     expect(lines.at(-1)).toEndWith("[REDACTED] tail");
   }, 30_000);
 
-  test("(Stage 10.5j, 10.5f) runHost asks ps nothing at the start (a synchronous ps stalled the event loop): the pidfile is trackPid's, and the run record holds the clock's start", async () => {
+  test("(Stage 10.5j, 10.5f) runHost asks ps nothing at the start (a synchronous ps stalled the event loop): the pidfile is trackPid's, the run record the one written before the spawn", async () => {
     const root = join(tmp, "nops"), mp = mcpPaths({ root, run: join(root, "run"), logs: join(root, "logs") }), nonce = newNonce();
     const ps = spyOn(platformProc, "psRun");
     const ac = new AbortController();
@@ -194,7 +194,8 @@ describe("pure parts", () => {
       expect(r.aborted).toBe(true);
     } finally { ps.mockRestore(); }
     const { asked, pgid, run } = seen!;
-    expect([asked, pgid.length, pgid[0] === pgid[1], /^\d+$/.test(run.start), run.pid]).toEqual([0, 2, true, true, Number(pgid[0])]);
+    // (Stage 11.4f) the run record as written before the spawn: no pid or start (nothing read them)
+    expect([asked, pgid.length, pgid[0] === pgid[1], Object.keys(run)]).toEqual([0, 2, true, ["id", "createdAt"]]);
     expect(readdirSync(mp.pgids)).toEqual([]);
   }, 30_000);
 

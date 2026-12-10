@@ -24,7 +24,6 @@ import { join } from "node:path";
 import { killGroup } from "../mcp/procs.ts";
 import { controlPathMax, pathFits } from "../platform/sun-path.ts";
 import type { Os } from "../platform/index.ts";
-import { spawnStart } from "../reap.ts";
 import { controlArgs } from "./argv.ts";
 import { madeEnv } from "./binary.ts";
 import { endGroup, runShort, spawnCheck, track, type SpawnedGroup, type SshRunContext } from "./run.ts";
@@ -32,7 +31,6 @@ import { SSH_LIMITS } from "./types.ts";
 
 export type MasterProc = {
   pid: number;
-  start: string;
   /** the spawn's handle (Stage 10.5g: its group is signalled from it, no ps) */
   proc: SpawnedGroup;
   /** settles when the process ended */
@@ -63,7 +61,6 @@ export function spawnMaster(ctx: SshRunContext, o: { hostId: string; argv: strin
   const p = Bun.spawn([ctx.ssh.real, ...o.argv], { cwd: run, env: { ...madeEnv(ctx.from), ...o.env }, detached: true, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   // (Stage 10.5g, D519) named for the lifeline at once (its mtime names the process: no ps)
   const release = track(ctx, p.pid);
-  const start = spawnStart();
   // (Stage 6.6e, D359) once it ended, what it started that is still in its group goes, and then its pgids file (a file
   // left after a clean end would name a pid that may be someone else's by the next start)
   void p.exited.then(() => { endGroup(p); release(); });
@@ -85,7 +82,7 @@ export function spawnMaster(ctx: SshRunContext, o: { hostId: string; argv: strin
     } catch {} finally { try { reader.releaseLock(); } catch {} }
   })();
   const m: MasterProc = {
-    pid: p.pid, start, proc: p,
+    pid: p.pid, proc: p,
     exited: p.exited.then(async (c) => { ended = true; await Promise.race([reading, Bun.sleep(500)]); return c; }),
     stderr: () => err,
     done: () => ended,
@@ -140,7 +137,7 @@ export async function stopMaster(ctx: SshRunContext, m: MasterProc, o: { hostId:
 }
 /** The master's group signalled from its handle (no ps), then the master itself in case the group could not be. */
 function signal(m: MasterProc, sig: NodeJS.Signals): void {
-  if (!killGroup(m.pid, m.start, sig, m.proc)) { try { process.kill(m.pid, sig); } catch {} }
+  if (!killGroup(m.pid, sig, m.proc)) { try { process.kill(m.pid, sig); } catch {} }
 }
 /** Kills a master at once (the server's teardown when -O would take too long; a ready-wait past its time). */
 export function killMaster(m: MasterProc): void {

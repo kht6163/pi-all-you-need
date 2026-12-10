@@ -23,9 +23,7 @@
 import { isAbsolute } from "node:path";
 import type { Subprocess } from "bun";
 import { groupOrphaned, trackPid } from "./reap.ts";
-
-/** How long a run's pipes may stay open after its leader exited and its group was killed (then the rest is dropped). */
-export const HOST_PIPE_GRACE_MS = 1000;
+import { PIPE_GRACE_MS, readCapped } from "./stream-read.ts";
 
 /** What a launch's group file is named after (data/run/pgids/<tag>-<pid>). */
 const TAG = /^[a-z]{1,20}$/;
@@ -89,33 +87,10 @@ export function hostSpawn(o: HostLaunch): HostProc {
 /** code: the exit status, null when the run was killed (its time limit, an abort). */
 export type HostRunResult = { code: number | null; stdout: string; stderr: string; truncated: boolean; timedOut: boolean };
 
-/** A stream's first `max` bytes (the rest drained, `more` set), until its end or `cut` settles; decoded once. */
-async function collect(stream: ReadableStream<Uint8Array>, max: number, cut: Promise<unknown>): Promise<{ text: string; more: boolean }> {
-  const parts: Uint8Array[] = [];
-  let kept = 0, more = false;
-  const reader = stream.getReader();
-  const stop = cut.then(() => "cut" as const);
-  try {
-    for (;;) {
-      const got = await Promise.race([reader.read(), stop]);
-      // (cut: something outside the group still held the pipe; what it may have written is dropped)
-      if (got === "cut") { more = true; await reader.cancel().catch(() => {}); break; }
-      if (got.done) break;
-      const chunk = got.value;
-      if (kept >= max) { if (chunk.length) more = true; continue; }
-      const take = Math.min(chunk.length, max - kept);
-      if (take < chunk.length) more = true;
-      parts.push(take === chunk.length ? chunk : chunk.subarray(0, take));
-      kept += take;
-    }
-  } finally { try { reader.releaseLock(); } catch {} }
-  return { text: new TextDecoder().decode(Buffer.concat(parts)), more };
-}
-
 /**
  * A whole run (Archify's finalize, Antigravity's lookups): at most `maxBytes` of stdout and of stderr
  * each (the rest read and dropped: truncated), killed with its group after `timeoutMs` or on `signal`; when the leader
- * exits, what it left in its group is killed too and its pipes are read for at most HOST_PIPE_GRACE_MS more.
+ * exits, what it left in its group is killed too and its pipes are read for at most PIPE_GRACE_MS more (still held then: truncated).
  * Rejects (nothing started) when the signal is already aborted or the program cannot start.
  */
 export async function hostRun(o: HostLaunch & { timeoutMs: number; maxBytes: number; signal?: AbortSignal }): Promise<HostRunResult> {
@@ -129,9 +104,12 @@ export async function hostRun(o: HostLaunch & { timeoutMs: number; maxBytes: num
   let grace: ReturnType<typeof setTimeout> | undefined;
   try {
     const exited = h.proc.exited.then((code) => { h.kill(); return code; });
-    const cut = exited.then(() => new Promise<void>((r) => { grace = setTimeout(r, HOST_PIPE_GRACE_MS); }));
-    const [out, err, code] = await Promise.all([collect(h.proc.stdout, o.maxBytes, cut), collect(h.proc.stderr, o.maxBytes, cut), exited]);
-    return { code: killed ? null : code, stdout: out.text, stderr: err.text, truncated: out.more || err.more, timedOut };
+    // (cut: something outside the group still held a pipe; what it may have written is dropped)
+    let held = false;
+    const cut = exited.then(() => new Promise<void>((r) => { grace = setTimeout(() => { held = true; r(); }, PIPE_GRACE_MS); }));
+    const [out, err, code] = await Promise.all([readCapped(h.proc.stdout, o.maxBytes, cut), readCapped(h.proc.stderr, o.maxBytes, cut), exited]);
+    const text = (b: Uint8Array) => new TextDecoder().decode(b);
+    return { code: killed ? null : code, stdout: text(out.bytes), stderr: text(err.bytes), truncated: out.more || err.more || held, timedOut };
   } finally {
     clearTimeout(timer);
     clearTimeout(grace);

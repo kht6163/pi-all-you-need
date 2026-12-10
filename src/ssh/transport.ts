@@ -62,7 +62,8 @@ import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
 import type { Os } from "../platform/index.ts";
 import { isThisMachine, ResolveFailed, resolveTarget, type Resolved } from "./resolve.ts";
-import { readCapped, runShort, type SshRunContext } from "./run.ts";
+import { runShort, type SshRunContext } from "./run.ts";
+import { readCapped } from "../stream-read.ts";
 import { HostStates, isFailedReason, sshBackoffFirstMs } from "./state.ts";
 import {
   SSH_ENV, SSH_LIMITS, SSH_PATHS, SSH_REASONS, type SshChannel, type SshChannelRequest, type SshChannels, type SshEvent, type SshHost,

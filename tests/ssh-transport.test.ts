@@ -589,7 +589,7 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
         const ctx = (await b.t.context())!;
         const argv = kind === "resolve" ? resolveArgs({ config: f.config, dest: "anyhost" }) : scanArgs({ config: f.config, dest: "slow", tmpKnownHosts: join(b.run, `scan-${name}-${TAG}`) });
         const mine = () => pidsIn(pids);
-        const call = runShort(ctx, kind, argv, { timeoutMs: timesOut ? 1_500 : 10_000 }); // (Stage 7.8e: 1.5 s, was 3 s)
+        const call = runShort(ctx, kind, argv, { timeoutMs: timesOut ? 1_000 : 10_000 }); // (Stage 11.4f: 1 s; 7.8e: 1.5 s, was 3 s)
         // (both were there: the shell and its sleep, while ssh still waited or until it ended)
         if (timesOut) await poll(`${name}: its processes up`, () => mine().length === 2 && mine().every(running), { ms: 1500 });
         const r = await call;
@@ -728,14 +728,12 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
       expect(await fetch(`http://mcp.test:${http.port}/`, { unix: fw.sock } as any).then(() => "ok", (e) => e.code)).toBe("ECONNRESET");
       await waitLog(no, "refused local port forward");
       await fw.close();
-      const open = await privateSshd(tmp);
-      try {
-        const b2 = rig({}, { env: sshEnv(open) });
-        const h2 = await b2.add(open.alias);
-        const closed = await b2.t.forward(h2, "127.0.0.1", 9);
-        expect(await fetch("http://mcp.test:9/", { unix: closed.sock } as any).then(() => "ok", (e) => e.code)).toBe("ECONNRESET");
-        await b2.t.disconnect(h2);
-      } finally { await open.stop(); }
+      // (an sshd that allows them, the file's own hop: a closed port on the host looks the same)
+      const b2 = rig({}, { env: sshEnv(hop) });
+      const h2 = await b2.add(hop.alias);
+      const closed = await b2.t.forward(h2, "127.0.0.1", 9);
+      expect(await fetch("http://mcp.test:9/", { unix: closed.sock } as any).then(() => "ok", (e) => e.code)).toBe("ECONNRESET");
+      await b2.t.disconnect(h2);
       await b.t.disconnect(hid);
     } finally { http.stop(true); await no.stop(); }
   }, 30_000);
@@ -811,7 +809,7 @@ describe.skipIf(!sshdAvailable)("with the private sshd (the system ssh)", () => 
       const m = master();
       m.catch(() => {}); // (awaited below)
       const g = rig({}, { env: sshEnv({ kind: "sshd", bin: hop.bin, config: matchConfig }) });
-      const call = runShort((await g.t.context())!, "resolve", resolveArgs({ config: matchConfig, dest: hop.alias }), { timeoutMs: 1_500 }); // (Stage 7.8e: 1.5 s, was 3 s)
+      const call = runShort((await g.t.context())!, "resolve", resolveArgs({ config: matchConfig, dest: hop.alias }), { timeoutMs: 1_000 }); // (Stage 11.4f: 1 s; 7.8e: 1.5 s, was 3 s)
       await poll("the Match exec up", () => pidsIn(pids).length === 2 && pidsIn(pids).every(running), { ms: 1500 });
       const r = await call;
       const shortOnes = pidsIn(pids);

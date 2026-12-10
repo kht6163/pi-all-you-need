@@ -69,8 +69,8 @@ beforeAll(async () => {
   copyFileSync(FAKE_MCP, srvCopy);
   mark = join(tmp, "marker.json");
   // (Stage 7.9d, D412) a dropped master's host is tried again after 200 ms, not 2 s (a stub server's PIAYN_SSH_BACKOFF_MS)
-  // (Stage 10.8b) a stop of a start held back for a channel answers after 300 ms, not 5 s (a stub server's PIAYN_MCP_STOP_WAIT_MS)
-  srv = await startServer({ home, env: { ...sshEnv(f), PIAYN_SSH_BACKOFF_MS: "200", PIAYN_MCP_STOP_WAIT_MS: "300" } });
+  // (Stage 10.8b) a stop of a start held back for a channel answers after 100 ms, not 5 s (a stub server's PIAYN_MCP_STOP_WAIT_MS)
+  srv = await startServer({ home, env: { ...sshEnv(f), PIAYN_SSH_BACKOFF_MS: "200", PIAYN_MCP_STOP_WAIT_MS: "100" } });
   c = client(srv.base);
   for (const id of ["ssh", "mcp"]) expect((await c.post("/api/extensions", { id, on: true })).status).toBe(200);
   const r = await c.post("/api/ssh/resolve", { dest: "devbox" });
@@ -140,7 +140,7 @@ describe("a stdio MCP server of an SSH host", () => {
     const host = await poll("the host failed", async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId && h.state === "failed"), { ms: 10_000 });
     expect(host.retryAt - host.since).toBe(200);
     await poll("the process on the host", () => !alive(before), { ms: 10_000 });
-    const again = await poll("a start again", async () => { const t = await test1(id); return t.status === 200 ? t : undefined; }, { ms: 30_000, every: 300 });
+    const again = await poll("a start again", async () => { const t = await test1(id); return t.status === 200 ? t : undefined; }, { ms: 30_000, every: 50 });
     expect(again.j.ok).toBe(true);
     expect(JSON.parse(readFileSync(mark, "utf8")).pid).not.toBe(before);
     expect((await serverOf(id)).instances.map((i: any) => i.state)).toEqual(["ready"]); // never broken or backing off

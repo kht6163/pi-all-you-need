@@ -326,22 +326,28 @@ class HttpTransport implements Transport {
   }
 }
 
-/** The "http" kind (src/mcp/transports.ts loads this module): a saved server's URL, bearer and headers from its secrets. */
-export async function httpTransportFactory(ctx: TransportContext): Promise<Transport> {
-  const h = ctx.server.http;
-  if (ctx.server.transport !== "http" || !h) throw refuse("mcp_transport_missing", "not an http server");
+/**
+ * A saved http server's target (the http and ssh-http kinds): its URL from its secrets, only of the saved origin, the
+ * bearer and the headers.
+ */
+export function httpTarget(ctx: TransportContext): HttpTransportOptions {
+  const s = ctx.server, h = s.http!;
   const url = ctx.secrets.url;
   let sameOrigin = false;
   try { sameOrigin = !!url && new URL(url).origin === h.origin && ctx.secrets.origin === h.origin; } catch {}
   if (!url || !sameOrigin) throw refuse("mcp_needs_value", "the server's URL is not set", { names: ["url"] });
   const headers: Record<string, string> = {};
   for (const { name } of h.headers) { const v = ctx.secrets.headers?.[name]; if (typeof v === "string") headers[name] = v; }
-  return createHttpTransport({
-    url, name: ctx.server.name, origin: h.origin, net: h.net,
-    bearer: h.auth === "bearer" ? ctx.secrets.bearer : undefined, headers,
-    callMaxMs: ctx.server.limits.callMaxMin * 60_000,
-    log: ctx.log, home: { root: ctx.paths.root, data: ctx.paths.data },
-  });
+  return {
+    url, name: s.name, origin: h.origin, net: h.net, bearer: h.auth === "bearer" ? ctx.secrets.bearer : undefined, headers,
+    callMaxMs: s.limits.callMaxMin * 60_000, log: ctx.log, home: { root: ctx.paths.root, data: ctx.paths.data },
+  };
+}
+
+/** The "http" kind (src/mcp/transports.ts loads this module): a saved server's URL, bearer and headers from its secrets. */
+export async function httpTransportFactory(ctx: TransportContext): Promise<Transport> {
+  if (ctx.server.transport !== "http" || !ctx.server.http) throw refuse("mcp_transport_missing", "not an http server");
+  return createHttpTransport(httpTarget(ctx));
 }
 
 registerTransport("http", httpTransportFactory);

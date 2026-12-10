@@ -6,7 +6,7 @@
  *
  * - start(): the run record (data/run/mcp/runs/<nonce>.json) before the spawn; the argv as it is, detached (its own
  *   session and group: pgid = pid), stdin/stdout/stderr piped; then at once the pidfile (src/reap.ts trackPid,
- *   data/run/pgids/mcp-<pid>, no ps) and the record's pid and start time. (Stage 10.5f, D518) No parent-death wrapper, the
+ *   data/run/pgids/mcp-<pid>, no ps). (Stage 10.5f, D518) No parent-death wrapper, the
  *   same on Linux and macOS: the server dying, the lifeline (src/lifeline.ts) ends the pidfile's group, what it saw below the
  *   leader (.seen) and the run's marker PIAYN_MCP_RUN; the lifeline dying too, the next start's reap does.
  * - stdout: newline-delimited JSON-RPC (LineSplitter: O(n), "\r" stripped, a line or an unfinished buffer over the cap
@@ -15,8 +15,8 @@
  * - stderr: always read; each line masked (maskAll) first, then cut to 2000 characters, to the manager's ring and the
  *   server's log (logs/mcp/<id>.log). Nothing keeps the raw text.
  * - send(): one serialized message of at most 4 MiB, written and flushed.
- * - close() (and the process ending on its own): stdin closed and a grace; SIGTERM to the group (its leader checked
- *   against the recorded start time) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); a docker
+ * - close() (and the process ending on its own): stdin closed and a grace; SIGTERM to the group (from the spawn's
+ *   handle: src/mcp/procs.ts killGroup) and a grace; SIGKILL to it; the nonce sweep (setsid'd descendants); a docker
  *   server's container removed (`docker rm -f`, Stage 3.7d); the pidfile released and the run record removed; onclose once.
  * - What runs (Stage 3.7d): the command kind its approved file; npm, pypi and docker what their install recorded
  *   (src/mcp/install.ts packageLaunch: no npx / uvx / unpinned image at start), their bin folder first on the PATH;
@@ -27,7 +27,7 @@
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { existsSync } from "node:fs";
 import { containsKnownSecret, errLine, maskAll, maskClip } from "../mask.ts";
-import { spawnStart, trackPid } from "../reap.ts";
+import { trackPid } from "../reap.ts";
 import { refuse } from "./config.ts";
 import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, substitute, type McpPaths } from "./host.ts";
 import { dockerRm, homeTagOf, packageLaunch } from "./install.ts";
@@ -93,6 +93,73 @@ export function stderrLine(raw: string, cut = false): string {
 }
 const LINE_MORE = " [...]";
 
+/** What reading a server's output tells its transport (this one's and src/mcp/ssh-stdio.ts'). */
+export type ServerOutput = {
+  message: (m: JSONRPCMessage) => void;
+  error: (e: Error) => void;
+  /** a line for the stderr ring and the log */
+  note: (line: string) => void;
+  kill: (reason: "mcp_message_too_large" | "mcp_protocol", text: string) => void;
+};
+/**
+ * A server's stdout (see the module comment): newline-delimited JSON-RPC; false when it was killed for a line over
+ * `max` (true: the stream ended).
+ */
+export async function readJsonRpc(stream: ReadableStream<Uint8Array>, max: number, t: ServerOutput): Promise<boolean> {
+  const split = new LineSplitter(max);
+  let junk = 0, notRpc = 0;
+  const line = (line: string) => {
+    if (!line.trim()) return;
+    let value: unknown;
+    try { value = JSON.parse(line); } catch {
+      if (++junk <= JUNK_SHOWN) t.note(`stdout(non-JSON): ${maskClip(line.slice(0, JUNK_MASKED), 200, line.length > JUNK_MASKED ? { cut: "end" } : {})}`);
+      return;
+    }
+    let msg: JSONRPCMessage;
+    try { msg = sdk.parseJSONRPCMessage(value) as JSONRPCMessage; } catch {
+      t.error(refuse("mcp_protocol", "the server wrote JSON that is not JSON-RPC"));
+      if (++notRpc >= PROTOCOL_KILL) t.kill("mcp_protocol", `${PROTOCOL_KILL} lines in a row that are not JSON-RPC: the server was stopped`);
+      return;
+    }
+    notRpc = 0;
+    try { t.message(msg); } catch (e: any) { t.error(e instanceof Error ? e : new Error(String(e))); }
+  };
+  try {
+    for await (const chunk of stream) {
+      let lines: string[];
+      try { lines = split.push(chunk); } catch (e) {
+        if (e instanceof LineTooLong) { t.kill("mcp_message_too_large", `a message over ${max} bytes: the server was stopped`); return false; }
+        throw e;
+      }
+      for (const l of lines) line(l);
+    }
+  } catch {}
+  return true;
+}
+/** A server's stderr: each line (stderrLine) to `note`; a line over STDERR_LINE_RAW once, cut, the rest of it dropped. */
+export async function readStderr(stream: ReadableStream<Uint8Array>, note: (line: string) => void): Promise<void> {
+  const dec = new TextDecoder();
+  let pending = "", skipping = false;
+  try {
+    for await (const chunk of stream) {
+      pending += dec.decode(chunk, { stream: true });
+      let nl: number;
+      while ((nl = pending.indexOf("\n")) >= 0) {
+        const raw = pending.slice(0, nl).replace(/\r$/, "");
+        pending = pending.slice(nl + 1);
+        if (skipping) { skipping = false; continue; }
+        note(stderrLine(raw));
+      }
+      if (pending.length > STDERR_LINE_RAW) {
+        if (!skipping) note(stderrLine(pending, true));
+        skipping = true;
+        pending = "";
+      }
+    }
+    if (pending && !skipping) note(stderrLine(pending));
+  } catch {}
+}
+
 /** `container` (Stage 3.7d, the docker kind): the container's name and the recorded docker, removed at close. */
 export type StdioSpawn = { id: string; argv: string[]; cwd: string; env: Record<string, string>; nonce: string; container?: { name: string; docker: string } };
 
@@ -103,14 +170,11 @@ export class HostStdioTransport implements Transport {
   onmessage?: (message: JSONRPCMessage, extra?: any) => void;
   private proc?: ReturnType<typeof Bun.spawn>;
   private pid = 0;
-  private start0 = "";
   /** trackPid's release of the pidfile (at the close). */
   private untrack = () => {};
   private closing?: Promise<void>;
   private exitedFlag = false;
   private why: StdioExit["reason"];
-  private junk = 0;
-  private notRpc = 0;
   private stdinOpen = true;
   /** Signs that the process is ending though its exit has not landed yet: stdout reached its end, or a write failed (EPIPE). */
   private outEnded = false;
@@ -124,8 +188,6 @@ export class HostStdioTransport implements Transport {
   private endingAtClose = false;
   constructor(private s: StdioSpawn, private h: HostContext, private messageMax = MCP_LIMITS.stdioMessageBytes) {}
 
-  /** Number of non-JSON stdout lines dropped. */
-  get junkLines(): number { return this.junk; }
   get processId(): number { return this.pid; }
 
   /**
@@ -161,12 +223,11 @@ export class HostStdioTransport implements Transport {
     // (Stage 10.5f, D518) the pidfile first, before anything else can wait: the lifeline and the boot reap name the
     // process by its mtime (detached: its own session, so its group is its PID); no ps
     try { this.untrack = trackPid(mp.pgids, "mcp", this.pid); } catch {}
-    // (Stage 10.5j) its start from the clock, not a synchronous ps (20-50 ms of a stalled event loop on every server's
-    // start): the run record's start; killGroup goes by the spawn's handle, not by it
-    this.start0 = spawnStart();
-    try { writeRun(mp, this.s.nonce, { id: this.s.id, createdAt: Date.now(), pid: this.pid, start: this.start0, ...(container ? { container } : {}) }); } catch {}
-    void this.readOut();
-    void this.readErr();
+    const note = (line: string) => this.h.stderr(line);
+    void readJsonRpc(this.proc.stdout as ReadableStream<Uint8Array>, this.messageMax, {
+      message: (m) => this.onmessage?.(m), error: (e) => this.onerror?.(e), note, kill: (r, t) => this.kill(r, t),
+    }).then((ended) => { if (ended) this.outEnded = true; });
+    void readStderr(this.proc.stderr as ReadableStream<Uint8Array>, note);
     void this.proc.exited.then((code) => {
       this.exitedFlag = true;
       if (this.closing && !this.endingAtClose) return;
@@ -180,62 +241,7 @@ export class HostStdioTransport implements Transport {
     if (!this.why) this.why = reason;
     this.h.stderr(`piayn: ${text}`);
     this.onerror?.(refuse(reason!, text));
-    if (!(this.pid && this.start0 && this.proc && killGroup(this.pid, this.start0, "SIGKILL", this.proc))) { try { this.proc?.kill("SIGKILL"); } catch {} }
-  }
-
-  private async readOut(): Promise<void> {
-    const split = new LineSplitter(this.messageMax);
-    try {
-      for await (const chunk of this.proc!.stdout as ReadableStream<Uint8Array>) {
-        let lines: string[];
-        try { lines = split.push(chunk); } catch (e) {
-          if (e instanceof LineTooLong) { this.kill("mcp_message_too_large", `a message over ${this.messageMax} bytes: the server was stopped`); return; }
-          throw e;
-        }
-        for (const line of lines) this.line(line);
-      }
-    } catch {}
-    this.outEnded = true;
-  }
-  private line(line: string): void {
-    if (!line.trim()) return;
-    let value: unknown;
-    try { value = JSON.parse(line); } catch {
-      this.junk++;
-      if (this.junk <= JUNK_SHOWN) this.h.stderr(`stdout(non-JSON): ${maskClip(line.slice(0, JUNK_MASKED), 200, line.length > JUNK_MASKED ? { cut: "end" } : {})}`);
-      return;
-    }
-    let msg: JSONRPCMessage;
-    try { msg = sdk.parseJSONRPCMessage(value) as JSONRPCMessage; } catch {
-      this.notRpc++;
-      this.onerror?.(refuse("mcp_protocol", "the server wrote JSON that is not JSON-RPC"));
-      if (this.notRpc >= PROTOCOL_KILL) this.kill("mcp_protocol", `${PROTOCOL_KILL} lines in a row that are not JSON-RPC: the server was stopped`);
-      return;
-    }
-    this.notRpc = 0;
-    try { this.onmessage?.(msg); } catch (e: any) { this.onerror?.(e instanceof Error ? e : new Error(String(e))); }
-  }
-  private async readErr(): Promise<void> {
-    const dec = new TextDecoder();
-    let pending = "", skipping = false;
-    try {
-      for await (const chunk of this.proc!.stderr as ReadableStream<Uint8Array>) {
-        pending += dec.decode(chunk, { stream: true });
-        let nl: number;
-        while ((nl = pending.indexOf("\n")) >= 0) {
-          const raw = pending.slice(0, nl).replace(/\r$/, "");
-          pending = pending.slice(nl + 1);
-          if (skipping) { skipping = false; continue; }
-          this.h.stderr(stderrLine(raw));
-        }
-        if (pending.length > STDERR_LINE_RAW) {
-          if (!skipping) this.h.stderr(stderrLine(pending, true));
-          skipping = true;
-          pending = "";
-        }
-      }
-      if (pending && !skipping) this.h.stderr(stderrLine(pending));
-    } catch {}
+    if (!(this.pid && this.proc && killGroup(this.pid, "SIGKILL", this.proc))) { try { this.proc?.kill("SIGKILL"); } catch {} }
   }
 
   async send(message: JSONRPCMessage): Promise<void> {
@@ -265,16 +271,16 @@ export class HostStdioTransport implements Transport {
     try {
       if (p && !this.exitedFlag) {
         try { this.stdinOpen = false; (p.stdin as any)?.end?.(); } catch {}
-        if (!(await waitExit(grace.stdinMs)) && this.start0) {
-          killGroup(this.pid, this.start0, "SIGTERM", p);
+        if (!(await waitExit(grace.stdinMs))) {
+          killGroup(this.pid, "SIGTERM", p);
           if (!(await waitExit(grace.termMs))) {
-            if (!killGroup(this.pid, this.start0, "SIGKILL", p)) { try { p.kill("SIGKILL"); } catch {} }
+            if (!killGroup(this.pid, "SIGKILL", p)) { try { p.kill("SIGKILL"); } catch {} }
             await waitExit(2000);
           }
-        } else if (!this.exitedFlag) { try { p.kill("SIGKILL"); } catch {} await waitExit(2000); }
+        }
       }
       // the leader is gone: a group member left (same group) is killed only while the group id is still the leader's
-      if (this.pid && this.start0 && p) killGroup(this.pid, this.start0, "SIGKILL", p);
+      if (this.pid && p) killGroup(this.pid, "SIGKILL", p);
       await sweepByNonce([this.s.nonce]);
       // (Stage 3.7d) a docker server's container lives in the daemon: removed with the recorded docker (§3.2 step 5)
       // (Stage 6.5k, D354: whatever folders a project holds; with -i, the closed stdin normally ends it anyway)

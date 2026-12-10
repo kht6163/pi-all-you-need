@@ -44,13 +44,11 @@ import { remoteImageOf, remoteLaunch, remoteMcpEnv, runtimeOf, sshRefusal } from
 import { remoteDockerEnv } from "./remote-docker.ts";
 import { pinNow, runtimesOnHost } from "./remote-runtimes.ts";
 import { containerName, scopeOk } from "../docker-names.ts";
-import { LineSplitter, LineTooLong, SEND_MAX, stderrLine } from "./stdio.ts";
+import { readJsonRpc, readStderr, SEND_MAX } from "./stdio.ts";
 import { MCP_PROJECT_PLACEHOLDER, type McpServer } from "./types.ts";
 
 const sdk = await import("@modelcontextprotocol/client");
 
-/** Non-JSON stdout lines shown in the ring, and JSON lines in a row that are not JSON-RPC before the server is killed (stdio.ts's). */
-const JUNK_SHOWN = 20, PROTOCOL_KILL = 50, JUNK_MASKED = 65_536, STDERR_LINE_RAW = 8192;
 const enc = new TextEncoder();
 
 export type SshStdioSpawn = {
@@ -73,15 +71,12 @@ export class SshStdioTransport implements Transport {
   private end?: McpEnd;
   private closing?: Promise<void>;
   private why: "mcp_message_too_large" | "mcp_protocol" | undefined;
-  private junk = 0;
-  private notRpc = 0;
   private stdinOpen = true;
   private started = false;
   /** aborted by close(): a spawn still on its way is cut, its answer awaited or not (its channel killed: the helper ends what it started) */
   private ac = new AbortController();
   constructor(private s: SshStdioSpawn, private h: HostContext, private mh: McpHost, private messageMax: number) {}
 
-  get junkLines(): number { return this.junk; }
   get nonce(): string { return this.s.nonce; }
 
   /** (manager.ts startInst) The run ended with an exit within `ms` (a server that exited before initialize). */
@@ -194,8 +189,9 @@ export class SshStdioTransport implements Transport {
     this.started = true;
     const proc = this.proc;
     if (!proc) throw refuse("mcp_spawn_failed", "the MCP server was not started on the SSH host");
-    void this.readOut();
-    void this.readErr();
+    const note = (line: string) => this.h.stderr(line);
+    void readJsonRpc(proc.stdout, this.messageMax, { message: (m) => this.onmessage?.(m), error: (e) => this.onerror?.(e), note, kill: (r, t) => this.kill(r, t) });
+    void readStderr(proc.stderr, note);
     void proc.ended.then((end) => this.ended(end));
   }
 
@@ -219,60 +215,6 @@ export class SshStdioTransport implements Transport {
     this.onerror?.(refuse(reason, text));
     this.proc?.terminate();
     this.proc?.terminate();
-  }
-
-  private async readOut(): Promise<void> {
-    const split = new LineSplitter(this.messageMax);
-    try {
-      for await (const chunk of this.proc!.stdout as any as AsyncIterable<Uint8Array>) {
-        let lines: string[];
-        try { lines = split.push(chunk); } catch (e) {
-          if (e instanceof LineTooLong) { this.kill("mcp_message_too_large", `a message over ${this.messageMax} bytes: the server was stopped`); return; }
-          throw e;
-        }
-        for (const line of lines) this.line(line);
-      }
-    } catch {}
-  }
-  private line(line: string): void {
-    if (!line.trim()) return;
-    let value: unknown;
-    try { value = JSON.parse(line); } catch {
-      this.junk++;
-      if (this.junk <= JUNK_SHOWN) this.h.stderr(`stdout(non-JSON): ${maskClip(line.slice(0, JUNK_MASKED), 200, line.length > JUNK_MASKED ? { cut: "end" } : {})}`);
-      return;
-    }
-    let msg: JSONRPCMessage;
-    try { msg = sdk.parseJSONRPCMessage(value) as JSONRPCMessage; } catch {
-      this.notRpc++;
-      this.onerror?.(refuse("mcp_protocol", "the server wrote JSON that is not JSON-RPC"));
-      if (this.notRpc >= PROTOCOL_KILL) this.kill("mcp_protocol", `${PROTOCOL_KILL} lines in a row that are not JSON-RPC: the server was stopped`);
-      return;
-    }
-    this.notRpc = 0;
-    try { this.onmessage?.(msg); } catch (e: any) { this.onerror?.(e instanceof Error ? e : new Error(String(e))); }
-  }
-  private async readErr(): Promise<void> {
-    const dec = new TextDecoder();
-    let pending = "", skipping = false;
-    try {
-      for await (const chunk of this.proc!.stderr as any as AsyncIterable<Uint8Array>) {
-        pending += dec.decode(chunk, { stream: true });
-        let nl: number;
-        while ((nl = pending.indexOf("\n")) >= 0) {
-          const raw = pending.slice(0, nl).replace(/\r$/, "");
-          pending = pending.slice(nl + 1);
-          if (skipping) { skipping = false; continue; }
-          this.h.stderr(stderrLine(raw));
-        }
-        if (pending.length > STDERR_LINE_RAW) {
-          if (!skipping) this.h.stderr(stderrLine(pending, true));
-          skipping = true;
-          pending = "";
-        }
-      }
-      if (pending && !skipping) this.h.stderr(stderrLine(pending));
-    } catch {}
   }
 
   async send(message: JSONRPCMessage): Promise<void> {

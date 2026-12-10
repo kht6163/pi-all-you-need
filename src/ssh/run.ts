@@ -19,7 +19,7 @@ import { allowedSshArgs, type ArgvKind } from "./argv.ts";
 import { madeEnv, stillPinned, type SshBin } from "./binary.ts";
 import { SSH_LIMITS } from "./types.ts";
 import { groupOrphaned, ownPgid, trackPid } from "../reap.ts";
-import { PIPE_GRACE_MS } from "../stream-read.ts";
+import { PIPE_GRACE_MS, readCapped } from "../stream-read.ts";
 
 export type SshRunContext = {
   ssh: SshBin;
@@ -43,31 +43,6 @@ export function spawnCheck(ctx: SshRunContext, kind: ArgvKind, argv: readonly st
   if (!allowedSshArgs(kind, argv)) throw new SpawnRefused(`not a ${kind} argv the builders make`);
 }
 
-/**
- * Reads a stream to its end, keeping at most `max` bytes (the rest is drained). `cut` settles: the reading stops there
- * (a ProxyCommand child left holding the pipe does not keep the caller waiting).
- */
-export async function readCapped(s: ReadableStream<Uint8Array> | null | undefined, max: number, cut?: Promise<unknown>): Promise<{ bytes: Uint8Array; more: boolean }> {
-  if (!s) return { bytes: new Uint8Array(), more: false };
-  const parts: Uint8Array[] = [];
-  let n = 0, more = false;
-  const reader = s.getReader();
-  const stop = cut?.then(() => "cut" as const);
-  try {
-    for (;;) {
-      const got = await (stop ? Promise.race([reader.read(), stop]) : reader.read());
-      if (got === "cut") { await reader.cancel().catch(() => {}); break; }
-      if (got.done) break;
-      const c = got.value;
-      if (n >= max) { more = true; continue; }
-      const take = c.subarray(0, max - n);
-      parts.push(take);
-      n += take.byteLength;
-      if (take.byteLength < c.byteLength) more = true;
-    }
-  } catch {} finally { try { reader.releaseLock(); } catch {} }
-  return { bytes: Buffer.concat(parts), more };
-}
 /** How long the pipes may stay open after ssh exited: src/stream-read.ts's. */
 export { PIPE_GRACE_MS } from "../stream-read.ts";
 
