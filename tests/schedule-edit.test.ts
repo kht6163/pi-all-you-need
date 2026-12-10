@@ -16,7 +16,8 @@ import { pausedNote } from "../src/pip.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { taskGraphOnce, viewState } from "../src/durable-views.ts";
+import { taskGraphOnce } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
 
@@ -70,7 +71,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
     now: () => Date.now() + offset, scheduleTickMs: 25,
   });
   const close = async (agent: Opened) => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); };
-  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  const state = (c: any) => summarizedState(c);
   const sent = async (c: any) => (await state(c)).items.filter((i: any) => i.type === "user" && i.scheduled).map((i: any) => i.text);
   const req = (when: string) => scheduleRequest({ when, zone: "UTC" }, Date.now() + offset);
   const item = async (agent: Opened, c: any, id = "1") => ((await agent.harness.snapshot(ScheduleDoc, c.id, ctx)) as any)?.items?.[id];

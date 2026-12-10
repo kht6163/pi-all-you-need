@@ -13,7 +13,7 @@ import * as A from "../src/agent.ts";
 import { createScheduleTask, ScheduleDoc, scheduleEdit, ScheduleRefused, scheduleRequest, schedulesField } from "../src/schedules.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
 
@@ -94,7 +94,7 @@ describe("in the agent (harness clock moved ahead)", () => {
   let offset = 0;
   const logged: string[] = [];
   const req = (when: string) => ({ ...scheduleRequest({ when, zone: "UTC" }, Date.now() + offset), compactBefore: true });
-  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  const state = (c: any) => summarizedState(c);
   const scheduledUsers = (s: any) => s.items.filter((i: any) => i.type === "user" && i.scheduled && !i.queued);
   const sched = async (agent: Opened, c: any, id: string) => ((await agent.harness.snapshot(ScheduleDoc, c.id, ctx)) as any)?.items?.[id];
   const own = async (agent: Opened, c: any) => ((await agent.harness.snapshot(AgentDoc, c.id, ctx)) as any)?.compaction;

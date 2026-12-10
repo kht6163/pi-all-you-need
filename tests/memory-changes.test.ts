@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { blockedInPlanMode } from "../src/plan.ts";
 import { MAX_PENDING, MemoryRefused, memoryCall, memorySection, MemoryStore } from "../src/memory.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
+import { client, runTools, stateOf, type Client, waitReply } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -146,7 +146,7 @@ describe("over HTTP (stub server)", () => {
     await c.post(`/api/sessions/${sid}/messages`, { text: "STUB_SECTION:memory" });
     return (await waitReply(c, sid, "memory=")).text;
   };
-  const state = async () => (await c.get(`/api/sessions/${sid}/state`)).j.memory;
+  const state = async () => (await stateOf(c, sid)).memory;
 
   test("the tool card names what the call proposed; an update waits on the note, approved with what the owner saw", async () => {
     const add = await remember({ text: "Run the tests with npm test." });

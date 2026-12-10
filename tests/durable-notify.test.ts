@@ -11,7 +11,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { viewState } from "../src/durable-views.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-notify-");
@@ -19,9 +19,10 @@ const dir = join(tmp, "ws");
 mkdirSync(dir, { recursive: true });
 /** A follower that does not exist: deliveries to it are not_found, which fails nothing. */
 const T = 987_654_321;
-let agent: any, h: any, A: any;
+let agent: any, h: any, A: any, summarizedState: any;
 beforeAll(async () => {
   A = await import("../src/agent.ts");
+  ({ summarizedState } = await import("./helpers/agent-state.ts"));
   agent = await A.openAgent({ stub: true, dbPath: join(tmp, "n.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
   h = agent.harness;
   h.resume();
@@ -30,8 +31,8 @@ afterAll(async () => { await h?.close(A.context).catch(() => {}); });
 
 const rec = async (id: unknown) => (await h.submission(Number(id), A.context))?.status(A.context);
 const byRequest = async (conv: any, rid: string) => conv.commit((tx: any) => tx.submissionByRequest(conv.id, rid), A.context);
-const view = async (conv: any) => { const v = await viewState(conv, A.context); const r = A.summarize(v.value, { stopped: await A.stoppedTasks(agent, conv) }); v.dispose?.(); return r; };
-const until = async (what: string, f: () => Promise<unknown>) => { for (let i = 0; i < 400; i++) { if (await f()) return; await Bun.sleep(20); } throw new Error(what); };
+const view = async (conv: any) => summarizedState(conv, { stopped: await A.stoppedTasks(agent, conv) });
+const until = (what: string, f: () => Promise<unknown>) => poll(what, f);
 const live = (conv: any) => until("a live answer", async () => (await view(conv)).items.some((x: any) => x.type === "assistant" && x.live));
 const send = (conv: any, text: string, requestId: string, whenBusy = "followUp", notify?: unknown) => A.sendMessage(conv, text, { requestId, whenBusy, ...(notify ? { notify } : {}) });
 

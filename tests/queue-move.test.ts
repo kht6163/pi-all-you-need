@@ -12,7 +12,6 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate, HOLD_TEXT } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-qmove-");
@@ -116,13 +115,14 @@ describe("POST /queue/<id> {mode: \"edit\"} (Stage 4.1g, D195)", () => {
 describe("the interrupt task (in-process)", () => {
   test("its rerun (what a restart does) sends each message once and stops a later run no more", async () => {
     const { openAgent, createSession, sendMessage, summarize, stoppedTasks, context, SessionMeta } = await import("../src/agent.ts");
+    const { summarizedState } = await import("./helpers/agent-state.ts");
     const { InboxDoc } = await import("@earendil-works/pi-durable");
     const dir = join(tmp, "inproc");
     mkdirSync(dir, { recursive: true });
     const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
     const h: any = agent.harness;
     h.resume();
-    const view = async (conv: any) => { const v = await viewState(conv, context); const r = summarize(v.value, { stopped: await stoppedTasks(agent, conv) }); v.dispose?.(); return r; };
+    const view = async (conv: any) => summarizedState(conv, { stopped: await stoppedTasks(agent, conv) });
     // the first run's answer never ends by itself; the later run's is held until the reruns are done
     const [long, later] = [held("t-long"), held("t-later")];
     try {
@@ -173,6 +173,7 @@ describe("the interrupt task (in-process)", () => {
 
   test("the composer's Interrupt (Stage 5.0a): a report batch, a webhook's and a schedule's message stay behind it with their origins; a moved one keeps a report too; a handoff that sent nothing leaves no receipt", async () => {
     const { openAgent, createSession, sendMessage, summarize, stoppedTasks, context, SessionMeta } = await import("../src/agent.ts");
+    const { summarizedState } = await import("./helpers/agent-state.ts");
     const { REPORT_ENTRY_KIND } = await import("../src/subagents.ts");
     const { InterruptsDoc } = await import("../src/queue-move.ts");
     const { mcpOrigin, personRequest } = await import("../src/mcp/tools.ts");
@@ -181,7 +182,7 @@ describe("the interrupt task (in-process)", () => {
     const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
     const h: any = agent.harness;
     h.resume();
-    const view = async (conv: any) => { const v = await viewState(conv, context); const r = summarize(v.value, { stopped: await stoppedTasks(agent, conv) }); v.dispose?.(); return r; };
+    const view = async (conv: any) => summarizedState(conv, { stopped: await stoppedTasks(agent, conv) });
     // (each first run's answer never ends by itself: an Interrupt stops it)
     const long = held("c-long");
     const live = async (conv: any) => { for (let i = 0; i < 200 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20); };

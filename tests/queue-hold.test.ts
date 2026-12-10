@@ -12,7 +12,6 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { client, newSession, pollState, stateOf, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-qhold-");
@@ -119,6 +118,7 @@ describe("POST /abort holds the queue; POST/DELETE /held", () => {
 describe("hold in-process: origins, reports, editing", () => {
   test("a webhook's message and a report batch are held as theirs (origin, entry), not editable, and go under their prefixes", async () => {
     const A = await import("../src/agent.ts");
+    const { summarizedState } = await import("./helpers/agent-state.ts");
     const { REPORT_ENTRY_KIND } = await import("../src/subagents.ts");
     const { mcpOrigin, personRequest } = await import("../src/mcp/tools.ts");
     const dir = join(tmp, "inproc");
@@ -126,7 +126,7 @@ describe("hold in-process: origins, reports, editing", () => {
     const agent = await A.openAgent({ stub: true, dbPath: join(dir, "h.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
     const h: any = agent.harness;
     h.resume();
-    const view = async (conv: any) => { const v = await viewState(conv, A.context); const r = A.summarize(v.value); v.dispose?.(); return r; };
+    const view = (conv: any) => summarizedState(conv);
     try {
       const conv: any = await A.createSession(agent, dir);
       await A.sendMessage(conv, LONG, personRequest("p-0")); // (a person's: Stage 6.0g, D332)

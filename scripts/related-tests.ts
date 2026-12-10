@@ -2,12 +2,12 @@
 // working (AGENTS.md 1b: the whole suite once, before the commit). The change: what differs from the merge base with
 // main (or --base), the working tree's edits and the untracked files. A test is picked when
 //   - it is a changed test file itself (a changed tests/e2e.d module: that module's steps, `-t '<module>: '`),
-//   - it imports a changed file, directly or through other files (src/, bin/, scripts/, tests/helpers/),
+//   - it imports a changed file, directly or through other files (src/, bin/, scripts/, web/, tests/helpers/),
 //   - it changed together with a changed file in the last 400 commits (finds the tests that use a server only over HTTP),
 //   - its name is the changed file's (public/app.d/teams.js: tests/ui-teams.test.ts, tests/teams.test.ts, e2e module
 //     teams), or it names a changed fixture, script or vendored file,
 //   - it is a whole-tree guard of the changed area (reads every src/ or public/ file: a new file there is checked too).
-// A hub (src/server.ts, src/agent.ts, public/app.js, lib.js, a dictionary, tests/helpers/, package.json, ...) reaches
+// A hub (src/server.ts, src/agent.ts, web/core/boot.ts, web/lib/core.ts, a dictionary, tests/helpers/, package.json, ...) reaches
 // most of the suite: it is said so, and the whole suite is the run to make. --run runs what was picked (bun test
 // --parallel, then the e2e modules); --failed adds the files that failed in the last `bun run test` (its junit reports,
 // scripts/test-run.ts). --recall N: how many of the last N Stage commits' own test files the pick of their other files
@@ -23,7 +23,7 @@ const ROOT = join(import.meta.dir, "..");
 /** Files whose change reaches most tests: the whole suite is the run to make. */
 export const HUBS: RegExp[] = [
   /^src\/(server|agent|session-base|transcript|static|config|paths)\.ts$/,
-  /^public\/(app|i18n)\.js$/, /^public\/(index\.html|app\.css)$/, /^web\/lib\/(core|index)\.ts$/, // (Stage 8.1g: lib.js is web/lib)
+  /^public\/index\.html$/, /^web\/core\/(boot|Shell)\.tsx?$/, /^web\/lib\/(core|index)\.ts$/, // (Stage 8.1g: lib.js is web/lib)
   /^tests\/helpers\//, /^(package\.json|bun\.lock|bunfig\.toml|tsconfig\.json)$/,
 ];
 /** How many commits back the co-change looks. */
@@ -44,7 +44,7 @@ export function importsOf(file: string, text: string, exists: (p: string) => boo
   for (const m of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\brequire\s*\(\s*|^\s*import\s+)["'](\.{1,2}\/[^"']+)["']/gm)) specs.add(m[1]!);
   for (const s of specs) {
     const base = normalize(join(dirname(file), s));
-    for (const c of [base, `${base}.ts`, `${base}.js`, join(base, "index.ts")]) if (exists(c)) { out.add(c); break; }
+    for (const c of [base, `${base}.ts`, `${base}.tsx`, `${base}.js`, join(base, "index.ts")]) if (exists(c)) { out.add(c); break; }
   }
   return [...out];
 }
@@ -63,9 +63,9 @@ export function dependents(graph: Map<string, string[]>, targets: Iterable<strin
   return seen;
 }
 
-/** A test file path's kind: "file" (tests/<x>.test.ts) or "e2e" (a tests/e2e.d module), else null. */
+/** A test file path's kind: "file" (tests/<x>.test.ts or .tsx) or "e2e" (a tests/e2e.d module), else null. */
 export function testKind(p: string): { kind: "file" | "e2e"; name: string } | null {
-  if (/^tests\/[^/]+\.test\.ts$/.test(p)) return { kind: "file", name: p };
+  if (/^tests\/[^/]+\.test\.tsx?$/.test(p)) return { kind: "file", name: p };
   const m = /^tests\/e2e\.d\/([\w-]+)\.ts$/.exec(p);
   return m ? { kind: "e2e", name: m[1]! } : null;
 }
@@ -76,7 +76,7 @@ export const stem = (p: string) => basename(p).replace(/\.(test\.)?[^.]+$/, "");
 export type Input = {
   /** the changed files (repository-relative) */
   changed: string[];
-  /** every test file tests/*.test.ts */
+  /** every test file tests/*.test.ts(x) */
   tests: string[];
   /** every e2e module name (tests/e2e.d/<name>.ts) */
   e2e: string[];
@@ -91,6 +91,9 @@ export type Pick = { files: string[]; e2e: string[]; hubs: string[]; why: Map<st
 
 const SRC_GUARD = /readdirSync\(join\(ROOT, "(src|bin)"\)|\bsrcFiles\(|git", "ls-files/;
 const PUBLIC_GUARD = /\buiCode\(\)|readdirSync\(join\(ROOT, "public"\)|\bfragmentFiles\(/;
+/** A lint that reads the web files a change is in: the page's (pageFiles(): web/core/) or a folder's (tsFiles("web"), tsFiles("web/lib")). */
+const webGuard = (x: string, web: string[]) => (/\bpageFiles\(\)/.test(x) && web.some((p) => p.startsWith("web/core/")))
+  || [...x.matchAll(/\btsFiles\("([^"]+)"\)/g)].some((m) => web.some((p) => p.startsWith(`${m[1]}/`)));
 
 /** The tests a change touches (see the top of this file). */
 export function pick(inp: Input): Pick {
@@ -124,17 +127,19 @@ export function pick(inp: Input): Pick {
     for (const [t, n] of count) if (n >= need) add(t, `changed with ${p}`);
   }
   for (const p of own) {
-    const s = stem(p);
-    if (s.length < 3) continue;
-    for (const t of inp.tests) { const n = stem(t); if (n === s || n === `ui-${s}` || n.startsWith(`${s}-`) || n.startsWith(`ui-${s}-`)) add(t, `named ${s}`); }
-    for (const m of inp.e2e) if (m === s || m.startsWith(`${s}-`)) add(`tests/e2e.d/${m}.ts`, `named ${s}`);
+    // (a web/features/<name>/ file is also its folder's: tests/web-<name>*.test.tsx)
+    for (const s of new Set([stem(p), /^web\/features\/([\w-]+)\//.exec(p)?.[1] ?? ""])) {
+      if (s.length < 3) continue;
+      for (const t of inp.tests) { const n = stem(t); if (["", "ui-", "web-"].some((x) => n === `${x}${s}` || n.startsWith(`${x}${s}-`))) add(t, `named ${s}`); }
+      for (const m of inp.e2e) if (m === s || m.startsWith(`${s}-`)) add(`tests/e2e.d/${m}.ts`, `named ${s}`);
+    }
     if (/^(tests\/fixtures|scripts|vendor)\//.test(p)) for (const t of inp.tests) if (inp.text(t).includes(basename(p))) add(t, `names ${basename(p)}`);
   }
   // whole-tree guards of the changed areas
-  const srcArea = other.some((p) => /^(src|bin)\//.test(p)), pubArea = other.some((p) => /^public\//.test(p));
+  const srcArea = other.some((p) => /^(src|bin)\//.test(p)), pubArea = other.some((p) => /^public\//.test(p)), web = other.filter((p) => /^web\//.test(p));
   for (const t of inp.tests) {
-    const x = (srcArea || pubArea) ? inp.text(t) : "";
-    if ((srcArea && SRC_GUARD.test(x)) || (pubArea && PUBLIC_GUARD.test(x))) add(t, "guard");
+    const x = (srcArea || pubArea || web.length) ? inp.text(t) : "";
+    if ((srcArea && SRC_GUARD.test(x)) || (pubArea && PUBLIC_GUARD.test(x)) || webGuard(x, web)) add(t, "guard");
   }
   const tooMany = files.size + e2e.size > TOO_MANY;
   return { files: [...files].sort(), e2e: [...e2e].sort(), hubs: tooMany && !hubs.length ? [`(${files.size + e2e.size} files picked)`] : hubs, why };
@@ -190,10 +195,10 @@ function sourceFiles(): string[] {
   const walk = (d: string) => {
     for (const e of readdirSync(join(ROOT, d), { withFileTypes: true })) {
       const p = `${d}/${e.name}`;
-      if (e.isDirectory()) { if (e.name !== "node_modules" && e.name !== "fixtures") walk(p); } else if (/\.(ts|js|mjs)$/.test(e.name)) out.push(p);
+      if (e.isDirectory()) { if (e.name !== "node_modules" && e.name !== "fixtures") walk(p); } else if (/\.(tsx?|js|mjs)$/.test(e.name)) out.push(p);
     }
   };
-  for (const d of ["src", "bin", "scripts", "tests"]) walk(d);
+  for (const d of ["src", "bin", "scripts", "tests", "web"]) walk(d);
   return out;
 }
 

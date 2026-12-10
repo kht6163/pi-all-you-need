@@ -3,17 +3,17 @@
 // the meta flag, and over HTTP: on / off, /state and the SSE state, approve (plan off + the approval message), 409s.
 // The stub model drives tools ("STUB_TOOL:", "STUB_BASH:", "STUB_CODE:", "STUB_PLAN"); no network. Run:
 //   bun test tests/plan.test.ts
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { blockedInPlanMode, commandWords, PLAN_APPROVED, PLANNING, planField, readOnlyCommand } from "../src/plan.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { sseState } from "./helpers/http.ts";
+import { pollState, sseState, stateOf } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
 
@@ -68,7 +68,7 @@ describe("plan.ts: what may run in plan mode", () => {
 describe("plan mode in the agent (beforeTool, the plan_mode section, the meta)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  const state = (c: any) => summarizedState(c);
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
   const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;
@@ -149,18 +149,10 @@ describe("plan mode over HTTP", () => {
   };
   const post = (path: string, body: unknown) => call(path, { method: "POST", headers: { origin: s.base, "content-type": "application/json" }, body: typeof body === "string" ? body : JSON.stringify(body) });
   const get = (path: string) => call(path);
-  async function idle(): Promise<any> {
-    let st: any = {};
-    for (let i = 0; i < 300; i++) {
-      st = (await get(`/api/sessions/${sid}/state`)).j;
-      if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
-      await Bun.sleep(50);
-    }
-    throw new Error("session did not settle");
-  }
+  const idle = (): Promise<any> => pollState({ get }, sid, (st) => (!st.busy && !(st.items ?? []).some((x: any) => x.queued) ? st : undefined), { ms: 15_000 });
   const lastText = (st: any) => [...st.items].reverse().find((i: any) => i.type === "assistant")?.text;
 
-  test("start, a project and a session", async () => {
+  beforeAll(async () => { // a project and a session
     s = await startServer({ home, env: SERVER_ENV });
     const p = await post("/api/projects", { path: P });
     expect(p.status).toBe(201);
@@ -261,7 +253,7 @@ describe("plan mode over HTTP", () => {
     const r0 = await post("/api/sessions", { projectId: pid });
     expect(r0.status).toBe(201);
     const id = String(r0.j.id);
-    const state = async () => (await get(`/api/sessions/${id}/state`)).j;
+    const state = () => stateOf({ get }, id);
     const settled = () => poll("the session to settle", state, { ok: (x: any) => !x.busy && !(x.items ?? []).some((i: any) => i.queued), ms: 30_000 });
     const approvals = (x: any) => x.items.filter((i: any) => i.type === "user" && i.text === PLAN_APPROVED).length;
     expect((await post(`/api/sessions/${id}/plan`, { on: true })).status).toBe(200);

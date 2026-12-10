@@ -36,8 +36,8 @@ describe("scripts/related-tests.ts", () => {
   });
 
   test("testKind and stem: a test file, an e2e module, anything else; the name a match uses", () => {
-    expect([testKind("tests/teams.test.ts"), testKind("tests/e2e.d/phone-keyboard.ts"), testKind("tests/helpers/env.ts"), testKind("src/a.ts")])
-      .toEqual([{ kind: "file", name: "tests/teams.test.ts" }, { kind: "e2e", name: "phone-keyboard" }, null, null]);
+    expect([testKind("tests/teams.test.ts"), testKind("tests/web-files.test.tsx"), testKind("tests/e2e.d/phone-keyboard.ts"), testKind("tests/helpers/env.ts"), testKind("src/a.ts")])
+      .toEqual([{ kind: "file", name: "tests/teams.test.ts" }, { kind: "file", name: "tests/web-files.test.tsx" }, { kind: "e2e", name: "phone-keyboard" }, null, null]);
     expect(["public/app.d/teams.js", "src/features/push-http.ts", "tests/ui-pip.test.ts", "tests/fixtures/fake-ssh"].map(stem)).toEqual(["teams", "push-http", "ui-pip", "fake-ssh"]);
   });
 
@@ -86,13 +86,31 @@ describe("scripts/related-tests.ts", () => {
     expect(names(pick(base({ changed: ["src/x.ts"], commits: [["src/x.ts", "tests/gone.test.ts"]] })))).toEqual(["tests/src-modules.test.ts"]);
   });
 
+  test("pick (Stage 11.4g): a web/ file picks its .tsx tests (imports, a .tsx import, its feature folder's name) and the lints that read web/; a test .tsx itself", () => {
+    const tests = ["tests/web-trash.test.tsx", "tests/web-trash-card.test.tsx", "tests/web-pip.test.tsx", "tests/ui-panels.test.ts", "tests/lint-roots.test.ts", "tests/lint-lib.test.ts", "tests/other.test.ts"];
+    const graph = graphOf({
+      "tests/web-pip.test.tsx": 'const m = await import("../web/features/pip/index.ts");',
+      "web/features/pip/index.ts": 'import { Pip } from "./Pip";', "web/features/pip/Pip.tsx": "", "web/features/trash/TrashBody.tsx": "",
+    });
+    // the lints: every web file, the page's (web/core/), one folder's
+    const texts: Record<string, string> = { "tests/ui-panels.test.ts": "callsOf(code(pageFiles()), 'x')", "tests/lint-roots.test.ts": 'code(tsFiles("web"))', "tests/lint-lib.test.ts": 'names(tsFiles("web/lib"))' };
+    const text = (t: string) => texts[t] ?? "";
+    const p = pick(base({ changed: ["web/features/pip/Pip.tsx", "web/features/trash/TrashBody.tsx"], tests, graph, text }));
+    expect([names(p), p.why.get("tests/web-pip.test.tsx"), p.why.get("tests/web-trash.test.tsx"), p.why.get("tests/lint-roots.test.ts")])
+      .toEqual([["tests/lint-roots.test.ts", "tests/web-pip.test.tsx", "tests/web-trash-card.test.tsx", "tests/web-trash.test.tsx", "e2e:pip"], "imports", "named trash", "guard"]);
+    expect(names(pick(base({ changed: ["web/core/page/render.ts"], tests, graph, text })))).toEqual(["tests/lint-roots.test.ts", "tests/ui-panels.test.ts"]);
+    expect(names(pick(base({ changed: ["web/lib/core-ui.ts"], tests, graph, text })))).toEqual(["tests/lint-lib.test.ts", "tests/lint-roots.test.ts"]);
+    expect(names(pick(base({ changed: ["tests/web-pip.test.tsx"], tests, graph })))).toEqual(["tests/web-pip.test.tsx"]);
+    expect(pick(base({ changed: ["web/core/boot.ts"], tests, graph })).hubs).toEqual(["web/core/boot.ts"]);
+  });
+
   test("pick: a fixture, script or vendored file picks the tests that name it", () => {
     expect(names(pick(base({ changed: ["tests/fixtures/fake-ssh"] })))).toEqual(["tests/ssh.test.ts"]);
   });
 
   test("pick: a hub is said (the whole suite is the run), and nothing is picked through it; a pick past TOO_MANY is said as a hub", () => {
-    const p = pick(base({ changed: ["src/server.ts", "public/app.js", "tests/helpers/env.ts"] }));
-    expect(p.hubs).toEqual(["src/server.ts", "public/app.js", "tests/helpers/env.ts"]);
+    const p = pick(base({ changed: ["src/server.ts", "public/index.html", "tests/helpers/env.ts"] }));
+    expect(p.hubs).toEqual(["src/server.ts", "public/index.html", "tests/helpers/env.ts"]);
     expect(names(p)).toEqual(["tests/src-modules.test.ts", "tests/ui-sources.test.ts"]); // (only the areas' guards)
     const lots = Array.from({ length: 130 }, (_, i) => `tests/xyz-${i}.test.ts`);
     expect(pick(base({ changed: ["src/xyz.ts"], tests: lots })).hubs).toEqual(["(130 files picked)"]);

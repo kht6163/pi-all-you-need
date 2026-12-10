@@ -78,6 +78,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
 
   test("harness: steer / followUp modes, withdraw one / all (never a queued write), cap of 10, withdrawn texts never run", async () => {
     const { openAgent, createSession, sendMessage, withdrawQueued, QueueFull, MAX_QUEUED, summarize, context } = await import("../src/agent.ts");
+    const { summarizedState } = await import("./helpers/agent-state.ts");
     const { InboxDoc } = await import("@earendil-works/pi-durable");
     const dir = join(tmp, "q21");
     mkdirSync(dir, { recursive: true });
@@ -106,7 +107,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       expect(await withdrawQueued(a, w.id)).toBe(0);
       expect(await withdrawQueued(a)).toBe(2);
       expect((await inbox(a)).map((i) => i.mode)).toEqual(["write"]);
-      expect(summarize((await viewState(a, context)).value).items.filter((i: any) => i.queued).map((i: any) => i.mode)).toEqual(["write"]);
+      expect((await summarizedState(a)).items.filter((i: any) => i.queued).map((i: any) => i.mode)).toEqual(["write"]);
       // (f) cap: 10 queued inputs (the write does not count), the 11th is refused without touching the meta; a retry of
       // an admitted requestId is not refused and returns the same submission
       const ids: string[] = [];
@@ -168,6 +169,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
 describe("Stage 2.1 sessions: rename / archive / delete", () => {
   test("harness: meta v1 + optional fields, rename (titleSet, updatedAt kept), archive, delete (busy, steered), lock order", async () => {
     const A = await import("../src/agent.ts");
+    const { summarizedState } = await import("./helpers/agent-state.ts");
     const { openAgent, createSession, sendMessage, listSessions, getSession, renameSession, archiveSession, deleteSession, SessionMeta, SessionGone, TitleInvalid, summarize, context } = A;
     const dir = join(tmp, "s21");
     mkdirSync(dir, { recursive: true });
@@ -178,7 +180,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     // (Stage 5.4l) a run held by a gate never opened (tests/helpers/gate.ts): only a delete or a Stop ends it
     const held = gate(dir, "held").hold;
     const row = async (id: string, archived = false) => (await listSessions(agent, { archived })).find((s) => s.id === id);
-    const state = async (c: any) => { const v = await viewState(c, context); const s = summarize(v.value); v.dispose?.(); return s; };
+    const state = (c: any) => summarizedState(c);
     try {
       // (1) version 1; a meta without the new fields lists as archived:false
       expect((SessionMeta as any).definition.version).toBe(1);
@@ -427,6 +429,7 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
 
   test("harness: Stop -> aborted; close mid-answer + reopen -> the same task asks again -> resumed", async () => {
     const A: any = await import("../src/agent.ts");
+    const { summarizedState } = await import("./helpers/agent-state.ts");
     const { openAgent, createSession, getSession, sendMessage, stopSession, stoppedTasks, summarize, context } = A;
     const dir = join(tmp, "s22a");
     mkdirSync(dir, { recursive: true });
@@ -435,7 +438,7 @@ describe("Stage 2.2a: Stop vs restart wording for cut-off answers", () => {
     let agent = await open();
     let h: any = agent.harness;
     h.resume();
-    const state = async (c: any) => { const stopped = await stoppedTasks(agent, c); const v = await viewState(c, context); const s = summarize(v.value, { stopped }); v.dispose?.(); return s; };
+    const state = async (c: any) => summarizedState(c, { stopped: await stoppedTasks(agent, c) });
     // (Stage 5.4l) the answers are held by a gate never opened (tests/helpers/gate.ts), so only the Stop, the abort or
     // the close ends them; each is cut once it streams (was: STUB_LONG:300 at 20 tokens a second and 800 ms)
     const held = gate(dir, "held").hold;

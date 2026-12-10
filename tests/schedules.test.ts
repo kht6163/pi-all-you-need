@@ -5,7 +5,7 @@
 // it (and one after its time sends it at once). Adapted from pi-pocket (MIT) test/schedules.test.ts. The stub model
 // answers any text; no network. Run:
 //   bun test tests/schedules.test.ts
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
@@ -17,7 +17,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { sseState } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 import { skippedNote } from "../src/pip.ts";
 
 cleanEnv();
@@ -101,7 +101,7 @@ describe("schedules.ts", () => {
 
 describe("the schedule task in the agent (harness clock moved ahead)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
-  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  const state = (c: any) => summarizedState(c);
   const scheduledUsers = (s: any) => s.items.filter((i: any) => i.type === "user" && i.scheduled);
   const req = (when: string, zone = "UTC") => scheduleRequest({ when, zone }, Date.now() + offset);
   let offset = 0;
@@ -339,7 +339,7 @@ describe("schedules over HTTP", () => {
   const del = (path: string) => call(path, { method: "DELETE", headers: hdr() });
   const get = (path: string) => call(path);
 
-  test("start, a project and a session", async () => {
+  beforeAll(async () => { // a project and a session
     s = await startServer({ home, env: SERVER_ENV });
     const p = await post("/api/projects", { path: P });
     expect(p.status).toBe(201);

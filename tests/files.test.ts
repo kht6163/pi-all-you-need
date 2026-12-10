@@ -4,7 +4,7 @@
 // ?since= and ?q=, and the FileLists cache (unit). Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp
 // PIAYN_HOME and HOME. Run:
 //   bun test tests/files.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { FileLists, filterFiles, type FileList } from "../src/files.ts";
@@ -74,7 +74,7 @@ describe("GET /files", () => {
     return String(r.id);
   };
 
-  test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
+  beforeAll(async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
   test("outside git: a walk, nearest first; hidden and dependency folders skipped, links not followed, .piayn and secrets left out", async () => {
     const P = join(tmp, "plain"), OUT = join(tmp, "outside");
@@ -128,5 +128,5 @@ describe("GET /files", () => {
     expect(s.log()).not.toContain(SECRET);
   }, 60000);
 
-  test("stop", async () => { await s.stop(); });
+  afterAll(async () => { await s?.stop(); });
 });

@@ -6,7 +6,7 @@
 // end, and so does the list's own feed (GET /api/sessions/events, no session open); the favicon variants are served. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp
 // PIAYN_HOME and HOME. Run:
 //   bun test tests/activity.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { busyConversations, ENDED_FIRST, ENDED_KEEP, PUSH_DELAY_MS, SessionActivity } from "../src/activity.ts";
@@ -356,7 +356,7 @@ describe("busy / endedAt over HTTP and the sessions event", () => {
     sseEvents(id === null ? `${s.base}/api/sessions/events` : `${s.base}/api/sessions/${id}/events`, { signal, each: (e) => { if (e.event === "sessions") each(JSON.parse(e.data)); } });
   const until = (ok: () => boolean | Promise<boolean>, ms = 15000) => poll("the condition", ok, { ms, every: 50 });
 
-  test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
+  beforeAll(async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
   test("a run elsewhere: busy in the list and an event on the open stream; endedAt after", async () => {
     const a = await session(), b = await session();
@@ -457,5 +457,5 @@ describe("busy / endedAt over HTTP and the sessions event", () => {
     }
   });
 
-  test("stop", async () => { await s.stop(); });
+  afterAll(async () => { await s?.stop(); });
 });

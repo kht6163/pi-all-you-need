@@ -5,7 +5,7 @@
 // transcript note the agent sees), and the parsers / piEdits / sessionEdits (unit). Servers run
 // with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/changes.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseNumstat, parseStatus, piEdits, withoutData } from "../src/changes.ts";
@@ -16,6 +16,7 @@ import { sessionEdits, summarize, REVERT_ENTRY_KIND } from "../src/agent.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+import { pollState } from "./helpers/http.ts";
 
 cleanEnv();
 
@@ -116,25 +117,14 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect(String(r.id)).toMatch(/^\d+$/);
     return String(r.id);
   };
-  const idle = async (id: string) => {
-    let st: any = {};
-    for (let i = 0; i < 300; i++) {
-      st = (await get(`/api/sessions/${id}/state`)).j;
-      if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
-      await Bun.sleep(50);
-    }
-    throw new Error("session did not settle");
-  };
-  /** Polls the session's state (20 ms, up to ~6 s) until `ok` holds. */
-  const until = async (id: string, ok: (st: any) => unknown) => {
-    for (let i = 0; i < 300; i++) { const st = (await get(`/api/sessions/${id}/state`)).j; if (ok(st)) return st; await Bun.sleep(20); }
-    throw new Error("the session's state never matched");
-  };
+  /** Polls the session's state until `ok` holds. */
+  const until = (id: string, ok: (st: any) => unknown) => pollState({ get }, id, (st) => (ok(st) ? st : undefined), { ms: 15_000 });
+  const idle = (id: string) => until(id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued));
   const say = async (id: string, text: string) => { expect((await post(`/api/sessions/${id}/messages`, { text })).status).toBe(202); return idle(id); };
   const tool = (id: string, name: string, args: unknown) => say(id, `STUB_TOOL:${name} ${JSON.stringify(args)}`);
   const lastText = (st: any) => [...st.items].reverse().find((i: any) => i.type === "assistant")?.text;
 
-  test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
+  beforeAll(async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
   test("outside git: the agent's edits only (piOnly); no diff, no revert", async () => {
     const P = join(tmp, "plain");
@@ -387,5 +377,5 @@ describe("GET /changes, /changes/diff, POST /changes/revert", () => {
     expect(d).toEqual([3, 1]); // the run's end counted again, no request
   }, 60000);
 
-  test("stop", async () => { await s.stop(); });
+  afterAll(async () => { await s?.stop(); });
 });

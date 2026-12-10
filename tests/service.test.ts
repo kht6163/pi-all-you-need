@@ -13,7 +13,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
-import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_LOOK_MS, SERVICE_VALUE_OPTIONS, serviceCommand, serviceLookMs, unitServe, unitText, unitWords } from "../src/service.ts";
+import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_LOOK_MS, SERVICE_VALUE_OPTIONS, serviceCommand, SHORT_SUBS, serviceLookMs, unitServe, unitText, unitWords } from "../src/service.ts";
 import { acquireLock, LOCK_WAIT_MS, lockDbOf, LockHeld, lockHolder } from "../src/lock.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -67,12 +67,28 @@ const liveExec = (w: World, extra = "") => `ExecStart=${BUN} ${ROOT}/bin/piayn.t
 const steps = (w: World) => w.sd.verbs().filter((v) => !v.includes("-p ActiveState -p SubState") && !v.startsWith("cat piayn.service "));
 /** The wait's looks every 50 ms, not 250 (Stage 7.8d, D409: read under PIAYN_STUB=1 only). */
 const FAST_LOOKS = { PIAYN_STUB: "1", PIAYN_SERVICE_LOOK_MS: "50" };
-/** cli, but not blocking this process (the listener must answer meanwhile); `cmd` a wrapper's argv before bun's. */
+/**
+ * `piayn <args>` in the fake HOME with only PATH, HOME and the fake systemd (plus `env`): { code, out, err }. A `service`
+ * install, uninstall or print runs in this process (Stage 11.4g: bin/piayn.ts only hands it to serviceCommand, which
+ * reads its env, cwd and output from `io`; a new bun for each of ~100 runs was most of this file's time). The rest runs
+ * bin/piayn.ts: the other commands, start ... logs (systemctl's and journalctl's own output goes to the process's
+ * stdout), and a run with `cmd` (a wrapper's argv before bun's: the umask test, which also checks that hand-over).
+ */
+async function piayn(w: World, args: string[], env: Record<string, string>, cmd: string[] = []) {
+  const e = { PATH: w.path, HOME: w.home, ...w.sd.env, ...NO_LD, ...env };
+  if (args[0] === "service" && !(SHORT_SUBS as readonly string[]).includes(args[1] ?? "") && !cmd.length) {
+    let out = "", err = "";
+    const code = await serviceCommand(args.slice(1), { exec: BUN, repo: ROOT, env: e, cwd: w.home, out: (t) => { out += t; }, err: (t) => { err += t; } });
+    return { code, out, err };
+  }
+  const p = Bun.spawn([...cmd, BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: w.home, stdout: "pipe", stderr: "pipe" });
+  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+  return { code: await p.exited, out, err };
+}
+/** piayn, with the wait's fast looks, kept for dump. */
 async function run(w: World, args: string[], env: Record<string, string> = {}, cmd: string[] = []) {
   const t0 = Date.now();
-  const p = Bun.spawn([...cmd, BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...w.sd.env, ...NO_LD, ...FAST_LOOKS, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe" });
-  const [out, err] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
-  const r = { code: await p.exited, out, err };
+  const r = await piayn(w, args, { ...FAST_LOOKS, ...env }, cmd);
   w.runs.push({ args, ...r, ms: Date.now() - t0 });
   return r;
 }
@@ -100,17 +116,14 @@ function dump(w: World): string {
 let watched: World | undefined;
 afterEach(() => { if (watched) console.error(dump(watched)); watched = undefined; });
 /** The unit `service print` shows, put where install writes it (without running install: an uninstall test's). */
-function place(w: World) {
+async function place(w: World) {
   mkdirSync(join(w.unit, ".."), { recursive: true });
-  writeFileSync(w.unit, cli(w, ["service", "print", ...SERVE]).out);
+  writeFileSync(w.unit, (await cli(w, ["service", "print", ...SERVE])).out);
 }
 /** No program was run: neither the fake systemctl / journalctl nor any on PATH. */
 const untouched = (w: World) => w.sd.calls().length === 0 && w.sd.trapped().length === 0;
-/** bin/piayn.ts with only PATH, HOME and the fake systemd (plus `env`), in the fake HOME: { code, out, err }. */
-function cli(w: World, args: string[], env: Record<string, string> = {}) {
-  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: { PATH: w.path, HOME: w.home, ...w.sd.env, ...NO_LD, ...env }, cwd: w.home, stdout: "pipe", stderr: "pipe", timeout: 30_000 });
-  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
-}
+/** piayn without the fast looks and the record. */
+const cli = (w: World, args: string[], env: Record<string, string> = {}) => piayn(w, args, env);
 const SERVE = ["--host", "100.64.0.7", "--port", "18790"];
 const exec = (extra = "") => `ExecStart=${BUN} ${ROOT}/bin/piayn.ts serve --supervise --host 100.64.0.7 --port 18790${extra}`;
 
@@ -295,9 +308,9 @@ WantedBy=default.target
 });
 
 describe("piayn service", () => {
-  systemdTest("print: the unit on stdout, nothing written, no systemctl, the home not made", () => {
+  systemdTest("print: the unit on stdout, nothing written, no systemctl, the home not made", async () => {
     const w = world();
-    const r = cli(w, ["service", "print", ...SERVE, "--home", "piayn-home"]);
+    const r = await cli(w, ["service", "print", ...SERVE, "--home", "piayn-home"]);
     expect([r.code, r.err]).toEqual([0, ""]);
     expect(r.out).toBe(unitText({ exec: BUN, repo: ROOT, serve: [...SERVE, "--home", join(w.home, "piayn-home")], env: { PATH: w.path } }));
     expect(r.out).toContain(`\n${exec(` --home ${join(w.home, "piayn-home")}`)}\n`);
@@ -312,7 +325,7 @@ describe("piayn service", () => {
     const first = await run(w, ["service", "install", ...args], { USER: "piayn-test-nolinger" });
     expect([first.code, first.err]).toEqual([0, ""]);
     const text = readFileSync(w.unit, "utf8");
-    expect(text).toBe(cli(w, ["service", "print", ...args]).out);
+    expect(text).toBe((await cli(w, ["service", "print", ...args])).out);
     expect(text).toContain(`\n${liveExec(w)}\n`);
     expect(statSync(w.unit).mode & 0o777).toBe(0o644);
     expect(steps(w)).toEqual(["daemon-reload", "show piayn.service -p FragmentPath", "is-active piayn.service", "enable --now piayn.service"]);
@@ -371,7 +384,7 @@ describe("piayn service", () => {
     expect([linked.code, linked.err.includes("a link"), lstatSync(w.unit).isSymbolicLink(), w.sd.calls()]).toEqual([1, true, true, []]);
     const forced = await run(w, ["service", "install", "--force", ...args]);
     expect([forced.code, forced.err]).toEqual([0, ""]);
-    expect([lstatSync(w.unit).isFile(), readFileSync(w.unit, "utf8") === cli(w, ["service", "print", ...args]).out, readFileSync(target, "utf8")]).toEqual([true, true, "[Service]\nExecStart=/bin/true\n"]);
+    expect([lstatSync(w.unit).isFile(), readFileSync(w.unit, "utf8") === (await cli(w, ["service", "print", ...args])).out, readFileSync(target, "utf8")]).toEqual([true, true, "[Service]\nExecStart=/bin/true\n"]);
     expect(steps(w)).toEqual(["daemon-reload", "show piayn.service -p FragmentPath", "is-active piayn.service", "enable --now piayn.service"]);
   }, 60_000);
 
@@ -474,7 +487,7 @@ describe("piayn service", () => {
 
   systemdTest("uninstall: a file piayn did not write, or a link, only with --force (what a link pointed to stays); a folder never; one systemd does not know is only removed; a disable that fails removes nothing", async () => {
     const w = world();
-    place(w);
+    await place(w);
     writeFileSync(w.unit, "[Service]\nExecStart=/bin/true\n");
     const foreign = await run(w, ["service", "uninstall"]);
     expect([foreign.code, foreign.err.includes("piayn did not write it): not removed (--force removes it)"), existsSync(w.unit), w.sd.calls()]).toEqual([1, true, true, []]);
@@ -484,7 +497,7 @@ describe("piayn service", () => {
     expect(w.sd.verbs()).toEqual(["show piayn.service -p LoadState", "daemon-reload", "show piayn.service -p ActiveState"]);
 
     const target = join(w.dir, "linked.service");
-    writeFileSync(target, cli(w, ["service", "print", ...SERVE]).out);
+    writeFileSync(target, (await cli(w, ["service", "print", ...SERVE])).out);
     symlinkSync(target, w.unit);
     const linked = await run(w, ["service", "uninstall"]);
     expect([linked.code, linked.err.includes("a link"), lstatSync(w.unit).isSymbolicLink()]).toEqual([1, true, true]);
@@ -520,7 +533,7 @@ describe("piayn service", () => {
 
   systemdTest("the environment: piayn's settings copied when set (a relative home resolved), keys and test switches never; $XDG_CONFIG_HOME when absolute", async () => {
     const w = world();
-    const r = cli(w, ["service", "print", "--home", "~/ph"], { PIAYN_HOME: "rel/home", PIAYN_MODELS_JSON: "~/m.json", PIAYN_THINKING: "high", CLIPROXYAPI_API_KEY: "sk-unit-secret", PIAYN_HDR_X_KEY: "hdr-unit-secret", PIAYN_STUB: "1", PIAYN_GH: "/x/gh", PIAYN_SANDBOX_NET: "off" }); // (Stage 7.0d, D377: a variable that means nothing now, copied never, no note)
+    const r = await cli(w, ["service", "print", "--home", "~/ph"], { PIAYN_HOME: "rel/home", PIAYN_MODELS_JSON: "~/m.json", PIAYN_THINKING: "high", CLIPROXYAPI_API_KEY: "sk-unit-secret", PIAYN_HDR_X_KEY: "hdr-unit-secret", PIAYN_STUB: "1", PIAYN_GH: "/x/gh", PIAYN_SANDBOX_NET: "off" }); // (Stage 7.0d, D377: a variable that means nothing now, copied never, no note)
     expect(r.code).toBe(0);
     // (serve would resolve a relative path from the unit's working directory, the checkout: made absolute from here)
     expect(r.out.match(/^Environment=.*$/gm)).toEqual([`Environment="PATH=${w.path}"`, `Environment="PIAYN_HOME=${join(w.home, "rel/home")}"`, `Environment="PIAYN_THINKING=high"`, `Environment="PIAYN_MODELS_JSON=${join(w.home, "m.json")}"`]);
@@ -694,7 +707,7 @@ describe("piayn service", () => {
     const self = `${BUN} ${ROOT}/bin/piayn.ts`;
     mkdirSync(join(w.unit, ".."), { recursive: true });
     const opts = ["--host", "127.0.0.2", "--port", String(web.port)]; // (nothing answers there: this file's listener is on 127.0.0.1)
-    const now = cli(w, ["service", "print", ...opts, "--model", "a b"], { PIAYN_HOME: "/srv/piayn home" }).out;
+    const now = (await cli(w, ["service", "print", ...opts, "--model", "a b"], { PIAYN_HOME: "/srv/piayn home" })).out;
     expect(now).toContain("\nStartLimitIntervalSec=0\n");
     const old = now.replace(/\n# A restart from the app[^\n]*\n#[^\n]*\nStartLimitIntervalSec=0\n/, "\n");
     expect(old).not.toContain("StartLimit");
@@ -719,7 +732,7 @@ describe("piayn service", () => {
     expect(w.sd.trapped()).toEqual([]);
   }, 60_000);
 
-  systemdTest("usage: no or an unknown subcommand, an option serve does not take, a bad value: exit 2, nothing written", () => {
+  systemdTest("usage: no or an unknown subcommand, an option serve does not take, a bad value: exit 2, nothing written", async () => {
     const w = world();
     for (const [args, msg] of [
       [["service"], "service needs install, uninstall, print, start, stop, restart, status or logs"],
@@ -748,7 +761,7 @@ describe("piayn service", () => {
       [["service", "print", "--force"], "--force"],
       [["service", "uninstall", "--port", "1"], "--port"],
     ] as const) {
-      const r = cli(w, [...args]);
+      const r = await cli(w, [...args]);
       expect([args.join(" "), r.code, r.err.includes(msg)]).toEqual([args.join(" "), 2, true]);
     }
     // the settings the unit copies, checked as serve checks them when no option stands in for them
@@ -761,13 +774,13 @@ describe("piayn service", () => {
       [{ PIAYN_HOST: "" }, "refusing to bind (empty)"],
       [{ PIAYN_HOST: "10.0.0.1" }, "from PIAYN_HOST"],
     ] as const) {
-      const bad = cli(w, ["service", "install"], env);
+      const bad = await cli(w, ["service", "install"], env);
       expect([JSON.stringify(env), bad.code, bad.err.includes(msg)]).toEqual([JSON.stringify(env), 2, true]);
     }
-    expect(cli(w, ["service", "print", "--port", "18790", "--host", "127.0.0.1"], { PIAYN_PORT: "abc", PIAYN_HOST: "10.0.0.1" }).code).toBe(0); // (the options win)
-    expect(cli(w, ["service", "print", "--host", "10.0.0.1", "--auth", "token"], { PIAYN_ALLOW_HOST: "10.0.0.1" }).code).toBe(0);
+    expect((await cli(w, ["service", "print", "--port", "18790", "--host", "127.0.0.1"], { PIAYN_PORT: "abc", PIAYN_HOST: "10.0.0.1" })).code).toBe(0); // (the options win)
+    expect((await cli(w, ["service", "print", "--host", "10.0.0.1", "--auth", "token"], { PIAYN_ALLOW_HOST: "10.0.0.1" })).code).toBe(0);
     // --supervise is always there, once
-    expect(cli(w, ["service", "print", "--supervise", ...SERVE]).out).toContain(`\n${exec()}\n`);
+    expect((await cli(w, ["service", "print", "--supervise", ...SERVE])).out).toContain(`\n${exec()}\n`);
     expect([existsSync(join(w.home, ".config")), untouched(w)]).toEqual([false, true]);
   }, 60_000);
 
@@ -811,7 +824,7 @@ describe("piayn service", () => {
     }
   });
 
-  test("help: `piayn help service` and `piayn service --help` list the subcommands and every option it passes on", () => {
+  test("help: `piayn help service` and `piayn service --help` list the subcommands and every option it passes on", async () => {
     expect(COMMANDS).toContain("service");
     expect(earlyRequest(["service", "--help"])).toEqual({ help: "service" });
     expect(earlyRequest(["service", "install", "-h"])).toEqual({ help: "service" });
@@ -819,7 +832,7 @@ describe("piayn service", () => {
     for (const s of ["piayn service install", "piayn service uninstall", "piayn service print", "piayn service start | stop | restart | status", "piayn service logs [-f] [-n N]", "--force", "systemctl --user", "KillMode=mixed", ...SERVICE_VALUE_OPTIONS.map((o) => `--${o}`), ...SERVICE_FLAGS.map((o) => `--${o}`)]) expect([s, h.includes(s)]).toEqual([s, true]);
     expect(helpText()).toContain("  service ");
     const w = world();
-    const r = cli(w, ["help", "service"]);
+    const r = await cli(w, ["help", "service"]);
     expect([r.code, r.out]).toEqual([0, `${h}`]);
   }, 30_000);
 });

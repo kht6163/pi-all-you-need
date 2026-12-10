@@ -11,7 +11,7 @@ import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { personRequest } from "../src/mcp/tools.ts";
 import { TIME_GAP_MIN_MS, timeGapNote, timeGapOf } from "../src/time-gap.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
@@ -34,7 +34,7 @@ describe("the note's words", () => {
 
 describe("in the agent (harness clock moved ahead)", () => {
   let offset = 0;
-  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  const state = (c: any) => summarizedState(c);
   /** Idle with nothing queued, after `n` answers to STUB_NOTES ("notes=…"; 0: any answer). */
   const answered = (c: any, n: number) => poll(`${n} notes answers`, async () => { const x = await state(c); const a = x.items.filter((i: any) => i.type === "assistant"); return !x.busy && !x.items.some((i: any) => i.queued) && a.length > 0 && a.filter((i: any) => String(i.text).startsWith("notes=")).length === n ? x : undefined; });
   const notes = (s: any) => s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("time_gap"));

@@ -5,7 +5,7 @@
 // expanded (title from what was typed, the item's `command`), the skills section reaching the model (STUB_SKILLS).
 // Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/prompts.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, realpathSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { COMMAND_FILE_MAX, commandRows, createCommandSources, EXPANDED_MAX, expandCommand, ExpansionTooLarge, fillTemplate, formatSkills, parseArguments, parseFrontmatter, skillMessage } from "../src/prompts.ts";
@@ -229,7 +229,7 @@ describe("templates and skills over HTTP", () => {
   const P = join(tmp, "proj-http");
   let s: Srv, c: Client, sid = "";
 
-  test("start, a project with templates and skills, a session", async () => {
+  beforeAll(async () => { // a project with templates and skills, a session
     put(join(P, ".pi", "prompts", "review.md"), `---\ndescription: Review a file ${SECRET}\nargument-hint: <file>\n---\nPlease review $1 (then: \${@:2})`);
     put(join(P, ".pi", "skills", "fixer", "SKILL.md"), "---\ndescription: Fix things\n---\nFIXER INSTRUCTIONS");
     put(join(P, ".agents", "skills", "quiet", "SKILL.md"), "---\ndescription: Only by command\ndisable-model-invocation: true\n---\nQUIET");
@@ -347,5 +347,5 @@ describe("templates and skills over HTTP", () => {
     expect((await c.get(`/api/sessions/${sid}/commands`)).j.commands.filter((x: any) => x.name === "skill:acct").map((x: any) => x.source)).toEqual(["agents"]);
   }, 40000);
 
-  test("stop", async () => { await s.stop(); }, 20000);
+  afterAll(async () => { await s?.stop(); }, 20000);
 });

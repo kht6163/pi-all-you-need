@@ -9,8 +9,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, runTools, tool, type Client } from "./helpers/http.ts";
 import { lspEnv, lspFixture, rustRelease } from "./helpers/lsp.ts";
 import { ensureBinary, setLspBinDir } from "../src/lsp/binaries.ts";
@@ -28,7 +28,7 @@ let srv: Srv, c: Client, root = "", pid = "", sid = "", packages = "";
 let rust: ReturnType<typeof rustRelease>;
 // (Stage 5.9p) a value the server knows (PIAYN_STUB_SECRET): the lsp tool's cut lines show no part of it
 const SECRET = "lsp.secret.5-9p.0a1b2c3d4e";
-const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
+const git = (cwd: string, ...a: string[]) => hostGitFor(tmp)(cwd, a);
 const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
 const state = () => JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
 

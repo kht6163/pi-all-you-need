@@ -3,7 +3,7 @@
 // the model gate on compact, the state fields (compacting, instructions, the reset note's handoff), 404 after delete.
 // Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-context.test.ts
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -35,7 +35,7 @@ describe("compact / reset / instructions over HTTP", () => {
   mkdirSync(P, { recursive: true });
   let s: Srv, c: Client, sid = "";
 
-  test("start, a project and a session", async () => {
+  beforeAll(async () => { // a project and a session
     s = await startServer({ home, env: SERVER_ENV });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });

@@ -413,12 +413,21 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
 
 /**
  * Runs `bin/piayn.ts <args>` to completion (Stage 3.0q): `env` over process.env (undefined unsets; PIAYN_STUB is not
- * added; Stage 6.3b: NO_SESSION; Stage 6.4t: NO_PI_DIR_CLI; Stage 6.7a: NO_SYSTEMCTL), in `cwd`. Returns the exit code and
- * stdout + stderr.
+ * added; Stage 6.3b: NO_SESSION; Stage 6.4t: NO_PI_DIR_CLI; Stage 6.7a: NO_SYSTEMCTL), in `cwd`. Returns the exit code,
+ * stdout + stderr, and stderr alone.
  */
-export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
+export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string; err: string } {
+  const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: cliEnv(env), cwd });
+  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString(), err: r.stderr.toString() };
+}
+/** piaynCli without blocking (Stage 11.4g: unit-auth's copy): several CLI runs can go at once. */
+export async function piaynCliAsync(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): Promise<{ code: number | null; out: string; err: string }> {
+  const p = Bun.spawn([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: cliEnv(env), cwd, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { code, out: out + err, err };
+}
+function cliEnv(env: Record<string, string | undefined>): Record<string, string> {
   const e: Record<string, string> = {};
   for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
-  const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
-  return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+  return e;
 }

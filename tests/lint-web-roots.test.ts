@@ -6,11 +6,11 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { code, webFiles } from "./helpers/code-ast.ts";
+import { code, tsFiles } from "./helpers/code-ast.ts";
 import { ROOT } from "./helpers/env.ts";
 
-const web = webFiles();
-const testFiles = webFiles("tests");
+const web = tsFiles("web");
+const testFiles = tsFiles("tests");
 const per = (files: string[]) => files.map((f) => ({ f, c: code([f]) }));
 const webPer = per(web);
 /** The files of `list` whose code calls `name` (the callee's last name). */

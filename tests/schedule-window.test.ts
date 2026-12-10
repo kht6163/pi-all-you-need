@@ -12,7 +12,7 @@ import { describeRepeat, nextRepeat, outsideWindow, parseWhen, WHEN_HELP, WhenEr
 import { ScheduleDoc, ScheduleLate, scheduleRequest } from "../src/schedules.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
 
@@ -84,7 +84,7 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     now: () => Date.now() + offset, scheduleTickMs: 25,
   });
   const close = async (agent: any) => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); };
-  const users = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s.items.filter((i: any) => i.type === "user"); };
+  const users = async (c: any) => (await summarizedState(c)).items.filter((i: any) => i.type === "user");
   const hhmm = (at: number) => new Date(at).toISOString().slice(11, 16);
   /** A UTC window that opens `startIn` from now (a whole minute) and is `len` long: "every 10m between A and B <text>". */
   const windowed = (startIn: number, len: number, text: string) => {

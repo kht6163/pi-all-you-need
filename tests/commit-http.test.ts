@@ -11,6 +11,7 @@ import { pushedShas } from "../src/features/commit.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
+import { pollState } from "./helpers/http.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-commit-http-");
@@ -34,10 +35,7 @@ async function session(path: string, worktree = false): Promise<string> {
   const r = (await post("/api/sessions", { projectId: pids.get(path), ...(worktree ? { worktree: true } : {}) })).j;
   return String(r.id);
 }
-const until = async (id: string, ok: (st: any) => unknown) => {
-  for (let i = 0; i < 300; i++) { const st = (await get(`/api/sessions/${id}/state`)).j; if (ok(st)) return st; await Bun.sleep(20); }
-  throw new Error("the session's state never matched");
-};
+const until = (id: string, ok: (st: any) => unknown) => pollState({ get }, id, (st) => (ok(st) ? st : undefined), { ms: 15_000 });
 const idle = (id: string) => until(id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued));
 let n = 0;
 function repo(identity = true): string {

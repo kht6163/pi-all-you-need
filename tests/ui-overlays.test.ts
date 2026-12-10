@@ -9,7 +9,7 @@
 // hashchange: before, it stayed open over another opener, the login form or another session's transcript)
 // Browser-less; tests/e2e.test.ts registers an overlay from a fragment and sees it closed on its occasions.
 import { describe, expect, test } from "bun:test";
-import { callsOf, code, pageFiles, webFiles } from "./helpers/code-ast.ts";
+import { callsOf, code, pageFiles, tsFiles } from "./helpers/code-ast.ts";
 import { loadLib, missingFrom } from "./helpers/source.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
@@ -110,7 +110,7 @@ describe("the page's registrations (at runtime: tests/helpers/web-registries.ts;
     }
     // the occasions registered for are the ones some place closes, and the other way round (a typo closes nothing):
     // every closeOverlays("<occasion>") / call("closeOverlays", "<occasion>") in web/ (AST: comments left out)
-    const web = code(webFiles());
+    const web = code(tsFiles("web"));
     const called = new Set([...callsOf(web, "closeOverlays").map((c) => c.args[0]), ...callsOf(web, "call", "closeOverlays").map((c) => c.args[1])].filter((o): o is string => !!o));
     const named = new Set(Object.keys(REG.overlays));
     expect([...named].filter((o) => !called.has(o))).toEqual([]);

@@ -14,7 +14,7 @@ import { FATAL_CODES } from "../src/supervise.ts";
 import { gitSha, pkgVersion, versionInfo, versionLine } from "../src/version.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
-import { spawnServe, waitLog } from "./helpers/server.ts";
+import { piaynCli, spawnServe, waitLog } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -23,16 +23,8 @@ const BUN = process.execPath;
 const tmp = tmpHome("piayn-cli-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
-const env = (extra: Record<string, string> = {}) => {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, HOME: testHome, PIAYN_STUB: "1", ...extra })) if (v !== undefined) e[k] = v;
-  return e;
-};
-/** Runs bin/piayn.ts to its end: { code, out, err }. */
-function cli(args: string[]) {
-  const r = Bun.spawnSync([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: env(), stdout: "pipe", stderr: "pipe", timeout: 30000 });
-  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
-}
+/** Runs bin/piayn.ts to its end with the fake home: { code, out (stdout and stderr), err }. */
+const cli = (args: string[]) => piaynCli(args, { HOME: testHome, PIAYN_STUB: "1" });
 
 describe("Stage 2.5v: --help", () => {
   test("earlyRequest: help and version before any command", () => {

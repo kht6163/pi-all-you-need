@@ -30,7 +30,7 @@ import { gate } from "./helpers/gate.ts";
 import { client, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-spend-limits-");
@@ -77,7 +77,7 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
   const start = (c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
   const running = (c: any) => c.commit(async (tx: any) => (await tx.doc(LiveDoc, c.id)).run !== undefined, A.context) as Promise<boolean>;
   /** The transcript as the browser gets it (summarize). */
-  const itemsOf = async (c: any) => { const v = await viewState(c, A.context); try { return A.summarize(v.value).items as any[]; } finally { v.dispose?.(); } };
+  const itemsOf = async (c: any) => (await summarizedState(c)).items as any[];
   const spendNotes = async (c: any) => (await itemsOf(c)).filter((i) => i.type === "note" && String(i.code).startsWith("spend_"));
   const refused = (c: any) => A.sendMessage(c, "refused?", undefined, undefined, "steer", undefined, undefined, agent.chooseNext).then(() => undefined, (e) => e);
   const req = (method: string) => new Request("http://x/", { method });

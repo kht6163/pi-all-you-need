@@ -8,7 +8,6 @@
 //   bun run t tests/system-files.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
@@ -17,6 +16,7 @@ import { createRemoteFiles } from "../src/ssh/remote-files.ts";
 import { createRemoteFs } from "../src/ssh/remote-fs.ts";
 import { createSystemFiles, SYSTEM_FILE_MAX, SYSTEM_FILES_EXTENSION } from "../src/system-files.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
 
@@ -166,7 +166,7 @@ describe("an SSH remote project's files (the helper's existing scanContext and r
 describe("over HTTP", () => {
   const home = join(tmp, "home-http"), root = join(tmp, "proj");
   let s: Srv, c: Client, pid = "";
-  const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
+  const git = (cwd: string, ...a: string[]) => hostGitFor(tmp)(cwd, a);
   const idle = (id: string): Promise<any> => pollState(c, id, (st) => !st.busy && !(st.items ?? []).some((x: any) => x.queued) && st, { ms: 15_000, every: 50, what: "the session settled" });
   const sizes = async (id: string) => {
     expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);

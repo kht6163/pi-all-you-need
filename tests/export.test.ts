@@ -12,6 +12,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
 import { cssSource, hookFns, htmlSource, loadLib, menuEntry, itemsSource, spriteSource } from "./helpers/source.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 
@@ -194,14 +195,7 @@ describe("GET /api/sessions/:id/export", () => {
   let srv: Awaited<ReturnType<typeof startServer>>;
   let base = "", sid = "";
   const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
-  const idle = async () => {
-    for (let i = 0; i < 200; i++) {
-      const st: any = await (await fetch(`${base}/api/sessions/${sid}/state`)).json();
-      if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
-      await Bun.sleep(50);
-    }
-    throw new Error("session did not settle");
-  };
+  const idle = () => poll("the session to settle", async () => await (await fetch(`${base}/api/sessions/${sid}/state`)).json() as any, { ok: (st: any) => !st.busy && !(st.items ?? []).some((x: any) => x.queued), ms: 15_000 });
   afterAll(async () => { await srv?.stop(); });
 
   test("a session with a tool call, thinking and a secret exports as masked Markdown", async () => {

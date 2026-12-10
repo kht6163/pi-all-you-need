@@ -2,7 +2,7 @@
 // string literal is a string (not code), a call is its callee and its literal arguments. For the "X is gone" lints that
 // replaced the page source-text checks (wave 8.9, R2b) - not for pinning code as written.
 import ts from "typescript";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./env.ts";
 
@@ -10,14 +10,7 @@ import { ROOT } from "./env.ts";
 export type Call = { callee: string; name: string; args: (string | null)[] };
 export type Code = { names: Set<string>; strings: Set<string>; calls: Call[] };
 
-/** Every .ts / .tsx file under web/ (or `dir` under the root), as root-relative paths, in name order. */
-export function webFiles(dir = "web"): string[] {
-  return (readdirSync(join(ROOT, dir), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).sort().map((f) => `${dir}/${f}`);
-}
-/** The page (what was app.js with its app.d fragments): web/core/page/*.ts, the head, the boot and window.__piayn. */
-export function pageFiles(): string[] {
-  return [...webFiles("web/core/page"), "web/core/page-head.ts", "web/core/boot.ts", "web/core/test-window.ts"];
-}
+export { pageFiles, tsFiles } from "./ast-names.ts"; // (Stage 11.4g: one list of the page files)
 const literal = (n: ts.Node): string | null => (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : null);
 const cache = new Map<string, Code>();
 /** The identifiers (and property names), string literals and calls of `files` (root-relative), one set for all. */

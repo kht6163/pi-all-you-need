@@ -14,6 +14,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
 import { cssSource, htmlSource, loadLib, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 
@@ -229,14 +230,7 @@ describe("GET /api/sessions/:id/image/<entryId>/<n>", () => {
   let base = "", sid = "", other = "";
   const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
   const get = (path: string, headers: Record<string, string> = {}) => fetch(`${base}${path}`, { headers });
-  const idle = async (id = sid) => {
-    for (let i = 0; i < 200; i++) {
-      const st: any = await (await fetch(`${base}/api/sessions/${id}/state`)).json();
-      if (!st.busy && !(st.items ?? []).some((x: any) => x.queued)) return st;
-      await Bun.sleep(50);
-    }
-    throw new Error("session did not settle");
-  };
+  const idle = (id = sid) => poll("the session to settle", async () => await (await fetch(`${base}/api/sessions/${id}/state`)).json() as any, { ok: (st: any) => !st.busy && !(st.items ?? []).some((x: any) => x.queued), ms: 15_000 });
   afterAll(async () => { await srv?.stop(); });
 
   test("a read of a png: the card counts it, the route serves it (sniffed, no-store, same-origin); every other id / index / method / site is refused", async () => {

@@ -9,8 +9,9 @@ import { createRestartGate, registerAboutRoutes } from "../src/features/about.ts
 import { holdSends, registerDrainRoutes } from "../src/features/drain.ts";
 import { registerUpdateRoutes } from "../src/features/update.ts";
 import { sendRefusal } from "../src/session-send.ts";
+import { poll } from "./helpers/poll.ts";
 
-const until = async (f: () => boolean, ms = 3000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await Bun.sleep(5); return f(); };
+const until = (f: () => boolean, ms = 3000) => poll("the condition", f, { ms, every: 5 });
 const zero: DrainCounts = { sessions: 0, background: 0, skills: 0 };
 
 /** A drain over counts the test sets, with a run that records its calls and the hold. */

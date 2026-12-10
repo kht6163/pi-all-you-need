@@ -5,7 +5,7 @@
 // up in the SSE state without a reload. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp
 // PIAYN_HOME and HOME. Run:
 //   bun test tests/branch.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { branchField, HEAD_FRESH_MS, HEAD_WAIT_MS, HeadCache, headFreshMs, headOf, headWithin, parseGitDir, parseHead, sameHead } from "../src/branch.ts";
@@ -224,7 +224,7 @@ describe("branch in /state and the SSE state", () => {
   /** /state until `ok` holds for it (the head is kept 300 ms here; the bound is the real HEAD_FRESH_MS's). */
   const stateUntil = (id: string, ok: (st: any) => boolean) => pollState({ get }, id, (st) => ok(st) && st, { ms: HEAD_FRESH_MS * 3, every: 100 });
 
-  test("start", async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
+  beforeAll(async () => { s = await startServer({ home, env: SERVER_ENV }); }, 40000);
 
   test("outside git: no branch", async () => {
     const P = join(tmp, "plain");
@@ -282,5 +282,5 @@ describe("branch in /state and the SSE state", () => {
     } finally { sse.close(); }
   }, 60000);
 
-  test("stop", async () => { await s.stop(); });
+  afterAll(async () => { await s?.stop(); });
 });

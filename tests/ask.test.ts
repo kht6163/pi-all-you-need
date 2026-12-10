@@ -15,7 +15,7 @@ import * as A from "../src/agent.ts";
 import * as Ask from "../src/ask.ts";
 import { askCall, AskAnswer, askingOf, ASK_MEMO, checkAnswers, CHAT, createAskTool, DECLINED, LINKED, normalizeQuestions, NOT_A_SESSION, replyOf } from "../src/ask.ts";
 import { parksCall } from "../src/codemode.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 import { personRequest } from "../src/mcp/tools.ts";
 import { PRC_AUTO } from "../src/pr-comment.ts";
 import { LEAD, MESSAGE_ENTRY_KIND } from "../src/teams.ts";
@@ -175,7 +175,7 @@ describe("the Ask call in an agent (signals)", () => {
     try {
       const c: any = await A.createSession(agent, dir);
       const slot = (status: string) => poll(`the ask slot ${status}`, async () => ((await agent.harness.snapshot(LiveDoc, c.id, ctx))?.tools ?? []).find((s: any) => s?.name === "ask" && s.status === status && s.taskId !== undefined), { ms: 10_000 });
-      const lastTool = async () => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return [...s.items].reverse().find((i: any) => i.type === "tool" && i.name === "ask"); };
+      const lastTool = async () => [...(await summarizedState(c)).items].reverse().find((i: any) => i.type === "tool" && i.name === "ask");
       await A.sendMessage(c, `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`, { requestId: personRequest("ask-early"), choose: agent.chooseNext });
       const s1: any = await slot("running");
       expect(await agent.harness.signal(s1.taskId, AskAnswer, s1.callId, { kind: "answered", answers: [{ picked: ["Postgres"] }, { picked: ["Redis"] }] }, ctx)).toBe("delivered");
@@ -215,7 +215,7 @@ describe("a turn no person started asks (Stage 10.6k, D526)", () => {
   afterAll(async () => { await agent?.harness.close(ctx).catch(() => {}); await agent?.codemode.close().catch(() => {}); });
   const askText = `STUB_TOOL:ask ${JSON.stringify({ questions: QUESTIONS })}`;
   const parked = (c: any) => poll("the ask card", async () => ((await agent.harness.snapshot(LiveDoc, c.id, ctx))?.tools ?? []).find((s: any) => s?.name === "ask" && s.status === "sleeping" && s.taskId !== undefined), { ms: 10_000 });
-  const items = async (c: any) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s.items as any[]; };
+  const items = async (c: any) => (await summarizedState(c)).items as any[];
   const answer = { kind: "answered", answers: [{ picked: ["SQLite"] }, { picked: ["Redis"] }] };
 
   // a member's final answer as src/teams.ts's reporter sends it into the lead (its request id, its entry, a steer); the

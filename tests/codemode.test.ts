@@ -21,6 +21,7 @@ import { gate } from "./helpers/gate.ts";
 import { poll } from "./helpers/poll.ts";
 import { loadLib } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 
 const ctx = A.context;
 const tmp = tmpHome("piayn-cm-");
@@ -36,7 +37,7 @@ async function open(name: string, extra: Partial<Parameters<typeof A.openAgent>[
   return { agent, dir, close: async () => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); } };
 }
 const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+const state = (c: any) => summarizedState(c);
 async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
 const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;

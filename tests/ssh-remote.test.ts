@@ -13,6 +13,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, wr
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { hostGitFor } from "./helpers/git.ts";
 import { client, runTools, waitReply, type Client } from "./helpers/http.ts";
 import { SSH_PATHS } from "../src/ssh/types.ts";
 import { poll } from "./helpers/poll.ts";
@@ -40,7 +41,7 @@ let hostId = "", pid = "", rhome = "", root = "";
 // (Stage 6.2g) a value the server knows (PIAYN_STUB_SECRET; synthetic): the bash tool's window on the host shows no part
 const SECRET = "ssh.window.6-2g.Kq4Zp8Vx2W";
 
-const git = (cwd: string, ...a: string[]) => spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main", ...a], { cwd, encoding: "utf8" });
+const git = (cwd: string, ...a: string[]) => hostGitFor(tmp)(cwd, a);
 const row = async () => (await c.get("/api/projects")).j.projects.find((p: any) => p.id === pid);
 const hostState = async () => (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id === hostId)?.state;
 /** (Stage 10.8l) The fs-mode channels opened since `t` (any helper's: a project's or the host's own). */

@@ -9,6 +9,7 @@ import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 
@@ -108,14 +109,7 @@ describe("GET /api/sessions/:id/search", () => {
   let base = "", sid = "", other = "";
   const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
   const get = async (path: string) => { const r = await fetch(`${base}${path}`); return { status: r.status, body: await r.json().catch(() => null) as any }; };
-  const idle = async (id = sid) => {
-    for (let i = 0; i < 200; i++) {
-      const st: any = await (await fetch(`${base}/api/sessions/${id}/state`)).json();
-      if (!st.busy && !st.compacting && !(st.items ?? []).some((x: any) => x.queued)) return st;
-      await Bun.sleep(50);
-    }
-    throw new Error("session did not settle");
-  };
+  const idle = (id = sid) => poll("the session to settle", async () => await (await fetch(`${base}/api/sessions/${id}/state`)).json() as any, { ok: (st: any) => !st.busy && !st.compacting && !(st.items ?? []).some((x: any) => x.queued), ms: 15_000 });
   const search = (q: string, id = sid) => get(`/api/sessions/${id}/search?q=${encodeURIComponent(q)}`);
   afterAll(async () => { await srv?.stop(); });
 

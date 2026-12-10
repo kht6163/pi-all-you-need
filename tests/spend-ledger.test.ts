@@ -19,6 +19,7 @@ import { CHECKPOINT_EVERY, createSpendLedger, daysBefore, KEEP_DAYS, KEEP_DETAIL
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { poll } from "./helpers/poll.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -485,11 +486,7 @@ describe("over HTTP: /api/spend and /api/sessions/:id/spend", () => {
   }, 40_000);
   afterAll(() => srv?.stop());
   const tokensOf = (u: any) => u.input + u.output + u.cacheRead + u.cacheWrite;
-  const spendUntil = async (q: string, ok: (j: any) => boolean) => {
-    let j: any;
-    for (let i = 0; i < 250; i++) { j = (await c.get(`/api/spend${q}`)).j; if (ok(j)) return j; await Bun.sleep(20); }
-    throw new Error(`spend never matched: ${JSON.stringify(j).slice(0, 600)}`);
-  };
+  const spendUntil = (q: string, ok: (j: any) => boolean) => poll(`/api/spend${q} to match`, async () => (await c.get(`/api/spend${q}`)).j, { ok });
 
   test("two sessions' usage is today's total, by model, session and project; a session's own view; methods; a delete keeps the rows", async () => {
     const a = (await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id;

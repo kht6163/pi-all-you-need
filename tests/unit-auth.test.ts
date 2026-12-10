@@ -5,8 +5,8 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { maskExec } from "../src/mask.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { NO_PI_DIR_CLI, piaynCli, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { piaynCli, piaynCliAsync, startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
@@ -18,18 +18,11 @@ const TEST_PORT = Number(process.env.PIAYN_TEST_PORT) || 0;
 // picks again when another process takes it first (exit 4). A running server's port is s.port.
 const SRV_PORT = process.env.PIAYN_TEST_PORT ? TEST_PORT : undefined;
 const tmp = tmpHome("piayn-qa-");
-const BUN = process.execPath;
 const mode = (p: string) => (statSync(p).mode & 0o777).toString(8);
 const cli = (args: string[], env: Record<string, string | undefined> = {}) => piaynCli(args, env, tmp);
 /** cli, not blocking: several refusals start at once (Stage 4.7v: one after another, ten CLI starts under load took the
  *  whole 5 s of a test; each loads the server's modules before it refuses). */
-const cliAsync = async (args: string[], env: Record<string, string | undefined> = {}) => {
-  const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_PI_DIR_CLI, ...env })) if (v !== undefined) e[k] = v;
-  const p = Bun.spawn([BUN, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd: tmp, stdout: "pipe", stderr: "pipe" });
-  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
-  return { code, out: out + err };
-};
+const cliAsync = (args: string[], env: Record<string, string | undefined> = {}) => piaynCliAsync(args, env, tmp);
 // Every server test home gets TEST_PROJECT (startServer seedProject) and sessions are created in it (PJ).
 const PJ = JSON.stringify({ projectId: TEST_PROJECT });
 const J = { "content-type": "application/json" };

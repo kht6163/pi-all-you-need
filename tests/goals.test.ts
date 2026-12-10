@@ -4,7 +4,7 @@
 // timeout), /state and the SSE state, the list row, Stop. Adapted from pi-pocket (MIT) test/goals.test.ts. The stub model
 // answers any text; no network. Run:
 //   bun test tests/goals.test.ts
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { defineExtension, GenerationTask, hook } from "@earendil-works/pi-durable";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,10 +12,10 @@ import * as A from "../src/agent.ts";
 import { checkTail, CUT_OFF_TAIL, GOAL_PREFIX, goalCheckNote, goalCommand, goalContinue, goalEndField, goalEntryText, goalField, GoalRefused, goalSection, MAX_CHECKS, MAX_GOAL_COMMAND, TAIL_CHARS } from "../src/goals.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { sseState } from "./helpers/http.ts";
+import { sseState, stateOf } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { viewState } from "../src/durable-views.ts";
+import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
 
@@ -69,7 +69,7 @@ describe("goals.ts", () => {
 describe("the goal hook in the agent", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
   const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
-  async function state(c: any) { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; }
+  const state = (c: any) => summarizedState(c);
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const notes = (s: any) => s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
 
@@ -298,7 +298,7 @@ describe("a restart during a check", () => {
     try {
       const c: any = await A.getSession(agent, id);
       await c.waitForIdle(ctx);
-      const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.();
+      const s = await summarizedState(c);
       const codes = s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_")).map((i: any) => i.code);
       // the cut-off check counted as check 1; the next answer's check passed
       expect(calls).toEqual(["check", "check"]);
@@ -355,7 +355,7 @@ describe("the server's shutdown during a check", () => {
     try {
       const c: any = await A.getSession(agent, id);
       await c.waitForIdle(ctx);
-      const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.();
+      const s = await summarizedState(c);
       expect([calls, answers]).toEqual([["check", "check"], 2]);
       expect(s.items.map((i: any) => i.type === "note" ? i.code : i.type)).toEqual(["goal_set", "user", "assistant", "goal_cut_off", "assistant", "goal_met"]);
       expect((await A.sessionGoal(agent, c)).goalEnd).toMatchObject({ event: "met", tries: 2 });
@@ -395,11 +395,11 @@ describe("goals over HTTP (the check in the project's folder, on this computer)"
    * `ms` stays below the timeout of every test that calls it, so a hang fails with `what` and no poll outlives its test.
    */
   const until = <T>(what: string, probe: () => T | Promise<T>, ok: (v: T) => unknown, ms = 30000) => poll(what, probe, { ok, ms });
-  const state = async () => (await get(`/api/sessions/${sid}/state`)).j;
+  const state = () => stateOf({ get }, sid);
   const idle = () => until("the session to settle", state, (st: any) => !st.busy && !(st.items ?? []).some((x: any) => x.queued));
   const goalNotes = (st: any) => st.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
 
-  test("start, a project and a session", async () => {
+  beforeAll(async () => { // a project and a session
     s = await startServer({ home, env: SERVER_ENV });
     const p = await post("/api/projects", { path: P });
     expect(p.status).toBe(201);

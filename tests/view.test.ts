@@ -6,7 +6,7 @@
 // worktree session resolving relative paths in its worktree. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port)
 // with a temp PIAYN_HOME and HOME; reads go through the server's real file helper. Run:
 //   bun test tests/view.test.ts
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -44,7 +44,7 @@ describe("GET /view and /raw", () => {
   const view = (path: string) => get(`/api/sessions/${sid}/view?path=${encodeURIComponent(path)}`);
   const raw = (path: string, headers: Record<string, string> = {}) => get(`/api/sessions/${sid}/raw?path=${encodeURIComponent(path)}`, headers);
 
-  test("start, a project with files and a session", async () => {
+  beforeAll(async () => { // a project with files and a session
     mkdirSync(join(P, "src", "deep"), { recursive: true });
     mkdirSync(OUT, { recursive: true });
     writeFileSync(join(P, "README.md"), "# Hello\n\nSee `src/app.ts`.\n");
@@ -274,5 +274,5 @@ describe("GET /view and /raw", () => {
     expect([up.j.kind, up.j.display, up.j.path]).toEqual(["dir", "..", join(G, ".piayn/worktrees")]);
   }, 60000);
 
-  test("stop", async () => { await s.stop(); });
+  afterAll(async () => { await s?.stop(); });
 });

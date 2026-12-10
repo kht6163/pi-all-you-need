@@ -32,7 +32,7 @@ import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
-import { commandRegs, commandRunner, cssSource, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { HOST_RUNNER_PROJECT, testHostRunner, testRunner } from "./helpers/runner.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { CLOSE_MS, findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
@@ -48,11 +48,11 @@ const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
 
 /**
- * The test sources the scans below read, as paths under tests/: the top-level files ending in `ext` but this one, then
+ * The test sources the scans below read, as paths under tests/: the top-level files ending in one of `ext` but this one, then
  * the browser e2e step modules tests/e2e.d/*.ts (Stage 3.3b: test code that is not a *.test.ts file).
  */
-const testSources = (ext: string) => [
-  ...readdirSync(join(ROOT, "tests")).filter((f) => f.endsWith(ext) && f !== "helpers.test.ts"),
+const testSources = (...ext: string[]) => [
+  ...readdirSync(join(ROOT, "tests")).filter((f) => ext.some((x) => f.endsWith(x)) && f !== "helpers.test.ts"),
   ...readdirSync(E2E_DIR).filter((f) => f.endsWith(".ts")).map((f) => `e2e.d/${f}`),
 ];
 
@@ -245,26 +245,6 @@ describe("source", () => {
     }
     expect(bad).toEqual([]);
   });
-  test("commandRunner (Stage 3.2b): one line when it closes there, else up to the next line starting with });", () => {
-    const src = [
-      'App.command("sample", (arg, sid) => f(sid)); // a note',
-      'App.command("sample-open", async (arg, sid) => { await f(); // a note',
-      '  g(sid);',
-      '});',
-      'App.command("sample-str", () => notice("{ not a brace"));',
-      'App.command("sample-last", () => {',
-      '  h();',
-      '});',
-    ].join("\n"); // (no newline at the end)
-    expect(commandRegs(src).map((r) => r.name)).toEqual(["sample", "sample-open", "sample-str", "sample-last"]);
-    expect(commandRunner(src, "sample")).toBe('App.command("sample", (arg, sid) => f(sid)); // a note');
-    expect(commandRunner(src, "sample-open")).toBe('App.command("sample-open", async (arg, sid) => { await f(); // a note\n  g(sid);\n});');
-    expect(commandRunner(src, "sample-str")).toBe('App.command("sample-str", () => notice("{ not a brace"));');
-    expect(commandRunner(src, "sample-last")).toBe('App.command("sample-last", () => {\n  h();\n});');
-    expect(commandRunner('x();\nApp.command("sample", () => 1);', "sample")).toBe('App.command("sample", () => 1);'); // last line, no "\n"
-    expect(() => commandRunner(src, "nothing")).toThrow("no App.command nothing");
-    expect(() => commandRunner('App.command("sample", () => {\n  h();', "sample")).toThrow("no closing");
-  });
 });
 
 describe("server", () => {
@@ -351,25 +331,34 @@ describe("parallel runs (Stage 3.0c)", () => {
           body += `${lines[j]}\n`;
           for (const ch of lines[j]!) { if (ch === "{") { depth++; started = true; } else if (ch === "}") depth--; }
           if (started && depth <= 0) break;
-          if (!started && j > i + 2) break;
+          if (!started && (j > i + 2 || /;\s*$/.test(lines[j]!))) break; // (a one-line definition without a body: ends there)
         }
-        if (/Date\.now\(\)\s*\+/.test(body) && /Bun\.sleep\(/.test(body) && /\b(?:for|while)\b/.test(body) && /\bthrow\b/.test(body)) out.push(m[2] ?? m[3] ?? m[4]!);
+        // (Stage 11.4g) or a count of tries: for (let i = 0; i < 300; i++)
+        const deadline = /Date\.now\(\)\s*\+/.test(body) || /for \(let \w+ = 0; \w+ < \d+; \w+\+\+\)/.test(body);
+        if (deadline && /Bun\.sleep\(/.test(body) && /\b(?:for|while)\b/.test(body) && /\bthrow\b/.test(body)) out.push(m[2] ?? m[3] ?? m[4]!);
       }
       return out;
     };
     expect(loops('async function until(f) {\n  const end = Date.now() + 5;\n  for (;;) { if (await f()) return; if (Date.now() > end) throw new Error("x"); await Bun.sleep(5); }\n}\n')).toEqual(["until"]);
     expect(loops('const w = async (f) => { for (const end = Date.now() + 5; Date.now() < end; await Bun.sleep(5)) if (await f()) return; throw new Error("t"); };\n')).toEqual(["w"]);
     expect(loops('const until = (f, ms = 5000) => poll("the condition", f, { ms });\n')).toEqual([]);
+    expect(loops('const until = async (id) => {\n  for (let i = 0; i < 300; i++) { const st = await get(id); if (st) return st; await Bun.sleep(20); }\n  throw new Error("never");\n};\n')).toEqual(["until"]);
     expect(loops("async function childWith(m) {\n  for (const end = Date.now() + 1000; Date.now() < end; await Bun.sleep(1)) if (m()) return 1;\n  return 0;\n}\n")).toEqual([]);
-    // a copy of stateOf (a definition whose whole body reads /state's j) or of newSession
-    const STATE_COPY = /^\s*(?:const|let) \w+ = async \([^)]*\) => \(await \w+\.get\(`\/api\/sessions\/\$\{\w+\}\/state`\)\)\.j;?$/m;
+    // a copy of stateOf (a definition whose whole body reads /state's j, or a field of it; a client's get or a local one)
+    // or of newSession; (Stage 11.4g) of tests/helpers/agent-state.ts summarizedState (a durable view summarized, in one line)
+    const STATE_COPY = /^\s*(?:const|let) \w+ = async \([^)]*\) => \(await (?:\w+\.)?get\(`\/api\/sessions\/\$\{\w+\}\/state`\)\)\.j(?:\.\w+)*;?$/m;
     expect(STATE_COPY.test("  const state = async (id: string) => (await c.get(`/api/sessions/${id}/state`)).j;")).toBe(true);
+    expect(STATE_COPY.test("  const state = async () => (await get(`/api/sessions/${sid}/state`)).j.memory;")).toBe(true);
     expect(STATE_COPY.test("  const state = (id: string) => stateOf(c, id);")).toBe(false);
+    const SUMMARY_COPY = /\bviewState\([^)]*\)[^\n]*\bsummarize\(|\bsummarize\(\(await viewState\(/;
+    expect([SUMMARY_COPY.test("const s = async (c) => { const v = await viewState(c, ctx); const s = A.summarize(v.value); v.dispose?.(); return s; };"), SUMMARY_COPY.test("expect(summarize((await viewState(a, context)).value).items)"), SUMMARY_COPY.test("const s = await summarizedState(c);")])
+      .toEqual([true, true, false]);
     const bad: string[] = [];
-    for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e.d/"))) {
+    for (const f of testSources(".test.ts", ".test.tsx").filter((f) => !f.startsWith("e2e.d/"))) {
       const src = readFileSync(join(ROOT, "tests", f), "utf8");
       for (const n of loops(src)) bad.push(`${f}: ${n} (a wait loop: tests/helpers/poll.ts poll)`);
       if (STATE_COPY.test(src)) bad.push(`${f}: a copy of stateOf`);
+      if (SUMMARY_COPY.test(src)) bad.push(`${f}: a copy of summarizedState`);
       if (/^\s*(?:const|let) newSession = |^\s*(?:async )?function newSession\b/m.test(src)) bad.push(`${f}: a copy of newSession`);
     }
     expect(bad).toEqual([]);
@@ -378,12 +367,13 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("no test file keeps its own SSE reader, git, client, CLI runner or storage (Stage 5.4k): http.ts sseState / sseEvents / client, git.ts hostGitFor, server.ts piaynCli, fakedom.ts MemStorage", () => {
     const bad: string[] = [];
     // (tests/e2e.test.ts and its header are left as they are: code rules §2)
-    for (const f of testSources(".test.ts").filter((f) => !f.startsWith("e2e"))) {
+    for (const f of testSources(".test.ts", ".test.tsx").filter((f) => !f.startsWith("e2e"))) {
       const src = readFileSync(join(ROOT, "tests", f), "utf8");
       if (/fetch\(`[^`]*\/events/.test(src) && /\.getReader\(\)/.test(src)) bad.push(`${f}: an SSE reader of its own`);
-      if (/Bun\.spawnSync\(\["git", "-c", "user\.name=t"/.test(src)) bad.push(`${f}: a copy of hostGitFor`);
+      // (Stage 11.4g: Bun's or node:child_process's spawnSync, the argv as one array or "git" and the rest)
+      if (/spawnSync\(\[?"git", \[?"-c", "user\.name=t"/.test(src)) bad.push(`${f}: a copy of hostGitFor`);
       if (/^(?:async )?function client\(/m.test(src)) bad.push(`${f}: a copy of client`);
-      if (/Bun\.spawnSync\(\[\w+, join\(ROOT, "bin\/piayn\.ts"\), \.\.\.args\], \{ env: e, cwd: tmp \}\)/.test(src)) bad.push(`${f}: a copy of piaynCli`);
+      if (/Bun\.spawn(?:Sync)?\(\[[\w.]+, join\(ROOT, "bin\/piayn\.ts"\), \.\.\.args\]/.test(src)) bad.push(`${f}: a copy of piaynCli`);
       if (/^class MemStorage\b/m.test(src)) bad.push(`${f}: a copy of MemStorage`);
     }
     expect(bad).toEqual([]);
