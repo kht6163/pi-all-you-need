@@ -11,7 +11,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { cssSource, hookFns, htmlSource, loadLib, itemsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, itemsSource } from "./helpers/source.ts";
 import { poll } from "./helpers/poll.ts";
 
 cleanEnv();

@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, htmlSource, loadLib, menuEntries, menuEntry, missingKeys, withLocale } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingKeys, withLocale } from "./helpers/source.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);

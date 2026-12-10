@@ -18,7 +18,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cssFile, cssSource, hookFns, htmlSource, libSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, spriteSource, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssFile, cssSource, htmlSource, libSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, spriteSource, withLocale, sessionsSource } from "./helpers/source.ts";
 import ts from "typescript";
 import { names, pageFiles, tsFiles } from "./helpers/ast-names.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";

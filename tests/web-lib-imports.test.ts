@@ -18,13 +18,13 @@ const walk = (d: string, out: string[] = []): string[] => {
 /** web/ but web/lib (8.8u: web/core, web/ui, features a–l; 8.8v: features m–z). */
 const scope = walk(WEB).filter((f) => !f.startsWith(join(WEB, "lib") + "/"));
 const rel = (f: string) => relative(ROOT, f);
-const parse = (f: string) => ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-/** Code reads of a name (identifiers and property names; no comments, no strings). */
-function reads(f: string, name: string): number {
-  let n = 0;
-  const v = (x: ts.Node) => { if (ts.isIdentifier(x) && x.text === name) n++; ts.forEachChild(x, v); };
-  v(parse(f));
-  return n;
+/** The names of `names` `text` reads in code (identifiers and property names; no comments, no strings). */
+function reads(f: string, text: string, names: string[]): Set<string> {
+  const got = new Set<string>();
+  if (!names.some((n) => text.includes(n))) return got; // (Stage 11.5c: parsed only when a name is in the text)
+  const v = (x: ts.Node) => { if (ts.isIdentifier(x) && names.includes(x.text)) got.add(x.text); ts.forEachChild(x, v); };
+  v(ts.createSourceFile(f, text, ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS));
+  return got;
 }
 /** (Stage 8.9a, D437) core.ts and its core-*.ts modules: their named exports as one object (each name in one module). */
 async function coreAll(): Promise<any> {
@@ -38,9 +38,14 @@ const KEEPS_OBJECT = new Set(["core/test-window-late.ts"].map((f) => join(WEB, f
 
 describe("(Stage 8.8u–8.8v) web/: web/lib by named import", () => {
   test("(8.8v) no pageLib anywhere in web/ (globals.ts has none), and no PiaynLib read but the e2e's window", () => {
-    expect(walk(WEB).filter((f) => reads(f, "pageLib")).map(rel)).toEqual([]);
-    expect(walk(WEB).filter((f) => readFileSync(f, "utf8").includes("pageLib(")).map(rel)).toEqual([]);
-    expect(scope.filter((f) => !KEEPS_OBJECT.has(f) && reads(f, "PiaynLib")).map(rel)).toEqual([]);
+    // (Stage 11.5c) each file read once, parsed at most once: three passes over web/ took over 5 s under load
+    const bad: string[] = [];
+    for (const f of walk(WEB)) {
+      const text = readFileSync(f, "utf8"), got = reads(f, text, ["pageLib", "PiaynLib"]);
+      if (got.has("pageLib") || text.includes("pageLib(")) bad.push(`${rel(f)}: pageLib`);
+      if (got.has("PiaynLib") && scope.includes(f) && !KEEPS_OBJECT.has(f)) bad.push(`${rel(f)}: PiaynLib`);
+    }
+    expect(bad).toEqual([]);
   });
   test("every imported name is its module's export", async () => {
     const seen: string[] = [];

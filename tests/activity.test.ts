@@ -16,7 +16,7 @@ import { MemStorage } from "./helpers/fakedom.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { cssSource, hookFns, htmlSource, loadLib, sseFns, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");

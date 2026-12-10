@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { findSkillsCli } from "../src/skills/cli-pin.ts";
 import { SkillError, skillJob } from "../src/skills/job.ts";
 import { skillManager } from "../src/skills/managers.ts";
-import { createNpxSkills } from "../src/skills/npx.ts";
+import { createNpxSkills, folderRefused } from "../src/skills/npx.ts";
 import { readNpxLock } from "../src/skills/npx-lock.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
@@ -175,8 +175,11 @@ describe("src/skills/npx.ts with the fake CLI", () => {
   }, 30_000);
 
   test("(Stage 11.1j, SR16 F1) a name the CLI would write under another folder (its sanitizeName) is refused before anything runs: the preview says so, an install 400 bad_skill_pick {reason: folder}; the folder of that name stays", async () => {
+    // (Stage 11.5c) two names of one folder: twin and twin- (folders apart on any file system — Twin and twin were one
+    // folder on macOS's); names apart only in case, without a file system:
+    expect([...folderRefused(["Twin", "twin", "good"])].sort()).toEqual(["Twin", "twin"]);
     const s = setup();
-    for (const n of ["PDF", "a-", "good", "Twin", "twin"]) {
+    for (const n of ["PDF", "a-", "good", "twin", "twin-"]) {
       mkdirSync(join(s.t, "repos", "o__u", "skills", n), { recursive: true });
       writeFileSync(join(s.t, "repos", "o__u", "skills", n, "SKILL.md"), `---\nname: ${n}\ndescription: the ${n} skill\n---\nbody\n`);
     }
@@ -185,8 +188,8 @@ describe("src/skills/npx.ts with the fake CLI", () => {
     const { x } = npxOf(s);
     const pv = await x.preview("o/u");
     expect(pv.skills).toEqual([
-      { name: "PDF", description: "the PDF skill", refused: "folder" }, { name: "Twin", description: "the Twin skill", refused: "folder" },
-      { name: "a-", description: "the a- skill", refused: "folder" }, { name: "good", description: "the good skill" }, { name: "twin", description: "the twin skill", refused: "folder" },
+      { name: "PDF", description: "the PDF skill", refused: "folder" }, { name: "a-", description: "the a- skill", refused: "folder" },
+      { name: "good", description: "the good skill" }, { name: "twin", description: "the twin skill", refused: "folder" }, { name: "twin-", description: "the twin- skill", refused: "folder" },
     ]);
     for (const n of ["PDF", "a-", "twin"]) {
       const e = await errOf(() => x.install(pv.previewId, ["good", n], true));

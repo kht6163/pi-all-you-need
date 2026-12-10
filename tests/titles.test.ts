@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { htmlSource, loadLib, pageSource, publicSource, sseFns, sessionsSource } from "./helpers/source.ts";
+import { htmlSource, loadLib, pageSource, publicSource, sessionsSource } from "./helpers/source.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();

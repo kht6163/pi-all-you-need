@@ -20,7 +20,7 @@ import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fileNode, fnNode } from "./helpers/fn-ast.ts";
 import ts from "typescript";
-import { cssSource, htmlSource, loadLib, menuEntry, missingKeys, publicSource, topbarSource, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, missingKeys, publicSource, topbarSource, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");

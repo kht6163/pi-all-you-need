@@ -10,7 +10,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { cssSource, hookFns, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 const ROOT = join(import.meta.dir, "..");

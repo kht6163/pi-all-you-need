@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { cssSource, headSource, htmlSource, loadLib, menuEntry, missingFrom, overlayRegs, publicSource, pageSource, spriteSource, topbarSource, uiCode, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssSource, headSource, htmlSource, loadLib, missingFrom, publicSource, pageSource, spriteSource, topbarSource, uiCode, withLocale, sessionsSource } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");

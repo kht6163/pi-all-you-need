@@ -185,84 +185,8 @@ export const serverSource = (): string => ["src/server.ts", "src/session-hub.ts"
 // (Stage 8.9c, D439) The source-text shims (the page's whole text, a function's body, the text between two marks) went
 // with their last readers (wave 8.9 R2b): the page's checks run it (tests/web-page-*.test.ts,
 // tests/helpers/web-registries.ts) or parse it (tests/helpers/ast-names.ts); tests/helpers.test.ts keeps them out.
-
-/**
- * The top-level `App.on("<hook>", <fn>, <order>);` registrations in app.js's served text (Stage 3.0i hooks), in the order
- * they run (ascending order, equal ones in source order): [{ fn: its source text, order }]. A registration must be one
- * line at column 0 to be read here (the hub's whole list, these and React's, at runtime: tests/helpers/web-registries.ts,
- * Stage 8.8k).
- */
-export const HOOK_LINE = /^(?:  )?App\.on\("(\w+)", (.+?), (\d+)\);(?: \/\/.*)?$/gm;
-export function hooks(src: string, hook: string): { fn: string; order: number }[] {
-  const out = [...src.matchAll(HOOK_LINE)].filter((m) => m[1] === hook).map((m) => ({ fn: m[2], order: Number(m[3]) }));
-  return out.sort((a, b) => a.order - b.order);
-}
-/** The handlers' source texts of `hook`, as they run. */
-export const hookFns = (src: string, hook: string) => hooks(src, hook).map((h) => h.fn);
-
-
-/**
- * The top-level `App.onSse("<event>", <fn>, { stream: "<session|list|both>", order: <n> });` registrations in app.js's
- * served text (Stage 3.0r server-sent events), in source order: [{ event, fn (its source text), stream, order, line }].
- * One line at column 0 each, every option written out (tests/ui-sse.test.ts checks that every App.onSse( is one).
- */
-export const SSE_LINE = /^(?:  )?App\.onSse\("([\w-]+)", (.+?), \{ stream: "(session|list|both)", order: (\d+) \}\);(?: \/\/.*)?$/gm;
-export function sseRegs(src: string): { event: string; fn: string; stream: string; order: number; line: string }[] {
-  return [...src.matchAll(SSE_LINE)].map((m) => ({ event: m[1]!, fn: m[2]!, stream: m[3]!, order: Number(m[4]), line: m[0] }));
-}
-/**
- * What `stream` ("session" or "list") takes, in order, as the SSE hub (web/core/sse.ts, Stage 8.5c) does it with app.js's registrations:
- * [{ event, fn (source text) }]. `event` given: only that event's handlers' texts.
- */
-export function sseAttached(src: string, stream: "session" | "list"): { event: string; fn: string }[] {
-  const hub = loadLib().sseHub({});
-  for (const r of sseRegs(src)) hub.on(r.event, Object.assign(() => {}, { src: r.fn }), { stream: r.stream, order: r.order });
-  return hub.handlers(stream).map((h: { event: string; fn: { src: string } }) => ({ event: h.event, fn: h.fn.src }));
-}
-/** The source texts of `event`'s handlers on `stream`, in the order they are attached (and run). */
-export const sseFns = (src: string, stream: "session" | "list", event: string) => sseAttached(src, stream).filter((h) => h.event === event).map((h) => h.fn);
-
-/**
- * The top-level `App.overlay("<name>", { close: <fn>, closeOn: { <occasion>: <order>, ... } });` registrations in
- * app.js's served text (Stage 3.0s overlays), in source order: [{ name, close (its source text), closeOn, line }]. An
- * occasion is written bare (`login`) or quoted (`"open:overlay"`). One line at column 0 each (tests/ui-overlays.test.ts
- * checks that every App.overlay( is one).
- */
-export const OVERLAY_LINE = /^(?:  )?App\.overlay\("([\w-]+)", \{ close: (.+?), closeOn: \{ ((?:(?:\w+|"[\w:-]+"): \d+(?:, )?)+) \} \}\);(?: \/\/.*)?$/gm;
-export function overlayRegs(src: string): { name: string; close: string; closeOn: Record<string, number>; line: string }[] {
-  return [...src.matchAll(OVERLAY_LINE)].map((m) => ({
-    name: m[1]!, close: m[2]!, line: m[0],
-    closeOn: Object.fromEntries([...m[3]!.matchAll(/(\w+|"[\w:-]+"): (\d+)/g)].map((o) => [o[1]!.replace(/"/g, ""), Number(o[2])])),
-  }));
-}
-/**
- * A shared menu's entries (Stage 3.0o: openMenu / openHeadMenu build #session-menu / #project-head-menu from the
- * "sessionMenu" / "headMenu" hooks): the registrations of `hook` as they run, [{ act ("-" for a menu.sep() line), fn
- * (the handler's source text), order }]. tests/hooks.test.ts pins today's order; a feature's test checks its own entry.
- */
-export function menuEntries(src: string, hook: "sessionMenu" | "headMenu"): { act: string; fn: string; order: number }[] {
-  const all = [...hooks(src, hook), ...webEntries(hook)].sort((a, b) => a.order - b.order);
-  return all.map((h) => ({ ...h, act: /menu\.sep\(\)/.test(h.fn) ? "-" : (/menu\.item\(\{ act: "([\w-]+)"/.exec(h.fn) ?? [, "?"])[1]! }));
-}
-/**
- * (Stage 8.5g) A React feature's entries of `hook` (web/features/<f>/index.ts, one line each: `entry("hook", N, fn);`, the
- * same registry and numbering as app.js's App.on lines, web/core/entries.ts): [{ fn, order }].
- */
-export function webEntries(hook: string): { fn: string; order: number }[] {
-  const dir = join(ROOT, "web", "features"), out: { fn: string; order: number }[] = [];
-  for (const f of readdirSync(dir).sort()) {
-    let code = "";
-    try { code = readFileSync(join(dir, f, "index.ts"), "utf8"); } catch { continue; }
-    for (const m of code.matchAll(/^\s*entry\("(\w+)", (\d+), (.+)\);(?: \/\/.*)?$/gm)) if (m[1] === hook) out.push({ fn: m[3]!, order: Number(m[2]) });
-  }
-  return out;
-}
-/** The source text of the `hook` handler that adds the entry `act` (menuEntries); throws when there is none. */
-export function menuEntry(src: string, hook: "sessionMenu" | "headMenu", act: string): string {
-  const e = menuEntries(src, hook).find((x) => x.act === act);
-  if (!e) throw new Error(`menuEntry: no ${hook} entry ${act}`);
-  return e.fn;
-}
+// (Stage 11.5c) So did the readers of app.js's registration lines (hookFns, sseFns, overlayRegs, menuEntry / menuEntries):
+// no caller since Stage 8.9b–8.9c, the hub's runtime lists read instead (tests/helpers/web-registries.ts).
 
 /**
  * `want` is an ordered subsequence of `got` (by `same`): what is not found, in order (empty when it is). Stage 3.0k: the

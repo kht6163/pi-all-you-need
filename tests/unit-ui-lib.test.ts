@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT as ctx } from "@earendil-works/chord/context";
 import { I18N_LOCALES, loadStatic, minifyScript, placeholder } from "../src/static.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { cssSource, hookFns, htmlSource, loadLib, templateSource, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale, sessionsSource } from "./helpers/source.ts";
+import { cssSource, htmlSource, loadLib, templateSource, publicSource, serverFeatureFiles, uiCode, uiScripts, withLocale, sessionsSource } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
