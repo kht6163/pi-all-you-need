@@ -212,7 +212,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
   // What bun's --shard picks beside --parallel, --path-ignore-patterns and --timings (design-test-speed-2.md §5: not
   // checked before): each system's jobs in .github/workflows/ci.yml (its matrix), their steps run by this bun in a folder
   // of small test files, together run every file once; the smoke runs in one job of each.
-  test("steps run by bun: CI's jobs on each system (Linux: e2e, main 1/2 with serial, 2/2; macOS: main 1/3,2/3, then 3/3 with e2e and serial) run every test file once", async () => {
+  test("steps run by bun: CI's jobs on each system (Linux: e2e, main 1/2, 2/2 with serial; macOS: main 1/3,2/3, then 3/3 with e2e and serial) run every test file once", async () => {
     const ci = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", "ci.yml"), "utf8")) as any;
     const matrix: Record<string, any>[] = ci.jobs.suite.strategy.matrix.include;
     const run = ci.jobs.suite.steps.find((s: any) => s.name === "bun run test");
@@ -242,8 +242,8 @@ describe("scripts/test-run.ts (bun run test)", () => {
     expect(Object.keys(sets).sort()).toEqual(["linux", "mac"]);
     for (const os of ["ubuntu", "macos"]) expect([os, matrix.filter((m) => m.os.startsWith(os) && m.smoke === true).length]).toEqual([os, 1]);
     expect(sets).toEqual({
-      linux: [{ PIAYN_TEST_PART: "e2e", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "", PIAYN_TEST_SERIAL: "0" }, { PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "1/2", PIAYN_TEST_SERIAL: "" },
-        { PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "2/2", PIAYN_TEST_SERIAL: "0" }],
+      linux: [{ PIAYN_TEST_PART: "e2e", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "", PIAYN_TEST_SERIAL: "0" }, { PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "1/2", PIAYN_TEST_SERIAL: "0" },
+        { PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "2/2", PIAYN_TEST_SERIAL: "" }],
       mac: [{ PIAYN_TEST_PART: "main", PIAYN_TEST_E2E_APART: "", PIAYN_TEST_SHARD: "1/3,2/3", PIAYN_TEST_SERIAL: "0" }, { PIAYN_TEST_PART: "", PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_SHARD: "3/3", PIAYN_TEST_SERIAL: "" }],
     });
     const dir = join(tmp, "shards");

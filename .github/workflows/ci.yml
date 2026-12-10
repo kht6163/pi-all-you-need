@@ -46,10 +46,13 @@ jobs:
         # The browser e2e never go into a shard: among other files bun's --parallel gives the three e2e files (next to
         # each other in the --timings order) to one worker, one after another (Stage 10.6aw: ~290 s on Linux), and on
         # macOS' 3 cores a 5 s hook of another file ran out beside their Chromes (Stage 10.6u).
+        # (Stage 11.0c) Linux' serial step (~11 s) is in 2/2, beside the lighter shard (run 48431751898: 1/2 216 s, 2/2
+        # 169 s for the tests' step; bun's --shard balances the --timings sums, 520 and 531 s there, but files missing from
+        # tests/timings-ci-linux.json count 0 ms: 56 s of them were in 1/2).
         include:
           - { id: linux-e2e, os: ubuntu-latest, part: e2e, apart: "", shard: "", serial: "0", smoke: true, font: true }
-          - { id: linux-1of2, os: ubuntu-latest, part: main, apart: "", shard: "1/2", serial: "", smoke: false, font: false }
-          - { id: linux-2of2, os: ubuntu-latest, part: main, apart: "", shard: "2/2", serial: "0", smoke: false, font: false }
+          - { id: linux-1of2, os: ubuntu-latest, part: main, apart: "", shard: "1/2", serial: "0", smoke: false, font: false }
+          - { id: linux-2of2, os: ubuntu-latest, part: main, apart: "", shard: "2/2", serial: "", smoke: false, font: false }
           - { id: macos-a, os: macos-latest, part: main, apart: "", shard: "1/3,2/3", serial: "0", smoke: true, font: false }
           - { id: macos-b, os: macos-latest, part: "", apart: "1", shard: "3/3", serial: "", smoke: false, font: false }
     runs-on: ${{ matrix.os }}
