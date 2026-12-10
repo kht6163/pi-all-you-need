@@ -1,5 +1,5 @@
 // Sleeping durable tasks woken by piayn's own timer (Stage 5.4h, D284; a leaf module: src/agent.ts wires it to the
-// Harness). pi-durable 1.5.2–1.8.0 keeps one timer for the earliest sleep (scheduler #armTimer) and computes it again on
+// Harness). pi-durable 1.5.2–1.9.0 keeps one timer for the earliest sleep (scheduler #armTimer) and computes it again on
 // every change (#scheduleWake, a microtask); a sleep whose time has come is left out of that computation (Harness.wake() `at`
 // names only sleeps not yet due: a scheduling pass is to pick a due one up). A computation that runs at the moment a
 // sleep comes due, with no pass after it, disarms the timer and the task sleeps on until something else changes:
@@ -8,7 +8,8 @@
 // 1.6.1: a deterministic repro (fake clock and timers, a reopened Harness resumed 1 ms before a sleep is due, the clock
 // reaching it k microtasks later) leaves the task asleep for k = 25..53 of 0..80 on both (D312; an issue for pi-durable is
 // for a person to file); (Stage 6.2b) the same k on 1.7.0, whose scheduler is unchanged (D344); (Stage 9.6b) and on 1.8.0
-// (29 of 81, k = 25..53; scheduler.js byte-identical, D452). So this stays.
+// (29 of 81, k = 25..53; scheduler.js byte-identical, D452); (Stage 11.0e) and on 1.9.0 (scheduler.js byte-identical
+// again, tests/durable-wake.test.ts passes, D555). So this stays.
 //
 // With HarnessOptions.onWake the Harness arms no timer for sleeps and tells the host what wake() says whenever it
 // changes: {active: a task can run now or is running (a due sleep among them), at: the earliest sleep not yet due}. Here:

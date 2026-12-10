@@ -246,7 +246,7 @@ export function createPipCompaction(deps: PipCompactionDeps) {
 
   /**
    * pi-durable CompactionHooks.beforeCompact for PiP's conversation: its own summary, or a decline (never a throw). Tagged
-   * (pi-durable 1.6.1–1.8.0: `{kind: "summary", summary}` | `{kind: "decline"}`; an untagged result is not read at all, and
+   * (pi-durable 1.6.1–1.9.0: `{kind: "summary", summary}` | `{kind: "decline"}`; an untagged result is not read at all, and
    * pi-durable would write its own summary instead).
    */
   const beforeCompact = async (compaction: { reason?: string; messages: readonly SourceMessage[]; instructions?: string; firstKept?: unknown }, api: any, ctx: any): Promise<{ kind: "summary"; summary: string } | { kind: "decline" }> => {

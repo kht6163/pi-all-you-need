@@ -43,10 +43,11 @@ import { errLine } from "./mask.ts";
  * (Stage 9.6b, D452) 1.8.0's schema 3 only stores tasks.kind, submissions.request_id and documents' kind and key_value as
  * plain text instead of JSON string literals; the purge reads none of them, so its SQL is the same on 2 and 3. Both are
  * known: the purge runs before the Harness opens (and migrates) the database, so the first start after the upgrade
- * still sees schema 2 (tests/purge.test.ts "schema 2 and 3").
+ * still sees schema 2 (tests/purge.test.ts "schema 2 and 3"). (Stage 11.0e, D555) 1.9.0: storage/sqlite is byte for byte
+ * 1.8.0's (schema 3, the same tables and columns), so the purge's SQL is unchanged.
  */
 export const PURGE_DURABLE = {
-  version: "1.8.0",
+  version: "1.9.0",
   schemas: [2, 3] as readonly number[],
   tables: {
     conversations: ["id", "owner_conversation_id", "owner_task_id", "record"],

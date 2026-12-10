@@ -86,8 +86,8 @@ describe("src/purge.ts on a database made here", () => {
     const d = await openNodeSqliteDatabase(db, { mode: "read-only" });
     try {
       expect(await pinProblem(d)).toBeUndefined();
-      expect(await d.get("SELECT version FROM durable_schema")).toEqual({ version: 3 }); // (Stage 9.6b) a new database: 1.8.0's
-      expect(await pinProblem(d, "1.9.0")).toBe("pi-durable 1.9.0 (the purge knows 1.8.0)");
+      expect(await d.get("SELECT version FROM durable_schema")).toEqual({ version: 3 }); // (Stage 9.6b) a new database: 1.8.0's (and 1.9.0's)
+      expect(await pinProblem(d, "1.8.0")).toBe("pi-durable 1.8.0 (the purge knows 1.9.0)");
       const tables = (await d.all<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")).map((r) => r.name);
       expect(tables).toEqual(["conversations", "document_revisions", "documents", "durable_metadata", "durable_schema", "entries", "record_ids", "submissions", "tasks"]);
     } finally { await d.close(); }
@@ -126,12 +126,12 @@ describe("src/purge.ts on a database made here", () => {
     const { dir, db } = await fresh();
     const before = await countRows(db);
     plan(dir, PLAN);
-    env({ PIAYN_STUB: "1", PIAYN_PURGE_DURABLE: "1.9.0" });
+    env({ PIAYN_STUB: "1", PIAYN_PURGE_DURABLE: "1.10.0" });
     const last = await startupPurge({ dbPath: db, dataDir: dir, log });
     expect(last).toMatchObject({ skipped: "version", purged: [], rows: 0 });
     expect(await countRows(db)).toEqual(before);
     expect([existsSync(join(dir, PLAN_FILE)), existsSync(join(dir, RUNNING_FILE)), existsSync(join(dir, BACKUP_FILE))]).toEqual([true, false, false]);
-    expect(logs).toContain("purge skipped: pi-durable 1.9.0 (the purge knows 1.8.0); 3 session(s) wait");
+    expect(logs).toContain("purge skipped: pi-durable 1.10.0 (the purge knows 1.9.0); 3 session(s) wait");
   });
 
   test("schema 2 and 3 (Stage 9.6b, D452): a schema-2 database (pi-durable 1.7.0's) purged before the Harness migrates it; opened by 1.8.0 it is schema 3 (indexed strings plain), purged the same; schema 4 is not known", async () => {
@@ -287,7 +287,7 @@ describe("over HTTP: deleted for good, restarted", () => {
 
   test("a pi-durable that does not match: the start goes on, nothing purged; a failure in the transaction: the same", async () => {
     await start({ PIAYN_PURGE_DURABLE: "9.9.9" });
-    await waitLog(s, "purge skipped: pi-durable 9.9.9 (the purge knows 1.8.0); 1 session(s) wait");
+    await waitLog(s, "purge skipped: pi-durable 9.9.9 (the purge knows 1.9.0); 1 session(s) wait");
     await s.stop();
     expect(await countRows(dbPath)).toEqual(before);
     await start({ PIAYN_PURGE_FAIL_AT: "entries" });

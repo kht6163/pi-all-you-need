@@ -68,7 +68,7 @@ async function codemodeOn(c: any) {
   expect(names).toContain("read");
   return `<codemode>\n${codemodeOnSection(names)}\n</codemode>`;
 }
-const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.(`<codemode>\n${ONLY_HEAD}\n\nTools scripts can call (\`await tools.<name>(args)\`):\n`) ? "<codemode …>" : v])]);
+const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.(`<codemode>\n${ONLY_HEAD}\n\n`) ? "<codemode …>" : v])]);
 
 async function turn(agent: Opened, c: any, text = "hello") {
   await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
@@ -130,7 +130,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     expect(lastSystem(instr)).toEqual([["", [["preamble", PLAIN_PREAMBLE], ["cwd", cwd(plainWs)], ["instructions", INSTRUCTIONS]]]]);
   });
 
-  test("patches after the first turn: a section between others re-adds all in order; instructions append; removal is null", async () => {
+  test("patches after the first turn: only what changed, a new section appended (also one that goes between others); removal is null", async () => {
     const c: any = await A.createSession(plain, plainWs);
     await turn(plain, c);
     await A.setPlanMode(c, true, plain);
@@ -142,9 +142,9 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     const base: any = ["preamble", PLAIN_PREAMBLE], here = ["cwd", cwd(plainWs)];
     expect(lastSystem(c)).toEqual([
       ["", [base, here]],
-      // plan_mode goes between preamble and cwd: a minimal patch would append it, so every section is removed and re-added
-      ["", [["preamble", null], ["cwd", null]]],
-      ["", [base, ["plan_mode", PLAN], here]],
+      // (Stage 11.0e, D555: pi-durable 1.9.0, ERNDL-1609) plan_mode goes between preamble and cwd, and the patch carries
+      // it alone (appended where the model sees it); before, every section was removed (null) and all re-added in order
+      ["", [["plan_mode", PLAN]]],
       ["", [["instructions", INSTRUCTIONS]]],
       ["", [["plan_mode", null]]],
     ]);
@@ -243,9 +243,10 @@ describe("pip_relay: the section in a session PiP has sent a message", () => {
       await turn(plain, c, "second");
     } finally { pipOn = true; }
     await turn(plain, c, "third");
-    // the system messages are cumulative: the first, the switch's patch removing it, then all re-added in order
+    // the system messages are cumulative: the first, the switch's patch removing it, then (Stage 11.0e, D555: pi-durable
+    // 1.9.0, ERNDL-1609) it alone again; before, every section was removed and all re-added in order
     const withNote = ["", [base(), ["pip_relay", PIP_RELAY], here()]];
-    expect(lastSystem(c)).toEqual([withNote, ["", [["pip_relay", null]]], ["", [["preamble", null], ["cwd", null]]], withNote]);
+    expect(lastSystem(c)).toEqual([withNote, ["", [["pip_relay", null]]], ["", [["pip_relay", PIP_RELAY]]]]);
     expect((await plain.harness.snapshot(A.SessionMeta, c.id, ctx)).pipRelayed).toBe(true);
   });
 });
