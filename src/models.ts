@@ -1,6 +1,6 @@
 // Model access through CLIProxyAPI, configured in $PIAYN_HOME/models.json (Pi's models.json schema; see home.ts).
 // The API key is read at request time and never printed, logged, or stored elsewhere.
-import { containsKnownSecret, containsKnownSecretDeep, maskExec, maskExecDeep, maskedStreamingPrefix, StreamingPrefix } from "./mask.ts";
+import { containsKnownSecret, containsKnownSecretDeep, maskEpoch, maskExec, maskExecDeep, maskedStreamingPrefix, StreamingPrefix } from "./mask.ts";
 import { PROVIDER_ID, providerBaseUrls, readProviderIfPresent, resolveHeaders, resolveKey, type RawProvider } from "./models-config.ts";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { calculateCost, createModels, createProvider, type Model } from "@earendil-works/pi-ai/models";
@@ -218,12 +218,21 @@ function errorMessageFor(e: unknown): any {
 // A streaming partial: text/thinking hold back their tail; tool arguments are empty while a call is still streaming.
 // A call counts as complete only once its toolcall_end has been received; from then on it keeps its exact-masked
 // arguments in every later partial, so the live view never reverts to {}.
-function maskPartial(event: any, completed: Set<number>, prefixes?: Map<string, StreamingPrefix>) {
-  if (event.type === "toolcall_end" && Number.isInteger(event.contentIndex)) completed.add(event.contentIndex);
+// (Stage 11.4o) A completed call is masked once and reused by the later partials while it and what masking depends on
+// (mask.ts maskEpoch) stay the same: a long answer after a big write checked the write's arguments at every event.
+type Completed = { part?: unknown; args?: unknown; epoch?: string; masked?: unknown };
+function maskPartial(event: any, completed: Map<number, Completed>, prefixes?: Map<string, StreamingPrefix>) {
+  if (event.type === "toolcall_end" && Number.isInteger(event.contentIndex)) completed.set(event.contentIndex, {});
   const partial = maskMessage(event.partial, true, prefixes);
   const orig = event.partial?.content;
-  if (Array.isArray(partial?.content) && Array.isArray(orig)) {
-    orig.forEach((p: any, i: number) => { if (p?.type === "toolCall" && completed.has(i)) partial.content[i] = maskContent(p, false); });
+  if (completed.size && Array.isArray(partial?.content) && Array.isArray(orig)) {
+    const epoch = maskEpoch();
+    orig.forEach((p: any, i: number) => {
+      const c = completed.get(i);
+      if (p?.type !== "toolCall" || !c) return;
+      if (c.part !== p || c.args !== p.arguments || c.epoch !== epoch) Object.assign(c, { part: p, args: p.arguments, epoch, masked: maskContent(p, false) });
+      partial.content[i] = c.masked;
+    });
   }
   return partial;
 }
@@ -232,7 +241,7 @@ function maskStream(inner: any) {
   const out = createAssistantMessageEventStream();
   (async () => {
     let finished = false;
-    const completed = new Set<number>(); // content indexes of tool calls whose toolcall_end has been seen
+    const completed = new Map<number, Completed>(); // content indexes of tool calls whose toolcall_end has been seen
     const prefixes = new Map<string, StreamingPrefix>(); // per streamed text/thinking block: incremental masking
     try {
       for await (const event of inner) {

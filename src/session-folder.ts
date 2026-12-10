@@ -132,18 +132,29 @@ const EDIT_TOOLS = new Set(["write", "edit"]);
  * edit calls whose result is not an error, and the ones its codemode scripts made (the script result's details.calls,
  * status "ok"), oldest first, each with the entry of the answer that made the call. Paths as the tools got them
  * (relative to the session's folder, or absolute): changes.ts resolves them. A call without a result yet is left out.
+ * (Stage 11.4o) `seen`: what an earlier call read (its returned EditsSeen): only the entries after it are read (a run
+ * end's recount of a long session read its whole history each time). Entries are only ever added, with rising ids.
  */
-export async function sessionEdits(conv: any): Promise<{ path: string; entryId: number }[]> {
-  const calls = new Map<string, { name: string; args: any; entryId: number }>();
-  const out: { path: string; entryId: number }[] = [];
-  for (const entry of await allEntries(conv)) {
+export async function sessionEdits(conv: any, seen?: EditsSeen): Promise<EditsSeen> {
+  // only write / edit / codemode calls are kept (a write's path, not its content)
+  const calls = new Map(seen?.calls);
+  const out = [...(seen?.out ?? [])];
+  let lastId = seen?.lastId ?? 0;
+  for (const entry of await allEntries(conv, seen ? seen.lastId + 1 : undefined)) {
     const message = entry.model?.[0], id = Number(entry.id);
+    if (id > lastId) lastId = id;
     if (entry.kind === "pi.assistant" && message) {
-      for (const p of message.content ?? []) if (p?.type === "toolCall" && typeof p.id === "string") calls.set(p.id, { name: String(p.name ?? ""), args: p.arguments, entryId: id });
+      for (const p of message.content ?? []) {
+        if (p?.type !== "toolCall" || typeof p.id !== "string") continue;
+        const name = String(p.name ?? "");
+        if (EDIT_TOOLS.has(name)) calls.set(p.id, { name, path: callPath(name, p.arguments)?.path, entryId: id });
+        else if (name === CODEMODE_TOOL_NAME) calls.set(p.id, { name, entryId: id });
+        else calls.delete(p.id); // (an id used again by another tool: as the last call with it)
+      }
     } else if (entry.kind === "pi.tool-result" && message && !message.isError) {
       const call = calls.get(message.toolCallId);
       if (!call) continue;
-      if (EDIT_TOOLS.has(call.name)) { const p = callPath(call.name, call.args)?.path; if (p) out.push({ path: p, entryId: call.entryId }); }
+      if (EDIT_TOOLS.has(call.name)) { if (call.path) out.push({ path: call.path, entryId: call.entryId }); }
       else if (call.name === CODEMODE_TOOL_NAME) {
         for (const c of Array.isArray(message.details?.calls) ? message.details.calls : []) {
           const name = String(c?.name ?? "");
@@ -154,8 +165,10 @@ export async function sessionEdits(conv: any): Promise<{ path: string; entryId: 
       }
     }
   }
-  return out;
+  return { lastId, calls, out };
 }
+/** sessionEdits' result: the edits (`out`), and what the next call goes on from. */
+export type EditsSeen = { readonly lastId: number; readonly calls: ReadonlyMap<string, { name: string; path?: string; entryId: number }>; readonly out: readonly { path: string; entryId: number }[] };
 export async function noteRevert(conv: any, path: string, kind: "restored" | "deleted"): Promise<void> {
   const shown = maskExec(path);
   const text = kind === "deleted"

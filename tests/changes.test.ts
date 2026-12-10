@@ -78,9 +78,34 @@ describe("parsers and piEdits (unit)", () => {
         { name: "edit", args: { path: "e.txt" }, status: "error" }, { name: "read", args: { path: "f.txt" }, status: "ok" },
       ] } }] },
     ];
-    // a fake conversation: entries() in pages of 2 (the cursor is the next index)
-    const conv = { entries: async (_q: any, n: number, cursor: any) => { const at = Number(cursor ?? 0); const items = entries.slice(at, at + Math.min(n, 2)); return { items, next: at + items.length < entries.length ? at + items.length : undefined }; } };
-    expect(await sessionEdits(conv)).toEqual([{ path: "a.txt", entryId: 2 }, { path: "c.txt", entryId: 6 }, { path: "d.txt", entryId: 6 }]);
+    // a fake conversation: entries() in pages of 2 (the cursor is the next index), from minEntryId on; `read` counts
+    let read = 0;
+    const conv = { entries: async (q: any, n: number, cursor: any) => {
+      const from = entries.filter((e) => e.id >= (q.minEntryId ?? 0));
+      const at = Number(cursor ?? 0); const items = from.slice(at, at + Math.min(n, 2)); read += items.length;
+      return { items, next: at + items.length < from.length ? at + items.length : undefined };
+    } };
+    const first = await sessionEdits(conv);
+    expect(first.out).toEqual([{ path: "a.txt", entryId: 2 }, { path: "c.txt", entryId: 6 }, { path: "d.txt", entryId: 6 }]);
+    expect(read).toBe(7);
+    // (Stage 11.4o, AU1 #3) the next look goes on from the last one: only the new entries are read, the edits are the
+    // same as reading all (the pending write's result came, a new edit, a failed one)
+    entries.push(
+      { id: 8, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c5", isError: false, content: [] }] },
+      { id: 9, kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "toolCall", id: "c6", name: "edit", arguments: { path: "g.txt", edits: [] } }, { type: "toolCall", id: "c7", name: "write", arguments: { path: "h.txt", content: "" } }] }] },
+      { id: 10, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c6", isError: false, content: [] }] },
+      { id: 11, kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: "c7", isError: true, content: [] }] },
+    );
+    read = 0;
+    const next = await sessionEdits(conv, first);
+    expect(read).toBe(4);
+    const whole = await sessionEdits(conv);
+    expect(next).toEqual(whole);
+    expect(next.out.map((e) => e.path)).toEqual(["a.txt", "c.txt", "d.txt", "pending.txt", "g.txt"]);
+    expect(first.out.length).toBe(3); // (the earlier result is not changed)
+    read = 0;
+    expect((await sessionEdits(conv, next)).out).toEqual(next.out);
+    expect(read).toBe(0);
   });
   test("a revert entry is a note (restored / deleted), never a user bubble", () => {
     const s = summarize({ entries: [

@@ -242,12 +242,12 @@ const redactions = (s: string) => s.split("[REDACTED]").length - 1;
 // used by src/agent.ts and the modules split from it (agent.ts does not export them)
 export { ownOf, readModelChoice, redactions, sessionBusy };
 
-/** Every entry of the session's history (fork-aware: inherited ones too), oldest first. */
-export async function allEntries(conv: any): Promise<any[]> {
+/** Every entry of the session's history (fork-aware: inherited ones too), oldest first; from entry id `from` on when given. */
+export async function allEntries(conv: any, from?: number): Promise<any[]> {
   const entries: any[] = [];
   let cursor: unknown;
   do {
-    const page = await conv.entries({ order: "ascending" }, EXPORT_PAGE, cursor, context);
+    const page = await conv.entries({ order: "ascending", ...(from !== undefined ? { minEntryId: from } : {}) }, EXPORT_PAGE, cursor, context);
     entries.push(...page.items);
     cursor = page.next;
   } while (cursor !== undefined);

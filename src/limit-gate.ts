@@ -936,6 +936,8 @@ export class LimitGate {
     const first = !this.#waiters.has(w.id);
     const alone = gate === w.retry;
     const wasAt = w.key;
+    // (Stage 11.4o) a sleeping run that looked again and waits on at the same gate: only its look changed (#seen)
+    const same = !first && !alone && wasAt === gate.key && gate.canary !== w.id;
     if (alone) delete w.key;
     else { w.key = gate.key; w.since ??= gate.since; }
     w.seenAt = this.#now();
@@ -944,6 +946,7 @@ export class LimitGate {
     if (typeof options.reasoning === "string" && REASONING.test(options.reasoning)) w.reasoning = options.reasoning;
     this.#waiters.set(w.id, w);
     if (gate.canary === w.id) this.#free(gate, w);
+    if (same) { this.#seen(w); this.#tell(gate, w); return; }
     if (!alone || wasAt !== undefined) this.#save();
     if (w.conv !== undefined) { this.#changed([w]); this.#tell(gate, w); return; }
     if (!first || w.sessionId === undefined || !this.#deps.conversationOf) { this.#changed(alone ? [w] : this.#at(gate)); return; }

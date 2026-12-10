@@ -742,6 +742,12 @@ export const maskDeep: <T>(value: T) => T = deep(maskAll);
 /** Deep execution-level masking. */
 export const maskExecDeep: <T>(value: T) => T = deep(maskExec);
 
+/** What masking a string depends on besides the string: the known secrets (the set only grows) and the login token's hash. */
+export function maskEpoch(): string {
+    let h: Uint8Array | undefined;
+    try { h = tokenHash?.(); } catch { h = undefined; }
+    return `${known.size}:${h ? Buffer.from(h).toString("hex") : ""}`;
+}
 /** Shortest string a MaskMemo keeps (shorter ones are masked again: cheaper than the lookup). */
 export const MASK_MEMO_MIN = 64;
 /** maskDeep that remembers what it masked (createMaskMemo). */
@@ -756,11 +762,6 @@ export type MaskMemo = { deep<T>(value: T): T; readonly size: number };
  */
 export function createMaskMemo(): MaskMemo {
     let cur = new Map<string, string>(), prev = new Map<string, string>(), epoch = "";
-    const epochNow = () => {
-        let h: Uint8Array | undefined;
-        try { h = tokenHash?.(); } catch { h = undefined; }
-        return `${known.size}:${h ? Buffer.from(h).toString("hex") : ""}`;
-    };
     const one = (s: string) => {
         if (s.length < MASK_MEMO_MIN) return maskAll(s);
         let m = cur.get(s);
@@ -773,14 +774,14 @@ export function createMaskMemo(): MaskMemo {
     const walk = deep(one);
     return {
         deep<T>(value: T): T {
-            const now = epochNow();
+            const now = maskEpoch();
             prev = now === epoch ? cur : new Map();
             epoch = now;
             cur = new Map();
             const out = walk(value);
             prev = new Map();
             // masking may have learned a login token (maskKnown adds it to the known set): the next call starts over
-            if (epochNow() !== epoch) { epoch = ""; cur = new Map(); }
+            if (maskEpoch() !== epoch) { epoch = ""; cur = new Map(); }
             return out;
         },
         get size() { return cur.size; },

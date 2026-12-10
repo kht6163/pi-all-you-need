@@ -9,8 +9,12 @@ import { changesIn, ChangesError, diffOf, maskChanges, revertFile, type Changes,
 import { maskAll, maskAllClipped } from "../mask.ts";
 import { ProjectError, type ProjectStore } from "../projects.ts";
 import { refusalBody } from "../refusal.ts";
+import type { EditsSeen } from "../session-folder.ts";
 import type { BranchFolder } from "./branches.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
+
+/** Sessions whose edits are remembered between looks (registerChangesRoutes' editsSeen). */
+const EDITS_KEEP = 64;
 
 export type ChangesRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
@@ -82,6 +86,15 @@ export async function lookChanges(target: ChangesTarget, edits: Parameters<typeo
 
 export function registerChangesRoutes({ sessionRoute, json, log, agent, codedError, projects, backends, hostLive, folderOf, folderSessions }: ChangesRouteDeps): void {
   const changesLooks = new Map<string, Promise<Changes>>(); // GET /api/sessions/:id/changes under way, by session
+  // (Stage 11.4o) each session's edits as last read (sessionEdits goes on from there), the most recently used EDITS_KEEP
+  const editsSeen = new Map<string, EditsSeen>();
+  const editsOf = async (conv: any, id: string): Promise<EditsSeen["out"]> => {
+    const now = await sessionEdits(conv, editsSeen.get(id));
+    const kept = editsSeen.get(id);
+    if (!kept || kept.lastId <= now.lastId) { editsSeen.delete(id); editsSeen.set(id, now); }
+    if (editsSeen.size > EDITS_KEEP) editsSeen.delete(editsSeen.keys().next().value!);
+    return now.out;
+  };
   // One look per session at a time (a second request shares it); (Stage 10.0e) its lines go to the list rows
   // (agent.activity.setDiff: a `sessions` event when they changed). `quiet` (a run end's recount, no person asked):
   // an SSH project's host is used only while it is ready, never started (undefined: not looked at). (Stage 10.3x) A
@@ -95,7 +108,7 @@ export function registerChangesRoutes({ sessionRoute, json, log, agent, codedErr
       const standing = quiet && !!p.host;
       const runner = standing ? standingBackend(backends.get(p), () => hostLive(p.host!)) : backends.get(p);
       const target = { runner, root: p.path, cwd: (await sessionWorktree(agent, conv))?.path };
-      look = (async () => lookChanges(target, await sessionEdits(conv), (d) => agent.activity?.setDiff(id, d)))();
+      look = (async () => lookChanges(target, await editsOf(conv, id), (d) => agent.activity?.setDiff(id, d)))();
       if (!standing) changesLooks.set(id, look); // (a person's look never shares one that would not start the host)
       look.finally(() => { if (changesLooks.get(id) === look) changesLooks.delete(id); }).catch(() => {});
     }

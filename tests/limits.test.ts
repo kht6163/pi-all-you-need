@@ -312,6 +312,29 @@ describe("LimitGate", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  test("(Stage 11.4o, AU1 #4) a sleeping run that looks again and waits on writes the file at most every 5 minutes and tells no view", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "piayn-limits-"));
+    try {
+      const file = join(dir, "limits.json");
+      const g = setup([{ error: "429", status: 429, headers: { "retry-after": "3600" } }], { file, hours: 12 });
+      const first = await run(g.models);
+      await settle();
+      const seenAt = () => JSON.parse(readFileSync(file, "utf8")).waiters[0].seenAt;
+      const view = g.gate.waitFor("7"), pushed = g.changed.length;
+      expect(seenAt()).toBe(now0);
+      for (let i = 1; i < 20; i++) { // 19 looks, one a slice (15 s): 4 min 45 s
+        g.clock.add(15_000);
+        expect((await g.models.fetchDeferred(MODEL, first.deferred, {})).stopReason).toBe("deferred");
+      }
+      expect([g.changed.length - pushed, seenAt()]).toEqual([0, now0]);
+      expect(g.gate.waitFor("7")).toEqual(view);
+      g.clock.add(15_000); // 5 min since the file had its look: written
+      expect((await g.models.fetchDeferred(MODEL, first.deferred, {})).stopReason).toBe("deferred");
+      expect([g.changed.length - pushed, seenAt()]).toEqual([0, now0 + 300_000]);
+      expect(g.inner.calls.length).toBe(1);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   test("a restart keeps the wait; without a way to rebuild the request it hands it to the generation's retry (a note the transcript hides)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "piayn-limits-"));
     try {

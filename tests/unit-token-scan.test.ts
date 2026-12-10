@@ -327,4 +327,50 @@ describe("Stage 1.6 (token scan fails closed)", () => {
     expect(after.length).toBeGreaterThanOrEqual(2);
     for (const e of after) expect(e.partial.content[0].arguments).toEqual({ command: "echo [REDACTED]" });
   });
+  test("(Stage 11.4o, AU1 #5) partials: a completed call is masked once while it stays the same; a new known secret or login token masks it again", async () => {
+    registerSecret("partial-once-secret-24681357");
+    const M = await import("../src/mask.ts");
+    const { createAssistantMessageEventStream } = await import("@earendil-works/pi-ai/utils/event-stream");
+    const token = `${"t".repeat(42)}A`, later = "partial-later-secret-11223344";
+    let reads = 0; // the call's arguments read (masking walks them)
+    const args = { get command() { reads++; return `echo partial-once-secret-24681357 ${later} ${token}`; } };
+    const c0 = { type: "toolCall", id: "a", name: "bash", arguments: args };
+    const txt = { type: "text", text: "" };
+    let step: (i: number) => void = () => {};
+    const fake = { streamSimple: () => {
+      const s = createAssistantMessageEventStream();
+      (async () => {
+        s.push({ type: "toolcall_end", contentIndex: 0, toolCall: c0, partial: { role: "assistant", content: [c0] } } as any);
+        for (let i = 0; i < 60; i++) {
+          step(i);
+          txt.text += "w ";
+          s.push({ type: "text_delta", contentIndex: 1, delta: "w ", partial: { role: "assistant", content: [c0, txt] } } as any);
+          await Bun.sleep(0);
+        }
+        const m: any = { role: "assistant", content: [c0, txt], stopReason: "toolUse" };
+        s.push({ type: "done", reason: "toolUse", message: m } as any);
+        s.end(m);
+      })();
+      return s;
+    } };
+    const shown: string[] = [];
+    let readsBefore = 0;
+    step = (i) => {
+      if (i === 20) registerSecret(later); // a new known secret (the set grew)
+      if (i === 40) M.setTokenHashSource(() => Bun.SHA256.hash(token) as Uint8Array); // a login token
+      if (i === 59) readsBefore = reads;
+    };
+    try {
+      for await (const e of (maskingModels(fake) as any).streamSimple()) if (e.type === "text_delta") shown.push(e.partial.content[0].arguments.command);
+    } finally { M.setTokenHashSource(undefined); }
+    const at = (i: number) => shown[i];
+    expect(shown.length).toBe(60);
+    expect(new Set(shown.slice(0, 20))).toEqual(new Set([`echo [REDACTED] ${later} ${token}`]));
+    expect(new Set(shown.slice(20, 40))).toEqual(new Set([`echo [REDACTED] [REDACTED] ${token}`]));
+    expect(new Set(shown.slice(40))).toEqual(new Set(["echo [REDACTED] [REDACTED] [REDACTED]"]));
+    expect(at(59)).toBe(maskExec(args.command));
+    // the 60 partials masked the call 4 times, not 60 (at the start, the new secret, the token, the token then known as
+    // a value), 2 reads each (the check, the masking), and the toolcall_end event's own call once
+    expect(readsBefore).toBeLessThanOrEqual(10);
+  });
 });
