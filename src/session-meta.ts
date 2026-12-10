@@ -55,8 +55,10 @@ export async function runStopHooks(id: string): Promise<void> {
 // (Stage 9.5g1) the session whose `after` hooks are deleting others (its children): their items get `by`
 const cascade = new AsyncLocalStorage<string>();
 /** src/features/deleted.ts: a delete that skips the trash is finished at once (its worktree, its uploads). */
-let settle: ((id: string) => Promise<void>) | undefined;
-export function setDeleteSettler(fn: ((id: string) => Promise<void>) | undefined): void { settle = fn; }
+let settle: ((ids: string[]) => Promise<void>) | undefined;
+export function setDeleteSettler(fn: ((ids: string[]) => Promise<void>) | undefined): void { settle = fn; }
+/** (Stage 11.4m, AU2 #3) Sessions deleted with `settle: false` (a project's), finished in one go. Never throws. */
+export async function settleDeleted(ids: string[]): Promise<void> { if (ids.length) await settle?.(ids).catch(() => {}); }
 // One list row. The title is display-masked again on the way out (cheap at <= 80 characters): a login token registered
 // after the title was stored is masked too, so nothing leaves the server unmasked.
 // `of` maps the meta to its project id (Agent.projectOf; without it the legacy mapping is unknown: projectOf(m)).
@@ -371,15 +373,17 @@ export async function archiveSession(conv: any, archived: boolean, agent?: Pick<
  * so: src/features/teams.ts). `by` (Stage 11.2d, D568): deleted as that session's linked one (the orphans' cleanup,
  * src/features/cleanup.ts: its item's `by` is the parent it was left by, so the parent's restore brings it back), as a
  * cascade's own deletes are; its own `after` hooks run under its own id as always.
+ * `settle: false` (Stage 11.4m: a project's sessions): one without the trash is not finished here; the caller passes
+ * them all to settleDeleted.
  */
-export async function deleteSession(conv: any, o: { trash?: boolean; members?: boolean; by?: string } = {}): Promise<void> {
+export async function deleteSession(conv: any, o: { trash?: boolean; members?: boolean; by?: string; settle?: false } = {}): Promise<void> {
   const id = String(conv.id);
   const own = () => withSessionLock(id, () => deleteSessionLocked(conv, o));
   await (o.by !== undefined && o.by !== id ? cascade.run(o.by, own) : own());
   // (outside the lock: onSessionDeleted's `after` hooks take other sessions' locks)
   await cascade.run(id, async () => { for (const hook of afterDeleteHooks) await hook(id).catch(() => {}); });
   const it = await markStopped(conv);
-  if (it?.final !== undefined) await settle?.(id).catch(() => {});
+  if (it?.final !== undefined && o.settle !== false) await settleDeleted([id]);
 }
 /** The item's `stop` (the delete's hooks ended); the item after. Never throws. */
 async function markStopped(conv: any): Promise<Deleted | undefined> {

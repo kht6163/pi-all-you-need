@@ -76,8 +76,15 @@ export const PACKUMENT_MAX_BYTES = 8 * 1024 * 1024;
 export const PACKAGE_INSTALL_MS = 600_000;
 /** bun takes --minimum-release-age (in seconds) from this version. */
 export const GATE_BUN = ">=1.4.3";
-/** What a supervisor that stays (tmux, a shell) runs: a change there needs the supervisor started again too. */
-export const SUPERVISOR_PATHS = ["bin", "src/supervise.ts", "src/deps.ts", "src/lock.ts", "src/service.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/bun-env.ts", "src/search-path.ts", "src/mask.ts", "src/start-check.ts", "src/install-kind.ts"] as const;
+/**
+ * What a supervisor that stays (tmux, a shell) runs: a change there needs the supervisor started again too. (Stage
+ * 11.4m, AU2 #5) Every module bin/piayn.ts reaches without src/server.ts (tests/update-package.test.ts checks it).
+ */
+export const SUPERVISOR_PATHS = [
+  "bin", "src/platform", "src/auth.ts", "src/bind.ts", "src/bun-env.ts", "src/cli-help.ts", "src/deps.ts", "src/env-files.ts", "src/home.ts", "src/ids.ts",
+  "src/install-kind.ts", "src/lifeline.ts", "src/lock.ts", "src/mask.ts", "src/models-config.ts", "src/reap.ts", "src/search-path.ts", "src/serve-settings.ts",
+  "src/service.ts", "src/service-cgroup.ts", "src/service-ctl.ts", "src/service-launchd.ts", "src/ssh/remote-tree.ts", "src/start-check.ts", "src/supervise.ts", "src/version.ts",
+] as const;
 
 const VERSION = /^\d{4}\.\d{1,2}\.\d{1,2}(?:-\d{1,3})?$/;
 const REPO = /^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/;

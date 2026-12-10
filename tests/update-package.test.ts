@@ -16,7 +16,7 @@ import { installKind } from "../src/install-kind.ts";
 import { createUpdater } from "../src/update-apply.ts";
 import {
   applyPackage, fetchPackument, gateSeconds, installArgv, installPackageEnv, manifestSpecOf, NPM_REGISTRY, packageInstaller,
-  packagePreflight, packageSpec, supervisorHash,
+  packagePreflight, packageSpec, SUPERVISOR_PATHS, supervisorHash,
 } from "../src/update-package.ts";
 import { getGithubJson, updateSource } from "../src/update.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -304,6 +304,21 @@ describe("the pieces", () => {
     expect(supervisorHash(d)).toBe(h);
     put(d, "src/supervise.ts", "changed");
     expect(supervisorHash(d)).not.toBe(h);
+  });
+
+  test("(Stage 11.4m, AU2 #5) SUPERVISOR_PATHS holds every module bin/piayn.ts reaches without src/server.ts (the server's child runs that one)", () => {
+    const root = join(import.meta.dir, ".."), t = new Bun.Transpiler({ loader: "ts" }), seen = new Set<string>();
+    // (import-pi-auth's credentials and registry: another command, never a supervisor's)
+    const not = new Set(["server.ts", "credentials.ts", "registry.ts"].map((f) => join(root, "src", f)));
+    const walk = (f: string) => {
+      if (seen.has(f) || not.has(f)) return;
+      seen.add(f);
+      for (const i of t.scanImports(readFileSync(f, "utf8").replace(/^#!.*/, ""))) if (i.path.startsWith(".")) walk(join(f, "..", i.path));
+    };
+    walk(join(root, "bin", "piayn.ts"));
+    const rel = [...seen].map((f) => f.slice(root.length + 1));
+    expect(rel.length).toBeGreaterThan(20);
+    expect(rel.filter((f) => !SUPERVISOR_PATHS.some((p) => f === p || f.startsWith(`${p}/`)))).toEqual([]);
   });
 });
 

@@ -290,6 +290,13 @@ describe("a person's install and the restart's checks (Stage 10.9u)", () => {
     expect([a.ok, a.installed, b.ok, b.installed, (b as { retryInSec?: number }).retryInSec, f.runs()]).toEqual([false, true, false, false, 60, 6]);
   }, 30_000);
 
+  test("(Stage 11.4m, AU2 #5) the start check loads what bin/piayn.ts loads: a module only the supervisor imports (src/env-files.ts) that does not load stops it", () => {
+    const d = fresh("broken-module"), plugin = join(d, "broken.ts");
+    writeFileSync(plugin, `Bun.plugin({ name: "broken", setup(b) { b.onLoad({ filter: /src.env-files\\.ts$/ }, () => ({ loader: "ts", contents: "throw new Error('piayn-test: env-files does not load');" })); } });\n`);
+    const r = Bun.spawnSync({ cmd: [process.execPath, "--no-env-file", "--preload", plugin, join(ROOT, "src", "start-check.ts")], env: { ...process.env, PIAYN_DEPS_INSTALL: "off" }, stdout: "pipe", stderr: "pipe" });
+    expect([r.exitCode === 0, r.stderr.toString()]).toEqual([false, expect.stringContaining("piayn-test: env-files does not load")]); // (before: 0, never imported)
+  }, 60_000);
+
   test("prepareRestart asks what a start asks of the home (src/start-check.ts --home, --auth): a broken models.json, --auth token without a login token: restart_start with the reason", async () => {
     const r = standIn("1.0.0", "1.0.0"); // src: the checkout's, so the real start check
     const home = join(r, "home"), data = join(home, "data");

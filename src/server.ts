@@ -7,7 +7,7 @@ import { deviceId, ensureDirs, modelsJsonPath, prepareTranspilerCache, resolvePa
 import type { CodeMode } from "./codemode.ts";
 import type { AuthMode } from "./serve-settings.ts";
 import { COMPACTION_FILE, compactionReader } from "./compaction.ts"; // data/compaction.json (Stage 3.9x, D182)
-import { archiveSession, context, createSession, deleteSession, deleteSessionLocked, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, attachWorktree, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
+import { archiveSession, context, createSession, deleteSession, settleDeleted, getSession, imageInput, listSessions, openAgent, projectSessions, renameSession, sessionModelInfo, sessionProject, sessionOccupied, setSessionModel, runStartedAt, stoppedTasks, stopSession, summarize, historyItems, toolResultText, toolResultImage, MAX_HISTORY_LIMIT, searchSession, MAX_SEARCH_QUERY, clearGoal, forkedFromInfo, isForkAncestor, sessionWorktree, worktreeField, worktreeSharers, sessionFolder, withSessionLock, SessionGone, TitleInvalid, type Agent, type ThinkingLevel } from "./agent.ts";
 import { PROJECT_ID, ProjectError, ProjectStore, within, type Project } from "./projects.ts";
 import { LEGACY_SCAN_FILE, migrateLegacyDefault } from "./legacy.ts";
 import { ProjectRunners } from "./project-runner.ts";
@@ -17,11 +17,11 @@ import type { SshRemote } from "./ssh/remote.ts";
 import { SSH_PATHS } from "./ssh/types.ts";
 import type { FolderIo } from "./teams.ts";
 import { branchField, HeadCache, headFreshMs, headWithin, type Head } from "./branch.ts";
-import { checkWorktreeSupport, createWorktree, discardWorktree, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
-import { newClaim, releaseClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
+import { checkWorktreeSupport, removeWorktree, statsText, worktreeRootOf, WorktreeError, type WorktreeCheck } from "./worktrees.ts";
+import { newClaim } from "./worktrees.ts"; // (a worktree make's claim, Stage 6.9a)
 import { baseByName, planWorktree, type WorktreeMakeStep, type WorktreePlan } from "./worktrees.ts"; // (a new worktree's base and fetch, Stage 10.3a; its steps, 10.3f)
 import { fullWorktreeSettings, refShape, type WorktreeBase } from "./worktree-settings.ts"; // (a project's worktree settings, Stage 10.3a)
-import { checkNewBranch, copyPlan, nameBranch, setupEnv } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b; its setup command's env, 10.3f)
+import { checkNewBranch, copyPlan } from "./worktree-finish.ts"; // (a new worktree's copy and branch name, Stage 10.3b)
 import { worktreeSettingsRoutes } from "./features/worktree-settings.ts"; // (GET/POST /api/projects/:id/worktree, /branches, Stage 10.3a)
 import { ModelsError } from "@earendil-works/pi-ai/models";
 import { FileCredentialStore, LoginError } from "./credentials.ts";
@@ -119,7 +119,7 @@ import { registerScheduleRoutes } from "./features/schedules.ts";
 import { registerSeenRoutes } from "./features/seen.ts";
 import { registerSessionTagRoutes } from "./features/session-tags.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
-import { registerShellRoutes, runSetupCommand, stopSessionCommand } from "./features/shell.ts";
+import { registerShellRoutes, stopSessionCommand } from "./features/shell.ts";
 import { registerSkillRoutes } from "./features/skills.ts";
 import { registerSkillInstallRoutes } from "./features/skills-install.ts";
 import { registerSkillNpxRoutes } from "./features/skills-npx.ts";
@@ -136,7 +136,7 @@ import { registerTeamRoutes } from "./features/teams.ts";
 import { createUpdateBook, createUpdater, packageInstaller, registerUpdateRoutes, updateRoot } from "./features/update.ts";
 import { registerWebhookRoutes } from "./features/webhooks.ts";
 import { registerWorkflowRoutes } from "./features/workflows.ts";
-import { registerWorktreeRoutes, sweepWorktreeClaims } from "./features/worktree.ts";
+import { makeSessionWorktree, registerWorktreeRoutes, sweepWorktreeClaims, type Made } from "./features/worktree.ts";
 // core-module imports that came with features (Stage 3.1b/3.1c), alphabetical by path
 import { SendRefused } from "./agent.ts"; // (a send gate's refusal: 409 shell_running while a "!" command runs, Stage 3.1c)
 import { modelProblem } from "./agent.ts"; // (why a linked session's model cannot be used now, Stage 3.4r)
@@ -144,7 +144,7 @@ import { mcpCardFor } from "./agent.ts"; // (an MCP call's card from its start: 
 import { continueSession, ContinueRefused } from "./agent.ts"; // (Continue a run that ended without an answer, Stage 4.7l)
 import { listSessionPage } from "./agent.ts"; // (GET /api/sessions with `more`: the list stopped short, Stage 5.0b)
 import { MAX_QUEUED } from "./agent.ts"; // (a Send of held messages passes no queue cap, Stage 5.0d)
-import { clearWorktreeClaim, registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j; its make's claim, 6.9a)
+import { registerSendGate } from "./agent.ts"; // (a session that opens before its worktree is made, Stage 6.8j)
 import { addrClass, bindRefusal, checkPort, listenError, normHostPort, originFor } from "./bind.ts"; // the bind and address rules (Stage 5.7s8, review R8 S9)
 export { addrClass, bindRefusal, canonicalHost, checkPort, ipv6Hextets, isWildcardHost, listenError, normHostPort, originFor, PortInUse } from "./bind.ts";
 import { CHECK_MAX_BYTES } from "./goals.ts";
@@ -820,7 +820,8 @@ export async function serve(opts: ServeOptions) {
    * total}): the sessions already deleted stay deleted, the project and the rest stay. A message sent between the check
    * and a session's delete is withdrawn by that delete, as with a single session delete, and a "!" command started
    * meanwhile is stopped by it (src/features/shell.ts onSessionDeleted). (Stage 9.5g1) Never into the trash (the project
-   * goes): each is finished at once, its worktree folder and uploads gone before the project is. Returns the deleted ids.
+   * goes): they are finished before the project goes, their worktree folders and uploads gone (Stage 11.4m, AU2 #3: all
+   * at once after the deletes, settleDeleted — one at a time walked every conversation twice a session). Returns the deleted ids.
    */
   const purgeSessions = async (pid: string, expect?: { active: number; archived: number }): Promise<string[]> => {
     const all = await projectSessions(agent, pid);
@@ -833,22 +834,23 @@ export async function serve(opts: ServeOptions) {
     let busy = 0;
     for (const c of convs) if (await sessionOccupied(c)) busy++;
     if (busy) throw new ProjectError(409, "project_busy", "a session of the project is working; stop it first", { busy });
-    const deleted: string[] = [];
-    for (const c of convs) {
-      const sid = String(c.id);
-      try { await deleteSession(c, { trash: false }); } catch (e) {
-        if (!(e instanceof SessionGone)) {
-          log(`project ${pid}: deleting session ${sid} failed: ${String((e as any)?.message ?? e)}; ${deleted.length} of ${convs.length} deleted, the project stays`);
-          throw new ProjectError(500, "project_delete_failed", "could not delete every session; the project was kept", { deleted: deleted.length, total: convs.length });
+    const deleted: string[] = [], mine: string[] = []; // (mine: deleted here, not gone meanwhile — another delete's)
+    try {
+      for (const c of convs) {
+        const sid = String(c.id);
+        try { await deleteSession(c, { trash: false, settle: false }); mine.push(sid); } catch (e) {
+          if (!(e instanceof SessionGone)) {
+            log(`project ${pid}: deleting session ${sid} failed: ${String((e as any)?.message ?? e)}; ${deleted.length} of ${convs.length} deleted, the project stays`);
+            throw new ProjectError(500, "project_delete_failed", "could not delete every session; the project was kept", { deleted: deleted.length, total: convs.length });
+          }
         }
+        closeStreamsOf(sid);
+        deleted.push(sid);
+        log(`session ${sid} deleted (project ${pid})`);
       }
-      closeStreamsOf(sid);
-      deleted.push(sid);
-      log(`session ${sid} deleted (project ${pid})`);
-    }
+    } finally { await settleDeleted(mine); }
     return deleted;
   };
-  type Made = Awaited<ReturnType<typeof createWorktree>>;
   /**
    * A new session in project `pid` (POST /api/sessions; PiP's session_start, Stage 3.3h). The project's folder is checked
    * first (409 project_unavailable {reason}), inside the store's exclusive section so a concurrent remove cannot slip
@@ -917,37 +919,12 @@ export async function serve(opts: ServeOptions) {
         tellWorktree({ id: sid, step });
         void refreshState(sid, "worktree").catch(() => {});
       };
-      const attached = !o.worktree ? undefined : withSessionLock(sid, async (): Promise<Made> => {
-        let made: Made | undefined;
-        // (Stage 6.9a) what a make that fails left goes at once over a backend that asks nobody (an SSH host not
-        // connected: at the next start, the meta keeping the nonce); gone, the meta's nonce goes too
-        let dropped = false;
-        try {
-          made = await createWorktree(backends.get(p), p.path, sid, p.path, { checked, claim, plan, dropWith: () => quietBackend(p), dropped: (t, done) => { dropped = done; if (t) log(`session ${sid}: what its worktree make left: ${t}${done ? "" : "; the next start tries again"}`); },
-            fetchFailed: (line) => log(`session ${sid}: fetch ${maskAll(`${plan?.fetch?.remote}/${plan?.fetch?.branch}`)} failed (${line}); made from the last fetched one`), step: stepTo });
-          await attachWorktree(c, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
-          void releaseClaim(backends.get(p), p.path, sid, made.worktree).catch(() => {});
-          const kept = await nameBranch(backends.get(p), p.path, c, made, set!, branch, log); // (Stage 10.3b, D488)
-          if (kept) made = { ...made, branchKept: kept };
-          // (Stage 10.3b, D487) the setup command, still under the lock: a message sent meanwhile waits for it; its
-          // failure, stop or timeout is its entry's, never the session's
-          if (setup) {
-            stepTo("setup");
-            const d = await runSetupCommand(c, setup.command, setup.timeoutS * 1000, setupEnv(p.path, made, sid)); // (its env: Stage 10.3f)
-            made = { ...made, setup: { status: d.status, code: d.code } };
-          }
-          return made;
-        } catch (e: any) {
-          // (a session deleted meanwhile never had it: folder and branch go, then its claim)
-          const m = made;
-          if (m) await discardWorktree(backends.get(p), p.path, m.worktree).then(() => releaseClaim(backends.get(p), p.path, sid, m.worktree)).then(() => { dropped = true; }, () => {});
-          await deleteSessionLocked(c, { trash: false }).catch(() => {}); // (Stage 9.5g1: never in the trash)
-          if (dropped) await clearWorktreeClaim(c, claim!).catch(() => {});
-          log(`session ${sid}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
-          if (e instanceof WorktreeError) throw e;
-          throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
-        } finally { prepares.delete(sid); worktreeSteps.delete(sid); ended(); } // (before the lock goes: a send then sees no gate of it)
-      });
+      // (the setup command, still under the lock: a message sent meanwhile waits for it; src/features/worktree.ts)
+      const attached = !o.worktree ? undefined : withSessionLock(sid, () => makeSessionWorktree({
+        b: backends.get(p), root: p.path, conv: c, from: p.path, claim: claim!, log, who: sid, quiet: () => quietBackend(p),
+        set: set!, checked, plan, branch, setup, step: stepTo,
+        fetchFailed: (line) => log(`session ${sid}: fetch ${maskAll(`${plan?.fetch?.remote}/${plan?.fetch?.branch}`)} failed (${line}); made from the last fetched one`),
+      }).finally(() => { prepares.delete(sid); worktreeSteps.delete(sid); ended(); })); // (before the lock goes: a send then sees no gate of it)
       attached?.catch(() => {}); // awaited below; never an unhandled rejection meanwhile
       return { conv: c, attached };
     });

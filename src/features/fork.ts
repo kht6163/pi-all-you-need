@@ -5,7 +5,7 @@
  * registerForkRoutes with src/server.ts sessionRoute where the handlers were. The sessions themselves are src/fork.ts
  * (agent.ts exports it).
  */
-import { attachWorktree, branchSession, checkModelChoice, checkSendable, context, deleteSession, deleteSessionLocked, forkPoint, ForkRefused, forkSession, imageInput, InputRejected, resendFork, resendPoint, resendText, sendMessage, SessionGone, sessionProject, sessionWorktree, withSessionLock, worktreeField, type Agent, type ProviderChecks } from "../agent.ts";
+import { branchSession, checkModelChoice, checkSendable, context, deleteSession, forkPoint, ForkRefused, forkSession, imageInput, InputRejected, resendFork, resendPoint, resendText, sendMessage, SessionGone, sessionProject, sessionWorktree, withSessionLock, worktreeField, type Agent, type ProviderChecks } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { personRequest } from "../mcp/tools.ts";
@@ -14,12 +14,13 @@ import { ExpansionTooLarge, SkillOff, type Expanded } from "../prompts.ts";
 import { badRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
 import { fullWorktreeSettings } from "../worktree-settings.ts";
-import { copyPlan, nameBranch, setupChoice, setupEnv } from "../worktree-finish.ts";
-import { runSetupCommand } from "./shell.ts";
-import { checkWorktreeSupport, createWorktree, discardWorktree, newClaim, releaseClaim, WorktreeError, type WorktreeCheck } from "../worktrees.ts";
+import { copyPlan, setupChoice } from "../worktree-finish.ts";
+import { checkWorktreeSupport, discardWorktree, newClaim, WorktreeError, type WorktreeCheck } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionCtx, SessionRouteFn } from "./route.ts";
+import { makeSessionWorktree, type Made } from "./worktree.ts";
 
-type Made = Awaited<ReturnType<typeof createWorktree>>;
+/** What a branch's creating commit says of its worktree about to be made (src/fork.ts BranchOptions). */
+type WorktreeMark = { worktreePending?: boolean; worktreeClaim?: string };
 
 export type ForkRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
@@ -47,7 +48,9 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
   // checks (before anything exists: 400 worktree_unavailable) and undo (the session deleted) as POST /api/sessions.
   // (Stage 10.3f) `setupAsked`: the request's setup (true / false over the project's setup command; none without a
   // worktree: 400 bad_worktree {reason: not_worktree}), checked before anything exists (src/worktree-finish.ts setupChoice).
-  const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project) => Promise<any>, setupAsked?: unknown): Promise<{ forked: any; made?: Made }> => {
+  // (Stage 11.4m, AU2 #2) `make` writes `mark` in the branch's creating commit, as a new session's: a server that stops
+  // while the worktree is made deletes the branch and drops what the make left at its next start (sweepWorktreeClaims)
+  const branchOff = async ({ req, srv, conv, id }: SessionCtx, pid: string, worktree: boolean, make: (p: Project, mark: WorktreeMark) => Promise<any>, setupAsked?: unknown): Promise<{ forked: any; made?: Made }> => {
     if (!worktree && setupAsked !== undefined) throw new WorktreeError(400, "bad_worktree", "setup goes with a worktree", { reason: "not_worktree" });
     const srcWt = await sessionWorktree(agent, conv);
     // (Stage 3.9b3: checked by the project's backend, async, as its folder may be on an SSH host)
@@ -65,37 +68,19 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
     }
     const { forked, attached } = await projects.exclusive(async () => {
       const p = projects.resolveChecked(pid);
-      const c = await make(p);
+      const claim = worktree ? newClaim() : undefined; // (Stage 6.9a, D368)
+      const from = claim ? await fromCwd(p) : p.path; // (before the branch exists)
+      const c = await make(p, claim ? { worktreePending: true, worktreeClaim: claim } : {});
       projects.touch(p.id);
       const fid = String(c.id);
-      const attached = !worktree ? undefined : withSessionLock(fid, async (): Promise<Made> => {
-        let made: Made | undefined;
-        // (Stage 6.9a, D368) the make's claim (in memory: a fork's make is awaited; what one that fails left goes now)
-        const claim = newClaim();
-        try {
-          // (Stage 10.3b) the plan: the source folder's HEAD and changes (as always), the project's ignored-file copy
-          // from that folder (a source worktree's copies as they are there), the project's branch prefix
-          const set = fullWorktreeSettings(p.worktree), copy = copyPlan(set);
-          made = await createWorktree(backends.get(p), p.path, fid, await fromCwd(p), { checked, claim, ...(copy ? { plan: { base: { kind: "head" }, carry: true, copy } } : {}), dropWith: () => quietBackend(p), dropped: (t) => { if (t) log(`session ${fid}: what its worktree make left: ${t}`); } });
-          await attachWorktree(c, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
-          void releaseClaim(backends.get(p), p.path, fid, made.worktree).catch(() => {});
-          await nameBranch(backends.get(p), p.path, c, made, set, undefined, log);
-          // (Stage 10.3f; design 02 §6) the project's setup command, as for a new session: under the lock (a resend's
-          // message waits for it), its outcome its entry's, never the fork's
-          if (setup) {
-            const d = await runSetupCommand(c, setup.command, setup.timeoutS * 1000, setupEnv(p.path, made, fid));
-            made = { ...made, setup: { status: d.status, code: d.code } };
-          }
-          return made;
-        } catch (e: any) {
-          const m = made;
-          if (m) await discardWorktree(backends.get(p), p.path, m.worktree).then(() => releaseClaim(backends.get(p), p.path, fid, m.worktree)).catch(() => {});
-          await deleteSessionLocked(c, { trash: false }).catch(() => {});
-          log(`session ${fid} (fork of ${id}): no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
-          if (e instanceof WorktreeError) throw e;
-          throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
-        }
-      });
+      // (Stage 10.3b) the plan: the source folder's HEAD and changes (as always), the project's ignored-file copy from that
+      // folder (a source worktree's copies as they are there), the project's branch prefix; (Stage 10.3f; design 02 §6)
+      // the project's setup command, as for a new session: under the lock (a resend's message waits for it)
+      const set = fullWorktreeSettings(p.worktree), copy = copyPlan(set);
+      const attached = !claim ? undefined : withSessionLock(fid, () => makeSessionWorktree({
+        b: backends.get(p), root: p.path, conv: c, from, claim, log, who: `${fid} (fork of ${id})`, quiet: () => quietBackend(p),
+        set, checked, ...(copy ? { plan: { base: { kind: "head" as const }, carry: true, copy } } : {}), setup,
+      }));
       attached?.catch(() => {}); // awaited below
       return { forked: c, attached };
     });
@@ -130,7 +115,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       await forkPoint(conv, entryId);
       const pid = await sessionProject(agent, conv);
       if (!pid) return json(400, { error: "this session belongs to no project", code: "project_required" });
-      const { forked, made } = await branchOff(ctx, pid, !!obj.worktree, (p) => forkSession(agent, conv, entryId, p), obj.setup);
+      const { forked, made } = await branchOff(ctx, pid, !!obj.worktree, (p, mark) => forkSession(agent, conv, entryId, p, mark), obj.setup);
       const fid = String(forked.id), forkedFrom = { sessionId: id, entryId };
       log(`session ${fid} forked from session ${id} at entry ${entryId}${made ? `, in a worktree on branch ${maskAll(made.worktree.branch)}` : ""}`);
       return json(201, { id: fid, projectId: pid, forkedFrom, ...madeJson(made) });
@@ -196,7 +181,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
         const prepared = point.attachments.length ? await (await uploadsFor(conv)).forMessage(point.owner ?? id, point.attachments, await imageInput(agent, conv, next), absolute) : undefined;
         if (again) return { again, forked: again, prepared };
         const suffix = edited ? " (edit)" : " (retry)";
-        const b = await branchOff(ctx, pid, !!obj.worktree, (p) => branchSession(agent, conv, point.at, p, { suffix, ...(own ? { model: own } : {}), ...(requestId !== undefined ? { requestId } : {}) }), obj.setup);
+        const b = await branchOff(ctx, pid, !!obj.worktree, (p, mark) => branchSession(agent, conv, point.at, p, { suffix, ...mark, ...(own ? { model: own } : {}), ...(requestId !== undefined ? { requestId } : {}) }), obj.setup);
         return { ...b, prepared };
       };
       const { again, forked, made, prepared } = requestId !== undefined ? await withSessionLock(`resend:${id}:${requestId}`, fork) : await fork();

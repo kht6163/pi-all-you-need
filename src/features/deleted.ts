@@ -157,26 +157,31 @@ export function registerDeleted(d: DeletedDeps) {
       if (r) await write(id, (x) => { x.up = r; });
     }
   };
-  /** Finishes `ids` (in order), then looks again at what was kept (a fork or a sharer may be gone now); the plan after. */
+  /**
+   * Finishes `ids` (in order), then looks again at what was kept (a fork or a sharer may be gone now, one of `ids` too);
+   * the plan after. (Stage 11.4m, AU2 #3) The fork readers are walked once for `ids` and once after (the look again
+   * and the plan): `ids` read with the readers as they were before (one of them finished meanwhile still counts —
+   * kept, then looked at again), not walked again for each (a project's or the trash's N sessions: 2N whole scans).
+   */
   const finishMany = async (ids: string[]): Promise<void> => {
     let cache: Set<string> | undefined;
     const readers = async () => (cache ??= await forkReaders(await read(), Date.now()));
-    for (const id of ids) { await finishOne(id, readers); cache = undefined; }
-    const items = await read();
-    for (const [id, it] of Object.entries(items)) {
-      if (it.final !== undefined && !ids.includes(id) && (it.wt === "kept" || it.up === "kept")) await finishOne(id, readers);
+    for (const id of ids) await finishOne(id, readers);
+    cache = undefined;
+    for (const [id, it] of Object.entries(await read())) {
+      if (it.final !== undefined && (it.wt === "kept" || it.up === "kept")) await finishOne(id, readers);
     }
-    await planRows();
+    await planRows(readers);
   };
   /**
    * (Stage 9.5g2) data/purge-plan.json: the finished sessions whose rows the next start removes (src/purge.ts) — not
    * one a live or trashed session reads through its fork chain (the SQL checks pi-durable's own links again).
    */
-  const planRows = async (): Promise<void> => {
+  const planRows = async (readers = async () => forkReaders(await read(), Date.now())): Promise<void> => {
     try {
       const items = await read();
       const ready = Object.entries(items).filter(([, it]) => finished(it) && it.rows !== "purged");
-      const held = ready.length ? await forkReaders(items, Date.now()) : new Set<string>();
+      const held = ready.length ? await readers() : new Set<string>();
       const sessions: Record<string, number[]> = {};
       for (const [id] of ready) if (!held.has(id)) sessions[id] = [Number(id)];
       writePlan(d.dataDir, sessions, Object.keys(sessions).length ? await currentNextSeq(d.dbPath) : 0);
@@ -297,8 +302,9 @@ export function registerDeleted(d: DeletedDeps) {
     await finishDue();
   };
 
-  // a delete that skips the trash is finished as part of it, with what its delete took along (a project's session's subagents)
-  setDeleteSettler((id) => serial(async () => finishMany(withChildren(await read(), id, () => true))));
+  // a delete that skips the trash is finished as part of it, with what its delete took along (a project's session's
+  // subagents); a project's sessions all at once (src/session-meta.ts settleDeleted)
+  setDeleteSettler((ids) => serial(async () => { const items = await read(); await finishMany([...new Set(ids.flatMap((id) => withChildren(items, id, () => true)))]); }));
   const timer = setInterval(() => { void finishDue().catch((e) => log(`trash: ${errLine(e)}`)); }, HOUR);
   (timer as any).unref?.();
   h.subscribeClose?.(() => { clearInterval(timer); setDeleteSettler(undefined); });

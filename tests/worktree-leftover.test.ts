@@ -122,6 +122,32 @@ describe("a local project", () => {
     expect((await client(srv.base).get("/api/sessions")).j.sessions.some((s: any) => s.id === id)).toBe(false); // (Stage 7.8e: from tests/worktree-later.test.ts)
   }, 90_000);
 
+  test("(Stage 11.4m) a server killed while a fork's worktree is checked out: at its next start the fork, the folder and the branch go (before: the fork stayed, working in the project root)", async () => {
+    await srv?.stop();
+    const home = join(tmp, "home-fork");
+    srv = await startServer({ home });
+    const c = client(srv.base);
+    const { root, gate } = gatedRepo(join(tmp, "fork-restart"), "smudge");
+    const pid = String((await c.post("/api/projects", { path: root })).j.id);
+    const src = String((await c.post("/api/sessions", { projectId: pid })).j.id);
+    expect((await c.post(`/api/sessions/${src}/messages`, { text: "hello" })).status).toBe(202);
+    const st = await pollState(c, src, (x) => !x.busy && x.items?.find((i: any) => i.type === "assistant" && i.forkable), { ms: 20_000, what: "the answer" });
+    void c.post(`/api/sessions/${src}/fork`, { entryId: st.entryId, worktree: true }).catch(() => {}); // (never answers: the server is killed)
+    await entered(gate);
+    const [branch] = branches(root);
+    const fid = /^piayn\/(\d+)$/.exec(branch ?? "")?.[1] ?? "";
+    expect(fid).not.toBe("");
+    process.kill(srv.pid, "SIGKILL");
+    await srv.stop();
+    writeFileSync(join(gate, "fail"), "");
+    await poll("the filter ended", () => !alive(pidIn(gate)), { ms: 10_000 });
+    srv = await startServer({ home });
+    await waitLog(srv, `session ${fid}: its worktree was still being made when the server stopped; the session was deleted`);
+    await waitLog(srv, new RegExp(`session ${fid}: what its worktree make left: removed (the folder, )?the branch piayn/${fid}\\n`));
+    expect([branches(root), worktrees(root), entries(root)]).toEqual([[], [], []]);
+    expect((await client(srv.base).get("/api/sessions")).j.sessions.map((s: any) => s.id)).toEqual([src]);
+  }, 90_000);
+
   test("git worktree add failing: the folder and the branch git made go (the branch stayed before)", async () => {
     await srv?.stop();
     srv = await startServer({ home: join(tmp, "home-add") });

@@ -36,8 +36,12 @@ export async function forkPoint(conv: any, entryId: number): Promise<any> {
 /** The " (fork)" a fork's title ends with (a resend's: " (edit)" / " (retry)"); the source's title is cut so the whole fits TITLE_MAX. */
 const FORK_SUFFIX = " (fork)";
 export const forkTitle = (title: string, suffix = FORK_SUFFIX): string => `${maskClip(title || "(untitled)", TITLE_MAX - suffix.length)}${suffix}`;
-/** How a branch differs from its source (branchSession): its title suffix, a model of its own, the resend's request id. */
-export type BranchOptions = { suffix?: string; model?: { ref: ModelRef; thinkingLevel: string }; requestId?: string };
+/**
+ * How a branch differs from its source (branchSession): its title suffix, a model of its own, the resend's request id;
+ * (Stage 11.4m, AU2 #2) its worktree about to be made, as createSession's (src/session-meta.ts: meta.worktreePending and
+ * meta.worktreeClaim in the creating commit).
+ */
+export type BranchOptions = { suffix?: string; model?: { ref: ModelRef; thinkingLevel: string }; requestId?: string; worktreePending?: boolean; worktreeClaim?: string };
 /** How many resend request ids a session's meta remembers (resends). */
 export const RESENDS_KEEP = 20;
 /**
@@ -51,8 +55,8 @@ export const RESENDS_KEEP = 20;
  * (the pill, Remove worktree, the source's delete removing the folder), so a fork gets a worktree of its own or none
  * (the route makes it, attachWorktree). The caller checked the project (projects.exclusive) and forkPoint.
  */
-export async function forkSession(agent: Agent, src: any, entryId: number, root: { id: string; path: string }) {
-  return branchSession(agent, src, entryId, root);
+export async function forkSession(agent: Agent, src: any, entryId: number, root: { id: string; path: string }, o: Pick<BranchOptions, "worktreePending" | "worktreeClaim"> = {}) {
+  return branchSession(agent, src, entryId, root, o);
 }
 /**
  * forkSession at any visible entry `at` (Stage 2.3f: a resend forks just before a user message, whatever entry that
@@ -78,6 +82,7 @@ export async function branchSession(agent: Agent, src: any, at: number | undefin
       ...(at !== undefined && meta.archify === true ? { archify: true } : {}), // (its history may hold the /skill:archify request, Stage 3.9h)
       ...(at !== undefined && meta.design === true ? { design: true } : {}), // (its history may hold design work, Stage 4.0a; the design folder starts empty)
       ...(Array.isArray(meta.tags) && meta.tags.length ? { tags: meta.tags.filter((x: unknown) => typeof x === "string") } : {}), // (Stage 3.8h: the same work's branch stays in a filtered list)
+      ...(o.worktreePending ? { worktreePending: now } : {}), ...(o.worktreeClaim ? { worktreeClaim: o.worktreeClaim } : {}),
     });
     if (o.requestId !== undefined) {
       const sm = await tx.doc(SessionMeta, src.id);

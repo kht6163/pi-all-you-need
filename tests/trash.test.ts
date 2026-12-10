@@ -5,7 +5,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { dueOf, finished, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
+import { DeletedDoc, dueOf, finished, TRASH_MS, trashState, type Deleted } from "../src/deleted-doc.ts";
+import { registerDeleted } from "../src/features/deleted.ts";
+import { SessionMeta } from "../src/session-base.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
@@ -32,6 +34,60 @@ describe("the trash's clock (deleted-doc.ts)", () => {
     const done: Deleted = { ...begun, wt: "done", up: "kept" };
     expect([dueOf({ 7: done }, 2_000), finished(done), finished({ ...done, up: { left: "not plain" } })]).toEqual([[], true, true]);
     expect(trashState({ ...it, old: true }, 1_000)).toBe("purging");
+  });
+});
+
+describe("finishing many (src/features/deleted.ts)", () => {
+  /**
+   * registerDeleted over a harness in memory: `trash` sessions in the trash (forkOf: id -> its source), `live` ones; the
+   * whole conversation scans (forkReaders' walks) counted.
+   */
+  function fake(trash: number[], live: number[], forkOf: Record<number, number> = {}) {
+    const now = Date.now(), items: Record<string, Deleted> = {}, metas = new Map<string, any>();
+    for (const id of trash) { items[id] = { at: now, spend: { t: "x" }, stop: now, ...(forkOf[id] ? { forkedFrom: String(forkOf[id]) } : {}) }; metas.set(String(id), { createdAt: 1, deletedAt: now }); }
+    for (const id of live) metas.set(String(id), { createdAt: 1, ...(forkOf[id] ? { forkedFrom: { sessionId: String(forkOf[id]), entryId: 1 } } : {}) });
+    let scans = 0, close: (() => void) | undefined;
+    const tx = {
+      doc: async (D: unknown) => { if (D === DeletedDoc) return { items }; throw new Error("no such doc"); },
+      scanConversations: async (_o: unknown, _n: number, cursor: unknown) => { if (cursor === undefined) scans++; return { items: [...metas.keys()].map((id) => ({ id: Number(id) })) }; },
+    };
+    const harness = {
+      snapshot: async (D: unknown, id?: unknown) => (D === DeletedDoc ? structuredClone({ items }) : D === SessionMeta ? structuredClone(metas.get(String(id))) : undefined),
+      commit: async (fn: (t: typeof tx) => unknown) => fn(tx),
+      subscribeClose: (fn: () => void) => { close = fn; },
+    };
+    const dataDir = join(tmp, `finish-${trash.length}-${live.length}`);
+    mkdirSync(dataDir, { recursive: true });
+    const t = registerDeleted({
+      route: () => {}, json: (() => {}) as any, log: () => {}, agent: { harness } as any,
+      projects: { resolveFor: () => ({ id: "p", path: join(tmp, "no-project") }), get: () => undefined } as any, backends: {} as any,
+      quietBackend: () => undefined, uploadsOf: () => ({ removeSession: async () => "done" }) as any,
+      notify: () => {}, revive: () => {}, dataDir, dbPath: join(dataDir, "none.sqlite"),
+    });
+    return { t, items, scans: () => scans, close: () => close?.() };
+  }
+
+  test("emptying the trash scans the conversations twice, not once a session (Stage 11.4m, AU2 #3); a source the batch's own fork read goes too", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+    // 21 (live) is a fork of 1; 3 (in the trash, finished after 2) is a fork of 2
+    const f = fake(ids, [21], { 21: 1, 3: 2 });
+    try {
+      expect((await f.t.purgeNow()).length).toBe(20);
+      expect(f.scans()).toBeLessThanOrEqual(2); // (before: 21, one a session and the plan's)
+      expect([f.items[1]!.up, f.items[2]!.up, f.items[3]!.up]).toEqual(["kept", "done", "done"]); // (before: 2 stayed kept)
+    } finally { f.close(); }
+  });
+
+  test("settleDeleted: a project's sessions deleted without the trash are finished in one go (Stage 11.4m, AU2 #3)", async () => {
+    const { settleDeleted } = await import("../src/session-meta.ts") as any;
+    const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+    const f = fake(ids, []);
+    try {
+      for (const id of ids) f.items[id]!.final = Date.now();
+      await settleDeleted(ids.map(String));
+      expect(f.scans()).toBeLessThanOrEqual(2);
+      expect(ids.every((id) => f.items[id]!.up === "done" && f.items[id]!.hooks !== undefined)).toBe(true);
+    } finally { f.close(); }
   });
 });
 

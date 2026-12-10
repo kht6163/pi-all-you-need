@@ -4,14 +4,63 @@
  * where the handler was. The worktree's state field stays in server.ts (its sessionState.register line). GET (Stage
  * 6.0k, D333): what deleting the session would lose with it (src/worktree-loss.ts), for the delete confirmation.
  * sweepWorktreeClaims (Stage 6.9a, D368): at a server's start, what worktree makes that did not end left.
+ * makeSessionWorktree (Stage 11.4m): a new session's, a fork's or a resend's own worktree, under its lock.
  */
-import { clearWorktreeClaim, deleteSession, detachWorktree, noteSetupCut, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
+import { attachWorktree, clearWorktreeClaim, deleteSession, deleteSessionLocked, detachWorktree, noteSetupCut, pendingWorktreeSessions, SessionGone, sessionOccupied, sessionProject, sessionRow, sessionWorktree, withSessionLock, worktreeSharers, type Agent } from "../agent.ts";
 import type { Backends, ProjectBackend } from "../backend.ts";
 import { errLine, maskAll } from "../mask.ts";
 import type { Project, ProjectStore } from "../projects.ts";
 import { worktreeLoss } from "../worktree-loss.ts";
-import { dropClaim, dropText, removeWorktree, WorktreeError } from "../worktrees.ts";
+import { nameBranch, setupEnv } from "../worktree-finish.ts";
+import type { FullWorktreeSettings } from "../worktree-settings.ts";
+import { createWorktree, discardWorktree, dropClaim, dropText, releaseClaim, removeWorktree, WorktreeError, type WorktreeCheck, type WorktreeMakeStep, type WorktreePlan } from "../worktrees.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
+import { runSetupCommand } from "./shell.ts";
+
+export type Made = Awaited<ReturnType<typeof createWorktree>>;
+
+/**
+ * A new session's own worktree (POST /api/sessions, src/server.ts newSession; a fork's or a resend's, src/features/fork.ts
+ * branchOff — one block since Stage 11.4m, AU2 #2), made under the session's lock the caller holds, from folder `from`
+ * with `claim`, the one its meta's first commit holds with worktreePending (Stage 6.8j, D365; 6.9a, D368: a server that
+ * stops meanwhile deletes the session and drops what the make left at its next start, sweepWorktreeClaims). Then it is
+ * attached, its claim released, its branch named (Stage 10.3b, D488) and the project's setup command run (D487: its
+ * failure, stop or timeout is its entry's, never the session's). A failure: what was made goes (folder and branch, then
+ * the claim; a backend that asks nobody, `quiet`, for what a failed make left), the session is deleted (never in the
+ * trash, Stage 9.5g1), WorktreeError. `who`: the session as the log names it.
+ */
+export async function makeSessionWorktree(o: {
+  b: ProjectBackend; root: string; conv: any; from: string; claim: string; log: Log; who: string; quiet: () => ProjectBackend | undefined;
+  set: FullWorktreeSettings; checked?: WorktreeCheck; plan?: WorktreePlan; branch?: string; setup?: { command: string; timeoutS: number };
+  step?: (s: WorktreeMakeStep | "setup") => void; fetchFailed?: (line: string) => void;
+}): Promise<Made> {
+  const { b, root, conv, log } = o, sid = String(conv.id);
+  let made: Made | undefined;
+  let dropped = false; // (what a make that fails left is gone: the meta's claim goes too)
+  try {
+    made = await createWorktree(b, root, sid, o.from, { checked: o.checked, claim: o.claim, plan: o.plan, dropWith: o.quiet, fetchFailed: o.fetchFailed, step: o.step,
+      dropped: (t, done) => { dropped = done; if (t) log(`session ${sid}: what its worktree make left: ${t}${done ? "" : "; the next start tries again"}`); } });
+    await attachWorktree(conv, { ...made.worktree, ...(made.copiedFiles?.length ? { copied: made.copiedFiles } : {}) }, made.skipped.length);
+    void releaseClaim(b, root, sid, made.worktree).catch(() => {});
+    const kept = await nameBranch(b, root, conv, made, o.set, o.branch, log);
+    if (kept) made = { ...made, branchKept: kept };
+    if (o.setup) {
+      o.step?.("setup");
+      const d = await runSetupCommand(conv, o.setup.command, o.setup.timeoutS * 1000, setupEnv(root, made, sid)); // (its env: Stage 10.3f)
+      made = { ...made, setup: { status: d.status, code: d.code } };
+    }
+    return made;
+  } catch (e: any) {
+    // (a session deleted meanwhile never had it: folder and branch go, then its claim)
+    const m = made;
+    if (m) await discardWorktree(b, root, m.worktree).then(() => releaseClaim(b, root, sid, m.worktree)).then(() => { dropped = true; }, () => {});
+    await deleteSessionLocked(conv, { trash: false }).catch(() => {});
+    if (dropped) await clearWorktreeClaim(conv, o.claim).catch(() => {});
+    log(`session ${o.who}: no worktree (${maskAll(String(e?.message ?? e))}); the session was deleted`);
+    if (e instanceof WorktreeError) throw e;
+    throw new WorktreeError(500, "worktree_failed", String(e?.message ?? e));
+  }
+}
 
 export type WorktreeRouteDeps = {
   sessionRoute: SessionRouteFn; json: Json; log: Log; agent: Agent; codedError: CodedError;
