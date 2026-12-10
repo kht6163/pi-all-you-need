@@ -21,7 +21,7 @@
 //   namespace takes it down). Then the `x` frame, the pidfile removed, exit. A process that left the group (setsid)
 //   survives: the documented remaining risk.
 import { spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants, lstatSync, mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, constants, lstatSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { absolutePathEntries, absoluteWin32PathEntries, envPath, ownCommandEnv } from "../search-path.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import { SSH_FRAME, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
@@ -232,7 +232,10 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
     start = os.startTime(pid);
     try {
       mkdirSync(pidDir, { recursive: true, mode: 0o700 });
-      writeFileSync(pidFile, json({ pid, pgid: pid, start: start ?? null }), { mode: 0o600 });
+      // (Stage 11.5b) whole or not there: a reap removes a <nonce>.json it cannot parse and passes over this name (as the mcp mode's)
+      const tmp = `${pidDir}/.${p.nonce}.tmp`;
+      writeFileSync(tmp, json({ pid, pgid: pid, start: start ?? null }), { mode: 0o600 });
+      renameSync(tmp, pidFile);
     } catch { /* no pidfile: the watchdog still kills it; only the reaper cannot */ }
   }
 
