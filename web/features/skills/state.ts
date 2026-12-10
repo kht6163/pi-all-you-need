@@ -11,8 +11,10 @@ export type SkillsUi = {
   /** `event: skills` seen so far, and the project the last one named ("" : the global overrides changed). */
   events: number;
   evProject: string;
+  /** (Stage 11.1h) The add sheet was asked for once: the layers place draws its lazy chunk (./AddSheet.tsx) from then on. */
+  sheet: boolean;
 };
-export const skillsUi = createStore<SkillsUi>(() => ({ want: "", wantN: 0, events: 0, evProject: "" }));
+export const skillsUi = createStore<SkillsUi>(() => ({ want: "", wantN: 0, events: 0, evProject: "", sheet: false }));
 
 /** The project header's ⋯ > Skills: the tab opens on that project (./index.ts then opens the tab). */
 export function openSkills(pid: string): void {

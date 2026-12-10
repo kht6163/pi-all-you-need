@@ -2,10 +2,15 @@
 // shows in the project's view, which the project header's ⋯ > Skills opens (the tab right after MCP); Off posts the
 // project's override (the session's "/" list leaves the skill out), [Default] takes it away again (listed again). At
 // 390 px the tab does not scroll sideways. The skill folder is removed at the end (later modules see none).
+// (Stage 11.1h) With the "skills-install" switch on, [Add skill]'s sheet previews a loopback git repository
+// (tests/helpers/git-remote.ts, anonymous; the test servers take loopback http: NO_SKILLS), shows the skill's executable,
+// installs it into the main server's $PIAYN_HOME/skills; its row says git and its commit. Removed through ⋯ > Remove
+// (asked first), the switch back to its default.
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, headMenu, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, postFromPage, setValue, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { commitSkillRepo, gitHttpRemote, HTTP_BACKEND } from "../helpers/git-remote.ts";
 
 const NAME = "e2e-skill";
 const row = `document.querySelector('#ssk-list [data-skill="${NAME}"]')`;
@@ -38,6 +43,53 @@ export default [
       await page.eval(`${key(`reset:${NAME}`)}.click()`);
       await page.until(`${row}?.dataset.mode === "auto" && !${key(`reset:${NAME}`)}`, "back to its default");
       expect(await page.eval<boolean>(listed(sid))).toBe(true);
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "skills (Stage 11.1h): the switch on, [Add skill] previews a loopback git repository and installs it (its row: git, its commit); ⋯ > Remove asks, then removes it",
+    timeout: 60000,
+    async run(ctx) {
+      const { page } = ctx;
+      if (!HTTP_BACKEND) return;
+      const remote = gitHttpRemote(join(ctx.tmp, "skills-remote"), null);
+      try {
+        const commit = commitSkillRepo(remote, "skills-e2e", {
+          "skills/e2e-git/SKILL.md": "---\nname: e2e-git\ndescription: A skill installed from git by the e2e\n---\nSay E2E-GIT.\n",
+          "skills/e2e-git/run.sh": { text: "#!/bin/sh\necho e2e\n", exec: true },
+        });
+        expect(await postFromPage(page, "/api/extensions", { id: "skills-install", on: true })).toBe(200);
+        // (the tab reads the switch when it shows: another tab, then this one)
+        await page.eval(`document.querySelector('#st-tabs [data-tab="mcp"]').click()`);
+        await page.until(`!document.getElementById("st-mcp").hidden`, "Settings > MCP");
+        await page.eval(`document.querySelector('#st-tabs [data-tab="skills"]').click()`);
+        await page.until(`!!${key("add")} && !document.getElementById("ssk-off")`, "[Add skill] with the switch on");
+        await page.eval(`${key("add")}.click()`);
+        await page.until(`!document.getElementById("ssk-add")?.hidden && document.activeElement?.id === "ssk-add-url"`, "the add sheet, its URL focused");
+        await page.eval(setValue("#ssk-add-url", `${remote.base}skills-e2e.git`));
+        await page.eval(`document.getElementById("ssk-add-preview").click()`);
+        const pv = `document.querySelector('#ssk-add-list [data-skill="e2e-git"]')`;
+        await page.until(`!!${pv}`, "the preview's skill", 30000);
+        expect(await page.eval(`[${pv}.querySelector("input").checked, ${pv}.querySelector(".ssk-pv-exec code").textContent, document.querySelector("#ssk-add .ssk-add-commit").textContent.includes(${JSON.stringify(commit.slice(0, 12))})]`))
+          .toEqual([true, "run.sh", true]);
+        await page.eval(`document.getElementById("ssk-add-go").click()`);
+        const r = `document.querySelector('#ssk-list [data-skill="e2e-git"]')`;
+        await page.until(`document.getElementById("ssk-add").hidden && !!${r}`, "installed: the sheet closed, its row", 30000);
+        expect(await page.eval(`[${r}.dataset.kind, ${r}.querySelector(".ssk-source").textContent, ${r}.querySelector(".ssk-version").textContent, document.getElementById("ssk-msg").textContent]`))
+          .toEqual(["git", "git", commit.slice(0, 12), await tr(page, "skills.installed", { names: "e2e-git" })]);
+        // ⋯ > Remove: asked (#confirm), then gone
+        await page.eval(`${key("more:e2e-git")}.click()`);
+        await page.until(`!!${key("remove:e2e-git")}`, "⋯ with Remove");
+        await page.eval(`${key("remove:e2e-git")}.click()`);
+        await page.until(`!document.getElementById("confirm").hidden`, "the question");
+        await page.eval(`document.getElementById("cf-ok").click()`);
+        await page.until(`!${r} && document.getElementById("ssk-msg").textContent === ${JSON.stringify(await tr(page, "skills.removed", { name: "e2e-git" }))}`, "removed");
+      } finally {
+        await postFromPage(page, "/api/extensions", { id: "skills-install", on: null });
+        // (a step that failed before its Remove: the skill goes too — from here, not the page: no page error for a 404)
+        await fetch(`${ctx.srv.base}/api/skills/managed/git%3Ae2e-git`, { method: "DELETE", headers: { "content-type": "application/json" } }).catch(() => {});
+        remote.stop();
+      }
       expect(page.errors).toEqual([]);
     },
   },
