@@ -173,6 +173,48 @@ describe("Stage 8.3g: the branch picker (React)", () => {
     expect($("branch-picker").hidden).toBe(true);
   });
 
+  test("Stage 11.1n (D565): Fetch POSTs …/branches/fetch (disabled while it runs) and reads the list again; the remote group's rows; picking one POSTs {track}; a failure in words", async () => {
+    let release!: () => void;
+    let fetchFails: Error | null = null;
+    const base = list;
+    setApi(async (path, init) => {
+      const c = { path, method: init?.method ?? "GET", body: init?.body ? JSON.parse(String(init.body)) : null };
+      calls.push(c);
+      if (path.endsWith("/branches/fetch")) {
+        await new Promise<void>((r) => { release = r; });
+        if (fetchFails) { const e = fetchFails; fetchFails = null; throw e; }
+        list = { ...base, remote: [br("origin/feat/new", { remote: "origin", branch: "feat/new" }), br("origin/secret", { remote: "origin", branch: "secret", masked: true })], remoteMore: 0 };
+        return { ok: true, remotes: ["origin"] };
+      }
+      if (c.method === "POST") return { ok: true, changed: true, branch: "feat/new", created: true };
+      return list;
+    });
+    await open();
+    const btn = $("bp-fetch") as HTMLButtonElement;
+    expect([btn.tagName, btn.getAttribute("type"), btn.disabled, btn.textContent]).toEqual(["BUTTON", "button", false, tt("branch.fetch")]);
+    expect(document.querySelector("#bp-list .bp-group")).toBeNull();
+    await act(async () => { fireEvent.click(btn); });
+    expect(calls.at(-1)).toMatchObject({ path: "/api/sessions/s1/branches/fetch", method: "POST" });
+    expect([btn.disabled, btn.getAttribute("aria-busy"), btn.textContent]).toEqual([true, "true", tt("branch.fetching")]);
+    await act(async () => { release(); });
+    await waitFor(() => expect(document.querySelectorAll("#bp-list .bp-remote").length).toBe(2));
+    expect([btn.disabled, document.querySelector("#bp-list .bp-group")!.textContent]).toEqual([false, tt("branch.remote")]);
+    expect([...document.querySelectorAll("#bp-list .bp-remote")].map((li) => [li.querySelector(".bp-name")!.textContent, li.getAttribute("aria-disabled")])).toEqual([["origin/feat/new", null], ["origin/secret", "true"]]);
+    // the filter takes the remote rows too
+    fireEvent.change($("bp-q"), { target: { value: "feat/n" } });
+    expect(names().map((r) => r[0])).toEqual(["origin/feat/new", tt("branch.create", { name: "feat/n", from: "main" })]);
+    // a failure: its words, the button again
+    fetchFails = Object.assign(new Error("x"), { code: "fetch_auth", params: { remote: "origin" } });
+    await act(async () => { fireEvent.click(btn); });
+    await act(async () => { release(); });
+    await waitFor(() => expect($("bp-msg").hidden).toBe(false));
+    expect([$("bp-msg").textContent, btn.disabled]).toEqual([tt("branch.fetchFailed", { error: tt("err.fetch_auth", { remote: "origin" }) }), false]);
+    // picking a remote row: {track}
+    await act(async () => { fireEvent.click(document.querySelector("#bp-list .bp-remote")!); });
+    await waitFor(() => expect($("branch-picker").hidden).toBe(true));
+    expect([calls.filter((c) => c.method === "POST").at(-1)!.body, page.switched.at(-1)![0]]).toEqual([{ track: "origin/feat/new" }, "s1"]);
+  });
+
   test("/branch: usage, no branch here, no name opens the picker, a name POSTs through the picker's route (same: a line; no such: how to make it)", async () => {
     const run = page.commands.get("branch")!;
     expect((await run("-x y", "s1"))()).toBe(tt("branch.cmdUsage"));

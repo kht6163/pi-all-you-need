@@ -6,6 +6,10 @@
 .bp-title{ flex:1; min-width:0; display:flex; align-items:center; gap:var(--s-2); font-size:15px; }
 .bp-title .i{ width:16px; height:16px; color:var(--fg-muted); flex:none; }
 .bp-close{ flex:none; }
+/* (Stage 11.1n) Fetch in the head, and the remote group's caption in the list */
+.bp-fetch{ flex:none; display:inline-flex; align-items:center; gap:var(--s-1); }
+.bp-fetch .i{ width:14px; height:14px; }
+.bp-group{ list-style:none; padding:var(--s-2) var(--s-3) 2px; font-size:12px; font-weight:500; color:var(--fg-muted); }
 .bp-warn{ display:flex; flex-direction:column; gap:4px; padding:var(--s-2) var(--s-4); border-bottom:1px solid var(--border); font-size:12px; color:var(--fg-muted); }
 .bp-warn p{ margin:0; overflow-wrap:anywhere; }
 .bp-warn .bp-shared, .bp-warn .bp-dirty, .bp-warn .bp-busy{ color:var(--fg-muted); }

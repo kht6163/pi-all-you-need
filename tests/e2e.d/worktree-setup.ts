@@ -10,9 +10,9 @@
 import { expect } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, setValue, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, setValue, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
-let made: { pid: string; gate: string; repo: string; git: (cwd: string, ...args: string[]) => void } | undefined;
+let made: { pid: string; gate: string; repo: string; other: string; git: (cwd: string, ...args: string[]) => void } | undefined;
 const H = (base: string) => ({ origin: base, "content-type": "application/json" });
 const PILL = `document.getElementById("wt-pill")`, BRANCH = `document.getElementById("wt-branch")`;
 const SHEET = `(document.getElementById("wts-sheet") || { hidden: true })`;
@@ -45,7 +45,7 @@ export default [
       appendFileSync(join(repo, ".git", "info", "exclude"), ".env\n");
       const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
       const pid = String(p.project?.id ?? p.id);
-      made = { pid, gate, repo, git };
+      made = { pid, gate, repo, other, git };
       const setup = `i=0; while [ ! -e ${JSON.stringify(join(gate, "open"))} ] && [ $i -lt 1500 ]; do sleep 0.02; i=$((i+1)); done; echo set > setup-ran.txt`;
       const s = await fetch(`${base}/api/projects/${pid}/worktree`, { method: "POST", headers: H(base), body: JSON.stringify({ env: "ask", setup: { command: setup } }) });
       expect(s.status).toBe(200);
@@ -137,6 +137,51 @@ export default [
       expect(await page.eval<string>(`document.getElementById("hm-env").textContent`)).toBe(await tr(page, "home.envWorktree"));
       await page.eval(`(__piayn.homeEnv = null, true)`);
       expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "worktree-setup (Stage 11.1n, D565): at 390 px, the base's Fetch brings a new remote branch into the sheet's list; the session's branch picker's Fetch too, its remote row picked: the worktree on the local branch tracking it",
+    timeout: 30_000,
+    async run(ctx) {
+      const { page } = ctx;
+      if (!made) throw new Error("no project from the step before");
+      const { pid, other, git } = made;
+      const fits = (sel: string) => `(() => { const n = document.querySelector(${JSON.stringify(sel)}); const r = n.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth + 0.5 && n.scrollWidth <= n.clientWidth + 1; })()`;
+      git(other, "switch", "-q", "-c", "fresh");
+      writeFileSync(join(other, "fresh.txt"), "f\n");
+      for (const a of [["add", "-A"], ["commit", "-qm", "fresh"], ["push", "-q", "origin", "fresh"]]) git(other, ...a);
+      await page.until(`!__piayn.busy && __piayn.changeLooks.size === 0`, "the page idle");
+      const sid = await page.eval<string>(`(__piayn.sessionList.find((s) => s.worktree && s.worktree.branch === "wts/one") || {}).id || ""`);
+      expect(sid).not.toBe("");
+      await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+      try {
+        // the sheet's Fetch
+        await page.eval(`(__piayn.newSession(${JSON.stringify(pid)}), true)`);
+        await page.until(`!${SHEET}.hidden && !!document.getElementById("wts-base-fetch") && !document.getElementById("wts-base-fetch").disabled`, "the sheet with Fetch");
+        expect(await page.eval<boolean>(`${fits("#wts-sheet .cf-panel")} && ${fits("#wts-base-fetch")}`)).toBe(true);
+        await page.eval(`document.getElementById("wts-base-fetch").click()`);
+        await page.until(`!document.getElementById("wts-base-fetch").disabled && !document.getElementById("wts-base-fetch-err")`, "fetched, no refusal", 15_000);
+        await page.eval(`document.getElementById("wts-base").click()`);
+        await page.until(`!!document.getElementById("wts-base-q")`, "the search box");
+        await page.eval(setValue("#wts-base-q", "origin/fresh", { events: ["input"] }));
+        await page.until(`[...document.querySelectorAll("#wts-base-lb [role=option] .wts-opt-name")].some((o) => o.textContent === "origin/fresh")`, "origin/fresh in the sheet's list");
+        await page.eval(`document.getElementById("wts-base-q").dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`);
+        await page.eval(`document.getElementById("wts-close").click()`);
+        await page.until(`${SHEET}.hidden`, "the sheet closed");
+        // the session's picker: Fetch (already fetched: nothing new, no refusal), its remote row picked
+        git(other, "push", "-q", "origin", "fresh:fresh2");
+        await page.eval(`(__piayn.openSession(${JSON.stringify(sid)}), true)`);
+        await page.until(`__piayn.current === ${JSON.stringify(sid)} && !document.getElementById("wt-pill").hidden && document.getElementById("wt-branch").textContent === "wts/one"`, "the session, its pill", 15_000);
+        await page.eval(`document.getElementById("wt-pill").click()`);
+        await page.until(`!document.getElementById("branch-picker").hidden && !!document.getElementById("bp-fetch") && document.querySelectorAll("#bp-list .bp-opt").length > 0`, "the branch picker");
+        expect(await page.eval<boolean>(`${fits("#branch-picker .bp-panel")} && ${fits("#bp-fetch")} && ${fits("#bp-close")}`)).toBe(true);
+        await page.eval(`document.getElementById("bp-fetch").click()`);
+        await page.until(`!document.getElementById("bp-fetch").disabled && [...document.querySelectorAll("#bp-list .bp-remote .bp-name")].some((n) => n.textContent === "origin/fresh2")`, "origin/fresh2 in the remote group", 15_000);
+        expect(await page.eval<[boolean, string]>(`[document.getElementById("bp-msg").hidden, document.querySelector("#bp-list .bp-group").textContent]`)).toEqual([true, await tr(page, "branch.remote")]);
+        await page.eval(`[...document.querySelectorAll("#bp-list .bp-remote")].find((li) => li.querySelector(".bp-name").textContent === "origin/fresh2").click()`);
+        await page.until(`document.getElementById("branch-picker").hidden && document.getElementById("wt-branch").textContent === "fresh2"`, "switched: the pill says fresh2", 15_000);
+        expect(page.errors).toEqual([]);
+      } finally { await viewport(page, null); }
     },
   },
   {

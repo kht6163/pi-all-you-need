@@ -719,6 +719,24 @@ export function fetchArgv(flavor: "posix" | "win32", f: { remote: string; branch
  */
 async function fetchBranch(runner: WtBackend, root: string, f: { remote: string; branch: string }): Promise<{ failed: FetchFailure; line: string } | undefined> {
   const res = await runner.run(fetchArgv(runner.path?.flavor ?? "posix", f), { cwd: root, env: FETCH_ENV, net: true, userCommand: true, timeoutMs: WORKTREE_FETCH_MS, maxBytes: FETCH_MAX_BYTES });
+  return fetchFailure(res);
+}
+
+/**
+ * (Stage 11.1n, D565) The branch pickers' fetch of one remote (src/branches.ts fetchFolder): fetchArgv's guards and env
+ * (the same user-command git, never asked for input), every branch of the remote `r` into refs/remotes/<r>/*, and
+ * `--refmap=` (not in fetchBranch: there the one refspec names its destination too, here the repository's own
+ * remote.<r>.fetch might map into refs/heads, and git's opportunistic update would move a local branch). Nothing else:
+ * no tags, no prune, no submodules, no FETCH_HEAD, no maintenance.
+ */
+export function fetchAllArgv(flavor: "posix" | "win32", r: string): string[] {
+  return [...fetchArgv(flavor, { remote: r, branch: "*" }).slice(0, -3), "--refmap=", "--end-of-options", r, `+refs/heads/*:refs/remotes/${r}/*`];
+}
+/** The picker fetch's run options: fetchBranch's (the network, a user command's env, output capped), `timeoutMs` its time. */
+export const fetchRunOptions = (cwd: string, timeoutMs: number) => ({ cwd, env: FETCH_ENV, net: true, userCommand: true, timeoutMs, maxBytes: FETCH_MAX_BYTES });
+
+/** A fetch's outcome: undefined when it went, else why (timeout, auth, the rest) and git's last line (masked, no URL). */
+export function fetchFailure(res: { code: number | null; stdout: string; stderr: string; timedOut?: boolean }): { failed: FetchFailure; line: string } | undefined {
   if (res.code === 0 && !res.timedOut) return undefined;
   const text = `${res.stderr}\n${res.stdout}`;
   const failed: FetchFailure = res.timedOut ? "fetch_timeout" : /authentication failed|could not read (?:username|password)|terminal prompts disabled|permission denied|\b40[13]\b/i.test(text) ? "fetch_auth" : "fetch_failed";

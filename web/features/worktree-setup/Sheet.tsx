@@ -111,7 +111,7 @@ function Body(): ReactNode {
         </Row>
         {look && !ok ? <p className="wts-why">{requestErrorText("worktree_unavailable", "", { reason: look.support?.reason })}</p> : null}
         <Row id="wts-base" name={tr("settings.projects.wt.base")}>
-          <BasePick id="wts-base" name={tr("settings.projects.wt.base")} value={base} onPick={setBase} disabled={!ok} look={look} br={br} pid={pid} />
+          <BasePick id="wts-base" name={tr("settings.projects.wt.base")} value={base} onPick={setBase} disabled={!ok} look={look} br={br} pid={pid} reload={() => loadBranches(pid).then(setBr)} />
         </Row>
         {remote ? <Row id="wts-fetch" name={tr("settings.projects.wt.fetch")}><Check id="wts-fetch" on={fetch} off={!ok} set={setFetch} /></Row> : null}
         <Row id="wts-carry" name={tr("settings.projects.wt.carry")} hint={tr("settings.projects.wt.carryHint")}>

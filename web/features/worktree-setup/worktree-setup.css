@@ -12,6 +12,11 @@
 .wts-name{ font-size:14px; font-weight:500; color:var(--fg); }
 .wts-text .field-hint{ margin:0; max-width:60ch; }
 .wts-row > .ui-select, .wts-row > .ui-check{ flex:none; }
+/* (Stage 11.1n) the base's picker with Fetch beside it; a refusal under both */
+.wts-row > .wts-base-box{ flex:0 1 auto; min-width:0; max-width:100%; display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:var(--s-2); }
+.wts-fetch-btn{ flex:none; display:inline-flex; align-items:center; gap:var(--s-1); }
+.wts-fetch-btn .i{ width:14px; height:14px; }
+.wts-fetch-err{ flex:1 1 100%; margin:0; font-size:12.5px; color:var(--danger); overflow-wrap:anywhere; text-align:right; }
 .wts-row > .ui-check{ min-width:32px; justify-content:flex-end; }
 .wts-group .smc-select{ min-width:200px; }
 .wts-field{ width:200px; height:32px; font-family:var(--font-mono); font-size:13px; }
@@ -59,6 +64,8 @@
 @media (max-width: 599px){
   .wts-group{ padding-left:0; }
   .wts-pick{ flex:1 1 100%; }
+  .wts-row > .wts-base-box{ flex:1 1 100%; justify-content:flex-start; }
+  .wts-fetch-err{ text-align:left; }
   .wts-pop{ position:static; width:100%; margin-top:4px; box-shadow:none; }
   .wts-field{ width:100%; }
   .wts-board{ place-items:end stretch; padding:0; }

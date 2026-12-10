@@ -17,7 +17,9 @@ import { t, useT } from "../../core/i18n.ts";
 import { PartSelect } from "../../ui/select.tsx";
 import { Icon } from "../../ui/controls.tsx";
 import { formatBytes } from "../../lib/core-errors.ts";
-import { loadBranches, shortRef, type WtBranch, type WtBranches, type WtCopyPreview, type WtLook } from "./api.ts";
+import { fetchBranches, loadBranches, shortRef, type WtBranch, type WtBranches, type WtCopyPreview, type WtLook } from "./api.ts";
+import { requestErrorText } from "../../lib/core-errors.ts";
+import type { ApiError } from "../../core/globals.ts";
 
 /** More branches to pick than this: the search list. */
 export const SEARCH_AT = 9;
@@ -46,7 +48,45 @@ export function branchHint(b: WtBranch | undefined, now = Date.now()): string {
   return [use, b.at ? agoText(b.at, now) : "", b.subject ?? ""].filter(Boolean).join(" · ");
 }
 
-export function BasePick({ id, name, value, onPick, disabled, look, br, pid, wt }: {
+/**
+ * (Stage 11.1n, D565) The base's Fetch (#<id>-fetch): the server fetches the project's remotes, then `reload` reads the
+ * branches again; disabled while it runs; a refusal in words under it (#<id>-fetch-err, role=alert).
+ */
+function FetchButton({ id, pid, disabled, reload }: { id: string; pid: string; disabled: boolean; reload: () => Promise<unknown> }): ReactNode {
+  const tr = useT();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const live = useRef(true);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  useEffect(() => { setErr(""); }, [pid]);
+  const go = async () => {
+    setBusy(true); setErr("");
+    try { await fetchBranches(pid); } catch (e) {
+      const x = e as ApiError;
+      if (live.current) setErr(tr("branch.fetchFailed", { error: requestErrorText(x.code, x.message, x.params) }));
+    }
+    try { await reload(); } catch {}
+    if (live.current) setBusy(false);
+  };
+  return (
+    <>
+      <button id={`${id}-fetch`} type="button" className="btn btn-sm btn-outline wts-fetch-btn" disabled={disabled || busy} aria-busy={busy ? "true" : undefined} title={tr("branch.fetchHint")} onClick={() => void go()}>
+        <Icon name={busy ? "loader" : "download"} cls={busy ? "spin" : undefined} /><span>{tr(busy ? "branch.fetching" : "branch.fetch")}</span>
+      </button>
+      {err ? <p id={`${id}-fetch-err`} className="wts-fetch-err" role="alert">{err}</p> : null}
+    </>
+  );
+}
+
+export function BasePick(p: {
+  id: string; name: string; value: string; onPick: (v: string) => void; disabled: boolean; look: WtLook | null; br: WtBranches | null; pid: string; wt?: string;
+  /** (Stage 11.1n) reads the branches again (after Fetch) */
+  reload: () => Promise<unknown>;
+}): ReactNode {
+  return <span className="wts-base-box"><BaseSelect {...p} /><FetchButton id={p.id} pid={p.pid} disabled={p.disabled} reload={p.reload} /></span>;
+}
+
+function BaseSelect({ id, name, value, onPick, disabled, look, br, pid, wt }: {
   id: string; name: string; value: string; onPick: (v: string) => void; disabled: boolean; look: WtLook | null; br: WtBranches | null; pid: string; wt?: string;
 }): ReactNode {
   const tr = useT();

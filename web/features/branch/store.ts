@@ -6,18 +6,20 @@ import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/
 import { page } from "../../core/page-ref.ts";
 import { chunk } from "../../core/chunk.ts";
 
-export type Row = { kind: "branch" | "create"; name?: string; branch?: any; block?: { key: string; params?: Record<string, unknown> } };
+export type Row = { kind: "branch" | "create" | "remote"; name?: string; branch?: any; block?: { key: string; params?: Record<string, unknown> } };
 export type Bp = SheetState & {
   sid: string; list: any; error: string | null; rows: Row[]; i: number; seq: number; working: boolean; busy: boolean; branch: unknown; q: string;
+  /** (Stage 11.1n) Fetch is running. */
+  fetching: boolean;
 };
-export const bp = createStore<Bp>(() => ({ ...sheetClosed(), sid: "", list: null, error: null, rows: [], i: -1, seq: 0, working: false, busy: false, branch: undefined, q: "" }));
+export const bp = createStore<Bp>(() => ({ ...sheetClosed(), sid: "", list: null, error: null, rows: [], i: -1, seq: 0, working: false, busy: false, branch: undefined, q: "", fetching: false }));
 export const pickable = (): boolean => !!page.branchPickable();
 
 export function openBranchPicker(): void {
   const sid = page.currentSession() || "";
   if (bp.getState().open || !sid || !pickable()) return;
   const last = page.lastState();
-  if (!openSheet(bp, { sid, list: null, error: null, rows: [], i: -1, working: false, busy: !!page.sessionBusy(), branch: last ? last.branch : undefined, q: "" })) return;
+  if (!openSheet(bp, { sid, list: null, error: null, rows: [], i: -1, working: false, busy: !!page.sessionBusy(), branch: last ? last.branch : undefined, q: "", fetching: false })) return;
   void chunk(import("./actions.ts")).then((m) => m.loadBranches());
 }
 /** Closes it; refocus: the focus goes back to where it was opened from (the registry's close is the quiet one). */

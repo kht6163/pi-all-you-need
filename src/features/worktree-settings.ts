@@ -11,10 +11,13 @@
  *   {field}. The log names the fields changed and the peer, never the setup command's text (its length).
  * - GET /api/projects/:id/branches?q= -> {head?, local, remote, more}: local refs only (D89), names masked; one whose
  *   name the mask changed is `masked: true` (it cannot be picked).
- * Never the network (no fetch: that is the owner's, when a worktree is made). Behind every /api check.
+ * - (Stage 11.1n, D565) POST /api/projects/:id/branches/fetch -> {ok, remotes, skipped?}: the base picker's Fetch,
+ *   src/branches.ts fetchFolder in the project's root (one at a time per repository, shared with the session picker's).
+ * Else never the network (the other fetch is the owner's, when a worktree is made). Behind every /api check.
  */
 import type { ProjectBackend } from "../backend.ts";
-import { projectBranches } from "../branches.ts";
+import { BranchError, fetchFolder, projectBranches } from "../branches.ts";
+import { refusalBody } from "../refusal.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { PROJECT_ID, type Project, type ProjectStore } from "../projects.ts";
 import { git } from "../project-runner.ts";
@@ -29,10 +32,22 @@ export function worktreeSettingsRoutes({ json, log, projects, backends }: Worktr
   const short = async (b: ProjectBackend, root: string, args: string[]) => { const r = await git(b, root, args); return r.code === 0 ? r.stdout.trim() : ""; };
   const previews = copyPreviews();
   return async ({ req, url, smallJson, peer }) => {
-    const m = /^\/api\/projects\/([^/]+)\/(worktree|branches)$/.exec(url.pathname);
+    const m = /^\/api\/projects\/([^/]+)\/(worktree|branches|branches\/fetch)$/.exec(url.pathname);
     if (!m) return undefined;
     if (!PROJECT_ID.test(m[1])) return json(404, { error: "no such project", code: "no_such_project" });
     const id = m[1], method = req.method;
+    if (m[2] === "branches/fetch") {
+      if (method !== "POST") return json(405, { error: "method not allowed" });
+      const p = projects.resolveChecked(id);
+      try {
+        const r = await fetchFolder(`${p.id}\0${p.path}`, backends.get(p) as any, p.path);
+        log(`project ${id}: fetched ${r.remotes.length} remote(s) from ${peer ?? "?"}${r.skipped ? ` (${r.skipped} more left out)` : ""}`);
+        return json(200, { ok: true, remotes: r.remotes.map((x) => maskAll(x)), ...(r.skipped ? { skipped: r.skipped } : {}) });
+      } catch (e) {
+        if (e instanceof BranchError) { log(`project ${id}: fetch refused: ${e.code}`); return json(e.status, refusalBody(e, "all")); }
+        throw e;
+      }
+    }
     if (m[2] === "branches") {
       if (method !== "GET") return json(405, { error: "method not allowed" });
       const p = projects.resolveChecked(id);

@@ -23,9 +23,17 @@
  *   and the answer carries the session's new list row (`session`, its worktree filled in for a subagent, whose own meta
  *   has none) and, for a subagent's switch, its owner's (`owner`), so the UI names the new branch in both; `sharers` (Stage
  *   3.3e) lists every other session working in that worktree as {id, worktree} (the open tabs' cached worktrees follow).
+ * - (Stage 11.1n, D565) GET's `remote` [{name "<remote>/<branch>", remote, branch, at?, subject?, masked?}] and
+ *   `remoteMore`: the remote-tracking branches with no local branch of their name (newest first). POST {track:
+ *   "<remote>/<branch>"} (without name and create) makes that local branch tracking it and switches to it, under the
+ *   same locks, refusals and notes (the note says a switch: the files are the branch's).
+ * - (Stage 11.1n, D565) POST /api/sessions/<id>/branches/fetch -> 200 {ok, remotes, skipped?}: src/branches.ts
+ *   fetchFolder in the session's folder (git fetch of every remote, refs/remotes only); one at a time per repository
+ *   (409 fetch_running), allowed while sessions work there (no lock: HEAD, the local branches and the files stay);
+ *   409 fetch_no_remote, 502 fetch_failed / fetch_auth / fetch_timeout {remote, line}.
  */
 import { getSession, noteBranch, projectSessions, sessionOccupied, sessionRow, sessionWorktree, SessionGone, setWorktreeBranch, withSessionLock, worktreeField, worktreeSharers, type Agent } from "../agent.ts";
-import { BranchError, headLabel, listBranches, switchBranch } from "../branches.ts";
+import { BranchError, fetchFolder, headLabel, listBranches, switchBranch } from "../branches.ts";
 import { maskAll, maskClip } from "../mask.ts";
 import type { ProjectBackend } from "../backend.ts";
 import type { CodedError, Json, Log, SessionRouteFn } from "./route.ts";
@@ -119,7 +127,20 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     return codedError(e);
   };
 
-  sessionRoute("branches", {}, async ({ req, smallJson, conv, id, gone }) => {
+  sessionRoute("branches", { sub: /^fetch$/ }, async ({ req, smallJson, conv, id, gone, sub }) => {
+    if (sub === "fetch") {
+      // (Stage 11.1n, D565) Fetch: refs/remotes only, so no lock and no busy check (see fetchFolder)
+      if (req.method !== "POST") return;
+      try {
+        const f = await folderOf(conv);
+        const r = await fetchFolder(`${f.pid}\0${f.root}`, f.runner, f.cwd);
+        log(`session ${id}: fetched ${r.remotes.length} remote(s) in ${f.worktree ? "its worktree" : "the project folder"}${r.skipped ? ` (${r.skipped} more left out)` : ""}`);
+        return json(200, { ok: true, remotes: r.remotes.map((x) => maskAll(x)), ...(r.skipped ? { skipped: r.skipped } : {}) });
+      } catch (e) {
+        if (e instanceof BranchError) { log(`session ${id}: fetch refused: ${e.code}`); return json(e.status, refusalBody(e, "all")); }
+        return refusal(e, gone);
+      }
+    }
     if (req.method === "GET") {
       try {
         const f = await folderOf(conv);
@@ -132,7 +153,11 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           return { name, current: b.current, ...(b.at ? { at: b.at } : {}), ...(b.subject ? { subject: maskClip(b.subject, SUBJECT_MAX) } : {}), ...(b.elsewhere ? { elsewhere: b.elsewhere } : {}), ...(name !== b.name ? { masked: true } : {}) };
         });
         const upstream = list.upstream ? { upstream: { name: maskAll(list.upstream.name), ahead: list.upstream.ahead, behind: list.upstream.behind } } : {};
-        return json(200, { folder: f.worktree ? "worktree" : "root", ...(shared !== undefined ? { shared } : {}), ...head, ...upstream, branches, more: list.more, changed: list.changed });
+        const remote = list.remote.map((b) => {
+          const name = maskAll(b.name);
+          return { name, remote: maskAll(b.remote), branch: maskAll(b.branch), ...(b.at ? { at: b.at } : {}), ...(b.subject ? { subject: maskClip(b.subject, SUBJECT_MAX) } : {}), ...(name !== b.name ? { masked: true } : {}) };
+        });
+        return json(200, { folder: f.worktree ? "worktree" : "root", ...(shared !== undefined ? { shared } : {}), ...head, ...upstream, branches, more: list.more, changed: list.changed, remote, remoteMore: list.remoteMore });
       } catch (e) { return refusal(e, gone); }
     }
     if (req.method !== "POST") return;
@@ -140,6 +165,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
     if (error) return error;
     if (!isJsonObject(body)) return json(400, objectRequired("bad_branch"));
     if (body.create !== undefined && typeof body.create !== "boolean") return json(400, { error: "create must be true or false", code: "bad_branch" });
+    if (body.track !== undefined && (body.name !== undefined || body.create !== undefined)) return json(400, { error: "track goes without name and create", code: "bad_branch" });
     const sid = String(conv.id);
     /**
      * One try: the folder's lock (outermost: two switches of one folder never interleave, and nothing else takes it), then
@@ -167,7 +193,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
           let busy = 0;
           for (const c of others) if (await sessionOccupied(c)) busy++;
           if (busy) throw new BranchError(409, "sessions_busy", `another session working in ${f.worktree ? "this worktree" : "the project folder"} is running: stop it first`, { busy });
-          const r = await switchBranch(f.runner, f.root, f.cwd, { name: body.name, create: body.create === true });
+          const r = await switchBranch(f.runner, f.root, f.cwd, body.track !== undefined ? { track: body.track } : { name: body.name, create: body.create === true });
           let notified = 0, owner: any;
           if (r.changed) {
             for (const pid of shared.pids) headsChanged(pid);
@@ -175,7 +201,8 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
             // caller or one of `others`; none when the owner is gone)
             owner = !f.worktree ? undefined : f.owner === undefined ? conv : others.find((c) => String(c.id) === f.owner);
             if (owner) await setWorktreeBranch(owner, r.to);
-            const note = { from: headLabel(r.from), to: r.to, created: r.created };
+            // (a remote branch picked: made, but the files are its, so the note says a switch)
+            const note = { from: headLabel(r.from), to: r.to, created: r.created && r.track === undefined };
             await noteBranch(conv, note);
             for (const c of others) {
               try { await noteBranch(c, { ...note, by: sid }); notified++; } catch {}
@@ -190,7 +217,7 @@ export function registerBranchRoutes({ sessionRoute, json, log, agent, codedErro
       for (let i = 0; !done && i < 2; i++) done = await attempt();
       if (!done) throw new BranchError(409, "switch_failed", "the session's folder, or the sessions working in it, changed meanwhile: try again");
       const { f, r, notified, owner, others } = done;
-      if (r.changed) log(`session ${id}: ${r.created ? "made the branch" : "switched to the branch"} ${maskAll(r.to)} (from ${maskAll(headLabel(r.from)) || "none"}) in ${f.worktree ? "its worktree" : "the project folder"}${notified ? `; ${notified} other session(s) told` : ""}`);
+      if (r.changed) log(`session ${id}: ${r.track !== undefined ? `made the branch tracking ${maskAll(r.track)} and switched to it:` : r.created ? "made the branch" : "switched to the branch"} ${maskAll(r.to)} (from ${maskAll(headLabel(r.from)) || "none"}) in ${f.worktree ? "its worktree" : "the project folder"}${notified ? `; ${notified} other session(s) told` : ""}`);
       // the rows name the branch the worktree is on now: the session's (a subagent's own meta has no worktree: its
       // shared one, as /state shows it) and, for a subagent's switch, its owner's; `sharers` (Stage 3.3e): every other
       // session working there, with that worktree, so a tab that knows one of them by id names the new branch too

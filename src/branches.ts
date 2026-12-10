@@ -13,7 +13,8 @@ import { parseStatus } from "./changes.ts";
 import { maskClip } from "./mask.ts";
 import type { ProjectBackend } from "./backend.ts";
 import { git } from "./project-runner.ts";
-import { worktreeRootOf } from "./worktrees.ts";
+import { fetchAllArgv, fetchFailure, fetchRunOptions, worktreeRootOf } from "./worktrees.ts";
+import { REMOTE_NAME } from "./worktree-settings.ts";
 import type { Head } from "./branch.ts";
 import { Refusal } from "./refusal.ts";
 import { NUM_ID } from "./ids.ts";
@@ -45,8 +46,17 @@ export type LocalBranch = {
  * there, never the network.
  */
 export type Upstream = { name: string; ahead: number; behind: number };
+/**
+ * (Stage 11.1n, D565) A remote-tracking branch with no local branch of its name: `name` "<remote>/<branch>" (what
+ * POST {track} takes), its remote and branch.
+ */
+export type RemoteBranch = { name: string; remote: string; branch: string; at?: number; subject?: string };
 export type BranchList = {
   head?: Head;
+  /** (Stage 11.1n) The remote-tracking branches with no local branch of their name, newest first; at most MAX_BRANCHES. */
+  remote: RemoteBranch[];
+  /** Remote branches left out past MAX_BRANCHES. */
+  remoteMore: number;
   /** Absent: a detached HEAD, a branch with no upstream, or one whose upstream ref is gone. */
   upstream?: Upstream;
   /** The current branch first, then the rest newest first; at most MAX_BRANCHES. */
@@ -117,6 +127,55 @@ export async function localRefs(runner: ProjectBackend, cwd: string, ref = "refs
   return out;
 }
 
+/** The folder's remotes as git lists them, those whose name can be a ref component (REMOTE_NAME) only. */
+async function remotesIn(runner: ProjectBackend, cwd: string): Promise<string[]> {
+  const r = await run(runner, cwd, ["remote"]);
+  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git remote failed: ${why(r)}`);
+  return r.stdout.split("\n").map((x) => x.trim()).filter((x) => REMOTE_NAME.test(x));
+}
+/** "<remote>/<branch>" split at the longest listed remote it starts with (a remote's name may hold "/"), or undefined. */
+function splitTrack(name: string, remotes: string[]): { remote: string; branch: string } | undefined {
+  const r = remotes.filter((x) => name.startsWith(`${x}/`) && name.length > x.length + 1).sort((a, b) => b.length - a.length)[0];
+  return r ? { remote: r, branch: name.slice(r.length + 1) } : undefined;
+}
+
+/** (Stage 11.1n) The most remotes one fetch asks, in git's order (the rest: `skipped`). */
+export const MAX_FETCH_REMOTES = 8;
+/** One remote's fetch time (PIAYN_BRANCH_FETCH_MS: tests'), and the whole fetch's. */
+export const BRANCH_FETCH_MS = Number(process.env.PIAYN_BRANCH_FETCH_MS) > 0 ? Number(process.env.PIAYN_BRANCH_FETCH_MS) : 60_000;
+const BRANCH_FETCH_TOTAL_MS = 2 * BRANCH_FETCH_MS;
+/** The repositories a picker's fetch runs in now (their callers' keys: project id and root). */
+const fetching = new Set<string>();
+
+/**
+ * (Stage 11.1n, D565) The branch pickers' Fetch: `git fetch` of each remote of the folder `cwd` (at most
+ * MAX_FETCH_REMOTES, one after the other; worktrees.ts fetchAllArgv: refs/remotes/<r>/* only, the user's own
+ * credentials, never a prompt), BRANCH_FETCH_MS each and BRANCH_FETCH_TOTAL_MS in all. One at a time per `key` (the
+ * repository: a second one while it runs is BranchError 409 fetch_running). Refusals: 409 fetch_no_remote; after
+ * every remote was tried, the first failure's 502 fetch_failed / fetch_auth / fetch_timeout {remote, line} (masked,
+ * no URL). The local branches, HEAD and files never change: nothing to lock, no note.
+ */
+export async function fetchFolder(key: string, runner: ProjectBackend, cwd: string): Promise<{ remotes: string[]; skipped: number }> {
+  if (fetching.has(key)) throw new BranchError(409, "fetch_running", "a fetch of this repository is running already");
+  fetching.add(key);
+  try {
+    await checkFolder(runner, cwd);
+    const all = await remotesIn(runner, cwd);
+    if (!all.length) throw new BranchError(409, "fetch_no_remote", "this repository has no remote to fetch from");
+    const remotes = all.slice(0, MAX_FETCH_REMOTES), end = Date.now() + BRANCH_FETCH_TOTAL_MS, done: string[] = [];
+    let first: { remote: string; failed: string; line: string } | undefined;
+    for (const r of remotes) {
+      const left = Math.min(BRANCH_FETCH_MS, end - Date.now());
+      const res = left > 0 ? await runner.run(fetchAllArgv(runner.path?.flavor ?? "posix", r), fetchRunOptions(cwd, left)) : { code: null, stdout: "", stderr: "", timedOut: true };
+      const f = fetchFailure(res);
+      if (!f) done.push(r);
+      else first ??= { remote: r, ...f };
+    }
+    if (first) throw new BranchError(502, first.failed, `git fetch ${first.remote} failed: ${first.line}`, { remote: first.remote, line: first.line, fetched: done.length });
+    return { remotes: done, skipped: all.length - remotes.length };
+  } finally { fetching.delete(key); }
+}
+
 /** Tracked files with uncommitted changes (staged or not) in the folder. */
 async function changedCount(runner: ProjectBackend, cwd: string): Promise<number> {
   const r = await run(runner, cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
@@ -157,8 +216,15 @@ export async function projectBranches(runner: ProjectBackend, root: string, q = 
 /** The folder `cwd` (the session's: its worktree or `root`)'s local branches, for the picker. */
 export async function listBranches(runner: ProjectBackend, root: string, cwd: string): Promise<BranchList> {
   await checkFolder(runner, cwd);
-  const [head, refs, changed, upstream] = await Promise.all([headIn(runner, cwd), localRefs(runner, cwd), changedCount(runner, cwd), upstreamOf(runner, cwd)]);
+  const [head, refs, changed, upstream, tracking, remotes] = await Promise.all([headIn(runner, cwd), localRefs(runner, cwd), changedCount(runner, cwd), upstreamOf(runner, cwd), localRefs(runner, cwd, "refs/remotes"), remotesIn(runner, cwd)]);
   const own = head && "branch" in head ? head.branch : undefined;
+  const locals = new Set(refs.map((b) => b.name));
+  if (own !== undefined) locals.add(own);
+  const remote: RemoteBranch[] = [];
+  for (const b of tracking) {
+    const sp = splitTrack(b.name, remotes);
+    if (sp && !locals.has(sp.branch)) remote.push({ name: b.name, ...sp, ...(b.at > 0 ? { at: b.at } : {}), ...(b.subject ? { subject: b.subject } : {}) });
+  }
   const all: LocalBranch[] = refs.map((b) => {
     const current = b.name === own;
     return { name: b.name, current, ...(b.at > 0 ? { at: b.at } : {}), ...(b.subject ? { subject: b.subject } : {}), ...(b.worktree && !current && b.worktree !== cwd ? { elsewhere: elsewhereOf(root, b.worktree) } : {}) };
@@ -166,7 +232,7 @@ export async function listBranches(runner: ProjectBackend, root: string, cwd: st
   // a branch with no commits yet has no ref to list
   if (own !== undefined && !all.some((b) => b.current)) all.unshift({ name: own, current: true });
   all.sort((a, b) => Number(b.current) - Number(a.current)); // stable: the rest stay newest first
-  return { ...(head ? { head } : {}), ...(upstream && own !== undefined ? { upstream } : {}), branches: all.slice(0, MAX_BRANCHES), more: Math.max(0, all.length - MAX_BRANCHES), changed };
+  return { ...(head ? { head } : {}), ...(upstream && own !== undefined ? { upstream } : {}), branches: all.slice(0, MAX_BRANCHES), more: Math.max(0, all.length - MAX_BRANCHES), changed, remote: remote.slice(0, MAX_BRANCHES), remoteMore: Math.max(0, remote.length - MAX_BRANCHES) };
 }
 
 /**
@@ -183,15 +249,16 @@ export async function checkBranchName(runner: ProjectBackend, cwd: string, name:
   return name;
 }
 
-export type SwitchResult = { from?: Head; to: string; created: boolean; changed: boolean };
+export type SwitchResult = { from?: Head; to: string; created: boolean; changed: boolean; track?: string };
 
 /**
  * Switches the folder `cwd` (in the project at `root`) to the local branch `name`, or (`create`) to a new branch `name`
  * made from HEAD. A switch to the branch it has is no change. The caller holds the session lock and checked that no
  * session works in the folder.
  */
-export async function switchBranch(runner: ProjectBackend, root: string, cwd: string, o: { name: unknown; create?: boolean }): Promise<SwitchResult> {
+export async function switchBranch(runner: ProjectBackend, root: string, cwd: string, o: { name?: unknown; create?: boolean; track?: unknown }): Promise<SwitchResult> {
   await checkFolder(runner, cwd);
+  if (o.track !== undefined) return trackBranch(runner, cwd, o.track);
   const name = await checkBranchName(runner, cwd, o.name);
   const from = await headIn(runner, cwd);
   const exists = (await run(runner, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0;
@@ -211,4 +278,28 @@ export async function switchBranch(runner: ProjectBackend, root: string, cwd: st
   const r = await run(runner, cwd, ["switch", "-q", "--no-guess", name]);
   if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
   return { ...fromField, to: name, created: false, changed: true };
+}
+
+/**
+ * (Stage 11.1n, D565) A remote branch picked: `track` "<remote>/<branch>" (a listed remote, the longest that fits)
+ * becomes the local branch <branch> tracking refs/remotes/<track>, switched to (`git switch -c <branch> --track`). The
+ * files change as in a switch: refused while tracked files have uncommitted changes. BranchError 400 bad_branch, 404
+ * no_such_branch (no such remote or remote-tracking ref), 409 branch_exists, uncommitted_changes, switch_failed.
+ */
+async function trackBranch(runner: ProjectBackend, cwd: string, track: unknown): Promise<SwitchResult> {
+  const bad = () => new BranchError(400, "bad_branch", "that is not a valid branch name");
+  if (typeof track !== "string" || track === "" || track.length > BRANCH_NAME_MAX + 101 || track.startsWith("-") || /[\x00-\x20\x7f]/.test(track) || track.includes("@{")) throw bad();
+  const sp = splitTrack(track, await remotesIn(runner, cwd));
+  if (!sp) throw new BranchError(404, "no_such_branch", "there is no such remote branch");
+  const name = await checkBranchName(runner, cwd, sp.branch);
+  const ref = `refs/remotes/${track}`;
+  if ((await run(runner, cwd, ["check-ref-format", ref])).code !== 0) throw bad();
+  if ((await run(runner, cwd, ["show-ref", "--verify", "--quiet", ref])).code !== 0) throw new BranchError(404, "no_such_branch", "there is no such remote branch");
+  const from = await headIn(runner, cwd);
+  if ((await run(runner, cwd, ["show-ref", "--verify", "--quiet", `refs/heads/${name}`])).code === 0 || (from && "branch" in from && from.branch === name)) throw new BranchError(409, "branch_exists", "a branch with that name exists already");
+  const changed = await changedCount(runner, cwd);
+  if (changed > 0) throw new BranchError(409, "uncommitted_changes", "the folder has uncommitted changes: commit or undo them first", { count: changed });
+  const r = await run(runner, cwd, ["switch", "-q", "--no-guess", "--track", "-c", name, ref]);
+  if (r.code !== 0) throw new BranchError(409, "switch_failed", `git switch failed: ${why(r)}`);
+  return { ...(from ? { from } : {}), to: name, created: true, changed: true, track };
 }

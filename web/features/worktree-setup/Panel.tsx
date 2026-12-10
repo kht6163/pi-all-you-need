@@ -84,7 +84,7 @@ export default function Panel({ p, say, saved }: { p: { id: string }; say: Say; 
         </PartSelect>
       </Row>
       <Row id={id("base")} name={tr("settings.projects.wt.base")}>
-        <BasePick id={id("base")} name={tr("settings.projects.wt.base")} wt="base" value={baseValue(s.base)} onPick={(v) => void save({ base: baseOf(v) })} disabled={off} look={look} br={br} pid={p.id} />
+        <BasePick id={id("base")} name={tr("settings.projects.wt.base")} wt="base" value={baseValue(s.base)} onPick={(v) => void save({ base: baseOf(v) })} disabled={off} look={look} br={br} pid={p.id} reload={() => loadBranches(p.id).then(setBr)} />
       </Row>
       <Row id={id("fetch")} name={tr("settings.projects.wt.fetch")} hint={tr("settings.projects.wt.fetchHint")}>
         <Check id={id("fetch")} k="fetch" on={s.fetch} off={off || !remoteBase(s.base)} set={(v) => void save({ fetch: v })} />

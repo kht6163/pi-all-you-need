@@ -232,6 +232,26 @@ describe("the sheet", () => {
     expect(document.querySelector("#wts-sheet .wts-prev")).toBe(null);
   });
 
+  test("Stage 11.1n (D565): the base's Fetch POSTs …/branches/fetch (disabled while it runs), then reads the branches again; a failure in words", async () => {
+    let release!: () => void;
+    answers["POST /api/projects/p1/branches/fetch"] = () => new Promise((r) => { release = () => { answers["/api/projects/p1/branches"] = { ...BRANCHES, remote: [...BRANCHES.remote, { name: "origin/feat/new", ref: "refs/remotes/origin/feat/new" }] }; r({ ok: true, remotes: ["origin"] }); }; });
+    await opened();
+    const btn = $<HTMLButtonElement>("wts-base-fetch");
+    expect([btn.getAttribute("type"), btn.disabled, btn.textContent]).toEqual(["button", false, tt("branch.fetch")]);
+    await act(async () => { fireEvent.click(btn); });
+    expect([btn.disabled, btn.getAttribute("aria-busy")]).toEqual([true, "true"]);
+    await act(async () => { release(); });
+    await flush();
+    const base = $<HTMLSelectElement>("wts-base");
+    expect([...base.querySelectorAll("optgroup")].at(-1)!.querySelectorAll("option").length).toBe(2);
+    expect(calls.filter((c) => c.path.startsWith("/api/projects/p1/branches")).map((c) => `${c.method} ${c.path}`)).toEqual(["GET /api/projects/p1/branches", "POST /api/projects/p1/branches/fetch", "GET /api/projects/p1/branches"]);
+    expect(btn.disabled).toBe(false);
+    answers["POST /api/projects/p1/branches/fetch"] = coded("fetch_no_remote");
+    await act(async () => { fireEvent.click(btn); });
+    await flush();
+    expect([$("wts-base-fetch-err").textContent, $("wts-base-fetch-err").getAttribute("role")]).toEqual([tt("branch.fetchFailed", { error: tt("err.fetch_no_remote") }), "alert"]);
+  });
+
   test("a refusal stays in the sheet, in its words (409 branch_exists, 400 bad_worktree {reason}); Esc closes it", async () => {
     answers["POST /api/sessions"] = coded("branch_exists");
     await opened();

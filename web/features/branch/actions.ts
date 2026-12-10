@@ -51,7 +51,27 @@ export function step(dir: 1 | -1): void {
   bp.setState({ i: branchStep(s.rows, s.i < 0 ? (dir === 1 ? -1 : 0) : s.i, dir) });
 }
 
-/** POSTs a switch of session sid's folder: body {name, create?}; throws a refusal. */
+/**
+ * (Stage 11.1n, D565) Fetch: POST …/branches/fetch (the server's git fetch of the folder's remotes), then the list again
+ * (new remote branches, the upstream's counts); a refusal in words (no remote, auth, timeout, one running already).
+ */
+export async function fetchBranches(): Promise<void> {
+  const s = bp.getState();
+  if (!s.open || s.fetching) return;
+  const sid = s.sid;
+  bp.setState({ fetching: true, error: null });
+  let error: string | null = null;
+  try { await api(`${branchesUrl(sid)}/fetch`, { method: "POST", body: "{}" }); } catch (err) {
+    const e = err as ApiError;
+    error = t("branch.fetchFailed", { error: requestErrorText(e.code, e.message, e.params) });
+  }
+  const now = bp.getState();
+  if (!now.open || now.sid !== sid) return;
+  bp.setState({ fetching: false, error });
+  await loadBranches(!!error);
+}
+
+/** POSTs a switch of session sid's folder: body {name, create?} or {track}; throws a refusal. */
 export const postBranch = (sid: string, body: object): Promise<any> => api(branchesUrl(sid), { method: "POST", body: JSON.stringify(body) });
 /** Picks row i: the current branch closes it, a blocked one says why, another one or a new name switches. */
 export async function pickBranch(i: number): Promise<void> {
@@ -60,14 +80,14 @@ export async function pickBranch(i: number): Promise<void> {
   if (!r || s.working) return;
   if (r.block) { bp.setState({ error: t(r.block.key, r.block.params) }); return; }
   if (r.kind === "branch" && r.branch.current) { closeBranchPicker(true); return; }
-  const sid = s.sid, body = r.kind === "create" ? { name: r.name, create: true } : { name: r.branch.name };
+  const sid = s.sid, body: { name?: string; create?: boolean; track?: string } = r.kind === "create" ? { name: r.name, create: true } : r.kind === "remote" ? { track: r.branch.name } : { name: r.branch.name };
   bp.setState({ working: true, error: null });
   try {
     let res;
     // a branch past the list's first ones (more) shows as a new name: it exists, so it is switched to
     try { res = await postBranch(sid, body); } catch (err) {
       const now = bp.getState();
-      if (body.create && (err as ApiError).code === "branch_exists" && now.open && now.list && now.list.more > 0) res = await postBranch(sid, { name: body.name }); else throw err;
+      if (body.create && (err as ApiError).code === "branch_exists" && now.open && now.list && now.list.more > 0) res = await postBranch(sid, { name: body.name! }); else throw err;
     }
     const now = bp.getState();
     if (now.open && now.sid === sid) closeBranchPicker(true);

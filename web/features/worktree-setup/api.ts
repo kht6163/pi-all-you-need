@@ -30,6 +30,8 @@ const at = (pid: string, what: string) => `/api/projects/${encodeURIComponent(pi
 export const loadLook = (pid: string): Promise<WtLook> => api(at(pid, "worktree")) as Promise<WtLook>;
 /** GET /api/projects/:id/branches[?q=] (q: the names that hold it, Stage 10.4a's search when the list was cut). */
 export const loadBranches = (pid: string, q = ""): Promise<WtBranches> => api(at(pid, q ? `branches?q=${encodeURIComponent(q)}` : "branches")) as Promise<WtBranches>;
+/** (Stage 11.1n, D565) POST /api/projects/:id/branches/fetch: the server's git fetch of the project's remotes (the network). */
+export const fetchBranches = (pid: string): Promise<{ ok: true; remotes: string[] }> => api(at(pid, "branches/fetch"), { method: "POST", body: "{}" }) as Promise<{ ok: true; remotes: string[] }>;
 /** POST /api/projects/:id/worktree {a field or more; null = its default} -> the settings now. */
 export const saveSettings = (pid: string, patch: Record<string, unknown>): Promise<{ settings: WtSettings }> =>
   api(at(pid, "worktree"), { method: "POST", body: JSON.stringify(patch) }) as Promise<{ settings: WtSettings }>;

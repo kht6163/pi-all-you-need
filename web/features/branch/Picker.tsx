@@ -17,7 +17,7 @@ export function Picker() {
   const s = useStore(bp, (x) => x);
   return (
     <Sheet id="branch-picker" box="launcher branch-picker" panel="ln-panel bp-panel" title="bp-title" layer="branch" tag="div" state={s}
-      stops="#bp-q, #bp-close"
+      stops="#bp-q, #bp-fetch, #bp-close"
       onBack={() => closeBranchPicker(true)} onBackdrop={() => closeBranchPicker(true)}
       onKey={(e) => {
         if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); const dir = e.key === "ArrowDown" ? 1 : -1; void steps().then((m) => m.step(dir)); }
