@@ -3677,6 +3677,50 @@
     "flow.answered": "已填写",
     "flow.secret_hint": "此值仅保存在服务器上，不会再次显示",
 
+    // ---- skills
+    "settings.skills": "技能", // SHORT
+    "skills.open": "技能",
+    "skills.lede": "会话中的代理使用的技能。可为每个技能选择何时加载；更改从下一轮起生效。",
+    "skills.scope": "范围",
+    "skills.scope.global": "全局",
+    "skills.scope.projects": "项目",
+    "skills.scope.globalHint": "所有项目的默认值。显示此服务器的技能(内置、piayn 和账户文件夹)。",
+    "skills.scope.projectHint": "只在此项目中更改，优先于全局设置。",
+    "skills.scope.remoteHint": "只在此项目中更改。显示远程主机的技能和此服务器的技能。",
+    "skills.loading": "正在加载…",
+    "skills.loadFailed": "无法加载技能。",
+    "skills.none": "未找到技能。",
+    "skills.source.project": "项目",
+    "skills.source.builtin": "内置",
+    "skills.source.global": "piayn",
+    "skills.source.pi-agent": "~/.pi/agent",
+    "skills.source.agents": "~/.agents",
+    "skills.source.remote-agents": "远程主目录",
+    "skills.version.local": "本地",
+    "skills.modeLabel": "{name} 的加载方式",
+    "skills.mode.auto": "自动", // SHORT
+    "skills.mode.manual": "指示时", // SHORT
+    "skills.mode.off": "关闭", // SHORT
+    "skills.from.project": "项目设置",
+    "skills.from.global": "全局设置",
+    "skills.from.frontmatter": "技能文件默认",
+    "skills.from.source": "远程：仅指示时",
+    "skills.reset": "恢复默认", // SHORT
+    "skills.resetLabel": "将 {name} 恢复默认",
+    "skills.remoteAuto": "远程会话无法读取此服务器的技能文件夹，因此不能自动加载。",
+    "skills.more": "{name} 的更多操作",
+    "skills.moreTitle": "更多",
+    "skills.copyPath": "复制路径", // SHORT
+    "skills.copied": "已复制路径。",
+    "skills.copyFailed": "无法复制路径。",
+    "skills.changed": "已更改 {name} 的加载方式，从下一轮起生效。",
+    "skills.resetDone": "已将 {name} 恢复默认，从下一轮起生效。",
+    "skills.saveFailed": "无法更改。",
+    "err.skill_off": "技能 {name} 已关闭。可在 设置 > 技能 中开启。",
+    "err.bad_skill_mode": "加载方式无效。",
+    "err.bad_skill_scope": "范围无效。",
+    "err.skill_modes_full": "更改的技能过多。请将不需要的恢复默认。",
+
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend（token 用量）",

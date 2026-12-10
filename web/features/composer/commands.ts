@@ -22,6 +22,8 @@ const lists = new Map<string, { at: number; list: any[]; loading: boolean }>(); 
 let closedFor: string | null = null; // the text Esc closed the popup on: it stays closed while the text is the same
 let all = false; // /help with no session open: every command listed
 let now = () => Date.now();
+/** (Stage 11.1e, D563) The templates and skills fetched so far are dropped (a skill's load mode changed: the next "/" asks again). */
+export function dropCommandLists(): void { lists.clear(); }
 /** Test only: the clock. */
 export function setCmdNow(f: () => number): void { now = f; }
 

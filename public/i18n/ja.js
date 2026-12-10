@@ -3676,6 +3676,50 @@
     "flow.answered": "入力済み",
     "flow.secret_hint": "この値はサーバーにだけ保存され、再表示されません",
 
+    // ---- skills
+    "settings.skills": "スキル", // SHORT
+    "skills.open": "スキル",
+    "skills.lede": "セッションのエージェントが使うスキルです。スキルごとに読み込むタイミングを選べます。変更は次のターンから反映されます。",
+    "skills.scope": "範囲",
+    "skills.scope.global": "グローバル",
+    "skills.scope.projects": "プロジェクト",
+    "skills.scope.globalHint": "すべてのプロジェクトの初期値です。このサーバーのスキル(内蔵・piayn・アカウントのフォルダー)を表示します。",
+    "skills.scope.projectHint": "このプロジェクトだけで変更します。グローバルの設定より優先されます。",
+    "skills.scope.remoteHint": "このプロジェクトだけで変更します。リモートホストのスキルとこのサーバーのスキルを表示します。",
+    "skills.loading": "読み込み中…",
+    "skills.loadFailed": "スキルを読み込めませんでした。",
+    "skills.none": "スキルが見つかりません。",
+    "skills.source.project": "プロジェクト",
+    "skills.source.builtin": "内蔵",
+    "skills.source.global": "piayn",
+    "skills.source.pi-agent": "~/.pi/agent",
+    "skills.source.agents": "~/.agents",
+    "skills.source.remote-agents": "リモートのホーム",
+    "skills.version.local": "ローカル",
+    "skills.modeLabel": "{name} の読み込み方",
+    "skills.mode.auto": "自動", // SHORT
+    "skills.mode.manual": "指示時", // SHORT
+    "skills.mode.off": "オフ", // SHORT
+    "skills.from.project": "プロジェクト設定",
+    "skills.from.global": "グローバル設定",
+    "skills.from.frontmatter": "スキルファイルの初期値",
+    "skills.from.source": "リモートのため指示時のみ",
+    "skills.reset": "リセット", // SHORT
+    "skills.resetLabel": "{name} をリセット",
+    "skills.remoteAuto": "リモートのセッションはこのサーバーのスキルフォルダーを読めないため、自動で読み込めません。",
+    "skills.more": "{name} のその他",
+    "skills.moreTitle": "その他",
+    "skills.copyPath": "パスをコピー", // SHORT
+    "skills.copied": "パスをコピーしました。",
+    "skills.copyFailed": "パスをコピーできませんでした。",
+    "skills.changed": "{name} の読み込み方を変更しました。次のターンから反映されます。",
+    "skills.resetDone": "{name} を初期値に戻しました。次のターンから反映されます。",
+    "skills.saveFailed": "変更できませんでした。",
+    "err.skill_off": "スキル {name} はオフです。設定 > スキルでオンにできます。",
+    "err.bad_skill_mode": "読み込み方が正しくありません。",
+    "err.bad_skill_scope": "範囲が正しくありません。",
+    "err.skill_modes_full": "変更したスキルが多すぎます。使わないものをリセットしてください。",
+
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend（トークン使用量）",

@@ -16,7 +16,7 @@ import { stepIndex } from "../../lib/core-models.ts";
 /** Each tab's icon (a tab a feature registered without one here: the gear). */
 const ICONS: Record<string, string> = {
   providers: "plug", models: "box", "agent-models": "users", "agent-defs": "sparkle", projects: "folder", extensions: "puzzle",
-  lsp: "code", mcp: "server", memory: "lightbulb", spend: "gauge", ssh: "remote", webhooks: "link", general: "settings",
+  lsp: "code", mcp: "server", skills: "wrench", memory: "lightbulb", spend: "gauge", ssh: "remote", webhooks: "link", general: "settings",
 };
 
 function usePhone(): boolean {

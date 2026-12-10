@@ -1,0 +1,22 @@
+/* Settings > Skills (Stage 11.1e, D563; web/features/skills/SkillsPane.tsx): one card per skill — its name, where it
+   was found and its version on the first line with ⋯ at the end, its description on one line (cut), then how it loads.
+   No color but for state (a message line's error); nothing scrolls sideways at 390 px. */
+.ssk-list{ list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.ssk-row{ display:flex; flex-direction:column; gap:var(--s-2); min-width:0; }
+.ssk-head{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-1) var(--s-2); min-width:0; }
+.ssk-name{ font-weight:500; overflow-wrap:anywhere; min-width:0; }
+.ssk-source, .ssk-version, .ssk-from{ font-size:12px; color:var(--fg-subtle); }
+.ssk-version{ font-family:var(--font-mono); }
+.ssk-spacer{ flex:1 1 0; }
+.ssk-more{ flex:none; margin-block:-8px; } /* (its target stays its size; the line does not grow by it) */
+.ssk-desc{ margin:0; font-size:13px; color:var(--fg-muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.ssk-mode{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); min-width:0; }
+.ssk-note, .ssk-empty, .ssk-scope-hint{ margin:0; overflow-wrap:anywhere; }
+.ssk-menu{ display:flex; align-items:center; flex-wrap:wrap; gap:var(--s-2); padding-top:var(--s-2); border-top:1px solid var(--border); min-width:0; }
+.ssk-path{ font-size:12px; color:var(--fg-muted); overflow-wrap:anywhere; min-width:0; flex:1 1 12em; }
+.ssk-menu .btn{ display:inline-flex; align-items:center; gap:var(--s-1); }
+.ssk-menu .btn .i{ width:14px; height:14px; }
+@media (hover: none), (pointer: coarse){
+  .ssk-more{ min-width:44px; min-height:44px; }
+  .ssk-reset, .ssk-menu .btn{ min-height:44px; }
+}

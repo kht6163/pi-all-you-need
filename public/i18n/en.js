@@ -3680,6 +3680,50 @@
     "flow.answered": "Answered",
     "flow.secret_hint": "Stored only on the server and never shown again",
 
+    // ---- skills
+    "settings.skills": "Skills", // SHORT
+    "skills.open": "Skills",
+    "skills.lede": "The skills the sessions' agents use. Choose when each one loads; a change applies from the next turn.",
+    "skills.scope": "Scope",
+    "skills.scope.global": "Global",
+    "skills.scope.projects": "Projects",
+    "skills.scope.globalHint": "The default for every project. Shows this server's skills (built-in, piayn and the account's folders).",
+    "skills.scope.projectHint": "Changes apply to this project only and come before the global ones.",
+    "skills.scope.remoteHint": "Changes apply to this project only. Shows the remote host's skills and this server's.",
+    "skills.loading": "Loading…",
+    "skills.loadFailed": "Couldn't load the skills.",
+    "skills.none": "No skills found.",
+    "skills.source.project": "Project",
+    "skills.source.builtin": "Built-in",
+    "skills.source.global": "piayn",
+    "skills.source.pi-agent": "~/.pi/agent",
+    "skills.source.agents": "~/.agents",
+    "skills.source.remote-agents": "Remote home",
+    "skills.version.local": "Local",
+    "skills.modeLabel": "How {name} loads",
+    "skills.mode.auto": "Auto", // SHORT
+    "skills.mode.manual": "When asked", // SHORT
+    "skills.mode.off": "Off", // SHORT
+    "skills.from.project": "Project setting",
+    "skills.from.global": "Global setting",
+    "skills.from.frontmatter": "Skill file default",
+    "skills.from.source": "Remote: when asked only",
+    "skills.reset": "Default", // SHORT
+    "skills.resetLabel": "Reset {name} to its default",
+    "skills.remoteAuto": "Remote sessions can't read this server's skill folders, so these can't load automatically.",
+    "skills.more": "More for {name}",
+    "skills.moreTitle": "More",
+    "skills.copyPath": "Copy path", // SHORT
+    "skills.copied": "Path copied.",
+    "skills.copyFailed": "Couldn't copy the path.",
+    "skills.changed": "Changed how {name} loads. It applies from the next turn.",
+    "skills.resetDone": "{name} is back to its default. It applies from the next turn.",
+    "skills.saveFailed": "Couldn't change it.",
+    "err.skill_off": "The skill {name} is turned off. You can turn it on in Settings > Skills.",
+    "err.bad_skill_mode": "That load mode isn't valid.",
+    "err.bad_skill_scope": "That scope isn't valid.",
+    "err.skill_modes_full": "Too many skills are changed. Reset the ones you don't need to their default.",
+
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend (token usage)",

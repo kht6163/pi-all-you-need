@@ -51,6 +51,7 @@ export const E2E_WEIGHTS: Record<string, number> = {
   "worktree-setup": 6100,
   update: 24000, // (Stage 10.9o: twice its local time, until the next refresh)
   "tool-peek": 3400, // (Stage 10.9x: twice its local time, until the next refresh)
+  skills: 2700, // (Stage 11.1e: twice its local time, until the next refresh)
 };
 /** What a module missing from E2E_WEIGHTS weighs (ms): about a middle one's time (on CI's macOS runner). */
 export const E2E_WEIGHT_NEW = 5000;

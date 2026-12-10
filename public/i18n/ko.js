@@ -3700,6 +3700,52 @@
     "flow.answered": "입력함", // SHORT
     "flow.secret_hint": "이 값은 서버에만 저장되고 다시 표시되지 않아요",
 
+    // ---- skills
+    // Settings > Skills (Stage 11.1e, D563): the skills a session finds and how each loads (GET /api/skills, POST
+    // /api/skills/mode); the project header's ⋯ > Skills; /skill: of an off skill (409 skill_off)
+    "settings.skills": "스킬", // SHORT
+    "skills.open": "스킬",
+    "skills.lede": "세션의 에이전트가 쓰는 스킬이에요. 스킬마다 언제 불러올지 고를 수 있어요. 바꾸면 다음 턴부터 적용돼요.",
+    "skills.scope": "범위",
+    "skills.scope.global": "전역",
+    "skills.scope.projects": "프로젝트",
+    "skills.scope.globalHint": "모든 프로젝트의 기본값이에요. 이 서버의 스킬(내장·piayn·계정 폴더)을 보여 줘요.",
+    "skills.scope.projectHint": "이 프로젝트에서만 바꿔요. 전역에서 정한 것보다 앞서요.",
+    "skills.scope.remoteHint": "이 프로젝트에서만 바꿔요. 원격 호스트의 스킬과 이 서버의 스킬을 함께 보여 줘요.",
+    "skills.loading": "불러오는 중…",
+    "skills.loadFailed": "스킬 목록을 불러오지 못했어요.",
+    "skills.none": "찾은 스킬이 없어요.",
+    "skills.source.project": "프로젝트",
+    "skills.source.builtin": "내장",
+    "skills.source.global": "piayn",
+    "skills.source.pi-agent": "~/.pi/agent",
+    "skills.source.agents": "~/.agents",
+    "skills.source.remote-agents": "원격 홈",
+    "skills.version.local": "로컬",
+    "skills.modeLabel": "{name} 로드 방식",
+    "skills.mode.auto": "자동", // SHORT
+    "skills.mode.manual": "지시할 때", // SHORT
+    "skills.mode.off": "끔", // SHORT
+    "skills.from.project": "프로젝트 설정",
+    "skills.from.global": "전역 설정",
+    "skills.from.frontmatter": "스킬 파일 기본값",
+    "skills.from.source": "원격이라 지시할 때만",
+    "skills.reset": "기본으로", // SHORT
+    "skills.resetLabel": "{name} 기본으로 되돌리기",
+    "skills.remoteAuto": "원격 세션은 이 서버의 스킬 폴더를 읽지 못해서 자동으로 불러올 수 없어요.",
+    "skills.more": "{name} 더 보기",
+    "skills.moreTitle": "더 보기",
+    "skills.copyPath": "경로 복사", // SHORT
+    "skills.copied": "경로를 복사했어요.",
+    "skills.copyFailed": "경로를 복사하지 못했어요.",
+    "skills.changed": "{name}의 로드 방식을 바꿨어요. 다음 턴부터 적용돼요.",
+    "skills.resetDone": "{name}을(를) 기본으로 되돌렸어요. 다음 턴부터 적용돼요.",
+    "skills.saveFailed": "바꾸지 못했어요.",
+    "err.skill_off": "{name} 스킬은 꺼져 있어요. 설정 > 스킬에서 켤 수 있어요.",
+    "err.bad_skill_mode": "로드 방식이 올바르지 않아요.",
+    "err.bad_skill_scope": "범위가 올바르지 않아요.",
+    "err.skill_modes_full": "바꾼 스킬이 너무 많아요. 쓰지 않는 것을 기본으로 되돌려 주세요.",
+
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "사용량 (토큰)",

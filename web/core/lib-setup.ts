@@ -25,6 +25,7 @@ import { register as progress } from "../lib/progress.ts";
 import { register as push } from "../lib/push-first.ts";
 import { register as sendOther } from "../lib/send-other.ts";
 import { register as sessionTags } from "../lib/session-tags.ts";
+import { register as skills } from "../lib/skills-first.ts";
 import { register as spend } from "../lib/spend-first.ts";
 import { register as ssh } from "../lib/ssh-first.ts";
 import { register as subagentModels } from "../lib/subagent-models.ts";
@@ -34,7 +35,7 @@ import { register as webhooks } from "../lib/webhooks-first.ts";
 /** In index.ts's install order (tests/web-lib-imports.test.ts checks it against index.ts). */
 export const LIB_REGISTERS: (() => void)[] = [
   agentDefs, allDesigns, branch, design, designSystem, endpoints, extensions, files, held, lsp, mcp, memory, pip, prComment,
-  prWatch, progress, push, sendOther, sessionTags, spend, ssh, subagentModels, subagentsBoard, webhooks,
+  prWatch, progress, push, sendOther, sessionTags, skills, spend, ssh, subagentModels, subagentsBoard, webhooks,
 ];
 for (const r of LIB_REGISTERS) r();
 lateLib({ mcpToolBadge, mathAt, blockMath, renderKind });

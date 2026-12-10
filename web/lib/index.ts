@@ -77,6 +77,7 @@ import { install as sendOther } from "./send-other";
 import { install as sessionTags } from "./session-tags";
 import { install as sessionTree } from "./session-tree";
 import { install as shell } from "./shell";
+import { install as skillsFirst } from "./skills-first";
 import { install as spendFirst } from "./spend-first";
 import { install as spend } from "./spend";
 import { install as sseHub } from "./sse-hub";
@@ -161,6 +162,7 @@ const FEATURES: ((root: any) => void)[] = [
   sessionTags,
   sessionTree,
   shell,
+  skillsFirst,
   spendFirst,
   spend,
   sseHub,
