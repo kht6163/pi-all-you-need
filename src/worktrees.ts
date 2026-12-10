@@ -698,12 +698,14 @@ export const FETCH_ENV: Record<string, string> = { ...GIT_SAFE_ENV, GIT_NO_LAZY_
  * fetchBranch's argv. (Stage 10.3s, SR3 O2a) An SSH host's login GIT_ALLOW_PROTOCOL would win over
  * protocol.ext.allow=never (ext:... lets an ext:: transport run): `env -u` drops it (run()'s env only adds; a local
  * command never has it, hostToolEnv; not on a Windows host, which has no env program). (SR3 O10) --no-prune, whatever
- * fetch.prune or remote.<r>.prune say.
+ * fetch.prune or remote.<r>.prune say. (Stage 11.1p, D565) --refmap=: the repository's own remote.<r>.fetch never maps
+ * what comes into refs/heads (git's opportunistic update of the configured refspecs would make or move a local branch);
+ * only the refspec given here moves a ref.
  */
 export function fetchArgv(flavor: "posix" | "win32", f: { remote: string; branch: string }): string[] {
   const { remote: r, branch: b } = f;
   return [...(flavor === "win32" ? [] : ["env", "-u", "GIT_ALLOW_PROTOCOL"]), "git", ...GIT_SAFE_ARGS, "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never", "-c", "fetch.recurseSubmodules=false",
-    "fetch", "--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack",
+    "fetch", "--quiet", "--no-tags", "--no-prune", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--refmap=",
     "--end-of-options", r, `+refs/heads/${b}:refs/remotes/${r}/${b}`];
 }
 
@@ -724,13 +726,11 @@ async function fetchBranch(runner: WtBackend, root: string, f: { remote: string;
 
 /**
  * (Stage 11.1n, D565) The branch pickers' fetch of one remote (src/branches.ts fetchFolder): fetchArgv's guards and env
- * (the same user-command git, never asked for input), every branch of the remote `r` into refs/remotes/<r>/*, and
- * `--refmap=` (not in fetchBranch: there the one refspec names its destination too, here the repository's own
- * remote.<r>.fetch might map into refs/heads, and git's opportunistic update would move a local branch). Nothing else:
- * no tags, no prune, no submodules, no FETCH_HEAD, no maintenance.
+ * (the same user-command git, never asked for input, --refmap= too), every branch of the remote `r` into
+ * refs/remotes/<r>/*. Nothing else: no tags, no prune, no submodules, no FETCH_HEAD, no maintenance.
  */
 export function fetchAllArgv(flavor: "posix" | "win32", r: string): string[] {
-  return [...fetchArgv(flavor, { remote: r, branch: "*" }).slice(0, -3), "--refmap=", "--end-of-options", r, `+refs/heads/*:refs/remotes/${r}/*`];
+  return [...fetchArgv(flavor, { remote: r, branch: "*" }).slice(0, -3), "--end-of-options", r, `+refs/heads/*:refs/remotes/${r}/*`];
 }
 /** The picker fetch's run options: fetchBranch's (the network, a user command's env, output capped), `timeoutMs` its time. */
 export const fetchRunOptions = (cwd: string, timeoutMs: number) => ({ cwd, env: FETCH_ENV, net: true, userCommand: true, timeoutMs, maxBytes: FETCH_MAX_BYTES });

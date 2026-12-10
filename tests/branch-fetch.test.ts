@@ -10,7 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fetchFolder } from "../src/branches.ts";
-import { fetchAllArgv } from "../src/worktrees.ts";
+import { fetchAllArgv, fetchArgv } from "../src/worktrees.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, stateOf, type Client } from "./helpers/http.ts";
@@ -48,6 +48,11 @@ describe("unit (Stage 11.1n, D565)", () => {
     for (const x of ["protocol.ext.allow=never", "protocol.fd.allow=never", "--no-prune", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--refmap="]) expect(a).toContain(x);
     expect(a.slice(-3)).toEqual(["--end-of-options", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
     expect(fetchAllArgv("win32", "o")[0]).toBe("git");
+    expect(a.filter((x) => x === "--refmap=").length).toBe(1);
+  });
+  test("(Stage 11.1p) the new worktree's fetch of one branch: the same --refmap=, before its refspec", () => {
+    const a = fetchArgv("posix", { remote: "origin", branch: "main" });
+    expect(a.slice(-4)).toEqual(["--refmap=", "--end-of-options", "origin", "+refs/heads/main:refs/remotes/origin/main"]);
   });
   test("every listed remote fetched in the folder with the network, no prompt; no remote, auth, timeout: their codes", async () => {
     const ok = fakeRunner("origin\nup\n-bad\n");
@@ -187,5 +192,15 @@ describe.skipIf(!hasGit)("over HTTP: a bare origin (Stage 11.1n, D565)", () => {
     expect((await c.get(`/api/projects/${pid}/branches`)).j.remote.map((b: any) => b.name)).toContain("origin/feat/proj");
     expect((await c.post(`/api/projects/${qid}/branches/fetch`, {})).j.code).toBe("fetch_failed");
     expect((await c.get(`/api/projects/${pid}/branches/fetch`)).status).toBe(405);
+  }, 30_000);
+
+  test("(Stage 11.1p) a new worktree's fetch first: origin/main moved, no local branch made or moved by the repository's refs/heads mapping", async () => {
+    push("main");
+    const tip = hostGit(Wk, ["rev-parse", "HEAD"]);
+    const r = await c.post("/api/sessions", { projectId: pid, worktree: true, base: { ref: "refs/remotes/origin/main" }, fetch: true });
+    expect(r.status).toBe(201);
+    expect(r.j.fetched).toBeUndefined();
+    expect(hostGit(P, ["rev-parse", "refs/remotes/origin/main"])).toBe(tip);
+    expect(hostGit(P, ["for-each-ref", "--format=%(refname)", "refs/heads/mirror"])).toBe("");
   }, 30_000);
 });
