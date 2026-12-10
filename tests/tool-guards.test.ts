@@ -25,7 +25,7 @@ registerSecret(SECRET, "tool guards test secret");
 
 describe("beforeTool: texts, log lines and the order of the checks", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
-  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   const state = (c: any) => summarizedState(c);
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");

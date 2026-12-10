@@ -144,12 +144,6 @@ export const runOrder = (ids: Iterable<string>) => [...ids].sort((a, b) => Numbe
 export const nodeChildName = (run: string, node: string) => `${run}-${node}`;
 /** A node's handoff file, from the session's folder. */
 export const handoffPath = (run: string, node: string) => `${WORKFLOWS_DIR}/${run}/${node}.md`;
-/** Nodes of all runs at work (running or held). */
-export function activeNodes(doc: Pick<WorkflowsState, "runs"> | undefined): number {
-  let n = 0;
-  for (const r of Object.values(doc?.runs ?? {})) for (const x of Object.values(r.nodes)) if (x.state === "running" || x.state === "held") n++;
-  return n;
-}
 /** A node's wait as read from its document: a known reason, or none (Stage 11.0b: an old document's "slot"). */
 const waitOf = (n: WorkflowNode): WorkflowNode["waitsFor"] => (n.waitsFor === "scope" || n.waitsFor === "plan" || n.waitsFor === "model" ? n.waitsFor : undefined);
 const set = <O extends object, K extends keyof O>(o: O, k: K, v: O[K]) => { if (o[k] !== v) o[k] = v; };
@@ -763,7 +757,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     const models: Record<string, NodeModel> = {};
     const bad: string[] = [];
     for (const n of nodes) {
-      const pick = await chooseLinkedModel(deps.models, { asked: n.model, askedThinking: n.thinking, parent: { provider: parent.model.provider, modelId: parent.model.modelId }, parentThinking: String(parent.thinkingLevel ?? "off"), who: "subagent" });
+      const pick = await chooseLinkedModel(deps.models, { asked: n.model, askedThinking: n.thinking, parent: { provider: parent.model.provider, modelId: parent.model.modelId }, parentThinking: String(parent.thinkingLevel ?? "off") });
       if ("refuse" in pick) bad.push(`- bad_model: node ${n.id}: ${pick.refuse}`);
       else models[n.id] = { provider: pick.model.provider, modelId: pick.model.modelId, thinking: pick.thinking, ...(pick.other ? { other: true as const } : {}) };
     }

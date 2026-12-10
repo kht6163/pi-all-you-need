@@ -3061,7 +3061,6 @@
     "settings.projects.color": "Color",
     "settings.projects.colorOf": "Color: {color}",
     "settings.projects.sessions": "{active} active · {archived} archived",
-    "settings.projects.countsUnknown": "Session count unknown",
     "settings.projects.available": "Available",
     "settings.projects.added": "Added the project {name}",
     "settings.projects.saved": "Saved",

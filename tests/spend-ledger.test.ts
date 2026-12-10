@@ -108,7 +108,7 @@ describe("the ledger (stub agent)", () => {
     },
   });
   const open = () => createSpendLedger({ harness: wrapped(), meta: A.SessionMeta, log: (l) => logs.push(l), now, enabled: () => on, countAfterMs: 60_000 });
-  const send = async (c: any, text: string) => { await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext); await c.waitForIdle(A.context); };
+  const send = async (c: any, text: string) => { await A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext }); await c.waitForIdle(A.context); };
   const usage = async (c: any) => { const r = usageRows(await agent.harness.snapshot(UsageDoc, c.id, A.context))[KEY]; return r ? rowTokens(r) : 0; };
   const today = () => localDate(now());
   const day = (cid?: any, date = today()) => { const d = ledger!.state().days[date]; const r = cid === undefined ? d?.m[KEY] : d?.c?.[String(cid)]; return r ? rowTokens(r) : 0; };

@@ -114,7 +114,7 @@ afterAll(async () => {
 const session = (a: Opened = agent) => A.createSession(a, { id: P, path: dir });
 /** One person's message, its answer done: the stub's last answer (its reply to the tool result's request) and the stored result's content. */
 async function run(c: any, text: string, a: Opened = agent): Promise<{ answer: string; content: any[] }> {
-  await A.sendMessage(c, text, personRequest(), undefined, "steer", undefined, undefined, a.chooseNext);
+  await A.sendMessage(c, text, { requestId: personRequest(), whenBusy: "steer", choose: a.chooseNext });
   await c.waitForIdle(ctx);
   let cursor: any, last: any, answer = "";
   do {

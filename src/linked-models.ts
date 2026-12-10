@@ -65,7 +65,7 @@ export function levelFor(d: Pick<LinkedModelDeps, "clampThinking" | "levels">, r
  * compare across models, and the owner's list already limits cost); absent, the parent's level (`parentThinking`). The
  * model runs it at levelFor. `note`: why the level is not the one wanted (its model has no such level).
  */
-export async function chooseLinkedModel(d: LinkedModelDeps, o: { asked: unknown; askedThinking: unknown; parent: ModelRef; parentThinking: string; who: "subagent" | "member" }): Promise<LinkedChoice> {
+export async function chooseLinkedModel(d: LinkedModelDeps, o: { asked: unknown; askedThinking: unknown; parent: ModelRef; parentThinking: string }): Promise<LinkedChoice> {
   const askedLevel = typeof o.askedThinking === "string" && d.levels.includes(o.askedThinking) ? o.askedThinking : undefined;
   const wanted = askedLevel ?? o.parentThinking;
   const noteOf = (thinking: string) => thinking !== wanted ? `, thinking at ${thinking}: its model has no ${wanted}` : "";

@@ -127,10 +127,10 @@ describe("the interrupt task (in-process)", () => {
     const [long, later] = [held("t-long"), held("t-later")];
     try {
       const conv: any = await createSession(agent, dir);
-      await sendMessage(conv, long.hold, "a-0");
+      await sendMessage(conv, long.hold, { requestId: "a-0" });
       for (let i = 0; i < 200 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20);
-      await sendMessage(conv, "x1", "a-1", undefined, "followUp");
-      const x2 = await sendMessage(conv, "x2", "a-2", undefined, "steer");
+      await sendMessage(conv, "x1", { requestId: "a-1", whenBusy: "followUp" });
+      const x2 = await sendMessage(conv, "x2", { requestId: "a-2", whenBusy: "steer" });
       // the MCP unattended gate waits for x1 (as if a team had sent it): after the move it waits for its new request id
       await conv.commit(async (tx: any) => { (await tx.doc(SessionMeta, conv.id)).mcpGate = { source: "team", at: 1, pending: ["a-1"] }; }, context);
       expect(await agent.moveQueued(conv, Number(x2.id), "interrupt")).toBe("moved");
@@ -149,7 +149,7 @@ describe("the interrupt task (in-process)", () => {
       expect(stopped.length).toBe(1);
       // a later run, then the same task again (a restart reruns its phase from the start): nothing is sent twice, and
       // the later run is not the one it was made for, so it is not stopped
-      await sendMessage(conv, later.hold, "a-3");
+      await sendMessage(conv, later.hold, { requestId: "a-3" });
       for (let i = 0; i < 200 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20);
       const input = { content: "x2", requestId: `a-2~${x2.id}`, run: stopped[0], others: [{ content: "x1", mode: "followUp", requestId: `a-1~${x2.id}` }] };
       // and one made for the same old run whose message was never sent: it goes, into the later run, which goes on
@@ -193,14 +193,14 @@ describe("the interrupt task (in-process)", () => {
     try {
       // the composer's Interrupt with a report batch, a webhook's and a schedule's message queued
       const conv: any = await createSession(agent, dir);
-      await sendMessage(conv, long.hold, personRequest("c-0")); // (a person's: Stage 6.0g, D332)
+      await sendMessage(conv, long.hold, { requestId: personRequest("c-0") }); // (a person's: Stage 6.0g, D332)
       await live(conv);
-      const rep = await sendMessage(conv, "[subagent kid] done", "subagent-reports:7:1", undefined, "followUp", undefined, undefined, undefined, undefined, undefined, report("kid"));
-      const hook = await sendMessage(conv, "from a webhook", "hook-w1", undefined, "followUp");
-      const sch = await sendMessage(conv, "scheduled one", "schedule:3:1", undefined, "followUp");
+      const rep = await sendMessage(conv, "[subagent kid] done", { requestId: "subagent-reports:7:1", whenBusy: "followUp", entry: report("kid") });
+      const hook = await sendMessage(conv, "from a webhook", { requestId: "hook-w1", whenBusy: "followUp" });
+      const sch = await sendMessage(conv, "scheduled one", { requestId: "schedule:3:1", whenBusy: "followUp" });
       // the unattended gate waits for the webhook's message (set by its send): it follows the new request id
       expect((await h.snapshot(SessionMeta, conv.id, context)).mcpGate.pending).toEqual(["subagent-reports:7:1", "hook-w1", "schedule:3:1"]);
-      const sent = await sendMessage(conv, "now this", personRequest("c-1"), undefined, "steer", undefined, undefined, undefined, undefined, undefined, undefined, how);
+      const sent = await sendMessage(conv, "now this", { requestId: personRequest("c-1"), whenBusy: "steer", ...how });
       expect(typeof sent.id).toBe("string");
       expect((await rec(conv, personRequest("c-1")))?.id).toBe(Number(sent.id));
       expect((await h.snapshot(InterruptsDoc, conv.id, context))?.pending ?? {}).toEqual({}); // the receipt went with the send
@@ -217,10 +217,10 @@ describe("the interrupt task (in-process)", () => {
 
       // a queued message's Interrupt keeps a report batch too
       const c2: any = await createSession(agent, dir);
-      await sendMessage(c2, long.hold, "m-0");
+      await sendMessage(c2, long.hold, { requestId: "m-0" });
       await live(c2);
-      await sendMessage(c2, "[subagent pal] done", "subagent-reports:8:1", undefined, "followUp", undefined, undefined, undefined, undefined, undefined, report("pal"));
-      const mv = await sendMessage(c2, "moved one", "m-1", undefined, "followUp");
+      await sendMessage(c2, "[subagent pal] done", { requestId: "subagent-reports:8:1", whenBusy: "followUp", entry: report("pal") });
+      const mv = await sendMessage(c2, "moved one", { requestId: "m-1", whenBusy: "followUp" });
       expect(await agent.moveQueued(c2, Number(mv.id), "interrupt")).toBe("moved");
       for (let i = 0; i < 300 && !placedOf(await view(c2)).includes("report:pal"); i++) await Bun.sleep(20);
       await c2.waitForIdle(context);
@@ -228,7 +228,7 @@ describe("the interrupt task (in-process)", () => {
 
       // a handoff whose message could not be sent leaves no receipt (pi-pocket 5da1c7e1): a retry of it is sent
       const c3: any = await createSession(agent, dir);
-      await sendMessage(c3, long.hold, "z-0");
+      await sendMessage(c3, long.hold, { requestId: "z-0" });
       await live(c3);
       // (sent nothing: the session looked deleted when it ran; it is back after)
       const t = await c3.commit(async (tx: any) => {
@@ -243,7 +243,7 @@ describe("the interrupt task (in-process)", () => {
       await c3.commit(async (tx: any) => { delete (await tx.doc(SessionMeta, c3.id)).deletedAt; }, context);
       expect(await rec(c3, "z-1")).toBeUndefined();
       expect((await h.snapshot(InterruptsDoc, c3.id, context))?.pending ?? {}).toEqual({});
-      const again = await sendMessage(c3, "sent at last", "z-1", undefined, "steer", undefined, undefined, undefined, undefined, undefined, undefined, how);
+      const again = await sendMessage(c3, "sent at last", { requestId: "z-1", whenBusy: "steer", ...how });
       expect((await rec(c3, "z-1"))?.id).toBe(Number(again.id));
       await c3.waitForIdle(context);
       expect(placedOf(await view(c3))).toEqual([long.hold, "sent at last"]);

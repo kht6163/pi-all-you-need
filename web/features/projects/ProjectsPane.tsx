@@ -113,13 +113,13 @@ function Rename({ p }: { p: SpRow }) {
   );
 }
 
-function Row({ p, complete, query, setQuery }: { p: SpRow; complete: boolean; query: string; setQuery: (q: string) => void }) {
+function Row({ p, query, setQuery }: { p: SpRow; query: string; setQuery: (q: string) => void }) {
   const t = useT();
   const s = useStore(sp, (x) => x);
   useStore(stores().me, (x) => x.me); // (the model line follows /api/me: the default, --model)
   const name = projectLabel(p), down = p.available === false;
   const c = p.sessions;
-  const counts = c ? t("settings.projects.sessions", { active: Number(c.active) || 0, archived: Number(c.archived) || 0 }) : complete ? "" : t("settings.projects.countsUnknown");
+  const counts = c ? t("settings.projects.sessions", { active: Number(c.active) || 0, archived: Number(c.archived) || 0 }) : "";
   const st = p.defaultModel && p.defaultModelState && p.defaultModelState !== "ok";
   const colorName = p.colorAuto ? `${t("color.auto")} (${t(`color.${projectColor(p)}`)})` : t(`color.${projectColor(p)}`);
   const act = (a: string) => {
@@ -239,7 +239,7 @@ export default function ProjectsPane() {
       <MsgLine id="sp-msg" msg={msg} />
       {parts.filter((c) => c.order < 20).map(part)}
       <div ref={list} id="sp-list" className="sp-list" role="list" aria-label={t("settings.projects.list")} onKeyDown={keyDown}>
-        {rows.map((p) => <Row key={p.id} p={p} complete={s.complete} query={s.query} setQuery={setQuery} />)}
+        {rows.map((p) => <Row key={p.id} p={p} query={s.query} setQuery={setQuery} />)}
       </div>
       {parts.filter((c) => c.order >= 20).map(part)}
     </div>

@@ -639,7 +639,7 @@ export function createSubagents(deps: SubagentDeps) {
     const model = parent?.model;
     if (!model) return { refuse: "This session has no model yet: a subagent could not run." };
     // the parent's model, or one of the owner's list the agent (or the definition) named (Stage 3.4s); a refusal makes nothing
-    const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(parent?.thinkingLevel ?? "off"), who: "subagent" });
+    const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(parent?.thinkingLevel ?? "off") });
     if ("refuse" in pick) return { refuse: def && applied?.model && !applied.over.includes("model") ? `${pick.refuse} (The model is the agent definition ${def.name}'s.)` : pick.refuse };
     const run = pick.model, thinking = pick.thinking;
     const card: CardAgent | undefined = def ? { name: def.name, scope: def.scope, ...(applied!.over.length ? { over: applied!.over } : {}), ...(by ? { by: "person" as const } : {}) } : undefined;
@@ -799,38 +799,36 @@ export function createSubagents(deps: SubagentDeps) {
       if (message.length > MAX_SUBAGENT_MESSAGE) return reply(`The message is longer than ${MAX_SUBAGENT_MESSAGE} characters; send less.`, true);
       const parent: any = await api.agent(context);
       const requestId = `subagent:${String(api.taskId)}`;
-      if (action === "message") {
-        // the toolset is the spawn's, for good (Stage 3.4v): a message asking for another one is refused, so the parent
-        // never takes a child with every tool for a read-only one (the same toolset passes; it changes nothing)
-        const has = rec!.toolset === "read-only" ? "read-only" : "all";
-        if (args?.toolset !== undefined && args.toolset !== has)
-          return reply(`The toolset is fixed at spawn: ${name} has ${has} tools. Start a new subagent for another toolset.`, true);
-        // plan mode (Stage 3.9x, D182): work goes to read-only children only (one with every tool could change things)
-        if (meta.plan?.on === true && has !== "read-only")
-          return reply(`Plan mode is on: ${name} has every tool, so work for it is blocked until the user approves the plan. Spawn a subagent to explore instead (it is read-only), or stop ${name}.`, true);
-        const cm: any = await metaOf(api, rec!.sessionId, context);
-        // a child the spawn started on another model (Stage 3.4s, D111): still that model, which is neither the parent's
-        // now nor in the owner's list any more (taken out since): refused. A person who changed the child's model chose
-        // it (its ownModel differs from the record's), and a --model pin runs every session on the pin.
-        const runs = cm?.ownModel ? keyOf(cm.ownModel) : undefined;
-        if (rec!.model && runs === rec!.model && (!parent?.model || runs !== keyOf(parent.model)) && !models.pinned() && !models.allowed().includes(runs))
-          return reply(`${name} runs on ${runs}, which the user no longer allows for subagents. Do not send it work: start a new subagent on your model, or ask the user.`, true);
-        // its thinking stays as it is (Stage 3.9x, D182: no longer lowered to the parent's; a level a person set stays)
-        const followUp = args?.followUp === true;
-        // (Stage 4.9i, D254; after pi-pocket (MIT) #321 d8cfe2bd) one at work takes the message only at a boundary: the
-        // parent is told so, and does not take it as read
-        const atWork = ((await api.snapshot(LiveDoc, Number(rec!.sessionId), context).catch(() => undefined)) as any)?.run !== undefined;
-        await api.commit(async (tx: any) => {
-          const state: SubagentsState = await tx.doc(SubagentsDoc, api.conversationId);
-          const r = own(state.agents, name) as ChildRecord;
-          r.asked = maskClip(message.trim(), 300, { exec: true });
-          r.askedAt = Date.now();
-          await tx.createTask(Reporter, { name, sessionId: r.sessionId, message, requestId, ...(followUp ? { followUp: true as const } : {}), fromAgent: true as const }, BACKGROUND(api.conversationId));
-        }, context);
-        changed(parentId);
-        if (atWork) return reply(`Queued for ${name}: it is at work and takes the message ${followUp ? "only when its current work ends; until then it works on what it had" : "at its next pause (after its current tool call, or when its work ends)"}. list shows what waits. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId, queued: true });
-        return reply(`Sent to ${name}${followUp ? " (after its current work)" : ""}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId });
-      }
+      // the toolset is the spawn's, for good (Stage 3.4v): a message asking for another one is refused, so the parent
+      // never takes a child with every tool for a read-only one (the same toolset passes; it changes nothing)
+      const has = rec!.toolset === "read-only" ? "read-only" : "all";
+      if (args?.toolset !== undefined && args.toolset !== has)
+        return reply(`The toolset is fixed at spawn: ${name} has ${has} tools. Start a new subagent for another toolset.`, true);
+      // plan mode (Stage 3.9x, D182): work goes to read-only children only (one with every tool could change things)
+      if (meta.plan?.on === true && has !== "read-only")
+        return reply(`Plan mode is on: ${name} has every tool, so work for it is blocked until the user approves the plan. Spawn a subagent to explore instead (it is read-only), or stop ${name}.`, true);
+      const cm: any = await metaOf(api, rec!.sessionId, context);
+      // a child the spawn started on another model (Stage 3.4s, D111): still that model, which is neither the parent's
+      // now nor in the owner's list any more (taken out since): refused. A person who changed the child's model chose
+      // it (its ownModel differs from the record's), and a --model pin runs every session on the pin.
+      const runs = cm?.ownModel ? keyOf(cm.ownModel) : undefined;
+      if (rec!.model && runs === rec!.model && (!parent?.model || runs !== keyOf(parent.model)) && !models.pinned() && !models.allowed().includes(runs))
+        return reply(`${name} runs on ${runs}, which the user no longer allows for subagents. Do not send it work: start a new subagent on your model, or ask the user.`, true);
+      // its thinking stays as it is (Stage 3.9x, D182: no longer lowered to the parent's; a level a person set stays)
+      const followUp = args?.followUp === true;
+      // (Stage 4.9i, D254; after pi-pocket (MIT) #321 d8cfe2bd) one at work takes the message only at a boundary: the
+      // parent is told so, and does not take it as read
+      const atWork = ((await api.snapshot(LiveDoc, Number(rec!.sessionId), context).catch(() => undefined)) as any)?.run !== undefined;
+      await api.commit(async (tx: any) => {
+        const state: SubagentsState = await tx.doc(SubagentsDoc, api.conversationId);
+        const r = own(state.agents, name) as ChildRecord;
+        r.asked = maskClip(message.trim(), 300, { exec: true });
+        r.askedAt = Date.now();
+        await tx.createTask(Reporter, { name, sessionId: r.sessionId, message, requestId, ...(followUp ? { followUp: true as const } : {}), fromAgent: true as const }, BACKGROUND(api.conversationId));
+      }, context);
+      changed(parentId);
+      if (atWork) return reply(`Queued for ${name}: it is at work and takes the message ${followUp ? "only when its current work ends; until then it works on what it had" : "at its next pause (after its current tool call, or when its work ends)"}. list shows what waits. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId, queued: true });
+      return reply(`Sent to ${name}${followUp ? " (after its current work)" : ""}. Its answer comes back to you as a message; do not poll.`, false, { action, name, sessionId: rec!.sessionId });
     },
   });
 

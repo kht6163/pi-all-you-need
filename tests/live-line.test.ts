@@ -86,7 +86,7 @@ describe("runStartedAt: the run task's start", () => {
       // (Stage 9.1d) an answer held until its gate opens, not STUB_LONG:400 (in process: 400 words at 400 a second, 1 s —
       // a first look later than that under load saw the run already over; 1.5 s late fails it every time)
       const held = gate(tmp, "live-run");
-      await A.sendMessage(c, held.hold, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, held.hold, { whenBusy: "steer", choose: agent.chooseNext });
       let at: number | undefined;
       for (let i = 0; i < 500 && at === undefined; i++) { at = await A.runStartedAt(agent, await value()); if (at === undefined) await Bun.sleep(20); }
       expect(typeof at).toBe("number");

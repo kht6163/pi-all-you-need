@@ -96,7 +96,7 @@ async function show() {
 beforeEach(async () => {
   setStores(pageStores());
   setApi(fakeApi);
-  answers = { "/api/projects?counts=1": { projects: [proj(), proj({ id: "p2", path: "/w/beta", name: "Beta", colorAuto: false, color: "red", available: false, reason: "project_missing", sessions: undefined })], countsComplete: false } };
+  answers = { "/api/projects?counts=1": { projects: [proj(), proj({ id: "p2", path: "/w/beta", name: "Beta", colorAuto: false, color: "red", available: false, reason: "project_missing", sessions: undefined })] } };
   calls = [];
   Object.assign(page, { log: [], answer: true, confirms: [], current: "", pid: "", pinned: false });
   act(() => { S.sp.setState({ rows: null, msg: null, edit: null, color: null, model: null, modelBusy: false, query: "", focus: null }); pageStores().ui.setState({ page: "chat" }); });
@@ -128,7 +128,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     expect(qa("#sp-list .sp-row").map((r) => [r.className, r.querySelector(".sp-name")!.textContent, r.querySelector(".sp-path")!.textContent, r.querySelector(".sp-meta")!.textContent, r.querySelector(".sp-model")!.textContent]))
       .toEqual([
         ["sp-row", "alpha", "/w/alpha", `${tt("settings.projects.sessions", { active: 2, archived: 1 })}·${tt("settings.projects.available")}`, tt("project.model.current", { model: g.PiaynLib.projectModelText(proj(), MODELS) })],
-        ["sp-row unavailable", "Beta", "/w/beta", `${tt("settings.projects.countsUnknown")}·${g.PiaynLib.projectReasonText({ available: false, reason: "project_missing" })}`, tt("project.model.current", { model: g.PiaynLib.projectModelText(proj(), MODELS) })],
+        ["sp-row unavailable", "Beta", "/w/beta", `${g.PiaynLib.projectReasonText({ available: false, reason: "project_missing" })}`, tt("project.model.current", { model: g.PiaynLib.projectModelText(proj(), MODELS) })],
       ]);
     const kids = [...q("#st-projects .pv-col")!.children].map((n) => n.id || n.className);
     expect(kids).toEqual(["pv-lede", "sp-tools", "sp-msg", "t-before", "sp-list", "t-after"]);

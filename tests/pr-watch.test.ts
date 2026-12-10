@@ -1071,7 +1071,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     const repo = "o/n2";
     fake.prs.set(`${repo}#3`, prJson(repo, 3));
     const c = await session(repo);
-    await A.sendMessage(c, "STUB_BASH:sleep 1", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, "STUB_BASH:sleep 1", { whenBusy: "steer", choose: agent.chooseNext });
     await poll("busy", async () => (await items(c)).busy, { ms: 5000 });
     await start(c, "3");
     fake.prs.set(`${repo}#3`, prJson(repo, 3, failing("ddd4444eee5555")));
@@ -1336,7 +1336,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     fake.lists.set(`${repo} feat-x`, [{ number: 6, url: `https://github.com/${repo}/pull/6`, headRepositoryOwner: { login: "o" } }]);
     const c = await session(repo);
     const tool = async (args: unknown) => {
-      await A.sendMessage(c, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, { whenBusy: "steer", choose: agent.chooseNext });
       await c.waitForIdle(ctx);
       return (await items(c)).items.filter((i: any) => i.type === "tool").at(-1).output as string;
     };
@@ -1359,7 +1359,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     await lookedAfter(resumedAt, String(c.id), [[repo, 6, n]]);
     expect([(await agent.prWatch!.get(String(c.id)))?.sent, (await items(c2)).items.filter((i: any) => i.type === "pr-event").length]).toEqual([1, 1]);
     const t2 = async (args: unknown) => {
-      await A.sendMessage(c2, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c2, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, { whenBusy: "steer", choose: agent.chooseNext });
       await c2.waitForIdle(ctx);
       return (await items(c2)).items.filter((i: any) => i.type === "tool").at(-1).output as string;
     };
@@ -1369,7 +1369,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     const sub: any = await A.createSession(agent, dir);
     remotes.set(String(sub.id), { remotes: [{ name: "origin", repo }], branch: "feat-x" });
     await sub.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, sub.id)).parent = { sessionId: String(c.id), kind: "subagent", name: "x" }; }, ctx);
-    await A.sendMessage(sub, 'STUB_TOOL:watch_pr {"action":"start"}', undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(sub, 'STUB_TOOL:watch_pr {"action":"start"}', { whenBusy: "steer", choose: agent.chooseNext });
     await sub.waitForIdle(ctx);
     expect((await items(sub)).items.filter((i: any) => i.type === "tool").at(-1).output).toContain("(prw_subagent)");
     // a deleted session: its watch's task ends
@@ -1450,7 +1450,7 @@ describe("the watch in an agent (stub model, fake gh, harness clock)", () => {
     expect((await agent.prWatch!.stop(String(c.id), { pr: "5" }, commit(c))).stopped).toBe(true);
     // the tool: status lists them (one line each), stop needs pr when several
     const tool = async (args: unknown) => {
-      await A.sendMessage(c, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, `STUB_TOOL:watch_pr ${JSON.stringify(args)}`, { whenBusy: "steer", choose: agent.chooseNext });
       await c.waitForIdle(ctx);
       return (await items(c)).items.filter((i: any) => i.type === "tool").at(-1).output as string;
     };

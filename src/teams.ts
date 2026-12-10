@@ -699,7 +699,7 @@ export function createTeams(deps: TeamDeps) {
       if (!model) return reply("This session has no model yet: a member could not run.", true);
       // the lead's model, or one of the owner's list the agent named (Stage 3.4t); a refusal makes nothing and, before
       // the commit, counts nothing toward the relay
-      const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(lead?.thinkingLevel ?? "off"), who: "member" });
+      const pick = await chooseLinkedModel(models, { asked: applied ? applied.model : args?.model, askedThinking: applied ? applied.thinking : args?.thinking, parent: { provider: model.provider, modelId: model.modelId }, parentThinking: String(lead?.thinkingLevel ?? "off") });
       if ("refuse" in pick) return reply(def && applied?.model && !applied.over.includes("model") ? `${pick.refuse} (The model is the agent definition ${def.name}'s.)` : pick.refuse, true);
       const card: CardAgent | undefined = def ? { name: def.name, scope: def.scope, ...(applied!.over.length ? { over: applied!.over } : {}) } : undefined;
       const run = pick.model, thinking = pick.thinking;

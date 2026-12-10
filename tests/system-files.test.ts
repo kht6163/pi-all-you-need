@@ -45,7 +45,7 @@ const lastSystem = (c: any) => (seen.get(String(c.id))?.at(-1) ?? []).map((m: an
 const lastPatch = (c: any) => lastSystem(c).at(-1)?.[1];
 type Opened = Awaited<ReturnType<typeof A.openAgent>>;
 async function turn(agent: Opened, c: any, text = "hello") {
-  await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  await A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   await c.waitForIdle(ctx);
 }
 

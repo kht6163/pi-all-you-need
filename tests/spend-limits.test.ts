@@ -72,14 +72,14 @@ describe("registerSendGate {occupies: false} (the stub agent) and the limits", (
   let stateLoad: (conv: any) => Promise<Record<string, unknown>>;
   const routes = new Map<string, any>(), verbs = new Map<string, any>(), stops: string[] = [], logs: string[] = [];
   const listeners: ((v: { id: string; on: boolean }) => void)[] = [];
-  const send = async (c: any, text: string) => { await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext); await c.waitForIdle(A.context); };
+  const send = async (c: any, text: string) => { await A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext }); await c.waitForIdle(A.context); };
   /** Starts a run without waiting for it (a STUB_BASH command keeps it working). */
-  const start = (c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  const start = (c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   const running = (c: any) => c.commit(async (tx: any) => (await tx.doc(LiveDoc, c.id)).run !== undefined, A.context) as Promise<boolean>;
   /** The transcript as the browser gets it (summarize). */
   const itemsOf = async (c: any) => (await summarizedState(c)).items as any[];
   const spendNotes = async (c: any) => (await itemsOf(c)).filter((i) => i.type === "note" && String(i.code).startsWith("spend_"));
-  const refused = (c: any) => A.sendMessage(c, "refused?", undefined, undefined, "steer", undefined, undefined, agent.chooseNext).then(() => undefined, (e) => e);
+  const refused = (c: any) => A.sendMessage(c, "refused?", { whenBusy: "steer", choose: agent.chooseNext }).then(() => undefined, (e) => e);
   const req = (method: string) => new Request("http://x/", { method });
   const postLimit = async (c: any, body: unknown) => {
     const r: Response = await verbs.get("spend")({ req: req("POST"), conv: c, smallJson: async () => ({ body }) });
@@ -504,7 +504,7 @@ describe("after a restart: nothing passes a limit while the limits are read", ()
       await a.codemode.close().catch(() => {});
     }
   };
-  const sendTo = (a: A.Agent, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, a.chooseNext).then(() => undefined, (x) => x) as Promise<A.SendRefused | undefined>;
+  const sendTo = (a: A.Agent, c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: a.chooseNext }).then(() => undefined, (x) => x) as Promise<A.SendRefused | undefined>;
   const loadingMsg = "Token limits are still being read; try again in a moment.";
 
   test("a send before the doc is read: 503 spend_loading, its wait the read; a daily limit alone is judged from the read doc before the scan", async () => {

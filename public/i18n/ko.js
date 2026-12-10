@@ -3081,7 +3081,6 @@
     "settings.projects.color": "색상",
     "settings.projects.colorOf": "색상: {color}",
     "settings.projects.sessions": "세션 {active}개 · 보관 {archived}개",
-    "settings.projects.countsUnknown": "세션 수 확인 불가",
     "settings.projects.available": "사용 가능",
     "settings.projects.added": "{name} 프로젝트를 추가했어요",
     "settings.projects.saved": "저장했어요",

@@ -128,9 +128,9 @@ export async function listSessions(agent: Agent, opts: { archived?: boolean; pro
  * Sessions per project for the settings tab and remove: {active, archived} of every non-deleted session, keyed by
  * project id. One scan of every conversation, with no cap: deletes are tombstones, so a capped scan would leave every
  * remove refused forever once a home had more conversations than the cap (the scan is one snapshot per conversation;
- * remove is rare). `complete` stays in the shape (always true) for the countsComplete field.
+ * remove is rare).
  */
-export async function countByProject(agent: Agent): Promise<{ counts: Map<string, { active: number; archived: number }>; complete: boolean }> {
+export async function countByProject(agent: Agent): Promise<Map<string, { active: number; archived: number }>> {
   const counts = new Map<string, { active: number; archived: number }>();
   let cursor: any;
   for (;;) {
@@ -145,7 +145,7 @@ export async function countByProject(agent: Agent): Promise<{ counts: Map<string
       if (meta.archivedAt) n.archived++; else n.active++;
       counts.set(k, n);
     }
-    if (!page.next) return { counts, complete: true };
+    if (!page.next) return counts;
     cursor = page.next;
   }
 }

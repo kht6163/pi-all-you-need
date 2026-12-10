@@ -270,7 +270,7 @@ describe("pi-durable stores the priced usage.cost (stub model)", () => {
     try {
       const c: any = await A.createSession(agent, dir);
       id = c.id;
-      await A.sendMessage(c, "STUB_LONG:40", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_LONG:40", { whenBusy: "steer", choose: agent.chooseNext });
       await c.waitForIdle(A.context);
       const v = await viewState(c, A.context);
       const stored = v.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1).model[0];
@@ -298,7 +298,7 @@ describe("pi-durable stores the priced usage.cost (stub model)", () => {
       let v = await viewState(c, A.context);
       expect(v.value.docs["pi.usage"].models["piayn-stub/stub"].cost.total).toBe(cost);
       v.dispose?.();
-      await A.sendMessage(c, "again", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "again", { whenBusy: "steer", choose: agent.chooseNext });
       await c.waitForIdle(A.context);
       v = await viewState(c, A.context);
       const last = v.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1).model[0];

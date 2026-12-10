@@ -185,7 +185,7 @@ describe("prompt bytes with an empty store (openAgent)", () => {
   /** The first request's system messages: their sections (content and keys, in order) and the tools they offered. */
   const firstSystem = async (o: { a: any; ws: string }) => {
     const c: any = await A.createSession(o.a, { id: P1, path: o.ws });
-    await A.sendMessage(c, "hello", undefined, undefined, "steer", undefined, undefined, o.a.chooseNext);
+    await A.sendMessage(c, "hello", { whenBusy: "steer", choose: o.a.chooseNext });
     await c.waitForIdle(A.context);
     const msgs = seen.get(String(c.id))?.at(-1) ?? [];
     return {

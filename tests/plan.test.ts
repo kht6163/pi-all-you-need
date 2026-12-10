@@ -67,7 +67,7 @@ describe("plan.ts: what may run in plan mode", () => {
 
 describe("plan mode in the agent (beforeTool, the plan_mode section, the meta)", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
-  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   const state = (c: any) => summarizedState(c);
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");

@@ -3057,7 +3057,6 @@
     "settings.projects.color": "色",
     "settings.projects.colorOf": "色: {color}",
     "settings.projects.sessions": "セッション {active} 件 · アーカイブ {archived} 件",
-    "settings.projects.countsUnknown": "セッション数は不明",
     "settings.projects.available": "利用可能",
     "settings.projects.added": "プロジェクト {name} を追加しました",
     "settings.projects.saved": "保存しました",

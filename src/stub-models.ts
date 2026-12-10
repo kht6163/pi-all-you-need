@@ -266,30 +266,27 @@ export function stubThinkingOn<M extends object>(models: M): M {
     },
   });
 }
+/** The text of a request's last message when a user's (a node's brief without the server's line), or undefined. */
+function lastAsked(context: any): string | undefined {
+  const msgs = (context?.messages ?? []).filter((m: any) => m?.role !== "system");
+  const last = msgs[msgs.length - 1];
+  return last?.role === "user" ? textOfMsg(last).replace(NODE_FOOTER, "").trim() : undefined;
+}
 /** (Stage 7.8a, D408) The speed a "STUB_LONG:<n>@<tps>" request names (its last message, a node's brief without the
  * server's line), or undefined: the request streams at PIAYN_STUB_TPS. */
 function stubPaceOf(context: any): number | undefined {
-  const msgs = (context?.messages ?? []).filter((m: any) => m?.role !== "system");
-  const last = msgs[msgs.length - 1];
-  if (last?.role !== "user") return undefined;
-  const m = /^STUB_LONG:\d+@(\d+)$/.exec(textOfMsg(last).replace(NODE_FOOTER, "").trim());
+  const m = /^STUB_LONG:\d+@(\d+)$/.exec(lastAsked(context) ?? "");
   return m ? Number(m[1]) : undefined;
 }
 /** (Stage 5.4a) The file a "STUB_HOLD:<absolute path>" request waits for (its last message, a node's brief without the
  * server's line), or undefined: the request is no hold. */
 function stubHoldOf(context: any): string | undefined {
-  const msgs = (context?.messages ?? []).filter((m: any) => m?.role !== "system");
-  const last = msgs[msgs.length - 1];
-  if (last?.role !== "user") return undefined;
-  return /^STUB_HOLD:(\/\S+)$/.exec(textOfMsg(last).replace(NODE_FOOTER, "").trim())?.[1];
+  return /^STUB_HOLD:(\/\S+)$/.exec(lastAsked(context) ?? "")?.[1];
 }
 /** (Stage 9.3f) A cleared "STUB_LIMIT:<json>" request with json.hold (an absolute path): its file, what streams at once
  * and the rest after the file; undefined: no hold, or the limit is still on (the faux reply answers it). */
 function stubLimitHoldOf(context: any): { flag: string; head: string; tail: string } | undefined {
-  const msgs = (context?.messages ?? []).filter((m: any) => m?.role !== "system");
-  const last = msgs[msgs.length - 1];
-  if (last?.role !== "user") return undefined;
-  const m = /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(textOfMsg(last).replace(NODE_FOOTER, "").trim());
+  const m = /^STUB_LIMIT:(\{[\s\S]*\})$/.exec(lastAsked(context) ?? "");
   if (!m) return undefined;
   let o: any = {};
   try { o = JSON.parse(m[1]!); } catch { return undefined; }
@@ -414,13 +411,12 @@ const sleep = (ms: number, signal?: AbortSignal) => new Promise<void>((res, rej)
   signal?.addEventListener("abort", onAbort, { once: true });
 });
 export function createStubProviders(): Provider[] {
-  const textOf = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
   // extra: more models of the provider (stub-key also has a text-only one, for the per-session vision flag)
   const make = (id: string, name: string, auth: Provider["auth"], extra: any[] = []) => {
     const core = createFauxCore({ provider: id, api: `${id}-api`, models: [{ id: `${id}-model`, name: `${name} model`, reasoning: true, input: ["text", "image"] }, ...extra], tokensPerSecond: 2000 });
     // the input: the last message that is not a system-section patch (a section that changes between requests is
     // patched after the user's message, Stage 3.8p)
-    const reply = (ctx: any) => fauxAssistantMessage(`${id} reply: ${textOf([...(ctx.messages ?? [])].reverse().find((m: any) => m?.role !== "system"))}`);
+    const reply = (ctx: any) => fauxAssistantMessage(`${id} reply: ${textOfMsg([...(ctx.messages ?? [])].reverse().find((m: any) => m?.role !== "system"))}`);
     const streams = {
       stream: (m: any, c: any, o: any) => { core.appendResponses([reply]); return core.stream(m, c, o); },
       streamSimple: (m: any, c: any, o: any) => { core.appendResponses([reply]); return core.streamSimple(m, c, o); },
@@ -510,12 +506,11 @@ function stubCacheProvider(ttlSeconds: number): Provider {
   const cost = { input: 300, output: 1500, cacheRead: 30, cacheWrite: 375 };
   const core = createFauxCore({ provider: id, api: `${id}-api`, models: [{ id: `${id}-model`, name: "Stub Cache model", reasoning: false, input: ["text"], cost }], tokensPerSecond: 2000 });
   const models = core.models.map((m: any) => ({ ...m, promptCache: { short: ttlSeconds, long: 3600 } }));
-  const textOf = (m: any) => typeof m?.content === "string" ? m.content : (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");
   const reply = (ctx: any) => {
     const msgs = (ctx.messages ?? []).filter((m: any) => m?.role !== "system");
     const last = msgs[msgs.length - 1];
-    if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${textOf(last).slice(0, 500)}`);
-    const bash = /^STUB_BASH:([\s\S]+)$/.exec(textOf(last).trim());
+    if (last?.role === "toolResult") return fauxAssistantMessage(`tool finished: ${textOfMsg(last).slice(0, 500)}`);
+    const bash = /^STUB_BASH:([\s\S]+)$/.exec(textOfMsg(last).trim());
     if (bash) return fauxAssistantMessage(fauxToolCall("bash", { command: bash[1], timeout: 120 }), { stopReason: "toolUse" });
     return fauxAssistantMessage(`${id} reply`);
   };

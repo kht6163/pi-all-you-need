@@ -114,7 +114,6 @@ describe("projects over HTTP", () => {
     expect((await c.post("/api/projects/default/rename", { name: "Scratch" })).status).toBe(404); // no default project
     r = await c.get("/api/projects?counts=1");
     expect(r.j.projects.map((p: any) => [p.id, p.sessions])).toEqual([[a.id, { active: 0, archived: 0 }], [b.id, { active: 0, archived: 0 }]]);
-    expect(r.j.countsComplete).toBe(true);
     expect(mode(join(home, "data", "projects.json"))).toBe("600");
   });
 

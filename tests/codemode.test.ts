@@ -36,7 +36,7 @@ async function open(name: string, extra: Partial<Parameters<typeof A.openAgent>[
   agent.harness.resume();
   return { agent, dir, close: async () => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); } };
 }
-const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
 const state = (c: any) => summarizedState(c);
 async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
 const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
@@ -357,7 +357,7 @@ describe("code mode: agent", () => {
       expect(await until(() => o.agent.codemode.stats().workers === 1)).toBe(true);
       mode = "off";
       const how = { interrupt: o.agent.interrupter };
-      await A.sendMessage(c, "STUB_TOOLS", "i-mode", undefined, "steer", undefined, undefined, o.agent.chooseNext, undefined, undefined, undefined, how);
+      await A.sendMessage(c, "STUB_TOOLS", { requestId: "i-mode", whenBusy: "steer", choose: o.agent.chooseNext, ...how });
       await c.waitForIdle(ctx);
       const s = await state(c);
       expect(s.items.some((i: any) => i.type === "assistant" && i.text === "slept")).toBe(false); // the script was stopped

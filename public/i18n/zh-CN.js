@@ -3058,7 +3058,6 @@
     "settings.projects.color": "颜色",
     "settings.projects.colorOf": "颜色：{color}",
     "settings.projects.sessions": "会话 {active} 个 · 已归档 {archived} 个",
-    "settings.projects.countsUnknown": "会话数未知",
     "settings.projects.available": "可用",
     "settings.projects.added": "已添加项目 {name}",
     "settings.projects.saved": "已保存",

@@ -187,8 +187,8 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
       await A.addSchedule(agent, c, req("in 20m once"));
       const rep = await item(agent, c, "1"), one = await item(agent, c, "2");
       // what each task's send phase does first, without its commit after: their messages are in
-      await A.sendMessage(c, "ping", `schedule:${rep.taskId}-0`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1" });
-      await A.sendMessage(c, "once", `schedule:${one.taskId}-0`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "2" });
+      await A.sendMessage(c, "ping", { requestId: `schedule:${rep.taskId}-0`, whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "1" } });
+      await A.sendMessage(c, "once", { requestId: `schedule:${one.taskId}-0`, whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "2" } });
       await settled(c, 2);
       const e: any = await A.updateSchedule(agent, c, "2", { text: "once more" }).catch((x) => x);
       expect([e instanceof ScheduleRefused, e.code, e.status]).toEqual([true, "no_such_schedule", 409]);
@@ -197,7 +197,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
       expect(v.runs).toBe(1);
       expect(v.next).toBeGreaterThan(Date.now() + 9 * MIN);
       // a pause is the same hand-off
-      await A.sendMessage(c, "pong", `schedule:${(await item(agent, c, "1")).taskId}-1`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1" });
+      await A.sendMessage(c, "pong", { requestId: `schedule:${(await item(agent, c, "1")).taskId}-1`, whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "1" } });
       await settled(c, 3);
       expect((await A.pauseSchedule(agent, c, "1", true)).schedule.runs).toBe(2);
       // the sent one-time message's own task: its time comes, its request is in, it ends (no second message)
@@ -249,7 +249,7 @@ describe("edit, pause and cancel in the agent (harness clock moved ahead)", () =
 
   test("a hand-off keeps the skip: a repeat whose last message waits still skips after an edit", async () => {
     await withAgent("skip", async (agent, c) => {
-      await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_BASH:sleep 30", { whenBusy: "steer", choose: agent.chooseNext });
       await poll("the condition", async () => (await state(c)).busy);
       await A.addSchedule(agent, c, req("every 10m ping"));
       offset = 11 * MIN;

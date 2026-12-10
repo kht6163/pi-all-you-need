@@ -163,7 +163,7 @@ describe("the send gate (agent.ts registerSendGate) with a scheduled message", (
       conv = await A.createSession(agent, dir);
       const cid = String(conv.id);
       off = A.registerSendGate((id) => held && id === cid ? new A.SendRefused("a command runs", "shell_running", 409, until) : undefined);
-      const e: any = await A.sendMessage(conv, "hello", undefined, undefined, "steer", undefined, undefined, agent.chooseNext).catch((x) => x);
+      const e: any = await A.sendMessage(conv, "hello", { whenBusy: "steer", choose: agent.chooseNext }).catch((x) => x);
       expect([e instanceof A.SendRefused, e.code, e.status]).toEqual([true, "shell_running", 409]);
       // the folder-busy check (Stage 3.3a) sees the gate's work; the answer-only check does not
       expect([await A.sessionOccupied(conv), await A.sessionWorking(conv)]).toEqual([true, false]);

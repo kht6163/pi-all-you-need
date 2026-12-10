@@ -27,10 +27,10 @@ import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.t
 cleanEnv();
 const tmp = tmpHome("piayn-pip-");
 const STUB_SECRET = "pip-stub-secret-value-0123456789abcdef";
-const ENV = { PIAYN_PIP_GATHER_MS: "300", PIAYN_STUB_SECRET: STUB_SECRET };
+const ENV = { PIAYN_PIP_GATHER_MS: "150", PIAYN_STUB_SECRET: STUB_SECRET };
 /** (Stage 7.8b) How long "nothing more comes" is watched (holds): one and a half gather times (a report batch more would
- * come within one); 600 ms until 7.8b. */
-const QUIET = 450;
+ * come within one); 600 ms until 7.8b, 450 (a gather of 300) until 11.4b. */
+const QUIET = 225;
 const home = join(tmp, "home");
 let srv: Srv, c: Client, pip: string;
 beforeAll(async () => {
@@ -134,13 +134,6 @@ describe("the pure parts", () => {
     // Stage 4.1a (D190): a long answer's first ANSWER_CHARS, the note after the fence
     expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "y".repeat(4000) })).not.toContain("more characters");
     expect(reportText({ sessionId: "3", title: "T", status: "answered", answer: "y".repeat(ANSWER_CHARS + 5) })).toEndWith(`${"y".repeat(ANSWER_CHARS)}\n</session-output>\n[… 5 more characters: read them with session_read, session 3, answerFrom ${ANSWER_CHARS}]`);
-    let t = 0;
-    const cap = new HourlyCap(2, () => t);
-    expect([cap.take(), cap.take(), cap.take()]).toEqual([true, true, false]);
-    cap.giveBack();
-    expect([cap.take(), cap.take()]).toEqual([true, false]);
-    t = 60 * 60_000;
-    expect(cap.take()).toBe(true);
   });
 
   test("the caps and looks as PipDoc keeps them (3.4l): take / giveBack on a list, the hour's edge, limitsOf, looks pruned", () => {
@@ -755,12 +748,13 @@ describe("a second server: a restart, the caps", () => {
   // low caps (a start, three actions, one live follow); after the restart its clock is 31 minutes ahead (schedules due)
   const CAPS = { ...ENV, PIAYN_PIP_STARTS_PER_HOUR: "1", PIAYN_PIP_ACTIONS_PER_HOUR: "3", PIAYN_PIP_MAX_FOLLOWS: "1" };
   const LATER = { ...CAPS, PIAYN_CLOCK_OFFSET_MS: String(31 * 60_000), PIAYN_SCHEDULE_TICK_MS: "50" };
-  const h2 = join(tmp, "home-restart");
-  let s2: Srv, c2: Client, p2: string;
-  afterAll(async () => { await s2?.stop(); });
+  const h2 = join(tmp, "home-restart"), h3 = join(tmp, "home-caps");
+  let s2: Srv, c2: Client, p2: string, s3: Srv;
+  // (11.4b) both tests' servers start at once
+  beforeAll(async () => { [s2, s3] = await Promise.all([startServer({ home: h2, seedProject: true, env: CAPS }), startServer({ home: h3, seedProject: true, env: CAPS })]); }, 40_000);
+  afterAll(async () => { await Promise.all([s2?.stop(), s3?.stop()]); });
 
   test("a restart while a follow waits and the switch is off: the report and PiP's own schedule wait, then arrive once; PiP's schedule into a session fires marked", async () => {
-    s2 = await startServer({ home: h2, seedProject: true, env: CAPS });
     c2 = client(s2.base);
     p2 = String((await c2.post("/api/pip/open", {})).j.id);
     // (Stage 7.8b) t works until the server stops: its run is held by a gate opened only then (its rerun on the next
@@ -806,8 +800,6 @@ describe("a second server: a restart, the caps", () => {
 
   test("the caps (a failed start and a full follow do not count) and looks are kept in PipDoc: a restart keeps them; a deleted PiP's successor starts afresh", async () => {
     // its own home, no clock offset: the restart above spent actions and moved the clock past the looks
-    const h3 = join(tmp, "home-caps");
-    let s3 = await startServer({ home: h3, seedProject: true, env: CAPS });
     try {
       let c3 = client(s3.base);
       const p3 = String((await c3.post("/api/pip/open", {})).j.id);

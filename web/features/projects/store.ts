@@ -25,9 +25,8 @@ export type SpRow = {
 export type SpFocus = { id: string; act: string; n: number };
 
 export type SpState = {
-  /** GET /api/projects?counts=1's rows (null before the first); whether every count is known. */
+  /** GET /api/projects?counts=1's rows (null before the first). */
   rows: SpRow[] | null;
-  complete: boolean;
   msg: { fn: () => string; kind: string } | null;
   /** The project renamed in place, whose palette / model list is open (one at a time). */
   edit: string | null;
@@ -40,7 +39,7 @@ export type SpState = {
   query: string;
   focus: SpFocus | null;
 };
-export const sp = createStore<SpState>(() => ({ rows: null, complete: true, msg: null, edit: null, color: null, model: null, wt: null, modelBusy: false, query: "", focus: null }));
+export const sp = createStore<SpState>(() => ({ rows: null, msg: null, edit: null, color: null, model: null, wt: null, modelBusy: false, query: "", focus: null }));
 
 export const pkErr = (err: ApiError): string => requestErrorText(err.code || "", err.message, err.params);
 const shownHere = () => { const u = stores().ui.getState(); return u.page === "settings" && u.settingsTab === "projects"; };
@@ -60,10 +59,10 @@ function takeProjects(rows: SpRow[], unreadable?: boolean): void {
 export async function loadSettingsProjects(): Promise<void> {
   if (sp.getState().edit) return;
   try {
-    const r = await api("/api/projects?counts=1") as { projects?: SpRow[]; countsComplete?: boolean; unreadable?: boolean };
+    const r = await api("/api/projects?counts=1") as { projects?: SpRow[]; unreadable?: boolean };
     if (sp.getState().edit) return;
     const rows = Array.isArray(r.projects) ? r.projects : [];
-    sp.setState({ rows, complete: r.countsComplete !== false });
+    sp.setState({ rows });
     takeProjects(rows, !!r.unreadable);
     page.syncReady();
   } catch (err) {

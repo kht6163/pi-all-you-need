@@ -22,7 +22,7 @@ function deps(o: { allowed?: string[]; known?: string[]; problem?: Record<string
     levels: LEVELS,
   };
 }
-const pick = (d: LinkedModelDeps, asked: unknown, askedThinking?: unknown, parentThinking = "medium") => chooseLinkedModel(d, { asked, askedThinking, parent: PARENT, parentThinking, who: "subagent" });
+const pick = (d: LinkedModelDeps, asked: unknown, askedThinking?: unknown, parentThinking = "medium") => chooseLinkedModel(d, { asked, askedThinking, parent: PARENT, parentThinking });
 
 describe("keyOf / refOf", () => {
   test("split at the first slash (model ids may hold more); empty parts and non-strings are none", () => {

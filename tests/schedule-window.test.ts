@@ -125,14 +125,14 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     agent.harness.resume();
     try {
       const c: any = await A.createSession(agent, dir);
-      const refused = await A.sendMessage(c, "late one", "schedule:1-0", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", check: async () => "late" }).then(() => undefined, (e) => e);
+      const refused = await A.sendMessage(c, "late one", { requestId: "schedule:1-0", whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "1", check: async () => "late" } }).then(() => undefined, (e) => e);
       expect(refused).toBeInstanceOf(ScheduleLate);
       expect(await c.commit((tx: any) => tx.submissionByRequest(c.id, "schedule:1-0"), ctx)).toBeUndefined();
       expect((await users(c)).length).toBe(0);
       expect((await A.sessionRow(agent, c)).title).not.toContain("late one");
       // "ok": it goes; a retry of an admitted request id is not refused even when no longer due
-      await A.sendMessage(c, "on time", "schedule:1-1", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", check: async () => "ok" });
-      await A.sendMessage(c, "on time", "schedule:1-1", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1", check: async () => "late" });
+      await A.sendMessage(c, "on time", { requestId: "schedule:1-1", whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "1", check: async () => "ok" } });
+      await A.sendMessage(c, "on time", { requestId: "schedule:1-1", whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "1", check: async () => "late" } });
       await c.waitForIdle(ctx);
       expect((await users(c)).map((i: any) => i.text)).toEqual(["on time"]);
     } finally { await close(agent); }
@@ -149,7 +149,7 @@ describe("the schedule task keeps to its window (harness clock moved ahead)", ()
     await A.addSchedule(agent, c0, req);
     const taskId = ((await agent.harness.snapshot(ScheduleDoc, c0.id, ctx)) as any).items["1"].taskId;
     // the first run's message went in, then the server stopped before the schedule moved on
-    await A.sendMessage(c0, "own first", `schedule:${taskId}-0`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1" });
+    await A.sendMessage(c0, "own first", { requestId: `schedule:${taskId}-0`, whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "1" } });
     await c0.waitForIdle(ctx);
     await close(agent);
     offset = from - Date.now() + 90 * MIN; // back after the window's end

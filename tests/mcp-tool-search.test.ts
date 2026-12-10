@@ -150,7 +150,7 @@ async function conversation(modelId: string, steps: string[]) {
   const c: any = await A.createSession(agent, { id: P, path: dir });
   await c.commit(async (tx: any) => { Object.assign(await tx.doc(A.SessionMeta, c.id), { modelSet: true, ownModel: { provider: "cliproxyapi", modelId, thinkingLevel: "off" } }); }, ctx);
   const from = bodies.length;
-  for (const text of steps) { await A.sendMessage(c, text, personRequest(), undefined, "steer", undefined, undefined, agent.chooseNext); await c.waitForIdle(ctx); }
+  for (const text of steps) { await A.sendMessage(c, text, { requestId: personRequest(), whenBusy: "steer", choose: agent.chooseNext }); await c.waitForIdle(ctx); }
   const sent = bodies.slice(from);
   for (const b of sent) expect(b.model).toBe(modelId);
   return sent.map((b) => ({ tools: (b.tools ?? []).map((t) => t.name), messages: JSON.stringify(b.messages), last: b.messages.at(-1) }));

@@ -151,7 +151,7 @@ const state = (c: any) => summarizedState(c);
 /** (Stage 3.7m) The state as the server's hub summarizes it: with the session project's MCP tool index (mcpCardFor). */
 const hubState = async (c: any, a: Opened = agent) => summarizedState(c, { mcpCard: await A.mcpCardFor(a, c) });
 /** A person's message (its request id marked so, as POST /messages does: Stage 6.0g, D332), its answer done. */
-async function run(c: any, text: string, a: Opened = agent) { await A.sendMessage(c, text, personRequest(), undefined, "steer", undefined, undefined, a.chooseNext); await c.waitForIdle(ctx); return state(c); }
+async function run(c: any, text: string, a: Opened = agent) { await A.sendMessage(c, text, { requestId: personRequest(), whenBusy: "steer", choose: a.chooseNext }); await c.waitForIdle(ctx); return state(c); }
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text as string;
 const lastTool = (s: any) => [...s.items].reverse().find((i: any) => i.type === "tool");
 const tools = async (c: any) => stubTools(lastText(await run(c, "STUB_TOOLS"))).names;
@@ -447,7 +447,7 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
     f.rpcError = undefined;
     // the connection drops while the call runs
     const before = f.calls.length;
-    await A.sendMessage(c, `STUB_TOOL:mcp__down__sleep {"ms":60000}`, personRequest(), undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, `STUB_TOOL:mcp__down__sleep {"ms":60000}`, { requestId: personRequest(), whenBusy: "steer", choose: agent.chooseNext });
     await waitFor(() => f.calls.length > before, 5000, "the sleep call");
     await f.serverSide.close();
     await c.waitForIdle(ctx);
@@ -462,7 +462,7 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
     const P = pid();
     const f = await fx.add(server("slow", { scope: "project", projectId: P }));
     const c = await session(P);
-    await A.sendMessage(c, `STUB_TOOL:mcp__slow__sleep {"ms":60000}`, personRequest(), undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, `STUB_TOOL:mcp__slow__sleep {"ms":60000}`, { requestId: personRequest(), whenBusy: "steer", choose: agent.chooseNext });
     await waitFor(() => f.calls.some((x) => x.name === "sleep"), 5000, "the sleep call");
     // (Stage 3.7m) the running card carries item.mcp from the start (the hub's index), as the result's will
     const slow = { server: "slow", transport: "stdio", scope: "project", tool: "sleep" };
@@ -482,7 +482,7 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
     const db = "restart.sqlite";
     const a1 = await openOn(db);
     const c1: any = await session(P, a1);
-    await A.sendMessage(c1, `STUB_TOOL:mcp__crash__sleep {"ms":60000}`, personRequest(), undefined, "steer", undefined, undefined, a1.chooseNext);
+    await A.sendMessage(c1, `STUB_TOOL:mcp__crash__sleep {"ms":60000}`, { requestId: personRequest(), whenBusy: "steer", choose: a1.chooseNext });
     await waitFor(() => f.calls.some((x) => x.name === "sleep"), 5000, "the sleep call");
     const id = c1.id;
     await a1.harness.close(ctx).catch(() => {});
@@ -527,7 +527,7 @@ describe("MCP tools in the agent: changes, failures, Stop, restart", () => {
 describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
   /** A message as a feature sends it (its request id, its entry), then the turn it starts. */
   async function sendAs(c: any, text: string, requestId: string, input?: { kind: string; data: Record<string, unknown> }) {
-    await A.sendMessage(c, text, requestId, undefined, "steer", undefined, undefined, agent.chooseNext, undefined, undefined, input);
+    await A.sendMessage(c, text, { requestId, whenBusy: "steer", choose: agent.chooseNext, entry: input });
     await c.waitForIdle(ctx);
     return state(c);
   }
@@ -647,21 +647,21 @@ describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
     const P = pid();
     const f = await fx.add(server("qcap", { scope: "project", projectId: P }));
     const c: any = await session(P);
-    await A.sendMessage(c, `STUB_TOOL:mcp__qcap__sleep {"ms":60000}`, personRequest(), undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, `STUB_TOOL:mcp__qcap__sleep {"ms":60000}`, { requestId: personRequest(), whenBusy: "steer", choose: agent.chooseNext });
     await waitFor(() => f.calls.some((x) => x.name === "sleep"), 5000, "the sleep call");
     try {
-      for (let i = 0; i < A.MAX_QUEUED - 1; i++) await A.sendMessage(c, `q${i}`, personRequest(`qcap-${i}`), undefined, "followUp");
-      await expect(A.sendMessage(c, "a webhook's text", `hook-q-${++k}`, undefined, "followUp")).resolves.toBeDefined(); // the 10th
+      for (let i = 0; i < A.MAX_QUEUED - 1; i++) await A.sendMessage(c, `q${i}`, { requestId: personRequest(`qcap-${i}`), whenBusy: "followUp" });
+      await expect(A.sendMessage(c, "a webhook's text", { requestId: `hook-q-${++k}`, whenBusy: "followUp" })).resolves.toBeDefined(); // the 10th
       const set = await gate(c);
       expect(set?.source).toBe("webhook");
-      await expect(A.sendMessage(c, "a webhook's text", `hook-q-${++k}`, undefined, "followUp")).rejects.toBeInstanceOf(A.QueueFull);
+      await expect(A.sendMessage(c, "a webhook's text", { requestId: `hook-q-${++k}`, whenBusy: "followUp" })).rejects.toBeInstanceOf(A.QueueFull);
       expect(await gate(c)).toEqual(set); // the refused one set (and added) nothing
       // a person's message refused by the cap opens nothing, and its note is used up (a later send is not a person's)
       await A.notePersonMessage(String(c.id));
-      await expect(A.sendMessage(c, "a person", personRequest("q"), undefined, "followUp", undefined, undefined, agent.chooseNext)).rejects.toBeInstanceOf(A.QueueFull);
+      await expect(A.sendMessage(c, "a person", { requestId: personRequest("q"), whenBusy: "followUp", choose: agent.chooseNext })).rejects.toBeInstanceOf(A.QueueFull);
       expect(await gate(c)).toEqual(set);
       await A.withdrawQueued(c);
-      await A.sendMessage(c, "not noted", personRequest(), undefined, "followUp");
+      await A.sendMessage(c, "not noted", { requestId: personRequest(), whenBusy: "followUp" });
       expect(await gate(c)).toEqual(set);
     } finally {
       await A.withdrawQueued(c);
@@ -676,12 +676,12 @@ describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
     const u = await fx.add(server("qwu", { scope: "project", projectId: P, unattended: true }));
     const c: any = await session(P);
     // a person's turn that takes a while; a webhook's message queued behind it (a follow-up, as webhooks.ts sends it)
-    await A.sendMessage(c, `STUB_TOOL:mcp__qw__sleep {"ms":800}`, personRequest(), undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, `STUB_TOOL:mcp__qw__sleep {"ms":800}`, { requestId: personRequest(), whenBusy: "steer", choose: agent.chooseNext });
     await waitFor(() => f.calls.some((x) => x.name === "sleep"), 5000, "the sleep call");
-    await A.sendMessage(c, echo("qw", "from the webhook turn"), `hook-qw-${++k}`, undefined, "followUp", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, echo("qw", "from the webhook turn"), { requestId: `hook-qw-${++k}`, whenBusy: "followUp", choose: agent.chooseNext });
     // the person writes a follow-up while it waits: the gate stays (the webhook's turn has not started)
     await A.notePersonMessage(String(c.id));
-    await A.sendMessage(c, echo("qw", "the person's turn"), personRequest("qw-1"), undefined, "followUp", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, echo("qw", "the person's turn"), { requestId: personRequest("qw-1"), whenBusy: "followUp", choose: agent.chooseNext });
     expect((await gate(c))?.source).toBe("webhook");
     await c.waitForIdle(ctx);
     const echoes = (await state(c)).items.filter((i: any) => i.type === "tool" && i.name === "mcp__qw__echo");
@@ -693,11 +693,11 @@ describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
     expect(await gate(c)).toBeUndefined();
     expect((await call(c, "mcp__qw__echo", { text: "open" })).output).toContain("open");
     // a webhook's turn running (an unattended server's call): a person's steer opens the rest of it (§5.9, accepted)
-    await A.sendMessage(c, `STUB_TOOL:mcp__qwu__sleep {"ms":800}`, `hook-qw-${++k}`, undefined, "followUp", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, `STUB_TOOL:mcp__qwu__sleep {"ms":800}`, { requestId: `hook-qw-${++k}`, whenBusy: "followUp", choose: agent.chooseNext });
     await waitFor(() => u.calls.some((x) => x.name === "sleep"), 5000, "the unattended sleep call");
     expect((await gate(c))?.source).toBe("webhook");
     await A.notePersonMessage(String(c.id));
-    await A.sendMessage(c, "a person steers", personRequest("qw-2"), undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, "a person steers", { requestId: personRequest("qw-2"), whenBusy: "steer", choose: agent.chooseNext });
     expect(await gate(c)).toBeUndefined();
     await c.waitForIdle(ctx);
   }, 60_000);

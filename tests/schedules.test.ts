@@ -176,7 +176,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
 
   test("a busy session gets it queued as a follow-up; it goes out after the run", async () => {
     await withAgent("busy", async (agent, c) => {
-      await A.sendMessage(c, "STUB_BASH:sleep 2", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_BASH:sleep 2", { whenBusy: "steer", choose: agent.chooseNext });
       await poll("the condition", async () => (await state(c)).busy);
       await A.addSchedule(agent, c, req("in 10m later on"));
       offset = 11 * MIN;
@@ -197,7 +197,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   const sched1 = async (agent: Opened, c: any) => (await A.sessionSchedules(agent, c)).schedules?.find((x) => x.id === "1") as any;
   test("a repeat skips while its last message waits; the skip lines fold; a free queue sends again", async () => {
     await withAgent("skip", async (agent, c, changed) => {
-      await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_BASH:sleep 30", { whenBusy: "steer", choose: agent.chooseNext });
       // its answer (the bash call's card) is in before the skips, so nothing comes between their lines (under load it
       // could land between them and part the fold)
       await poll("the condition", async () => { const x = await state(c); return x.busy && x.items.some((i: any) => i.type === "tool" && i.entryId !== undefined); });
@@ -246,7 +246,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
 
   test("a skip looks at the queue itself: the turn's own request already in (a crash rerun) sends; one moved by an Interrupt still waits", async () => {
     await withAgent("skip-rerun", async (agent, c) => {
-      await A.sendMessage(c, "STUB_BASH:sleep 30", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_BASH:sleep 30", { whenBusy: "steer", choose: agent.chooseNext });
       await poll("the condition", async () => (await state(c)).busy);
       await A.addSchedule(agent, c, req("every 10m ping"));
       offset = 11 * MIN;
@@ -255,13 +255,13 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       // nothing new) and moves on, no skip
       const taskId = ((await agent.harness.snapshot(ScheduleDoc, c.id, ctx)) as any).items["1"].taskId;
       await A.withdrawQueued(c);
-      await A.sendMessage(c, "ping", `schedule:${taskId}-1`, undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, { id: "1" });
+      await A.sendMessage(c, "ping", { requestId: `schedule:${taskId}-1`, whenBusy: "followUp", choose: agent.chooseNext, scheduled: { id: "1" } });
       offset = 22 * MIN;
       const s = await poll("the condition", async () => { const x = await sched1(agent, c); return x?.runs === 2 ? x : undefined; });
       expect(s.skipped ?? 0).toBe(0);
       expect(queuedScheduled(await state(c)).length).toBe(1);
       // an Interrupt moves the queued message (it goes in again under a `~<id>` request id): it still waits, so a skip
-      const x = await A.sendMessage(c, "STUB_BASH:sleep 30", "interrupter", undefined, "followUp", undefined, undefined, agent.chooseNext);
+      const x = await A.sendMessage(c, "STUB_BASH:sleep 30", { requestId: "interrupter", whenBusy: "followUp", choose: agent.chooseNext });
       expect(await agent.moveQueued(c, Number(x.id), "interrupt")).toBe("moved");
       await poll("the condition", async () => { const st = await state(c); return st.busy && !st.items.some((i: any) => i.queued && !i.scheduled) && queuedScheduled(st).length === 1; });
       offset = 33 * MIN;
@@ -276,7 +276,7 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
     await withAgent("delete", async (agent, c) => {
       await A.addSchedule(agent, c, req("in 10m x"));
       const taskId = ((await agent.harness.snapshot(ScheduleDoc, c.id, ctx)) as any).items["1"].taskId;
-      await A.sendMessage(c, "hello", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "hello", { whenBusy: "steer", choose: agent.chooseNext });
       await c.waitForIdle(ctx);
       const fork: any = await A.forkSession(agent, c, (await state(c)).items.at(-1).entryId, { id: "", path: join(tmp, "delete") });
       expect(await A.sessionSchedules(agent, fork)).toEqual({});

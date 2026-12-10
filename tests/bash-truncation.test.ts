@@ -74,7 +74,7 @@ describe("in process: the stored tool result (exactly what the model reads)", ()
       for (const e of page.items ?? []) last = Math.max(last, Number(e.id));
       if (!(cursor = page.next)) break;
     }
-    await A.sendMessage(conv, message, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(conv, message, { whenBusy: "steer", choose: agent.chooseNext });
     await conv.waitForIdle(ctx);
     const page = await conv.entries({ minEntryId: last + 1 }, 200, undefined, ctx);
     const results = (page.items ?? []).filter((e: any) => e.kind === "pi.tool-result");

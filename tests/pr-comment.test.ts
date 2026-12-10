@@ -130,7 +130,7 @@ describe("the tool and the owner's decision in a bare agent", () => {
   const items = (c: any) => summarizedState(c);
   /** One pr_comment call (requestId: a webhook's "hook-…" makes a turn a person did not start; none: a person's, Stage 6.0g). */
   const call = async (c: any, args: unknown, requestId?: string) => {
-    await A.sendMessage(c, `STUB_TOOL:pr_comment ${JSON.stringify(args)}`, requestId ?? personRequest(), undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, `STUB_TOOL:pr_comment ${JSON.stringify(args)}`, { requestId: requestId ?? personRequest(), whenBusy: "steer", choose: agent.chooseNext });
     await c.waitForIdle(ctx);
     return (await items(c)).items.filter((i: any) => i.type === "tool").at(-1);
   };
@@ -157,7 +157,7 @@ describe("the tool and the owner's decision in a bare agent", () => {
     expect(changed).toContain(String(c.id));
     // the switch off: no tool offered; on again: offered
     turn(false);
-    const offered = async () => { await A.sendMessage(c, "STUB_TOOLS", undefined, undefined, "steer", undefined, undefined, agent.chooseNext); await c.waitForIdle(ctx); return stubTools((await items(c)).items.filter((i: any) => i.type === "assistant").at(-1).text).names; };
+    const offered = async () => { await A.sendMessage(c, "STUB_TOOLS", { whenBusy: "steer", choose: agent.chooseNext }); await c.waitForIdle(ctx); return stubTools((await items(c)).items.filter((i: any) => i.type === "assistant").at(-1).text).names; };
     expect(await offered()).not.toContain("pr_comment");
     turn(true);
     expect(await offered()).toContain("pr_comment");
@@ -287,7 +287,7 @@ describe("the tool and the owner's decision in a bare agent", () => {
     const notes = (await items(c)).items.filter((i: any) => i.type === "note" && i.code?.startsWith("prc_"));
     expect(notes.map((n: any) => [n.code, n.params])).toEqual([["prc_posted", { id: 1, number: 11 }]]);
     // the model reads the note at its next turn
-    await A.sendMessage(c, "STUB_NOTES", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c, "STUB_NOTES", { whenBusy: "steer", choose: agent.chooseNext });
     await c.waitForIdle(ctx);
     expect((await items(c)).items.filter((i: any) => i.type === "assistant").at(-1).text).toContain(`[note] The user posted your proposed comment [1] on PR #11: ${done.commentUrl}.`);
     expect(await agent.prComment!.field(String(c.id))).toEqual({ prComments: { pending: 0, rev: 3 } });

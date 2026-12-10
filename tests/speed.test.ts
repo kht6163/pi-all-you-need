@@ -147,7 +147,7 @@ describe("the stub model: a real run stores the timing", () => {
     agent.harness.resume();
     try {
       const c: any = await A.createSession(agent, dir);
-      await A.sendMessage(c, "STUB_LONG:300@400", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_LONG:300@400", { whenBusy: "steer", choose: agent.chooseNext });
       await c.waitForIdle(ctx);
       const v = await viewState(c, ctx);
       const stored = v.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1);
@@ -165,14 +165,14 @@ describe("the stub model: a real run stores the timing", () => {
       // 330 tokens at 400 a second; the same request without a speed streams far faster
       expect(process.env.PIAYN_STUB_TPS).toBe("0");
       expect(t.endedAt - t.firstTokenAt).toBeGreaterThan(500);
-      await A.sendMessage(c, "STUB_LONG:300", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_LONG:300", { whenBusy: "steer", choose: agent.chooseNext });
       await c.waitForIdle(ctx);
       const fast = await viewState(c, ctx);
       const ft = fast.value.entries.filter((e: any) => e.kind === "pi.assistant").at(-1).model[0][TIMING_FIELD];
       fast.dispose?.();
       expect(ft.endedAt - ft.firstTokenAt).toBeLessThan((t.endedAt - t.firstTokenAt) / 2);
       // while the run's tool runs, the working line has the speed of its first answer (the tool call), by the run's task
-      await A.sendMessage(c, "STUB_BASH:sleep 1", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, "STUB_BASH:sleep 1", { whenBusy: "steer", choose: agent.chooseNext });
       let live: any;
       for (const end = Date.now() + 10000; Date.now() < end && !live; await Bun.sleep(20)) {
         const w = await viewState(c, ctx);

@@ -54,8 +54,6 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
     if (!r) throw new SshError("ssh_off", "SSH is off (Settings > Extensions)");
     return r;
   };
-  /** Session counts per project (one scan); undefined when the scan hit its cap (remove then refuses). */
-  const sessionCounts = async () => { const r = await countByProject(agent); return r; };
   /**
    * A project row with defaultModelState when it has a default model: refState of it ("ok", or the send gate's code;
    * model_unavailable: the registry does not know it, so its sessions follow the global default, agent.ts projectRef).
@@ -74,9 +72,9 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       if (method === "GET") {
         await projects.freshen(); // (Stage 3.9o: a remote row whose folder came back is listed available)
         const withCounts = url.searchParams.get("counts") === "1";
-        const counts = withCounts ? await sessionCounts() : undefined;
-        const rows = await Promise.all(projects.listAll().map((x) => withModelState(rowOf(x, counts ? (counts.counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
-        return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable, ...(counts ? { countsComplete: counts.complete } : {}) }));
+        const counts = withCounts ? await countByProject(agent) : undefined;
+        const rows = await Promise.all(projects.listAll().map((x) => withModelState(rowOf(x, counts ? (counts.get(x.id) ?? { active: 0, archived: 0 }) : undefined))));
+        return json(200, maskDeep({ projects: rows, colors: PROJECT_COLORS, unreadable: projects.unreadable }));
       }
       if (method !== "POST") return json(405, { error: "method not allowed" });
       const { body: b, error } = await body(8192);
@@ -149,7 +147,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const n = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
       const ex = b.expect;
       if (ex !== undefined && (b.sessions !== "delete" || !ex || typeof ex !== "object" || !n(ex.active) || !n(ex.archived))) throw new ProjectError(400, "bad_remove_mode", 'expect must be {active, archived} (non-negative integers) with sessions "delete"');
-      const deleted = await projects.remove(id, async () => { const r = await sessionCounts(); return r.complete ? (r.counts.get(id) ?? { active: 0, archived: 0 }) : undefined; },
+      const deleted = await projects.remove(id, async () => (await countByProject(agent)).get(id) ?? { active: 0, archived: 0 },
         b.sessions === "delete" ? (pid) => purgeSessions(pid, ex === undefined ? undefined : { active: ex.active, archived: ex.archived }) : undefined);
       uploadsCache.delete(id);
       await runners.release(id); // (Stage 10.5l: its reap off the event loop; the answer after it)

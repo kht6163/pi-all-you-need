@@ -68,7 +68,7 @@ describe("goals.ts", () => {
 
 describe("the goal hook in the agent", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
-  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   const state = (c: any) => summarizedState(c);
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
   const notes = (s: any) => s.items.filter((i: any) => i.type === "note" && String(i.code).startsWith("goal_"));
@@ -289,7 +289,7 @@ describe("a restart during a check", () => {
     const c0: any = await A.createSession(agent, dir);
     const id = String(c0.id);
     await A.setGoal(c0, "check", agent);
-    await A.sendMessage(c0, "go", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c0, "go", { whenBusy: "steer", choose: agent.chooseNext });
     await begun;
     await agent.harness.close(ctx).catch(() => {});
     await agent.codemode.close().catch(() => {});
@@ -339,7 +339,7 @@ describe("the server's shutdown during a check", () => {
     const c0: any = await A.createSession(agent, dir);
     const id = String(c0.id);
     await A.setGoal(c0, "check", agent);
-    await A.sendMessage(c0, "go", undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+    await A.sendMessage(c0, "go", { whenBusy: "steer", choose: agent.chooseNext });
     await begun;
     expect((await checks(agent)).length).toBe(1);
     agent.closeGoals();

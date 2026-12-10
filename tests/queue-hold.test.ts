@@ -133,13 +133,13 @@ describe("hold in-process: origins, reports, editing", () => {
     const view = (conv: any) => summarizedState(conv);
     try {
       const conv: any = await A.createSession(agent, dir);
-      await A.sendMessage(conv, LONG, personRequest("p-0")); // (a person's: Stage 6.0g, D332)
+      await A.sendMessage(conv, LONG, { requestId: personRequest("p-0") }); // (a person's: Stage 6.0g, D332)
       for (let i = 0; i < 200 && !(await view(conv)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20);
-      const hook = await A.sendMessage(conv, "from a webhook", "hook-w9", undefined, "followUp");
-      const rep = await A.sendMessage(conv, "[subagent kid] done", "subagent-reports:3:1", undefined, "followUp", undefined, undefined, undefined, undefined, undefined, { kind: REPORT_ENTRY_KIND, data: { reports: [{ name: "kid", sessionId: "9", status: "answered" }] } });
-      const mine = await A.sendMessage(conv, "my own", personRequest("p-1"), undefined, "steer");
+      const hook = await A.sendMessage(conv, "from a webhook", { requestId: "hook-w9", whenBusy: "followUp" });
+      const rep = await A.sendMessage(conv, "[subagent kid] done", { requestId: "subagent-reports:3:1", whenBusy: "followUp", entry: { kind: REPORT_ENTRY_KIND, data: { reports: [{ name: "kid", sessionId: "9", status: "answered" }] } } });
+      const mine = await A.sendMessage(conv, "my own", { requestId: personRequest("p-1"), whenBusy: "steer" });
       // (Stage 6.0g, D332) one no route marked a person's (as one held from before 6.0g): unknown, not editable
-      const bare = await A.sendMessage(conv, "an old one", "p-2", undefined, "followUp");
+      const bare = await A.sendMessage(conv, "an old one", { requestId: "p-2", whenBusy: "followUp" });
       expect(await agent.held.hold(conv)).toBe(4);
       await A.stopSession(conv);
       await conv.waitForIdle(A.context);
@@ -163,9 +163,9 @@ describe("hold in-process: origins, reports, editing", () => {
       // PiP's own conversation is never held
       const pip: any = await A.createSession(agent, dir);
       await pip.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, pip.id)).pip = true; }, A.context);
-      await A.sendMessage(pip, LONG, "pp-0");
+      await A.sendMessage(pip, LONG, { requestId: "pp-0" });
       for (let i = 0; i < 200 && !(await view(pip)).items.some((x: any) => x.type === "assistant" && x.live); i++) await Bun.sleep(20);
-      await A.sendMessage(pip, "queued in pip", "pp-1", undefined, "followUp");
+      await A.sendMessage(pip, "queued in pip", { requestId: "pp-1", whenBusy: "followUp" });
       expect(await agent.held.hold(pip)).toBe(0);
       await A.stopSession(pip);
     } finally { await h.close(A.context).catch(() => {}); }

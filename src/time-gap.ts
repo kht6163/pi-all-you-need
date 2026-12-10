@@ -3,7 +3,7 @@
  * 34ebebb6, and the example docs/examples/time-gap.ts): when a person's message goes in at once (the session works on
  * nothing and nothing is queued) and the session was quiet for TIME_GAP_MIN_MS or more, the model gets a short note right
  * after the message, "[note] About 5 hours have passed since the previous message in this session.", as its own entry
- * (TIME_GAP_ENTRY_KIND) in the commit that admits the message (agent.ts sendWith). Stored once and never computed
+ * (TIME_GAP_ENTRY_KIND) in the commit that admits the message (src/session-send.ts sendMessage). Stored once and never computed
  * again: nothing earlier in the transcript changes, and the system prompt stays as it was, so the provider's prompt
  * cache keeps every earlier request. None for a queued message (pi-durable places it later, at a boundary no piayn code
  * joins), an Interrupt (it stops a run first), PiP's conversation, a message no person sent (a schedule, a webhook, a

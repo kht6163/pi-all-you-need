@@ -71,7 +71,7 @@ async function codemodeOn(c: any) {
 const stripCodemode = (msgs: any[]) => msgs.map(([content, s]: any) => [content, s.map(([k, v]: [string, any]) => [k, k === "codemode" && v?.startsWith?.(`<codemode>\n${ONLY_HEAD}\n\n`) ? "<codemode …>" : v])]);
 
 async function turn(agent: Opened, c: any, text = "hello") {
-  await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  await A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   await c.waitForIdle(ctx);
 }
 async function schedule(agent: Opened, c: any) {
@@ -197,7 +197,7 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
 describe("pip_relay: the section in a session PiP has sent a message", () => {
   const PIP_ENTRY = { kind: "piayn.user", data: { userText: 1, attachments: [], via: "pip" } };
   const send = async (c: any, text: string, o: { input?: any; scheduled?: { id: string } } = {}) => {
-    await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, plain.chooseNext, undefined, o.scheduled, o.input);
+    await A.sendMessage(c, text, { whenBusy: "steer", choose: plain.chooseNext, scheduled: o.scheduled, entry: o.input });
     await c.waitForIdle(ctx);
   };
   const base: any = () => ["preamble", PLAIN_PREAMBLE], here = () => ["cwd", cwd(plainWs)];

@@ -426,7 +426,7 @@ describe("in an agent (src/agent.ts)", () => {
     try {
       const c: any = await A.createSession(agent, dir);
       // a provider limit until 200 ms from now (a 429: retried after the backoff), then "stub reply: limit cleared"
-      await A.sendMessage(c, `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 200 })}`, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+      await A.sendMessage(c, `STUB_LIMIT:${JSON.stringify({ until: Date.now() + 200 })}`, { whenBusy: "steer", choose: agent.chooseNext });
       const answer = async () => {
         const m = [...(await c.context(ctx)).messages].reverse().find((x: any) => x.role === "assistant");
         return (m?.content ?? []).filter((p: any) => p.type === "text").map((p: any) => p.text).join("");

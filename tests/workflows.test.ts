@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { activeNodes, nodeFooter, nodeLine, scheduleRuns, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
+import { nodeCounts, nodeFooter, nodeLine, scheduleRuns, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -70,7 +70,7 @@ describe("the pure parts", () => {
     for (const n of Object.values(wide.wf1!.nodes)) n.state = "running";
     expect(scheduleRuns(wide, { ...defs, ...many }, { planOn: false, now: 5, overlap: writesOverlap })).toEqual(Array.from({ length: 12 }, (_, i) => ({ run: "wf2", node: `n${i}` })));
     expect(Object.values(wide.wf2!.nodes).every((n) => n.state === "running" && n.waitsFor === undefined)).toBe(true); // (an old document's "slot" wait too)
-    expect(activeNodes({ runs: wide })).toBe(16);
+    expect(nodeCounts(wide.wf1!).running + nodeCounts(wide.wf2!).running).toBe(16);
     // plan mode: writing nodes wait, read-only ones start
     runs = fresh();
     expect(scheduleRuns(runs, defs, { planOn: true, now: 5, overlap: writesOverlap })).toEqual([{ run: "wf1", node: "d" }]);
@@ -91,7 +91,7 @@ describe("the pure parts", () => {
     runs = fresh();
     runs.wf1!.nodes.a!.state = "held"; runs.wf1!.nodes.c!.state = "completed"; runs.wf1!.nodes.d!.state = "completed";
     scheduleRuns(runs, defs, { planOn: false, now: 9, overlap: writesOverlap });
-    expect([runs.wf1!.status, runs.wf1!.pauseWhy, activeNodes({ runs })]).toEqual(["paused", "held", 1]);
+    expect([runs.wf1!.status, runs.wf1!.pauseWhy, nodeCounts(runs.wf1!).held]).toEqual(["paused", "held", 1]);
     // a node whose writes wait behind the held one waits for it too: paused (AU1 #1)
     runs = fresh();
     runs.wf1!.nodes.a!.state = "held"; runs.wf1!.nodes.d!.state = "completed";

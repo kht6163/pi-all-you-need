@@ -86,14 +86,15 @@ const plainMsgs = (st: any) => teamMsgs(st).filter((x: any) => !x.note);
 const notes = (st: any) => teamMsgs(st).filter((x: any) => x.note).map((x: any) => [x.from, x.note]);
 /** Waits until the lead got `n` end-of-run reports from `name` and is idle (Stage 5.0h: each run that took a lead's message). */
 const answered = (lead: string, name: string, n = 1) => until(lead, (s) => !s.busy && notes(s).filter(([f]: any) => f === name).length >= n && s);
-/** Waits until the lead is idle and got no new end-of-run report for half a second (Stage 7.8c: was a second; reports gather for 50 ms). */
+/** Waits until the lead is idle and got no new end-of-run report for 200 ms, four gather times (reports gather for 50 ms;
+ * a second until Stage 7.8c, half a second until 11.4b). */
 async function quiet(lead: string) {
   let n = -1, since = Date.now();
   return poll("the lead going quiet", async () => {
     const st = await state(lead);
     const k = notes(st).length;
     if (k !== n || st.busy) { n = k; since = Date.now(); return undefined; }
-    return Date.now() - since >= 500 && st;
+    return Date.now() - since >= 200 && st;
   }, { ms: 30_000, every: 50 });
 }
 /** The lead starts `name` with `message`; the member's id once the tool is done and (Stage 5.0h) its first answer came back. */
@@ -251,7 +252,7 @@ describe("over HTTP (stub server)", () => {
     // then the fixed time is for "once" only)
     const readIt = (s: any) => (s.items ?? []).some((x: any) => x.type === "assistant" && String(x.text).startsWith(`stub reply: Team member "reviewer" (session ${member}) finished its run.`));
     await until(lead, (s) => !s.busy && readIt(s));
-    await Bun.sleep(300);
+    await Bun.sleep(150);
     const back = teamMsgs(await state(lead));
     // (the answer fenced as data: the fence tags it quotes are made harmless, src/fence.ts unfence)
     expect(back).toEqual([expect.objectContaining({ from: "reviewer", fromId: member, to: "lead", note: "answer", text: answer.replace("<team-message>", "‹team-message>").replace("</team-message>", "‹/team-message>") })]);
@@ -281,7 +282,7 @@ describe("over HTTP (stub server)", () => {
     await until(b, (s) => !s.busy && teamMsgs(s).at(-1)?.text === "hi beta" && teamMsgs(s).at(-1)?.from === "alpha");
     // one call, one message: the lead got exactly one; beta's answer to alpha's message went nowhere (only the lead's
     // messages come back by themselves, Stage 5.0h: three answers, to the two starts and to "please review")
-    await Bun.sleep(300);
+    await Bun.sleep(150);
     expect([plainMsgs(await state(lead)).length, notes(await state(lead))]).toEqual([1, [["alpha", "answer"], ["beta", "answer"], ["alpha", "answer"]]]);
     // list: from a member, the lead first and itself marked; from the lead, its members and the count
     t = await call(a, { action: "list" });
@@ -374,7 +375,7 @@ describe("over HTTP (stub server)", () => {
     expect((await pipCall("session_send", { session: m, message: "check the team" })).status).toBe("done");
     // the member took it (marked via PiP) and answered; PiP is an agent, not the person: the count stays
     await until(m, (s) => !s.busy && s.items.findLast((x: any) => x.type === "user")?.via === "pip" && s.items.at(-1)?.type === "assistant");
-    await Bun.sleep(300);
+    await Bun.sleep(150);
     expect([(await state(lead)).team.relay.sent, notes(await state(lead)).length]).toEqual([2, 1]); // (PiP's message gets no answer back)
     expect((await state(m)).team.relay.sent).toBe(2);
     // a person's message in the same session does reset it
@@ -403,7 +404,7 @@ describe("over HTTP (stub server)", () => {
     // their answers: 8 more count (the team pauses at 20), the other 4 wait (Stage 5.0h): once the twelve are idle and the
     // team is paused, no answer can be counted any more (only a person's word or Continue sets the count back)
     await until(lead, (s) => !s.busy && s.team?.relay?.paused && s.team.members.every((m: any) => m.status === "idle") && notes(s).length >= 8, 30_000);
-    await Bun.sleep(300); // (and none comes a while later)
+    await Bun.sleep(150); // (and none comes a while later)
     const q = await state(lead);
     expect([q.team.relay, notes(q).length]).toEqual([{ sent: 20, max: 20, paused: true }, 8]);
     const first = sidOf(all[0]);
@@ -735,7 +736,7 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     expect((await c.post(`/api/sessions/${gone}/delete`, {})).status).toBe(200);
     work.open();
     await until(orphan, (st) => !st.busy && plainMsgs(st).some((x: any) => x.text === "after your command") && st.items.at(-1)?.type === "assistant");
-    await Bun.sleep(500);
+    await Bun.sleep(200);
     expect(srv.log()).not.toContain("team member orphan's answer");
   }, 60_000);
 
@@ -808,7 +809,7 @@ describe("(Stage 5.0h, D266) the end of a member's run comes back to the lead by
     work.open();
     // slowpoke's command ends; its run takes the two messages (one at a pause each) and answers them: the answers wait
     await until(m, (st) => !st.busy && plainMsgs(st).filter((x: any) => String(x.text).startsWith("for slowpoke")).length === 2, 30_000);
-    await Bun.sleep(800);
+    await Bun.sleep(300);
     expect(notes(await state(lead)).filter(([f]: any) => f === "slowpoke").length).toBe(1); // (its start's only)
     // Continue: they come, each counted
     expect((await c.post(`/api/sessions/${lead}/team`, { action: "resume" })).j).toEqual({ ok: true, changed: true });

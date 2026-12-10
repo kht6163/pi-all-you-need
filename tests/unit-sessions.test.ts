@@ -91,8 +91,8 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       // (c) modes: default steer, explicit followUp
       const a = await busySession();
       const s1 = await sendMessage(a, "steer-1");
-      const f1 = await sendMessage(a, "follow-1", undefined, undefined, "followUp");
-      const f2 = await sendMessage(a, "follow-2", undefined, undefined, "followUp");
+      const f1 = await sendMessage(a, "follow-1", { whenBusy: "followUp" });
+      const f2 = await sendMessage(a, "follow-2", { whenBusy: "followUp" });
       expect((await inbox(a)).map((i) => [String(i.id), i.mode, i.content])).toEqual([[s1.id, "steer", "steer-1"], [f1.id, "followUp", "follow-1"], [f2.id, "followUp", "follow-2"]]);
       // (d) withdraw one: 1, then 0; settled unanswered/aborted; another session's id is not found (0)
       const b = await busySession();
@@ -111,9 +111,9 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       // (f) cap: 10 queued inputs (the write does not count), the 11th is refused without touching the meta; a retry of
       // an admitted requestId is not refused and returns the same submission
       const ids: string[] = [];
-      for (let i = 0; i < MAX_QUEUED; i++) ids.push((await sendMessage(b, `q${i}`, `req-${i}`, undefined, i % 2 ? "steer" : "followUp")).id);
-      await expect(sendMessage(b, "eleventh", "req-11", undefined, "followUp")).rejects.toBeInstanceOf(QueueFull);
-      expect(await sendMessage(b, "q3", "req-3", undefined, "steer")).toEqual({ id: ids[3] });
+      for (let i = 0; i < MAX_QUEUED; i++) ids.push((await sendMessage(b, `q${i}`, { requestId: `req-${i}`, whenBusy: i % 2 ? "steer" : "followUp" })).id);
+      await expect(sendMessage(b, "eleventh", { requestId: "req-11", whenBusy: "followUp" })).rejects.toBeInstanceOf(QueueFull);
+      expect(await sendMessage(b, "q3", { requestId: "req-3", whenBusy: "steer" })).toEqual({ id: ids[3] });
       expect((await inbox(b)).length).toBe(MAX_QUEUED);
       expect(await withdrawQueued(b)).toBe(MAX_QUEUED);
       // (f2, Stage 4.7m) the admission is in the meta's commit (Conversation.admit(tx, draft); pi-durable 1.5.2's
@@ -123,12 +123,12 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       const meta0: any = await h.snapshot(SessionMeta, t.id, context);
       const adm = t.admit.bind(t);
       (t as any).admit = async (x: any, d: any) => { await adm(x, d); throw new Error("failed after the admission"); };
-      await expect(sendMessage(t, "never titled", "req-atomic")).rejects.toThrow("failed after the admission");
+      await expect(sendMessage(t, "never titled", { requestId: "req-atomic" })).rejects.toThrow("failed after the admission");
       const meta1: any = await h.snapshot(SessionMeta, t.id, context);
       expect([meta1.title ?? "", meta1.updatedAt]).toEqual([meta0.title ?? "", meta0.updatedAt]);
       expect(await t.commit(async (tx: any) => tx.submissionByRequest(t.id, "req-atomic"), context)).toBeUndefined();
       (t as any).admit = adm;
-      await sendMessage(t, "titled now", "req-atomic");
+      await sendMessage(t, "titled now", { requestId: "req-atomic" });
       expect((await h.snapshot(SessionMeta, t.id, context)).title).toBe("titled now");
       await t.abort(context);
       await b.abort(context);
@@ -136,9 +136,9 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
       // (g) withdrawn follow-ups never run; the others do, one per turn in order
       const g = await createSession(agent, dir), gg = gate(dir, "g");
       await sendMessage(g, gg.hold);
-      await sendMessage(g, "follow-a", undefined, undefined, "followUp");
-      const gb = await sendMessage(g, "follow-b", undefined, undefined, "followUp");
-      await sendMessage(g, "follow-c", undefined, undefined, "followUp");
+      await sendMessage(g, "follow-a", { whenBusy: "followUp" });
+      const gb = await sendMessage(g, "follow-b", { whenBusy: "followUp" });
+      await sendMessage(g, "follow-c", { whenBusy: "followUp" });
       expect(await withdrawQueued(g, Number(gb.id))).toBe(1);
       gg.open();
       await g.waitForIdle(context);

@@ -92,7 +92,6 @@ describe("the old default project's sessions become a normal project (legacy.ts)
       }
       expect([deleted.length, deleted.every((x) => x === 200)]).toEqual([800, true]);
       const r = (await c.get("/api/projects?counts=1")).j;
-      expect(r.countsComplete).toBe(true);
       const counts = Object.fromEntries(r.projects.map((x: any) => [x.id, x.sessions]));
       expect(counts).toEqual({ [rr]: { active: 201, archived: 0 }, [p]: { active: 0, archived: 0 }, [q]: { active: 1, archived: 0 } });
       // the global list is full (200) and does not reach the old session; the per-project list does

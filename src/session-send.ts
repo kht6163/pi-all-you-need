@@ -204,14 +204,6 @@ export type ChooseNext = (cur: any, modelSet: boolean, own?: OwnModel, meta?: an
  * InterruptNotSent (409 interrupt_not_sent) when the task sent nothing. A code mode change waiting for this send
  * applies from this message (Stage 5.1a: the task configures it after the stop, as for a send to an idle session).
  */
-export function sendMessage(conv: any, text: string, o: SendOptions): ReturnType<typeof sendWith>;
-/** The positional form (before Stage 5.5d; callers move to the options one by one). */
-export function sendMessage(conv: any, text: string, requestId?: string, thinkingLevel?: ThinkingLevel, whenBusy?: WhenBusy, attachments?: MessageAttachments, model?: ModelRef, choose?: ChooseNext, command?: Expanded, scheduled?: SendOptions["scheduled"], input?: SendOptions["entry"], how?: { interrupt?: Interrupter; context?: string }): ReturnType<typeof sendWith>;
-export function sendMessage(conv: any, text: string, ...a: any[]): ReturnType<typeof sendWith> {
-  if (a[0] !== null && typeof a[0] === "object") return sendWith(conv, text, a[0]);
-  const [requestId, thinkingLevel, whenBusy, attachments, model, choose, command, scheduled, entry, how] = a;
-  return sendWith(conv, text, { requestId, thinkingLevel, whenBusy, attachments, model, choose, command, scheduled, entry, interrupt: how?.interrupt, context: how?.context });
-}
 /**
  * sendMessage's options (Stage 5.5d, review S6: in place of eleven positional arguments, most of them undefined at
  * most calls). `entry` is the input's entry (the doc above calls it `input`); `interrupt` and `context` are `how`'s.
@@ -233,7 +225,7 @@ export type SendOptions = {
    */
   notify?: { taskId: number; key: string };
 };
-async function sendWith(conv: any, text: string, o: SendOptions) {
+export async function sendMessage(conv: any, text: string, o: SendOptions = {}) {
   let requestId = o.requestId;
   const { thinkingLevel, whenBusy = "steer", attachments, model, choose, command, scheduled, entry: input } = o;
   const how = { interrupt: o.interrupt, context: o.context };

@@ -297,12 +297,9 @@ export function reportText(r: { sessionId: string; title: string; status: PipRep
 }
 
 const HOUR_MS = 60 * 60_000;
-/** An hourly cap: take() is false once `max` were taken in the last hour; giveBack() returns the last one taken (what it
- * was taken for did not happen). The statics work on a list of take times (PiP keeps it in PipDoc.limits); an instance
- * keeps its list in memory. */
+/** An hourly cap on a list of take times (PiP keeps it in PipDoc.limits): take is refused once `max` were taken in the
+ * last hour; giveBack returns the last one taken (what it was taken for did not happen). */
 export class HourlyCap {
-  private at: number[] = [];
-  constructor(readonly max: number, private now: () => number = Date.now) {}
   /** The times still in the hour (at most `max`, the newest) and, when one more fits, `now` after them. */
   static take(at: readonly number[], max: number, now: number): { ok: boolean; at: number[] } {
     const kept = at.filter((x) => Number.isFinite(x) && now - x < HOUR_MS).slice(-Math.max(1, max));
@@ -311,12 +308,6 @@ export class HourlyCap {
   }
   /** The list without its newest take. */
   static giveBack(at: readonly number[]): number[] { return at.slice(0, -1); }
-  take(): boolean {
-    const r = HourlyCap.take(this.at, this.max, this.now());
-    this.at = r.at;
-    return r.ok;
-  }
-  giveBack(): void { this.at = HourlyCap.giveBack(this.at); }
 }
 
 /** A PipDoc's limits as stored (missing or malformed parts are empty). */

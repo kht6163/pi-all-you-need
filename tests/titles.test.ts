@@ -67,7 +67,7 @@ describe("titles.ts", () => {
 
 describe("the title request in the agent", () => {
   type Opened = Awaited<ReturnType<typeof A.openAgent>>;
-  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); await agent.settleTitles(); }
   const meta = async (agent: Opened, c: any): Promise<any> => agent.harness.snapshot(A.SessionMeta, c.id, ctx);
 

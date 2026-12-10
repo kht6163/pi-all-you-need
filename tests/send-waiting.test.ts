@@ -72,7 +72,7 @@ describe("sendMessage's options form (Stage 5.5d)", () => {
     const entry = { kind: "piayn.sample-entry", data: { from: "sample" } };
     const a: any = await A.createSession(agent, join(tmp, "ws")), b: any = await A.createSession(agent, join(tmp, "ws"));
     const sa = await A.sendMessage(a, "hello there", { requestId: "sample:1", whenBusy: "followUp", choose: agent.chooseNext, entry });
-    const sb = await A.sendMessage(b, "hello there", "sample:1", undefined, "followUp", undefined, undefined, agent.chooseNext, undefined, undefined, entry);
+    const sb = await A.sendMessage(b, "hello there", { requestId: "sample:1", whenBusy: "followUp", choose: agent.chooseNext, entry });
     await a.waitForIdle(ctx);
     await b.waitForIdle(ctx);
     expect(typeof sa.id).toBe(typeof sb.id);

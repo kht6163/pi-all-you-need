@@ -572,8 +572,8 @@ describe("GET /api/sessions/<id>/events?have=", () => {
     pid = (await c.post("/api/projects", { path: P })).j.id;
     a = String((await c.post("/api/sessions", { projectId: pid })).j.id);
     // a longer session: messages of some size (STUB_BIG: a short answer, at once), tool runs with an output over the
-    // card's cut
-    for (let i = 0; i < 24; i++) await send(a, `STUB_BIG:message ${i}: ${"some words of a longer message to make the session long. ".repeat(30)}`);
+    // card's cut (11.4b: 12 messages twice as long, the same bytes, in half the turns)
+    for (let i = 0; i < 12; i++) await send(a, `STUB_BIG:message ${i}: ${"some words of a longer message to make the session long. ".repeat(60)}`);
     for (let i = 0; i < 2; i++) await send(a, `STUB_BASH:seq -w 1 400 | sed "s/^/a line of output number ${i} /"`);
   }, 120_000);
   afterAll(async () => { await s?.stop(); });

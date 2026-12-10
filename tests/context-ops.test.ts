@@ -24,7 +24,7 @@ async function open(name: string): Promise<{ agent: Opened; close: () => Promise
   agent.harness.resume();
   return { agent, close: async () => { await agent.harness.close(ctx).catch(() => {}); await agent.codemode.close().catch(() => {}); } };
 }
-const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+const send = (agent: Opened, c: any, text: string) => A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
 const state = (c: any) => summarizedState(c);
 async function run(agent: Opened, c: any, text: string) { await send(agent, c, text); await c.waitForIdle(ctx); return state(c); }
 const lastText = (s: any) => [...s.items].reverse().find((i: any) => i.type === "assistant")?.text;

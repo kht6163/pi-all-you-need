@@ -35,7 +35,7 @@ afterAll(async () => { await agent?.harness.close(ctx).catch(() => {}); await ag
 
 /** The stub's answer to `text`, sent as the next message. */
 async function answer(text: string): Promise<string> {
-  await A.sendMessage(c, text, undefined, undefined, "steer", undefined, undefined, agent.chooseNext);
+  await A.sendMessage(c, text, { whenBusy: "steer", choose: agent.chooseNext });
   await c.waitForIdle(ctx);
   const v = await viewState(c, ctx);
   const s = A.summarize(v.value);
