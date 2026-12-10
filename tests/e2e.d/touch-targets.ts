@@ -20,7 +20,7 @@
 // (37.5 s). The step now holds that refresh until the card shows (a fixed order), lets it go and leaves the session only
 // once no list request is on its way (DevTools Network) and the page took the newest answer.
 import { expect } from "bun:test";
-import { E2E_SLOW, freshSession, listRequests, listsLanded, postFromPage, setValue, submit, viewport, type E2EStep, type ListRequests } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, setValue, submit, viewport, type E2EStep, type ListRequests } from "../helpers/e2e.ts";
 import { holdRequests, type Hold, type Page } from "../helpers/browser.ts";
 
 /** Every shown target inside `root` (and the screen) smaller than `min` either way: "<label> <w>x<h>". */
@@ -160,7 +160,7 @@ export default [
     name: "touch targets (Stage 3.7w): Settings' close button and the tabs' segments 44 px on a touch screen, unchanged without touch",
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const openTab = async (tab: string) => {
         await page.eval(`location.hash = "#settings/${tab}"`);
         await page.until(`!document.getElementById("settings").hidden && !document.getElementById("st-${tab}").hidden && document.querySelectorAll("#st-${tab} .st-seg .seg-btn").length > 0`, `Settings > ${tab} with its segments`);

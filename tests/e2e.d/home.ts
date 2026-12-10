@@ -14,7 +14,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate } from "../helpers/gate.ts";
-import { E2E_SLOW, freshSession, listRequests, listsLanded, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 import { holdRequests, type Hold } from "../helpers/browser.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "Home: how far should it go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
@@ -63,7 +63,7 @@ export default [
       const net = await listRequests(page);
       let sid = "";
       try {
-        sid = await freshSession(ctx);
+        sid = await laterSession(ctx);
         await listsLanded(page, net);
       } finally { await net.stop(); }
       try {
@@ -102,7 +102,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       let hold: Hold | null = null;
       const home = `document.documentElement.dataset.view === "empty" && __piayn.current == null && !!document.getElementById("home")`;
       const landed = async () => {
@@ -135,7 +135,7 @@ export default [
       const { page } = ctx;
       const tmp = mkdtempSync(join(tmpdir(), "piayn-e2e-hsteps-"));
       const g = gate(tmp, "home-steps");
-      const sid = await freshSession(ctx);
+      const sid = await freshSession(ctx); // (a load: the row's steps come at once; in the same document 4-5 s later, Stage 11.4l)
       try {
         const calls = [["bash", { command: "printf ' 12 pass\\n 2 fail\\n'; exit 1" }], ["bash", { command: g.cmd }]];
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);

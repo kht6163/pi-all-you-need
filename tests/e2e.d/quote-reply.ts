@@ -8,7 +8,7 @@
 // order and its card shows two; while it is on its way (the POST held) the x and "Remove all" are disabled.
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, leave, postFromPage, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, leave, postFromPage, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const OFFER = `document.querySelector(".qr-offer")`;
 const STRIP = `document.querySelector(".qr-strips")`; // (Stage 5.0t: the strips' box, hidden with none)
@@ -82,7 +82,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await submit(page, "phone");
       await page.until(answered("stub reply: phone"), "answered");
       try {
@@ -115,7 +115,7 @@ export default [
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await submit(page, "alpha");
       await page.until(answered("stub reply: alpha"), "answered");
       await submit(page, "beta");

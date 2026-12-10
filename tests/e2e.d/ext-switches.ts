@@ -25,7 +25,7 @@
 import { expect } from "bun:test";
 import { holdRequests, type Page } from "../helpers/browser.ts";
 import { agyEnv } from "../helpers/agy.ts";
-import { freshSession, layers, postFromPage, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, setValue, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** (Stage 9.5l) The fragment server's agy is the fake (as tests/e2e.d/background.ts's). */
 export const serverEnv = agyEnv();
@@ -87,7 +87,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       const server = async () => new Map(((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as { extensions: { id: string; on: boolean }[] }).extensions.map((e) => [e.id, e.on]));
       const group = `document.querySelector('#se-list [data-ext-group="github"]')`;
       const block = (id: string) => `${group}.querySelector('.se-sub[data-ext="${id}"]')`;
@@ -129,7 +129,7 @@ export default [
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const view = () => page.eval<any>(`fetch("/api/antigravity").then((r) => r.json())`);
       const sheet = `document.getElementById("agy-set")`;
       const btn = (cls: string) => `document.querySelector("#agy-set .${cls}")`;

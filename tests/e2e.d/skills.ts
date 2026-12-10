@@ -14,7 +14,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { removedAtEnd } from "../helpers/env.ts";
-import { freshSession, headMenu, postFromPage, setValue, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, laterSession, postFromPage, setValue, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { commitSkillRepo, gitHttpRemote, HTTP_BACKEND } from "../helpers/git-remote.ts";
 
 const NAME = "e2e-skill";
@@ -131,7 +131,7 @@ export default [
     timeout: 60000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "skills-install", on: true })).toBe(200);
         await page.eval(`localStorage.setItem("piayn.skills.scope", ""); location.hash = "#settings/skills"`);

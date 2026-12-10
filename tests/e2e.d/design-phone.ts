@@ -6,7 +6,7 @@
 import { expect } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;
@@ -74,7 +74,7 @@ export default [
     name: "design-phone (Stage 4.0d): the sheet's Versions tab, and compare one over the other (Q8)",
     timeout: 40000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const file = join(await projectOf(ctx, sid), "phone-vers.html");
       writeFileSync(file, `<!doctype html><h1 data-pid="t">One</h1>`);

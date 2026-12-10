@@ -5,7 +5,7 @@
 // the agent (web/core/composer.ts keydown / escKey: isComposing or keyCode 229) - and once it is committed Ctrl+Enter
 // sends exactly the committed words.
 import { expect } from "bun:test";
-import { freshSession, MOD, postFromPage, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, MOD, postFromPage, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 // (Stage 10.6n) the send chord's modifier is the platform's, MOD (⌘ on a Mac, Ctrl elsewhere: "Ctrl" below)
 const CTRL = MOD;
@@ -58,7 +58,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       try {
         await submit(page, "STUB_LONG:6000@400");
         await page.until(`__piayn.busy && !__piayn.sending`, "working");

@@ -15,7 +15,7 @@
 import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 export const serverEnv = {};
 
@@ -134,7 +134,7 @@ export default [
     name: "design (Stage 4.0b): an Archify card's Open in Design imports its diagram (sandbox allow-scripts allow-downloads) with its details; off: the button goes",
     timeout: 90000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
@@ -160,7 +160,7 @@ export default [
     name: "design (Stage 4.0c): comment mode picks an element through the bridge, a pinned comment, Send to Pi fills the composer, the sent mark, kept over a reload",
     timeout: 60000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const file = join(await projectOf(ctx, sid), "pins.html");
       writeFileSync(file, `<!doctype html><title>pins</title><style>body{margin:0;font:16px sans-serif}h1{margin:0;padding:20px;height:60px}</style><body><h1 data-pid="hero-title">Pick me</h1><p>no id here</p><script>document.querySelector("h1").addEventListener("click", () => { document.title = "page handler ran"; parent.postMessage({ dsnPageClick: 1 }, "*"); });</script></body>`);
@@ -228,7 +228,7 @@ export default [
     name: "design (Stage 4.0d): the version row, compare side by side with the changed texts, Back leaves the compare, Restore makes v3",
     timeout: 40000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const file = join(await projectOf(ctx, sid), "vers.html");
       const pageOf = (h: string) => `<!doctype html><title>vers</title><body><h1 data-pid="hero-title">${h}</h1></body>`;
@@ -273,7 +273,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const a = await freshSession(ctx), b = await freshSession(ctx);
+      const a = await laterSession(ctx), b = await laterSession(ctx);
       const go = async (id: string) => { await page.eval(`__piayn.openSession(${JSON.stringify(id)})`); await page.until(`__piayn.current === ${JSON.stringify(id)}`, `session ${id}`); };
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);

@@ -10,7 +10,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { E2E_SLOW, freshSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const PAGE = `<!doctype html><html><head><title>Plans</title><style>body{margin:0;color:#111;background:#fff}</style></head><body><h1 data-pid="hero-title">Plans</h1></body></html>`;
 const BAD = `<!doctype html><html><head><title>Bad</title><style>body{margin:0;color:#111;background:#fff}.wide{width:900px;height:20px}</style></head><body><h1 data-pid="t">Bad</h1><div class="wide" data-pid="wide">wide</div><img src="https://example.com/x.png" alt=""><script>throw new Error("boom")</script></body></html>`;
@@ -89,7 +89,7 @@ export default [
     timeout: 90000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx, ctx.srv);
+      const sid = await laterSession(ctx, ctx.srv);
       await streamOpen(ctx, sid);
       const dir = join(await projectOf(ctx, sid), ".pi", "design"), tokens = join(dir, "tokens.json");
       const kept = existsSync(tokens) ? readFileSync(tokens, "utf8") : undefined;
@@ -120,7 +120,7 @@ export default [
     timeout: 90000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx, ctx.srv);
+      const sid = await laterSession(ctx, ctx.srv);
       await streamOpen(ctx, sid);
       expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
       // the tab's main thread busy for 1.5 s right after it puts the frame in (once)
@@ -143,7 +143,7 @@ export default [
     timeout: 90000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx, ctx.srv);
+      const sid = await laterSession(ctx, ctx.srv);
       await streamOpen(ctx, sid);
       expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
       const LOOK = `<!doctype html><html><head><title>L</title><script>const w = "piayn" + "Check"; console.error("probe scripts: " + [...document.scripts].filter((s) => s.textContent.includes(w)).length + ", in the markup: " + document.documentElement.outerHTML.includes(w))</script></head><body><h1 data-pid="t">L</h1></body></html>`;

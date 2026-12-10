@@ -10,7 +10,7 @@
 // welcome). That PiP keeps the few messages the step sent it; the panel is closed at the end.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, setValue, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, setValue, type E2EStep } from "../helpers/e2e.ts";
 
 /**
  * Wraps the page's fetch for POST …/messages: each body's requestId goes to __e2eIds; with __e2eHold the request waits
@@ -70,7 +70,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await page.eval(WRAP);
       try {
         await page.eval(`window.__e2eLose = true`);
@@ -115,7 +115,7 @@ export default [
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx, ctx.srv); // (the main server's PiP: the fragment server's starts empty for pip.ts' welcome)
+      await laterSession(ctx, ctx.srv); // (the main server's PiP: the fragment server's starts empty for pip.ts' welcome)
       await page.until(`document.getElementById("pip-btn") && !document.getElementById("pip-btn").hidden`, "the PiP button");
       await page.eval(`document.getElementById("pip-btn").click()`);
       await page.until(`!document.getElementById("pip").hidden && __piayn.pipNow.id`, "the PiP panel on PiP's session");

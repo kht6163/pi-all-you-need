@@ -11,7 +11,7 @@
 // marked read first and none may work (the counts are the whole list's); the step stops the subagent, takes the hand
 // mark off and puts the view back to Recent in any case.
 import { expect } from "bun:test";
-import { freshSession, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, postFromPage, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "How far should the cleanup go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
 // (Stage 10.0a, D468, Q9) the zones are Recent's: a zone's head (.prio-group), then a day's (.group) starts the quiet rows
@@ -74,7 +74,7 @@ export default [
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
-      const parent = await freshSession(ctx);
+      const parent = await laterSession(ctx);
       const ROW = `document.querySelector('#sessions .s-row[data-id="${parent}"]')`;
       const MARK = `(${ROW} && ${ROW}.dataset.state === "linked" && ${ROW}.querySelector(".s-state.linked"))`;
       // the tab as activityCounts should make it: "(N) " / "● " before the open session's title, the favicon's dot

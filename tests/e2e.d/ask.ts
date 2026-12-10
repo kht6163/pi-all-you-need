@@ -4,7 +4,7 @@
 // question and the call's card lists the answers. A second card at 390 px fits the screen and is declined. A third one
 // is left by writing in the chat instead.
 import { expect } from "bun:test";
-import { freshSession, leave, setValueAt, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, leave, setValueAt, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const QUESTIONS = [
   { header: "Database", question: "Which database should the service use for its records?", options: [{ label: "Postgres", description: "One server" }, { label: "SQLite", description: "A file" }] },
@@ -88,7 +88,7 @@ export default [
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const KEPT = `JSON.parse(localStorage.getItem("piayn.ask.${sid}") || "null")`;
       await submit(page, ASK);
       await page.until(`${CARD} && ${CARD}.querySelectorAll(".ask-q").length === 2`, "the card shows", 15_000);

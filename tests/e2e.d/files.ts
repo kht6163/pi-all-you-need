@@ -13,7 +13,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, leave, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, leave, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const row = (p: string) => `[...document.querySelectorAll("#ft-tree .ft-row")].find((b) => b.dataset.path === ${JSON.stringify(p)})`;
 /** Alt+E with the focus nowhere (the composer would keep the key). */
@@ -73,7 +73,7 @@ export default [
   {
     name: "files (Stage 5.0p): the viewer's Download in its head (also at 390 px), asked first (?check=1), the bytes as they are; a folder has none",
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx, base = ctx.fragSrv.base;
       const s = ((await (await fetch(`${base}/api/sessions?all=1`)).json()) as { sessions: { id: string; projectId: string }[] }).sessions.find((x) => String(x.id) === sid);
       const proj = ((await (await fetch(`${base}/api/projects`)).json()) as { projects: { id: string; path: string }[] }).projects.find((x) => x.id === s?.projectId);
@@ -121,7 +121,7 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const a = await freshSession(ctx), b = await freshSession(ctx);
+      const a = await laterSession(ctx), b = await laterSession(ctx);
       const open = `document.body.classList.contains("files-open")`;
       const go = async (id: string) => { await page.eval(`__piayn.openSession(${JSON.stringify(id)})`); await page.until(`__piayn.current === ${JSON.stringify(id)}`, `session ${id}`); };
       try {

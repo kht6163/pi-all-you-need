@@ -29,7 +29,7 @@
 // Every step ends with the phone undone (the size, touch, the user agent, the binding), also when it fails.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, layers, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 import { TEST_PROJECT } from "../helpers/server.ts";
 
@@ -319,7 +319,7 @@ export default [
     timeout: 60_000,
     async run(ctx: E2ECtx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const kb = await androidPhone(page, 4);
       const found: Record<string, string[]> = {};
       try {
@@ -366,7 +366,7 @@ export default [
     timeout: 60_000,
     async run(ctx: E2ECtx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await submit(page, "hello phone keyboard fork");
       const fork = "#col .msg-assistant .ans-fork", resend = "#col .msg-user .msg-resend", shut = `document.getElementById("fork-menu").hidden`;
       await page.until(`document.querySelector(${JSON.stringify(fork)}) && document.querySelector(${JSON.stringify(resend)}) && document.getElementById("stop").hidden`, "a forkable answer, a message's Resend");
@@ -426,7 +426,7 @@ export default [
         return ids.every((id, i) => rows.some((s) => String(s.id) === id && s.title === `kbdrawer row ${i + 1}` && s.endedAt));
       };
       await poll("the five sessions titled and answered", titled, { ms: 15_000 });
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.until(`${JSON.stringify(ids)}.every((id, i) => { const r = document.querySelector('#sessions .s-row[data-id="' + id + '"]'); return r && r.textContent.includes("kbdrawer row " + (i + 1)); })`, "the five sessions listed with their titles");
       const kb = await androidPhone(page, 1);
       const found: Record<string, unknown> = {};

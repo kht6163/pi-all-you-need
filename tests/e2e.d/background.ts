@@ -16,7 +16,7 @@ import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { agyEnv } from "../helpers/agy.ts";
-import { freshSession, layers, postFromPage, submit, tabStaysIn, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, submit, tabStaysIn, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { TEST_PROJECT } from "../helpers/server.ts";
 
 /** (Stage 9.5m) The fragment server's agy is the fake (tests/fixtures/fake-agy). (Stage 10.6az) Its gather 500 ms. */
@@ -148,7 +148,7 @@ export default [
     name: "background (Stage 5.5p, D289): Tab stays in the panel: past its last stop to the first, Shift+Tab back to the last",
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.eval(`__piayn.openBg("all")`);
       await page.until(`!document.getElementById("bg-panel").hidden && ${layers(1)} && document.activeElement === document.getElementById("bg-close")`, "the panel, Close focused");
       await tabStaysIn(page, "#bg-panel .bg-pnl");
@@ -177,7 +177,7 @@ export default [
     name: "background (Stage 9.5m): an Antigravity run's row has View steps; the run view's steps grow while it runs; its Stop ends it",
     timeout: 60000,
     async run(ctx) {
-      await freshSession(ctx);
+      await laterSession(ctx);
       const { page } = ctx;
       const view = `document.getElementById("agy-run")`;
       const texts = `document.querySelectorAll('#agy-run .agy-step[data-kind="text"]').length`;
@@ -212,7 +212,7 @@ export default [
     name: "background (Stage 10.4m, D502): the third column lists a running task (no pill under the composer), its row opens its output; a phone's line counts it and opens the sheet with it",
     timeout: 60000,
     async run(ctx) {
-      const own = await freshSession(ctx); // (its own session: the steps before count their cards)
+      const own = await laterSession(ctx); // (its own session: the steps before count their cards)
       const { page } = ctx;
       await page.eval(`localStorage.setItem("piayn.linkedPanel", "open")`);
       await submit(page, START("for i in $(seq 1 200); do echo col$i; sleep 0.1; done"));

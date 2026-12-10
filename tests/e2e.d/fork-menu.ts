@@ -5,7 +5,7 @@
 // button, no layer left). The viewport override is cleared and the sidebar shown again before the step ends.
 // Stage 3.4a: the menu is in the overlay registry: another opener (find, the launcher) and a route change close it.
 import { expect } from "bun:test";
-import { freshSession, layers, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The fork menu shows on screen: not hidden, not inert, inside the viewport, and the topmost element at its centre. */
 const onScreen = `(() => {
@@ -58,7 +58,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await submit(page, "hello fork overlay");
       await page.until(`document.querySelector("#col .msg-assistant .ans-fork") && document.querySelector("#col .msg-user .msg-resend") && document.getElementById("stop").hidden`, "a forkable answer, a message's Resend");
       const open = async (btn: string, what: string) => {

@@ -10,7 +10,7 @@
 // and Mark unread went to that session). The step moves the row itself between the two (another session marked unread).
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, menuActs, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, menuActs, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const ROW = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
 const MENU = `document.getElementById("session-menu")`;
@@ -100,8 +100,8 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const other = await freshSession(ctx);
-      const sid = await freshSession(ctx);
+      const other = await laterSession(ctx);
+      const sid = await laterSession(ctx);
       try {
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -162,7 +162,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       try {
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
         await page.until(`document.documentElement.dataset.view === "empty"`, "no session open");

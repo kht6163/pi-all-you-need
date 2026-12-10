@@ -6,7 +6,7 @@
 // (held back here by DevTools) and after.
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, leave, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, leave, type E2EStep } from "../helpers/e2e.ts";
 
 export default [
   {
@@ -69,7 +69,7 @@ export default [
     name: "memory under the call (Stage 5.5r): Approve pressed with the focus on it: the card's line holds the focus while the decision is sent, and after",
     async run(ctx) {
       const { page } = ctx;
-      const msid = await freshSession(ctx);
+      const msid = await laterSession(ctx);
       const pid = await page.eval(`__piayn.currentProjectId()`) as string;
       const card = `document.querySelector("#log details.tool[data-mem-call]")`;
       const state = `(${card} && ${card}.querySelector(".mem-call") && ${card}.querySelector(".mem-call").dataset.state)`;

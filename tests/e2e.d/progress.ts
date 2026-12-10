@@ -6,7 +6,7 @@
 // (its wrapper #goal-chip): a goal alone ("Until: true"), its popover (Change... opens the goal editor), a checklist
 // answer beside it, the goal met (✓) and its end hidden; a plan approved with the goal row's last command.
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
 const CHIP = `document.getElementById("progress-chip")`;
 const WRAP = `document.getElementById("goal-chip")`;
@@ -71,7 +71,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       expect(await postFromPage(page, "/api/extensions", { id: "progress", on: true })).toBe(200);
       try {
         await submit(page, `STUB_TOOL:progress ${JSON.stringify({ set: ["read", "fix", "test"], done: [1] })}`);
@@ -97,7 +97,7 @@ export default [
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       expect(await postFromPage(page, `/api/sessions/${sid}/goal`, { command: "true" })).toBe(200);
       await page.until(`!${WRAP}.hidden && ${PROG}.hidden && !${GOAL}.hidden && ${GOAL}.dataset.goal === "set"`, "the goal alone on the chip");
       expect(await page.eval<string>(`document.getElementById("goal-chip-text").textContent`)).toBe(await tr(page, "goal.chip", { command: "true" }));
@@ -136,7 +136,7 @@ export default [
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await page.until(`!!__piayn.currentProjectId()`, "the session's project");
       await page.eval(`localStorage.setItem("piayn.goalLast." + __piayn.currentProjectId(), "true")`);
       expect(await postFromPage(page, `/api/sessions/${sid}/plan`, { on: true })).toBe(200);
@@ -158,7 +158,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       // every list the page asks from now on: the server answers it, the page holds the answer back until let go
       await page.eval(`(() => { const f = window.fetch; window.__e2eLists = []; window.__e2eListFetch = f;
         window.fetch = (u, o) => { const p = f(u, o); if (String(u) !== "/api/sessions") return p; const l = { made: false }; window.__e2eLists.push(l); return p.then((r) => { l.made = true; return new Promise((go) => { l.go = () => go(r); }); }); }; })()`);

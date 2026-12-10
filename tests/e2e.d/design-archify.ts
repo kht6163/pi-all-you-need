@@ -12,7 +12,7 @@ import { expect } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, submit, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const EXAMPLE = join(import.meta.dir, "..", "..", "vendor", "archify", "examples", "agent-tool-call.workflow.json");
 const frame = `document.querySelector("#design iframe.dsn-frame")`;
@@ -131,7 +131,7 @@ export default [
     name: "design-archify (Stage 4.0f): an HTML design's data-pid text edited in place; Discard loads the page again; Apply makes v2",
     timeout: 40000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const file = join(await projectOf(ctx, sid), "texts.html");
       writeFileSync(file, `<!doctype html><title>texts</title><style>body{margin:0;font:16px sans-serif}h1{margin:0;padding:20px}</style><body><h1 data-pid="hero-title">Old title</h1><p data-pid="mixed">Some <b>bold</b></p></body>`);

@@ -265,6 +265,21 @@ export async function newSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Promis
   return await page.eval<string>(`location.hash.slice(1)`);
 }
 
+/** (Stage 11.4k) The last step that passed (runStep) and whether the step under way follows one of its own module's. */
+let lastPassed: string | undefined, chained = false;
+/**
+ * (Stage 11.4k) A module's later step's start (README rule 2): after a step of its module that passed, in the document as
+ * it is when that is `server`'s app with no overlay and New enabled, newSession (the history emptied as freshSession
+ * does); otherwise (after a failure, alone with -t) freshSession. A step that is about the load itself starts with
+ * freshSession (or leave).
+ */
+export async function laterSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Promise<string> {
+  const { page } = ctx;
+  if (!chained || !(await page.eval<boolean>(`location.origin === ${JSON.stringify(server.base)} && !document.getElementById("app").hidden && ${layers(0)} && !!window.PiaynLib && !document.getElementById("new").disabled`).catch(() => false))) return await freshSession(ctx, server);
+  await pruneHistory(page);
+  return await newSession(ctx, server);
+}
+
 /**
  * What a module step gets on top of its own timeout (runStep's deadline): bun's timeout of a module step is its timeout
  * + this (tests/helpers/e2e-suite.ts), so a failed step's report (at most 3 s) ends before the next step starts, and a
@@ -423,12 +438,16 @@ async function recovery(ctx: E2ECtx): Promise<string> {
 export async function runStep(ctx: E2ECtx, name: string, run: (ctx: E2ECtx) => Promise<void>, timeout = E2E_STEP_MS): Promise<void> {
   const started = Date.now(), g = guardPage(ctx.page);
   let timer: ReturnType<typeof setTimeout> | undefined;
+  const moduleOf = (n: string) => n.slice(0, n.indexOf(": "));
+  chained = lastPassed !== undefined && moduleOf(lastPassed) === moduleOf(name);
+  lastPassed = undefined;
   try {
     await Promise.race([run({ ...ctx, page: g.page }), new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error(`the step did not finish in ${timeout} ms`)), timeout); })]);
     // (Stage 4.8f) the errors of this step (those since the last step ended included: a late one lands here) fail it,
     // once: the failure below takes them, and the steps after it start with none
     const mine = ctx.page.errors;
     if (mine.length) throw new Error(`page errors during this step (${mine.length}): ${JSON.stringify(mine).slice(0, 1500)}`);
+    lastPassed = name;
   } catch (e) {
     g.end();
     const ran = Date.now() - started;

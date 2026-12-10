@@ -7,7 +7,7 @@
 // that session (the board closes). At 390 px, opened from the drawer's button: one column filling the screen, nothing
 // wider than it. The schedule is cancelled at the end.
 import { expect } from "bun:test";
-import { freshSession, layers, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("rn-board").hidden`;
 const row = (id: string) => `document.querySelector('#rn-matrix .rn-row[data-sid="${id}"]')`;
@@ -74,7 +74,7 @@ export default [
     timeout: 30000,
     async run(ctx) {
       const { page } = ctx;
-      const busy2 = await freshSession(ctx);
+      const busy2 = await laterSession(ctx);
       expect(await postFromPage(page, `/api/sessions/${busy2}/messages`, { text: `STUB_BASH:sleep 31.${process.pid}` })).toBe(202);
       try {
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });

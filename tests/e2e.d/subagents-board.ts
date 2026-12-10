@@ -6,7 +6,7 @@
 // subagent's session (the board closes), and so does Enter on a square. At 390 px it is one column filling the screen, nothing wider than it.
 // Stage 5.6b (D291): it is Running now's second tab (#rn-board, data-tab subagents): the tabs, their counts, one layer.
 import { expect } from "bun:test";
-import { freshSession, layers, MAC, postFromPage, setValueAt, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, MAC, postFromPage, setValueAt, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const altB = async (ctx: E2ECtx) => {
   // (Stage 10.6n) on a Mac Option+B types a character in a text box, so the app takes no Alt shortcut while typing there
@@ -100,7 +100,7 @@ export default [
     name: "subagents-board (Stage 3.8i): at 390 px one column filling the screen, the card a bar at the bottom; Alt+B closes it",
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       try {
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await page.until(`window.innerWidth === 390`, "390 px");
@@ -126,7 +126,7 @@ export default [
     name: "subagents-board (Stage 5.6b): Running now's second tab: the tabs and their counts, one layer, Alt+B between them, Back closes it, a Dismiss clears the count",
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       // a subagent that fails: its parent's row names it (failedAgents), the subagents tab counts it
       const spawn = { action: "spawn", name: "e2e-sb-fail", message: "STUB_FAIL:400 the e2e stub refuses" };
       expect(await postFromPage(page, `/api/sessions/${parent}/messages`, { text: `STUB_TOOL:subagent ${JSON.stringify(spawn)}` })).toBe(202);

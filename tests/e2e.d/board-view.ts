@@ -91,7 +91,7 @@ export default [
       const tmp = mkdtempSync(join(tmpdir(), "piayn-e2e-steps-"));
       const g = gate(tmp, "board-steps");
       try {
-        const sid = await freshSession(ctx);
+        const sid = await freshSession(ctx); // (a load: the row's steps come at once; in the same document 4-5 s later, Stage 11.4l)
         const calls = [["bash", { command: "printf ' 3 pass\\n 0 fail\\n'" }], ["bash", { command: "printf ' 12 pass\\n 2 fail\\n'; exit 1" }], ["bash", { command: g.cmd }]];
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);
         await page.until(`document.querySelector('#sessions .s-row[data-id="${sid}"]')`, "the busy session listed");

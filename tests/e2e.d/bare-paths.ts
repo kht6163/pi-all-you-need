@@ -9,7 +9,7 @@
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, submit, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;
@@ -79,7 +79,7 @@ export default [
   {
     name: "bare-paths (Stage 11.1s): a name the answer gives no folder for opens the project's one file of that name",
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const root = await projectOf(ctx, sid);
       const tag = `bp${Date.now().toString(36)}`;

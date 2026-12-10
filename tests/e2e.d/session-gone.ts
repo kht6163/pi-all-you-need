@@ -8,7 +8,7 @@
 // count of the open session's changes asked again while one was under way (refreshChangeCount's `again`) is not asked
 // once the session is deleted (the old code asked it after the delete: a 404).
 import { expect } from "bun:test";
-import { freshSession, shown, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, shown, type E2EStep } from "../helpers/e2e.ts";
 
 /** Deletes the session from the test process (as another tab would). */
 async function deleteElsewhere(base: string, sid: string): Promise<void> {
@@ -59,7 +59,7 @@ export default [
     name: "session-gone (Stage 4.8f): the changes count asked again during a look is not asked once the session is deleted",
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const path = `/api/sessions/${sid}/changes`;
       try {
         // the opening's own count first (not held), then a look whose answer is held and a second ask meanwhile

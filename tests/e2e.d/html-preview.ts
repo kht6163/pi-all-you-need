@@ -6,7 +6,7 @@
 import { expect } from "bun:test";
 import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, leave, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, leave, tr, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const ARCHIFY = join(import.meta.dir, "..", "..", "vendor", "archify");
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
@@ -60,7 +60,7 @@ export default [
     name: "html-preview (Stage 4.7w): an image and a large HTML file the server cannot read show file_no_access's text",
     async run(ctx) {
       if (process.getuid?.() === 0) return; // root reads anything
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const dir = join(await projectOf(ctx, sid), "hp-locked");
       mkdirSync(dir, { recursive: true });
@@ -93,7 +93,7 @@ export default [
   {
     name: "html-preview (Stage 3.8o): an Archify diagram (larger than the text view's cap) draws in the preview without a CSP error",
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const dir = join(await projectOf(ctx, sid), "hp-archify");
       mkdirSync(dir, { recursive: true });

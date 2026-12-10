@@ -33,7 +33,7 @@
 // in a layout effect, and focusDrawn tries again until the row has the focus.
 import { expect } from "bun:test";
 import type { Page } from "../helpers/browser.ts";
-import { freshSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, menuActs, postFromPage, type E2EStep } from "../helpers/e2e.ts";
 
 // the fragment server's courier waits 50 ms, not its default, for more reports before it brings a child's answer to an
 // idle parent (src/subagents.ts gatherMs). Stage 3.5w: the stub providers (src/stub-models.ts createStubProviders: stub-key,
@@ -117,7 +117,7 @@ export default [
     name: "subagents (Stage 3.3e): the card's menu has no Rename; a list row's ⋯ opens the child's menu at the pill; the parent line's Rename edits the header's title",
     async run(ctx) {
       const { page } = ctx;
-      const psid = await freshSession(ctx);
+      const psid = await laterSession(ctx);
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-rowmenu", message: "hi" })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
       // (Stage 5.0x: idle comes before the child's run too; its report says the run ended, so no redraw races the menu)
@@ -159,7 +159,7 @@ export default [
     name: "subagents (Stage 3.5w): a child on another allowed model, read-only: the model and read-only chips on its list row and its parent line (not the chat's row, 10.0d); a child on the parent's model: neither",
     async run(ctx) {
       const { page } = ctx;
-      const psid = await freshSession(ctx);
+      const psid = await laterSession(ctx);
       const spawn = (args: Record<string, string>) => page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", message: "hi", ...args })}` }))} }).then((r) => r.status)`);
       const card = (name: string) => `document.querySelector('#col .sa-card[data-name="${name}"]')`;
       const chips = (node: string) => `(() => { const n = ${node}; return n ? [!!n.querySelector(".sa-model"), !!n.querySelector(".sa-ro")] : null; })()`;
@@ -214,7 +214,7 @@ export default [
     name: "subagents (Stage 4.9f): the parent line goes up: Back to the parent's entry when the child was opened from it, else the parent in the child's place",
     async run(ctx) {
       const { page } = ctx;
-      const psid = await freshSession(ctx);
+      const psid = await laterSession(ctx);
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-up", message: "hi" })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
       await page.until(`document.querySelector('#col .sa-card[data-status="idle"] .sa-open')`, "the spawn card");
@@ -246,7 +246,7 @@ export default [
     name: "subagents (Stage 5.2c): a working one's progress line and ticking time in the area's row; a group's counts in its first card follow the children; the fold",
     async run(ctx) {
       const { page } = ctx;
-      const psid = await freshSession(ctx);
+      const psid = await laterSession(ctx);
       const tag = `${process.pid}${Date.now()}`;
       const calls = [["subagent", { action: "spawn", name: "e2e-busy", message: `STUB_BASH:sleep 30.${tag.slice(-6)}` }], ["subagent", { action: "spawn", name: "e2e-quick", message: "hi" }]];
       expect(await postFromPage(page, `/api/sessions/${psid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);

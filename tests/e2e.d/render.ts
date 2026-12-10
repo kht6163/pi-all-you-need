@@ -8,7 +8,7 @@
 // (Stage 5.7t4, D310) A diagram drawn for a session's log is kept on the device: a reload shows it as the same image
 // without making the render frame; its head's button still switches to the source.
 import { expect } from "bun:test";
-import { freshSession, leave, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, leave, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 
 const MESSAGE = [
@@ -98,7 +98,7 @@ export default [
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const source = "graph LR\n  K[kept] --> R[reload]";
       await submit(page, `a diagram to keep\n\n\`\`\`mermaid\n${source}\n\`\`\``); // (the stub's echo starts with its own words: the fence on a line of its own)
       const IMG = `(() => { const a = [...document.querySelectorAll("#col .msg-assistant")].at(-1); const img = a && a.querySelector('.codeblock[data-render="mermaid"] .cb-render img'); return img && img.complete && img.naturalWidth > 100 ? img : null; })()`;

@@ -4,7 +4,7 @@
 // row (the key's state, never the key, which is gone from the input), the models reach /api/models, the built-in list
 // has no row for it; Edit opens the form with the saved key kept; Remove (confirmed) empties the card.
 import { expect } from "bun:test";
-import { freshSession, setValueAt, tr, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, setValueAt, tr, type E2EStep } from "../helpers/e2e.ts";
 import { fakeOpenAI } from "../helpers/fake-openai.ts";
 
 const KEY = "sk-e2e-endpoint-key-0123456789abcdef";
@@ -99,7 +99,7 @@ export default [
     timeout: 20_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       const BOX = `document.querySelector('#pv-responses-card input[data-ui-key="pv-responses"]')`;
       const MSG = `document.getElementById("pv-responses-msg")`;
       const MODEL = { id: "e2e-codex", name: "E2E Codex", api: "openai-responses", reasoning: true, vision: false, contextWindow: 0, hidden: false, codex: true };

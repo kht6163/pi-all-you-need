@@ -11,7 +11,7 @@
 import { expect } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, setValueAt, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, setValueAt, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<{ id: string; path: string }> {
   const base = ctx.fragSrv.base;
@@ -136,7 +136,7 @@ export default [
   {
     name: "all-designs (Stage 4.5b): cleanup (the switch off, the files, the two sessions)",
     async run(ctx) {
-      await freshSession(ctx);
+      await laterSession(ctx);
       const { page: p, fragSrv } = ctx;
       for (const f of files) rmSync(f, { force: true });
       await postFromPage(p, "/api/extensions", { id: "design", on: null });

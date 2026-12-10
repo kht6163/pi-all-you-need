@@ -10,7 +10,7 @@
 // Stage 4.8e (D241): a window resize that leaves its size as it was (Chrome sends one late after a load that followed
 // device emulation) closes neither a row's session menu nor the project header menu; a real size change closes them.
 import { expect } from "bun:test";
-import { freshSession, headMenu, layers, shown, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, laterSession, layers, shown, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 /** A real click (CDP mouse pressed + released) at the centre of the first element `sel` matches. */
 async function clickAt(ctx: E2ECtx, sel: string): Promise<void> {
@@ -101,7 +101,7 @@ export default [
     name: "core-menus (Stage 3.5g): \"?\" (open:overlay) closes the model menu while the focus is outside it; Esc then leaves no layer",
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx); // (on its own: the step before leaves the page after a login)
+      await laterSession(ctx); // (on its own: the step before leaves the page after a login)
       await modelMenuUnfocused(ctx);
       await page.key("?", "Slash", 191); // the shortcuts list (lib.js SHORTCUTS "?": shortcutAction "help" -> openKeys)
       await page.until(`!document.getElementById("keys").hidden && document.getElementById("model-menu").hidden && ${layers(1)}`, "the shortcuts list over a closed model menu, its layer only");
@@ -150,7 +150,7 @@ export default [
       // load, and the row menu open by then closed (4.7v's "Edit tags in the menu": each of the 23 such failures in
       // 4.8e's traced runs). Here the same event (the window's size unchanged) comes while each menu is open.
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       const sameSize = `(dispatchEvent(new Event("resize")), [innerWidth, innerHeight].join("x"))`;
       const menus: [string, () => Promise<void>][] = [
         ["session-menu", async () => {
@@ -181,7 +181,7 @@ export default [
     name: "core-menus (Stage 10.1b, D473): the session menu and the command palette are glass — four at most with the frame's three, no backdrop root, the palette over no scrim; the head menu (in the sidebar's glass) is opaque",
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.until(`innerWidth >= 900`, "the desktop size");
       // the glass in view (a computed backdrop-filter), the backdrop roots among their ancestors (tests/e2e.d/glass.ts's CHECKS)
       const glass = `(() => { const vis = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== "hidden"; };

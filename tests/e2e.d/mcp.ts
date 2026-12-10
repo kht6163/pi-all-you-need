@@ -23,7 +23,7 @@
 // turns the switch off again, also when it fails (cleanup).
 import { expect } from "bun:test";
 import { join } from "node:path";
-import { freshSession, headMenu, postFromPage, setValueAt, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, headMenu, laterSession, postFromPage, setValueAt, submit, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { client } from "../helpers/http.ts";
 import { approveForTest, MCP_TEST_BUN } from "../helpers/mcp.ts";
 import type { E2ECtx } from "../helpers/e2e.ts";
@@ -242,7 +242,7 @@ export default [
     timeout: 60000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const base = ctx.fragSrv.base;
       const c = client(base);
       const fixture = join(import.meta.dir, "..", "fixtures", "fake-mcp.ts");
@@ -357,7 +357,7 @@ export default [
     timeout: 90000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       const base = ctx.fragSrv.base;
       const hits: string[] = [];
       // the fake registry (src/mcp/install.ts registryUrl: <base>npm/<pkg>/latest)
@@ -434,7 +434,7 @@ export default [
     timeout: 45000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       const base = ctx.fragSrv.base;
       let passed = false;
       try {

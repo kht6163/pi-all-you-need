@@ -6,7 +6,7 @@
 // submit while the message before is still on its way is not sent and says so (the POST held with holdRequests).
 import { expect } from "bun:test";
 import { holdRequests } from "../helpers/browser.ts";
-import { freshSession, MOD, OTHER_MOD, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, MOD, OTHER_MOD, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 // a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types. (Stage
 // 10.6n) The chords use the platform's modifier, MOD (⌘ on a Mac, Ctrl elsewhere: "Ctrl" in the step names below);
@@ -60,7 +60,7 @@ export default [
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
       for (const [text, whenBusy] of [["m1", "followUp"], ["m2", "followUp"]]) {
@@ -105,7 +105,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
       expect(await postFromPage(page, `/api/sessions/${sid}/uploads`, { name: "shot.png", data: PNG })).toBe(201);
       await submit(page, "STUB_LONG:3000@400");
@@ -136,7 +136,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
       await page.eval(`__piayn.setBusyMode("steer")`); // (Settings > General's row since Stage 9.9c)
@@ -162,7 +162,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const hold = await holdRequests(page, `*/api/sessions/${sid}/messages*`);
       try {
         await submit(page, "held one");
@@ -184,7 +184,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       const users = `document.querySelectorAll("#col .msg-user").length`;
       const bubble = (text: string) => `[...document.querySelectorAll("#col .msg-user .bubble")].some((n) => n.textContent === ${JSON.stringify(text)})`;
       const answered = (text: string) => `!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes(${JSON.stringify(text)}))`;

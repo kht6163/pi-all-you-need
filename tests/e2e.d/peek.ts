@@ -19,7 +19,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate, HOLD_HEAD, HOLD_TEXT } from "../helpers/gate.ts";
-import { freshSession, layers, postFromPage, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, postFromPage, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 // the courier brings a child's answer to an idle parent after 50 ms (src/subagents.ts gatherMs; the subagents module's too)
 export const serverEnv = { PIAYN_SUBAGENT_GATHER_MS: "50" };
@@ -104,7 +104,7 @@ export default [
     name: "peek (Stage 5.8t, D319): a report's answer as Markdown under its head; Original shows the text the model got, and back; its Open previews the child",
     async run(ctx) {
       const { page } = ctx;
-      const psid = await freshSession(ctx);
+      const psid = await laterSession(ctx);
       const brief = "x\n\n## Found\n- **a.txt**\n\n```js\nlet a = 1;\n```";
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-md", message: brief })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
@@ -132,7 +132,7 @@ export default [
     name: "peek (Stage 5.8u, D320): over the subagents board one layer more: Esc, Back and the backdrop close the preview only, the board behind it again; Go to session closes both",
     async run(ctx) {
       const { page } = ctx;
-      const psid = await freshSession(ctx);
+      const psid = await laterSession(ctx);
       const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-over", message: "hi" })}` });
       expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
       await page.until(`document.querySelector('#col .sa-card[data-status="idle"]') && document.querySelector("#col details.sa-report")`, "the spawn card and the report");
@@ -173,7 +173,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const psid = await freshSession(ctx);
+      const psid = await laterSession(ctx);
       const none = `[document.getElementById("lp").hidden, document.getElementById("lp-line").hidden, !!document.getElementById("ov-agents"), document.getElementById("app").dataset.lp || ""]`;
       expect(await page.eval(none)).toEqual([true, true, false, ""]);
       /** (Stage 10.4m) The preview's box in the middle of the screen (both ways, a pixel's rounding). */

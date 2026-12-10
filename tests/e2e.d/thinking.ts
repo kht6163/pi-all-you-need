@@ -4,7 +4,7 @@
 // have them ("/model provider/id"). The step sets the model catalogue and the session's model in the page (the e2e
 // server's stub has no reasoning models) and sends nothing; the composer is emptied and the catalogue reloaded after.
 import { expect } from "bun:test";
-import { freshSession, setValue, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, setValue, type E2EStep } from "../helpers/e2e.ts";
 
 const ROWS = [
   { provider: "alpha", providerName: "Alpha", id: "deep", name: "Alpha Deep", reasoning: true, thinkingLevels: ["off", "low", "medium", "high"] },
@@ -71,7 +71,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.until(`__piayn.current && __piayn.sessionInfo && __piayn.sessionInfo.sid === __piayn.current`, "the session's model state");
       // (a model answer of the step before can still land: the chip is set again until it shows ours)
       const set = (ref: string, level: string) => `(__piayn.modelRows = ${JSON.stringify(ROWS)}, __piayn.modelsAt = Date.now(),

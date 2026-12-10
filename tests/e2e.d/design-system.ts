@@ -20,7 +20,7 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { designNodes, kiwiFile } from "../helpers/fig.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
@@ -135,7 +135,7 @@ export default [
     name: "design-system (Stage 4.5d): Edit a token's value per mode, the view following; Undo; an invalid value blocks Save; Save writes the files in place; a reload shows them; 390 px",
     timeout: 60000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const root = await projectOf(ctx, sid);
       const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));
@@ -227,7 +227,7 @@ export default [
     name: "design-system (Stage 4.6c): no system: Ask Pi to scan fills the composer; Edit adds a token (and its dark value), renames one, refuses a used one's removal, removes one; Save writes them; 390 px",
     timeout: 60000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const root = await projectOf(ctx, sid);
       const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));
@@ -323,7 +323,7 @@ export default [
     name: "design-system (Stage 4.6d): composites drawn (a border's box, a stroke style, a gradient, a typography sample); their member fields edited (a stop added, an invalid delay blocks Save); a border added; Save",
     timeout: 60000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const root = await projectOf(ctx, sid);
       const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));
@@ -403,7 +403,7 @@ export default [
     name: "design-system (Stage 4.7t): Resync — the panel from the project's stylesheet and a .fig; Add saves the batch, values kept; nothing more to add",
     timeout: 60000,
     async run(ctx) {
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       const { page } = ctx;
       const root = await projectOf(ctx, sid);
       const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));

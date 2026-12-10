@@ -8,7 +8,7 @@
 // the cards count down (the value moves); with every schedule paused the chip says so and counts nothing. (Stage 5.5p,
 // D289) Tab stays in the sheet, as in the other sheets over the app.
 import { expect } from "bun:test";
-import { freshSession, layers, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("sched-sheet").hidden`;
 const card = (id: string) => `document.querySelector('#sch-list .sch-card[data-id="${id}"]')`;
@@ -119,7 +119,7 @@ export default [
     name: "schedules (Stage 5.5p, D289): Tab stays in the sheet: past its last stop to the first, Shift+Tab back to the last",
     async run(ctx) {
       const { page } = ctx;
-      const id = await freshSession(ctx);
+      const id = await laterSession(ctx);
       await page.eval(`__piayn.openSchedules(${JSON.stringify(id)})`);
       await page.until(`${shown} && ${layers(1)} && document.activeElement === document.getElementById("sch-quick-text")`, "the sheet, the quick field focused");
       await tabStaysIn(page, "#sched-sheet .sch-pnl");

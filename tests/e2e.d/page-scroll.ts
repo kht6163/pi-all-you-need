@@ -9,7 +9,7 @@
 // the focus and a (stand-in) visual viewport is shorter (iOS's keyboard), and goes back when it grows again or the
 // focus leaves. The emulation, the stand-in and the tall element are taken away in any case.
 import { expect } from "bun:test";
-import { freshSession, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, setValue, submit, viewport, type E2EStep } from "../helpers/e2e.ts";
 import type { Page } from "../helpers/browser.ts";
 
 const UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36";
@@ -105,7 +105,7 @@ export default [
     name: "page-scroll (Stage 4.8i): a page the browser moved goes back to 0 once no keyboard is up (iOS's scroll to a focused field)",
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       const y = `Math.round(scrollY)`;
       try {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });

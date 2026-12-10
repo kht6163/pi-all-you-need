@@ -20,7 +20,7 @@
 // The module turns the "teams" switch on (POST /api/extensions) and leaves it on: the other modules use no team tool,
 // and no step pins the offered tools (harmless, README rule 3).
 import { expect } from "bun:test";
-import { freshSession, layers, leave, postFromPage, setValue, setValueAt, shown, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, leave, postFromPage, setValue, setValueAt, shown, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** The stub providers and key for the 3.5w step's second allowed model (rule 4; the same values as subagents.ts'). */
 export const serverEnv = { PIAYN_STUB_PROVIDERS: "1", PIAYN_STUB_KEY: "stub-e2e-key-0000000000000000" };
@@ -74,7 +74,7 @@ export default [
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
-      const lead = await freshSession(ctx);
+      const lead = await laterSession(ctx);
       expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
       expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-pause", message: "hi" })))).toBe(202);
       await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status]') `, "the member started");
@@ -98,7 +98,7 @@ export default [
     name: "teams (Stage 3.4w): the sidebar's marks name the team; a lead's delete confirmation says its member stays and its subagent goes; Esc keeps the lead",
     async run(ctx) {
       const { page } = ctx;
-      const lead = await freshSession(ctx);
+      const lead = await laterSession(ctx);
       // (Stage 11.3d, D570) the member's row and mark: with "Show members in the list" on (off again at the end)
       await page.eval(`PiaynBridge.provided.sidebar.setMembersShown(true)`);
       try {
@@ -154,7 +154,7 @@ export default [
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
-      const lead = await freshSession(ctx);
+      const lead = await freshSession(ctx); // (a load: in the same document the squares lay off their pad once, merge line 11.4k1)
       const KEY = "piayn.tree.collapsed", MEMBERS = "piayn.tree.members";
       const row = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
       const toggle = `(${row(lead)} && ${row(lead)}.querySelector(".st-toggle"))`; // (null while the lead's row is not drawn)
@@ -278,7 +278,7 @@ export default [
     name: "teams (Stage 3.5w): a member on another allowed model shows the model chip on its start card and its list row; a member on the lead's model shows none",
     async run(ctx) {
       const { page } = ctx;
-      const lead = await freshSession(ctx);
+      const lead = await laterSession(ctx);
       const OTHER = "stub-key/stub-key-model";
       const card = (name: string) => `document.querySelector('#col .sa-card[data-kind="team"][data-name="${name}"]')`;
       const title = () => page.eval(`PiaynI18n.t("sa.modelTitle", { model: ${JSON.stringify(OTHER)} })`);

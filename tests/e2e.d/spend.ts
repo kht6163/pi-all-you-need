@@ -18,7 +18,7 @@
 // the switch from that tab's list, so the session menu's Usage entry stays hidden after Settings closes. A step that
 // turns the switch off puts it back in a finally that keeps the step's own failure the one reported, then checks it.
 import { expect } from "bun:test";
-import { freshSession, layers, leave, menuActs, setValue, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, leave, menuActs, setValue, submit, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 const visible = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 let sid = "";
@@ -87,7 +87,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      if (!sid) sid = await freshSession(ctx);
+      if (!sid) sid = await laterSession(ctx);
       await page.until(`!!document.querySelector('#sessions .s-row.active .s-more')`, "the open session's row");
       await page.eval(`document.querySelector('#sessions .s-row.active .s-more').click()`);
       await page.until(`!document.getElementById("session-menu").hidden && !!document.querySelector('#session-menu [data-act="spend"]') && !document.querySelector('#session-menu [data-act="spend"]').hidden`, "the menu's Usage entry");
@@ -123,7 +123,7 @@ export default [
       let reset = 0;
       try {
         // a reload (the page loaded afresh): the stream's open reads the switch
-        await freshSession(ctx);
+        await laterSession(ctx);
         await page.until(`__piayn.spendOn === false`, "the switch read at the stream's open");
         expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
         expect(await page.eval<boolean>(usage)).toBe(false);
@@ -178,7 +178,7 @@ export default [
       const { page } = ctx;
       const base = ctx.fragSrv.base;
       const post = (path: string, body: unknown) => fetch(`${base}${path}`, { method: "POST", headers: { origin: base, "content-type": "application/json" }, body: JSON.stringify(body) });
-      const lim = await freshSession(ctx);
+      const lim = await laterSession(ctx);
       try {
         await submit(page, "spend e2e: limits");
         for (let end = Date.now() + 15_000; Date.now() < end;) {
@@ -258,7 +258,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const parent = await freshSession(ctx);
+      const parent = await laterSession(ctx);
       await page.eval(`document.getElementById("new").click()`);
       await page.until(`/^#\\d+$/.test(location.hash) && location.hash !== "#${parent}" && ${layers(0)}`, "a second session open");
       const child = await page.eval<string>(`location.hash.slice(1)`);

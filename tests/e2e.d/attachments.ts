@@ -3,7 +3,7 @@
 // leaves the stored list; while a message is on its way the box dims and holds still (read-only, its files dimmed and
 // their ✕ off) and a file added meanwhile stays for the next message.
 import { expect } from "bun:test";
-import { freshSession, leave, postFromPage, setValue, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, leave, postFromPage, setValue, type E2EStep } from "../helpers/e2e.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 const CHIPS = `[...document.querySelectorAll("#attachments .att-chip")].map((li) => li.dataset.status + ":" + li.querySelector(".att-name").textContent + (li.hasAttribute("data-going") ? ":going" : ""))`;
@@ -45,7 +45,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await page.eval(ADD([["shot.png", "image/png"]]));
       await page.until(`${CHIPS}.join() === "done:shot.png"`, "a done chip");
       // the message's POST waits until the test lets it go
