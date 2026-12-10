@@ -1,27 +1,34 @@
 // What the session preview shows (Stage 5.8s, D320; React since Stage 8.4a): a lazy chunk, drawn while it is open. Its
-// head (the session's name and icon, Working / Reconnecting, Go to session, Close), its log (lib.d peekRows' rows by key,
-// web/ui/pip-rows.tsx: an opened report stays open; answers through every answer's renderer with that session's folder),
-// a line for what went wrong, and a box that sends the session a message as its own composer does: while it works, as
-// the app's busy mode says (steer by default; ⌘/Ctrl+Shift+Enter the other one), one request id per message until it is
-// taken (lib.d/send-id.js). A deleted session says so and takes no message.
+// head (the session's name and icon, its context use, Working / Reconnecting, Go to session, Close), its log (Stage
+// 11.3j, D574: drawn as the main log draws its own — the transcript's rows and row views in that session's LogScope, Load
+// earlier messages; before it PiP's short rows), a line for what went wrong, and a box that sends the session a message
+// as its own composer does: while it works, as the app's busy mode says (steer by default; ⌘/Ctrl+Shift+Enter the other
+// one), one request id per message until it is taken (lib.d/send-id.js). A deleted session says so and takes no message.
 // (Stage 10.0d, D471; sheet s6 Peek; Stage 10.4m, D502: a modal in the middle on every screen again) its
 // head has the child's model chip (another model than the parent's) and its read-only chip (the subagents' store).
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t as tt, useLocale, useT } from "../../core/i18n.ts";
-import { useStore } from "../../core/store.ts";
+import { earlierInitial, stores, useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { PeekRow, rowKey, rowsClick, useStick, type Row } from "../../ui/pip-rows.tsx";
+import { rowsClick, useStick } from "../../ui/pip-rows.tsx";
+import { progressShown } from "../../core/session.ts";
+import { MeterFace } from "../ctx/Meter.tsx";
+import { earlierNext, fillGapIn, loadEarlierIn, type EarlierBox } from "../transcript/earlier.ts";
+import { LogScopeCtx, type LogScope } from "../transcript/items.tsx";
+import { KeyedRows, type Row as TRow } from "../transcript/rows.tsx";
+import { histRows, liveRows, views } from "../transcript/Transcript.tsx";
 import { drafts, peekClose, peekGo, peekStore, setText } from "./store.ts";
 import { saStore } from "../subagents/store.ts";
-import { stores } from "../../core/store.ts";
-import { modelRefLabel } from "../../lib/core-models.ts";
+import { meterView, modelRefLabel } from "../../lib/core-models.ts";
 import { rememberSent } from "../../lib/core-composer.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { sessionTitle } from "../../lib/core-sessions.ts";
-import { peekRows, plainClick } from "../../lib/peek.ts";
+import { atBottom, sessionTitle } from "../../lib/core-sessions.ts";
+import { liveClock } from "../../lib/core-tools.ts";
+import { plainClick } from "../../lib/core-ui.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../../lib/send-id.ts";
 import { otherMode, sendKey } from "../../lib/send-other.ts";
 
@@ -86,7 +93,17 @@ function AgentLine({ raw }: { raw: string }) {
   );
 }
 
-/** The log: the session's last state's rows (a deleted one: that line; nothing yet: loading, or nothing after a failure). */
+/** (Stage 11.3j, D574) Every key of the preview's rows: its own fold keys (folds.ts keeps them by key), never the log's. */
+const keyed = (P: string, rows: TRow[]): TRow[] => rows.map((r) => ({ key: P + r.key, sig: r.sig, item: r.item.type === "group" ? { ...r.item, memberKeys: r.item.memberKeys.map((k: string) => P + k) } : r.item }));
+
+/**
+ * The log (Stage 11.3j, D574; the user, 2026-12-10: "what it does, the same as the main session"): the session's last
+ * state drawn as the main log draws it — its rows (transcript liveRows: thinking, the working row and its time, tool
+ * cards and their groups, notes, the parent's brief and the team's messages, reports) with the same row views
+ * (Transcript.tsx views), in a LogScope of this session (items.tsx: what only the open session can do shows none), and
+ * Load earlier messages above them (transcript earlier.ts with this log's box). A deleted session: that line; nothing
+ * yet: loading, or nothing after a failure.
+ */
 function Log() {
   const t = useT();
   const locale = useLocale();
@@ -96,20 +113,71 @@ function Log() {
   const gone = useStore(peekStore, (s) => s.gone);
   const failed = useStore(peekStore, (s) => !!s.err);
   const bottom = useStore(peekStore, (s) => s.bottom);
-  const rows: Row[] = useMemo(() => {
-    const note = (key: string): Row[] => [{ kind: "note", key, text: t(`peek.${key}`), code: "", params: {} }];
-    const r: Row[] = gone ? note("gone") : !last ? (failed ? [] : note("loading")) : peekRows(last);
-    if (last && !gone && !r.length) r.push(...note("empty"));
-    return r;
-  }, [last, gone, failed, locale]); // eslint-disable-line react-hooks/exhaustive-deps
-  useStick(ref, [rows, locale]);
+  const [col, setCol] = useState<HTMLDivElement | null>(null), [hist, setHist] = useState<HTMLDivElement | null>(null);
+  // the working row's clock, once per state (as the session store's take): its start, when this tab first saw it work
+  const seen = useRef<number | undefined>(undefined);
+  const clock = useMemo(() => {
+    if (!last || !Array.isArray(last.items)) return { liveNow: null, compacting: false, liveActive: false };
+    const qi = last.items.findIndex((i: any) => i.queued), compacting = !!last.compacting;
+    seen.current = last.busy || compacting ? seen.current ?? Date.now() : undefined;
+    return { liveNow: liveClock(last.live, Date.now(), seen.current), compacting, liveActive: progressShown(qi < 0 ? last.items : last.items.slice(0, qi)) };
+  }, [last]);
+  const now = useRef({ last, clock });
+  now.current = { last, clock };
+  const atEnd = () => { const n = ref.current; return !n || atBottom(n.scrollHeight, n.scrollTop, n.clientHeight); };
+  const scope: LogScope = useMemo(() => ({ sid: id, get state() { return now.current.last; }, log: () => ref.current, stick: atEnd, get clock() { return now.current.clock; } }), [id]);
+  // the earlier part: this log's (the session store's is the open session's)
+  const [early, setEarly] = useState(() => earlierInitial(id));
+  const e = useRef(early);
+  e.current = early;
+  const alive = useRef(true);
+  useLayoutEffect(() => () => { alive.current = false; }, []);
+  const box = (): EarlierBox => ({
+    sid: id, fresh: () => alive.current && e.current.sid === id, get: () => e.current,
+    set: (p, later) => { const f = () => { e.current = p ? { ...e.current, ...p } : earlierInitial(id); setEarly(e.current); }; if (later) f(); else flushSync(f); },
+    live: () => now.current.last?.items ?? [], log: () => ref.current!, rows: () => [...(hist?.children ?? []), ...(col?.children ?? [])],
+    stick: atEnd, land: (f) => f(ref.current!), after: () => {},
+  });
+  const day = new Date().toDateString(), loc = locale + day, P = `pk${id}:`;
+  const show = !!last && !gone && Array.isArray(last.items);
+  const live: any[] = show ? last.items : [];
+  const rows = useMemo(() => (show ? keyed(P, liveRows(last, { compacting: clock.compacting, liveActive: clock.liveActive, loc })) : []), [show, last, clock, loc, P]);
+  const hr = useMemo(() => histRows(early.items, live, loc), [early.items, live, loc]); // eslint-disable-line react-hooks/exhaustive-deps
+  const histKeyed = useMemo(() => keyed(P, hr.rows), [hr, P]);
+  const next = show ? earlierNext(last, live, early) : { gap: undefined, more: false };
+  useLayoutEffect(() => { if (next.gap !== undefined) void fillGapIn(box(), next.gap); });
+  const note = gone ? "gone" : !last ? (failed ? "" : "loading") : show && !rows.length && !hr.count ? "empty" : "";
+  useStick(ref, [rows, histKeyed, locale]);
   useLayoutEffect(() => { if (bottom && ref.current) ref.current.scrollTop = ref.current.scrollHeight; }, [bottom]);
   return (
     // (a long conversation scrolls from the keyboard)
-    <div className="peek-log" id="peek-log" tabIndex={0} role="log" aria-label={t("peek.log")} ref={ref} onClick={(e) => { rowsClick(e.nativeEvent); }}>
-      {rows.map((r) => <PeekRow key={rowKey(r)} row={r} sid={id} />)}
+    <div className="peek-log" id="peek-log" tabIndex={0} role="log" aria-label={t("peek.log")} ref={ref} onClick={(ev) => { rowsClick(ev.nativeEvent); }}>
+      {note ? <div className="note peek-note">{t(`peek.${note}`)}</div> : null}
+      {show && (next.more || hr.count) ? (
+        <div className="peek-earlier">
+          {next.more ? (
+            <button className="earlier-btn" type="button" disabled={early.loading} onClick={() => { void loadEarlierIn(box()); }}>
+              <Icon name="arrow-up" /><span>{t(early.loading ? "log.loadingEarlier" : "log.loadEarlier")}</span>
+            </button>
+          ) : null}
+          <div className="hist" ref={setHist} />
+        </div>
+      ) : null}
+      <div className="peek-col" ref={setCol} hidden={!show} />
+      <LogScopeCtx.Provider value={scope}>
+        {col ? <KeyedRows container={col} rows={rows} views={views} /> : null}
+        {hist && show ? <KeyedRows container={hist} rows={histKeyed} views={views} /> : null}
+      </LogScopeCtx.Provider>
     </div>
   );
+}
+
+/** (Stage 11.3j, D574) The head's context use: the main meter's inside (ctx Meter.tsx MeterFace) for this session's usage, its numbers as its title. */
+function PeekMeter() {
+  const usage = useStore(peekStore, (s) => (s.last && !s.gone ? s.last.usage : undefined));
+  const v = meterView(usage);
+  if (!v) return null;
+  return <span className="meter peek-meter" id="peek-meter" role="img" aria-label={v.title} title={v.title} data-level={v.level}><MeterFace v={v} /></span>;
 }
 
 export default function Body() {
@@ -135,6 +203,7 @@ export default function Body() {
         <h2 className="cf-title peek-title" id="peek-title"><Icon name={KIND_ICON[s.kind] ?? "sparkle"} /><span className="peek-name">{name}</span></h2>
         {model ? <span className="chip sa-model" title={t("sa.modelTitle", { model: `${model.provider}/${model.modelId}` })}>{modelRefLabel(model, stores().me.getState().models)}</span> : null}
         {kid && kid.toolset === "read-only" ? <span className="chip sa-ro" title={t("sa.readOnlyTitle")}><Icon name="lock" /><span className="sa-ro-text">{t("sa.readOnly")}</span></span> : null}
+        <PeekMeter />
         <span className="peek-state" id="peek-state" hidden={!word} data-busy={busy ? "1" : undefined}>{word}</span>
         <a
           className="btn btn-sm peek-go" id="peek-go" href={`#${s.id}`} title={t("peek.goTitle")}
@@ -145,7 +214,7 @@ export default function Body() {
         <button className="icon-btn peek-close" id="peek-close" type="button" aria-label={t("peek.close")} title={t("peek.close")} ref={close} onClick={() => peekClose(true)}><Icon name="x" /></button>
         <AgentLine raw={s.agent} />
       </div>
-      <Log />
+      <Log key={s.id} />
       <p className="peek-line" id="peek-line" role="status" hidden={!err}>{err}</p>
       <form className="peek-form" id="peek-form" data-sending={s.sending ? "" : undefined} onSubmit={(e) => { e.preventDefault(); void send(false); }}>
         <textarea

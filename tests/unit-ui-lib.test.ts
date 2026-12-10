@@ -575,7 +575,7 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     const html = htmlSource();
     expect(html).toContain('id="meter"'); // (its inside: web/features/ctx/Meter.tsx since Stage 8.7e)
     const meter = readFileSync(join(ROOT, "web", "features", "ctx", "Meter.tsx"), "utf8");
-    for (const id of ["meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(meter).toContain(`id="${id}"`);
+    for (const id of ["meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(meter).toContain(`id={id("${id}")}`); // (Stage 11.3j: the top bar's ids, MeterFace main; a preview's has none)
     const css = cssSource();
     expect((css.match(/--hl-kw:/g) ?? []).length).toBe(3);
     expect(css).not.toMatch(/style=/);

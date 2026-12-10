@@ -10,7 +10,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldStore, setCardChoice } from "./folds.ts";
-import { MsgTime } from "./items.tsx";
+import { MsgTime, useScope } from "./items.tsx";
 import type { RowView } from "./rows.tsx";
 import { liveLine } from "../../lib/core-tools.ts";
 import { prWatchUrl } from "../../lib/pr-watch.ts";
@@ -32,7 +32,8 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
   useLocale();
   const now = Math.max(useNow(), clockNow());
   const S = stores().session;
-  const liveNow = useStore(S, (s) => s.liveNow), compacting = useStore(S, (s) => s.compacting), active = useStore(S, (s) => s.liveActive);
+  const c = useScope()?.clock, m = { liveNow: useStore(S, (s) => s.liveNow), compacting: useStore(S, (s) => s.compacting), liveActive: useStore(S, (s) => s.liveActive) };
+  const { liveNow, compacting, liveActive: active } = c ?? m; // (a preview's: its session's, Stage 11.3j)
   const v = liveLine(liveNow, compacting, now, active);
   const wait = v.wait > 0 ? t("live.retryIn", { seconds: v.wait }) : "", speed = v.speed ? v.speed.text : "";
   return <div ref={rowRef} className="thinking live" data-key={rowKey}>

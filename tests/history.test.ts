@@ -248,7 +248,7 @@ describe("UI wiring (source checks)", () => {
     // #log's clicks: tests/web-page-sessions.test.ts "#log's copy button: …", the e2e fork-menu and resend steps
     expect(itemsSource()).toContain("const r: any = await api(`/api/sessions/${at}/entry/${id}`);"); // (Stage 8.6e: the tool card's full output, React)
     // the gap refill keeps the reading position too (or the end when following)
-    expect(early).toMatch(/async function fillEarlierGap[^]*?if \(S\(\)\.stick\) l\.scrollTop = l\.scrollHeight; else keepMark\(l, mark!\);\n  syncJump\(\);/);
+    expect(early).toMatch(/async function fillGapIn[^]*?if \(b\.stick\(\)\) l\.scrollTop = l\.scrollHeight; else keepMark\(mark!, b\.land\);\n  b\.after\(\);/); // (Stage 11.3j: the open session's or a preview's)
     expect(itemsSource()).toContain('<div className="call-cut">{t("tool.callCut")}</div>');
   });
 

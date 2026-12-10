@@ -6,7 +6,7 @@
 // attachments, a tool's images) is a DOM island in its element. A queued write is this view too (Stage 8.6l: its
 // "Waiting" is the queue's part, web/features/queue Queued.tsx; a queued message is a composer chip, Stage 9.9q). The parts features add (toolCard, userCard) run after each draw of the card
 // (hostSlotDom: the hub's handlers and React's contribute() parts, in one order).
-import { memo, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { createContext, memo, useContext, useLayoutEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { flushSync } from "react-dom";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
@@ -40,7 +40,17 @@ const CALL_ROWS_HEAD = 50;
 type ViewProps = { item: any; rowKey: string; rowRef: (n: HTMLElement | null) => void };
 type Expando = HTMLElement & Record<string, unknown>;
 
-const useSid = () => useStore(stores().session, (s) => s.sid);
+/**
+ * (Stage 11.3j, D574) The log a row is drawn in: none, the open session's (#log); a session preview's (web/features/peek
+ * Body.tsx) — its session, state, scroll box and whether it follows its end, the working row's clock. In a preview a
+ * row acts on that session or, for what only the open one can do (Edit / Resend, Retry, Fork, the parts features add
+ * to a card, a path's viewer), shows none of it.
+ */
+export type LogScope = { sid: string; state: any; log: () => HTMLElement | null; stick: () => boolean; clock: { liveNow: any; compacting: boolean; liveActive: boolean } };
+export const LogScopeCtx = createContext<LogScope | null>(null);
+export const useScope = (): LogScope | null => useContext(LogScopeCtx);
+/** The session of the log the row is in. */
+export function useSid(): string | null { const sc = useScope(), sid = useStore(stores().session, (s) => s.sid); return sc ? sc.sid : sid; }
 /** Re-render on a hand's fold change or Keep activity folded. */
 export const useFolds = () => useStore(foldStore, (s) => s.rev);
 /** The stored entry a row shows (not a queued one). */
@@ -78,7 +88,9 @@ function useAdopt<E extends HTMLElement>(build: () => HTMLElement | null, deps: 
 
 /** A host place's parts after each draw of a new item (the card's toolCard, the message's userCard). */
 function useHostParts(name: string, item: unknown, args: () => [HTMLElement | null, ...unknown[]], el: () => HTMLElement | null) {
+  const sc = useScope(); // (a preview: none — they act on the open session)
   useLayoutEffect(() => {
+    if (sc) return;
     const a = args(), e = el();
     if (a[0] && e) hostSlotDom(name, a, e);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -144,7 +156,8 @@ const UserView: RowView = ({ item, rowKey, rowRef }) => {
   const cmd = commandOfItem(item);
   const [ref, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: cmd ? cmd.typed : item.text || "" });
   useHostParts("userCard", item, () => [ref.current, item], () => ref.current);
-  const queued = !!item.queued, stored = !queued && typeof item.entryId === "number";
+  const sc = useScope();
+  const queued = !!item.queued, stored = !queued && typeof item.entryId === "number" && !sc;
   return <div ref={cb} className={queued ? "msg-user queued" : "msg-user"} data-key={rowKey} {...eidOf(item)}>
     {atts.length ? <Attachments sid={sid} atts={atts} /> : null}
     {item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}
@@ -171,6 +184,7 @@ function Folded({ label, text, cls }: { label: string; text: string; cls: string
 export const NoteView: RowView = ({ item, rowKey, rowRef }) => {
   useLocale();
   const [, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId });
+  const sc = useScope();
   const note = item.type === "note";
   // server notes carry a code (+ params): shown in the UI language; text is the server's English fallback
   const key = note && typeof item.code === "string" ? `note.${item.code}` : "";
@@ -181,7 +195,7 @@ export const NoteView: RowView = ({ item, rowKey, rowRef }) => {
   if (note && typeof item.handoff === "string" && item.handoff) body = <><div>{t("note.reset_handoff")}</div><div className="handoff">{item.handoff}</div></>;
   else if (note && typeof item.summary === "string" && item.summary) body = <><div>{shown}</div><Folded label={t("note.compaction_summary")} text={item.summary} cls="summary-text" /></>;
   else if (note && typeof item.output === "string" && item.output) body = <><div>{shown}</div><Folded label={t("note.goal_output")} text={item.output} cls="summary-text check-output" /></>;
-  else if (note && item.retryable && typeof item.entryId === "number") {
+  else if (note && item.retryable && typeof item.entryId === "number" && !sc) {
     body = <><span>{shown}</span><button type="button" className="note-retry" title={t("resend.retryMenu")} aria-haspopup="menu" aria-expanded="false"><Icon name="rotate-ccw" /><span>{t("resend.action")}</span></button></>;
   }
   // (data-code, Stage 10.1c: a model error's note hides under the run's failure card, which says its message)
@@ -194,6 +208,7 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
   const sid = useSid();
   const loc = useLocale();
   const [, cb] = useRow<HTMLDivElement>(rowRef, { __entryId: item.entryId, __text: item.text });
+  const sc = useScope();
   const md = useRef<HTMLDivElement & { __locale?: string }>(null);
   useLayoutEffect(() => {
     const el = md.current;
@@ -218,7 +233,7 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
       <button type="button" className="ans-copy" title={t("answer.copy")} aria-label={t("answer.copy")} onClick={copy}>
         <Icon name={copied === "ok" ? "check" : copied === "fail" ? "alert" : "copy"} /><span>{t(copied === "ok" ? "code.copied" : copied === "fail" ? "code.copyFailed" : "code.copy")}</span>
       </button>
-      {forkable ? <button type="button" className="ans-fork" aria-haspopup="menu" aria-expanded="false" title={t("fork.menu")} aria-label={t("fork.menu")}><Icon name="git-fork" /><span>{t("fork.action")}</span></button> : null}
+      {forkable && !sc ? <button type="button" className="ans-fork" aria-haspopup="menu" aria-expanded="false" title={t("fork.menu")} aria-label={t("fork.menu")}><Icon name="git-fork" /><span>{t("fork.action")}</span></button> : null}
       <MsgTime at={item.at || 0} />
       <Speed speed={item.speed} />
     </div>}
@@ -267,8 +282,9 @@ function ToolImages({ sid, item }: { sid: string | null; item: any }): ReactNode
 }
 function Target({ text, path, plain }: { text: string; path?: string; plain?: boolean }): ReactNode {
   // a path opens the viewer (web/features/rich paths.ts: the log's click and Enter / Space)
+  const sc = useScope();
   if (plain) return <span className="target plain">{text}</span>;
-  return path
+  return path && !sc
     ? <code className="target" data-path={path} role="button" tabIndex={0} title={t("viewer.open", { path })}>{text}</code>
     : <code className="target">{text}</code>;
 }
@@ -345,7 +361,7 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
     loading.current = true;
     try {
       const r: any = await api(`/api/sessions/${at}/entry/${id}`);
-      if (stores().session.getState().sid !== at) return;
+      if (!ref.current?.isConnected) return; // (another session opened meanwhile, or the preview closed)
       flushSync(() => setFull({ id, text: String(r.text ?? ""), cut: !!r.truncated }));
     } catch (err: any) {
       page.notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
@@ -425,8 +441,9 @@ const GroupView: RowView = ({ item, rowKey, rowRef }) => {
   const keep = useRef<{ n: Element; top: number } | null>(null);
   const before = useRef<string[]>([]);
   keep.current = null;
-  const log = typeof document !== "undefined" ? document.getElementById("log") : null;
-  if (!stores().session.getState().stick && open && ref.current?.isConnected && body.current && log && before.current.some((k) => !cut.keys.includes(k))) {
+  const sc = useScope();
+  const log = sc ? sc.log() : typeof document !== "undefined" ? document.getElementById("log") : null;
+  if (!(sc ? sc.stick() : stores().session.getState().stick) && open && ref.current?.isConnected && body.current && log && before.current.some((k) => !cut.keys.includes(k))) {
     const want = new Set(cut.keys as string[]);
     const anchor = [...body.current.children].find((c) => want.has((c as HTMLElement).dataset.key ?? ""));
     if (anchor && anchor.getBoundingClientRect().top <= log.getBoundingClientRect().bottom) keep.current = { n: anchor, top: anchor.getBoundingClientRect().top };

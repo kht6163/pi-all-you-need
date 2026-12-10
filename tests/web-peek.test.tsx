@@ -36,6 +36,7 @@ const V: Record<string, any> = {
   currentSession: () => "5", knownSessions: () => [{ id: "21", title: "listed one" }],
   busyMode: "steer", uuid: () => "u-1", desktop: () => true,
   copyText: async (s: string) => { rec.copied.push(s); return !s.includes("FAIL"); },
+  handlers: () => [], notice: () => {},
 };
 setPage(V);
 afterAll(() => { setPage(null); });
@@ -199,14 +200,14 @@ describe("the preview (web/features/peek)", () => {
       .toEqual(["helper", "#i-users", "#16", T("peek.loading"), true]);
     // (Stage 10.2c, FC peek) the head's Go to session is a text button beside × (no second box)
     expect([$("peek-go").classList.contains("btn-outline"), $("peek-go").classList.contains("btn")]).toEqual([false, true]);
-    // its state: the parent's brief (who sent it, Markdown in the child's folder), an answer, working
-    await act(async () => { handlers().state({ busy: true, items: [{ type: "subagent-message", fromId: "4", text: "do a", at: 10 }, { type: "assistant", text: "done ![p](p.png)", at: 20 }] }, handle()); });
-    expect([[...$("peek-log").children].map((n) => n.className), document.querySelector("#peek-log .tm-from")!.textContent, document.querySelector("#peek-log .tm-body")!.textContent, document.querySelector("#peek-log .pip-answer img")!.getAttribute("src")])
-      .toEqual([["tm-msg peek-from", "pip-msg pip-answer", "pip-working"], T("sa.fromParent"), "do a", "/api/sessions/16/raw?path=p.png"]); // (the child's folder)
+    // its state, drawn as the main log draws it (Stage 11.3j, D574): an answer (its images from the child's folder), working
+    await act(async () => { handlers().state({ busy: true, items: [{ type: "user", text: "do a", at: 10 }, { type: "assistant", text: "done ![p](p.png)", at: 20 }] }, handle()); });
+    expect([[...document.querySelector("#peek-log .peek-col")!.children].map((n) => n.className), document.querySelector("#peek-log .msg-assistant img")!.getAttribute("src")])
+      .toEqual([["msg-user", "msg-assistant", "thinking live"], "/api/sessions/16/raw?path=p.png"]); // (the child's folder)
     expect([$("peek-state").hidden, $("peek-state").textContent, $("peek-state").dataset.busy, ($("peek-text") as HTMLTextAreaElement).placeholder]).toEqual([false, T("status.working"), "1", T("peek.placeholderBusy", { name: "helper", mode: T("queue.steer") })]);
     // another handle's state is not this one's; the stream down: Reconnecting
     await act(async () => { handlers().state({ busy: false, items: [] }, { id: "16", close() {} }); handlers().down(); });
-    expect([$("peek-log").children.length, $("peek-state").textContent]).toEqual([3, T("status.reconnecting")]);
+    expect([document.querySelector("#peek-log .peek-col")!.children.length, $("peek-state").textContent]).toEqual([3, T("status.reconnecting")]);
     // Esc (stopped at the sheet): closed, the focus back on the link, its stream closed
     let reached = 0;
     const onWin = () => { reached++; };
@@ -249,7 +250,7 @@ describe("the preview (web/features/peek)", () => {
     rec.full = true;
     await act(async () => { S.peekOpen("16"); });
     await waitFor(() => expect($("peek-line")).not.toBeNull());
-    expect([$("peek-line").hidden, $("peek-line").textContent, $("peek-log").children.length, document.querySelector("#peek-title .peek-name")!.textContent]).toEqual([false, T("pip.full"), 0, "#16"]);
+    expect([$("peek-line").hidden, $("peek-line").textContent, $("peek-log").textContent, document.querySelector("#peek-title .peek-name")!.textContent]).toEqual([false, T("pip.full"), "", "#16"]);
     await act(async () => { S.peekClose(false); });
     // listed: its title; deleted (the stream's "gone")
     rec.full = false;
@@ -322,5 +323,105 @@ describe("the preview (web/features/peek)", () => {
     await act(async () => { S.peekOpen("17", { label: "two", kind: "workflow" }); });
     expect([rec.opened, rec.closedAux, document.querySelector("#peek-title .peek-name")!.textContent, document.querySelector("#peek-title use")!.getAttribute("href"), rec.stack]).toEqual([["peek:16", "peek:17"], ["16"], "two", "#i-activity", ["peek"]]);
     void Body;
+  });
+});
+
+// (Stage 11.3j, D574; the user, 2026-12-10: "it looks cut short, only the last report — show what it does, the same as
+// the main session"; "no context use in the modal") the preview's log is the main log's rows and row views, in a
+// LogScope of the previewed session; its head has the main meter's inside for that session's usage.
+const TR = await import("../web/features/transcript/Transcript.tsx");
+const { KeyedRows } = await import("../web/features/transcript/rows.tsx");
+const folds = await import("../web/features/transcript/folds.ts");
+const { registerTranscriptView, transcriptView } = await import("../web/features/transcript/views.ts");
+const items = await import("../web/features/transcript/items.tsx");
+const { stores } = await import("../web/core/store.ts");
+const { meterView } = await import("../web/lib/core-models.ts");
+describe("the preview's log is the main log's (Stage 11.3j, D574)", () => {
+  // a feature's row view (as subagents' and teams' register theirs): the session it is drawn for
+  if (!transcriptView("e2e-said")) registerTranscriptView("e2e-said", ({ item, rowKey, rowRef }) => <div ref={rowRef} className="e2e-said" data-key={rowKey} data-sid={items.useSid() ?? ""}>{item.text}</div>);
+  const tool = (id: string, name: string, more: Record<string, unknown> = {}) => ({ type: "tool", id, name, args: { command: `echo ${id}` }, status: "done", output: id, ...more });
+  const work = [
+    { type: "user", text: "look", at: 5 },
+    { type: "thinking", text: "first I read" },
+    tool("a", "bash"), tool("b", "bash"), tool("c", "bash", { status: "error" }),
+    { type: "assistant", text: "half way", at: 9 },
+    { type: "thinking", text: "then" },
+    tool("d", "bash"),
+    { type: "e2e-said", text: "from a feature" },
+    { type: "note", text: "Stopped", code: "aborted", params: {} },
+    { type: "assistant", text: "done", at: 20 },
+  ];
+  const col = () => document.querySelector("#peek-log .peek-col") as HTMLElement;
+  async function open(state: any) {
+    await fresh();
+    await act(async () => { S.peekOpen("16", { label: "kid" }); });
+    await waitFor(() => expect($("peek-log")).not.toBeNull());
+    await act(async () => { handlers().state(state, handle()); });
+  }
+
+  test("every row as the main log draws it (thinking, tool cards, their group, a feature's view, notes, answers), keyed apart from the open session's", async () => {
+    await open({ busy: false, items: work });
+    // the main log's draw of the same state (the open session 16 for once), its row keys without the preview's prefix
+    await act(async () => { stores().session.setState({ sid: "16" }); });
+    const main = document.createElement("div");
+    document.body.append(main);
+    const r = render(<KeyedRows container={main} rows={TR.liveRows({ items: work }, { compacting: false, liveActive: false, loc: "x" })} views={TR.views} />);
+    const html = (n: Element) => n.innerHTML.replace(/data-key="pk16:/g, 'data-key="').replace(/g:pk16:/g, "g:");
+    expect([...col().children].map((n) => n.className)).toEqual(["msg-user", "tool-group open", "msg-assistant", "reasoning", "tool tr", "e2e-said", "note", "msg-assistant"]);
+    expect(html(col())).toBe(html(main));
+    expect([col().querySelector(".reasoning summary")!.textContent, col().querySelectorAll(".tool-group .tool.tr").length, (col().querySelector(".e2e-said") as HTMLElement).dataset.sid, col().querySelector(".tool-group")!.getAttribute("data-key")])
+      .toEqual([T("thinking.label"), 3, "16", "pk16:g:t:a"]);
+    r.unmount(); main.remove();
+    await act(async () => { stores().session.setState({ sid: "5" }); });
+    // a group's line folds it: the reader's choice kept by the preview's key, not the open session's row of that key
+    const head = col().querySelector(".tool-group .tool-group-head") as HTMLButtonElement;
+    await act(async () => { fireEvent.click(head); });
+    expect([head.getAttribute("aria-expanded"), folds.groupChoice("pk16:g:t:a"), folds.groupChoice("g:t:a")]).toEqual(["false", false, undefined]);
+  });
+
+  test("the working row with its time while it works; Load earlier messages from that session's history above its rows", async () => {
+    const posts = api((path) => (path.includes("/history?before=30") ? { items: [{ type: "user", text: "older", entryId: 12, at: 1 }, { type: "assistant", text: "older answer", entryId: 13, at: 2 }], hasMore: false } : {}));
+    const now = Date.now();
+    await open({ busy: true, earlier: true, live: { now, startedAt: now - 65_000 }, items: [{ type: "user", text: "go", entryId: 30, at: 3 }, { type: "thinking", text: "hm", entryId: 31 }] });
+    const w = col().querySelector(".thinking.live") as HTMLElement;
+    expect([!!w, w.querySelector("[role=status]")!.textContent, w.querySelector(".live-time")!.textContent!.length > 0, col().lastElementChild === w]).toEqual([true, T("thinking.live"), true, true]);
+    const btn = document.querySelector("#peek-log .peek-earlier .earlier-btn") as HTMLButtonElement;
+    expect(btn.textContent).toBe(T("log.loadEarlier"));
+    await act(async () => { fireEvent.click(btn); });
+    await waitFor(() => expect(document.querySelectorAll("#peek-log .peek-earlier .hist > [data-key]").length).toBe(2));
+    expect([posts.map((p) => p[0]), [...document.querySelectorAll("#peek-log .hist > [data-key]")].map((n) => (n as HTMLElement).dataset.key), document.querySelector("#peek-log .earlier-btn")])
+      .toEqual([["/api/sessions/16/history?before=30"], ["pk16:h:s/0:user", "pk16:h:s/1:assistant"], null]);
+  });
+
+  test("what only the open session can do shows none: Edit / Resend, Retry, Fork, a path's viewer, the parts features add to a card", async () => {
+    await open({ busy: false, items: [
+      { type: "user", text: "mine", entryId: 3, at: 3 },
+      { type: "note", text: "failed", code: "x", retryable: true, entryId: 4 },
+      tool("r", "read", { args: { path: "src/a.ts" } }),
+      { type: "assistant", text: "ok", entryId: 6, forkable: true, at: 7 },
+    ] });
+    const u = col().querySelector(".msg-user") as HTMLElement;
+    expect([!!u.querySelector(".msg-edit"), !!u.querySelector(".msg-resend"), !!u.querySelector("time.msg-time"), !!col().querySelector(".note-retry"), !!col().querySelector(".ans-fork"), !!col().querySelector(".ans-copy")])
+      .toEqual([false, false, true, false, false, true]);
+    const tg = col().querySelector(".tool .target") as HTMLElement;
+    expect([tg.textContent, tg.hasAttribute("data-path"), tg.getAttribute("role")]).toEqual(["src/a.ts", false, null]);
+    // the same rows in the main log keep them
+    await act(async () => { stores().session.setState({ sid: "16" }); });
+    const main = document.createElement("div");
+    const r = render(<KeyedRows container={main} rows={TR.liveRows({ items: [{ type: "user", text: "mine", entryId: 3, at: 3 }, tool("r", "read", { args: { path: "src/a.ts" } })] }, { compacting: false, liveActive: false, loc: "x" })} views={TR.views} />);
+    expect([!!main.querySelector(".msg-edit"), main.querySelector(".tool .target")!.getAttribute("data-path")]).toEqual([true, "src/a.ts"]);
+    r.unmount();
+    await act(async () => { stores().session.setState({ sid: "5" }); });
+  });
+
+  test("the head's context use: the main meter's ring, % and word for that session's usage, its numbers as its name; none without usage", async () => {
+    const usage = { input: 1200, output: 300, context: 90_000, contextWindow: 100_000, compactAt: 95_000, compactBackgroundAt: 80_000 };
+    await open({ busy: false, usage, items: [{ type: "assistant", text: "x", at: 1 }] });
+    const m = $("peek-meter"), v = meterView(usage)!;
+    expect([m.closest(".peek-head") !== null, m.dataset.level, m.querySelector(".meter-pct")!.textContent, m.querySelector(".meter-word")!.textContent, m.getAttribute("aria-label"), m.querySelector(".meter-tokens")!.textContent, m.querySelectorAll("[id]").length])
+      .toEqual([true, "warn", "90%", T("meter.soon"), v.title, v.short, 0]);
+    expect(m.querySelector(".meter-fill")!.getAttribute("stroke-dasharray")).toBe("90 100");
+    await act(async () => { handlers().state({ busy: false, items: [] }, handle()); });
+    expect(document.getElementById("peek-meter")).toBeNull();
   });
 });

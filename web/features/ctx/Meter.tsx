@@ -6,7 +6,7 @@
 // or before its state, the level, the tooltip with the full numbers, aria-expanded while the context panel is open.
 // (Stage 9.9a, D464) Its click opens the session overview (web/features/overview), aria-expanded while that is open;
 // the overview's context row opens the panel. On the first screen: the panel itself is a lazy chunk (./panel.ts drawPanel).
-import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore, type ReactNode, type Ref } from "react";
 
 /** The ring's word for a level (warn: soon full, high: full), none below. */
 const WORD: Record<string, string> = { warn: "meter.soon", high: "meter.full" };
@@ -22,7 +22,7 @@ export function Meter(): ReactNode {
   const usage = useStore(stores().session, (s) => (s.sid && s.state ? s.state.usage : undefined));
   const open = useSyncExternalStore(subscribeAside, () => asideOpen() === "overview");
   const v = sid ? meterView(usage) : null;
-  const tokens = useRef<HTMLSpanElement>(null), pct = v && v.pct !== null ? v.pct : 0;
+  const tokens = useRef<HTMLSpanElement>(null);
   const level = v ? v.level : "", title = v ? `${v.title}\n${t("meter.clickDetail")}` : "";
   // the button is the root (the header's own node): its flags written after each draw
   useLayoutEffect(() => {
@@ -34,16 +34,26 @@ export function Meter(): ReactNode {
     b.dataset.level = level;
     b.title = title;
   }, [!v, open, level, title]);
+  return <MeterFace v={v} tokens={tokens} main />;
+}
+
+/**
+ * (Stage 11.3j, D574) The meter's inside for a meterView `v`: the token totals, the ring, the % and the word; `main`: the
+ * top bar's (its ids); a session preview's head has one too (web/features/peek Body.tsx, its session's usage).
+ */
+export function MeterFace({ v, tokens, main }: { v: ReturnType<typeof meterView> | null; tokens?: Ref<HTMLSpanElement>; main?: boolean }): ReactNode {
+  const t = useT(), id = (x: string) => (main ? x : undefined);
+  const pct = v && v.pct !== null ? v.pct : 0, level = v ? v.level : "";
   return (
     <>
-      <span ref={tokens} id="meter-tokens" className="meter-tokens hide-mobile">{v ? v.short : ""}</span>
-      <span id="meter-ctx" className="meter-ctx" hidden={!v || v.pct === null}>
+      <span ref={tokens} id={id("meter-tokens")} className="meter-tokens hide-mobile">{v ? v.short : ""}</span>
+      <span id={id("meter-ctx")} className="meter-ctx" hidden={!v || v.pct === null}>
         <svg className="meter-ring" viewBox="0 0 14 14" aria-hidden="true">
           <circle className="meter-track" cx="7" cy="7" r="5.5" />
-          <circle id="meter-fill" className="meter-fill" cx="7" cy="7" r="5.5" pathLength="100" strokeDasharray={`${pct} 100`} transform="rotate(-90 7 7)" />
+          <circle id={id("meter-fill")} className="meter-fill" cx="7" cy="7" r="5.5" pathLength="100" strokeDasharray={`${pct} 100`} transform="rotate(-90 7 7)" />
         </svg>
-        <span id="meter-pct" className="meter-pct">{v && v.pct !== null ? v.pctText : ""}</span>
-        <span id="meter-word" className="meter-word" hidden={!WORD[level]}>{WORD[level] ? t(WORD[level]!) : ""}</span>
+        <span id={id("meter-pct")} className="meter-pct">{v && v.pct !== null ? v.pctText : ""}</span>
+        <span id={id("meter-word")} className="meter-word" hidden={!WORD[level]}>{WORD[level] ? t(WORD[level]!) : ""}</span>
       </span>
     </>
   );

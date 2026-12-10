@@ -1,6 +1,6 @@
-// A conversation's rows as PiP's panel and the session preview draw them (Stage 3.3i, D99; 3.4q, 3.5f; the preview's
-// since Stage 5.8s, D320; React since Stage 8.4a — before it app.d/pip-rows.js). lib.d pipRows (PiP) and peekRows (the
-// preview) fold a state into rows; each row is drawn by its key, so an opened report stays open and the list keeps the
+// A conversation's rows as PiP's panel draws them (Stage 3.3i, D99; 3.4q, 3.5f; React since Stage 8.4a — before it
+// app.d/pip-rows.js; the session preview drew them too from Stage 5.8s until 11.3j, D574: it draws the main log's now).
+// lib.d pipRows folds a state into rows; each row is drawn by its key, so an opened report stays open and the list keeps the
 // rows that did not change. An answer's markdown is a DOM island (fillMarkdown, the renderer of every answer: a streaming
 // tick replaces only the blocks that changed, so a selection or focus in it survives); PiP links "#12" in its answers
 // and reports (pipLinkify, .pip-ref). A code block's fold and Copy in an answer are handled by the log's click
@@ -16,7 +16,7 @@ import { atBottom, fullTime, msgTime } from "../lib/core-sessions.ts";
 import { pipRefs, pipToolKey } from "../lib/pip.ts";
 
 
-/** A row of lib pipRows / peekRows (its shape by kind). */
+/** A row of lib pipRows (its shape by kind). */
 export type Row = { kind: string; key: string; [k: string]: any };
 
 /** A message's time (app.js timeNode): a small <time> with the full date and time as its tooltip; none without one. */
@@ -130,7 +130,7 @@ function PipAnswer({ row }: { row: Row }) {
   );
 }
 
-/** One of PiP's rows (lib.d pipRows): `sid` PiP's id (its bubbles' thumbnails). The preview draws its own kinds and the rest as these. */
+/** One of PiP's rows (lib.d pipRows): `sid` PiP's id (its bubbles' thumbnails). */
 export function PipRow({ row, sid }: { row: Row; sid?: string }) {
   const t = useT();
   const k = row.kind;
@@ -184,49 +184,6 @@ function LinkText({ text }: { text: string }) {
     pipLinkify(n);
   }, [text]);
   return <div className="pip-report-text" ref={ref} />;
-}
-
-/** Who sent a bubble that is not the person's (lib peekMore's `from`): the parent, the team's lead or a member. */
-function fromText(t: (k: string, p?: Record<string, unknown>) => string, f: { kind: string; name?: string }): string {
-  return f.kind === "parent" ? t("sa.fromParent") : f.kind === "lead" ? t("team.fromLead") : t("team.from", { name: f.name || "?" });
-}
-
-/**
- * One row of the session preview (lib.d peekRows): a message from the parent or the team (its sender, the text as
- * Markdown), a person's bubble, an answer (with `sid`'s folder for images), a report batch; the rest as PiP's.
- */
-export function PeekRow({ row, sid }: { row: Row; sid: string }) {
-  const t = useT();
-  if (row.kind === "user" && row.from) {
-    return (
-      <div className="tm-msg peek-from" data-kind={row.kind}>
-        <div className="tm-head">
-          <Icon name={row.from.kind === "parent" ? "sparkle" : "message"} />
-          <span className="tm-from">{fromText(t, row.from)}</span>
-          <TimeNode at={row.at} />
-        </div>
-        <Markdown cls="md tm-body" text={row.text} folder={sid} />
-      </div>
-    );
-  }
-  if (row.kind === "answer") {
-    // (the markdown node stays in place: a streaming tick replaces only the blocks that changed, as in the main log)
-    return (
-      <div className="pip-msg pip-answer" data-kind={row.kind}>
-        <Markdown cls="pip-md" text={row.text} folder={sid} />
-        {row.live ? null : <TimeNode at={row.at} />}
-      </div>
-    );
-  }
-  if (row.kind === "reports") {
-    return (
-      <details className="pip-report" data-kind={row.kind}>
-        <summary>{`${t("sa.report", { count: row.names.length || 1 })} · ${row.names.join(", ")}`}</summary>
-        <div className="pip-report-text">{row.text}</div>
-      </details>
-    );
-  }
-  return <PipRow row={row} />;
 }
 
 /** A row's React key: its key, with its kind (a row whose kind changed is drawn anew, as its tag may differ). */

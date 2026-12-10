@@ -10,18 +10,18 @@
 import { createElement, Fragment, useEffect, useLayoutEffect, useMemo, type ReactNode } from "react";
 import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { fillEarlierGap } from "./earlier.ts";
+import { earlierNext, fillEarlierGap } from "./earlier.ts";
 import { KeyedRows, type Row } from "./rows.tsx";
 import { liveShown } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
 import { itemView, NoteView } from "./items.tsx";
 import { transcriptView } from "./views.ts";
-import { earlierView, oldestEntryId } from "../../lib/core-sessions.ts";
+import { earlierView } from "../../lib/core-sessions.ts";
 import { groupItems } from "../../lib/core-tools.ts";
 
 /** An item's React view: a basic type's (items.tsx), a feature's (registerTranscriptView), or — a type nobody
  * registered — one quiet line with its text, as a note. */
-const views = (item: any) => itemView(item) ?? transcriptView(item.type) ?? NoteView;
+export const views = (item: any) => itemView(item) ?? transcriptView(item.type) ?? NoteView; // (and a session preview's, Stage 11.3j)
 
 const sign = (loc: string, items: any[], keys: string[]): Row[] => keys.map((key, i) => ({ key, item: items[i], sig: loc + JSON.stringify(items[i]) }));
 
@@ -79,10 +79,8 @@ function Transcript({ col }: { col: HTMLElement }): ReactNode {
   // the button and the gap, after the rows are in (was app.js syncEarlier, state 10)
   useLayoutEffect(() => {
     if (cached) return;
-    const liveMin = oldestEntryId(live);
-    if (earlier.items.length && earlier.anchor !== undefined && liveMin !== undefined && liveMin > earlier.anchor && !earlier.loading) void fillEarlierGap(liveMin);
-    // before anything is loaded, while the state says there is more; after, while the server said so
-    const more = liveMin !== undefined && (earlier.items.length ? earlier.hasMore : !!(drawn && drawn.earlier));
+    const { gap, more } = earlierNext(drawn, live, earlier);
+    if (gap !== undefined) void fillEarlierGap(gap);
     const btn = document.getElementById("earlier-btn") as HTMLButtonElement | null;
     if (btn) {
       btn.hidden = !more;

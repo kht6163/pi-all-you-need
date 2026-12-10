@@ -1,7 +1,7 @@
 /* ---- the preview of a linked session (Stage 5.8s, D320; public/app.d/peek.js): a modal over the page (#confirm's
-   scaffolding: .confirm, .cf-backdrop, .cf-panel), its head (the name, its work, Go to session, Close), its conversation
-   (PiP's rows: web/features/pip/pip.css .pip-msg / .pip-bubble / .pip-md / .pip-steps / .pip-note; a message from the parent or the
-   team: web/features/teams/teams.css .tm-msg) and a box that sends it a message; a phone's fills the screen. */
+   scaffolding: .confirm, .cf-backdrop, .cf-panel), its head (the name, its context use, its work, Go to session, Close),
+   its conversation (Stage 11.3j, D574: the main log's rows — their own rules; .peek-col as #col's column) and a box that
+   sends it a message; a phone's fills the screen. */
 .peek{ place-items:center; }
 .peek-panel{ width:min(760px, 100%); height:min(86vh, 860px); max-height:100%; padding:0; gap:0; border-top-color:var(--border-strong); overflow:hidden; }
 .peek-head{ display:flex; flex-wrap:wrap; align-items:center; gap:var(--s-2); flex:none; min-height:48px; padding:var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }
@@ -13,7 +13,16 @@
 .peek-go{ flex:none; display:inline-flex; align-items:center; gap:6px; white-space:nowrap; text-decoration:none; }
 .peek-go .i{ width:14px; height:14px; }
 .peek-close{ flex:none; }
-.peek-log{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:var(--s-2); padding:var(--s-3) var(--s-4); font-size:14px; }
+.peek-log{ flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:var(--s-3); padding:var(--s-3) var(--s-4); }
+.peek-col, .peek-earlier{ display:flex; flex-direction:column; gap:var(--s-3); min-width:0; }
+.peek-col[hidden]{ display:none; }
+.peek-note{ align-self:center; }
+/* (no viewer here: a path is the open session's) */
+.peek-log code[data-path]{ cursor:text; text-decoration:none; }
+/* the head's context use: the top bar meter's look, nothing to press */
+.peek-meter{ margin:0; cursor:default; }
+.peek-meter:hover{ background:none; color:var(--fg-muted); }
+:root[data-view=empty] .peek-meter{ display:inline-flex; }
 .peek-log:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
 .peek-line{ flex:none; margin:0; padding:6px var(--s-4); border-top:1px solid var(--border); font-size:13px; color:var(--danger); }
 .peek-form{ flex:none; display:flex; align-items:flex-end; gap:var(--s-2); padding:var(--s-2) var(--s-3) var(--s-3) var(--s-4); border-top:1px solid var(--border); }

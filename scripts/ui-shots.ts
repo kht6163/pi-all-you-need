@@ -314,7 +314,7 @@ async function scenes(p: Page, base: string, made: string[], ctx: { home: string
     await p.eval(`document.getElementById("meter").click()`);
     await p.until(`document.getElementById("aside").hidden`, "the overview closed", 5000);
     await p.eval(`document.querySelector('#col .sa-card[data-status="idle"] .sa-open').click()`);
-    await p.until(`!document.getElementById("peek").hidden && !!document.querySelector("#peek-log .peek-from")`, "the peek", 10000);
+    await p.until(`!document.getElementById("peek").hidden && !!document.querySelector("#peek-log .sa-msg")`, "the peek", 10000);
     await shoot(p, "peek", made);
     await p.key("Escape", "Escape", 27);
     await p.until(`document.getElementById("peek").hidden`, "the peek closed", 5000);

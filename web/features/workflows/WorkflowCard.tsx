@@ -10,7 +10,7 @@ import { page } from "../../core/page-ref.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { eidOf, useRow } from "../transcript/items.tsx";
+import { eidOf, useRow, useScope } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { wf, wfAskOff, wfAskOn, wfToggleWhole, type WfNode, type WfRun } from "./store.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -79,7 +79,8 @@ export const WorkflowCard: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
   const [, cb] = useRow<HTMLDivElement>(rowRef, {});
   const id = String(item.run);
-  const run = useStore(wf, (s) => s.runs.find((r) => r.id === id) ?? null);
+  // (Stage 11.3j, D574) the runs are the open session's (its store): a session preview shows the card's name only
+  const sc = useScope(), found = useStore(wf, (s) => s.runs.find((r) => r.id === id) ?? null), run = sc ? null : found;
   const whole = useStore(wf, (s) => s.whole.includes(id));
   const allAsking = useStore(wf, (s) => s.asking);
   const prog = useStore(wf, (s) => s.prog);

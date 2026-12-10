@@ -16,7 +16,7 @@ import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { pageStores } from "../../core/stores.ts";
 import { fillMarkdown } from "../rich/markdown.ts";
-import { eidOf, MsgTime, useRow } from "../transcript/items.tsx";
+import { eidOf, MsgTime, useRow, useScope, useSid } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { iconHref } from "../../core/icons.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -35,12 +35,13 @@ function Markdown({ text, sid }: { text: string; sid: string | null }): ReactNod
   return <div ref={ref} className="md tm-body" />;
 }
 
+const who = (state: unknown): string => { const tm = (teamOf as (x: unknown) => { role: string; name?: string } | null)(state); return tm ? (tm.role === "lead" ? "lead" : tm.name || "") : ""; };
 /** The log row of item "team-message" (a row view since Stage 8.8a; was a vanilla row with this inside as an island). */
 export const TeamMessageRow: RowView = ({ item, rowKey, rowRef }) => {
   const [, cb] = useRow<HTMLDetailsElement>(rowRef, {});
-  const sid = useStore(pageStores().session, (s) => s.sid);
+  const sc = useScope(), sid = useSid(); // (Stage 11.3j: a preview's session in a preview)
   // sent or got, as this session sees it: a lead sent what came from the lead, a member what came from its name
-  const me = useStore(pageStores().session, (s) => { const tm = s.state ? (teamOf as (x: unknown) => { role: string; name?: string } | null)(s.state) : null; return tm ? (tm.role === "lead" ? "lead" : tm.name || "") : ""; });
+  const mine = useStore(pageStores().session, (s) => who(s.state)), me = sc ? who(sc.state) : mine;
   const sent = !!me && item.from === me;
   return (
     <details ref={cb} className="tool tm-msg msg" data-from="team" data-key={rowKey} {...eidOf(item)}>

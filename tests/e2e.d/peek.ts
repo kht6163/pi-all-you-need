@@ -1,5 +1,6 @@
 // Stage 5.8s (D320): a subagent card's Open previews the child's session over the page (public/app.d/peek.js) instead
-// of opening it: the parent's brief and the child's answer in a modal (the page's route unchanged), live while the child
+// of opening it (Stage 11.3j, D574: drawn as the main log draws it — thinking, tool calls; the child's context use in its
+// head): the parent's brief and the child's answer in a modal (the page's route unchanged), live while the child
 // works (its own aux stream: a held stub answer shows at once and ends when its gate opens), a box that sends the child
 // a message as its own composer does; Esc and Back close it (the focus back on Open); a Ctrl+click is the browser's (no
 // preview); Tab stays in it; Go to session opens the child with no layer's history entry left behind (one entry over
@@ -44,8 +45,8 @@ export default [
         const start = await page.eval<number>(at);
         // the plain click: the preview over the parent (the route stays), the brief and the answer, the child's name
         await page.eval(`(() => { const a = ${open}; a.focus(); a.click(); })()`);
-        await page.until(`${SHOWN} && ${layers(1)} && document.querySelector("#peek-log .peek-from") && ${LOG}.includes("stub reply: hello peek")`, "the preview with the brief and the answer");
-        expect(await page.eval(`[location.hash, document.querySelector("#peek-title .peek-name").textContent, document.querySelector("#peek-log .peek-from .tm-from").textContent, document.getElementById("peek-go").getAttribute("href"), document.getElementById("app").inert]`))
+        await page.until(`${SHOWN} && ${layers(1)} && document.querySelector("#peek-log .sa-msg") && ${LOG}.includes("stub reply: hello peek")`, "the preview with the brief and the answer");
+        expect(await page.eval(`[location.hash, document.querySelector("#peek-title .peek-name").textContent, document.querySelector("#peek-log .sa-msg .tm-from").textContent, document.getElementById("peek-go").getAttribute("href"), document.getElementById("app").inert]`))
           .toEqual([`#${psid}`, "e2e-peek", await tr(page, "sa.fromParent"), `#${child}`, true]);
         await tabStaysIn(page, "#peek .peek-panel");
         // Esc: closed, the focus back on Open
@@ -65,11 +66,17 @@ export default [
         await page.until(`${SHOWN} && ${layers(1)} && ${LOG}.includes("stub reply: hello peek")`, "the preview a third time");
         await page.eval(`(() => { ${setValue("#peek-text", g.hold)}; document.getElementById("peek-form").requestSubmit(); })()`);
         // (a live answer shows the start of its head: the stream's masker holds its last words back until more come)
-        await page.until(`([...document.querySelectorAll("#peek-log .pip-answer")].at(-1)?.textContent || "").startsWith(${JSON.stringify(HOLD_HEAD.slice(0, 14))}) && document.querySelector("#peek-log .pip-working") && document.getElementById("peek-state").dataset.busy === "1" && !document.getElementById("peek-state").hidden && document.getElementById("peek-text").value === ""`, "the held answer live, working, the box emptied");
+        await page.until(`([...document.querySelectorAll("#peek-log .msg-assistant")].at(-1)?.textContent || "").startsWith(${JSON.stringify(HOLD_HEAD.slice(0, 14))}) && document.querySelector("#peek-log .thinking.live") && document.getElementById("peek-state").dataset.busy === "1" && !document.getElementById("peek-state").hidden && document.getElementById("peek-text").value === ""`, "the held answer live, working, the box emptied");
         expect(await page.eval(`document.getElementById("peek-text").placeholder`)).toBe(await tr(page, "peek.placeholderBusy", { name: "e2e-peek", mode: await tr(page, "queue.steer") }));
-        expect(await page.eval(`[...document.querySelectorAll("#peek-log .pip-user .pip-bubble")].some((b) => b.textContent === ${JSON.stringify(g.hold)})`)).toBe(true);
+        expect(await page.eval(`[...document.querySelectorAll("#peek-log .msg-user .bubble")].some((b) => b.textContent === ${JSON.stringify(g.hold)})`)).toBe(true);
         g.open();
         await page.until(`${LOG}.includes(${JSON.stringify(HOLD_TEXT)}) && document.getElementById("peek-state").hidden`, "the answer ended live, not working");
+        // (Stage 11.3j, D574) drawn as the main log draws it: the child's thinking and its tool call (a Trace row), not one
+        // short line; the head has the child's context use (the main meter's ring and %)
+        await page.eval(`(() => { ${setValue("#peek-text", "STUB_THINK_PLAIN")}; document.getElementById("peek-form").requestSubmit(); })()`);
+        await page.until(`document.querySelector("#peek-log .reasoning") && document.querySelector('#peek-log .tool.tr[data-status="done"] .target') && ${LOG}.includes("thinking=") && document.getElementById("peek-state").hidden`, "the child's thinking and its tool call");
+        expect(await page.eval(`[document.querySelector("#peek-log .tool.tr .target").textContent, /^(<1|\\d+)%$/.test(document.querySelector("#peek-meter .meter-pct").textContent), !!document.querySelector("#peek-meter [id]"), !document.querySelector("#peek-log .msg-edit, #peek-log .ans-fork")]`))
+          .toEqual(["echo think-ok", true, false, true]);
         expect(await page.eval(`location.hash`)).toBe(`#${psid}`);
         // Go to session: the child opens; the preview's entry went first, so the child's entry is right over the parent's
         await page.eval(`document.getElementById("peek-go").click()`);
@@ -116,7 +123,7 @@ export default [
       await page.until(`${rep}.querySelector(".sa-raw").getAttribute("aria-pressed") === "false" && ${rep}.querySelector(".sa-part-md h2")`, "formatted again");
       // its Open: the child's preview
       await page.eval(`${rep}.querySelector(".sa-part .sa-open").click()`);
-      await page.until(`${SHOWN} && ${layers(1)} && document.querySelector("#peek-title .peek-name").textContent === "e2e-md" && document.querySelector("#peek-log .pip-answer h2")`, "the child's preview, its answer as Markdown");
+      await page.until(`${SHOWN} && ${layers(1)} && document.querySelector("#peek-title .peek-name").textContent === "e2e-md" && document.querySelector("#peek-log .msg-assistant h2")`, "the child's preview, its answer as Markdown");
       await page.key("Escape", "Escape", 27);
       await page.until(`!${SHOWN} && ${layers(0)} && location.hash === "#${psid}"`, "closed");
     },

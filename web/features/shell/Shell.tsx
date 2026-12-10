@@ -14,7 +14,7 @@ import { stores, useStore } from "../../core/store.ts";
 import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { cardChoice } from "../transcript/folds.ts";
-import { eidOf, MsgTime, useFold, useFolds, useRow } from "../transcript/items.tsx";
+import { eidOf, MsgTime, useFold, useFolds, useRow, useSid } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { fmtDuration, fmtElapsed } from "../../lib/core-tools.ts";
@@ -43,7 +43,7 @@ function Copy({ text }: { text: () => string }): ReactNode {
 export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   const tt = useT();
   useFolds();
-  const [, cb] = useRow<HTMLDetailsElement>(rowRef, { __item: item });
+  const [ref, cb] = useRow<HTMLDetailsElement>(rowRef, { __item: item });
   const choice = cardChoice(rowKey), open = choice ?? true;
   const toggle = useFold(rowKey, open);
   const [full, setFull] = useState<{ id: number; text: string } | null>(null);
@@ -54,13 +54,13 @@ export const ShellRow: RowView = ({ item, rowKey, rowRef }) => {
   const out = shown ? shown.text : item.status === "failed" ? item.error || "" : item.output || (item.status === "killed" && item.error ? tt("shell.cut") : "");
   const setup = item.origin === "setup";
   const ms = fmtDuration(item.ms);
+  const sid = useSid(); // (Stage 11.3j: a preview's session in a preview)
   const loadFull = async () => {
-    const sid = stores().session.getState().sid;
     if (!sid || loading) return;
     setLoading(true);
     try {
       const r: any = await api(`/api/sessions/${sid}/shell/${item.entryId}`);
-      if (sid !== stores().session.getState().sid) return;
+      if (!ref.current?.isConnected) return; // (another session opened meanwhile, or the preview closed)
       flushSync(() => setFull({ id: item.entryId, text: String(r.text ?? "") }));
     } catch (err) {
       if (!loggedOut(err)) page.notice(() => t("tool.showFullFailed", { error: errText(err) }));

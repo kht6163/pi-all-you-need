@@ -7,7 +7,7 @@ import { useT } from "../../core/i18n.ts";
 import { Sheet } from "../../core/sheet.tsx";
 import { useStore } from "../../core/store.ts";
 import { Icon } from "../../ui/controls.tsx";
-import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
+import { eidOf, useFold, useFolds, useRow, useScope } from "../transcript/items.tsx";
 import { cardChoice } from "../transcript/folds.ts";
 import type { RowView } from "../transcript/rows.tsx";
 import { bg, closeBg, openBg, panel } from "./store.ts";
@@ -42,6 +42,7 @@ function When({ at }: { at?: number }) {
 /** The card's summary and body (a fold card like "!cmd"'s): how it ended, how long it ran, the end of its output, Output, Copy. */
 export function BgCard({ item }: { item: CardItem }) {
   const t = useT();
+  const sc = useScope(); // (Stage 11.3j: a session preview opens no output panel — it is the open session's)
   const badge = bgBadge(item);
   const [copied, setCopied] = useState<string | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -62,8 +63,8 @@ export function BgCard({ item }: { item: CardItem }) {
       <div className="tool-body">
         <div className="bg-card-actions">
           {item.clipped ? <span className="bg-card-cut">{t("bg.cardEnd")}</span> : null}
-          {item.kind === "antigravity" && item.task ? <button className="bg-card-open bg-agy-open" type="button" onClick={() => openAgyRun(page.currentSession() || "", item.task!)}><Icon name="terminal" /><span>{t("agy.run.open")}</span></button> : null}
-          <button className="bg-card-open" type="button" onClick={() => openBg("session", page.currentSession() || undefined, item.task)}><Icon name="terminal" /><span>{t("bg.showOutput")}</span></button>
+          {item.kind === "antigravity" && item.task && !sc ? <button className="bg-card-open bg-agy-open" type="button" onClick={() => openAgyRun(page.currentSession() || "", item.task!)}><Icon name="terminal" /><span>{t("agy.run.open")}</span></button> : null}
+          {sc ? null : <button className="bg-card-open" type="button" onClick={() => openBg("session", page.currentSession() || undefined, item.task)}><Icon name="terminal" /><span>{t("bg.showOutput")}</span></button>}
           <button className="bg-card-copy" type="button" title={t("bg.copyOutput")} aria-label={t("bg.copyOutput")} onClick={() => void copy()}><Icon name="copy" /><span>{t(copied ?? "code.copy")}</span></button>
           <When at={item.at} />
         </div>

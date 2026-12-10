@@ -18,7 +18,7 @@ import { useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { Markdown, TimeNode } from "../../ui/pip-rows.tsx";
 import { cardChoice } from "../transcript/folds.ts";
-import { eidOf, useFold, useFolds, useRow } from "../transcript/items.tsx";
+import { eidOf, useFold, useFolds, useRow, useSid } from "../transcript/items.tsx";
 import type { RowView } from "../transcript/rows.tsx";
 import { saIcon, saOf, saStore, saTeam, saToggleRun, type Child, type SaRun } from "./store.ts";
 import { modelRefLabel } from "../../lib/core-models.ts";
@@ -28,7 +28,6 @@ import { fmtElapsed } from "../../lib/core-tools.ts";
 import { subagentProgressText, subagentReportKey, subagentStatusKey } from "../../lib/subagents.ts";
 import { teamStatusKey } from "../../lib/teams.ts";
 
-const cur = (): string => stores().session.getState().sid || "";
 
 /** (Stage 10.0d) A state's word colour: a failure red, the quiet ones muted (sheet s6). */
 const TONE: Record<string, string> = { failed: "st-fail", queued: "st-q", stopped: "st-q", deleted: "st-q" };
@@ -137,6 +136,7 @@ function RawToggle({ pressed, toggle }: { pressed: boolean; toggle: () => void }
 /** (Stage 5.8t) One report of a batch (lib reportParts): its head, then its answer or its line. */
 function ReportPart({ p }: { p: any }) {
   const t = useT();
+  const sid = useSid(); // (Stage 11.3j: a preview's session in a preview)
   return (
     <section className="sa-part" data-kind={p.kind} data-status={p.status}>
       <div className="sa-part-head">
@@ -145,7 +145,7 @@ function ReportPart({ p }: { p: any }) {
         {p.kind !== "workflow" && p.sessionId ? <a className="lnk sa-open" href={`#${p.sessionId}`} data-peek={p.sessionId} data-peek-name={p.name} data-peek-kind="subagent" title={t("peek.openTitle")}>{t("sa.open")}</a> : null}
       </div>
       {p.kind !== "answer" ? <p className="sa-part-line">{p.head}</p> : null}
-      {p.body ? <Markdown cls="md sa-part-md" text={p.body} folder={cur() || undefined} /> : null}
+      {p.body ? <Markdown cls="md sa-part-md" text={p.body} folder={sid || undefined} /> : null}
       {p.cut && p.kind === "answer" ? <p className="sa-cut">{t("report.answerCut")}</p> : null}
     </section>
   );
@@ -185,6 +185,7 @@ export const SaReportRow: RowView = ({ item, rowKey, rowRef }) => {
 /** The parent agent's message in a child's own session (item "subagent-message", Stage 4.7n, D226): from the parent session (a link), its time, the message as Markdown. */
 export const SaMessageRow: RowView = ({ item, rowKey, rowRef }) => {
   const t = useT();
+  const sid = useSid();
   const [, cb] = useRow<HTMLDivElement>(rowRef, {});
   return (
     <div ref={cb} className="tm-msg sa-msg" data-from="subagent" data-key={rowKey} {...eidOf(item)}>
@@ -193,7 +194,7 @@ export const SaMessageRow: RowView = ({ item, rowKey, rowRef }) => {
         {item.fromId ? <a className="tm-from" href={`#${item.fromId}`} title={t("sa.fromParentTitle")}>{t("sa.fromParent")}</a> : <span className="tm-from">{t("sa.fromParent")}</span>}
         <TimeNode at={item.at} />
       </div>
-      <Markdown cls="md tm-body" text={item.text || ""} folder={cur() || undefined} />
+      <Markdown cls="md tm-body" text={item.text || ""} folder={sid || undefined} />
       {item.clipped ? <p className="tm-cut">{t("sa.msgCut")}</p> : null}
     </div>
   );

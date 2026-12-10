@@ -1,5 +1,4 @@
-// The preview of a linked session (Stage 5.8s, D320): lib.d/peek.js (plainClick, peekRows: pipRows with the parent's
-// brief, a team's messages and a report batch as rows of their own; PiP's rows unchanged), the links that open it (the
+// The preview of a linked session (Stage 5.8s, D320): lib.d/peek.js (plainClick; its peekRows went in Stage 11.3j), the links that open it (the
 // card's Open, the boards', a workflow node's carry data-peek) and its texts and CSS. The preview itself is React since
 // Stage 8.4a (web/features/peek): tests/web-peek.test.tsx. In Chrome: tests/e2e.d/peek.ts. Run: bun test tests/ui-peek.test.ts
 import { describe, expect, test } from "bun:test";
@@ -15,39 +14,7 @@ describe("lib.d/peek.js", () => {
     const c = (o: Record<string, unknown> = {}) => UI.plainClick({ button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...o });
     expect([c(), c({ ctrlKey: true }), c({ metaKey: true }), c({ shiftKey: true }), c({ altKey: true }), c({ button: 1 }), c({ button: 2 }), UI.plainClick(null)]).toEqual([true, false, false, false, false, false, false, false]);
   });
-
-  test("peekRows: a subagent's conversation: the parent's brief and team messages as bubbles that say who sent them, the person's own bubble, tool runs in a line, answers, a report batch, the working row", () => {
-    const state = {
-      busy: true,
-      items: [
-        { type: "subagent-message", fromId: "4", text: "**do** a.txt", at: 10 },
-        { type: "tool", id: "t1", name: "read", status: "done" },
-        { type: "thinking", text: "hm" },
-        { type: "tool", id: "t2", name: "bash", status: "error" },
-        { type: "assistant", text: "done", at: 20 },
-        { type: "user", text: "and b.txt?", at: 30 },
-        { type: "team-message", from: "lead", fromId: "7", text: "hi", at: 40 },
-        { type: "team-message", from: "rev", fromId: "x9", text: "ok", at: 41 },
-        { type: "subagent-report", reports: [{ name: "a" }, { name: 3 }], text: "[subagent a answered, no reply needed]" },
-        { type: "note", code: "reset", text: "Context reset" },
-        { type: "assistant", text: "work", live: true },
-      ],
-    };
-    const rows = UI.peekRows(state);
-    expect(rows.map((r: any) => r.kind)).toEqual(["user", "steps", "answer", "user", "user", "user", "reports", "note", "answer", "working"]);
-    expect(rows[0]).toMatchObject({ kind: "user", text: "**do** a.txt", from: { kind: "parent", name: "", id: "4" }, at: 10 });
-    expect(rows[1]).toMatchObject({ kind: "steps", count: 2, name: "bash", failed: 1 });
-    expect(rows[3].from).toBeUndefined(); // (the person's own)
-    expect([rows[4].from, rows[5].from]).toEqual([{ kind: "lead", name: "lead", id: "7" }, { kind: "member", name: "rev", id: "" }]);
-    expect(rows[6]).toMatchObject({ kind: "reports", names: ["a"], text: "[subagent a answered, no reply needed]" });
-    expect(rows[8]).toMatchObject({ kind: "answer", text: "work", live: true });
-    // every key distinct and stable (the log is reconciled by them)
-    expect(new Set(rows.map((r: any) => r.key)).size).toBe(rows.length);
-    expect(UI.peekRows(state).map((r: any) => r.key)).toEqual(rows.map((r: any) => r.key));
-    // PiP's own rows (no third argument) are as before: those items are notes when they have text
-    expect(UI.pipRows(state).map((r: any) => r.kind)).toEqual(["note", "steps", "answer", "user", "note", "note", "note", "note", "answer", "working"]);
-    expect(UI.peekMore({ type: "agent-call", text: "x" }, "k", {})).toBeUndefined();
-  });
+  // (Stage 11.3j, D574) peekRows went: the preview draws the main log's rows (tests/web-peek.test.tsx "the preview's log")
 });
 
 describe("the preview's links", () => {

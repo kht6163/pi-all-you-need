@@ -1,4 +1,4 @@
-// (Stage 10.9c) PiP's rows: what the PiP panel and the session preview (web/lib/peek.ts) draw a session's state as.
+// (Stage 10.9c) PiP's rows: what the PiP panel draws a session's state as (the session preview did too until Stage 11.3j).
 // Was pip-first.ts's: no first-screen module draws rows (the panel and the preview are lazy chunks), so it is apart.
 import { itemKeys } from "./core-tools";
 import { str } from "./pip-first";
