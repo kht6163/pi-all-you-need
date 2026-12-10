@@ -22,6 +22,9 @@ import { restartedServer } from "../../lib/core-composer.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { relTime } from "../../lib/core-sessions.ts";
 import "./errors.ts";
+import type { DrainView } from "../../../src/shared/drain.ts";
+import { DrainNotice } from "../general/drain.tsx";
+import { drainBusy, drainStore, drainWhat, loadDrain } from "../general/drain-store.ts";
 
 type T = ReturnType<typeof useT>;
 type Msg = { text: () => string; kind: string } | null;
@@ -54,6 +57,7 @@ export function UpdateBlock() {
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
   const [liveStep, setLiveStep] = useState<string | undefined>();
+  const drainWaits = useStore(drainStore, (s) => !!s.view?.waiting);
   const seq = useRef(0);
   const load = async () => {
     const n = ++seq.current;
@@ -72,7 +76,7 @@ export function UpdateBlock() {
   if (!st) return null;
 
   const step = liveStep ?? st.applying?.step ?? (applying ? "fetch" : undefined);
-  const busy = applying || !!step;
+  const busy = applying || !!step || drainWaits;
   const a = st.available ? st.apply : undefined;
   // (while an update runs the status has no `apply`: [Update] stays, disabled)
   const canApply = st.available && !!st.latest && !st.restartNeeded && (!!a?.ok || !!step);
@@ -107,21 +111,26 @@ export function UpdateBlock() {
     const pk = a?.ok && a.how === "package" ? a : undefined;
     const p = { from: st.disk?.version ?? st.current.version, to: st.latest.version, repo: st.source, where: pk?.via === "github" ? "GitHub" : "npm" }, tag = st.latest.tag;
     const body = pk ? (st.supervised ? "update.confirmPackage" : "update.confirmPackageManual") : st.supervised ? "update.confirm" : "update.confirmManual";
+    // (Stage 11.2a, D565) under a supervisor with work going on: "when idle" (the primary button) or "now"
+    const v = st.supervised ? await loadDrain() : null, atWork = drainBusy(v?.counts);
+    let now = false;
     const yes = await page.confirmDanger({
       title: () => t("update.confirmTitle"),
-      body: () => [["", t(body, p)]],
-      ok: () => t("update.apply"),
+      body: () => [["", t(body, p)], ...(atWork ? [["", t("drain.busyNow", { what: drainWhat(v!.counts, t) })] as [string, string]] : [])],
+      ok: () => t(atWork ? "drain.updateIdle" : "update.apply"),
       cancel: () => t("ctx.cancel"),
+      ...(atWork ? { plain: true, alt: { text: () => t("drain.updateNow"), pick: () => { now = true; } } } : {}),
     });
-    if (!yes) return;
+    if (!yes && !now) return;
+    const idle = atWork && yes;
     setApplying(true);
     setMsg(null);
     setDetail("");
     setCmds(null);
     const before = stores().me.getState().me?.boot;
-    let r: { restart?: string; installed?: boolean };
+    let r: { restart?: string; installed?: boolean; waiting?: boolean; drain?: DrainView };
     try {
-      r = (await api("/api/update/apply", { method: "POST", body: JSON.stringify({ tag }) })) as typeof r;
+      r = (await api("/api/update/apply", { method: "POST", body: JSON.stringify(idle ? { tag, when: "idle" } : { tag }) })) as typeof r;
     } catch (e) {
       const err = e as ApiError, q = err.params ?? {};
       setApplying(false);
@@ -132,6 +141,13 @@ export function UpdateBlock() {
       if (typeof q.detail === "string" && q.detail) setDetail([err.message, q.detail].join("\n\n"));
       setCmds(strings(q.commands));
       void load();
+      return;
+    }
+    if (r?.waiting) {
+      // it waits for the work to end (the line under the buttons: DrainNotice)
+      if (r.drain) drainStore.setState({ view: r.drain });
+      setApplying(false);
+      setLiveStep(undefined);
       return;
     }
     if (r?.restart === "auto") {
@@ -165,6 +181,7 @@ export function UpdateBlock() {
         {off ? null : <button id="sg-update-check" className="btn btn-outline" type="button" disabled={busy || checking || st.checking} onClick={() => void check()}>{t("update.check")}</button>}
         {link ? <a className="sg-update-open btn btn-outline" href={link} target="_blank" rel="noopener noreferrer"><span>{t("update.openRelease")}</span><Icon name="external" /></a> : null}
       </div>
+      <DrainNotice kind="update" />
       <MsgLine id="sg-update-msg" msg={line ? { text: line.text(), kind: line.kind } : null} />
       {hand ? <p className="field-hint sg-update-hint">{t(hand.some((c) => c.startsWith("bun ")) ? "update.commandsHintPackage" : "update.commandsHint")}</p> : null}
       <pre id="sg-update-commands" className="term sg-update-pre" hidden={!hand}>{hand ? hand.join("\n") : ""}</pre>

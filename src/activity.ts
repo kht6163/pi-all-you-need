@@ -70,6 +70,17 @@ export function busyConversations(graph: Graph): Set<string> {
   return busy;
 }
 
+/**
+ * (Stage 11.2a, D565) The conversations a restart would cut off now: every one with a live non-background task, a
+ * subagent's (owned) too — unlike busyConversations, which leaves those to their session's row. Background tasks are
+ * durable waits (a schedule, a PR watch, a queue move) that go on after a restart.
+ */
+export function workingConversations(graph: Graph): Set<string> {
+  const out = new Set<string>();
+  for (const n of Object.values(graph?.tasks ?? {})) if (n && !n.background && n.conversationId !== undefined) out.add(String(n.conversationId));
+  return out;
+}
+
 /** (Stage 10.0e) Each busy session's oldest non-background task (the graph's keys are task ids, oldest first). */
 function firstTasks(graph: Graph): Map<string, unknown> {
   const busy = busyConversations(graph), out = new Map<string, unknown>();
@@ -122,6 +133,8 @@ export class SessionActivity {
     const off = state.subscribe(() => this.update(state.value));
     this.unsubscribe = typeof off === "function" ? (off as () => void) : undefined;
   }
+  /** (Stage 11.2a, D565) How many conversations work now, subagents too (workingConversations of the followed graph). */
+  working(): number { return workingConversations(this.state?.value).size; }
   /** Stop following (shutdown). */
   close() {
     clearTimeout(this.timer);

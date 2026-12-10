@@ -67,6 +67,7 @@ import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Upl
 import { loadVendor } from "./vendor.ts";
 import { webBundle, webCacheRoot, type WebBuild } from "./web-build.ts";
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
+import { skillJobRunning } from "./skills/job.ts";
 import { createSkillModes } from "./skills/modes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { createRestartGate, registerAboutRoutes } from "./features/about.ts";
@@ -85,6 +86,7 @@ import { registerContextOpsRoutes } from "./features/context-ops.ts";
 import { registerContextUsageRoutes } from "./features/context-usage.ts";
 import { registerDebugRoutes } from "./features/debug.ts";
 import { registerDeleted } from "./features/deleted.ts";
+import { createDrain, registerDrainRoutes } from "./features/drain.ts";
 import { designArchifyDelivered, registerDesignRoutes } from "./features/design.ts";
 import { registerEndpointRoutes } from "./features/endpoints.ts";
 import { extensionSettings, registerExtensionRoutes } from "./features/extensions.ts";
@@ -1002,15 +1004,18 @@ export async function serve(opts: ServeOptions) {
   // fetch()'s own inline areas (INLINE_AREAS) cannot be registered, so a feature can never shadow them.
   const { route, find: findRoute } = routeTable(INLINE_AREAS);
   const restartGate = createRestartGate(); // (Stage 10.9o) one restart's check or one update at a time
+  // (Stage 11.2a, D565) [Update] / [Restart] "when idle": what a restart would cut off now, its state to every stream as `event: drain`
+  const drain = createDrain({ gate: restartGate, log, counts: () => ({ sessions: agent.activity.working(), background: background.running().length, skills: skillJobRunning() ? 1 : 0 }), onChange: (v) => { const d = JSON.stringify(v); for (const st of streams) st.notify?.(d, "drain"); } });
+  registerDrainRoutes({ route, json, drain }); // GET / POST /api/drain
   registerLspRoutes({ route, json, log, manager: lsp.manager, enabled: () => extensions.isEnabled(LSP_EXTENSION) }); // Settings > LSP (Stage 3.9p)
-  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l), start: { home: paths.root, auth: authMode } }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge(), gate: restartGate }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
+  registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth: authMode, supervised, service: supervised && !!opts.service, boot: BOOT_ID, stub: !!opts.stub, pinned: !!opts.modelId, restart: () => void shutdown("restart", RESTART_CODE), prepareRestart: () => prepareRestart(opts.repo ?? join(import.meta.dir, ".."), { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l) => log(l), start: { home: paths.root, auth: authMode } }), cache: deviceCache, webBuild: () => (web.ok ? { ok: true } : { ok: false, error: web.error }), update: () => update.badge(), gate: restartGate, drain }); // /api/version, /api/me, /api/restart (Stage 3.4d); /api/me's cache (Stage 4.3d), update (Stage 10.9o)
   // (Stage 10.9o, D549) [Update]: the checkout's own git (src/update-apply.ts), only with a source and a checkout to move
   const uRoot = update.root, uSource = update.source;
   const depsOpts = { dataDir: paths.data, env: process.env, execPath: process.execPath, log: (l: string) => log(l) };
   // (D551) a bun global package's [Update]: `bun add -g` by the server's bun (a stub server's: PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM, else off), cwd data/run/update
   const pkg = { installer: packageInstaller(process.env, !!opts.stub, process.execPath).installer, runDir: join(paths.data, "run", "update"), published: (tag: string) => { const s = update.status(); return (s.releases.find((r) => r.tag === tag) ?? (s.latest?.tag === tag ? s.latest : undefined))?.publishedAt; } };
   const updater = uRoot && uSource ? createUpdater({ root: uRoot, source: uSource, env: process.env, gitHome: join(paths.data, "run", "update-home"), nonce: runNonce, log: (l) => log(l), getJson: (u) => update.getJson(u), prepare: (onCheck) => prepareRestart(uRoot, { ...depsOpts, onCheck, start: { home: paths.root, auth: authMode } }), ensureDeps: () => ensureDeps(uRoot, { ...depsOpts, person: true, retryMs: 0 }), pkg }) : undefined; // (Stage 10.9u) the roll back's install: the old lock's packages again, never held back
-  registerUpdateRoutes({ route, json, log, update, updater, gate: restartGate, dataDir: paths.data, supervised, service: supervised && !!opts.service, restart: () => void shutdown("update", RESTART_CODE) }); // the update check and [Update] (Stage 10.9o, D548, D549): /api/update, /api/update/check, /api/update/apply
+  registerUpdateRoutes({ route, json, log, update, updater, gate: restartGate, dataDir: paths.data, supervised, service: supervised && !!opts.service, restart: () => void shutdown("update", RESTART_CODE), drain }); // the update check and [Update] (Stage 10.9o, D548, D549): /api/update, /api/update/check, /api/update/apply
   registerDebugRoutes({ route, json, stub: !!opts.stub, streamCount: () => streams.size, hubStats, hubWork, agent }); // /api/debug/streams, /api/debug/tasks, PIAYN_STUB only (Stage 3.4e)
   registerProviderRoutes({ route, json, log, codedError, agent, directory, flows, credentials, provider, defaultInfo, stub: !!opts.stub });
   registerEndpointRoutes({ route, json, log, endpoints, directory }); // OpenAI-compatible endpoints of Settings > Providers (Stage 4.7q, D229)
@@ -1312,6 +1317,7 @@ export async function serve(opts: ServeOptions) {
     clearInterval(pruneTimer);
     clearInterval(revalidateTimer);
     agent.activity.close();
+    drain.close();
     offAuth();
     authWatch?.close();
     hostKeys.close();

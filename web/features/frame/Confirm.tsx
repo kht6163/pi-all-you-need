@@ -19,6 +19,7 @@ export function Confirm() {
           {/* (Stage 9.8e, D462) the way out on the left, a glyph button; a danger yes is red words on an outlined button
               (no filled button in a danger confirm), a plain yes the screen's one filled button */}
           <button id="cf-cancel" type="button" className="btn" onClick={() => closeConfirm(false)}>{o ? o.cancel() : ""}</button>
+          {o?.alt ? <button id="cf-alt" type="button" className="btn btn-outline danger" onClick={() => { o.alt!.pick(); closeConfirm(false); }}>{o.alt.text()}</button> : null}
           <button id="cf-ok" type="button" className={o?.plain ? "btn btn-primary" : "btn btn-outline danger"} onClick={() => closeConfirm(true)}>{o ? o.ok() : ""}</button>
         </div>
       </div>
@@ -30,8 +31,9 @@ export function Confirm() {
 export function confirmKeys(e: KeyboardEvent): void {
   if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); closeConfirm(false); } // not settings, not the drawer
   else if (e.key === "Tab") {
-    e.preventDefault(); // two buttons: Tab and Shift+Tab both move to the other one
-    const c = document.getElementById("cf-cancel"), k = document.getElementById("cf-ok");
-    (c === document.activeElement ? k : c)?.focus();
+    e.preventDefault(); // the buttons in a ring: Tab the next, Shift+Tab the one before (two: the other one)
+    const bs = ["cf-cancel", "cf-alt", "cf-ok"].map((id) => document.getElementById(id)).filter((b): b is HTMLElement => !!b);
+    const i = bs.indexOf(document.activeElement as HTMLElement);
+    bs[(i + (e.shiftKey ? bs.length - 1 : 1)) % bs.length]?.focus();
   }
 }

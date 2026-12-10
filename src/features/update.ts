@@ -28,6 +28,7 @@
  * /api/me's `update` (src/features/about.ts) and the SSE `update` event (src/server.ts) come from the same book.
  */
 import { join } from "node:path";
+import { type Drain, drainTotal } from "../drain.ts";
 import { acquireLock, LockHeld } from "../lock.ts";
 import { maskDeep } from "../mask.ts";
 import { isJsonObject, refusalBody } from "../refusal.ts";
@@ -52,9 +53,11 @@ export type UpdateRouteDeps = {
   /** Shuts the server down with exit 75 (as POST /api/restart). */
   restart: () => void;
   now?: () => number;
+  /** (Stage 11.2a, D565) "when idle" (src/drain.ts; its gate is `gate`). */
+  drain?: Drain;
 };
 
-export function registerUpdateRoutes({ route, json, log, update, updater, gate, dataDir, supervised, service, restart, now = Date.now }: UpdateRouteDeps): void {
+export function registerUpdateRoutes({ route, json, log, update, updater, gate, dataDir, supervised, service, restart, now = Date.now, drain }: UpdateRouteDeps): void {
   const failed = (e: unknown) => {
     if (e instanceof ApplyError) return json(e.status, refusalBody(e, "all"));
     if (e instanceof UpdateError) return json(e.status, refusalBody(e, "none"));
@@ -86,48 +89,72 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     try { return json(200, maskDeep({ ok: true, status: await update.check() })); } catch (e) { return failed(e); }
   });
-  route("/api/update/apply", {}, async ({ req, srv, smallJson, peer }) => {
-    if (req.method !== "POST") return json(405, { error: "method not allowed" });
-    const { body, error } = await smallJson(256);
-    if (error) return error;
-    if (!isJsonObject(body) || typeof body.tag !== "string" || body.tag.length > 40) return json(400, { error: "send {tag: \"v<version>\"}", code: "update_bad_body" });
-    if (!updater) return json(409, { error: "this server does not update its checkout (PIAYN_UPDATE_SOURCE, PIAYN_UPDATE_ROOT)", code: "update_off" });
-    const busy = gate.busy();
-    if (busy) return json(409, busy === "update" ? { error: "an update is under way", code: "update_busy" } : { error: "a restart is being prepared", code: "restart_busy" });
+  // (Stage 11.2a, D565) {tag, when: "idle"} under a supervisor: while work a restart would cut off goes on (src/drain.ts),
+  // 202 {ok, waiting: true, drain}; the update is made once it ended — the checks below again, then as at once (an answer
+  // nobody waits for: its failure is the drain's `last`). Nothing at work, not supervised, or no drain: as without it.
+  const refusal = async (tag: string): Promise<Response | undefined> => {
     await update.idle(); // a check under way: judged by its result
     const s = update.status();
     if (!s.available || !s.latest) return json(409, { error: "no newer release to update to", code: "update_none" });
-    if (body.tag !== s.latest.tag) return json(409, maskDeep({ error: "another release is the newest now; look again", code: "update_stale", params: { latest: s.latest.tag } }));
-    if (!gate.take("update")) return json(409, { error: "an update is under way", code: "update_busy" });
+    if (tag !== s.latest.tag) return json(409, maskDeep({ error: "another release is the newest now; look again", code: "update_stale", params: { latest: s.latest.tag } }));
+    return undefined;
+  };
+  /** The update itself, the gate held by the caller: its answer, and whether the process restarts (the gate stays). */
+  const applyNow = async (tag: string, peer: string | undefined, how: string, srv?: any, req?: Request): Promise<{ res: Response; restarting: boolean }> => {
     let lock: { release: () => void } | undefined;
     try { lock = acquireLock(join(dataDir, "update.lock")); } catch (e: any) {
-      gate.release();
-      if (e instanceof LockHeld) return json(409, { error: "another piayn process of this home is updating", code: "update_busy" });
+      if (e instanceof LockHeld) return { res: json(409, { error: "another piayn process of this home is updating", code: "update_busy" }), restarting: false };
       throw e;
     }
     let restarting = false;
     try {
-      srv?.timeout(req, 0); // a fetch and an install can take minutes
+      if (req) srv?.timeout(req, 0); // a fetch and an install can take minutes
       cached = undefined;
-      log(`update: ${body.tag} requested from the web UI${peer ? ` (peer ${peer})` : ""}`);
-      const done = await updater.apply(body.tag, {
+      log(`update: ${tag} requested from the web UI${how}${peer ? ` (peer ${peer})` : ""}`);
+      const done = await updater!.apply(tag, {
         step: (st) => update.setApplying(st),
         record: (r) => update.setLast({ at: now(), ...r, restart: supervised ? "auto" : "manual" }),
       });
       update.setApplying(undefined);
       update.refreshDisk();
       const restartHow = supervised ? "auto" : "manual";
-      log(`update: ${body.tag} applied${done.installed ? " (dependencies installed)" : ""}; ${supervised ? `restarting${service ? " (the whole service)" : ""}` : "restart the server by hand to run it"}`);
+      log(`update: ${tag} applied${done.installed ? " (dependencies installed)" : ""}; ${supervised ? `restarting${service ? " (the whole service)" : ""}` : "restart the server by hand to run it"}`);
       if (supervised) { restarting = true; setTimeout(() => restart(), 100); } // after the answer has gone out
-      return json(200, maskDeep({ ok: true, from: done.from, to: done.to, installed: done.installed, restart: restartHow, ...(supervised && !service && done.supervisorChanged ? { supervisorChanged: true } : {}) }));
+      return { restarting, res: json(200, maskDeep({ ok: true, from: done.from, to: done.to, installed: done.installed, restart: restartHow, ...(supervised && !service && done.supervisorChanged ? { supervisorChanged: true } : {}) })) };
     } catch (e) {
-      return failed(e);
+      return { res: failed(e), restarting: false };
     } finally {
       cached = undefined;
       update.setApplying(undefined);
       update.refreshDisk();
       lock.release();
-      if (!restarting) gate.release();
     }
+  };
+  route("/api/update/apply", {}, async ({ req, srv, smallJson, peer }) => {
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(256);
+    if (error) return error;
+    if (!isJsonObject(body) || typeof body.tag !== "string" || body.tag.length > 40 || (body.when !== undefined && body.when !== "idle" && body.when !== "now")) return json(400, { error: "send {tag: \"v<version>\", when?: \"idle\" | \"now\"}", code: "update_bad_body" });
+    if (!updater) return json(409, { error: "this server does not update its checkout (PIAYN_UPDATE_SOURCE, PIAYN_UPDATE_ROOT)", code: "update_off" });
+    const busy = gate.busy();
+    if (busy) return json(409, busy === "update" ? { error: "an update is under way", code: "update_busy" } : { error: "a restart is being prepared", code: "restart_busy" });
+    const tag = body.tag;
+    const no = await refusal(tag);
+    if (no) return no;
+    if (body.when === "idle" && drain && supervised && drainTotal(drain.view().counts) > 0) {
+      const v = drain.begin("update", async () => {
+        const again = await refusal(tag);
+        const r = again ? { res: again, restarting: false } : await applyNow(tag, peer, " (it waited for the work to end)");
+        if (r.restarting) return { ok: true };
+        const j: any = await r.res.clone().json().catch(() => ({}));
+        return { ok: false, code: String(j?.code ?? "update_failed"), error: String(j?.error ?? "") };
+      }, tag);
+      if (!v) return json(409, { error: "an update is under way", code: "update_busy" });
+      return json(202, { ok: true, waiting: true, drain: v });
+    }
+    if (!gate.take("update")) return json(409, { error: "an update is under way", code: "update_busy" });
+    const r = await applyNow(tag, peer, "", srv, req);
+    if (!r.restarting) gate.release();
+    return r.res;
   });
 }

@@ -17,7 +17,10 @@ const { stores } = await import("../web/core/store.ts");
 const { setApi: setApi0, setApiBase } = await import("../web/core/api.ts");
 // (Stage 11.1l) the SYSTEM.md / APPEND_SYSTEM.md card's request (web/features/system-files; its own test:
 // tests/web-system-files.test.tsx) never answers here: not in this file's request lists, no late redraw
-const quiet = <F extends (path: string, init?: RequestInit) => Promise<unknown>>(f: F) => (path: string, init?: RequestInit) => (path.startsWith("/api/system-files") ? new Promise<unknown>(() => {}) : f(path, init));
+// (Stage 11.2a, D565) GET /api/drain (what is at work: the restart's confirmation, the wait's line) says nothing is,
+// unless a test sets `drainNow`; not in the request lists either
+let drainNow: unknown = { counts: { sessions: 0, background: 0, skills: 0 } };
+const quiet = <F extends (path: string, init?: RequestInit) => Promise<unknown>>(f: F) => (path: string, init?: RequestInit) => (path.startsWith("/api/system-files") ? new Promise<unknown>(() => {}) : path === "/api/drain" && !init?.method ? Promise.resolve(drainNow) : f(path, init));
 setApiBase(quiet(async (path) => { throw new Error(`no fake api for ${path} (tests/helpers/web.ts)`); }));
 const setApi = (f: Parameters<typeof setApi0>[0]) => setApi0(f && quiet(f));
 const g = globalThis as any;
@@ -162,5 +165,40 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
       await act(async () => { jest.advanceTimersByTime(500); });
       expect([mes, reloads]).toEqual([2, 1]);
     } finally { jest.useRealTimers(); location.reload = reload; g.fetch = fetch0; }
+  });
+
+  test("(Stage 11.2a, D565) restart with work going on: the confirmation names it; when idle (the primary) POSTs ?when=idle and the card shows the wait with [Now] and [Cancel]", async () => {
+    const asked: any[] = [];
+    vanilla();
+    (pageOwn() as any).confirmDanger = async (c: any) => { asked.push(c); return true; };
+    stores().me.setState({ me: { boot: "b1", supervised: true } as any });
+    const { drainStore } = await import("../web/features/general/drain-store.ts");
+    act(() => drainStore.setState({ view: null }));
+    const posts: string[] = [];
+    const waiting = { counts: { sessions: 2, background: 1, skills: 0 }, waiting: { kind: "restart", since: 1, until: Date.UTC(2026, 0, 1, 12), phase: "waiting" } };
+    drainNow = { counts: { sessions: 2, background: 1, skills: 0 } };
+    try {
+      setApi(async (path, init) => { posts.push(`${init?.method ?? "GET"} ${path}${init?.body ? ` ${init.body}` : ""}`); return path.startsWith("/api/restart") ? { ok: true, waiting: true, drain: waiting } : { ok: true, drain: { counts: waiting.counts, last: { kind: "restart", at: 2, why: "cancelled" } } }; });
+      render(<GeneralPane />);
+      await act(async () => { document.getElementById("sg-restart")!.click(); });
+      const c = asked[0];
+      expect([c.ok(), c.alt?.text(), c.plain, c.body().map((l: [string, string]) => l[1])]).toEqual([
+        W.I18N.t("drain.restartIdle"), W.I18N.t("drain.restartNow"), true,
+        [W.I18N.t("settings.restart.confirm"), W.I18N.t("drain.busyNow", { what: `${W.I18N.t("drain.sessions", { count: 2 })}, ${W.I18N.t("drain.background", { count: 1 })}` })],
+      ]);
+      expect(posts).toEqual(["POST /api/restart?when=idle {}"]);
+      const box = document.getElementById("sg-drain-restart")!;
+      expect(box.textContent).toContain(W.I18N.t("drain.sessions", { count: 2 }));
+      expect([(document.getElementById("sg-restart") as HTMLButtonElement).disabled, !!document.getElementById("sg-drain-now-restart")]).toEqual([true, true]);
+      await act(async () => { document.getElementById("sg-drain-cancel-restart")!.click(); });
+      expect(posts[1]).toBe(`POST /api/drain ${JSON.stringify({ action: "cancel" })}`);
+      expect([document.getElementById("sg-drain-restart")!.textContent, (document.getElementById("sg-restart") as HTMLButtonElement).disabled]).toEqual([W.I18N.t("drain.cancelled"), false]);
+      // [Now] in the confirmation: the plain POST, as without work going on
+      asked.length = 0;
+      (pageOwn() as any).confirmDanger = async (c: any) => { c.alt.pick(); return false; };
+      setApi(async (path, init) => { posts.push(`${init?.method ?? "GET"} ${path}`); return new Promise(() => {}); });
+      await act(async () => { document.getElementById("sg-restart")!.click(); });
+      expect(posts.at(-1)).toBe("POST /api/restart");
+    } finally { drainNow = { counts: { sessions: 0, background: 0, skills: 0 } }; }
   });
 });

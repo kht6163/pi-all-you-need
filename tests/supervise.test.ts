@@ -535,7 +535,7 @@ describe("Settings > General > Restart server", () => {
     const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
     // (behaviour: tests/web-general.test.tsx)
     expect(pane).toContain('<section id="sg-restart-card" className="card st-card" aria-labelledby="sg-restart-h" hidden={!me?.supervised}>');
-    expect(pane).toContain('<button id="sg-restart" className="btn btn-outline" type="button" disabled={busy}');
+    expect(pane).toContain('<button id="sg-restart" className="btn btn-outline" type="button" disabled={busy || waiting}');
     // (Stage 6.7e) the text as /api/me's service says: the whole service's restart, or the server's
     expect(pane).toContain('const hint = me?.service ? "settings.restart.hintService" : "settings.restart.hint";');
     expect(pane).toContain('await api("/api/restart", { method: "POST", body: "{}" });');

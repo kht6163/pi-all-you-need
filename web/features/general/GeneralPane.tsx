@@ -18,6 +18,9 @@ import { openKeys } from "../launcher/store.ts";
 import { restartedServer } from "../../lib/core-composer.ts";
 import { errText, stepIndex } from "../../lib/core-models.ts";
 import { SystemFilesLines } from "../system-files/lazy.ts";
+import type { DrainView } from "../../../src/shared/drain.ts";
+import { DrainNotice } from "./drain.tsx";
+import { drainBusy, drainStore, drainWhat, loadDrain } from "./drain-store.ts";
 
 type T = ReturnType<typeof useT>;
 
@@ -88,15 +91,38 @@ function RestartCard({ t }: { t: T }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: () => string; kind: string } | null>(null);
   const [detail, setDetail] = useState("");
+  const waiting = useStore(drainStore, (s) => !!s.view?.waiting);
   const restart = async () => {
-    if (busy) return;
+    if (busy || waiting) return;
+    // (Stage 11.2a, D565) work going on: "when idle" (the primary button) or "now"
+    const v = await loadDrain(), atWork = drainBusy(v?.counts);
+    let now = false;
     const ok = await page.confirmDanger({
       title: () => t("settings.restart.title"),
-      body: () => [["", t("settings.restart.confirm")]],
-      ok: () => t("settings.restart.button"),
+      body: () => [["", t("settings.restart.confirm")], ...(atWork ? [["", t("drain.busyNow", { what: drainWhat(v!.counts, t) })] as [string, string]] : [])],
+      ok: () => t(atWork ? "drain.restartIdle" : "settings.restart.button"),
       cancel: () => t("ctx.cancel"),
+      ...(atWork ? { plain: true, alt: { text: () => t("drain.restartNow"), pick: () => { now = true; } } } : {}),
     });
-    if (!ok) return;
+    if (!ok && !now) return;
+    if (atWork && ok) {
+      const was = stores().me.getState().me?.boot;
+      setMsg(null);
+      setDetail("");
+      try {
+        const r = (await api("/api/restart?when=idle", { method: "POST", body: "{}" })) as { waiting?: boolean; drain?: DrainView };
+        if (r?.drain) drainStore.setState({ view: r.drain });
+        if (r?.waiting) return;
+      } catch (e) {
+        const err = e as ApiError;
+        if (!loggedOut(err)) setMsg({ text: () => t("settings.restart.error", { error: errText(err.code, err.message, err.params) }), kind: "error" });
+        return;
+      }
+      // (the work ended meanwhile: restarting as at once)
+      setBusy(true);
+      setMsg({ text: () => t("settings.restart.waiting"), kind: "" });
+      return void waitNew(was);
+    }
     setBusy(true);
     setMsg({ text: () => t("settings.restart.checking"), kind: "" });
     setDetail("");
@@ -115,6 +141,9 @@ function RestartCard({ t }: { t: T }) {
       return;
     }
     setMsg({ text: () => t("settings.restart.waiting"), kind: "" });
+    await waitNew(before);
+  };
+  const waitNew = async (before: unknown) => {
     const until = Date.now() + 60000;
     while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, 500));
@@ -132,7 +161,8 @@ function RestartCard({ t }: { t: T }) {
     <section id="sg-restart-card" className="card st-card" aria-labelledby="sg-restart-h" hidden={!me?.supervised}>
       <h3 id="sg-restart-h" className="card-title">{t("settings.restart")}</h3>
       <p id="sg-restart-hint" className="field-hint">{t(hint)}</p>
-      <div><button id="sg-restart" className="btn btn-outline" type="button" disabled={busy} onClick={() => void restart()}><Icon name="rotate-ccw" /><span>{t("settings.restart.button")}</span></button></div>
+      <div><button id="sg-restart" className="btn btn-outline" type="button" disabled={busy || waiting} onClick={() => void restart()}><Icon name="rotate-ccw" /><span>{t("settings.restart.button")}</span></button></div>
+      <DrainNotice kind="restart" load />
       <MsgLine id="sg-restart-msg" msg={msg ? { text: msg.text(), kind: msg.kind } : null} />
       <pre id="sg-restart-detail" className="term sg-restart-detail" hidden={!detail}>{detail}</pre>
     </section>

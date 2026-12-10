@@ -11,8 +11,12 @@ import { OPEN_MODALS } from "../../core/host-modal.ts";
 
 const $ = (id: string) => document.getElementById(id);
 
-/** What a confirmation says: title, body lines [class, text], its two buttons; plain: nothing destructive (the primary button). */
-export type ConfirmText = { title: () => string; body: () => [string, string][]; ok: () => string; cancel: () => string; plain?: boolean };
+/**
+ * What a confirmation says: title, body lines [class, text], its two buttons; plain: nothing destructive (the primary
+ * button). (Stage 11.2a, D565) `alt`: a third button between them (the destructive one when `plain`): it calls `pick`
+ * and the confirmation answers false — the caller tells it from Cancel by what `pick` set.
+ */
+export type ConfirmText = { title: () => string; body: () => [string, string][]; ok: () => string; cancel: () => string; plain?: boolean; alt?: { text: () => string; pick: () => void } };
 type Open = { o: ConfirmText; resolve: (yes: boolean) => void; opener: HTMLElement | null; again: string | null };
 
 /** The open one (null: none), the texts shown (kept after it closes, until the next one), one more at each renderConfirm. */

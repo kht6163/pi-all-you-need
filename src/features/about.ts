@@ -7,6 +7,7 @@
 import type { Agent } from "../agent.ts";
 import type { PrepareResult } from "../deps.ts";
 import type { DeviceCacheInfo } from "../device-cache.ts";
+import { type Drain, drainTotal } from "../drain.ts";
 import { maskDeep } from "../mask.ts";
 import type { ProviderStore } from "../provider.ts";
 import type { ProviderDirectory } from "../registry.ts";
@@ -59,9 +60,11 @@ export type AboutRouteDeps = {
   update?: () => MeUpdate | undefined;
   /** (Stage 10.9o) The gate shared with POST /api/update/apply (default: one of its own). */
   gate?: RestartGate;
+  /** (Stage 11.2a, D565) "when idle" (src/drain.ts; its gate is `gate`): absent, ?when=idle restarts at once. */
+  drain?: Drain;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, update, gate = createRestartGate() }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, update, gate = createRestartGate(), drain }: AboutRouteDeps): void {
   // (Stage 9.7a) one restart's check at a time; (Stage 10.9o) and not while an update runs
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
@@ -105,11 +108,9 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
   // the home's files that would stop the new process (models.json, --auth token's token): 409 restart_start.
   // (Stage 10.9w, SR13 S3) A check that passed keeps the gate until the process ends, as an update that restarts does: an
   // [Update] in the 100 ms before the shutdown would have been cut off in its fetch or merge.
-  route("/api/restart", {}, async ({ req, srv }) => {
-    if (req.method !== "POST") return json(405, { error: "method not allowed" });
-    if (!supervised) return json(409, { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" });
-    if (gate.busy() === "update") return json(409, { error: "an update is under way", code: "update_busy" });
-    if (!gate.take("restart")) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
+  // (Stage 11.2a, D565) ?when=idle: while work a restart would cut off goes on (src/drain.ts), 202 {ok, waiting: true,
+  // drain} and the restart is made once it ended (the same check first); nothing at work: as without it.
+  const restartNow = async (srv: any, req: Request): Promise<{ status: number; body: any; restarting: boolean }> => {
     let ready: PrepareResult;
     try {
       srv?.timeout(req, 0); // an install can take minutes
@@ -118,12 +119,28 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
       ready = { ok: false, code: "restart_start", installed: false, error: `the restart's check failed: ${e?.message ?? e}`, detail: "" };
     }
     if (!ready.ok) {
-      gate.release();
       log(`restart requested from the web UI, not made: ${ready.error}`);
-      return json(409, maskDeep({ error: ready.error, code: ready.code, params: { detail: ready.detail, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } }));
+      return { status: 409, restarting: false, body: maskDeep({ error: ready.error, code: ready.code, params: { detail: ready.detail, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } }) };
     }
     log(`restart requested from the web UI${ready.installed ? " (dependencies installed)" : ""}${service ? " (systemd restarts the whole service)" : ""}`);
     setTimeout(() => restart(), 100); // after the answer has gone out
-    return json(200, ready.installed ? { ok: true, installed: true } : { ok: true });
+    return { status: 200, restarting: true, body: ready.installed ? { ok: true, installed: true } : { ok: true } };
+  };
+  route("/api/restart", {}, async ({ req, srv }) => {
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    if (!supervised) return json(409, { error: "not supervised (started with --no-supervise); restart the server by hand", code: "not_supervised" });
+    if (gate.busy() === "update") return json(409, { error: "an update is under way", code: "update_busy" });
+    if (drain && new URL(req.url).searchParams.get("when") === "idle" && drainTotal(drain.view().counts) > 0) {
+      const v = drain.begin("restart", async () => {
+        const r = await restartNow(undefined, req);
+        return r.restarting ? { ok: true } : { ok: false, code: String(r.body?.code ?? "restart_start"), error: String(r.body?.error ?? "") };
+      });
+      if (!v) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
+      return json(202, { ok: true, waiting: true, drain: v });
+    }
+    if (!gate.take("restart")) return json(409, { error: "a restart is being prepared already", code: "restart_busy" });
+    const r = await restartNow(srv, req);
+    if (!r.restarting) gate.release();
+    return json(r.status, r.body);
   });
 }

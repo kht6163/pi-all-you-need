@@ -32,3 +32,5 @@
 .sg-update-ver{ font-family:var(--font-mono); font-weight:500; }
 .sg-update-link{ color:var(--fg); text-underline-offset:2px; }
 .sg-update-note{ white-space:pre-wrap; overflow-wrap:anywhere; color:var(--fg); }
+/* (Stage 11.2a, D565) an update / restart that waits for the work to end: its line, [Now] and [Cancel] (./drain.tsx) */
+.sg-drain-acts{ display:flex; flex-wrap:wrap; gap:var(--s-2); margin-top:var(--s-1); }
