@@ -6,8 +6,8 @@
 // answers): anything else is a 401 asking for Basic, so the credential helper is the only way in. What each request
 // carried is kept (`requests`): its method, path and Authorization header.
 import { spawnSync } from "node:child_process";
-import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 
 /** git's helpers folder (`git --exec-path`) and its smart-HTTP CGI program there (undefined: none on this machine). */
 export const GIT_EXEC_PATH = (() => { try { return spawnSync("git", ["--exec-path"], { encoding: "utf8" }).stdout.trim(); } catch { return ""; } })();
@@ -169,4 +169,36 @@ export function gitIn(cwd: string, args: string[], env: Record<string, string> =
   });
   if (r.status !== 0) throw new Error(`git ${args.join(" ")} (in ${cwd}): ${r.stderr}`);
   return r.stdout;
+}
+
+/**
+ * (Stage 11.1c, D560) A skill repository on the remote (anonymous reads: gitHttpRemote(root, null)): `files` committed on
+ * `branch` (default main) of the bare repository `repo`, from a work tree beside it (<repo>.work); each value a file's
+ * text, {text, exec} (mode 100755), {link} (a symbolic link), {submodule: <commit id>} (a gitlink, no .gitmodules) or
+ * null (removed). Returns the new commit's id; `tag` also tags it (pushed).
+ */
+export type SkillRepoFile = string | null | { text: string | Uint8Array; exec?: boolean } | { link: string } | { submodule: string };
+export function commitSkillRepo(remote: GitHttpRemote, repo: string, files: Record<string, SkillRepoFile>, o: { branch?: string; tag?: string; message?: string } = {}): string {
+  const bare = remote.path(repo);
+  if (!existsSync(join(bare, "HEAD"))) remote.repo(repo);
+  const work = bare.replace(/\.git$/, ".work");
+  if (!existsSync(join(work, ".git"))) { mkdirSync(work, { recursive: true }); gitIn(work, ["init", "--quiet", "-b", o.branch ?? "main"]); }
+  else gitIn(work, ["checkout", "--quiet", "-B", o.branch ?? "main"]);
+  const links: [string, string][] = [];
+  for (const [p, v] of Object.entries(files)) {
+    const f = join(work, p);
+    if (v === null) { gitIn(work, ["rm", "-r", "--quiet", "--cached", "--ignore-unmatch", "--", p]); rmSync(f, { recursive: true, force: true }); continue; }
+    if (typeof v === "object" && "submodule" in v) { links.push([p, v.submodule]); continue; }
+    mkdirSync(dirname(f), { recursive: true });
+    rmSync(f, { force: true });
+    if (typeof v === "object" && "link" in v) symlinkSync(v.link, f);
+    else { writeFileSync(f, typeof v === "string" ? v : v.text); chmodSync(f, typeof v === "object" && v.exec ? 0o755 : 0o644); }
+  }
+  gitIn(work, ["add", "-A"]);
+  for (const [p, id] of links) gitIn(work, ["update-index", "--add", "--cacheinfo", `160000,${id},${p}`]);
+  gitIn(work, ["-c", "commit.gpgsign=false", ...NO_AUTO_GC, "commit", "--quiet", "--allow-empty", "-m", o.message ?? "skills"]);
+  const id = gitIn(work, ["rev-parse", "HEAD"]).trim();
+  gitIn(work, [...NO_AUTO_GC, "push", "--quiet", "--force", bare, `HEAD:refs/heads/${o.branch ?? "main"}`]);
+  if (o.tag) { gitIn(work, ["tag", "-f", o.tag, id]); gitIn(work, [...NO_AUTO_GC, "push", "--quiet", "--force", bare, `refs/tags/${o.tag}`]); }
+  return id;
 }

@@ -3720,6 +3720,10 @@
     "err.bad_skill_scope": "範囲が正しくありません。",
     "err.skill_modes_full": "変更したスキルが多すぎます。使わないものをリセットしてください。",
 
+    // ---- skills-install
+    // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.
+    "ext.skills-install.title": "スキルのインストール",
+    "ext.skills-install.desc": "設定 > スキルで公開 https git リポジトリからスキルを追加し、更新の確認、更新、ロールバック、削除ができます。サーバーがこのコンピューターで git を実行し(固定コマンド、認証情報なし、公開アドレスのみ)、piayn 専用のスキルフォルダーに書き込みます。--auth off の場合、このサーバーに届く誰でもスキルをインストールできます。オフ: 何も取得しません。インストール済みのスキルは残り、削除はできます。",
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend（トークン使用量）",

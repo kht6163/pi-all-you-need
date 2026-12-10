@@ -1,0 +1,257 @@
+// Skill installs from git (Stage 11.1c, D560; design 11.1 §5, §9): the source checks (https only, public addresses
+// only), the fixed argv and environment of every git, the path refusals and limits of a skill, and a real fetch from the
+// loopback git-http-backend (tests/helpers/git-remote.ts, anonymous) into $PIAYN_HOME/skills — never GitHub.
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { GIT_SAFE_ARGS } from "../src/git-safe.ts";
+import { findSkills, pathRefusal, SKILL_LIMITS, tidySkillsFolder, type TreeEntry } from "../src/skills/extract.ts";
+import { bareDirOf, FETCH_REF, skillGitArgs, skillGitEnv } from "../src/skills/git.ts";
+import { createGitSkills } from "../src/skills/install.ts";
+import { SkillError, skillJob } from "../src/skills/job.ts";
+import { checkSourceAddress, parseGitSource, type GitSource } from "../src/skills/source.ts";
+import { tmpHome } from "./helpers/env.ts";
+import { commitSkillRepo, GIT_PATH, gitHttpRemote, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
+
+const tmp = tmpHome("piayn-skills-git-");
+const STUB = { PIAYN_STUB: "1", PIAYN_SKILLS_GIT: "loopback", PATH: GIT_PATH } as const;
+const PUBLIC = { PATH: GIT_PATH } as const;
+const code = (fn: () => unknown): unknown => { try { fn(); return "ok"; } catch (e) { return e instanceof SkillError ? [e.code, e.params?.reason] : String(e); } };
+const acode = async (p: Promise<unknown>): Promise<unknown> => { try { await p; return "ok"; } catch (e) { return e instanceof SkillError ? [e.code, (e.params as any)?.reason ?? (e.params as any)?.by ?? (e.params as any)?.what] : String(e); } };
+const lookupOf = (map: Record<string, string[]>) => async (h: string) => { const a = map[h]; if (!a) throw new Error("ENOTFOUND"); return a.map((address) => ({ address, family: address.includes(":") ? 6 : 4 })); };
+
+describe("the source (no network)", () => {
+  test("only https URLs (http only for a stub's loopback); file:, ext::, ssh, git@, credentials, queries and odd paths refused", () => {
+    const table: [string, unknown, Record<string, string>?][] = [
+      ["https://github.com/o/r.git", "ok"],
+      ["https://github.com/o/r", "ok"],
+      ["https://gitlab.example.com:8443/g/sub/r.git", "ok"],
+      ["file:///tmp/repo", ["skill_source_refused", "scheme"]],
+      ["ext::sh", ["skill_source_refused", "scheme"]],
+      ["ext::sh -c touch% /tmp/x", ["skill_source_refused", "url"]],
+      ["ssh://git@github.com/o/r.git", ["skill_source_refused", "scheme"]],
+      ["git@github.com:o/r.git", ["skill_source_refused", "scheme"]],
+      ["git://github.com/o/r.git", ["skill_source_refused", "scheme"]],
+      ["http://github.com/o/r.git", ["skill_source_refused", "scheme"]],
+      ["http://127.0.0.1:9/o/r.git", ["skill_source_refused", "scheme"]], // (not a stub)
+      ["http://127.0.0.1:9/o/r.git", "ok", STUB],
+      ["http://127.0.0.1:9/o/r.git", ["skill_source_refused", "scheme"], { PIAYN_SKILLS_GIT: "loopback" }], // (no PIAYN_STUB)
+      ["https://x-access-token:t@github.com/o/r.git", ["skill_source_refused", "credentials"]],
+      ["https://github.com/o/r.git?x=1", ["skill_source_refused", "url"]],
+      ["https://github.com/o/r.git#main", ["skill_source_refused", "url"]],
+      ["https://github.com/o/../r.git", ["skill_source_refused", "url"]],
+      ["https://github.com/o/%2e%2e/r.git", ["skill_source_refused", "url"]],
+      ["https://github.com/o/r.git/", ["skill_source_refused", "url"]],
+      ["https://github.com//r.git", ["skill_source_refused", "url"]],
+      ["https://github.com", ["skill_source_refused", "url"]],
+      ["-c core.sshCommand=x", ["skill_source_refused", "url"]],
+      ["--upload-pack=x", ["skill_source_refused", "url"]],
+      [`https://github.com/${"a".repeat(600)}`, ["skill_source_refused", "url"]],
+      ["", ["skill_source_refused", "url"]],
+    ];
+    for (const [s, want, env] of table) expect([s, code(() => parseGitSource({ source: s }, env ?? {}))]).toEqual([s, want]);
+    expect(parseGitSource({ source: " https://github.com/o/r.git " }, {})).toEqual({ url: "https://github.com/o/r.git", host: "github.com", port: 443, loopback: false, path: "" });
+  });
+
+  test("refs and folders: git's names narrowed; never an option, a parent or .git", () => {
+    const src = "https://github.com/o/r.git";
+    for (const [ref, want] of [["main", "ok"], ["v1.2.0", "ok"], ["feat/x-y_z", "ok"], ["a".repeat(40).replace(/a/g, "0"), "ok"], ["-x", "ref"], ["--upload-pack=x", "ref"], ["a..b", "ref"], ["a//b", "ref"], ["/a", "ref"], ["a/", "ref"], ["a.lock", "ref"], [".hidden", "ref"], ["a/.b", "ref"], ["a@{1}", "ref"], ["a b", "ref"], ["a\nb", "ref"], [3, "ref"]] as const) {
+      expect([ref, code(() => parseGitSource({ source: src, ref }, {}))]).toEqual([ref, want === "ok" ? "ok" : ["skill_source_refused", want]]);
+    }
+    for (const [path, want] of [["skills/x", "skills/x"], ["/skills/x/", "skills/x"], ["", ""], ["../x", "path"], ["a/../b", "path"], [".git", "path"], ["a/.GIT/b", "path"], ["a\\b", "path"], ["a b", "path"], ["a/./b", "path"]] as const) {
+      const got = code(() => parseGitSource({ source: src, path }, {}));
+      expect([path, got === "ok" ? parseGitSource({ source: src, path }, {}).path : got]).toEqual([path, want === "path" ? ["skill_source_refused", "path"] : want]);
+    }
+  });
+
+  test("the host's address class: public only (loopback, LAN, tailnet 100.64/10, link-local and mixed names refused); a stub's loopback mode the reverse", async () => {
+    const lookup = lookupOf({ "pub.example": ["93.184.216.34"], "lan.example": ["192.168.1.5"], "ts.example": ["100.101.102.103"], "lo.example": ["127.0.0.1"], "meta.example": ["169.254.169.254"], "mix.example": ["93.184.216.34", "10.0.0.1"], "v6.example": ["2606:2800:220:1:248:1893:25c8:1946"] });
+    const at = (url: string, env: Record<string, string> = {}) => acode((async () => checkSourceAddress(parseGitSource({ source: url }, env), env, { lookup, timeoutMs: 1000 }))());
+    expect(await checkSourceAddress(parseGitSource({ source: "https://pub.example/o/r.git" }, {}), {}, { lookup })).toEqual({ pin: "93.184.216.34" });
+    expect(await checkSourceAddress(parseGitSource({ source: "https://v6.example/o/r.git" }, {}), {}, { lookup })).toEqual({ pin: "2606:2800:220:1:248:1893:25c8:1946" });
+    expect(await checkSourceAddress(parseGitSource({ source: "https://93.184.216.34/o/r.git" }, {}), {}, { lookup })).toEqual({});
+    for (const u of ["https://lan.example/o/r", "https://ts.example/o/r", "https://lo.example/o/r", "https://meta.example/o/r", "https://mix.example/o/r", "https://10.1.2.3/o/r", "https://100.64.0.1/o/r", "https://127.0.0.1/o/r", "https://[::1]/o/r", "https://172.16.0.9/o/r"]) {
+      expect([u, await at(u)]).toEqual([u, ["skill_source_refused", "address"]]);
+    }
+    expect(await at("https://nowhere.example/o/r")).toEqual(["skill_source_refused", "dns"]);
+    expect(await at("https://pub.example/o/r", STUB)).toEqual(["skill_source_refused", "address"]); // (a test server never reaches a public host)
+    expect(await at("http://lo.example/o/r", STUB)).toEqual("ok");
+    expect(await at("http://pub.example/o/r", { PIAYN_STUB: "1" })).toEqual(["skill_source_refused", "scheme"]); // (refused before DNS)
+  });
+
+  test("every git's argv and environment, whole (the network ones: fetchConfig, no proxy, the checked address pinned)", () => {
+    const src: GitSource = { url: "https://git.example/o/r.git", host: "git.example", port: 443, loopback: false, path: "" };
+    const dir = "/h/data/skills/git/0123456789abcdef.git";
+    const u = src.url;
+    const net = [
+      ...GIT_SAFE_ARGS, `--git-dir=${dir}`,
+      "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+      "-c", "protocol.ext.allow=never", "-c", "protocol.fd.allow=never", "-c", "protocol.file.allow=never",
+      "-c", "credential.helper=", "-c", "http.extraHeader=", "-c", "http.followRedirects=false", "-c", "http.sslVerify=true", "-c", "http.cookieFile=",
+      "-c", `http.${u}.extraHeader=`, "-c", `http.${u}.followRedirects=false`, "-c", `http.${u}.sslVerify=true`, "-c", `http.${u}.cookieFile=`,
+      "-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=60",
+      "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "fetch.recurseSubmodules=false", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+      "-c", "http.proxy=", "-c", "http.curloptResolve=git.example:443:93.184.216.34",
+    ];
+    expect(skillGitArgs.fetch(dir, src, "93.184.216.34", "refs/heads/main")).toEqual([...net, "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "--no-auto-maintenance", "--no-progress", "--upload-pack=git-upload-pack", "--end-of-options", u, `+refs/heads/main:${FETCH_REF}`]);
+    expect(skillGitArgs.lsRemote(dir, src, "93.184.216.34", ["HEAD"])).toEqual([...net, "ls-remote", "--end-of-options", u, "HEAD"]);
+    expect(skillGitArgs.lsRemote(dir, src, "2001:db8::1", ["HEAD"]).filter((a) => a.startsWith("http.curlopt"))).toEqual(["http.curloptResolve=git.example:443:[2001:db8::1]"]);
+    expect(skillGitArgs.lsRemote(dir, { ...src, url: "http://127.0.0.1:9/o/r.git", host: "127.0.0.1", port: 9, loopback: true }, undefined, ["HEAD"]).filter((a) => /^protocol\.|curlopt/.test(a))).toEqual(["protocol.allow=never", "protocol.https.allow=always", "protocol.http.allow=always", "protocol.ext.allow=never", "protocol.fd.allow=never", "protocol.file.allow=never"]);
+    const c = "a".repeat(40);
+    expect(skillGitArgs.init(dir)).toEqual([...GIT_SAFE_ARGS, "init", "--bare", "--quiet", "--end-of-options", dir]);
+    expect(skillGitArgs.revParse(dir, FETCH_REF)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "rev-parse", "--verify", "--quiet", `${FETCH_REF}^{commit}`]);
+    expect(skillGitArgs.lsTree(dir, c)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "ls-tree", "-r", "-z", "--full-tree", "--long", c]);
+    expect(skillGitArgs.catFile(dir)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "cat-file", "--batch"]);
+    expect(skillGitArgs.keep(dir, c)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "update-ref", "--no-deref", `refs/piayn/keep/${c}`, c]);
+    expect(skillGitArgs.drop(dir, `refs/piayn/keep/${c}`)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "update-ref", "--no-deref", "-d", `refs/piayn/keep/${c}`]);
+    expect(skillGitArgs.hasCommit(dir, c)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "cat-file", "-e", `${c}^{commit}`]);
+    expect(GIT_SAFE_ARGS.slice(0, 4)).toEqual(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]);
+    const env = skillGitEnv({ PATH: "/usr/bin:rel:/bin", HOME: "/home/x", USER: "x", HTTPS_PROXY: "http://p:1", http_proxy: "http://p:1", NO_PROXY: "x", GIT_DIR: "/x", GIT_SSH_COMMAND: "x", GITHUB_TOKEN: "t", GH_TOKEN: "t", GIT_CONFIG_COUNT: "1", LANG: "ko_KR.UTF-8", SSL_CERT_FILE: "/etc/ca.pem" }, "0123456789abcdef0123456789abcdef");
+    expect(env).toEqual({
+      HOME: "/home/x", USER: "x", SSL_CERT_FILE: "/etc/ca.pem", PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C",
+      GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1",
+      GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", PIAYN_RUN: "0123456789abcdef0123456789abcdef",
+    });
+    expect(bareDirOf("/h/data", u)).toMatch(/^\/h\/data\/skills\/git\/[0-9a-f]{16}\.git$/);
+    expect(() => skillGitArgs.fetch(dir, { ...src, url: "https://x/a=b" }, undefined, "HEAD")).toThrow(); // (fetchConfig: no "=" in a -c key)
+  });
+});
+
+describe("a skill's paths and limits (no network)", () => {
+  const e = (path: string, o: Partial<TreeEntry> = {}): TreeEntry => ({ mode: "100644", type: "blob", id: "b".repeat(40), size: 10, path, ...o });
+  test("refused paths", () => {
+    for (const [p, want] of [["a.md", undefined], ["dir/x.sh", undefined], ["", "path"], ["/abs", "path"], ["a/../b", "path"], ["./a", "path"], ["a//b", "path"], [".git/config", "path"], ["x/.Git/hooks/pre", "path"], ["a\u0001b", "path"], ["a\\b", "path"], ["a\u007fb", "path"], ["a".repeat(256), "path"], [`${"a/".repeat(600)}b`, "path"]] as const) {
+      expect([p, pathRefusal(p)]).toEqual([p, want]);
+    }
+  });
+  test("skills found (the asked folder, else up to 3 below), links and submodules named and not taken, executables named, collisions and limits refuse the skill", () => {
+    const tree = [
+      e("README.md"), e("skills/a/SKILL.md"), e("skills/a/run.sh", { mode: "100755" }), e("skills/a/ln", { mode: "120000" }), e("skills/a/sub", { mode: "160000", type: "commit" }),
+      e(".agents/skills/b/SKILL.md"), e(".claude/skills/c/SKILL.md"), e("skills/a/inner/SKILL.md"), e("deep/1/2/3/SKILL.md"),
+      e("skills/d/SKILL.md"), e("skills/d/A.md"), e("skills/d/a.md"),
+      e("skills/n/SKILL.md"), e("skills/n/caf\u00e9.md"), e("skills/n/cafe\u0301.md"),
+      e("skills/big/SKILL.md"), e("skills/big/x", { size: SKILL_LIMITS.file + 1 }),
+      e("skills/sum/SKILL.md"), ...Array.from({ length: 5 }, (_, i) => e(`skills/sum/f${i}`, { size: SKILL_LIMITS.bytes / 4 })),
+      e("skills/many/SKILL.md"), ...Array.from({ length: SKILL_LIMITS.files }, (_, i) => e(`skills/many/f${i}`)),
+    ];
+    const found = findSkills(tree, "");
+    const by = (dir: string) => found.find((s) => s.dir === dir)!;
+    expect(found.map((s) => [s.dir, s.refused ?? null])).toEqual([
+      [".agents/skills/b", null], [".claude/skills/c", null], ["skills/a", null], ["skills/big", "file"], ["skills/d", "collision"], ["skills/many", "files"], ["skills/n", "collision"], ["skills/sum", "bytes"],
+    ]);
+    expect([by("skills/a").files.map((f) => [f.rel, f.exec]), by("skills/a").executables, by("skills/a").links, by("skills/a").submodules]).toEqual([[["SKILL.md", false], ["run.sh", true], ["inner/SKILL.md", false]], ["run.sh"], ["ln"], ["sub"]]);
+    expect(findSkills(tree, "skills/a").map((s) => s.dir)).toEqual(["skills/a"]); // (its own SKILL.md: that folder alone)
+    expect(findSkills([e("SKILL.md"), e("skills/x/SKILL.md")], "").map((s) => s.dir)).toEqual([""]);
+    expect(findSkills(tree, "deep").map((s) => s.dir)).toEqual(["deep/1/2/3"]); // (3 below deep; 4 below the root: not in the list above)
+  });
+  test("each start tidies what a write that did not finish left", () => {
+    const dir = join(tmp, "tidy");
+    for (const d of [".piayn-tmp-0123456789ab", ".piayn-old-a-0123456789ab", ".piayn-old-b-0123456789ab", "b", ".piayn-gone-c-0123456789ab", ".hidden", "mine"]) mkdirSync(join(dir, d, "x"), { recursive: true });
+    writeFileSync(join(dir, ".piayn-old-a-0123456789ab", "SKILL.md"), "old a");
+    expect(tidySkillsFolder(dir).sort()).toEqual(["removed .piayn-gone-c-0123456789ab", "removed .piayn-old-b-0123456789ab", "removed .piayn-tmp-0123456789ab", "restored a"]);
+    expect(readdirSync(dir).sort()).toEqual([".hidden", "a", "b", "mine"]);
+    expect(readFileSync(join(dir, "a", "SKILL.md"), "utf8")).toBe("old a");
+  });
+  test("one skill job at a time", async () => {
+    let release!: () => void;
+    const first = skillJob("one", () => new Promise<void>((r) => { release = r; }));
+    expect(await acode(skillJob("two", async () => {}))).toEqual(["skill_busy", undefined]);
+    release(); await first;
+    expect(await skillJob("three", async () => 3)).toBe(3);
+  });
+});
+
+const ps = (pgid: number) => spawnSync("ps", ["-o", "pid=", "-g", String(pgid)], { encoding: "utf8" }).stdout.trim();
+const md = (name: string, desc = `the ${name} skill`) => `---\nname: ${name}\ndescription: ${desc}\n---\n# ${name}\nDo it.\n`;
+
+describe.skipIf(!HTTP_BACKEND)("a real fetch from the loopback git-http-backend (anonymous)", () => {
+  let remote: GitHttpRemote;
+  let first = "";
+  beforeAll(() => {
+    remote = gitHttpRemote(join(tmp, "remote"), null);
+    const sub = commitSkillRepo(remote, "o/other", { "x.txt": "x" });
+    first = commitSkillRepo(remote, "o/r", {
+      "README.md": "repo", "skills/alpha/SKILL.md": md("alpha"), "skills/alpha/run.sh": { text: "#!/bin/sh\necho hi\n", exec: true }, "skills/alpha/ref/notes.md": "notes",
+      "skills/alpha/ln": { link: "../../README.md" }, "skills/alpha/sub": { submodule: sub }, "skills/beta/SKILL.md": md("beta"), "skills/nodesc/SKILL.md": "---\nname: nodesc\n---\nx\n",
+    }, { tag: "v1" });
+  });
+  afterAll(() => remote?.stop());
+  const mk = (name: string, o: Partial<Parameters<typeof createGitSkills>[0]> = {}) => {
+    const spawned: { pid: number; args: string[] }[] = [];
+    const gs = createGitSkills({ home: join(tmp, name), env: STUB, nonce: "0123456789abcdef0123456789abcdef", onSpawn: (pid, args) => spawned.push({ pid, args }), ...o });
+    return { gs, spawned, home: join(tmp, name) };
+  };
+
+  test("preview -> install: written by piayn into $PIAYN_HOME/skills/<name> (no checkout: no link, no submodule; 755 only for the executable), locked; every git one of the fixed argv; anonymous requests only", async () => {
+    const { gs, spawned, home } = mk("h1");
+    const url = `${remote.base}o/r.git`;
+    const p = await gs.preview({ source: url });
+    expect([p.url, p.refKind, p.commit]).toEqual([url, "head", first]);
+    expect(p.skills.map((s) => [s.path, s.name, s.refused ?? null, s.files, s.executables, s.links, s.submodules])).toEqual([
+      ["skills/alpha", "alpha", null, 3, ["run.sh"], ["ln"], ["sub"]], ["skills/beta", "beta", null, 1, [], [], []], ["skills/nodesc", "nodesc", "description", 1, [], [], []],
+    ]);
+    expect(p.skills[0]!.body).toBe("# alpha\nDo it.");
+    expect(await acode(gs.install(p.previewId, ["nodesc"], false))).toEqual(["bad_skill_pick", undefined]);
+    expect(await gs.install(p.previewId, ["alpha", "beta"], false)).toEqual({ installed: [{ id: "git:alpha", name: "alpha", path: join(home, "skills", "alpha") }, { id: "git:beta", name: "beta", path: join(home, "skills", "beta") }] });
+    const a = join(home, "skills", "alpha");
+    expect(readdirSync(a).sort()).toEqual(["SKILL.md", "ref", "run.sh"]);
+    expect([statSync(join(a, "run.sh")).mode & 0o777, statSync(join(a, "SKILL.md")).mode & 0o777, statSync(join(a, "ref", "notes.md")).mode & 0o777]).toEqual([0o755, 0o644, 0o644]);
+    expect(readFileSync(join(a, "SKILL.md"), "utf8")).toBe(md("alpha"));
+    expect(readdirSync(join(home, "skills")).sort()).toEqual(["alpha", "beta"]); // (no .piayn-tmp left)
+    const lock = JSON.parse(readFileSync(join(home, "data", "skill-lock.json"), "utf8"));
+    expect([statSync(join(home, "data", "skill-lock.json")).mode & 0o777, Object.keys(lock.skills), lock.skills.alpha.commit, lock.skills.alpha.url, lock.skills.alpha.path, Object.keys(lock.skills.alpha.files).sort()]).toEqual([0o600, ["alpha", "beta"], first, url, "skills/alpha", ["SKILL.md", "ref/notes.md", "run.sh"]]);
+    expect(await acode(gs.install(p.previewId, ["alpha"], false))).toEqual(["skill_preview_gone", undefined]);
+    // every git run: GIT_SAFE_ARGS first, a subcommand of the fixed set, in the bare repository of that URL
+    const bare = bareDirOf(join(home, "data"), url);
+    const subs = spawned.map(({ args }) => {
+      expect(args.slice(0, GIT_SAFE_ARGS.length)).toEqual([...GIT_SAFE_ARGS]);
+      const sub = args.find((x) => /^(init|ls-remote|fetch|rev-parse|ls-tree|cat-file|update-ref)$/.test(x));
+      if (sub !== "init") expect(args[GIT_SAFE_ARGS.length]).toBe(`--git-dir=${bare}`);
+      return sub;
+    });
+    expect(subs).toEqual(["init", "ls-remote", "fetch", "rev-parse", "update-ref", "ls-tree", "cat-file", "cat-file", "cat-file"]);
+    expect(remote.requests.length).toBeGreaterThan(0);
+    expect(remote.requests.filter((r) => r.auth !== "")).toEqual([]);
+    expect(lstatSync(join(bare, "HEAD")).isFile()).toBe(true);
+    expect(existsSync(join(bare, "hooks", "post-checkout"))).toBe(false);
+  }, 30_000);
+
+  test("a folder there already: 409 skill_exists {by: local | git}; replace keeps the old one as a backup; a tag and a commit as the ref; a missing ref 404", async () => {
+    const { gs, home } = mk("h2");
+    const url = `${remote.base}o/r.git`;
+    mkdirSync(join(home, "skills", "alpha"), { recursive: true });
+    writeFileSync(join(home, "skills", "alpha", "SKILL.md"), "mine");
+    const p = await gs.preview({ source: url, ref: "v1" });
+    expect(p.refKind).toBe("tag");
+    expect(await acode(gs.install(p.previewId, ["alpha"], false))).toEqual(["skill_exists", "local"]);
+    await gs.install(p.previewId, ["alpha"], true);
+    const backups = readdirSync(join(home, "data", "skills", "backup"));
+    expect(backups.length).toBe(1);
+    expect(readFileSync(join(home, "data", "skills", "backup", backups[0]!, "SKILL.md"), "utf8")).toBe("mine");
+    const q = await gs.preview({ source: url, ref: first, path: "skills/alpha" });
+    expect([q.refKind, q.skills.map((s) => s.name)]).toEqual(["commit", ["alpha"]]);
+    expect(await acode(gs.install(q.previewId, ["alpha"], false))).toEqual(["skill_exists", "git"]);
+    expect(await acode(gs.preview({ source: url, ref: "nope" }))).toEqual(["skill_ref_missing", undefined]);
+    expect(await acode(gs.preview({ source: `${remote.base}o/missing.git` }))).toEqual(["skill_git_failed", undefined]);
+    expect(await acode(gs.preview({ source: url, path: "README.md" }))).toEqual(["skill_none", undefined]);
+  }, 30_000);
+
+  test("limits: the fetched repository's size (the group killed, nothing of it left), the time limit (the group killed, no git left)", async () => {
+    const big = new Uint8Array(randomBytes(300 * 1024)); // (random: the pack does not shrink it)
+    commitSkillRepo(remote, "o/big", { "skills/x/SKILL.md": md("x"), "skills/x/blob.bin": { text: big } });
+    const s1 = mk("h3", { limits: { repoMax: 64 * 1024, watchMs: 20 } });
+    expect(await acode(s1.gs.preview({ source: `${remote.base}o/big.git` }))).toEqual(["skill_too_large", "repository"]);
+    expect(s1.spawned.map((x) => ps(x.pid))).toEqual(s1.spawned.map(() => ""));
+    const s2 = mk("h4", { limits: { lsRemoteMs: 400 } });
+    remote.delayMs = 4000;
+    try {
+      const t0 = Date.now();
+      expect(await acode(s2.gs.preview({ source: `${remote.base}o/r.git` }))).toEqual(["skill_git_failed", undefined]);
+      expect(Date.now() - t0).toBeLessThan(3500);
+    } finally { remote.delayMs = 0; }
+    expect(s2.spawned.map((x) => x.args.find((a) => a === "ls-remote"))).toContain("ls-remote");
+    expect(s2.spawned.map((x) => ps(x.pid))).toEqual(s2.spawned.map(() => ""));
+  }, 30_000);
+});

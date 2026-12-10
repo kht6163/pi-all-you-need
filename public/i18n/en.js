@@ -3724,6 +3724,10 @@
     "err.bad_skill_scope": "That scope isn't valid.",
     "err.skill_modes_full": "Too many skills are changed. Reset the ones you don't need to their default.",
 
+    // ---- skills-install
+    // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.
+    "ext.skills-install.title": "Skill installs",
+    "ext.skills-install.desc": "Lets you add skills from public https git repositories in Settings > Skills, check them for updates, update, roll back and remove them. The server runs git on this computer (fixed commands, no credentials, public addresses only) and writes the skills into piayn's own skills folder. With --auth off, anyone who can reach this server can install a skill. Off: nothing is fetched; installed skills stay and can still be removed.",
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend (token usage)",

@@ -50,7 +50,7 @@ export type ServerOptions = {
   home: string;
   /**
    * Extra environment over serverEnv's (process.env, PIAYN_STUB=1, NO_GH, NO_PRICES, NO_CACHE_KEEPER, NO_MCP, NO_PUSH,
-   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY, NO_DEPS_INSTALL, NO_UPDATE); undefined unsets a variable. HOME is <home>/test-host-home unless
+   * NO_SSH, NO_SYSTEMCTL, NO_SESSION, NO_LSP, hostHomeEnv(home), NO_ENDPOINTS, NO_PI_DIR, NO_AGY, NO_DEPS_INSTALL, NO_UPDATE, NO_SKILLS); undefined unsets a variable. HOME is <home>/test-host-home unless
    * given (Stage 6.3a).
    */
   env?: Record<string, string | undefined>;
@@ -269,6 +269,13 @@ export const NO_DEPS_INSTALL = { PIAYN_DEPS_INSTALL: "off" } as const;
  * every value a test gives.
  */
 export const NO_UPDATE = { PIAYN_UPDATE_SOURCE: "off" } as const;
+/**
+ * (Stage 11.1c, D560) Every test server's and CLI run's skill installs unless the test gives its own: git from loopback
+ * addresses only (PIAYN_SKILLS_GIT=loopback, taken on a stub server only: tests/helpers/git-remote.ts's
+ * git-http-backend on 127.0.0.1, http too), no automatic update check, no npx skills CLI (Stage 11.1d). Never GitHub;
+ * tests/helpers.test.ts checks the values.
+ */
+export const NO_SKILLS = { PIAYN_SKILLS_GIT: "loopback", PIAYN_SKILLS_CHECK: "off", PIAYN_SKILLS_CLI: "off" } as const;
 
 /**
  * Every test server's login session unless the test gives its own (Stage 6.3b, wave 6.3 T0): none of the developer's
@@ -303,7 +310,7 @@ export const TEST_WEB_CACHE = { PIAYN_WEB_CACHE: process.env.PIAYN_WEB_CACHE || 
  */
 export function serverEnv(home: string, env: Record<string, string | undefined> = {}): Record<string, string> {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, PIAYN_STUB: "1", ...STUB_FAST, ...TEST_TRANSPILER_CACHE, ...TEST_WEB_CACHE, ...NO_GH, ...NO_PRICES, ...NO_CACHE_KEEPER, ...NO_MCP, ...NO_PUSH, ...NO_SSH, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_LSP, ...hostHomeEnv(home), ...NO_ENDPOINTS, ...NO_PI_DIR, ...NO_AGY, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
   return e;
 }
 
@@ -411,7 +418,7 @@ export async function spawnServe(o: Omit<ServerOptions, "host" | "seedProject">)
  */
 export function piaynCli(args: string[], env: Record<string, string | undefined> = {}, cwd?: string): { code: number | null; out: string } {
   const e: Record<string, string> = {};
-  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...env })) if (v !== undefined) e[k] = v;
+  for (const [k, v] of Object.entries({ ...process.env, ...NO_SESSION, ...NO_ACCOUNT_DIRS, ...NO_PI_DIR_CLI, ...NO_SYSTEMCTL, ...NO_LAUNCHCTL, ...NO_DEPS_INSTALL, ...NO_UPDATE, ...NO_SKILLS, ...env })) if (v !== undefined) e[k] = v;
   const r = Bun.spawnSync([process.execPath, join(ROOT, "bin/piayn.ts"), ...args], { env: e, cwd });
   return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
 }

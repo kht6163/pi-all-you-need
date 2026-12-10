@@ -28,7 +28,7 @@ import { join } from "node:path";
 import { I18N_LOCALES, loadStatic, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
 import { ACCOUNT_DIR_VARS, cleanEnv, ROOT, SESSION_VARS, TAG, tmpHome } from "./helpers/env.ts";
-import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SSH, NO_UPDATE, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
+import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO_PI_DIR, NO_PRICES, NO_PUSH, NO_SESSION, NO_SKILLS, NO_SSH, NO_UPDATE, piaynCli, serverEnv, spawnServe, startServer, TEST_PROJECT, TEST_WEB_CACHE, waitLog, type Srv } from "./helpers/server.ts";
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
@@ -399,7 +399,7 @@ describe("parallel runs (Stage 3.0c)", () => {
   test("NO_PRICES (Stage 3.4f, 3.7o): every test server gets PIAYN_PRICES_URL=off unless the test names its own; a test names only off or a loopback http: URL written out in full", () => {
     expect(NO_PRICES).toEqual({ PIAYN_PRICES_URL: "off" });
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
-    expect(helper.match(/PIAYN_STUB: "1", \.\.\.STUB_FAST, \.\.\.TEST_TRANSPILER_CACHE, \.\.\.TEST_WEB_CACHE, \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SYSTEMCTL, \.\.\.NO_LAUNCHCTL, \.\.\.NO_SESSION, \.\.\.NO_ACCOUNT_DIRS, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.NO_PI_DIR, \.\.\.NO_AGY, \.\.\.NO_DEPS_INSTALL, \.\.\.NO_UPDATE, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
+    expect(helper.match(/PIAYN_STUB: "1", \.\.\.STUB_FAST, \.\.\.TEST_TRANSPILER_CACHE, \.\.\.TEST_WEB_CACHE, \.\.\.NO_GH, \.\.\.NO_PRICES, \.\.\.NO_CACHE_KEEPER, \.\.\.NO_MCP, \.\.\.NO_PUSH, \.\.\.NO_SSH, \.\.\.NO_SYSTEMCTL, \.\.\.NO_LAUNCHCTL, \.\.\.NO_SESSION, \.\.\.NO_ACCOUNT_DIRS, \.\.\.NO_LSP, \.\.\.hostHomeEnv\(home\), \.\.\.NO_ENDPOINTS, \.\.\.NO_PI_DIR, \.\.\.NO_AGY, \.\.\.NO_DEPS_INSTALL, \.\.\.NO_UPDATE, \.\.\.NO_SKILLS, \.\.\.env \}/g)?.length).toBe(1); // serverEnv, before the test's env
     expect(helper.match(/const e = serverEnv\(o\.home, o\.env\);/g)?.length).toBe(2); // (Stage 6.3a) startServer and spawnServe build theirs with it
     expect(serverEnv(join(tmp, "prices-env")).PIAYN_PRICES_URL).toBe("off");
     // (Stage 7.8a, D408) the stub answers at once and the servers share one absolute transpiler cache, unless the test says otherwise
@@ -453,7 +453,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     const helper = readFileSync(join(ROOT, "tests/helpers/server.ts"), "utf8");
     expect(serverEnv(join(tmp, "update-env")).PIAYN_UPDATE_SOURCE).toBe("off");
     expect(serverEnv(join(tmp, "update-env"), { PIAYN_UPDATE_SOURCE: "http://127.0.0.1:1/o/n" }).PIAYN_UPDATE_SOURCE).toBe("http://127.0.0.1:1/o/n");
-    expect(helper.match(/\.\.\.NO_LAUNCHCTL, \.\.\.NO_DEPS_INSTALL, \.\.\.NO_UPDATE, \.\.\.env \}/g)?.length).toBe(1); // piaynCli: a CLI `serve` (no PIAYN_STUB) would check GitHub after a minute
+    expect(helper.match(/\.\.\.NO_LAUNCHCTL, \.\.\.NO_DEPS_INSTALL, \.\.\.NO_UPDATE, \.\.\.NO_SKILLS, \.\.\.env \}/g)?.length).toBe(1); // piaynCli: a CLI `serve` (no PIAYN_STUB) would check GitHub after a minute
     // every value a test file or shared helper gives PIAYN_UPDATE_SOURCE (read as in the NO_PRICES test above): "off", or
     // a loopback http: URL written out in full (tests/helpers/fake-github.ts; the server takes one on a stub server only).
     // Never undefined: it would drop NO_UPDATE, and a non-stub test server would ask api.github.com 60 s after listen.
@@ -471,6 +471,17 @@ describe("parallel runs (Stage 3.0c)", () => {
     for (const f of sources) for (const v of values(readFileSync(join(ROOT, "tests", f), "utf8"))) { seen++; if (!ok(v)) bad.push(`${f}: ${v}`); }
     expect(seen).toBeGreaterThanOrEqual(2); // the helper's own NO_UPDATE and the update test's fake: the scan reaches tests/helpers
     expect(bad).toEqual([]);
+  });
+
+  test("NO_SKILLS (Stage 11.1c, D560): every test server and CLI run fetches skills from loopback addresses only, checks no update by itself and runs no npx skills CLI; no test names another value", () => {
+    expect(NO_SKILLS).toEqual({ PIAYN_SKILLS_GIT: "loopback", PIAYN_SKILLS_CHECK: "off", PIAYN_SKILLS_CLI: "off" });
+    const e = serverEnv(join(tmp, "skills-env"));
+    expect([e.PIAYN_SKILLS_GIT, e.PIAYN_SKILLS_CHECK, e.PIAYN_SKILLS_CLI]).toEqual(["loopback", "off", "off"]);
+    // every value a test file or helper gives PIAYN_SKILLS_GIT / _CHECK: the helper's own only (a test that wants the
+    // check passes its own option to the module, not the env); PIAYN_SKILLS_CLI is Stage 11.1d's (its fake's path)
+    const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
+    const where = sources.filter((f) => /PIAYN_SKILLS_(?:GIT|CHECK)["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
+    expect(where.sort()).toEqual(["helpers/server.ts", "skills-git.test.ts"]);
   });
 
   test("NO_MCP (Stage 3.7a): every test server's MCP runtimes do not exist, remote MCP is loopback only, no registry; a test names only /usr/local/bin/bun or a committed fake, loopback, off or a loopback http: registry", () => {

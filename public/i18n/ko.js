@@ -3746,6 +3746,10 @@
     "err.bad_skill_scope": "범위가 올바르지 않아요.",
     "err.skill_modes_full": "바꾼 스킬이 너무 많아요. 쓰지 않는 것을 기본으로 되돌려 주세요.",
 
+    // ---- skills-install
+    // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.
+    "ext.skills-install.title": "스킬 설치",
+    "ext.skills-install.desc": "설정 > 스킬에서 공개 https git 저장소의 스킬을 넣고, 업데이트를 확인하고, 업데이트·되돌리기·제거할 수 있어요. 서버가 이 컴퓨터에서 git을 실행하고(고정 명령, 자격 증명 없음, 공개 주소만) piayn 전용 스킬 폴더에 써요. --auth off이면 이 서버에 닿는 누구나 스킬을 설치할 수 있어요. 끄면 아무것도 받지 않아요. 설치한 스킬은 그대로 있고 제거는 할 수 있어요.",
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "사용량 (토큰)",
