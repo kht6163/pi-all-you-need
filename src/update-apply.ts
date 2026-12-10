@@ -136,6 +136,55 @@ async function readPipe(stream: ReadableStream<Uint8Array>, max: number, cut: Pr
   return { buf: Buffer.concat(chunks), over: false };
 }
 
+export type GitRunOptions = {
+  cwd: string;
+  env: Record<string, string>;
+  /** The git's HOME (gitHomeDir: made or checked before it starts). */
+  home: string;
+  ms: number;
+  /** stdout's and stderr's caps. */
+  max: number;
+  errMax: number;
+  /** Its stdin (none: closed). */
+  stdin?: Buffer;
+  onSpawn?: (pid: number) => void;
+  /** Looked at every `every` ms while it runs: true kills the group (src/skills/git.ts: a fetch's folder past its size). */
+  stop?: { every: number; when: () => boolean };
+};
+/** over: past its cap (that pipe then empty); stopped: `stop` fired. */
+export type GitPipes = { code: number; out: Buffer; err: Buffer; outOver: boolean; errOver: boolean; timedOut: boolean; stopped: boolean };
+
+/**
+ * One git (the update's and src/skills/git.ts's): `bin` with `args`, the made environment, output capped; its own process
+ * group, SIGKILLed whole at `ms` (SR13 F1: a fetch's remote helper held the pipes after its git was killed, and the read
+ * waited for their end for ever). The wait is for the git's exit; then what it left in its group is killed and the pipes
+ * get PIPE_GRACE_MS, no more. A spawn that fails: code 127, its message in `err`.
+ */
+export async function runGit(bin: string, args: string[], o: GitRunOptions): Promise<GitPipes> {
+  let proc: ReturnType<typeof Bun.spawn>;
+  try {
+    gitHomeDir(o.home);
+    proc = Bun.spawn([bin, ...args], { cwd: o.cwd, env: o.env, stdin: o.stdin ?? "ignore", stdout: "pipe", stderr: "pipe", detached: true });
+  } catch (e: any) { return { code: 127, out: Buffer.alloc(0), err: Buffer.from(String(e?.message ?? e)), outOver: false, errOver: false, timedOut: false, stopped: false }; }
+  const pid = proc.pid;
+  try { o.onSpawn?.(pid); } catch {}
+  let timedOut = false, stopped = false;
+  // (not reaped yet: the group is still ours)
+  const kill = () => { try { process.kill(-pid, "SIGKILL"); } catch {} try { proc.kill("SIGKILL"); } catch {} };
+  const t = setTimeout(() => { timedOut = true; kill(); }, o.ms);
+  const w = o.stop ? setInterval(() => { if (!stopped && o.stop!.when()) { stopped = true; kill(); } }, o.stop.every) : undefined;
+  const exited = proc.exited.then(() => {});
+  const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
+  const reads = Promise.all([readPipe(proc.stdout as ReadableStream<Uint8Array>, o.max, cut), readPipe(proc.stderr as ReadableStream<Uint8Array>, o.errMax, cut)]);
+  await exited;
+  clearTimeout(t);
+  if (w) clearInterval(w);
+  // (reaped: a member keeps the group id from being reused, so a group without its leader is still this one's)
+  if (groupOrphaned(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
+  const [out, err] = await reads;
+  return { code: proc.exitCode ?? 128, out: out.over ? Buffer.alloc(0) : out.buf, err: err.over ? Buffer.alloc(0) : err.buf, outOver: out.over, errOver: err.over, timedOut, stopped };
+}
+
 const MESSAGES: Record<string, string> = {
   update_off: "this server does not update its install (a stub server: PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM)",
   update_no_git: "git was not found",
@@ -202,34 +251,12 @@ export function createUpdater(o: UpdaterOptions) {
   const env = updateGitEnv(o.env, o.nonce, o.gitHome);
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
-  /**
-   * One git in the root: GIT_SAFE_ARGS, the made environment, stdin closed, output capped; its own process group,
-   * SIGKILLed whole at `ms` (SR13 F1: a fetch's remote helper held the pipes after its git was killed, and the read
-   * waited for their end for ever). The wait is for the git's exit; then what it left in its group is killed and the
-   * pipes get PIPE_GRACE_MS, no more.
-   */
+  /** One git in the root (runGit): GIT_SAFE_ARGS, the made environment, stdin closed, output capped. */
   async function git(args: string[], ms = o.gitMs ?? UPDATE_GIT_MS, max = UPDATE_OUT_MAX): Promise<GitResult> {
     const bin = gitBin();
     if (!bin) throw refuse("update_no_git", undefined, 409);
-    let proc: ReturnType<typeof Bun.spawn>;
-    try {
-      gitHomeDir(o.gitHome);
-      proc = Bun.spawn([bin, ...GIT_SAFE_ARGS, ...args], { cwd: o.root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
-    } catch (e: any) { return { code: 127, out: "", err: String(e?.message ?? e) }; }
-    const pid = proc.pid;
-    let timedOut = false;
-    // (not reaped yet: the group is still ours)
-    const t = setTimeout(() => { timedOut = true; try { process.kill(-pid, "SIGKILL"); } catch {} try { proc.kill("SIGKILL"); } catch {} }, ms);
-    const exited = proc.exited.then(() => {});
-    const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
-    const reads = Promise.all([readPipe(proc.stdout as ReadableStream<Uint8Array>, max, cut), readPipe(proc.stderr as ReadableStream<Uint8Array>, max, cut)]);
-    await exited;
-    clearTimeout(t);
-    // (reaped: a member keeps the group id from being reused, so a group without its leader is still this one's)
-    if (groupOrphaned(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
-    const [out, err] = await reads;
-    const text = (r: { buf: Buffer; over: boolean }) => (r.over ? "" : r.buf.toString("utf8"));
-    return { code: proc.exitCode ?? 128, out: text(out), err: text(err), ...(timedOut ? { timedOut } : {}), ...(out.over || err.over ? { over: true } : {}) };
+    const r = await runGit(bin, [...GIT_SAFE_ARGS, ...args], { cwd: o.root, env, home: o.gitHome, ms, max, errMax: max });
+    return { code: r.code, out: r.out.toString("utf8"), err: r.err.toString("utf8"), ...(r.timedOut ? { timedOut: true } : {}), ...(r.outOver || r.errOver ? { over: true } : {}) };
   }
   const line = (r: GitResult) => maskClip(((`${r.err}\n${r.out}`.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${r.code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>"), 200);
   // (every ref given here is HEAD, refs/tags/<release tag> or a commit id: none starts with "-")

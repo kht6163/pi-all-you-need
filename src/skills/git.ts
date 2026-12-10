@@ -21,9 +21,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_SAFE_ARGS } from "../git-safe.ts";
-import { groupOrphaned } from "../reap.ts";
-import { PIPE_GRACE_MS } from "../stream-read.ts";
-import { fetchConfig, gitHomeDir, updateGitEnv } from "../update-apply.ts";
+import { fetchConfig, runGit, updateGitEnv } from "../update-apply.ts";
 import { skillError } from "./job.ts";
 import { COMMIT_RE, resolvePin, type GitSource } from "./source.ts";
 
@@ -81,25 +79,6 @@ const WANT_RE = /^(?:HEAD|refs\/(?:heads|tags)\/[A-Za-z0-9._/-]{1,200}|[0-9a-f]{
 
 export type GitRun = { code: number; out: Buffer; err: string; timedOut?: boolean; over?: boolean; tooLarge?: boolean };
 
-/** A pipe's first `max` bytes until its end or `cut` (over: more came; the read is cancelled). */
-async function readPipe(stream: ReadableStream<Uint8Array>, max: number, cut: Promise<unknown>): Promise<{ buf: Buffer; over: boolean }> {
-  const reader = stream.getReader();
-  const chunks: Uint8Array[] = [];
-  let n = 0;
-  const stop = cut.then(() => "cut" as const);
-  try {
-    for (;;) {
-      const got = await Promise.race([reader.read(), stop]);
-      if (got === "cut") { await reader.cancel().catch(() => {}); break; }
-      if (got.done) break;
-      n += got.value.byteLength;
-      if (n > max) { await reader.cancel().catch(() => {}); return { buf: Buffer.alloc(0), over: true }; }
-      chunks.push(got.value);
-    }
-  } catch {}
-  return { buf: Buffer.concat(chunks), over: false };
-}
-
 /** A folder's size: every entry's lstat size (links not followed), stopping once over `stop`. */
 export function folderBytes(dir: string, stop = Infinity): number {
   let n = 0;
@@ -134,31 +113,17 @@ export function createSkillGit(o: SkillGitOptions) {
   const env = skillGitEnv(o.env, o.nonce, home);
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
-  /** One git (see the head of this file); `watch`: the folder measured while it runs. */
+  /** One git (src/update-apply.ts runGit; see the head of this file); `watch`: the folder measured while it runs. */
   async function run(args: string[], ms: number, max: number, opts: { stdin?: Buffer; watch?: string } = {}): Promise<GitRun> {
     const bin = gitBin();
     if (!bin) throw skillError("skills_no_git", 409, "git was not found");
-    let proc: ReturnType<typeof Bun.spawn>;
-    try {
-      gitHomeDir(home);
-      proc = Bun.spawn([bin, ...args], { cwd: "/", env, stdin: opts.stdin ?? "ignore", stdout: "pipe", stderr: "pipe", detached: true });
-    } catch (e: any) { return { code: 127, out: Buffer.alloc(0), err: String(e?.message ?? e) }; }
-    const pid = proc.pid;
-    try { o.onSpawn?.(pid, args); } catch {}
-    let timedOut = false, tooLarge = false;
-    const kill = () => { try { process.kill(-pid, "SIGKILL"); } catch {} try { proc.kill("SIGKILL"); } catch {} };
-    const t = setTimeout(() => { timedOut = true; kill(); }, ms);
-    const w = opts.watch ? setInterval(() => { if (!tooLarge && folderBytes(opts.watch!, L.repoMax) > L.repoMax) { tooLarge = true; kill(); } }, L.watchMs) : undefined;
-    const exited = proc.exited.then(() => {});
-    const cut = exited.then(() => Bun.sleep(PIPE_GRACE_MS));
-    const reads = Promise.all([readPipe(proc.stdout as ReadableStream<Uint8Array>, max, cut), readPipe(proc.stderr as ReadableStream<Uint8Array>, L.outMax, cut)]);
-    await exited;
-    clearTimeout(t);
-    if (w) clearInterval(w);
-    if (groupOrphaned(pid)) { try { process.kill(-pid, "SIGKILL"); } catch {} }
-    const [out, err] = await reads;
-    if (opts.watch && !tooLarge && folderBytes(opts.watch, L.repoMax) > L.repoMax) tooLarge = true;
-    return { code: proc.exitCode ?? 128, out: out.over ? Buffer.alloc(0) : out.buf, err: err.over ? "" : err.buf.toString("utf8"), ...(timedOut ? { timedOut } : {}), ...(out.over ? { over: true } : {}), ...(tooLarge ? { tooLarge } : {}) };
+    const over = () => folderBytes(opts.watch!, L.repoMax) > L.repoMax;
+    const r = await runGit(bin, args, {
+      cwd: "/", env, home, ms, max, errMax: L.outMax, stdin: opts.stdin, onSpawn: (pid) => o.onSpawn?.(pid, args),
+      ...(opts.watch ? { stop: { every: L.watchMs, when: over } } : {}),
+    });
+    const tooLarge = r.stopped || (!!opts.watch && over());
+    return { code: r.code, out: r.out, err: r.err.toString("utf8"), ...(r.timedOut ? { timedOut: true } : {}), ...(r.outOver ? { over: true } : {}), ...(tooLarge ? { tooLarge } : {}) };
   }
   /** git's last line of stderr, URLs hidden (for the log only). */
   const line = (r: GitRun) => ((r.err.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${r.code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>").slice(0, 200);
