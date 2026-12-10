@@ -66,8 +66,6 @@ export function resolvePaths(home = piaynHome()) {
 export type Paths = ReturnType<typeof resolvePaths>;
 /** The stored CLIProxyAPI key (provider page): JSON {v, baseUrl, apiKey}, mode 600. Only piayn reads it. */
 export function providerKeyPath(home = piaynHome()): string { return join(resolvePaths(home).data, "provider-key"); }
-/** Provider page settings without the key (address, chosen model, last fetch), mode 600. */
-export function providerStatePath(home = piaynHome()): string { return join(resolvePaths(home).data, "provider.json"); }
 /** Built-in provider credentials (FileCredentialStore): Record<providerId, Credential>, mode 600. */
 export function credentialsPath(home = piaynHome()): string { return join(resolvePaths(home).data, "credentials.json"); }
 /** Stable install id for sign-in flows that need one (LoginOptions.getDeviceId): a random UUID, mode 600. */

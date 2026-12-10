@@ -1,6 +1,6 @@
 // UI source text for the source-check tests (Stage 3.0a). Every reader goes through publicSource(), which returns the
-// bytes src/static.ts serves for that asset: app.js with its fragment directory appended (Stage 3.0h, assetBody:
-// public/app.d), every other file as is; (Stage 8.8l) the stylesheet is cssSource(): web/styles/ and the features'
+// bytes src/static.ts serves for that asset: the file as is (the fragment directories went with app.js, Stage 8.8m;
+// their joining in 11.4n); (Stage 8.8l) the stylesheet is cssSource(): web/styles/ and the features'
 // <f>.css in cascade order (src/web-build.ts cssFiles), before the build minifies it; index.html is the template, before its
 // {{NAME_EXT}} placeholders are filled. A script's as written: the server prints it without whitespace and comments
 // (Stage 5.7t1, src/static.ts minifyScript). tests/helpers.test.ts checks that the text is what the server serves.
@@ -9,7 +9,7 @@
 // loadLib() loads the page's helpers (web/lib, Stage 8.1f) for the tests that call PiaynLib.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { assetBody, fragmentFiles, placeholder, STATIC_ASSETS } from "../../src/static.ts";
+import { placeholder, STATIC_ASSETS } from "../../src/static.ts";
 import { webLibFiles } from "./web-lib.ts";
 import { cssFiles } from "../../src/web-build.ts";
 import { VENDOR_PUBLIC } from "../../src/vendor.ts";
@@ -17,10 +17,10 @@ import { ROOT } from "./env.ts";
 
 const PUBLIC = join(ROOT, "public");
 const cache = new Map<string, string>();
-/** A public/ file's text, as served ("app.js" with public/app.d/*.js, "i18n/ko.js", ...; a script before minifyScript); read once per test file. */
+/** A public/ file's text, as served ("theme.js", "i18n/ko.js", ...; a script before minifyScript); read once per test file. */
 export function publicSource(name: string): string {
   let s = cache.get(name);
-  if (s === undefined) cache.set(name, (s = name === "lib.js" ? libText() : /^lib\.d\/[^/]+\.js$/.test(name) ? libModule(name.slice(6, -3)) : assetBody(PUBLIC, name).toString("utf8")));
+  if (s === undefined) cache.set(name, (s = name === "lib.js" ? libText() : /^lib\.d\/[^/]+\.js$/.test(name) ? libModule(name.slice(6, -3)) : readFileSync(join(PUBLIC, name), "utf8")));
   return s;
 }
 /** A web/lib module's source: X.ts, then its X-first.ts when it has one (Stage 8.8w2: what the first screen takes of X, apart). */
@@ -130,14 +130,14 @@ export const topbarSource = () => ["web/core/topbar.ts", "web/features/topbar/To
 
 /**
  * Derived lists for the source checks (Stage 3.0t): a lint loops over one of these instead of naming files, so a new
- * asset or fragment is covered without editing the test, and nothing drops out of a check silently. `publicDir`: another
+ * asset is covered without editing the test, and nothing drops out of a check silently. `publicDir`: another
  * copy of public/ (tests/ui-sources.test.ts). The UI's text sources as the browser gets them: web/lib ("lib.js":
  * libText; Stage 8.8o, D433: no asset any more, the module bundle holds it, but still the lints' first source), every
  * content-hashed asset (src/static.ts STATIC_ASSETS), then the stylesheet ("web.css": cssSource, Stage 8.8l), then
  * index.html (the template).
  */
 export function uiSources(publicDir = PUBLIC): { name: string; src: string }[] {
-  const read = (n: string) => (n === "web.css" ? cssSource() : publicDir === PUBLIC || n === LIB_SOURCE ? publicSource(n) : assetBody(publicDir, n).toString("utf8"));
+  const read = (n: string) => (n === "web.css" ? cssSource() : publicDir === PUBLIC || n === LIB_SOURCE ? publicSource(n) : readFileSync(join(publicDir, n), "utf8"));
   return [LIB_SOURCE, ...STATIC_ASSETS, "web.css", "index.html"].map((name) => ({ name, src: read(name) }));
 }
 /** (Stage 8.8o) web/lib's name among uiSources (its Stage 8.1g name: it was the lib.js asset). */
@@ -162,14 +162,14 @@ export function pageScripts(publicDir = PUBLIC): string[] {
   });
 }
 /**
- * The JS / CSS / HTML files under public/ (recursive; dot files and dot directories left out, as fragmentFiles leaves
- * them out) that the server never sends: neither a STATIC_ASSETS file, a fragment of one, index.html, nor a
+ * The JS / CSS / HTML files under public/ (recursive; dot files and dot directories left out) that the server never
+ * sends: neither a STATIC_ASSETS file, index.html, nor a
  * VENDOR_PUBLIC file (src/vendor.ts, served under /vendor/). Such a file
  * is in no check either; it must be added to STATIC_ASSETS (and index.html) or removed.
  */
 export function unservedPublicFiles(publicDir = PUBLIC): string[] {
   const served = new Set<string>(["index.html", ...VENDOR_PUBLIC]); // (VENDOR_PUBLIC: the render frame under /vendor/render/, Stage 4.7p)
-  for (const n of STATIC_ASSETS) { served.add(n); for (const f of fragmentFiles(publicDir, n)) served.add(f); }
+  for (const n of STATIC_ASSETS) served.add(n);
   return (readdirSync(publicDir, { recursive: true }) as string[])
     .filter((f) => /\.(js|css|html)$/.test(f) && !f.split("/").some((part) => part.startsWith(".")) && !served.has(f)).sort();
 }

@@ -9,8 +9,8 @@
 //   (3) (Stage 8.8h, D430) web/icons.svg, the icons' sprite: without its comments (the license's kept) and the white
 //       space between tags, named icons.<hash>.svg; src/static.ts serves it as
 //       /assets/icons.<hash>.svg and names it on the page (its preload, the markup's <use href>).
-//   The virtual module "virtual:features" imports every web/features/<name>/index.ts, names in byte order (as
-//   src/static.ts fragmentFiles orders fragments): a new feature adds its folder and edits no list.
+//   The virtual module "virtual:features" imports every web/features/<name>/index.ts, names in byte order: a new
+//   feature adds its folder and edits no list.
 //   (3) (Stage 8.8l, D432) the stylesheet: cssFiles (web/styles/tokens.css, base.css, shell.css, then every
 //       web/features/<f>/<f>.css, folders in byte order: the cascade order, which was public/app.css then css.d/*.css)
 //       as minified files: the first one styles-<hash>.css, given whole as text. Never imported from JS: Bun
@@ -553,8 +553,7 @@ export const cssVars = (sources: { feature: string }[], own: Map<string, string>
 /** The page's own scripts and markup under public/ (what draws without the build). */
 function pageSources(root: string): string {
   const pub = join(root, "public");
-  const names = ["index.html", "app.js", "theme.js", ...(existsSync(join(pub, "app.d")) ? readdirSync(join(pub, "app.d")).filter((n) => n.endsWith(".js")).map((n) => `app.d/${n}`) : [])];
-  return names.map((n) => (existsSync(join(pub, n)) ? readFileSync(join(pub, n), "utf8") : "")).join("\n");
+  return ["index.html", "theme.js"].map((n) => (existsSync(join(pub, n)) ? readFileSync(join(pub, n), "utf8") : "")).join("\n");
 }
 
 /**

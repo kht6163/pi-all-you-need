@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { unfence } from "../src/fence.ts";
 import { maskAll } from "../src/mask.ts";
 import {
-  actionOf, contentOf, DELIVERED, deliveryKey, hookEdit, hookEvents, hookMessage, hookRequest, HookRate, InFlight, MAX_EVENTS, MAX_HOOKS, PAYLOAD_CHARS, payloadText,
+  actionOf, contentOf, DELIVERED, deliveryKey, hookEdit, hookEvents, hookMessage, hookRequest, InFlight, MAX_EVENTS, MAX_HOOKS, PAYLOAD_CHARS, payloadText,
   precheck, same, takesEvent, trimPayload, verify, WebhookRefused, WebhookStore, type Hook,
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -192,10 +192,7 @@ describe("the store and the checks", () => {
     expect([same("abc", "abc"), same("abc", "abd"), same("abc", "abcd"), same("", "")]).toEqual([true, false, false, true]);
     expect(deliveryKey(H({ "x-github-delivery": "d1" }))).toBe(deliveryKey(H({ "idempotency-key": " d1 " })));
     expect([deliveryKey(H({})), deliveryKey(H({ "idempotency-key": "x".repeat(201) }))]).toEqual([undefined, undefined]);
-    const rate = new HookRate(2);
-    expect([rate.take("a", 0), rate.take("a", 1), rate.take("a", 2), rate.take("b", 2)]).toEqual([true, true, false, true]);
-    rate.giveBack("a", 1);
-    expect([rate.take("a", 3), rate.take("a", 3_600_001), rate.take("a", 3_600_002)]).toEqual([true, true, false]);
+    // (the hourly limit per hook: a RollingWindow since Stage 11.4n, tests/rate.test.ts; its 429 below)
   });
 
   test("InFlight: a copy of a delivery being sent waits for it; told it went only when it did", async () => {

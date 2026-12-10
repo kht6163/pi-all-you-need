@@ -115,8 +115,6 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
         step: (st) => update.setApplying(st),
         record: (r) => update.setLast({ at: now(), ...r, restart: supervised ? "auto" : "manual" }),
       });
-      update.setApplying(undefined);
-      update.refreshDisk();
       const restartHow = supervised ? "auto" : "manual";
       log(`update: ${tag} applied${done.installed ? " (dependencies installed)" : ""}; ${supervised ? `restarting${service ? " (the whole service)" : ""}` : "restart the server by hand to run it"}`);
       if (supervised) { restarting = true; setTimeout(() => restart(), 100); } // after the answer has gone out

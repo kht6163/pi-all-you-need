@@ -586,8 +586,6 @@ async function comeUp(o: { host: string; port: number; home: string; log: string
 /** The most service.log grows to before the supervisor cuts it, and what of its end it keeps (in service.log.1). */
 export const LOG_MAX = 10 << 20;
 export const LOG_KEEP = 1 << 20;
-/** How often the supervisor looks at service.log's size (and once at its start). */
-export const LOG_LOOK_MS = 3_600_000;
 /** How long the reap waits for a lifeline of the server that ended (it reaps too) before it reads the table itself. */
 export const LIFELINE_WAIT_MS = 3000;
 

@@ -12,8 +12,8 @@
 // path: gzip (level 9) for the first gzip request, whose headers go at once and whose body follows when it is made
 // (Stage 5.3l: Bun.gzipSync there held the event loop about 85 ms on a server's first page load, app.js 32 ms); br in
 // the background while that client gets gzip, br once it is made.
-// A file with a fragment directory would be served as one asset, the file followed by its fragments (Stage 3.0h,
-// assetBody); none is left since app.js and public/app.d went (Stage 8.8m, D429): an asset is the file's bytes. (Stage 8.8l, D432) The stylesheet is the web build's
+// An asset is the file's bytes (Stage 8.8m, D429: app.js and its fragment directory public/app.d went; their joining
+// went in Stage 11.4n). (Stage 8.8l, D432) The stylesheet is the web build's
 // (web/styles/ and web/features/<f>/<f>.css, src/web-build.ts (3)): index.html's {{WEB_CSS}} line links its first file
 // in the head (the line is empty without a build); public/app.css and css.d/ are gone.
 // Every script asset (STATIC_ASSETS' .js: theme.js, the whole dictionaries)
@@ -31,7 +31,7 @@
 // (publicDir's ../web), served as /assets/icons.<hash>.svg (immutable, gzip / br) and named by {{ICONS_SVG}} (the
 // page's preload #icons and its markup's <use href>); an older kept bundle's sprite is served too (an old tab's page).
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompress, constants as zc, gzip } from "node:zlib";
 import { errLine } from "./mask.ts";
@@ -146,51 +146,10 @@ export const placeholder = (name: string) => name.replace(/[^A-Za-z0-9]/g, "_").
 /**
  * The content-hashed assets, as public/ file names (index.html names each by its placeholder). The one list: loadStatic
  * serves these, and the source checks loop over it (tests/helpers/source.ts uiSources / pageScripts, Stage 3.0t), so a
- * new asset is linted without editing a test's list. A JS/CSS file under public/ that is neither one of these nor a
- * fragment of one fails tests/ui-sources.test.ts.
+ * new asset is linted without editing a test's list. A JS/CSS file under public/ that is not one of these fails
+ * tests/ui-sources.test.ts.
  */
 export const STATIC_ASSETS: readonly string[] = ["theme.js", ...I18N_LOCALES.map((l) => `i18n/${l}.js`)];
-
-/**
- * Fragment directories (Stage 3.0h): a feature can live in its own file, appended to the base file's asset, so two
- * branches that add features do not edit the same lines. Rules (public/app.d/README.md): a fragment shares the base
- * script's top-level scope (no top-level name declared twice: tests/fragments.test.ts); load-time references across
- * fragments only through function calls.
- */
-export const FRAGMENT_DIRS: Readonly<Record<string, string>> = {}; // (Stage 8.8m, D429: app.js and its app.d went; the page is web/core/page/app.ts)
-/**
- * The fragments of a public/ file, as paths relative to publicDir ("app.d/plan.js"): the regular files (or links to
- * one) in its fragment directory with its extension, dot files left out (an editor's lock or swap file), sorted by the
- * bytes of their names (locale-independent: "B.js" < "a.js", "10-x.js" < "9-y.js"). A directory or a dangling link
- * named like one is skipped (reading it would stop the server at start). No directory: none.
- */
-export function fragmentFiles(publicDir: string, name: string): string[] {
-  const dir = FRAGMENT_DIRS[name];
-  if (!dir || !existsSync(join(publicDir, dir))) return [];
-  const ext = name.slice(name.lastIndexOf("."));
-  return readdirSync(join(publicDir, dir)).filter((f) => f.endsWith(ext) && !f.startsWith(".")
-    && statSync(join(publicDir, dir, f), { throwIfNoEntry: false })?.isFile() === true)
-    .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b))).map((f) => `${dir}/${f}`);
-}
-/**
- * The bytes served for a public/ file: the file, then its fragments in order (fragmentFiles). A part that does not end
- * in a newline gets one before the next part (a trailing line comment never swallows the next file's first line); in a
- * script, a ";" line follows, so a part whose last statement has no semicolon never runs into the next one's leading
- * "(" / "[" / "`" (no ASI there: `featA()\n(function () {})()` would call featA's result).
- */
-export function assetBody(publicDir: string, name: string): Buffer {
-  const base = readFileSync(join(publicDir, name));
-  const frags = fragmentFiles(publicDir, name);
-  if (!frags.length) return base;
-  const parts: Buffer[] = [base];
-  const js = name.endsWith(".js");
-  for (const f of frags) {
-    if (parts[parts.length - 1]!.at(-1) !== 0x0a) parts.push(Buffer.from("\n"));
-    if (js) parts.push(Buffer.from(";\n"));
-    parts.push(readFileSync(join(publicDir, f)));
-  }
-  return Buffer.concat(parts);
-}
 
 /** index.html's line for the web build's modules (Stage 8.1b): its tags, or nothing without a build. */
 export const WEB_MODULES = "{{WEB_MODULES}}";
@@ -225,7 +184,7 @@ export function loadStatic(publicDir: string, o: { log?: (line: string) => void;
   for (const name of STATIC_ASSETS) {
     const js = name.endsWith(".js");
     const type = js ? JS : "text/css; charset=utf-8";
-    const src = assetBody(publicDir, name);
+    const src = readFileSync(join(publicDir, name));
     // (Stage 5.7t1, D308) a script's bytes are made on its first request: hashed by its source (and the printer), so
     // the page names it without making it at start (Stage 4.1k: nothing costly per server start)
     const hash = assetHash(name, src);

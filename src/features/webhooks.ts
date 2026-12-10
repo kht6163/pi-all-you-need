@@ -21,10 +21,11 @@
 import { getSession, InputRejected, onSessionDeleted, QueueFull, SendRefused, SessionGone, SessionMeta, context, sendMessage, sendWaiting, submittedRequest, withSessionLock, type Agent } from "../agent.ts";
 import { maskDeep } from "../mask.ts";
 import {
-  actionOf, contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookEdit, hookMessage, hookRequest, HookRate, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
+  actionOf, contentOf, DELIVERED, deliveryKey, HOOK_ID, HOOK_SECRET, hookEdit, hookMessage, hookRequest, InFlight, MAX_POST, MAX_READING, MAX_READING_HOOK,
   POSTS_PER_HOUR, precheck, readBytes, READ_TIMEOUT_MS, takesEvent, verify, WEBHOOK_LIMITS, WEBHOOKS_EXTENSION, WebhookRefused, WebhookStore, type HookAnswer,
   type HookView,
 } from "../webhooks.ts";
+import { RollingWindow } from "../rate.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 import { refusalBody } from "../refusal.ts";
@@ -52,7 +53,9 @@ const IGNORED: HookAnswer = { status: 200, body: { ok: true, message: "ignored: 
 export function registerWebhookRoutes({ route, json, log, agent, file, extensions, gateWaitMs = 10_000, readTimeoutMs = READ_TIMEOUT_MS }: WebhookRouteDeps): { handle: (req: Request, url: URL) => Promise<Response>; store: WebhookStore } {
   const store = new WebhookStore({ file, log: (l) => log(l) });
   const enabled = () => extensions.isEnabled(WEBHOOKS_EXTENSION);
-  const rate = new HookRate(POSTS_PER_HOUR);
+  /** The hourly limit per hook (memory only: a restart forgives). */
+  const rates = new Map<string, RollingWindow>();
+  const rateOf = (id: string) => { let w = rates.get(id); if (!w) rates.set(id, (w = new RollingWindow(POSTS_PER_HOUR, 3_600_000))); return w; };
   /** Deliveries being sent now: a copy meanwhile waits for the first's answer (src/webhooks.ts InFlight). */
   const sending = new InFlight();
   let reading = 0;
@@ -60,7 +63,7 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
   /** Posts each hook's event filter left out since the server started (Stage 3.4y; memory only, kept through an edit). */
   const ignoredBy = new Map<string, number>();
   /** A hook that is gone: its hour and its ignored count go too. */
-  const forget = (id: string) => { rate.forget(id); ignoredBy.delete(id); };
+  const forget = (id: string) => { rates.delete(id); ignoredBy.delete(id); };
 
   // a deleted session's hooks go with it (also every session of a deleted project: deleteSessionLocked)
   onSessionDeleted(async (cid) => {
@@ -243,14 +246,15 @@ export function registerWebhookRoutes({ route, json, log, agent, file, extension
     try {
       if (key && await submittedRequest(conv, requestId)) return DELIVERED;
       at = Date.now();
-      if (!rate.take(id, at)) { at = 0; return { status: 429, body: { error: `a webhook takes ${POSTS_PER_HOUR} posts an hour at most` }, headers: { "retry-after": "600" } }; }
+      if (rateOf(id).full(at)) { at = 0; return { status: 429, body: { error: `a webhook takes ${POSTS_PER_HOUR} posts an hour at most` }, headers: { "retry-after": "600" } }; }
+      rateOf(id).add(at);
       const text = hookMessage(now, content, event);
       await send(conv, text, requestId);
       store.delivered(id, at);
       log(`webhook ${id}: post sent to session ${now.session} (${bytes} bytes${event ? `, GitHub ${safe(event)}` : ""})`);
       return { status: 202, body: { ok: true, message: "sent" } };
     } catch (e) {
-      if (at) rate.giveBack(id, at);
+      if (at) rates.get(id)?.giveBack(at);
       if (e instanceof SessionGone) return NOT_FOUND;
       // why (a full queue, a "!" command) is for the owner, not for whatever posted
       if (e instanceof QueueFull || e instanceof SendRefused || e instanceof InputRejected) {

@@ -472,14 +472,14 @@ describe("Stage 5.7t1 (a script's first printing without whitespace, src/static.
   test("a script asset's first request does not print it on the calling thread: its CPU is well under a synchronous printing of the same source", async () => {
     const { join } = await import("node:path");
     const { cpSync, rmSync, writeFileSync } = await import("node:fs");
-    const { FRAGMENT_DIRS, STATIC_ASSETS, assetHash, loadStatic, minifyScript } = await import("../src/static.ts");
+    const { STATIC_ASSETS, assetHash, loadStatic, minifyScript } = await import("../src/static.ts");
     const { ROOT } = await import("./helpers/env.ts");
     // (Stage 8.8y3) A script asset of a size the test picks (4 MiB of plain functions and comments, in a copy of public/),
     // not app.js: app.js shrank to 124 KB (a printing 1.5-2.5 ms, a bound under 1 ms) and the request path's own CPU (a
     // 1 ms tick of the thread's clock) reached it under load (0.86 ms of 0.60, 0.69 of 0.64), and app.js goes in 8.8m.
     // A printing of 4 MiB is tens of ms, so the bound is too while the request path stays near 0; with the printing made
     // on the calling thread (transformSync in loadStatic's bodyFrom) served = a printing. The least of three of each.
-    const name = STATIC_ASSETS.find((n) => n.endsWith(".js") && n !== "lib.js" && !FRAGMENT_DIRS[n]);
+    const name = STATIC_ASSETS.find((n) => n.endsWith(".js") && n !== "lib.js");
     expect(name).toBeDefined();
     cpSync(join(ROOT, "public"), pub, { recursive: true });
     const SIZE = 4 << 20;

@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { FRAGMENT_DIRS, fragmentFiles, I18N_LOCALES, STATIC_ASSETS } from "../src/static.ts";
+import { I18N_LOCALES, STATIC_ASSETS } from "../src/static.ts";
 import { cssFiles } from "../src/web-build.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { htmlSource, pageScripts, uiCode, uiScripts, uiSources, unservedPublicFiles } from "./helpers/source.ts";
@@ -60,7 +60,6 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
     const dir = join(tmp, "public");
     cpSync(PUBLIC, dir, { recursive: true });
     expect(unservedPublicFiles(dir)).toEqual([]);
-    expect(Object.keys(FRAGMENT_DIRS)).toEqual([]); // (no fragment directory left: public/app.d went with app.js)
     // what the server would never send (so no check would see it) is reported
     writeFileSync(join(dir, "orphan.js"), "x\n");
     writeFileSync(join(dir, "app.js"), "x\n");

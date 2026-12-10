@@ -437,22 +437,3 @@ export class InFlight {
   get size(): number { return this.sending.size; }
 }
 
-/** The hourly limit per hook (memory only: a restart forgives). */
-export class HookRate {
-  private posts = new Map<string, number[]>();
-  constructor(private perHour = POSTS_PER_HOUR) {}
-  /** Takes a place in the hour; false when the hour is full. */
-  take(id: string, now: number): boolean {
-    const recent = (this.posts.get(id) ?? []).filter((at) => now - at < 3_600_000);
-    if (recent.length >= this.perHour) { this.posts.set(id, recent); return false; }
-    this.posts.set(id, [...recent, now]);
-    return true;
-  }
-  /** A post that did not go gives its place back. */
-  giveBack(id: string, at: number): void {
-    const times = this.posts.get(id);
-    const i = times ? times.lastIndexOf(at) : -1;
-    if (i !== -1) times!.splice(i, 1);
-  }
-  forget(id: string): void { this.posts.delete(id); }
-}

@@ -6,10 +6,10 @@
 // becomes `exports` (refused: served as written), as does a script that does not parse. That the first request does
 // not print on the calling thread is tests/timing.serial.test.ts'. Run: bun test tests/static-minify.test.ts
 import { describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
-import { assetHash, FRAGMENT_DIRS, loadStatic, MINIFY_MARK, minifyScript, STATIC_ASSETS } from "../src/static.ts";
+import { assetHash, loadStatic, MINIFY_MARK, minifyScript, STATIC_ASSETS } from "../src/static.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { publicSource } from "./helpers/source.ts";
 
@@ -82,7 +82,6 @@ describe("scripts served without whitespace and comments (Stage 5.7t1, D308)", (
   test("a script that cannot be printed is served as written, with one log line; its hash covers the printer (a Bun upgrade names it anew)", async () => {
     const dir = join(tmp, "public");
     cpSync(join(ROOT, "public"), dir, { recursive: true });
-    for (const d of Object.values(FRAGMENT_DIRS)) rmSync(join(dir, d), { recursive: true, force: true });
     const broken = "// theme, broken\nfunction broken( {\n";
     writeFileSync(join(dir, "theme.js"), broken); // (was app.d/x.js appended to app.js, gone in Stage 8.8m)
     const lines: string[] = [];
