@@ -8,13 +8,12 @@ import { setPage } from "../web/core/page-ref.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { loadLib, withLocale } from "./helpers/source.ts";
+import { withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
 const g = globalThis as any;
-g.PiaynLib ??= loadLib();
 
 const page = {
   hooks: [] as [string, number, (...a: any[]) => any][],
@@ -83,7 +82,7 @@ describe("all designs (web/features/all-designs)", () => {
     expect(page.hooks.map(([n, o]) => [n, o])).toEqual([["launcher", 84]]);
     expect(page.overlays.map(([n, on]) => [n, on])).toEqual([["all-designs", { login: 74, hashchange: 44, "open:overlay": 44, "open:launcher": 54, "open:settings": 64, settings: 54 }]]);
     expect([...page.commands.keys()]).toEqual(["designs"]);
-    expect(g.PiaynLib.COMMANDS.find((c: any) => c.name === "designs")).toEqual({ name: "designs" });
+    expect(W.lib.COMMANDS.find((c: any) => c.name === "designs")).toEqual({ name: "designs" });
     // the launcher's entry: leaves settings, opens it
     const acts: unknown[][] = [];
     W.fakeApi({ "/api/design/all": answer });
@@ -102,7 +101,7 @@ describe("all designs (web/features/all-designs)", () => {
 
   test("a session's card: the project's color, the title linking to the session with its project and branch, the time; a row per design; N more", () => {
     withLocale("en", () => {
-      const groups = g.PiaynLib.allDesignsGroups(g.PiaynLib.allDesignsView(answer), "");
+      const groups = W.lib.allDesignsGroups(W.lib.allDesignsView(answer), "");
       const { container } = W.render(<AdGroup g={groups[1]} now={1000} />);
       const n = container.querySelector(".ad-group") as HTMLElement;
       const head = n.children[0] as HTMLElement, link = head.children[1] as HTMLAnchorElement;
@@ -110,7 +109,7 @@ describe("all designs (web/features/all-designs)", () => {
       expect([link.getAttribute("href"), link.dataset.go, link.title, link.textContent, head.children[2]!.className]).toEqual(["#7", "7", "Open Shop", "ShopStorefront · feat/basket", "ad-when"]);
       const rows = [...n.querySelectorAll<HTMLButtonElement>(".ad-row")];
       expect(rows.map((r) => [r.dataset.sid, r.dataset.did, r.type])).toEqual([["7", "h-cart", "button"], ["7", "a-checkout", "button"]]);
-      expect(rows[0]!.getAttribute("aria-label")).toBe(`Cart, Current version: 3 (2 versions kept), ${g.PiaynLib.relTime(300, 1000)}`);
+      expect(rows[0]!.getAttribute("aria-label")).toBe(`Cart, Current version: 3 (2 versions kept), ${W.lib.relTime(300, 1000)}`);
       expect([...rows[0]!.children].map((c) => c.getAttribute("class"))).toEqual(["i ad-icon", "ad-main", "ad-side"]);
       expect([rows[0]!.querySelector(".ad-name")!.textContent, rows[0]!.querySelector(".ad-what")!.textContent, rows[0]!.querySelector(".ad-version")!.textContent]).toEqual(["Cart", "HTML · cart", "v3"]);
       expect([rows[0]!.querySelector("use")!.getAttribute("href"), rows[1]!.querySelector("use")!.getAttribute("href")]).toEqual(["#i-code", "#i-git-branch"]);
@@ -212,7 +211,7 @@ describe("all designs (web/features/all-designs)", () => {
     await shut();
     const err = Object.assign(new Error("boom"), { code: "x" });
     await open(err);
-    await waitFor(() => expect($("ad-body").textContent).toBe(tt("ad.failed", { error: g.PiaynLib.requestErrorText("x", "boom", undefined) })));
+    await waitFor(() => expect($("ad-body").textContent).toBe(tt("ad.failed", { error: W.lib.requestErrorText("x", "boom", undefined) })));
     await shut();
   });
 

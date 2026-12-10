@@ -16,7 +16,7 @@ import { webEnv } from "./helpers/web.ts";
 const W = await webEnv();
 const { act, fireEvent } = W;
 const g = globalThis as any;
-const App = g.PiaynLib.hookRegistry(["state", "sessionClose", "sessionMenu", "headMenu", "toolCard"]);
+const App = W.lib.hookRegistry(["state", "sessionClose", "sessionMenu", "headMenu", "toolCard"]);
 const rec = { notices: [] as string[], drawn: 0, synced: 0, stopped: 0, ctx: [] as any[], sse: {} as Record<string, (e: { data: unknown }) => void>, overlays: {} as Record<string, () => void>, refreshed: 0 };
 const stack = new Map<string, () => void>();
 setPage({
@@ -154,7 +154,7 @@ describe("the work chip", () => {
     answer = () => Object.assign(new Error("e"), { code: "bad_goal" });
     await act(async () => { fireEvent.click(q(".pp-goal-drop")); });
     await tick();
-    expect(rec.notices.at(-1)).toBe(T("progress.goalFailed", { error: g.PiaynLib.requestErrorText("bad_goal", "e") }));
+    expect(rec.notices.at(-1)).toBe(T("progress.goalFailed", { error: W.lib.requestErrorText("bad_goal", "e") }));
   });
 
   test("a row's 3/7 (sessionRow 32) and the progress tool's card line (toolCard 52), first in the body", async () => {
@@ -304,7 +304,7 @@ describe("a limit's waiting line", () => {
     act(() => { App.emit("state", { busy: true, limit: { kind: "rate", provider: "openai", until: now + 120_000, now, nextTry: now + 60_000 } }); });
     const box = row.querySelector<HTMLElement>(":scope > .live-limit")!;
     expect([!!box, box.querySelector(".live-limit-what")!.getAttribute("role"), box.querySelectorAll("button").length, (pageStores().list.getState().sessions[0] as any).limited, rec.synced]).toEqual([true, "status", 2, true, 1]);
-    const v = g.PiaynLib.limitLine(limUi.getState().lim, now, limUi.getState().lim.off);
+    const v = W.lib.limitLine(limUi.getState().lim, now, limUi.getState().lim.off);
     expect([box.querySelector(".live-limit-what")!.textContent, box.querySelector(".live-limit-next")!.textContent]).toEqual([v.what, v.next]);
     const retry = box.querySelector<HTMLButtonElement>(".live-retry:not(.live-stop)")!;
     expect([retry.disabled, retry.title]).toEqual([v.retryIn > 0 || !!v.probing, v.retryIn > 0 ? T("limits.retryIn", { seconds: v.retryIn }) : T("limits.retryHint")]);
@@ -341,7 +341,7 @@ describe("a limit's waiting line", () => {
     // 0.9 s after the shared tick read the clock, the limit comes: 2 min to wait, Retry in 2 s (server and page agree)
     at += 900;
     act(() => { App.emit("state", { busy: true, limit: { kind: "rate", provider: "openai", until: at + 120_000, now: at, retryAt: at + 2000 } }); });
-    const v = g.PiaynLib.limitLine(limUi.getState().lim, at, limUi.getState().lim.off);
+    const v = W.lib.limitLine(limUi.getState().lim, at, limUi.getState().lim.off);
     expect([v.retryIn, row.querySelector(".live-limit-next")!.textContent, retry().disabled, retry().title]).toEqual([2, v.next, true, T("limits.retryIn", { seconds: 2 })]);
     // a new limit whose Retry is free already: the button free at once (not 1 s later, at the next tick)
     at += 300;

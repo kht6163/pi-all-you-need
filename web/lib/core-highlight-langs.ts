@@ -1,7 +1,7 @@
 // (Stage 9.1h, D442) The grammars of core-highlight.ts: the language tables and the one-pass lexer, a lazy chunk. The
 // page draws first with plain code (core-highlight.ts highlight() is null until this is here); web/core/highlight.ts
 // starts importing this right after the first draw (web/core/boot.ts) and hands lex to setLexer, which paints the code
-// drawn plain meanwhile. Tests (web/lib/index.ts, tests/helpers/web-lib.ts runLibOn) load it with the rest: sync.
+// drawn plain meanwhile. Tests (tests/helpers/web-lib.ts libObject) load it with the rest: sync.
 import { setLexer } from "./core-highlight";
 // ---- syntax highlighting ------------------------------------------------------------------------------------------
 // Offline, no library. One forward scan per block, no backtracking: every rule either consumes at least one character
@@ -215,8 +215,3 @@ function htmlSegs(code: any, emit: any, out: any) {
 // Loading this module is the grammars arriving: highlight() colors from now on, the code drawn plain meanwhile is painted
 // (web/core/highlight.ts hands lex in as well: a test that took them away loads them again so).
 setLexer(lex);
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { lex, GRAMMARS });
-}

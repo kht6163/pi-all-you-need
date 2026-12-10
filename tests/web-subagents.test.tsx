@@ -77,7 +77,7 @@ const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const hookFn = (name: string, order: number) => rec.hooks.find(([n, o]) => n === name && o === order)![2];
 /** The chat's items (the open session's state.items) as the log keys them (lib itemKeys). */
 let logItems: any[] = [];
-const logKeys = (): string[] => g.PiaynLib.itemKeys(logItems);
+const logKeys = (): string[] => W.lib.itemKeys(logItems);
 /** The open session's state: the chat's items, its children (subagents), its team, their progress. */
 const sync = (state: Record<string, unknown>) => act(async () => { S.syncSubagents({ items: logItems, ...state }); });
 const kid = (id: string, status: string, more: Record<string, unknown> = {}) => ({ name: `n${id}`, id, status, ...more });
@@ -255,7 +255,7 @@ describe("the chat's cards", () => {
     expect([cards.map((c) => c.dataset.fold || "").join(","), cards[0]!.querySelectorAll(".sa-run-head").length, cards[1]!.querySelector(".sa-run-head")]).toEqual([",,1,,,1,1", 1, null]);
     const head = cards[0]!.querySelector(".sa-run-head")!;
     expect([head.querySelector(".sa-run-counts")!.textContent, head.querySelector(".sa-run-fold")!.textContent, head.querySelector(".sa-run-fold")!.getAttribute("aria-expanded")])
-      .toEqual([W.I18N.t ? (globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(sts.map((status) => ({ status })))) : "", T("sa.run.more", { count: 3 }), "false"]);
+      .toEqual([W.I18N.t ? W.lib.subagentGroupText(W.lib.subagentGroupCounts(sts.map((status) => ({ status })))) : "", T("sa.run.more", { count: 3 }), "false"]);
     await act(async () => { (head.querySelector(".sa-run-fold") as HTMLElement).click(); });
     expect([cards.map((c) => c.dataset.fold || "").join(","), cards[0]!.querySelector(".sa-run-fold")!.textContent, S.saUnfolded.has("900001")]).toEqual([",,,,,,", T("sa.run.fold"), true]);
     // a new state draws the cards again: the group's head and fold stay (the store's runs, by row key)
@@ -265,7 +265,7 @@ describe("the chat's cards", () => {
 
   test("(the groups come from the state's items, not the log's nodes) a group's counts and fold with no card drawn yet; the cards drawn later show them; a row between two cards splits them", async () => {
     await fresh();
-    const L = g.PiaynLib;
+    const L = W.lib;
     const kids = [kid("31", "idle"), kid("32", "working"), kid("33", "idle"), kid("34", "idle"), kid("35", "failed")];
     logItems = [
       { type: "user", text: "go" },
@@ -350,7 +350,7 @@ describe("the overview's Agents group (Stage 10.0d, D471, F26; the area of Stage
       W.fakeApi({ "/api/sessions/9/team": {} });
       await act(async () => { (rows[4]!.querySelector(".tm-resume") as HTMLElement).click(); });
       expect(W.calls.filter((c) => c === "/api/sessions/9/team").length).toBe(1);
-      expect($("sa-counts").textContent).toBe((globalThis as any).PiaynLib.subagentGroupText((globalThis as any).PiaynLib.subagentGroupCounts(S.saChildren())));
+      expect($("sa-counts").textContent).toBe(W.lib.subagentGroupText(W.lib.subagentGroupCounts(S.saChildren())));
       // Subagents (an entry): the overview opens, its first row focused; ↓ ↑ move between the rows' links
       await act(async () => { S.openSubagents(); });
       const links = [...g.querySelectorAll("#sa-rows a[href]")] as HTMLElement[];

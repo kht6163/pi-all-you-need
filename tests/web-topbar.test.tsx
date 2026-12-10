@@ -230,7 +230,7 @@ describe("Stage 9.9a (D464, F4; mock d1): the top bar made small", () => {
 
 describe("Stage 9.9a3 (D464, F6; mock d1): the top bar's ⋯", () => {
   test("⋯ opens the session menu with Overview even when the ring is hidden", async () => {
-    const App = g.PiaynLib.hookRegistry(["sessionMenu"]);
+    const App = W.lib.hookRegistry(["sessionMenu"]);
     let cur = "";
     const layers: string[] = [];
     setPage({

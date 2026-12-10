@@ -27,7 +27,7 @@ const page = {
   layers: [] as string[], occasions: [] as string[], log: [] as string[],
   overlays: new Map<string, [() => void, Record<string, number>]>(),
 };
-const App = g.PiaynLib.hookRegistry(["launcher", "sessionMenu", "headMenu"]);
+const App = W.lib.hookRegistry(["launcher", "sessionMenu", "headMenu"]);
 await standInPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
@@ -131,7 +131,7 @@ describe("the launcher (web/features/launcher)", () => {
     await act(() => S.openLauncher());
     const kinds = rows().map((li) => li.querySelector(".ln-kind")!.textContent);
     expect(labels()).toEqual(["Fix the login", "Write docs", "Older", "Old one", tt("session.new"), "Find in session", tt("project.newSession", { name: "app" }), tt("project.add"), tt("settings.appearance"),
-      ...g.PiaynLib.SETTINGS_TABS.map((tab: string) => tt("launcher.settings", { tab: tt(`settings.${tab}`) })), tt("keys.title"), "app", "down"]);
+      ...W.lib.SETTINGS_TABS.map((tab: string) => tt("launcher.settings", { tab: tt(`settings.${tab}`) })), tt("keys.title"), "app", "down"]);
     expect([kinds[0], kinds[4], kinds.at(-1)]).toEqual([tt("launcher.kindSession"), tt("launcher.kindAction"), tt("launcher.kindProject")]);
     const it = S.lnView()!.items;
     expect([it[0]!.detail, it[3]!.detail, it[4]!.detail, it[4]!.keys]).toEqual(["app · #1", `${tt("launcher.archived")} · #3`, "app", "Alt N"]);
@@ -220,7 +220,7 @@ describe("the shortcuts list (#keys)", () => {
     const box = document.getElementById("keys")!;
     expect([box.hidden, page.occasions, app.inert, page.layers, document.activeElement!.id]).toEqual([false, ["open:overlay"], true, ["keys"], "keys-close"]);
     const groups = [...box.querySelectorAll(".keys-group h3")].map((h) => h.textContent);
-    expect(groups).toEqual(g.PiaynLib.SHORTCUTS.map(([title]: [string]) => tt(title)));
+    expect(groups).toEqual(W.lib.SHORTCUTS.map(([title]: [string]) => tt(title)));
     expect([document.getElementById("keys-title")!.textContent, box.querySelector(".keys-list dt kbd")!.textContent!.length > 0]).toEqual([tt("keys.title"), true]);
     await key("Tab");
     expect(document.activeElement!.id).toBe("keys-close");

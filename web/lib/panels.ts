@@ -52,8 +52,3 @@ export function panelsPut(raw: any, sid: any, value: any, device: any) {
 export function panelsDrop(raw: any, sid: any) {
   return JSON.stringify(panelsList(raw).filter((x) => x[0] !== String(sid)));
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { PANELS_KEY, PANELS_MAX, panelsValue, panelsList, panelsGet, panelsPut, panelsDrop });
-}

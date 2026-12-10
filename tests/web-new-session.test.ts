@@ -109,7 +109,7 @@ describe("Stage 8.5l: a new session (web/features/new-session)", () => {
     expect(await M.newSession("pB")).toBe("8");
     expect(posts).toEqual([["/api/sessions", { projectId: "pB", worktree: true, background: true }], ["/api/sessions", { projectId: "pB", worktree: false }]]);
     expect(page.log.filter((x) => x[0] === "notice")).toEqual([
-      ["notice", tt("worktree.fallback", { error: g.PiaynLib.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }) }), "info"],
+      ["notice", tt("worktree.fallback", { error: W.lib.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }) }), "info"],
       ["notice", tt("worktree.skipped", { count: 1 }), "info"],
     ]);
     // the tooltip names the target (no worktree word: the browser-wide option went)
@@ -175,7 +175,7 @@ describe("Stage 8.5l: a new session (web/features/new-session)", () => {
     page.log = [];
     release(null);
     await Promise.all([c, d]);
-    expect(page.log.filter((x) => (x[0] === "notice" && x[1]) || x[0] === "reloadProjects")).toEqual([["notice", tt("project.openFailed", { error: g.PiaynLib.requestErrorText("project_missing", "project_missing") }), "error"], ["reloadProjects"]]);
+    expect(page.log.filter((x) => (x[0] === "notice" && x[1]) || x[0] === "reloadProjects")).toEqual([["notice", tt("project.openFailed", { error: W.lib.requestErrorText("project_missing", "project_missing") }), "error"], ["reloadProjects"]]);
   });
 
   test("its worktree made after (6.8k, D365): kept pending; the event first (failed: not opened, said); event worktree made / failed for the open, own or another tab's session; a send meanwhile is told it waits", async () => {
@@ -190,7 +190,7 @@ describe("Stage 8.5l: a new session (web/features/new-session)", () => {
     fns["sse worktree"]!({ data: JSON.stringify({ id: "21", failed: { error: "e", code: "worktree_failed" } }) });
     page.log = [];
     expect(M.tookSession({ id: "21", worktreePending: true } as never, "pA")).toBe(false);
-    expect(page.log).toEqual([["notice", tt("worktree.prepareFailed", { error: g.PiaynLib.requestErrorText("worktree_failed", "e") }), "error"]]);
+    expect(page.log).toEqual([["notice", tt("worktree.prepareFailed", { error: W.lib.requestErrorText("worktree_failed", "e") }), "error"]]);
     // failed for the open session: it leaves it with the reason; another tab's: nothing but the lists
     page.current = "22"; page.log = [];
     fns["sse worktree"]!({ data: JSON.stringify({ id: "22", failed: { error: "e", code: "worktree_failed" } }) });

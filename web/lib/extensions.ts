@@ -1,11 +1,8 @@
 // Settings > Extensions (Stage 3.1a; pi-pocket's Extensions sheet): the on/off switches of optional features, from
 // GET /api/extensions (src/features/extensions.ts). The tab (before general) and the helpers
 // public/app.d/extensions.js renders with. A switch's texts are `ext.<id>.title` / `ext.<id>.desc` in the dictionaries.
-import type { LibRoot } from "./core";
+import { I18N, t } from "./core";
 import { registerSettingsTab } from "./core-models";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const has = (key: any) => !!(I18N() && I18N().has(key));
 
 /**
@@ -76,17 +73,10 @@ export function extensionGroups(rows: any) {
 }
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerSettingsTab("extensions");
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  register();
-  Object.assign(api, { extensionRows, extensionList, extensionChoice, extensionNote, extensionRev, extensionNewer, registerExtensionGroup, extensionGroups });
 }

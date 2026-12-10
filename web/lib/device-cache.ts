@@ -170,14 +170,3 @@ export function deviceCachePush(last: any, msg: any) {
   const grown = deviceCacheGrown(last.items, msg.delta.to, msg.delta.grow);
   return grown ? deviceCacheMerge(last, { ...msg, items: [grown].concat(msg.items) }) : null;
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, {
-    DEVICE_CACHE_V, DEVICE_CACHE_LIMIT, DEVICE_CACHE_RECORD_MAX, DEVICE_CACHE_MEMORY, DEVICE_CACHE_HAVE, DEVICE_CACHE_INDEX_MAX,
-    DEVICE_CACHE_DIAGRAM_MAX, DEVICE_CACHE_DIAGRAM_LIMIT,
-    deviceCacheCtx, deviceCacheUsable, deviceCacheStale, deviceCacheEvict, deviceCacheWarm, deviceCacheRemember, deviceCacheShown,
-    deviceCacheHave, deviceCacheMerge, deviceCacheIndexRead, deviceCacheIndexText, deviceCacheIsPush, deviceCachePush,
-    DEVICE_CACHE_GROW_KEYS, deviceCacheGrown,
-  });
-}

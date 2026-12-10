@@ -20,7 +20,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 document.body.innerHTML = `<div id="app"><div id="notice-host"></div></div>`;
 const page = { log: [] as string[], posts: [] as string[], answers: {} as Record<string, unknown>, rows: [] as any[] };
-const App = g.PiaynLib.hookRegistry(["state", "deleteConfirm", "sessionRow"]);
+const App = W.lib.hookRegistry(["state", "deleteConfirm", "sessionRow"]);
 setPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   api: async (path: string, init?: RequestInit) => {

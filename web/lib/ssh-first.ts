@@ -2,14 +2,12 @@
 // read), apart, so the bundle's main chunk does not hold the rest of ssh.ts (a chunk takes a module whole); ssh.ts
 // imports these back and exports them as before. (Stage 9.1g, D442) The list's shape check and merge (sshView, sshMerge)
 // are ssh.ts's: only the list's lazy module (web/features/ssh/list.ts) reads a list.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { requestErrorText } from "./core-errors";
 import { registerSettingsTab } from "./core-models";
 import { fmtClock } from "./core-sessions";
 
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-export const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
+export { t };
 // ---- src/ssh/types.ts, mirrored (tests/ui-ssh.test.ts pins every one equal to the server's)
 export const SSH_HOST_ID = /^h[a-z0-9]{10}$/;
 export const SSH_HOST_NAME_MAX = 40;
@@ -113,16 +111,10 @@ export const sshProjectHost = (p: any) => (isObj(p) && isObj(p.host) && typeof p
 export const sshPickerHosts = (view: any) => (view && view.enabled ? view.hosts.map((h: any) => ({ id: h.id, name: h.name, tone: sshTone(h.state), state: h.state })) : []);
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerSettingsTab("ssh");
-}
-
-/** (Stage 8.8w2) index.ts's install: the registrations (ssh.ts's install puts the names on the object). */
-export function install(r: any): void {
-  root = r;
-  register();
 }

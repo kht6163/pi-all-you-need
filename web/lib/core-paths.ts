@@ -1,6 +1,4 @@
-// (Stage 8.9a, D437) web/lib/core.ts's file paths in text and the Changes view's rows. core.ts holds the lib's window,
-// the export object and the i18n lookup (t); each core-*.ts's install puts its names on PiaynLib (web/lib/index.ts,
-// tests only).
+// (Stage 8.9a, D437) web/lib/core.ts's file paths in text and the Changes view's rows. core.ts holds the i18n lookup (t).
 import { t } from "./core";
 // ---- file paths (Stage 2.4a; looksLikePath adapted from pi-pocket (MIT) web/ui.js) --------------------------------
 /** File types common enough that `name.ext` alone is surely a file, not code like `store.state`. */
@@ -77,9 +75,3 @@ export function changeRows(c: any, piOnly: any) {
 }
 /** The header badge's count: the uncommitted changes in git (listed and not), else the files the agent edited. */
 export const changeCount = (c: any) => !c ? 0 : c.git ? (Array.isArray(c.files) ? c.files.length : 0) + (Number(c.more) || 0) : Array.isArray(c.piOnly) ? c.piOnly.length : 0;
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { looksLikePath, markPath, splitLine, viewUrl });
-  Object.assign(api, { changesUrl, CHANGE_STATUS, changeRows, changeCount });
-}

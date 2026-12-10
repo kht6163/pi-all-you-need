@@ -55,9 +55,9 @@ export async function webEnv() {
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
   require("./i18n.ts");
-  // (Stage 8.2a, D417) the page's lib (window.PiaynLib, read by web/core/globals.ts pageLib), as lib.js gives the page
-  const lib = (await import("../../web/lib/index.ts")).PiaynLib;
-  (globalThis as any).PiaynLib = lib;
+  // web/lib's registrations as the page has them (web/core/lib-setup.ts), and its helpers on one object for the test
+  // (W.lib; Stage 11.4s: was web/lib/index.ts's globalThis.PiaynLib)
+  const lib = (await import("./web-lib.ts")).libObject();
   // Testing Library reads document when it loads: after register
   const rtl = await import("@testing-library/react");
   const { setStores } = await import("../../web/core/store.ts");
@@ -125,6 +125,8 @@ export async function webEnv() {
     ...rtl,
     waitFor,
     I18N: (globalThis as any).PiaynI18n,
+    /** web/lib's helpers (every module's named exports; tests/helpers/web-lib.ts libObject). */
+    lib,
     /** Paths the fake api was asked for, in order (emptied after each test). */
     calls,
     /** Fresh stores for the test (also after each test). */

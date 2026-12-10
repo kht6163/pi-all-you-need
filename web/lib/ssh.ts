@@ -10,10 +10,8 @@
 // login question's shape (sshAuthOf), and the remote project helpers (sshProjectHost; sshPickerHosts: the picker's remote
 // group; a row's "host:path" is lib.js projectPlace, which the hub's rows use). Every string a server or a remote host sends (names, prompts, paths, errors) is shown by the
 // caller as text (textContent), never parsed as markup; control and format characters are made visible (sshVisible).
-import type { LibRoot } from "./core";
 import { sshStateLine, sshDestText, sshJumpFix, t, isObj, sshReasonText, SSH_LATCHED_REASONS, SSH_FAILED_REASONS, sshPickerHosts, sshTone, clip, SSH_OSES, oneOf, SSH_SHELL_CHOICES, SSH_FORM_LIMITS, SSH_DEST_MAX, SSH_HOST_NAME_MAX, SSH_HOST_STATES, SSH_HOST_ID, sshTimeLeft, sshProjectHost, sshAuthOf, sshVisible, sshAnswerFits, SSH_REASONS, str, num } from "./ssh-first";
 export { sshStateLine, sshDestText, sshJumpFix, sshReasonText, sshPickerHosts, sshTone, sshTimeLeft, sshProjectHost, sshAuthOf, sshVisible, sshAnswerFits };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 
 const strOrNull = (x: any) => (typeof x === "string" ? x : null);
 const numOrNull = (x: any) => (typeof x === "number" && Number.isFinite(x) ? x : null);
@@ -312,13 +310,3 @@ export function sshInstallKeyBody(h: any, publicKey: any) {
 
 /** The mirrored rules, for tests/ui-ssh.test.ts to pin against src/ssh/types.ts. */
 export const SSH_RULES = Object.freeze({ SSH_HOST_ID, SSH_HOST_NAME_MAX, SSH_DEST, SSH_DEST_MAX, SSH_USER, SSH_RUNTIME_POSIX, SSH_RUNTIME_WIN32, SSH_HOST_STATES, SSH_FAILED_REASONS, SSH_LATCHED_REASONS, SSH_SHELL_CHOICES, SSH_OSES, SSH_FORM_LIMITS });
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, {
-    sshView, sshMerge, sshSummaryOf, sshParseDest, sshDestText, sshDraftBody, sshEditDraft, sshEditBody, sshStateLine, sshReasonText, sshJumpFix, sshTone,
-    sshPlatformText, sshSummaryBody, sshKeyBody, sshInstallKeyBody, sshAuthOf, sshTimeLeft, sshAnswerFits, sshProjectHost, sshPickerHosts,
-    sshVisible, sshRuntimeOk, SSH_ERROR_CODES, SSH_RULES,
-  });
-}

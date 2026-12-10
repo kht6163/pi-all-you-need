@@ -23,7 +23,7 @@ const ROOT = join(import.meta.dir, "..");
 /** Files whose change reaches most tests: the whole suite is the run to make. */
 export const HUBS: RegExp[] = [
   /^src\/(server|agent|session-base|transcript|static|config|paths)\.ts$/,
-  /^public\/index\.html$/, /^web\/core\/(boot|Shell)\.tsx?$/, /^web\/lib\/(core|index)\.ts$/, // (Stage 8.1g: lib.js is web/lib)
+  /^public\/index\.html$/, /^web\/core\/(boot|Shell)\.tsx?$/, /^web\/lib\/core\.ts$/, // (Stage 8.1g: lib.js is web/lib)
   /^tests\/helpers\//, /^(package\.json|bun\.lock|bunfig\.toml|tsconfig\.json)$/,
 ];
 /** How many commits back the co-change looks. */
@@ -90,7 +90,7 @@ export type Input = {
 export type Pick = { files: string[]; e2e: string[]; hubs: string[]; why: Map<string, string> };
 
 const SRC_GUARD = /readdirSync\(join\(ROOT, "(src|bin)"\)|\bsrcFiles\(|git", "ls-files/;
-const PUBLIC_GUARD = /\buiCode\(\)|readdirSync\(join\(ROOT, "public"\)|\bfragmentFiles\(/;
+const PUBLIC_GUARD = /\buiCode\(\)|readdirSync\(join\(ROOT, "public"\)/;
 /** A lint that reads the web files a change is in: the page's (pageFiles(): web/core/) or a folder's (tsFiles("web"), tsFiles("web/lib")). */
 const webGuard = (x: string, web: string[]) => (/\bpageFiles\(\)/.test(x) && web.some((p) => p.startsWith("web/core/")))
   || [...x.matchAll(/\btsFiles\("([^"]+)"\)/g)].some((m) => web.some((p) => p.startsWith(`${m[1]}/`)));

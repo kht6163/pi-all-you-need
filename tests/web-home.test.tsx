@@ -13,7 +13,7 @@ const { act, fireEvent } = W;
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 const opened: string[] = [];
-const App = (globalThis as any).PiaynLib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu"]);
+const App = W.lib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu"]);
 setPage({
   on: App.on, onSse: () => {}, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), overlay: () => {}, closeOverlays: () => {},
   backStack: { open: () => {}, close: async () => {}, has: () => false },

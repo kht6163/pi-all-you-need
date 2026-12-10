@@ -12,12 +12,10 @@
 // added or removed, the patterns kept; mcpToolPattern: the `x*` that decides a tool), the approval's "changed"
 // (mcpApprovalPending), an instance error's params (mcpErrorText prefers them). Every string a server sends is shown as
 // text by the caller (textContent), never parsed.
-import type { LibRoot } from "./core";
 import { requestErrorText } from "./core-errors";
 import { fmtClock } from "./core-sessions";
 import { str, isObj, mcpClip, mcpToolBadge, t, I18N, mcpVisible } from "./mcp-first";
 export { mcpClip, mcpToolBadge, mcpVisible };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const ID = /^m[a-z0-9]{10}$/;
 const PID = /^p[a-z0-9]{10}$/;
 const strOrNull = (x: any) => (typeof x === "string" ? x : null);
@@ -735,16 +733,4 @@ export function mcpPastedSecrets(text: any) {
     if (!kvm && !(w === "-e" || w === "--env")) lead = false;
   }
   return any ? { text: words.join(" "), moved: [m] } : { text: raw, moved: s ? [m] : [] };
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, {
-    mcpToolBadge,
-    mcpView, mcpStatus, mcpInstallLine, mcpApprovalLine, mcpSecretsLine, mcpEffectiveText, mcpMerge, mcpApprovalBody, mcpAckBody,
-    mcpDraftOf, mcpDraftBody, mcpNeedsReapproval, mcpPastedSecrets, mcpClip, mcpStderrLines, mcpErrorText, mcpVisible, MCP_ERROR_CODES,
-    mcpApprovalPending, mcpToolPattern, mcpToolList, mcpToolPlain, MCP_LIMIT_RANGES, mcpLimitError, mcpVersionExact, mcpLaunchLine, mcpWhere,
-    MCP_RUNTIME_PATH_MAX, mcpRuntimePathError, mcpRuntimeLost,
-  });
 }

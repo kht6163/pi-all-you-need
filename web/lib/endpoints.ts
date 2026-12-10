@@ -1,9 +1,7 @@
 // OpenAI-compatible endpoints (Stage 4.7q, D229; src/endpoints.ts, public/app.d/endpoints.js): the error codes of
 // /api/endpoints, the typed model ids, the body a save sends and an endpoint's one-line status.
-import type { LibRoot } from "./core";
 import { endpointStatus, t, ENDPOINT_LEVELS } from "./endpoints-first";
 export { endpointStatus, ENDPOINT_LEVELS };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 
 /** Most model ids one endpoint takes (the server's ENDPOINT_LIMITS.models). */
 export const ENDPOINT_MAX_MODELS = 500;
@@ -95,11 +93,4 @@ export function endpointDiscoverBody(d: any) {
 /** A context window as "32K" (thousands) for a model row's hint; "" without one. */
 export function endpointWindow(n: any) {
   return Number.isFinite(n) && n > 0 ? t("ep.ctx", { k: n >= 1000 ? `${Math.round(n / 1000)}K` : String(n) }) : "";
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { ENDPOINT_MAX_MODELS, endpointTypedIds, endpointModels, endpointBody, endpointDiscoverBody, endpointStatus, endpointWindow });
-  Object.assign(api, { ENDPOINT_LEVELS, endpointMetaDraft, endpointThinkingOn, endpointMetaOf, endpointMetaSummary });
 }

@@ -149,7 +149,7 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     type("ag-desc", "changed");
     act(() => { key("ag-save").click(); });
     await waitFor(() => expect(document.querySelector(".ag-problem")!.hidden).toBe(false));
-    expect([calls.find((c) => c[0] === "PUT")![2], document.querySelector(".ag-problem")!.textContent]).toEqual([{ def: expect.objectContaining({ name: "rev", description: "changed" }), was: "rev" }, g.PiaynLib.requestErrorText("agent_exists", "taken")]);
+    expect([calls.find((c) => c[0] === "PUT")![2], document.querySelector(".ag-problem")!.textContent]).toEqual([{ def: expect.objectContaining({ name: "rev", description: "changed" }), was: "rev" }, W.lib.requestErrorText("agent_exists", "taken")]);
     act(() => { key("ag-cancel").click(); });
     expect(document.activeElement).toBe(key("ag-edit:rev"));
     act(() => { key("ag-del:rev").click(); });
@@ -177,7 +177,7 @@ describe("Stage 8.2i: Settings > Agent definitions (React)", () => {
     fail = true;
     S.reload();
     await waitFor(() => expect(document.getElementById("sag-msg")!.hidden).toBe(false));
-    expect([calls.length, document.getElementById("sag-msg")!.className, document.getElementById("sag-msg")!.textContent]).toEqual([n + 1, "pv-meta error", g.PiaynLib.requestErrorText("fs", "x")]);
+    expect([calls.length, document.getElementById("sag-msg")!.className, document.getElementById("sag-msg")!.textContent]).toEqual([n + 1, "pv-meta error", W.lib.requestErrorText("fs", "x")]);
   });
 
   test("the feature: settings:agent-defs (D417, nothing until the tab shows), the e2e's agScope", async () => {

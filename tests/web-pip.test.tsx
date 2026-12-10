@@ -20,7 +20,7 @@ const W = await webEnv();
 const { act, waitFor, fireEvent, render } = W;
 const I18N = W.I18N;
 const T = (k: string, p?: Record<string, unknown>) => I18N.t(k, p);
-const L = (globalThis as any).PiaynLib;
+const L = W.lib;
 
 // ---- the page and the vanilla side, before the feature loads (its top level registers and reads the stored keys)
 const rec = {

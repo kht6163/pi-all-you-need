@@ -15,7 +15,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const $ = (id: string) => document.getElementById(id)!;
 
 const page = { occasions: [] as string[], layers: [] as string[] };
-const App = (globalThis as any).PiaynLib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu", "launcher", "toolCard"]);
+const App = W.lib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu", "launcher", "toolCard"]);
 setPage({
   on: App.on, onSse: () => {}, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), overlay: () => {}, closeOverlays: (o: string) => { page.occasions.push(o); },
   backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: () => false },
@@ -75,7 +75,7 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     expect([...document.querySelectorAll(".ov-kv")].map((n) => n.id)).toEqual(["ov-doing", "ov-progress", "ov-queue", "ov-context", "ov-cost", "ov-changes", "ov-branch",
       "ov-memory", "ov-instructions", "ov-schedules", "ov-where", "ov-prw"]);
     const v = (id: string) => $(`ov-${id}`).querySelector(".ov-v")!.firstChild!.textContent;
-    const view = (globalThis as any).PiaynLib.meterView(USAGE);
+    const view = W.lib.meterView(USAGE);
     expect([v("progress"), v("queue"), v("context"), v("cost"), v("changes"), v("branch"), v("memory"), v("instructions"), v("schedules"), v("where"), v("prw")]).toEqual([
       tt("progress.chip", { done: 3, total: 7 }), tt("overview.queued", { count: 2 }), view.pctText, view.short, tt("overview.files", { count: 3 }), "piayn/4",
       tt("mem.chip", { count: 1 }), tt("overview.instrOwn"), tt("overview.scheduled", { count: 2 }), tt("overview.local"), tt("overview.off")]);

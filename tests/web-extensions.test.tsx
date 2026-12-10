@@ -28,7 +28,7 @@ const { domUnmountAll } = await import("../web/core/dom-root.ts");
 const { resetExposed } = await import("../web/core/test-window.ts");
 /** (Stage 8.9i: was web/core/bridge.ts resetBridge) the small roots and the exposed names, forgotten. */
 const resetBridge = () => { domUnmountAll(); resetExposed(); };
-const L = (globalThis as any).PiaynLib;
+const L = W.lib;
 
 const showTab = (tab: string) => act(() => { stores().ui.setState((u) => ({ page: "settings", settingsTab: tab, tabShown: u.tabShown + 1 })); });
 const ROWS = (on: Record<string, boolean> = {}) => ["context-files", "pr-watch", "push", "pr-comment", "background"].map((id) => ({ id, on: on[id] ?? id === "context-files", default: id === "context-files", set: false }));

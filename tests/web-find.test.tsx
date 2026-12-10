@@ -23,7 +23,7 @@ document.body.innerHTML = `<div id="app"><main class="main"><header class="topba
   <section id="log"><div id="col"></div></section><textarea id="text"></textarea></main></div>`;
 const col = document.getElementById("col")!, host = document.getElementById("find")!;
 const page = { layers: [] as string[], occasions: [] as string[], log: [] as string[], api: [] as string[], answers: {} as Record<string, unknown> };
-const App = g.PiaynLib.hookRegistry(["launcher", "sessionMenu", "headMenu"]);
+const App = W.lib.hookRegistry(["launcher", "sessionMenu", "headMenu"]);
 setPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   api: async (path: string) => { page.api.push(path); const a = page.answers[path] ?? page.answers["*"]; if (a instanceof Error) throw a; return typeof a === "function" ? (a as () => unknown)() : a; },

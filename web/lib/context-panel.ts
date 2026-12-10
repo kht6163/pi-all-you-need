@@ -1,12 +1,10 @@
 // ---- context panel (Stage 3.9i, D171): what the top-bar meter's detail panel shows (web/features/ctx, Stage 8.7e draws it).
 // ctxView turns GET /api/sessions/:id/context (src/context-usage.ts ContextBreakdown) and the state's usage into rows of
 // texts and numbers; ctxUsage the session's totals (the meter's tooltip numbers). Pure: no DOM.
-import type { LibRoot } from "./core";
+import { I18N, t } from "./core";
 import { fmtCost, fmtTokens } from "./core-models";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 const num = (x: any) => (typeof x === "number" && Number.isFinite(x) && x > 0 ? x : 0);
-const group = (n: any) => { const v = Math.round(Number(n) || 0); return root.PiaynI18n && root.PiaynI18n.number ? root.PiaynI18n.number(v) : String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ","); };
+const group = (n: any) => { const v = Math.round(Number(n) || 0); return I18N() && I18N().number ? I18N().number(v) : String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ","); };
 /** The system prompt's sections with a name of their own (src/features/sections.ts keys, pi-durable's instructions). */
 const CTX_SECTIONS = ["preamble", "project_context", "plan_mode", "read_only", "goal", "schedules", "memory", "subagents", "team", "linked_models", "pip_relay", "mcp", "ssh_host", "skills", "cwd", "codemode", "instructions"];
 /** A section key's name: its dictionary text, the key itself for one without, "other" for the base prompt (""). */
@@ -77,10 +75,4 @@ export function ctxUsage(u: any) {
   // (Stage 4.7m) the provider billed all of it: "Billed cost", no "≈"
   if (cost > 0) out.push(u.billed === "all" ? [t("cxp.u.billed"), fmtCost(cost)] : [t("cxp.u.cost"), `≈${fmtCost(cost)}`]);
   return out;
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { ctxSectionLabel, ctxView, ctxUsage });
 }

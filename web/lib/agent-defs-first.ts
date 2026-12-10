@@ -15,15 +15,10 @@ export function agentMatches(list: any, query: any) {
 }
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerSettingsTab("agent-defs", "models"); // (lib.d/subagent-models.js, loaded after this file, puts agent-models right after models: this tab ends up after it)
-}
-
-/** (Stage 8.8w2) index.ts's install: the registrations (agent-defs.ts's install puts the names on the object). */
-export function install(_root: any): void {
-  register();
 }

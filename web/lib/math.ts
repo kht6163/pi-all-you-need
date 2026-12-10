@@ -92,8 +92,3 @@ export function renderKind(lang: any) {
   const l = String(lang ?? "").toLowerCase();
   return l === "mermaid" ? "mermaid" : l === "math" ? "math" : "";
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { MATH_LIMIT, DIAGRAM_LIMIT, mathAt, blockMath, renderKind });
-}

@@ -1,6 +1,4 @@
-// (Stage 8.9a, D437) web/lib/core.ts's tool cards, tool-call groups and the keyed list update (itemKeys). core.ts holds
-// the lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts its names on PiaynLib
-// (web/lib/index.ts, tests only).
+// (Stage 8.9a, D437) web/lib/core.ts's tool cards, tool-call groups and the keyed list update (itemKeys). core.ts holds the i18n lookup (t).
 import { t, api } from "./core";
 import { langFromPath } from "./core-highlight";
 /**
@@ -431,13 +429,4 @@ export function groupHides(group: any, whole: any, entryId: any) {
   const hidden = groupCut(group, whole).hidden;
   for (let i = 0; i < hidden; i++) { const m = group.members[i]; if (m && m.entryId === entryId) return true; }
   return false;
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { itemKeys });
-  Object.assign(api, { TOOL, CALL_STATUS, toolOpen, PEEK_LINES, toolPeek, lineDiff, parseEditDiff, parseUnifiedDiff, capHunks, toolHunks,
-    scriptHead, fmtDuration, fmtElapsed, liveClock, speedView, liveLine, toolSummary });
-  Object.assign(api, { groupSummary, GROUP_MIN, groupItems, groupOpen });
-  Object.assign(api, { GROUP_STEPS, groupCut, groupHides });
 }

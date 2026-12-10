@@ -9,11 +9,9 @@
 // - schedTimeKey(d): what of the draft is its time (an edit sends the time, and this browser's zone, only when it changed).
 // - schedPreview(time, now, zone, n): the next n times the draft goes out (src/when.ts's rules: lib.d/running.js).
 // - schedQuick(which, now): a quick chip's moment (in 30m, in 2h, tomorrow 9:00).
-import type { LibRoot } from "./core";
 import { runningNext, runningTimes } from "./running";
 import { schedSoonest, schedCountdown, pad } from "./schedules-first";
 export { schedSoonest, schedCountdown };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 const MINUTE = 60_000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 /** The units an "every" draft counts in (minutes each). */
 export const SCHED_UNITS: Record<string, any> = { minutes: 1, hours: 60, days: 1440 };
@@ -115,9 +113,3 @@ export function schedQuick(which: any, now: any) {
 }
 /** A quick chip's moment as a draft's date and time. */
 export const schedQuickParts = (which: any, now: any) => localParts(schedQuick(which, now));
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { SCHED_UNITS, SCHED_TEXT_MAX, schedDraft, schedDraftTime, schedTimeKey, schedPreview, schedQuick, schedQuickParts, schedCountdown, schedSoonest });
-}

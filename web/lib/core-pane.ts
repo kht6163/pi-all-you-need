@@ -1,8 +1,7 @@
 // (Stage 8.9a, D437) web/lib/core.ts's helpers of its topics that only panes and lazy chunks use (the file viewer,
 // Changes hunks, path crumbs, keyed reconcile, plan / launcher bits): none of it is on the first screen (a pane's or a
 // lazy chunk's; the bundle keeps a module whole in one chunk, so the first screen's helpers are in other core-*.ts
-// modules). core.ts holds the lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts
-// its names on PiaynLib (web/lib/index.ts, tests only).
+// modules). core.ts holds the i18n lookup (t).
 import { t } from "./core";
 import { hlLang, highlight, langFromPath } from "./core-highlight";
 import { rawTitleFromState, rawTitle } from "./core-sessions";
@@ -245,20 +244,4 @@ export function markHits(label: any, hits: any) {
 /** A SHORTCUTS keys text as chips: [[text, isKey]] ("Mod" named for the platform; "…" plain). */
 export function shortcutKeys(keys: any, mac: any) {
   return String(keys).split(" ").map((k) => (k === "…" ? [k, false] : [k === "Mod" ? (mac ? "⌘" : "Ctrl") : k, true]));
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { reconcile, adoptNodes });
-  Object.assign(api, { compactTarget });
-  Object.assign(api, { highlightFile });
-  Object.assign(api, { displayPath, pathCrumbs, pushRecent });
-  Object.assign(api, { titleFromState });
-  Object.assign(api, { fromBase, dirOf, viewerLang, isMarkdown });
-  Object.assign(api, { CHANGE_DIFF_LINES, isBinaryDiff, changeHunks });
-  Object.assign(api, { exportFileName });
-  Object.assign(api, { markedText });
-  Object.assign(api, { planProposed, latestAnswerAt });
-  Object.assign(api, { itemTypeRegistry });
-  Object.assign(api, { markHits, shortcutKeys });
 }

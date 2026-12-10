@@ -17,7 +17,7 @@ import { setPage } from "../web/core/page-ref.ts";
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
 const g = globalThis as any;
-const UI = g.PiaynLib;
+const UI = W.lib;
 const { default: SpendPane } = await import("../web/features/spend/SpendPane.tsx");
 const S = await import("../web/features/spend/store.ts");
 const { setApi } = await import("../web/core/api.ts");

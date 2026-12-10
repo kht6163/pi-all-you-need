@@ -3,11 +3,8 @@
 // picked (every pickable row but the ones the owner unchecked), the band's line and a refusal's text (its own
 // commit.err.<code> words, the lazy part of the dictionary; any other code: the request error's). The UI:
 // web/features/commit.
-import type { LibRoot } from "./core";
+import { I18N, t } from "./core";
 import { requestErrorText } from "./core-errors";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const has = (key: string) => !!(I18N() && I18N().has(key));
 
 /** A row of the Changes list as the commit reads it. */
@@ -65,10 +62,4 @@ export function commitErrorText(code: any, message?: any, params?: any): string 
   flat.paths = list(p.paths, 10).join(", ");
   flat.kinds = list(p.kinds, 5).map((k) => (has(`commit.warn.${k}`) ? t(`commit.warn.${k}`) : k)).join(", ");
   return t(`commit.err.${code}`, flat);
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { commitKey, commitPickable, commitPicked, commitKeptUnpicked, commitPickedText, commitErrorText });
 }

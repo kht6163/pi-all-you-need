@@ -23,7 +23,7 @@ for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const UI = (globalThis as any).PiaynLib;
+const UI = loadLib();
 
 cleanEnv();
 

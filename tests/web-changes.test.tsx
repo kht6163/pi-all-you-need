@@ -77,7 +77,7 @@ const { viewer } = await import("../web/features/viewer/store.ts");
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
-const L = () => g.PiaynLib;
+const L = () => W.lib;
 const LIST = {
   git: true, more: 2,
   files: [

@@ -57,8 +57,3 @@ export function sendIdDrop(storage: any, sid: any, id?: any) {
   if (!all || !all.some((e) => e.sid === key && (id === undefined || e.id === id))) return;
   writeIds(storage, all.filter((e) => e.sid !== key));
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { sendFingerprint, sendIdFor, sendIdDrop, SEND_IDS_KEY });
-}

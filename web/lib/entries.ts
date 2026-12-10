@@ -27,8 +27,3 @@ export function collectEntries(emit: (name: string, ...a: any[]) => void, name: 
   emit(name, menu, arg);
   return out;
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { collectEntries });
-}

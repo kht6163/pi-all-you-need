@@ -94,8 +94,3 @@ export function quotesAfterSend(now: any, sent: any, keyOf?: any) {
   const n = cleanQuotes(now, keyOf), s = cleanQuotes(sent, keyOf);
   return s.length <= n.length && s.every((p, i) => key(n[i]) === key(p)) ? n.slice(s.length) : n;
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { QUOTE_MAX, QUOTES_MAX, quoteCut, quoteLines, withQuote, withQuotes, splitQuotes, quoteBlocks, quotesKey, cleanQuotes, readQuotes, writeQuotes, addQuote, quotesAfterSend });
-}

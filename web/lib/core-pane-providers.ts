@@ -1,7 +1,6 @@
 // (Stage 8.9a, D437) web/lib/core.ts's provider pages' helpers (base URLs, provider errors, sign-in flows, model
 // lists): none of it is on the first screen (a pane's or a lazy chunk's; the bundle keeps a module whole in one chunk,
-// so the first screen's helpers are in other core-*.ts modules). core.ts holds the lib's window, the export object and
-// the i18n lookup (t); each core-*.ts's install puts its names on PiaynLib (web/lib/index.ts, tests only).
+// so the first screen's helpers are in other core-*.ts modules). core.ts holds the i18n lookup (t).
 import { t } from "./core";
 import { fmtContext, hasCodeTag, lower, has } from "./core-models";
 import { relTime, daysAgo, clock } from "./core-sessions";
@@ -184,11 +183,3 @@ export function typeAhead(prev: any, key: any, now: any, names: any) {
 }
 /** The flow card's text for a finished-with-error sign-in: the code's text, else the generic failure. */
 export function flowErrorText(code: any) { return typeof code === "string" && has(`err.${code}`) ? t(`err.${code}`) : t("err.login_failed"); }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { normalizeBaseUrl, providerErrorText, providerWarningText, listChangesText, modelTags, CODE_MODES,
-    groupModels, filterModels, modelLabel, modelsSig, providerStatus, lockText, sendBlockReason });
-  Object.assign(api, { sortProviders, filterProviders, providerSourceText, providerRowStatus, oauthLabel, signInText,
-    TYPE_AHEAD_MS, typeAhead, flowErrorText });
-}

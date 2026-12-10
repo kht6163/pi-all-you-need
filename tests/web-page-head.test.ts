@@ -1,6 +1,6 @@
 // The page's head (Stage 8.8e, D429): web/core/page-head.ts pageHead, what app.js's first line takes (the back stack,
 // the hub App with its hooks, overlays, commands and aux streams, the SSE hub, api and the DOM helpers), run in
-// happy-dom on the page's lib (window.PiaynLib) with a recording page. The bridge's hook / sse / overlay register on
+// happy-dom on the page's lib (web/lib) with a recording page. The bridge's hook / sse / overlay register on
 // the head when the page made one. Replaces the app.js source checks of ui-sheets (sheetOpener), ui-tick (App.tick,
 // which nothing called, is gone) and the parts of web-sse / ui-aux-streams / ui-back that read app.js's head lines.
 // Run: bun test tests/web-page-head.test.ts

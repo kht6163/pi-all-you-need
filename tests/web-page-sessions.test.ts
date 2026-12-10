@@ -7,9 +7,9 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 
-await webEnv();
+const W = await webEnv();
 const g = globalThis as any;
-const L = g.PiaynLib;
+const L = W.lib;
 const did: unknown[][] = [];
 const rec = (name: string) => (...a: unknown[]) => { did.push([name, ...a]); };
 const App = L.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionForget", "sessionCreated", "notAPage"]);

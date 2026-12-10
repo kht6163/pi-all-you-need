@@ -3,11 +3,8 @@
 // shows calls of proposals that are not this session's); what the card warns about; the confirm dialog's rows (its
 // request error codes prc_* and PR watch's gh_unsafe_project / gh_unsafe_config / gh_changed read their err.<code> texts).
 // The card: public/app.d/pr-comment.js.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { requestErrorText } from "./core-errors";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const STATUSES = ["pending", "posting", "posted", "rejected", "failed", "unknown"];
 // (the server's PRC_AUTO; "unknown": a message no person's route marked, Stage 6.0g, D332)
 const AUTO = ["webhook", "pr-watch", "schedule", "team", "subagent", "pip", "background", "unknown"];
@@ -62,7 +59,7 @@ export function prCommentFind(list: any, call: any) {
  * hosts are listed once each, 10 at most: "…" only when the list was cut (10 listed and more links than that).
  */
 export function prCommentWarnings(p: any) {
-  const out = [];
+  const out: [string, Record<string, unknown>][] = [];
   if (p && p.nLinks > 0) out.push(["prc.links", { count: p.nLinks, hosts: p.links.join(", ") + (p.links.length >= 10 && p.nLinks > p.links.length ? ", …" : "") }]);
   if (p && p.nMentions > 0) out.push(["prc.mentions", { count: p.nMentions, names: p.mentions.join(", ") }]);
   return out;
@@ -86,10 +83,4 @@ export function prCommentConfirmRows(p: any) {
   if (p.firstRepo) rows.push(["cf-warn prc-cf-w", t("prc.firstRepoWarn", { repo: p.repo })]);
   rows.push(["cf-warn prc-cf-w", t("prc.botsWarn")]);
   return rows;
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { prCommentState, prCommentList, prCommentFind, prCommentStats, prCommentWarnings, prCommentReason, prCommentConfirmRows });
 }

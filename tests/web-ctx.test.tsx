@@ -29,7 +29,7 @@ const page = {
   answers: {} as Record<string, Answer>, overlays: new Map<string, Record<string, number>>(), notices: [] as [string, string | undefined][],
   focused: [] as unknown[], unfolded: 0, landed: 0, revealed: [] as number[], left: 0,
 };
-const App = g.PiaynLib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu", "launcher"]);
+const App = W.lib.hookRegistry(["state", "sessionOpen", "sessionClose", "sessionMenu", "launcher"]);
 const legacy: Record<string, unknown> = {
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a),
   closeOverlays: (o: string) => { page.occasions.push(o); },
@@ -194,7 +194,7 @@ describe("web/features/ctx", () => {
     expect([page.posts, shown(), page.notices]).toEqual([[{ path: "/api/sessions/1/instructions", body: { text: "be short" } }], false, [[tt("ctx.instructionsSaved", { title: "S1" }), "info"]]]);
     page.answers["/api/sessions/2/instructions"] = Object.assign(new Error("x"), { code: "compacting" });
     await within(() => provided.editInstructions("2"));
-    expect([shown(), page.notices[1]![0]]).toEqual([false, tt("ctx.loadFailed", { error: g.PiaynLib.requestErrorText("compacting", "x") })]);
+    expect([shown(), page.notices[1]![0]]).toEqual([false, tt("ctx.loadFailed", { error: W.lib.requestErrorText("compacting", "x") })]);
     // the chip: shown from the live state's instructions; a click opens the editor
     await session({ state: { items: [], instructions: true } });
     expect($("instr-chip").hidden).toBe(false);
@@ -234,7 +234,7 @@ describe("web/features/ctx", () => {
     page.answers["/api/sessions/1/compact"] = Object.assign(new Error("busy"), { code: "compacting" });
     await within(() => provided.compactDialog("1"));
     await within(() => ($("cx-form") as unknown as HTMLFormElement).requestSubmit());
-    expect([shown(), $("cx-msg").textContent]).toEqual([true, g.PiaynLib.requestErrorText("compacting", "busy")]);
+    expect([shown(), $("cx-msg").textContent]).toEqual([true, W.lib.requestErrorText("compacting", "busy")]);
   });
 
   test("reset: the warning said; the handoff only when typed; done is a notice", async () => {
@@ -265,7 +265,7 @@ describe("web/features/ctx", () => {
   test("the meter: hidden with no session or state; the totals, the bar, the level and the tooltip", async () => {
     expect($("meter").hidden).toBe(true);
     await session({ state: { items: [], usage: { ...USAGE, context: 183_616 } } });
-    const v = g.PiaynLib.meterView({ ...USAGE, context: 183_616 });
+    const v = W.lib.meterView({ ...USAGE, context: 183_616 });
     expect([$("meter").hidden, $("meter-tokens").textContent, $("meter-ctx").hidden, $("meter-pct").textContent, $("meter-fill").getAttribute("stroke-dasharray"), $("meter").dataset.level, $("meter").title])
       .toEqual([false, v.short, false, v.pctText, `${v.pct} 100`, "high", `${v.title}\n${tt("meter.clickDetail")}`]);
     await session({ state: { items: [], usage: { ...USAGE, contextWindow: 0, compactAt: 0, compactBackgroundAt: 0 } } });
@@ -335,7 +335,7 @@ describe("web/features/ctx", () => {
     await within(() => App.emit("state", { usage: { ...USAGE, context: 120_000 } }));
     await settled();
     expect(page.gets.length).toBe(at + 1);
-    expect($("ov-cx").querySelector(".cxp-error")!.textContent).toBe(tt("cxp.failed", { error: g.PiaynLib.requestErrorText("not_found", "gone") }));
+    expect($("ov-cx").querySelector(".cxp-error")!.textContent).toBe(tt("cxp.failed", { error: W.lib.requestErrorText("not_found", "gone") }));
     await within(() => P.stopCtx());
     await within(() => App.emit("state", { usage: { ...USAGE, context: 130_000 } }));
     await settled();

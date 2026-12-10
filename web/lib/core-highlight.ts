@@ -1,6 +1,4 @@
-// (Stage 8.9a, D437) web/lib/core.ts's syntax highlighting (offline, no library) and diff segments. core.ts holds the
-// lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts its names on PiaynLib
-// (web/lib/index.ts, tests only).
+// (Stage 8.9a, D437) web/lib/core.ts's syntax highlighting (offline, no library) and diff segments. core.ts holds the i18n lookup (t).
 import { t } from "./core";
 // ---- syntax highlighting ------------------------------------------------------------------------------------------
 // (Stage 9.1h, D442) The first screen's part: language names, highlight()'s caps, segments to nodes and the diff view.
@@ -143,9 +141,4 @@ export function diffDom(doc: any, hunks: any) {
     if (h.more) d.appendChild(el("div", "hunk", t("diff.more", { count: h.more })));
   }
   return d;
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { hlLang, langFromPath, highlight, splitLines, appendSegs, hunkSegments, diffDom, hlPending, hlWait, setLexer, hlReady });
 }

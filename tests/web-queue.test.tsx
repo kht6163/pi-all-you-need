@@ -157,7 +157,7 @@ describe("the held group", () => {
     answer = () => Object.assign(new Error("x"), { code: "held_gone" });
     await act(async () => { fireEvent.click(item("13").querySelector(".held-send")!); });
     await tick();
-    expect(rec.notices).toEqual([T("held.failed", { error: g.PiaynLib.requestErrorText("held_gone", "x") })]);
+    expect(rec.notices).toEqual([T("held.failed", { error: W.lib.requestErrorText("held_gone", "x") })]);
     // none left: hidden, and the next ones start folded
     await act(() => { stores().session.setState({ state: { items: [] } }); });
     expect(b.q("#held-group").hidden).toBe(true);
@@ -242,7 +242,7 @@ describe("a queued message's chip (Stage 9.9q: was its bubble's row in the log)"
     await act(async () => { fireEvent.click(mode); });
     await act(async () => { fireEvent.click(opt(form, "q1", "edit")); });
     await tick();
-    expect([rec.notices, !!chip(form, "q1")]).toEqual([[T("queue.editFailed", { error: g.PiaynLib.requestErrorText("queue_text_masked", "x") })], true]);
+    expect([rec.notices, !!chip(form, "q1")]).toEqual([[T("queue.editFailed", { error: W.lib.requestErrorText("queue_text_masked", "x") })], true]);
     // x: already sent says so
     answer = () => ({ withdrawn: false });
     await act(async () => { fireEvent.click(chip(form, "q1").querySelector(".q-chip-x")!); });

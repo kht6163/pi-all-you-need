@@ -1,7 +1,7 @@
 // (Stage 9.1h, D442) The highlighting grammars are a lazy chunk (web/lib/core-highlight-langs.ts, imported by
 // web/core/highlight.ts right after the first draw): code drawn before they are here is plain and marked
-// (data-hl-wait), and the same nodes are colored when they come. webEnv installs web/lib/index.ts (the grammars
-// with it), so this file takes them away first (setLexer(null)) and brings them back through the page's own path.
+// (data-hl-wait), and the same nodes are colored when they come. webEnv loads every web/lib module (the grammars
+// with them: tests/helpers/web-lib.ts libObject), so this file takes them away first (setLexer(null)) and brings them back through the page's own path.
 // Chrome: tests/e2e.d/render.ts (code blocks), the files step of tests/e2e.test.ts (the viewer).
 // Run: bun run t tests/web-highlight.test.tsx
 import { describe, expect, test } from "bun:test";

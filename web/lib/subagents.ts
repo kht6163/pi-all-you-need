@@ -1,8 +1,7 @@
 // Subagents (Stage 3.2h; adapted from pi-pocket (MIT) web/ subagent views): the session state's children and parent
 // link, read safely, and how a status or a report reads. The cards, the list and the parent link: public/app.d/subagents.js.
-import type { LibRoot } from "./core";
+import { t as tr } from "./core";
 import { fmtElapsed } from "./core-tools";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 // (Stage 5.2b, D273: queued, asked and not yet at work)
 const STATUSES = ["working", "queued", "idle", "failed", "stopped", "deleted"];
 const REPORTS = ["answered", "failed", "stopped", "stalled"]; // ("stalled": the stall watch's word, Stage 5.0j)
@@ -42,8 +41,6 @@ export function subagentParent(state: any) {
     ...(p.workflow && typeof p.workflow.run === "string" && /^wf\d{1,9}$/.test(p.workflow.run) && typeof p.workflow.node === "string" ? { workflow: { run: p.workflow.run, node: p.workflow.node.slice(0, 30) } } : {}) }; // (Stage 5.2l: a workflow node's)
 }
 // ---- (Stage 5.2c, D273; idea from oh-my-openagent's status line) how far a linked session's run has come
-const I18N = () => root.PiaynI18n;
-const tr = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const whole = (v: any) => (Number.isSafeInteger(v) && v >= 0 ? v : 0);
 /** One RunProgress as the server sent it (src/live-now.ts): {turns, tools, more, since (0: unknown), now (or null)}, or null. */
 export function subagentProgress(p: any) {
@@ -131,10 +128,4 @@ export function countsText(counts: any, order: any) {
 export function subagentGroupText(counts: any) {
   const list = counts || [];
   return countsText(Object.fromEntries(list.map((c: any) => [c.status, c.count])), list.map((c: any) => c.status));
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { subagentList, subagentStatusKey, subagentReportKey, subagentCounts, subagentParent, subagentProgress, linkedProgressOf, subagentNowText, subagentProgressText, subagentGroupCounts, subagentGroupText, countsText, subagentRunFold, SUBAGENT_GROUP_ORDER, SUBAGENT_RUN_FOLD });
 }

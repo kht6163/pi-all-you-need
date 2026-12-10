@@ -1,9 +1,8 @@
-// (Stage 8.8v, D433) What web/lib does for the page besides its helpers, without web/lib/index.ts (whose installs put
-// every helper on one object, so the bundle had to keep them all): each module's registrations in core's registries
-// (settings tabs, slash commands, error texts, shortcuts, the GitHub extension group, session words), in index.ts's
-// order (core's lists keep the page's order: a tab after its neighbour, agent-models right after models), and the
-// names core reads late of mcp and math. web/core/page-start.ts imports this first. A test that loads index.ts gets
-// the same registrations once (a module's register runs once per module copy).
+// (Stage 8.8v, D433) What web/lib does for the page besides its helpers: each module's registrations in core's
+// registries (settings tabs, slash commands, error texts, shortcuts, the GitHub extension group, session words), in the
+// byte order of the modules' file names (core's lists keep the page's order: a tab after its neighbour, agent-models
+// right after models), and the names core reads late of mcp and math. web/core/page-start.ts imports this first; the
+// tests' web/lib object too (tests/helpers/web-lib.ts libObject; a module's register runs once).
 import { lateLib } from "../lib/core.ts";
 import { register as agentDefs } from "../lib/agent-defs-first.ts";
 import { register as allDesigns } from "../lib/all-designs-first.ts";
@@ -32,7 +31,7 @@ import { register as subagentModels } from "../lib/subagent-models.ts";
 import { register as subagentsBoard } from "../lib/subagents-board-first.ts";
 import { register as webhooks } from "../lib/webhooks-first.ts";
 
-/** In index.ts's install order (tests/web-lib-imports.test.ts checks it against index.ts). */
+/** In the byte order of the modules' file names (tests/web-lib-imports.test.ts checks it). */
 export const LIB_REGISTERS: (() => void)[] = [
   agentDefs, allDesigns, branch, design, designSystem, endpoints, extensions, files, held, lsp, mcp, memory, pip, prComment,
   prWatch, progress, push, sendOther, sessionTags, skills, spend, ssh, subagentModels, subagentsBoard, webhooks,

@@ -20,7 +20,7 @@ const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 document.body.innerHTML = `<div id="app"><section id="log"><div class="msg-assistant"><p id="a1">first answer text</p></div><div class="msg-assistant"><p id="a2">second</p></div></section>
   <div id="other">outside</div><form id="form"><ul id="attachments"></ul><textarea id="text"></textarea></form></div>`;
 const page = { log: [] as string[] };
-const App = g.PiaynLib.hookRegistry(["composeText", "submit", "userCard", "sessionOpen", "sessionForget", "quoteOffer", "quoteStrips"]);
+const App = W.lib.hookRegistry(["composeText", "submit", "userCard", "sessionOpen", "sessionForget", "quoteOffer", "quoteStrips"]);
 setPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   notice: (m: string | (() => string), kind?: string) => page.log.push(`notice ${kind} ${typeof m === "function" ? m() : m}`),
@@ -40,7 +40,7 @@ const beforeAtts = document.createElement("span");
 document.getElementById("attachments")!.before(beforeAtts);
 await W.partsKept("form.beforeAtts", beforeAtts);
 const Q = await import("../web/features/quote-reply/store.ts");
-const QUOTES_MAX = g.PiaynLib.QUOTES_MAX as number;
+const QUOTES_MAX = W.lib.QUOTES_MAX as number;
 
 const $ = (id: string) => document.getElementById(id)!;
 const box = () => document.querySelector(".qr-box")!;
@@ -131,10 +131,10 @@ describe("the composer's hooks", () => {
     await act(() => { Q.qrSet("7", ["a", "b"]); });
     const x = { phase: "send", sid: "7", text: "why?", sent: [] as ((sid: string) => void)[] };
     App.emit("composeText", x);
-    expect(x.text).toBe(g.PiaynLib.withQuotes(["a", "b"], "why?"));
+    expect(x.text).toBe(W.lib.withQuotes(["a", "b"], "why?"));
     await act(() => { Q.qrSet("7", ["a", "b", "c"]); for (const f of x.sent) f("7"); });
     expect(Q.qrGet("7")).toEqual(["c"]);
-    const y = { phase: "put", sid: "7", text: g.PiaynLib.withQuotes(["z"], "back"), sent: [] };
+    const y = { phase: "put", sid: "7", text: W.lib.withQuotes(["z"], "back"), sent: [] };
     await act(() => { App.emit("composeText", y); });
     expect([y.text, Q.qrGet("7")]).toEqual(["back", ["z", "c"]]);
   });
@@ -149,7 +149,7 @@ describe("the composer's hooks", () => {
   test("userCard 19: a message that starts with quote lines shows each passage as a quote block over the words (text only)", () => {
     const n = document.createElement("div");
     n.innerHTML = '<div class="bubble">x</div>';
-    App.emit("userCard", n, { text: g.PiaynLib.withQuotes(["<b>one</b>", "two"], "and so") });
+    App.emit("userCard", n, { text: W.lib.withQuotes(["<b>one</b>", "two"], "and so") });
     expect([...n.querySelector(".bubble")!.children].map((c) => [c.className, c.textContent])).toEqual([["qr-quote", "<b>one</b>"], ["qr-quote", "two"], ["qr-rest", "and so"]]);
     expect(n.querySelector("b")).toBe(null);
     const m = document.createElement("div");

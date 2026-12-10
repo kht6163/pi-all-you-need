@@ -11,7 +11,7 @@ import { webEnv } from "./helpers/web.ts";
 const W = await webEnv();
 const { act, fireEvent, render } = W;
 const g = globalThis as any;
-const App = g.PiaynLib.hookRegistry(["state", "sessionForget", "toolCard"]);
+const App = W.lib.hookRegistry(["state", "sessionForget", "toolCard"]);
 const rec = { notices: [] as string[], synced: 0 };
 setPage({ on: App.on, handlers: (n: string) => App.handlers(n), notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m), syncRowStates: () => { rec.synced++; } });
 const { setApi } = await import("../web/core/api.ts");
@@ -112,7 +112,7 @@ describe("the dock", () => {
     await tick();
     expect(posts.map(([, b]) => b)).toEqual([{ id: "t:2", answers: [{ picked: [], other: "mine" }] }]);
     expect([rec.notices.length, d.q(".ask-card").dataset.state, (d.q(".ask-send") as HTMLButtonElement).disabled]).toEqual([1, "", false]);
-    expect(rec.notices[0]).toBe(g.PiaynLib.requestErrorText("ask_gone", "gone"));
+    expect(rec.notices[0]).toBe(W.lib.requestErrorText("ask_gone", "gone"));
   });
 
   test("Decline answers it without picks", async () => {

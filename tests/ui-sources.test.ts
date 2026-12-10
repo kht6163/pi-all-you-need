@@ -20,7 +20,7 @@ describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
     expect(unservedPublicFiles()).toEqual([]);
     for (const n of STATIC_ASSETS) expect([n, readFileSync(join(PUBLIC, n)).length > 0]).toEqual([n, true]);
     // (Stage 8.8o, D433) web/lib is in the module bundle (no lib.js asset); its sources stay the lints' first source
-    expect([STATIC_ASSETS.includes("lib.js"), uiSources()[0]!.name, uiSources()[0]!.src.includes("export function install(")]).toEqual([false, "lib.js", true]);
+    expect([STATIC_ASSETS.includes("lib.js"), uiSources()[0]!.name, uiSources()[0]!.src.includes("export function lateLib(")]).toEqual([false, "lib.js", true]);
   });
 
   test("(Stage 8.8l, D432) every .css under web/ is a stylesheet source (src/web-build.ts cssFiles: web/styles/'s five (parts.css: Stage 9.8b, glass.css: Stage 9.8d), then a feature folder's own <f>.css): none built in silently left out", () => {

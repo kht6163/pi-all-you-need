@@ -5,12 +5,12 @@
 // {{NAME_EXT}} placeholders are filled. A script's as written: the server prints it without whitespace and comments
 // (Stage 5.7t1, src/static.ts minifyScript). tests/helpers.test.ts checks that the text is what the server serves.
 // (Stage 8.1g) lib.js is the exception: the server serves web/lib built (src/web-build.ts), so its source text is web/lib's
-// TypeScript (libText: core.ts, then the other modules in index.ts's order; "lib.d/<x>.js" names web/lib/<x>.ts).
-// loadLib() loads the page's helpers (web/lib, Stage 8.1f) for the tests that call PiaynLib.
+// TypeScript (libText: core.ts, then the other modules in the byte order of their names; "lib.d/<x>.js" names web/lib/<x>.ts).
+// loadLib() is the page's helpers (web/lib, Stage 8.1f) on one object, for the tests that read many.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { placeholder, STATIC_ASSETS } from "../../src/static.ts";
-import { webLibFiles } from "./web-lib.ts";
+import { libObject, webLibFiles } from "./web-lib.ts";
 import { cssFiles } from "../../src/web-build.ts";
 import { VENDOR_PUBLIC } from "../../src/vendor.ts";
 import { ROOT } from "./env.ts";
@@ -33,13 +33,12 @@ export function libText(): string {
   return webLibFiles().map((f) => readFileSync(f, "utf8")).join("\n");
 }
 /**
- * Loads web/lib/index.ts (Stage 8.1f: lib.js and its lib.d fragments as TypeScript, installed in the old order on
- * globalThis.PiaynLib) and returns globalThis.PiaynLib. Once per test file (require's cache): a second call returns the
- * same object. The i18n runtime is the caller's to load first when the texts matter (see tests/unit-ui-lib.test.ts).
+ * web/lib's helpers on one object (tests/helpers/web-lib.ts libObject: every module's named exports, after the page's
+ * registrations; Stage 11.4s: was web/lib/index.ts's globalThis.PiaynLib). The same object on every call. The i18n
+ * runtime is the caller's to load first when the texts matter (see tests/unit-ui-lib.test.ts).
  */
 export function loadLib(): any {
-  require(join(ROOT, "web", "lib", "index.ts"));
-  return (globalThis as any).PiaynLib;
+  return libObject();
 }
 let sourceDict: Record<string, unknown> | undefined;
 /**

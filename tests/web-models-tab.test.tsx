@@ -87,7 +87,7 @@ describe("Stage 8.7h: Settings > Models (React)", () => {
     fireEvent.keyDown(bs()[1]!, { key: "ArrowRight" });
     expect([document.activeElement, calls.length]).toEqual([bs()[2], 0]);
     await act(async () => { fireEvent.click(bs()[2]!); });
-    expect([calls[0]!.body, $("sm-msg").textContent]).toEqual([{ provider: "p", modelId: "a", thinkingLevel: "high" }, t("settings.models.thinkingSaved", { level: g.PiaynLib.thinkingLabel("high") })]);
+    expect([calls[0]!.body, $("sm-msg").textContent]).toEqual([{ provider: "p", modelId: "a", thinkingLevel: "high" }, t("settings.models.thinkingSaved", { level: W.lib.thinkingLabel("high") })]);
     me({ provider: "q", modelId: "c" });
     expect([$("sm-think").hidden, $("sm-think-hint").textContent]).toEqual([true, t("settings.models.noThinking")]);
   });

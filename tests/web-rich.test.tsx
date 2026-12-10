@@ -78,7 +78,7 @@ describe("fillMarkdown", () => {
     const long = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n");
     fillMarkdown(n, "```js\n" + long + "\n```", "7");
     const w = n.querySelector(".codeblock") as HTMLElement;
-    g.PiaynLib.setFold(w, true, true); // the reader opened it
+    W.lib.setFold(w, true, true); // the reader opened it
     fillMarkdown(n, "```js\n" + long + "\nmore\n```", "7");
     const w2 = n.querySelector(".codeblock") as HTMLElement;
     expect([w2 === w, w2.dataset.fold]).toEqual([false, "open"]);

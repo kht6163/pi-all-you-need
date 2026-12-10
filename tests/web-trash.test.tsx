@@ -9,13 +9,12 @@ import { join } from "node:path";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { cssSource, missingKeys, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act, waitFor, render } = W;
 const g = globalThis as any;
-g.PiaynLib ??= loadLib();
 
 const page = {
   hooks: [] as [string, number][],
@@ -184,7 +183,7 @@ describe("the trash (React)", () => {
     W.fakeApi({ "/api/trash": Object.assign(new Error("boom"), { code: "project_unavailable" }) });
     await act(async () => openTrash());
     await waitFor(() => expect(document.querySelector("#tr-body .tr-error")).not.toBeNull());
-    expect(document.querySelector("#tr-body .tr-error")!.textContent).toBe(tt("trash.loadFailed", { error: g.PiaynLib.requestErrorText("project_unavailable", "boom") }));
+    expect(document.querySelector("#tr-body .tr-error")!.textContent).toBe(tt("trash.loadFailed", { error: W.lib.requestErrorText("project_unavailable", "boom") }));
     close();
   });
 });
@@ -208,7 +207,7 @@ describe("Settings > Projects' card: the trash and the database line", () => {
       const L = dbLines();
       expect(L[0]).toBe(tt("trash.dbSize", { size: "50.0 MB", free: "20.0 MB" }));
       expect(L[1]).toBe(tt("trash.dbWaiting", { count: 2 }));
-      expect(L[2]!.startsWith(tt("trash.dbLast", { when: g.PiaynLib.relTime(DB.last.at), count: 3, before: "80.0 MB", after: "50.0 MB" }))).toBe(true);
+      expect(L[2]!.startsWith(tt("trash.dbLast", { when: W.lib.relTime(DB.last.at), count: 3, before: "80.0 MB", after: "50.0 MB" }))).toBe(true);
       expect(L[2]!.endsWith(tt("trash.dbCompacted"))).toBe(true);
       expect(L[3]).toBe(tt("trash.dbKept", { count: 1 }));
       expect(L.at(-1)).toBe(tt("trash.dbCompactHint"));

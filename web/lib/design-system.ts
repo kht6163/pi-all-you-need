@@ -10,10 +10,8 @@
 // Stage 4.6c (D214): tokens added, removed and renamed (designEditPlan and its kin). Stage 4.6d (D215): the composites
 // (strokeStyle, border, transition, gradient, typography): their sections, the client's patterns, their samples, their
 // CSS-like text both ways, their member fields (designEditParts / designEditJoin).
-import type { LibRoot } from "./core";
 import { designSystemSheet, designBarWidth, designCssValueOk, PATTERNS, FONT, NUM, DIM, COLOR, shadowLayers, DESIGN_SYSTEM_PAINT, designSystemOption, tokensOf, t, DESIGN_SYSTEM_ROW } from "./design-system-first";
 export { designSystemSheet, designBarWidth, designCssValueOk, DESIGN_SYSTEM_PAINT, designSystemOption, DESIGN_SYSTEM_ROW };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 /** The view's token sections, in order, and the types each shows (Stage 4.6d: the composites with their kin, and Borders). */
 export const DESIGN_SYSTEM_SECTIONS = Object.freeze([
   Object.freeze({ key: "colors", types: Object.freeze(["color", "gradient"]) }),
@@ -724,18 +722,4 @@ export function designResyncEmpty(read: any, plan: any) {
   const figs = read && Array.isArray(read.figs) ? read.figs.filter((f: any) => f && typeof f.line === "string").length : 0;
   if (!files && !figs) return "none";
   return plan && plan.scanned === 0 ? "noTokens" : null;
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, {
-    designResyncEmpty,
-    DESIGN_SYSTEM_ROW, DESIGN_SYSTEM_SECTIONS, DESIGN_SYSTEM_PAINT, designSystemGroups, designSystemModes, designSystemMode, designResolve, designTokenValue,
-    designCssValueOk, designBarWidth, designSystemSheet, designContrastBadge, designIssueText, designSystemOption,
-    DESIGN_EDIT_WEIGHTS, designEditKey, designEditSplit, designEditText, designEditValue, designEditCss, designEditValueOf, designEditPut,
-    designEditUndo, designEditRevert, designEditList, designParseColor, designContrast, designColorHex, designEditPreview, designEditRebase,
-    DESIGN_EDIT_TYPES, designEditPlan, designEditTidy, designEditAdd, designEditOp, designEditOps, designEditCount, designEditName, designEditNameTaken, designEditUsers,
-    DESIGN_EDIT_PARTS, DESIGN_EDIT_EXAMPLES, DESIGN_EDIT_STROKES, designEditParts, designEditJoin,
-  });
 }

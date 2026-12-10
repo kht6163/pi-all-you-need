@@ -1,5 +1,5 @@
 // The header's git branch (Stage 2.5b, src/branch.ts): parseHead / parseGitDir / headOf / HeadCache (unit, a fake file
-// helper over the host's files), PiaynLib.branchPill (the pill's text and title in each language), and over HTTP:
+// helper over the host's files), web/lib branchPill (the pill's text and title in each language), and over HTTP:
 // /state and the SSE state carry `branch` (and `detached`) for a session whose folder has its own .git (a folder, or a
 // worktree's .git file), none outside git, none for a worktree that lost its .git file; a checkout the agent runs shows
 // up in the SSE state without a reload. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp
@@ -161,7 +161,7 @@ describe("parseHead, parseGitDir, headOf, HeadCache (unit)", () => {
   });
 });
 
-describe("PiaynLib.branchPill and the header wiring", () => {
+describe("web/lib branchPill and the header wiring", () => {
   test("live head first, else the worktree's branch; titles in each language", () => {
     expect(UI.branchPill(null, null)).toBeNull();
     expect(UI.branchPill({ items: [] }, undefined)).toBeNull();

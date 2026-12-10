@@ -197,8 +197,3 @@ export function auxStreamRegistry(env: any) {
     auxList: () => live.map((r: any) => r.h),
   };
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { auxStreamRegistry, STREAM_PARK_MS });
-}

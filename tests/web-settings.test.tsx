@@ -21,7 +21,7 @@ const { SettingsFrame } = await import("../web/features/settings/Frame.tsx");
 const { settingsPane, resetPanes } = await import("../web/core/settings.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { pv } = await import("../web/features/providers/state.ts");
-const L = (globalThis as any).PiaynLib;
+const L = W.lib;
 const g = globalThis as any;
 
 /** The page's vanilla side the dialog asks (app.d/bridge.js legacy), each call recorded in order. */

@@ -3,12 +3,10 @@
 // one at work beyond them) and each row's line. Ideas from oh-my-openagent's dag status rows (the order, the cap with
 // the ones at work outside it, a wait's clock, the retry mark from the second attempt; its code is not copied). The card
 // itself: public/app.d/workflows.js. A working node's line is the subagents' progress line (lib.d/subagents.js).
-import type { LibRoot } from "./core";
 import { fmtElapsed } from "./core-tools";
 import { subagentProgressText } from "./subagents";
 import { boardWorkflow, runningWorkflows, workflowRuns, wfHead, wfProgressText, tr, wfCounts } from "./workflows-first";
 export { boardWorkflow, runningWorkflows, workflowRuns, wfHead, wfProgressText, wfCounts };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 /** Rows a card shows before "+N more" (every node at work shows beyond them). */
 export const WF_ROWS = 12;
 /** A node's rank in the card: at work (oldest start first), held, waiting, failed, done (newest first), then the rest. */
@@ -70,10 +68,4 @@ export const wfEnded = (run: any) => ["completed", "failed", "cancelled"].includ
 /** Its line: "Workflow auth · wave 2/4 · 3/8 done, 2 running, 1 failed". */
 export function runningWorkflowText(w: any) {
   return `${w.name ? tr("wf.card", { name: w.name }) : tr("wf.cardRun", { run: w.run })} · ${wfProgressText(w)}`;
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { runningWorkflows, runningWorkflowText, boardWorkflow, workflowRuns, wfCounts, wfProgressText, wfHead, wfOrder, wfRows, wfNodeLine, wfAttempt, wfEnded, WF_ROWS, WF_SYMBOL });
 }

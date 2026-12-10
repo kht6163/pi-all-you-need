@@ -10,13 +10,11 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
-import { loadLib } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act, waitFor } = W;
 const g = globalThis as any;
-g.PiaynLib ??= loadLib();
 // (happy-dom loads no frame: the test says when one loaded; its line saying so is dropped)
 const consoleError = console.error;
 console.error = (...a: unknown[]) => { if (!String(a[0]).includes("Iframe page loading is disabled")) consoleError(...a); };

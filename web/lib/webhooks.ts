@@ -3,11 +3,9 @@
 // general) and the helpers public/app.d/webhooks.js renders with. A hook's secret (and a generic
 // hook's address, which holds it) reaches the page only in the answer to a create or a rotate. Stage 3.4y: a GitHub
 // hook's event filter (webhookEvents / webhookEventsText: the form's text and the server's list) and its ignored count.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { rawTitle } from "./core-sessions";
 
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
 const WEBHOOK_DEFAULT_LIMITS: Record<string, any> = { hooks: 20, name: 60, instructions: 2000, perHour: 30, payload: 8000, events: 30 };
 /** One hook from the server (a malformed one is null). */
@@ -78,10 +76,4 @@ export function webhookMeta(h: any, when: any, session = true) {
     if (h.ignored > 0) parts.push(t("hook.ignored", { count: h.ignored }));
   }
   return parts.join(" · ");
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { webhookView, webhookSecret, webhookAddress, webhookSessionName, webhookMeta, webhookEvents, webhookEventsText });
 }

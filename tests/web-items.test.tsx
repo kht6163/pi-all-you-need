@@ -276,7 +276,7 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     const d = draw([["working", { type: "working", compacting: false, active: false, retry: null, startedAt: 1 }]]);
     const row = d.col.firstElementChild as HTMLElement;
     const st = row.querySelector(".shimmer")!;
-    expect([row.className, row.dataset.key, st.getAttribute("role"), st.textContent, row.querySelector(".live-time")!.getAttribute("aria-hidden"), row.querySelector(":scope > .live-limit")!.textContent]).toEqual(["thinking live", "working", "status", W.I18N.t(g.PiaynLib.liveLine(stores().session.getState().liveNow, false, Date.now(), false).key), "true", "wait"]);
+    expect([row.className, row.dataset.key, st.getAttribute("role"), st.textContent, row.querySelector(".live-time")!.getAttribute("aria-hidden"), row.querySelector(":scope > .live-limit")!.textContent]).toEqual(["thinking live", "working", "status", W.I18N.t(W.lib.liveLine(stores().session.getState().liveNow, false, Date.now(), false).key), "true", "wait"]);
     d.done();
     slots.resetSlots();
   });

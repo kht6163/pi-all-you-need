@@ -1,6 +1,5 @@
 // (Stage 8.9a, D437) web/lib/core.ts's composer helpers: @ mentions, slash commands (COMMANDS), plan, goal and
-// schedule, drafts, sent history and long pastes. core.ts holds the lib's window, the export object and the i18n lookup
-// (t); each core-*.ts's install puts its names on PiaynLib (web/lib/index.ts, tests only).
+// schedule, drafts, sent history and long pastes. core.ts holds the i18n lookup (t).
 import { t } from "./core";
 import { STORED_NAME } from "./core-errors";
 import { lower, filterModelRows, modelKey, thinkingLabel } from "./core-models";
@@ -603,22 +602,4 @@ export function branchPill(state: any, worktree: any) {
   const detached = !!(live && state.detached);
   const title = detached ? t("worktree.detachedTitle", { sha: text }) : own ? t("worktree.pillTitle", { branch: text }) : t("worktree.branchTitle", { branch: text });
   return { text, title, detached };
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { MENTION_SHOWN, prepareFiles, mentionAt, mentionText, insertMention, mentionScore, suggestFiles });
-  Object.assign(api, { COMMANDS, registerCommand, parseCommand, commandQuery, suggestCommands, commandText,
-    serverCommands });
-  Object.assign(api, { planToggle });
-  Object.assign(api, { goalChip });
-  Object.assign(api, { scheduleWhen, scheduleCount, dayNames });
-  Object.assign(api, { restartedServer });
-  Object.assign(api, { commandTyped, commandOfItem, matchModels, thinkingFor, thinkingArgQuery, thinkingOptions,
-    reasoningModels });
-  Object.assign(api, { DRAFT_MAX, SENT_MAX, SENT_TEXT_MAX, draftKey, readDraft, writeDraft, pruneDrafts, readSent,
-    rememberSent, historyList, browseHistory, ATTACHED_MAX, attachedKey, readAttached, writeAttached, attachedBack });
-  Object.assign(api, { PASTE_LINES, PASTE_CHARS, isLongPaste, pasteLabel, nextPasteId, expandPastes, keptPastes,
-    hasPastes, pastesKey, readPastes, writePastes, FOLD_CHARS, FOLD_LINES, longMessage });
-  Object.assign(api, { branchPill });
 }

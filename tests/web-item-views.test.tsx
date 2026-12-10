@@ -16,7 +16,7 @@ const { domUnmountAll } = await import("../web/core/dom-root.ts");
 
 const g = globalThis as any;
 function hub() {
-  const App = g.PiaynLib.hookRegistry(["toolCard", "userCard"]);
+  const App = W.lib.hookRegistry(["toolCard", "userCard"]);
   setPage({ on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n) });
   return App;
 }

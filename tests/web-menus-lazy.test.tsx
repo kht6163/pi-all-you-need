@@ -19,7 +19,7 @@ side.id = "sidebar";
 side.innerHTML = `<div class="new-row"><button id="new"></button><button id="new-pick" aria-expanded="false"></button></div><nav id="sessions"></nav>`;
 document.body.append(app, side);
 const layers: string[] = [];
-const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm", "sessionOpen"]);
+const App = W.lib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm", "sessionOpen"]);
 setPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   overlay: () => {}, closeOverlays: () => {}, auxStream: () => {},

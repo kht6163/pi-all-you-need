@@ -162,7 +162,7 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
     });
     act(() => btn(1).click());
     await waitFor(() => expect(notices.length).toBe(1));
-    expect(notices[0]).toEqual([(globalThis as any).PiaynLib.requestErrorText("lsp_unknown", "nope"), "error"]);
+    expect(notices[0]).toEqual([W.lib.requestErrorText("lsp_unknown", "nope"), "error"]);
     setApi(async (_path, init) => { if (init?.method === "POST") throw new Error("HTTP 500"); return { enabled: true, servers: [RUNNING] }; });
     act(() => btn(0).click());
     await waitFor(() => expect(notices.length).toBe(2));

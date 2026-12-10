@@ -3,11 +3,9 @@
 // the project's sessions' system prompt. The tab (before general) and the helpers
 // public/app.d/memory.js renders with. Stage 3.2f: changes the agent proposed to notes in force (a note's `proposal`)
 // wait with the proposals; memoryCallState says what a remember call's card shows (waiting, or what became of it).
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { memoryNotes, memoryExpect, memoryChip } from "./memory-first";
 export { memoryNotes, memoryExpect, memoryChip };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const t = (key: any, params: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
 const MEMORY_DEFAULT_LIMITS: Record<string, any> = { text: 300, approved: 40, pending: 20 };
 /**
@@ -66,10 +64,4 @@ export function memoryPick(ids: any, { want, session, last, counts }: any = {}) 
   if (has(last)) return last;
   const waiting = ids.find((id: any) => counts && counts[id] && counts[id].pending > 0);
   return waiting || ids[0] || "";
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { memoryView, memoryChip, memoryProjectText, memoryNoteMeta, memoryPick, memoryNotes, memoryExpect, memoryCallState });
 }

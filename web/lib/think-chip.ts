@@ -9,8 +9,3 @@ export function thinkBars(levels: any, level: any) {
   const i = steps.indexOf(level);
   return { total: steps.length, on: i < 0 ? 0 : i + 1 };
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { thinkBars });
-}

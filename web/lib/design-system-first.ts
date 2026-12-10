@@ -1,11 +1,10 @@
 // (Stage 8.8w2, D432) What the first screen takes of design-system.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of design-system.ts (a chunk takes a module whole); design-system.ts
 // imports these back and exports them as before.
-import type { LibRoot } from "./core";
+import { t } from "./core";
+export { t };
 import { registerErrors } from "./core-errors";
 
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-export const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
 /** The picker's value of the "Design system" row (never a design id: those are h-<name> / a-<name>). */
 export const DESIGN_SYSTEM_ROW = "@system";
@@ -99,16 +98,10 @@ export function designSystemSheet(rows: any) {
 export const designSystemOption = (sys: any) => ({ value: DESIGN_SYSTEM_ROW, label: t("design.sys.row"), hint: t("design.sys.rowHint", { count: tokensOf(sys).length }), icon: "sparkle" });
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerErrors({ bad_system_edit: "design.sys.err.bad", system_changed: "design.sys.err.changed", system_invalid: "design.sys.err.invalid", system_unwritable: "design.sys.err.unwritable", system_write_failed: "design.sys.err.writeFailed", system_token_in_use: "design.sys.err.inUse" });
-}
-
-/** (Stage 8.8w2) index.ts's install: the registrations (design-system.ts's install puts the names on the object). */
-export function install(r: any): void {
-  root = r;
-  register();
 }

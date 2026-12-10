@@ -62,6 +62,3 @@ export function pipRows(state: any, max = PIP_ROWS, more?: any) {
   }
   return rows.slice(-Math.max(1, max));
 }
-
-/** index.ts's install: nothing (pip.ts's install puts these names on the object). */
-export function install(_root: any): void {}

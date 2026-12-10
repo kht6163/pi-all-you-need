@@ -186,8 +186,3 @@ export function sseHub(env: any) {
     aux,
   };
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { sseHub });
-}

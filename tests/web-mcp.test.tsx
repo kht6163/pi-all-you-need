@@ -20,7 +20,7 @@ const A = await import("../web/features/mcp/actions.ts");
 const { default: McpPane } = await import("../web/features/mcp/McpPane.tsx");
 const { stores } = await import("../web/core/store.ts");
 const { setApi } = await import("../web/core/api.ts");
-const UI = (globalThis as any).PiaynLib;
+const UI = W.lib;
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p) as string;
 
 const SECRET = "SENTINELsecret-37h-" + "q".repeat(20);

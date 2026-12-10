@@ -25,7 +25,7 @@ const page = {
 /** A request held until the test answers it. */
 const hold = (path: string) => new Promise((resolve, reject) => { const l = page.held.get(path) ?? []; l.push({ resolve, reject }); page.held.set(path, l); });
 const answer = async (path: string, v: unknown) => { const h = page.held.get(path)?.shift(); if (!h) throw new Error(`nothing asked: ${path}`); await act(async () => { if (v instanceof Error) h.reject(v); else h.resolve(v); }); };
-const App = g.PiaynLib.hookRegistry(["sessionMenu", "launcher", "state", "sessionForget"]);
+const App = W.lib.hookRegistry(["sessionMenu", "launcher", "state", "sessionForget"]);
 await standInPage({
     on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
     overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),

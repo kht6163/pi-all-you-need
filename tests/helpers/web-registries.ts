@@ -61,8 +61,9 @@ async function main(): Promise<void> {
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
   require("./i18n.ts");
   g.PiaynI18n.setLocale("en", { persist: false });
-  // lib.js as the page has it (web/lib + early.ts: src/web-build.ts's lib entry)
-  g.PiaynLib = Object.assign({ ...(await import("../../web/lib/index.ts")).PiaynLib }, await import("../../web/core/early.ts"));
+  // web/lib's registrations as the page makes them (web/core/page-start.ts: lib-setup, then the page)
+  await import("../../web/core/lib-setup.ts");
+  const { pageApp } = await import("../../web/core/early.ts");
   g.fetch = () => new Promise(() => {}); // (boot's /api/me never answers: nothing after the registrations runs)
   g.EventSource = class { close() {} addEventListener() {} };
   document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(htmlSource())![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
@@ -106,7 +107,7 @@ async function main(): Promise<void> {
 
   let error: string | null = null;
   try {
-    g.PiaynLib.pageApp();
+    pageApp();
     // the bundle's feature folders (Bun's runtime plugins take a virtual module by b.module, not a bare onResolve)
     let load: ((a: { path: string; namespace: string }) => { contents: string; loader: string }) | undefined;
     webPlugin(ROOT).setup({ onResolve() {}, onLoad(_o: unknown, f: typeof load) { load = f; } } as any);

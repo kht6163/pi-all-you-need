@@ -12,7 +12,6 @@ import { setPage } from "../web/core/page-ref.ts";
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
 const g = globalThis as any;
-const PiaynLib = g.PiaynLib; // (webEnv loads web/lib as the page's lib.js does)
 const { default: SubagentModelsPane } = await import("../web/features/subagent-models/SubagentModelsPane.tsx");
 const { startOutside } = await import("../web/features/subagent-models/outside.ts");
 const { SmlLink } = await import("../web/features/models-tab/ModelsPane.tsx");
@@ -230,7 +229,7 @@ describe("Stage 8.2g: the Subagents & team tab (React)", () => {
     const err: any = new Error("boom"); err.code = "fs";
     pending[3]!.reject(err);
     await l3;
-    expect([smlStore.getState().state.list, smlStore.getState().msg]).toEqual([["x/a", "x/b"], { key: "sml.failed", error: PiaynLib.errText("fs", "boom"), kind: "error" }]);
+    expect([smlStore.getState().state.list, smlStore.getState().msg]).toEqual([["x/a", "x/b"], { key: "sml.failed", error: W.lib.errText("fs", "boom"), kind: "error" }]);
     // the next good load takes the error away; the list alone asks for no models
     const l4 = smlLoad(false);
     await waitFor(() => expect(pending.length).toBe(5));

@@ -92,7 +92,7 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     fireEvent.change($("pv-url"), { target: { value: "http://127.0.0.1:9999" } });
     expect($<HTMLButtonElement>("pv-refresh").disabled).toBe(true); // (typed, not saved: Refresh would fetch the old one)
     await act(async () => { fireEvent.submit($("pv-form")); });
-    expect([$("pv-error").hidden, $("pv-error").textContent, calls.some((c) => c.path === "/api/provider" && c.method === "POST"), document.activeElement]).toEqual([false, g.PiaynLib.providerErrorText("key_required", "", { baseChanged: true }), false, $("pv-key")]);
+    expect([$("pv-error").hidden, $("pv-error").textContent, calls.some((c) => c.path === "/api/provider" && c.method === "POST"), document.activeElement]).toEqual([false, W.lib.providerErrorText("key_required", "", { baseChanged: true }), false, $("pv-key")]);
     // typed: posted once, then gone from the field; the result line
     const key = $<HTMLInputElement>("pv-key");
     key.value = KEY;
@@ -172,7 +172,7 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
   test("the built-in rows: sorted, the custom and endpoint rows left to their cards, the legacy ones folded; search; logout asks first", async () => {
     await pane();
     const names = [...document.querySelectorAll("#prov-list .prov-row")].map((r) => (r as HTMLElement).dataset.id);
-    const sorted = g.PiaynLib.sortProviders(rows).filter((r: any) => r.kind === "builtin");
+    const sorted = W.lib.sortProviders(rows).filter((r: any) => r.kind === "builtin");
     expect(names).toEqual([...sorted.filter((r: any) => !r.legacy), ...sorted.filter((r: any) => r.legacy)].map((r: any) => r.id)); // (the legacy ones in their fold, last)
     expect([q("#prov-list details.prov-legacy")!.hasAttribute("open"), q('#prov-list details.prov-legacy .prov-row[data-id="old"]') !== null]).toEqual([false, true]);
     expect(q('.prov-row[data-id="zeta"] .prov-actions button')!.className).toBe("btn btn-sm btn-outline"); // (Stage 9.8c, D458: one filled button a screen — the pane's save; a row's sign-in is an outline button)

@@ -1,4 +1,4 @@
-// Stage 8.5c (D423): the page's SSE hub (web/lib/sse-hub.ts, PiaynLib.sseHub; typed: web/core/sse.ts), on a fake browser (EventSource, clock, visibility):
+// Stage 8.5c (D423): the page's SSE hub (web/lib/sse-hub.ts sseHub; typed: web/core/sse.ts), on a fake browser (EventSource, clock, visibility):
 // the handlers' table (Stage 3.0r: order, streams, bad registrations, one listener per event on the real source, a
 // throwing handler, the table as it was when the stream opened), the open session's stream (the device cache's query
 // and take, drawn states, the list's feed closed, an error), the list's feed (open exactly while the app shows and no

@@ -82,8 +82,3 @@ export function streamWatcher(env: any) {
   }
   return { watch, period: () => period };
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { streamWatcher, STREAM_FIRST_MS, STREAM_QUIET, STREAM_BACK });
-}

@@ -21,7 +21,7 @@ side.id = "sidebar"; views.id = "side-view"; nav.id = "sessions"; search.id = "s
 side.append(search, views, nav);
 document.body.append(side, text);
 
-const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "sessionRow", "sessionOpen", "sessionFilter", "state"]);
+const App = W.lib.hookRegistry(["sessionMenu", "headMenu", "launcher", "sessionRow", "sessionOpen", "sessionFilter", "state"]);
 // the header's title and the favicon the tab's marks follow (Stage 8.5f)
 const title = document.createElement("h1"), icon = document.createElement("link");
 title.id = "title"; title.textContent = "Header"; icon.id = "favicon"; icon.setAttribute("href", "/favicon.svg");
@@ -112,7 +112,7 @@ describe("the list", () => {
   test("Recent: a heading per day, a row per session (link, its tooltip, the project's square, fork and branch icons, the status mark, the time, the ⋯)", async () => {
     await set({ sessions: [A, B], loaded: true });
     await act(() => { Sn().setState({ sid: "1" }); });
-    expect(kids()).toEqual(["prio:working", "row:2", `group:${g.PiaynLib.dayGroup(A.updatedAt, now)}`, "row:1"]); // (Stage 10.0a: a working one in its zone)
+    expect(kids()).toEqual(["prio:working", "row:2", `group:${W.lib.dayGroup(A.updatedAt, now)}`, "row:1"]); // (Stage 10.0a: a working one in its zone)
     const r1 = row("1"), a1 = r1.querySelector("a.session")!;
     expect([r1.className, a1.className, a1.getAttribute("aria-current"), a1.getAttribute("href"), (a1 as HTMLElement).dataset.title]).toEqual(["s-row active", "session active", "page", "#1", "First one"]);
     expect(a1.getAttribute("title")!.startsWith("First one · app · #1 · ")).toBe(true);
@@ -122,11 +122,11 @@ describe("the list", () => {
     expect(lineKids(r2)).toEqual(["s-title", "i s-fork", "i s-wt", "s-state busy", "s-time"]);
     expect(r2.querySelector("a")!.getAttribute("title")!).toContain(` · wt-2 · ${T("fork.rowTitle", { title: "First one" })} · #2`);
     expect([r2.dataset.state, line2.querySelector(".s-state")!.getAttribute("aria-label"), line2.querySelector(".s-state")!.getAttribute("role")]).toEqual(["busy", T("sessions.working"), "img"]);
-    expect(r2.querySelector(".s-time")!.textContent).toBe(g.PiaynLib.relTime(B.updatedAt, Date.now()));
+    expect(r2.querySelector(".s-time")!.textContent).toBe(W.lib.relTime(B.updatedAt, Date.now()));
     expect([r1.lastElementChild!.className, r1.lastElementChild!.getAttribute("aria-label"), r1.lastElementChild!.getAttribute("aria-haspopup")]).toEqual(["s-more", T("menu.rowLabel", { title: "First one" }), "menu"]);
     // a click opens the session; the ⋯ opens the session menu at it (web/core/menus.ts open)
     fireEvent.click(r2.querySelector("a")!);
-    expect(rec.opened).toEqual([["2", g.PiaynLib.sessionTitle("")]]);
+    expect(rec.opened).toEqual([["2", W.lib.sessionTitle("")]]);
     fireEvent.click(r1.querySelector(".s-more")!);
     expect(rec.menus).toEqual([["1", r1.querySelector(".s-more"), undefined]]);
   });
@@ -135,7 +135,7 @@ describe("the list", () => {
     await set({ sessions: [A, B], loaded: true });
     search.value = "first";
     await act(() => { search.dispatchEvent(new Event("input")); });
-    expect(kids()).toEqual([`group:${g.PiaynLib.dayGroup(A.updatedAt, now)}`, "row:1"]);
+    expect(kids()).toEqual([`group:${W.lib.dayGroup(A.updatedAt, now)}`, "row:1"]);
     await act(() => { fireEvent.keyDown(search, { key: "Enter" }); });
     expect(rec.opened.map((x) => x[0])).toEqual(["1"]);
     search.value = "nothing like it";
@@ -211,7 +211,7 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
     expect([dot.getAttribute("role"), dot.getAttribute("aria-label"), dot.getAttribute("title"), dot.getAttribute("aria-hidden")]).toEqual(["img", "app", "app", null]);
     expect(lineKids(row("8")).filter((c) => c !== "s-state unread")).toEqual(["s-title", "unread", "s-time"]);
     expect([row("8").querySelector(".unread")!.getAttribute("aria-hidden"), row("8").querySelector(".s-state")!.getAttribute("aria-label")]).toEqual(["true", T("sessions.unread")]);
-    expect(row("1").querySelector(".s-line > .s-time")!.textContent).toBe(g.PiaynLib.relTime(now - 1, Date.now()));
+    expect(row("1").querySelector(".s-line > .s-time")!.textContent).toBe(W.lib.relTime(now - 1, Date.now()));
     expect(row("4").querySelector(".unread")).toBe(null);
     // the look: the chosen row a face and a hairline; the state words' colors are the parts' (.st-*); no .badge-dot left
     const css = await READ("web/features/sidebar/sidebar.css");
@@ -372,7 +372,7 @@ describe("(Stage 11.3d, D570) the list without its team members: a lead's team s
       expect([...pop().querySelectorAll(".tp-group")].map((x) => x.getAttribute("aria-label"))).toEqual([`${T("sa.status.failed")} 1`, `${T("sa.status.working")} 1`, `${T("sb.state.done")} 1`]);
       const prow = [...pop().querySelectorAll<HTMLElement>(".tp-row")];
       expect(prow.map((x) => [x.dataset.id, x.querySelector(".tp-name")!.textContent, x.querySelector(".tp-task")!.textContent, x.querySelector(".tp-time")!.textContent])).toEqual([
-        ["11", "drawer", "tool crashed", g.PiaynLib.relTime(now - 50, now)], ["12", "search", "team search", "1:24"], ["13", "share", "team share", g.PiaynLib.relTime(now - 70, now)]]);
+        ["11", "drawer", "tool crashed", W.lib.relTime(now - 50, now)], ["12", "search", "team search", "1:24"], ["13", "share", "team share", W.lib.relTime(now - 70, now)]]);
       expect(document.activeElement === prow[0]).toBe(true);
       await act(() => { fireEvent.keyDown(prow[0]!, { key: "ArrowDown" }); });
       expect(document.activeElement === prow[1]).toBe(true);
@@ -527,7 +527,7 @@ describe("the view radio and Recent's state zones (Stage 10.0a, D468, Q9)", () =
       { id: "5", title: "works", busy: true, updatedAt: now - 4 },
       { id: "6", title: "lead", updatedAt: now - 5 }, { id: "7", title: "member broke", failed: "bad", updatedAt: now - 6, link: { kind: "team", sessionId: "6", name: "m" } },
     ] });
-    const day = `group:${g.PiaynLib.dayGroup(now - 10, now)}`;
+    const day = `group:${W.lib.dayGroup(now - 10, now)}`;
     // (Stage 11.3d, D570) the member is not listed; its failure takes its lead's block to Needs you (after the question,
     // the newer failure first: the lead's own row's time) and the lead's line says it, red, with its name
     expect(kids()).toEqual(["prio:needs", "row:2", "row:4", "row:6", "prio:working", "row:5", "prio:ready", "row:3", day, "row:1"]);
@@ -552,7 +552,7 @@ describe("the view radio and Recent's state zones (Stage 10.0a, D468, Q9)", () =
 });
 
 describe("the seen marks, the tab's title and favicon (Stage 8.5f, marks.ts)", () => {
-  const Lb = () => g.PiaynLib;
+  const Lb = () => W.lib;
   const want = (sid: string | null) => {
     const l = L().getState(), c = Lb().activityCounts(pageList().knownSessions(), l.seen, l.since, l.marked);
     return [Lb().tabTitle(sid ? "Header" : "", c), Lb().faviconFor(c)];

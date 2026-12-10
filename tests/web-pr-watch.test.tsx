@@ -190,7 +190,7 @@ describe("Stage 8.3g: PR watch (React)", () => {
     // prwFind by repository and host (Stage 3.4j/3.4k)
     const w = (id: number, number: number, repo = "o/n", host = "") => ({ id, number, repo, host }) as any;
     const twins = [w(1, 7, "o/n"), w(2, 7, "up/n"), w(3, 7, "o/n", "ghe.example.com")];
-    const find = (a: string) => S.prwFind(twins, g.PiaynLib.prWatchArg(a));
+    const find = (a: string) => S.prwFind(twins, W.lib.prWatchArg(a));
     expect(find("stop 7")).toEqual({ which: "#7, #7, #7" });
     expect([find("stop UP/n#7"), find("stop ghe.example.com/o/n#7"), find("stop https://ghe.example.com/o/n/pull/7"), find("stop github.com/o/n#7")]).toEqual([{ w: twins[1] }, { w: twins[2] }, { w: twins[2] }, { w: twins[0] }]);
   });

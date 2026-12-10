@@ -354,7 +354,7 @@ describe("long pastes", () => {
     const ev = (data: string, fl: unknown[] = []) => ({ clipboardData: { files: fl, getData: () => data }, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; } });
     const e1 = ev(long);
     await act(async () => { p.c.paste(e1 as unknown as ClipboardEvent); });
-    const label = W.I18N ? (globalThis as any).PiaynLib.pasteLabel(1, long) : "";
+    const label = W.I18N ? W.lib.pasteLabel(1, long) : "";
     expect([e1.defaultPrevented, p.text().value, p.q("#paste-hint").hidden, JSON.parse(storage.getItem("piayn.pastes.s1")!)]).toEqual([true, `see ${label}`, false, { 1: long }]);
     const e2 = ev("short", [{}]);
     await act(async () => { p.c.paste(e2 as unknown as ClipboardEvent); });

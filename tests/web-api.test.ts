@@ -10,7 +10,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { webEnv } from "./helpers/web.ts";
 
-await webEnv();
+const W = await webEnv();
 const { pageApi } = await import("../web/core/page-head.ts");
 const { api, okBody, setApiBase } = await import("../web/core/api.ts");
 const g = globalThis as any;
@@ -84,7 +84,7 @@ describe("Stage 8.8s: api() without a page (web/core/api.ts's fetch)", () => {
 describe("Stage 8.8s: err.bad_json", () => {
   test("in every dictionary (among the err.* keys web-build puts in the first part), and what requestErrorText says for the code", () => {
     for (const l of I18N_LOCALES) expect([l, /\n {4}"err\.bad_json": "[^"]+",\n/.test(readFileSync(join(ROOT, "public", "i18n", `${l}.js`), "utf8"))]).toEqual([l, true]);
-    expect(g.PiaynLib.requestErrorText("bad_json", "the server's answer (200) was not JSON", undefined)).toBe(tt("err.bad_json"));
+    expect(W.lib.requestErrorText("bad_json", "the server's answer (200) was not JSON", undefined)).toBe(tt("err.bad_json"));
     expect(tt("err.bad_json")).not.toBe("err.bad_json");
   });
 });

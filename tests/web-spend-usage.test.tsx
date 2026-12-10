@@ -16,7 +16,7 @@ import { stores as sessionStores } from "../web/core/store.ts";
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
 const g = globalThis as any;
-const UI = g.PiaynLib;
+const UI = W.lib;
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 
 const page = {

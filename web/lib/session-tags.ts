@@ -65,16 +65,10 @@ export function writeTagFilter(storage: any, filter: any) {
 // the list's search and the launcher find a session by its tags (rows carry them only while the switch is on)
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerSessionWords((s: any) => rowTags(s).join(" "));
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  register();
-  Object.assign(api, { TAG_MAX, TAG_MAX_CHARS, tagName, tagList, rowTags, hasTags, knownTags, toggleTag, readTagFilter, writeTagFilter });
 }

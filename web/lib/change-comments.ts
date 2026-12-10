@@ -105,8 +105,3 @@ export function commentsMessage(items: CommentItem[], anchors: Map<number, Ancho
   }
   return parts.join("\n\n");
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { COMMENTS_MESSAGE_MAX, COMMENT_QUOTE_MAX, anchorComment, commentFence, commentsMessage, diffLinesOf, sentQuote, sortComments, visibleText });
-}

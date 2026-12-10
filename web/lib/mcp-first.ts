@@ -2,13 +2,12 @@
 // read: a session's tool card badge; Stage 8.8w3: the list's shape check and merge are mcp.ts's again, the MCP store's
 // requests being lazy), apart, so the bundle's main chunk does not hold the rest of mcp.ts (a chunk takes a module whole); mcp.ts
 // imports these back and exports them as before.
-import type { LibRoot } from "./core";
+import { I18N, t } from "./core";
+export { I18N };
 import { registerErrors } from "./core-errors";
 import { registerSettingsTab } from "./core-models";
 
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-export const I18N = () => root.PiaynI18n;
-export const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
+export { t };
 export const str = (x: any, d = "") => (typeof x === "string" ? x : d);
 export const isObj = (x: any) => !!x && typeof x === "object" && !Array.isArray(x);
 /**
@@ -45,8 +44,8 @@ export function mcpToolBadge(item: any) {
 }
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
@@ -55,10 +54,4 @@ export function register(): void {
     secret_in_args: "err.mcp_secret_in_args",
     client_install_line: "err.mcp_client_install_line",
   });
-}
-
-/** (Stage 8.8w2) index.ts's install: the registrations (mcp.ts's install puts the names on the object). */
-export function install(r: any): void {
-  root = r;
-  register();
 }

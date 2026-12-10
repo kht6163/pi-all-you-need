@@ -46,15 +46,10 @@ export function filesShortcut(e: any, env: any = {}) {
 }
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerShortcut("keys.sessions", "Alt E", "keys.files");
-}
-
-/** (Stage 8.8w2) index.ts's install: the registrations (files.ts's install puts the names on the object). */
-export function install(_root: any): void {
-  register();
 }

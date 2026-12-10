@@ -2,10 +2,8 @@
 // sizes and how a frame fits the board, the chat / canvas split, the design picker's rows, a version's line, the name of
 // an Archify card's diagram, the request error codes and /design-open. web/features/design draws the canvas; the
 // server is src/features/design.ts.
-import type { LibRoot } from "./core";
 import { designSplit, DESIGN_SPLIT, designOptions, designNewest, t, designListUrl, designArchifyName, DESIGN_NAME_RE } from "./design-first";
 export { designSplit, DESIGN_SPLIT, designOptions, designNewest, designListUrl, designArchifyName, DESIGN_NAME_RE };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
 
 /** The device sizes (CSS px): the size seg's choices besides "fit" (the board's own size). */
 export const DESIGN_SIZES: any = Object.freeze({ phone: Object.freeze([390, 844]), tablet: Object.freeze([820, 1180]), desktop: Object.freeze([1280, 800]) });
@@ -205,13 +203,3 @@ export function designLabels(c: any) {
   return out;
 }
 export const designLabelDiff = (a: any, b: any) => designTextDiff(designLabels(a), designLabels(b));
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, {
-    DESIGN_SIZES, DESIGN_SPLIT, DESIGN_SCALE_MIN, designSizeKeys, designSizeChoice, designSplit, designSplitAt, designSplitKey, designFit,
-    designPageUrl, designListUrl, designFind, designNewest, designArchifyName, designTime, designOrigin, designCheck, designVersionLine, designOptions,
-    DESIGN_NAME_RE, checkDesignTarget, checkDesignMessage, designPins, designPinMsg, designTargetLabel, designSendText, designTextDiff, designLabels, designLabelDiff,
-  });
-}

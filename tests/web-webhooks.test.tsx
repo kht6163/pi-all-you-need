@@ -14,7 +14,6 @@ import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
 const { act, render, waitFor, fireEvent } = W;
-loadLib(); // window.PiaynLib, as the page has it before the bundle
 const { default: WebhooksPane } = await import("../web/features/webhooks/WebhooksPane.tsx");
 const M = await import("../web/features/webhooks/model.ts");
 const { want, openWebhook, openWebhookNew } = await import("../web/features/webhooks/want.ts");

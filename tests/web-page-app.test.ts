@@ -1,5 +1,5 @@
 // The page itself (Stage 8.8m, D429; web/core/page/app.ts pageApp, was public/app.js with app.d): run in happy-dom as
-// the page runs it (lib.js's web/lib and early.ts, index.html's body; no boot: fetch never answers), with
+// the page runs it (web/lib's registrations and early.ts's pageApp, index.html's body; no boot: fetch never answers), with
 // window.__piayn (web/core/test-window.ts) on it. What a step assigns through __piayn reaches what the page calls (the
 // render binding, /api/me's lastMe, the session's next model), the lent object reads the page when called, and
 // /api/me's default model reaches the empty state's line and the title's tooltip (8.8i's `let lastModel` in app.js hid
@@ -17,12 +17,13 @@ import { webEnv } from "./helpers/web.ts";
 afterAll(() => { const p = (globalThis as any).__piaynPage; if (p) p.App.emit = () => {}; });
 await webEnv();
 const g = globalThis as any;
-const realFetch = g.fetch, realES = g.EventSource, realLib = g.PiaynLib;
-g.PiaynLib = Object.assign({ ...realLib }, await import("../web/core/early.ts"));
+const realFetch = g.fetch, realES = g.EventSource;
+const { pageApp } = await import("../web/core/early.ts");
+const { readDraft, writeDraft } = await import("../web/lib/core-composer.ts");
 g.fetch = () => new Promise(() => {}); // (nothing answers: the page's own requests wait)
 g.EventSource = class { readyState = 0; close() {} addEventListener() {} };
 document.body.innerHTML = /<body[^>]*>([\s\S]*)<\/body>/.exec(htmlSource())![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
-const P = g.PiaynLib.pageApp();
+const P = pageApp();
 const { installTestWindow } = await import("../web/core/test-window-late.ts");
 installTestWindow();
 const W = g.__piayn;
@@ -30,13 +31,13 @@ const { meMade } = await import("../web/core/page/me.ts");
 const { pageStores } = await import("../web/core/stores.ts");
 const S = pageStores() as any;
 afterAll(() => {
-  g.fetch = realFetch; g.EventSource = realES; g.PiaynLib = realLib;
-  for (const k of ["__piayn", "__piaynPage", "__piaynPageHead", "__piaynPageMe", "__piaynPageComposerPart", "copyText"]) delete g[k];
+  g.fetch = realFetch; g.EventSource = realES;
+  for (const k of ["PiaynLib", "__piayn", "__piaynPage", "__piaynPageHead", "__piaynPageMe", "__piaynPageComposerPart", "copyText"]) delete g[k];
 });
 
 describe("web/core/page/app.ts and window.__piayn (Stage 8.8m)", () => {
   test("one page; a second call returns it; web/core/page-ref.ts reads its lent object", async () => {
-    expect(g.PiaynLib.pageApp()).toBe(P);
+    expect(pageApp()).toBe(P);
     const { page } = await import("../web/core/page-ref.ts");
     expect([page.has("openSession"), (g.__piaynPage as any).lent === P.lent]).toEqual([true, true]);
     for (const n of ["openSession", "refreshSessions", "showApp", "showLogin", "applyMe", "LIST", "DC", "TOPBAR", "COMPOSER"]) expect([n, P[n] !== undefined]).toEqual([n, true]);
@@ -205,10 +206,10 @@ describe("one ESM bundle (Stage 8.8o, D433: lib.js and its early.ts copy went)",
 describe("the page's hooks, run (Stage 8.9c)", () => {
   test("sessionForget: a deleted session's kept attachment references and its draft go (was ui-attached's and ui-composer's hook lines)", () => {
     const kept = JSON.stringify([{ name: "a.png", display: "a.png", size: 1, image: true }]);
-    for (const id of ["77", "78"]) { localStorage.setItem(`piayn.attached.${id}`, kept); g.PiaynLib.writeDraft(localStorage, id, "words"); }
+    for (const id of ["77", "78"]) { localStorage.setItem(`piayn.attached.${id}`, kept); writeDraft(localStorage, id, "words"); }
     P.App.emit("sessionForget", "77");
-    expect(["77", "78"].map((id) => [localStorage.getItem(`piayn.attached.${id}`), g.PiaynLib.readDraft(localStorage, id)])).toEqual([[null, ""], [kept, "words"]]);
-    localStorage.removeItem("piayn.attached.78"); g.PiaynLib.writeDraft(localStorage, "78", "");
+    expect(["77", "78"].map((id) => [localStorage.getItem(`piayn.attached.${id}`), readDraft(localStorage, id)])).toEqual([[null, ""], [kept, "words"]]);
+    localStorage.removeItem("piayn.attached.78"); writeDraft(localStorage, "78", "");
   });
   test("state: the busy status (110) and the branch picker (185) follow every state (was ui-context's and ui-branch's hook lines)", () => {
     const at = (o: number) => P.App.handlers("state").filter((h: { order: number }) => h.order === o).map((h: { fn: unknown }) => h.fn);

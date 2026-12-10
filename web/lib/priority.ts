@@ -7,11 +7,8 @@
 //   working  Working: busy (or waiting for a provider's limit), or (Stage 4.3b, D204; after pi-pocket (MIT) 71416647)
 //            waiting for its linked sessions (subagents, team members) that work, at any depth (row.linkedBusy)
 //   quiet    Quiet: the rest
-import type { LibRoot } from "./core";
+import { t as tr } from "./core";
 import { fmtClock, rowStatus } from "./core-sessions";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const tr = (key: any, params: any) => (I18N() ? I18N().t(key, params) : key);
 export const PRIORITY_GROUPS = ["needs", "ready", "working", "quiet"];
 /** A row's group (rowStatus for the seen marks). */
 export function priorityGroup(row: any, seen: any, since: any, marked: any) {
@@ -106,10 +103,4 @@ export function teamSummary(rows: any, seen: any, since: any, marked: any) {
   }
   out.need = failed.length ? ["failed", failed] : stalled.length ? ["stalled", stalled] : limited.length ? ["limited", limited] : null;
   return out;
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { PRIORITY_GROUPS, priorityGroup, priorityNeed, priorityStalled, priorityStalledText, priorityGroups, priorityCount, memberState, teamSummary });
 }

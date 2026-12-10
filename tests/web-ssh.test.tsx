@@ -423,8 +423,8 @@ describe("Stage 8.2f: SSH (React)", () => {
     await pane();
     expect(q("#ssh-list")!.textContent).toBe(W.I18N.t("ssh.loadFailed"));
     withLocale("en", () => {
-      expect(M.errText("ssh_config_error", { jump: "form" })).toBe(`${(globalThis as any).PiaynLib.requestErrorText("ssh_config_error", "", { jump: "form" })} ${W.I18N.t("ssh.fix.jumpForm")}`);
-      expect(M.errText("ssh_dns")).toBe((globalThis as any).PiaynLib.requestErrorText("ssh_dns", "", undefined));
+      expect(M.errText("ssh_config_error", { jump: "form" })).toBe(`${W.lib.requestErrorText("ssh_config_error", "", { jump: "form" })} ${W.I18N.t("ssh.fix.jumpForm")}`);
+      expect(M.errText("ssh_dns")).toBe(W.lib.requestErrorText("ssh_dns", "", undefined));
     });
   });
 });

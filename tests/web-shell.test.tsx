@@ -54,7 +54,7 @@ describe("the card (item \"shell\")", () => {
     const d = c.d();
     expect([d.className, d.dataset.status, d.open, d.dataset.eid, d.dataset.key, d.querySelector(".shell-bang")!.textContent, d.querySelector("code.target")!.textContent, d.querySelector(".term")!.textContent, !!d.querySelector(".shell-local")])
       .toEqual(["tool shell", "done", true, "41", "k1", "!", "echo hi", "hi\n", false]);
-    expect(d.querySelector(".badge")!.textContent).toBe(T(g.PiaynLib.shellBadge(item()).key, g.PiaynLib.shellBadge(item()).params));
+    expect(d.querySelector(".badge")!.textContent).toBe(T(W.lib.shellBadge(item()).key, W.lib.shellBadge(item()).params));
     await act(async () => { (d.querySelector(".shell-copy") as HTMLButtonElement).click(); });
     expect([copied, d.querySelector(".shell-copy span")!.textContent]).toEqual([["hi\n"], T("code.copied")]);
     c.r.rerender(<ShellRow item={item({ context: false, status: "failed", error: "boom", output: "" })} rowKey="k1" rowRef={() => {}} />);
@@ -101,7 +101,7 @@ describe("the submit (hook 60)", () => {
     expect(S.submitShell({ value: "hello", full: "hello" })).toBe(false);
     await act(async () => { await S.submitShell({ value: p.ta.value, full: p.ta.value }); });
     expect(calls).toEqual([["/api/sessions/7/shell", { command: "ls -l", context: true, requestId: expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/) }]]); // (web/core/page-head.ts uuid)
-    expect([p.ta.value, g.PiaynLib.readSent(localStorage).at(-1), stores().composer.getState().sending, stores().session.getState().stick]).toEqual(["", "!ls -l", false, true]);
+    expect([p.ta.value, W.lib.readSent(localStorage).at(-1), stores().composer.getState().sending, stores().session.getState().stick]).toEqual(["", "!ls -l", false, true]);
     await act(async () => { await S.submitShell({ value: "!", full: "!" }); });
     expect(notices.at(-1)).toEqual([T("shell.empty"), "info"]);
     act(() => { stores().composer.setState({ sending: true }); });

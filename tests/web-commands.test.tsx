@@ -56,7 +56,7 @@ function page(sid: string | null = "1") {
   const rows = () => [...box().querySelectorAll(".cmd-opt")].map((n) => `${n.getAttribute("aria-selected") === "true" ? ">" : ""}${n.classList.contains("cmd-off") ? "off:" : ""}${n.querySelector(".cmd-name")!.textContent}`);
   return { ta, box, rows, type, key, settle };
 }
-const L = () => g.PiaynLib;
+const L = () => W.lib;
 
 describe("the / popup", () => {
   test("the built-ins, then the session's templates (GET /commands once); ↓ moves, Tab completes; Esc closes until the text changes; an IME's keys are not its", async () => {

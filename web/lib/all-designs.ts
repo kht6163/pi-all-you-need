@@ -2,11 +2,9 @@
 // server's answer (GET /api/design/all, src/features/all-designs.ts) read safely, and the list's groups (one per
 // session, the newest design first), the search, the counts and the words of a row, without the DOM. The list itself:
 // web/features/all-designs (React since Stage 8.3j); /designs opens it.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { allDesignsWant, allDesignsView, allDesignsStep } from "./all-designs-first";
 export { allDesignsWant, allDesignsView, allDesignsStep };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const t = (key: any, params?: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 
 /** What a row shows first: the design's title, else its name. */
 export function allDesignsLabel(d: any) { return (d && (d.title || d.name)) || ""; }
@@ -56,9 +54,3 @@ export function allDesignsCount(groups: any) {
 }
 /** The list's line under the groups: the sessions left out (the server's `more`), or "". */
 export function allDesignsMore(view: any) { return view && view.more ? t("ad.moreSessions", { count: view.more }) : ""; }
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { allDesignsView, allDesignsLabel, allDesignsWhat, allDesignsVersion, allDesignsWant, allDesignsGroups, allDesignsCount, allDesignsMore, allDesignsStep });
-}

@@ -1,6 +1,5 @@
 // (Stage 8.9a, D437) web/lib/core.ts's find in session, the back stack (layerStack), UI hook registries and global
-// shortcuts. core.ts holds the lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts
-// its names on PiaynLib (web/lib/index.ts, tests only).
+// shortcuts. core.ts holds the i18n lookup (t).
 import { t } from "./core";
 // ---- find in session (Stage 2.5i; adapted from pi-pocket (MIT) web/sheets/find.js): the server finds the matches
 // in the whole history (GET /api/sessions/:id/search); these place them in the log and mark them.
@@ -382,15 +381,4 @@ export function registerShortcut(section: any, keys: any, text: any) {
   let sec = SHORTCUTS.find(([name]) => name === section);
   if (!sec) SHORTCUTS.push((sec = [section, []]));
   sec[1].push([keys, text]);
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { findNeedle, findRanges, findStep, findTarget, findWho, findCount });
-  Object.assign(api, { LAYER_POP_MS, layerStack });
-  Object.assign(api, { hookRegistry });
-  Object.assign(api, { overlayRegistry });
-  Object.assign(api, { commandRegistry });
-  Object.assign(api, { APPEARANCE, appearanceChoice, fuzzy, LAUNCHER_PREFIX, LAUNCHER_MAX, LAUNCHER_RECENT,
-    rankLauncher, isTyping, shortcutAction, SHORTCUTS, registerShortcut });
 }

@@ -71,8 +71,3 @@ export function teamRawText(item: any) {
   if (typeof it.lead !== "string") return body;
   return `${it.lead}\n<${TEAM_MESSAGE_TAG}>\n${body}\n</${TEAM_MESSAGE_TAG}>${typeof it.tail === "string" ? it.tail : ""}`;
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { REPORT_PREFIX, REPORT_TAG, WORKFLOW_REPORT_PREFIX, TEAM_MESSAGE_TAG, REPORT_CUT, reportParts, teamRawText });
-}

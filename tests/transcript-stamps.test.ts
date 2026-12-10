@@ -1,7 +1,7 @@
 // Where transcript items come from (Stage 2.3c): summarize gives every item built from a pi-durable entry that entry's
 // id (entryId) and its time (at, ms: the message timestamp, or a display-only entry's data.at), and leaves them out
 // where unknown (the live answer has no entry yet, queued inputs none at all). The client's item keys do not use them,
-// so a live answer that is stored keeps its node. The UI shows the time small under a message (PiaynLib.msgTime, with
+// so a live answer that is stored keeps its node. The UI shows the time small under a message (web/lib msgTime, with
 // fullTime as the tooltip). Browser-less: summarize, lib.js / i18n under no DOM, source checks of app.js / app.css.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";

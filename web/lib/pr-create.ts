@@ -2,12 +2,9 @@
 // answer, read safely (the folder's state, a preview, a made PR, an open one already there), and a refusal's text
 // (prCreate.err.<code>: lazy keys, not the first dictionary's err.*; a title's and a body's refusals one text each with
 // the field's name). The sheet: web/features/pr-create.
-import type { LibRoot } from "./core";
+import { I18N, t } from "./core";
 import { requestErrorText } from "./core-errors";
 import { pushCompareUrl } from "./push";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const REPO = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,255}$/;
 const OID = /^[0-9a-f]{40}([0-9a-f]{24})?$/;
@@ -95,10 +92,4 @@ export function prErrorText(code: any, message?: any, params?: any) {
 export function prUnknownUrl(params: any): string {
   const u = params && typeof params.compareUrl === "string" ? params.compareUrl : "";
   return pushCompareUrl(u);
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { prInfo, prExisting, prPreview, prMade, prFieldOf, prErrorText, prUnknownUrl, prUrl, PR_UNAVAILABLE, prCloseRefs });
 }

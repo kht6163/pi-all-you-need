@@ -235,8 +235,3 @@ export function pipDragKind(dt: any) {
 }
 /** POST /messages' about.sessions for the quotes sent: each one's session, in order (src/features/pip.ts). */
 export const aboutSessions = (list: any) => (Array.isArray(list) ? list.map((q) => q.sid) : []);
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { PIP_ROWS, PIP_TOOLS, PIP_IMAGE_TYPES, PIP_MAX_IMAGES, pipImageFiles, pipDragKind, pipToolKey, pipRows, pipRefs, pipUnread, pipInfo, pipSwitch, pipShortcut, PIP_GEO, pipGeoRead, pipGeoText, pipGeoCss, pipRiseCss, pipGeoDrag, pipGeoPlace, pipGeoKey, pipModelLabel, pipModelOptions, pipCompactCmd, pipCompactFailure, pipCompactNews, pipQuoteRead, pipQuoteItem, pipQuoteKey, PIP_QUOTES_KEY, PIP_OLD_QUOTE_KEY, readPipQuotes, writePipQuotes, pipQuotesMigrate, aboutSessions });
-}

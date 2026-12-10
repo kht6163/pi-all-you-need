@@ -71,7 +71,7 @@ const { viewer, openViewer, closeViewer } = store;
 
 const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
-const L = () => g.PiaynLib;
+const L = () => W.lib;
 const view = (path: string) => `/api/sessions/7/view?path=${encodeURIComponent(path)}`;
 const TEXT = { kind: "text", path: "/p/src/a.ts", display: "src/a.ts", size: 2048, lang: "ts", text: "const a = 1;\n", download: true };
 const MD = { kind: "text", path: "/p/docs/r.md", display: "docs/r.md", size: 40, lang: "md", text: "# Hi\n\nSee `../src/a.ts:3` and ![x](img/p.png), $x^2$\n" };

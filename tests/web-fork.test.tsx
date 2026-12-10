@@ -61,7 +61,7 @@ afterAll(() => { setPage(null); });
 
 const { pageStores } = await import("../web/core/stores.ts");
 const { setStores } = await import("../web/core/store.ts");
-const modelKey = g.PiaynLib.modelKey as (p: string, id: string) => string;
+const modelKey = W.lib.modelKey as (p: string, id: string) => string;
 legacy.favoritesState = [modelKey("q", "c")];
 await act(async () => { await import("../web/features/fork/index.ts"); });
 // (Stage 8.9f, D438) the lineage in #forked and the menu's sheet in the layers; the page's calls are ports
@@ -163,7 +163,7 @@ describe("the actions", () => {
     await done("refresh");
     expect(page.posts).toEqual([{ path: "/api/sessions/7/fork", body: { entryId: 12, worktree: true } }, { path: "/api/sessions/7/fork", body: { entryId: 12 } }]);
     const shown = page.log.filter((l) => !l.startsWith("place"));
-    expect([shown[0], shown.slice(1)]).toEqual([`notice info ${tt("fork.fallback", { error: g.PiaynLib.requestErrorText("worktree_unavailable", "no") })}`, ["drawer false", "leaveSettings", "open 9 Fix it (fork)", "refresh"]]);
+    expect([shown[0], shown.slice(1)]).toEqual([`notice info ${tt("fork.fallback", { error: W.lib.requestErrorText("worktree_unavailable", "no") })}`, ["drawer false", "leaveSettings", "open 9 Fix it (fork)", "refresh"]]);
     expect([page.sessionProjects["9"], forks.getState().of["9"]]).toEqual(["p1", { sessionId: "7", entryId: 12 }]);
     // a failure: its notice, nothing opens
     page.log = [];
@@ -171,7 +171,7 @@ describe("the actions", () => {
     await act(() => { provided.forkOpen!($("fk"), 12); });
     await click(menu().querySelector('[data-act="fork"]')!);
     await W.waitFor(() => expect(page.log.some((l) => l.startsWith("notice error"))).toBe(true)); // (the action's end: its notice)
-    expect(page.log.filter((l) => !l.startsWith("place"))).toEqual([`notice error ${tt("fork.failed", { error: g.PiaynLib.requestErrorText("not_forkable", "x") })}`]);
+    expect(page.log.filter((l) => !l.startsWith("place"))).toEqual([`notice error ${tt("fork.failed", { error: W.lib.requestErrorText("not_forkable", "x") })}`]);
   });
 
   test("a model from the list: POST /resend with it and a requestId; the new session opens with a notice", async () => {

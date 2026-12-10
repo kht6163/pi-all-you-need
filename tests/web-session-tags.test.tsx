@@ -17,7 +17,7 @@ const slot = document.createElement("span"), strip = document.createElement("div
 slot.id = "tag-filter-slot"; strip.id = "tag-filter"; strip.hidden = true; app.id = "app";
 document.body.append(slot, strip, app);
 
-const App = g.PiaynLib.hookRegistry(["sessionMenu", "launcher", "sessionFilter", "sessionCreated"]);
+const App = W.lib.hookRegistry(["sessionMenu", "launcher", "sessionFilter", "sessionCreated"]);
 const rec = { sse: [] as [string, string, number, (e: any) => void][], drawn: 0, refreshed: 0, dialogs: [] as any[], redrawn: 0, notices: [] as string[] };
 let switches: unknown = { extensions: [{ id: "session-tags", on: true }] };
 let switchesGate: Promise<void> | null = null;

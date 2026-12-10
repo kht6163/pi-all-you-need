@@ -155,7 +155,7 @@ describe("source", () => {
     };
     // (Stage 8.8o, D433) web/lib is the module bundle's (tests/web-build.test.ts): no lib.js asset, its source is libSource
     expect(page.includes("/assets/lib.")).toBe(false);
-    expect(libSource()).toContain("export function install(root: any)");
+    expect(libSource().startsWith(readFileSync(join(ROOT, "web/lib/core.ts"), "utf8"))).toBe(true); // (core.ts, then the other modules)
     // (Stage 8.8l) the stylesheet is the web build's (web/styles/, web/features/<f>/<f>.css: tests/web-build.test.ts);
     // cssSource is its files in cssFiles' order
     expect(cssSource()).toBe(cssFiles(ROOT).map((f) => readFileSync(f.file, "utf8")).map((s, i, a) => (i < a.length - 1 && !s.endsWith("\n") ? `${s}\n` : s)).join(""));
@@ -181,8 +181,8 @@ describe("source", () => {
       if (byPath(src)) bad.push(`${f}: reads a file by path`);
     }
     expect(bad).toEqual([]);
-    expect(loadLib()).toBe((globalThis as any).PiaynLib);
-    expect(loadLib()).toBe(loadLib()); // once per file
+    expect(loadLib()).toBe(loadLib()); // one object
+    expect(typeof loadLib().heldItems).toBe("function"); // a feature module's export
   });
 
   test("missingKeys (Stage 5.4m): the keys the source dictionary lacks; no test file compares the languages' placeholders itself (tests/unit-ui-lib.test.ts parity does, for the whole dictionary)", () => {

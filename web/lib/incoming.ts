@@ -3,12 +3,10 @@
 // (public/app.d/incoming.js). Read only: each is changed where it lives (the schedules sheet, the PR watch dialog,
 // Settings > Webhooks). incomingView gathers the three from what the page has: the session's state (/state or the open
 // one's), GET /api/webhooks and GET /api/extensions.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { scheduleWhen } from "./core-composer";
 import { prWatchViews } from "./pr-watch";
 import { webhookMeta, webhookView } from "./webhooks";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const t = (key: any, params: any) => (root.PiaynI18n ? root.PiaynI18n.t(key, params) : key);
 /** The most scheduled messages the sheet lists (the rest: "N more", in the schedules sheet). */
 export const INCOMING_MAX = 5;
 /** A message's text on one line, at most `max` characters (the sheet shows a glance; the schedules sheet the whole). */
@@ -60,10 +58,4 @@ export function incomingView({ state, hooks, switches, sid, lang, when }: any) {
     hk = { mode: !v.enabled ? "off" : items.length ? "list" : "none", items };
   }
   return { schedules, prw, hooks: hk };
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { INCOMING_MAX, incomingView });
 }

@@ -1,6 +1,5 @@
 // (Stage 8.9a, D437) web/lib/core.ts's session list, projects, titles, earlier history and the sidebar's row status.
-// core.ts holds the lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts its names on
-// PiaynLib (web/lib/index.ts, tests only).
+// core.ts holds the i18n lookup (t).
 import { t, I18N } from "./core";
 import { itemKeys } from "./core-tools";
 // ---- session list ----------------------------------------------------------------------------------------------------
@@ -492,18 +491,4 @@ export function tabTitle(title: any, counts: any) {
 export function faviconFor(counts: any) {
   const c = counts || {};
   return c.unread > 0 || c.asking > 0 ? "/favicon-unread.svg" : c.working > 0 ? "/favicon-busy.svg" : "/favicon.svg";
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { rawTitle, sessionTitle, relTime, fullTime, fmtClock, msgTime, dayGroup, filterSessions,
-    registerSessionWords, sessionWords });
-  Object.assign(api, { PROJECT_COLORS, projectColor, projectLabel, projectPlace, sessionProject, groupByProject,
-    SESSION_LIST_MAX, sessionListFull, mergeSessionLists, projectEmptyState, newSessionTarget, projectAskReason,
-    projectReasonText, sideViewChoice });
-  Object.assign(api, { checkSession, resolveHash, rawTitleFromState, headerTitle });
-  Object.assign(api, { TITLE_MAX, normalizeTitle, applyTitle, isArchived });
-  Object.assign(api, { oldestEntryId, earlierView, mergeEarlier, atBottom });
-  Object.assign(api, { readSeen, seenSince, markSeen, readUnread, markUnread, pruneSeen, rowStatus, rowMark,
-    applyActivity, activityCounts, tabTitle, faviconFor });
 }

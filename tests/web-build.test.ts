@@ -88,7 +88,7 @@ export function show(el: HTMLElement) { createRoot(el).render(<b>{store.getState
   for (const n of ["b", "a9", "A", "a10"]) write(root, `web/features/${n}/index.ts`, `console.log("feat-${n}");\n`);
   write(root, "web/features/.hidden/index.ts", `console.log("feat-hidden");\n`);
   mkdirSync(join(root, "web/features/empty"), { recursive: true });
-  write(root, "web/lib/index.ts", `export const one = "fixture-lib-one";\nexport function two(): number { return 2; }\n`);
+  write(root, "web/lib/core.ts", `export const one = "fixture-lib-one";\nexport function two(): number { return 2; }\n`);
   write(root, "web/icons.svg", `<svg xmlns="http://www.w3.org/2000/svg"><symbol id="i-a" viewBox="0 0 24 24"><path d="M1 1h2"/></symbol></svg>\n`);
   return root;
 }
@@ -115,7 +115,7 @@ describe("buildWeb", () => {
     expect(main.includes("feat-hidden")).toBe(false);
     expect(b.css).toEqual({ features: {} }); // (no web/styles/, no <f>.css)
   });
-  test("(Stage 8.8o, D433) no classic lib.js: web/lib/index.ts is built only as what the entry imports (the fixture's entry does not)", () => {
+  test("(Stage 8.8o, D433) no classic lib.js: web/lib is built only as what the entry imports (the fixture's entry does not)", () => {
     expect(["lib" in b, b.files.some((f) => /^lib\b/.test(f.name)), b.files.some((f) => text(f.body).includes("fixture-lib-one"))]).toEqual([false, false, false]);
   });
   test("(Stage 8.8h) web/icons.svg: the sprite without its comments (the license's kept) and the space between tags, named icons.<its sha256, 12 hex>.svg; no file: none", async () => {

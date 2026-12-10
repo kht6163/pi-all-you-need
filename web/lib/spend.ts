@@ -3,7 +3,7 @@
 // the measure; a dollar figure is an estimate at list prices ("≈$"), shown only where the cost is known, and "—" where
 // the model's price is unknown. Costs come from the server as integer micro-dollars. Stage 3.4i: token limits (a session's,
 // today's): "/spend <tokens>|off" and the helpers the header chip, the dialog and the tab use.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { spendCount, n0, I18N, pctBucket, sessionLinkId, SPEND_RANGES, SPEND_GROUPS, spendLimitView, limitState, parseTokenLimit, SPEND_MAX_LIMIT } from "./spend-first";
 export { spendCount, pctBucket, SPEND_RANGES, SPEND_GROUPS, spendLimitView, limitState, parseTokenLimit, SPEND_MAX_LIMIT };
 // (Stage 10.9c) the tab's and the Usage dialog's views (were spend-first.ts's: the first screen reads none of them)
@@ -74,8 +74,6 @@ export function spendSessionView(body: any) {
   const limits = { ...(ls ? { session: { ...ls, ...(typeof L.session.of === "string" ? { of: s0(L.session.of, 40) } : {}) } } : {}), ...(ld ? { daily: ld } : {}) };
   return { enabled: b.enabled !== false, used: n0(b.used), own: n0(b.own), totals, models, children, more: n0(b.moreChildren), limit: n0(b.limit), limitUsed: n0(b.limitUsed), limits };
 }
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const has = (key: any) => !!(I18N() && I18N().has(key));
 /** The price list's failures the server names (src/prices.ts): each has its text `spend.priceErr.<code>`. */
 const PRICE_ERRORS = ["redirect", "http_error", "too_large", "timeout", "unreachable", "bad_json", "bad_shape", "bad_url"];
@@ -179,11 +177,4 @@ export function raiseLimit(limit: any, used: any) {
   if (!base) return 0;
   const want = base * 1.5, step = Math.pow(10, Math.max(0, Math.floor(Math.log10(want)) - 1));
   return Math.min(SPEND_MAX_LIMIT, Math.ceil(want / step) * step);
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { SPEND_MAX_LIMIT, parseTokenLimit, limitState, raiseLimit, spendLimitView });
-  Object.assign(api, { SPEND_RANGES, SPEND_GROUPS, spendCount, fmtEst, fmtBilled, allBilled, spendCost, pctBucket, spendRowLabel, spendView, spendTeams, spendSessionView, priceStatusView, priceErrorText, priceList, priceSourceText });
 }

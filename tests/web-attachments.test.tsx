@@ -17,7 +17,7 @@ const { stores } = await import("../web/core/store.ts");
 const AT = await import("../web/core/attachments.ts");
 const { AttChips } = await import("../web/features/composer/AttChips.tsx");
 const T = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
-const L = () => (globalThis as any).PiaynLib;
+const L = () => W.lib;
 
 /** A fake XHR: what was sent, and the test answers it. */
 class Xhr {

@@ -244,7 +244,7 @@ describe("Stage 8.5j: the folder picker (React)", () => {
     input.value = "/missing";
     fireEvent.submit(q("#pk-path-form")!);
     await waitFor(() => expect(q("#pk-msg")!.hidden).toBe(false));
-    expect([q("#pk-msg")!.className, q("#pk-msg span")!.textContent, document.activeElement?.id]).toEqual(["pk-msg error", g.PiaynLib.requestErrorText("path_missing", "path_missing"), "pk-path"]);
+    expect([q("#pk-msg")!.className, q("#pk-msg span")!.textContent, document.activeElement?.id]).toEqual(["pk-msg error", W.lib.requestErrorText("path_missing", "path_missing"), "pk-path"]);
     answers["/api/fs/mkdir"] = (_p: string, init?: RequestInit) => listing(JSON.parse(String(init!.body)).path, []);
     fireEvent.click(q(".pk-create")!);
     await waitFor(() => expect(crumb()).toBe("/missing"));
@@ -274,7 +274,7 @@ describe("Stage 8.5j: the folder picker (React)", () => {
     fireEvent.click(qa("#pk-list .pk-item").find((b) => b.dataset.path === `${HOME}/beta`)!);
     fireEvent.click(q("#pk-open")!);
     await waitFor(() => expect(q("#pk-msg")!.className).toBe("pk-msg error"));
-    expect([q("#pk-msg span")!.textContent, host.hidden, q<HTMLButtonElement>("#pk-open")!.disabled]).toEqual([g.PiaynLib.requestErrorText("project_in_piayn_home"), false, false]);
+    expect([q("#pk-msg span")!.textContent, host.hidden, q<HTMLButtonElement>("#pk-open")!.disabled]).toEqual([W.lib.requestErrorText("project_in_piayn_home"), false, false]);
     fireEvent.click(qa("#pk-list .pk-item").find((b) => b.dataset.path === `${HOME}/beta`)!); // (cleared: Open uses the shown folder, home)
     fireEvent.click(q("#pk-open")!);
     await waitFor(() => expect(q("#pk-msg")!.className).toBe("pk-msg warn"));

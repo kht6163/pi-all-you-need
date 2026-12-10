@@ -23,8 +23,3 @@ export function shellBadge(item: any) {
   const code = item && typeof item.code === "number" ? item.code : null;
   return { key: "shell.exit", params: { code: code === null ? "?" : code }, tone: code === 0 ? "done" : "error" };
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { parseShell, shellBadge });
-}

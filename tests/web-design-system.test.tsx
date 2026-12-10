@@ -11,13 +11,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { memoryFs, readSystemState } from "../src/design/system-edit.ts";
 import { ROOT } from "./helpers/env.ts";
-import { loadLib } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act } = W;
 const g = globalThis as any;
-g.PiaynLib ??= loadLib();
 
 // the samples' sheet: a fake constructable stylesheet that keeps what it was written
 const sheets: { text: string }[] = [];
@@ -114,15 +112,15 @@ describe("the store: the read, the picker's rows", () => {
     const list = { designs: [{ id: "h-a", name: "a", source: "html", versions: [{ n: 1, at: 1 }] }] };
     W.fakeApi({ [URL0]: ANSWER });
     dssReset(SID);
-    expect(dssOptions(list, SID, false)).toEqual(g.PiaynLib.designOptions(list));
+    expect(dssOptions(list, SID, false)).toEqual(W.lib.designOptions(list));
     await dssLoad(SID);
-    const designs = g.PiaynLib.designOptions(list) as unknown[];
-    expect(dssOptions(list, SID, false)).toEqual([g.PiaynLib.designSystemOption(dssSystem(SID)), ...(designs.length ? [{ sep: true }] : []), ...designs]);
-    expect((dssOptions(list, SID, false) as any[])[0].value).toBe(g.PiaynLib.DESIGN_SYSTEM_ROW);
+    const designs = W.lib.designOptions(list) as unknown[];
+    expect(dssOptions(list, SID, false)).toEqual([W.lib.designSystemOption(dssSystem(SID)), ...(designs.length ? [{ sep: true }] : []), ...designs]);
+    expect((dssOptions(list, SID, false) as any[])[0].value).toBe(W.lib.DESIGN_SYSTEM_ROW);
     W.fakeApi({ [URL0]: { system: null } });
     dssReset(SID);
     await dssLoad(SID);
-    expect([(dssOptions(list, SID, false) as any[]).length, (dssOptions(list, SID, true) as any[])[0].value]).toEqual([designs.length, g.PiaynLib.DESIGN_SYSTEM_ROW]);
+    expect([(dssOptions(list, SID, false) as any[]).length, (dssOptions(list, SID, true) as any[])[0].value]).toEqual([designs.length, W.lib.DESIGN_SYSTEM_ROW]);
   });
 });
 
@@ -223,7 +221,7 @@ describe("Edit mode", () => {
     answer = Object.assign(new Error("x"), { code: "system_invalid", params: { problems: [{ file: "tokens.json", message: "bad" }] } });
     await type('#dss [data-ui-key="dse:default|color.ink"]', "#222222");
     await click("#dse-bar [data-act=dse-save]");
-    expect([!!$("#dse-bar .dse-problems[role=alert]"), $("#dse-bar .dse-problems li").textContent]).toEqual([true, g.PiaynLib.designIssueText({ file: "tokens.json", message: "bad" })]);
+    expect([!!$("#dse-bar .dse-problems[role=alert]"), $("#dse-bar .dse-problems li").textContent]).toEqual([true, W.lib.designIssueText({ file: "tokens.json", message: "bad" })]);
     // 422 system_token_in_use: which tokens
     answer = Object.assign(new Error("x"), { code: "system_token_in_use", params: { token: "color.ink", by: ["color.text", 5] } });
     await click("#dse-bar [data-act=dse-save]");
@@ -237,7 +235,7 @@ describe("Edit mode", () => {
     answer = Object.assign(new Error("boom"), { code: "nope" });
     page.log.length = 0;
     await click("#dse-bar [data-act=dse-save]");
-    expect(page.log[0]).toEqual(["notice", tt("design.sys.edit.saveFailed", { error: g.PiaynLib.requestErrorText("nope", "boom", undefined) }), "error"]);
+    expect(page.log[0]).toEqual(["notice", tt("design.sys.edit.saveFailed", { error: W.lib.requestErrorText("nope", "boom", undefined) }), "error"]);
   });
 
   test("Add token: the form (Enter adds, Escape cancels without reaching the canvas); a taken name refused; rename; a used token's removal refused, another removed", async () => {

@@ -1,13 +1,11 @@
 // (Stage 8.8w2, D432) What the first screen takes of design.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of design.ts (a chunk takes a module whole); design.ts
 // imports these back and exports them as before.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { registerCommand } from "./core-composer";
 import { registerErrors } from "./core-errors";
 
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-export const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
+export { t };
 /** The chat column's share in % (the split; the CSS has one rule per whole percent). */
 export const DESIGN_SPLIT = Object.freeze({ min: 25, max: 75, def: 38, key: 2 });
 /** A stored or dragged split: an integer percent in [min, max]; anything else the default. */
@@ -37,8 +35,8 @@ export function designOptions(list: any) {
 }
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
@@ -50,10 +48,4 @@ export function register(): void {
     bad_edit: "design.err.badEdit", edit_conflict: "design.err.editConflict", edit_unavailable: "design.err.editUnavailable",
   });
   registerCommand({ name: "design-open", args: true, session: true }); // its runner: web/features/design/index.ts
-}
-
-/** (Stage 8.8w2) index.ts's install: the registrations (design.ts's install puts the names on the object). */
-export function install(r: any): void {
-  root = r;
-  register();
 }

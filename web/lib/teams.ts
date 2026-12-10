@@ -50,8 +50,3 @@ export function teamPaused(state: any) {
 }
 /** The i18n key of a member's status (an unknown one reads as idle). */
 export function teamStatusKey(status: any) { return `team.status.${STATUSES.includes(status) ? status : "idle"}`; }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { teamOf, teamMembers, teamParent, teamPaused, teamStatusKey });
-}

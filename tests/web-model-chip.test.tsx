@@ -53,7 +53,7 @@ const M = await import("../web/core/models.ts");
 const S = pageStores();
 const { setStores } = await import("../web/core/store.ts");
 const put = (st: { setState: (p: any) => void }, p: Record<string, unknown>) => act(() => { st.setState(p); });
-const errText = g.PiaynLib.errText as (c?: string, m?: string) => string;
+const errText = W.lib.errText as (c?: string, m?: string) => string;
 const models = M.createModels(S.me, S.session, {
   api, t: tt, meDefault: () => page.meDefault, mePinned: () => page.mePinned, projectDefault: () => page.projectDefault,
   blockState: () => page.block, syncReady: () => { page.synced++; models.sync(); },
@@ -152,7 +152,7 @@ describe("the model menu", () => {
     expect(o.map((x) => x.getAttribute("aria-selected"))).toEqual(["false", "true", "false", "false"]); // (the session chose Alpha)
     expect(document.activeElement === o[0]!).toBe(true); // (opened before the session's answer: none selected yet; the focus stays put)
     expect([...o[3]!.querySelectorAll(".tag")].map((x) => x.className)).toEqual(["tag warn", "tag"]);
-    expect([...$("model-list").querySelectorAll(".mm-level")].map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual(["off", "low", "high"].map((l) => [g.PiaynLib.thinkingLabel(l), String(l === "low")]));
+    expect([...$("model-list").querySelectorAll(".mm-level")].map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual(["off", "low", "high"].map((l) => [W.lib.thinkingLabel(l), String(l === "low")]));
     expect([$("model-search").hidden, $("model-lock").hidden, $("model-default").hidden]).toEqual([true, true, false]);
     await key(menu, "ArrowDown");
     expect(document.activeElement === opts()[1]!).toBe(true);

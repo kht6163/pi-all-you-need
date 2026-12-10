@@ -5,8 +5,3 @@
 // report batch) went.
 import { plainClick } from "./core-ui";
 export { plainClick };
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { plainClick });
-}

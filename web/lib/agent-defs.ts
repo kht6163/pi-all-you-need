@@ -60,8 +60,3 @@ export function agentChips(d: any) {
   if (other.length) c.push(["lock", "agents.chip.locks", { what: other.join(", ") }]);
   return c;
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { agentDef, agentDefsView, agentDraft, agentDefBody, agentDraftProblem, agentChips, agentMatches });
-}

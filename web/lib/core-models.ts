@@ -1,6 +1,4 @@
-// (Stage 8.9a, D437) web/lib/core.ts's usage meter, model rows and the model picker's helpers, settings routes. core.ts
-// holds the lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts its names on
-// PiaynLib (web/lib/index.ts, tests only).
+// (Stage 8.9a, D437) web/lib/core.ts's usage meter, model rows and the model picker's helpers, settings routes. core.ts holds the i18n lookup (t).
 import { I18N, t } from "./core";
 // ---- usage meter --------------------------------------------------------------------------------------------------
 /** Compact token count: 999, 1.2k, 12k, 1.2M. */
@@ -262,15 +260,4 @@ export function thinkingOpen(items: any, i: any) {
   if (!it || it.type !== "thinking" || !it.live) return false;
   for (let k = i + 1; k < items.length; k++) if (!items[k].queued) return false;
   return true;
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { fmtTokens, fmtCost, meterView });
-  Object.assign(api, { fmtContext, hasCodeTag });
-  Object.assign(api, { errText, thinkingLabel, modelKey, groupModelRows, modelRowText, mergeFavorites, filterModelRows,
-    modelRefLabel, projectModelRef, projectModelText, stepIndex, blockReason, signInChange, signInNext });
-  Object.assign(api, { SETTINGS_TABS, registerSettingsTab, settingsRoute, themeChoice, thinkingChoice,
-    foldActivityChoice, thinkingShown });
-  Object.assign(api, { thinkingOpen });
 }

@@ -7,7 +7,7 @@ import { createElement } from "react";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores } from "../web/core/store.ts";
@@ -15,7 +15,6 @@ import { stores } from "../web/core/store.ts";
 const W = await webEnv();
 const { act, waitFor } = W;
 const g = globalThis as any;
-g.PiaynLib ??= loadLib();
 
 const page = {
   hooks: [] as [string, number][],
@@ -80,7 +79,7 @@ describe("the workflow card (React)", () => {
     const open = n.querySelector('.wf-node[data-node="a"] .wf-open') as HTMLAnchorElement;
     expect([open.getAttribute("href"), open.dataset.peek, open.dataset.peekName, open.dataset.peekKind, open.textContent]).toEqual(["#12", "12", "auth · a", "workflow", tt("sa.open")]);
     const time = n.querySelector('.wf-node[data-node="a"] [data-since]') as HTMLElement;
-    expect(time.textContent).toBe(g.PiaynLib.fmtElapsed(Date.now() - Number(time.dataset.since)));
+    expect(time.textContent).toBe(W.lib.fmtElapsed(Date.now() - Number(time.dataset.since)));
     expect([...n.querySelectorAll(".wf-foot button")].map((b) => b.className)).toEqual(["chip-btn wf-retry-all", "chip-btn wf-cancel"]);
   });
 
@@ -96,7 +95,7 @@ describe("the workflow card (React)", () => {
     W.fakeApi({ "/api/sessions/5/workflows/wf1/retry": Object.assign(new Error("gone"), { code: "no_such_workflow" }) });
     await act(async () => { (n.querySelector(".wf-retry-all") as HTMLElement).click(); });
     await waitFor(() => expect(page.notices.length).toBe(1));
-    expect(page.notices[0]).toBe(tt("wf.retryFailedMsg", { error: g.PiaynLib.requestErrorText("no_such_workflow", "gone") }));
+    expect(page.notices[0]).toBe(tt("wf.retryFailedMsg", { error: W.lib.requestErrorText("no_such_workflow", "gone") }));
   });
 
   test("Cancel run asks first (how many at work); no keeps it, yes posts cancel", async () => {
@@ -164,7 +163,7 @@ describe("the workflow card (React)", () => {
   test("the subagents list's run groups (wfListGroups, imported by web/features/subagents): the runs with a node among the children, their head and ids", () => {
     push(stateOf([node("a", "running", { sessionId: "12" }), node("b", "completed", { sessionId: "13" }), node("c", "pending")]));
     const P = { wfListGroups: (c: { id: string }[]) => WS.wfListGroups(c, tt) };
-    expect(P.wfListGroups!([{ id: "13" }, { id: "12" }, { id: "99" }])).toEqual([{ head: `${tt("wf.card", { name: "auth" })} · ${g.PiaynLib.wfHead(wf.getState().runs[0])}`, ids: ["12", "13"] }]);
+    expect(P.wfListGroups!([{ id: "13" }, { id: "12" }, { id: "99" }])).toEqual([{ head: `${tt("wf.card", { name: "auth" })} · ${W.lib.wfHead(wf.getState().runs[0])}`, ids: ["12", "13"] }]);
     expect(P.wfListGroups!([{ id: "99" }])).toEqual([]);
     act(() => { page.fns.get("sessionClose")!("5"); });
     expect(P.wfListGroups!([{ id: "12" }])).toEqual([]);

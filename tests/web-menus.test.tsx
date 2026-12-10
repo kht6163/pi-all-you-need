@@ -54,7 +54,7 @@ const page = {
   occasions: [] as string[],
   overlays: new Map<string, [() => void, Record<string, number>]>(),
 };
-const App = g.PiaynLib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm", "sessionOpen"]);
+const App = W.lib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm", "sessionOpen"]);
 setPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
@@ -412,7 +412,7 @@ describe("the actions (web/features/menus/actions.ts)", () => {
     try {
       g.fetch = async (u: string, o: RequestInit) => { made.push(`${u} ${o.credentials}`); return new Response("# t", { status: 200 }); };
       await A.exportSession({ id: "5", title: "My chat" });
-      expect([made, clicked]).toEqual([["/api/sessions/5/export same-origin"], `${g.PiaynLib.exportFileName("My chat", "5")} blob:x`]);
+      expect([made, clicked]).toEqual([["/api/sessions/5/export same-origin"], `${W.lib.exportFileName("My chat", "5")} blob:x`]);
       g.fetch = async () => new Response(JSON.stringify({ error: "gone" }), { status: 404 });
       await A.exportSession({ id: "5", title: "My chat" });
       expect(page.notices.at(-1)![0]).toBe(tt("export.failed", { error: "gone" }));
@@ -437,7 +437,7 @@ describe("deleteConfirm (Stage 3.4b, D104; moved from tests/ui-hook-seams.test.t
     const fire = () => { for (const [, f] of timers.splice(0)) f(); };
     return { asked, timers, fire, tr, restore, removeSession: (x: any) => A.removeSession(x) };
   }
-  const hubOf = () => g.PiaynLib.hookRegistry(["deleteConfirm"]);
+  const hubOf = () => W.lib.hookRegistry(["deleteConfirm"]);
   const s = { id: "9", title: "Old work" };
   const turn = () => new Promise<void>((r) => setImmediate(r)); // (a macrotask: all pending promise jobs run first, as before a fetch's answer)
 
@@ -536,7 +536,7 @@ describe("the project chooser (web/features/menus/ProjectMenu.tsx, Stage 8.5i)",
     const rows = [...chooser().querySelectorAll<HTMLElement>(".proj-opt")];
     expect(rows.map((b) => [b.dataset.project, b.querySelector(".proj-opt-name")!.textContent, b.getAttribute("aria-disabled"), b.getAttribute("aria-busy"), !!b.querySelector(".proj-opt-check"), !!b.querySelector(".proj-warn")])).toEqual([
       ["p1", "app", null, null, false, false], ["p2", "web", null, null, true, false], ["p3", "api", null, "true", false, false], ["p4", "gone", "true", null, false, true]]);
-    expect([rows[0]!.querySelector(".proj-opt-path bdi")!.textContent, rows[0]!.querySelector(".proj-opt-path")!.className, rows[0]!.querySelector(".proj-sq")!.getAttribute("data-color"), rows[1]!.title, rows[3]!.title.length > 0]).toEqual(["~/app", "proj-opt-path path-tail", g.PiaynLib.projectColor(P[0]), tt("project.newSession", { name: "web" }), true]);
+    expect([rows[0]!.querySelector(".proj-opt-path bdi")!.textContent, rows[0]!.querySelector(".proj-opt-path")!.className, rows[0]!.querySelector(".proj-sq")!.getAttribute("data-color"), rows[1]!.title, rows[3]!.title.length > 0]).toEqual(["~/app", "proj-opt-path path-tail", W.lib.projectColor(P[0]), tt("project.newSession", { name: "web" }), true]);
     expect([document.activeElement === rows[1], [...chooser().children].slice(-3).map((n) => n.className || (n as HTMLElement).dataset.act), chooser().querySelector('[data-act="worktree"], [role="menuitemcheckbox"]')]).toEqual([true, ["menu-sep", "worktree-new", "add"], null]);
     // the chevron again: closed, the focus on it
     await openIt();

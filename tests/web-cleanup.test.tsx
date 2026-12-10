@@ -9,13 +9,12 @@ import { standInPage } from "./helpers/imports.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssFile, cssSource, loadLib, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { cssFile, cssSource, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
 const { act, waitFor, render } = W;
 const g = globalThis as any;
-g.PiaynLib ??= loadLib();
 
 /** The fake vanilla page: what the feature registered and was asked. */
 const page = {
@@ -344,7 +343,7 @@ describe("the archived sessions' cleanup sheet (React)", () => {
     W.fakeApi({ "/api/cleanup?days=30": Object.assign(new Error("boom"), { code: "project_unavailable" }) });
     await act(async () => openCleanup());
     await waitFor(() => expect(document.querySelector("#cu-body .cu-error")).not.toBeNull());
-    expect(document.querySelector("#cu-body .cu-error")!.textContent).toBe(tt("cleanup.loadFailed", { error: g.PiaynLib.requestErrorText("project_unavailable", "boom") }));
+    expect(document.querySelector("#cu-body .cu-error")!.textContent).toBe(tt("cleanup.loadFailed", { error: W.lib.requestErrorText("project_unavailable", "boom") }));
     close();
     W.fakeApi({ "/api/cleanup?days=30": new Error("unauthorized") });
     await act(async () => openCleanup());

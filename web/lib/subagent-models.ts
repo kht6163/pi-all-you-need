@@ -58,17 +58,11 @@ export function subagentModelChips(models: any, allowed: any, max: any) {
 export const subagentChipFocus = (index: any, count: any) => (count <= 1 ? -1 : Math.min(index, count - 2));
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerErrors({ bad_subagent_models: "sml.err.bad" });
   registerSettingsTab("agent-models", "models");
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  register();
-  Object.assign(api, { subagentModelRows, subagentModelChips, subagentChipFocus });
 }

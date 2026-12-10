@@ -80,8 +80,3 @@ export function bgQuietChoices(saved: any) {
   const n = Number(saved);
   return Number.isSafeInteger(n) && n >= 0 && n <= 10080 && !BG_QUIET_CHOICES.includes(n) ? [...BG_QUIET_CHOICES, n].sort((a, b) => a - b) : BG_QUIET_CHOICES.slice();
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { BG_QUIET_CHOICES, bgQuietChoices, BG_VIEW_MAX, bgBadge, bgGroupHead, bgDuration, bgRan, bgBound, bgMerge, bgCountsApply, bgCountsOf });
-}

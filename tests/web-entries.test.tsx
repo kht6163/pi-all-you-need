@@ -18,7 +18,7 @@ const g = globalThis as any;
 const HOOKS = ["sessionMenu", "headMenu", "launcher", "sessionRow"];
 /** A fresh vanilla hub (lib hookRegistry, as app.js's App) lent through a stand-in page (setPage); returns it. */
 function hub(extra: Record<string, unknown> = {}) {
-  const App = g.PiaynLib.hookRegistry(HOOKS);
+  const App = W.lib.hookRegistry(HOOKS);
   setPage({ on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n), ...extra });
   return App;
 }

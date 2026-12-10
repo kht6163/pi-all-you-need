@@ -1,6 +1,5 @@
 // (Stage 8.9a, D437) web/lib/core.ts's attachments (uploads) and the request / upload error texts (REQUEST_ERRORS,
-// registerErrors). core.ts holds the lib's window, the export object and the i18n lookup (t); each core-*.ts's install
-// puts its names on PiaynLib (web/lib/index.ts, tests only).
+// registerErrors). core.ts holds the i18n lookup (t).
 import { t, I18N } from "./core";
 import { icon } from "./core-markdown";
 // ---- attachments (uploads) ----------------------------------------------------------------------------------------
@@ -108,7 +107,7 @@ export function toolImages(doc: any, sessionId: any, item: any) {
   return row;
 }
 // Upload/attachment error codes with a text of their own ("upload.err.<code>" in the dictionaries). (Exported for the
-// tests' registry checks, tests/lib-exports.test.ts; not on PiaynLib.)
+// tests' registry checks, tests/lib-exports.test.ts.)
 export const UPLOAD_ERRORS = new Set(["too_large", "secret", "unscannable", "too_many", "too_many_attachments", "busy", "not_found", "not_plain", "bad_data", "bad_attachment", "exists", "network", "fs"]);
 /** Localized text for an upload/attachment error code from the server (or "network"); otherwise the server's message. */
 export function uploadErrorText(code: any, fallback?: any) {
@@ -163,9 +162,3 @@ export function pasteName(name: any, mime: any, date: any) {
 }
 // GET /api/sessions/:id/search (params.max)
 registerErrors({ bad_find_query: "find.badQuery" });
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { formatBytes, uploadUrl, attachmentList, entryImageUrl, toolImages, uploadErrorText,
-    requestErrorText, RETRYABLE, pasteName, registerErrors });
-}

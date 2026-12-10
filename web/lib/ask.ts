@@ -131,9 +131,3 @@ export function askKept(card: any, saved: any) {
   }
   return { picked: picked.map((p) => p.slice()), other: other.slice() };
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { ASK_OTHER_MAX, askDraft, askPick, askOther, askReady, askAnswers, askSummary });
-  Object.assign(api, { ASK_KEEP_CARDS, ASK_KEEP_MS, askStoreKey, askStoreRead, askStoreWrite, askStoreDrop, askStorePrune, askKept });
-}

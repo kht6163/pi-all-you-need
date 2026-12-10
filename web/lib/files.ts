@@ -82,8 +82,3 @@ export function treeWanted(folders: any, open: any) {
   for (const r of treeRows(folders, open)) if (r.kind === "entry" && r.open) shown.push(r.path);
   return shown.filter((p) => { const f = folders.get(p); return !f || (f.stale && !f.loading); });
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { FILES_OPEN_MAX, treeUrl, treeStatusUrl, readTreeMarks, treeMarksNotes, treeRunEnded, treeJoin, treeParents, readOpenFolders, writeOpenFolders, treeRows, treeWanted, filesShortcut });
-}

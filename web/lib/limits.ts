@@ -1,11 +1,8 @@
 // Waiting out provider limits (Stage 3.9u, D179; pi-pocket 0.21.0 / 0.24.0): what a session's waiting line says, from
 // its state's `limit` (src/features/limits.ts: numbers and fixed words only), the setting's choices
 // (the error codes of Retry now and the setting read their err.<code> texts, Stage 5.8l), and the lines of "Limits seen lately" (Stage 3.9u2). public/app.d/limits.js draws them.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { fmtElapsed } from "./core-tools";
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 
 /**
  * The waiting line's words by the wait's `what` (src/limit-gate.ts LimitWhat; Stage 6.0b, D329: a restart, server
@@ -66,10 +63,4 @@ export function limitSeenLine(o: any, now: any, off: any) {
   const parts = [limitTime(o.at + shift, now), who, status, decision];
   if (typeof o.simulated === "string") parts.push(t("limits.seenSim"));
   return parts.join(" · ");
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { LIMIT_CHOICES, LIMIT_WAIT_KEYS, limitChoices, limitTime, limitLine, limitNotice, limitSeenLine });
 }

@@ -24,17 +24,11 @@ export function sendKey(e: any, env: any = {}) {
 }
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerShortcut("keys.composer", "Mod Shift Enter", "keys.sendOther");
   registerShortcut("keys.composer", "Alt Enter", "keys.sendOther");
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  register();
-  Object.assign(api, { otherMode, sendKey });
 }

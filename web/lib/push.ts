@@ -3,13 +3,10 @@
 // the compare page's address only on github.com; "/push"'s argument; a refusal's params made flat for its text (paths,
 // places, kinds; the request error codes push_*, bad_push and PR watch's gh_* read their err.<code> texts, Stage 5.8l).
 // The dialog: public/app.d/push.js.
-import type { LibRoot } from "./core";
+import { t } from "./core";
 import { requestErrorText } from "./core-errors";
 import { pushArg } from "./push-first";
 export { pushArg };
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-const t = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const REPO = /^[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}\/[A-Za-z0-9_.][A-Za-z0-9_.-]{0,99}$/;
 const BRANCH = /^[A-Za-z0-9._/-]{1,100}$/;
 const HEX40 = /^[0-9a-f]{40}$/;
@@ -96,10 +93,4 @@ export function pushErrorText(code: any, message?: any, params?: any) {
   if (code === "push_lfs" && flat.places) return t("err.push_lfsAt", flat); // (where the LFS pointer is; GitHub's own refusal names none)
   if (code === "push_ci_files" && p.stale === 1) return t("err.push_ci_stale", flat); // (Stage 3.7x: the branch predates the default branch's workflows, the commits do not change them)
   return requestErrorText(code, message, flat);
-}
-
-export function install(r: any): void {
-  root = r;
-  const api = root.PiaynLib;
-  Object.assign(api, { pushPreview, pushResult, pushWarningGroups, pushRetypeOk, pushArg, pushErrorText, pushCompareUrl });
 }

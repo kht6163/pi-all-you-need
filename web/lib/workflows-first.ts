@@ -1,11 +1,9 @@
 // (Stage 8.8w2, D432) What the first screen takes of workflows.ts (the names the page's eager modules read), apart, so the
 // bundle's main chunk does not hold the rest of workflows.ts (a chunk takes a module whole); workflows.ts imports these back and
 // exports them as before.
-import type { LibRoot } from "./core";
+import { t as tr } from "./core";
+export { tr };
 
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-const I18N = () => root.PiaynI18n;
-export const tr = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const RUN_STATUSES = ["running", "paused", "completed", "failed", "cancelled"];
 const NODE_STATES = ["pending", "queued", "running", "held", "completed", "failed", "stopped", "cancelled", "skipped"];
 const WAITS = ["scope", "plan", "model"]; // (Stage 11.0b: an old document's "slot" reads as no reason)
@@ -74,9 +72,4 @@ export function runningWorkflows(list: any) {
 /** (Stage 5.2l) A board subagent's workflow node ({run, node, attempt}), or null. */
 export function boardWorkflow(w: any) {
   return w && typeof w.run === "string" && /^wf\d{1,9}$/.test(w.run) && typeof w.node === "string" && ID.test(w.node) ? { run: w.run, node: w.node, attempt: Number.isSafeInteger(w.attempt) && w.attempt > 0 ? w.attempt : 1 } : null;
-}
-
-/** (Stage 8.8w2) index.ts's install (workflows.ts's install puts the names on the object). */
-export function install(r: any): void {
-  root = r;
 }

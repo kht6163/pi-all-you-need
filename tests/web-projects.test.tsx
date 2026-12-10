@@ -127,8 +127,8 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     expect([pageStores().list.getState().projects.map((p) => p.id), page.log.filter((x) => x[0] !== "notice").map((x) => x[0])]).toEqual([["p1", "p2"], ["renderSessions", "syncReady"]]);
     expect(qa("#sp-list .sp-row").map((r) => [r.className, r.querySelector(".sp-name")!.textContent, r.querySelector(".sp-path")!.textContent, r.querySelector(".sp-meta")!.textContent, r.querySelector(".sp-model")!.textContent]))
       .toEqual([
-        ["sp-row", "alpha", "/w/alpha", `${tt("settings.projects.sessions", { active: 2, archived: 1 })}·${tt("settings.projects.available")}`, tt("project.model.current", { model: g.PiaynLib.projectModelText(proj(), MODELS) })],
-        ["sp-row unavailable", "Beta", "/w/beta", `${g.PiaynLib.projectReasonText({ available: false, reason: "project_missing" })}`, tt("project.model.current", { model: g.PiaynLib.projectModelText(proj(), MODELS) })],
+        ["sp-row", "alpha", "/w/alpha", `${tt("settings.projects.sessions", { active: 2, archived: 1 })}·${tt("settings.projects.available")}`, tt("project.model.current", { model: W.lib.projectModelText(proj(), MODELS) })],
+        ["sp-row unavailable", "Beta", "/w/beta", `${W.lib.projectReasonText({ available: false, reason: "project_missing" })}`, tt("project.model.current", { model: W.lib.projectModelText(proj(), MODELS) })],
       ]);
     const kids = [...q("#st-projects .pv-col")!.children].map((n) => n.id || n.className);
     expect(kids).toEqual(["pv-lede", "sp-tools", "sp-msg", "t-before", "sp-list", "t-after"]);
@@ -138,7 +138,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     // a load failure says so; projects.json unreadable warns
     answers["/api/projects?counts=1"] = coded("io_failed");
     await act(() => S.loadSettingsProjects());
-    expect([q("#sp-msg")!.className, q("#sp-msg")!.textContent]).toEqual(["pv-meta error", tt("project.loadFailed", { error: g.PiaynLib.requestErrorText("io_failed", "io_failed") })]);
+    expect([q("#sp-msg")!.className, q("#sp-msg")!.textContent]).toEqual(["pv-meta error", tt("project.loadFailed", { error: W.lib.requestErrorText("io_failed", "io_failed") })]);
     act(() => { S.setSpMsg(null); pageStores().list.setState({ projectsUnreadable: true }); });
     expect([q("#sp-msg")!.className, q("#sp-msg")!.textContent]).toEqual(["pv-meta warn", tt("err.projects_unreadable")]);
     act(() => { pageStores().list.setState({ projectsUnreadable: false }); });
@@ -174,7 +174,7 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     const sw = () => [...row().querySelectorAll<HTMLElement>(".sp-swatch")];
     expect([row().querySelector('[data-act="color"]')!.getAttribute("aria-expanded"), (document.activeElement as HTMLElement).dataset.colorOpt, sw().map((b) => b.tabIndex)[0]]).toEqual(["true", "", 0]);
     fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
-    expect([(document.activeElement as HTMLElement).dataset.colorOpt, calls.length]).toEqual([g.PiaynLib.PROJECT_COLORS[0], 1]);
+    expect([(document.activeElement as HTMLElement).dataset.colorOpt, calls.length]).toEqual([W.lib.PROJECT_COLORS[0], 1]);
     answers["/api/projects/p1/recolor"] = proj({ colorAuto: false, color: "green" });
     await act(async () => { fireEvent.click(sw().find((b) => b.dataset.colorOpt === "green")!); });
     await flush();

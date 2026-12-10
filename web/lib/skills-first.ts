@@ -3,14 +3,9 @@
 import { registerSettingsTab } from "./core-models";
 
 let registered = false;
-/** What this module registers in core's registries (once per module copy): install calls it, and the page (web/core/lib-setup.ts). */
+/** What this module registers in core's registries (once per module copy): the page calls it (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerSettingsTab("skills", "mcp");
-}
-
-/** web/lib/index.ts's install: the registrations. */
-export function install(_root: any): void {
-  register();
 }

@@ -169,7 +169,7 @@ describe("Stage 10.3d: a project's worktree settings", () => {
 
   test("a project that cannot have a worktree: every control off, and why; no branch list asked", async () => {
     await openGroup({ settings: SETTINGS, support: { ok: false, reason: "not_git" }, remotes: [], include: false, copyPreview: null });
-    expect(row().querySelector(".wts-why")!.textContent).toBe(g.PiaynLib.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }));
+    expect(row().querySelector(".wts-why")!.textContent).toBe(W.lib.requestErrorText("worktree_unavailable", "x", { reason: "not_git" }));
     for (const k of ["env", "base", "fetch", "carry", "copy", "setup", "prefix"]) expect([k, field(k).disabled]).toEqual([k, true]);
     expect(calls.some((c) => c.path.endsWith("/branches"))).toBe(false);
   });

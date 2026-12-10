@@ -300,8 +300,3 @@ export function runningIn(ms: any) {
   const h = Math.round(m / 60);
   return h < 48 ? [h, "hour"] : [Math.round(h / 24), "day"];
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { RUNNING_SPAN_MS, RUNNING_TIMES, RUNNING_TICK_MS, runningNext, runningRepeat, runningView, runningRows, runningCounts, runningTimes, runningTimeline, runningSnippet, runningFolder, runningZoneName, runningClock, runningIn, runningTake });
-}

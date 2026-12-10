@@ -101,8 +101,3 @@ export function asciiKeysOn(el: HTMLInputElement): () => void {
     el.removeEventListener("blur", onBlur);
   };
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { hangulKeys, asciiKeysOn });
-}

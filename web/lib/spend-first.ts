@@ -1,12 +1,11 @@
 // (Stage 8.8w2, D432) What the first screen takes of spend.ts (its registrations and the names the page's eager modules
 // read), apart, so the bundle's main chunk does not hold the rest of spend.ts (a chunk takes a module whole); spend.ts
 // imports these back and exports them as before.
-import type { LibRoot } from "./core";
+import { I18N } from "./core";
+export { I18N };
 import { registerCommand } from "./core-composer";
 import { registerSettingsTab } from "./core-models";
 
-let root = (typeof window !== "undefined" ? window : globalThis) as unknown as LibRoot;
-export const I18N = () => root.PiaynI18n;
 
 /** The ranges (days: 1 today, 7, 30, 0 everything kept) and groupings GET /api/spend takes, in the tab's order. */
 export const SPEND_RANGES = [1, 7, 30, 0];
@@ -60,17 +59,11 @@ export function spendLimitView(sp: any) {
 }
 
 let registered = false;
-/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): install calls it, and the page
- * (web/core/lib-setup.ts) without the export object. */
+/** (Stage 8.8v, D433) What this module registers in core's registries (once per module copy): the page calls it
+ * (web/core/lib-setup.ts). */
 export function register(): void {
   if (registered) return;
   registered = true;
   registerSettingsTab("spend");
   registerCommand({ name: "spend", args: true, session: true }); // its runner: command("spend", …) in web/features/spend/index.ts (the Usage dialog; "<tokens>" / "off": the session's limit, Stage 3.4i)
-}
-
-/** (Stage 8.8w2) index.ts's install: the registrations (spend.ts's install puts the names on the object). */
-export function install(r: any): void {
-  root = r;
-  register();
 }

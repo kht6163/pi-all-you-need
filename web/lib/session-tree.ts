@@ -78,8 +78,3 @@ export function writeTreeCollapsed(store: any, set: any) {
     if (ids.length) store.setItem(KEY, JSON.stringify(ids)); else store.removeItem(KEY);
   } catch {}
 }
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { sessionTreeRows, sessionTreeLines, readTreeCollapsed, writeTreeCollapsed });
-}

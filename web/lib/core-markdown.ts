@@ -1,6 +1,4 @@
-// (Stage 8.9a, D437) web/lib/core.ts's Markdown renderer: inline marks, links, images, GFM tables, code blocks. core.ts
-// holds the lib's window, the export object and the i18n lookup (t); each core-*.ts's install puts its names on
-// PiaynLib (web/lib/index.ts, tests only).
+// (Stage 8.9a, D437) web/lib/core.ts's Markdown renderer: inline marks, links, images, GFM tables, code blocks. core.ts holds the i18n lookup (t).
 import { api, t } from "./core";
 import { hlLang, diffDom, highlight, appendSegs, hlPending, hlWait } from "./core-highlight";
 import { looksLikePath, markPath } from "./core-paths";
@@ -510,11 +508,4 @@ export function renderMarkdown(doc: any, text: any, prev: any, opts: any) {
   mdImageUrl = typeof opts?.image === "function" ? opts.image : undefined;
   try { return blocks(doc, String(text ?? "").replace(/\r\n?/g, "\n").split("\n"), 0, Array.isArray(prev) ? prev : undefined); }
   finally { mdImageUrl = was; }
-}
-
-export function install(root: any): void {
-  const api = root.PiaynLib;
-  Object.assign(api, { icon, safeHref });
-  Object.assign(api, { localImagePath });
-  Object.assign(api, { setFold, carryFold, carryImages, codeBlock, renderMarkdown });
 }
