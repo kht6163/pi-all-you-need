@@ -544,7 +544,7 @@ export async function openAgent(opts: AgentOptions) {
   // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
   // model to read when a task matches; cached on mtime like project_context. Stage 11.1b (D558): the server account's
-  // ~/.pi/agent/skills and ~/.agents/skills too (an SSH session: its host's ~/.agents/skills; this server's are
+  // ~/.agents/skills too (not ~/.pi/agent/skills since Stage 11.1k; an SSH session: its host's ~/.agents/skills; this server's are
   // /skill:name only there); the ones whose mode is auto (prompts.ts modeFor: the owner's overrides of the session's
   // project, then the global ones, then the front matter; a change reaches the next turn).
   prompt.register("skills", {

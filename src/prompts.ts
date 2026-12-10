@@ -4,8 +4,8 @@
 //   /<name> [args]        a prompt template: <folder>/.pi/prompts/<name>.md (or $PIAYN_HOME/prompts/<name>.md), its
 //                         body with the arguments filled in ($1, $@, $ARGUMENTS, ${1:-default}, ${@:2}) is the message
 //   /skill:<name> [text]  a skill: <folder>/.pi/skills/…/SKILL.md, <folder>/.agents/skills/…/SKILL.md (or
-//                         $PIAYN_HOME/skills/…, the server account's ~/.pi/agent/skills/… and ~/.agents/skills/…
-//                         (Stage 11.1b, D558), or a built-in one: Archify, src/archify.ts): its instructions in pi's
+//                         $PIAYN_HOME/skills/…, the server account's ~/.agents/skills/… (Stage 11.1b, D558; not
+//                         ~/.pi/agent/skills: not piayn's, Stage 11.1k), or a built-in one: Archify, src/archify.ts): its instructions in pi's
 //                         <skill> block, then the text, is the message
 //
 // <folder>: the session's folder and each folder above it up to the project root, nearest first; never above the root
@@ -13,7 +13,8 @@
 // branch, and <root>/.piayn is piayn's), the root's folder of a kind (.pi/prompts, .pi/skills, .agents/skills) standing in
 // when the worktree has none of that kind (an untracked one stays usable), as context-files.ts does for AGENTS.md. The first of a name wins: templates global first, then the
 // project's (pi's order); skills the project's first, then the built-in ones, then the global ones ($PIAYN_HOME/skills),
-// then the account's ~/.pi/agent/skills and ~/.agents/skills (pi's order; Stage 11.1b, D558). Files are read on the host:
+// then the account's ~/.agents/skills (pi's order; Stage 11.1b, D558; ~/.pi/agent/skills is pi's folder, not read since
+// Stage 11.1k, the user's decision "only our home's"). Files are read on the host:
 // regular files (links followed only when their real path stays inside the project / the skills folder), each at most
 // COMMAND_FILE_MAX bytes (bigger ones are left out), secrets masked (readCapped: maskAll). A parsed file is cached on its
 // real path, mtime and size, so the skills section of the system prompt is the same text between turns. No trust gate:
@@ -55,7 +56,7 @@ export class SkillOff extends Refusal {
 
 /**
  * builtin: a skill piayn ships (src/archify.ts), read from the host and named by its mount (the file tools' path);
- * global: $PIAYN_HOME/skills; pi-agent, agents: the server account's ~/.pi/agent/skills, ~/.agents/skills;
+ * global: $PIAYN_HOME/skills; agents: the server account's ~/.agents/skills;
  * remote-agents: an SSH host's ~/.agents/skills (src/shared/skills.ts SkillSource). Templates are project or global.
  */
 export type Source = SkillSource;
@@ -205,11 +206,11 @@ export function expandCommand(text: string, set: CommandSet): Expanded | undefin
 
 const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 /** This server account's skill folders (not a project's, not built in): an SSH session's tools cannot read them. */
-const ACCOUNT_SOURCES: ReadonlySet<Source> = new Set(["global", "pi-agent", "agents"]);
+const ACCOUNT_SOURCES: ReadonlySet<Source> = new Set(["global", "agents"]);
 /**
  * A skill's mode without overrides (Stage 11.1b, D559): its front matter (`disable-model-invocation: true`: manual,
  * else auto), then its source — in an SSH session (`remote`) this server's account folders ($PIAYN_HOME/skills,
- * ~/.pi/agent/skills, ~/.agents/skills) are manual at most (the host's tools cannot read them).
+ * ~/.agents/skills) are manual at most (the host's tools cannot read them).
  */
 export function defaultMode(s: Pick<Skill, "hidden" | "source">, remote = false): { mode: SkillMode; modeFrom: SkillModeFrom } {
   if (s.hidden) return { mode: "manual", modeFrom: "frontmatter" };
@@ -318,15 +319,12 @@ function folders(cwd: string, root: string, top?: string): string[] {
  * are cached (a bounded map) on real path, mtime, size and the known-secret count (a newly known secret masks the
  * same file differently). `builtins`: the built-in skill folders offered now (asked on every find: a switch can
  * turn one off), after the project's skills and before the global ones. `account` (Stage 11.1b, D558): the server
- * account's skill folders read after the global one, in this order — ~/.pi/agent/skills (PI_CODING_AGENT_DIR's) and
- * ~/.agents/skills (the server passes them; absent: none, so a unit test never opens the real ones).
+ * account's skill folder read after the global one — ~/.agents/skills (the server passes it; absent: none, so a unit
+ * test never opens the real one). Not ~/.pi/agent/skills (Stage 11.1k, D558 revised: pi's folder, not piayn's).
  */
-export function createCommandSources(home?: string, builtins: () => readonly BuiltinSkill[] = () => [], o: { account?: { piAgent?: string; agents?: string }; modes?: (project?: string) => SkillOverrides } = {}) {
+export function createCommandSources(home?: string, builtins: () => readonly BuiltinSkill[] = () => [], o: { account?: { agents?: string }; modes?: (project?: string) => SkillOverrides } = {}) {
   const overrides = (project?: string) => o.modes?.(project);
-  const account: [string, Source][] = [
-    ...(o.account?.piAgent ? [[o.account.piAgent, "pi-agent"] as [string, Source]] : []),
-    ...(o.account?.agents ? [[o.account.agents, "agents"] as [string, Source]] : []),
-  ];
+  const account: [string, Source][] = o.account?.agents ? [[o.account.agents, "agents"]] : [];
   const cache = new Map<string, { sig: string; parsed: Parsed }>();
   /** The file at `path`, parsed, when it is a regular file inside `rootReal` of at most COMMAND_FILE_MAX bytes. */
   const read = (path: string, rootReal: string): Parsed => {

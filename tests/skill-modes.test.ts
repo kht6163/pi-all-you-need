@@ -5,7 +5,7 @@
 // change keeps its bytes). Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port), a temp PIAYN_HOME and HOME. Run:
 //   bun run t tests/skill-modes.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { commandRows, createCommandSources, expandCommand, formatSkills, modeFor, SkillOff, type Skill } from "../src/prompts.ts";
 import { createSkillModes, SkillModeError } from "../src/skills/modes.ts";
@@ -66,7 +66,7 @@ describe("the order that decides a mode", () => {
     expect(modeFor(sk("e", "global", true), false, ov)).toEqual({ mode: "manual", modeFrom: "frontmatter" });
     expect(modeFor(sk("e", "agents"), false)).toEqual({ mode: "auto", modeFrom: "frontmatter" });
     // an SSH session: this server's account folders cannot be auto (not even by an override); off stays off
-    for (const src of ["global", "pi-agent", "agents"] as const) {
+    for (const src of ["global", "agents"] as const) {
       expect([src, modeFor(sk("c", src), true, ov)]).toEqual([src, { mode: "manual", modeFrom: "source" }]);
       expect([src, modeFor(sk("x", src), true)]).toEqual([src, { mode: "manual", modeFrom: "source" }]);
       expect([src, modeFor(sk("d", src), true, ov)]).toEqual([src, { mode: "off", modeFrom: "project" }]);
@@ -185,4 +185,20 @@ describe("over HTTP", () => {
     }
     expect((await c.get("/api/skills/mode")).status).toBe(405);
   }, 40000);
+
+  test("(Stage 11.1k, D558 revised) the server account's ~/.pi/agent/skills is not read (not piayn's); ~/.agents/skills still is", async () => {
+    const hostHome = join(home, "test-host-home");
+    const pi = join(hostHome, ".pi", "agent", "skills", "piag", "SKILL.md"), ag = join(hostHome, ".agents", "skills", "agsk", "SKILL.md");
+    put(pi, "---\ndescription: From pi's folder\n---\nPIAG");
+    put(ag, "---\ndescription: From .agents\n---\nAGSK");
+    try {
+      const rows = (await c.get(`/api/skills?project=${pa}`)).j.skills.map((x: any) => `${x.name}:${x.source}`);
+      expect([rows.includes("agsk:agents"), rows.some((r: string) => r.startsWith("piag:"))]).toEqual([true, false]);
+      expect((await c.get("/api/skills")).j.skills.some((x: any) => x.name === "piag")).toBe(false);
+      const cmds = (await c.get(`/api/sessions/${sa}/commands`)).j.commands.map((x: any) => x.name);
+      expect([cmds.includes("skill:agsk"), cmds.includes("skill:piag")]).toEqual([true, false]);
+      const section = await say(sa, "STUB_SKILLS");
+      expect([section.includes("<name>agsk</name>"), section.includes("piag")]).toEqual([true, false]);
+    } finally { for (const f of [pi, ag]) rmSync(dirname(f), { recursive: true, force: true }); }
+  }, 30000);
 });

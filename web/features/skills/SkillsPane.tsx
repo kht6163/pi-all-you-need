@@ -26,7 +26,7 @@ import {
 } from "./store.ts";
 
 /** This server's folders: an SSH project's sessions cannot auto-load them (src/prompts.ts withModes). */
-const SERVER_ONLY: SkillSource[] = ["global", "pi-agent", "agents"];
+const SERVER_ONLY: SkillSource[] = ["global", "agents"];
 const MODES: SkillMode[] = ["auto", "manual", "off"];
 
 /** The version cell's text ("": none shown): an installed one's ref and short commit, else "local" for $PIAYN_HOME/skills. */

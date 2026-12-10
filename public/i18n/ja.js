@@ -3692,7 +3692,6 @@
     "skills.source.project": "プロジェクト",
     "skills.source.builtin": "内蔵",
     "skills.source.global": "piayn",
-    "skills.source.pi-agent": "~/.pi/agent",
     "skills.source.agents": "~/.agents",
     "skills.source.remote-agents": "リモートのホーム",
     "skills.version.local": "ローカル",

@@ -399,11 +399,11 @@ export async function serve(opts: ServeOptions) {
   const ready = new Promise<void>((r) => { migrated = r; });
   // Prompt templates and skills (src/prompts.ts, Stage 2.5e): the session folder's and $PIAYN_HOME's prompts/ and skills/
   // (+ the built-in Archify skill while its switch is on, src/archify.ts, and /skill:design while design's is, Stage 4.0e;
-  // `extensions` is set below, before any find; Stage 11.1b, D558: then the account's ~/.pi/agent/skills and ~/.agents/skills)
+  // `extensions` is set below, before any find; Stage 11.1b, D558: then the account's ~/.agents/skills — not
+  // ~/.pi/agent/skills since Stage 11.1k: pi's folder, not piayn's)
   // (Stage 11.1b, D559) each skill's mode: the owner's overrides in data/skill-modes.json (src/skills/modes.ts)
   const skillModes = createSkillModes(paths.data, (l) => log(l));
-  const piDirNow = piAgentDir(process.env);
-  const commands = createCommandSources(paths.root, () => [...archifySkills((id) => extensions.isEnabled(id)), ...designSkills((id) => extensions.isEnabled(id))], { account: { ...(piDirNow ? { piAgent: join(piDirNow, "skills") } : {}), agents: join(homedir(), ".agents", "skills") }, modes: (pid) => skillModes.overrides(pid) });
+  const commands = createCommandSources(paths.root, () => [...archifySkills((id) => extensions.isEnabled(id)), ...designSkills((id) => extensions.isEnabled(id))], { account: { agents: join(homedir(), ".agents", "skills") }, modes: (pid) => skillModes.overrides(pid) });
   /**
    * A session's goal check (Stage 2.5j, goals.ts): `bash -c` in its project's folder (its worktree if any),
    * the project's network as the agent's own bash has it (a check that passes there must not fail here for want of it),

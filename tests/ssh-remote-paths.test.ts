@@ -329,7 +329,7 @@ describe("the remote prompt files (§7.5)", () => {
 
   test("(Stage 11.1b, D558) the host account's ~/.agents/skills: auto, after this server's; this server's account skills manual only and self-contained", async () => {
     const mk = (name: string, source: any, dir: string) => ({ name, description: `${name} (${source})`, path: `${dir}/${name}/SKILL.md`, baseDir: `${dir}/${name}`, body: name.toUpperCase(), source });
-    const g: CommandSet = { templates: [], skills: [mk("archify", "builtin", "/builtin"), mk("gs", "global", "/piayn-home/skills"), mk("pa", "pi-agent", "/me/.pi/agent/skills"), mk("ag", "agents", "/me/.agents/skills"), mk("both", "agents", "/me/.agents/skills")] };
+    const g: CommandSet = { templates: [], skills: [mk("archify", "builtin", "/builtin"), mk("gs", "global", "/piayn-home/skills"), mk("ag", "agents", "/me/.agents/skills"), mk("both", "agents", "/me/.agents/skills")] };
     const h = fakeHost(g);
     h.files.set("/r/.pi/skills/s1/SKILL.md", { text: "---\nname: s1\ndescription: the project's\n---\nS1\n", mtimeMs: 1 });
     h.files.set("/home/u/.agents/skills/hs/SKILL.md", { text: "---\ndescription: the host home's\n---\nHS\n", mtimeMs: 1 });
@@ -337,7 +337,7 @@ describe("the remote prompt files (§7.5)", () => {
     h.files.set("/home/u/.agents/skills/hq/SKILL.md", { text: "---\ndescription: by command\ndisable-model-invocation: true\n---\nHQ\n", mtimeMs: 1 });
     const set = await h.rf.commands("/r", "/r");
     expect(set.skills.map((s) => `${s.name}:${s.source}:${s.mode}:${s.modeFrom}`)).toEqual([
-      "s1:project:auto:frontmatter", "archify:builtin:auto:frontmatter", "gs:global:manual:source", "pa:pi-agent:manual:source", "ag:agents:manual:source", "both:agents:manual:source",
+      "s1:project:auto:frontmatter", "archify:builtin:auto:frontmatter", "gs:global:manual:source", "ag:agents:manual:source", "both:agents:manual:source",
       "hs:remote-agents:auto:frontmatter", "hq:remote-agents:manual:frontmatter",
     ]);
     const sk = (await h.rf.skillsSection("/r", "/r"))!;

@@ -4,10 +4,10 @@
 /**
  * Where a skill was found, in the search order (src/prompts.ts createCommandSources): the project's (.pi/skills and
  * .agents/skills from the session folder up to the root; an SSH project's on its host), piayn's built-in ones,
- * $PIAYN_HOME/skills ("global"), the server account's ~/.pi/agent/skills (PI_CODING_AGENT_DIR's when set) and
- * ~/.agents/skills, and an SSH host's ~/.agents/skills ("remote-agents", read by its helper).
+ * $PIAYN_HOME/skills ("global"), the server account's ~/.agents/skills, and an SSH host's ~/.agents/skills
+ * ("remote-agents", read by its helper). Not ~/.pi/agent/skills (Stage 11.1k, D558 revised: pi's, not piayn's).
  */
-export const SKILL_SOURCES = ["project", "builtin", "global", "pi-agent", "agents", "remote-agents"] as const;
+export const SKILL_SOURCES = ["project", "builtin", "global", "agents", "remote-agents"] as const;
 export type SkillSource = (typeof SKILL_SOURCES)[number];
 /**
  * How a skill loads: auto — in the system prompt's list (the model reads it when a task matches); manual — only by
@@ -18,7 +18,7 @@ export type SkillMode = (typeof SKILL_MODES)[number];
 /**
  * What decided a skill's mode, first that applies: the project's override, the global override, its front matter
  * (`disable-model-invocation: true`: manual, else auto), or its source (an SSH session cannot auto-load this server's
- * $PIAYN_HOME/skills, ~/.pi/agent/skills or ~/.agents/skills: its tools cannot read them; manual at most).
+ * $PIAYN_HOME/skills or ~/.agents/skills: its tools cannot read them; manual at most).
  */
 export type SkillModeFrom = "project" | "global" | "frontmatter" | "source";
 

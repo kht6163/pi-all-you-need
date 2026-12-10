@@ -3718,7 +3718,6 @@
     "skills.source.project": "프로젝트",
     "skills.source.builtin": "내장",
     "skills.source.global": "piayn",
-    "skills.source.pi-agent": "~/.pi/agent",
     "skills.source.agents": "~/.agents",
     "skills.source.remote-agents": "원격 홈",
     "skills.version.local": "로컬",

@@ -131,7 +131,7 @@ describe("discovery", () => {
     expect(src.skillsSection(wt, root, wt)).not.toContain("<name>fix</name>");
   });
 
-  test("the account's folders (Stage 11.1b, D558): after the global one, ~/.pi/agent/skills then ~/.agents/skills; first name wins; links out left out; an SSH session's: manual, self-contained; not given: not read", () => {
+  test("the account's folder (Stage 11.1b, D558; ~/.pi/agent/skills not since 11.1k): after the global one, ~/.agents/skills; first name wins; links out left out; an SSH session's: manual, self-contained; not given: not read", () => {
     const home = fresh(), acct = fresh(), outside = fresh(), root = join(fresh(), "proj");
     const piAgent = join(acct, ".pi", "agent", "skills"), agents = join(acct, ".agents", "skills");
     put(join(root, ".pi", "skills", "dup", "SKILL.md"), "---\ndescription: the project's dup\n---\nP");
@@ -141,28 +141,30 @@ describe("discovery", () => {
     put(join(piAgent, "both", "SKILL.md"), "---\ndescription: shadowed by the global one\n---\nno");
     put(join(piAgent, "shared", "SKILL.md"), "---\ndescription: pi's shared\n---\nPS");
     put(join(agents, "ag", "SKILL.md"), "---\ndescription: from .agents\n---\nAG");
-    put(join(agents, "shared", "SKILL.md"), "---\ndescription: shadowed by pi's\n---\nno");
+    put(join(agents, "shared", "SKILL.md"), "---\ndescription: the .agents one (pi's is not read)\n---\nAS");
     put(join(agents, "dup", "SKILL.md"), "---\ndescription: shadowed by the project's\n---\nno");
     put(join(agents, "quiet", "SKILL.md"), "---\ndescription: by command\ndisable-model-invocation: true\n---\nQ");
     put(join(outside, "sk", "SKILL.md"), "---\ndescription: outside\n---\nno");
     symlinkSync(join(outside, "sk"), join(agents, "out"));
-    const src = createCommandSources(home, () => [], { account: { piAgent, agents } });
+    // (Stage 11.1k) piayn does not take ~/.pi/agent/skills at all (no option for it): `piAgent` above is never read
+    const src = createCommandSources(home, () => [], { account: { agents } });
     const rows = (skills: any[]) => skills.map((s) => `${s.name}:${s.source}:${s.mode}:${s.modeFrom}`);
-    expect(rows(src.find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:auto:frontmatter", "glob:global:auto:frontmatter", "pa:pi-agent:auto:frontmatter", "shared:pi-agent:auto:frontmatter", "ag:agents:auto:frontmatter", "quiet:agents:manual:frontmatter"]);
+    expect(rows(src.find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:auto:frontmatter", "glob:global:auto:frontmatter", "ag:agents:auto:frontmatter", "quiet:agents:manual:frontmatter", "shared:agents:auto:frontmatter"]);
     // the section: the account's auto ones by their path (the tools read them on this computer)
     const section = src.skillsSection(root, root)!;
-    expect([...section.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1])).toEqual(["dup", "both", "glob", "pa", "shared", "ag"]);
+    expect([...section.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1])).toEqual(["dup", "both", "glob", "ag", "shared"]);
+    expect(section).not.toContain(piAgent);
     expect(section).toContain(`<location>${join(agents, "ag", "SKILL.md")}</location>`);
     // the /skill: message of an account skill names its folder (the tools read it here)
     expect(expandCommand("/skill:ag go", src.find(root, root))!.text).toContain(`References are relative to ${join(agents, "ag")}.`);
     // an SSH session (findGlobal): this server's account skills are manual (source) and self-contained
     const g = src.findGlobal().skills;
-    expect(rows(g)).toEqual(["both:global:manual:source", "glob:global:manual:source", "pa:pi-agent:manual:source", "shared:pi-agent:manual:source", "ag:agents:manual:source", "dup:agents:manual:source", "quiet:agents:manual:frontmatter"]);
+    expect(rows(g)).toEqual(["both:global:manual:source", "glob:global:manual:source", "ag:agents:manual:source", "dup:agents:manual:source", "quiet:agents:manual:frontmatter", "shared:agents:manual:source"]);
     expect(formatSkills(g)).toBeUndefined();
     expect(expandCommand("/skill:ag go", { templates: [], skills: g })!.text).toBe(`<skill name="ag" location="${join(agents, "ag", "SKILL.md")}">\nAG\n</skill>\n\ngo`);
     // not given (a unit test, a server without them): nothing of the account is read; no folder: the same section bytes
     expect(rows(createCommandSources(home).find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:auto:frontmatter", "glob:global:auto:frontmatter"]);
-    const none = createCommandSources(home, () => [], { account: { piAgent: join(fresh(), "no", "skills"), agents: join(fresh(), "no", "skills") } });
+    const none = createCommandSources(home, () => [], { account: { agents: join(fresh(), "no", "skills") } });
     expect(none.skillsSection(root, root)).toBe(createCommandSources(home).skillsSection(root, root));
     const pl = (name: string, description: string, path: string) => ({ name, description, path, baseDir: "", body: "", source: "project" as const });
     expect(none.skillsSection(root, root)).toBe(formatSkills([pl("dup", "the project's dup", join(root, ".pi", "skills", "dup", "SKILL.md")), pl("both", "global both", join(home, "skills", "both", "SKILL.md")), pl("glob", "Global", join(home, "skills", "glob", "SKILL.md"))]));

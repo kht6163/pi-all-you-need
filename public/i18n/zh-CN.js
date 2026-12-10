@@ -3693,7 +3693,6 @@
     "skills.source.project": "项目",
     "skills.source.builtin": "内置",
     "skills.source.global": "piayn",
-    "skills.source.pi-agent": "~/.pi/agent",
     "skills.source.agents": "~/.agents",
     "skills.source.remote-agents": "远程主目录",
     "skills.version.local": "本地",

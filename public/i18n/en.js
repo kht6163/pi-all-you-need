@@ -3696,7 +3696,6 @@
     "skills.source.project": "Project",
     "skills.source.builtin": "Built-in",
     "skills.source.global": "piayn",
-    "skills.source.pi-agent": "~/.pi/agent",
     "skills.source.agents": "~/.agents",
     "skills.source.remote-agents": "Remote home",
     "skills.version.local": "Local",
