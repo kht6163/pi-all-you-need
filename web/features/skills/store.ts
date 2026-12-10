@@ -38,10 +38,16 @@ export type SkillsTab = {
   failed: Record<string, string>;
   /** the open ⋯'s roll back choices (null: not asked) */
   history: { id: string; list: { commit: string; at: number }[] } | null;
+  /** (Stage 11.1h c2) the npx skills CLI (GET /api/skills `cli`; null: not said) */
+  cli: Cli | null;
 };
+/** The npx skills CLI's state (src/features/skills-npx.ts): off (the switch), ready {version}, missing, changed, no_git. */
+export type Cli = { state: "off" | "ready" | "missing" | "changed" | "no_git"; version?: string };
+const CLI_STATES = new Set(["off", "ready", "missing", "changed", "no_git"]);
+const cliOf = (c: any): Cli | null => (c && typeof c === "object" && CLI_STATES.has(c.state) ? { state: c.state, ...(typeof c.version === "string" ? { version: c.version.slice(0, 40) } : {}) } : null);
 const KEY = "piayn.skills.scope";
 const stored = (): string => { try { return globalThis.localStorage?.getItem(KEY) ?? ""; } catch { return ""; } };
-export const initial = (): SkillsTab => ({ scope: stored(), rows: null, rowsFor: "", loadFailed: false, busy: "", menu: "", msg: null, install: null, autoCheck: false, failed: {}, history: null });
+export const initial = (): SkillsTab => ({ scope: stored(), rows: null, rowsFor: "", loadFailed: false, busy: "", menu: "", msg: null, install: null, autoCheck: false, failed: {}, history: null, cli: null });
 export const skillsTab = createStore<SkillsTab>(() => initial());
 const get = () => skillsTab.getState();
 const set = (p: Partial<SkillsTab>) => skillsTab.setState(p);
@@ -57,9 +63,10 @@ function managedOf(m: any): Managed | undefined {
   if (!m || typeof m !== "object" || typeof m.id !== "string" || !m.id) return undefined;
   const kind = typeof m.kind === "string" && KIND.test(m.kind) ? m.kind : m.id.split(":")[0]!;
   const u = m.update && typeof m.update === "object" ? { ...(str(m.update.commit, 64) ? { commit: str(m.update.commit, 64) } : {}), ...(str(m.update.newerTag, 100) ? { newerTag: str(m.update.newerTag, 100) } : {}) } : undefined;
+  // (an npx skill's update is {at} only: the CLI names no commit — there is one all the same)
   return {
     kind, id: str(m.id, 100), ...(str(m.ref, 200) ? { ref: str(m.ref, 200) } : {}), ...(str(m.short, 40) ? { short: str(m.short, 40) } : {}),
-    modified: m.modified === true, ...(u && (u.commit || u.newerTag) ? { update: u } : {}), rollback: typeof m.rollback === "boolean" ? m.rollback : kind === "git",
+    modified: m.modified === true, ...(u ? { update: u } : {}), rollback: typeof m.rollback === "boolean" ? m.rollback : kind === "git",
   };
 }
 /** A row of the answer as the pane draws it (a malformed one: null). */
@@ -73,16 +80,20 @@ function rowOf(x: any): Row | null {
 }
 
 /** 400 skill_source_refused's reasons (src/skills/source.ts) and 409 skill_update_refused's (src/skills/install.ts skillIn) said in their own words. */
-const SOURCE_REASONS = new Set(["url", "scheme", "credentials", "ref", "path", "address", "dns"]);
+const SOURCE_REASONS = new Set(["url", "scheme", "credentials", "ref", "path", "address", "dns", "host", "local", "shape"]);
+/** (c2) the npx source parser's reasons (src/skills/npx-source.ts) said as the git ones where they mean the same */
+const SAME_REASON: Record<string, string> = { http: "scheme", ssh: "scheme", file: "scheme", ext: "scheme", userinfo: "credentials" };
 const UPDATE_REASONS = new Set(["gone", "renamed"]);
 /** A failed skill request's words: a reason the skill codes carry in their own keys, else the page's request errors. */
 export function skillErrorText(e: ApiError | undefined, fallback = "skills.saveFailed"): string {
   if (!e?.code) return t(fallback);
   const p = (e.params ?? {}) as Record<string, unknown>;
-  const reason = typeof p.reason === "string" && /^[a-z_]{1,40}$/.test(p.reason) ? p.reason : "";
+  const r0 = typeof p.reason === "string" && /^[a-z_]{1,40}$/.test(p.reason) ? p.reason : "";
+  const reason = SAME_REASON[r0] ?? r0;
   if (e.code === "skill_source_refused") return t(SOURCE_REASONS.has(reason) ? `skills.refused.${reason}` : "err.skill_source_refused");
   if (e.code === "skill_update_refused") return t(UPDATE_REASONS.has(reason) ? `skills.updateRefused.${reason}` : "err.skill_update_refused");
   if (e.code === "skill_exists") return t("err.skill_exists", { name: String(p.name ?? ""), by: byText(p.by) });
+  if (e.code === "skill_cli_failed") return t(p.timeout === true ? "skills.cliTimeout" : "err.skill_cli_failed");
   if (e.code === "skill_busy" || e.code === "skill_git_failed" || e.code === "skill_too_large") return t(`err.${e.code}`);
   return requestErrorText(e.code, e.message, e.params);
 }
@@ -116,7 +127,7 @@ export async function load(): Promise<void> {
     const r: any = await api(`/api/skills${scope ? `?project=${encodeURIComponent(scope)}` : ""}`);
     if (my !== seq) return;
     const rows = (Array.isArray(r?.skills) ? r.skills : []).map(rowOf).filter((x: Row | null): x is Row => !!x);
-    set({ rows, rowsFor: scope, loadFailed: false, install: typeof r?.install?.on === "boolean" ? r.install.on : get().install, autoCheck: r?.check?.auto === true });
+    set({ rows, rowsFor: scope, loadFailed: false, install: typeof r?.install?.on === "boolean" ? r.install.on : get().install, autoCheck: r?.check?.auto === true, cli: cliOf(r?.cli) });
   } catch (err) {
     if (loggedOut(err) || my !== seq) return;
     set({ loadFailed: true, rows: null, rowsFor: scope });
@@ -264,8 +275,8 @@ export function setAutoCheck(on: boolean): Promise<void> {
   });
 }
 
-/** After an install (./add.ts): the list again with what it says. */
-export function installed(names: string[]): void {
-  set({ msg: { fn: () => t("skills.installed", { names: names.join(", ") }), kind: "ok" } });
+/** After an install (./add.ts): the list again with what it says (`failed`: an npx install's names it could not). */
+export function installed(names: string[], failed: string[] = []): void {
+  set({ msg: { fn: () => t("skills.installed", { names: names.join(", ") }) + (failed.length ? ` ${t("skills.add.someFailed", { names: failed.join(", ") })}` : ""), kind: failed.length ? "error" : "ok" } });
   void load();
 }

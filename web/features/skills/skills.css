@@ -42,7 +42,7 @@
 .ssk-add-body{ display:flex; flex-direction:column; gap:var(--s-3); min-width:0; }
 .ssk-add-head{ display:flex; align-items:center; gap:var(--s-2); }
 .ssk-add-head .cf-title{ flex:1; min-width:0; }
-.ssk-add-lede{ margin:0; overflow-wrap:anywhere; }
+.ssk-add-lede, .ssk-add-cli{ margin:0; overflow-wrap:anywhere; }
 .ssk-add-field{ min-width:0; }
 .ssk-add-field .input{ width:100%; font-family:var(--font-mono); font-size:13px; }
 .ssk-add-two{ display:flex; flex-wrap:wrap; gap:var(--s-3); min-width:0; }

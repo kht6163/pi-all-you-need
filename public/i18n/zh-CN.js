@@ -3819,6 +3819,32 @@
     "err.bad_skill_pick": "所选技能无法安装。",
     "err.bad_skill_request": "请求无效。",
     "err.skill_check_failed": "无法检查更新。",
+    // (Stage 11.1h c2) the add sheet's npx skills tab, the CLI's state, the npx routes' refusals (src/features/skills-npx.ts)
+    "skills.add.tabs": "安装方式",
+    "skills.add.tab.git": "git 仓库", // SHORT
+    "skills.add.tab.npx": "npx skills", // SHORT
+    "skills.add.npxLede": "npx skills CLI 获取仓库并安装到 piayn 的技能文件夹。安装后可在列表中看到文件。",
+    "skills.add.npxSource": "来源",
+    "skills.add.raw": "无法读取 CLI 给出的技能列表。请在下方输出中找到名称并填写。",
+    "skills.add.names": "要安装的技能名称（用逗号分隔）",
+    "skills.add.noneInstalled": "无法安装：{names}",
+    "skills.add.someFailed": "无法安装 {names}。",
+    "skills.cli.ready": "skills CLI {version}",
+    "skills.cli.off": "技能安装已关闭，因此不运行 CLI。",
+    "skills.cli.missing": "找不到 npx skills CLI。piayn 的依赖可能尚未安装完成；重启服务器会安装。",
+    "skills.cli.changed": "npx skills CLI 的文件与 piayn 固定的不同，因此不运行。请重新安装依赖。",
+    "skills.cli.no_git": "此服务器上找不到 git，无法运行 npx skills CLI。",
+    "skills.cliTimeout": "npx skills CLI 未能在时限内完成。",
+    "skills.refused.host": "只接受 github.com 或 gitlab.com 上的公开仓库。",
+    "skills.refused.local": "不接受本地路径。请填写 owner/repo 或仓库 URL。",
+    "skills.refused.shape": "来源格式无效。请填写 owner/repo 或 owner/repo@skill。",
+    "err.skill_cli_failed": "npx skills CLI 运行失败。",
+    "err.skills_cli_missing": "找不到 npx skills CLI。",
+    "err.skills_cli_changed": "npx skills CLI 的文件与 piayn 固定的不同。",
+    "err.skills_npx_home_refused": "npx skills CLI 的工作文件夹不符合 piayn 的设置，因此未运行。",
+    "err.skills_npx_lock": "无法读取 npx skills CLI 的锁文件。",
+    "err.skill_name_refused": "技能名称无效。",
+    "err.skill_not_npx": "这不是用 npx 安装的技能。",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.

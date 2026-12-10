@@ -3818,6 +3818,32 @@
     "err.bad_skill_pick": "選んだスキルはインストールできません。",
     "err.bad_skill_request": "リクエストが正しくありません。",
     "err.skill_check_failed": "更新を確認できませんでした。",
+    // (Stage 11.1h c2) the add sheet's npx skills tab, the CLI's state, the npx routes' refusals (src/features/skills-npx.ts)
+    "skills.add.tabs": "インストール方法",
+    "skills.add.tab.git": "git リポジトリ", // SHORT
+    "skills.add.tab.npx": "npx skills", // SHORT
+    "skills.add.npxLede": "npx skills CLI がリポジトリを取得して piayn のスキルフォルダにインストールします。ファイルはインストール後に一覧で見られます。",
+    "skills.add.npxSource": "ソース",
+    "skills.add.raw": "CLI のスキル一覧を読み取れませんでした。下の出力から名前を探して入力してください。",
+    "skills.add.names": "インストールするスキル名（カンマ区切り）",
+    "skills.add.noneInstalled": "インストールできませんでした: {names}",
+    "skills.add.someFailed": "{names} はインストールできませんでした。",
+    "skills.cli.ready": "skills CLI {version}",
+    "skills.cli.off": "スキルのインストールがオフなので CLI は実行しません。",
+    "skills.cli.missing": "npx skills CLI が見つかりませんでした。piayn の依存関係のインストールが終わっていない可能性があります。サーバーを再起動するとインストールされます。",
+    "skills.cli.changed": "npx skills CLI のファイルが piayn の固定したものと違うため実行しません。依存関係をもう一度インストールしてください。",
+    "skills.cli.no_git": "このサーバーで git が見つからないため npx skills CLI を実行できません。",
+    "skills.cliTimeout": "npx skills CLI が時間内に終わりませんでした。",
+    "skills.refused.host": "github.com か gitlab.com の公開リポジトリだけを受け付けます。",
+    "skills.refused.local": "ローカルパスは受け付けません。owner/repo かリポジトリ URL を入力してください。",
+    "skills.refused.shape": "ソースの形が正しくありません。owner/repo か owner/repo@skill で入力してください。",
+    "err.skill_cli_failed": "npx skills CLI が失敗しました。",
+    "err.skills_cli_missing": "npx skills CLI が見つかりませんでした。",
+    "err.skills_cli_changed": "npx skills CLI のファイルが piayn の固定したものと違います。",
+    "err.skills_npx_home_refused": "npx skills CLI の作業フォルダの形が正しくないため実行しませんでした。",
+    "err.skills_npx_lock": "npx skills CLI のロックファイルを読み取れませんでした。",
+    "err.skill_name_refused": "スキル名が正しくありません。",
+    "err.skill_not_npx": "npx でインストールしたスキルではありません。",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.

@@ -373,3 +373,96 @@ describe("Stage 11.1h: installs — the add sheet, the switch, ⋯'s items, upda
     await waitFor(() => expect(A.addSheet.getState().open).toBe(false));
   });
 });
+
+describe("Stage 11.1h c2: the add sheet's npx skills tab (React)", () => {
+  const tt = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
+  const posts = (path: string) => calls.filter((c) => c.method === "POST" && c.path === path).map((c) => c.body);
+  let cli: any = { state: "ready", version: "1.10.1" };
+  beforeEach(() => {
+    cli = { state: "ready", version: "1.10.1" };
+    routes["GET /api/skills"] = () => ({ skills: answers[""], install: { on: installOn }, check: { auto: autoOn }, cli });
+  });
+  async function npxTab() {
+    await pane();
+    fireEvent.click(q('[data-ui-key="add"]')!);
+    await waitFor(() => expect(!!q("#ssk-add-url") && !q<HTMLElement>("#ssk-add")!.hidden).toBe(true));
+    fireEvent.click(q('[data-ui-key="ssk-add-tab:npx"]')!);
+    await waitFor(() => expect(!!q("#ssk-add-npx")).toBe(true));
+  }
+
+  test("two tabs; npx: one source line, Preview posts it, the CLI's names ticked (owner/repo@skill: that one), Install posts the pick; 409 skill_exists asked the same way; git's fields kept", async () => {
+    routes["POST /api/skills/npx/preview"] = (c: any) => ({ previewId: "n".repeat(32), source: "https://github.com/o/r", ...(c.body.source.includes("@") ? { skill: "beta" } : {}), skills: [{ name: "alpha", description: "the alpha" }, { name: "beta", description: "" }] });
+    let tries = 0;
+    routes["POST /api/skills/npx/install"] = (c: any) => (c.body.replace ? { ok: true, installed: [{ id: "npx:beta", name: "beta", path: "/h/skills/beta" }] } : (tries++, coded("skill_exists", { name: "beta", by: "git" })));
+    await pane();
+    fireEvent.click(q('[data-ui-key="add"]')!);
+    await waitFor(() => expect(!!q("#ssk-add-url")).toBe(true));
+    expect([q('[data-ui-key="ssk-add-tab:git"]')!.getAttribute("aria-checked"), q('[data-ui-key="ssk-add-tab:npx"]')!.textContent]).toEqual(["true", tt("skills.add.tab.npx")]);
+    fireEvent.change(q("#ssk-add-url")!, { target: { value: "https://example.com/o/r" } });
+    fireEvent.click(q('[data-ui-key="ssk-add-tab:npx"]')!);
+    await waitFor(() => expect(!!q("#ssk-add-npx")).toBe(true));
+    expect([!!q("#ssk-add-url"), q<HTMLInputElement>("#ssk-add-npx")!.placeholder, q(".ssk-add-cli")!.textContent, !!q("#ssk-add-cli")]).toEqual([false, "owner/repo · owner/repo@skill", tt("skills.cli.ready", { version: "1.10.1" }), false]);
+    fireEvent.change(q("#ssk-add-npx")!, { target: { value: "o/r" } });
+    fireEvent.keyDown(q("#ssk-add-npx")!, { key: "Enter" });
+    await waitFor(() => expect(document.querySelectorAll("#ssk-add-list .ssk-pv").length).toBe(2));
+    expect([posts("/api/skills/npx/preview"), posts("/api/skills/preview"), q("#ssk-add-go")!.textContent]).toEqual([[{ source: "o/r" }], [], tt("skills.add.installN", { count: 2 })]);
+    // owner/repo@skill: only that one ticked
+    fireEvent.change(q("#ssk-add-npx")!, { target: { value: "o/r@beta" } });
+    expect(q("#ssk-add-list")).toBe(null); // (a changed source: its preview gone)
+    fireEvent.click(q("#ssk-add-preview")!);
+    await waitFor(() => expect(!!q("#ssk-add-list")).toBe(true));
+    expect([...document.querySelectorAll<HTMLInputElement>("#ssk-add-list input")].map((i) => i.checked)).toEqual([false, true]);
+    fireEvent.click(q("#ssk-add-go")!);
+    await waitFor(() => expect(!!q("#ssk-add-exists")).toBe(true));
+    expect(q("#ssk-add-exists p")!.textContent).toBe(tt("skills.add.exists", { name: "beta", by: tt("skills.by.git") }));
+    fireEvent.click(q("#ssk-add-replace")!);
+    await waitFor(() => expect(A.addSheet.getState().open).toBe(false));
+    expect([posts("/api/skills/npx/install"), tries]).toEqual([[{ previewId: "n".repeat(32), pick: ["beta"] }, { previewId: "n".repeat(32), pick: ["beta"], replace: true }], 1]);
+    await waitFor(() => expect(q("#ssk-msg")!.textContent).toBe(tt("skills.installed", { names: "beta" })));
+    // (the git tab's URL was kept while the npx tab showed: back to git in the same opening)
+    expect(A.addSheet.getState().url).toBe("https://example.com/o/r");
+  });
+
+  test("the CLI cannot run (missing / changed / no git): said in the tab, the source and Preview off; a raw preview: its output and the names typed; a CLI failure, a refused source in words", async () => {
+    cli = { state: "missing" };
+    await npxTab();
+    expect([q("#ssk-add-cli")!.textContent, q<HTMLInputElement>("#ssk-add-npx")!.disabled, q<HTMLButtonElement>("#ssk-add-preview")!.disabled]).toEqual([tt("skills.cli.missing"), true, true]);
+    act(() => A.closeAdd(false));
+    cli = { state: "ready", version: "stub" };
+    routes["POST /api/skills/npx/preview"] = { previewId: "r".repeat(32), source: "o/r", skills: [], raw: "something the CLI said" };
+    routes["POST /api/skills/npx/install"] = { ok: true, installed: [{ id: "npx:one", name: "one", path: "/h/skills/one" }], failed: ["two"] };
+    await npxTab();
+    fireEvent.change(q("#ssk-add-npx")!, { target: { value: "o/r" } });
+    fireEvent.click(q("#ssk-add-preview")!);
+    await waitFor(() => expect(!!q("#ssk-add-raw")).toBe(true));
+    expect([q("#ssk-add-raw")!.textContent, q<HTMLButtonElement>("#ssk-add-go")!.disabled, !!q("#ssk-add-list")]).toEqual(["something the CLI said", true, false]);
+    fireEvent.change(q("#ssk-add-names")!, { target: { value: "one, two one" } });
+    expect(q<HTMLButtonElement>("#ssk-add-go")!.disabled).toBe(false);
+    fireEvent.click(q("#ssk-add-go")!);
+    await waitFor(() => expect(A.addSheet.getState().open).toBe(false));
+    expect(posts("/api/skills/npx/install")).toEqual([{ previewId: "r".repeat(32), pick: ["one", "two"] }]);
+    await waitFor(() => expect(q("#ssk-msg")!.textContent).toBe(`${tt("skills.installed", { names: "one" })} ${tt("skills.add.someFailed", { names: "two" })}`));
+    // failures in words
+    await npxTab();
+    fireEvent.change(q("#ssk-add-npx")!, { target: { value: "o/r" } });
+    routes["POST /api/skills/npx/preview"] = coded("skill_cli_failed", { timeout: true, tail: "…" });
+    fireEvent.click(q("#ssk-add-preview")!);
+    await waitFor(() => expect(q("#ssk-add-err")!.textContent).toBe(tt("skills.cliTimeout")));
+    routes["POST /api/skills/npx/preview"] = coded("skill_source_refused", { reason: "ssh" });
+    fireEvent.click(q("#ssk-add-preview")!);
+    await waitFor(() => expect(q("#ssk-add-err")!.textContent).toBe(tt("skills.refused.scheme")));
+    routes["POST /api/skills/npx/preview"] = coded("skill_source_refused", { reason: "host" });
+    fireEvent.click(q("#ssk-add-preview")!);
+    await waitFor(() => expect(q("#ssk-add-err")!.textContent).toBe(tt("skills.refused.host")));
+    act(() => A.closeAdd(false));
+  });
+
+  test("an npx row: its update ({at} only) said; ⋯ without Previous version (managed.rollback false)", async () => {
+    answers[""] = [row("npxed", "global", "auto", "frontmatter", { managed: { kind: "npx", id: "npx:npxed", modified: false, update: { at: 5 }, rollback: false } })];
+    await pane();
+    expect([...sk("npxed")!.querySelectorAll(".ssk-state")].map((x) => x.textContent)).toEqual([tt("skills.state.update")]);
+    fireEvent.click(q('[data-ui-key="more:npxed"]')!);
+    await waitFor(() => expect(!!q('[data-ui-key="update:npxed"]')).toBe(true));
+    expect([!!q('[data-ui-key="rollback:npxed"]'), !!q('[data-ui-key="remove:npxed"]'), !!q('[data-ui-key="copy:npxed"]')]).toEqual([false, true, true]);
+  });
+});

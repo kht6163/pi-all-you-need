@@ -6,9 +6,14 @@
 // (tests/helpers/git-remote.ts, anonymous; the test servers take loopback http: NO_SKILLS), shows the skill's executable,
 // installs it into the main server's $PIAYN_HOME/skills; its row says git and its commit. Removed through ⋯ > Remove
 // (asked first), the switch back to its default.
+// (Stage 11.1h c2) On the fragment server, whose npx skills CLI is the fake (tests/fixtures/fake-skills-cli.mjs, copied
+// with its fake-config.json beside it at the module's load; its repository o__r has e2e-npx): the sheet's npx tab previews
+// o/r, installs e2e-npx (its row: npx, no Previous version in ⋯), Remove takes it away again.
 import { expect } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { removedAtEnd } from "../helpers/env.ts";
 import { freshSession, headMenu, postFromPage, setValue, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 import { commitSkillRepo, gitHttpRemote, HTTP_BACKEND } from "../helpers/git-remote.ts";
 
@@ -19,6 +24,16 @@ const dir = (projDir: string) => join(projDir, ".pi", "skills", NAME);
 const listed = (sid: string) => `fetch("/api/sessions/${sid}/commands").then((r) => r.json()).then((j) => j.commands.some((c) => c.name === "skill:${NAME}"))`;
 
 let sid = "";
+// the fake npx skills CLI of the fragment server (made at load: its env names the copy)
+const NPX = removedAtEnd(mkdtempSync(join(tmpdir(), `piayn-e2e-skills-${process.pid}-`)));
+const CLI = join(NPX, "cli", "cli.mjs");
+mkdirSync(join(NPX, "cli"), { recursive: true });
+mkdirSync(join(NPX, "repos", "o__r", "skills", "e2e-npx"), { recursive: true });
+copyFileSync(join(import.meta.dir, "..", "fixtures", "fake-skills-cli.mjs"), CLI);
+writeFileSync(join(NPX, "cli", "fake-config.json"), JSON.stringify({ log: join(NPX, "log.jsonl"), repos: join(NPX, "repos") }));
+writeFileSync(join(NPX, "repos", "o__r", "skills", "e2e-npx", "SKILL.md"), "---\nname: e2e-npx\ndescription: A skill the fake npx skills CLI installs\n---\nSay E2E-NPX.\n");
+export const serverEnv = { PIAYN_SKILLS_CLI: CLI };
+
 export default [
   {
     name: "skills (Stage 11.1e): ⋯ > Skills opens the project's view after MCP; Off posts its override (not offered by /), Default takes it away",
@@ -111,6 +126,44 @@ export default [
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true"`, "the Recent view again");
+      expect(page.errors).toEqual([]);
+    },
+  },
+  {
+    name: "skills (Stage 11.1h c2): the sheet's npx tab previews o/r with the (fake) CLI and installs e2e-npx (its row: npx, ⋯ without Previous version); Remove",
+    timeout: 60000,
+    async run(ctx) {
+      const { page } = ctx;
+      await freshSession(ctx);
+      try {
+        expect(await postFromPage(page, "/api/extensions", { id: "skills-install", on: true })).toBe(200);
+        await page.eval(`localStorage.setItem("piayn.skills.scope", ""); location.hash = "#settings/skills"`);
+        await page.until(`!document.getElementById("settings").hidden && !!${key("add")}`, "Settings > Skills, [Add skill]");
+        await page.eval(`${key("add")}.click()`);
+        await page.until(`!document.getElementById("ssk-add")?.hidden && !!document.querySelector('[data-ui-key="ssk-add-tab:npx"]')`, "the add sheet");
+        await page.eval(`document.querySelector('[data-ui-key="ssk-add-tab:npx"]').click()`);
+        await page.until(`!!document.getElementById("ssk-add-npx") && !document.getElementById("ssk-add-cli")`, "the npx tab, its CLI ready");
+        await page.eval(setValue("#ssk-add-npx", "o/r"));
+        await page.eval(`document.getElementById("ssk-add-preview").click()`);
+        const pv = `document.querySelector('#ssk-add-list [data-skill="e2e-npx"]')`;
+        await page.until(`!!${pv} && ${pv}.querySelector("input").checked`, "the CLI's skill, ticked", 30000);
+        await page.eval(`document.getElementById("ssk-add-go").click()`);
+        const r = `document.querySelector('#ssk-list [data-skill="e2e-npx"]')`;
+        await page.until(`document.getElementById("ssk-add").hidden && !!${r}`, "installed: the sheet closed, its row", 30000);
+        expect(await page.eval(`[${r}.dataset.kind, ${r}.querySelector(".ssk-source").textContent]`)).toEqual(["npx", "npx"]);
+        await page.eval(`${key("more:e2e-npx")}.click()`);
+        await page.until(`!!${key("remove:e2e-npx")}`, "⋯ with Remove");
+        expect(await page.eval(`[!!${key("update:e2e-npx")}, !!${key("rollback:e2e-npx")}]`)).toEqual([true, false]);
+        await page.eval(`${key("remove:e2e-npx")}.click()`);
+        await page.until(`!document.getElementById("confirm").hidden`, "the question");
+        await page.eval(`document.getElementById("cf-ok").click()`);
+        await page.until(`!${r}`, "removed", 30000);
+      } finally {
+        await fetch(`${ctx.fragSrv.base}/api/skills/managed/npx%3Ae2e-npx`, { method: "DELETE", headers: { "content-type": "application/json" } }).catch(() => {});
+        await postFromPage(page, "/api/extensions", { id: "skills-install", on: null });
+      }
+      await page.eval(`location.hash = ""`);
+      await page.until(`document.getElementById("settings").hidden`, "settings closed");
       expect(page.errors).toEqual([]);
     },
   },

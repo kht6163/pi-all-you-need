@@ -3844,6 +3844,32 @@
     "err.bad_skill_pick": "고른 스킬을 설치할 수 없어요.",
     "err.bad_skill_request": "요청이 올바르지 않아요.",
     "err.skill_check_failed": "업데이트를 확인하지 못했어요.",
+    // (Stage 11.1h c2) the add sheet's npx skills tab, the CLI's state, the npx routes' refusals (src/features/skills-npx.ts)
+    "skills.add.tabs": "설치 방법",
+    "skills.add.tab.git": "git 저장소", // SHORT
+    "skills.add.tab.npx": "npx skills", // SHORT
+    "skills.add.npxLede": "npx skills CLI가 저장소를 받아 piayn 스킬 폴더에 깔아요. 파일은 설치한 뒤 목록에서 볼 수 있어요.",
+    "skills.add.npxSource": "소스",
+    "skills.add.raw": "CLI가 보여 준 스킬 목록을 읽지 못했어요. 아래 출력에서 이름을 찾아 적어 주세요.",
+    "skills.add.names": "설치할 스킬 이름 (쉼표로 나눠요)",
+    "skills.add.noneInstalled": "설치하지 못했어요: {names}",
+    "skills.add.someFailed": "{names}은(는) 설치하지 못했어요.",
+    "skills.cli.ready": "skills CLI {version}",
+    "skills.cli.off": "스킬 설치가 꺼져 있어서 CLI를 실행하지 않아요.",
+    "skills.cli.missing": "npx skills CLI를 찾지 못했어요. piayn의 의존성 설치가 끝나지 않았을 수 있어요. 서버를 다시 시작하면 설치돼요.",
+    "skills.cli.changed": "npx skills CLI 파일이 piayn이 고정한 것과 달라서 실행하지 않아요. 의존성을 다시 설치해 주세요.",
+    "skills.cli.no_git": "이 서버에서 git을 찾지 못해서 npx skills CLI를 실행할 수 없어요.",
+    "skills.cliTimeout": "npx skills CLI가 시간 안에 끝나지 않았어요.",
+    "skills.refused.host": "github.com이나 gitlab.com의 공개 저장소만 받아요.",
+    "skills.refused.local": "로컬 경로는 받지 않아요. owner/repo나 저장소 URL을 적어 주세요.",
+    "skills.refused.shape": "소스 모양이 올바르지 않아요. owner/repo 또는 owner/repo@skill로 적어 주세요.",
+    "err.skill_cli_failed": "npx skills CLI가 실패했어요.",
+    "err.skills_cli_missing": "npx skills CLI를 찾지 못했어요.",
+    "err.skills_cli_changed": "npx skills CLI 파일이 piayn이 고정한 것과 달라요.",
+    "err.skills_npx_home_refused": "npx skills CLI의 작업 폴더 모양이 올바르지 않아서 실행하지 않았어요.",
+    "err.skills_npx_lock": "npx skills CLI의 잠금 파일을 읽지 못했어요.",
+    "err.skill_name_refused": "스킬 이름이 올바르지 않아요.",
+    "err.skill_not_npx": "npx로 설치한 스킬이 아니에요.",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.

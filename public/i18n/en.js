@@ -3822,6 +3822,32 @@
     "err.bad_skill_pick": "The skills picked cannot be installed.",
     "err.bad_skill_request": "The request is not valid.",
     "err.skill_check_failed": "Updates could not be checked.",
+    // (Stage 11.1h c2) the add sheet's npx skills tab, the CLI's state, the npx routes' refusals (src/features/skills-npx.ts)
+    "skills.add.tabs": "How to install",
+    "skills.add.tab.git": "git repository", // SHORT
+    "skills.add.tab.npx": "npx skills", // SHORT
+    "skills.add.npxLede": "The npx skills CLI fetches the repository and installs into piayn's skills folder. Its files show in the list once installed.",
+    "skills.add.npxSource": "Source",
+    "skills.add.raw": "The CLI's list of skills could not be read. Find the names in its output below and type them.",
+    "skills.add.names": "Skills to install (comma-separated)",
+    "skills.add.noneInstalled": "Could not install: {names}",
+    "skills.add.someFailed": "Could not install {names}.",
+    "skills.cli.ready": "skills CLI {version}",
+    "skills.cli.off": "Skill installs are off, so the CLI does not run.",
+    "skills.cli.missing": "The npx skills CLI was not found. piayn's dependencies may not be installed yet; restarting the server installs them.",
+    "skills.cli.changed": "The npx skills CLI's files differ from the ones piayn pins, so it does not run. Install the dependencies again.",
+    "skills.cli.no_git": "git was not found on this server, so the npx skills CLI cannot run.",
+    "skills.cliTimeout": "The npx skills CLI did not finish in time.",
+    "skills.refused.host": "Only public repositories on github.com or gitlab.com.",
+    "skills.refused.local": "Local paths are not taken. Write owner/repo or a repository URL.",
+    "skills.refused.shape": "That source is not valid. Write owner/repo or owner/repo@skill.",
+    "err.skill_cli_failed": "The npx skills CLI failed.",
+    "err.skills_cli_missing": "The npx skills CLI was not found.",
+    "err.skills_cli_changed": "The npx skills CLI's files differ from the ones piayn pins.",
+    "err.skills_npx_home_refused": "The npx skills CLI's working folder is not as piayn made it, so it did not run.",
+    "err.skills_npx_lock": "The npx skills CLI's lock file could not be read.",
+    "err.skill_name_refused": "That skill name is not valid.",
+    "err.skill_not_npx": "That is not a skill installed with npx.",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.
