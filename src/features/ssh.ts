@@ -94,6 +94,8 @@ export type SshRouteDeps = {
   spillDir?: string;
   /** this server's own templates and skills (prompts.ts findGlobal): a remote project's slash commands add them */
   globalCommands?: () => import("../prompts.ts").CommandSet;
+  /** (Stage 11.1b, D559) the owner's skill mode overrides of a project (skills/modes.ts) */
+  skillModes?: (project?: string) => import("../skills/modes.ts").SkillOverrides;
   /** the server's auth mode (GET /api/ssh says it: the confirm dialog warns in auth off) */
   auth?: "off" | "token";
   /** Sends `data` as `event: <ev>` on every open SSE stream (src/server.ts streams). */
@@ -145,7 +147,7 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
 
   // (Stage 3.9e1) the remote projects: the transport's probe / reclaim / key installer, a backend per remote project, the
   // rows' checks; the store and the backends get them (without this a remote project is unavailable ssh_off)
-  const remote = createSshRemote({ transport, hosts, projects: d.projects, enabled, log: (l) => log(l), spillDir: d.spillDir ?? join(d.home, "data", "run", "spill"), env, ...(d.globalCommands ? { globalCommands: d.globalCommands } : {}) });
+  const remote = createSshRemote({ transport, hosts, projects: d.projects, enabled, log: (l) => log(l), spillDir: d.spillDir ?? join(d.home, "data", "run", "spill"), env, ...(d.globalCommands ? { globalCommands: d.globalCommands } : {}), ...(d.skillModes ? { skillModes: d.skillModes } : {}) });
   d.projects.setRemote?.({ check: (p) => remote.check(p), shown: (p) => remote.shown(p), retry: (p) => remote.retry(p), hostName: (id) => remote.hostName(id), display: (p) => remote.display(p), freshen: () => remote.freshen() });
   d.backends?.setRemote(remote);
 

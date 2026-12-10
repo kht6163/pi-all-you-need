@@ -10,7 +10,7 @@ import type { Backends, ProjectBackend } from "../backend.ts";
 import { maskAll, maskDeep } from "../mask.ts";
 import { personRequest } from "../mcp/tools.ts";
 import type { Project, ProjectStore } from "../projects.ts";
-import { ExpansionTooLarge, type Expanded } from "../prompts.ts";
+import { ExpansionTooLarge, SkillOff, type Expanded } from "../prompts.ts";
 import { badRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
 import { fullWorktreeSettings } from "../worktree-settings.ts";
@@ -222,6 +222,7 @@ export function registerForkRoutes({ sessionRoute, json, log, agent, codedError,
       if (e instanceof ForkRefused) return json(e.status, refusalBody(e, "none"));
       if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
       if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
+      if (e instanceof SkillOff) return json(e.status, refusalBody(e, "none")); // (Stage 11.1b) an edited /skill: of an off skill
       if (e instanceof InputRejected) return json(400, { error: e.message, code: e.code });
       if (e instanceof SessionGone) return gone();
       return codedError(e);

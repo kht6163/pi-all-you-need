@@ -22,6 +22,8 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { readCapped } from "./context-files.ts";
 import { knownSecretCount } from "./mask.ts";
+import { Refusal } from "./refusal.ts";
+import type { SkillOverrides } from "./skills/modes.ts";
 import type { SkillMode, SkillModeFrom, SkillSource } from "./shared/skills.ts";
 
 /** Bytes of one template or skill file; a bigger one is left out. */
@@ -45,6 +47,10 @@ export const EXPANDED_MAX = 200_000 + COMMAND_FILE_MAX;
 /** An expansion over EXPANDED_MAX (the server answers 413 message_too_large, as for a typed text too long). */
 export class ExpansionTooLarge extends Error {
   readonly code = "message_too_large";
+}
+/** (Stage 11.1b, D559) /skill:<name> of a skill whose mode is off: 409 skill_off {name}, nothing sent. */
+export class SkillOff extends Refusal {
+  constructor(name: string) { super("skill_off", 409, `the skill ${name} is turned off`, { name }); }
 }
 
 /**
@@ -187,6 +193,7 @@ export function expandCommand(text: string, set: CommandSet): Expanded | undefin
   if (sk) {
     const skill = set.skills.find((s) => s.name === sk[1]);
     if (!skill) return undefined;
+    if (modeOf(skill) === "off") throw new SkillOff(skill.name);
     const msg = skillMessage(skill, sk[2] ?? "");
     if (msg.length > EXPANDED_MAX) throw new ExpansionTooLarge(`the expanded skill is over ${EXPANDED_MAX} characters`);
     return { text: msg, typed, kind: "skill", name: skill.name };
@@ -201,18 +208,28 @@ const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").
 const ACCOUNT_SOURCES: ReadonlySet<Source> = new Set(["global", "pi-agent", "agents"]);
 /**
  * A skill's mode without overrides (Stage 11.1b, D559): its front matter (`disable-model-invocation: true`: manual,
- * else auto), then its source — in an SSH session (`remote`) this server's account folders are manual at most. The
- * global folder ($PIAYN_HOME/skills) stays manual as before 11.1b (its folder was outside the sandboxed tools until
- * Stage 6.4e).
+ * else auto), then its source — in an SSH session (`remote`) this server's account folders ($PIAYN_HOME/skills,
+ * ~/.pi/agent/skills, ~/.agents/skills) are manual at most (the host's tools cannot read them).
  */
 export function defaultMode(s: Pick<Skill, "hidden" | "source">, remote = false): { mode: SkillMode; modeFrom: SkillModeFrom } {
   if (s.hidden) return { mode: "manual", modeFrom: "frontmatter" };
-  if ((remote && ACCOUNT_SOURCES.has(s.source)) || s.source === "global") return { mode: "manual", modeFrom: "source" };
+  if (remote && ACCOUNT_SOURCES.has(s.source)) return { mode: "manual", modeFrom: "source" };
   return { mode: "auto", modeFrom: "frontmatter" };
 }
-/** Each skill with its mode (defaultMode); this server's account skills in an SSH session also self-contained. */
-export const withModes = (skills: readonly Skill[], remote: boolean): Skill[] =>
-  skills.map((s) => ({ ...s, ...defaultMode(s, remote), ...(remote && ACCOUNT_SOURCES.has(s.source) ? { selfContained: true as const } : {}) }));
+/**
+ * A skill's mode (Stage 11.1b, D559), first that applies: the project's override, the global one (skills/modes.ts), its
+ * front matter; then its source limits it (an SSH session: this server's account skills auto -> manual; off stays off).
+ */
+export function modeFor(s: Pick<Skill, "name" | "hidden" | "source">, remote = false, ov?: SkillOverrides): { mode: SkillMode; modeFrom: SkillModeFrom } {
+  const own = ov?.project?.[s.name], all = ov?.global?.[s.name];
+  if (own === undefined && all === undefined) return defaultMode(s, remote);
+  const mode = (own ?? all)!;
+  if (mode === "auto" && remote && ACCOUNT_SOURCES.has(s.source)) return { mode: "manual", modeFrom: "source" };
+  return { mode, modeFrom: own !== undefined ? "project" : "global" };
+}
+/** Each skill with its mode (modeFor); this server's account skills in an SSH session also self-contained. */
+export const withModes = (skills: readonly Skill[], remote: boolean, ov?: SkillOverrides): Skill[] =>
+  skills.map((s) => ({ ...s, ...modeFor(s, remote, ov), ...(remote && ACCOUNT_SOURCES.has(s.source) ? { selfContained: true as const } : {}) }));
 const modeOf = (s: Skill): SkillMode => s.mode ?? defaultMode(s).mode;
 /**
  * The system prompt's skills section (pi's formatSkillsForPrompt): the skills the model may load itself (mode auto),
@@ -304,7 +321,8 @@ function folders(cwd: string, root: string, top?: string): string[] {
  * account's skill folders read after the global one, in this order — ~/.pi/agent/skills (PI_CODING_AGENT_DIR's) and
  * ~/.agents/skills (the server passes them; absent: none, so a unit test never opens the real ones).
  */
-export function createCommandSources(home?: string, builtins: () => readonly BuiltinSkill[] = () => [], o: { account?: { piAgent?: string; agents?: string } } = {}) {
+export function createCommandSources(home?: string, builtins: () => readonly BuiltinSkill[] = () => [], o: { account?: { piAgent?: string; agents?: string }; modes?: (project?: string) => SkillOverrides } = {}) {
+  const overrides = (project?: string) => o.modes?.(project);
   const account: [string, Source][] = [
     ...(o.account?.piAgent ? [[o.account.piAgent, "pi-agent"] as [string, Source]] : []),
     ...(o.account?.agents ? [[o.account.agents, "agents"] as [string, Source]] : []),
@@ -383,9 +401,10 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
 
   /**
    * The templates and skills of a session working in `cwd` of the project at `root` (search order: file header);
-   * `top`: the session's worktree folder (the walk stops there; the root's folder of a kind fills in for a missing one).
+   * `top`: the session's worktree folder (the walk stops there; the root's folder of a kind fills in for a missing one);
+   * `project`: its id (its mode overrides, Stage 11.1b).
    */
-  const find = (cwd: string, root: string, top?: string): CommandSet => {
+  const find = (cwd: string, root: string, top?: string, project?: string): CommandSet => {
     const rootReal = realOf(root);
     const dirs = rootReal ? folders(cwd, root, top) : [];
     const walkedRoot = dirs.length > 0 && dirs[dirs.length - 1] === resolve(root);
@@ -406,7 +425,7 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
     for (const d of kind(".agents", "skills")) skillsIn(d, rootReal!, "project", skills);
     builtinSkills(skills);
     accountSkills(skills);
-    return { templates: firstOfName(templates), skills: withModes(firstOfName(skills), false) };
+    return { templates: firstOfName(templates), skills: withModes(firstOfName(skills), false, overrides(project)) };
   };
   /**
    * This server's templates and skills only (the built-in ones, then $PIAYN_HOME's): an SSH remote project's own come
@@ -415,27 +434,35 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
    * env reads its package from here, src/ssh/env.ts). The account's folders follow (Stage 11.1b): manual in an SSH
    * session (withModes remote: the host's tools cannot read them).
    */
-  const findGlobal = (): CommandSet => {
+  const findGlobal = (project?: string, remote = true): CommandSet => {
     const globalPrompts = home ? join(home, "prompts") : undefined;
     const gpReal = globalPrompts && realOf(globalPrompts);
     const skills: Skill[] = [];
     builtinSkills(skills);
     accountSkills(skills);
-    return { templates: firstOfName(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []), skills: withModes(firstOfName(skills), true) };
+    return { templates: firstOfName(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []), skills: withModes(firstOfName(skills), remote, overrides(project)) };
   };
   return {
     find,
+    /** `remote` false: this server's own as a local session would see them (GET /api/skills without a project). */
     findGlobal,
-    /** The system prompt's skills section for a session in `cwd` of the project at `root` (formatSkills; `top`: find's). */
-    skillsSection: (cwd: string, root: string, top?: string): string | undefined => formatSkills(find(cwd, root, top).skills),
+    /** The system prompt's skills section for a session in `cwd` of the project at `root` (formatSkills; `top`, `project`: find's). */
+    skillsSection: (cwd: string, root: string, top?: string, project?: string): string | undefined => formatSkills(find(cwd, root, top, project).skills),
   };
 }
 export type CommandSources = ReturnType<typeof createCommandSources>;
 
-/** The GET /api/sessions/:id/commands rows: templates by name, skills as "skill:<name>" (not their text). */
+/**
+ * The GET /api/sessions/:id/commands rows: templates by name, skills as "skill:<name>" with their mode (not their text);
+ * a skill that is off is not offered (Stage 11.1b, D559).
+ */
 export function commandRows(set: CommandSet) {
   return [
     ...set.templates.map((x) => ({ name: x.name, kind: "template" as const, description: x.description, ...(x.argumentHint ? { argumentHint: x.argumentHint } : {}), source: x.source })),
-    ...set.skills.map((s) => ({ name: `skill:${s.name}`, kind: "skill" as const, description: s.description, source: s.source })),
+    ...set.skills.filter((s) => modeOf(s) !== "off").map((s) => ({ name: `skill:${s.name}`, kind: "skill" as const, description: s.description, source: s.source, mode: modeOf(s) })),
   ];
+}
+/** (Stage 11.1b, D559) GET /api/skills' rows: every skill found, off ones too, with its mode and what decided it. */
+export function skillRows(set: CommandSet): { name: string; description: string; source: Source; path: string; mode: SkillMode; modeFrom: SkillModeFrom }[] {
+  return set.skills.map((s) => ({ name: s.name, description: s.description, source: s.source, path: s.path, ...(s.mode ? { mode: s.mode, modeFrom: s.modeFrom ?? "frontmatter" } : defaultMode(s)) }));
 }

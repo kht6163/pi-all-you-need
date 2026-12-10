@@ -14,6 +14,7 @@ import { CONTEXT_FILE_MAX, CONTEXT_FILE_NAMES, CONTEXT_TOTAL_MAX, cappedText, fo
 import { errLine, maskAll, maskClip } from "../mask.ts";
 import { COMMAND_FILE_MAX, firstOfName, formatSkills, parseFrontmatter, skillFrom, templateName, templateOf, withModes, type CommandSet, type Parsed, type PromptTemplate, type Skill } from "../prompts.ts";
 import type { FsCalls } from "../backend.ts";
+import type { SkillOverrides } from "../skills/modes.ts";
 import type { SshPlatform } from "./types.ts";
 
 type Found = { path: string; real: string; size: number; mtimeMs: number };
@@ -24,9 +25,9 @@ export type RemoteFiles = {
    * The templates and skills: the project's from the host, this server's (built-in, $PIAYN_HOME's, the account's: manual
    * only, Stage 11.1b), then the host account's ~/.agents/skills (Stage 11.1b, D558: read by its helper).
    */
-  commands(cwd: string, root: string, top?: string): Promise<CommandSet>;
-  /** The skills section's text (prompts.ts formatSkills of commands()). */
-  skillsSection(cwd: string, root: string, top?: string): Promise<string | undefined>;
+  commands(cwd: string, root: string, top?: string, project?: string): Promise<CommandSet>;
+  /** The skills section's text (prompts.ts formatSkills of commands(); `project`: whose mode overrides, Stage 11.1b). */
+  skillsSection(cwd: string, root: string, top?: string, project?: string): Promise<string | undefined>;
 };
 
 /** The ssh_host section (§7.6): what runs where for a remote project (one text for every session of the project). */
@@ -46,7 +47,7 @@ export function sshHostSection(name: string, platform: SshPlatform | undefined):
  * The prompt files of the projects of one host. `fs(root)`: the remote file calls of the project at `root` (the
  * backend's, without waiting for a login answer); `global`: this server's own templates and skills.
  */
-export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: () => "posix" | "win32"; global: () => CommandSet; log: (l: string) => void; hostName: () => string }) {
+export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: () => "posix" | "win32"; global: () => CommandSet; log: (l: string) => void; hostName: () => string; modes?: (project?: string) => SkillOverrides }) {
   /** the bytes read of a file, by (real path, size, mtime, how much): read again only when one of them changed */
   const reads = new Map<string, { bytes: Uint8Array; size: number }>();
   const last = new Map<string, unknown>();
@@ -110,7 +111,7 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
       }
       return formatContextFiles(out);
     }, undefined),
-    commands: (cwd, root, top) => lastGood(`cmd\0${root}\0${cwd}\0${top ?? ""}`, async () => {
+    commands: (cwd, root, top, project) => lastGood(`cmd\0${root}\0${cwd}\0${top ?? ""}`, async () => {
       const fs = o.fs(root);
       const P = o.flavor() === "win32" ? win32 : posix;
       const v: { prompts: Found[]; skills: (Found & { top?: boolean })[]; home?: Found[] } = await value(fs, "scanCommands", { cwd, root, ...(top !== undefined ? { top } : {}), home: true }, [cwd, root]);
@@ -135,9 +136,9 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
       // the global ones are this server's: always read here (the order: templates global first, skills the project's
       // first, the host account's ~/.agents/skills last — after this server's, as ~/.agents/skills is locally)
       const g = o.global();
-      return { templates: firstOfName([...g.templates, ...own.templates]), skills: withModes(firstOfName([...own.skills, ...g.skills, ...own.home]), true) };
+      return { templates: firstOfName([...g.templates, ...own.templates]), skills: withModes(firstOfName([...own.skills, ...g.skills, ...own.home]), true, o.modes?.(project)) };
     }),
-    skillsSection: async (cwd, root, top) => formatSkills((await files.commands(cwd, root, top)).skills),
+    skillsSection: async (cwd, root, top, project) => formatSkills((await files.commands(cwd, root, top, project)).skills),
   };
   return files;
 }

@@ -148,10 +148,10 @@ describe("discovery", () => {
     symlinkSync(join(outside, "sk"), join(agents, "out"));
     const src = createCommandSources(home, () => [], { account: { piAgent, agents } });
     const rows = (skills: any[]) => skills.map((s) => `${s.name}:${s.source}:${s.mode}:${s.modeFrom}`);
-    expect(rows(src.find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:manual:source", "glob:global:manual:source", "pa:pi-agent:auto:frontmatter", "shared:pi-agent:auto:frontmatter", "ag:agents:auto:frontmatter", "quiet:agents:manual:frontmatter"]);
+    expect(rows(src.find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:auto:frontmatter", "glob:global:auto:frontmatter", "pa:pi-agent:auto:frontmatter", "shared:pi-agent:auto:frontmatter", "ag:agents:auto:frontmatter", "quiet:agents:manual:frontmatter"]);
     // the section: the account's auto ones by their path (the tools read them on this computer)
     const section = src.skillsSection(root, root)!;
-    expect([...section.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1])).toEqual(["dup", "pa", "shared", "ag"]);
+    expect([...section.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1])).toEqual(["dup", "both", "glob", "pa", "shared", "ag"]);
     expect(section).toContain(`<location>${join(agents, "ag", "SKILL.md")}</location>`);
     // the /skill: message of an account skill names its folder (the tools read it here)
     expect(expandCommand("/skill:ag go", src.find(root, root))!.text).toContain(`References are relative to ${join(agents, "ag")}.`);
@@ -161,10 +161,11 @@ describe("discovery", () => {
     expect(formatSkills(g)).toBeUndefined();
     expect(expandCommand("/skill:ag go", { templates: [], skills: g })!.text).toBe(`<skill name="ag" location="${join(agents, "ag", "SKILL.md")}">\nAG\n</skill>\n\ngo`);
     // not given (a unit test, a server without them): nothing of the account is read; no folder: the same section bytes
-    expect(rows(createCommandSources(home).find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:manual:source", "glob:global:manual:source"]);
+    expect(rows(createCommandSources(home).find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:auto:frontmatter", "glob:global:auto:frontmatter"]);
     const none = createCommandSources(home, () => [], { account: { piAgent: join(fresh(), "no", "skills"), agents: join(fresh(), "no", "skills") } });
     expect(none.skillsSection(root, root)).toBe(createCommandSources(home).skillsSection(root, root));
-    expect(none.skillsSection(root, root)).toBe(formatSkills([{ name: "dup", description: "the project's dup", path: join(root, ".pi", "skills", "dup", "SKILL.md"), baseDir: "", body: "", source: "project" }]));
+    const pl = (name: string, description: string, path: string) => ({ name, description, path, baseDir: "", body: "", source: "project" as const });
+    expect(none.skillsSection(root, root)).toBe(formatSkills([pl("dup", "the project's dup", join(root, ".pi", "skills", "dup", "SKILL.md")), pl("both", "global both", join(home, "skills", "both", "SKILL.md")), pl("glob", "Global", join(home, "skills", "glob", "SKILL.md"))]));
   });
 
   test("links: a file or folder whose real path leaves the project (or the global folder) is left out; inside is fine", () => {
@@ -196,13 +197,14 @@ describe("discovery", () => {
     expect(src.find(root, root).templates[0]!.content).toBe("second version, longer than before");
   });
 
-  test("formatSkills: the project's model-invocable skills only (pi's <available_skills>), XML-escaped; none: undefined", () => {
+  test("formatSkills: the auto skills only (pi's <available_skills>; Stage 11.1b: a global one too), XML-escaped; none: undefined", () => {
     const sk = (name: string, source: "project" | "global", hidden?: true) => ({ name, description: `does <${name}> & more`, path: `/p/${name}/SKILL.md`, baseDir: `/p/${name}`, body: "", source, ...(hidden ? { hidden } : {}) });
     const text = formatSkills([sk("a", "project"), sk("b", "global"), sk("c", "project", true)])!;
-    expect(text).toContain("<available_skills>\n  <skill>\n    <name>a</name>\n    <description>does &lt;a&gt; &amp; more</description>\n    <location>/p/a/SKILL.md</location>\n  </skill>\n</available_skills>");
-    expect(text).not.toContain("<name>b</name>");
+    expect(text).toContain("<available_skills>\n  <skill>\n    <name>a</name>\n    <description>does &lt;a&gt; &amp; more</description>\n    <location>/p/a/SKILL.md</location>\n  </skill>\n  <skill>\n    <name>b</name>");
+    expect(text).toContain("<name>b</name>");
     expect(text).not.toContain("<name>c</name>");
-    expect(formatSkills([sk("b", "global")])).toBeUndefined();
+    expect(formatSkills([sk("c", "project", true)])).toBeUndefined();
+    expect(formatSkills([{ ...sk("b", "global"), mode: "manual" }, { ...sk("a", "project"), mode: "off" }])).toBeUndefined();
   });
 });
 
@@ -246,11 +248,11 @@ describe("templates and skills over HTTP", () => {
     expect(r.j.commands).toEqual([
       { name: "hello", kind: "template", description: "Say hello to $ARGUMENTS", source: "global" },
       { name: "review", kind: "template", description: "Review a file [REDACTED]", argumentHint: "<file>", source: "project" },
-      { name: "skill:fixer", kind: "skill", description: "Fix things", source: "project" },
-      { name: "skill:quiet", kind: "skill", description: "Only by command", source: "project" },
+      { name: "skill:fixer", kind: "skill", description: "Fix things", source: "project", mode: "auto" },
+      { name: "skill:quiet", kind: "skill", description: "Only by command", source: "project", mode: "manual" },
       // the built-in Archify skill (src/archify.ts, its switch on by default): after the project's, before the global ones
-      { name: "skill:archify", kind: "skill", description: expect.stringContaining("Create validated architecture"), source: "builtin" },
-      { name: "skill:globby", kind: "skill", description: "A global skill", source: "global" },
+      { name: "skill:archify", kind: "skill", description: expect.stringContaining("Create validated architecture"), source: "builtin", mode: "manual" }, // (its front matter: by command only)
+      { name: "skill:globby", kind: "skill", description: "A global skill", source: "global", mode: "auto" },
     ]);
     expect(JSON.stringify(r.j)).not.toContain(SECRET);
     expect((await c.get("/api/sessions/99999/commands")).status).toBe(404);
@@ -329,13 +331,13 @@ describe("templates and skills over HTTP", () => {
     expect((await c.post(`/api/projects/${pid}/commands`, {})).status).toBe(405);
   }, 40000);
 
-  test("the skills section: the project's model-invocable skills by name, description and path; not the global or hidden ones", async () => {
+  test("the skills section: the auto skills by name, description and path (Stage 11.1b: the global one too); not the hidden ones", async () => {
     const st = await say(c, sid, "STUB_SKILLS");
     const text = lastText(st);
     expect(text).toContain("<name>fixer</name>");
     expect(text).toContain(`<location>${join(realpathSync(P), ".pi", "skills", "fixer", "SKILL.md")}</location>`);
     expect(text).not.toContain("quiet");
-    expect(text).not.toContain("globby");
+    expect(text).toContain("<name>globby</name>");
     // (Stage 11.1b, D558) the server account's ~/.agents/skills (the server's HOME): listed and offered next turn
     put(join(testHome, ".agents", "skills", "acct", "SKILL.md"), "---\ndescription: An account skill\n---\nACCT");
     const after = lastText(await say(c, sid, "STUB_SKILLS"));

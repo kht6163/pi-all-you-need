@@ -545,7 +545,8 @@ export async function openAgent(opts: AgentOptions) {
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
   // model to read when a task matches; cached on mtime like project_context. Stage 11.1b (D558): the server account's
   // ~/.pi/agent/skills and ~/.agents/skills too (an SSH session: its host's ~/.agents/skills; this server's are
-  // /skill:name only there); the ones whose mode is auto (prompts.ts defaultMode).
+  // /skill:name only there); the ones whose mode is auto (prompts.ts modeFor: the owner's overrides of the session's
+  // project, then the global ones, then the front matter; a change reaches the next turn).
   prompt.register("skills", {
     order: 90,
     render: async (input: any) => {
@@ -555,7 +556,9 @@ export async function openAgent(opts: AgentOptions) {
       const remote = await remoteOf(input);
       if (remote) { const w = remoteWhere(input, remote); return w && remote.skills ? remote.skills(w.cwd, w.root, w.top) : undefined; }
       const root = String(input?.env?.piaynRoot ?? cwd), top = input?.env?.piaynContextRoot;
-      try { return opts.commands.skillsSection(cwd, root, typeof top === "string" && top !== root ? top : undefined); } catch (e: any) {
+      const m: any = await sectionMeta(input);
+      const pid = m?.createdAt ? projectOf(m, opts.legacyProject?.()) || undefined : undefined;
+      try { return opts.commands.skillsSection(cwd, root, typeof top === "string" && top !== root ? top : undefined, pid); } catch (e: any) {
         opts.log(`skills for ${cwd}: ${maskAll(String(e?.message ?? e))}`);
         return undefined;
       }

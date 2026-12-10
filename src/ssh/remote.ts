@@ -35,6 +35,7 @@ import { HelperStartError, type HelperPool } from "../fs-pool.ts";
 import { createRemoteEnv, type RemoteExec } from "./env.ts";
 import { createRemoteFiles, sshHostSection, type RemoteFiles } from "./remote-files.ts";
 import type { CommandSet } from "../prompts.ts";
+import type { SkillOverrides } from "../skills/modes.ts";
 import { reasonError, SshError } from "./errors.ts";
 import {
   authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily, parseProbe,
@@ -79,6 +80,8 @@ export type SshRemoteOptions = {
   env?: Record<string, string | undefined>;
   /** this server's own templates and skills ($PIAYN_HOME's; prompts.ts findGlobal): a remote project's slash commands add them */
   globalCommands?: () => CommandSet;
+  /** (Stage 11.1b, D559) the owner's skill mode overrides of a project (skills/modes.ts) */
+  skillModes?: (project?: string) => SkillOverrides;
   /** tests: this machine's machine-id (default /etc/machine-id) */
   machineId?: string;
 };
@@ -672,6 +675,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         global: () => o.globalCommands?.() ?? { templates: [], skills: [] },
         log: (l) => o.log(l),
         hostName: () => nameOf(hostId),
+        ...(o.skillModes ? { modes: o.skillModes } : {}),
       });
       filesOf.set(hostId, x);
     }
@@ -836,8 +840,8 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         hostId,
         section: () => sshHostSection(nameOf(hostId), o.hosts.get(hostId)?.platform),
         context: (cwd, root, top) => f.context(cwd, root, top),
-        skills: (cwd, root, top) => f.skillsSection(cwd, root, top),
-        commands: (cwd, root, top) => f.commands(cwd, root, top),
+        skills: (cwd, root, top) => f.skillsSection(cwd, root, top, p.id),
+        commands: (cwd, root, top) => f.commands(cwd, root, top, p.id),
       };
     },
     stop: () => { keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.stop(); hostPools.clear(); backends.clear(); },

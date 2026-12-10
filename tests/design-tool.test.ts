@@ -65,7 +65,7 @@ describe("the design tool over HTTP", () => {
     expect(await tools(sid)).toContain("design");
     expect(await tools(other)).toContain("design");
     const cmd = (await c.get(`/api/sessions/${sid}/commands`)).j.commands.find((x: any) => x.name === "skill:design");
-    expect(cmd).toEqual({ name: "skill:design", kind: "skill", description: expect.stringContaining("design canvas"), source: "builtin" });
+    expect(cmd).toEqual({ name: "skill:design", kind: "skill", description: expect.stringContaining("design canvas"), source: "builtin", mode: "manual" });
     // the skill is by command only: not in the system prompt's list, and the prompt is the same for both sessions
     expect(await ask(sid, "STUB_SECTION:skills", "skills=")).not.toContain("design canvas");
     const h = await ask(sid, "STUB_SYSTEM", "system=");

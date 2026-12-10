@@ -66,6 +66,7 @@ import { MAX_UPLOAD_BODY, UPLOAD_CONCURRENCY, UPLOAD_MAX_BYTES, UploadError, Upl
 import { loadVendor } from "./vendor.ts";
 import { webBundle, webCacheRoot, type WebBuild } from "./web-build.ts";
 import { createCommandSources, expandCommand, type Expanded } from "./prompts.ts";
+import { createSkillModes } from "./skills/modes.ts";
 // Feature modules (src/features/<x>.ts): one import each, alphabetical by path — parallel tracks insert at their slot (docs/coding-rules.md §4, server.ts format)
 import { createRestartGate, registerAboutRoutes } from "./features/about.ts";
 import { registerAgentDefRoutes } from "./features/agent-defs.ts";
@@ -116,6 +117,7 @@ import { registerSeenRoutes } from "./features/seen.ts";
 import { registerSessionTagRoutes } from "./features/session-tags.ts";
 import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes, runSetupCommand, stopSessionCommand } from "./features/shell.ts";
+import { registerSkillRoutes } from "./features/skills.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { registerSshRoutes } from "./features/ssh.ts";
 import { registerStallWatch } from "./features/stall-watch.ts";
@@ -396,8 +398,10 @@ export async function serve(opts: ServeOptions) {
   // Prompt templates and skills (src/prompts.ts, Stage 2.5e): the session folder's and $PIAYN_HOME's prompts/ and skills/
   // (+ the built-in Archify skill while its switch is on, src/archify.ts, and /skill:design while design's is, Stage 4.0e;
   // `extensions` is set below, before any find; Stage 11.1b, D558: then the account's ~/.pi/agent/skills and ~/.agents/skills)
+  // (Stage 11.1b, D559) each skill's mode: the owner's overrides in data/skill-modes.json (src/skills/modes.ts)
+  const skillModes = createSkillModes(paths.data, (l) => log(l));
   const piDirNow = piAgentDir(process.env);
-  const commands = createCommandSources(paths.root, () => [...archifySkills((id) => extensions.isEnabled(id)), ...designSkills((id) => extensions.isEnabled(id))], { account: { ...(piDirNow ? { piAgent: join(piDirNow, "skills") } : {}), agents: join(homedir(), ".agents", "skills") } });
+  const commands = createCommandSources(paths.root, () => [...archifySkills((id) => extensions.isEnabled(id)), ...designSkills((id) => extensions.isEnabled(id))], { account: { ...(piDirNow ? { piAgent: join(piDirNow, "skills") } : {}), agents: join(homedir(), ".agents", "skills") }, modes: (pid) => skillModes.overrides(pid) });
   /**
    * A session's goal check (Stage 2.5j, goals.ts): `bash -c` in its project's folder (its worktree if any),
    * the project's network as the agent's own bash has it (a check that passes there must not fail here for want of it),
@@ -609,10 +613,10 @@ export async function serve(opts: ServeOptions) {
     if (p.host) {
       // an SSH remote project (Stage 3.9e2): its host's templates and skills, never this machine's folder of the same path
       const rcwd = (await sessionFolder(agent, conv, p.path, remotePaths(p))) ?? p.path;
-      return sshRemote ? sshRemote.prompt(p).commands(rcwd, p.path, worktreeRootOf(p.path, rcwd, backends.get(p).path)) : commands.findGlobal();
+      return sshRemote ? sshRemote.prompt(p).commands(rcwd, p.path, worktreeRootOf(p.path, rcwd, backends.get(p).path)) : commands.findGlobal(p.id);
     }
     const cwd = (await sessionFolder(agent, conv, p.path)) ?? p.path;
-    return commands.find(cwd, p.path, worktreeRootOf(p.path, cwd));
+    return commands.find(cwd, p.path, worktreeRootOf(p.path, cwd), p.id);
   };
   /**
    * The text a message sends when it is a typed template or skill ("/name args", "/skill:name text"; prompts.ts),
@@ -1011,7 +1015,7 @@ export async function serve(opts: ServeOptions) {
   registerSubagentBoardRoutes({ route, json, log, agent, stall }); // /api/subagents/board, /api/subagents/dismiss (Stage 3.8i), /api/subagents/settings (Stage 4.9i)
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, ssh: () => ssh }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
-  const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
+  const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), skillModes: (pid) => skillModes.overrides(pid), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
   // (Stage 6.9a) a project's backend for work nobody waits for (what a worktree make left): an SSH project's only while
   // its host is ready, and it asks no login question
   const quietBackend = (p: Project): ProjectBackend | undefined => (!p.host ? backends.get(p) : ssh.transport.state(p.host)?.state === "ready" ? ssh.remote.backend(p, false) : undefined);
@@ -1258,6 +1262,7 @@ export async function serve(opts: ServeOptions) {
   registerStallWatch({ agent, log, stall }); // a linked session at work with no progress: its parent told once (Stage 5.0g, D265)
   registerStranded({ agent, log }); // followed messages left queued in a session gone idle, taken back (Stage 6.1m, D343)
   registerLimitRoutes({ route, sessionRoute, json, log, agent, limits, registerState: sessionState.register, refreshState, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // waiting out provider limits (Stage 3.9u, D179)
+  registerSkillRoutes({ route, json, log, modes: skillModes, projects, skillsOf: async (p) => (p.host ? (sshRemote ? sshRemote.prompt(p).commands(p.path, p.path) : commands.findGlobal(p.id)) : commands.find(p.path, p.path, undefined, p.id)), own: () => commands.findGlobal(undefined, false), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // the skills' list and load modes, event: skills (Stage 11.1b, D558, D559)
   registerAgentDefRoutes({ route, sessionRoute, json, log, codedError, agent, defs: agentDefs, projects, extensions, globalWhere: (() => { const h = process.env.HOME || ""; return h && (paths.root === h || paths.root.startsWith(`${h}/`)) ? `~${paths.root.slice(h.length)}/agents` : join(paths.root, "agents"); })(), notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // Settings > Agent definitions, the @ list (Stage 3.9l, D174)
   subagentsChanged = registerSubagentRoutes({ log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // subagents (Stage 3.2h)
   workflowsChanged = registerWorkflowRoutes({ sessionRoute, json, log, agent, closeStreamsOf, refreshState, registerState: sessionState.register }).changed; // workflows' state, a person's retry and cancel (Stage 5.2h, D276)

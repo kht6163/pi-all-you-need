@@ -7,7 +7,7 @@
 import { imageInput, InputRejected, InterruptNotSent, notePersonMessage, QueueChanging, QueueFull, sendMessage, SendRefused, SessionGone, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
 import type { createAgentDefs } from "../agent-defs.ts";
 import { ProjectError } from "../projects.ts";
-import { ExpansionTooLarge, type expandCommand, type Expanded } from "../prompts.ts";
+import { ExpansionTooLarge, SkillOff, type expandCommand, type Expanded } from "../prompts.ts";
 import { personRequest } from "../mcp/tools.ts";
 import { looseRequestId, refusalBody } from "../refusal.ts";
 import { UploadError, type Uploads } from "../upload.ts";
@@ -125,6 +125,7 @@ export function registerMessageRoutes({ sessionRoute, json, log, agent, codedErr
     } catch (e) {
       if (e instanceof UploadError) return json(e.status, refusalBody(e, "none"));
       if (e instanceof ExpansionTooLarge) return json(413, { error: e.message, code: e.code });
+      if (e instanceof SkillOff) return json(e.status, refusalBody(e, "none")); // (Stage 11.1b, D559) /skill: of an off skill: 409 skill_off
       if (e instanceof ProjectError) return codedError(e);
       if (e instanceof InputRejected) { log(`message rejected in session ${conv.id}: ${(expanded?.text ?? body.text).length} chars not fully scannable`); return json(400, { error: e.message, code: e.code }); }
       if (e instanceof QueueFull) return json(409, { error: e.message, code: e.code, params: e.params });

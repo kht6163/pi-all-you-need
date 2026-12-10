@@ -105,7 +105,7 @@ export function registerProjectRoutes({ route, json, log, codedError, agent, dir
       const proj = projects.resolveChecked(cmds[1]);
       // (an SSH remote project: its host's and the global ones, never this machine's folder of the same path; Stage 3.9e)
       const r = proj.host ? ssh?.() : undefined;
-      return json(200, maskDeep({ commands: commandRows(proj.host ? (r ? await r.prompt(proj).commands(proj.path, proj.path) : commands.findGlobal()) : commands.find(proj.path, proj.path)) }));
+      return json(200, maskDeep({ commands: commandRows(proj.host ? (r ? await r.prompt(proj).commands(proj.path, proj.path) : commands.findGlobal(proj.id)) : commands.find(proj.path, proj.path, undefined, proj.id)) }));
     }
     // (Stage 6.5a, D353: POST .../sandbox, the host mode's setting since Stage 4.7c, is gone: 404 as any other path)
     const act = /^\/api\/projects\/([^/]+)\/(rename|recolor|model|remove)$/.exec(p);
