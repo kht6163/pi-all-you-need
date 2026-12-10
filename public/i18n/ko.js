@@ -658,6 +658,7 @@
     "live.retryingCompaction": "요약을 다시 시도하는 중",
     "live.compacting": "컨텍스트 요약 중…",
     "live.retryIn": "· {seconds}초 후",
+    "live.retryWaited": "{total}초 중 {waited}초 지났어요",
     "live.retryTitle": "{attempt}번째 시도, 직전 오류: {error}",
     "queue.metaSteer": "끼어들기 대기",
     "queue.metaFollowUp": "대기열",

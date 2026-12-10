@@ -20,7 +20,8 @@ const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "n
 /**
  * The working row (adapted from pi-pocket (MIT) transcript.js LiveLine): at the end of the live turn while the agent
  * works, and while a compaction runs in an idle session — what it does (thinking, working on a streaming answer or a
- * running tool, retrying after a provider error with the seconds left, compacting), for how long, the run's newest
+ * running tool, retrying after a provider error with the seconds left — and, with the backoff's start (Pi 1.9.0, Stage
+ * 11.0g, D557), a thin bar of how much of the wait has passed, "5s of 12s" in its title —, compacting), for how long, the run's newest
  * answer's speed, why it retries. The clock is the session store's (liveNow: the server's, local time); the row ticks
  * each second while it shows. Screen readers hear the state (role=status), not the seconds (aria-hidden). Its slot
  * "workingRow": a feature's line inside it (limits' waiting line, Stage 8.6h).
@@ -35,7 +36,9 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
   return <div ref={rowRef} className="thinking live" data-key={rowKey}>
     <Icon name="sparkle" />
     <span className="shimmer" role="status">{t(v.key)}</span>
-    <span className="live-wait" aria-hidden="true" hidden={!wait}>{wait}</span>
+    <span className="live-wait" aria-hidden="true" hidden={!wait} title={v.total ? t("live.retryWaited", { waited: v.waited, total: v.total }) : undefined}>
+      {v.total ? <span className="live-wait-bar" aria-hidden="true"><i style={{ width: `${(100 * (v.waited ?? 0)) / v.total}%` }} /></span> : null}{wait}
+    </span>
     <span className="live-time" aria-hidden="true" hidden={!v.elapsed}>{v.elapsed}</span>
     <span className="live-speed" hidden={!speed} title={v.speed ? v.speed.title : ""}>{speed}</span>
     <span className="live-why" hidden={!v.error} title={v.error ? t("live.retryTitle", { attempt: v.attempt, error: v.error }) : ""}>{v.error}</span>

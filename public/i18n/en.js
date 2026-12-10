@@ -638,6 +638,7 @@
     "live.retryingCompaction": "Retrying the summary",
     "live.compacting": "Compacting context…",
     "live.retryIn": "in {seconds}s",
+    "live.retryWaited": "{waited}s of {total}s passed",
     "live.retryTitle": "Attempt {attempt}, after: {error}",
     "queue.metaSteer": "Waiting to steer",
     "queue.metaFollowUp": "Queued",

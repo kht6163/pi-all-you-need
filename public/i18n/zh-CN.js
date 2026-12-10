@@ -636,6 +636,7 @@
     "live.retryingCompaction": "正在重试总结",
     "live.compacting": "正在压缩上下文…",
     "live.retryIn": "· {seconds} 秒后",
+    "live.retryWaited": "已等待 {waited} 秒，共 {total} 秒",
     "live.retryTitle": "第 {attempt} 次尝试，上次错误：{error}",
     "queue.metaSteer": "等待插入",
     "queue.metaFollowUp": "排队中",

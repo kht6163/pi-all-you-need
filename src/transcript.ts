@@ -791,7 +791,9 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
   // live: the working line's clock and backoff, only while something runs (busy, a compaction, a backoff). `now` is the
   // server clock for the client's offset; it is left out when idle so an idle state stays the same string (the hub only
   // resends a changed state). retry: the provider backs off before attempt `attempt` (the generation's, else a
-  // compaction's summarization request); error masked, then cut to MAX_RETRY_ERROR.
+  // compaction's summarization request); error masked, then cut to MAX_RETRY_ERROR. from (Stage 11.0g, D557): when the
+  // backoff began (pi.live v4, Pi 1.9.0), only when pi-durable gives one, so the UI can show how much of it has passed.
+  // Pi 1.8.0 has none: the block as before.
   const compactions: any[] = live.compactions ?? [];
   const backoff = live.generation?.retry ? { ...live.generation.retry, attempt: live.generation.attempt, what: "generation" }
     : (() => { const c = compactions.find((x) => x?.retry); return c ? { ...c.retry, attempt: c.attempt, what: "compaction" } : undefined; })();
@@ -801,7 +803,7 @@ export function summarize(value: any, opts: SummarizeOptions = {}) {
     now: (opts.now ?? Date.now)(),
     ...(live.run !== undefined && opts.runStartedAt !== undefined ? { startedAt: opts.runStartedAt } : {}),
     ...(speed ? { speed } : {}),
-    ...(backoff ? { retry: { at: Number(backoff.at) || 0, attempt: (Number(backoff.attempt) || 0) + 1, what: backoff.what, error: String(backoff.error ?? "") } } : {}),
+    ...(backoff ? { retry: { at: Number(backoff.at) || 0, ...(Number.isFinite(backoff.from) ? { from: backoff.from } : {}), attempt: (Number(backoff.attempt) || 0) + 1, what: backoff.what, error: String(backoff.error ?? "") } } : {}),
   } : undefined;
   const masked = (opts.maskMemo?.deep ?? maskDeep)({
     busy: live.run !== undefined, model: agent ? `${agent.provider}/${agent.modelId}` : "", thinking, items, usage: usageSummary(value, opts),

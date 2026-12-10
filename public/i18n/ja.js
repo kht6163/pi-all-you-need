@@ -635,6 +635,7 @@
     "live.retryingCompaction": "要約を再試行中",
     "live.compacting": "コンテキストを要約中…",
     "live.retryIn": "· {seconds}秒後",
+    "live.retryWaited": "{total}秒のうち{waited}秒経過",
     "live.retryTitle": "{attempt}回目の試行、直前のエラー: {error}",
     "queue.metaSteer": "割り込み待ち",
     "queue.metaFollowUp": "キュー",

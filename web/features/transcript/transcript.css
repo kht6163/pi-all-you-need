@@ -179,6 +179,9 @@
 .thinking .i{ color:var(--fg); width:15px; height:15px; }
 /* the working row's line: the seconds of a backoff, the elapsed time, why it retries (one line, cut with an ellipsis) */
 .thinking .live-wait{ color:var(--fg-muted); }
+/* (Stage 11.0g, D557) how much of a backoff has passed: a thin, quiet bar before the seconds left (no state color) */
+.thinking .live-wait-bar{ display:inline-block; vertical-align:middle; width:40px; height:3px; margin-right:var(--s-1); border-radius:2px; background:var(--border); overflow:hidden; }
+.thinking .live-wait-bar > i{ display:block; height:100%; background:var(--fg-subtle); transition:width 1s linear; }
 .thinking .live-time{ color:var(--fg-subtle); font:12px var(--font-mono); font-variant-numeric:tabular-nums; }
 /* the elapsed time after a countdown: a separator, so the two numbers do not read as one */
 .thinking .live-wait:not([hidden]) + .live-time:not([hidden])::before{ content:"· "; }

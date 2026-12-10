@@ -48,6 +48,16 @@ describe("summarize: the live block", () => {
     const c = A.summarize(view({ compactions: [{ taskId: 9, reason: "manual", blocking: false, attempt: 1 }, { taskId: 10, reason: "manual", blocking: false, attempt: 1, retry: { at: 77, error: "rate limit" } }] }), { now: () => 5 });
     expect(c.live).toEqual({ now: 5, retry: { at: 77, attempt: 2, what: "compaction", error: "rate limit" } });
   });
+  test("(Stage 11.0g, D557) pi.live v4's backoff start `from` passes beside `at`, the generation's and a compaction's; none without it", () => {
+    const g = A.summarize(view({ run: { taskId: 3, inputs: [] }, generation: { attempt: 1, retry: { from: 4000, at: 16_000, error: "busy" } } }), { now: () => 9000 });
+    expect(g.live.retry).toEqual({ at: 16_000, from: 4000, attempt: 2, what: "generation", error: "busy" });
+    const c = A.summarize(view({ compactions: [{ taskId: 10, reason: "manual", blocking: false, attempt: 1, retry: { from: 50, at: 77, error: "rate limit" } }] }), { now: () => 60 });
+    expect(c.live.retry).toEqual({ at: 77, from: 50, attempt: 2, what: "compaction", error: "rate limit" });
+    // Pi 1.8.0 (no `from`) and a non-number: the same block as before, no key
+    const old = A.summarize(view({ run: { taskId: 3, inputs: [] }, generation: { attempt: 1, retry: { at: 16_000, error: "busy" } } }), { now: () => 9000 });
+    expect(Object.keys(old.live.retry)).toEqual(["at", "attempt", "what", "error"]);
+    expect("from" in A.summarize(view({ run: { taskId: 3, inputs: [] }, generation: { attempt: 1, retry: { from: "x", at: 16_000, error: "" } } }), { now: () => 1 }).live.retry).toBe(false);
+  });
 });
 
 describe("summarize: the compaction note carries its summary", () => {
@@ -105,6 +115,21 @@ describe("lib.js: the live line", () => {
     // a start "in the future" (clock jitter) never counts below zero
     expect(UI.liveClock({ now: 50_000, startedAt: 50_500 }, 60_000).start).toBe(60_000);
   });
+  test("(Stage 11.0g, D557) liveClock moves the backoff's start `from` too; liveLine: the whole wait and how much has passed", () => {
+    // the client is 10 s ahead of the server; the backoff began at server 44 s, is due at 56 s (12 s)
+    const c = UI.liveClock({ now: 50_000, retry: { from: 44_000, at: 56_000, attempt: 2, what: "generation", error: "busy" } }, 60_000, 1);
+    expect(c.retry).toEqual({ at: 66_000, from: 54_000, attempt: 2, what: "generation", error: "busy" });
+    // a tab that joins mid-backoff (a reload at server 49 s = local 59 s): 5 s of 12 have passed, 7 left
+    expect(UI.liveLine(c, false, 59_000)).toMatchObject({ key: "live.retrying", wait: 7, total: 12, waited: 5 });
+    expect(UI.liveLine(c, false, 70_000)).toMatchObject({ wait: 0, total: 12, waited: 12 });
+    expect(UI.liveLine(c, false, 50_000)).toMatchObject({ total: 12, waited: 0 });
+    // without `from`, or a migrated one (Pi 1.9.0 gives an old backoff from = at): what it was, no total
+    const plain = UI.liveClock({ now: 50_000, retry: { at: 56_000, attempt: 2, what: "generation", error: "busy" } }, 60_000, 1);
+    expect(plain.retry).toEqual({ at: 66_000, attempt: 2, what: "generation", error: "busy" });
+    expect(UI.liveLine(plain, false, 59_000)).toEqual({ key: "live.retrying", wait: 7, attempt: 2, error: "busy", elapsed: "58s" });
+    const same = UI.liveClock({ now: 50_000, retry: { from: 56_000, at: 56_000, attempt: 2, what: "generation", error: "" } }, 60_000, 1);
+    expect("total" in UI.liveLine(same, false, 59_000)).toBe(false);
+  });
   test("liveLine: retrying (seconds left) > compacting > thinking, with the elapsed time", () => {
     const clock = { start: 0, retry: { at: 10_000, attempt: 3, what: "generation", error: "overloaded" } };
     expect(UI.liveLine(clock, true, 6_500)).toEqual({ key: "live.retrying", wait: 4, attempt: 3, error: "overloaded", elapsed: "6s" });
@@ -119,6 +144,8 @@ describe("lib.js: the live line", () => {
     for (const l of I18N_LOCALES) withLocale(l, () => {
       for (const k of ["live.working", "live.retrying", "live.retryingCompaction", "live.compacting", "note.compaction_summary"]) expect(I18N.has(k)).toBe(true);
       expect(I18N.t("live.retryIn", { seconds: 7 })).toContain("7");
+      const waited = I18N.t("live.retryWaited", { waited: 5, total: 12 });
+      expect([I18N.has("live.retryWaited"), waited.includes("5"), waited.includes("12")]).toEqual([true, true, true]);
       const title = I18N.t("live.retryTitle", { attempt: 3, error: "boom" });
       expect(title).toContain("3");
       expect(title).toContain("boom");

@@ -281,6 +281,25 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     slots.resetSlots();
   });
 
+  test("(Stage 11.0g, D557) a backoff with its start: a quiet bar of the wait that has passed, its words in the title; without a start, the seconds left alone", () => {
+    const t0 = Date.now();
+    // the backoff began 5 s ago, is due in 7 s (12 s): a tab that joined mid-backoff
+    act(() => { stores().session.setState({ sid: "6", liveNow: { start: t0 - 5000, retry: { from: t0 - 5000, at: t0 + 7000, attempt: 2, what: "generation", error: "busy" } }, liveActive: false, compacting: false }); });
+    const d = draw([["working", { type: "working", compacting: false, active: false, retry: null, startedAt: 1 }]]);
+    const row = d.col.firstElementChild as HTMLElement;
+    const wait = row.querySelector(".live-wait") as HTMLElement, bar = row.querySelector(".live-wait-bar") as HTMLElement;
+    expect([wait.hidden, wait.getAttribute("title"), bar?.getAttribute("aria-hidden")]).toEqual([false, W.I18N.t("live.retryWaited", { waited: 5, total: 12 }), "true"]);
+    const pct = parseFloat((bar.firstElementChild as HTMLElement).style.width);
+    expect(pct).toBeGreaterThan(40); expect(pct).toBeLessThan(43); // 5/12
+    d.done();
+    // Pi 1.8.0's backoff (no `from`): the row as before — no bar, no title
+    act(() => { stores().session.setState({ sid: "7", liveNow: { start: t0, retry: { at: t0 + 7000, attempt: 2, what: "generation", error: "busy" } } }); });
+    const e = draw([["working", { type: "working", compacting: false, active: false, retry: null, startedAt: 1 }]]);
+    const w2 = (e.col.firstElementChild as HTMLElement).querySelector(".live-wait") as HTMLElement;
+    expect([w2.hidden, w2.hasAttribute("title"), !!w2.querySelector(".live-wait-bar"), w2.textContent]).toEqual([false, false, false, W.I18N.t("live.retryIn", { seconds: 7 })]);
+    e.done();
+  });
+
   test("a run failure: its reason and detail as text, Continue posts once; a PR watch's card; an @agent call", async () => {
     act(() => { stores().session.setState({ sid: "5" }); });
     const posted: string[] = [];

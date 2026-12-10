@@ -241,7 +241,8 @@ export function fmtElapsed(ms: any) {
   return `${Math.floor(s / 3600)}h ${p2(Math.floor(s / 60) % 60)}m`;
 }
 /**
- * The working line's clock in this browser's time: the state's live block (server ms: now, startedAt?, retry.at)
+ * The working line's clock in this browser's time: the state's live block (server ms: now, startedAt?, retry.at,
+ * retry.from — the backoff's start, Pi 1.9.0's pi.live v4, Stage 11.0g)
  * moved by the offset measured when it arrived (`receivedAt`, local ms), so a skewed client clock still counts right.
  * `seenAt`: when this tab first saw the work, the start when the server sent none. null without a live block.
  */
@@ -250,7 +251,7 @@ export function liveClock(live: any, receivedAt: any, seenAt: any) {
   const off = receivedAt - live.now;
   const start = Number.isFinite(live.startedAt) ? Math.min(receivedAt, live.startedAt + off) : seenAt;
   const r = live.retry;
-  const retry = r && Number.isFinite(r.at) ? { at: r.at + off, attempt: Number(r.attempt) || 0, what: r.what === "compaction" ? "compaction" : "generation", error: String(r.error || "") } : undefined;
+  const retry = r && Number.isFinite(r.at) ? { at: r.at + off, ...(Number.isFinite(r.from) ? { from: r.from + off } : {}), attempt: Number(r.attempt) || 0, what: r.what === "compaction" ? "compaction" : "generation", error: String(r.error || "") } : undefined;
   // speed (Stage 2.5o): the running run's newest measured answer (agent.ts runSpeed), numbers only
   const speed = live.speed && typeof live.speed === "object" ? live.speed : undefined;
   return { start, retry, ...(speed ? { speed } : {}) };
@@ -278,13 +279,18 @@ export function speedView(sp: any) {
 /**
  * What the working line says at local time `now`: `key` (the state, dictionary key: retrying > compacting > working
  * (`active`: the log shows a streaming answer or a running tool) > thinking), `wait` (seconds left of a backoff, 0 when it is over), `error` (why it retries), `elapsed` (fmtElapsed
- * since the start, "" without one).
+ * since the start, "" without one). With the backoff's start (Stage 11.0g, D557; not a migrated one, from = at) also
+ * `total` (its whole seconds) and `waited` (seconds of it passed, at most total): a tab that joins mid-backoff shows both.
  */
 export function liveLine(clock: any, compacting: any, now: any, active: any) {
   const r = clock && clock.retry;
   const elapsed = clock && Number.isFinite(clock.start) ? fmtElapsed(now - clock.start) : "";
   const speed = speedView(clock && clock.speed);
-  if (r) return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: Math.max(0, Math.ceil((r.at - now) / 1000)), attempt: r.attempt, error: r.error, elapsed, ...(speed ? { speed } : {}) };
+  if (r) {
+    const span = Number.isFinite(r.from) && r.at > r.from ? r.at - r.from : 0;
+    const total = Math.max(1, Math.round(span / 1000)), waited = Math.min(total, Math.max(0, Math.floor((now - r.from) / 1000)));
+    return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: Math.max(0, Math.ceil((r.at - now) / 1000)), attempt: r.attempt, error: r.error, elapsed, ...(span ? { total, waited } : {}), ...(speed ? { speed } : {}) };
+  }
   return { key: compacting ? "live.compacting" : active ? "live.working" : "chat.thinking", wait: 0, attempt: 0, error: "", elapsed, ...(speed ? { speed } : {}) };
 }
 
