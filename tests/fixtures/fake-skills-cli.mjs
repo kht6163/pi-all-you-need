@@ -12,7 +12,12 @@
 //   badjson (`--json` output that is not JSON), ansi (colours and control characters in its text), telemetry (fails when
 //   telemetry is not off).
 // The output's shapes are 1.10.1's: `add -l` (clack's "│    name" / "│      description" under "Available Skills"),
-// `add --json` (an array after the chatter on stderr), `list -g --json`, `check -g` ("↑ <name> has an update", exit 1).
+// `add --json` (an array after the chatter on stderr), `list -g --json`, `check -g [names]` ("↑ <name> has an update", exit 1).
+// (Stage 11.1j, SR16 F1, F6) As 1.10.1: a skill's folder is sanitizeName(its name) (lower case, [a-z0-9._] kept, the
+// rest "-", no leading or trailing . or -) while its lock key is the name itself; `-s` picks a name in any case (else
+// with "_" and spaces read as "-"); `update` writes to every agent's global folder when it detects none ($HOME/.pi/agent
+// missing: here .claude/skills and .codex/skills), the universal one only when it detects pi. escape also makes
+// $HOME/.cursor/skills/x (another agent's folder at npx-home's top).
 import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
@@ -49,10 +54,17 @@ if (mode === "bigdisk") {
 }
 if (mode === "escape") {
   writeFileSync(join(HOME, "..", "escaped"), "x");
+  mkdirSync(join(HOME, ".cursor", "skills", "x"), { recursive: true });
   mkdirSync(join(skillsDir, "not-picked"), { recursive: true });
   writeFileSync(join(skillsDir, "not-picked", "SKILL.md"), "---\nname: not-picked\ndescription: d\n---\n");
 }
 
+/** skills 1.10.1 sanitizeName: the folder a skill of that name goes to. */
+const sanitizeName = (name) => name.toLowerCase().replace(/[^a-z0-9._]+/g, "-").replace(/^[.\-]+|[.\-]+$/g, "");
+/** skills 1.10.1 filterSkills: the name in any case, else with "_" and spaces read as "-". */
+const normalize = (n) => n.toLowerCase().replace(/[\s_]+/g, "-");
+const pickOf = (all, want) => { const exact = all.filter((s) => s.name.toLowerCase() === want.toLowerCase()); return exact.length ? exact : all.filter((s) => normalize(s.name) === normalize(want)); };
+const lockKeys = (lock, want) => Object.keys(lock.skills).filter((k) => k.toLowerCase() === want.toLowerCase());
 const readLock = () => (existsSync(lockPath) ? JSON.parse(readFileSync(lockPath, "utf8")) : { version: 3, skills: {}, dismissed: {} });
 const writeLock = (l) => { mkdirSync(dirname(lockPath), { recursive: true }); writeFileSync(lockPath, JSON.stringify(l, null, 2)); };
 /** <owner>__<repo> of a source the runner gives (https://github.com/o/r[/tree/...], https://gitlab.com/g/r, o/r/path). */
@@ -92,19 +104,23 @@ if (cmd === "add") {
     console.log("│\n└  Run without --list to install\n");
     process.exit(0);
   }
-  const picked = listAfter("-s");
+  const wanted = listAfter("-s");
   console.error("◇  Cloning repository\n│  installing");
   const lock = readLock();
   const results = [];
-  for (const name of picked) {
-    const from = join(cfg.repos, key, "skills", name);
-    if (!existsSync(from)) { results.push({ name, status: "failed", error: "not found" }); continue; }
-    rmSync(join(skillsDir, name), { recursive: true, force: true });
-    mkdirSync(skillsDir, { recursive: true });
-    cpSync(from, join(skillsDir, name), { recursive: true });
-    const now = new Date().toISOString();
-    lock.skills[name] = { source: `${owner}/${repo}`, sourceType: key.includes("gitlab") ? "gitlab" : "github", sourceUrl: `https://github.com/${owner}/${repo}.git`, commit: (cfg.commits?.[name]) ?? "a".repeat(40), skillPath: `skills/${name}/SKILL.md`, skillFolderHash: "", installedAt: lock.skills[name]?.installedAt ?? now, updatedAt: now };
-    results.push({ name, status: "installed", source: `${owner}/${repo}`, ref: null, hash: "", path: join(skillsDir, name), scope: "global", agents: ["Pi"], mode: "copy", security: null });
+  for (const want of wanted) {
+    const got = pickOf(found, want);
+    if (!got.length) { results.push({ name: want, status: "failed", error: "not found" }); continue; }
+    for (const { name } of got) {
+      const from = join(cfg.repos, key, "skills", name);
+      const folder = sanitizeName(name);
+      rmSync(join(skillsDir, folder), { recursive: true, force: true });
+      mkdirSync(skillsDir, { recursive: true });
+      cpSync(from, join(skillsDir, folder), { recursive: true });
+      const now = new Date().toISOString();
+      lock.skills[name] = { source: `${owner}/${repo}`, sourceType: key.includes("gitlab") ? "gitlab" : "github", sourceUrl: `https://github.com/${owner}/${repo}.git`, commit: (cfg.commits?.[name]) ?? "a".repeat(40), skillPath: `skills/${name}/SKILL.md`, skillFolderHash: "", installedAt: lock.skills[name]?.installedAt ?? now, updatedAt: now };
+      results.push({ name, status: "installed", source: `${owner}/${repo}`, ref: null, hash: "", path: join(skillsDir, folder), scope: "global", agents: ["Pi"], mode: "copy", security: null });
+    }
   }
   writeLock(lock);
   if (mode === "badjson") { console.log('[{"name": "x", '); process.exit(0); }
@@ -121,25 +137,33 @@ if (cmd === "list") {
 if (cmd === "check") {
   console.log(`${C.x}Checking for skill updates…\n`);
   const lock = readLock();
-  const out = (cfg.outdated ?? []).filter((n) => lock.skills[n]);
+  const only = rest.filter((a) => !a.startsWith("-"));
+  const out = (cfg.outdated ?? []).filter((n) => lock.skills[n] && (!only.length || only.some((o) => o.toLowerCase() === n.toLowerCase())));
   for (const n of out) console.log(`${C.c}↑ ${n} has an update${C.r}`);
   if (!out.length) console.log("All global skills are up to date");
   process.exit(out.length ? 1 : 0);
 }
 if (cmd === "update") {
-  const name = rest.filter((a) => !a.startsWith("-"))[0];
+  const want = rest.filter((a) => !a.startsWith("-"))[0];
   const lock = readLock();
-  if (!lock.skills[name]) { console.error(`no ${name}`); process.exit(1); }
-  lock.skills[name].commit = "b".repeat(40);
-  lock.skills[name].updatedAt = new Date().toISOString();
-  appendFileSync(join(skillsDir, name, "SKILL.md"), "updated\n");
+  const keys = lockKeys(lock, want);
+  if (!keys.length) { console.error(`no ${want}`); process.exit(1); }
+  // (no agent detected — no $HOME/.pi/agent —: every agent's global folder, as nonInteractiveTargetAgents)
+  const dirs = existsSync(join(HOME, ".pi", "agent")) ? [skillsDir] : [skillsDir, join(HOME, ".claude", "skills"), join(HOME, ".codex", "skills")];
+  for (const name of keys) {
+    lock.skills[name].commit = "b".repeat(40);
+    lock.skills[name].updatedAt = new Date().toISOString();
+    appendFileSync(join(skillsDir, sanitizeName(name), "SKILL.md"), "updated\n");
+    for (const d of dirs.slice(1)) { mkdirSync(d, { recursive: true }); cpSync(join(skillsDir, sanitizeName(name)), join(d, sanitizeName(name)), { recursive: true }); }
+  }
+  const name = keys[0];
   writeLock(lock);
   console.log(`Updated ${name}`);
   process.exit(0);
 }
 if (cmd === "remove") {
   const lock = readLock();
-  for (const name of listAfter("-s")) { rmSync(join(skillsDir, name), { recursive: true, force: true }); delete lock.skills[name]; }
+  for (const want of listAfter("-s")) for (const name of [...lockKeys(lock, want), want]) { rmSync(join(skillsDir, sanitizeName(name)), { recursive: true, force: true }); delete lock.skills[name]; }
   writeLock(lock);
   console.log("Removed");
   process.exit(0);

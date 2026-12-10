@@ -59,16 +59,18 @@ function SkillPick({ s, on, busy }: { s: PreviewSkill; on: boolean; busy: boolea
   );
 }
 
-function NpxPick({ name, description, on, busy }: { name: string; description: string; on: boolean; busy: boolean }) {
+function NpxPick({ name, description, refused, on, busy }: { name: string; description: string; refused?: string; on: boolean; busy: boolean }) {
+  const t = useT();
   const id = `ssk-add-pick-${name}`;
   return (
-    <li className="ssk-pv" data-skill={name}>
+    <li className="ssk-pv" data-skill={name} data-refused={refused}>
       <label className="ssk-pv-head" htmlFor={id}>
-        <input id={id} className="ui-check-input" type="checkbox" checked={on} disabled={busy} onChange={() => togglePick(name)} />
+        <input id={id} className="ui-check-input" type="checkbox" checked={on && !refused} disabled={!!refused || busy} onChange={() => togglePick(name)} />
         <span className="ui-check-box" aria-hidden="true"><Icon name="check" cls="ui-check-mark" /></span>
         <span className="ssk-pv-name">{name}</span>
       </label>
       {description ? <p className="ssk-pv-desc">{description}</p> : null}
+      {refused ? <p className="ssk-pv-refused">{t(refused === "folder" ? "skills.add.refused.folder" : "skills.add.refused.other")}</p> : null}
     </li>
   );
 }
@@ -110,7 +112,7 @@ function NpxTab({ s, busy }: { s: AddState; busy: boolean }) {
       <PreviewRow s={s} busy={busy || !ready} can={!!s.npx.trim()} after={null} />
       {p && p.skills.length ? (
         <ul id="ssk-add-list" className="ssk-pv-list" aria-label={t("skills.add.found", { count: p.skills.length })}>
-          {p.skills.map((x) => <NpxPick key={x.name} name={x.name} description={x.description} on={s.pick.includes(x.name)} busy={busy} />)}
+          {p.skills.map((x) => <NpxPick key={x.name} name={x.name} description={x.description} refused={x.refused} on={s.pick.includes(x.name)} busy={busy} />)}
         </ul>
       ) : null}
       {p && rawNpx(s) ? (

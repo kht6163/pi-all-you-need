@@ -94,6 +94,9 @@ export function skillErrorText(e: ApiError | undefined, fallback = "skills.saveF
   if (e.code === "skill_update_refused") return t(UPDATE_REASONS.has(reason) ? `skills.updateRefused.${reason}` : "err.skill_update_refused");
   if (e.code === "skill_exists") return t("err.skill_exists", { name: String(p.name ?? ""), by: byText(p.by) });
   if (e.code === "skill_cli_failed") return t(p.timeout === true ? "skills.cliTimeout" : "err.skill_cli_failed");
+  // (Stage 11.1j, SR16 F1, F5) a name the npx skills CLI would store under another folder; a lock source piayn does not take
+  if (e.code === "bad_skill_pick" && reason === "folder") return t("skills.add.refused.folder");
+  if (e.code === "skills_npx_lock" && p.why === "source") return t("skills.npxLock.source");
   if (e.code === "skill_busy" || e.code === "skill_git_failed" || e.code === "skill_too_large") return t(`err.${e.code}`);
   return requestErrorText(e.code, e.message, e.params);
 }

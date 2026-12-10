@@ -147,7 +147,7 @@ describe("src/skills/npx.ts with the fake CLI", () => {
     const pv3 = await x.preview("o/r");
     s.setConfig({ mode: "escape" });
     const esc = await x.install(pv3.previewId, ["beta"], false);
-    expect(esc.strays?.sort()).toEqual(["data/skills/escaped", "skills/not-picked"]);
+    expect(esc.strays?.sort()).toEqual(["data/skills/escaped", "data/skills/npx-home/.cursor", "skills/not-picked"]);
     expect(existsSync(join(s.home, "skills", "not-picked"))).toBe(true);
     expect(lines.some((l) => l.includes("wrote outside its picks: "))).toBe(true);
     // a failing run (the fake's unknown repository source: exit 2)
@@ -157,6 +157,54 @@ describe("src/skills/npx.ts with the fake CLI", () => {
     const fail = await errOf(() => x.install(pv4.previewId, ["gamma"], true));
     expect([fail.status, fail.code, (fail.params as any).code]).toEqual([502, "skill_cli_failed", 1]);
   }, 60_000);
+
+  test("(Stage 11.1j, SR16 F1) a name the CLI would write under another folder (its sanitizeName) is refused before anything runs: the preview says so, an install 400 bad_skill_pick {reason: folder}; the folder of that name stays", async () => {
+    const s = setup();
+    for (const n of ["PDF", "a-", "good", "Twin", "twin"]) {
+      mkdirSync(join(s.t, "repos", "o__u", "skills", n), { recursive: true });
+      writeFileSync(join(s.t, "repos", "o__u", "skills", n, "SKILL.md"), `---\nname: ${n}\ndescription: the ${n} skill\n---\nbody\n`);
+    }
+    mkdirSync(join(s.home, "skills", "pdf"), { recursive: true });
+    writeFileSync(join(s.home, "skills", "pdf", "SKILL.md"), "mine");
+    const { x } = npxOf(s);
+    const pv = await x.preview("o/u");
+    expect(pv.skills).toEqual([
+      { name: "PDF", description: "the PDF skill", refused: "folder" }, { name: "Twin", description: "the Twin skill", refused: "folder" },
+      { name: "a-", description: "the a- skill", refused: "folder" }, { name: "good", description: "the good skill" }, { name: "twin", description: "the twin skill", refused: "folder" },
+    ]);
+    for (const n of ["PDF", "a-", "twin"]) {
+      const e = await errOf(() => x.install(pv.previewId, ["good", n], true));
+      expect([e.status, e.code, e.params]).toEqual([400, "bad_skill_pick", { name: n, reason: "folder" }]);
+    }
+    expect(readFileSync(join(s.home, "skills", "pdf", "SKILL.md"), "utf8")).toBe("mine");
+    expect(s.runs().map((r) => r.argv.join(" "))).toEqual(["add https://github.com/o/u -l"]);
+    expect((await x.install(pv.previewId, ["good"], false)).installed.map((i) => i.name)).toEqual(["good"]);
+  }, 30_000);
+
+  test("(Stage 11.1j, SR16 F5, F6) update and check only of lock entries whose source piayn's parser takes (github / gitlab); the update wrote for pi only", async () => {
+    const s = setup({ outdated: ["alpha", "beta"] });
+    const { x } = npxOf(s);
+    const pv = await x.preview("o/r");
+    await x.install(pv.previewId, ["alpha", "beta"], false);
+    const lockFile = join(s.home, "data", "skills", "npx-home", ".agents", ".skill-lock.json");
+    const edit = (fn: (l: any) => void) => { const l = JSON.parse(readFileSync(lockFile, "utf8")); fn(l); writeFileSync(lockFile, JSON.stringify(l)); };
+    expect(await x.manager.update("alpha", {})).toMatchObject({ id: "npx:alpha", changed: true });
+    expect(readdirSync(join(s.home, "data", "skills", "npx-home")).sort()).toEqual([".agents", ".pi"]);
+    for (const bad of [{ sourceUrl: "https://git.example.com/o/r.git" }, { sourceType: "local", sourceUrl: "/srv/repo" }, { sourceType: "git" }, { sourceUrl: "file:///srv/repo" }, { sourceUrl: "", source: "https://example.com/.well-known/skills" }]) {
+      edit((l) => { l.skills.beta = { ...l.skills.beta, sourceType: "github", sourceUrl: "https://github.com/o/r.git", source: "o/r", ...bad }; });
+      const e = await errOf(() => x.manager.update("beta", {}));
+      expect([JSON.stringify(bad), e.status, e.code, e.params]).toEqual([JSON.stringify(bad), 409, "skills_npx_lock", { why: "source", name: "beta" }]);
+    }
+    const before = s.runs().length;
+    expect(await x.manager.check()).toEqual([{ id: "npx:alpha", update: {} }, { id: "npx:beta", error: "skills_npx_lock" }]);
+    expect(s.runs().slice(before).map((r) => r.argv)).toEqual([["check", "-g", "alpha"]]);
+    // (a name of the same letters in another case is the CLI's same filter: left out too)
+    edit((l) => { l.skills.ALPHA = { ...l.skills.alpha, sourceType: "local", sourceUrl: "/srv" }; });
+    expect(await x.manager.check()).toEqual([{ id: "npx:ALPHA", error: "skills_npx_lock" }, { id: "npx:alpha", error: "skills_npx_lock" }, { id: "npx:beta", error: "skills_npx_lock" }]);
+    expect(s.runs().length).toBe(before + 1);
+    expect((await errOf(() => x.manager.update("alpha", {}))).code).toBe("skills_npx_lock");
+    expect(s.runs().filter((r) => r.argv[0] === "update").length).toBe(1);
+  }, 30_000);
 
   test("one job at a time: a run while another skill job holds the lock is refused (409 skill_busy); the server's env never finds the real CLI", async () => {
     const s = setup();

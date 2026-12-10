@@ -20,8 +20,8 @@ import { installed, skillErrorText } from "./store.ts";
 /** One skill of a preview (src/skills/install.ts PreviewSkill). */
 export type PreviewSkill = { path: string; name: string; description: string; files: number; bytes: number; executables: string[]; links: string[]; submodules: string[]; body: string; refused?: string };
 export type Preview = { previewId: string; url: string; ref?: string; commit: string; skills: PreviewSkill[] };
-/** An npx preview (src/skills/npx.ts): the CLI's names; `raw`: its output when the list could not be read. */
-export type NpxPreview = { previewId: string; source: string; skills: { name: string; description: string }[]; raw?: string };
+/** An npx preview (src/skills/npx.ts): the CLI's names (refused "folder": the CLI would store it under another folder name, Stage 11.1j); `raw`: its output when the list could not be read. */
+export type NpxPreview = { previewId: string; source: string; skills: { name: string; description: string; refused?: string }[]; raw?: string };
 export type AddTab = "git" | "npx";
 export type AddState = SheetState & {
   /** (c2) the tab shown, the npx source line, its preview, the names typed under a raw one */
@@ -66,7 +66,7 @@ export function setField(k: "url" | "ref" | "path" | "npx", v: string): void {
 export function setTab(tab: AddTab): void {
   const s = get();
   if (s.busy || s.tab === tab) return;
-  const pick = tab === "git" ? (s.preview?.skills.filter((x) => !x.refused && x.name).map((x) => x.name) ?? []) : (s.npxPreview?.skills.map((x) => x.name) ?? []);
+  const pick = (tab === "git" ? s.preview?.skills : s.npxPreview?.skills)?.filter((x) => !x.refused && x.name).map((x) => x.name) ?? [];
   set({ tab, err: "", exists: null, pick });
 }
 export const setTyped = (v: string) => set({ typed: v, exists: null, err: "" });
@@ -96,11 +96,12 @@ async function previewNpx(): Promise<void> {
     const r: any = await api("/api/skills/npx/preview", { method: "POST", body: JSON.stringify({ source: s.npx.trim() }) });
     if (!get().open) return;
     if (!r || typeof r.previewId !== "string") { set({ err: skillErrorText(undefined, "skills.add.failed") }); return; }
-    const skills = (Array.isArray(r.skills) ? r.skills : []).filter((x: any) => x && typeof x.name === "string" && x.name).map((x: any) => ({ name: str(x.name, 200), description: str(x.description) }));
-    const want = typeof r.skill === "string" && skills.some((x: { name: string }) => x.name === r.skill) ? r.skill : "";
+    type One = NpxPreview["skills"][number];
+    const skills: One[] = (Array.isArray(r.skills) ? r.skills : []).filter((x: any) => x && typeof x.name === "string" && x.name).map((x: any) => ({ name: str(x.name, 200), description: str(x.description), ...(typeof x.refused === "string" ? { refused: str(x.refused, 40) } : {}) }));
+    const want = typeof r.skill === "string" && skills.some((x) => x.name === r.skill && !x.refused) ? r.skill : "";
     set({
       npxPreview: { previewId: r.previewId, source: str(r.source, 2000), skills, ...(typeof r.raw === "string" ? { raw: str(r.raw, 16 * 1024) } : {}) },
-      pick: skills.filter((x: { name: string }) => !want || x.name === want).map((x: { name: string }) => x.name),
+      pick: skills.filter((x) => !x.refused && (!want || x.name === want)).map((x) => x.name),
       typed: typeof r.skill === "string" ? str(r.skill, 200) : "",
     });
   } catch (err) {

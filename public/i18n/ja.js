@@ -3844,6 +3844,9 @@
     "err.skills_npx_lock": "npx skills CLI のロックファイルを読み取れませんでした。",
     "err.skill_name_refused": "スキル名が正しくありません。",
     "err.skill_not_npx": "npx でインストールしたスキルではありません。",
+    // (Stage 11.1j, SR16 F1, F5) a name the npx skills CLI would store under another folder; a lock entry whose source piayn does not take
+    "skills.add.refused.folder": "インストールできません: npx skills CLI はこの名前を別のフォルダー名で保存します(小文字にし、一部の文字を置き換えます)。",
+    "skills.npxLock.source": "npx skills CLI のロックファイルに piayn が受け付けないソースがあるため(github.com・gitlab.com のリポジトリのみ)、実行しませんでした。",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.

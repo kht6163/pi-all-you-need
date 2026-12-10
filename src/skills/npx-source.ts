@@ -10,7 +10,7 @@
  *   ref before a path), `github:owner/repo…`, `gitlab:group/…/repo`;
  * - `https://github.com/o/r[.git][/tree/<ref>[/<path>]]`, `https://gitlab.com/<g>/…/<r>[.git][/-/tree/<ref>[/<path>]]`.
  * The parts: a GitHub owner [A-Za-z0-9][A-Za-z0-9-]*, a GitLab group or a repository [A-Za-z0-9][A-Za-z0-9._-]*, a ref's
- * and a path's segments [A-Za-z0-9_.][A-Za-z0-9._-]* and never . or .. (no %, no -, nothing a URL decoder or the CLI's
+ * and a path's segments [A-Za-z0-9_.][A-Za-z0-9._-]* and never ., .. or .git in any case (Stage 11.1j, SR16 F8) (no %, no -, nothing a URL decoder or the CLI's
  * other branches read differently). At most NPX_SOURCE_MAX characters, no control or bidi characters, no leading -.
  * The answer to anything else: NpxError 400 skill_source_refused {reason}.
  */
@@ -39,7 +39,7 @@ const refuse = (reason: SourceRefusal): never => { throw new NpxError("skill_sou
 
 const OWNER = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const PART = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
-const SEGMENT = /^(?!\.\.?$)[A-Za-z0-9_.][A-Za-z0-9._-]{0,99}$/;
+const SEGMENT = /^(?!\.\.?$)(?!\.[Gg][Ii][Tt]$)[A-Za-z0-9_.][A-Za-z0-9._-]{0,99}$/;
 const NAME = /^[A-Za-z0-9_][\w.-]{0,63}$/;
 const VERSION_PIN = /^(?:v?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?|[0-9a-f]{40})$/;
 // C0, DEL, C1, zero-width, bidi and line separators

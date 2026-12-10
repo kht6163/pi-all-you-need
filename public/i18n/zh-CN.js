@@ -3845,6 +3845,9 @@
     "err.skills_npx_lock": "无法读取 npx skills CLI 的锁文件。",
     "err.skill_name_refused": "技能名称无效。",
     "err.skill_not_npx": "这不是用 npx 安装的技能。",
+    // (Stage 11.1j, SR16 F1, F5) a name the npx skills CLI would store under another folder; a lock entry whose source piayn does not take
+    "skills.add.refused.folder": "无法安装：npx skills CLI 会把这个名称存成另一个文件夹名（转为小写并替换部分字符）。",
+    "skills.npxLock.source": "npx skills CLI 的锁文件中有 piayn 不接受的来源（只接受 github.com 和 gitlab.com 仓库），因此没有运行。",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.

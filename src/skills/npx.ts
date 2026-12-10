@@ -25,6 +25,15 @@
  *   -a pi -y -s <name>`, npx.json's entry dropped). No roll back (the CLI has none; user decision 2, 2026-12-10): the
  *   manager has no `rollback`, so the route answers 409 skill_no_rollback and the list's rows say rollback: false.
  *   A name the CLI's lock does not hold: 404 no_such_skill (before anything runs).
+ * (Stage 11.1j, SR16 F1) The CLI writes a skill to the folder sanitizeName(its name) (cliFolder below: lower case,
+ * [a-z0-9._] kept, the rest "-", no leading or trailing . or -) and picks `-s` names in any case: a listed name whose
+ * folder is not the name itself, or two listed names of one folder, would land on another folder than piayn checks and
+ * keeps (a hand-placed or git skill replaced without the 409 and its backup). The preview marks them refused: "folder";
+ * an install of one (a raw preview's typed names too) is 400 bad_skill_pick {name, reason: "folder"} before anything.
+ * (Stage 11.1j, SR16 F5) The CLI's update and check fetch each lock entry's source again: an entry whose sourceType is
+ * not github / gitlab or whose sourceUrl (else source) src/skills/npx-source.ts does not take (or names the other host)
+ * is not run — update 409 skills_npx_lock {why: "source", name}; check asks the CLI of the other names only (`check -g
+ * <names>`; the CLI's filter is any case, so a name of the same letters is left out too) and says that entry's error.
  */
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, cpSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, writeFileSync } from "node:fs";
@@ -52,7 +61,7 @@ export type NpxCliState =
   | { state: "ready"; version: string }
   | { state: "missing" | "changed" | "no_git" };
 
-export type NpxPreviewAnswer = { previewId: string; source: string; skill?: string; skills: { name: string; description: string }[]; raw?: string };
+export type NpxPreviewAnswer = { previewId: string; source: string; skill?: string; skills: { name: string; description: string; refused?: "folder" }[]; raw?: string };
 export type NpxInstallAnswer = { installed: { id: string; name: string; path: string }[]; failed?: string[]; strays?: string[] };
 
 /** One skill's record in data/skills/npx.json: its folder's hashes right after piayn's add or update, the last check. */
@@ -76,6 +85,27 @@ export type NpxSkillsOptions = {
 
 /** An NpxError (or any refusal) as the SkillError the install routes answer. */
 const asSkill = (e: unknown): unknown => (e instanceof Refusal && !(e instanceof SkillError) ? new SkillError(e.code, e.status, e.message, e.params) : e);
+
+/** (Stage 11.1j, SR16 F1) skills 1.10.1 sanitizeName: the folder the CLI writes a skill of that name to. */
+export const cliFolder = (name: string): string => name.toLowerCase().replace(/[^a-z0-9._]+/g, "-").replace(/^[.\-]+|[.\-]+$/g, "");
+/** The names of `names` the CLI would not write to a folder of that name alone (see the head of this file). */
+export function folderRefused(names: string[]): Set<string> {
+  const bad = new Set<string>();
+  const byFolder = new Map<string, string[]>();
+  for (const n of names) {
+    if (cliFolder(n) !== n) bad.add(n);
+    byFolder.set(cliFolder(n), [...(byFolder.get(cliFolder(n)) ?? []), n]);
+  }
+  for (const same of byFolder.values()) if (same.length > 1) for (const n of same) bad.add(n);
+  return bad;
+}
+/** (Stage 11.1j, SR16 F5) A lock entry whose source the CLI may fetch again: github / gitlab, its URL taken by piayn's parser. */
+export function lockSourceOk(e: NpxLockEntry): boolean {
+  if (e.sourceType !== "github" && e.sourceType !== "gitlab") return false;
+  try { return parseNpxSource(e.sourceUrl || e.source).host === `${e.sourceType}.com`; } catch { return false; }
+}
+/** The lower-cased names of the lock's entries whose source is not taken (the CLI's name filter is any case). */
+const unsafeNames = (lock: Record<string, NpxLockEntry>): Set<string> => new Set(Object.keys(lock).filter((n) => !lockSourceOk(lock[n]!)).map((n) => n.toLowerCase()));
 
 /** Why a folder is over the git install's limits (links not followed; a link is refused), or undefined. */
 export function overLimits(dir: string): string | undefined {
@@ -104,7 +134,7 @@ export function createNpxSkills(o: NpxSkillsOptions) {
   const log = o.log ?? (() => {});
   const recordPath = join(p.base, "npx.json");
   const dataDir = join(p.home, "data");
-  const previews = new Map<string, { source: NpxSource; names?: Set<string>; at: number }>();
+  const previews = new Map<string, { source: NpxSource; names?: Set<string>; refused?: Set<string>; at: number }>();
   const prune = () => {
     const now = Date.now();
     for (const [k, v] of previews) if (now - v.at > NPX_PREVIEW_MS) previews.delete(k);
@@ -217,10 +247,11 @@ export function createNpxSkills(o: NpxSkillsOptions) {
     const r = await run({ op: "preview", source: src });
     judge(r, "preview");
     const listed = parsePreview(r.out);
-    const skills = (listed ?? []).slice(0, 200);
+    const refused = folderRefused((listed ?? []).map((s) => s.name));
+    const skills: NpxPreviewAnswer["skills"] = (listed ?? []).slice(0, 200).map((s) => (refused.has(s.name) ? { ...s, refused: "folder" } : s));
     prune();
     const previewId = randomBytes(16).toString("hex");
-    previews.set(previewId, { source: src, ...(listed?.length ? { names: new Set(skills.map((s) => s.name)) } : {}), at: Date.now() });
+    previews.set(previewId, { source: src, ...(listed?.length ? { names: new Set(skills.map((s) => s.name)), refused } : {}), at: Date.now() });
     log(`skills: npx preview of ${src.arg}: ${listed ? `${skills.length} skill(s)` : "no list read"}`);
     return { previewId, source: src.arg, ...(src.skill ? { skill: src.skill } : {}), skills, ...(listed?.length ? {} : { raw: r.tail }) };
   }
@@ -232,6 +263,9 @@ export function createNpxSkills(o: NpxSkillsOptions) {
     if (!Array.isArray(pick) || !pick.length || pick.length > NPX_NAMES_MAX || pick.some((n) => typeof n !== "string")) throw skillError("bad_skill_pick", 400, "pick is a list of skill names from the preview");
     const names = [...new Set(pick as string[])];
     for (const n of names) if (!NAME_RE.test(n) || RESERVED.has(n) || (pv.names && !pv.names.has(n))) throw skillError("bad_skill_pick", 400, "that skill is not one the preview listed", { name: n.slice(0, 64) });
+    // (Stage 11.1j, SR16 F1) the CLI would write it under another folder than its name
+    const typed = folderRefused(names);
+    for (const n of names) if (typed.has(n) || pv.refused?.has(n)) throw skillError("bad_skill_pick", 400, "the npx skills CLI would write that skill under another folder name", { name: n, reason: "folder" });
     const held = names.map((n) => [n, holder(n)] as const).filter(([, by]) => by);
     if (held.length && !replace) throw skillError("skill_exists", 409, "a skill of that name is there already", { name: held[0]![0], by: held[0]![1] });
     for (const [n, by] of held) {
@@ -275,24 +309,37 @@ export function createNpxSkills(o: NpxSkillsOptions) {
   }
 
   async function check(): Promise<CheckFinding[]> {
-    const names = Object.keys(lockSkills()).sort();
+    const lock = lockSkills();
+    const names = Object.keys(lock).sort();
     if (!names.length) return [];
     switchOn();
-    const r = await run({ op: "check" });
-    judge(r, "check", [0, 1]);
-    const outdated = new Set(parseCheck(r.out));
+    // (Stage 11.1j, SR16 F5) the entries whose source piayn does not take: left out of the CLI's check
+    const bad = unsafeNames(lock);
+    const good = names.filter((n) => !bad.has(n.toLowerCase()));
+    let outdated = new Set<string>();
+    if (good.length) {
+      const r = await run(good.length === names.length ? { op: "check" } : { op: "check", names: good });
+      judge(r, "check", [0, 1]);
+      outdated = new Set(parseCheck(r.out));
+    }
+    if (bad.size) log(`skills: the npx skills CLI's lock names a source piayn does not take, not checked: ${names.filter((n) => bad.has(n.toLowerCase())).join(", ")}`);
     const at = Date.now();
     changeRecords((rec) => {
-      for (const n of names) {
+      for (const n of good) {
         if (outdated.has(n)) rec[n] = { ...rec[n], update: { at } };
         else if (rec[n]) delete rec[n]!.update;
       }
     });
-    return names.map((n) => ({ id: `${o.kind}:${n}`, ...(outdated.has(n) ? { update: {} } : {}) }));
+    return names.map((n) => ({ id: `${o.kind}:${n}`, ...(bad.has(n.toLowerCase()) ? { error: "skills_npx_lock" } : outdated.has(n) ? { update: {} } : {}) }));
+  }
+  /** (Stage 11.1j, SR16 F5) An update of `name` refused when the CLI would fetch an entry of that name from a source piayn does not take. */
+  function sourceTaken(name: string): void {
+    if (unsafeNames(lockSkills()).has(name.toLowerCase())) throw skillError("skills_npx_lock", 409, "the npx skills CLI's lock names a source piayn does not take", { why: "source", name });
   }
 
   async function update(name: string, opt: { force?: boolean }): Promise<UpdateDone> {
     const from = npxEntry(name).commit;
+    sourceTaken(name);
     switchOn();
     const rec = readRecords()[name];
     const dir = join(p.skills, name);

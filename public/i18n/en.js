@@ -3848,6 +3848,9 @@
     "err.skills_npx_lock": "The npx skills CLI's lock file could not be read.",
     "err.skill_name_refused": "That skill name is not valid.",
     "err.skill_not_npx": "That is not a skill installed with npx.",
+    // (Stage 11.1j, SR16 F1, F5) a name the npx skills CLI would store under another folder; a lock entry whose source piayn does not take
+    "skills.add.refused.folder": "Can't install: the npx skills CLI would store this name under another folder name (it lower-cases names and changes some characters).",
+    "skills.npxLock.source": "The npx skills CLI's lock names a source piayn does not take (only github.com and gitlab.com repositories), so it was not run.",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.

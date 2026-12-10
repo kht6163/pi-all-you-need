@@ -103,6 +103,8 @@ describe("the source parser (src/skills/npx-source.ts)", () => {
       ["https://github.com/o/r/tree/-x", "name"], ["https://github.com/o/r/tree/main/a/-/raw", "name"], ["https://github.com/o/r/tree/ma%69n", "name"],
       ["gitlab:g/r/-/tree/main", "shape"], ["gitlab:g/r/x/../y", "name"], ["o/r@-s", "name"], ["o/r@a/b", "name"],
       ["https://github.com/o", "shape"], ["https://github.com", "shape"], ["https://gitlab.com/r", "shape"],
+      // (Stage 11.1j, SR16 F8) a .git segment in any case
+      ["o/r/.git/hooks", "name"], ["o/r/x/.GIT", "name"], ["https://github.com/o/r/tree/main/.Git/x", "name"], ["https://github.com/o/r/tree/.git", "name"], ["https://gitlab.com/g/r/-/tree/main/.git", "name"],
     ];
     const got = table.map(([input]) => [input, refused(input)]);
     expect(got).toEqual(table);
@@ -157,6 +159,10 @@ describe("npx-home and its link (prepareNpxHome)", () => {
     expect(readlinkSync(join(p.npxHome, ".agents", "skills"))).toBe(join(home, "skills"));
     for (const d of [p.npxHome, join(p.npxHome, ".agents")]) expect([d, lstatSync(d).isDirectory(), statSync(d).mode & 0o777]).toEqual([d, true, 0o700]);
     expect(prepareNpxHome(p)).toEqual({});
+    // (Stage 11.1j, SR16 F6) .pi/agent, empty: the CLI detects pi (its skills: the universal .agents/skills) and no other agent
+    for (const d of [join(p.npxHome, ".pi"), join(p.npxHome, ".pi", "agent")]) expect([d, lstatSync(d).isDirectory(), statSync(d).mode & 0o777]).toEqual([d, true, 0o700]);
+    expect(readdirSync(join(p.npxHome, ".pi", "agent"))).toEqual([]);
+    expect(readdirSync(p.npxHome).sort()).toEqual([".agents", ".pi"]);
   });
 
   test("mended: a link elsewhere is made again; a folder in its place goes to data/skills/backup with what it held", () => {
@@ -198,6 +204,14 @@ describe("npx-home and its link (prepareNpxHome)", () => {
     writeFileSync(join(c.t, "lock"), "{}");
     symlinkSync(join(c.t, "lock"), join(c.p.npxHome, ".agents", ".skill-lock.json"));
     expect(code(() => prepareNpxHome(c.p))).toBe("skills_npx_home_refused .agents/.skill-lock.json");
+    const d = setup();
+    mkdirSync(d.p.npxHome, { recursive: true });
+    symlinkSync(d.t, join(d.p.npxHome, ".pi"));
+    expect(code(() => prepareNpxHome(d.p))).toBe("skills_npx_home_refused .pi");
+    const e = setup();
+    mkdirSync(join(e.p.npxHome, ".pi"), { recursive: true });
+    symlinkSync(e.t, join(e.p.npxHome, ".pi", "agent"));
+    expect(code(() => prepareNpxHome(e.p))).toBe("skills_npx_home_refused .pi/agent");
   });
 });
 
@@ -227,6 +241,8 @@ describe("a run (runNpx with the fake CLI)", () => {
     expect(readdirSync(join(s.home, "skills")).sort()).toEqual(["alpha", "mine"]);
     expect(readFileSync(join(s.home, "skills", "mine", "SKILL.md"), "utf8")).toBe("mine");
     expect(readlinkSync(join(s.p.npxHome, ".agents", "skills"))).toBe(join(s.home, "skills"));
+    // (Stage 11.1j, SR16 F6) the update wrote for pi only: no other agent's folder in npx-home
+    expect(readdirSync(s.p.npxHome).sort()).toEqual([".agents", ".pi"]);
 
     const runs = s.runs();
     expect(runs.map((r) => r.argv)).toEqual([
@@ -260,6 +276,9 @@ describe("a run (runNpx with the fake CLI)", () => {
     expect(Bun.spawnSync([join(s.p.bin, "git"), "--version"]).stdout.toString()).toMatch(/^git version /);
     // the argv builder alone: the same shapes
     expect(npxArgs({ op: "remove", name: "x" })).toEqual(["remove", "-g", "-a", "pi", "-y", "-s", "x"]);
+    // (Stage 11.1j, SR16 F5) a check of some names only (the lock's others are not piayn's sources)
+    expect(npxArgs({ op: "check", names: ["x", "y"] } as NpxCommand)).toEqual(["check", "-g", "x", "y"]);
+    expect(() => npxArgs({ op: "check", names: ["-x"] } as NpxCommand)).toThrow();
   }, 60_000);
 
   test("refused before any run: bad names, no names, update or remove of a name the CLI's lock does not hold, no git, no CLI", async () => {
@@ -301,7 +320,7 @@ describe("a run (runNpx with the fake CLI)", () => {
     const s = setup({ mode: "escape" });
     const r = await s.run({ op: "add", source: parseNpxSource("o/r"), names: ["alpha"] });
     expect(r.code).toBe(0);
-    expect(r.strays.sort()).toEqual(["data/skills/escaped", "skills/not-picked"]);
+    expect(r.strays.sort()).toEqual(["data/skills/escaped", "data/skills/npx-home/.cursor", "skills/not-picked"]);
     expect(existsSync(join(s.home, "skills", "not-picked"))).toBe(true);
   }, 30_000);
 

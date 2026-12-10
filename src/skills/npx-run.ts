@@ -6,9 +6,11 @@
  * - npx-home = $PIAYN_HOME/data/skills/npx-home (700), its .agents (700) real folders, .agents/skills an absolute link to
  *   $PIAYN_HOME/skills; checked before every run (prepareNpxHome): a link elsewhere is made again, a folder in its place
  *   goes to data/skills/backup/, npx-home, .agents or the CLI's lock (.agents/.skill-lock.json, written through
- *   realpath by the CLI) being a link is refused (skills_npx_home_refused).
+ *   realpath by the CLI) being a link is refused (skills_npx_home_refused). (Stage 11.1j, SR16 F6) npx-home/.pi/agent
+ *   (700, real folders, left empty): the CLI detects pi there (skills 1.10.1 agents.pi.detectInstalled), so a run
+ *   without -a (update) targets pi and the universal agents — all of them .agents/skills — not every agent's folder.
  * - argv: six shapes only (npxArgs): `add <src> -l` (preview), `add <src> -g -a pi -y --copy --bypass-audit --json -s
- *   <name>…`, `list -g --json`, `check -g`, `update -g -y --bypass-audit <name>`, `remove -g -a pi -y -s <name>`. The
+ *   <name>…`, `list -g --json`, `check -g [<name>…]`, `update -g -y --bypass-audit <name>`, `remove -g -a pi -y -s <name>`. The
  *   source is src/skills/npx-source.ts's (checked again here); names are skill names (no leading -: never a flag), 1-50,
  *   given last (`-s` is a list option: it takes the positionals after it); update and remove only of a name the CLI's
  *   lock holds (skill_not_npx). No --full-depth (user decision 2, 2026-12-10: the CLI's default — skills from vercel,
@@ -23,7 +25,8 @@
  * - limits (runNpx): its own process group (detached), killed whole at the time limit (add 5 min, check and update
  *   3 min, the rest 60 s) and after it ends (what it left); output kept to 1 MiB (more: the group killed,
  *   outputCapped); every second TMPDIR's and the picked skills' folders' size (over 200 MiB: the group killed,
- *   tooLarge). What it wrote outside its picks — a new name in $PIAYN_HOME/skills or in data/skills, the link changed —
+ *   tooLarge). What it wrote outside its picks — a new name in $PIAYN_HOME/skills, in data/skills or (Stage 11.1j) at
+ *   npx-home's top, the link changed —
  *   comes back as `strays` (nothing removed). One run at a time is the caller's (src/skills/job.ts, Stage 11.1d c2).
  * The output is read after cleanText (ANSI and control characters gone): parseJsonOutput (add --json, list --json),
  * parsePreview (add -l's "Available Skills"), parseCheck (check's "↑ <name> has an update" lines).
@@ -55,6 +58,8 @@ export function npxPaths(home: string): NpxPaths {
 }
 /** data/skills entries the runner itself keeps (not strays). */
 const OWN = new Set(["npx-home", "bin", "tmp", "run", "backup"]);
+/** npx-home's own top entries (Stage 11.1j: any other one made by a run is a stray). */
+const OWN_HOME = new Set([".agents", ".pi"]);
 
 const refused = (what: string) => new NpxError("skills_npx_home_refused", 409, `the npx skills home is not as piayn made it (${what} is a link or not a folder)`, { what });
 
@@ -82,6 +87,8 @@ export function prepareNpxHome(p: NpxPaths): { mended?: "link" | "folder" } {
   realDir(p.base, "data/skills");
   realDir(p.npxHome, "npx-home");
   realDir(p.agents, ".agents");
+  realDir(join(p.npxHome, ".pi"), ".pi");
+  realDir(join(p.npxHome, ".pi", "agent"), ".pi/agent");
   try {
     const st = lstatSync(p.lock);
     if (!st.isFile()) throw refused(".agents/.skill-lock.json");
@@ -161,7 +168,8 @@ export type NpxCommand =
   | { op: "preview"; source: NpxSource }
   | { op: "add"; source: NpxSource; names: string[] }
   | { op: "list" }
-  | { op: "check" }
+  /** (Stage 11.1j, SR16 F5) names: only those (the lock's others hold a source piayn does not take) */
+  | { op: "check"; names?: string[] }
   | { op: "update"; name: string }
   | { op: "remove"; name: string };
 
@@ -187,7 +195,11 @@ export function npxArgs(cmd: NpxCommand): string[] {
       return ["add", src, "-g", "-a", "pi", "-y", "--copy", "--bypass-audit", "--json", "-s", ...names];
     }
     case "list": return ["list", "-g", "--json"];
-    case "check": return ["check", "-g"];
+    case "check": {
+      const names = cmd.names === undefined ? [] : Array.isArray(cmd.names) ? cmd.names.map(checkName) : [checkName(undefined)];
+      if (cmd.names !== undefined && (names.length < 1 || names.length > 1000)) throw badName();
+      return ["check", "-g", ...names];
+    }
     case "update": return ["update", "-g", "-y", "--bypass-audit", checkName(cmd.name)];
     case "remove": return ["remove", "-g", "-a", "pi", "-y", "-s", checkName(cmd.name)];
   }
@@ -318,7 +330,7 @@ export async function runNpx(cmd: NpxCommand, o: RunNpxOptions): Promise<NpxRun>
   realDir(p.tmp, "data/skills/tmp");
   const tmp = join(p.tmp, randomBytes(8).toString("hex"));
   mkdirSync(tmp, { mode: 0o700 });
-  const skillsBefore = entries(p.skills), baseBefore = entries(p.base);
+  const skillsBefore = entries(p.skills), baseBefore = entries(p.base), homeBefore = entries(p.npxHome);
 
   const t0 = Date.now();
   let proc: ReturnType<typeof Bun.spawn>;
@@ -370,6 +382,7 @@ export async function runNpx(cmd: NpxCommand, o: RunNpxOptions): Promise<NpxRun>
   const strays: string[] = [];
   for (const e of entries(p.skills)) if (!skillsBefore.has(e) && !picks.includes(e)) strays.push(`skills/${e}`);
   for (const e of entries(p.base)) if (!baseBefore.has(e) && !OWN.has(e)) strays.push(`data/skills/${e}`);
+  for (const e of entries(p.npxHome)) if (!homeBefore.has(e) && !OWN_HOME.has(e)) strays.push(`data/skills/npx-home/${e}`);
   try { if (readlinkSync(p.link) !== p.skills) strays.push("data/skills/npx-home/.agents/skills"); } catch { strays.push("data/skills/npx-home/.agents/skills"); }
   const out = cleanText(Buffer.concat(chunks).toString("utf8"));
   return { code: proc.exitCode ?? 128, out, ms: Date.now() - t0, tail: clipMasked(maskAll(out), NPX_TAIL, { end: true }), ...r, strays };

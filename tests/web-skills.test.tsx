@@ -454,6 +454,15 @@ describe("Stage 11.1h c2: the add sheet's npx skills tab (React)", () => {
     routes["POST /api/skills/npx/preview"] = coded("skill_source_refused", { reason: "host" });
     fireEvent.click(q("#ssk-add-preview")!);
     await waitFor(() => expect(q("#ssk-add-err")!.textContent).toBe(tt("skills.refused.host")));
+    // (Stage 11.1j, SR16 F1) a name the CLI would store under another folder: not ticked, not tickable, said; a typed one refused in words
+    routes["POST /api/skills/npx/preview"] = { previewId: "f".repeat(32), source: "o/r", skills: [{ name: "PDF", description: "", refused: "folder" }, { name: "pdf-x", description: "" }] };
+    fireEvent.click(q("#ssk-add-preview")!);
+    await waitFor(() => expect(document.querySelectorAll("#ssk-add-list .ssk-pv").length).toBe(2));
+    const boxes = [...document.querySelectorAll<HTMLInputElement>("#ssk-add-list input")];
+    expect([boxes.map((i) => [i.checked, i.disabled]), q('[data-skill="PDF"] .ssk-pv-refused')!.textContent, A.addSheet.getState().pick]).toEqual([[[false, true], [true, false]], tt("skills.add.refused.folder"), ["pdf-x"]]);
+    routes["POST /api/skills/npx/install"] = coded("bad_skill_pick", { name: "PDF", reason: "folder" });
+    fireEvent.click(q("#ssk-add-go")!);
+    await waitFor(() => expect(q("#ssk-add-err")!.textContent).toBe(tt("skills.add.refused.folder")));
     act(() => A.closeAdd(false));
   });
 
