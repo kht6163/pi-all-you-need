@@ -633,6 +633,16 @@ describe("i18n (web UI languages)", () => {
     for (const k of keys) if (k !== "lang.name") expect([k, /[가-힣]/.test(dicts.en[k])]).toEqual([k, false]);
   });
 
+  test("(Stage 11.1m) ko speaks 해요체: no value ends a sentence in 합니다체 (~습니다 / ~ㅂ니다 / ~니까)", () => {
+    // The user's UI register is 해요체 ("~해요", "~예요", "~없어요"); 합니다체 endings crept in (212 values before 11.1m). No exceptions:
+    // a value that must quote a formal sentence would need an allowlist here, with its reason.
+    // ~ㅂ니다 is any syllable with the ㅂ final + 니다 (입니다, 합니다, 됩니다, 갑니다 ...); 니까 likewise (습니까, 합니까).
+    const finalB = (c: string) => c >= "가" && c <= "힣" && (c.charCodeAt(0) - 0xac00) % 28 === 17;
+    const formal = (v: string) => [...v.matchAll(/([가-힣])니[다까]/g)].some((m) => m[1] === "습" || finalB(m[1]!));
+    const bad = Object.entries(KO).filter(([, v]) => formal(v)).map(([k]) => k);
+    expect(bad).toEqual([]);
+  });
+
   test("source: no key written twice in a file; the same '// ---- <feature>' sections (sorted) with the same keys in every locale", () => {
     /** A dictionary file's sections, in file order: [name, keys]. Read as text: a repeated key parses (the later wins). */
     const sectionsOf = (src: string) => {
