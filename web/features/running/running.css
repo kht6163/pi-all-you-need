@@ -85,7 +85,8 @@
 .rn-pill[data-kind="linked"]{ color:var(--fg); border-color:var(--border-strong); }
 .rn-pill[data-kind="limited"], .rn-pill[data-kind="asking"], .rn-pill[data-kind="stalled"]{ color:var(--fg-muted); border-color:var(--border-strong); }
 @keyframes rn-pulse{ 0%,100%{ opacity:1; } 50%{ opacity:.35; } }
-.rn-stop{ color:var(--danger); border-color:var(--danger); }
+/* (Stage 11.1f) a danger: a neutral button with red words (the pills' border) */
+.rn-stop{ position:relative; color:var(--danger); }
 .rn-stop .i{ width:12px; height:12px; }
 .rn-stop:hover{ background:var(--surface); }
 .rn-stop:disabled{ opacity:.5; cursor:default; }
@@ -134,9 +135,11 @@
   .rn-tick{ font-size:10px; }
   .rn-row{ grid-template-columns:minmax(0, 1fr); grid-template-areas:"who" "work" "scheds"; }
 }
-/* a touch screen: 44 px targets */
+/* a touch screen: 44 px targets. (Stage 11.1f) Stop looks as Busy beside it: only its target is 44 px, up and down (not
+   over the pills beside it), the pills' lines 11 px from what is above and below them and 22 px apart */
 @media (pointer: coarse){
-  .rn-stop{ min-height:44px; padding:0 14px; }
+  .rn-pills{ padding-block:11px; row-gap:22px; }
+  .rn-stop::after{ content:""; position:absolute; left:0; right:0; top:50%; height:44px; transform:translateY(-50%); }
   .rn-close{ width:44px; height:44px; }
   .rn-tab{ min-height:44px; }
   .rn-track{ height:36px; }

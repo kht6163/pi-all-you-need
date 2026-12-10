@@ -71,13 +71,16 @@ export default [
     },
   },
   {
-    name: "running-now (Stage 4.5a): at 390 px the drawer's button opens it, one column filling the screen; the schedule cancelled",
+    name: "running-now (Stage 4.5a): at 390 px the drawer's button opens it, one column filling the screen; (Stage 11.1f) a touch screen's Stop as tall as Busy, its target 44 px; the schedule cancelled",
+    timeout: 30000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      const busy2 = await freshSession(ctx);
+      expect(await postFromPage(page, `/api/sessions/${busy2}/messages`, { text: `STUB_BASH:sleep 31.${process.pid}` })).toBe(202);
       try {
         await viewport(page, { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
-        await page.until(`window.innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the drawer closed");
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await page.until(`window.innerWidth === 390 && matchMedia("(pointer: coarse)").matches && document.getElementById("sidebar").inert`, "390 px with touch, the drawer closed");
         await page.eval(`document.getElementById("menu").click()`);
         await page.until(`document.body.classList.contains("drawer-open") && document.getElementById("rn-btn").getClientRects().length`, "the drawer with the button");
         await page.eval(`document.getElementById("rn-btn").click()`);
@@ -89,9 +92,22 @@ export default [
           return { panel: [Math.round(p.left), Math.round(p.width)], wide, row: cols("#rn-matrix .rn-row"), tl: cols("#rn-tl .rn-tl-grid") };
         })()`);
         expect(m).toEqual({ panel: [0, 390], wide: [], row: 1, tl: 1 });
+        // (Stage 11.1f) touch: Stop looks like Busy beside it (the same height), its target 44 px tall — only up and down
+        // (10 px past its edges is still Stop), not over Busy beside it nor the title above it
+        await page.until(`${row(busy2)} && ${row(busy2)}.querySelector(".rn-stop:not([disabled])")`, "the busy row with Stop", 15000);
+        const s = await page.eval<any>(`(() => {
+          const r = ${row(busy2)}, st = r.querySelector(".rn-stop"), b = st.getBoundingClientRect(), p = r.querySelector('.rn-pill[data-kind="busy"]').getBoundingClientRect();
+          const n = r.querySelector(".rn-name").getBoundingClientRect(), x = (b.left + b.right) / 2, y = (b.top + b.bottom) / 2;
+          const on = (px, py, el) => { const e = document.elementFromPoint(px, py); return !!e && el.contains(e); };
+          return { h: Math.round(b.height) === Math.round(p.height), hit: [on(x, b.top - 10, st), on(x, b.bottom + 10, st)], busy: on((p.left + p.right) / 2, (p.top + p.bottom) / 2, r.querySelector('.rn-pill[data-kind="busy"]')), name: on(n.left + 4, (n.top + n.bottom) / 2, r.querySelector(".rn-name")) };
+        })()`);
+        expect(s).toEqual({ h: true, hit: [true, true], busy: true, name: true });
+        await page.eval(`${row(busy2)}.querySelector(".rn-stop").click()`);
+        await page.until(`${shown} && !${row(busy2)}`, "stopped: off the board", 15000);
         await page.key("Escape", "Escape", 27);
         await page.until(`!${shown} && ${layers(0)}`, "Esc closed it");
       } finally {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: false }).catch(() => {});
         await viewport(page, null);
       }
       const del = await page.eval<number>(`fetch("/api/sessions/${idle}/schedules/${sched}", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`);

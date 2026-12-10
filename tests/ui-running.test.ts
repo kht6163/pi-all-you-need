@@ -146,6 +146,6 @@ describe("web/features/running (texts, CSS)", () => {
     for (const n of [0, 37, 100]) expect(css).toContain(`.rn-tl [data-x="${n}"]{ left:${n}%; }`);
     expect(css.match(/\.rn-tl \[data-x="\d+"\]\{ left:\d+%; \}/g)?.length).toBe(101);
     expect(css).toMatch(/@media \(max-width: 699px\)\{[^]*\.rn-row\{ grid-template-columns:minmax\(0, 1fr\);/);
-    expect(css).toMatch(/@media \(pointer: coarse\)\{\n  \.rn-stop\{ min-height:44px;/);
+    // (Stage 11.1f) Stop's touch target: the e2e running-now 390 px step measures it (no CSS text pinned, D439)
   });
 });
