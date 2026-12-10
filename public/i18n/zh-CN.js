@@ -4668,6 +4668,7 @@
     "viewer.up": "上级文件夹",
     "viewer.loading": "加载中…",
     "viewer.failed": "无法打开：{error}",
+    "viewer.manyNamed": "{name}：{count, plural, other {有 # 个同名文件}}（{paths}）。请用带文件夹的路径打开",
     "viewer.binary": "二进制文件，不显示 ({size})",
     "viewer.tooLarge": "文件太大，无法显示 ({size})。请让代理显示你需要的部分",
     "viewer.emptyDir": "空文件夹",

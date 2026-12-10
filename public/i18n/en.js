@@ -4672,6 +4672,7 @@
     "viewer.up": "Parent folder",
     "viewer.loading": "Loading…",
     "viewer.failed": "Couldn't open it: {error}",
+    "viewer.manyNamed": "{name}: {count, plural, one {# file has this name} other {# files have this name}} ({paths}). Open one by its folder",
     "viewer.binary": "Binary file, not shown ({size})",
     "viewer.tooLarge": "Too large to show ({size}). Ask the agent to show the part you need",
     "viewer.emptyDir": "Empty folder",

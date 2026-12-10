@@ -14,7 +14,30 @@ export function openPathFrom(e: Event, p: HTMLElement): void {
   if (sel && sel.toString() && sel.containsNode(p, true)) return; // selecting the text, not opening it
   e.stopPropagation();
   const { path, line } = splitLine(p.dataset.path) as { path: string; line: number };
-  openViewer(path, line);
+  openViewer(path, line, nearFolders(p));
+}
+
+/** How many folders a bare name is looked for in (one GET /view each). */
+const NEAR_MAX = 8;
+
+/**
+ * (Stage 11.1n) The folders the other paths of `p`'s row (an answer, a tool card) name, where a bare name (no "/") of
+ * it may be: a folder's path (`docs/plan/`) or a file's folder (`docs/plan/a.md`), the nearest before `p` first, then
+ * the ones after it; no line suffix, no repeats, not the top ("", "/", ".": the name as written is looked for there).
+ */
+export function nearFolders(p: HTMLElement): string[] {
+  const row = p.closest("[data-key]") ?? p.parentElement;
+  if (!row) return [];
+  const all = [...row.querySelectorAll<HTMLElement>("[data-path]")];
+  const i = all.indexOf(p);
+  const out: string[] = [];
+  for (const n of [...all.slice(0, Math.max(i, 0)).reverse(), ...all.slice(i + 1)]) {
+    const { path } = splitLine(n.dataset.path) as { path: string; line: number };
+    const dir = path.endsWith("/") ? path.replace(/\/+$/, "") : path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+    if (dir && dir !== "." && !out.includes(dir)) out.push(dir);
+    if (out.length >= NEAR_MAX) break;
+  }
+  return out;
 }
 
 /** The log's click (any [data-path]) and Enter / Space (a path's code or image) open the path. */

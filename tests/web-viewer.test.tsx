@@ -304,3 +304,83 @@ describe("what it shows", () => {
     await shut();
   });
 });
+
+// (Stage 11.1n) a bare name (no "/") in an answer: `2026-12-10-x.html` under a table, its folder named above it
+// (`docs/plan/`). As written it is looked for in the session's folder (a file there wins: what the name says, one
+// request); missing there, in the folders the answer's other paths name (the nearest before it first), then the one
+// file of the project with that name (GET /files?q=); several: which, in the error.
+describe("a bare name from the log", () => {
+  const files = (q: string) => `/api/sessions/7/files?q=${encodeURIComponent(q)}`;
+  const missing = () => Object.assign(new Error("no such file or folder"), { code: "no_such_file" });
+  const html = (path: string) => ({ ...TEXT, path: `/p/${path}`, display: path, lang: "html" });
+
+  test("nearFolders: the row's other paths' folders, the nearest before first, then after; no dupes, no line suffix", async () => {
+    const { nearFolders } = await import("../web/features/rich/paths.ts");
+    const row = document.createElement("div");
+    row.dataset.key = "a1";
+    const code = (path: string) => { const c = document.createElement("code"); c.dataset.path = path; row.append(c); return c; };
+    code("src/z/far.ts:3"); code("docs/plan/"); code("docs/plan/a.md"); const me = code("b.html"); code("web/x/y.ts:12-14"); code("c.pdf");
+    document.body.append(row);
+    expect(nearFolders(me)).toEqual(["docs/plan", "src/z", "web/x"]);
+    row.remove();
+  });
+
+  test("the name where it is: opened as is, nothing else asked", async () => {
+    await act(async () => { W.fakeApi({ [view("b.html")]: html("b.html") }); openViewer("b.html", 0, ["docs/plan"]); });
+    await waitFor(() => expect($("fv-title").textContent).toBe("b.html"));
+    expect(W.calls).toEqual([view("b.html")]);
+    await shut();
+  });
+
+  test("missing as is: the answer's folders in turn, the first that has it opens (its line kept)", async () => {
+    W.fakeApi({ [view("b.ts")]: missing(), [view("docs/plan/b.ts")]: missing(), [view("src/z/b.ts")]: { ...TEXT, path: "/p/src/z/b.ts", display: "src/z/b.ts" } });
+    await act(async () => { openViewer("b.ts", 12, ["docs/plan", "src/z", "web/x"]); });
+    await waitFor(() => expect($("fv-title").textContent).toBe("src/z/b.ts"));
+    expect(W.calls).toEqual([view("b.ts"), view("docs/plan/b.ts"), view("src/z/b.ts")]);
+    expect([viewer.getState().path, viewer.getState().line]).toEqual(["src/z/b.ts", 12]);
+    await shut();
+  });
+
+  test("in none of them: the project's one file of that name (GET /files?q=)", async () => {
+    W.fakeApi({ [view("b.pdf")]: missing(), [view("docs/b.pdf")]: missing(), [files("b.pdf")]: { files: ["a/b.pdf.md", "x/b.pdf", "xb.pdf"], truncated: false, version: "v", source: "git" }, [view("x/b.pdf")]: { kind: "binary", path: "/p/x/b.pdf", display: "x/b.pdf", size: 9 } });
+    await act(async () => { openViewer("b.pdf", 0, ["docs"]); });
+    await waitFor(() => expect($("fv-title").textContent).toBe("x/b.pdf"));
+    expect(W.calls).toEqual([view("b.pdf"), view("docs/b.pdf"), files("b.pdf"), view("x/b.pdf")]);
+    await shut();
+  });
+
+  test("several files of that name: the error says which; none: the first error as before", async () => {
+    W.fakeApi({ [view("b.md")]: missing(), [files("b.md")]: { files: ["a/b.md", "c/d/b.md"], truncated: false, version: "v", source: "git" } });
+    await act(async () => { openViewer("b.md", 0, []); });
+    await waitFor(() => expect(document.querySelector("#fv-body .fv-error")?.textContent).toBe(tt("viewer.manyNamed", { name: "b.md", count: 2, paths: "a/b.md, c/d/b.md" })));
+    W.fakeApi({ [view("n.md")]: missing(), [files("n.md")]: { files: [], truncated: false, version: "v", source: "git" } });
+    await act(async () => { openViewer("n.md", 0, []); });
+    await waitFor(() => expect(document.querySelector("#fv-body .fv-error")?.textContent).toBe(tt("viewer.failed", { error: L().requestErrorText("no_such_file", "no such file or folder") })));
+    expect(W.calls).toEqual([view("b.md"), files("b.md"), view("n.md"), files("n.md")]);
+    await shut();
+  });
+
+  test("a path with a folder, or opened from elsewhere (no folders given): no search", async () => {
+    W.fakeApi({ [view("docs/b.md")]: missing(), [view("c.md")]: missing() });
+    await act(async () => { openViewer("docs/b.md", 0, ["src"]); });
+    await waitFor(() => expect(document.querySelector("#fv-body .fv-error")).not.toBeNull());
+    await act(async () => { openViewer("c.md"); });
+    await waitFor(() => expect(W.calls).toEqual([view("docs/b.md"), view("c.md")]));
+    await waitFor(() => expect(viewer.getState().error).not.toBeNull());
+    await shut();
+  });
+
+  test("a click on a bare name in an answer asks with that answer's folders", async () => {
+    const { installPaths } = await import("../web/features/rich/paths.ts");
+    const log = document.createElement("div");
+    log.innerHTML = '<div data-key="a2"><div class="md"><p><code data-path="docs/plan/">docs/plan/</code></p><table><tr><td><code data-path="b.ts:7">b.ts:7</code></td></tr></table></div></div>';
+    document.body.append(log);
+    installPaths(log);
+    W.fakeApi({ [view("b.ts")]: missing(), [view("docs/plan/b.ts")]: { ...TEXT, path: "/p/docs/plan/b.ts", display: "docs/plan/b.ts" } });
+    await act(async () => { (log.querySelector('[data-path="b.ts:7"]') as HTMLElement).click(); });
+    await waitFor(() => expect($("fv-title").textContent).toBe("docs/plan/b.ts"));
+    expect(viewer.getState().line).toBe(7);
+    log.remove();
+    await shut();
+  });
+});

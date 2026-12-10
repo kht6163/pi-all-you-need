@@ -4695,6 +4695,7 @@
     "viewer.up": "상위 폴더",
     "viewer.loading": "불러오는 중…",
     "viewer.failed": "열지 못했어요: {error}",
+    "viewer.manyNamed": "{name}: {count, plural, other {이 이름의 파일이 #개 있어요}} ({paths}). 폴더까지 적힌 경로로 열어 주세요",
     "viewer.binary": "바이너리 파일이라 보여 줄 수 없어요 ({size})",
     "viewer.tooLarge": "파일이 너무 커서 보여 줄 수 없어요 ({size}). 필요한 부분을 에이전트에게 보여 달라고 하세요",
     "viewer.emptyDir": "빈 폴더예요",

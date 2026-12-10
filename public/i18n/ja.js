@@ -4667,6 +4667,7 @@
     "viewer.up": "親フォルダ",
     "viewer.loading": "読み込み中…",
     "viewer.failed": "開けませんでした: {error}",
+    "viewer.manyNamed": "{name}: {count, plural, other {この名前のファイルが # 個あります}} ({paths})。フォルダー付きのパスで開いてください",
     "viewer.binary": "バイナリファイルのため表示できません ({size})",
     "viewer.tooLarge": "大きすぎて表示できません ({size})。必要な部分をエージェントに表示させてください",
     "viewer.emptyDir": "空のフォルダです",

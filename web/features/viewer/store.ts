@@ -44,8 +44,11 @@ export type ViewerState = {
 export const viewer = createStore<ViewerState>(() => ({ open: false, seq: 0, sid: "", path: "", line: 0, view: null, error: null, source: false, opener: null, focus: "close" }));
 
 
-/** Opens `path` of the open session (none: nothing); `line` > 1: the text scrolled to it. */
-export function openViewer(path: string, line = 0): void {
+/**
+ * Opens `path` of the open session (none: nothing); `line` > 1: the text scrolled to it. `near` (a path in the log,
+ * Stage 11.1n): the folders its answer names, where a bare name missing in the session's folder is looked for next.
+ */
+export function openViewer(path: string, line = 0, near?: string[]): void {
   const sid = stores().session.getState().sid ?? "";
   if (!sid || !path) return;
   const was = viewer.getState();
@@ -54,18 +57,61 @@ export function openViewer(path: string, line = 0): void {
   const opener = was.open ? was.opener : a && a !== document.body ? a : null;
   const seq = was.seq + 1;
   viewer.setState({ open: true, seq, sid, path, line, view: null, error: null, source: false, opener, focus: was.open ? "body" : "close" });
-  void load(seq, sid, path);
+  void load(seq, sid, path, near);
 }
 
-async function load(seq: number, sid: string, path: string): Promise<void> {
+/** A name with no folder in it (`plan.md`, `plan.md` of `plan.md:12`): the only kind looked for elsewhere. */
+const bare = (p: string) => p !== "" && p !== "." && p !== ".." && !p.includes("/") && !p.includes("\\");
+/** How many paths a several-named error lists. */
+const MANY_SHOWN = 3;
+
+/**
+ * (Stage 11.1n) Where a bare name missing in the session's folder is: the first of `near`'s folders that has it (in
+ * their order), else the project's one file of that name (GET /files?q=, the @ list: the session's folder, confined as
+ * the view route is). {view} found; {many} several files of that name and no folder of `near` has it; {} none.
+ */
+async function findBare(sid: string, name: string, near: string[]): Promise<{ path?: string; view?: FileView; many?: string[] }> {
+  const look = async (path: string) => {
+    try { return (await api(viewUrl(sid, path))) as FileView; } catch (e) { if (loggedOut(e)) throw e; return undefined; }
+  };
+  for (const dir of near) {
+    const path = `${dir}/${name}`, v = await look(path);
+    if (v) return { path, view: v };
+  }
+  let files: string[] = [];
+  try {
+    const r = (await api(`/api/sessions/${encodeURIComponent(sid)}/files?q=${encodeURIComponent(name)}`)) as { files?: unknown };
+    if (Array.isArray(r?.files)) files = r.files.filter((f): f is string => typeof f === "string" && (f === name || f.endsWith(`/${name}`)));
+  } catch (e) { if (loggedOut(e)) throw e; }
+  if (files.length > 1) return { many: files };
+  const v = files.length === 1 ? await look(files[0]!) : undefined;
+  return v ? { path: files[0]!, view: v } : {};
+}
+
+async function load(seq: number, sid: string, path: string, near?: string[]): Promise<void> {
+  const stale = () => viewer.getState().seq !== seq || !viewer.getState().open;
   try {
     const v = (await api(viewUrl(sid, path))) as FileView;
-    if (viewer.getState().seq !== seq || !viewer.getState().open) return;
+    if (stale()) return;
     viewer.setState({ view: v });
   } catch (err) {
-    if (viewer.getState().seq !== seq || !viewer.getState().open) return;
+    if (stale()) return;
     if (loggedOut(err)) return; // the login form closed the viewer
     const e = err as ApiError;
+    // (Stage 11.1n) a bare name of an answer (`plan.html` in a table, its folder named above): as written it is the
+    // session's folder's file (that one wins: what the name says); missing there, looked for where the answer points
+    if (near && e.code === "no_such_file" && bare(path)) {
+      let found: Awaited<ReturnType<typeof findBare>>;
+      try { found = await findBare(sid, path, near); } catch { return; } // (logged out: the login form closed it)
+      if (stale()) return;
+      if (found.view) { viewer.setState({ path: found.path!, view: found.view }); return; }
+      const many = found.many;
+      if (many) {
+        const paths = many.slice(0, MANY_SHOWN).join(", ") + (many.length > MANY_SHOWN ? ", …" : "");
+        viewer.setState({ error: () => t("viewer.manyNamed", { name: path, count: many.length, paths }) });
+        return;
+      }
+    }
     viewer.setState({ error: () => t("viewer.failed", { error: requestErrorText(e.code, e.message, e.params) }) });
   }
 }
