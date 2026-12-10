@@ -4634,7 +4634,6 @@
     "wf.needs": "{ids} 기다리는 중",
     "wf.waiting": "{time} 기다림",
     "wf.afterScope": "{id} 다음 (같은 파일)",
-    "wf.slot": "빈 자리 기다림",
     "wf.plan": "계획 승인 기다림",
     "wf.model": "멈춤: 모델 실패",
     "wf.held": "보류: 내가 중지함",

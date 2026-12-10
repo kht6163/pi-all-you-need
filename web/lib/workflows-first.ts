@@ -8,7 +8,7 @@ const I18N = () => root.PiaynI18n;
 export const tr = (key: any, params?: any) => (I18N() ? I18N().t(key, params) : key);
 const RUN_STATUSES = ["running", "paused", "completed", "failed", "cancelled"];
 const NODE_STATES = ["pending", "queued", "running", "held", "completed", "failed", "stopped", "cancelled", "skipped"];
-const WAITS = ["slot", "scope", "plan", "model"];
+const WAITS = ["scope", "plan", "model"]; // (Stage 11.0b: an old document's "slot" reads as no reason)
 const ID = /^[a-z0-9][a-z0-9-]{0,29}$/;
 const time = (v: any) => (Number.isSafeInteger(v) && v > 0 ? v : 0);
 const str = (v: any, n: any) => (typeof v === "string" ? v.slice(0, n) : "");

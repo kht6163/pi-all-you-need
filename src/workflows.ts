@@ -71,9 +71,9 @@ export type WorkflowNode = {
   sessionId?: string;
   /** Earlier attempts' sessions (a retry starts a new one), at most 5. */
   attempts?: string[];
-  /** Why a queued node waits: a node at work writing the same files (scopeWith), plan mode, a model failure; "slot" (a
-   * free slot) only in a document from before Stage 10.9t, until the scheduler's next pass. */
-  waitsFor?: "slot" | "scope" | "plan" | "model";
+  /** Why a queued node waits: a node at work writing the same files (scopeWith), plan mode, a model failure. (A document
+   * from before Stage 10.9t may still hold "slot" until the scheduler's next pass: `waitOf` reads it as no reason.) */
+  waitsFor?: "scope" | "plan" | "model";
   scopeWith?: string;
   /** (send, Stage 5.2h) the message a finished node is revived with when it starts again. */
   revive?: string;
@@ -150,6 +150,8 @@ export function activeNodes(doc: Pick<WorkflowsState, "runs"> | undefined): numb
   for (const r of Object.values(doc?.runs ?? {})) for (const x of Object.values(r.nodes)) if (x.state === "running" || x.state === "held") n++;
   return n;
 }
+/** A node's wait as read from its document: a known reason, or none (Stage 11.0b: an old document's "slot"). */
+const waitOf = (n: WorkflowNode): WorkflowNode["waitsFor"] => (n.waitsFor === "scope" || n.waitsFor === "plan" || n.waitsFor === "model" ? n.waitsFor : undefined);
 const set = <O extends object, K extends keyof O>(o: O, k: K, v: O[K]) => { if (o[k] !== v) o[k] = v; };
 const unset = <O extends object>(o: O, k: keyof O) => { if (Object.hasOwn(o, k)) delete o[k]; };
 
@@ -314,7 +316,11 @@ export function nodeLine(id: string, n: WorkflowNode, nd: WorkflowNodeInput | un
   if (n.state === "completed") return `- ${id}: completed${sess} -> ${handoffPath(rid, id)}`;
   if (n.state === "running") return `- ${id}: running${sess},${ago(n.startedAt)}`;
   if (n.state === "held") return `- ${id}: held${sess}: the user stopped it`;
-  if (n.state === "queued") return `- ${id}: queued${ago(n.queuedAt)}: ${n.waitsFor === "scope" ? `after ${n.scopeWith} (same files)` : n.waitsFor === "plan" ? "plan mode: writes wait for the plan's approval" : n.waitsFor === "model" ? "the run paused for a model failure" : "for a free slot"}`;
+  if (n.state === "queued") {
+    // (Stage 11.0b) no reason: an old document's slot wait, until the scheduler's next pass
+    const w = waitOf(n);
+    return `- ${id}: queued${ago(n.queuedAt)}${w ? `: ${w === "scope" ? `after ${n.scopeWith} (same files)` : w === "plan" ? "plan mode: writes wait for the plan's approval" : "the run paused for a model failure"}` : ""}`;
+  }
   if (n.state === "pending") return `- ${id}: pending: needs ${(nd?.dependsOn ?? []).join(", ")}`;
   if (n.state === "skipped") return `- ${id}: skipped (needs ${n.skippedFor ?? "?"})`;
   return `- ${id}: ${n.state}${sess}${n.error ? `: ${n.error}` : ""}${n.modelFailed ? " [model or provider]" : ""}`;
@@ -1074,7 +1080,7 @@ export function workflowsView(doc: WorkflowsState | undefined, defs: WorkflowDef
       nodes.push({
         id: nd.id, state: n.state, wave: n.wave, dependsOn: [...(nd.dependsOn ?? [])], writes: [...(nd.writes ?? [])].map((w) => maskAll(w)),
         ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}), attempt: n.attempt,
-        ...(n.sessionId ? { sessionId: n.sessionId } : {}), ...(n.waitsFor ? { waitsFor: n.waitsFor } : {}), ...(n.scopeWith ? { scopeWith: n.scopeWith } : {}),
+        ...(n.sessionId ? { sessionId: n.sessionId } : {}), ...(waitOf(n) ? { waitsFor: waitOf(n) } : {}), ...(n.scopeWith ? { scopeWith: n.scopeWith } : {}),
         ...(n.queuedAt ? { queuedAt: n.queuedAt } : {}), ...(n.startedAt ? { startedAt: n.startedAt } : {}), ...(n.endedAt ? { endedAt: n.endedAt } : {}),
         ...(n.error ? { error: maskClip(n.error, MAX_ERROR) } : {}), ...(n.output ? { output: maskClip(n.output, 200) } : {}),
         ...(n.skippedFor ? { skippedFor: n.skippedFor } : {}), ...(n.modelFailed ? { modelFailed: true as const } : {}),

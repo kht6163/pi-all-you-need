@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
-import { activeNodes, nodeFooter, scheduleRuns, workflowReportText, type WorkflowRun } from "../src/workflows.ts";
+import { activeNodes, nodeFooter, nodeLine, scheduleRuns, workflowReportText, workflowsView, type WorkflowNode, type WorkflowRun } from "../src/workflows.ts";
 import { writesOverlap } from "../src/workflow-graph.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
@@ -92,6 +92,42 @@ describe("the pure parts", () => {
     runs.wf1!.nodes.a!.state = "held"; runs.wf1!.nodes.c!.state = "completed"; runs.wf1!.nodes.d!.state = "completed";
     scheduleRuns(runs, defs, { planOn: false, now: 9, overlap: writesOverlap });
     expect([runs.wf1!.status, runs.wf1!.pauseWhy, activeNodes({ runs })]).toEqual(["paused", "held", 1]);
+  });
+
+  test("(Stage 11.0b) an old document's slot wait is read as no reason: op status says only how long it is queued, the view has no waitsFor; the other lines are as they were", () => {
+    const now = 20_000;
+    const at = (n: Partial<WorkflowNode>): WorkflowNode => ({ wave: 1, attempt: 1, state: "queued", ...n }) as WorkflowNode;
+    const old = at({ waitsFor: "slot" as any, queuedAt: 15_000 });
+    expect(nodeLine("a", old, { id: "a", brief: "x" }, "wf1", now)).toBe("- a: queued 5 s");
+    expect(nodeLine("a", at({}), { id: "a", brief: "x" }, "wf1", now)).toBe("- a: queued");
+    const doc: any = { next: 1, tick: 0, runs: { wf1: { gen: 1, round: 1, status: "running", createdAt: 1, waves: 1, nodes: { a: old } } } };
+    const [view] = workflowsView(doc, { runs: { wf1: { gen: 1, def: { nodes: [{ id: "a", brief: "x" }] }, fp: {}, models: {} } } } as any);
+    expect(view!.nodes[0]).toMatchObject({ id: "a", state: "queued", queuedAt: 15_000 });
+    expect("waitsFor" in view!.nodes[0]!).toBe(false);
+    // every other line, byte for byte (the model reads them; Stage 11.0b changes the slot line only)
+    const nd = { id: "a", brief: "x", dependsOn: ["p", "q"] };
+    const lines = [
+      nodeLine("a", at({ waitsFor: "scope", scopeWith: "b", queuedAt: 15_000 }), nd, "wf1", now),
+      nodeLine("a", at({ waitsFor: "plan", queuedAt: 15_000 }), nd, "wf1", now),
+      nodeLine("a", at({ waitsFor: "model", queuedAt: 15_000 }), nd, "wf1", now),
+      nodeLine("a", at({ state: "completed", sessionId: "7", attempt: 2 }), nd, "wf1", now),
+      nodeLine("a", at({ state: "running", sessionId: "7", startedAt: 10_000 }), nd, "wf1", now),
+      nodeLine("a", at({ state: "held", sessionId: "7" }), nd, "wf1", now),
+      nodeLine("a", at({ state: "pending" }), nd, "wf1", now),
+      nodeLine("a", at({ state: "skipped", skippedFor: "p" }), nd, "wf1", now),
+      nodeLine("a", at({ state: "failed", sessionId: "7", error: "boom", modelFailed: true }), nd, "wf1", now),
+    ];
+    expect(lines).toEqual([
+      "- a: queued 5 s: after b (same files)",
+      "- a: queued 5 s: plan mode: writes wait for the plan's approval",
+      "- a: queued 5 s: the run paused for a model failure",
+      "- a: completed (session 7, attempt 2) -> .piayn/workflows/wf1/a.md",
+      "- a: running (session 7), 10 s",
+      "- a: held (session 7): the user stopped it",
+      "- a: pending: needs p, q",
+      "- a: skipped (needs p)",
+      "- a: failed (session 7): boom [model or provider]",
+    ]);
   });
 
   test("the report: one message, failures first, cut to its size; the footer names the files", () => {

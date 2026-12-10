@@ -43,7 +43,8 @@ describe("lib.d/workflows.js", () => {
       expect(line("b")).toEqual(["waiting for a"]);
       expect(line("c")).toEqual(["2m 10s"]);
       expect(line("d")).toEqual(["waiting 12s", "after a (same files)"]);
-      expect(line("e")).toEqual(["waiting 1s", "for a free slot"]);
+      expect(line("e")).toEqual(["waiting 1s"]); // (Stage 11.0b) no reason: an old document's slot wait, until the next pass
+      expect(UI.workflowRuns({ workflows: [{ id: "wf1", status: "running", nodes: [{ id: "e", state: "queued", waitsFor: "slot" }] }] })[0].nodes[0].waitsFor).toBeUndefined();
       expect(line("f")).toEqual(["boom"]);
       expect(line("g")).toEqual(["skipped: needs f"]);
       // a working node with its progress: the subagents' line

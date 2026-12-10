@@ -4609,7 +4609,6 @@
     "wf.needs": "等待 {ids}",
     "wf.waiting": "已等待 {time}",
     "wf.afterScope": "在 {id} 之后（相同文件）",
-    "wf.slot": "等待空位",
     "wf.plan": "等待计划批准",
     "wf.model": "已暂停：模型失败",
     "wf.held": "已搁置：你停止了它",

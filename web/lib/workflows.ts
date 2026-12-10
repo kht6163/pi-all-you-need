@@ -55,8 +55,8 @@ export function wfNodeLine(node: any, run: any, now: any, progress: any) {
   }
   if (node.state === "queued") {
     const w = since(node.queuedAt);
-    const why = node.waitsFor === "scope" ? tr("wf.afterScope", { id: node.scopeWith || "?" }) : node.waitsFor === "plan" ? tr("wf.plan") : node.waitsFor === "model" ? tr("wf.model") : tr("wf.slot");
-    return [...(w ? [{ ...w, text: tr("wf.waiting", { time: w.text }), wrap: "wf.waiting" }] : []), { kind: "why", text: why }];
+    const why = node.waitsFor === "scope" ? tr("wf.afterScope", { id: node.scopeWith || "?" }) : node.waitsFor === "plan" ? tr("wf.plan") : node.waitsFor === "model" ? tr("wf.model") : "";
+    return [...(w ? [{ ...w, text: tr("wf.waiting", { time: w.text }), wrap: "wf.waiting" }] : []), ...(why ? [{ kind: "why", text: why }] : [])];
   }
   if (node.state === "failed" || node.state === "stopped") return [{ kind: "why", text: node.error || tr(`wf.state.${node.state}`) }, ...took()];
   if (node.state === "skipped") return [{ kind: "why", text: tr("wf.skipped", { id: node.skippedFor || "?" }) }];

@@ -4608,7 +4608,6 @@
     "wf.needs": "{ids} を待っています",
     "wf.waiting": "{time} 待機",
     "wf.afterScope": "{id} の後 (同じファイル)",
-    "wf.slot": "空きを待っています",
     "wf.plan": "計画の承認を待っています",
     "wf.model": "一時停止: モデルが失敗",
     "wf.held": "保留: あなたが停止",

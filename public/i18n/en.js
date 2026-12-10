@@ -4613,7 +4613,6 @@
     "wf.needs": "waiting for {ids}",
     "wf.waiting": "waiting {time}",
     "wf.afterScope": "after {id} (same files)",
-    "wf.slot": "for a free slot",
     "wf.plan": "for the plan's approval",
     "wf.model": "paused: a model failed",
     "wf.held": "held: stopped by you",
