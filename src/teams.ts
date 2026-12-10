@@ -384,8 +384,8 @@ export function createTeams(deps: TeamDeps) {
   /** (Stage 6.1p) The reporter's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
   const settleOn = (key: string) => sleepFor<ReporterState>({ phase: "settle", key }, key);
   const tell = (runtime: any, context: any, report: TeamReport) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
-  /** (Stage 11.4y, D577) An error while it settles or follows a move, told as failed (as the subagent reporter's
-   * errorReport); the harness closing throws on (the phase runs again after the restart). */
+  /** (Stage 11.4y, D577) An error while it settles or follows a move (11.4z: or reads its message in sent, wait or
+   * follow), told as failed (as the subagent reporter's errorReport); the harness closing throws on (the phase runs again after the restart). */
   const errorReport = (e: any, runtime: any, context: any, name: string, memberId: string, key: string): TeamReport => {
     if (signalOf(runtime, context)?.aborted) throw e;
     return { note: "failed", key: `e${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: whyUnanswered("error", String(e?.message ?? e)) }) };
@@ -418,11 +418,15 @@ export function createTeams(deps: TeamDeps) {
   /**
    * (Stage 10.4f, D494) An old phase's report: the message under `requestId`, read once and told as reportFor tells it;
    * not settled: failed (UPDATED), not counted toward MAX_RELAYED. Never a `follow` or a `sleep`: told once, then the end.
+   * (Stage 11.4z, D577) An error reading it: errorReport.
    */
   const tellOnce = async (runtime: any, context: any, name: string, memberId: string, requestId: string) => {
-    const s = await settledOnce(deps.harness!(), runtime, memberId, { requestId }, context);
-    const report: TeamReport = s ? await reportFor(runtime, name, memberId, s, Number(s.id), context)
-      : { note: "failed", key: `u${requestId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: UPDATED }), free: true };
+    let report: TeamReport;
+    try {
+      const s = await settledOnce(deps.harness!(), runtime, memberId, { requestId }, context);
+      report = s ? await reportFor(runtime, name, memberId, s, Number(s.id), context)
+        : { note: "failed", key: `u${requestId}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: UPDATED }), free: true };
+    } catch (e: any) { report = errorReport(e, runtime, context, name, memberId, requestId); }
     await tell(runtime, context, report);
   };
   const TeamReporter = defineTask<ReporterInput, ReporterState, null>({
@@ -440,7 +444,9 @@ export function createTeams(deps: TeamDeps) {
       // (Stage 6.1p) the call ended: the message it sent (with this reporter's notify), slept on; none: it did not go
       sent: async (task, runtime, context) => {
         const { memberId, requestId } = task.input;
-        const sub = await submissionOf(deps.harness!(), memberId, requestId, context);
+        let sub: number | undefined;
+        try { sub = await submissionOf(deps.harness!(), memberId, requestId, context); }
+        catch (e: any) { return tell(runtime, context, errorReport(e, runtime, context, task.input.name, memberId, requestId)); } // (Stage 11.4z, D577)
         if (sub === undefined) { await runtime.commit(() => terminal, context); return; }
         // (queued behind what a failed run left in an idle member: taken back now, as the old wait did at its start)
         await withdrawStranded(deps.harness!(), Number(memberId), context, sub).catch((e) => { if (signalOf(runtime, context)?.aborted) throw e; });

@@ -104,6 +104,37 @@ describe("an error while a reporter settles or follows a move", () => {
     expect(rt.done).toEqual([]);
   });
 
+  // (Stage 11.4z, D577) the same for "sent"'s read of its submission and the old phases' one read (wait, follow)
+  test("the team reporter: sent, wait and follow tell the lead it failed; closing: thrown", async () => {
+    const { createTeams, teamAnswerText } = await import("../src/teams.ts");
+    const failed = (key: string) => ({ note: "failed", key, text: teamAnswerText({ name: "m", sessionId: "3", note: "failed", body: "boom" }) });
+    const told = (key: string) => [{ status: "running", checkpoint: { phase: "tell", report: failed(key) } }];
+    const task = (phase: string, request?: string) => ({ input: { name: "m", memberId: "3", requestId: "team:1" }, state: { checkpoint: { phase, ...(request ? { key: "k", request } : {}) } } });
+    // sent: the submission cannot be read
+    let d: any = (createTeams({ ...base, harness: () => harness(new Error("boom")) }).TeamReporter as any).definition;
+    let rt = runtime(() => undefined, []);
+    await d.phases.sent(task("sent"), rt, {});
+    expect(rt.done).toEqual(told("eteam:1"));
+    rt = runtime(() => undefined, [], {}, true);
+    await expect(d.phases.sent(task("sent"), rt, {})).rejects.toThrow("boom");
+    expect(rt.done).toEqual([]);
+    // wait and follow: the message was answered, its answer cannot be read
+    const answered = {
+      conversation: async () => ({ id: 3, commit: (fn: any) => fn({ submissionByRequest: async () => ({ id: 20 }) }), entries: async () => { throw new Error("boom"); } }),
+      submission: async () => ({ status: async () => ({ id: 20, conversationId: 3, status: "done", answer: 5 }) }),
+    };
+    d = (createTeams({ ...base, harness: () => answered }).TeamReporter as any).definition;
+    rt = runtime(() => undefined, []);
+    await d.phases.wait(task("wait"), rt, {});
+    expect(rt.done).toEqual(told("eteam:1"));
+    rt = runtime(() => undefined, []);
+    await d.phases.follow(task("follow", "r1"), rt, {});
+    expect(rt.done).toEqual(told("er1"));
+    rt = runtime(() => undefined, [], {}, true);
+    await expect(d.phases.wait(task("wait"), rt, {})).rejects.toThrow("boom");
+    expect(rt.done).toEqual([]);
+  });
+
   test("PiP's follow: what afterMove throws goes into a failed report (couldNot)", async () => {
     const { createPip, PipDoc } = await import("../src/pip.ts");
     const meta = {};
