@@ -15,7 +15,7 @@
 //   process.env as JSON; only what follows that line is read (a profile's output before it is ignored).
 // - reap: kills the command groups of pidfiles whose helper died (§6.6); with a prefix (Stage 6.9a, D368) only those whose
 //   nonce starts with it (the steps of one worktree make, its claim's: their helper died while the others still run).
-// - hash: the bundle's own sha256 (the install check).
+// - hash: the bundle's own sha256 (the install check); its file touched (in use: Stage 11.4q, src/lsp/remote.ts tidyScript).
 // - mcp (Stage 7.6c, D394): an MCP stdio server on the host for its whole life, binary frames, or one of its ops (which,
 //   pin, resolve, prep) answered in an `r` frame (src/ssh/remote-mcp.ts); (Stage 7.6e, D398) op reach: one connection to
 //   an HTTP MCP server's checked address from this host (src/ssh/remote-reach.ts); (Stage 7.6i, D405) op relay: that
@@ -25,7 +25,7 @@
 // It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
 // root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, rmSync } from "node:fs";
+import { readdirSync, readFileSync, rmSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { spawn } from "node:child_process";
@@ -296,6 +296,8 @@ async function hash() {
   const { io } = await boot();
   let sha256 = "";
   try { sha256 = createHash("sha256").update(readFileSync(process.argv[1] ?? "")).digest("hex"); } catch {}
+  // (Stage 11.4q, AU3 #12) the bundle marked in use (asked at every connection): a newer one's install keeps it
+  try { const now = new Date(); utimesSync(process.argv[1] ?? "", now, now); } catch {}
   answer(io, { sha256, runtime: process.execPath, version: process.version, bun: (process.versions as any).bun ?? null });
 }
 

@@ -147,7 +147,10 @@ describe("remote command strings and the probe (§6.2)", () => {
     expect(() => helperCommand("posix", bun(BUN), "0123456789ab", "env-dump" as any)).toThrow();
     expect(() => helperCommand("posix", bun(BUN), "0123456789ab", "shell" as any)).toThrow();
     // (Stage 11.3f, D571) no umask: the helper's folder is made 700 (piayn's cache folder not writable by others) before the bundle is written
-    expect(installCommand("0123456789ab", "deadbeef")).toBe("/bin/sh -c 'mkdir -p .cache/piayn/helper && chmod go-w .cache/piayn && chmod 700 .cache/piayn/helper && cat > .cache/piayn/helper/.deadbeef.tmp && chmod 600 .cache/piayn/helper/.deadbeef.tmp && mv -f .cache/piayn/helper/.deadbeef.tmp .cache/piayn/helper/0123456789ab.mjs'");
+    // (Stage 11.4q, AU3 #12: then the older bundles no one uses go — tests/remote-cache-tidy.test.ts runs it)
+    const install = installCommand("0123456789ab", "deadbeef");
+    expect(install).toStartWith("/bin/sh -c 'mkdir -p .cache/piayn/helper && chmod go-w .cache/piayn && chmod 700 .cache/piayn/helper && cat > .cache/piayn/helper/.deadbeef.tmp && chmod 600 .cache/piayn/helper/.deadbeef.tmp && mv -f .cache/piayn/helper/.deadbeef.tmp .cache/piayn/helper/0123456789ab.mjs && { (");
+    expect([install.endsWith("; }'"), install.split("'").length]).toEqual([true, 3]);
     expect(() => installCommand("0123456789ab", "../x")).toThrow();
   });
 

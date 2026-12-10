@@ -62,10 +62,36 @@ let pinned: LspArchive | undefined;
 /** The archive, built on first use and kept (a failure is thrown again on the next call: it is tried again). */
 export function lspArchive(): LspArchive { return (pinned ??= buildLspArchive()); }
 
-/** The check: prints "ok <home>" when the archive is installed, else "no <home>". */
+/**
+ * (Stage 11.4q, AU3 #12) How long an older version piayn put in an SSH host's ~/.cache/piayn may go unused before a newer
+ * one's install removes it: its mark (a bundle's or binary's `.ok`, the helper's file) is touched whenever a server checks
+ * it (checkScript, hostCheckScript; the helper's hash mode at every connection), so another server that still uses it —
+ * another piayn home or computer, a version older or newer — keeps it.
+ */
+export const REMOTE_UNUSED_DAYS = 30;
+/**
+ * (Stage 11.4q, AU3 #12) The sh (no single quote: it may go inside one) that removes, in $HOME/`dir`, the older versions
+ * of what was just installed there (`keep`): helper `<12 hex>.mjs` files, bundle `<12 hex>` folders, or a binary's
+ * `<name>-<digit>…` folders (`name`). One goes only when no process's arguments name it (ps; one in use now), it has a
+ * mark and no mark touched in REMOTE_UNUSED_DAYS (one another server uses); a ps or find that fails removes nothing (no
+ * answer, nothing removed). It always exits 0. (They stayed for ever: a bundle of about 70 MB per language server update.)
+ */
+export function tidyScript(dir: string, keep: string, kind: "helper" | "bundle" | { binary: string }): string {
+  if (!/^[A-Za-z0-9._/-]+$/.test(dir) || dir.includes("..") || !/^[A-Za-z0-9.-]+$/.test(keep)) throw new Error("bad token");
+  if (typeof kind === "object" && !/^[a-z-]+$/.test(kind.binary)) throw new Error("bad token");
+  const glob = kind === "helper" ? "*.mjs" : kind === "bundle" ? "*" : `${kind.binary}-[0-9]*`;
+  const mark = kind === "helper" ? "*.mjs" : ".ok";
+  // (a version's name: 12 hex, before .mjs for the helper; a binary's: its glob)
+  const named = typeof kind === "object" ? "" : `n=\${x%.mjs}; case "$n" in *[!0-9a-f]*) continue;; esac; [ \${#n} -eq 12 ] || continue; `;
+  return `(a=$(ps -A -ww -o args= 2>/dev/null) && [ -n "$a" ] && cd "$HOME/${dir}" && for x in ${glob}; do [ "$x" = "${keep}" ] && continue; [ -e "$x" ] || continue; ${named}`
+    + `case "$a" in *"/$x"*) continue;; esac; m=$(find "$x" -name "${mark}" 2>/dev/null) && [ -n "$m" ] || continue; `
+    + `m=$(find "$x" -name "${mark}" -mtime -${REMOTE_UNUSED_DAYS} 2>/dev/null) && [ -z "$m" ] || continue; rm -rf "$x"; done) || true`;
+}
+
+/** The check: prints "ok <home>" when the archive is installed (its mark touched: in use), else "no <home>". */
 export function checkScript(sha12: string): string {
   if (!/^[0-9a-f]{12}$/.test(sha12)) throw new Error("bad token");
-  return `d="$HOME/${LSP_REMOTE_DIR}/${sha12}"; if [ -f "$d/.ok" ]; then echo "ok $HOME"; else echo "no $HOME"; fi`;
+  return `d="$HOME/${LSP_REMOTE_DIR}/${sha12}"; if [ -f "$d/.ok" ]; then touch "$d/.ok" 2>/dev/null; echo "ok $HOME"; else echo "no $HOME"; fi`;
 }
 /**
  * The install (the archive on stdin): unpacked into a private temporary folder, marked complete, renamed in place.
@@ -77,7 +103,7 @@ export function installScript(sha12: string): string {
   if (!/^[0-9a-f]{12}$/.test(sha12)) throw new Error("bad token");
   const rand = randomBytes(6).toString("hex");
   return `set -e; p="$HOME/${LSP_REMOTE_DIR}"; d="$p/${sha12}"; t="$p/.tmp-${rand}"; mkdir -p "$p"; chmod go-w "$HOME/.cache/piayn" "$p"; rm -rf "$t"; mkdir -m 700 "$t"; `
-    + `tar -xzf - -C "$t"; chmod -R go-w "$t"; chmod 755 "$t"; touch "$t/.ok"; if [ -f "$d/.ok" ]; then rm -rf "$t"; else rm -rf "$d"; mv "$t" "$d"; fi; echo "ok $HOME"`;
+    + `tar -xzf - -C "$t"; chmod -R go-w "$t"; chmod 755 "$t"; touch "$t/.ok"; if [ -f "$d/.ok" ]; then rm -rf "$t"; else rm -rf "$d"; mv "$t" "$d"; fi; ${tidyScript(LSP_REMOTE_DIR, sha12, "bundle")}; echo "ok $HOME"`;
 }
 /**
  * The resident memory (KiB) of the run-mode command whose pidfile is ~/.cache/piayn/<serverId>/run/<nonce>.json and of

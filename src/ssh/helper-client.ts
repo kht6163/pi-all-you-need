@@ -28,6 +28,7 @@ import {
 } from "./types.ts";
 import { HEX64, SHELL_ENV_NAME as ENV_NAME } from "../ids.ts";
 import { noEnvFileArgs } from "../bun-env.ts";
+import { tidyScript } from "../lsp/remote.ts";
 
 export { noEnvFileArgs };
 
@@ -111,11 +112,20 @@ export function helperCommand(family: SshShellFamily, runtime: HelperRuntime, sh
  * temporary name, then is renamed over the final one. (Stage 11.3f, D571: no umask — the host's own is left as it is)
  * The helper's folder is made 700 (and piayn's cache folder above it not writable by the group or others) by chmod
  * before the bundle is written, so no one else can reach the file it runs, and the file 600, whatever the host's umask.
+ * (Stage 11.4q, AU3 #12) Then the older bundles no one uses go (helperTidyCommand's script; its exit is always 0).
  */
 export function installCommand(sha12: string, rand: string): string {
   if (!SHA12.test(sha12) || !HEX.test(rand)) throw new Error("bad install token");
   const tmp = `${HELPER_DIR}/.${rand}.tmp`;
-  return `/bin/sh -c 'mkdir -p ${HELPER_DIR} && chmod go-w ${SSH_REMOTE_CACHE} && chmod 700 ${HELPER_DIR} && cat > ${tmp} && chmod 600 ${tmp} && mv -f ${tmp} ${HELPER_DIR}/${sha12}.mjs'`;
+  return `/bin/sh -c 'mkdir -p ${HELPER_DIR} && chmod go-w ${SSH_REMOTE_CACHE} && chmod 700 ${HELPER_DIR} && cat > ${tmp} && chmod 600 ${tmp} && mv -f ${tmp} ${HELPER_DIR}/${sha12}.mjs && { ${tidyScript(HELPER_DIR, `${sha12}.mjs`, "helper")}; }'`;
+}
+/**
+ * (Stage 11.4q, AU3 #12) A posix host's older helper bundles no one uses removed (src/lsp/remote.ts tidyScript; the
+ * helper's hash mode touches its file at every connection), after an install over sftp, whose batch cannot.
+ */
+export function helperTidyCommand(sha12: string): string {
+  if (!SHA12.test(sha12)) throw new Error("bad install token");
+  return `/bin/sh -c '${tidyScript(HELPER_DIR, `${sha12}.mjs`, "helper")}'`;
 }
 
 /** The family probe (§6.2, the same string for every shell): sh expands $SHELL, cmd %COMSPEC%, PowerShell $PSVersionTable. */
@@ -764,6 +774,9 @@ export async function ensureHelper(h: HelperHost): Promise<"present" | "installe
   if ((await installedHash(h)) === h.bundle.sha256) return "present";
   if (h.sftp && await sftpInstall(h, h.sftp)) {
     if ((await installedHash(h)) !== h.bundle.sha256) throw broken("the installed helper does not answer the bundle's hash");
+    if (h.family === "posix") {
+      try { await readChannel(await h.open({ command: helperTidyCommand(h.bundle.sha12), kind: "short" }), 4096, 30_000); } catch { /* left for the next install */ }
+    }
     return "installed";
   }
   if (h.family !== "posix") throw new HelperError("ssh_sftp_unavailable", "the helper can only be installed over sftp on this host");

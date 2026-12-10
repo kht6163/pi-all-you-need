@@ -48,6 +48,12 @@ const LOAD_WAIT_MS = 90_000;
  * is killed for that write: a server that has just exited refuses writes before this process sees its exit.
  */
 export const WRITE_GRACE_MS = 1000;
+/**
+ * (Stage 11.4q, AU3 #7) The documents a server holds open: a new one past this closes the least recently used one
+ * (didClose). Every open one is the server's to keep checking after each edit, for its whole life (it is never stopped
+ * for idleness): they stayed open until then.
+ */
+export const MAX_OPEN_DOCS = 200;
 
 export const fileUri = (p: string) => pathToFileURL(p).href;
 export const uriPath = (u: string): string | undefined => { try { return u.startsWith("file:") ? fileURLToPath(u) : undefined; } catch { return undefined; } };
@@ -82,6 +88,8 @@ export class LspInstance {
   /** experimental/serverStatus (rust-analyzer): false while it loads or indexes; undefined: the server never says */
   quiescent: boolean | undefined;
   private stopping = false;
+  /** (Stage 11.4q, AU3 #3) one more on every stop: a start it met kills what it spawns after it */
+  private gen = 0;
 
   constructor(readonly key: string, public project: LspProject, public backend: ProjectBackend, readonly def: LspServerDef, private log: (l: string) => void) {
     this.folders.set(project.path, new Set());
@@ -104,6 +112,7 @@ export class LspInstance {
   }
 
   private async start(): Promise<void> {
+    const gen = this.gen;
     this.state = "starting";
     this.lastError = undefined;
     this.stderrTail = "";
@@ -140,6 +149,9 @@ export class LspInstance {
     let proc: LongProc;
     try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), ...runtime.env, LANG: "C.UTF-8", LC_ALL: "C.UTF-8" } }); }
     catch (e: any) { return this.fail(`could not start: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
+    // (Stage 11.4q, AU3 #3) stopped while it started (a bundle or binary on its way, the spawn under way): the stop saw
+    // no process to end, so this one would run on with no owner (a switched-off lsp, a removed project's server)
+    if (gen !== this.gen) { proc.kill(); this.state = "stopped"; return; }
     this.proc = proc;
     this.startedAt = Date.now();
     this.stopping = false;
@@ -234,6 +246,7 @@ export class LspInstance {
 
   /** Stops the server (a person's Stop, a removed project, the server's stop); the next use starts it again. */
   async stop(): Promise<void> {
+    this.gen++;
     const proc = this.proc, client = this.client;
     if (!proc) { if (this.state !== "unavailable") this.state = "stopped"; return; }
     this.stopping = true;
@@ -300,10 +313,17 @@ export class LspInstance {
       const seq = this.publishSeq;
       const doc = this.docs.get(uri);
       if (!doc) {
+        // (Stage 11.4q, AU3 #7) the least recently used one closed for it (the Map's order: a use moves its key last)
+        if (this.docs.size >= MAX_OPEN_DOCS) {
+          const old = this.docs.keys().next().value!;
+          client.notify("textDocument/didClose", { textDocument: { uri: old } });
+          this.docs.delete(old); this.diags.delete(old);
+        }
         this.docs.set(uri, { version: 1, hash, text });
         client.notify("textDocument/didOpen", { textDocument: { uri, languageId, version: 1, text } });
         return { uri, text, seq, changed: true };
       }
+      this.docs.delete(uri); this.docs.set(uri, doc);
       if (doc.hash === hash) return { uri, text, seq, changed: false };
       doc.version++; doc.hash = hash; doc.text = text;
       client.notify("textDocument/didChange", { textDocument: { uri, version: doc.version }, contentChanges: [{ text }] });

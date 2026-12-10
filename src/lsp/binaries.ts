@@ -12,6 +12,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { tidyScript } from "./remote.ts";
 
 export type LspTarget = "linux-x64" | "linux-arm64" | "darwin-x64" | "darwin-arm64";
 export type BinaryManifest = { version: string; assets: Partial<Record<LspTarget, { url: string; sha256: string }>> };
@@ -129,14 +130,15 @@ const REL = /^[a-z-]+-[0-9A-Za-z.-]+\/[a-z0-9-]+$/;
  * The SSH host's install of a binary: the gzip on stdin, unpacked beside a .ok mark; prints "ok <home>". (Stage 11.3f,
  * D571: no umask — the host's own is left as it is) A program the host runs: its folder is 700 while it is written, then
  * 755, and piayn's folders above it are not writable by the group or others (chmod), whatever the host's umask.
+ * (Stage 11.4q, AU3 #12) A new version's install removes the binary's older versions no one uses (remote.ts tidyScript).
  */
 export function hostBinaryScript(rel: string, name: string): string {
   if (!REL.test(rel) || !/^[a-z-]+$/.test(name)) throw new Error("bad token");
   const up = `"$HOME/.cache/piayn" "$HOME/.cache/piayn/lsp" "$HOME/.cache/piayn/lsp/bin" "$HOME/.cache/piayn/lsp/bin/${rel.split("/")[0]}"`;
-  return `set -e; d="$HOME/.cache/piayn/lsp/bin/${rel}"; if [ ! -f "$d/.ok" ]; then mkdir -p "$d"; chmod go-w ${up}; chmod 700 "$d"; t="$d/.tmp-$$"; gunzip -c > "$t"; chmod 755 "$t"; mv -f "$t" "$d/${name}"; touch "$d/.ok"; chmod 755 "$d"; else cat > /dev/null; fi; echo "ok $HOME"`;
+  return `set -e; d="$HOME/.cache/piayn/lsp/bin/${rel}"; if [ ! -f "$d/.ok" ]; then mkdir -p "$d"; chmod go-w ${up}; chmod 700 "$d"; t="$d/.tmp-$$"; gunzip -c > "$t"; chmod 755 "$t"; mv -f "$t" "$d/${name}"; touch "$d/.ok"; chmod 755 "$d"; ${tidyScript(".cache/piayn/lsp/bin", rel.split("/")[0]!, { binary: name })}; else cat > /dev/null; fi; echo "ok $HOME"`;
 }
-/** The check: "ok <home>" when the binary is installed on the host, else "no <home>". */
+/** The check: "ok <home>" when the binary is installed on the host (its mark touched: in use), else "no <home>". */
 export function hostCheckScript(rel: string): string {
   if (!REL.test(rel)) throw new Error("bad token");
-  return `d="$HOME/.cache/piayn/lsp/bin/${rel}"; if [ -f "$d/.ok" ]; then echo "ok $HOME"; else echo "no $HOME"; fi`;
+  return `d="$HOME/.cache/piayn/lsp/bin/${rel}"; if [ -f "$d/.ok" ]; then touch "$d/.ok" 2>/dev/null; echo "ok $HOME"; else echo "no $HOME"; fi`;
 }
