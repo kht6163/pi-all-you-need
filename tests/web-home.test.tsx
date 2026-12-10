@@ -204,4 +204,22 @@ describe("the home (Stage 10.0b, D469)", () => {
     await list([ROWS[4], ROWS[5]]);
     expect(document.querySelector("#hm-running")).toBeNull();
   });
+
+  test("(Stage 11.5e) a session that starts working while the board shows: its steps asked for at once, not at the idle board's next 15 s ask", async () => {
+    const { BoardView } = await import("../web/features/running/BoardView.tsx");
+    let answer: any = { now: NOW, schedules: [], sessions: [] };
+    const asked: number[] = [];
+    setApi(async (path) => { if (path === "/api/running") { asked.push(Date.now()); return answer; } throw new Error("HTTP 404"); });
+    await list([ROWS[4], ROWS[5]]);
+    let r!: ReturnType<typeof W.render>;
+    await act(async () => { r = W.render(<BoardView />); await new Promise((f) => setTimeout(f, 20)); });
+    expect(asked.length).toBe(1);
+    answer = { now: NOW, schedules: [], sessions: [{ id: "4", title: "Login form", busy: true, steps: [{ tool: "bash", arg: "bun test src/login", s: "fail", exit: 1, pass: 12, failed: 2 }, { tool: "bash", arg: "bun run lint", s: "run" }] }] };
+    const at = Date.now();
+    await list([ROWS[3], ROWS[4], ROWS[5]]); // (the `sessions` event: row 4 busy)
+    const steps = () => r.container.querySelectorAll('.bv-col[data-col="running"] .bv-step');
+    await W.waitFor(() => expect(steps().length).toBe(2), { timeout: 2000 });
+    expect([asked.length, asked[1]! - at < 1500, steps()[0]!.getAttribute("data-s")]).toEqual([2, true, "fail"]);
+    r.unmount();
+  });
 });
