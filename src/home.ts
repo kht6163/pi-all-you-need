@@ -86,7 +86,7 @@ export function deviceId(home = piaynHome()): string {
 
 /**
  * Atomic write: a unique temp file next to the target (created 600, exclusive), written, fsynced, renamed over the
- * target, then chmod 600 (a file renamed over keeps the temp file's mode; chmod also fixes a looser umask). On any
+ * target, then chmod 600 (a file renamed over keeps the temp file's mode; chmod makes it exactly `mode` whatever the umask). On any
  * error the temp file is removed and the target is untouched.
  */
 export function writeFileAtomic(path: string, text: string, mode = 0o600): void {
@@ -136,8 +136,12 @@ export function prepareTranspilerCache(dir: string, max = TRANSPILER_CACHE_MAX):
   return { bytes, cleared: true };
 }
 
+/**
+ * piayn's own state folders, 700 by the mode they are made with and a chmod. (Stage 11.3f, D571) The process's umask is
+ * left as the login's: an ordinary file piayn writes (a skill, a project's file) takes the default mode; what must be
+ * private (these folders, the key and lock files) is made with its mode (600/700), never through a umask.
+ */
 export function ensureDirs(p: Paths) {
-  process.umask(0o077);
   mkdirSync(p.root, { recursive: true, mode: 0o700 }); // PIAYN_HOME itself: mode set at creation only (see initHome)
   for (const d of [p.data, p.logs, p.run, p.pgids, p.spill, p.homes]) { mkdirSync(d, { recursive: true, mode: 0o700 }); chmodSync(d, 0o700); }
 }

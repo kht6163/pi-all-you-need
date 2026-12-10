@@ -67,12 +67,17 @@ export function checkScript(sha12: string): string {
   if (!/^[0-9a-f]{12}$/.test(sha12)) throw new Error("bad token");
   return `d="$HOME/${LSP_REMOTE_DIR}/${sha12}"; if [ -f "$d/.ok" ]; then echo "ok $HOME"; else echo "no $HOME"; fi`;
 }
-/** The install (the archive on stdin): unpacked into a private temporary folder, marked complete, renamed in place. */
+/**
+ * The install (the archive on stdin): unpacked into a private temporary folder, marked complete, renamed in place.
+ * (Stage 11.3f, D571: no umask — the host's own is left as it is) Code the host runs: the folder is made 700 (mkdir -m),
+ * what the archive holds is made not writable by the group or others and the folder 755 after it is unpacked, and
+ * piayn's folders above it are not writable by the group or others (chmod), whatever the host's umask.
+ */
 export function installScript(sha12: string): string {
   if (!/^[0-9a-f]{12}$/.test(sha12)) throw new Error("bad token");
   const rand = randomBytes(6).toString("hex");
-  return `set -e; umask 022; p="$HOME/${LSP_REMOTE_DIR}"; d="$p/${sha12}"; t="$p/.tmp-${rand}"; mkdir -p "$p"; rm -rf "$t"; mkdir "$t"; `
-    + `tar -xzf - -C "$t"; touch "$t/.ok"; if [ -f "$d/.ok" ]; then rm -rf "$t"; else rm -rf "$d"; mv "$t" "$d"; fi; echo "ok $HOME"`;
+  return `set -e; p="$HOME/${LSP_REMOTE_DIR}"; d="$p/${sha12}"; t="$p/.tmp-${rand}"; mkdir -p "$p"; chmod go-w "$HOME/.cache/piayn" "$p"; rm -rf "$t"; mkdir -m 700 "$t"; `
+    + `tar -xzf - -C "$t"; chmod -R go-w "$t"; chmod 755 "$t"; touch "$t/.ok"; if [ -f "$d/.ok" ]; then rm -rf "$t"; else rm -rf "$d"; mv "$t" "$d"; fi; echo "ok $HOME"`;
 }
 /**
  * The resident memory (KiB) of the run-mode command whose pidfile is ~/.cache/piayn/<serverId>/run/<nonce>.json and of

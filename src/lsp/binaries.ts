@@ -125,10 +125,15 @@ export function ensureBinary(name: BinaryName, target: LspTarget): Promise<{ dir
 /** A binary's place relative to the folder (here and in an SSH host's copy). */
 export const binaryRel = (name: BinaryName, version: string, target: LspTarget) => `${name}-${version}/${target}`;
 const REL = /^[a-z-]+-[0-9A-Za-z.-]+\/[a-z0-9-]+$/;
-/** The SSH host's install of a binary: the gzip on stdin, unpacked beside a .ok mark; prints "ok <home>". */
+/**
+ * The SSH host's install of a binary: the gzip on stdin, unpacked beside a .ok mark; prints "ok <home>". (Stage 11.3f,
+ * D571: no umask — the host's own is left as it is) A program the host runs: its folder is 700 while it is written, then
+ * 755, and piayn's folders above it are not writable by the group or others (chmod), whatever the host's umask.
+ */
 export function hostBinaryScript(rel: string, name: string): string {
   if (!REL.test(rel) || !/^[a-z-]+$/.test(name)) throw new Error("bad token");
-  return `set -e; umask 022; d="$HOME/.cache/piayn/lsp/bin/${rel}"; if [ ! -f "$d/.ok" ]; then mkdir -p "$d"; t="$d/.tmp-$$"; gunzip -c > "$t"; chmod 755 "$t"; mv -f "$t" "$d/${name}"; touch "$d/.ok"; else cat > /dev/null; fi; echo "ok $HOME"`;
+  const up = `"$HOME/.cache/piayn" "$HOME/.cache/piayn/lsp" "$HOME/.cache/piayn/lsp/bin" "$HOME/.cache/piayn/lsp/bin/${rel.split("/")[0]}"`;
+  return `set -e; d="$HOME/.cache/piayn/lsp/bin/${rel}"; if [ ! -f "$d/.ok" ]; then mkdir -p "$d"; chmod go-w ${up}; chmod 700 "$d"; t="$d/.tmp-$$"; gunzip -c > "$t"; chmod 755 "$t"; mv -f "$t" "$d/${name}"; touch "$d/.ok"; chmod 755 "$d"; else cat > /dev/null; fi; echo "ok $HOME"`;
 }
 /** The check: "ok <home>" when the binary is installed on the host, else "no <home>". */
 export function hostCheckScript(rel: string): string {

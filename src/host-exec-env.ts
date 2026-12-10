@@ -72,7 +72,8 @@ class HostExecEnv extends NodeExecutionEnv {
     const dir = await this.createTempDir("tmp-", context);
     if (!dir.ok) return dir;
     const file = join(dir.value, `${o?.prefix ?? ""}${randomUUID()}${o?.suffix ?? ""}`);
-    try { await writeFile(file, ""); return ok(file); } catch (e) { return this.#folderFailed(e); }
+    // (D571) 600 by its mode, not by a umask (ssh/env.ts the same)
+    try { await writeFile(file, "", { mode: 0o600 }); return ok(file); } catch (e) { return this.#folderFailed(e); }
   }
   /**
    * pi-durable's exec without its spill, its own failures as ownExecFailure says them. (Stage 6.4s, D352) pi-durable's

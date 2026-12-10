@@ -648,6 +648,7 @@ describe("copyNew, appendExclude, countNew (§7.7)", () => {
     writeFileSync(join(from, "dir", "new.sh"), "#!/bin/sh\n");
     // (Stage 4.6g) the mode by chmod, not by writeFileSync's mode: that one passes through the umask, and a file that ran
     // the server's home setup in this process before (ensureDirs) left the worker at umask 077: the source was 0700
+    // (until Stage 11.3f, D571: piayn sets no umask now; the chmod stays, the test's umask is the login's)
     chmodSync(join(from, "dir", "new.sh"), 0o755);
     writeFileSync(join(from, "big.bin"), Buffer.alloc(2000));
     writeFileSync(join(from, "small.txt"), "s");

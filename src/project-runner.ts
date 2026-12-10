@@ -2,7 +2,7 @@
 // entry per local project (Stage 6.4a, D351: every local project's tools run on this computer, the way a host-mode
 // project's did since Stage 4.7c (D220) — the bwrap sandbox is gone, D348): its bash shell script (data/run/sh/<id>,
 // 700: src/host-shell.ts hostShellScript — its own session, recorded under data/run/pgids/host/<id>, exactly hostToolEnv's
-// environment and the server's marker, umask 022) and run() / spawnLong() through that script (each command its
+// environment and the server's marker, the server's umask — piayn sets none, D571) and run() / spawnLong() through that script (each command its
 // own process group, killed as a whole). Every entry's file calls go to ONE pool of file helpers on this computer
 // (Stage 6.4b, D351: ProjectRunners.fs, fs-pool.ts hostHelperPool, at most FS_HELPER_MAX = 8 helpers, 2 kept idle,
 // each ending by itself when the server is gone, Stage 10.5b c2; before, every project had a pool of bwrap helpers that bound its root
@@ -331,7 +331,7 @@ const launchArgv = (runner: ProjectRunner, tag: string, operands: readonly strin
 
 /**
  * Runs argv in the project's folder on this computer, the way the agent's bash runs (the project's shell script: its
- * own session and process group, exactly the project's environment, umask 022, the parent-death signal) for the
+ * own session and process group, exactly the project's environment, the server's umask, the parent-death signal) for the
  * server itself. argv is passed as it is (the script's `exec "$@"`): no shell ever parses it. The cwd is checked first
  * (realpath inside the project root, an existing folder). Timeout, abort and the entry stopping kill its whole process
  * group (killGroup: a background child it left too); a killed run waits at most RUN_KILL_GRACE_MS after the leader's

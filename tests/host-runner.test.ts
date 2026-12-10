@@ -53,7 +53,7 @@ beforeAll(async () => {
 afterAll(() => { runners?.stop(); delete process.env.HOSTRUN_LEAK; for (const m of ["31.", "40.", "41.", "47."]) for (const pid of withMark(`${m}${TAG}`)) try { process.kill(pid, "SIGKILL"); } catch {} });
 
 describe("a project's entry", () => {
-  test("run(): on this computer (it sees this process), in the folder, exactly the project's environment (HOME the given one, none of the server's), umask 022; the shell script names no bwrap", async () => {
+  test("run(): on this computer (it sees this process), in the folder, exactly the project's environment (HOME the given one, none of the server's), this process's umask (piayn sets none, D571); the shell script names no bwrap", async () => {
     expect(runner.env.HOME).toBe(hostHome);
     const r = await run(runner, ["bash", "-c", `${SEES_US}; ` + 'pwd; echo "HOME=$HOME LEAK=${HOSTRUN_LEAK:-none} PIAYN=$(env | grep -c ^PIAYN_)"; env | cut -d= -f1 | sort | tr "\\n" " "; echo; echo new > made.txt'], { env: { EXTRA_VAR: "x y" } });
     const [ns, pwd, vars, names] = r.stdout.trim().split("\n");
@@ -63,7 +63,7 @@ describe("a project's entry", () => {
     expect(runner.env.PIAYN_RUN).toBe(runners.nonce);
     expect(runners.nonce).toMatch(/^[0-9a-f]{32}$/);
     expect(names!.trim().split(" ").filter((n) => !["PWD", "SHLVL", "_", "OLDPWD"].includes(n)).sort()).toEqual([...Object.keys(runner.env), "EXTRA_VAR"].sort());
-    expect([readFileSync(join(P, "made.txt"), "utf8"), mode(join(P, "made.txt"))]).toEqual(["new\n", "644"]);
+    expect([readFileSync(join(P, "made.txt"), "utf8"), mode(join(P, "made.txt"))]).toEqual(["new\n", (0o666 & ~process.umask()).toString(8)]);
     expect(readFileSync(runner.shellPath, "utf8")).not.toContain("bwrap");
     expect(await runner.lspHost!()).toMatchObject({ runtime: process.execPath }); // the server's bun, the packages' own folder
     expect((await runner.lspHost!()).bundle).not.toStartWith("/run/piayn");
@@ -398,7 +398,7 @@ describe("git()", () => {
     mkdirSync(R);
     const id = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
     expect((await git(runner, "repo", ["init", "-q", "-b", "main"])).code).toBe(0);
-    expect(mode(join(R, ".git", "config"))).toBe("644");
+    expect(mode(join(R, ".git", "config"))).toBe((0o666 & ~process.umask()).toString(8)); // (git's default mode: piayn sets no umask, D571)
     writeFileSync(join(R, "a.txt"), "one\n");
     // everything the repository's own config could start: each writes a marker in the project if it runs
     const marker = (name: string) => join(P, `ran-${name}`);

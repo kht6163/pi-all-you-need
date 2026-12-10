@@ -1,5 +1,5 @@
 // Projects over HTTP (Stage 3.0q: split out of server-projects.test.ts): /api/projects*, /api/fs*, sessions per project,
-// the tools in the session's project on this computer (Stage 6.4a, D351: its folder, the commands' HOME, umask 022, no
+// the tools in the session's project on this computer (Stage 6.4a, D351: its folder, the commands' HOME, the server's umask, no
 // confinement), the project's AGENTS.md, uploads per project, remove rules, a deleted project folder, and the shared
 // helper budget (ProjectRunners). There is no default project:
 // a session always needs a project (400 project_required). The server runs with PIAYN_STUB=1 on 127.0.0.1 (random
@@ -176,17 +176,17 @@ describe("projects over HTTP", () => {
     expect(p.lastUsed).toBeGreaterThanOrEqual(a.lastUsed);
   });
 
-  test("tools run in the session's project on this computer (Stage 6.4a): pwd, HOME the commands' own, umask 022, '~' that HOME, no confinement", async () => {
+  test("tools run in the session's project on this computer (Stage 6.4a): pwd, HOME the commands' own, the server's umask (the test's: piayn sets none, D571), '~' that HOME, no confinement", async () => {
     expect((await sh(c, sa, "pwd")).output.trim()).toBe(A);
     const hh = hostHomeOf(home);
     expect((await sh(c, sa, "echo $HOME; touch ~/.cache-probe && echo homeok")).output).toContain(`${hh}\nhomeok`);
     expect(existsSync(join(hh, ".cache-probe"))).toBe(true);
     expect(existsSync(join(home, "homes", a.id))).toBe(false); // (no scratch HOME of its own any more)
     expect((await sh(c, sa, "echo hi > made-by-bash.txt; mkdir -p d1")).status).toBe("done");
-    expect(mode(join(A, "made-by-bash.txt"))).toBe("644");
-    expect(mode(join(A, "d1"))).toBe("755");
+    expect(mode(join(A, "made-by-bash.txt"))).toBe((0o666 & ~process.umask()).toString(8));
+    expect(mode(join(A, "d1"))).toBe((0o777 & ~process.umask()).toString(8));
     expect((await tool(c, sa, "write", { path: "made-by-write.txt", content: "w\n" })).status).toBe("done");
-    expect(mode(join(A, "made-by-write.txt"))).toBe("644");
+    expect(mode(join(A, "made-by-write.txt"))).toBe((0o666 & ~process.umask()).toString(8));
     writeFileSync(join(hh, "x.txt"), "in the commands' HOME\n");
     const tilde = await tool(c, sa, "read", { path: "~/x.txt" });
     expect([tilde.status, String(tilde.output).includes("in the commands' HOME")]).toEqual(["done", true]);
@@ -211,7 +211,7 @@ describe("projects over HTTP", () => {
     let r = await c.post(`/api/sessions/${sa}/uploads`, { name: "pic.png", data: PNG_1x1 });
     expect([r.status, r.j.path]).toEqual([201, `.piayn/uploads/${sa}/pic.png`]);
     expect(existsSync(join(A, ".piayn", "uploads", sa, "pic.png"))).toBe(true);
-    expect(mode(join(A, ".piayn", "uploads", sa, "pic.png"))).toBe("644");
+    expect(mode(join(A, ".piayn", "uploads", sa, "pic.png"))).toBe((0o666 & ~process.umask()).toString(8)); // (an ordinary file: the default mode, D571)
     const img = await fetch(`${s.base}/api/sessions/${sa}/uploads/pic.png`);
     expect([img.status, img.headers.get("content-type")]).toEqual([200, "image/png"]);
     // only the project's own place: a file under A/uploads/<id> (the old default project's place) is not served

@@ -108,12 +108,14 @@ export function helperCommand(family: SshShellFamily, runtime: HelperRuntime, sh
 }
 /**
  * The posix install (§6.2's fallback when sftp is off or fails; sftpInstallBatch is the first choice): the bundle comes on stdin into a private
- * temporary name, then is renamed over the final one, under umask 077.
+ * temporary name, then is renamed over the final one. (Stage 11.3f, D571: no umask — the host's own is left as it is)
+ * The helper's folder is made 700 (and piayn's cache folder above it not writable by the group or others) by chmod
+ * before the bundle is written, so no one else can reach the file it runs, and the file 600, whatever the host's umask.
  */
 export function installCommand(sha12: string, rand: string): string {
   if (!SHA12.test(sha12) || !HEX.test(rand)) throw new Error("bad install token");
   const tmp = `${HELPER_DIR}/.${rand}.tmp`;
-  return `/bin/sh -c 'umask 077; mkdir -p ${HELPER_DIR} && cat > ${tmp} && mv -f ${tmp} ${HELPER_DIR}/${sha12}.mjs'`;
+  return `/bin/sh -c 'mkdir -p ${HELPER_DIR} && chmod go-w ${SSH_REMOTE_CACHE} && chmod 700 ${HELPER_DIR} && cat > ${tmp} && chmod 600 ${tmp} && mv -f ${tmp} ${HELPER_DIR}/${sha12}.mjs'`;
 }
 
 /** The family probe (§6.2, the same string for every shell): sh expands $SHELL, cmd %COMSPEC%, PowerShell $PSVersionTable. */
@@ -754,7 +756,7 @@ export async function installedHash(h: HelperHost): Promise<string | undefined> 
 }
 /**
  * The helper installed with the pinned bytes (§6.2): nothing to do when the installed file answers the bundle's hash;
- * else the bundle goes over (sftp when the host has it, HelperHost.sftp; else posix: the umask 077 cat-and-rename,
+ * else the bundle goes over (sftp when the host has it, HelperHost.sftp; else posix: the cat-and-rename into a 700 folder,
  * Windows: ssh_sftp_unavailable) and the hash is asked again.
  * Throws ssh_helper_failed when it still does not match.
  */

@@ -11,7 +11,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createSafeBashTool } from "../src/bash-tool.ts";
 import { createCliproxyModels, PROVIDER_ID } from "../src/models.ts";
 
-process.umask(0o077); // sqlite db, -wal, -shm are created 600; dirs 700
+// (Stage 11.3f, D571: no umask) the sqlite db, -wal and -shm are private by their 700 folder, made with its mode
 const ROOT = resolve(import.meta.dir, "..");
 const DATA = join(ROOT, "data");
 const SCRATCH = join(ROOT, "scratch");
