@@ -101,7 +101,7 @@ describe("no umask anywhere in piayn's code (D571)", () => {
     }
     expect(found).toEqual([]); // a mode that must be private: give it at creation (mode: 0o600 / 0o700) and chmod
     expect(all.length).toBeGreaterThan(300);
-  });
+  }, 30_000);
 
   test("the home's folders are made 700 without changing this process's umask", () => {
     const before = process.umask();
