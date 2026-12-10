@@ -233,6 +233,22 @@ describe("Stage 8.2f: SSH (React)", () => {
     await waitFor(() => expect([M.S.ask, M.S.msg?.kind]).toEqual([null, "warn"]));
   });
 
+  test("(Stage 11.0i) a question that arrives between the shared clock's ticks: its seconds left read the clock afresh (never more than the real ones)", async () => {
+    const { setClock, useNow } = await import("../web/core/tick.ts");
+    const Other = () => <i>{useNow()}</i>; // (another clock on the page: the shared tick runs before the question comes)
+    answer = (p) => (p === "/api/ssh" ? list([host({ state: "auth" })]) : { ok: true });
+    await pane();
+    let at = Date.now();
+    act(() => { setClock(() => at); });
+    const other = W.render(<Other />, { container: document.body.appendChild(document.createElement("div")) });
+    try {
+      at += 900; // (0.9 s after the shared tick read the clock)
+      ev("ssh-auth", { id: "q7", hostId: HID, prompt: "Password:", echo: false, expires: at + 30_000 });
+      await waitFor(() => expect(!!q("#ssh-ask .ssh-ask-left")).toBe(true));
+      expect(q("#ssh-ask .ssh-ask-left")!.textContent).toBe(W.I18N.t("ssh.ask.left", { sec: 30 }));
+    } finally { other.unmount(); act(() => { setClock(null); }); }
+  });
+
   test("(Stage 4.8g, D243; 5.1p) an event heard while GET /api/ssh is on its way is merged into its answer; a load overtaken ends with the newer answer, and Connect says connected", async () => {
     let hold: (() => void)[] | null = null;
     let state = "connecting";

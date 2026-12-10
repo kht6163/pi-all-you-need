@@ -23,7 +23,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
-import { useNow } from "../../core/tick.ts";
+import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon, UiCheck } from "../../ui/controls.tsx";
 import { askExpired, bump, closeAsk, hostById, S, setMsg, sshUi, takeClosing } from "./model.ts";
 import { askCancel, askSend } from "./ask.ts";
@@ -34,7 +34,7 @@ const cssMask = (): boolean => typeof CSS !== "undefined" && typeof CSS.supports
 
 function Left({ expires, kc }: { expires: { q: unknown }; kc?: boolean }) {
   const t = useT();
-  const now = useNow();
+  const now = Math.max(useNow(), clockNow()); // (Stage 11.0i: a question between the shared tick's ticks reads the clock afresh)
   const sec = sshTimeLeft(expires.q, now);
   useEffect(() => {
     if (sec > 0) return;

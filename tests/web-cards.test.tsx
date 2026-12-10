@@ -324,6 +324,39 @@ describe("a limit's waiting line", () => {
     rec.sse.limit!({ data: "x" });
     expect(rec.notices.length).toBe(1);
   });
+
+  test("(Stage 11.0i) a limit that arrives between the shared clock's ticks: read the clock afresh (the seconds left never more than the real ones), Retry free the moment its wait ends", async () => {
+    pageStores().list.setState({ sessions: [{ id: "s1" }] as any, projLists: {}, archived: [] });
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    const row = document.createElement("div");
+    document.body.append(row);
+    let at = Date.UTC(2026, 0, 2, 3, 4);
+    act(() => { setClock(() => at); });
+    const slotRoot = W.render(<slots.Slot name="workingRow" props={{}} />, { container: row });
+    // another clock on the page (a sidebar row's): the shared tick runs before the line comes
+    const { useNow } = await import("../web/core/tick.ts");
+    const Other = () => <i>{useNow()}</i>;
+    const other = W.render(<Other />, { container: document.body.appendChild(document.createElement("div")) });
+    const retry = () => row.querySelector<HTMLButtonElement>(".live-retry:not(.live-stop)")!;
+    // 0.9 s after the shared tick read the clock, the limit comes: 2 min to wait, Retry in 2 s (server and page agree)
+    at += 900;
+    act(() => { App.emit("state", { busy: true, limit: { kind: "rate", provider: "openai", until: at + 120_000, now: at, retryAt: at + 2000 } }); });
+    const v = g.PiaynLib.limitLine(limUi.getState().lim, at, limUi.getState().lim.off);
+    expect([v.retryIn, row.querySelector(".live-limit-next")!.textContent, retry().disabled, retry().title]).toEqual([2, v.next, true, T("limits.retryIn", { seconds: 2 })]);
+    // a new limit whose Retry is free already: the button free at once (not 1 s later, at the next tick)
+    at += 300;
+    act(() => { App.emit("state", { busy: true, limit: { kind: "rate", provider: "openai", until: at + 60_000, now: at, retryAt: at } }); });
+    expect([retry().disabled, retry().title]).toEqual([false, T("limits.retryHint")]);
+    // Retry free in 50 ms: the clock moves there with no tick; the button frees itself then
+    act(() => { App.emit("state", { busy: true, limit: { kind: "rate", provider: "openai", until: at + 60_000, now: at, retryAt: at + 50 } }); });
+    expect(retry().disabled).toBe(true);
+    // (its timer fires inside act: React draws the update when act ends; the shared tick, 1 s away, does not come)
+    await act(async () => { at += 50; await new Promise((r) => setTimeout(r, 150)); });
+    expect(retry().disabled).toBe(false);
+    slotRoot.unmount();
+    other.unmount();
+    row.remove();
+  });
 });
 
 describe("a session's MCP tool card (toolCard 57)", () => {

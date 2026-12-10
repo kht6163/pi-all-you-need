@@ -1,5 +1,5 @@
 // The waiting line and its data (see index.ts).
-import { type ReactNode } from "react";
+import { type ReactNode, useEffect, useReducer } from "react";
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
@@ -35,8 +35,18 @@ async function limRetry(): Promise<void> {
 export function LimitLine(): ReactNode {
   const t = useT();
   const lim = useStore(limUi, (s) => s.lim), busy = useStore(limUi, (s) => s.busy);
-  const now = useNow();
+  // (Stage 11.0i) the shared tick's time can be up to a second old when a new limit comes between its ticks: the
+  // later of it and the clock now, so the seconds left are never more than the real ones
+  const now = Math.max(useNow(), clockNow());
   const v = lim ? limitLine(lim, now, lim.off) : null;
+  // Retry free the moment its wait ends (the tick is not on that edge: up to a second late)
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const freeAt = v && v.retryIn > 0 ? lim.retryAt + (Number.isFinite(lim.off) ? lim.off : 0) : 0;
+  useEffect(() => {
+    if (!freeAt) return;
+    const id = setTimeout(redraw, Math.max(0, freeAt - clockNow()));
+    return () => clearTimeout(id);
+  }, [freeAt]);
   if (!v) return null;
   return (
     <>
