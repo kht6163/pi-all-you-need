@@ -119,6 +119,8 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
     for (const [kind, m] of skillManagers()) {
       try { findings.push(...await m.check()); } catch (e: any) { findings.push({ id: `${kind}:*`, error: e instanceof SkillError ? e.code : "skill_check_failed" }); }
     }
+    // (AU2 #6: every manager's check counts, not only git's — the automatic check's once a day starts here)
+    gs.lock.change((l) => { l.lastCheck = Date.now(); });
     changed();
     return findings;
   });

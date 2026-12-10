@@ -18,7 +18,7 @@
  *   the group killed past 200 MiB (and measured once more after it: skill_too_large).
  */
 import { createHash } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_SAFE_ARGS } from "../git-safe.ts";
 import { groupOrphaned } from "../reap.ts";
@@ -170,10 +170,13 @@ export function createSkillGit(o: SkillGitOptions) {
     return skillError("skill_git_failed", 502, `git ${what} failed`, { step: what });
   };
 
-  /** The source's bare repository, made when missing. */
+  /** The source's bare repository, made when missing — and again when it is past repoMax already (AU2 #7: no gc runs). */
   async function repo(url: string): Promise<string> {
     const dir = bareDirOf(o.dataDir, url);
-    try { if (lstatSync(join(dir, "HEAD")).isFile()) return dir; } catch {}
+    let made = false;
+    try { made = lstatSync(join(dir, "HEAD")).isFile(); } catch {}
+    if (made && folderBytes(dir, L.repoMax) <= L.repoMax) return dir;
+    if (made) { o.log?.("skills: a source's bare repository is past the size limit: made again"); rmSync(dir, { recursive: true, force: true }); }
     mkdirSync(join(o.dataDir, "skills", "git"), { recursive: true, mode: 0o700 });
     const r = await run(skillGitArgs.init(dir), L.gitMs, L.outMax);
     if (r.code !== 0) throw failed("init", r);

@@ -11,7 +11,10 @@
  *   413 skill_too_large {what: "skills" | "skill_md"}, before any is read.
  * - install(previewId, pick[], replace?): the picked skills' files from the kept commit (no network), each written
  *   (writeSkillFolder) and locked. A folder of that name there already: 409 skill_exists {name, by: git | npx | local}
- *   unless `replace` (the old folder moved to data/skills/backup/; an npx one removed through its manager first).
+ *   unless `replace` (the old folder moved to data/skills/backup/; an npx one copied there, then removed through its
+ *   manager — its CLI's remove takes the folder —, AU2 #1).
+ * (AU2 #7) A source's bare repository is removed once no locked skill and no live preview uses it: a preview that
+ * failed or expired, a removed skill; one already over repoMax is made again before a fetch (src/skills/git.ts repo).
  * (c2, D561; design §6) The git manager (src/skills/managers.ts): list (each skill's `modified`: its files' hashes now
  * against the written ones), check (a branch or HEAD: ls-remote, a moved one fetched and the skill's files compared;
  * a tag: a newer release-like tag named only; a commit: nothing), update (the ref's newest commit; the same files:
@@ -21,8 +24,8 @@
  * Commits kept under refs/piayn/keep/<id> while the lock names them; one that falls out is let go.
  */
 import { randomBytes } from "node:crypto";
-import { lstatSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, lstatSync, mkdirSync, renameSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { LookupFn } from "../addresses.ts";
 import { backupPath, findSkills, parseLsTree, readSkillMd, removeSkillFolder, writeSkillFolder, type FoundSkill } from "./extract.ts";
 import { bareDirOf, createSkillGit, skillGitArgs, type SkillGitLimits } from "./git.ts";
@@ -64,10 +67,17 @@ export function createGitSkills(o: GitSkillsOptions) {
   const git = createSkillGit({ dataDir, env: o.env, nonce: o.nonce, log, limits: o.limits, onSpawn: o.onSpawn });
   const lock = createSkillLock(dataDir, log);
   const previews = new Map<string, Preview>();
+  /** (AU2 #7) The bare repository of `url` removed once no locked skill and no live preview uses it. */
+  const letGo = (url: string) => {
+    if (Object.values(lock.read().skills).some((e) => e.url === url) || [...previews.values()].some((p) => p.src.url === url)) return;
+    rmSync(bareDirOf(dataDir, url), { recursive: true, force: true });
+  };
   const prune = () => {
     const now = Date.now();
-    for (const [k, p] of previews) if (now - p.at > PREVIEW_MS) previews.delete(k);
-    while (previews.size >= PREVIEWS_MAX) previews.delete(previews.keys().next().value!);
+    const gone: string[] = [];
+    for (const [k, p] of previews) if (now - p.at > PREVIEW_MS) { previews.delete(k); gone.push(p.src.url); }
+    while (previews.size >= PREVIEWS_MAX) { const k = previews.keys().next().value!; gone.push(previews.get(k)!.src.url); previews.delete(k); }
+    for (const u of gone) letGo(u);
   };
   const repoName = (url: string) => (url.split("/").filter(Boolean).at(-1) ?? "skill").replace(/\.git$/, "");
 
@@ -93,7 +103,11 @@ export function createGitSkills(o: GitSkillsOptions) {
   }
 
   async function preview(input: { source?: unknown; ref?: unknown; path?: unknown }): Promise<PreviewAnswer> {
+    prune();
     const src = parseGitSource(input, o.env);
+    try { return await look(src); } catch (e) { letGo(src.url); throw e; }
+  }
+  async function look(src: GitSource): Promise<PreviewAnswer> {
     const { pin } = await checkSourceAddress(src, o.env, { lookup: o.lookup });
     const repo = await git.repo(src.url);
     const r = await git.resolve(repo, src, pin);
@@ -101,7 +115,6 @@ export function createGitSkills(o: GitSkillsOptions) {
     if (r.kind === "commit" && commit !== r.sha) throw skillError("skill_ref_missing", 404, "the fetched commit is not the one asked for", { ref: src.ref });
     const { skills, bodies } = await skillsAt(repo, commit, src.path, src.url);
     if (!skills.length) throw skillError("skill_none", 404, "no SKILL.md in that repository or folder");
-    prune();
     const previewId = randomBytes(16).toString("hex");
     previews.set(previewId, { src, pin, repo, refKind: r.kind, commit, skills, at: Date.now() });
     log(`skills: preview of ${src.url}${src.ref ? ` (${src.ref})` : ""} at ${commit.slice(0, 12)}: ${skills.length} skill(s)`);
@@ -132,9 +145,22 @@ export function createGitSkills(o: GitSkillsOptions) {
     for (const f of files) if (f.data.byteLength !== s.files.find((x) => x.rel === f.rel)!.size) throw skillError("skill_git_failed", 502, "a file's content is not its listed size", { step: "cat-file" });
     const by = holder(name);
     if (by && !replace) throw skillError("skill_exists", 409, "a skill of that name is there already", { name, by });
-    // (another manager's skill: removed through it first, so its own record lets it go too)
-    if (by && by !== "git" && by !== "local") { try { await skillManager(by)?.remove(name); } catch (e: any) { log(`skills: the ${by} skill ${name} could not be removed first: ${e?.message ?? e}`); } }
-    writeSkillFolder(skillsDir, name, files, !by ? { kind: "refuse" } : by === "git" && own === "remove" ? { kind: "remove" } : { kind: "backup", to: backupPath(dataDir, name) });
+    // (another manager's skill: copied to a backup, then removed through it — its CLI's remove takes the folder, AU2 #1 —,
+    // so its own record lets it go too; not moved first: that CLI might not let go of a name whose folder is gone)
+    let kept: string | undefined;
+    if (by && by !== "git" && by !== "local") {
+      kept = backupPath(dataDir, name);
+      mkdirSync(dirname(kept), { recursive: true, mode: 0o700 });
+      cpSync(join(skillsDir, name), kept, { recursive: true, verbatimSymlinks: true });
+      try { await skillManager(by)?.remove(name); } catch (e: any) { log(`skills: the ${by} skill ${name} could not be removed first: ${e?.message ?? e}`); }
+    }
+    try {
+      writeSkillFolder(skillsDir, name, files, kept || (by === "git" && own === "remove") ? { kind: "remove" } : !by ? { kind: "refuse" } : { kind: "backup", to: backupPath(dataDir, name) });
+    } catch (e) {
+      // (the folder its manager took: back from the backup)
+      if (kept && holder(name) === undefined) { try { renameSync(kept, join(skillsDir, name)); } catch {} }
+      throw e;
+    }
     const fh = hashFiles(files);
     const now = Date.now();
     let dropped: string[] = [];
@@ -256,11 +282,11 @@ export function createGitSkills(o: GitSkillsOptions) {
             }
           }
         }
-        lock.change((l) => { if (l.skills[e.name]) l.skills[e.name]!.check = { ...found, at: Date.now() }; l.lastCheck = Date.now(); });
+        lock.change((l) => { if (l.skills[e.name]) l.skills[e.name]!.check = { ...found, at: Date.now() }; });
         out.push({ id, ...(found.commit || found.newerTag ? { update: found } : {}) });
       } catch (err: any) {
         const code = err instanceof SkillError ? err.code : "skill_check_failed";
-        lock.change((l) => { if (l.skills[e.name]) l.skills[e.name]!.check = { at: Date.now(), error: code }; l.lastCheck = Date.now(); });
+        lock.change((l) => { if (l.skills[e.name]) l.skills[e.name]!.check = { at: Date.now(), error: code }; });
         out.push({ id, error: code });
       }
     }
@@ -322,6 +348,7 @@ export function createGitSkills(o: GitSkillsOptions) {
     lock.change((l) => { delete l.skills[name]; });
     const repo = bareDirOf(dataDir, e.url);
     for (const c of [e.commit, ...e.history.map((h) => h.commit)]) if (!used(e.url, c)) await git.drop(repo, c).catch(() => {});
+    letGo(e.url);
     log(`skills: removed ${name} (installed from ${e.url})`);
   }
 

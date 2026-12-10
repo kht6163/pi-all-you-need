@@ -158,6 +158,22 @@ describe("src/skills/npx.ts with the fake CLI", () => {
     expect([fail.status, fail.code, (fail.params as any).code]).toEqual([502, "skill_cli_failed", 1]);
   }, 60_000);
 
+  test("(AU2 #4) a replacing add that fails puts the old folders back where they were (an npx skill of that name, a hand-placed one); no backup left", async () => {
+    const s = setup();
+    const { x } = npxOf(s);
+    await x.install((await x.preview("o/r")).previewId, ["alpha"], false);
+    writeFileSync(join(s.home, "skills", "alpha", "SKILL.md"), "edited");
+    mkdirSync(join(s.home, "skills", "beta"));
+    writeFileSync(join(s.home, "skills", "beta", "SKILL.md"), "mine");
+    const pv = await x.preview("o/r");
+    s.setConfig({ repos: join(s.t, "nowhere") });
+    const e = await errOf(() => x.install(pv.previewId, ["alpha", "beta"], true));
+    expect([e.status, e.code]).toEqual([502, "skill_cli_failed"]);
+    expect(["alpha", "beta"].map((n) => readFileSync(join(s.home, "skills", n, "SKILL.md"), "utf8"))).toEqual(["edited", "mine"]);
+    expect(readdirSync(join(s.home, "data", "skills", "backup"))).toEqual([]);
+    expect(x.manager.list().map((m) => [m.name, m.modified])).toEqual([["alpha", true]]);
+  }, 30_000);
+
   test("(Stage 11.1j, SR16 F1) a name the CLI would write under another folder (its sanitizeName) is refused before anything runs: the preview says so, an install 400 bad_skill_pick {reason: folder}; the folder of that name stays", async () => {
     const s = setup();
     for (const n of ["PDF", "a-", "good", "Twin", "twin"]) {
@@ -264,9 +280,11 @@ describe("over HTTP (a test server with the fake CLI)", () => {
     expect((await c.get("/api/skills/managed")).j.managed.map((m: any) => [m.id, m.rollback])).toEqual([["npx:alpha", false], ["npx:beta", false]]);
     expect(await c.post("/api/skills/managed/npx:alpha/rollback", { commit: "a".repeat(40) })).toMatchObject({ status: 409, j: { code: "skill_no_rollback" } });
 
+    expect(g.check).toEqual({ auto: false });
     expect(await c.post("/api/skills/check", {})).toMatchObject({ status: 200, j: { ok: true, findings: [{ id: "npx:alpha", update: {} }, { id: "npx:beta" }] } });
     g = (await c.get("/api/skills")).j;
     expect(row("alpha", g).managed.update).toEqual({ at: expect.any(Number) });
+    expect(g.check).toEqual({ auto: false, lastCheck: expect.any(Number) }); // (AU2 #6: the automatic check's once a day counts from it)
 
     writeFileSync(join(s.home, "skills", "alpha", "SKILL.md"), "---\nname: alpha\ndescription: edited\n---\n");
     expect(await c.post("/api/skills/managed/npx:alpha/update", {})).toMatchObject({ status: 409, j: { code: "skill_modified", params: { name: "alpha", files: ["SKILL.md"] } } });

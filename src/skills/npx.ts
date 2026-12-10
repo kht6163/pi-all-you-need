@@ -10,7 +10,8 @@
  *   read: the person types the names)}. A preview lives 10 minutes (8 at most).
  * - install(previewId, pick[], replace?): each picked name — one the preview listed (or any skill name when it listed
  *   none) — whose folder is in $PIAYN_HOME/skills already: 409 skill_exists {name, by: npx | git | local} unless
- *   `replace` (the folder moved to data/skills/backup/ first; another manager's skill removed through it too). Then
+ *   `replace` (the folder moved to data/skills/backup/ first, and back when the add did not write that name — AU2 #4;
+ *   another manager's skill removed through it too: its record stays let go). Then
  *   `add <src> … -s <names>`; after it each picked skill the CLI's lock holds is checked against the git install's
  *   limits (src/skills/extract.ts SKILL_LIMITS: 500 files, 20 MiB, 5 MiB a file, no links) — over: removed again with
  *   the CLI, 413 skill_too_large {name, what} — and its folder's hash kept in data/skills/npx.json (600).
@@ -54,6 +55,7 @@ export const NPX_PREVIEWS_MAX = 8;
 export const NPX_RECORD_MAX = 1 << 20;
 const NAME_RE = /^[A-Za-z0-9_][\w.-]{0,63}$/;
 const RESERVED = new Set(["__proto__", "constructor", "prototype"]);
+const there = (path: string): boolean => { try { lstatSync(path); return true; } catch { return false; } };
 
 /** The CLI's state as GET /api/skills shows it (`cli`). */
 export type NpxCliState =
@@ -226,7 +228,8 @@ export function createNpxSkills(o: NpxSkillsOptions) {
   /** Each of `names` the lock holds checked against the limits; one over: all of those over removed, 413. */
   async function limitsOf(names: string[]): Promise<void> {
     const held = lockSkills();
-    const over = names.filter((n) => held[n]).map((n) => [n, overLimits(join(p.skills, n))] as const).filter(([, w]) => w);
+    // (a name with no folder — an add that failed, its old folder aside: AU2 #4 — is not over anything)
+    const over = names.filter((n) => held[n] && there(join(p.skills, n))).map((n) => [n, overLimits(join(p.skills, n))] as const).filter(([, w]) => w);
     if (!over.length) return;
     await undo(over.map(([n]) => n));
     const [name, what] = over[0]!;
@@ -268,20 +271,32 @@ export function createNpxSkills(o: NpxSkillsOptions) {
     for (const n of names) if (typed.has(n) || pv.refused?.has(n)) throw skillError("bad_skill_pick", 400, "the npx skills CLI would write that skill under another folder name", { name: n, reason: "folder" });
     const held = names.map((n) => [n, holder(n)] as const).filter(([, by]) => by);
     if (held.length && !replace) throw skillError("skill_exists", 409, "a skill of that name is there already", { name: held[0]![0], by: held[0]![1] });
-    for (const [n, by] of held) {
-      const to = backupPath(dataDir, n);
-      mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
-      renameSync(join(p.skills, n), to);
-      log(`skills: ${n} (${by}) moved to ${to} before the npx add`);
-      // (another manager's skill: let it go of its record — its folder is in the backup already)
-      if (by !== o.kind && by !== "local") { try { await skillManager(by!)?.remove(n); } catch (e: any) { log(`skills: the ${by} skill ${n} could not be let go of: ${e?.message ?? e}`); } }
+    const aside: [string, string][] = [];
+    let r: NpxRun, landed: string[];
+    try {
+      for (const [n, by] of held) {
+        const to = backupPath(dataDir, n);
+        mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+        renameSync(join(p.skills, n), to);
+        aside.push([n, to]);
+        log(`skills: ${n} (${by}) moved to ${to} before the npx add`);
+        // (another manager's skill: let it go of its record — its folder is in the backup already; not after the add:
+        // the git manager's remove takes the folder there, the new one then)
+        if (by !== o.kind && by !== "local") { try { await skillManager(by!)?.remove(n); } catch (e: any) { log(`skills: the ${by} skill ${n} could not be let go of: ${e?.message ?? e}`); } }
+      }
+      r = await run({ op: "add", source: pv.source, names });
+      if (r.tooLarge) { await undo(names); judge(r, "add"); }
+      await limitsOf(names);
+      const lock = lockSkills();
+      landed = names.filter((n) => lock[n] && hashFolder(join(p.skills, n)));
+      remember(landed);
+    } finally {
+      // (AU2 #4) a name the add did not write: its old folder back where it was
+      for (const [n, to] of aside) {
+        if (there(join(p.skills, n))) continue;
+        try { renameSync(to, join(p.skills, n)); log(`skills: ${n} put back from ${to} (the npx add did not write it)`); } catch (e: any) { log(`skills: ${n} could not be put back from ${to}: ${e?.message ?? e}`); }
+      }
     }
-    const r = await run({ op: "add", source: pv.source, names });
-    if (r.tooLarge) { await undo(names); judge(r, "add"); }
-    await limitsOf(names);
-    const lock = lockSkills();
-    const landed = names.filter((n) => lock[n] && hashFolder(join(p.skills, n)));
-    remember(landed);
     judge(r, "add");
     previews.delete(previewId as string);
     const failed = names.filter((n) => !landed.includes(n));

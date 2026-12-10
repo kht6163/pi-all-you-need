@@ -1,7 +1,7 @@
 // Skill installs from git (Stage 11.1c, D560; design 11.1 §5, §9): the source checks (https only, public addresses
 // only), the fixed argv and environment of every git, the path refusals and limits of a skill, and a real fetch from the
 // loopback git-http-backend (tests/helpers/git-remote.ts, anonymous) into $PIAYN_HOME/skills — never GitHub.
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -9,8 +9,10 @@ import { join } from "node:path";
 import { GIT_SAFE_ARGS } from "../src/git-safe.ts";
 import { findSkills, pathRefusal, SKILL_LIMITS, SKILLS_MAX, tidySkillsFolder, type TreeEntry } from "../src/skills/extract.ts";
 import { bareDirOf, FETCH_REF, skillGitArgs, skillGitEnv } from "../src/skills/git.ts";
-import { createGitSkills, SKILL_MDS_MAX } from "../src/skills/install.ts";
+import { createGitSkills, PREVIEW_MS, SKILL_MDS_MAX } from "../src/skills/install.ts";
 import { SkillError, skillJob } from "../src/skills/job.ts";
+import { createSkillLock, LOCK_MAX } from "../src/skills/lock.ts";
+import { registerSkillManager } from "../src/skills/managers.ts";
 import { checkSourceAddress, parseGitSource, type GitSource } from "../src/skills/source.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { commitSkillRepo, GIT_PATH, gitHttpRemote, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
@@ -164,6 +166,23 @@ describe("a skill's paths and limits (no network)", () => {
     expect(readdirSync(dir).sort()).toEqual([".hidden", "a", "b", "mine"]);
     expect(readFileSync(join(dir, "a", "SKILL.md"), "utf8")).toBe("old a");
   });
+  test("(AU5 #9) the lock: a file that does not parse or is over LOCK_MAX kept as .bad and read as empty (one log line each); an entry that does not check out left out, the rest kept; the next write a whole lock", () => {
+    const dir = join(tmp, "lock");
+    mkdirSync(dir, { recursive: true });
+    const lines: string[] = [];
+    const l = createSkillLock(dir, (x) => lines.push(x));
+    writeFileSync(l.file, "{not json");
+    expect(l.read()).toEqual({ version: 1, skills: {} });
+    expect([existsSync(l.file), readFileSync(`${l.file}.bad`, "utf8"), lines.length]).toEqual([false, "{not json", 1]);
+    const good = { name: "a", url: "https://example.com/a.git", refKind: "head", path: "", commit: "a".repeat(40), hash: "h", files: {}, installedAt: 1, updatedAt: 1, history: [{ commit: "b".repeat(40), at: 1 }, { commit: "nope", at: 2 }] };
+    writeFileSync(l.file, JSON.stringify({ version: 1, lastCheck: 5, skills: { a: good, b: { ...good, name: "b", commit: "short" }, c: { ...good, name: "other" } } }));
+    expect(l.read()).toEqual({ version: 1, lastCheck: 5, skills: { a: { ...good, history: [good.history[0]!] } } as any });
+    writeFileSync(l.file, " ".repeat(LOCK_MAX + 1));
+    expect(l.read()).toEqual({ version: 1, skills: {} });
+    expect([existsSync(l.file), statSync(`${l.file}.bad`).size, lines.length]).toEqual([false, LOCK_MAX + 1, 2]);
+    l.change((x) => { x.autoCheck = true; });
+    expect([JSON.parse(readFileSync(l.file, "utf8")), statSync(l.file).mode & 0o777]).toEqual([{ version: 1, autoCheck: true, skills: {} }, 0o600]);
+  });
   test("one skill job at a time", async () => {
     let release!: () => void;
     const first = skillJob("one", () => new Promise<void>((r) => { release = r; }));
@@ -280,6 +299,45 @@ describe.skipIf(!HTTP_BACKEND)("a real fetch from the loopback git-http-backend 
     } finally { locked.stop(); }
   }, 30_000);
 
+  test("(AU2 #1) replacing another manager's skill (its CLI's remove takes the folder): the folder, edited by hand, kept as a backup first", async () => {
+    commitSkillRepo(remote, "o/swap", { "skills/swap/SKILL.md": md("swap") });
+    const { gs, home } = mk("swap");
+    const dir = join(home, "skills", "swap");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "edited by hand");
+    const held = new Set(["swap"]);
+    const removed: string[] = [];
+    registerSkillManager("npx-fake", {
+      list: () => [...held].map((name) => ({ kind: "npx-fake", id: `npx-fake:${name}`, name, source: "o/swap" })),
+      check: async () => [], update: async () => { throw new Error("not here"); },
+      remove: async (n) => { removed.push(n); held.delete(n); rmSync(join(home, "skills", n), { recursive: true, force: true }); },
+    });
+    const p = await gs.preview({ source: `${remote.base}o/swap.git` });
+    expect(await acode(gs.install(p.previewId, ["swap"], false))).toEqual(["skill_exists", "npx-fake"]);
+    await gs.install(p.previewId, ["swap"], true);
+    expect([removed, readFileSync(join(dir, "SKILL.md"), "utf8"), Object.keys(gs.lock.read().skills)]).toEqual([["swap"], md("swap"), ["swap"]]);
+    const b = join(home, "data", "skills", "backup");
+    expect(readdirSync(b).map((x) => readFileSync(join(b, x, "SKILL.md"), "utf8"))).toEqual(["edited by hand"]);
+  }, 30_000);
+
+  test("(AU2 #7) a bare repository goes once nothing uses it (a failed preview's, an expired preview's at the next one); one already over repoMax is made again", async () => {
+    const { gs, home } = mk("bare", { limits: { repoMax: 256 * 1024 } });
+    const url = `${remote.base}o/r.git`, other = `${remote.base}o/other.git`;
+    const bare = (u: string) => bareDirOf(join(home, "data"), u);
+    expect(await acode(gs.preview({ source: url, path: "README.md" }))).toEqual(["skill_none", undefined]);
+    expect(existsSync(bare(url))).toBe(false);
+    await gs.preview({ source: url });
+    expect(existsSync(bare(url))).toBe(true);
+    setSystemTime(new Date(Date.now() + PREVIEW_MS + 60_000));
+    try { expect(await acode(gs.preview({ source: other }))).toEqual(["skill_none", undefined]); } finally { setSystemTime(); }
+    expect([existsSync(bare(url)), existsSync(bare(other))]).toEqual([false, false]);
+    const p = await gs.preview({ source: url });
+    await gs.install(p.previewId, ["beta"], false);
+    writeFileSync(join(bare(url), "objects", "junk"), Buffer.alloc(300 * 1024));
+    expect((await gs.preview({ source: url })).skills.length).toBe(3);
+    expect(existsSync(join(bare(url), "objects", "junk"))).toBe(false);
+  }, 30_000);
+
   test("limits: the fetched repository's size (the group killed, nothing of it left), the time limit (the group killed, no git left)", async () => {
     const big = new Uint8Array(randomBytes(300 * 1024)); // (random: the pack does not shrink it)
     commitSkillRepo(remote, "o/big", { "skills/x/SKILL.md": md("x"), "skills/x/blob.bin": { text: big } });
@@ -345,6 +403,7 @@ describe.skipIf(!HTTP_BACKEND)("(c2, D561) check, update, roll back, remove", ()
     expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(md("alpha", "three"));
     await gs.remove("alpha");
     expect([existsSync(dir), gs.lock.read().skills, readdirSync(join(tmp, "u1", "skills"))]).toEqual([false, {}, []]);
+    expect(existsSync(bareDirOf(join(tmp, "u1", "data"), url))).toBe(false); // (AU2 #7: no skill of that URL left)
     expect(await acode(gs.remove("alpha"))).toEqual(["no_such_skill", undefined]);
   }, 30_000);
 
