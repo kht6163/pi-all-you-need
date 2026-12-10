@@ -65,6 +65,8 @@ export function installScroll(): void {
     setStick(true);
     syncJump();
     landLog((l) => l.scrollTo({ top: l.scrollHeight, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }));
-    $("text")?.focus({ preventScroll: true });
+    // (Stage 11.2f) a desktop: ready to type in; a phone or a touch screen only scrolls (focusing the box would bring
+    // its keyboard up over the log, as app.ts's `desktop`)
+    if (!matchMedia("(max-width: 899px)").matches && !matchMedia("(pointer: coarse)").matches) $("text")?.focus({ preventScroll: true });
   };
 }

@@ -7,7 +7,7 @@
 // estimated height until drawn), and all of the above holds; in view, every part of every kind of row is where it is with
 // every item drawn (no containment: #log.log-drawn).
 import { expect } from "bun:test";
-import { freshSession, osMedia, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, osMedia, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** 400 items: 200 questions and answers of different lengths (answer 20 holds "lvneedle"). */
 const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
@@ -95,6 +95,27 @@ export default [
       await page.until(`!__piayn.stick && !document.getElementById("jump-latest").hidden`, "Jump to latest shown");
       await page.eval(`document.getElementById("jump-latest").click()`);
       await page.until(`(() => { const l = document.getElementById("log"); return __piayn.stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2 && !l.classList.contains("log-drawn"); })()`, "at the end, following, every item drawn no more", 5000);
+      // a desktop: the composer's box ready to type in
+      expect(await page.eval(`document.activeElement && document.activeElement.id`)).toBe("text");
+      // (Stage 11.2f) a phone (390 px, touch): a tap on Jump to latest scrolls to the end only, the box not focused (its
+      // keyboard would come up over the log)
+      try {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        await viewport(page, { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+        await page.until(`innerWidth === 390 && matchMedia("(pointer: coarse)").matches`, "390 px, touch");
+        await page.eval(`document.activeElement && document.activeElement.blur()`);
+        await page.eval(`(() => { const l = document.getElementById("log"); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); })()`);
+        await page.until(`!__piayn.stick && !document.getElementById("jump-latest").hidden`, "a phone: Jump to latest shown");
+        const at = await page.eval<number[]>(`(() => { const b = document.getElementById("jump-latest").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+        await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at[0], y: at[1] }] });
+        await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await page.until(`(() => { const l = document.getElementById("log"); return __piayn.stick && l.scrollHeight - l.scrollTop - l.clientHeight < 2 && !l.classList.contains("log-drawn"); })()`, "a phone: at the end, following", 5000);
+        expect(await page.eval(`document.activeElement && document.activeElement.id`)).not.toBe("text");
+      } finally {
+        await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
+        await viewport(page, null);
+      }
+      await page.until(`innerWidth > 899`, "the desktop size");
       expect(page.errors).toEqual([]);
     },
   },

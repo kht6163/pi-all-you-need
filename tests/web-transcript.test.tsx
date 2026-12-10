@@ -237,6 +237,24 @@ describe("following the end (scroll.ts)", () => {
     b.log.remove(); b.jump.remove();
   });
 
+  test("(Stage 11.2f) Jump to latest: the composer's box focused on a desktop, not on a phone or a touch screen (its keyboard would come up)", () => {
+    W.stores();
+    const mm = globalThis.matchMedia;
+    const RO = (globalThis as any).ResizeObserver;
+    (globalThis as any).ResizeObserver = class { observe() {} disconnect() {} };
+    try {
+      for (const [media, focused] of [["", true], ["(max-width: 899px)", false], ["(pointer: coarse)", false]] as const) {
+        globalThis.matchMedia = ((q: string) => ({ matches: q === media, media: q, addEventListener() {}, removeEventListener() {} })) as any;
+        const b = logBox(1000);
+        scroll.installScroll();
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        b.jump.click();
+        expect([media, b.log.scrollTop, document.activeElement === document.getElementById("text")]).toEqual([media, 900, focused]);
+        b.log.remove(); b.jump.remove();
+      }
+    } finally { globalThis.matchMedia = mm; (globalThis as any).ResizeObserver = RO; }
+  });
+
   test("landLog: #log.log-drawn while the scroll lands, off two frames later (the newest landing's)", async () => {
     const b = logBox(500);
     let at = -1;
