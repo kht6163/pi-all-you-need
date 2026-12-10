@@ -196,11 +196,13 @@ On macOS:
   Xcode's (only where `/Applications` is not writable by the admin group), never `/usr/bin/git` (the `xcrun` shim) or
   Homebrew's; without one, push says `push_git_missing`.
 - **The commands' `PATH`**: a project's commands (bash, `!cmd`, background tasks, goal checks), the file helpers and
-  the server's own git get a `PATH` built as a login shell builds it, not the server's: Homebrew's `/opt/homebrew/bin`
-  and `/opt/homebrew/sbin` first when they are there, then the folders of `/etc/paths` and of the files in
-  `/etc/paths.d` in name order (an Intel Mac's Homebrew, `/usr/local/bin`, is in `/etc/paths`). A tool installed
-  elsewhere (nvm's `node`, `~/.local/bin`) needs its full path there, or a link in one of those folders. On Linux the
-  commands' `PATH` is `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`.
+  the server's own git get the server's own `PATH` first (its absolute folders only, each once: an empty entry, `.` or
+  a relative one is left out), so nvm's `node` or `~/.local/bin` answer as in the terminal that started piayn (a
+  service: the shell that ran `piayn service install`). Behind it come the folders a login shell has: Homebrew's
+  `/opt/homebrew/bin` and `/opt/homebrew/sbin` when they are there, then the folders of `/etc/paths` and of the files in
+  `/etc/paths.d` in name order (an Intel Mac's Homebrew, `/usr/local/bin`, is in `/etc/paths`). On Linux those are
+  `/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`. The `PATH` is read when the server starts: after
+  changing it (a new nvm version), start the server again from that shell, or run `service install` again there.
 - **Names ignore case**: macOS' usual volume treats `.Piayn/` as `.piayn/` and `.GIT/` as `.git/`, so piayn does too
   wherever it refuses or hides a path (its own `$PIAYN_HOME`, a project's `.piayn/` and `.git` in Changes, the composer's `@`
   file list and a new worktree's copies); on Linux names keep their case.

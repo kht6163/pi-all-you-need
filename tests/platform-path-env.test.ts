@@ -1,12 +1,13 @@
 // The commands' PATH per OS (Stage 10.5b c2, D513; the wave 10.5 design, plan A §1.2 "PATH" and §3 "homebrew PATH"):
-// src/platform/path-env.ts hostPath — Linux the PATH it always was (host-shell.ts HOST_PATH, character for character),
+// src/platform/path-env.ts hostPath — (Stage 11.1q, D566) the server's PATH's absolute entries first, then Linux the PATH it always was,
 // macOS what path_helper builds (/etc/paths, then /etc/paths.d/* by name; absolute entries, each once) with Homebrew's
 // /opt/homebrew/{bin,sbin} in front when they exist. And (plan A §1.5, the files this stage's c2 touched) none of
 // them names /proc, setpriv or setsid any more: the file helpers start without setpriv, the start says nothing of it.
 // Run:
 //   bun test tests/platform-path-env.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOST_PATH, hostToolEnv, toolEnv } from "../src/host-shell.ts";
 import { hostPath, LINUX_PATH } from "../src/platform/path-env.ts";
@@ -15,12 +16,55 @@ import { ROOT } from "./helpers/env.ts";
 const PATHS = "/usr/local/bin\n/usr/bin\n/bin\n/usr/sbin\n/sbin\n";
 
 describe("hostPath", () => {
-  test("Linux: the PATH it always was", () => {
+  test("Linux: the server's PATH's absolute entries first, then the PATH it always was", () => {
     expect(LINUX_PATH).toBe("/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
-    expect(hostPath("linux")).toBe(LINUX_PATH);
+    expect(hostPath("linux", {})).toBe(LINUX_PATH);
     expect(hostPath("linux", { paths: PATHS, exists: () => true })).toBe(LINUX_PATH); // nothing of macOS' files
-    if (process.platform === "linux") expect([HOST_PATH, toolEnv("/h").PATH, hostToolEnv("/h", {}).PATH]).toEqual([LINUX_PATH, LINUX_PATH, LINUX_PATH]);
+    // (Stage 11.1q, D566) nvm's node, ~/.local/bin: in front; an empty, "." or relative entry, one with a control
+    // character, and a second copy go; the fixed list's folders keep the server's place
+    const server = ":.:bin:/h/.nvm/versions/node/v24/bin:/usr/bin:/h/.nvm/versions/node/v24/bin:/h/x\ny:/h/t\tab:./rel:/h/.local/bin:";
+    expect(hostPath("linux", { server })).toBe("/h/.nvm/versions/node/v24/bin:/usr/bin:/h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin");
+    expect(hostPath("linux", { server: "" })).toBe(LINUX_PATH);
+    // another OS (a Windows server is none piayn runs on): ";" and drive letters name nothing absolute here
+    expect(hostPath(undefined, { server: "C:\\nvm;C:\\Windows\\system32" })).toBe(LINUX_PATH);
+    // what the server's commands get: this process' PATH the same way, read once
+    const own = hostPath("linux", { server: process.env.PATH });
+    if (process.platform === "linux") expect([HOST_PATH, toolEnv("/h").PATH, hostToolEnv("/h", {}).PATH]).toEqual([own, own, own]);
   });
+
+  test("macOS: the server's PATH's absolute entries in front of what path_helper builds", () => {
+    expect(hostPath("darwin", { server: "bin:/Users/u/.nvm/versions/node/v24/bin:/usr/bin", paths: PATHS, pathsD: [], exists: () => false }))
+      .toBe("/Users/u/.nvm/versions/node/v24/bin:/usr/bin:/usr/local/bin:/bin:/usr/sbin:/sbin");
+  });
+
+  test("a project's command run by the real runner finds node in the server's PATH (a planted one, not nvm's)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "piayn-path-env-"));
+    try {
+      const bin = join(dir, "user bin"), proj = join(dir, "proj"), runDir = join(dir, "run");
+      mkdirSync(bin, { recursive: true });
+      mkdirSync(proj);
+      writeFileSync(join(bin, "node"), "#!/bin/sh\necho planted\n", { mode: 0o755 });
+      const src = join(ROOT, "src");
+      writeFileSync(join(dir, "child.ts"), `
+        import { mkdirSync } from "node:fs";
+        import { join } from "node:path";
+        import { buildFsHelper } from ${JSON.stringify(join(src, "fs-pool.ts"))};
+        import { ProjectRunners, run } from ${JSON.stringify(join(src, "project-runner.ts"))};
+        const runDir = ${JSON.stringify(runDir)};
+        mkdirSync(join(runDir, "pgids"), { recursive: true });
+        await buildFsHelper(join(runDir, "fs-helper.js"), true);
+        const runners = new ProjectRunners({ runDir, pgids: join(runDir, "pgids"), helperJs: join(runDir, "fs-helper.js"), hostHome: ${JSON.stringify(dir)} });
+        const runner = runners.get({ id: "prpathenvaa", path: ${JSON.stringify(proj)} });
+        const r = await run(runner, ["bash", "-c", 'command -v node; node'], { timeoutMs: 10000 });
+        console.log(JSON.stringify(r.stdout));
+        await runners.stop();
+      `);
+      const p = Bun.spawn([process.execPath, join(dir, "child.ts")], { cwd: dir, stdout: "pipe", stderr: "pipe", env: { ...process.env, PATH: `.:${bin}:/usr/bin:/bin` } });
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      expect({ code, err: code === 0 ? "" : err }).toEqual({ code: 0, err: "" });
+      expect(JSON.parse(out.trim().split("\n").pop()!)).toBe(`${join(bin, "node")}\nplanted\n`);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  }, 30_000);
 
   test("macOS: Homebrew's folders first when they exist, then /etc/paths and /etc/paths.d (by name), absolute entries once", () => {
     const pathsD = [["40-tex", "/Library/TeX/texbin\n"], ["10-go", "/usr/local/go/bin\n\n  relative/bin \n/usr/bin\n"]] as const;

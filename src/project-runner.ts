@@ -281,7 +281,7 @@ export type RunOptions = {
    * (Stage 7.1m, D380) The user's own command (!cmd, a goal's check; spawnLong's: a background task), not the server's:
    * on an SSH host it keeps the account's login PATH as it is (D351), where the server's own commands get its absolute
    * entries only (src/ssh/remote-run.ts runCommand, src/search-path.ts ownCommandEnv). A local command's PATH is
-   * HOST_PATH either way (src/host-shell.ts: absolute entries only).
+   * HOST_PATH either way (src/host-shell.ts: absolute entries only — the server's own, then the OS' list, D566).
    */
   userCommand?: boolean;
   signal?: AbortSignal;
