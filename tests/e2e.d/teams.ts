@@ -171,7 +171,11 @@ export default [
         const pair = JSON.stringify([a, b].sort());
         // (D570) the members are not rows of the list; the lead's row has no fold, its second line the team's squares (2 done)
         await page.until(`${squares} && !${row(a)} && !${row(b)} && !${toggle} && [...${squares}.querySelectorAll(".st-g")].map((g) => g.querySelector(".st-sq").dataset.state + g.textContent).join() === "done2"`, "the lead's squares, its members left out");
-        // the button lies over its place in the line (the hidden pad), inside the row
+        // the button lies over its place in the line (the hidden pad), inside the row — (Stage 11.4x) measured after the
+        // next rendering update: before it the row (content-visibility:auto, sidebar.css) can still have its remembered
+        // one-line size while its link is two lines (the row 30 px high over a 51 px link, the pad below it: 20 of 108 runs
+        // with six teams modules at once under load; right after two frames, as a person sees it, always in place)
+        await page.eval(`new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))`);
         expect(await page.eval<boolean>(`(() => { const r = ${squares}.getBoundingClientRect(), p = ${row(lead)}.querySelector(".st-team-pad").getBoundingClientRect(), w = ${row(lead)}.getBoundingClientRect(); return Math.abs(r.left - p.left) <= 1 && Math.abs(r.bottom - p.bottom) <= 1.5 && r.bottom <= w.bottom && r.right <= w.right; })()`)).toBe(true);
         // 1280: the popover beside the list, its rows (by state), the focus on the first; ↓; Esc back on the squares
         await page.eval(`${squares}.click()`);
@@ -192,7 +196,10 @@ export default [
         await page.eval(`${pop}.querySelector(".tp-foot input").click()`);
         await page.until(`localStorage.getItem("${MEMBERS}") === "1" && ${row(a)} && ${row(b)} && ${toggle}`, "the members listed again");
         await page.key("Escape", "Escape", 27);
-        await page.until(`${pop}.hidden`, "the popover closed");
+        // (Stage 11.4x) and its history entry gone (the back stack's go(-1), a task after the close): an address set while
+        // that go was on its way was undone by its landing (the page back at #<a>, the lead's resolution "stale": "the
+        // lead open again" twice under load; forced with a slow history.go)
+        await page.until(`${pop}.hidden && ${layers(0)}`, "the popover closed, its history entry gone");
         await page.eval(`location.hash = "#${lead}"`);
         await page.until(`${shown} === "${lead}"`, "the lead open again");
         // the members are the lead row's next two siblings, nested (data-depth 1), aligned under the lead's link, indented
