@@ -2040,6 +2040,8 @@
     "mcp.tool.new": "new",
     "mcp.tool.rejected": "schema refused",
     "mcp.tool.duplicate": "duplicate name",
+    "mcp.tool.scriptOnly": "scripts only",
+    "mcp.tool.scriptOnlyWhy": "Model providers do not accept the input property name {property}, so this tool can only be used from code mode scripts. Sessions with code mode off cannot use it.",
     "mcp.tool.readOnlyHint": "read-only",
     "mcp.tool.destructive": "destructive",
     "mcp.tool.outside": "outside world",

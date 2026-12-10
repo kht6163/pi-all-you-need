@@ -661,3 +661,57 @@ describe("MCP tools in the agent: the unattended gate (Stage 3.7g)", () => {
     await c.waitForIdle(ctx);
   }, 60_000);
 });
+
+describe("MCP tools in the agent: property names providers refuse (Stage 11.0f, D556)", () => {
+  test("a tool with `$vectorSearch` is never offered (off / on / only, nor by tool_search); scripts call it (on / only); the server's other tools are offered as before", async () => {
+    const P = pid();
+    const vs: FakeTool = { name: "vs", description: "Vector search", inputSchema: { type: "object", properties: { $vectorSearch: { type: "string" }, limit: { type: "number" } } } };
+    const deep: FakeTool = { name: "deep", description: "Nested", inputSchema: { type: "object", properties: { filter: { type: "array", items: { type: "object", properties: { "StartTime<": { type: "string" } } } } } } };
+    const vec = server("vec", { scope: "project", projectId: P });
+    const f = await fx.add(vec, [vs, deep]);
+    const c: any = await session(P);
+    const offeredDef = async (name: string) => { const t = (await c.agent(ctx)).tools.find((x: any) => x.name === name); return t && { name: t.name, description: t.description, parameters: t.parameters }; };
+    try {
+      for (const m of ["off", "on", "only"]) {
+        mode = m;
+        const names = await tools(c);
+        expect([m, names.includes("mcp__vec__vs"), names.includes("mcp__vec__deep")]).toEqual([m, false, false]);
+        if (m !== "only") expect([m, names.includes("mcp__vec__echo")]).toEqual([m, true]);
+      }
+      // off: the tool is the scripts' only, and there are none (no codemode): nothing can call it
+      mode = "off";
+      expect((await tools(c)).includes("codemode")).toBe(false);
+      // the server's declarable tool: the same definition as before 11.0f (name, description, parameters; no callers)
+      expect(await offeredDef("mcp__vec__echo")).toEqual({ name: "mcp__vec__echo", description: "Echoes the text back", parameters: { type: "object", properties: { text: { type: "string" } }, required: ["text"] } });
+      expect(String(lastText(await run(c, "STUB_SECTION:mcp")))).toContain("- vec (tools mcp__vec__*)");
+      for (const m of ["on", "only"]) {
+        mode = m;
+        await tools(c);
+        expect([m, (await c.agent(ctx)).callable.map((t: any) => t.name).includes("mcp__vec__vs")]).toEqual([m, true]);
+        const s = await run(c, `STUB_CODE:text(await tools.mcp__vec__vs({ $vectorSearch: "${m} q", limit: 2 }));`);
+        expect([m, lastTool(s).name, lastTool(s).status]).toEqual([m, "codemode", "done"]);
+        expect(lastTool(s).output).toContain(`called vs {"$vectorSearch":"${m} q","limit":2}`);
+      }
+      // on: the codemode section names the script-only tools under the server's namespace (the tools not offered)
+      mode = "on";
+      expect(lastText(await run(c, "STUB_SECTION:codemode"))).toContain("## vec");
+      expect(f.calls.filter((x) => x.name === "vs").length).toBe(2);
+      // a deferred server: tool_search loads the declarable tool, never the other (it is not waiting)
+      mode = "off";
+      fx.change(() => { vec.tools.exposure = "deferred"; });
+      agent.mcp!.sync(P);
+      const before = await tools(c);
+      expect([before.includes("tool_search"), before.includes("mcp__vec__echo"), before.includes("mcp__vec__vs")]).toEqual([true, false, false]);
+      expect((await c.agent(ctx)).deferred.map((t: any) => t.name)).not.toContain("mcp__vec__vs");
+      const r = await call(c, "tool_search", { query: "mcp__vec__vs, mcp__vec__echo" });
+      expect(r.status).toBe("done");
+      const r2 = await call(c, "tool_search", { query: "vector search", limit: 5 });
+      expect(r2.output).not.toContain("mcp__vec__vs");
+      const after = await tools(c);
+      expect([after.includes("mcp__vec__vs"), after.includes("mcp__vec__deep")]).toEqual([false, false]);
+    } finally {
+      mode = "off";
+      fx.change(() => { vec.enabled = false; });
+    }
+  }, 60_000);
+});

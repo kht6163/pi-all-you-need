@@ -28,6 +28,7 @@ import {
   gateOf, gatePending, MCP_GATE_PENDING, MCP_SECTION_LINES, mcpGateText, mcpOrigin, mcpSectionText, noteMcpOrigin, openMcpGate, runsUnattended, serverKey,
 } from "../src/mcp/tools.ts";
 import { MCP_LIMIT_DEFAULTS, MCP_LIMITS } from "../src/mcp/types.ts";
+import { isDeclarable, undeclarableName } from "../src/mcp/declarable.ts";
 import { registerSecret } from "../src/mask.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, linkedFake, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
@@ -588,5 +589,84 @@ describe("the manager's tools (src/mcp/manager.ts, Stage 3.7f)", () => {
     await m.forget(server.id);
     expect(m.cachedTools(server.id)).toBeUndefined();
     await m.close();
+  });
+});
+
+describe("Stage 11.0f (D556): property names providers refuse (src/mcp/declarable.ts, after pi-mcp 1.9.0)", () => {
+  test("undeclarableName: pi-mcp's walk (properties at any depth, items, $defs, anyOf; data keywords skipped; 1-64 of [A-Za-z0-9_.-])", () => {
+    const obj = (properties: Record<string, unknown>) => ({ type: "object", properties });
+    expect(undeclarableName(obj({ $vectorSearch: { type: "string" } }))).toBe("$vectorSearch");
+    expect(undeclarableName(obj({ "StartTime<": { type: "string" } }))).toBe("StartTime<");
+    expect(undeclarableName(obj({ a: obj({ b: obj({ "c d": {} }) }) }))).toBe("c d");
+    expect(undeclarableName(obj({ list: { type: "array", items: obj({ "@id": {} }) } }))).toBe("@id");
+    expect(undeclarableName({ ...obj({ x: { $ref: "#/$defs/X" } }), $defs: { X: obj({ "$x": {} }) } })).toBe("$x");
+    expect(undeclarableName(obj({ x: { anyOf: [{ type: "string" }, obj({ "ü": {} })] } }))).toBe("ü");
+    expect(undeclarableName(obj({ [""]: {} }))).toBe("");
+    expect(undeclarableName(obj({ ["a".repeat(65)]: {} }))).toBe("a".repeat(65));
+    expect(undeclarableName(obj({ ["a".repeat(64)]: {}, "a.b-c_9": {}, A: {} }))).toBeUndefined();
+    // the data keywords are values, not schemas; $defs' own keys are not property names
+    expect(undeclarableName({ ...obj({ x: { const: { properties: { $no: 1 } }, enum: [{ properties: { $no: 1 } }], default: { properties: { $no: 1 } }, examples: [{ properties: { $no: 1 } }] } }), $defs: { "$any key": { type: "string" } } })).toBeUndefined();
+    expect([isDeclarable({ type: "object" }), isDeclarable(obj({ $a: {} })), isDeclarable(null), isDeclarable("x")]).toEqual([true, false, true, true]);
+  });
+
+  test("createMcpTools: such a tool is for scripts only (callers tools, never deferred, not counted for deferPlan); the other tools' registrations are as before", () => {
+    const BAD = { name: "vs", description: "Vector search", inputSchema: { type: "object", properties: { $vectorSearch: { type: "string" } } } };
+    const okTool = (name: string) => ({ name, description: `Tool ${name}`, inputSchema: { type: "object", properties: { q: { type: "string" } } } });
+    const srv = (id: string, name: string, exposure: string) => ({ id, name, scope: "global", transport: "stdio", limits: { ...MCP_LIMIT_DEFAULTS }, tools: { exposure, disabled: [], readOnly: [] }, maskPatterns: false, instructions: false }) as any;
+    let servers = [srv("m1", "vec", "inline")];
+    let list: any[] = [okTool("a"), BAD];
+    const installed = new Map<string, any>();
+    const t = createMcpTools({
+      source: {
+        effective: () => servers.map((server) => ({ server, status: { config: "ok" } }) as any),
+        cachedTools: () => ({ tools: list }) as any,
+        acquire: async () => ({ callTool: async (p: any) => ({ content: [{ type: "text", text: `ran ${JSON.stringify(p.arguments)}` }] }) }),
+        instancesOf: () => [], onToolsChanged: () => () => {}, onConfigChange: () => () => {},
+      },
+      registry: { install: (e: any) => { installed.set(e.name, e); }, uninstall: (e: any) => { installed.delete(e.name); } },
+      log: () => {},
+    });
+    const P = "pvec0000001";
+    t.sync(P);
+    const proj = () => installed.get(`piayn-mcp:${P}`);
+    const reg = (n: string) => proj().tools.find((x: any) => x.name === n);
+    expect(Object.keys(reg("mcp__vec__a")).sort()).toEqual(["description", "execute", "label", "name", "outputLimits", "parameters", "replay"]);
+    expect([reg("mcp__vec__vs").callers, reg("mcp__vec__vs").deferred, reg("mcp__vec__a").callers]).toEqual([["tools"], undefined, undefined]);
+    // still in the index (a script's call, its card, the guards) and in the server's namespace extension
+    expect(t.toolNames(P)).toEqual(["mcp__vec__a", "mcp__vec__vs"]);
+    expect(installed.get(`piayn-mcp:${P}:vec`).tools.map((x: any) => x.name)).toEqual(["mcp__vec__a", "mcp__vec__vs"]);
+    // a deferred server: its other tools wait for tool_search; this one is never deferred (tool_search cannot load it)
+    servers = [srv("m1", "vec", "deferred")];
+    t.changed();
+    t.sync(P);
+    expect(proj().tools.map((x: any) => `${x.name}${x.deferred ? "*" : ""}${x.callers ? `(${x.callers})` : ""}`)).toEqual(["mcp__vec__a*", "mcp__vec__vs(tools)", "tool_search(model)"]);
+    // auto: only the declarable tools count toward deferring (20 tools); a server whose every tool is scripts-only
+    // gets no tool_search
+    servers = [srv("m1", "vec", "auto")];
+    list = [...Array.from({ length: MCP_DEFER_TOOLS }, (_, i) => okTool(`t${i}`)), BAD];
+    t.changed();
+    t.sync(P);
+    expect([proj().tools.some((x: any) => x.deferred), t.deferred(P)]).toEqual([false, false]);
+    list = [BAD];
+    servers = [srv("m1", "vec", "deferred")];
+    t.changed();
+    t.sync(P);
+    expect([proj().tools.map((x: any) => x.name), t.deferred(P)]).toEqual([["mcp__vec__vs"], false]);
+    // the mcp section still lists the server (scripts call its tool)
+    expect(t.promptSection(P, { only: false, selected: [`piayn-mcp:${P}`] })).toContain("- vec (tools mcp__vec__*)");
+  });
+
+  test("the tools cache view marks it (scriptOnly: the first such name, one line, clipped); a refused or duplicate tool is not marked", () => {
+    const c = createToolCache({ root: join(tmp, "cache-scripts"), log: () => {} });
+    const id = "mscripts001";
+    c.record(id, "vec", [
+      { name: "vs", inputSchema: { type: "object", properties: { q: { type: "string" }, nested: { type: "object", properties: { "$vector\nSearch": {} } } } } },
+      { name: "plain", inputSchema: { type: "object", properties: { q: { type: "string" } } } },
+      { name: "bad", inputSchema: { type: "object", properties: { $x: {} }, $ref: "https://example.invalid/s" } },
+    ]);
+    const view = c.view({ id, name: "vec", tools: { exposure: "auto", disabled: [], readOnly: [] } } as any).list;
+    expect(view.map((x) => [x.original, x.state, x.scriptOnly ?? null])).toEqual([
+      ["vs", "ok", { property: "$vector Search" }], ["plain", "ok", null], ["bad", "schema_rejected", null],
+    ]);
   });
 });

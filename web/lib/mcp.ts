@@ -69,6 +69,8 @@ function toolOf(x: any) {
     readOnlyHint: bool(x.readOnlyHint), destructiveHint: bool(x.destructiveHint), openWorldHint: bool(x.openWorldHint),
     disabled: bool(x.disabled), readOnly: bool(x.readOnly), state: oneOf(x.state, ["ok", "changed", "new", "schema_rejected", "duplicate"], "ok"),
     reason: str(x.reason), ...(prev ? { previous: prev } : {}),
+    // (Stage 11.0f, D556) a property name providers refuse: codemode scripts only
+    ...(isObj(x.scriptOnly) ? { scriptOnly: { property: str(x.scriptOnly.property) } } : {}),
   };
 }
 /** One server of the list (McpView), whitelisted field by field; a malformed one is null. */

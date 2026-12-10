@@ -2037,6 +2037,8 @@
     "mcp.tool.new": "新しいツール",
     "mcp.tool.rejected": "スキーマ拒否",
     "mcp.tool.duplicate": "名前の重複",
+    "mcp.tool.scriptOnly": "スクリプト専用",
+    "mcp.tool.scriptOnlyWhy": "入力プロパティ名 {property} をモデルのプロバイダーが受け付けないため、このツールはコードモードのスクリプトからのみ使えます。コードモードがオフのセッションでは使えません。",
     "mcp.tool.readOnlyHint": "読み取り専用",
     "mcp.tool.destructive": "破壊的",
     "mcp.tool.outside": "外部",

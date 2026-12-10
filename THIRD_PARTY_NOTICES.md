@@ -63,6 +63,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## pi-mcp
+
+The property-name check of MCP tool input schemas in `src/mcp/declarable.ts` is adapted from
+`isMcpInputSchemaDeclarable` in @earendil-works/pi-mcp 1.9.0 (https://www.npmjs.com/package/@earendil-works/pi-mcp),
+by Earendil Works, under the MIT License (the same text as the pi-pocket notice above).
+
 ## Archify (vendor/archify)
 
 `vendor/archify` is a vendored copy of Archify (MIT). Its license is in [vendor/archify/LICENSE](vendor/archify/LICENSE)

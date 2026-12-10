@@ -259,11 +259,13 @@ export function ToolRow({ s, x, i, st }: { s: any; x: any; i: number; st: McpSta
       {x.state === "new" ? <Pill text={t("mcp.tool.new")} kind="accent" /> : null}
       {x.state === "schema_rejected" ? <Pill text={t("mcp.tool.rejected")} kind="danger" /> : null}
       {x.state === "duplicate" ? <Pill text={t("mcp.tool.duplicate")} kind="warn" /> : null}
+      {x.scriptOnly ? <Pill text={t("mcp.tool.scriptOnly")} kind="warn" /> : null}
       {x.readOnlyHint ? <Pill text={t("mcp.tool.readOnlyHint")} /> : null}
       {x.destructiveHint ? <Pill text={t("mcp.tool.destructive")} /> : null}
       {x.openWorldHint ? <Pill text={t("mcp.tool.outside")} /> : null}
       <span className="smc-tool-desc" title={x.original !== x.name ? x.original : undefined}>{mcpClip(x.description, 300)}</span>
       {x.state === "schema_rejected" && x.reason ? <span className="field-hint">{mcpClip(x.reason, 200)}</span> : null}
+      {x.scriptOnly ? <span className="field-hint smc-tool-scripts">{t("mcp.tool.scriptOnlyWhy", { property: mcpClip(x.scriptOnly.property, 80) })}</span> : null}
       {fresh && x.previous ? <Btn k={`diff:${key}`} text={t(diffOn ? "mcp.tool.hideDiff" : "mcp.tool.diff")} cls="btn-ghost" busy={busy} run={() => { const ds = get().diffs; if (ds.has(key)) ds.delete(key); else ds.add(key); redraw(); }} /> : null}
       {fresh ? <Btn k={`ack:${key}`} text={t("mcp.tool.ack")} cls="btn-ghost" busy={busy} run={() => A.change(`/api/mcp/${enc(s.id)}/tools/ack`, "POST", { names: [x.name] }, () => t("mcp.tool.acked"))} /> : null}
       {x.state !== "schema_rejected" && x.state !== "duplicate" ? (

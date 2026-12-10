@@ -15,9 +15,10 @@
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
-import { attribute } from "../fence.ts";
+import { attribute, ONE_LINE } from "../fence.ts";
 import { maskClip, maskExecDeep } from "../mask.ts";
 import { acceptSchema, definitionHash, exposedNames, matchesTool, sha256, stableJson, type McpCachedTools } from "./tools.ts";
+import { undeclarableName } from "./declarable.ts";
 import { MCP_ID, type McpServer, type McpToolsView, type McpToolView } from "./types.ts";
 
 /** Definitions kept per server (the agent offers MCP_TOOLS_PER_SERVER of them). */
@@ -34,6 +35,15 @@ export type ToolsDiff = { first: boolean; added: string[]; changed: string[]; re
 const schemaHash = (def: any) => sha256(stableJson(def?.inputSchema ?? null));
 const textOf = (v: unknown, max = VIEW_TEXT) => maskClip(typeof v === "string" ? v : "", max, { exec: true });
 const ackOf = (def: any): Acked => ({ hash: definitionHash(def), description: textOf(def?.description), schemaHash: schemaHash(def) });
+
+/**
+ * (Stage 11.0f, D556) A tool whose accepted schema has a property name providers refuse: scripts only (src/mcp/tools.ts
+ * sync), with the first such name (the row's reason; the page words it).
+ */
+const scriptOnlyOf = (schema: unknown): { scriptOnly?: { property: string } } => {
+  const property = undeclarableName(schema);
+  return property === undefined ? {} : { scriptOnly: { property: maskClip(property, 80, { ...ONE_LINE, exec: true }) } };
+};
 
 /** The cache over `$PIAYN_HOME` (root). `log` gets the change lines. */
 export function createToolCache(o: { root: string; log: (line: string) => void }) {
@@ -126,6 +136,7 @@ export function createToolCache(o: { root: string; log: (line: string) => void }
           readOnlyHint: t.annotations?.readOnlyHint === true, destructiveHint: t.annotations?.destructiveHint === true, openWorldHint: t.annotations?.openWorldHint === true,
           disabled: matchesTool(server.tools.disabled, t.name), readOnly: matchesTool(server.tools.readOnly, t.name), state,
           ...(!schema.ok ? { reason: schema.reason } : {}),
+          ...(schema.ok && names[i] !== null ? scriptOnlyOf(schema.schema) : {}),
           ...(state === "changed" ? { previous: { description: a!.description, schemaChanged: a!.schemaHash !== schemaHash(t) } } : {}),
         };
       });

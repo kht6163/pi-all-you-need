@@ -2060,6 +2060,8 @@
     "mcp.tool.new": "새 도구",
     "mcp.tool.rejected": "스키마 거절",
     "mcp.tool.duplicate": "이름 겹침",
+    "mcp.tool.scriptOnly": "스크립트 전용",
+    "mcp.tool.scriptOnlyWhy": "입력 속성 이름 {property}을(를) 모델 프로바이더가 받지 않아서 이 도구는 코드 모드 스크립트에서만 쓸 수 있어요. 코드 모드가 꺼진 세션에서는 쓸 수 없어요.",
     "mcp.tool.readOnlyHint": "읽기 전용",
     "mcp.tool.destructive": "파괴적",
     "mcp.tool.outside": "외부",

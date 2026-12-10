@@ -306,6 +306,11 @@ export type McpToolView = {
   /** changed and new tools are offered too: the state is only a badge (§5.10). */
   state: McpToolState;
   reason?: string;
+  /**
+   * (Stage 11.0f, D556) The tool's input schema has a property name providers refuse (src/mcp/declarable.ts; the first
+   * one, exec-masked, one line, 80 characters): offered to codemode scripts only, not at all with code mode off.
+   */
+  scriptOnly?: { property: string };
   /** The definition a person last saw (acked). */
   previous?: { description: string; schemaChanged: boolean };
 };

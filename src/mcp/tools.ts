@@ -23,6 +23,9 @@
  *   every node the validator can reach, ref
  *   targets included (ReDoS: validation runs on the server's main thread; the MCP server validates its arguments again); then it must
  *   compile. A refused schema leaves its tool out (`schema_rejected`), never loosened to `{type: "object"}`.
+ *   (Stage 11.0f, D556) An accepted schema with a property name providers refuse (src/mcp/declarable.ts) makes its tool
+ *   scripts-only (callers ["tools"], never deferred, not counted for deferPlan): code mode on / only calls it from a
+ *   script, code mode off and tool_search never offer it.
  * - Results (§5.5, convertResult): text, checked images, notes for what is left out; the text of a call the model made
  *   itself goes in one `<mcp-result server=".." tool="..">` fence (a script's nested call gets the plain text). A server
  *   with maskPatterns also gets the secret patterns masked (src/mask.ts maskSecrets): a host server can read host
@@ -49,6 +52,7 @@ import { createHash } from "node:crypto";
 import { defineExtension } from "@earendil-works/pi-durable";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { createMcpToolSearchTool, TOOL_SEARCH_TOOL_NAME } from "./tool-search.ts";
+import { isDeclarable } from "./declarable.ts";
 import { compile } from "@earendil-works/pi-schema";
 import { formats } from "@earendil-works/pi-schema/formats";
 import { attribute, CLIPPED, ONE_LINE, oneLine, quoted, unfence } from "../fence.ts";
@@ -697,7 +701,7 @@ export function createMcpTools(o: {
     if (!MCP_PROJECT.test(pid)) return st;
     let eff: McpEffectiveServer[] = [];
     try { eff = source.effective(pid).filter((e) => e.status.config === "ok"); } catch (e: any) { o.log(`mcp: project ${pid}: the servers could not be read (${maskClip(String(e?.message ?? e), 200, { ...ONE_LINE, exec: true })})`); }
-    type Built = { reg: any; sig: unknown[]; server: McpServer };
+    type Built = { reg: any; sig: unknown[]; server: McpServer; scriptOnly?: boolean };
     const built: Built[] = [];
     const defer: DeferInput = [];
     let total = 0;
@@ -707,6 +711,7 @@ export function createMcpTools(o: {
       if (Array.isArray(cached?.tools) && cached!.tools.length > MCP_TOOLS_PER_SERVER) o.log(`mcp ${server.id} (${server.name}): ${cached!.tools.length} tools, the first ${MCP_TOOLS_PER_SERVER} offered`);
       const names = exposedNames(server.name, defs.map((d) => (typeof d?.name === "string" ? d.name : "")));
       const mine: DeferInput[number] = { exposure: server.tools.exposure, tools: [] };
+      let scripts = 0;
       for (let i = 0; i < defs.length; i++) {
         const def = defs[i], name = names[i];
         if (!name || matchesTool(server.tools.disabled, def.name)) continue;
@@ -719,21 +724,26 @@ export function createMcpTools(o: {
         st.index.set(name, entry);
         const structured = !!output?.ok;
         const outputKiB = server.limits.outputKiB;
+        // (Stage 11.0f, D556) a property name a provider refuses (src/mcp/declarable.ts): scripts only, never deferred
+        const scriptOnly = !isDeclarable(input.schema);
         built.push({
           server,
-          sig: [name, server.id, def.name, definitionHash(def), structured && output?.ok ? sha256(stableJson(output.schema)) : null, outputKiB, description, ...(host ? [host] : [])],
+          sig: [name, server.id, def.name, definitionHash(def), structured && output?.ok ? sha256(stableJson(output.schema)) : null, outputKiB, description, ...(host ? [host] : []), ...(scriptOnly ? ["scripts"] : [])],
+          scriptOnly,
           reg: {
             name, label: `${server.name} › ${def.name}`, description, parameters: input.schema,
+            ...(scriptOnly ? { callers: ["tools"] as const } : {}),
             replay: "unsafe" as const,
             outputLimits: { maxBytes: outputKiB * 1024, maxLines: 2000, retain: "head" as const },
             ...(structured && output?.ok ? { structuredOutputSchema: output.schema } : {}),
             execute: (args: any, api: any, context: any) => call(pid, entry, name, structured, args, api, context),
           },
         });
-        mine.tools.push({ name, description, schema: input.schema });
+        if (!scriptOnly) mine.tools.push({ name, description, schema: input.schema });
+        else scripts++;
         total++;
       }
-      if (mine.tools.length) {
+      if (mine.tools.length || scripts) {
         defer.push(mine);
         st.servers.push({ id: server.id, name: server.name, instructions: server.instructions, maskPatterns: server.maskPatterns, ...(place ? { place } : {}) });
       }
@@ -751,7 +761,7 @@ export function createMcpTools(o: {
     }
     if (prev?.ext && prev.sig === sig) return st; // the same tools: no reinstall (the prompt cache stays)
     const tools = built.map((b) => {
-      const reg = plan.deferred.has(b.reg.name) ? { ...b.reg, deferred: true as const } : b.reg;
+      const reg = plan.deferred.has(b.reg.name) && !b.scriptOnly ? { ...b.reg, deferred: true as const } : b.reg;
       return o.wrap ? o.wrap(reg) : reg;
     });
     // (Stage 10.4j, D498) each server's tools (the same objects) in an extension of its own declaring its namespace,

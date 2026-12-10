@@ -181,6 +181,18 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     expect(h3.posts()).toEqual([]);
   });
 
+  test("Stage 11.0f (D556): a tool with a property name providers refuse: a scripts-only badge and the reason with the name; its switches stay; other rows: none", async () => {
+    const s = view({ ...ready, tools: { list: [tool("mcp__e2e__vs", "vs", { scriptOnly: { property: "$vectorSearch" } }), tool("mcp__e2e__b", "b", { scriptOnly: "junk" })], at: 1, disabled: [], readOnly: [] } });
+    setup((path) => (path === "/api/mcp" ? list([s]) : { ok: true }));
+    pane();
+    S.get().open.add(ID); S.get().details.add(`${ID}:tools`);
+    await run(() => S.load());
+    const rows = [...card(ID).querySelectorAll<HTMLElement>(".smc-tool")];
+    expect(rows.map((r) => [r.textContent!.includes(T("mcp.tool.scriptOnly")), r.querySelector(".smc-tool-scripts")?.textContent ?? null, r.querySelectorAll("input.ui-check-input").length])).toEqual([
+      [true, T("mcp.tool.scriptOnlyWhy", { property: "$vectorSearch" }), 2], [false, null, 2],
+    ]);
+  });
+
   test("Stage 9.6f (D453): the protocol switch shows auto for a server without the field and posts only `protocol`; a forced one shows 2026-07-28", async () => {
     const h = setup((path) => (path === "/api/mcp" ? list([view({ ...ready })]) : { ok: true }));
     pane();

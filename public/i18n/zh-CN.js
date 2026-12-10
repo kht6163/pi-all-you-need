@@ -2038,6 +2038,8 @@
     "mcp.tool.new": "新工具",
     "mcp.tool.rejected": "模式被拒绝",
     "mcp.tool.duplicate": "名称重复",
+    "mcp.tool.scriptOnly": "仅限脚本",
+    "mcp.tool.scriptOnlyWhy": "模型提供商不接受输入属性名 {property}，因此此工具只能在代码模式脚本中使用。关闭代码模式的会话无法使用它。",
     "mcp.tool.readOnlyHint": "只读",
     "mcp.tool.destructive": "破坏性",
     "mcp.tool.outside": "外部",
