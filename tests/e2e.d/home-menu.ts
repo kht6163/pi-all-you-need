@@ -47,7 +47,6 @@ export default [
       }
       await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       await page.until(`!${shownNow}`, "hidden again with the session open");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

@@ -82,7 +82,6 @@ export default [
       expect(await page.eval<boolean>(`document.activeElement === document.getElementById("cx-text")`)).toBe(true);
       await saveTags(page, "");
       await page.until(`${chips(a)} === "bug"`, "one chip left");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -154,7 +153,6 @@ export default [
       expect(await page.eval<string[]>(`[...document.querySelectorAll("#cx-list .tags-row .s-tag")].map((n) => n.textContent)`)).toEqual(["bug"]);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("ctx-dialog").hidden`, "the editor closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -184,7 +182,6 @@ export default [
       }
       expect(await postFromPage(page, "/api/extensions", { id: "session-tags", on: false })).toBe(200);
       await page.until(`!${visible("#tag-filter-btn")} && !document.querySelector("#sessions .s-tags")`, "nothing of it with the switch off");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

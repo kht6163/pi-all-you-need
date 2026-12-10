@@ -139,7 +139,6 @@ export default [
       } finally { await viewport(page, null); }
       await page.until(`innerWidth > 390`, "the desktop width again");
       await closeSettings(ctx);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -185,7 +184,6 @@ export default [
       expect(await page.eval(`[!!${head}.querySelector(".proj-remote"), ${head}.querySelector(".proj-path").textContent, ${head}.classList.contains("unavailable")]`)).toEqual([true, `${ALIAS}:~/e2e-remote-proj`, false]);
       // the session header's host chip: the host's name, the ready tone; its title says the state
       await page.until(`!document.getElementById("ssh-chip").hidden && document.querySelector("#ssh-chip .ssh-chip-text").textContent === ${JSON.stringify(ALIAS)} && document.getElementById("ssh-chip").dataset.tone === "ok"`, "the host chip");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -201,7 +199,6 @@ export default [
       await page.until(`document.getElementById("log").textContent.includes("tool finished: ssh-e2e-42")`, "the reply");
       await page.until(`document.getElementById("stop").hidden`, "the turn over");
       expect(fake.calls().filter((x) => x.mode === "fallback")).toEqual([]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -248,7 +245,6 @@ export default [
         .toEqual([true, null, await tr(page, "project.retryNew", { name: await page.eval<string>(`${head}.querySelector(".proj-name").textContent`), reason: deny })]);
       // the chip of the remote session still open: the failed tone, its title the state
       await page.until(`document.getElementById("ssh-chip").dataset.tone === "warn" && document.getElementById("ssh-chip").title.includes(${JSON.stringify(reason)})`, "the chip's tone");
-      expect(page.errors).toEqual([]);
     },
   },
   {

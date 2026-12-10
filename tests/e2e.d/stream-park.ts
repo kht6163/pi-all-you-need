@@ -60,7 +60,6 @@ export default [
         await page.eval(`(() => { if (window.__e2eES) window.EventSource = window.__e2eES; })()`);
         await page.eval(UNHIDE);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

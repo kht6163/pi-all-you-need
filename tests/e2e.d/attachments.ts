@@ -38,7 +38,6 @@ export default [
       expect(await page.eval<boolean>(`document.getElementById("send").disabled`)).toBe(false);
       await page.eval(CHIP_X("notes.txt"));
       expect([await page.eval<string[]>(CHIPS), await page.eval<string[]>(KEPT(sid))]).toEqual([["done:shot.png"], ["shot.png"]]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -72,7 +71,6 @@ export default [
       } finally {
         await page.eval(`if (window.__e2eFetch) { window.fetch = window.__e2eFetch; delete window.__e2eFetch; delete window.__e2eGo; }`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

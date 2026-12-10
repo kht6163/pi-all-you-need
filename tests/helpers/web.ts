@@ -1,7 +1,7 @@
 // The React side's component tests (Stage 8.1d, D415; design 8.0 §5.3): happy-dom as the page's globals, the i18n
 // runtime with its four dictionaries (as index.html loads them), Testing Library's render, fresh stores and a fake
-// api. happy-dom replaces document, window and friends for the whole process, so only tests/web-*.test.tsx use this,
-// and its afterAll takes them away again (a serial `bun test` runs every file in one process).
+// api. happy-dom replaces document, window and friends for the whole process, so only tests/web-*.test.tsx use this
+// (files together run --parallel or --isolate, D569: each file its own globals).
 //   const W = await webEnv();            // at the file's top level, before anything imports react-dom
 //   W.fakeApi({ "/api/version": {...} }) // answers by path (an Error value: thrown)
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
@@ -42,10 +42,6 @@ function callerFile(): string {
 }
 
 export async function webEnv() {
-  // The locale the process had before (a serial `bun test` shares the i18n runtime between files): when this file is
-  // the first to load the runtime, it starts under happy-dom, whose navigator says en-US, so the locale would stay "en"
-  // for every later file (Stage 8.1k: tests/unit-ui-lib.test.ts's Korean texts became English). afterAll puts it back.
-  const before: string = (globalThis as any).PiaynI18n?.locale?.() ?? "ko";
   const file = callerFile(), allowed = ACT_WARNINGS_KNOWN[file] ?? 0;
   let actWarnings = 0, actSeen = 0;
   const consoleError = console.error;
@@ -100,8 +96,6 @@ export async function webEnv() {
     await new Promise((r) => setTimeout(r, 30));
     domPrintOff();
     await GlobalRegistrator.unregister();
-    delete (globalThis as any).PiaynLib;
-    (globalThis as any).PiaynI18n.setLocale(before, { persist: false });
     console.error = consoleError;
     if (actWarnings > allowed) throw new Error(`${file}: ${actWarnings} React act(...) warning(s), at most ${allowed} allowed (tests/helpers/web.ts ACT_WARNINGS_KNOWN)`);
   });

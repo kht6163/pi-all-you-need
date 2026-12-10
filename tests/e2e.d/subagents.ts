@@ -111,7 +111,6 @@ export default [
       await page.eval(`document.getElementById("cf-ok").click()`);
       await page.until(`document.querySelector('#col .sa-card[data-status="deleted"]') && !document.querySelector("#col .sa-card .sa-open") && !document.querySelector("#col .sa-card .sa-more") && !document.getElementById("ov-agents") && location.hash === "#${psid}"`, "the child deleted");
       await page.eval(`document.querySelector("#aside .ph-close") && document.querySelector("#aside .ph-close").click()`);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -154,7 +153,6 @@ export default [
       await page.until(`document.getElementById("session-menu").hidden && ${layers(0)} && !document.getElementById("title-input").hidden && document.activeElement === document.getElementById("title-input") && document.getElementById("title-input").value === "e2e-rowmenu"`, "the header's title being edited");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("title-input").hidden && !document.getElementById("title-btn").hidden && document.getElementById("title").textContent === "e2e-rowmenu"`, "the edit cancelled");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -239,7 +237,6 @@ export default [
       await page.eval(`document.querySelector("#sa-parent .sa-parent-link").click()`);
       await page.until(inParent, "the parent in the child's place");
       expect(await page.eval<number>(at)).toBe(start);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -284,7 +281,6 @@ export default [
           return [shut, head.fold, head.open, open, box.children[1].__saRun];
         } finally { __piayn.saChildren = keep; __piayn.saUnfolded.delete("900001"); }
       })()`)).toEqual([",,1,,,1,1", 3, false, ",,,,,,", null]);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

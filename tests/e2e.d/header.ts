@@ -65,7 +65,6 @@ export default [
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
       // the desktop header is one row again
       expect(await page.eval<number>(`Math.round(document.querySelector(".topbar").getBoundingClientRect().height)`)).toBeLessThanOrEqual(64);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

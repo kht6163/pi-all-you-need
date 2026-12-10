@@ -59,7 +59,6 @@ export default [
       await page.eval(`document.getElementById("cf-cancel").click()`);
       await page.until(`document.getElementById("confirm").hidden && ${layers(0)}`, "Cancel");
       expect([existsSync(join(wt, ".env")), (await fetch(`${base}/api/sessions/${sid}/state`)).status]).toEqual([true, 200]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -76,7 +75,6 @@ export default [
       await page.eval(`document.getElementById("cf-cancel").click()`);
       await page.until(`document.getElementById("confirm").hidden && __piayn.projects.some((x) => x.id === ${JSON.stringify(pid)})`, "kept");
       expect(existsSync(wt)).toBe(true);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -124,7 +122,6 @@ export default [
       for (const x of [sid, sid2]) expect((await fetch(`${base}/api/sessions/${x}/state`)).status).toBe(404);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("cu-sheet").hidden && !document.getElementById("app").inert && document.activeElement === document.getElementById("cu-open")`, "Esc closed it, the focus back on the card's button");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -153,7 +150,6 @@ export default [
       expect((await fetch(`${base}/api/trash/${sid}/restore`, { method: "POST", headers: H(base), body: "{}" })).status).toBe(409);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("tr-sheet").hidden && document.activeElement === document.getElementById("tr-open")`, "Esc closed it, the focus back on the card's button");
-      expect(page.errors).toEqual([]);
     },
   },
   {

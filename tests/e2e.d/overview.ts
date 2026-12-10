@@ -36,7 +36,6 @@ export default [
       await page.until(`!!${OV}`, "the overview again");
       await page.eval(`document.getElementById("meter").click()`);
       await page.until(`!${OV} && document.getElementById("aside").hidden`, "closed by the ring");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

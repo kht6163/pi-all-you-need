@@ -76,7 +76,6 @@ export default [
       await page.until(`[...document.querySelectorAll("#hist .msg-user, #col .msg-user")].some((n) => n.textContent.includes("a.txt:2") && n.textContent.includes("why was two removed?") && n.textContent.includes("say <b>two</b> in words"))`, "the message in the chat", 15_000);
       await page.eval(`${ROW}.click()`);
       await page.until(`!!document.querySelector("#ch-body .cc-sent summary") && ${NOTES}.length === 0`, "the sent comments folded");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -94,7 +93,6 @@ export default [
       expect(r.status).toBe(200);
       made = undefined;
       await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

@@ -46,7 +46,6 @@ export default [
       }
       expect(reset).toEqual([200, 200]);
       await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

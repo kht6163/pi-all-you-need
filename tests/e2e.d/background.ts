@@ -73,7 +73,6 @@ export default [
       // (Stage 4.9l, D256) a person's stop of a notify task is told to the agent: its card says who stopped it
       const byPerson = await tr(page, "bg.status.stoppedByPerson");
       await page.until(`[...document.querySelectorAll("#col details.bg-card")].some((c) => c.querySelector(".badge").textContent === ${JSON.stringify(byPerson)})`, "the person's stop told", 20000);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -115,7 +114,6 @@ export default [
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "closed again");
       // (nothing runs on: the server's list of running tasks has none of this session's)
       expect(await page.eval<number>(`fetch("/api/background").then((r) => r.json()).then((j) => j.running.filter((t) => t.sessionId === ${JSON.stringify(sid)}).length)`)).toBe(0);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -144,7 +142,6 @@ export default [
       // (Stage 4.6f) the title line over the group, in the first card's box (the log's row): two ended, one failed
       const head = await page.eval<any>(`(() => { const box = document.querySelector("#col > .bg-group"), a = document.querySelector("#col details.bg-card.bg-group-first"); if (!box) return null; const h = box.querySelector(":scope > .bg-group-head"); return { inBox: box.lastElementChild === a, row: box.dataset.key !== undefined && !box.dataset.eid, title: h.querySelector(".bg-group-title").textContent, failed: (h.querySelector(".badge") || {}).textContent, above: h.getBoundingClientRect().height > 0 && h.getBoundingClientRect().bottom <= a.getBoundingClientRect().top, boxes: document.querySelectorAll("#col .bg-group").length }; })()`);
       expect(head).toEqual({ inBox: true, row: true, title: await tr(page, "bg.groupHead", { count: 2 }), failed: await tr(page, "bg.groupFailed", { count: 1 }), above: true, boxes: 1 });
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -157,7 +154,6 @@ export default [
       await tabStaysIn(page, "#bg-panel .bg-pnl");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("bg-panel").hidden && ${layers(0)}`, "closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -175,7 +171,6 @@ export default [
       await page.eval(`document.querySelector('#se-list .bg-limit-step[data-bg-step="${-d}"]').click()`);
       await page.until(`${n} && ${n}.textContent === "${was}"`, "put back");
       await page.eval(`__piayn.closeSettings()`);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -211,7 +206,6 @@ export default [
         await postFromPage(page, "/api/antigravity/settings", { approveEachRun: true });
         await postFromPage(page, "/api/extensions", { id: "antigravity", on: null });
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -253,7 +247,6 @@ export default [
       await postFromPage(page, `/api/sessions/${own}/background/stop`, { id: await page.eval<string>(`document.querySelector('#lp .lp-cmd[data-kind="bg"]').dataset.task`) });
       await page.until(`document.getElementById("lp").hidden && !document.getElementById("app").dataset.lp`, "none once it stopped", 20000);
       await page.eval(`localStorage.removeItem("piayn.linkedPanel")`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

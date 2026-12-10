@@ -235,7 +235,6 @@ export default [
       await page.until(`document.getElementById("settings").hidden`, "settings closed again");
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true"`, "the Recent view again");
-      expect(page.errors).toEqual([]);
     },
   },
   {

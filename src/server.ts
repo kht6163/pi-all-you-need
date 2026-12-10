@@ -460,8 +460,9 @@ export async function serve(opts: ServeOptions) {
   // Estimated prices (Stage 3.4f, src/prices.ts): models.dev's list in data/prices.json (600), fetched after listen
   const prices = createPriceBook({ file: join(paths.data, "prices.json"), log, stub: !!opts.stub, url: process.env.PIAYN_PRICES_URL, active: () => extensions.isEnabled(SPEND_EXTENSION) });
   // (Stage 10.9o, D548) the update check (src/update.ts): GitHub's release list of the official repository (PIAYN_UPDATE_SOURCE)
-  // in data/update.json (600), 60 s after listen and daily; the checkout it reads is this one (a stub server's: PIAYN_UPDATE_ROOT only)
-  const update = createUpdateBook({ file: join(paths.data, "update.json"), log, stub: !!opts.stub, source: process.env.PIAYN_UPDATE_SOURCE, current: versionInfo, root: updateRoot(process.env.PIAYN_UPDATE_ROOT, !!opts.stub, opts.repo ?? join(import.meta.dir, "..")), supervised, service: supervised && !!opts.service });
+  // in data/update.json (600), 60 s after listen and daily; the checkout it reads is this one (a stub server's: PIAYN_UPDATE_ROOT only;
+  // PIAYN_UPDATE_FIRST_MS, stub only, moves the first look: the e2e's checks are not refused as too soon, Stage 11.4k)
+  const update = createUpdateBook({ file: join(paths.data, "update.json"), log, stub: !!opts.stub, firstMs: opts.stub && Number(process.env.PIAYN_UPDATE_FIRST_MS) > 0 ? Number(process.env.PIAYN_UPDATE_FIRST_MS) : undefined, source: process.env.PIAYN_UPDATE_SOURCE, current: versionInfo, root: updateRoot(process.env.PIAYN_UPDATE_ROOT, !!opts.stub, opts.repo ?? join(import.meta.dir, "..")), supervised, service: supervised && !!opts.service });
   // The server's gh (Stage 3.5a, D115): one set of checks and one read runner (src/github.ts: gh's pinned file and
   // config), shared by every feature that runs the host's gh
   const ghRunners = githubRunners({ runDir: paths.run, log });

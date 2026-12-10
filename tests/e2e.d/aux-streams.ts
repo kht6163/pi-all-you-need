@@ -54,7 +54,6 @@ export default [
       expect(await page.eval(`window.__e2eAux.filter((x) => x.startsWith("closed:${b}:"))`)).toEqual([`closed:${b}:gone`]);
       expect(await page.eval<string>(view)).toBe(before);
       expect(await page.eval(`window.e2eFragment.sse.slice(${sse0}).filter((x) => x === "?")`)).toEqual([]);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

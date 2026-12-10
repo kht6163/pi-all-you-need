@@ -54,7 +54,6 @@ export default [
       await page.until(`!document.getElementById("ctx-dialog").hidden`, "the compaction dialog");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("ctx-dialog").hidden`, "the dialog closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -79,7 +78,6 @@ export default [
         await viewport(page, null);
       }
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

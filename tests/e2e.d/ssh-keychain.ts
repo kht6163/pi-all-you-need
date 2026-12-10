@@ -113,7 +113,6 @@ export default [
       await page.until(`${askShut} && !document.getElementById("app").inert`, "the dialog put aside");
       await page.eval(`${q(`[data-ui-key="unlockKeychain:${id}"]`)}.click()`);
       await page.until(askOpen, "the dialog again from the card");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -175,7 +174,6 @@ export default [
         .catch(async (e) => { throw new Error(`${(e as Error).message}\nthe tab's line: ${await page.eval<string>(`document.getElementById("ssh-msg").textContent`).catch(String)}`); });
       expect(await page.eval(`${kcLine(id)}.dataset.kc`)).toBe("locked");
       expect(fake.security.calls().some((c) => c.argv[0] === "lock-keychain")).toBe(true);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -192,7 +190,6 @@ export default [
       expect(await page.eval(`[!!document.querySelector('#ssh-ask [data-ui-key="ssh-kc-trust"]'), document.querySelectorAll("#ssh-ask .cf-actions button")[1].disabled]`)).toEqual([false, false]);
       await page.key("Escape", "Escape", 27);
       await page.until(`${askShut} && !document.getElementById("app").inert`, "the dialog put aside");
-      expect(page.errors).toEqual([]);
     },
   },
   {

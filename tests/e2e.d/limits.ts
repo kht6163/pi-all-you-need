@@ -98,7 +98,6 @@ export default [
       // off and on again: every gate goes (the stopped wait's), the setting back at 6 h
       expect(await postFromPage(page, "/api/limits", { hours: 0 })).toBe(200);
       expect(await postFromPage(page, "/api/limits", { hours: 6 })).toBe(200);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

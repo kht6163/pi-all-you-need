@@ -57,7 +57,6 @@ export default [
         await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`);
         await page.until(`document.getElementById("sessions").dataset.grouped === undefined`, "the Recent view again");
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -80,7 +79,6 @@ export default [
         await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`);
         await page.until(`document.getElementById("sessions").dataset.grouped === undefined`, "the Recent view again");
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

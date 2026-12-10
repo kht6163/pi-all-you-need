@@ -74,7 +74,6 @@ export default [
       await page.until(`!${PILL}.classList.contains("preparing") && ${BRANCH}.textContent === ${JSON.stringify(`piayn/${id}`)} && !${PILL}.hasAttribute("aria-busy")`, "the pill: the session's branch");
       await page.until(`!__piayn.sending && (${NOTICE}.hidden || ${NOTICE}.textContent !== ${JSON.stringify(waits)})`, "the message taken, the notice gone");
       await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-user")].some((m) => m.textContent.includes("hello while it is prepared"))`, "the message in the log");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -107,7 +106,6 @@ export default [
       const prefix = (await tr(page, "worktree.prepareFailed", { error: "\u0000" })).split("\u0000")[0]!;
       await page.until(`__piayn.current !== ${JSON.stringify(id)} && !${NOTICE}.hidden && ${NOTICE}.textContent.startsWith(${JSON.stringify(prefix)})`, "the session left, the notice with the reason");
       await page.until(`!__piayn.sessionList.some((s) => s.id === ${JSON.stringify(id)}) && !document.querySelector('#sessions .s-row[data-id="${id}"]')`, "the list without it");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -133,7 +131,6 @@ export default [
       expect(r.status).toBe(200);
       made = undefined;
       await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

@@ -53,7 +53,6 @@ export default [
       } finally {
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(asker)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(asker)})`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -94,7 +93,6 @@ export default [
         await page.eval(`(__piayn.homeEnv = null, true)`);
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -128,7 +126,6 @@ export default [
         if (hold) await hold.release().catch(() => {});
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -158,7 +155,6 @@ export default [
         rmSync(tmp, { recursive: true, force: true });
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

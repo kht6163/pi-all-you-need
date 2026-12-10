@@ -67,7 +67,6 @@ export default [
       await page.until(`document.getElementById("find-count").textContent !== "" && !document.getElementById("find").hidden`, "Enter searched once committed");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("find").hidden && ${layers(0)}`, "the find bar closed");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

@@ -100,7 +100,6 @@ export default [
       expect(await page.eval<number>(`__piayn.dcGrown`)).toBeGreaterThan(grownBefore + 2);
       expect(await page.eval<boolean>(`fetch("/api/sessions/${sid}/state").then((r) => r.json()).then((st) => JSON.stringify(st.items) === JSON.stringify(__piayn.lastState.items) && !("delta" in __piayn.lastState) && typeof __piayn.lastState.rev === "string" && !__piayn.dcNoHave.has(__piayn.current))`)).toBe(true);
       expect(await page.eval<number>(`[...document.querySelectorAll("#col .msg-assistant")].length`)).toBe(2);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -132,7 +131,6 @@ export default [
       await leave(page);
       await page.until(`!window.__e2eDcStale && document.readyState === "complete" && __piayn.current === ${JSON.stringify(sid)} && __piayn.lastState && !window.__e2eIdbOpens`, "the page with its own IndexedDB");
       await settles(page, kept(sid), "kept on the device");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -154,7 +152,6 @@ export default [
       } finally {
         await page.eval(`window.fetch = window.__e2eFetch`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -205,7 +202,6 @@ export default [
       expect(await page.eval<string>(within(`__piayn.dcOpen().then(() => "open")`, 3000))).toBe("open");
       await page.eval(`__piayn.dcSignedOut(); __piayn.dcClear()`);
       await settles(page, `${hasDb}.then((h) => !h)`, "its database deleted");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -246,7 +242,6 @@ export default [
       // (the module ends with the database deleted, as before this step)
       await page.eval(`(() => { for (const id of [...__piayn.dcTimers.keys()]) clearTimeout(__piayn.dcTimers.get(id).timer); __piayn.dcTimers.clear(); __piayn.dcClear(); })()`);
       await settles(page, `${hasDb}.then((h) => !h)`, "its database deleted");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

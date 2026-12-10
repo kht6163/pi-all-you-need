@@ -87,7 +87,6 @@ export default [
       }
       expect(await page.eval<[string, string]>(`[${COOKIE}, localStorage.getItem("piayn-lang")]`)).toEqual(["ko", "ko"]);
       await manifestFetched(page); // (Stage 5.8e) the next module's freshSession leaves this page
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

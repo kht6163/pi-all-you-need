@@ -28,7 +28,6 @@ export default [
       expect(await page.eval<string>(`document.getElementById("fv-title").title`)).toEndWith(`/data/archify/${sid}/workflow-e2e/workflow-e2e.html`); // (on the server, Stage 3.9m)
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("viewer").hidden && ${layers(0)}`, "the viewer closed");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

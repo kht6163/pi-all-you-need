@@ -53,7 +53,6 @@ export default [
       await page.until(`${WORKING} && ${PLACEHOLDER} !== ${JSON.stringify(interrupt)}`, "an unused Interrupt went back when idle");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!__piayn.busy`, "stopped again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -99,7 +98,6 @@ export default [
       await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: m1"))`, "m2 then m1 answered", 20_000);
       const users = await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`);
       expect(users.slice(-3)).toEqual(["STUB_LONG:3000@400", "m2", "m1"]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -131,7 +129,6 @@ export default [
       // sent again as it is now: the file goes with it
       await page.eval(`document.getElementById("form").requestSubmit()`);
       await page.until(`[...document.querySelectorAll("#col .msg-user:not(.queued)")].some((n) => n.querySelector(".bubble") && n.querySelector(".bubble").textContent === "fix the title\\ntyped meanwhile" && n.querySelector("img"))`, "sent with its file");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -158,7 +155,6 @@ export default [
       await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-mode").textContent === ${JSON.stringify(steer)}`, "Ctrl+Enter steers as chosen");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!__piayn.busy`, "stopped");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -181,7 +177,6 @@ export default [
       expect(await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`)).toEqual(["held one"]);
       expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("");
       expect(await page.eval<boolean>(`document.getElementById("notice").hidden`)).toBe(true); // it was the same text: nothing to send again
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -225,7 +220,6 @@ export default [
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

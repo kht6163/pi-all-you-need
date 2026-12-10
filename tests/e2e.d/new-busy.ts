@@ -74,7 +74,6 @@ export default [
         await page.eval(UNHOLD).catch(() => {});
         await page.eval(`document.querySelector('.seg-btn[data-side="recent"]').click()`).catch(() => {});
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

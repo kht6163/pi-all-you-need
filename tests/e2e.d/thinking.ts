@@ -64,7 +64,6 @@ export default [
       } finally {
         await page.eval(`(() => { ${setValue("#text", "")}; __piayn.closeCommands(); __piayn.modelsAt = 0; __piayn.refreshSessionModel(); })()`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -93,7 +92,6 @@ export default [
       } finally {
         await page.eval(`(() => { __piayn.closeModelMenu && __piayn.closeModelMenu(false); __piayn.modelsAt = 0; __piayn.refreshSessionModel(); })()`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

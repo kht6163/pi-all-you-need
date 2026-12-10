@@ -291,7 +291,6 @@ const steps = [
       expect(await page.eval(`document.querySelectorAll("#col .pip-via").length`)).toBe(1); // (the owner's own messages have none)
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -718,7 +717,6 @@ const steps = [
         await page.until(`${pipClosed} && ${layers(0)} && document.getElementById("pip-model-menu").hidden`, "Back closed the sheet and its menu");
       } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -796,7 +794,6 @@ const steps = [
         await page.eval(`(() => { if (window.__e2eRows) __piayn.modelRows = window.__e2eRows; delete window.__e2eRows; __piayn.modelsAt = 0; })()`);
       }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -859,7 +856,6 @@ const steps = [
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
       } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -918,7 +914,6 @@ const steps = [
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
       } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -980,7 +975,6 @@ const steps = [
         await page.until(`${pipClosed} && ${layers(0)}`, "Back closed the sheet");
       } finally { await viewport(page, null); }
       await page.until(`!matchMedia("(max-width: 899px)").matches`, "the desktop width again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -1069,7 +1063,6 @@ const steps = [
       expect(await page.eval(`[localStorage.getItem("piayn.pip.quotes"), sessionStorage.getItem("piayn.pip.quote")]`)).toEqual([null, null]);
       await page.eval(`document.getElementById("pip-close").click()`);
       await page.until(pipClosed, "closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {

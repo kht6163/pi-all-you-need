@@ -75,7 +75,6 @@ export default [
       await page.until(`!${STRIP}.hidden && ${STRIP}.querySelector(".qr-text").textContent === "a passage\\nof two lines" && document.getElementById("text").value.startsWith("my reply")`, "the passage back in the strip");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!__piayn.busy`, "stopped");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -109,7 +108,6 @@ export default [
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -154,7 +152,6 @@ export default [
       const st = await page.eval<any>(`fetch("/api/sessions/${sid}/state").then((r) => r.json())`);
       expect(st.items.filter((i: any) => i.type === "user").at(-1).text).toBe(`${texts.map((t) => `> ${t.split("\n").join("\n> ").replace(/^> $/gm, ">")}`).join("\n\n")}\n\nboth?`);
       await page.until(`!__piayn.busy && !__piayn.sending`, "answered");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

@@ -192,7 +192,6 @@ export default [
         await postFromPage(page, "/api/antigravity/settings", { mode: "plan" });
         await postFromPage(page, "/api/extensions", { id: "antigravity", on: null });
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

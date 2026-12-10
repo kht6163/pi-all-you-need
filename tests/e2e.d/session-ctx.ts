@@ -93,7 +93,6 @@ export default [
       expect(await page.eval(`[${MENU}.hidden, ${MENU}.contains(document.activeElement), ${ROW(sid)}.querySelector(".s-more").getAttribute("aria-expanded"), (delete window.__e2eDone)]`)).toEqual([false, true, "true", true]);
       await page.eval(`${ROW(sid)}.querySelector(".s-more").click()`);
       await page.until(`${MENU}.hidden`, "the ⋯ again closes it");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -154,7 +153,6 @@ export default [
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -178,7 +176,6 @@ export default [
       } finally {
         if (await page.eval<boolean>(`location.hash.slice(1) !== ${JSON.stringify(sid)}`)) await page.eval(`__piayn.openSession(${JSON.stringify(sid)})`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

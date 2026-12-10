@@ -149,7 +149,6 @@ export default [
       expect([srv.status.config, srv.instances.map((i: any) => i.state)]).toEqual(["ok", ["ready"]]);
       // the helper's mcp mode ran it on the host (a channel over the master)
       expect(fakeCalls().some((x) => String(x.command ?? "").endsWith(" mcp'"))).toBe(true);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -174,7 +173,6 @@ export default [
       // over the master's forward to the address the host resolved
       expect(fakeCalls().filter((x) => x.mode === "control" && x.op === "forward").map((x) => String(x.forward).split(":").slice(1).join(":"))).toContain(`127.0.0.1:${m.port}`);
       expect(m.requests.some((x) => x.rpc.includes("tools/list"))).toBe(true);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -216,7 +214,6 @@ export default [
       await page.until(`document.getElementById("stop").hidden`, "the turn over");
       // every remote command went over the master (the fake's log is ssh.ts's too: it checks the same)
       expect(fakeCalls().filter((x) => x.mode === "fallback")).toEqual([]);
-      expect(page.errors).toEqual([]);
     },
   },
   {

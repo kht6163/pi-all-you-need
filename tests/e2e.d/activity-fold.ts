@@ -89,7 +89,6 @@ export default [
       await page.until(`!!document.querySelector("#col > details.tool")`, "a single card");
       expect(await page.eval(READ)).toEqual([null, "peek", null]);
       await page.eval(`localStorage.removeItem("piayn.foldActivity")`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

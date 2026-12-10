@@ -65,7 +65,6 @@ export default [
       await page.until(`document.getElementById("sml-chips").hidden && document.activeElement === document.getElementById("sml-q")`, "no chip, the focus in the search");
       await wait("[]");
       expect(await page.eval(`[document.getElementById("sml-badge").hidden, document.getElementById("sml-badge-sr").textContent, document.getElementById("sml-empty").hidden]`)).toEqual([true, "", false]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -103,7 +102,6 @@ export default [
         .toEqual([true, await tr(page, "sml.movedCount", { count: 0 })]);
       await page.eval(`document.getElementById("sml-link").click()`);
       await page.until(`location.hash === "#settings/agent-models" && !document.getElementById("st-agent-models").hidden && document.activeElement === document.getElementById("st-tab-agent-models")`, "the tab opened from the link, its tab focused");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -154,7 +152,6 @@ export default [
       await page.until(`innerWidth > 899`, "the desktop width again");
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

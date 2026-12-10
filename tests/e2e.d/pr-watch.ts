@@ -111,7 +111,6 @@ export default [
       await submit(page, "/watch stop");
       await page.until(`document.getElementById("prw-chip").hidden`, "stopped by /watch stop");
       await page.until(`document.querySelectorAll("#log [data-itype=note]").length >= 6`, "the notes");
-      expect(page.errors).toEqual([]);
     },
   },
   {

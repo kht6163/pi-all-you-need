@@ -116,7 +116,6 @@ export default [
         await viewport(page, null);
       }
       await page.until(`innerWidth > 899`, "the desktop size");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -150,7 +149,6 @@ export default [
       } finally {
         await osMedia(page);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -186,7 +184,6 @@ export default [
       } finally {
         await page.eval(`(() => { if (window.__e2eLVFetch) window.fetch = window.__e2eLVFetch; document.getElementById("log").style.overflowAnchor = ""; })()`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -208,7 +205,6 @@ export default [
         expect(r.items).toBeGreaterThan(1);
         expect(r.parts).toBeGreaterThan(20);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

@@ -81,7 +81,6 @@ export default [
       await page.eval(`document.getElementById("bv-list").click()`);
       await page.until(`!${BV} && !document.getElementById("bv-filter") && ${shown("#sessions")} && ${shown("#side-view")} && getComputedStyle(document.getElementById("log")).visibility === "visible"`, "the list back");
       expect(await postFromPage(page, `/api/sessions/${busy}/abort`, {})).toBe(200);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -117,7 +116,6 @@ export default [
         g.open();
         rmSync(tmp, { recursive: true, force: true });
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

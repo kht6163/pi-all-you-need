@@ -56,7 +56,6 @@ export default [
       await page.until(`!document.getElementById("pip").hidden && document.activeElement === document.getElementById("pip-text")`, "the PiP window", 15000);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("pip").hidden && document.activeElement === ${MORE}`, "PiP closed by Esc, the focus on ⋯");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

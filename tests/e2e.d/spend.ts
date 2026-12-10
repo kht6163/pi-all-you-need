@@ -80,7 +80,6 @@ export default [
       await page.until(`!!document.querySelector('#ssp-body a.ssp-name[href="#${sid}"]')`, "the session's link again");
       await page.eval(`document.querySelector('#ssp-body a.ssp-name[href="#${sid}"]').click()`);
       await page.until(`document.getElementById("settings").hidden && location.hash === "#${sid}"`, "the session open from its row");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -112,7 +111,6 @@ export default [
         await page.eval(`document.getElementById("st-close").click()`);
         await page.until(`document.getElementById("settings").hidden`, "settings closed");
       } finally { await viewport(page, null); }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -144,7 +142,6 @@ export default [
       expect(await page.eval<boolean>(usage)).toBe(true);
       const ext = ((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as any).extensions.find((e: any) => e.id === "spend");
       expect([ext.on, ext.set]).toEqual([true, false]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -172,7 +169,6 @@ export default [
       } finally { reset = await setSpend(ctx, null).catch(() => 0); }
       expect(reset).toBe(200);
       await page.until(`__piayn.spendOn === true`, "the switch on again (its default)");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -285,7 +281,6 @@ export default [
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("spend-dialog").hidden && ${layers(0)} && location.hash === "#${child}"`, "closed, still in the session");
       } finally { await page.eval(`window.fetch = window.__e2eFetch || window.fetch`); }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

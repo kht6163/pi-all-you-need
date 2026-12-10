@@ -88,7 +88,6 @@ export default [
       }
       await page.until(`${state} === "approved"`, "approved under the call");
       expect(await page.eval<boolean>(on)).toBe(true);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

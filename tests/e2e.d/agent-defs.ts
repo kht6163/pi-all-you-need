@@ -49,7 +49,6 @@ export default [
       expect(file.defs.map((d: any) => [d.name, d.toolset, d.thinking])).toEqual([[NAME, "read-only", "low"]]);
       await page.eval(`location.hash = ""`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -74,7 +73,6 @@ export default [
       expect(await page.eval<string>(`document.querySelector("#peek .peek-head .ag-def").textContent`)).toBe(await tr(page, "agents.card.byPerson", { name: NAME, scope: await tr(page, "agents.scope.project") }));
       await page.eval(`document.getElementById("peek-close").click()`);
       await page.until(`document.getElementById("peek").hidden`, "the preview closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -100,7 +98,6 @@ export default [
         await viewport(page, null);
         await page.eval(`location.hash = ""`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

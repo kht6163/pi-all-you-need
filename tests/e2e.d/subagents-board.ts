@@ -94,7 +94,6 @@ export default [
       await page.until(`!document.getElementById("peek").hidden && document.querySelector("#peek-title .peek-name").textContent === "e2e-sb-done" && ${shown} && ${layers(2)}`, "Enter: the subagent's preview over the board");
       await page.eval(`document.getElementById("peek-go").click()`);
       await page.until(`location.hash === "#${done}" && !${shown} && !document.getElementById("app").inert && !document.getElementById("sa-parent").hidden`, "Enter opened the subagent's session");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -121,7 +120,6 @@ export default [
       } finally {
         await viewport(page, null);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -173,7 +171,6 @@ export default [
       await page.eval(`document.getElementById("rn-close").focus()`);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("rn-board").hidden && ${layers(0)}`, "Esc closed it");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

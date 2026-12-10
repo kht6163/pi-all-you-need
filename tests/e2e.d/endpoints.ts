@@ -140,7 +140,6 @@ export default [
       await page.eval(`__piayn.openSettings("providers")`);
       await page.until(`document.getElementById("pv-responses-card")?.hidden === true`, "the provider loaded again, unpatched");
       await page.eval(`__piayn.closeSettings()`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

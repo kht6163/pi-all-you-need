@@ -20,7 +20,8 @@ the next module's first step
 or touch emulation, no paused requests, `about:blank`): what one module left cannot fail the next. (Stage 4.8f) A page
 error fails the step it came in (`runStep` checks `page.errors` at every step's end, so one that comes late lands on
 the step under way) and is then taken out of `page.errors` (`takeErrors`, kept in `reportedErrors`), as are those that
-came during a failure's recovery: reported once, it does not fail every later step that checks `page.errors`. Without Chrome each e2e file registers one skip and runs no
+came during a failure's recovery: reported once, it does not fail every later step that checks `page.errors`. (Stage
+11.4k) So a step does not end with `expect(page.errors).toEqual([])`: runStep's check is that one. Without Chrome each e2e file registers one skip and runs no
 module; `tests/helpers.test.ts` still loads every module and checks its shape, so a broken module fails there too.
 
 ## A module
@@ -43,7 +44,8 @@ export default [
       const sid = await freshSession(ctx);
       const { page } = ctx;
       // ...
-      expect(page.errors).toEqual([]); // optional (runStep checks at the step's end anyway): fails at this point
+      expect(page.errors).toEqual([]); // only in a step's middle ("no error up to here"): runStep checks at its end
+      // ...
     },
   },
 ] satisfies E2EStep[];

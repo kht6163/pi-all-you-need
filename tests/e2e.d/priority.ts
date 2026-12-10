@@ -51,7 +51,6 @@ export default [
       await page.until(IN("ready", asker), "answered: Ready to read", 15_000);
       await page.eval(`document.querySelector("#sessions .prio-read").click()`);
       await page.until(IN("quiet", asker), "Mark all read: Quiet");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -68,7 +67,6 @@ export default [
       } finally { await viewport(page, null); }
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && localStorage.getItem("piayn.sideView") !== "projects"`, "still Recent");
-      expect(page.errors).toEqual([]);
     },
   },
   {

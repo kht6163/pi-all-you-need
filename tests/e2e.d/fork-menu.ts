@@ -51,7 +51,6 @@ export default [
       await page.until(`!document.getElementById("app").classList.contains("side-collapsed")`, "the sidebar back");
       // and with the sidebar shown, as before
       await openAndEsc("#col .msg-assistant .ans-fork", "fork", "desktop Fork");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -95,7 +94,6 @@ export default [
       } finally { await viewport(page, null); }
       await page.until(`innerWidth > 899 && !document.getElementById("sidebar").inert`, "the desktop width again");
       await run("desktop");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

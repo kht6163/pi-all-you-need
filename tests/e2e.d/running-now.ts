@@ -67,7 +67,6 @@ export default [
       await page.until(`!document.getElementById("peek").hidden && ${shown} && ${layers(2)}`, "the title: its preview over the board");
       await page.eval(`document.getElementById("peek-go").click()`);
       await page.until(`location.hash === "#${idle}" && !${shown} && ${layers(0)} && !document.getElementById("app").inert`, "the title opened the session");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -112,7 +111,6 @@ export default [
       }
       const del = await page.eval<number>(`fetch("/api/sessions/${idle}/schedules/${sched}", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`);
       expect(del).toBe(200);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

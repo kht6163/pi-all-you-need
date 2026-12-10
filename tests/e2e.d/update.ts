@@ -3,13 +3,14 @@
 // clone of the fake's anonymous git-http-backend repository, at a path chosen at load under the test run's TMPDIR, made
 // and removed by the steps; the server takes both from PIAYN_UPDATE_SOURCE / PIAYN_UPDATE_ROOT, stub only). The
 // checkout's HEAD says 0.0.0 (the server found no checkout when it started: no restart to show before the update), two
-// releases are newer. The steps: the daily look off and the server's minute between checks waited out (its first look,
-// a minute after it started, may have gone to the port before the fake listened); [Check for updates] in the page; the
-// gear's dot (the providers' dot, no colour) and the gear opening General; the notes folded, then open, their markup
-// text; a changed file: no [Update], the reason and what to run by hand; the file back: [Update] -> the confirmation
-// (its button outlined, red) -> the server is not supervised, so "restart it yourself", the checkout's HEAD at the tag,
+// releases are newer. The steps: the daily look off (the server's first look is an hour away, PIAYN_UPDATE_FIRST_MS:
+// nothing tried the port before the fake listened, nothing makes [Check] too soon); [Check for updates] in the page;
+// the gear's dot (the providers' dot, no colour) and the gear opening General; the notes folded, then open, their
+// markup text; [Update] -> the confirmation (its button outlined, red) -> the server is not supervised, so "restart it yourself", the checkout's HEAD at the tag,
 // the dot gone; 390 px: nothing wider than the window. It leaves the daily look off (harmless: this server's other
-// modules check nothing). Without git-http-backend the steps check nothing.
+// modules check nothing). Without git-http-backend the steps check nothing. (Stage 11.4k) A changed file (no [Update],
+// the reason, what to run by hand) is the component's (tests/web-update.test.tsx) and the server's
+// (tests/update-apply.test.ts "refused before anything moves") to check: here it cost a 10 s wait for the status's cache.
 import { expect } from "bun:test";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,7 +24,7 @@ const GH_PORT = 20000 + Math.floor(Math.random() * 12000);
 const REPO = "piayn-e2e/piayn";
 /** The checkout the server updates (made by the first step; nothing is written at load). */
 const CHECKOUT = join(tmpdir(), `piayn-e2e-update-${process.pid}-${GH_PORT}`);
-export const serverEnv = { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${GH_PORT}/piayn-e2e/piayn`, PIAYN_UPDATE_ROOT: CHECKOUT }; // (REPO)
+export const serverEnv = { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${GH_PORT}/piayn-e2e/piayn`, PIAYN_UPDATE_ROOT: CHECKOUT, PIAYN_UPDATE_FIRST_MS: "3600000" }; // (REPO)
 
 /** Markup a release note may hold: drawn as text, never as elements. */
 const EVIL = `Fixes.\n<script>window.__updPwned = 1</script>\n<img src=x onerror="window.__updPwned = 2">\n[link](javascript:alert(1))`;
@@ -31,12 +32,12 @@ const H = (base: string) => ({ origin: base, "content-type": "application/json" 
 const vis = (id: string) => `(() => { const n = document.getElementById(${JSON.stringify(id)}); return !!n && !n.hidden && n.getClientRects().length > 0; })()`;
 const txt = (id: string) => `(document.getElementById(${JSON.stringify(id)}) || {}).textContent`;
 const general = `!document.getElementById("settings").hidden && !document.getElementById("st-general").hidden && location.hash === "#settings/general"`;
-let made: { gh: FakeGithub; remote: GitHttpRemote; tag: string; at: number } | undefined;
+let made: { gh: FakeGithub; remote: GitHttpRemote; tag: string } | undefined;
 
 export default [
   {
-    name: "update (Stage 10.9o): [Check for updates] -> a changed file: the reason and the commands; the notes folded, their markup text; the gear's dot opens General",
-    timeout: 110_000,
+    name: "update (Stage 10.9o): [Check for updates] -> a newer release; the notes folded, their markup text; the gear's dot opens General",
+    timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
       await freshSession(ctx);
@@ -45,7 +46,7 @@ export default [
       const remote = gitHttpRemote(join(ctx.tmp, "upd-remote"), null);
       let gh: FakeGithub;
       try { gh = fakeGithub({ repo: REPO, git: remote, releases: [ghRelease("v2026.1.2", EVIL), ghRelease("v2026.1.1")], port: GH_PORT }); } catch (e) { remote.stop(); throw new Error(`the loopback GitHub's port ${GH_PORT} (chosen at load) is taken; run again: ${e}`); }
-      made = { gh, remote, tag: "", at: 0 };
+      made = { gh, remote, tag: "" };
       // the official repository: 0.0.0 on main, then two releases (each its package.json at its version)
       const bare = remote.repo(REPO), work = join(ctx.tmp, "upd-work");
       gitIn(ctx.tmp, ["init", "-q", "-b", "main", work]);
@@ -64,23 +65,17 @@ export default [
       for (const v of ["2026.1.1", "2026.1.2"]) gh.tagRefs.set(`v${v}`, { sha: gitIn(bare, ["rev-parse", `refs/tags/v${v}`]).trim(), type: "tag" });
       made.tag = gitIn(bare, ["rev-parse", "refs/tags/v2026.1.2^{commit}"]).trim();
       gitIn(ctx.tmp, ["clone", "-q", "--no-tags", bare, CHECKOUT]);
-      // the daily look off; the server takes one check a minute (its first look may have tried the port already)
+      // the daily look off (the first look is an hour away: nothing checked yet)
       expect((await fetch(`${base}/api/update`, { method: "POST", headers: H(base), body: JSON.stringify({ auto: false }) })).status).toBe(200);
       const st = await (await fetch(`${base}/api/update`)).json() as any;
-      const lastTry = Math.max(st.lastError?.at ?? 0, st.checkedAt ?? 0);
-      if (Date.now() - lastTry < 61_000) await Bun.sleep(61_000 - (Date.now() - lastTry));
-      expect([st.source, st.available, st.disk]).toEqual([REPO, false, { version: "0.0.0" }]);
-      // a changed tracked file first: the status's check of the checkout is kept 10 s (one wait, in the next step)
-      writeFileSync(join(CHECKOUT, "notes.txt"), "changed here\n");
+      expect([st.source, st.available, st.disk, st.checkedAt, st.lastError]).toEqual([REPO, false, { version: "0.0.0" }, undefined, undefined]);
       // Settings > General: the block, nothing checked yet in this server's eyes; [Check for updates] in the page
       await page.eval(`location.hash = "#settings/general"`);
       await page.until(`${general} && ${vis("sg-update-check")} && ${txt("sg-update-status")} !== ""`, "the update block");
       expect(await page.eval(`document.getElementById("settings-btn").hasAttribute("data-unread")`)).toBe(false);
       await page.eval(`document.getElementById("sg-update-check").click()`);
-      // a newer release; the changed file: no [Update], the reason and what to run by hand
-      await page.until(`${txt("sg-update-status")} === PiaynI18n.t("update.available", { version: "2026.1.2" }) && ${vis("sg-update-commands")}`, "a newer release, refused for the changed file");
-      made.at = Date.now();
-      expect(await page.eval(`[!!document.getElementById("sg-update-apply"), ${txt("sg-update-msg")} === PiaynI18n.t("update.err.dirty", { count: 1 }), document.getElementById("sg-update-commands").textContent.includes("git merge --ff-only v2026.1.2")]`)).toEqual([false, true, true]);
+      // a newer release, [Update] (the checkout is clean)
+      await page.until(`${txt("sg-update-status")} === PiaynI18n.t("update.available", { version: "2026.1.2" }) && ${vis("sg-update-apply")} && !${vis("sg-update-commands")}`, "a newer release, [Update]");
       // the notes: folded, then open; their markup is text; one link per release (the server's GitHub URL)
       const tg = `document.getElementById("sg-update-notes-toggle")`;
       expect(await page.eval(`[${tg}.getAttribute("aria-expanded"), ${vis("sg-update-notes")}]`)).toEqual(["false", false]);
@@ -93,22 +88,14 @@ export default [
       await page.until(`document.getElementById("settings").hidden && document.getElementById("settings-btn").hasAttribute("data-unread")`, "the gear's dot");
       await page.eval(`document.getElementById("settings-btn").click()`);
       await page.until(`${general} && ${vis("sg-update-status")} && document.getElementById("st-tab-general").hasAttribute("data-unread")`, "the gear opened General (its tab's dot)");
-      // the file back as it was
-      gitIn(CHECKOUT, ["checkout", "-q", "--", "notes.txt"]);
     },
   },
   {
-    name: "update (Stage 10.9o): the file back -> [Update] (390 px: it fits) -> the confirmation -> restart it yourself, the checkout at the tag",
-    timeout: 60_000,
+    name: "update (Stage 10.9o): [Update] (390 px: it fits) -> the confirmation -> restart it yourself, the checkout at the tag",
+    timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       if (!made) return;
-      // the status's check of the checkout is kept 10 s: then another showing of the tab sees the clean one
-      const wait = made.at + 10_500 - Date.now();
-      if (wait > 0) await Bun.sleep(wait);
-      await page.eval(`document.getElementById("st-tab-lsp").click()`);
-      await page.until(`location.hash === "#settings/lsp"`, "another tab");
-      await page.eval(`document.getElementById("st-tab-general").click()`);
       await page.until(`${general} && ${vis("sg-update-apply")} && !${vis("sg-update-commands")}`, "[Update]");
       expect(await page.eval(`[...document.querySelectorAll("#sg-update .btn-primary")].map((b) => b.id)`)).toEqual(["sg-update-apply"]);
       // 390 px: the block, its notes open, fits the window
@@ -128,7 +115,6 @@ export default [
       await page.until(`!document.getElementById("settings-btn").hasAttribute("data-unread") && !document.getElementById("sg-update-apply")`, "the dot gone");
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {

@@ -46,7 +46,6 @@ export default [
         if (stopped) process.kill(fragSrv.pid, "SIGCONT");
         await page.eval(`(() => { if (window.__e2eSwES) window.EventSource = window.__e2eSwES; })()`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

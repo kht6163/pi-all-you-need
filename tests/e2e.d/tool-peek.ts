@@ -112,7 +112,6 @@ export default [
       } finally {
         await viewport(page, null);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

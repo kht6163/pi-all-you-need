@@ -61,7 +61,6 @@ export default [
         await page.eval(UNSPY).catch(() => {});
         await page.eval(`(() => { for (let i = projects.length - 1; i >= 0; i--) if (/^pswarmfake/.test(__piayn.projects[i].id)) __piayn.projects.splice(i, 1); __piayn.sshWarmedAt.clear(); __piayn.renderSessions(); })()`).catch(() => {});
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

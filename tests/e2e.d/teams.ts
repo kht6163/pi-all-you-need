@@ -67,7 +67,6 @@ export default [
       // (Stage 5.0h, D266) its first run's final answer came back by itself: a card with the note
       await page.until(`document.querySelector('#col .tm-msg .tm-note[data-note="answer"]')`, "the member's answer in the lead");
       expect(await page.eval(`[document.querySelector('#col .tm-msg:has(.tm-note) .tm-from').getAttribute("href"), document.querySelector('#col .tm-msg .tm-note').textContent]`)).toEqual([`#${member}`, await page.eval(`PiaynI18n.t("team.note.answer")`)]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -93,7 +92,6 @@ export default [
       await page.eval(`document.querySelector("#sa-rows .tm-resume-list").click()`);
       await page.until(`!document.querySelector("#sa-rows .tm-resume-list") && !document.querySelector('#sa-rows .tm-relay-count[data-paused="true"]') && document.getElementById("tm-bar").hidden`, "resumed from the area");
       await page.eval(`document.querySelector("#aside .ph-close") && document.querySelector("#aside .ph-close").click()`);
-      expect(page.errors).toEqual([]);
     },
   },
   {

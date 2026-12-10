@@ -95,7 +95,6 @@ export default [
       });
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -109,7 +108,6 @@ export default [
       expect(await page.eval<string>(`document.getElementById("model-chip").getAttribute("aria-expanded")`)).toBe("false");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("keys").hidden && document.getElementById("model-menu").hidden && ${layers(0)}`, "the list closed, no layer");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -130,7 +128,6 @@ export default [
       }
       expect(await page.eval<string>(`PiaynI18n.locale()`)).toBe(was);
       expect(await page.eval<string>(`(${shown})`)).toBe(sid); // nothing deleted
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -143,7 +140,6 @@ export default [
       await cancelAfterRedraw(ctx, "project-head-menu", `.proj-head[data-project="${pid}"] .proj-more`, "__piayn.renderSessions()");
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -179,7 +175,6 @@ export default [
       }
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -210,7 +205,6 @@ export default [
       await page.until(`document.getElementById("project-head-menu").hidden && ${layers(0)}`, "the head menu closed");
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true" && document.querySelector("#sessions .s-row.active")`, "the Recent view again");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

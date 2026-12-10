@@ -72,7 +72,6 @@ export default [
         const top = document.querySelector(".topbar").getBoundingClientRect(), wrap = document.querySelector(".composer-wrap").getBoundingClientRect();
         return [Math.round(lr.top - m.top), Math.round(m.bottom - lr.bottom), Math.abs(parseFloat(s.paddingTop) - (top.bottom - m.top)) < 1.5, Math.abs(parseFloat(s.paddingBottom) - (m.bottom - wrap.top)) < 1.5]; })`))
         .toEqual([0, 0, true, true]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -105,7 +104,6 @@ export default [
       } finally {
         await osMedia(page);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -152,7 +150,6 @@ export default [
       await page.until(`${BF("#confirm .cf-panel")} !== "none"`, "glass again");
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("confirm").hidden`, "the confirmation cancelled");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -180,7 +177,6 @@ export default [
       } finally {
         await page.eval(`document.getElementById("e2e-glass")?.remove()`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

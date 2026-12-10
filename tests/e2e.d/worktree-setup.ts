@@ -88,7 +88,6 @@ export default [
       await page.until(`!${PILL}.classList.contains("preparing") && ${BRANCH}.textContent === "wts/one"`, "the pill: the branch", 20_000);
       const wt = join(repo, ".piayn", "worktrees", id);
       expect([existsSync(join(wt, "remote-only.txt")), existsSync(join(wt, "setup-ran.txt"))]).toEqual([true, true]);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -136,7 +135,6 @@ export default [
       await page.until(`${SHEET}.hidden && __piayn.homeEnv && __piayn.homeEnv.pid === ${JSON.stringify(pid)} && __piayn.homeEnv.env === "worktree" && __piayn.homeEnv.opts.branch === "wts/two"`, "kept for the next session");
       expect(await page.eval<string>(`document.getElementById("hm-env").textContent`)).toBe(await tr(page, "home.envWorktree"));
       await page.eval(`(__piayn.homeEnv = null, true)`);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -201,7 +199,6 @@ export default [
       expect(r.status).toBe(200);
       made = undefined;
       await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

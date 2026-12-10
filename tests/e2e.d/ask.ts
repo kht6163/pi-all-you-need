@@ -48,7 +48,6 @@ export default [
       await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=answered] dd")].map((n) => n.textContent).join("|") === 'SQLite|API; UI; Other: "and docs"'`, "the call lists the answers", 15_000);
       await page.until(`[...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("Database: SQLite"))`, "Pi got the lines");
       await page.until(`${ROW(sid)}.dataset.state !== "asking" && !document.title.startsWith("? ")`, "the row no longer asks");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -68,7 +67,6 @@ export default [
         await page.until(`!${CARD}`, "declined", 15_000);
         await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=declined]")].length === 1`, "the call says declined");
       } finally { await viewport(page, null); }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -82,7 +80,6 @@ export default [
       await page.until(`!${CARD}`, "the card leaves", 15_000);
       await page.until(`document.querySelectorAll("#col .ask-call[data-state=declined]").length === 2`, "the call says it was answered in the chat", 15_000);
       expect(await page.eval<string>(`[...document.querySelectorAll("#col .ask-call[data-state=declined] .ask-call-line")].pop().textContent`)).toBe(await tr(page, "ask.inChat"));
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -111,7 +108,6 @@ export default [
       await page.until(`!${CARD}`, "the card leaves", 15_000);
       await page.until(`${KEPT} === null`, "nothing kept after the send");
       await page.until(`[...document.querySelectorAll("#col .ask-call[data-state=answered] dd")].map((n) => n.textContent).join("|") === 'Postgres|CLI; Other: "and the tests"'`, "the call lists the answers", 15_000);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

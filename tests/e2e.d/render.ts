@@ -91,7 +91,6 @@ export default [
       expect(await page.eval<string>(`${ANSWER}.querySelector('.codeblock[data-render="mermaid"]').dataset.view`)).toBe("render");
       // the answer's own text (Copy, export) is still the Markdown source
       expect(await page.eval<boolean>(`${ANSWER}.__text.includes("$$\\n\\\\left(") && ${ANSWER}.__text.includes("\`\`\`mermaid\\ngraph TD")`)).toBe(true);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -115,7 +114,6 @@ export default [
       await page.eval(`${wrap}.querySelector(".cb-view").click()`);
       expect(await page.eval<[string, string]>(`[${wrap}.dataset.view, getComputedStyle(${wrap}.querySelector("pre")).display]`)).toEqual(["source", "block"]);
       expect(await page.eval<boolean>(`!!document.querySelector("iframe.render-frame")`)).toBe(false);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

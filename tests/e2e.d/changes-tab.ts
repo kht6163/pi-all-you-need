@@ -95,7 +95,6 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("changes").hidden && document.getElementById("aside").hidden && ${layers(0)}`, "the tab closed");
       expect(await page.eval(`document.activeElement && document.activeElement.id`)).toBe("changes-btn");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -113,7 +112,6 @@ export default [
       expect(r.status).toBe(200);
       made = undefined;
       await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

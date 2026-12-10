@@ -4,7 +4,7 @@
 // The settings dialog drawn: still one. window.PiaynBridge is the test window's { provided } alone (web/core/bridge.ts and
 // its islands, mount and stores went in Stage 8.9i). The source side: tests/lint-web-roots.test.ts.
 import { expect } from "bun:test";
-import { freshSession, leave, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, type E2EStep } from "../helpers/e2e.ts";
 
 /** The ids (or tag names) of the nodes React made a root of, in document order (the body's subtree). */
 const ROOTS = `[...document.querySelectorAll("*")].filter((n) => Object.keys(n).some((k) => k.startsWith("__reactContainer$"))).map((n) => n.id || n.tagName.toLowerCase())`;
@@ -15,9 +15,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
-      await leave(page);
-      await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && !!window.__piayn`, "the app after the reload");
+      await freshSession(ctx); // (a load, then New: the empty session)
       expect(await page.eval<string[]>(ROOTS)).toEqual(["root"]);
       expect(await page.eval<unknown>(`[Object.keys(window.PiaynBridge), typeof window.PiaynBridge.provided.extensions]`)).toEqual([["provided"], "object"]);
       await page.eval(`location.hash = "#settings/general"`);

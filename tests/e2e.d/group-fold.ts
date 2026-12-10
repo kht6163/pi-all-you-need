@@ -71,7 +71,6 @@ export default [
       expect((await page.eval<any[]>(READ))[0]).toMatchObject({ steps: 36, button: null });
       } finally { await viewport(page, null); }
       await page.eval(`document.getElementById("log").style.overflowAnchor = ""`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

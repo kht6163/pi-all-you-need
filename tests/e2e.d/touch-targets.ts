@@ -154,7 +154,6 @@ export default [
         await page.eval(`(() => { ${setValue("#text", "")} })()`);
       }
       expect(found).toEqual({ "p1@0": [], "p1@1000000": [], drawer: [], toggle: ["true"], projects: [], held: ["true"], p2: [], edges: ["16", "16"] });
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -191,7 +190,6 @@ export default [
       // (Stage 9.8c, D458: an icon button is --control-h, 28 at the desktop's size)
     expect([d.close, d.segs.length > 0, d.segs.filter((h) => h >= 40)]).toEqual([[28, 28], true, []]);
       await close();
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

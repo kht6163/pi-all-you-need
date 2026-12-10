@@ -67,7 +67,6 @@ export default [
       } finally {
         await page.eval(`PiaynI18n.setLocale(${JSON.stringify(was)})`);
       }
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

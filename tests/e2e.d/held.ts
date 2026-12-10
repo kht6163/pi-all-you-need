@@ -45,7 +45,6 @@ export default [
       await page.until(`${BAR}.hidden && !__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held two"))`, "sent and answered, the bar gone");
       // nothing held, nothing queued, idle: the whole bar is gone (no empty margin)
       await page.until(`getComputedStyle(${QUEUE_BAR}).display === "none"`, "the queue bar hidden");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

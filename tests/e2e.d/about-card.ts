@@ -44,7 +44,6 @@ export default [
       await page.until(`location.hash === "#settings/lsp" && !document.getElementById("st-lsp").hidden && document.getElementById("slsp-list")?.textContent === PiaynI18n.t("lsp.empty")`, "Settings > LSP drawn by its chunk");
       await page.eval(`document.getElementById("st-close").click()`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {

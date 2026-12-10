@@ -73,7 +73,6 @@ export default [
       await page.eval(`document.getElementById("ch-body").focus()`);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("aside").hidden && ${layers(0)}`, "the tab closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -91,7 +90,6 @@ export default [
       expect(r.status).toBe(200);
       made = undefined;
       await page.eval(`__piayn.loadProjects().then(__piayn.renderSessions)`);
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

@@ -58,7 +58,6 @@ export default [
       await page.eval(`${key(`reset:${NAME}`)}.click()`);
       await page.until(`${row}?.dataset.mode === "auto" && !${key(`reset:${NAME}`)}`, "back to its default");
       expect(await page.eval<boolean>(listed(sid))).toBe(true);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -105,7 +104,6 @@ export default [
         await fetch(`${ctx.srv.base}/api/skills/managed/git%3Ae2e-git`, { method: "DELETE", headers: { "content-type": "application/json" } }).catch(() => {});
         remote.stop();
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -126,7 +124,6 @@ export default [
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
       await page.eval(`document.querySelector('#side-view [data-side="recent"]').click()`);
       await page.until(`document.querySelector('#side-view [data-side="recent"]').getAttribute("aria-checked") === "true"`, "the Recent view again");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -164,7 +161,6 @@ export default [
       }
       await page.eval(`location.hash = ""`);
       await page.until(`document.getElementById("settings").hidden`, "settings closed");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

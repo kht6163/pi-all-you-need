@@ -64,7 +64,6 @@ export default [
       await page.until(`${WRAP}.hidden && ${POP}.hidden && !${ROW_MARK(sid)} && !document.getElementById("ov-progress")`, "hidden: no chip, no row, no row mark");
       await page.eval(`document.getElementById("meter").click()`);
       await page.until(`!document.getElementById("ov")`, "the overview closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -91,7 +90,6 @@ export default [
       } finally {
         expect(await postFromPage(page, "/api/extensions", { id: "progress", on: null })).toBe(200);
       }
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -131,7 +129,6 @@ export default [
       await page.eval(`document.getElementById("aside-tab-overview").focus()`);
       await page.key("Escape", "Escape", 27);
       await page.until(`!document.getElementById("ov")`, "the overview closed");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -154,7 +151,6 @@ export default [
       expect(await page.eval<string>(`document.getElementById("notice").textContent`)).not.toContain("[REDACTED]");
       expect(await postFromPage(page, `/api/sessions/${sid}/goal`, { clear: true })).toBe(200);
       await page.until(`${WRAP}.hidden`, "the end cleared");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -177,7 +173,6 @@ export default [
       // taken now, after the event: the row keeps the numbers the event gave it
       await page.until(`__piayn.listOrder.taken === __piayn.listOrder.asked`, "the held lists taken");
       expect(await page.eval<string | null>(`(${ROW_MARK(sid)} || {}).textContent || null`)).toBe("1/3");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

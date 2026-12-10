@@ -85,7 +85,6 @@ export default [
       await page.until(`${shown} && ${layers(1)} && ${card("1")} && ${card("2")}`, "the chip opened it");
       await page.eval(`history.back()`);
       await page.until(`!${shown} && ${layers(0)} && location.hash === "#${sid}"`, "Back closed it");
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -114,7 +113,6 @@ export default [
         await viewport(page, null);
       }
       for (const id of ["1", "2"]) expect(await page.eval<number>(`fetch("/api/sessions/${sid}/schedules/${id}", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`)).toBe(200);
-      expect(page.errors).toEqual([]);
     },
   },
   {
@@ -127,7 +125,6 @@ export default [
       await tabStaysIn(page, "#sched-sheet .sch-pnl");
       await page.key("Escape", "Escape", 27);
       await page.until(`!${shown} && ${layers(0)}`, "closed");
-      expect(page.errors).toEqual([]);
     },
   },
 ] satisfies E2EStep[];

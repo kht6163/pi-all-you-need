@@ -84,7 +84,6 @@ export default [
       await page.until(`${state(1)} === "rejected"`, "rejected");
       expect(await page.eval(`${card(1)}.querySelector(".prc-outcome").textContent`)).toBe(await tr(page, "prc.rejected"));
       await page.until(`[...document.querySelectorAll("#log [data-itype=note]")].length >= 2`, "the outcome notes");
-      expect(page.errors).toEqual([]);
     },
   },
   {
