@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../../src/static.ts";
 import { domPrintOff, domPrintOn } from "./dom-print.ts";
 import { ROOT } from "./env.ts";
+import { changedNames, expectGlobalsBack, globalsNow } from "./globals-left.ts";
 
 type Answer = unknown | Error | (() => unknown);
 
@@ -53,7 +54,12 @@ export async function webEnv() {
     if (a.some((x) => typeof x === "string" && x.includes(ACT_WARNING))) actWarnings++;
     consoleError.apply(console, a as []);
   };
+  // (Stage 11.1t) the globals before happy-dom: the ones its register replaces must be these again after the file's
+  // hooks (tests/helpers/globals-left.ts, checked by tests/helpers/preload.ts)
+  const globalsBefore = globalsNow();
   if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
+  const replaced = changedNames(globalsBefore, globalsNow());
+  const atEnd: (() => void)[] = [];
   // (Stage 8.8y6) a failed expect with a node inside prints it short, not happy-dom's whole graph (tests/helpers/dom-print.ts)
   domPrintOn();
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
@@ -61,6 +67,7 @@ export async function webEnv() {
   require("./i18n.ts");
   // (Stage 8.2a, D417) the page's lib (window.PiaynLib, read by web/core/globals.ts pageLib), as lib.js gives the page
   const lib = (await import("../../web/lib/index.ts")).PiaynLib;
+  const libBefore = Object.getOwnPropertyDescriptor(globalThis, "PiaynLib"); // (Stage 11.1t: a file before may have it, put back)
   (globalThis as any).PiaynLib = lib;
   // Testing Library reads document when it loads: after register
   const rtl = await import("@testing-library/react");
@@ -98,11 +105,15 @@ export async function webEnv() {
     // React's scheduler may still hold a task of a last render outside act (an answer that came late): it runs now,
     // while the page's globals are still there
     await new Promise((r) => setTimeout(r, 30));
+    // (Stage 11.1t) the file's own changes to globals go back first (the last made first), while happy-dom is there:
+    // a file's afterAll would run after this one and bring back happy-dom's value it had read
+    for (const f of atEnd.splice(0).reverse()) f();
     domPrintOff();
     await GlobalRegistrator.unregister();
-    delete (globalThis as any).PiaynLib;
+    if (libBefore) Object.defineProperty(globalThis, "PiaynLib", libBefore); else delete (globalThis as any).PiaynLib;
     (globalThis as any).PiaynI18n.setLocale(before, { persist: false });
     console.error = consoleError;
+    expectGlobalsBack(file, globalsBefore, replaced, consoleError);
     if (actWarnings > allowed) throw new Error(`${file}: ${actWarnings} React act(...) warning(s), at most ${allowed} allowed (tests/helpers/web.ts ACT_WARNINGS_KNOWN)`);
   });
   // (Stage 9.4d) RTL's waitFor gives the page 1 s to show what the test waits for; a lazy chunk on its way (its import:
@@ -133,6 +144,12 @@ export async function webEnv() {
     I18N: (globalThis as any).PiaynI18n,
     /** Paths the fake api was asked for, in order (emptied after each test). */
     calls,
+    /**
+     * (Stage 11.1t) Puts back a global the file changed (`g.fetch = realFetch`, `console.error = realError`, a
+     * defineProperty), at the file's end before happy-dom goes — not in the file's own afterAll, which bun runs after
+     * this helper's (it would bring back happy-dom's value for the files after it; tests/helpers/globals-left.ts).
+     */
+    atEnd(fn: () => void) { atEnd.push(fn); },
     /** Fresh stores for the test (also after each test). */
     stores: () => setStores(null),
     /** (Stage 8.8r) Store state the whole file stands on (the open session's sid, ...): `fn` runs now and after each

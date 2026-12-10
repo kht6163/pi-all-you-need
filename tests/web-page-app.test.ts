@@ -15,7 +15,7 @@ import { webEnv } from "./helpers/web.ts";
 // (before webEnv's: the page's language listener stays on the process's i18n runtime, and webEnv's locale put back would
 // relocalize a page whose React parts are not here)
 afterAll(() => { const p = (globalThis as any).__piaynPage; if (p) p.App.emit = () => {}; });
-await webEnv();
+const Env = await webEnv();
 const g = globalThis as any;
 const realFetch = g.fetch, realES = g.EventSource, realLib = g.PiaynLib;
 g.PiaynLib = Object.assign({ ...realLib }, await import("../web/core/early.ts"));
@@ -29,7 +29,8 @@ const W = g.__piayn;
 const { meMade } = await import("../web/core/page/me.ts");
 const { pageStores } = await import("../web/core/stores.ts");
 const S = pageStores() as any;
-afterAll(() => {
+// (Stage 11.1t) before happy-dom goes, not in an afterAll after webEnv's (it would bring back happy-dom's fetch)
+Env.atEnd(() => {
   g.fetch = realFetch; g.EventSource = realES; g.PiaynLib = realLib;
   for (const k of ["__piayn", "__piaynPage", "__piaynPageHead", "__piaynPageMe", "__piaynPageComposerPart", "copyText"]) delete g[k];
 });

@@ -5,7 +5,7 @@
 // tests/images.test.ts's viewed-Markdown image line. Chrome: tests/e2e.d/html-preview.ts, design.ts, archify-card.ts and
 // the files step of tests/e2e.test.ts.
 // Run: bun test tests/web-viewer.test.tsx
-import { afterAll, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores } from "../web/core/store.ts";
@@ -62,7 +62,7 @@ const realFetch = g.fetch;
 const realError = console.error;
 console.error = (...a: unknown[]) => { if (!/Iframe page loading is disabled/.test(String((a[0] as Error)?.message ?? a[0]))) realError(...a); };
 g.katex = { render: (tex: string, out: Element) => { const s = document.createElement("span"); s.className = "k"; s.textContent = tex; out.append(s); } };
-afterAll(() => { setPage(null); delete g.katex; g.fetch = realFetch; console.error = realError; });
+W.atEnd(() => { setPage(null); delete g.katex; g.fetch = realFetch; console.error = realError; });
 
 await act(async () => { await import("../web/features/viewer/index.ts"); });
 await W.partsKept("viewer", host); // (Stage 8.9f, D438: the place's part in this page)

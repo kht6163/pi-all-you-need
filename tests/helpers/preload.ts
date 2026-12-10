@@ -10,6 +10,7 @@
 // setup hook that ran out of time: bun says "(unnamed)" alone). tests/helpers/setup-log.ts.
 import { afterAll, afterEach, beforeEach } from "bun:test";
 import { recreatedFolders, removeLeftFolders } from "./env.ts";
+import { globalsNotBack } from "./globals-left.ts";
 import { SETUP_LOG, setupLog, startsLeft } from "./setup-log.ts";
 
 const loaded = performance.now();
@@ -25,4 +26,7 @@ afterAll(() => {
   removeLeftFolders();
   const back = recreatedFolders();
   if (back.length) throw new Error(`temp folders written again after the file's teardown removed them (a server or child of this file still running?): ${back.join(", ")}`);
+  // (Stage 11.1t) a web test file's globals as before its happy-dom (tests/helpers/globals-left.ts; W.atEnd)
+  const left = globalsNotBack();
+  if (left.length) throw new Error(`globals not put back after a web test file (restore them with W.atEnd, not afterAll — tests/helpers/web.ts): ${left.join("; ")}`);
 });
