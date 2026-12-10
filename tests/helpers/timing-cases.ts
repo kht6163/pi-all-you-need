@@ -44,10 +44,11 @@ export function displayRegexWorst(n: number): [string, string][] {
 
 /**
  * Display masking's 10 MiB inputs (src/mask.ts maskAll's 1 MiB cut; tests/unit-token-scan.test.ts, Stage 5.4e): prose
- * of random words with some line breaks, and one random base64url run.
+ * of random words with some line breaks, and one random base64url run. `mib`: another size (Stage 11.4g:
+ * unit-token-scan's check of what the cut gives needs only more than the 1 MiB).
  */
-export function displayTenMiB(): { prose: string; b64: string } {
-  const ten = 10 * 1024 * 1024;
+export function displayTenMiB(mib = 10): { prose: string; b64: string } {
+  const ten = mib * 1024 * 1024;
   const words = Array.from({ length: 2000 }, () => randomBytes(6).toString("base64url"));
   let prose = "";
   while (prose.length < ten) prose += words[(Math.random() * 2000) | 0] + (Math.random() < 0.1 ? "\n" : " ");

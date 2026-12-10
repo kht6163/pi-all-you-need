@@ -57,11 +57,10 @@ test("(10.6ay) a warm build info hides no error: a changed file's, a dependent u
   // the error stays with nothing changed (tsc keeps the unchanged file's errors in the build info)
   r = await check();
   expect([r.code, r.out]).toEqual([2, expect.stringContaining("c.ts(1,14): error TS2322")]);
+  // c.ts fixed (its error goes) and a changed export breaks a file that did not change (Stage 11.4g: one check, not two)
   put("c.ts", "export const s: string = \"x\";\n");
-  expect((await check()).code).toBe(0);
-  // a changed export breaks a file that did not change
   put("a.ts", "export const n: string = \"1\";\n");
   r = await check();
   expect([r.code, r.out]).toEqual([2, expect.stringContaining("b.ts(2,14): error TS2322")]);
-  expect(r.out).not.toContain("a.ts(");
+  expect([r.out.includes("a.ts("), r.out.includes("c.ts(")]).toEqual([false, false]);
 }, 60_000);

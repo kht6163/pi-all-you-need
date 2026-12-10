@@ -831,33 +831,21 @@ writeFileSync(profile + "/DevToolsActivePort", srv.port + "\\n/devtools/browser/
     expect(await page.eval(`(() => { for (let i = 0; i < 250; i++) { history.replaceState({ i }, ""); if (!history.state || history.state.i !== i) return i; } return 250; })()`)).toBe(250);
     expect(page.errors).toEqual([]);
   }, E2E_STEP_MS); // launchBrowser waits up to 15 s for a cold start; bun's default 5 s would fail with a bare timeout
-  test.skipIf(!chrome)("launchBrowser (Stage 3.7r): a TMPDIR too long for Chrome's 107-byte singleton socket path still starts Chrome (it gets /tmp; it hung before)", async () => {
-    const long = join(tmp, `t${"x".repeat(Math.max(1, 120 - tmp.length))}`);
-    mkdirSync(long, { recursive: true });
-    const was = process.env.TMPDIR;
-    process.env.TMPDIR = long;
-    let b: Browser | undefined;
-    try {
-      expect(Buffer.byteLength(join(long, ".com.google.Chrome.XXXXXX", "SingletonSocket"))).toBeGreaterThan(107);
-      b = await launchBrowser(chrome!, [], 8000);
-      expect(await b.page.eval("1 + 1")).toBe(2);
-    } finally {
-      if (was === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = was;
-      await b?.close();
-    }
-    expect(readdirSync(long).filter((f) => f.startsWith(".com.google.Chrome."))).toEqual([]); // (nothing of Chrome's left under it)
-  }, E2E_STEP_MS);
-  // (Stage 6.6h) Chrome writes ~/.pki/nssdb, ~/.config/google-chrome/Crash Reports, ~/.cache/fontconfig and
-  // ~/.local/share/applications into its HOME: that was this process's, the developer's own (and /tmp's when unset)
-  test.skipIf(!chrome)("launchBrowser (Stage 6.6h): Chrome has a HOME of its own: nothing in this process's HOME or XDG folders, its own gone after close", async () => {
-    const mine = join(tmp, "caller-home"), xdg = join(tmp, "caller-xdg"), temp = join(tmp, "caller-tmp");
-    for (const d of [mine, xdg, temp]) mkdirSync(d, { recursive: true });
+  // (Stage 3.7r) a TMPDIR too long for Chrome's 107-byte singleton socket path: Chrome still starts (it gets /tmp; it
+  // hung before). (Stage 6.6h) Chrome writes ~/.pki/nssdb, ~/.config/google-chrome/Crash Reports, ~/.cache/fontconfig
+  // and ~/.local/share/applications into its HOME: that was this process's, the developer's own (and /tmp's when unset).
+  // (Stage 11.4g: one Chrome for both, was two)
+  test.skipIf(!chrome)("launchBrowser (Stage 3.7r, 6.6h): a TMPDIR too long for Chrome's singleton socket still starts it; Chrome has a HOME of its own: nothing in this process's HOME, XDG folders or TMPDIR, its own gone after close", async () => {
+    const mine = join(tmp, "caller-home"), xdg = join(tmp, "caller-xdg"), long = join(tmp, `t${"x".repeat(Math.max(1, 120 - tmp.length))}`);
+    for (const d of [mine, xdg, long]) mkdirSync(d, { recursive: true });
+    expect(Buffer.byteLength(join(long, ".com.google.Chrome.XXXXXX", "SingletonSocket"))).toBeGreaterThan(107);
     const keys = ["HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "TMPDIR"] as const;
     const was = keys.map((k) => process.env[k]);
-    Object.assign(process.env, { HOME: mine, XDG_CONFIG_HOME: join(xdg, "config"), XDG_CACHE_HOME: join(xdg, "cache"), TMPDIR: temp });
+    Object.assign(process.env, { HOME: mine, XDG_CONFIG_HOME: join(xdg, "config"), XDG_CACHE_HOME: join(xdg, "cache"), TMPDIR: long });
     let b: Browser | undefined;
     try {
       b = await launchBrowser(chrome!, [], 8000);
+      expect(await b.page.eval("1 + 1")).toBe(2);
       await b.page.send("Page.navigate", { url: "data:text/html,<p>home</p>" });
       await b.page.until(`document.readyState === "complete" && !!document.querySelector("p")`, "the data: page");
     } finally {
@@ -865,8 +853,8 @@ writeFileSync(profile + "/DevToolsActivePort", srv.port + "\\n/devtools/browser/
       await b?.close();
     }
     // (before: .pki, .local in HOME, google-chrome and fontconfig in the XDG folders; the profile and Chrome's HOME, in
-    // TMPDIR, gone with close)
-    expect([readdirSync(mine), readdirSync(xdg), readdirSync(temp)]).toEqual([[], [], []]);
+    // TMPDIR, gone with close; nothing of Chrome's left under the long TMPDIR)
+    expect([readdirSync(mine), readdirSync(xdg), readdirSync(long)]).toEqual([[], [], []]);
   }, E2E_STEP_MS);
   test.skipIf(!chrome)("pruneHistory (Stage 5.4p): the history emptied also while a Back is under way (Chrome refuses that moment: \"History cannot be pruned\", freshSession's flake)", async () => {
     const { page } = await shared();

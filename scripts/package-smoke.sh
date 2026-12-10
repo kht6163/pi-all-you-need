@@ -185,39 +185,53 @@ case "$V" in
   *) fail "--version said \"$V\", not \"piayn $VERSION ($WANT_INSTALL, bun $BV)\"" ;;
 esac
 
-# 4. the server
-PORT=$("$BUN" -e 'const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); console.log(s.port); s.stop(true)') || { fail "no free port"; finish; }
-(
-  export PIAYN_HOME="$W/ph" PIAYN_HOST_HOME="$W/home" PIAYN_STUB=1 PIAYN_STUB_TPS=0
-  export PIAYN_GH=/nonexistent/piayn-test-gh GH_CONFIG_DIR=/nonexistent/piayn-test-gh-config
-  export PIAYN_PRICES_URL=off PIAYN_CACHE_KEEPER=off PIAYN_UPDATE_SOURCE=off
-  export PIAYN_MCP_NODE=/nonexistent/piayn-test-mcp-node PIAYN_MCP_NPM=/nonexistent/piayn-test-mcp-npm \
-    PIAYN_MCP_UV=/nonexistent/piayn-test-mcp-uv PIAYN_MCP_DOCKER=/nonexistent/piayn-test-mcp-docker \
-    PIAYN_MCP_NPX=/nonexistent/piayn-test-mcp-npx PIAYN_MCP_UVX=/nonexistent/piayn-test-mcp-uvx \
-    PIAYN_MCP_NET=loopback PIAYN_MCP_REGISTRY=off
-  export PIAYN_SSH=/nonexistent/piayn-test-ssh PIAYN_SFTP=/nonexistent/piayn-test-sftp
-  export PIAYN_SYSTEMCTL=/nonexistent/piayn-smoke-no-sysctl PIAYN_JOURNALCTL=/nonexistent/piayn-smoke-no-jctl \
-    PIAYN_LAUNCHCTL=/nonexistent/piayn-smoke-no-launchctl
-  export PIAYN_ENDPOINT_NET=loopback PIAYN_AGY=/nonexistent/piayn-test-agy PIAYN_DEPS_INSTALL=off
-  export PATH="$(dirname "$BUN"):/usr/bin:/bin"
-  cd "$W/ph" && exec "$BIN" serve --home "$W/ph" --host 127.0.0.1 --port "$PORT" --code-mode off --no-supervise
-) > "$W/serve.log" 2>&1 &
-SERVER=$!
-URL="http://127.0.0.1:$PORT"
+# 4. the server. (Stage 11.4g) The port is free when probed, but another process may take it before serve binds it:
+# serve then ends at once with 4 (port in use) and one more free port is tried.
+start_server() {
+  PORT=$("$BUN" -e 'const s = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("") }); console.log(s.port); s.stop(true)') || return 1
+  (
+    export PIAYN_HOME="$W/ph" PIAYN_HOST_HOME="$W/home" PIAYN_STUB=1 PIAYN_STUB_TPS=0
+    export PIAYN_GH=/nonexistent/piayn-test-gh GH_CONFIG_DIR=/nonexistent/piayn-test-gh-config
+    export PIAYN_PRICES_URL=off PIAYN_CACHE_KEEPER=off PIAYN_UPDATE_SOURCE=off
+    export PIAYN_MCP_NODE=/nonexistent/piayn-test-mcp-node PIAYN_MCP_NPM=/nonexistent/piayn-test-mcp-npm \
+      PIAYN_MCP_UV=/nonexistent/piayn-test-mcp-uv PIAYN_MCP_DOCKER=/nonexistent/piayn-test-mcp-docker \
+      PIAYN_MCP_NPX=/nonexistent/piayn-test-mcp-npx PIAYN_MCP_UVX=/nonexistent/piayn-test-mcp-uvx \
+      PIAYN_MCP_NET=loopback PIAYN_MCP_REGISTRY=off
+    export PIAYN_SSH=/nonexistent/piayn-test-ssh PIAYN_SFTP=/nonexistent/piayn-test-sftp
+    export PIAYN_SYSTEMCTL=/nonexistent/piayn-smoke-no-sysctl PIAYN_JOURNALCTL=/nonexistent/piayn-smoke-no-jctl \
+      PIAYN_LAUNCHCTL=/nonexistent/piayn-smoke-no-launchctl
+    export PIAYN_ENDPOINT_NET=loopback PIAYN_AGY=/nonexistent/piayn-test-agy PIAYN_DEPS_INSTALL=off
+    export PATH="$(dirname "$BUN"):/usr/bin:/bin"
+    cd "$W/ph" && exec "$BIN" serve --home "$W/ph" --host 127.0.0.1 --port "$PORT" --code-mode off --no-supervise
+  ) > "$W/serve.log" 2>&1 &
+  SERVER=$!
+  URL="http://127.0.0.1:$PORT"
+}
 up=0
-i=0
-while [ "$i" -lt 120 ]; do
-  if ! kill -0 "$SERVER" 2>/dev/null; then break; fi
-  if curl -fsS -m 5 "$URL/api/version" > "$W/version.json" 2>/dev/null; then up=1; break; fi
-  sleep 1
-  i=$((i + 1))
+for try in 1 2; do
+  start_server || { fail "no free port"; finish; }
+  # every 0.2 s, 120 s at most
+  i=0
+  while [ "$i" -lt 600 ]; do
+    if ! kill -0 "$SERVER" 2>/dev/null; then break; fi
+    if curl -fsS -m 5 "$URL/api/version" > "$W/version.json" 2>/dev/null; then up=1; break; fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+  [ "$up" -eq 1 ] && break
+  if kill -0 "$SERVER" 2>/dev/null; then break; fi
+  wait "$SERVER" 2>/dev/null
+  code=$?
+  SERVER=""
+  if [ "$code" -ne 4 ] || [ "$try" -eq 2 ]; then break; fi
+  echo "package-smoke: port $PORT was taken before serve bound it: another one" >&2
 done
 if [ "$up" -eq 0 ]; then
   fail "the server did not answer on $URL within 120 s"
   tail -n 40 "$W/serve.log" >&2
   finish
 fi
-ok "the server answers on $URL after ${i} s"
+ok "the server answers on $URL after $((i / 5)) s"
 # shellcheck disable=SC2016
 J='const [f, ...want] = process.argv.slice(1); const j = JSON.parse(require("fs").readFileSync(f, "utf8"));
   const got = want.map((w) => { const [k, v] = w.split("="); const x = k.split(".").reduce((o, p) => (o == null ? o : o[p]), j); return String(x) === v ? "" : `${k} is ${JSON.stringify(x)}, not ${v}`; }).filter(Boolean);

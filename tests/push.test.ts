@@ -31,6 +31,7 @@ import { bundleHead, createPush, lsRemoteHeads, parseDiffstat, porcelainFor, PUS
 import { buildFsHelper } from "../src/fs-pool.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { addRemote, branchOf, copyRepo, gitHttpRemote, gitIn, headOf, HTTP_BACKEND, NO_AUTO_GC, withGitPath } from "./helpers/git-remote.ts";
+import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-push-");
@@ -581,8 +582,8 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     const ac = new AbortController();
     const t: any = await push.request(sc.sid, { action: "preview" });
     const p = push.request(sc.sid, { action: "preview", token: t.preview.token, retype: sc.repo }, { signal: ac.signal });
-    const until = Date.now() + 5000;
-    while (!readdirSync(join(runDir, "pgids")).some((x) => x.startsWith("push-")) && Date.now() < until) await Bun.sleep(10);
+    const pushRuns = () => poll("a push- process group", () => readdirSync(join(runDir, "pgids")).some((x) => x.startsWith("push-")), { ms: 5000, every: 10 });
+    await pushRuns();
     ac.abort();
     const t0 = Date.now();
     expect(await code(p)).toMatch(/^other: /);
@@ -594,8 +595,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     const pv3 = await ready(sc);
     remote.delayMs = 400;
     const inflight = pushIt(sc, pv3);
-    const until2 = Date.now() + 5000;
-    while (!readdirSync(join(runDir, "pgids")).some((x) => x.startsWith("push-")) && Date.now() < until2) await Bun.sleep(10);
+    await pushRuns();
     const second = await code(push.request(sc.sid, { action: "preview" }));
     // (Stage 10.6ax) GitHub slow only while the newer preview runs: the push's later requests are not held 400 ms each
     // (about six of them: 2.6 s of the test, Linux)
@@ -660,7 +660,7 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
         return out;
       } };
     const p2 = createPush({
-      enabled: () => true, gitHost: wrapped as any, gh, dataDir: data, perHour: 10_000, previewMs: 150, tickMs: 20,
+      enabled: () => true, gitHost: wrapped as any, gh, dataDir: data, perHour: 10_000, previewMs: 60, tickMs: 20,
       session: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { sub: false, occupied: () => false, conv: { submit: async (x: any) => { s.entries.push(x); } } }; },
       folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, runner: runners.get({ id: s.pid, path: s.dir }), cwd: s.dir }; },
     });
@@ -670,14 +670,14 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
       // stage 2 runs longer than the preview's time: the timer leaves it alone, the ready preview gets its own expiry
       // (a target stage waits its own time: typed too late, it is gone)
       const late: any = await p2.request(sc.sid, { action: "preview" });
-      await Bun.sleep(200);
+      await Bun.sleep(100); // (Stage 11.4g: the preview's 60 ms and a tick; was 150 ms, 200 and 40 below)
       expect(await code(p2.request(sc.sid, { action: "preview", token: late.preview.token, retype: sc.repo }))).toBe("push_no_preview");
-      slowMs = 40; // (about a dozen jail steps: stage 2 takes three times the preview's 150 ms)
+      slowMs = 15; // (about a dozen jail steps: stage 2 takes three times the preview's 60 ms)
       const t2: any = await p2.request(sc.sid, { action: "preview" });
       const t0 = Date.now();
       const pv: any = ((await p2.request(sc.sid, { action: "preview", token: t2.preview.token, retype: sc.repo })) as any).preview;
       slowMs = 0;
-      expect(Date.now() - t0).toBeGreaterThan(150);
+      expect(Date.now() - t0).toBeGreaterThan(60);
       expect(pv.stage).toBe("ready");
       // the push step's answer cut off after GitHub took it: recorded as pushed (note, push.json), not a failure
       cutPush = true;

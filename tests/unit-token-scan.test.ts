@@ -166,8 +166,10 @@ describe("Stage 1.6 (token scan fails closed)", () => {
     try {
       const F = 64 * 1024;
       for (const kind of ["random", "AAAA"]) {
-        for (const off of [-43, -42, -21, -1, 0, 1, 20, 42, 43, 1000]) {
-          for (const size of [97, 4096, 70000]) {
+        // (Stage 11.4g) the edges of a 43-character token at the flush (-21, 20, 1000 were between them; 4096 moved only
+        // where the flush falls, as 97 and 70000 do)
+        for (const off of [-43, -42, -1, 0, 1, 42, 43]) {
+          for (const size of [97, 70000]) {
             const t = await fresh();
             const n1 = F + off;
             // (Stage 10.6ay, wave 10.6 SW W4) a 1 KB tail (was 3 x F): the forced flushes that can cut the token are the
@@ -235,10 +237,10 @@ describe("Stage 1.6 (token scan fails closed)", () => {
   }, 30000);
   // (Stage 5.4e) how long these take (maskAll on each, maskSecrets on 1 MiB of the run: once quadratic) is
   // tests/timing.serial.test.ts's, on CPU time; here: what they give
-  test("display masking of 10 MiB is bounded (1 MiB cut, linear patterns: timing.serial) and never cuts inside a base64url run", async () => {
+  test("display masking past the 1 MiB cut is bounded (10 MiB, linear patterns: timing.serial) and never cuts inside a base64url run", async () => {
     const { DISPLAY_MAX_CHARS } = await import("../src/mask.ts");
     const { displayTenMiB } = await import("./helpers/timing-cases.ts");
-    const { prose, b64 } = displayTenMiB();
+    const { prose, b64 } = displayTenMiB(2); // (Stage 11.4g: 2 MiB, past the cut; timing.serial keeps 10)
     const outP = maskAll(prose), outB = maskAll(b64);
     expect(outP.length).toBeLessThan(DISPLAY_MAX_CHARS + 100);
     expect(outP).toMatch(/\n\[\.\.\. \d+ more characters not shown\]$/);
