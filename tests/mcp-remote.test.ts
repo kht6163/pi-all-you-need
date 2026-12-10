@@ -342,6 +342,21 @@ describe("caps and deadlines", () => {
     } finally { r.stop(); }
   });
 
+  test("(Stage 11.4e, AU3 #6) a POST stream its caller cancels: its idle timer goes with it (no mcp_timeout after)", async () => {
+    const r = raw(() => new Response(sse([": open\n\n"]), { headers: { "content-type": "text/event-stream" } }));
+    const broken: string[] = [];
+    const f = mcpFetch({ origin: r.origin, net: "loopback", limits: { sseIdleMs: 100 }, onStreamError: (_ids, e) => broken.push(e.code) });
+    try {
+      const ac = new AbortController();
+      const res = await f(r.url, { ...post(ping(10)), signal: ac.signal });
+      const reading = res.text().catch(() => "");
+      ac.abort();
+      await reading;
+      await Bun.sleep(300); // (three idle times: nothing may come)
+      expect([broken, f.inFlight()]).toEqual([[], 0]);
+    } finally { r.stop(); }
+  });
+
   test("(3.7m) a POST's event stream over its event count fails that request (mcp_stream_flood); within it, and the byte caps, it works", async () => {
     const over = fakeMcpHttp({ mode: "sse", sseEvents: 60 });
     const a = await connect(over.url, { limits: { postStreamEvents: 50 } });

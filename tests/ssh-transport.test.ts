@@ -171,6 +171,22 @@ describe("with the fake ssh", () => {
     expect(await text(third.stdout)).toBe("third\n");
   });
 
+  test("(Stage 11.4e, AU3 #1) what is written while a refused channel waits for its retry's slot is written again to the new client", async () => {
+    const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.11\n", fail: "refuse_after=3" });
+    const b = rig({}, { f });
+    const hid = await b.add("devbox", { channels: 4 });
+    const held = await Promise.all([1, 2, 3].map(() => b.t.channels.open(hid, { command: "cat", kind: "short" })));
+    await poll("three channels", () => f.calls().filter((c) => c.mode === "channel" && c.command === "cat").length === 3, { ms: 5000 });
+    const ch = await b.t.channels.open(hid, { command: "cat", kind: "short" });
+    // refused: the limit goes to 3, all three taken: the retry waits for a slot
+    await poll("the refusal", () => b.logs.includes("[ssh devbox] channel refused, limit now 3"), { ms: 5000 });
+    await ch.write(enc("written while waiting"));
+    ch.end();
+    held[0]!.end();
+    expect([await text(ch.stdout), (await ch.exited).code]).toEqual(["written while waiting", 0]);
+    for (const c of held) c.end();
+  });
+
   test("a dropped master: failed (unreachable) with a retryAt; the next request after it reconnects", async () => {
     const f = fakeSsh(tmp, { config: "Host devbox\n  HostName 192.0.2.7\n" });
     const b = rig({}, { f });

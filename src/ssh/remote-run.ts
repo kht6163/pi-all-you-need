@@ -267,22 +267,31 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
   const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
   let pending: { stream: "stdout" | "stderr"; text: string }[] = [];
   let pendingBytes = 0, pendingLines = 0, lastFlush = 0;
+  /** cut from `pending` and not told yet (the next flush's skipped frame) */
+  let skipped = { bytes: 0, newlines: 0, endsWithNewline: false };
   let flushTimer: ReturnType<typeof setTimeout> | undefined;
+  /** pending past the window: only its window kept (one piece, of the last stream), what was cut counted */
+  const trim = () => {
+    const text = pending.map((x) => x.text).join("");
+    const cut = windowCut(text, w!.maxBytes, w!.maxLines);
+    if (cut <= 0) return;
+    const s = text.slice(0, cut), kept = text.slice(cut);
+    skipped = { bytes: skipped.bytes + utf8Length(s), newlines: skipped.newlines + newlines(s), endsWithNewline: s.endsWith("\n") };
+    pending = [{ stream: pending[pending.length - 1]!.stream, text: kept }];
+    pendingBytes = utf8Length(kept); pendingLines = newlines(kept);
+  };
   const flush = () => {
     clearTimeout(flushTimer);
     flushTimer = undefined;
     lastFlush = Date.now();
     if (!pending.length || !w) return;
-    const parts = pending;
-    const over = pendingBytes > w.maxBytes || pendingLines > w.maxLines;
-    pending = []; pendingBytes = 0; pendingLines = 0;
-    const text = over ? parts.map((x) => x.text).join("") : "";
-    const cut = over ? windowCut(text, w.maxBytes, w.maxLines) : 0;
-    if (cut > 0) {
+    if (pendingBytes > w.maxBytes || pendingLines > w.maxLines) trim();
+    const parts = pending, told = skipped;
+    pending = []; pendingBytes = 0; pendingLines = 0; skipped = { bytes: 0, newlines: 0, endsWithNewline: false };
+    if (told.bytes > 0) {
       const last = parts[parts.length - 1]!.stream;
-      const skipped = text.slice(0, cut);
-      io.send(SSH_FRAME.skipped, json({ stream: last, skipped: { bytes: utf8Length(skipped), newlines: newlines(skipped), endsWithNewline: skipped.endsWith("\n") } }));
-      if (!io.send(typeOf(last), text.slice(cut))) pause();
+      io.send(SSH_FRAME.skipped, json({ stream: last, skipped: told }));
+      if (!io.send(typeOf(last), parts.map((x) => x.text).join(""))) pause();
       return;
     }
     // within the window: every piece as it came, neighbours of one stream merged
@@ -295,6 +304,8 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
     pending.push({ stream, text });
     pendingBytes += utf8Length(text);
     pendingLines += newlines(text);
+    // (a fast command between two flushes: held to its window, not whole — 1 GB/s is 100 MB a flush)
+    if (pendingBytes > 4 * w!.maxBytes) trim();
     if (!flushTimer) flushTimer = setTimeout(flush, Math.max(0, lastFlush + w!.minIntervalMs - Date.now()));
   };
   const onData = (stream: "stdout" | "stderr") => (chunk: Uint8Array) => {

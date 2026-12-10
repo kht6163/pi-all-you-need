@@ -489,7 +489,7 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       if (kind === "sse") { try { o.onStreamError?.(chain ? chain.ids : [], err); } catch {} }
       ctl.abort(err);
     };
-    const limited = res.body.pipeThrough(limiter({ kind, chain, long: isListen, L, fail, done: release, timers, onId: (id) => remember(id, chain) }));
+    const limited = res.body.pipeThrough(limiter({ kind, chain, long: isListen, L, fail, done: release, timers, signal, onId: (id) => remember(id, chain) }));
     return new Response(limited, { status: st, statusText: res.statusText, headers: copyHeaders(res.headers) });
   }) as McpFetch;
   mcpFetch.inFlight = () => active;
@@ -531,7 +531,7 @@ async function readCapped(body: ReadableStream<Uint8Array>, max: number): Promis
  * minute. A breach errors the stream with piayn's code and aborts the connection. An SSE event's id (an `id:` line of
  * an event with data, as the SDK records it) goes to onId.
  */
-function limiter(o: { kind: "json" | "sse"; chain?: Chain; long?: boolean; L: HttpLimits; fail: (e: McpRefused) => void; done: () => void; timers: ReturnType<typeof setTimeout>[]; onId: (id: string) => void }): TransformStream<Uint8Array, Uint8Array> {
+function limiter(o: { kind: "json" | "sse"; chain?: Chain; long?: boolean; L: HttpLimits; fail: (e: McpRefused) => void; done: () => void; timers: ReturnType<typeof setTimeout>[]; signal: AbortSignal; onId: (id: string) => void }): TransformStream<Uint8Array, Uint8Array> {
   const { L, chain } = o;
   // the standalone GET stream, and (Stage 9.6f) a listen POST's: no idle limit, bytes and events a minute (a breach of a
   // listen's answers its request)
@@ -580,6 +580,8 @@ function limiter(o: { kind: "json" | "sse"; chain?: Chain; long?: boolean; L: Ht
   return new TransformStream<Uint8Array, Uint8Array>({
     start(c) {
       ctl = c;
+      // (the request ended another way — a cancel, a stop: no flush comes) its idle timer goes with it
+      o.signal.addEventListener("abort", () => { over = true; if (idle) clearTimeout(idle); }, { once: true });
       if (o.kind === "json") o.timers.push(setTimeout(() => breach("mcp_timeout", "the MCP server's answer took too long"), L.bodyMs));
       armIdle();
     },

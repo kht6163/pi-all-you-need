@@ -376,6 +376,23 @@ describe("runCommand and the OS adapter (Stage 6.9s, D374): the kill says whethe
   });
 });
 
+test("(Stage 11.4e, AU3 #5) the window: what a fast command writes between two flushes is kept to its window, not held whole", async () => {
+  mkdirSync(join(tmp, "run-window"), { recursive: true });
+  const v = checkRunParams({
+    argv: ["sh", "-c", "head -c 100000000 /dev/zero | tr '\\0' a; echo; echo end"], cwd: [], root: realpathSync(join(tmp, "run-window")), stdin: false, timeoutMs: 60_000,
+    maxBytes: 4096, keepTail: false, window: { maxBytes: 4096, maxLines: 100, minIntervalMs: 60_000 }, nonce: "2".repeat(32), serverId: "srv-os",
+  });
+  if (!v.ok) throw new Error(v.message);
+  const r = runIo();
+  // (what the run holds: the heap after a full collection, sampled while it runs; 100 MB of output held whole before)
+  Bun.gc(true);
+  const base = process.memoryUsage().heapUsed;
+  let peak = 0;
+  const sample = setInterval(() => { Bun.gc(true); peak = Math.max(peak, process.memoryUsage().heapUsed - base); }, 50);
+  try { await runCommand(v.value, r.io, HOST, tmp); } finally { clearInterval(sample); }
+  expect([r.out.exit?.code, r.out.stdout.endsWith("a\nend\n"), peak < 32 * 1024 * 1024]).toEqual([0, true, true]);
+}, 30_000);
+
 describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's absolute entries, never the project folder", () => {
   /** programFile over a fake file system: the paths `files` names exist (as files), every other is missing. */
   const lookup = (name: string, env: Record<string, string>, win: boolean, files: string[], parentPath?: string) => {

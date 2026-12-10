@@ -77,7 +77,7 @@ export class SshStdioTransport implements Transport {
   private notRpc = 0;
   private stdinOpen = true;
   private started = false;
-  /** aborted by close(): a spawn still on its way is cut (its channel: the helper ends what it started) */
+  /** aborted by close(): a spawn still on its way is cut, its answer awaited or not (its channel killed: the helper ends what it started) */
   private ac = new AbortController();
   constructor(private s: SshStdioSpawn, private h: HostContext, private mh: McpHost, private messageMax: number) {}
 

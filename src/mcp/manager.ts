@@ -716,6 +716,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     },
     async install(id, io) {
       const { store } = need();
+      if (closingAll) throw refuse("mcp_spawn_failed", "MCP is stopping");
       store.check();
       const s = store.get(id);
       if (!s) throw refuse("no_such_mcp", "no such MCP server");
@@ -1138,6 +1139,8 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     let waitedSince = 0;
     let server: McpServer;
     for (;;) {
+      // (close() stops what is in the table: a start before it — the load, a reap, a backoff, the running cap — starts nothing)
+      if (closingAll) throw refuse("mcp_spawn_failed", "MCP is stopping");
       server = gate(id);
       const hash = hashOf(server);
       const cur = insts.get(id);

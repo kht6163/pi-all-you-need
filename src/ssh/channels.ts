@@ -140,6 +140,8 @@ class MuxChannel implements SshChannel {
   private ended = false;
   private killed = false;
   private retried = false;
+  /** between a refusal and the retry's client: there is no stdin to write to, writes only go to `replay` */
+  private respawning = false;
   private errHeld: Uint8Array[] = [];
   private errBytes = 0;
   private done!: (v: { code: number | null; signal: string | null }) => void;
@@ -196,12 +198,15 @@ class MuxChannel implements SshChannel {
         this.h.budget.release(this.slot);
         const limit = this.h.budget.lower();
         this.h.refused(limit);
+        this.respawning = true;
         try {
           this.slot = await this.h.budget.take(this.slot, { reclaim: this.h.reclaim, signal: this.req.signal, waitMs: this.h.waitMs });
         } catch (e: any) {
+          this.respawning = false;
           this.finish({ code: 255, signal: null }, new TextEncoder().encode(`piayn: ${String(e?.message ?? e)}\n`), true);
           return;
         }
+        this.respawning = false;
         this.attempt();
         return;
       }
@@ -237,6 +242,7 @@ class MuxChannel implements SshChannel {
 
   async write(bytes: Uint8Array): Promise<void> {
     if (this.ended) throw new Error("the channel's stdin is closed");
+    if (this.respawning) { this.replay.push(bytes.slice()); return; }
     if (!this.said && !this.retried) {
       this.replayBytes += bytes.byteLength;
       if (this.replayBytes <= REPLAY_MAX) this.replay.push(bytes.slice());

@@ -240,6 +240,9 @@ export async function mcpSpawn(ch: SshChannel, params: McpSpawnParams, o: McpSpa
   const frames = helperFrames(ch, params.nonce)[Symbol.asyncIterator]();
   const readyT = setTimeout(() => ch.kill(), o.readyMs ?? 120_000);
   let moved: { path: string; identity: string }[];
+  // (a stop while the answer is awaited: the channel's end makes the helper end what it started)
+  const early = () => ch.kill();
+  o.signal?.addEventListener("abort", early, { once: true });
   try {
     if (o.signal?.aborted) throw new Error("aborted");
     await ch.write(jsonFrame(SSH_FRAME.params, params));
@@ -255,7 +258,7 @@ export async function mcpSpawn(ch: SshChannel, params: McpSpawnParams, o: McpSpa
     ch.kill();
     if (e instanceof HelperError) throw e;
     throw broken(String((e as any)?.message ?? e));
-  } finally { clearTimeout(readyT); }
+  } finally { clearTimeout(readyT); o.signal?.removeEventListener("abort", early); }
 
   let done = false, termed = false;
   let writes: Promise<void> = Promise.resolve();
@@ -267,7 +270,7 @@ export async function mcpSpawn(ch: SshChannel, params: McpSpawnParams, o: McpSpa
   const hb = setInterval(() => { void queue(encodeFrame(SSH_FRAME.heartbeat)).catch(() => {}); }, o.heartbeatMs ?? SSH_LIMITS.heartbeatMs);
   let cutT: ReturnType<typeof setTimeout> | undefined;
   const cutOff = () => { cut = true; ch.kill(); release(); };
-  o.signal?.addEventListener("abort", cutOff);
+  if (o.signal?.aborted) cutOff(); else o.signal?.addEventListener("abort", cutOff);
   // the stderr bucket (a monotonic clock: a clock stepped back takes nothing)
   let bucket = STDERR_BURST, at = performance.now();
   const take = (n: number) => {

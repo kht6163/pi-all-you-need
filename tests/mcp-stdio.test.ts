@@ -570,6 +570,16 @@ describe("lifecycle", () => {
     expect(await code(t2.m.start(b.id))).toBe("mcp_exited"); // a person's Start runs it again
   }, starts(9));
 
+  test("(Stage 11.4e, AU3 #4) close(): a start still waiting out a backoff (not in the table yet) starts nothing; an install after it is refused", async () => {
+    const t = rig("closing", { backoffBaseMs: 600, idleMs: 0 });
+    const s = t.add(fake("closing", ["--exit-before-init", "--stderr", "a start"]));
+    expect(await code(t.m.acquire(s.id, { origin: "person" }))).toBe("mcp_exited");
+    const waiting = code(t.m.acquire(s.id, { origin: "person" })); // (a call waits out a short backoff)
+    await t.m.close();
+    expect([await waiting, await code(t.m.install(s.id))]).toEqual(["mcp_spawn_failed", "mcp_spawn_failed"]);
+    expect(t.m.logTail(s.id).stderr.filter((l) => l === "a start").length).toBe(1);
+  }, starts(2));
+
   test("(Stage 10.4x) a start whose write fails before the exit lands (EPIPE; the SDK closes the transport at once): the exit still names it, mcp_exited {code: 3}", async () => {
     // (the load flake of the test above: --exit-before-init's process gone, not reaped yet, when initialize is written)
     const t = rig("epipe", { backoffBaseMs: 30_000, idleMs: 0, grace: { stdinMs: 10_000, termMs: 150 } }); // (the close's SIGTERM does not end it first)

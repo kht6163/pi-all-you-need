@@ -889,6 +889,23 @@ describe("the client never trusts the helper's frames", () => {
     expect((await after([jsonFrame(SSH_FRAME.exit, { code: 3, signal: null })])).end).toEqual({ exit: { code: 3, signal: null } });
   });
 
+  test("(Stage 11.4e, AU3 #2) a stop while the answer is awaited kills the channel at once (the helper ends what it started); one after the answer cuts the run", async () => {
+    const p = params();
+    const c = chan([], true);
+    const ac = new AbortController();
+    const proc = mcpSpawn(c.ch, p, { signal: ac.signal, readyMs: 60_000 });
+    c.begin(p.nonce);
+    ac.abort();
+    await poll("the channel killed", () => c.ch.killed(), { ms: 5000 });
+    expect((await rejection(proc)).code).toBe("ssh_helper_failed");
+    const p2 = params();
+    const c2 = chan([ready], true);
+    const ac2 = new AbortController();
+    const got = await (async () => { const x = mcpSpawn(c2.ch, p2, { signal: ac2.signal }); c2.begin(p2.nonce); return x; })();
+    ac2.abort();
+    expect([await got.ended, c2.ch.killed()]).toEqual([{ closed: true }, true]);
+  });
+
   test("stderr past the burst (or unread) is dropped and counted, never a reason to end the run", async () => {
     const p = params();
     const c = chan([ready, ...Array.from({ length: 80 }, () => encodeFrame(SSH_FRAME.stderr, new Uint8Array(SSH_MCP_LIMITS.stderrPerSec))), jsonFrame(SSH_FRAME.exit, { code: 0, signal: null })]);
