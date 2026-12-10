@@ -20,7 +20,7 @@ g.PiaynLib ??= loadLib();
 // (happy-dom loads no frame: the test says when one loaded; its line saying so is dropped)
 const consoleError = console.error;
 console.error = (...a: unknown[]) => { if (!String(a[0]).includes("Iframe page loading is disabled")) consoleError(...a); };
-W.atEnd(() => { console.error = consoleError; });
+afterAll(() => { console.error = consoleError; });
 
 const page = {
   hooks: [] as [string, number, (...a: any[]) => any][],

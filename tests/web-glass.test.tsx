@@ -5,7 +5,7 @@
 // web/features/glass/refract.ts draws only on Chromium on a real screen (not headless, not automation, not under the
 // OS's or Settings' reduced transparency or more contrast). e2e: tests/e2e.d/glass.ts.
 // Run: timeout 300 bun run t tests/web-glass.test.tsx
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -24,7 +24,7 @@ class FakeIO {
 }
 const realIO = g.IntersectionObserver;
 g.IntersectionObserver = FakeIO;
-W.atEnd(() => { g.IntersectionObserver = realIO; });
+afterAll(() => { g.IntersectionObserver = realIO; });
 
 const { underGlassMargin, watchUnderGlass } = await import("../web/core/under-glass.ts");
 const { refractable } = await import("../web/features/glass/refract.ts");

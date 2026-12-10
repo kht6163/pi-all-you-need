@@ -5,7 +5,7 @@
 // events), and the security lines stay as source checks of the new files. Chrome: tests/e2e.d/render.ts (KaTeX and
 // Mermaid for real), viewer, pip, page-scroll.
 // Run: bun test tests/web-rich.test.tsx
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { webEnv } from "./helpers/web.ts";
@@ -24,7 +24,7 @@ W.keep(() => sessionStores().session.setState({ sid: "7" }));
 // happy-dom loads no script, stylesheet or frame page (its loading is off) and logs that it did not: not this test's failure
 const realError = console.error;
 console.error = (...a: unknown[]) => { if (!/loading is disabled/.test(String((a[0] as Error)?.message ?? a[0]))) realError(...a); };
-W.atEnd(() => { setPage(null); delete g.katex; console.error = realError; });
+afterAll(() => { setPage(null); delete g.katex; console.error = realError; });
 
 const { fillMarkdown } = await import("../web/features/rich/markdown.ts");
 const { renderRich, renderTheme } = await import("../web/features/rich/render.ts");

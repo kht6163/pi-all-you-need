@@ -8,7 +8,7 @@
 // layer "find". The lib helpers, the texts and the CSS stay in tests/ui-find.test.ts. Chrome: tests/e2e.d/find-empty.ts,
 // log-visibility.ts (5.7p find), fork-menu.ts (3.4a), phone-keyboard.ts.
 // Run: bun test tests/web-find.test.tsx
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -44,7 +44,7 @@ setPage({
     s.setState({ earlier: { ...s.getState().earlier, items: [{ entryId: 3, type: "assistant" }], hasMore: false } });
   },
 });
-W.atEnd(() => { setPage(null); delete g.Highlight; if (cssWas) Object.defineProperty(globalThis, "CSS", cssWas); });
+afterAll(() => { setPage(null); delete g.Highlight; if (cssWas) Object.defineProperty(globalThis, "CSS", cssWas); });
 Element.prototype.scrollIntoView = function () { page.log.push(`scroll ${(this as HTMLElement).dataset.eid}`); };
 // the CSS Custom Highlight API (Chrome's): what was set
 const highlights = new Map<string, { ranges: Range[] }>();

@@ -10,7 +10,6 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../../src/static.ts";
 import { domPrintOff, domPrintOn } from "./dom-print.ts";
 import { ROOT } from "./env.ts";
-import { changedNames, expectGlobalsBack, globalsNow } from "./globals-left.ts";
 
 type Answer = unknown | Error | (() => unknown);
 
@@ -42,24 +41,6 @@ function callerFile(): string {
   return m ? m[1]! : "";
 }
 
-/**
- * (Stage 11.1u) The page's modules (web/) and React's (react, react-dom, scheduler, Testing Library) are evaluated again
- * by the next file that imports them, as in a process of its own (a --parallel run): a serial `bun test` runs every
- * file in one process, and its module cache kept
- * - the registrations a feature's index makes at its load (part(), asideTab(), entry(), ...): the helper's afterAll
- *   forgets the places' parts (resetSlots), and a later file's import of a cached index made none (web-viewer drew
- *   nothing after a file that had imported the viewer; web-overview's "aside tab overview registered twice" after
- *   web-subagents' stand-in tab);
- * - what react-dom took from this file's happy-dom when it loaded: its setTimeout and queueMicrotask (react-dom's
- *   scheduleTimeout / scheduleMicrotask), which never run once that window is closed — React rendered nothing outside
- *   act() in any later web file (a lazy part's Suspense, an answer's redraw: web-viewer, web-waitfor, web-chunk).
- * Run after the unregister, so a later file's own imports (static ones included) get the fresh modules.
- */
-const FRESH = [join(ROOT, "web") + "/", ...["react", "react-dom", "scheduler", "@testing-library"].map((m) => join(ROOT, "node_modules", m) + "/")];
-function forgetPageModules(): void {
-  for (const k of Object.keys(require.cache)) if (FRESH.some((p) => k.startsWith(p))) delete require.cache[k];
-}
-
 export async function webEnv() {
   // The locale the process had before (a serial `bun test` shares the i18n runtime between files): when this file is
   // the first to load the runtime, it starts under happy-dom, whose navigator says en-US, so the locale would stay "en"
@@ -72,25 +53,13 @@ export async function webEnv() {
     if (a.some((x) => typeof x === "string" && x.includes(ACT_WARNING))) actWarnings++;
     consoleError.apply(console, a as []);
   };
-  // (Stage 11.1t) the globals before happy-dom: the ones its register replaces must be these again after the file's
-  // hooks (tests/helpers/globals-left.ts, checked by tests/helpers/preload.ts)
-  // (Stage 11.1u) a web file before that stopped at its load (its afterAll never ran) left its happy-dom: a fresh one
-  if (GlobalRegistrator.isRegistered) await GlobalRegistrator.unregister();
-  const globalsBefore = globalsNow();
-  GlobalRegistrator.register({ url: "http://localhost/" });
-  const replaced = changedNames(globalsBefore, globalsNow());
-  const atEnd: (() => void)[] = [];
+  if (!GlobalRegistrator.isRegistered) GlobalRegistrator.register({ url: "http://localhost/" });
   // (Stage 8.8y6) a failed expect with a node inside prints it short, not happy-dom's whole graph (tests/helpers/dom-print.ts)
   domPrintOn();
   // the dictionaries, then the runtime (once per process: require's cache; a file before may have loaded them)
   for (const f of I18N_LOCALES) require(join(ROOT, "public", "i18n", `${f}.js`));
   require("./i18n.ts");
   // (Stage 8.2a, D417) the page's lib (window.PiaynLib, read by web/core/globals.ts pageLib), as lib.js gives the page
-  // (Stage 11.1t, 11.1u) one a file before made (tests/helpers/source.ts loadLib) is put back at the end; meanwhile none,
-  // so the fresh web/lib (forgetPageModules) makes its own: on an old one its install is skipped (index.ts
-  // `root.PiaynLib || make()`) and the fresh modules' core api stayed empty (no mathAt: web-viewer's Markdown math)
-  const libBefore = Object.getOwnPropertyDescriptor(globalThis, "PiaynLib");
-  delete (globalThis as any).PiaynLib;
   const lib = (await import("../../web/lib/index.ts")).PiaynLib;
   (globalThis as any).PiaynLib = lib;
   // Testing Library reads document when it loads: after register
@@ -129,16 +98,11 @@ export async function webEnv() {
     // React's scheduler may still hold a task of a last render outside act (an answer that came late): it runs now,
     // while the page's globals are still there
     await new Promise((r) => setTimeout(r, 30));
-    // (Stage 11.1t) the file's own changes to globals go back first (the last made first), while happy-dom is there:
-    // a file's afterAll would run after this one and bring back happy-dom's value it had read
-    for (const f of atEnd.splice(0).reverse()) f();
     domPrintOff();
     await GlobalRegistrator.unregister();
-    forgetPageModules();
-    if (libBefore) Object.defineProperty(globalThis, "PiaynLib", libBefore); else delete (globalThis as any).PiaynLib;
+    delete (globalThis as any).PiaynLib;
     (globalThis as any).PiaynI18n.setLocale(before, { persist: false });
     console.error = consoleError;
-    expectGlobalsBack(file, globalsBefore, replaced, consoleError);
     if (actWarnings > allowed) throw new Error(`${file}: ${actWarnings} React act(...) warning(s), at most ${allowed} allowed (tests/helpers/web.ts ACT_WARNINGS_KNOWN)`);
   });
   // (Stage 9.4d) RTL's waitFor gives the page 1 s to show what the test waits for; a lazy chunk on its way (its import:
@@ -169,12 +133,6 @@ export async function webEnv() {
     I18N: (globalThis as any).PiaynI18n,
     /** Paths the fake api was asked for, in order (emptied after each test). */
     calls,
-    /**
-     * (Stage 11.1t) Puts back a global the file changed (`g.fetch = realFetch`, `console.error = realError`, a
-     * defineProperty), at the file's end before happy-dom goes — not in the file's own afterAll, which bun runs after
-     * this helper's (it would bring back happy-dom's value for the files after it; tests/helpers/globals-left.ts).
-     */
-    atEnd(fn: () => void) { atEnd.push(fn); },
     /** Fresh stores for the test (also after each test). */
     stores: () => setStores(null),
     /** (Stage 8.8r) Store state the whole file stands on (the open session's sid, ...): `fn` runs now and after each

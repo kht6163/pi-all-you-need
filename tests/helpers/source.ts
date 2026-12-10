@@ -38,10 +38,8 @@ export function libText(): string {
  * same object. The i18n runtime is the caller's to load first when the texts matter (see tests/unit-ui-lib.test.ts).
  */
 export function loadLib(): any {
-  // (Stage 11.1t) the module once per process (require's cache): a web test file before (tests/helpers/web.ts) put its
-  // global back to what it found, none — so the global is set again from the module's export
-  const { PiaynLib } = require(join(ROOT, "web", "lib", "index.ts"));
-  return ((globalThis as any).PiaynLib ??= PiaynLib);
+  require(join(ROOT, "web", "lib", "index.ts"));
+  return (globalThis as any).PiaynLib;
 }
 let sourceDict: Record<string, unknown> | undefined;
 /**
