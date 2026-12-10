@@ -72,11 +72,12 @@ export function registerWorkflowRoutes({ sessionRoute, json, log, agent, registe
     return json(200, { ok: true, text: r.text });
   });
   // (Stage 5.2i) a parent deleted: its nodes' earlier attempts go with it (src/features/subagents.ts deletes the children
-  // its record names; an earlier attempt's session is in no record), after its lock is released
+  // its record names; an earlier attempt's session is in no record), after its lock is released; (Stage 11.4u, D575)
+  // so do the sessions of the runs no longer kept (defs.pruned)
   onSessionDeleted(async (cid) => {
     if ((await agent.harness.snapshot(SessionMeta, Number(cid) as any, context).catch(() => undefined) as any)?.parent) return;
-    const { doc } = await docs(Number(cid));
-    const ids = new Set<string>();
+    const { doc, defs } = await docs(Number(cid));
+    const ids = new Set<string>((defs?.pruned ?? []).filter((s: unknown) => NUM_ID.test(String(s))).map(String));
     for (const run of Object.values((doc?.runs ?? {}) as Record<string, any>)) for (const n of Object.values((run?.nodes ?? {}) as Record<string, any>)) for (const s of [...(n?.attempts ?? []), ...(n?.sessionId ? [n.sessionId] : [])]) if (NUM_ID.test(String(s))) ids.add(String(s));
     for (const sid of ids) {
       const child = await getSession(agent, sid);

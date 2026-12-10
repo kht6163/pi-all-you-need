@@ -404,6 +404,40 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     for (const id of [g2, g3, after]) await poll(`${id} gone`, async () => (await c.get(`/api/sessions/${id}/state`)).status === 404, { ms: 15_000, every: 50 });
   }, 60_000);
 
+  test("(D575) an ended run kept no more takes its nodes' records along; the parent's delete still takes every attempt's session to the trash, its restore brings them back", async () => {
+    const parent = await newSession(c);
+    const ids = new Set<string>();
+    // wf1: 32 nodes; n0 amended once, so its first session is an earlier attempt
+    const def = Array.from({ length: 32 }, (_, i) => ({ id: `n${i}`, brief: `node ${i}`, toolset: "read-only" }));
+    await call(parent, wf("start", { nodes: def }));
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 60_000);
+    for (const n of def) ids.add(kid(st, `wf1-${n.id}`).id);
+    await call(parent, wf("amend", { run: "wf1", nodes: [{ ...def[0]!, brief: "node 0 again" }, ...def.slice(1)] }));
+    st = await until(parent, (s) => !s.busy && wfReports(s).length === 2 && s, 30_000);
+    ids.add(kid(st, "wf1-n0").id);
+    expect(ids.size).toBe(33);
+    // wf2..wf19, one node each: wf18's start drops wf1 (17 ended runs), wf19's wf2
+    const records: number[] = [];
+    for (let k = 2; k <= 19; k++) {
+      await call(parent, wf("start", { nodes: [{ id: "x", brief: `run ${k}`, toolset: "read-only" }] }));
+      st = await until(parent, (s) => !s.busy && wfReports(s).length === k + 1 && s, 30_000);
+      if (k >= 18) records.push(st.subagents.length);
+    }
+    expect(st.workflows.map((r: any) => r.id)).toEqual(Array.from({ length: 17 }, (_, i) => `wf${i + 3}`));
+    expect(records).toEqual([17, 17]);
+    expect(st.subagents.some((s: any) => s.name.startsWith("wf1-"))).toBe(false);
+    // the nodes' sessions were left alone; the parent's delete takes them all, by it
+    for (const id of ids) expect((await c.get(`/api/sessions/${id}/state`)).status).toBe(200);
+    expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
+    for (const id of ids) await poll(`${id} gone`, async () => (await c.get(`/api/sessions/${id}/state`)).status === 404, { ms: 15_000, every: 50 });
+    const trash = (await c.get("/api/trash")).j.items as any[];
+    for (const id of ids) expect(trash.find((it) => it.id === id)?.by).toBe(parent);
+    const back = await c.post(`/api/trash/${parent}/restore`, {});
+    expect(back.status).toBe(200);
+    expect(back.j.restored).toEqual(expect.arrayContaining([parent, ...ids]));
+    for (const id of ids) expect((await c.get(`/api/sessions/${id}/state`)).status).toBe(200);
+  }, 180_000);
+
   test("a person's Stop holds a node's brief: the run pauses with one report; sent, it goes on and ends with one more", async () => {
     const parent = await newSession(c);
     await call(parent, wf("start", { nodes: [{ id: "solo", brief: "first", writes: ["scratch/**"] }] }));

@@ -109,7 +109,11 @@ export type WorkflowRun = {
 };
 /** A node's model, chosen at the start (the spawn's rules: the parent's, or one of the owner's list). */
 export type NodeModel = { provider: string; modelId: string; thinking: string; other?: true };
-export type WorkflowDefs = { runs: Record<string, { gen: number; def: WorkflowDef; fp: Record<string, string>; models: Record<string, NodeModel> }> };
+/**
+ * pruned (Stage 11.4u, D575): the sessions of the nodes of ended runs no longer kept (each attempt's), which the parent's
+ * delete takes along (src/features/workflows.ts): their runs and records are gone, the sessions stay until then.
+ */
+export type WorkflowDefs = { runs: Record<string, { gen: number; def: WorkflowDef; fp: Record<string, string>; models: Record<string, NodeModel> }>; pruned?: string[] };
 /** guide (Stage 5.2j): the guide version the session read (op guide); guideRefused: the version a start or amend was refused once for. */
 export type WorkflowsState = { next: number; tick: number; scheduler?: number; runs: Record<string, WorkflowRun>; guide?: number; guideRefused?: number };
 
@@ -783,6 +787,7 @@ export function createWorkflows(deps: WorkflowDeps) {
     const rid: string = await io.commit(async (tx: any) => {
       const doc: WorkflowsState = await tx.doc(WorkflowDoc, io.parentId);
       const defs: WorkflowDefs = await tx.doc(WorkflowDefsDoc, io.parentId);
+      const sa: SubagentsState = await tx.doc(deps.subagentsDoc, io.parentId);
       if (Object.values(doc.runs).filter(runActive).length >= MAX_ACTIVE_WORKFLOWS) return "";
       await poke(tx, io.parentId, doc);
       const k = (doc.next ?? 0) + 1;
@@ -794,9 +799,16 @@ export function createWorkflows(deps: WorkflowDeps) {
       doc.runs[id] = { ...(g.name ? { name: g.name } : {}), gen: 1, round: 1, status: "running", createdAt: now, waves: g.depth, nodes };
       // (Stage 5.2k) its card: the browser fills it from the state's workflows
       await tx.appendEntry(io.parentId, { kind: WORKFLOW_ENTRY_KIND, data: { run: id, ...(g.name ? { name: maskExec(g.name) } : {}), nodes: g.nodes.length, at: now } });
-      // the oldest ended runs beyond the kept ones go (their files stay)
+      // the oldest ended runs beyond the kept ones go (their files stay), and their nodes' records (D575: their sessions
+      // stay, each attempt's named in defs.pruned for the parent's delete)
       const ended = runOrder(Object.keys(doc.runs)).filter((x) => !runActive(doc.runs[x]!));
-      for (const x of ended.slice(0, Math.max(0, ended.length - MAX_ENDED_WORKFLOWS))) { delete doc.runs[x]; delete defs.runs[x]; }
+      for (const x of ended.slice(0, Math.max(0, ended.length - MAX_ENDED_WORKFLOWS))) {
+        for (const [nid, n] of Object.entries(doc.runs[x]!.nodes)) {
+          defs.pruned = [...(defs.pruned ?? []), ...(n.attempts ?? []), ...(n.sessionId ? [n.sessionId] : [])];
+          delete sa.agents[nodeChildName(x, nid)];
+        }
+        delete doc.runs[x]; delete defs.runs[x];
+      }
       return id;
     });
     if (!rid) return refused("too_many_workflows", 409, `too_many_workflows: ${MAX_ACTIVE_WORKFLOWS} workflows of yours are not over yet, the most at once: wait for one, or cancel one.`);
