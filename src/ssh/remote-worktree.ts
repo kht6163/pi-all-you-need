@@ -31,7 +31,7 @@
 // not known (D369).
 import { randomBytes } from "node:crypto";
 import { argChunks, GIT_REMOTE_ARGS, GIT_REMOTE_ENV, GIT_SAFE_ARGS, GIT_SAFE_ENV, GIT_STASH_IDENTITY, includeLines, WORKTREE_INCLUDE, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "../git-safe.ts";
-import type { CopyIntoAnswer } from "../fs-ops.ts";
+import { COPY_MAX_BYTES, type CopyIntoAnswer } from "../fs-ops.ts";
 import { NUM_ID } from "../ids.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import type { OsAdapter } from "./remote-os.ts";
@@ -222,7 +222,7 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       || (inc.use === "custom" && Object.keys(inc).length === 2 && Array.isArray(inc.patterns) && inc.patterns.length > 0 && inc.patterns.length <= INCLUDE_LIMITS.patterns && inc.patterns.every(patternOk))))) throw invalid("invalid include");
     if (o.source !== undefined) await t.dirIn(o.source); // a folder inside the root (each step confines its cwd again)
     return {
-      sessionId, source: o.source as string | undefined, from: o.from as string | undefined, max: clamp(o.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024), ctx,
+      sessionId, source: o.source as string | undefined, from: o.from as string | undefined, max: clamp(o.max, 0, COPY_MAX_BYTES, COPY_MAX_BYTES), ctx,
       at: o.at as string | undefined, carry: o.carry !== false, include: inc as { use: "auto" } | { use: "custom"; patterns: string[] } | undefined,
     };
   }

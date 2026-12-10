@@ -164,7 +164,7 @@ describe("the floor's parts (3-7)", () => {
     const src = (f: string) => readFileSync(join(ROOT, f), "utf8");
     const hl = src("src/host-launch.ts"), procs = src("src/mcp/procs.ts");
     for (const [f, t] of [["src/host-launch.ts", hl], ["src/mcp/procs.ts", procs]] as const) {
-      expect([f, /\b(psRun|spawnSync|execFileSync|psTable|groupHasMembers|sweepMarked|hostTree)\b/.exec(t)?.[0]]).toEqual([f, undefined]);
+      expect([f, /\b(psRun|spawnSync|execFileSync|psTable|groupHasMembers|hostTree)\b/.exec(t)?.[0]]).toEqual([f, undefined]);
     }
     expect(/\bprocStat\(/.test(hl)).toBe(false);
     // procs.ts: no procStat at all (Stage 10.5d c2: leaderIs, killGroup's no-handle path, is gone)

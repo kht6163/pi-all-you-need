@@ -8,7 +8,7 @@
 // Every git command runs on this computer through project-runner.ts git() (no hooks, no fsmonitor, no
 // prompt): the repository's config and hooks are the agent's to write. A worktree starts with the source folder as it
 // is: its HEAD, its uncommitted changes to tracked files (stash create + stash apply) and its new files (untracked, not
-// ignored; copied by the backend, at most MAX_COPIED_BYTES together). Ignored files (node_modules) are not copied.
+// ignored; copied by the backend, at most COPY_MAX_BYTES together). Ignored files (node_modules) are not copied.
 // The branch stays when the worktree is removed (Remove worktree, session delete): its commits are the session's work.
 // (Stage 6.9a, D368) A make that does not end in the session (git worktree add failing, the server or an SSH host's
 // helper killed meanwhile) leaves nothing of its own: before git makes them, the folder and the branch it picked are
@@ -19,6 +19,7 @@ import type { ProjectBackend, RemoteWorktreeAdd, RemoteWorktreePlan } from "./ba
 import { argChunks, GIT_SAFE_ENV, GIT_STASH_IDENTITY, includeLines, WORKTREE_INCLUDE, WORKTREE_LIST_BYTES, WORKTREE_SLOW_MS } from "./git-safe.ts";
 import { REMOTE_NAME, refNameOk, refShape, type WorktreeBase } from "./worktree-settings.ts";
 import { ENV_PATHSPECS, isEnvFile } from "./worktree-loss.ts";
+import { COPY_MAX_BYTES } from "./fs-ops.ts";
 import { POSIX_PATHS, type PathFlavor } from "./path-flavor.ts";
 import { git, GIT_SAFE_ARGS, gitSafeEnv } from "./project-runner.ts";
 import { anyPartKey, projectKeyOs, topIsKey } from "./platform/path-key.ts";
@@ -36,8 +37,6 @@ export type Worktree = {
 
 /** Where the worktrees of a project live, relative to its root; "/.piayn/" goes into .git/info/exclude. */
 export const WORKTREES_DIR = ".piayn/worktrees";
-/** Bytes of new (untracked) files a new worktree gets, all together; a file that would go past it is left out. */
-export const MAX_COPIED_BYTES = 50 * 1024 * 1024;
 /** git worktree add and the copy of new files may take a while on a large checkout (run()'s default is 10 s). */
 const SLOW_MS = WORKTREE_SLOW_MS;
 /** stash create writes a commit object: the scratch HOME has no identity, and none should be the user's anyway. */
@@ -375,7 +374,7 @@ async function excludeDataFolder(runner: WtBackend, root: string): Promise<void>
  * at a time. Returns the paths left out for size. (Stage 10.5c, D514: before, a local project's bash loop sized each
  * file with GNU stat's -c, which BSD stat refuses: on macOS no new file was carried, silently.)
  */
-async function copyNewFiles(runner: WtBackend, from: string, into: string, max = MAX_COPIED_BYTES, listed?: Promise<string[]>): Promise<string[]> {
+async function copyNewFiles(runner: WtBackend, from: string, into: string, max = COPY_MAX_BYTES, listed?: Promise<string[]>): Promise<string[]> {
   const files = await (listed ?? listNew(runner, from));
   // an SSH remote project (Stage 3.9e1): the host's helper copies them (it may have no bash)
   if (runner.batch) return (await runner.batch.copyNew({ from, into, files, max })).skipped;
@@ -422,7 +421,7 @@ async function copyIgnoredFiles(runner: WtBackend, from: string, into: string, p
     const notIgnored = files.length - kept.length;
     files = kept;
     if (!files.length) return { copied: { count: 0, skipped: notIgnored, ...(more ? { more: true as const } : {}) }, copiedFiles: [] };
-    const a: any = await runner.fs.call("copyInto", [{ from, into, files, max: MAX_COPIED_BYTES, maxFiles: COPY_LIST_MAX - 1 }]);
+    const a: any = await runner.fs.call("copyInto", [{ from, into, files, max: COPY_MAX_BYTES, maxFiles: COPY_LIST_MAX - 1 }]);
     if (a?.ok !== true) return failed(a?.error?.code === "not_supported" ? "not_supported" : "copy_failed");
     const v = a.value as { copied: CopiedFile[]; skipped: unknown[]; more: boolean };
     more ||= !!v.more;
@@ -484,7 +483,7 @@ export const COPY_PREVIEW_FILES = 20;
  * (Stage 10.4a, D490) What a new worktree's copy would take from `root` now: copyCandidates (the copy's own list step),
  * each file's size by the backend's fileInfo (an lstat: never its contents; a link or a folder is not a file the copy
  * takes, it is left out), at most COPY_PREVIEW_MS in all — else undefined (no preview), as when git or the backend
- * cannot tell. `over`: past MAX_COPIED_BYTES (the copy stops there). The last filter (the base's own ignores) is not in it.
+ * cannot tell. `over`: past COPY_MAX_BYTES (the copy stops there). The last filter (the base's own ignores) is not in it.
  * (Stage 10.4v, SR4 S5) Past its time the work is ended, not left running: its git killed (the run's signal), no
  * more sizes asked. GET /worktree asks through copyPreviews (overlapping asks shared, an answer kept a while).
  */
@@ -510,7 +509,7 @@ export async function previewCopy(runner: WtBackend, root: string, plan: Worktre
     await Promise.all(Array.from({ length: Math.min(16, c.files.length) }, one));
     const files = c.files.map((path, i) => ({ path, size: sizes[i]! })).filter((f) => f.size >= 0);
     const bytes = files.reduce((n, f) => n + f.size, 0);
-    return { use: plan.use, count: files.length, bytes, ...(c.more ? { more: true as const } : {}), ...(bytes > MAX_COPIED_BYTES ? { over: true as const } : {}), files: files.slice(0, COPY_PREVIEW_FILES) };
+    return { use: plan.use, count: files.length, bytes, ...(c.more ? { more: true as const } : {}), ...(bytes > COPY_MAX_BYTES ? { over: true as const } : {}), files: files.slice(0, COPY_PREVIEW_FILES) };
   })();
   try { return await Promise.race([work, late]); } finally { clearTimeout(timer); }
 }
@@ -821,7 +820,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
     const include = !copy ? undefined : copy.use === "auto" ? { use: "auto" as const } : copy.patterns.length ? { use: "custom" as const, patterns: copy.patterns } : undefined;
     const asked: RemoteWorktreePlan = { ...(at !== "HEAD" ? { at } : {}), ...(plan.carry ? {} : { carry: false as const }), ...(include ? { include } : {}) };
     let out: RemoteWorktreeAdd | undefined;
-    try { out = await runner.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: MAX_COPIED_BYTES, ...(claim ? { claim } : {}), ...asked }); }
+    try { out = await runner.batch.worktreeAdd({ ...(fromCwd !== root ? { from: fromCwd } : { source: rootTop }), sessionId, max: COPY_MAX_BYTES, ...(claim ? { claim } : {}), ...asked }); }
     catch (e) { died?.(); throw e; }
     if (out) {
       const made = remoteMade(out, root, sessionId, fromCwd !== root ? undefined : rootTop, stats, lap(), asked);
@@ -847,7 +846,7 @@ async function makeWorktree(runner: WtBackend, root: string, sessionId: string, 
   const copyIgnored = async () => { if (!plan.copy) return {}; hear.step?.("copy"); return copyIgnoredFiles(runner, source, path, plan.copy); };
   if (!listed) return { worktree, skipped: [], stats, ...extra, ...await copyIgnored() }; // (no carry: the source's changes stay there)
   try {
-    const skipped = await copyNewFiles(runner, source, path, MAX_COPIED_BYTES, listed);
+    const skipped = await copyNewFiles(runner, source, path, COPY_MAX_BYTES, listed);
     stats.carryMs += lap();
     return { worktree, skipped, stats, ...extra, ...await copyIgnored() };
   } catch (e: any) {

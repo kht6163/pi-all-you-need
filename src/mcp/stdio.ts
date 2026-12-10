@@ -26,6 +26,7 @@
  */
 import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { existsSync } from "node:fs";
+import { LineSplitter, LineTooLong } from "../line-split.ts";
 import { containsKnownSecret, errLine, maskAll, maskClip } from "../mask.ts";
 import { trackPid } from "../reap.ts";
 import { refuse } from "./config.ts";
@@ -46,41 +47,6 @@ const JUNK_MASKED = 65_536;
 /** Non-JSON stdout lines shown in the ring, and JSON lines in a row that are not JSON-RPC before the server is killed. */
 const JUNK_SHOWN = 20, PROTOCOL_KILL = 50;
 
-/** Thrown by LineSplitter.push when a line (or an unfinished buffer) passes the cap; the buffer is dropped. */
-export class LineTooLong extends Error {}
-/**
- * Newline-delimited lines from byte chunks, O(n): only a new chunk is scanned for "\n"; an unfinished line waits as a
- * list of chunks and is joined once, when its "\n" comes. "\r" before the "\n" is dropped. A line or an unfinished
- * buffer over `max` bytes throws LineTooLong (the buffer is dropped).
- */
-export class LineSplitter {
-  private parts: Uint8Array[] = [];
-  private size = 0;
-  private dec = new TextDecoder();
-  constructor(private max: number) {}
-  get pending(): number { return this.size; }
-  push(chunk: Uint8Array): string[] {
-    const out: string[] = [];
-    let at = 0;
-    for (let nl = chunk.indexOf(10, at); nl >= 0; nl = chunk.indexOf(10, at)) {
-      const n = nl - at;
-      if (this.size + n > this.max) { this.parts = []; this.size = 0; throw new LineTooLong(`a line over ${this.max} bytes`); }
-      let line: Uint8Array = chunk.subarray(at, nl);
-      if (this.parts.length) { this.parts.push(line); line = Buffer.concat(this.parts, this.size + n); this.parts = []; this.size = 0; }
-      let text = this.dec.decode(line);
-      if (text.endsWith("\r")) text = text.slice(0, -1);
-      out.push(text);
-      at = nl + 1;
-    }
-    if (at < chunk.length) {
-      const rest = chunk.slice(at);
-      if (this.size + rest.length > this.max) { this.parts = []; this.size = 0; throw new LineTooLong(`a line over ${this.max} bytes`); }
-      this.parts.push(rest);
-      this.size += rest.length;
-    }
-    return out;
-  }
-}
 /**
  * A stderr line as the ring and the log keep it: masked whole first (exact secrets and patterns), then cut to
  * STDERR_LINE characters, " [...]" after (maskClip, Stage 5.6q: no raw cut before masking, so no [CUT-REDACTED]).

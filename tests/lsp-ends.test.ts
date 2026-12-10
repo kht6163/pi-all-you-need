@@ -7,6 +7,7 @@
 // Run:
 //   bun run t tests/lsp-ends.test.ts
 import { describe, expect, test } from "bun:test";
+import { LspClient } from "../src/lsp/client.ts";
 import { LspInstance, MAX_OPEN_DOCS } from "../src/lsp/manager.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -67,6 +68,22 @@ describe("(Stage 11.4q, AU3 #3) a stop while the server is starting", () => {
     await first;
     expect([f.kills(), i.status().state, f.got.length]).toEqual([1, "stopped", 0]); // (no initialize sent)
   });
+});
+
+// (Stage 11.4r, AU3 #13: a message's chunks are joined once, when it is all here) the frames however they are cut
+test("the client reads the server's frames cut anywhere: a header across chunks, a body over many, several in one chunk", () => {
+  const got: any[] = [], broken: string[] = [];
+  const c = new LspClient({ write() {}, end() {} }, { onNotify: (_m, p) => got.push(p.n), onRequest() {}, onBroken: (w) => broken.push(w) });
+  const frame = (n: number, pad = "") => { const b = JSON.stringify({ jsonrpc: "2.0", method: "x", params: { n, pad } }); return `Content-Length: ${enc.encode(b).length}\r\n\r\n${b}`; };
+  const all = enc.encode(frame(1) + frame(2, "é".repeat(70_000)) + frame(3) + frame(4) + frame(5, "z".repeat(9000)));
+  for (const size of [1, 7, 4096, 65536, all.length]) {
+    got.length = 0;
+    for (let i = 0; i < all.length; i += size) c.data(all.subarray(i, i + size));
+    expect(got).toEqual([1, 2, 3, 4, 5]);
+  }
+  expect(broken).toEqual([]);
+  c.data(enc.encode("Content-Length: 2\r\n\r\n{]"));
+  expect(broken).toEqual(["a body that is not JSON"]);
 });
 
 describe("(Stage 11.4q, AU3 #7) the open documents", () => {

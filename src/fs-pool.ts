@@ -6,6 +6,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { NO_ENV_FILE } from "./bun-env.ts";
+import { LineSplitter } from "./line-split.ts";
 
 export const FS_CALL_TIMEOUT_MS = 30_000;
 
@@ -243,15 +244,12 @@ export class HelperPool {
       (h.ping as any).unref?.();
     }
     (async () => {
-      const dec = new TextDecoder();
-      let buf = "";
+      // (a line or an unfinished one over lineMax bytes: LineTooLong; Stage 11.4r, AU3 #14: O(n), src/line-split.ts)
+      const split = new LineSplitter(this.lineMax);
       for await (const chunk of proc.stdout) {
-        buf += dec.decode(chunk, { stream: true });
-        let i: number;
-        while ((i = buf.indexOf("\n")) >= 0) {
-          const line = buf.slice(0, i);
-          buf = buf.slice(i + 1);
-          if (line.length > this.lineMax) { this._kill(h, "response line too long"); return; }
+        let lines: string[];
+        try { lines = split.push(chunk); } catch { this._kill(h, "response line too long"); return; }
+        for (const line of lines) {
           let msg: any;
           try { msg = JSON.parse(line); } catch { this._kill(h, "unparsable response"); return; }
           if (msg?.ready === true) { resolveReady(); continue; }
@@ -264,7 +262,6 @@ export class HelperPool {
           const cb = h.cb; h.cb = undefined; h.pending = undefined;
           cb?.(msg?.r);
         }
-        if (buf.length > this.lineMax) { this._kill(h, "response line too long"); return; }
       }
     })().catch(() => this._kill(h, "stdout error"));
     proc.exited.then((code) => { if (!h.dead) this._kill(h, `exited (${code})`); });

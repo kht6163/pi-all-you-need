@@ -26,7 +26,10 @@ type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: R
 export class LspClient {
   private seq = 0;
   private pending = new Map<number, Pending>();
-  private buf: Uint8Array = new Uint8Array(0);
+  /** what came and is not a whole message yet, and its size; `need`: the size a message's header says it takes */
+  private parts: Uint8Array[] = [];
+  private size = 0;
+  private need = 0;
   private closedWith: LspError | undefined;
   constructor(
     private pipe: LspPipe,
@@ -47,26 +50,36 @@ export class LspClient {
   /** Bytes the server wrote to its stdout. */
   data(chunk: Uint8Array): void {
     if (this.closedWith) return;
-    this.buf = this.buf.length ? concat(this.buf, chunk) : chunk;
+    // (Stage 11.4r, AU3 #13) the chunks of a message's body are joined once, when it is all here, and the messages of
+    // one buffer read where they are (each chunk copied the whole buffer, and each message the rest of it: a 20 MB
+    // answer in 64 KiB chunks copied about 3 GB)
+    this.parts.push(chunk);
+    this.size += chunk.length;
+    if (this.size < this.need) return;
+    const buf = this.parts.length === 1 ? chunk : Buffer.concat(this.parts, this.size);
+    this.parts = []; this.size = 0; this.need = 0;
+    let at = 0;
     for (;;) {
-      const head = indexOfHeaderEnd(this.buf);
+      const rest = buf.subarray(at);
+      const head = indexOfHeaderEnd(rest);
       if (head < 0) {
-        if (this.buf.length > 8192) return this.broken("a header over 8 KiB");
-        return;
+        if (rest.length > 8192) return this.broken("a header over 8 KiB");
+        break;
       }
-      const header = new TextDecoder().decode(this.buf.subarray(0, head));
+      const header = new TextDecoder().decode(rest.subarray(0, head));
       const m = /(?:^|\r\n)content-length:\s*(\d+)/i.exec(header);
       if (!m) return this.broken("a frame without Content-Length");
       const len = Number(m[1]);
       if (len > MAX_MESSAGE) return this.broken(`a message of ${len} bytes`);
-      if (this.buf.length < head + 4 + len) return;
-      const body = this.buf.subarray(head + 4, head + 4 + len);
-      this.buf = this.buf.slice(head + 4 + len);
+      if (rest.length < head + 4 + len) { this.need = head + 4 + len; break; }
+      const body = rest.subarray(head + 4, head + 4 + len);
+      at += head + 4 + len;
       let msg: any;
       try { msg = JSON.parse(new TextDecoder().decode(body)); } catch { return this.broken("a body that is not JSON"); }
       this.dispatch(msg);
       if (this.closedWith) return;
     }
+    if (at < buf.length) { this.parts = [at ? buf.slice(at) : buf]; this.size = buf.length - at; }
   }
 
   /** The server is gone: every waiting request fails with `why`. */

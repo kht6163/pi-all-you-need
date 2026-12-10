@@ -128,7 +128,7 @@ describe("the runners' reaps and kills ask no synchronous ps on the loop", () =>
 });
 
 test("the files of this change call no synchronous ps (a request path, a server kill)", () => {
-  const SYNC = /\b(procStat|psRun|psTable|groupHasMembers|rssTreeKb|reapAll|reapHostSessions|reapProcessGroups|sweepMarked|hostTree|parentPid|argsOf|startupEnvNames|endTree|spawnSync|execFileSync|devtoolsPortsSync)\b(?!Async|OrNone)/g;
+  const SYNC = /\b(procStat|psRun|psTable|groupHasMembers|rssTreeKb|reapAll|reapHostSessions|reapProcessGroups|hostTree|parentPid|argsOf|startupEnvNames|endTree|spawnSync|execFileSync|devtoolsPortsSync)\b(?!Async|OrNone)/g;
   const code = (f: string) => readFileSync(join(ROOT, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "").replace(/ \/\/ .*$/gm, "");
   for (const f of ["src/lsp/manager.ts", "src/mcp/fetch.ts", "src/mcp/ssh-http.ts", "src/endpoints.ts", "src/project-runner.ts", "src/features/projects.ts"]) {
     expect(`${f}: ${[...code(f).matchAll(SYNC)].map((m) => m[1]).join(",")}`).toBe(`${f}: `);

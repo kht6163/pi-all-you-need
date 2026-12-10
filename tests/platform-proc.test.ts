@@ -10,12 +10,12 @@ import { join } from "node:path";
 import { hostOs, psBin } from "../src/platform/index.ts";
 import {
   argsOf, groupAlive, groupHasMembers, hostTree, parentPid, parseLstart, pidfileProc, psProblem, psTable, psTableAsync,
-  psRunAsync, psTableMarked, psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, sweepMarked, type OsRun,
+  psRunAsync, psTableMarked, psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, type OsRun,
   type OsRunAsync,
 } from "../src/platform/proc.ts";
 import { codeOf } from "./helpers/code-of.ts";
 import { reapFiles } from "../src/reap.ts";
-import { parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
+import { endTree, parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -66,7 +66,7 @@ describe("the ps table and lstart", () => {
     expect(psWarning("no ps in /bin or /usr/bin", "darwin")).toEndWith("at the next start (macOS' own /bin/ps is missing)");
     for (const os of ["linux", "darwin"] as const) expect(psWarning("ps printed 1 line(s) it could not read (a partial table)", os)).toEndWith("at the next start");
     // a tree over no table looks at nothing: endTree's looked is false, so a reaper keeps its pidfile
-    expect(sweepMarked(NONCE, { ps: null, signal: () => { throw new Error("no signal without a table"); } })).toEqual({ killed: 0, looked: false });
+    expect(endTree(hostTree({ ps: null }), { nonce: NONCE, signal: () => { throw new Error("no signal without a table"); } })).toEqual({ killed: 0, looked: false });
   });
 
   test("psBin: /bin/ps first, then /usr/bin/ps, never PATH; hostOs: linux and darwin only", () => {
@@ -118,11 +118,11 @@ describe("the marker and the tree (src/ssh/remote-tree.ts over ps)", () => {
     expect(hostTree(lin.o).marked("not-a-nonce")).toEqual([]);
   });
 
-  test("sweepMarked: what carries the marker and what is below it is stopped, then killed while still itself", () => {
+  test("endTree over hostTree: what carries the marker and what is below it is stopped, then killed while still itself", () => {
     const table = fixture("linux-table.txt").replace(/^(\s*\d+\s+\d+\s+\d+\s+)1000 /gm, `$1${UID} `);
     const f = fakePs((args) => ok(args.includes("e") ? marked() : table));
     const sent: string[] = [];
-    const r = sweepMarked(NONCE, { ...f.o, os: "linux", self: 99_999_999, signal: (pid, sig) => { sent.push(`${sig} ${pid}`); } });
+    const r = endTree(hostTree({ ...f.o, os: "linux" }), { nonce: NONCE, self: 99_999_999, signal: (pid, sig) => { sent.push(`${sig} ${pid}`); } });
     expect(r).toEqual({ killed: 3, looked: true });
     expect(sent.filter((s) => s.startsWith("SIGSTOP")).sort()).toEqual(["SIGSTOP 2849051", "SIGSTOP 2849053", "SIGSTOP 2849055"]);
     expect(sent.filter((s) => s.startsWith("SIGKILL")).sort()).toEqual(["SIGKILL 2849051", "SIGKILL 2849053", "SIGKILL 2849055"]);
@@ -336,7 +336,7 @@ describe.skipIf(!psBin())("this computer's ps", () => {
       await p.exited;
       expect(groupHasMembers(p.pid)).toBe(true); // the leader's PID is free: what is left is a member
       // the marker finds the one left (it carries PIAYN_RUN=<nonce>; procps shows this uid's environments)
-      const r = sweepMarked(nonce, { os: hostOs() });
+      const r = endTree(hostTree({ os: hostOs() }), { nonce });
       expect(r.looked).toBe(true);
       await poll("the group gone", () => !groupAlive(p.pid));
       expect(groupHasMembers(p.pid)).toBe(false);

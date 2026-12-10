@@ -47,7 +47,7 @@ const EXCEPTIONS: Record<string, { words: string[]; why: string }> = {
 };
 
 /** The names that ask ps synchronously (src/platform/proc.ts, src/reap.ts, the SSH helper's tree over a sync table). */
-const SYNC_PS = new Set(["psRun", "psTable", "psProblem", "groupHasMembers", "rssTreeKb", "parentPid", "argsOf", "startupEnvNames", "sweepMarked",
+const SYNC_PS = new Set(["psRun", "psTable", "psProblem", "groupHasMembers", "rssTreeKb", "parentPid", "argsOf", "startupEnvNames",
   "hostTree", "procStat", "ownPgid", "reapAll", "reapFiles", "reapProcessGroups", "reapHostSessions", "endTree"]);
 const SYNC_FROM = /(^|\/)(platform\/proc|reap|ssh\/remote-tree)\.ts$/;
 /** Who may import them, and why no request waits there. */

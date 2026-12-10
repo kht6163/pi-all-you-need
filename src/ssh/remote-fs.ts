@@ -17,13 +17,14 @@ import { appendFileSync, closeSync, constants, existsSync, fchmodSync, fstatSync
 import { lstat, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
-import { COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, MAX_FILE_BYTES, notCopied, type CopyIntoAnswer } from "../fs-ops.ts";
+import { COPY_MAX_BYTES, COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, MAX_FILE_BYTES, notCopied, type CopyIntoAnswer } from "../fs-ops.ts";
 import type { KeyOs } from "../platform/path-key.ts";
 import { confineWith, folderOf, POSIX, WIN32, type ConfineFlavor, type ConfineIo } from "./confine.ts";
 
 /** The path flavor of the OS the helper runs on (Windows: Stage 3.9d2, §6.9). */
 export const hostFlavor = (platform: string = process.platform): ConfineFlavor => (platform === "win32" ? WIN32 : POSIX);
 import { NONCE, syncLine } from "./frames.ts";
+import { LineSplitter } from "../line-split.ts";
 import { SSH_LIMITS } from "./types.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
@@ -198,7 +199,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
    */
   async function copyInto(o: any): Promise<CopyIntoAnswer> {
     const from = await dirIn(o?.from), into = await dirIn(o?.into);
-    const max = clamp(o?.max, 0, 50 * 1024 * 1024, 50 * 1024 * 1024), maxFiles = clamp(o?.maxFiles, 0, 100_000, COPY_MAX_FILES);
+    const max = clamp(o?.max, 0, COPY_MAX_BYTES, COPY_MAX_BYTES), maxFiles = clamp(o?.maxFiles, 0, 100_000, COPY_MAX_FILES);
     const files: unknown[] = Array.isArray(o?.files) ? o.files.slice(0, 100_000) : [];
     const answer: CopyIntoAnswer = { copied: [], skipped: [], more: false };
     const skip = (path: string, why: CopyIntoAnswer["skipped"][number]["why"]) => { answer.skipped.push({ path, why }); };
@@ -519,17 +520,12 @@ function names(v: unknown): string[] {
 
 /** The line reader of the fs mode: whole lines of at most `max` bytes (a longer one ends the helper). */
 function lineReader(onLine: (line: string) => void, onEnd: () => void, max: number) {
-  const dec = new TextDecoder();
-  let buf = "";
+  // (Stage 11.4r, AU3 #14: O(n) — a 10 MiB write's line was looked through from its start with each chunk)
+  const split = new LineSplitter(max);
   process.stdin.on("data", (chunk: Uint8Array) => {
-    buf += dec.decode(chunk, { stream: true });
-    let i: number;
-    while ((i = buf.indexOf("\n")) >= 0) {
-      const line = buf.slice(0, i);
-      buf = buf.slice(i + 1);
-      onLine(line);
-    }
-    if (buf.length > max) { process.exit(3); }
+    let lines: string[];
+    try { lines = split.push(chunk); } catch { process.exit(3); }
+    for (const line of lines) onLine(line);
   });
   process.stdin.on("end", onEnd);
 }

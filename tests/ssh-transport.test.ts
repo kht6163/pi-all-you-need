@@ -24,7 +24,6 @@ import { allowedSshArgs, resolveArgs, scanArgs } from "../src/ssh/argv.ts";
 import { madeEnv } from "../src/ssh/binary.ts";
 import { SshHosts } from "../src/ssh/hosts.ts";
 import * as platformProc from "../src/platform/proc.ts";
-import { pidFile } from "../src/ssh/master.ts";
 import { endGroup, runShort } from "../src/ssh/run.ts";
 import { backoffMs, HostStates } from "../src/ssh/state.ts";
 import { createSshTransport, FORWARDS_PER_HOST, sshEventText, type SshTransport, type SshTransportOptions } from "../src/ssh/transport.ts";
@@ -96,8 +95,7 @@ describe("with the fake ssh", () => {
       expect([c.mode, c.env.filter((k) => !["HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_"].includes(k))]).toEqual([c.mode, extra]);
       expect([c.mode, c.cwd, c.path]).toEqual([c.mode, r.run, "/usr/bin:/bin"]);
     }
-    // (Stage 10.5g, D519) named in data/run/pgids ("<pid> <pid>": src/reap.ts trackPid), no <hostId>.pid any more
-    expect(existsSync(pidFile(r.run, id))).toBe(false);
+    // (Stage 10.5g, D519) named in data/run/pgids ("<pid> <pid>": src/reap.ts trackPid)
     const pgids = join(r.home, "data", "run", "pgids");
     const files = readdirSync(pgids).filter((n) => /^ssh-\d+$/.test(n));
     expect(files.length).toBe(1);
@@ -228,7 +226,7 @@ describe("with the fake ssh", () => {
     await ch.exited;
     await poll("the idle exit", () => b.t.state(hid)!.state === "idle", { ms: 5000 });
     expect(f.calls().filter((c) => c.mode === "control").map((c) => c.op)).toContain("exit");
-    expect([existsSync(pidFile(b.run, hid)), b.logs.includes("[ssh devbox] idle: disconnected")]).toEqual([false, true]);
+    expect(b.logs.includes("[ssh devbox] idle: disconnected")).toBe(true);
   });
 
   test("(Stage 7.6e, D398) a forward: -O forward on the master's socket to an IP literal, its socket 600 in fwd/<hostId>/ (700); close() cancels it and removes the socket; an open forward keeps an idle master up; the master's end removes the ones left; a master's start and a new transport clear the folder", async () => {
@@ -622,8 +620,6 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
       process.kill(JSON.parse(readFileSync(join(b.run, `${hid}.sock.fake`), "utf8")).pid, "SIGUSR1");
       await poll("the drop", () => b.t.state(hid)!.state === "failed", { ms: 5000 });
       await poll("the dropped master's group", () => second.every((p) => !running(p)), { ms: 5000 });
-      // (its pidfile went with it: a stale one would name a pid that may be someone else's by the next start)
-      expect(existsSync(pidFile(b.run, hid))).toBe(false);
       // (Stage 10.5g, D519) a master names itself in data/run/pgids while it runs (the lifeline's and the start reap's), not after
       expect((await b.t.connect(hid)).state).toBe("ready");
       const third = pidsIn(pids).slice(4);

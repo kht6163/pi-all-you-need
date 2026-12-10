@@ -15,7 +15,7 @@
 //   then not killed (fail safe).
 // - The tree (hostTree): src/ssh/remote-tree.ts's TreeOs over this ps, so endTree, trackTree and treeOf (the SSH
 //   helper's, already run on macOS hosts, D394) end a group, what was seen below it and what carries a marker.
-// - The marker (sweepMarked): NAME=<32 hex> in a process' environment, as a word of ps' environment output (Linux `e`,
+// - The marker (hostTree's `mark`, endTree's nonce): NAME=<32 hex> in a process' environment, as a word of ps' environment output (Linux `e`,
 //   macOS `-E`); this uid's processes only. macOS hides the environment of hardened, signed programs (/bin/bash,
 //   /bin/sleep): a sweep there finds less (D394's limit).
 // - Fail safe: a table that cannot be read (no ps, exit not 0, no row) is `{ why }`; a reaper then keeps its pidfiles and
@@ -23,7 +23,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import type { OsRun } from "../ssh/remote-os.ts";
-import { endTree, parsePsMarked, PS_ENV, type ProcRow, type ProcTable, type TreeOs } from "../ssh/remote-tree.ts";
+import { parsePsMarked, PS_ENV, type ProcRow, type ProcTable, type TreeOs } from "../ssh/remote-tree.ts";
 import { hostOs, psBin, type Os } from "./index.ts";
 
 export type { OsRun, ProcRow, ProcTable, TreeOs };
@@ -167,14 +167,6 @@ export function psTableMarked(marks: readonly { mark: string; nonce: string }[],
     for (const [pid, text] of t.rest) if (pid !== process.pid && t.table.get(pid)?.uid === uid && text.split(/\s+/).some((w) => entries.has(w))) marked.push(pid);
   }
   return { table: t.table, marked };
-}
-
-/**
- * Ends every process of this uid whose environment carries `mark`=<nonce> and what is below it (endTree: stopped first,
- * then killed while still itself). looked false: the table could not be read.
- */
-export function sweepMarked(nonce: string, o: PsOpts & { mark?: string; signal?: (pid: number, sig: NodeJS.Signals) => void; self?: number } = {}): { killed: number; looked: boolean } {
-  return endTree(hostTree(o), { nonce, signal: o.signal, self: o.self });
 }
 
 const MONTHS: Record<string, number> = { Jan: 0, Feb: 1, Mar: 2, Apr: 3, May: 4, Jun: 5, Jul: 6, Aug: 7, Sep: 8, Oct: 9, Nov: 10, Dec: 11 };

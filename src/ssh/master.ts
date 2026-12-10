@@ -43,7 +43,6 @@ export type MasterProc = {
   stopping: boolean;
 };
 
-export const pidFile = (run: string, hostId: string) => join(run, `${hostId}.pid`);
 export const socketPath = (run: string, hostId: string) => join(run, `${hostId}.sock`);
 
 /**
@@ -130,9 +129,8 @@ export async function stopMaster(ctx: SshRunContext, m: MasterProc, o: { hostId:
     }
   }
   // what is left of its group (a ProxyCommand's child), also once the master ended (Stage 6.6e: spawnMaster's end does
-  // it too; here before the pidfile goes)
+  // it too)
   endGroup(m.proc);
-  rmSync(pidFile(ctx.cwd, o.hostId), { force: true });
   rmSync(o.sock, { force: true });
 }
 /** The master's group signalled from its handle (no ps), then the master itself in case the group could not be. */

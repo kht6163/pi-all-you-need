@@ -523,13 +523,12 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     attach(x) {
       a = x;
       // (Stage 3.7f) config changes reach the agent's MCP tools; once now too: the agent opened before the store came
-      const told = () => { for (const f of configFns) { try { f(); } catch {} } };
-      x.store.onChange(told);
+      x.store.onChange(tellConfig);
       // (Stage 10.6av) a running install's watch at every store change: a revoke, a disable or an edit cancels it at
       // once, not at the 1 s timer's next tick (macOS CI once saw that unref'd interval not run for 4 s). After the
       // change's own call (a microtask): the watch's store.check() may tell another change, never inside the first.
       x.store.onChange(() => { const j = job; if (j?.watch) queueMicrotask(() => { if (job === j) j.watch?.(); }); });
-      told();
+      tellConfig();
     },
     registerTransport(kind, factory) {
       if (own.has(kind)) throw new Error(`mcp transport ${kind} registered twice on this manager`);

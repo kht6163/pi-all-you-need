@@ -6,6 +6,7 @@
 // The file tools are not confined now, D348.)
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createFsOps } from "./fs-ops.ts";
+import { LineSplitter } from "./line-split.ts";
 
 export { MAX_FILE_BYTES } from "./fs-ops.ts";
 
@@ -15,14 +16,10 @@ const workspace = process.argv[2]!; // the project root
 // The operations themselves (the guards, createNewFile, the readers) are src/fs-ops.ts, shared with the SSH remote helper.
 const { call } = createFsOps(new NodeExecutionEnv({ cwd: workspace }));
 
-let buf = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk: string) => {
-  buf += chunk;
-  let i: number;
-  while ((i = buf.indexOf("\n")) >= 0) {
-    const line = buf.slice(0, i);
-    buf = buf.slice(i + 1);
+// (Stage 11.4r, AU3 #14: O(n) — a 10 MiB write's line in 64 KiB chunks was looked through from its start each time)
+const split = new LineSplitter(Infinity);
+process.stdin.on("data", (chunk: Uint8Array) => {
+  for (const line of split.push(chunk)) {
     if (!line) continue;
     const { id, m, a } = JSON.parse(line);
     if (m === "ping" && id === undefined) continue; // a keep-alive line (the remote helper's protocol): no answer

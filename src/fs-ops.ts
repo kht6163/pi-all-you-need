@@ -111,7 +111,11 @@ async function createNew(path: unknown, bytes: unknown) {
   }
 }
 
-/** copyInto's caps (design 03-security §3): files copied, bytes together. */
+/**
+ * copyInto's caps (design 03-security §3): files copied, bytes together. (Stage 11.4r, AU3 #11) The bytes are also what
+ * a new worktree gets of the new (untracked) files, all together (src/worktrees.ts; an SSH host's helper caps the server's
+ * `max` with it: src/ssh/remote-fs.ts, remote-worktree.ts) — a file that would go past it is left out.
+ */
 export const COPY_MAX_FILES = 1000;
 export const COPY_MAX_BYTES = 50 * 1024 * 1024;
 /**
