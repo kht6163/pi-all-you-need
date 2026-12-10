@@ -75,7 +75,7 @@ export function registerStallWatch({ agent, log, stall, lookMs }: StallWatchDeps
   let running: Promise<void> | undefined;
   const look = async (): Promise<void> => {
     const watched: Watched[] = [];
-    for (const id of agent.activity.snapshot().busy) {
+    for (const id of agent.activity.busyIds()) {
       const w = await read(String(id)).catch(() => undefined);
       if (w) watched.push(w);
     }

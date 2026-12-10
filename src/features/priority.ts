@@ -145,7 +145,7 @@ export function registerPriority({ agent, log }: { agent: Agent; log: Log }): vo
     }
     if (gen === linkGen) agent.activity.setLinkedBusy(linkedAtWork(busy, (id) => parentOf.get(id)));
   };
-  void relink(agent.activity.snapshot().busy).catch(() => {});
+  void relink(agent.activity.busyIds()).catch(() => {});
   // (Stage 4.7l) a failed run's line after a restart: each listed session's pi.live, read once (a run that started or
   // ended meanwhile has said its own)
   const recover = async () => {

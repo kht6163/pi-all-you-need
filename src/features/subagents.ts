@@ -141,7 +141,7 @@ export function registerSubagentRoutes({ log, agent, registerState, refreshState
   let workedBefore = new Set<string>();
   const tick = async () => {
     const working = new Set<string>();
-    for (const id of agent.activity.snapshot().busy) {
+    for (const id of agent.activity.busyIds()) {
       if (!linkOf.has(id)) {
         if (linkOf.size > 5000) linkOf.clear();
         const link = (await metaOf(id))?.parent;

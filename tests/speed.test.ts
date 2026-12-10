@@ -96,6 +96,8 @@ describe("timingModels / responseSpeed", () => {
     const events: any[] = [];
     for await (const e of s) events.push(e);
     expect(events.at(-1)).toMatchObject({ type: "error", error: { stopReason: "error", errorMessage: "socket closed", provider: "p" } });
+    const { [TIMING_FIELD]: _t, ...error } = events.at(-1).error;
+    expect(JSON.stringify(error)).toBe(JSON.stringify({ role: "assistant", content: [], api: "x", provider: "p", model: "m", usage: USAGE, stopReason: "error", errorMessage: "socket closed", timestamp: clock }));
     expect((await s.result())[TIMING_FIELD].firstTokenAt).toBeDefined();
     const sync: any = timingModels(fake(() => {}, { throwSync: true }), now);
     expect(() => sync.streamSimple({})).toThrow("setup failed");

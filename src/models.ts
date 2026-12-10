@@ -386,11 +386,7 @@ function forwardMeasured(model: any, inner: any, now: () => number, tierOf: () =
       }
       out.end(stamp(await inner.result()));
     } catch (e) {
-      const msg = stamp({
-        role: "assistant", content: [], api: model?.api ?? "unknown", provider: model?.provider ?? "unknown", model: model?.id ?? "unknown",
-        usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
-        stopReason: "error", errorMessage: maskExec(String((e as any)?.message ?? e)), timestamp: startedAt,
-      });
+      const msg = stamp({ ...errorMessageFor(e), api: model?.api ?? "unknown", provider: model?.provider ?? "unknown", model: model?.id ?? "unknown", timestamp: startedAt });
       if (!finished) out.push({ type: "error", reason: "error", error: msg } as any);
       out.end(msg);
     }
@@ -519,7 +515,7 @@ function forwardPriced(inner: any, rated: () => [PriceStamp, Rates | undefined])
       out.end(priceMessage(await inner.result(), ...rated()));
     } catch (e) {
       // timingModels' stream never throws (it ends with an error message); a stream used without it still ends
-      const msg = { role: "assistant", content: [], api: "unknown", provider: "unknown", model: "unknown", usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: "error", errorMessage: maskExec(String((e as any)?.message ?? e)), timestamp: Date.now() };
+      const msg = errorMessageFor(e);
       out.push({ type: "error", reason: "error", error: msg } as any);
       out.end(msg as any);
     }

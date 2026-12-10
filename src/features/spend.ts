@@ -224,7 +224,7 @@ export function registerSpendRoutes({ route, sessionRoute, json, log, agent, ext
       const l = ledger.limitsFor(cid);
       if (l.session) for (const x of ledger.limitSharers(cid)) concerned.add(x);
       const hit = check(cid, l);
-      if (hit?.scope === "daily") for (const b of agent.activity.snapshot().busy) more.add(b);
+      if (hit?.scope === "daily") for (const b of agent.activity.busyIds()) more.add(b);
       else if (hit?.of && hit.of !== cid) more.add(hit.of);
     }
     for (const id of ids) more.delete(id);

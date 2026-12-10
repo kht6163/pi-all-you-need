@@ -301,6 +301,8 @@ export class SessionActivity {
       ...(this.linkedBusy.has(id) ? { linkedBusy: true as const } : {}),
       ...(this.failed.has(id) ? { failed: this.failed.get(id)! } : {}), ...(this.failedAgents.has(id) ? { failedAgents: [...this.failedAgents.get(id)!] } : {}) };
   }
+  /** The working sessions' ids (snapshot's busy, without the rest). */
+  busyIds(): string[] { return [...this.busy]; }
   /** A stream's first event: every working session and the most recent endedAt. */
   snapshot(): ActivityEvent {
     const recent = [...this.ended].slice(-ENDED_FIRST);

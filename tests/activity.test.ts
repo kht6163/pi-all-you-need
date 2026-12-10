@@ -61,6 +61,8 @@ describe("activity.ts", () => {
     expect(a.field("3")).toEqual({ endedAt: 2000 });
     expect(a.field("4")).toEqual({ busy: true, startedAt: 2000 });
     expect(a.field("8")).toEqual({});
+    expect(a.busyIds()).toEqual(a.snapshot().busy); // (Stage 11.4o) only the ids
+    expect(a.busyIds()).toEqual(["4", "6"]);
     await Bun.sleep(PUSH_DELAY_MS + 50);
     expect(events).toEqual([{ busy: ["4", "6"], started: { "4": 2000, "6": 2000 }, ended: { "3": 2000 }, now: 2000 }]); // two changes, one push
     clock = 3000;

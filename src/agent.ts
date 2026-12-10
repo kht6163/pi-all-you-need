@@ -14,7 +14,7 @@ import { createDesignTool, DESIGN_TOOL, type DesignToolDeps } from "./design/too
 import { CODEMODE_TOOL_NAME, countNested, createCodemodeRuntime, fixCodemodeResult, forgetNested, lockedTool, MAX_NESTED_CALLS, onlyOffered, resolveCodeMode, SCRIPT_ONLY_TOOLS, type CodeMode, type CodemodeRuntime, type EffectiveCodeMode } from "./codemode.ts";
 import { transcriptMarkdown } from "./export.ts";
 import { tierRequest } from "./fast.ts";
-import { containsKnownSecretDeep, cutTail, errLine, lineCut, maskClip, maskAll, maskExec, maskExecDeep } from "./mask.ts";
+import { containsKnownSecretDeep, createMaskMemo, cutTail, errLine, lineCut, maskClip, maskAll, maskExec, maskExecDeep, type MaskMemo } from "./mask.ts";
 import { DEFAULT_MODEL_ID, maskingModels, type ModelResult, observingModels, PROVIDER_ID, SECRET_REFUSED, STUB_PROVIDER, timingModels } from "./models.ts";
 import { createStubModels, createStubProviders, stubThinkingOn } from "./stub-models.ts"; // the tests' stub model and providers (Stage 9.0f, D440)
 import { pricingModels, type PriceSource } from "./models.ts"; // estimated prices at request time (Stage 3.4f, src/prices.ts)
@@ -1946,15 +1946,23 @@ export function searchItems(items: any[], query: string, max = MAX_SEARCH_RESULT
 /**
  * Find in the session (GET /api/sessions/:id/search?q=): its whole stored history (fork-aware, earlier history included;
  * the live answer and queued messages are not stored yet), summarized like the export (masked, unclipped), then
- * searchItems. The query is never logged.
+ * searchItems. The query is never logged. (Stage 11.4o) The masking of the last searched history is remembered
+ * (createMaskMemo) for the next query, which typing sends a moment later, until SEARCH_MEMO_MS without one.
  */
 export async function searchSession(agent: Agent, conv: any, query: string, max = MAX_SEARCH_RESULTS): Promise<{ matches: SearchMatch[]; total: number }> {
   const meta: any = await agent.harness.snapshot(SessionMeta, conv.id, context).catch(() => undefined);
   if (!meta?.createdAt || meta.deletedAt) throw new SessionGone("no such session");
   const stopped = await stoppedTasks(agent, conv);
   const view = await viewOnce(conv, context);
-  return searchItems(summarize({ ...view, entries: await allEntries(conv) }, { stopped, full: true, mcpCard: await mcpCardFor(agent, conv) }).items, query, max);
+  const entries = await allEntries(conv), mcpCard = await mcpCardFor(agent, conv);
+  const maskMemo = (searchMemo ??= createMaskMemo());
+  clearTimeout(searchMemoTimer);
+  searchMemoTimer = setTimeout(() => { searchMemo = undefined; }, SEARCH_MEMO_MS);
+  searchMemoTimer.unref?.();
+  return searchItems(summarize({ ...view, entries }, { stopped, full: true, mcpCard, maskMemo }).items, query, max);
 }
+let searchMemo: MaskMemo | undefined, searchMemoTimer: ReturnType<typeof setTimeout> | undefined;
+const SEARCH_MEMO_MS = 60_000;
 
 /**
  * The session's first message and its first finished answer (Stage 2.5r, the model-written title): the text as the

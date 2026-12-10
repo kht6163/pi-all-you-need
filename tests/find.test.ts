@@ -94,6 +94,34 @@ describe("searchItems", () => {
     expect(A.searchText({ type: "note", code: "reset", text: "Started a fresh context.", handoff: "carry on" })).toBe("carry on");
     expect(A.searchText({ type: "working" })).toBe("");
   });
+
+  test("(Stage 11.4o, AU1 #10) searchSession: the next query reuses the history's masking (the same matches); a new known secret masks it again", async () => {
+    const M = await import("../src/mask.ts");
+    const LATER = "find-later-secret-7a6b5c4d3e2f";
+    const run = (i: number) => `${"x".repeat(50)}${i} the needle ${LATER} said ${"y".repeat(50)}`;
+    const history = Array.from({ length: 40 }, (_, i) => user(i + 2, run(i)));
+    history.unshift(turn(1, "looking for the needle", "Searching.", "grep -rn needle ."));
+    const agent: any = { harness: { snapshot: async () => ({ createdAt: 1 }) } };
+    const conv = { id: 1, watch: async () => ({ value: { docs: {} }, stop: async () => {} }), entries: async () => ({ items: history, next: undefined }) };
+    let hashes = 0; // the login token's hash read: once per string masked (each has a 50-character run to scan)
+    M.setTokenHashSource(() => { hashes++; return new Uint8Array(32); });
+    try {
+      const first = await A.searchSession(agent, conv, "needle");
+      const firstHashes = hashes;
+      hashes = 0;
+      const again = await A.searchSession(agent, conv, "needle");
+      expect(again).toEqual(first);
+      expect(first.total).toBe(42);
+      expect(first.matches.filter((m) => m.snippet.includes(LATER)).length).toBe(40);
+      expect(firstHashes).toBeGreaterThanOrEqual(40);
+      expect(hashes).toBeLessThanOrEqual(4); // (what masking depends on, read before and after)
+      registerSecret(LATER, "find later secret");
+      const masked = await A.searchSession(agent, conv, "needle");
+      expect(masked.total).toBe(42);
+      expect(masked.matches.filter((m) => m.snippet.includes(LATER)).length).toBe(0);
+      expect((await A.searchSession(agent, conv, LATER)).total).toBe(0);
+    } finally { M.setTokenHashSource(undefined); }
+  });
 });
 
 // ---- over HTTP (a stub server on a random port, temp home) ----
