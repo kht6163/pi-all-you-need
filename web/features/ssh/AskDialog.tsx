@@ -19,6 +19,8 @@
 // withCss) with autocomplete off — a password manager does not offer to save a text field's value as a
 // password (the Mac's login password synced to a browser account) — and the eye changes only the CSS; elsewhere the
 // password field it was (never the plain text).
+// (Stage 11.1o) A secret field (the keychain's, a question the host does not echo) takes the keys pressed with the Korean
+// input method on (web/lib/ascii-keys.ts asciiKeysOn: U+3142 → q): the masked text field, and the eye's, let it compose.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { page } from "../../core/page-ref.ts";
 import { useT } from "../../core/i18n.ts";
@@ -28,6 +30,7 @@ import { Icon, UiCheck } from "../../ui/controls.tsx";
 import { askExpired, bump, closeAsk, hostById, S, setMsg, sshUi, takeClosing } from "./model.ts";
 import { askCancel, askSend } from "./ask.ts";
 import { sshDestText, sshTimeLeft, sshVisible } from "../../lib/ssh.ts";
+import { asciiKeysOn } from "../../lib/ascii-keys.ts";
 
 /** (Stage 10.6v, S2) Whether the browser masks a text field with -webkit-text-security (else: a password field). */
 const cssMask = (): boolean => typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("-webkit-text-security", "disc");
@@ -71,6 +74,9 @@ export function AskDialog({ box }: { box: HTMLElement }) {
     }
   });
   useLayoutEffect(() => { if (s) { setShownValue(false); setTrustOk(false); field.current?.focus(); } }, [s?.q.id]);
+  // (Stage 11.1o) a secret field: the keys, not the input method's letters (the field is new for each question)
+  const secretField = !!s && (s.q.kind === "keychain" || !s.q.echo);
+  useEffect(() => (secretField && field.current ? asciiKeysOn(field.current) : undefined), [s?.q.id, secretField]);
   // the keys on the whole box (its backdrop and panel are its own children, as the other sheets')
   const keysRef = useRef<(e: globalThis.KeyboardEvent) => void>(() => {});
   useEffect(() => {

@@ -127,6 +127,16 @@ export default [
       // the trust box: [Unlock] on once it is checked
       await page.eval(`document.querySelector('#ssh-ask [data-ui-key="ssh-kc-trust"]').click()`);
       await page.until(`!document.querySelectorAll("#ssh-ask .cf-actions button")[1].disabled`, "[Unlock] on");
+      // (Stage 11.1o) a Korean input method's compositions in the masked text field (Chrome's own composition events):
+      // left alone while composing, the keys once each is committed (안 → dks, ㅃ → Q), at the caret
+      await page.eval(setValueAt(field, "", { focus: true }));
+      for (const step of ["ㅇ", "아", "안"]) await page.send("Input.imeSetComposition", { text: step, selectionStart: 1, selectionEnd: 1 });
+      expect(await page.eval(`${field}.value`)).toBe("안");
+      await page.send("Input.insertText", { text: "안" });
+      await page.send("Input.imeSetComposition", { text: "ㅃ", selectionStart: 1, selectionEnd: 1 });
+      await page.send("Input.insertText", { text: "ㅃ" });
+      await page.until(`${field}.value === "dksQ"`, "the keys in the field", 5_000).catch(async (e) => { throw new Error(`${e}: ${JSON.stringify(await page.eval(`${field}.value`))}`); });
+      expect(await page.eval(`[${field}.selectionStart, ${field}.selectionEnd]`)).toEqual([4, 4]);
       // wrong: the server answers 409 keychain_wrong_password {left}; the dialog stays, its field empty
       await page.eval(setValueAt(field, WRONG, { focus: true }));
       await page.eval(`document.querySelectorAll("#ssh-ask .cf-actions button")[1].click()`);

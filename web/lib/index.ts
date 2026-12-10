@@ -15,6 +15,7 @@ import { install as agentDefsFirst } from "./agent-defs-first";
 import { install as agentDefs } from "./agent-defs";
 import { install as allDesignsFirst } from "./all-designs-first";
 import { install as allDesigns } from "./all-designs";
+import { install as asciiKeys } from "./ascii-keys";
 import { install as ask } from "./ask";
 import { install as auxStreams } from "./aux-streams";
 import { install as background } from "./background";
@@ -100,6 +101,7 @@ const FEATURES: ((root: any) => void)[] = [
   agentDefs,
   allDesignsFirst,
   allDesigns,
+  asciiKeys,
   ask,
   auxStreams,
   background,

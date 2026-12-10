@@ -2,9 +2,10 @@
 // 3.7s; user rule 2026-10-22: no native select, no native-looking checkbox, no plain input) with the same markup,
 // classes and data-ui-key, so css (the "form controls" block of web/styles/shell.css) and the e2e find them as before. `disabled`
 // is the caller's whole answer (a busy flag included).
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../core/i18n.ts";
 import { iconHref } from "../core/icons.ts";
+import { asciiKeysOn } from "../lib/ascii-keys.ts";
 
 /** A Lucide icon from the icons' sprite file (<svg class="i"><use href="/assets/icons.<hash>.svg#i-name">, Stage 8.8h). */
 export function Icon({ name, cls }: { name: string; cls?: string }) {
@@ -39,13 +40,17 @@ export type UiInputProps = {
 export function UiInput(p: UiInputProps) {
   const t = useT();
   const [shown, setShown] = useState(false);
+  // (Stage 11.1o) a secret field takes the keys pressed with the Korean input method on (web/lib/ascii-keys.ts: its eye
+  // makes it a text field, where the input method composes; U+3142 → q), its value reaching onInput as typed
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => (p.secret && ref.current ? asciiKeysOn(ref.current) : undefined), [p.secret]);
   const type = p.secret ? (shown ? "text" : "password") : p.type || "text";
   const eye = t(shown ? "ui.hideValue" : "ui.showValue");
   return (
     <div className={`ui-input${p.mono ? " ui-input-mono" : ""}${p.warn ? " ui-input-warn" : ""}${p.cls ? ` ${p.cls}` : ""}`}>
       {p.lead ? <Icon name={p.lead} cls="ui-input-icon" /> : null}
       <input
-        className="ui-input-field" id={p.id} type={type} value={p.value} data-ui-key={p.uiKey}
+        ref={ref} className="ui-input-field" id={p.id} type={type} value={p.value} data-ui-key={p.uiKey}
         // a secret field is "new-password": a browser ignores "off" on password fields and could fill piayn's own
         // login token (#token, current-password) into it
         autoComplete={p.secret ? "new-password" : "off"} spellCheck={false} autoCapitalize="off"

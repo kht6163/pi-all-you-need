@@ -668,6 +668,76 @@ describe("Stage 10.6s: the Mac keychain (web)", () => {
     // the dialog's hint no longer says the connection's end locks it, nor that [Lock again] works any time
     expect([/any time/i.test(W.I18N.t("ssh.kc.hint", { min: 10 })), /after.*end/i.test(W.I18N.t("ssh.kc.scope"))]).toEqual([false, true]);
   });
+
+  // (Stage 11.1o) the Korean input method on: the Mac's password field (a text field, so the input method composes in it)
+  // takes the keys pressed (두벌식 ㅂ → q, ㅃ → Q, Shift with ㅁ → A), where the caret was; what is being composed is
+  // left alone; a paste stays as it came; Enter sends the keys. A host's secret question too, the eye on or off; an
+  // echoing question takes Hangul as typed.
+  test("(Stage 11.1o) the Korean input method: a secret field takes the keys pressed, at the caret; a paste as it came", async () => {
+    answer = (p) => (p === "/api/ssh" ? list([mac()]) : { ok: true });
+    await pane();
+    ev("ssh-auth", kcAsk());
+    await waitFor(() => expect(q("#ssh-ask")!.hidden).toBe(false));
+    const field = q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')!;
+    const win = window as any;
+    // one composition: keydowns (the input method's: keyCode 229), the text the method writes, its end
+    const compose = (el: HTMLInputElement, keys: [string, boolean][], text: string) => {
+      const at = el.selectionStart ?? el.value.length, to = el.selectionEnd ?? at;
+      el.dispatchEvent(new win.Event("compositionstart", { bubbles: true }));
+      for (const [code, shift] of keys) el.dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Process", code, shiftKey: shift, keyCode: 229, isComposing: true }));
+      el.value = el.value.slice(0, at) + text + el.value.slice(to);
+      el.setSelectionRange(at + text.length, at + text.length);
+      el.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertCompositionText", data: text, isComposing: true }));
+      expect(el.value.includes(text)).toBe(true); // (nothing changed while composing)
+      el.dispatchEvent(Object.assign(new win.Event("compositionend", { bubbles: true }), { data: text }));
+    };
+    compose(field, [["KeyQ", false]], "ㅂ");
+    expect([field.value, field.selectionStart]).toEqual(["q", 1]);
+    compose(field, [["KeyQ", true], ["KeyK", false]], "빠");
+    compose(field, [["KeyA", true]], "ㅁ");
+    expect([field.value, field.selectionStart]).toEqual(["qQkA", 4]);
+    // the caret in the middle, a selection typed over (an insertText outside a composition: some platforms)
+    field.setSelectionRange(1, 1);
+    compose(field, [["KeyD", false], ["KeyK", false], ["KeyS", false]], "안");
+    expect([field.value, field.selectionStart, field.selectionEnd]).toEqual(["qdksQkA", 4, 4]);
+    field.setSelectionRange(4, 6);
+    field.value = "qdksㅎA";
+    field.setSelectionRange(5, 5);
+    field.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertText", data: "ㅎ" }));
+    expect([field.value, field.selectionStart]).toEqual(["qdksgA", 5]);
+    // a paste stays as it came
+    field.value = "qdksgA한";
+    field.setSelectionRange(7, 7);
+    field.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: "한" }));
+    expect(field.value).toBe("qdksgA한");
+    field.value = "";
+    // the eye on (still a text field): the same; Enter sends the keys
+    fireEvent.click(q("#ssh-ask .ui-eye")!);
+    await flush();
+    compose(field, [["KeyP", false], ["KeyK", false]], "ㅔㅏ");
+    compose(field, [["KeyT", true]], "ㅆ");
+    expect(field.value).toBe("pkT");
+    answer = (p) => (p === "/api/ssh/auth/k1" ? { ok: true, keychain: "unlocked" } : list([mac()]));
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(q("#ssh-ask")!.hidden).toBe(true));
+    expect(posts().filter((p) => p[0] === "/api/ssh/auth/k1")).toEqual([["/api/ssh/auth/k1", { answer: "pkT" }]]);
+    // a host's secret question (a password field; its eye makes it text): the keys; an echoing one: Hangul as typed
+    ev("ssh-auth", { id: "q8", hostId: HID, prompt: "Password:", echo: false, expires: Date.now() + 60_000 });
+    await waitFor(() => expect(q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')?.type).toBe("password"));
+    const pw = q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')!;
+    fireEvent.click(q("#ssh-ask .ui-eye")!);
+    await flush();
+    expect(pw.type).toBe("text");
+    compose(pw, [["KeyR", false], ["KeyK", false]], "가");
+    expect(pw.value).toBe("rk");
+    act(() => M.closeAsk(true));
+    ev("ssh-auth", { id: "q9", hostId: HID, prompt: "Name:", echo: true, expires: Date.now() + 60_000 });
+    await waitFor(() => expect(M.S.ask?.q.id).toBe("q9"));
+    await flush();
+    const plain = q<HTMLInputElement>('#ssh-ask input[data-ui-key="ssh-ask"]')!;
+    compose(plain, [["KeyR", false], ["KeyK", false]], "가");
+    expect(plain.value).toBe("가");
+  });
 });
 
 // (Stage 10.8f) An edit of a host's runtime whose answer names the MCP servers that lost their approval (mcpChanged,
