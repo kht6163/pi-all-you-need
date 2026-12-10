@@ -260,8 +260,8 @@ export function templateOf(name: string, path: string, p: Parsed, source: Source
   if (!p || !p.body.trim()) return undefined;
   let description = typeof p.frontmatter.description === "string" ? p.frontmatter.description.trim() : "";
   if (!description) {
-    const first = p.body.split("\n").find((l) => l.trim()) ?? "";
-    description = first.length > DESCRIPTION_LENGTH ? `${first.slice(0, DESCRIPTION_LENGTH)}...` : first;
+    const first = Array.from(p.body.split("\n").find((l) => l.trim()) ?? ""); // (characters: an emoji is not cut in two)
+    description = first.length > DESCRIPTION_LENGTH ? `${first.slice(0, DESCRIPTION_LENGTH).join("")}...` : first.join("");
   }
   const hint = p.frontmatter["argument-hint"];
   return { name, description, ...(typeof hint === "string" && hint.trim() ? { argumentHint: hint.trim() } : {}), content: p.body, path, source };

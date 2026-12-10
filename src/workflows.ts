@@ -233,7 +233,7 @@ export function scheduleRuns(
     else if (!working() && !startedHere && holding() && def.nodes.every((nd) => {
       // nothing could start but what a held node (or one behind it) holds
       const n = own(run.nodes, nd.id)!;
-      return n.state === "held" || nodeEnded(n.state) || n.state === "pending";
+      return n.state === "held" || nodeEnded(n.state) || n.state === "pending" || (n.state === "queued" && n.waitsFor === "scope" && own(run.nodes, n.scopeWith ?? "")?.state === "held");
     })) { status = "paused"; why = "held"; }
     set(run, "status", status);
     if (status === "paused") set(run, "pauseWhy", why); else if (run.pauseWhy !== "model") unset(run, "pauseWhy");
@@ -925,7 +925,16 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (n.state === "running" && n.sessionId) {
         const live: any = await io.snapshot(LiveDoc, Number(n.sessionId));
         if (live?.run !== undefined) {
-          await deps.send(n.sessionId, message, steerId, undefined, { kind: deps.messageKind, data: { fromId: String(io.parentId) } });
+          try {
+            await deps.send(n.sessionId, message, steerId, undefined, { kind: deps.messageKind, data: { fromId: String(io.parentId) } });
+          } catch (e: any) {
+            // a refusal as the tool's text, as a team send's (src/teams.ts deliver)
+            const code = typeof e?.code === "string" ? e.code : "";
+            if (code === "queue_full") return refused(code, 409, `Node ${id}'s queue of messages is full; wait for it, then send again.`);
+            if (code === "shell_running") return refused(code, 409, `A command runs in node ${id}'s session; send again once it is done.`);
+            deps.log(`session ${io.parentId}: workflow ${rid} message to node ${id} not sent: ${errLine(e)}`);
+            return refused(code || "send_failed", 409, `The message to node ${id} could not be sent (${code || "error"}).`);
+          }
           return done(`Sent to node ${id} of ${rid}: it takes it at its next pause. Its answer stays the node's; the run's report comes by itself.`);
         }
         // it just finished: its outcome is on its way

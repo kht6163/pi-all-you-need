@@ -92,6 +92,11 @@ describe("the pure parts", () => {
     runs.wf1!.nodes.a!.state = "held"; runs.wf1!.nodes.c!.state = "completed"; runs.wf1!.nodes.d!.state = "completed";
     scheduleRuns(runs, defs, { planOn: false, now: 9, overlap: writesOverlap });
     expect([runs.wf1!.status, runs.wf1!.pauseWhy, activeNodes({ runs })]).toEqual(["paused", "held", 1]);
+    // a node whose writes wait behind the held one waits for it too: paused (AU1 #1)
+    runs = fresh();
+    runs.wf1!.nodes.a!.state = "held"; runs.wf1!.nodes.d!.state = "completed";
+    scheduleRuns(runs, defs, { planOn: false, now: 10, overlap: writesOverlap });
+    expect([runs.wf1!.nodes.c, runs.wf1!.status, runs.wf1!.pauseWhy]).toEqual([expect.objectContaining({ state: "queued", waitsFor: "scope", scopeWith: "a" }), "paused", "held"]);
   });
 
   test("(Stage 11.0b) an old document's slot wait is read as no reason: op status says only how long it is queued, the view has no waitsFor; the other lines are as they were", () => {
@@ -310,7 +315,12 @@ describe("Stage 5.2h: amend, retry, send, cancel; the routes and the state", () 
     await call(parent, wf("start", { nodes: [{ id: "a", brief: `STUB_BASH:${work.cmd}`, writes: ["scratch/**"] }, { id: "b", brief: "after", dependsOn: ["a"], toolset: "read-only" }, { id: "solo", brief: "alone", toolset: "read-only" }] }));
     const a = await until(parent, (s) => kid(s, "wf1-a")?.id);
     await until(a, (s) => s.busy);
-    let t = await call(parent, wf("send", { run: "wf1", node: "a", message: "also say hi" }));
+    // its queue full: refused as the tool's text, its code kept (AU1 #12); the queue withdrawn
+    for (let i = 0; i < 10; i++) await send(c, a, `q${i}`, { whenBusy: "followUp" });
+    let t = await call(parent, wf("send", { run: "wf1", node: "a", message: "too many" }));
+    expect([t.output, t.status]).toEqual(["Node a's queue of messages is full; wait for it, then send again.", "error"]);
+    expect((await c.del(`/api/sessions/${a}/queue`)).j).toEqual({ withdrawn: 10 });
+    t = await call(parent, wf("send", { run: "wf1", node: "a", message: "also say hi" }));
     expect(t.output).toBe("Sent to node a of wf1: it takes it at its next pause. Its answer stays the node's; the run's report comes by itself.");
     work.open();
     let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);

@@ -730,7 +730,8 @@ export function createSubagents(deps: SubagentDeps) {
       const doc: SubagentsState = ((await api.snapshot(SubagentsDoc, api.conversationId, context).catch(() => undefined)) as any) ?? { agents: {} };
       const action = String(args?.action ?? "");
       if (action === "workflow") return workflows.act(args?.workflow, api, context, meta);
-      const isLive = async (rec: ChildRecord) => { const m: any = await metaOf(api, rec.sessionId, context); return !!m?.createdAt && !m.deletedAt && !rec.deletedAt; };
+      // (a record marked deleted: no read of its meta — a parent with many deleted children, a workflow's, lists fast)
+      const isLive = async (rec: ChildRecord) => { if (rec.deletedAt) return false; const m: any = await metaOf(api, rec.sessionId, context); return !!m?.createdAt && !m.deletedAt; };
       if (action === "list") {
         // (Stage 4.9i, D254) a name lists that one, "all" every one; none: those at work or with messages waiting,
         // the rest counted (a long session's finished children are many)

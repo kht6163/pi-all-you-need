@@ -80,6 +80,7 @@ describe("discovery", () => {
     put(join(root, ".pi", "prompts", "review.md"), "Project review");
     put(join(root, ".pi", "prompts", "plan.md"), "\n\n" + "Plan the work in small steps and say what you would change first ".repeat(2));
     put(join(root, ".pi", "prompts", "empty.md"), "---\ndescription: nothing\n---\n");
+    put(join(root, ".pi", "prompts", "wink.md"), `${"x".repeat(59)}\u{1F609} and more`); // (AU1 #13: cut by characters, the emoji whole)
     put(join(root, ".pi", "prompts", "big.md"), "x".repeat(COMMAND_FILE_MAX + 1));
     put(join(root, ".pi", "prompts", "has space.md"), "nope");
     mkdirSync(join(root, ".pi", "prompts", "sub.md"));
@@ -87,6 +88,7 @@ describe("discovery", () => {
     expect(set.templates.map((x) => [x.name, x.source, x.description, x.argumentHint])).toEqual([
       ["review", "global", "global review", "<file>"],
       ["plan", "project", `${"Plan the work in small steps and say what you would change first ".repeat(2).slice(0, 60)}...`, undefined],
+      ["wink", "project", `${"x".repeat(59)}\u{1F609}...`, undefined],
     ]);
     expect(set.templates[0]!.content).toBe("Global $1");
   });

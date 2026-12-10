@@ -190,9 +190,11 @@ describe("compact needs a usable model, like a send", () => {
     const home = join(tmp, "home2");
     const P2 = join(tmp, "proj2");
     mkdirSync(P2, { recursive: true });
-    const s2 = await startServer({ home, env: { ...SERVER_ENV, PIAYN_STUB: "0" } });
+    // (AU1 #7) the stub providers' knob is a test server's only: without PIAYN_STUB=1 it adds no provider
+    const s2 = await startServer({ home, env: { ...SERVER_ENV, PIAYN_STUB: "0", PIAYN_STUB_PROVIDERS: "1" } });
     try {
       const c2 = client(s2.base);
+      expect((await c2.get("/api/providers")).j.providers.filter((r: any) => String(r.id).startsWith("stub"))).toEqual([]);
       const p = await c2.post("/api/projects", { path: P2 });
       const r0 = await c2.post("/api/sessions", { projectId: p.j.project?.id ?? p.j.id });
       const id = String(r0.j.id);

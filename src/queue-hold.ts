@@ -46,7 +46,7 @@ export type QueueHoldDeps = {
   harness: () => any;
   log: (line: string) => void;
   gone: () => Error;
-  /** agent.ts MAX_QUEUED: a Send that would queue more is refused (held_queue_full), nothing sent. */
+  /** agent.ts MAX_QUEUED: a Send sends what fits; one with no room is refused (held_queue_full), nothing sent. */
   maxQueued: number;
   /** The words a person sees for a queued input (src/transcript.ts userItem's text). */
   textOf: (content: unknown, entry: unknown) => string;
@@ -94,7 +94,8 @@ export function createQueueHold(deps: QueueHoldDeps) {
 
   /**
    * Send held messages (`key`: that one; none: all, in their order), the caller holding the session lock after the send
-   * gates. Their count; "gone" (none of them held any more); "full" (the queue would pass the cap: nothing sent).
+   * gates. Their count; "gone" (none of them held any more); "full" (no room in the queue: nothing sent). All of them: as
+   * many as the queue has room for, the first ones (the rest stay held: two Stops can hold more than the cap).
    */
   async function send(conv: any, key?: string): Promise<number | "gone" | "full"> {
     const keys: string[] | "gone" | "full" = await conv.commit(async (tx: any) => {
@@ -104,8 +105,9 @@ export function createQueueHold(deps: QueueHoldDeps) {
       const want = key === undefined ? held : held.filter((it) => it.key === key);
       if (!want.length) return "gone";
       const queued = (await tx.doc(InboxDoc, conv.id)).items.filter((it: any) => it.mode !== "write").length;
-      if (queued + want.length > deps.maxQueued) return "full";
-      return want.map((it) => it.key);
+      const room = deps.maxQueued - queued;
+      if (room <= 0) return "full";
+      return want.slice(0, room).map((it) => it.key);
     }, context);
     if (typeof keys === "string") return keys;
     let n = 0;

@@ -63,7 +63,7 @@ describe("POST /abort holds the queue; POST/DELETE /held", () => {
     expect((await c.post(`/api/sessions/${id}/held`, { action: "send" })).j.code).toBe("held_gone");
   }, 40_000);
 
-  test("one edited back with its file, one dropped; bad requests; a Send past the queue cap sends nothing, one that fits goes", async () => {
+  test("one edited back with its file, one dropped; bad requests; Send all sends what fits the queue cap, past it nothing", async () => {
     const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
     const id = await newSession(c);
     expect((await c.post(`/api/sessions/${id}/uploads`, { name: "shot.png", data: PNG })).status).toBe(201);
@@ -85,16 +85,20 @@ describe("POST /abort holds the queue; POST/DELETE /held", () => {
     // a plain message (no entry) comes back too
     expect((await c.post(`/api/sessions/${id}/held/${y}`, { mode: "edit" })).j).toEqual({ text: "plain words", attachments: [] });
     expect(held(await state(id))).toEqual(["to send:followUp:person:true", "also held:followUp:person:true"]);
-    // a new run with nine queued: both held would make eleven (refused whole), one makes ten
+    // a new run with nine queued: Send all sends what fits (the first), the other stays held (AU1 #9: two Stops' worth
+    // was refused whole for good); then the queue is full: refused, nothing sent, one by one too
     await send(id, LONG, "steer", `rq-${id}-long2`);
     await until(id, streaming, "the second run");
     for (let i = 0; i < 9; i++) await send(id, `q${i}`, "followUp");
+    expect((await c.post(`/api/sessions/${id}/held`, { action: "send" })).j).toEqual({ sent: 1 });
+    let st = await state(id);
+    expect([queued(st).length, queued(st).at(-1), held(st)]).toEqual([10, "to send", ["also held:followUp:person:true"]]);
     const full = await c.post(`/api/sessions/${id}/held`, { action: "send" });
     expect([full.status, full.j.code, full.j.params]).toEqual([409, "held_queue_full", { max: 10 }]);
-    expect(held(await state(id)).length).toBe(2);
-    expect((await c.post(`/api/sessions/${id}/held/${a}`, { mode: "send" })).j).toEqual({ sent: 1 });
-    const st = await state(id);
-    expect([queued(st).length, queued(st).at(-1), held(st)]).toEqual([10, "to send", ["also held:followUp:person:true"]]);
+    const one = (await state(id)).held[0].key;
+    expect((await c.post(`/api/sessions/${id}/held/${one}`, { mode: "send" })).j.code).toBe("held_queue_full");
+    st = await state(id);
+    expect([queued(st).length, held(st)]).toEqual([10, ["also held:followUp:person:true"]]);
     await c.post(`/api/sessions/${id}/abort`, {});
   }, 60_000);
 

@@ -431,9 +431,10 @@ export async function serve(opts: ServeOptions) {
   let titleWritten = (_id: string, _title: string) => {};
   // a model request ended (Stage 2.5l): the provider directory, made after the agent, checks a sign-in it names (below)
   let modelResult = (_r: ModelResult) => {};
-  // tests only: the harness clock this far ahead (a restart "later" sends what came due meanwhile), the schedules' look
-  const clockOffset = Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0;
-  const scheduleTickMs = Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
+  // tests only (PIAYN_STUB=1): the harness clock this far ahead (a restart "later" sends what came due meanwhile), the schedules' look
+  const knobs = process.env.PIAYN_STUB === "1";
+  const clockOffset = knobs ? Number(process.env.PIAYN_CLOCK_OFFSET_MS) || 0 : 0;
+  const scheduleTickMs = knobs && Number(process.env.PIAYN_SCHEDULE_TICK_MS) > 0 ? Number(process.env.PIAYN_SCHEDULE_TICK_MS) : undefined;
   // Settings > Extensions (Stage 3.1a): the owner's switches, data/extensions.json (600); the agent reads them per request
   const extensions = extensionSettings({ file: join(paths.data, "extensions.json"), log });
   // The projects' language servers (Stage 3.9p, D176, src/features/lsp.ts): the lsp tools' target and Settings > LSP

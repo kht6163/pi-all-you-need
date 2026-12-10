@@ -3,9 +3,10 @@
  * routes of the bar above the composer. Registered by registerHeldRoutes with src/server.ts sessionRoute.
  *
  * - state `held` (order 71, hub): [{key, mode, text (display-masked, cut at 4000), from, editable}] while some are held.
- * - POST /api/sessions/<id>/held {action: "send"} -> 200 {sent}: every held message, in its order, as it was queued
- *   (the model gate and the send gates first, as a message's); 409 held_gone (none held), held_queue_full {max} (the
- *   queue would pass its cap: nothing sent), the gates' codes; 400 bad_held_action.
+ * - POST /api/sessions/<id>/held {action: "send"} -> 200 {sent}: the held messages, in their order, as they were queued,
+ *   as many as the queue has room for (the rest stay held) (the model gate and the send gates first, as a message's);
+ *   409 held_gone (none held), held_queue_full {max} (the queue is full: nothing sent), the gates' codes; 400
+ *   bad_held_action.
  * - POST /api/sessions/<id>/held/<key> {mode: "send"} -> 200 {sent: 1}: that one; {mode: "edit"} -> 200 {text,
  *   attachments}: a person's own message back to the composer, out of the held list (409 held_gone, held_not_editable,
  *   held_text_masked: nothing changes).

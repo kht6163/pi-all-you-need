@@ -276,7 +276,7 @@ async function serveHere() {
       thinkingLevel: thinking as any,
       codeMode: codeMode as any,
       stub: process.env.PIAYN_STUB === "1", // tests only: deterministic local stub model, no model calls
-      stubProviders: process.env.PIAYN_STUB_PROVIDERS === "1", // tests / smoke checks: stub-key, stub-oauth, ... (no network)
+      stubProviders: process.env.PIAYN_STUB === "1" && process.env.PIAYN_STUB_PROVIDERS === "1", // tests / smoke checks (a test server's only): stub-key, stub-oauth, ... (no network)
       secureCookie: argv.includes("--secure-cookie") || process.env.PIAYN_SECURE_COOKIE === "1",
       supervised: process.env.PIAYN_SUPERVISED === "1", // set by the supervisor for its child (POST /api/restart)
       service: !!process.env.PIAYN_SUPERVISED_UNIT, // (Stage 6.7e) and as a systemd service's: a restart is the whole unit's

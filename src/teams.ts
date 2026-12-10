@@ -654,18 +654,27 @@ export function createTeams(deps: TeamDeps) {
         // member: its team reporter in the same commit (the end of the run that takes it comes back by itself)
         const fromLead = !link && to !== LEAD;
         let notify: Notify | undefined;
+        let before: Pick<TeamMember, "asked" | "askedAt"> = {};
+        const askedAt = Date.now();
         const ok: boolean = await api.commit(async (tx: any) => {
           notify = undefined;
           const state: TeamState = await tx.doc(TeamDoc, Number(leadId));
           if ((state.relay?.sent ?? 0) >= MAX_RELAYED) return false;
           state.relay = { sent: (state.relay?.sent ?? 0) + 1, at: Date.now() };
           const r = to === LEAD ? undefined : own(state.members, to) as TeamMember | undefined;
-          if (r) { r.asked = maskClip(message.trim(), 300, { exec: true }); r.askedAt = Date.now(); }
+          if (r) { before = { asked: r.asked, askedAt: r.askedAt }; r.asked = maskClip(message.trim(), 300, { exec: true }); r.askedAt = askedAt; }
           if (fromLead) notify = await follow(tx, api.conversationId, to, target, requestId);
           return true;
         }, context);
         if (!ok) { changed(leadId); return reply(paused, true); }
         const why = await deliver(target, to, me, callerId, message, requestId, args?.steer === true, signal, notify);
+        // a refused send counts nothing (as PiP's giveCap): its count back, the member's last ask as it was (its reporter ends by itself)
+        if (why) await api.commit(async (tx: any) => {
+          const state: TeamState = await tx.doc(TeamDoc, Number(leadId));
+          if (state.relay) state.relay.sent = Math.max(0, state.relay.sent - 1);
+          const r = to === LEAD ? undefined : own(state.members, to) as TeamMember | undefined;
+          if (r?.askedAt === askedAt) { if (before.asked === undefined) delete r.asked; else r.asked = before.asked; if (before.askedAt === undefined) delete r.askedAt; else r.askedAt = before.askedAt; }
+        }, context);
         changed(leadId);
         if (why) return reply(why, true);
         const back = fromLead && deps.harness ? "Its final answer comes back to you by itself when the run that takes this message ends: end your turn and wait; do not poll." : "Nothing comes back by itself: it answers only if it sends you something; do not poll.";

@@ -18,7 +18,7 @@
 // - forks: a member's is top-level, its member instructions dropped (the lead's kept), the tool filter gone; the lead's
 //   has no team (TeamDoc fork "initial").
 // - a "!" command running in the target: the send waits for it at most PIAYN_TEAM_GATE_MS (1.5 s here), then fails as
-//   the tool's error (counted, nothing delivered); a command that ends sooner lets the message through.
+//   the tool's error (nothing counted, nothing delivered); a command that ends sooner lets the message through.
 // - (Stage 5.4b) a command that has to keep a member at work until the test has looked waits for a gate the test opens
 //   (tests/helpers/gate.ts), not for a sleep of seconds; one that only a Stop ends sleeps 30 s.
 // - a call whose arguments hold a known secret is refused (nothing sent); the export, search. The pure parts: one call is
@@ -528,7 +528,8 @@ describe("over HTTP (stub server)", () => {
     const m = await start(lead, "gated", "hi");
     await until(m, (s) => !s.busy && s.items.some((x: any) => x.type === "assistant"));
     const relay = async () => (await state(lead)).team.relay.sent;
-    // a long command (it ends once the test opens its gate): refused after the wait, nothing delivered, the attempt counted
+    // a long command (it ends once the test opens its gate): refused after the wait, nothing delivered, nothing counted,
+    // the member's last ask as it was (AU1 #2)
     const long = gate(WS, "gated");
     let sh = await c.post(`/api/sessions/${m}/shell`, { command: long.cmd });
     expect(sh.status).toBe(202);
@@ -539,8 +540,9 @@ describe("over HTTP (stub server)", () => {
     expect([t.output, failed(t)]).toEqual(["A command runs in gated's session; send again once it is done.", true]);
     expect(Date.now() - t0).toBeGreaterThanOrEqual(900);
     expect(teamMsgs(await state(m)).length).toBe(1);
-    expect(await relay()).toBe(1); // (a person's message started the call: 0, then this attempt)
+    expect(await relay()).toBe(0); // (a person's message started the call: 0, and the refused attempt gave its count back)
     expect(sent).toBeGreaterThanOrEqual(1);
+    expect((await state(lead)).team.members.find((x: any) => x.name === "gated").asked).toBe("hi");
     long.open();
     await until(m, (s) => !s.shell?.running, 15_000);
     // a short command: the message waits for it and goes
