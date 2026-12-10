@@ -10,6 +10,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HOST_PATH, hostToolEnv, toolEnv } from "../src/host-shell.ts";
+import type { Os } from "../src/platform/index.ts";
 import { hostPath, LINUX_PATH } from "../src/platform/path-env.ts";
 import { ROOT } from "./helpers/env.ts";
 
@@ -25,8 +26,9 @@ describe("hostPath", () => {
     const server = ":.:bin:/h/.nvm/versions/node/v24/bin:/usr/bin:/h/.nvm/versions/node/v24/bin:/h/x\ny:/h/t\tab:./rel:/h/.local/bin:";
     expect(hostPath("linux", { server })).toBe("/h/.nvm/versions/node/v24/bin:/usr/bin:/h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/sbin:/bin");
     expect(hostPath("linux", { server: "" })).toBe(LINUX_PATH);
-    // another OS (a Windows server is none piayn runs on): ";" and drive letters name nothing absolute here
-    expect(hostPath(undefined, { server: "C:\\nvm;C:\\Windows\\system32" })).toBe(LINUX_PATH);
+    // another OS (a Windows server is none piayn runs on): ";" and drive letters name nothing absolute here. (Stage 11.5a)
+    // Named, not undefined: undefined is the default, this computer's OS (macOS' list on a Mac)
+    expect(hostPath("win32" as string as Os, { server: "C:\\nvm;C:\\Windows\\system32" })).toBe(LINUX_PATH);
     // what the server's commands get: this process' PATH the same way, read once
     const own = hostPath("linux", { server: process.env.PATH });
     if (process.platform === "linux") expect([HOST_PATH, toolEnv("/h").PATH, hostToolEnv("/h", {}).PATH]).toEqual([own, own, own]);

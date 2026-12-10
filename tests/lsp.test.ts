@@ -7,7 +7,7 @@
 // Run:
 //   bun test tests/lsp.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -21,6 +21,7 @@ import { lspPackagesDir } from "../src/lsp/bundle.ts";
 import { applyEdits } from "../src/lsp/tool.ts";
 import { registerSecret } from "../src/mask.ts";
 import { readOnlyCall } from "../src/plan.ts";
+import { hostPath } from "../src/platform/path-env.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-lsp-");
@@ -30,7 +31,20 @@ let rust: ReturnType<typeof rustRelease>;
 const SECRET = "lsp.secret.5-9p.0a1b2c3d4e";
 const git = (cwd: string, ...a: string[]) => hostGitFor(tmp)(cwd, a);
 const servers = async () => (await c.get("/api/lsp")).j.servers as any[];
-const state = () => JSON.parse(readFileSync(join(root, ".fake-lsp-state.json"), "utf8"));
+const state = (dir = root) => JSON.parse(readFileSync(join(dir, ".fake-lsp-state.json"), "utf8"));
+// (Stage 11.5a) Whether rust-analyzer finds cargo is the test's to say, not the host's: since Stage 11.1q (D566) the
+// commands' PATH starts with the server's, and a CI runner's holds ~/.cargo/bin. This server's PATH is the test's
+// without the folders holding a cargo; a second server has a fake one in front.
+const isExe = (f: string) => { try { accessSync(f, constants.X_OK); return statSync(f).isFile(); } catch { return false; } };
+const NO_CARGO_PATH = (process.env.PATH ?? "").split(":").filter((d) => !isExe(join(d, "cargo"))).join(":");
+/** The PATH a server started with `server` gives its commands (src/host-shell.ts HOST_PATH: hostPath as it reads it). */
+function commandsPath(server: string): string {
+  const was = process.env.PATH;
+  process.env.PATH = server;
+  try { return hostPath(); } finally { process.env.PATH = was; }
+}
+// a cargo in the system's own folders (a distro's rust) is one no server PATH hides: there the crates are cargo's
+const systemCargo = commandsPath(NO_CARGO_PATH).split(":").some((d) => isExe(join(d, "cargo")));
 
 beforeAll(async () => {
   root = join(tmp, "proj");
@@ -44,7 +58,7 @@ beforeAll(async () => {
   // code mode off: the stub model calls lsp / lsp_rename directly (with code mode on, the default, they are for scripts
   // only: Stage 4.1j, D198)
   packages = lspFixture(tmp);
-  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(packages), ...rust.env, PIAYN_STUB_SECRET: SECRET }, args: ["--code-mode", "off"] });
+  srv = await startServer({ home: join(tmp, "home"), env: { ...lspEnv(packages), ...rust.env, PIAYN_STUB_SECRET: SECRET, PATH: NO_CARGO_PATH }, args: ["--code-mode", "off"] });
   c = client(srv.base);
   pid = (await c.post("/api/projects", { path: root })).j.id;
   sid = String((await c.post("/api/sessions", { projectId: pid })).j.id);
@@ -131,8 +145,8 @@ describe("language servers", () => {
     expect([rs.status, rs.output]).toEqual(["done", "function main  (line 1)"]);
     const target = `${process.platform === "darwin" ? "darwin" : "linux"}-${process.arch === "arm64" ? "arm64" : "x64"}`;
     expect(state().argv[0]).toBe(join(tmp, "home", "data", "lsp", "bin", "rust-analyzer-test-1", target, "rust-analyzer"));
-    // piayn described the crate itself (src/lsp/rust-project.ts; made for the sandbox's lack of cargo until Stage 6.4)
-    expect(state().init.options.linkedProjects).toEqual([{ crates: [expect.objectContaining({ display_name: "demo-app", root_module: join(root, "src", "main.rs"), edition: "2021" })] }]);
+    // no cargo on the commands' PATH: piayn described the crate itself (src/lsp/rust-project.ts)
+    expect(state().init.options?.linkedProjects).toEqual(systemCargo ? undefined : [{ crates: [expect.objectContaining({ display_name: "demo-app", root_module: join(root, "src", "main.rs"), edition: "2021" })] }]);
     expect(existsSync(join(tmp, "home", "data", "lsp", "bin", "rust-analyzer-test-1", target, ".ok"))).toBe(true);
     expect((await tool(c, sid, "lsp", { action: "diagnostics", path: "x.rs" })).status).toBe("done");
     expect(rust.hits()).toBe(1);
@@ -150,6 +164,24 @@ describe("language servers", () => {
     expect((await c.post("/api/lsp", { action: "stop", key: py.key })).j.server.state).toBe("stopped");
     expect((await c.post("/api/lsp", { action: "nope", key: py.key })).status).toBe(400);
     expect((await c.post("/api/lsp", { action: "stop", key: "nope" })).status).toBe(404);
+  }, 60_000);
+
+  test("(Stage 11.5a) a cargo on the server's PATH: rust-analyzer reads the workspace itself, piayn describes no crate", async () => {
+    const bin = join(tmp, "cargo-bin"), proj = join(tmp, "proj-cargo");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "cargo"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    mkdirSync(join(proj, "src"), { recursive: true });
+    writeFileSync(join(proj, "Cargo.toml"), '[package]\nname = "demo-app"\nedition = "2021"\n');
+    writeFileSync(join(proj, "src", "main.rs"), "fn main() {}\n");
+    const s2 = await startServer({ home: join(tmp, "home-cargo"), env: { ...lspEnv(packages), ...rust.env, PATH: `${bin}:${NO_CARGO_PATH}` }, args: ["--code-mode", "off"] });
+    try {
+      const c2 = client(s2.base);
+      const p2 = (await c2.post("/api/projects", { path: proj })).j.id;
+      const s2id = String((await c2.post("/api/sessions", { projectId: p2 })).j.id);
+      expect((await tool(c2, s2id, "lsp", { action: "symbols", path: "src/main.rs" })).output).toBe("function main  (line 1)");
+      const st = state(realpathSync(proj));
+      expect([st.argv[0].endsWith("/rust-analyzer"), st.init.options?.linkedProjects]).toEqual([true, undefined]);
+    } finally { await s2.stop(); }
   }, 60_000);
 
   test("the switch: off stops every server (the tools leave); on again, the next use starts it", async () => {
