@@ -39,7 +39,7 @@ import { lineTidy, unfence } from "./fence.ts";
 import { resolveDef, withDefInstructions, type FoundDef } from "./agent-defs.ts";
 import { boardNow, callArgsIn, runProgress, type BoardNow, type RunProgress } from "./live-now.ts";
 import { ACTIVITY_ENTRIES, clock, lastProgressAt, span, type StallMark } from "./stall.ts";
-import { createCourier } from "./courier.ts";
+import { createCourier, takeBack } from "./courier.ts";
 import { createLinkedSession, freeLinkedName } from "./linked-session.ts";
 import { answerText, BACKGROUND, notifyFor, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { heldCount } from "./held.ts";
@@ -517,16 +517,7 @@ export function createSubagents(deps: SubagentDeps) {
   const putReports = async (tx: any, parentId: any, reports: PendingReport[]): Promise<void> => {
     const state: SubagentsState = await tx.doc(SubagentsDoc, parentId);
     const courierTask = state.courier !== undefined ? await tx.task(state.courier) : undefined;
-    const queued = state.sending ? await tx.submissionByRequest(parentId, state.sending.request) : undefined;
-    let taken: PendingReport[] = [];
-    if (queued?.status === "queued" && state.sending) {
-      const items = (await tx.doc(InboxDoc, parentId)).items;
-      const at = items.findIndex((it: any) => it.id === queued.id);
-      if (at !== -1) items.splice(at, 1);
-      tx.settleSubmission(queued.id, { status: "unanswered", reason: "merged" });
-      taken = state.sending.reports;
-      delete state.sending;
-    }
+    const taken = (await takeBack(tx, parentId, state, "merged")) ?? [];
     state.outbox = [...taken, ...(state.outbox ?? []), ...reports];
     const st = courierTask?.state?.status;
     if (!(st === "pending" || st === "running" || st === "waiting")) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(parentId)));

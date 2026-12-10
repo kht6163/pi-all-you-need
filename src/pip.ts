@@ -39,7 +39,7 @@
 import { closeSync, constants as fsc, fstatSync, openSync, readSync } from "node:fs";
 import { Type } from "./schema.ts";
 import { CompactionTask, defineDoc, defineExtension, defineTask, defineTool, hook, InboxDoc, LiveDoc, section, UsageDoc } from "@earendil-works/pi-durable";
-import { createCourier } from "./courier.ts";
+import { createCourier, takeBack } from "./courier.ts";
 import { answerText, BACKGROUND, parkUntilEnded, settledOnce, signalOf, sleepFor, submissionOf, terminal, textOf, UPDATED, withdrawStranded, wokeFor, type Notify, type Settled } from "./durable-wait.ts";
 import { oneLine as fenceOneLine, lineTidy, ONE_LINE, unfence } from "./fence.ts";
 import { registerExtension } from "./features/extensions.ts";
@@ -593,25 +593,16 @@ export function createPip(deps: PipDeps) {
     let placed = false;
     await runtime.commit(async (tx: any) => {
       placed = false;
-      // reads first (the courier's task record and the batch's submission are table reads)
+      // reads first (the courier's task record is a table read; takeBack reads the batch's submission before it writes)
       const state: PipState = await tx.doc(PipDoc, runtime.conversationId);
       const meta = await tx.doc(deps.meta, runtime.conversationId);
       const courierTask = state.courier !== undefined ? await tx.task(state.courier) : undefined;
-      const queued = state.sending ? await tx.submissionByRequest(runtime.conversationId, state.sending.request) : undefined;
       if (!meta.createdAt || meta.deletedAt) return terminal; // PiP is gone
       const rec = Object.hasOwn(state.follows, key) ? state.follows[key] : undefined;
       if (rec?.doneAt) return terminal; // reported already
       if (rec && !next) rec.doneAt = now();
       // a batch still waiting in PiP's queue takes this one too: taken back out and sent again with it (one message)
-      let taken: PipReport[] = [];
-      if (queued?.status === "queued" && state.sending) {
-        const items = (await tx.doc(InboxDoc, runtime.conversationId)).items;
-        const at = items.findIndex((it: any) => it.id === queued.id);
-        if (at !== -1) items.splice(at, 1);
-        tx.settleSubmission(queued.id, { status: "unanswered", reason: "merged" });
-        taken = state.sending.reports;
-        delete state.sending;
-      }
+      const taken = (await takeBack(tx, runtime.conversationId, state, "merged")) ?? [];
       state.outbox = [...taken, ...(state.outbox ?? []), { sessionId, title, status: out.status, text }];
       if (!liveTask(courierTask)) state.courier = Number(await tx.createTask(Courier, null, BACKGROUND(runtime.conversationId)));
       placed = true;
@@ -1125,14 +1116,9 @@ export function createPip(deps: PipDeps) {
     if (!conv) return false;
     return conv.commit(async (tx: any) => {
       const state: PipState = await tx.doc(PipDoc, conv.id);
-      const queued = state.sending ? await tx.submissionByRequest(conv.id, state.sending.request) : undefined;
-      if (queued?.status !== "queued" || !state.sending) return false;
-      const items = (await tx.doc(InboxDoc, conv.id)).items;
-      const at = items.findIndex((it: any) => it.id === queued.id);
-      if (at !== -1) items.splice(at, 1);
-      tx.settleSubmission(queued.id, { status: "unanswered", reason: "held" });
-      state.outbox = [...state.sending.reports, ...(state.outbox ?? [])];
-      delete state.sending;
+      const taken = await takeBack(tx, conv.id, state, "held");
+      if (!taken) return false;
+      state.outbox = [...taken, ...(state.outbox ?? [])];
       return true;
     }, context);
   };

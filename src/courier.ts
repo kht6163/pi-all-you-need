@@ -40,6 +40,24 @@ export type CourierSpec<R> = {
   sent?: (conversationId: any) => void;
 };
 
+/**
+ * (Stage 11.4v, AU1 #8: the subagents' putReports, PiP's report and PiP's hold each had a copy) The batch still waiting
+ * in conversation `id`'s queue, taken back out inside commit `tx`: its submission settled unanswered `reason` and gone
+ * from the queue, `state.sending` dropped. Its reports, or undefined when none was waiting there. It reads the batch's
+ * submission (a table read), so the caller writes no table before it.
+ */
+export async function takeBack<R>(tx: any, id: any, state: CourierOutbox<R>, reason: "merged" | "held"): Promise<R[] | undefined> {
+  const queued = state.sending ? await tx.submissionByRequest(id, state.sending.request) : undefined;
+  if (queued?.status !== "queued" || !state.sending) return undefined;
+  const items = (await tx.doc(InboxDoc, id)).items;
+  const at = items.findIndex((it: any) => it.id === queued.id);
+  if (at !== -1) items.splice(at, 1);
+  tx.settleSubmission(queued.id, { status: "unanswered", reason });
+  const taken = state.sending.reports;
+  delete state.sending;
+  return taken;
+}
+
 /** The courier task of `spec` (one per outbox owner; a background task of that conversation). */
 export function createCourier<R>(spec: CourierSpec<R>) {
   type CourierState = { phase: "gather" } | { phase: "next" } | { phase: "send" };
