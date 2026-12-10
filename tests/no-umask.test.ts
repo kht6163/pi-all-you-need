@@ -7,8 +7,9 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import ts from "typescript";
 import { ensureDirs, resolvePaths } from "../src/home.ts";
-import { codeOf, scriptCodeOf } from "./helpers/code-of.ts";
+import { codeOf, codeSource, scriptCodeOf } from "./helpers/code-of.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
 import { commitSkillRepo, gitHttpRemote, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, type Client } from "./helpers/http.ts";
@@ -25,29 +26,78 @@ function files(): string[] {
     for (const e of readdirSync(dir, { withFileTypes: true })) {
       const p = join(dir, e.name);
       if (e.isDirectory()) walk(p);
-      else if (/\.(ts|tsx|mts|js|mjs|cjs|sh)$/.test(e.name)) out.push(relative(ROOT, p));
+      // (Stage 11.3h) a script with no extension too (read as a shell script)
+      else if (/\.(ts|tsx|mts|js|mjs|cjs|sh)$/.test(e.name) || (!/\.[A-Za-z0-9]+$/.test(e.name) && readFileSync(p, "utf8").startsWith("#!"))) out.push(relative(ROOT, p));
     }
   };
   for (const d of ["src", "bin", "scripts"]) walk(join(ROOT, d));
   return out.sort();
 }
-/** process.umask( in code, or a shell's umask command with a mode (in a string of the code, or a shell script). */
-const SETS_UMASK = [/\bprocess\s*\.\s*umask\s*\(/, /\bumask\s+0?[0-7]{3}\b/];
+/**
+ * (Stage 11.3h, review SR17 F6) The words that set a umask, in a file's code (comments blanked; strings kept, so a
+ * shell command in a string is caught): a shell's umask with a mode of any length, a symbolic one (u=rwx,go=, go-rwx,
+ * =rx) or one from a variable or a quote ($m, "$m", a template's ${m}); a systemd unit's UMask=; a launchd plist's Umask key.
+ * `umask` alone or `umask -S` (they only print it) and prose ("the umask as it was") are not.
+ */
+const SETS_UMASK = [
+  /\bumask\s+(?:-S\s+)?(?:[0-7]{1,4}\b|[ugoa]+[=+-]|[=+-][rwxst,]|["'$`])/,
+  /\bUMask\s*=/,
+  /<key>\s*Umask\s*<\/key>/i,
+];
+/**
+ * (Stage 11.3h, SR17 F6) The JS / TS ways to reach process.umask, from the syntax tree: a property `.umask` (process.umask(,
+ * process.umask?.(, Reflect.apply(process.umask, ...)), an element ["umask"] (or `umask`), an import of the name umask
+ * (from node:process or anywhere) and a destructuring that takes it (const { umask } = process). Each as "line: what".
+ */
+function umaskUses(file: string, text: string): string[] {
+  const sf = codeSource(file, text);
+  const out: string[] = [];
+  const at = (n: ts.Node, what: string) => out.push(`${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${what}`);
+  const isUmask = (n: ts.Node | undefined) => !!n && (ts.isIdentifier(n) || ts.isStringLiteralLike(n) || ts.isPrivateIdentifier(n)) && n.text === "umask";
+  const visit = (n: ts.Node) => {
+    if (ts.isPropertyAccessExpression(n) && n.name.text === "umask") at(n, "property .umask");
+    else if (ts.isElementAccessExpression(n) && isUmask(n.argumentExpression)) at(n, 'element ["umask"]');
+    else if (ts.isImportSpecifier(n) && (isUmask(n.name) || isUmask(n.propertyName))) at(n, "import of umask");
+    else if (ts.isBindingElement(n) && (isUmask(n.propertyName) || (!n.propertyName && isUmask(n.name)))) at(n, "destructuring of umask");
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  return out;
+}
 
 describe("no umask anywhere in piayn's code (D571)", () => {
   test("the patterns catch what they are for (comments are not code)", () => {
-    expect(["process.umask(0o077);", "x; umask 022; y", "'umask 077; mkdir'", "umask 0022"].map((t) => SETS_UMASK.some((re) => re.test(t)))).toEqual([true, true, true, true]);
-    expect(["const umask = 1", "whatever the umask)", "umasked"].map((t) => SETS_UMASK.some((re) => re.test(t)))).toEqual([false, false, false]);
+    const shell = (t: string) => SETS_UMASK.some((re) => re.test(t));
+    // (Stage 11.3h, SR17 F6) every form the review found the first patterns missed
+    const sets = [
+      "x; umask 022; y", "'umask 077; mkdir'", "umask 0022", "umask 77", "umask 7", "umask go-rwx", "umask u=rwx,go=", "umask a=rx", "umask =rx",
+      'umask "$m"', "umask $m", "umask '077'", "`umask ${m}; mkdir x`", "umask -S 077", "umask -S u=rwx", "[Service]\nUMask=0077\n", "UMask = 077",
+      "<key>Umask</key><integer>63</integer>", "<key> Umask </key>",
+    ];
+    expect(sets.filter((t) => !shell(t))).toEqual([]);
+    const not = ["const umask = 1", "whatever the umask)", "umasked", "the server's umask as it was started", "umask", "umask -S", "umask; echo", "a umask of its own"];
+    expect(not.filter(shell)).toEqual([]);
+    const js = (code: string) => umaskUses("x.ts", code).length > 0;
+    const uses = [
+      "process.umask(0o077);", "process.umask?.(0o77);", 'process["umask"](0o77);', "process[`umask`](0o77);", "const { umask } = process; umask(0o77);",
+      "const { umask: u } = process; u(0o77);", 'import { umask } from "node:process";\numask(0o77);', 'import { umask as u } from "process";\nu(0o77);',
+      "Reflect.apply(process.umask, process, [0o77]);", "const p = process; p.umask(0o77);", "globalThis.process.umask(0o77);", "function f({ umask }: any) { umask(1); }",
+    ];
+    expect(uses.filter((c) => !js(c))).toEqual([]);
+    const fine = ['const umask = 1;', 'const s = "the umask";', "// process.umask(0o077)\nconst a = 1;", 'import { env } from "node:process";', "const { pid } = process;", "o.umaskOf;"];
+    expect(fine.filter(js)).toEqual([]);
     expect(codeOf("x.ts", "// process.umask(0o077)\nconst a = 1;\n")).not.toContain("umask");
   });
 
-  test("src/, bin/ and scripts/ set no umask: no process.umask( and no shell umask command", () => {
+  test("src/, bin/ and scripts/ set no umask: no process.umask in any form, no shell umask command, no UMask= or Umask key", () => {
     const found: string[] = [];
     const all = files();
     for (const f of all) {
       const text = readFileSync(join(ROOT, f), "utf8");
-      const code = f.endsWith(".sh") ? scriptCodeOf(text) : codeOf(f, text);
+      const script = !/\.(ts|tsx|mts|js|mjs|cjs)$/.test(f);
+      const code = script ? scriptCodeOf(text) : codeOf(f, text);
       for (const re of SETS_UMASK) if (re.test(code)) found.push(`${f}: ${re}`);
+      if (!script) for (const u of umaskUses(f, text)) found.push(`${f}:${u}`);
     }
     expect(found).toEqual([]); // a mode that must be private: give it at creation (mode: 0o600 / 0o700) and chmod
     expect(all.length).toBeGreaterThan(300);
