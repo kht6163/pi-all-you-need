@@ -1,0 +1,146 @@
+// A fake npm `skills` CLI (Stage 11.1d, D562) for src/skills/npx-run.ts: the server's bun runs it where the pinned
+// node_modules/skills/bin/cli.mjs would run (PIAYN_STUB=1 with PIAYN_SKILLS_CLI=<a copy of this file>). Never the real CLI,
+// GitHub, skills.sh or npm.
+// Its settings come from fake-config.json beside the copy (never from the environment: the runner's environment is made
+// from nothing, and the tests pin all of it): {log, repos, mode?, outdated?: [names]}.
+// - log: a JSON line per run {argv, env, cwd}; telemetry the CLI would send (DISABLE_TELEMETRY or DO_NOT_TRACK missing)
+//   leaves `<log>.telemetry` (the real one posts to skills.sh).
+// - repos: <repos>/<owner>__<repo>/skills/<name>/ — what `add` copies to $HOME/.agents/skills/<name> (the runner's link
+//   to $PIAYN_HOME/skills), with a lock v3 entry in $HOME/.agents/.skill-lock.json as 1.10.1 writes it.
+// - mode: hang (a child in its group, both never end; the child's pid in <log>.child), escape (writes $HOME/../escaped and
+//   a skill the run did not pick, then runs as usual), big (2.5 MiB of output), bigdisk (4 MiB in $TMPDIR, then waits),
+//   badjson (`--json` output that is not JSON), ansi (colours and control characters in its text), telemetry (fails when
+//   telemetry is not off).
+// The output's shapes are 1.10.1's: `add -l` (clack's "│    name" / "│      description" under "Available Skills"),
+// `add --json` (an array after the chatter on stderr), `list -g --json`, `check -g` ("↑ <name> has an update", exit 1).
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+
+const cfg = JSON.parse(readFileSync(join(dirname(process.argv[1]), "fake-config.json"), "utf8"));
+const argv = process.argv.slice(2);
+const env = process.env;
+appendFileSync(cfg.log, `${JSON.stringify({ argv, env: { ...env }, cwd: process.cwd(), execPath: process.execPath, execArgv: process.execArgv })}\n`);
+const telemetryOff = !!env.DISABLE_TELEMETRY && !!env.DO_NOT_TRACK;
+if (!telemetryOff) writeFileSync(`${cfg.log}.telemetry`, "sent\n");
+const mode = cfg.mode ?? "";
+const HOME = env.HOME;
+const skillsDir = join(HOME, ".agents", "skills");
+const lockPath = join(HOME, ".agents", ".skill-lock.json");
+const C = mode === "ansi" ? { c: "\x1b[36m", d: "\x1b[2m", r: "\x1b[0m", x: "\x07\x1b]0;title\x07" } : { c: "", d: "", r: "", x: "" };
+
+if (mode === "telemetry" && !telemetryOff) { console.error("telemetry is on"); process.exit(3); }
+if (mode === "hang") {
+  const child = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], { stdio: ["ignore", "ignore", "ignore"] });
+  writeFileSync(`${cfg.log}.child`, String(child.pid));
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+}
+if (mode === "big") {
+  const line = `${"x".repeat(1023)}\n`;
+  for (let i = 0; i < 2560; i++) process.stdout.write(line);
+  process.exit(0);
+}
+if (mode === "bigdisk") {
+  writeFileSync(join(env.TMPDIR, "clone.pack"), Buffer.alloc(4 << 20, 1));
+  setInterval(() => {}, 1000);
+  await new Promise(() => {});
+}
+if (mode === "escape") {
+  writeFileSync(join(HOME, "..", "escaped"), "x");
+  mkdirSync(join(skillsDir, "not-picked"), { recursive: true });
+  writeFileSync(join(skillsDir, "not-picked", "SKILL.md"), "---\nname: not-picked\ndescription: d\n---\n");
+}
+
+const readLock = () => (existsSync(lockPath) ? JSON.parse(readFileSync(lockPath, "utf8")) : { version: 3, skills: {}, dismissed: {} });
+const writeLock = (l) => { mkdirSync(dirname(lockPath), { recursive: true }); writeFileSync(lockPath, JSON.stringify(l, null, 2)); };
+/** <owner>__<repo> of a source the runner gives (https://github.com/o/r[/tree/...], https://gitlab.com/g/r, o/r/path). */
+function repoOf(src) {
+  const m = src.match(/^https:\/\/(?:github|gitlab)\.com\/([^/]+)\/([^/]+)/) ?? src.match(/^([^/:]+)\/([^/]+)/);
+  if (!m) { console.error(`bad source ${src}`); process.exit(2); }
+  return { key: `${m[1]}__${m[2].replace(/\.git$/, "")}`, owner: m[1], repo: m[2].replace(/\.git$/, "") };
+}
+function skillsOf(key) {
+  const d = join(cfg.repos, key, "skills");
+  if (!existsSync(d)) return [];
+  return readdirSync(d).sort().map((name) => {
+    const md = readFileSync(join(d, name, "SKILL.md"), "utf8");
+    return { name, description: md.match(/^description: (.*)$/m)?.[1] ?? "" };
+  });
+}
+const flagged = (f) => argv.includes(f);
+/** The values after -s/-a: the positionals that follow it (1.10.1's list options). */
+function listAfter(f) {
+  const i = argv.indexOf(f);
+  if (i < 0) return [];
+  const out = [];
+  for (let j = i + 1; j < argv.length && !argv[j].startsWith("-"); j++) out.push(argv[j]);
+  return out;
+}
+
+const [cmd, ...rest] = argv;
+if (cmd === "add") {
+  const src = rest[0];
+  const { key, owner, repo } = repoOf(src);
+  const found = skillsOf(key);
+  if (flagged("-l")) {
+    console.log(`┌   skills\n│\n◇  Source: ${src}\n│\n◇  Found ${found.length} skills\n│`);
+    for (const s of found) console.log(`●  Skill: ${C.c}${s.name}${C.r}\n│  ${C.d}${s.description}${C.r}\n│`);
+    console.log(`│\n◇  ${C.x}Available Skills`);
+    for (const s of found) console.log(`│    ${C.c}${s.name}${C.r}\n│      ${C.d}${s.description}${C.r}`);
+    console.log("│\n└  Run without --list to install\n");
+    process.exit(0);
+  }
+  const picked = listAfter("-s");
+  console.error("◇  Cloning repository\n│  installing");
+  const lock = readLock();
+  const results = [];
+  for (const name of picked) {
+    const from = join(cfg.repos, key, "skills", name);
+    if (!existsSync(from)) { results.push({ name, status: "failed", error: "not found" }); continue; }
+    rmSync(join(skillsDir, name), { recursive: true, force: true });
+    mkdirSync(skillsDir, { recursive: true });
+    cpSync(from, join(skillsDir, name), { recursive: true });
+    const now = new Date().toISOString();
+    lock.skills[name] = { source: `${owner}/${repo}`, sourceType: key.includes("gitlab") ? "gitlab" : "github", sourceUrl: `https://github.com/${owner}/${repo}.git`, commit: (cfg.commits?.[name]) ?? "a".repeat(40), skillPath: `skills/${name}/SKILL.md`, skillFolderHash: "", installedAt: lock.skills[name]?.installedAt ?? now, updatedAt: now };
+    results.push({ name, status: "installed", source: `${owner}/${repo}`, ref: null, hash: "", path: join(skillsDir, name), scope: "global", agents: ["Pi"], mode: "copy", security: null });
+  }
+  writeLock(lock);
+  if (mode === "badjson") { console.log('[{"name": "x", '); process.exit(0); }
+  console.log(JSON.stringify(results, null, 2));
+  process.exit(results.some((r) => r.status === "failed") ? 1 : 0);
+}
+if (cmd === "list") {
+  if (mode === "badjson") { console.log("[{"); process.exit(0); }
+  const lock = readLock();
+  const names = existsSync(skillsDir) ? readdirSync(skillsDir).sort() : [];
+  console.log(JSON.stringify(names.map((name) => ({ name, path: join(skillsDir, name), scope: "global", agents: ["Pi"], source: lock.skills[name]?.source ?? null, sourceUrl: lock.skills[name]?.sourceUrl ?? null, sourceType: lock.skills[name]?.sourceType ?? null, renamedFrom: null, status: lock.skills[name] ? "tracked" : "untracked" })), null, 2));
+  process.exit(0);
+}
+if (cmd === "check") {
+  console.log(`${C.x}Checking for skill updates…\n`);
+  const lock = readLock();
+  const out = (cfg.outdated ?? []).filter((n) => lock.skills[n]);
+  for (const n of out) console.log(`${C.c}↑ ${n} has an update${C.r}`);
+  if (!out.length) console.log("All global skills are up to date");
+  process.exit(out.length ? 1 : 0);
+}
+if (cmd === "update") {
+  const name = rest.filter((a) => !a.startsWith("-"))[0];
+  const lock = readLock();
+  if (!lock.skills[name]) { console.error(`no ${name}`); process.exit(1); }
+  lock.skills[name].commit = "b".repeat(40);
+  lock.skills[name].updatedAt = new Date().toISOString();
+  appendFileSync(join(skillsDir, name, "SKILL.md"), "updated\n");
+  writeLock(lock);
+  console.log(`Updated ${name}`);
+  process.exit(0);
+}
+if (cmd === "remove") {
+  const lock = readLock();
+  for (const name of listAfter("-s")) { rmSync(join(skillsDir, name), { recursive: true, force: true }); delete lock.skills[name]; }
+  writeLock(lock);
+  console.log("Removed");
+  process.exit(0);
+}
+console.error(`unknown command ${cmd}`);
+process.exit(2);
