@@ -798,12 +798,13 @@ export async function serve(opts: ServeOptions) {
    * A session's delete (POST /api/sessions/:id/delete; the archived sessions' cleanup, Stage 6.0l): hidden for good
    * (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`. (Stage 9.5g1, D449) It is in
    * the trash: its worktree folder and uploads go when it is finished (src/features/deleted.ts). Throws SessionGone
-   * when it was deleted meanwhile. `members` (Stage 11.2c, D567): a lead's members outside its worktree go too.
+   * when it was deleted meanwhile. `members` (Stage 11.2c, D567): a lead's members outside its worktree go too. `by`
+   * (Stage 11.2d, D568: the orphans' cleanup): its trash item's, the parent it was left by.
    */
-  const deleteWhole = async (conv: any, id: string, o: { members?: boolean } = {}) => {
+  const deleteWhole = async (conv: any, id: string, o: { members?: boolean; by?: string } = {}) => {
     if (prepares.has(String(Number(id)))) stopSessionCommand(id); // (Stage 10.3b, D487) its setup command first: the make then ends
     await prepares.get(String(Number(id))); // (Stage 6.8j) its worktree being made: once it is
-    await deleteSession(conv, o.members ? { members: true } : {});
+    await deleteSession(conv, { ...(o.members ? { members: true } : {}), ...(o.by !== undefined ? { by: o.by } : {}) });
     closeStreamsOf(id);
     log(`session ${id} deleted (in the trash)`);
   };

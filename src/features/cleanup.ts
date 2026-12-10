@@ -9,13 +9,18 @@
  *   as Delete: the worktree goes, the branch and the uploads stay).
  * Each look is src/worktree-loss.ts (worktreeLoss, folderBytes) through the project's backend (git and du in its
  * folder on this computer, or on its SSH host): the server reads none of the worktrees' files itself.
+ * - (Stage 11.2d, D568) The sessions left without their parent: GET /api/cleanup/orphans lists them (orphanOf: a team
+ *   member whose lead is deleted or whose team ended (D124), a hidden subagent or workflow node whose parent is deleted —
+ *   left by a delete that failed); POST /api/cleanup/orphans {ids} puts each in the trash (as Delete) with `by` = its
+ *   parent, so the parent's restore (while it is in the trash) brings it back too. One at work stays.
  * (The old per-project HOME folders' cleanup, GET / POST /api/cleanup/homes and src/old-homes.ts (Stage 6.5o, D354), is
  * gone since Stage 7.0d, D377.)
  */
 import { context, getSession, projectSessions, SessionGone, SessionMeta, sessionOccupied, sessionProject, sessionWorktree, type Agent } from "../agent.ts";
+import { DeletedDoc, trashState } from "../deleted-doc.ts";
 import type { Backends } from "../backend.ts";
 import { NUM_ID } from "../ids.ts";
-import { hiddenLink } from "../links.ts";
+import { hiddenLink, linkKind } from "../links.ts";
 import { maskAll } from "../mask.ts";
 import { PROJECT_ID, ProjectError, type ProjectStore } from "../projects.ts";
 import { addLosses, folderBytes, lossesWithin, worktreeLoss, type WorktreeLoss } from "../worktree-loss.ts";
@@ -38,9 +43,28 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export type CleanupRouteDeps = {
   route: RouteFn; json: Json; log: Log; codedError: CodedError; agent: Agent;
   projects: Pick<ProjectStore, "get" | "resolveFor">; backends: Pick<Backends, "get">;
-  /** src/server.ts deleteWhole: a session's delete as POST /api/sessions/:id/delete does it (its worktree goes too). */
-  deleteWhole: (conv: any, id: string) => Promise<void>;
+  /**
+   * src/server.ts deleteWhole: a session's delete as POST /api/sessions/:id/delete does it (its worktree goes too); `by`
+   * (Stage 11.2d): its trash item's, as if that session's delete had taken it along.
+   */
+  deleteWhole: (conv: any, id: string, o?: { by?: string }) => Promise<void>;
 };
+
+/** (Stage 11.2d, D568) Why a session is left without its parent, and which: its link's session id; member (a team's) or subagent (a hidden link: a subagent or a workflow node). */
+export type Orphan = { why: "parent_deleted" | "team_ended"; parent: string; kind: "member" | "subagent" };
+/**
+ * Whether the live session `m` (its meta) is left without its parent (`pm`: the parent's meta, undefined when there is
+ * none): its parent deleted (in the trash or for good), or (a team member) its link marked ended (its lead was deleted:
+ * D124; a lead restored before Stage 11.2c kept it). A top-level session, PiP's or a deleted one: undefined.
+ */
+export function orphanOf(m: any, pm: any): Orphan | undefined {
+  const p = m?.parent;
+  if (!m?.createdAt || m.deletedAt || m.pip || !p || !NUM_ID.test(String(p.sessionId))) return undefined;
+  const parent = String(Number(p.sessionId)), kind = linkKind(p) === "team" ? "member" : "subagent";
+  if (!pm?.createdAt || pm.deletedAt) return { why: "parent_deleted", parent, kind };
+  if (kind === "member" && p.ended) return { why: "team_ended", parent, kind };
+  return undefined;
+}
 
 /** An archived session the cleanup may take: its row and its own worktree's path (a linked session's in its parent's is not its own). */
 type Archived = { id: string; title: string; projectId: string; updatedAt: number; worktree?: { path: string; branch: string } };
@@ -127,8 +151,74 @@ export function registerCleanupRoutes({ route, json, log, codedError, agent, pro
     if (await sessionOccupied(conv)) throw new WorktreeError(409, "session_busy", "the session is working");
     await deleteWhole(conv, id);
   };
+  const metaOf = (id: unknown): Promise<any> => agent.harness.snapshot(SessionMeta, Number(id) as any, context).catch(() => undefined);
+  /** (Stage 11.2d) Every session left without its parent, the most recently used first, at most CLEANUP_MAX: one scan. */
+  const orphans = async () => {
+    const found: { id: string; m: any; o: Orphan }[] = [];
+    const parents = new Map<string, any>();
+    let cursor: any;
+    for (let pages = 0; pages < 100_000; pages++) {
+      const c0 = cursor;
+      const page: any = await agent.harness.commit((tx: any) => tx.scanConversations({ order: "descending" }, 200, c0), context);
+      for (const c of page.items as any[]) {
+        if (c.owner) continue;
+        const m = await metaOf(c.id);
+        if (!m?.parent || !m.createdAt || m.deletedAt) continue;
+        const pid = String(Number(m.parent.sessionId));
+        if (!parents.has(pid)) parents.set(pid, await metaOf(pid));
+        const o = orphanOf(m, parents.get(pid));
+        if (o) found.push({ id: String(c.id), m, o });
+      }
+      if (!page.next) break;
+      cursor = page.next;
+    }
+    found.sort((a, b) => (Number(b.m.updatedAt) || 0) - (Number(a.m.updatedAt) || 0) || Number(b.id) - Number(a.id));
+    const items = ((await agent.harness.snapshot(DeletedDoc, context).catch(() => undefined)) as any)?.items ?? {};
+    const now = Date.now();
+    const sessions = found.slice(0, CLEANUP_MAX).map(({ id, m, o }) => {
+      const pm = parents.get(o.parent), it = items[o.parent];
+      const busy = agent.activity.field(id).busy === true;
+      return {
+        id, title: maskAll(m.title || "") || "(untitled)", projectId: agent.projectOf(m), updatedAt: Number(m.updatedAt) || 0,
+        kind: o.kind, why: o.why, ...(typeof m.parent.name === "string" ? { name: maskAll(m.parent.name) } : {}),
+        parent: { id: o.parent, ...(pm?.createdAt ? { title: maskAll(pm.title || "") || "(untitled)" } : {}), ...(it && trashState(it, now) === "trash" ? { trash: true } : {}) },
+        ...(busy ? { busy: true } : {}),
+      };
+    });
+    return { sessions, more: found.length > sessions.length };
+  };
+  /** (Stage 11.2d) One orphan of a run: in the trash, `by` its parent; throws why it stays. */
+  const takeOrphan = async (id: string): Promise<void> => {
+    const conv = await getSession(agent, id);
+    const m = conv ? await metaOf(conv.id) : undefined;
+    if (!conv || !m?.createdAt || m.deletedAt) throw new SessionGone("no such session");
+    const o = orphanOf(m, m.parent && NUM_ID.test(String(m.parent.sessionId)) ? await metaOf(m.parent.sessionId) : undefined);
+    if (!o) throw Object.assign(new Error("not an orphan"), { stays: "not_orphan" });
+    if (await sessionOccupied(conv)) throw Object.assign(new Error("the session is working"), { stays: "busy" });
+    await deleteWhole(conv, id, { by: o.parent });
+  };
   route("/api/cleanup", { tree: true }, async ({ req, url, smallJson }) => {
     try {
+      // (Stage 11.2d, D568) GET /api/cleanup/orphans -> {sessions: [{id, title, projectId, updatedAt, kind: member |
+      // subagent, why: parent_deleted | team_ended, name?, parent: {id, title? (its meta still there), trash? (restorable
+      // from the trash)}, busy?}] (the most recently used first, at most CLEANUP_MAX), more}; POST {ids} -> {done, stayed:
+      // [{id, why: gone | not_orphan | busy | failed}]}; 400 bad_cleanup.
+      if (url.pathname === "/api/cleanup/orphans") {
+        if (req.method === "GET") return json(200, await orphans());
+        if (req.method !== "POST") return json(405, { error: "method not allowed" });
+        const { body, error } = await smallJson(64 * 1024);
+        if (error) return error;
+        const ids = body?.ids;
+        if (!Array.isArray(ids) || !ids.length || ids.length > CLEANUP_MAX || !ids.every((x: unknown) => typeof x === "string" && NUM_ID.test(x))) {
+          return json(400, { error: `send {ids: 1 to ${CLEANUP_MAX} session ids}`, code: "bad_cleanup" });
+        }
+        const done: string[] = [], stayed: { id: string; why: string }[] = [];
+        for (const id of [...new Set(ids as string[])]) {
+          try { await takeOrphan(id); done.push(id); } catch (e: any) { stayed.push({ id, why: e?.stays ?? (e instanceof SessionGone ? "gone" : "failed") }); }
+        }
+        log(`cleanup of sessions without their parent: ${done.length} in the trash, ${stayed.length} stayed`);
+        return json(200, { done, stayed });
+      }
       // GET /api/cleanup/worktrees?project=<id>: what deleting every session of the project loses with their
       // worktrees, added up -> {worktrees, changes, changesMore?, env, unknown} (addLosses); 404 no_such_project.
       if (url.pathname === "/api/cleanup/worktrees") {

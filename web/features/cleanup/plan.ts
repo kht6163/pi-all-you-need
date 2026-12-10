@@ -98,3 +98,24 @@ export function cleanupBatches<T>(ids: T[], n = CLEANUP_BATCH): T[][] {
   for (let i = 0; i < ids.length; i += n) out.push(ids.slice(i, i + n));
   return out;
 }
+
+// ---- (Stage 11.2d, D568) the sessions left without their parent: GET /api/cleanup/orphans
+export type OrphanSession = { id: string; title?: string; projectId?: string; updatedAt?: number; kind?: "member" | "subagent"; why?: "parent_deleted" | "team_ended"; name?: string; parent?: { id: string; title?: string; trash?: boolean }; busy?: boolean };
+/** What the sheet acts on in the orphans' plan: every row, the ids it takes (not those at work), how many are at work. */
+export function orphanPlanView(plan: any): { sessions: OrphanSession[]; ids: string[]; busy: number; more: boolean } {
+  const sessions: OrphanSession[] = plan && Array.isArray(plan.sessions) ? plan.sessions.filter((s: any) => s && typeof s.id === "string") : [];
+  return { sessions, ids: sessions.filter((s) => s.busy !== true).map((s) => s.id), busy: sessions.filter((s) => s.busy === true).length, more: !!(plan && plan.more) };
+}
+/** One orphan's line under its title, [key, params]: a member (its name, its lead) or a subagent (its parent); the parent #id when its title is gone. */
+export function orphanLine(s: OrphanSession): [string, Record<string, unknown>] {
+  const parent = s.parent?.title || `#${s.parent?.id ?? "?"}`;
+  return s.kind === "member" ? ["cleanup.orphanMember", { name: s.name ?? "", parent }] : ["cleanup.orphanSubagent", { parent }];
+}
+/** Its marks, [class, key] each: its parent in the trash (restoring it brings this one back), its team ended (its lead there), at work. */
+export function orphanMarks(s: OrphanSession): [string, string][] {
+  const out: [string, string][] = [];
+  if (s.parent?.trash) out.push(["cu-warn", "cleanup.orphanInTrash"]);
+  else if (s.why === "team_ended") out.push(["cu-warn", "cleanup.orphanEnded"]);
+  if (s.busy) out.push(["cu-warn", "cleanup.orphanBusy"]);
+  return out;
+}

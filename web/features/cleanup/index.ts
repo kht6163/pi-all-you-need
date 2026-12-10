@@ -40,6 +40,6 @@ contribute("settingsProjects", { order: 26, Component: CuCardPart });
 
 if (page.has("on")) {
   hook("deleteConfirm", 6, deleteLines);
-  entry("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { page.leaveSettings(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space" }));
+  entry("launcher", 86, (L: { act: (label: string, icon: string, run: () => void, more: object) => void }) => L.act(t("cleanup.title"), "archive", () => { page.leaveSettings(); openCleanup(); }, { keywords: "clean up cleanup archived sessions worktrees delete disk space orphans parent team members subagents" }));
   overlay("cleanup", () => closeCleanup(), { login: 86, hashchange: 46, "open:overlay": 46, "open:launcher": 56, "open:settings": 56, settings: 66 });
 }

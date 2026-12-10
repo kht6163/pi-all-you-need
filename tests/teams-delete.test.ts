@@ -80,3 +80,48 @@ describe("a lead's delete and its members outside its worktree (Stage 11.2c, D56
   });
 });
 const listedIds = async () => (await rows()).map((x) => x.id);
+
+// (Stage 11.2d, D568) The sessions left without their parent: GET /api/cleanup/orphans lists them (a lead's members whose
+// lead is deleted or whose team ended, a hidden subagent or workflow node whose parent is deleted: a delete that failed);
+// POST /api/cleanup/orphans {ids} puts them in the trash with `by` = the parent, so the parent's restore brings them back
+// (with their team link: the `ended` mark goes). One at work stays (busy); one that is no orphan (any more) stays.
+describe("the orphans' cleanup (Stage 11.2d, D568)", () => {
+  test("orphanOf: a deleted parent, an ended team; not a top-level session, a live parent, PiP's, a deleted one", async () => {
+    const { orphanOf } = await import("../src/features/cleanup.ts");
+    const live = { createdAt: 1 }, gone = { createdAt: 1, deletedAt: 2 };
+    const member = (ended?: number) => ({ createdAt: 1, parent: { kind: "team", sessionId: "4", name: "a", ...(ended ? { ended } : {}) } });
+    const sub = { createdAt: 1, parent: { sessionId: "4", name: "s" } };
+    expect([orphanOf(member(), gone), orphanOf(member(), undefined), orphanOf(member(5), live), orphanOf(sub, gone)]).toEqual([
+      { why: "parent_deleted", parent: "4", kind: "member" }, { why: "parent_deleted", parent: "4", kind: "member" },
+      { why: "team_ended", parent: "4", kind: "member" }, { why: "parent_deleted", parent: "4", kind: "subagent" },
+    ]);
+    expect([orphanOf(member(), live), orphanOf(sub, live), orphanOf({ createdAt: 1 }, undefined), orphanOf({ ...sub, pip: true }, gone), orphanOf({ ...sub, deletedAt: 3 }, gone), orphanOf({ createdAt: 1, parent: { sessionId: "x" } }, undefined)])
+      .toEqual([undefined, undefined, undefined, undefined, undefined, undefined]);
+  });
+
+  test("GET lists a member left by its deleted lead; POST: in the trash by the lead (another stays: not an orphan); the lead's restore brings it back in the team", async () => {
+    const lead = await newSession(c);
+    await c.post(`/api/sessions/${lead}/rename`, { title: "Orphan lead" });
+    const a = await start(lead, "orph-a");
+    const plain = await newSession(c);
+    expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
+    await until(a, (s) => s.team?.lead?.gone && s);
+    const g = await c.get("/api/cleanup/orphans");
+    expect(g.status).toBe(200);
+    const row = (g.j.sessions as any[]).find((x) => x.id === a);
+    expect(row).toMatchObject({ id: a, kind: "member", name: "orph-a", why: "parent_deleted", parent: { id: lead, title: "Orphan lead", trash: true } });
+    expect((g.j.sessions as any[]).some((x) => x.id === plain || x.id === lead)).toBe(false);
+    const r = await c.post("/api/cleanup/orphans", { ids: [a, plain] });
+    expect([r.status, r.j.done, r.j.stayed]).toEqual([200, [a], [{ id: plain, why: "not_orphan" }]]);
+    expect((await trashItem(a))?.by).toBe(lead);
+    expect(((await c.get("/api/cleanup/orphans")).j.sessions as any[]).some((x) => x.id === a)).toBe(false);
+    const back = await c.post(`/api/trash/${lead}/restore`, {});
+    expect([back.status, [...back.j.restored].sort()]).toEqual([200, [lead, a].sort()]);
+    expect((await rowOf(a))?.link).toEqual({ kind: "team", sessionId: lead, name: "orph-a" });
+    await until(lead, (s) => s.team?.members?.find((m: any) => m.name === "orph-a")?.status === "idle");
+  }, 60_000);
+
+  test("a bad body: 400 bad_cleanup", async () => {
+    for (const body of [{}, { ids: [] }, { ids: ["x"] }]) expect([(await c.post("/api/cleanup/orphans", body)).status, (await c.post("/api/cleanup/orphans", body)).j.code]).toEqual([400, "bad_cleanup"]);
+  });
+});

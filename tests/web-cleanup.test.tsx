@@ -228,7 +228,7 @@ describe("the archived sessions' cleanup sheet (React)", () => {
     expect([$("cu-sheet").hidden, app.inert, page.layers.map(([k]) => k), page.log[0]]).toEqual([false, true, ["cleanup"], ["sheetOpener"]]);
     await waitFor(() => expect(notes()).toEqual([tt("cleanup.none")]));
     expect([$("cu-title").textContent, $("cu-lead").textContent, $("cu-close").getAttribute("aria-label"), document.activeElement?.className]).toEqual([tt("cleanup.title"), tt("cleanup.lead"), tt("cleanup.close"), "cf-panel cu-pnl"]);
-    expect([...document.querySelectorAll('#cu-body [role="radio"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-days:7", "false"], ["cu-days:30", "true"], ["cu-days:90", "false"], ["cu-days:0", "false"]]);
+    expect([...document.querySelectorAll('#cu-body .cu-age [role="radio"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-days:7", "false"], ["cu-days:30", "true"], ["cu-days:90", "false"], ["cu-days:0", "false"]]);
     await act(async () => { (document.querySelector('#cu-body [data-ui-key="cu-days:0"]') as HTMLElement).click(); });
     await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-row").length).toBe(2));
     expect([...document.querySelectorAll("#cu-body .cu-row")].map((r) => (r as HTMLElement).dataset.id)).toEqual(["3", "4"]);
@@ -294,6 +294,50 @@ describe("the archived sessions' cleanup sheet (React)", () => {
     page.log.length = 0;
     await act(async () => { page.layers.find(([k]) => k === "cleanup")![1](); });
     expect([$("cu-sheet").hidden, page.log.filter((l) => l[0] === "focusBack" || l[0] === "syncInert")]).toEqual([true, [["syncInert"], ["focusBack", "opener"]]]);
+  });
+
+  test("(Stage 11.2d, D568) the sessions without their parent: the card counts them and opens the sheet on them; their rows and marks; to the trash (not those at work), then the plan again", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    const O = (id: string, more: Record<string, unknown>) => ({ id, title: `o${id}`, projectId: "p", updatedAt: Date.now() - 60_000, ...more });
+    const PLAN = { sessions: [O("8", { kind: "member", why: "parent_deleted", name: "rev", parent: { id: "5", title: "Lead", trash: true } }), O("9", { kind: "subagent", why: "parent_deleted", parent: { id: "6" }, busy: true }), O("10", { kind: "member", why: "team_ended", name: "w", parent: { id: "7", title: "L2" } })], more: false };
+    const posts: [string, string | undefined][] = [];
+    let after = false;
+    setApi(async (path, init) => {
+      if (path === "/api/cleanup/orphans" && init?.method === "POST") { posts.push([path, init.body as string]); after = true; return { done: ["8", "10"], stayed: [] }; }
+      if (path === "/api/cleanup/orphans") return after ? { sessions: [], more: false } : PLAN;
+      if (path === "/api/cleanup?days=30") return { sessions: [], totals: {} };
+      throw new Error("HTTP 404");
+    });
+    // the card: how many, and its own button
+    const part = slots.list<{ args: unknown[] }>("settingsProjects")[0]!;
+    const view = render(createElement(part.Component, { args: [] }));
+    try {
+      await waitFor(() => expect($("cu-orphans-hint").textContent).toBe(tt("cleanup.cardOrphans", { count: 3 })));
+      await act(async () => { $("cu-open-orphans").click(); });
+    } finally { view.unmount(); }
+    expect([cleanup.getState().open, cleanup.getState().kind]).toEqual([true, "orphans"]);
+    await waitFor(() => expect(document.querySelectorAll("#cu-body .cu-row").length).toBe(3));
+    expect([$("cu-title").textContent, $("cu-lead").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual([tt("cleanup.orphansTitle"), tt("cleanup.orphansLead"), false]);
+    expect([...document.querySelectorAll('#cu-body [data-ui-key^="cu-kind"]')].map((b) => [b.getAttribute("data-ui-key"), b.getAttribute("aria-checked")])).toEqual([["cu-kind:archived", "false"], ["cu-kind:orphans", "true"]]);
+    const row = (id: string) => document.querySelector(`#cu-body .cu-row[data-id="${id}"]`)!;
+    expect(row("8").querySelector(".cu-meta")!.textContent!.startsWith(`${tt("cleanup.orphanMember", { name: "rev", parent: "Lead" })} · proj · `)).toBe(true);
+    expect(row("9").querySelector(".cu-meta")!.textContent!.startsWith(tt("cleanup.orphanSubagent", { parent: "#6" }))).toBe(true);
+    expect([8, 9, 10].map((id) => [...row(String(id)).querySelectorAll(".cu-badge")].map((b) => b.textContent))).toEqual([[tt("cleanup.orphanInTrash")], [tt("cleanup.orphanBusy")], [tt("cleanup.orphanEnded")]]);
+    for (const want of [tt("cleanup.orphansSummary", { count: 3 }), tt("cleanup.orphansBusy", { count: 1 })]) expect([want, notes().includes(want)]).toEqual([want, true]);
+    expect((document.querySelector('#cu-body [data-cu="orphans"]') as HTMLElement).textContent).toBe(tt("cleanup.orphansDelete", { count: 2 }));
+    await act(async () => { (document.querySelector('#cu-body [data-cu="orphans"]') as HTMLElement).click(); });
+    expect([document.activeElement?.id, document.querySelector("#cu-body .cu-ask")!.textContent!.includes(tt("cleanup.askOrphans", { count: 2 }))]).toEqual(["cu-no", true]);
+    page.log.length = 0;
+    await act(async () => { (document.querySelector('#cu-body [data-cu="yes"]') as HTMLElement).click(); });
+    await waitFor(() => expect(notes()).toContain(tt("cleanup.doneOrphans", { count: 2 })));
+    expect(posts).toEqual([["/api/cleanup/orphans", JSON.stringify({ ids: ["8", "10"] })]]);
+    expect(notes()).toContain(tt("cleanup.orphansNone"));
+    expect(page.log.filter((l) => l[0] === "forgetSession")).toEqual([["forgetSession", "8", false], ["forgetSession", "10", false]]);
+    // the other kind: the archived sessions' plan, the age choice back
+    await act(async () => { (document.querySelector('#cu-body [data-ui-key="cu-kind:archived"]') as HTMLElement).click(); });
+    await waitFor(() => expect(notes()).toEqual([tt("cleanup.none")]));
+    expect([$("cu-title").textContent, !!document.querySelector("#cu-body .cu-age")]).toEqual([tt("cleanup.title"), true]);
+    close();
   });
 
   test("a failed plan says so (the request's error in words); a sign-out says nothing", async () => {

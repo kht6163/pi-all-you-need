@@ -170,13 +170,22 @@ export function registerTeamRoutes({ log, agent, sessionRoute, json, registerSta
     }, context).catch((e: any) => log(`session ${id}: its lead's team record not updated: ${errLine(e)}`));
     changed(lead);
   });
-  // (Stage 9.5g1, D449) a member back from the trash: its mark in its lead's record goes, while its name is still its own
+  // (Stage 9.5g1, D449) a member back from the trash: its mark in its lead's record goes, while its name is still its own.
+  // (Stage 11.2d, D568) Its lead there too (the orphans' cleanup deleted it `by` the lead, after the lead's delete marked
+  // its link ended): the `ended` mark goes, under its own lock (the restore holds none)
   onSessionRestored(async (cid) => {
     const id = String(Number(cid));
     const link = (await metaOf(id))?.parent;
     if (!link || linkKind(link) !== "team" || !ID.test(String(link.sessionId))) return;
     const lead = String(Number(link.sessionId));
     const lconv = await getSession(agent, lead);
+    const self = link.ended && lconv && alive(await metaOf(lead)) ? await getSession(agent, id) : undefined;
+    if (self) {
+      await withSessionLock(id, () => self.commit(async (tx: any) => {
+        const m = await tx.doc(SessionMeta, self.id);
+        if (m.parent && linkKind(m.parent) === "team" && String(Number(m.parent.sessionId)) === lead) delete m.parent.ended;
+      }, context)).catch((e: any) => log(`session ${id}: its link not marked again: ${errLine(e)}`));
+    }
     await lconv?.commit(async (tx: any) => {
       const doc: TeamState = await tx.doc(TeamDoc, lconv.id);
       const r = Object.hasOwn(doc.members, link.name) ? doc.members[link.name] : undefined;

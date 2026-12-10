@@ -368,11 +368,14 @@ export async function archiveSession(conv: any, archived: boolean, agent?: Pick<
  * TRASH_DAYS (restoreSession), then finished (src/features/deleted.ts). `trash: false` (a project's delete, a session
  * that failed to be made, PiP's): finished at once, no restore.
  * `members` (Stage 11.2c, D567): a lead's delete takes its team members outside its worktree along too (its item says
- * so: src/features/teams.ts).
+ * so: src/features/teams.ts). `by` (Stage 11.2d, D568): deleted as that session's linked one (the orphans' cleanup,
+ * src/features/cleanup.ts: its item's `by` is the parent it was left by, so the parent's restore brings it back), as a
+ * cascade's own deletes are; its own `after` hooks run under its own id as always.
  */
-export async function deleteSession(conv: any, o: { trash?: boolean; members?: boolean } = {}): Promise<void> {
+export async function deleteSession(conv: any, o: { trash?: boolean; members?: boolean; by?: string } = {}): Promise<void> {
   const id = String(conv.id);
-  await withSessionLock(id, () => deleteSessionLocked(conv, o));
+  const own = () => withSessionLock(id, () => deleteSessionLocked(conv, o));
+  await (o.by !== undefined && o.by !== id ? cascade.run(o.by, own) : own());
   // (outside the lock: onSessionDeleted's `after` hooks take other sessions' locks)
   await cascade.run(id, async () => { for (const hook of afterDeleteHooks) await hook(id).catch(() => {}); });
   const it = await markStopped(conv);
