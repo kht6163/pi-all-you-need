@@ -310,7 +310,7 @@ describe("what it shows", () => {
 // request); missing there, in the folders the answer's other paths name (the nearest before it first), then the one
 // file of the project with that name (GET /files?q=); several: which, in the error.
 describe("a bare name from the log", () => {
-  const files = (q: string) => `/api/sessions/7/files?q=${encodeURIComponent(q)}`;
+  const files = (q: string) => `/api/sessions/7/files?q=${encodeURIComponent(q)}&fresh=1`; // (Stage 11.1s: made now)
   const missing = () => Object.assign(new Error("no such file or folder"), { code: "no_such_file" });
   const html = (path: string) => ({ ...TEXT, path: `/p/${path}`, display: path, lang: "html" });
 

@@ -1,8 +1,8 @@
 // Stage 11.1r: a bare file name in an answer (Stage 11.1n: no "/" in it, `a.html` in a table under its folder
 // `docs/x/`) opens in the viewer from the folder the answer names; a file of that name at the session folder's top wins;
-// `name:150` scrolls to its line. The stub model echoes the message, so its answer holds the paths. (The project's one file of a name the
-// answer gives no folder for is tests/web-viewer.test.tsx's: here the list GET /files?q= gave right after the answer
-// lacked the new file on the first click, the next one had it — not worked out yet.) Runs on the fragment server; the files,
+// `name:150` scrolls to its line. The stub model echoes the message, so its answer holds the paths. A name the answer gives no folder for opens
+// the project's one file of that name (Stage 11.1s: the list asked fresh — the composer's, made when the session opened,
+// before the file, is kept for 2 s at least). Runs on the fragment server; the files,
 // made in the new session's project (its folder: the session's), are removed at the end. The names that are not where
 // they were first looked for (the session folder's top) are 404s of /view: the browser's network log entries (taken
 // here), not the app's errors.
@@ -73,6 +73,30 @@ export default [
       } finally {
         rmSync(dir, { recursive: true, force: true });
         rmSync(top, { force: true });
+      }
+    },
+  },
+  {
+    name: "bare-paths (Stage 11.1s): a name the answer gives no folder for opens the project's one file of that name",
+    async run(ctx) {
+      const sid = await freshSession(ctx);
+      const { page } = ctx;
+      const root = await projectOf(ctx, sid);
+      const tag = `bp${Date.now().toString(36)}`;
+      const dir = join(root, tag);
+      const name = `${tag}-only.txt`;
+      mkdirSync(join(dir, "deep", "y"), { recursive: true });
+      writeFileSync(join(dir, "deep", "y", name), "the only one\n");
+      try {
+        const mark = `${tag} lone`;
+        await submit(page, `${mark}: see \`${name}\``);
+        await page.until(`!__piayn.busy && ${answer(mark)} && ${answer(mark)}.querySelector("code[data-path]")`, "the answer");
+        await openFrom(ctx, answer(mark), name, `${tag}/deep/y/${name}`);
+        await page.until(`document.getElementById("fv-body").textContent.includes("the only one")`, "its text");
+        await closeViewer(ctx);
+        expect(otherErrors(ctx, sid)).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
       }
     },
   },

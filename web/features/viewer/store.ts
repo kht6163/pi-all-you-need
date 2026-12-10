@@ -68,7 +68,7 @@ const MANY_SHOWN = 3;
 /**
  * (Stage 11.1n) Where a bare name missing in the session's folder is: the first of `near`'s folders that has it (in
  * their order), else the project's one file of that name (GET /files?q=, the @ list: the session's folder, confined as
- * the view route is). {view} found; {many} several files of that name and no folder of `near` has it; {} none.
+ * the view route is; &fresh=1, Stage 11.1s: made now — the kept list may be older than a file the agent just wrote). {view} found; {many} several files of that name and no folder of `near` has it; {} none.
  */
 async function findBare(sid: string, name: string, near: string[]): Promise<{ path?: string; view?: FileView; many?: string[] }> {
   const look = async (path: string) => {
@@ -80,7 +80,7 @@ async function findBare(sid: string, name: string, near: string[]): Promise<{ pa
   }
   let files: string[] = [];
   try {
-    const r = (await api(`/api/sessions/${encodeURIComponent(sid)}/files?q=${encodeURIComponent(name)}`)) as { files?: unknown };
+    const r = (await api(`/api/sessions/${encodeURIComponent(sid)}/files?q=${encodeURIComponent(name)}&fresh=1`)) as { files?: unknown };
     if (Array.isArray(r?.files)) files = r.files.filter((f): f is string => typeof f === "string" && (f === name || f.endsWith(`/${name}`)));
   } catch (e) { if (loggedOut(e)) throw e; }
   if (files.length > 1) return { many: files };

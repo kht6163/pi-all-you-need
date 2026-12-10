@@ -41,6 +41,18 @@ describe("FileLists (unit)", () => {
     fail = false;
     expect((await lists.get("k", o)).version).toBe("v5");
   });
+  test("(Stage 11.1s) fresh: never a plain ask's kept list; another fresh ask's if it started 500 ms ago at most; kept for the plain asks", async () => {
+    let now = 1000, made = 0;
+    const lists = new FileLists(() => now, async () => { made++; return list(made); });
+    const o = {} as any;
+    expect((await lists.get("k", o)).version).toBe("v1");
+    now += 1; expect((await lists.get("k", o, true)).version).toBe("v2");
+    expect((await lists.get("k", o)).version).toBe("v2");
+    const [a, b] = await Promise.all([lists.get("k", o, true), lists.get("k", o, true)]);
+    now += 500; const c = await lists.get("k", o, true);
+    expect([a.version, b.version, c.version, made]).toEqual(["v2", "v2", "v2", 2]);
+    now += 1; expect((await lists.get("k", o, true)).version).toBe("v3");
+  });
   test("filterFiles: any case, the list as it is for an empty q", () => {
     const l: FileList = { files: ["src/App.ts", "README.md", "lib/app.js"], truncated: true, version: "v", source: "git" };
     expect(filterFiles(l, "APP").files).toEqual(["src/App.ts", "lib/app.js"]);
@@ -82,6 +94,12 @@ describe("GET /files", () => {
     expect((await get(`/api/sessions/${sid}/files?since=${r.j.version}`)).j).toEqual({ same: true, version: r.j.version });
     expect((await get(`/api/sessions/${sid}/files?since=old`)).j.files.length).toBe(6);
     expect((await get(`/api/sessions/${sid}/files?q=SRC/`)).j.files).toEqual(["src/app.ts", "src/deep/x.ts"]);
+    // (Stage 11.1s) a file made since: ?fresh=1 has it while the kept list (fresh for 2 s at least) does not
+    writeFileSync(join(P, "src/deep/new-one.ts"), "x");
+    const kept = (await get(`/api/sessions/${sid}/files?q=new-one`)).j;
+    const made = (await get(`/api/sessions/${sid}/files?q=new-one&fresh=1`)).j;
+    expect(made.files).toEqual(["src/deep/new-one.ts"]);
+    if (kept.version === r.j.version) expect(kept.files).toEqual([]); // (unless 2 s went by, a slow machine)
     expect((await get(`/api/sessions/${sid}/files?q=${"a".repeat(257)}`)).j.code).toBe("bad_query");
     expect((await get(`/api/sessions/${sid}/files?q=a%00b`)).status).toBe(400);
     expect((await get(`/api/sessions/99999/files`)).status).toBe(404);

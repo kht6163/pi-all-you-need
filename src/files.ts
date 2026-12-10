@@ -27,6 +27,11 @@ const GIT_BYTES = 16 * 1024 * 1024;
 /** A list is fresh for ten times what it took to make, within these bounds: a slow walk is not repeated every keystroke. */
 const FRESH_MIN_MS = 2_000;
 const FRESH_MAX_MS = 60_000;
+/**
+ * (Stage 11.1s) A list asked for fresh (GET /files?fresh=1: a bare name in an answer looked for, which the agent may have
+ * just written) is made again unless another fresh ask started one this long ago at most (asks at once share it).
+ */
+export const FRESH_ASKED_MS = 500;
 /** How many folders' lists are kept. */
 const KEEP = 16;
 /** The longest ?q= taken. */
@@ -127,17 +132,22 @@ export function filterFiles(list: FileList, q: string): FileList {
   return needle ? { ...list, files: list.files.filter((p) => p.toLowerCase().includes(needle)) } : list;
 }
 
-type Entry = { at: number; freshFor: number; list: Promise<FileList> };
+type Entry = { at: number; started: number; asked: boolean; freshFor: number; list: Promise<FileList> };
 
-/** Lists by folder (key: project id + folder), made at most once at a time per folder and kept while fresh. */
+/**
+ * Lists by folder (key: project id + folder), made at most once at a time per folder and kept while fresh. `fresh`
+ * (Stage 11.1s): a kept one only if a fresh ask started it FRESH_ASKED_MS ago at most — a list kept for seconds (10x
+ * what it took: up to a minute in a large repository; the composer's, made as the session opened) lacks a file made
+ * since, which a bare name the agent just wrote needs. The list made is kept for the plain asks too.
+ */
 export class FileLists {
   private lists = new Map<string, Entry>();
   constructor(private now: () => number = Date.now, private make: (o: FilesTarget) => Promise<FileList> = listFiles) {}
 
-  get(key: string, o: FilesTarget): Promise<FileList> {
+  get(key: string, o: FilesTarget, fresh = false): Promise<FileList> {
     const kept = this.lists.get(key), now = this.now();
-    if (kept && now - kept.at < kept.freshFor) return kept.list;
-    const entry: Entry = { at: now, freshFor: Number.POSITIVE_INFINITY, list: this.make(o) };
+    if (kept && (fresh ? kept.asked && now - kept.started <= FRESH_ASKED_MS : now - kept.at < kept.freshFor)) return kept.list;
+    const entry: Entry = { at: now, started: now, asked: fresh, freshFor: Number.POSITIVE_INFINITY, list: this.make(o) };
     this.lists.delete(key);
     this.lists.set(key, entry);
     for (const k of this.lists.keys()) { if (this.lists.size <= KEEP) break; this.lists.delete(k); }

@@ -128,15 +128,16 @@ export function registerFilesRoutes({ sessionRoute, json, log, agent, codedError
   // The session folder's files for @ mentions (Stage 2.4c, src/files.ts): GET /files -> {files, truncated, version,
   // source} (git ls-files in the project's folder, else a capped walk; kept a few seconds per folder). ?since=<version>
   // -> {same: true, version} while the list is unchanged. ?q= (optional): only the paths holding q (any case), a
-  // prefilter for clients that do not want the whole list; the composer ranks the whole list itself (lib.js).
+  // prefilter for clients that do not want the whole list; the composer ranks the whole list itself (lib.js). ?fresh=1
+  // (Stage 11.1s, the viewer's bare name): a list made now, not the kept one (src/files.ts FileLists FRESH_ASKED_MS).
   sessionRoute("files", {}, async ({ req, url, conv, gone }) => {
     if (req.method !== "GET") return;
-    const q = url.searchParams.get("q") ?? "", since = url.searchParams.get("since");
+    const q = url.searchParams.get("q") ?? "", since = url.searchParams.get("since"), fresh = url.searchParams.get("fresh") === "1";
     if (q.length > FILES_QUERY_MAX || q.includes("\0")) return json(400, { error: "invalid q", code: "bad_query" });
     try {
       const p = projects.resolveFor({ conversationId: conv.id, projectId: (await sessionProject(agent, conv)) || null });
       const cwd = await sessionFolder(agent, conv, p.path, remotePaths(p));
-      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { runner: backends.get(p), root: p.path, cwd });
+      const list = await fileLists.get(`${p.id}\0${cwd ?? ""}`, { runner: backends.get(p), root: p.path, cwd }, fresh);
       if (since !== null && since === list.version && !q) return json(200, { same: true, version: list.version });
       return json(200, maskDeep(filterFiles(list, q)));
     } catch (e) {
