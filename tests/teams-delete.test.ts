@@ -61,7 +61,7 @@ describe("a lead's delete and its members outside its worktree (Stage 11.2c, D56
     const a = await start(lead, "stay-a");
     expect((await c.post(`/api/sessions/${lead}/delete`, {})).status).toBe(200);
     await until(a, (s) => s.team?.lead?.gone && s);
-    expect((await rowOf(a))?.link).toBeUndefined();
+    expect((await rowOf(a))?.link).toEqual({ kind: "team", sessionId: lead, name: "stay-a", ended: true }); // (Stage 11.3d, D570: none before)
     expect((await c.post(`/api/trash/${lead}/restore`, {})).status).toBe(200);
     await until(a, (s) => s.team?.lead?.gone === false && s);
     expect((await rowOf(a))?.link).toEqual({ kind: "team", sessionId: lead, name: "stay-a" });

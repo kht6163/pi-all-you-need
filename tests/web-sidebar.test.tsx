@@ -404,6 +404,28 @@ describe("(Stage 11.3d, D570) the list without its team members: a lead's team s
     } finally { await act(() => setClock(null)); }
   });
 
+  test("(11.3e) members whose lead was deleted (link `ended`): nested nowhere, counted by no lead; the quiet ones one line at the list's end whose Clean up opens the cleanup on them; one that failed stays in its zone; a search finds them all", async () => {
+    const ended = (id: string, title: string, lead: string, more = {}) => ({ id, title, updatedAt: now - Number(id), projectId: "p1", link: { kind: "team", sessionId: lead, name: `n${id}`, ended: true }, ...more });
+    const E1 = ended("31", "left one", "10"), E2 = ended("32", "left two", "99"), E3 = ended("33", "left broke", "99", { failed: "x" });
+    await set({ sessions: [E1, E2, E3, LEAD, D1], loaded: true, view: "recent", since: null });
+    expect([kids().filter((k) => !k.startsWith("group:")), groups(team())]).toEqual([["prio:needs", "row:33", "row:10", "s-orphans"], [["done", "1"]]]);
+    const line = nav.querySelector(".s-orphans")!;
+    expect(line.querySelector(".s-orphans-t")!.textContent).toBe(T("tree.orphans", { count: 2 }));
+    const { cleanup, closeCleanup } = await import("../web/features/cleanup/store.ts");
+    await act(() => { fireEvent.click(line.querySelector(".s-orphans-b")!); });
+    expect([cleanup.getState().open, cleanup.getState().kind]).toEqual([true, "orphans"]);
+    act(() => closeCleanup());
+    // the Projects view: the line at its end too; a search: every one a row of its own
+    await set({ view: "projects", more: false });
+    expect(kids().slice(-3)).toEqual(["row:33", "row:10", "s-orphans"]);
+    await set({ view: "recent" });
+    search.value = "left";
+    await act(() => draw());
+    expect([rows().map((x) => [x.dataset.id, x.dataset.depth ?? ""]), nav.querySelector(".s-orphans")]).toEqual([[["31", ""], ["32", ""], ["33", ""]], null]);
+    search.value = "";
+    await act(() => draw());
+  });
+
   test("a phone (below 900 px): the squares open a bottom sheet with the same inside; Esc and its backdrop close it", async () => {
     await set({ sessions: [F, Wk, D1, LEAD], loaded: true, view: "recent" });
     const mm = window.matchMedia;

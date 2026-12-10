@@ -60,7 +60,7 @@ const changesOf = (s: any): Ch | null => asked.get(`${s.id}:${s.endedAt}`) ?? nu
 /** The rows the board looks at: the active list's, not archived; the filter's project; linked sessions or not. */
 function boardRows(): any[] {
   const l = stores().list.getState(), f = bvStore.getState();
-  return (l.sessions as any[]).filter((s) => s && s.id && !s.archived && (!f.project || sessionProject(s) === f.project) && (f.expand || !(s.link && s.link.sessionId)));
+  return (l.sessions as any[]).filter((s) => s && s.id && !s.archived && (!f.project || sessionProject(s) === f.project) && (f.expand || !(s.link && s.link.sessionId && !s.link.ended)));
 }
 type Cols = { needs: any[]; running: any[]; review: any[]; done: any[] };
 function columns(rows: any[]): Cols {

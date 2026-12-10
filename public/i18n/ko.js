@@ -3553,6 +3553,8 @@
     "tree.noMembers": "팀원이 없어요",
     "tree.showMembers": "목록에 팀원도 보기",
     "tree.inAgents": "에이전트 묶음에서 보기",
+    "tree.orphans": "부모 없는 세션 {count, plural, other {#개}}",
+    "tree.orphansClean": "정리", // SHORT
 
     // ---- sessions
     // sidebar, session list

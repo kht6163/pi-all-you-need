@@ -3530,6 +3530,8 @@
     "tree.noMembers": "没有成员",
     "tree.showMembers": "在列表中显示成员",
     "tree.inAgents": "在代理分组中查看",
+    "tree.orphans": "{count, plural, other {# 个}}没有父会话的会话",
+    "tree.orphansClean": "清理", // SHORT
 
     // ---- sessions
     // sidebar, session list

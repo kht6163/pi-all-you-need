@@ -3533,6 +3533,8 @@
     "tree.noMembers": "No members",
     "tree.showMembers": "Show members in the list",
     "tree.inAgents": "View in the Agents group",
+    "tree.orphans": "{count, plural, one {# session} other {# sessions}} without a parent",
+    "tree.orphansClean": "Clean up", // SHORT
 
     // ---- sessions
     // sidebar, session list

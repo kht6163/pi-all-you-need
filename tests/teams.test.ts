@@ -485,9 +485,10 @@ describe("over HTTP (stub server)", () => {
     const bs = await until(b, (s) => s.team?.lead?.gone && s);
     expect(bs.team).toMatchObject({ role: "member", name: "del-b", lead: { id: lead, title: "", gone: true }, members: [] });
     expect(await listed()).toContain(b);
-    // the team is over (Stage 3.5v, D124): its row carries no link, so the sidebar draws no team mark; the link itself
-    // stays, so the tool still refuses with "lead was deleted"
-    expect((await rowOf(b)).link).toBeUndefined();
+    // the team is over (Stage 3.5v, D124): its row's link says `ended` (Stage 11.3d, D570; none before), so the sidebar
+    // draws no team mark and gathers it in its "without a parent" line; the link itself stays, so the tool still refuses
+    // with "lead was deleted"
+    expect((await rowOf(b)).link).toEqual({ kind: "team", sessionId: lead, name: "del-b", ended: true });
     const r = await call(b, { action: "list" });
     expect([r.output, failed(r)]).toEqual(["The team's lead was deleted: the team is over. Do not work around it: tell the user.", true]);
     expect(await section(b, "team")).toBe("(none)");

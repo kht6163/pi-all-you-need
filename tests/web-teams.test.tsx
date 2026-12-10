@@ -151,6 +151,8 @@ describe("the sidebar's marks and a lead's delete lines", () => {
   const MEMBER2 = { id: "60", title: "fix", link: { kind: "team", sessionId: "40", name: "fix" } };
   const ORPHAN = { id: "70", title: "old", link: { kind: "team", sessionId: "99", name: "old" } };
   const PLAIN = { id: "80", title: "Plain" };
+  // (Stage 11.3d, D570) its lead deleted: the row's link says `ended` (it had none before) — no mark, not counted
+  const ENDED = { id: "90", title: "left", link: { kind: "team", sessionId: "40", name: "left", ended: true } };
   const lists = async (sessions: any[], archived: any[], projLists: Record<string, any> = {}) => {
     page.rows = [...sessions, ...archived, ...Object.values(projLists).flatMap((e: any) => e.rows)];
     await act(() => { pageStores().list.setState({ sessions, archived, projLists } as never); });
@@ -166,7 +168,8 @@ describe("the sidebar's marks and a lead's delete lines", () => {
 
   test("sessionRow 12: a member's row (its lead's title, or #id when unlisted), a lead's (its listed members, each once), none on another row", async () => {
     expect(slotParts("sessionRow").find((c) => c.id === "team")!.order).toBe(12);
-    await lists([LEAD, MEMBER, ORPHAN, PLAIN], [MEMBER2], { p: { rows: [MEMBER] } });
+    await lists([LEAD, MEMBER, ORPHAN, PLAIN, ENDED], [MEMBER2], { p: { rows: [MEMBER] } });
+    expect(mark(ENDED)).toEqual({ svg: null, title: "T" });
     expect(mark(MEMBER)).toEqual({ svg: "i s-team", title: `T · ${tt("team.rowMember", { name: "rev", lead: "Lead work" })}` });
     expect(mark(ORPHAN).title).toBe(`T · ${tt("team.rowMember", { name: "old", lead: "#99" })}`);
     expect(mark(LEAD)).toEqual({ svg: "i s-team lead", title: `T · ${tt("team.rowLead", { count: 2 })}` });

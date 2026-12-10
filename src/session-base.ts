@@ -178,11 +178,12 @@ export const forkedField = (m: any): { forkedFrom?: ForkedFrom } => {
 };
 /**
  * A team member's link for its list row (Stage 3.4w, D113: the sidebar's team mark): {kind: "team", sessionId (its lead),
- * name}, or nothing (a subagent's link, which `?all=1` lists, too; a member whose lead was deleted, its link `ended`:
- * Stage 3.5v, D124). From the meta the row reads anyway: no extra read.
+ * name}, or nothing (a subagent's link, which `?all=1` lists, too). A member whose lead was deleted (its link `ended`:
+ * Stage 3.5v, D124) has `ended: true` too (Stage 11.3d, D570: the sidebar gathers those in one line, "sessions without a
+ * parent"; it nests them under nothing and marks no team on them). From the meta the row reads anyway: no extra read.
  */
-export const linkField = (m: any): { link?: { kind: "team"; sessionId: string; name: string } } =>
-  m?.parent && linkKind(m.parent) === "team" && NUM_ID.test(String(m.parent.sessionId)) && !m.parent.ended ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")) } } : {};
+export const linkField = (m: any): { link?: { kind: "team"; sessionId: string; name: string; ended?: true } } =>
+  m?.parent && linkKind(m.parent) === "team" && NUM_ID.test(String(m.parent.sessionId)) ? { link: { kind: "team", sessionId: String(Number(m.parent.sessionId)), name: maskAll(String(m.parent.name ?? "")), ...(m.parent.ended ? { ended: true as const } : {}) } } : {};
 /** A session of the old default project: no stored projectId, or "default" (legacy.ts). */
 export const isLegacySession = (m: any): boolean => !(typeof m?.projectId === "string" && m.projectId && m.projectId !== "default");
 /**

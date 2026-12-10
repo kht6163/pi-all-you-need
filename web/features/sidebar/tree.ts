@@ -49,7 +49,7 @@ export function treeRows(list: any[], ctx: { searching: boolean; grouped?: boole
     const s = list.find((x) => x && x.id === pending);
     if (s) {
       pending = null;
-      if (s.link && folded.has(s.link.sessionId)) {
+      if (s.link && !s.link.ended && folded.has(s.link.sessionId)) {
         const next = new Set(folded);
         next.delete(s.link.sessionId);
         folded = next;

@@ -16,7 +16,9 @@ import { sessionTitle } from "../../lib/core-sessions.ts";
 import { teamOf } from "../../lib/teams.ts";
 import type { DeleteChoice } from "../menus/actions.ts";
 
-type Row = { id: string; title?: unknown; link?: { kind?: string; sessionId: string; name?: string } };
+type Row = { id: string; title?: unknown; link?: { kind?: string; sessionId: string; name?: string; ended?: boolean } };
+/** A row's team link: none when its lead was deleted (`ended`, Stage 11.3d — the row once carried no link then). */
+const teamLink = (s: Row) => (s.link && s.link.kind === "team" && !s.link.ended ? s.link : null);
 const known = (): Row[] => ((page.knownSessions() as Row[] | undefined) ?? []);
 
 let leadsKey: unknown[] | null = null; // the lists the count was built from (the active and archived lists, the projects' rows)
@@ -34,7 +36,8 @@ export function teamIndex(): Map<string, number> {
   for (const x of known()) {
     if (!x || seen.has(x.id)) continue;
     seen.add(x.id);
-    if (x.link && x.link.kind === "team") count.set(x.link.sessionId, (count.get(x.link.sessionId) || 0) + 1);
+    const l = teamLink(x);
+    if (l) count.set(l.sessionId, (count.get(l.sessionId) || 0) + 1);
   }
   leads = count;
   return leads;
@@ -46,7 +49,7 @@ export function TeamMark({ args }: { args: unknown[] }): ReactNode {
   useStore(pageStores().list, (s) => s); // (the lists: a lead's title, its members)
   const s = args[0] as Row;
   const ref = useRef<SVGSVGElement>(null);
-  const link = s.link && s.link.kind === "team" ? s.link : null;
+  const link = teamLink(s);
   const count = link ? 0 : teamIndex().get(s.id) || 0;
   let text = "";
   if (link) {

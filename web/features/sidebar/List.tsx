@@ -20,7 +20,8 @@ import { Icon } from "../../ui/controls.tsx";
 import { ctxProps } from "./ctx.ts";
 import { prio, prioCount, stateZones } from "./priority.tsx";
 import { askSummary } from "../../lib/ask.ts";
-import { priorityNeed, priorityStalledText, teamSummary } from "../../lib/priority.ts";
+import { priorityGroup, priorityNeed, priorityStalledText, teamSummary } from "../../lib/priority.ts";
+import { openCleanup } from "../cleanup/store.ts";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { openTeam, teamStore } from "./team.tsx";
 import { iconHref } from "../../core/icons.ts";
@@ -284,11 +285,24 @@ export function SessionList(): ReactNode {
   let keep: ((s: any) => boolean) | null = null;
   try { const f = page.first("sessionFilter"); if (typeof f === "function") keep = f as (s: any) => boolean; } catch {}
   const grouped = l.view === "projects" && !q;
+  // (Stage 11.3d, D570) the members whose lead was deleted (their link `ended`): not rows while quiet (one needing the
+  // person, at work or to be read stays; a search finds them all) — one line at the list's end counts them and opens the
+  // cleanup's sheet on them (web/features/cleanup: GET /api/cleanup/orphans)
+  const lone = new Set<string>();
+  const kept = (list: any[]) => (q ? list : list.filter((s) => {
+    const off = !!(s && s.link && s.link.ended) && priorityGroup(s, l.seen, l.since, l.marked) === "quiet";
+    if (off) lone.add(s.id);
+    return !off;
+  }));
+  const loneLine = () => (lone.size ? <div key="orphans" className="s-orphans">
+    <span className="s-orphans-t">{t("tree.orphans", { count: lone.size })}</span>
+    <button className="link-btn s-orphans-b" type="button" onClick={() => openCleanup("orphans")}>{t("tree.orphansClean")}</button>
+  </div> : null);
   if (grouped) {
     // one group per project (projects without sessions too); a folded group shows only its header. While the global
     // list is full, an expanded group also shows its project's own (older) sessions, loaded on demand.
     const full = sessionListFull(l.sessions, l.more);
-    const all = full ? mergeSessionLists(l.sessions, Object.values(l.projLists).map((e: any) => e.rows)) : l.sessions;
+    const all = kept(full ? mergeSessionLists(l.sessions, Object.values(l.projLists).map((e: any) => e.rows)) : l.sessions);
     for (const g of groupByProject(keep ? all.filter(keep) : all, l.projects)) {
       const pid = g.project.id, closed = l.closed.has(pid), known = projectById(pid);
       // (a filter: only the groups with sessions it keeps; a full list still loads an expanded group's own sessions)
@@ -304,9 +318,10 @@ export function SessionList(): ReactNode {
       for (const r of rows(g.sessions, q, true)) out.push(row(r.s, r.depth, r.tree, r));
     }
     if (keep && !out.length) out.push(<p key="e" className="s-empty">{t("tags.noMatch")}</p>); // (Stage 3.8h) the filter keeps none
+    out.push(loneLine());
   } else {
     // Recent: day groups (also while searching); Archived and a search in the Projects view: one flat list
-    const found = filterSessions(base, q, projectOf), shown = keep ? found.filter(keep) : found;
+    const found = filterSessions(kept(base), q, projectOf), shown = keep ? found.filter(keep) : found;
     if (archived && shown.length) out.push(<div key="g:archived" className="group">{t("group.archived")}</div>); // one group, no day groups
     const days = (es: TreeEntry[]) => {
       const o: ReactNode[] = [];
@@ -325,6 +340,7 @@ export function SessionList(): ReactNode {
       for (const r of es) if (!r.depth || !blocks.length) blocks.push([r]); else blocks[blocks.length - 1]!.push(r);
       out.push(...stateZones(blocks, l, sid, (r) => row(r.s, r.depth, r.tree, r), days));
     } else out.push(...days(es));
+    if (lone.size) out.push(loneLine());
     if (!out.length && keep && found.length) out.push(<p key="e" className="s-empty">{t("tags.noMatch")}</p>);
     else if (!out.length && base.length) out.push(<p key="e" className="s-empty">{t("sessions.noMatch")}</p>);
     else if (!out.length && archived) out.push(<p key="e" className="s-empty">{t("sessions.noArchived")}</p>);

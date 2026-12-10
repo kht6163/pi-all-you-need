@@ -3529,6 +3529,8 @@
     "tree.noMembers": "メンバーはいません",
     "tree.showMembers": "一覧にメンバーも表示",
     "tree.inAgents": "エージェントのグループで見る",
+    "tree.orphans": "親のないセッション{count, plural, other {#件}}",
+    "tree.orphansClean": "整理", // SHORT
 
     // ---- sessions
     // sidebar, session list

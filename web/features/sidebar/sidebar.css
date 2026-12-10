@@ -190,3 +190,8 @@
 .tp-agents{ font-size:var(--fs-sm); }
 @media (max-width: 899px){ .tp-row{ min-height:44px; } }
 @media (hover: none), (pointer: coarse){ .tp-agents{ position:relative; } .tp-agents::after{ content:""; position:absolute; inset:-12px -4px; } }
+/* (Stage 11.3d) the line at the list's end: the members whose lead was deleted, how many, Clean up (the cleanup's sheet) */
+.s-orphans{ display:flex; align-items:center; gap:var(--s-2); margin-top:var(--s-2); padding:6px var(--s-2) 0; border-top:1px solid var(--border); font-size:var(--fs-sm); color:var(--fg-muted); }
+.s-orphans-t{ flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.s-orphans-b{ flex:none; font-size:var(--fs-sm); }
+@media (hover: none), (pointer: coarse){ .s-orphans-b{ position:relative; } .s-orphans-b::after{ content:""; position:absolute; inset:-12px -6px; } }
