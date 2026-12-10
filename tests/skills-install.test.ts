@@ -52,7 +52,10 @@ describe.skipIf(!HTTP_BACKEND)("skill installs over HTTP", () => {
   test("(c2, D561) GET /api/skills marks the managed row; check; update and roll back need the switch, removing does not; unknown ids 404; another kind without a manager 404", async () => {
     const g = await c.get("/api/skills");
     expect(g.status).toBe(200);
-    expect([g.j.install, g.j.check, g.j.skills.find((r: any) => r.name === "alpha")?.managed]).toEqual([{ on: true }, { auto: false }, { kind: "git", id: "git:alpha", short: expect.any(String), modified: false }]);
+    expect([g.j.install, g.j.check, g.j.skills.find((r: any) => r.name === "alpha")?.managed]).toEqual([{ on: true }, { auto: false }, { kind: "git", id: "git:alpha", short: expect.any(String), modified: false, rollback: true }]);
+    // (Stage 11.1g) a test server never finds the real npx skills CLI (NO_SKILLS: PIAYN_STUB=1, PIAYN_SKILLS_CLI=off)
+    expect(g.j.cli).toEqual({ state: "missing" });
+    expect(await c.post("/api/skills/npx/preview", { source: "o/r" })).toMatchObject({ status: 409, j: { code: "skills_cli_missing" } });
     const ck = await c.post("/api/skills/check", {});
     expect(ck).toMatchObject({ status: 200, j: { ok: true, findings: [{ id: "git:alpha" }] } });
     expect((await c.get("/api/skills/managed")).j).toMatchObject({ install: { on: true }, managed: [{ id: "git:alpha", kind: "git", name: "alpha", modified: false }] });

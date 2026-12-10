@@ -1,7 +1,8 @@
 /**
  * Skill installs from git (Stage 11.1c, D560; design 11.1 §5, §7): the switch "skills-install" (order 59, off by
  * default) and the routes Settings > Skills (Stage 11.1e) uses. The list and load modes are src/features/skills.ts's
- * (Stage 11.1b); the npx skills CLI's routes src/features/skills-npx.ts's (Stage 11.1d), through the same job lock.
+ * (Stage 11.1b); the npx skills CLI's routes and manager src/features/skills-npx.ts's (Stage 11.1g), through the same job
+ * lock.
  *
  * - POST /api/skills/preview {source, ref?, path?} -> 200 src/skills/install.ts PreviewAnswer: the repository's skills
  *   (network: ls-remote and a depth-1 fetch of the one ref, into the server's bare repository for that URL).
@@ -9,7 +10,8 @@
  *   into $PIAYN_HOME/skills/<name> from the previewed commit (no network); `event: skills` {} to every stream.
  * (c2, D561; design §6)
  * - GET /api/skills (src/features/skills.ts) gets, through src/skills/managers.ts decorateSkillsAnswer, each
- *   $PIAYN_HOME/skills row's `managed` {kind, id, ref?, short?, modified, update?}, `install` {on} and `check` {auto,
+ *   $PIAYN_HOME/skills row's `managed` {kind, id, ref?, short?, modified, update?, rollback (Stage 11.1g: whether its
+ *   manager can roll back)}, `install` {on} and `check` {auto,
  *   lastCheck?}. GET /api/skills/managed -> {install, check, managed: [ManagedSkill]} (every manager's).
  * - POST /api/skills/check -> {ok, findings: [{id, update?: {commit?, newerTag?}, error?}]}: every manager's check (git:
  *   ls-remote; a moved branch fetched and the skill's files compared), kept in the lock; event: skills.
@@ -106,7 +108,7 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
     const byName = new Map(managedSkills().map((m) => [m.name, m]));
     for (const row of body.skills) {
       const m = row.source === "global" ? byName.get(row.name) : undefined;
-      if (m) row.managed = { kind: m.kind, id: m.id, ...(m.ref ? { ref: m.ref } : {}), ...(m.short ? { short: m.short } : {}), modified: m.modified === true, ...(m.update ? { update: m.update } : {}) };
+      if (m) row.managed = { kind: m.kind, id: m.id, ...(m.ref ? { ref: m.ref } : {}), ...(m.short ? { short: m.short } : {}), modified: m.modified === true, ...(m.update ? { update: m.update } : {}), rollback: m.rollback === true };
     }
     body.install = { on: on() };
     body.check = checkState();

@@ -32,11 +32,17 @@ export type SkillRow = {
   mode: SkillMode;
   modeFrom: SkillModeFrom;
   /** (Stage 11.1c, D561) installed by piayn (git, or npx Stage 11.1d): src/skills/managers.ts ManagedSkill's fields */
-  managed?: { kind?: string; id: string; ref?: string; short?: string; modified?: boolean; update?: unknown };
+  /** (Stage 11.1g) rollback: whether its manager can go back to an earlier version (git true, npx false) */
+  managed?: { kind?: string; id: string; ref?: string; short?: string; modified?: boolean; update?: unknown; rollback?: boolean };
   npx?: unknown;
 };
+/**
+ * (Stage 11.1g, D562) The npx skills CLI's state: off (the switch), ready (its version; "stub" in tests), missing (not
+ * installed), changed (its files are not the pinned ones), no_git (no git on the server's PATH).
+ */
+export type SkillsCliState = { state: "off" | "missing" | "changed" | "no_git" } | { state: "ready"; version: string };
 /** GET /api/skills?project=<id> (no project: this server's own, as an SSH project's session sees them). */
-export type SkillsAnswer = { skills: SkillRow[]; project?: string; install?: { on: boolean }; check?: unknown };
+export type SkillsAnswer = { skills: SkillRow[]; project?: string; install?: { on: boolean }; check?: unknown; cli?: SkillsCliState };
 /** POST /api/skills/mode: `mode` null removes the override (of the project when `project` is given, else the global one). */
 export type SkillModeBody = { name: string; mode: SkillMode | null; project?: string };
 /** The `skills` SSE event's data (list and session streams): what changed — a project's overrides, or the global ones. */

@@ -119,6 +119,7 @@ import { registerSettingsRoutes } from "./features/settings.ts";
 import { registerShellRoutes, runSetupCommand, stopSessionCommand } from "./features/shell.ts";
 import { registerSkillRoutes } from "./features/skills.ts";
 import { registerSkillInstallRoutes } from "./features/skills-install.ts";
+import { registerSkillNpxRoutes } from "./features/skills-npx.ts";
 import { registerSpendRoutes, SPEND_EXTENSION } from "./features/spend.ts";
 import { registerSshRoutes } from "./features/ssh.ts";
 import { registerStallWatch } from "./features/stall-watch.ts";
@@ -1017,6 +1018,7 @@ export async function serve(opts: ServeOptions) {
   registerExtensionRoutes({ route, json, log, settings: extensions, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } });
   registerMcpRoutes({ route, json, log, paths, extensions, projects, auth: authMode, manager: mcp, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); }, ssh: () => ssh }); // Settings > MCP, approvals, event: mcp (Stage 3.7b)
   registerSkillInstallRoutes({ route, json, log, extensions, home: paths.root, env: process.env, nonce: runNonce, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // skills from git: /api/skills/preview, /api/skills/install (Stage 11.1c, D560)
+  registerSkillNpxRoutes({ route, json, log, extensions, home: paths.root, env: process.env, nonce: runNonce, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // skills with the npx skills CLI: /api/skills/npx/preview, /api/skills/npx/install, the manager "npx" (Stage 11.1g, D562)
   const ssh = registerSshRoutes({ route, json, log, home: paths.root, extensions, projects, backends, spillDir: paths.spill, globalCommands: () => commands.findGlobal(), skillModes: (pid) => skillModes.overrides(pid), auth: authMode, notify: (d, ev) => { for (const st of streams) st.notify?.(d, ev); } }); // SSH hosts, the transport, event: ssh (Stage 3.9c)
   // (Stage 6.9a) a project's backend for work nobody waits for (what a worktree make left): an SSH project's only while
   // its host is ready, and it asks no login question

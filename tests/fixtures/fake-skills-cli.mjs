@@ -2,7 +2,7 @@
 // node_modules/skills/bin/cli.mjs would run (PIAYN_STUB=1 with PIAYN_SKILLS_CLI=<a copy of this file>). Never the real CLI,
 // GitHub, skills.sh or npm.
 // Its settings come from fake-config.json beside the copy (never from the environment: the runner's environment is made
-// from nothing, and the tests pin all of it): {log, repos, mode?, outdated?: [names]}.
+// from nothing, and the tests pin all of it): {log, repos, mode?, outdated?: [names], commits?: {name: sha}, delayMs?}.
 // - log: a JSON line per run {argv, env, cwd}; telemetry the CLI would send (DISABLE_TELEMETRY or DO_NOT_TRACK missing)
 //   leaves `<log>.telemetry` (the real one posts to skills.sh).
 // - repos: <repos>/<owner>__<repo>/skills/<name>/ — what `add` copies to $HOME/.agents/skills/<name> (the runner's link
@@ -20,6 +20,8 @@ const cfg = JSON.parse(readFileSync(join(dirname(process.argv[1]), "fake-config.
 const argv = process.argv.slice(2);
 const env = process.env;
 appendFileSync(cfg.log, `${JSON.stringify({ argv, env: { ...env }, cwd: process.cwd(), execPath: process.execPath, execArgv: process.execArgv })}\n`);
+// (Stage 11.1g) delayMs: waits that long first (a run that is still going: the job lock's skill_busy)
+if (cfg.delayMs) await Bun.sleep(cfg.delayMs);
 const telemetryOff = !!env.DISABLE_TELEMETRY && !!env.DO_NOT_TRACK;
 if (!telemetryOff) writeFileSync(`${cfg.log}.telemetry`, "sent\n");
 const mode = cfg.mode ?? "";

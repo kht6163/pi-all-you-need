@@ -3724,7 +3724,7 @@
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.
     "ext.skills-install.title": "技能安装",
-    "ext.skills-install.desc": "可在 设置 > 技能 中从公开的 https git 仓库添加技能，检查更新、更新、回滚和删除。服务器在本机运行 git（固定命令、不用凭据、仅公开地址），并写入 piayn 自己的技能文件夹。使用 --auth off 时，能访问此服务器的任何人都可以安装技能。关闭：不获取任何内容；已安装的技能保留，仍可删除。",
+    "ext.skills-install.desc": "可在 设置 > 技能 中从公开的 https git 仓库添加技能，检查更新、更新、回滚和删除。服务器在本机运行 git（固定命令、不用凭据、仅公开地址），并写入 piayn 自己的技能文件夹。用 npx skills 添加时，会在本机以你的账户权限运行 npm 的 skills CLI（固定版本、piayn 自己的主目录、关闭遥测）。使用 --auth off 时，能访问此服务器的任何人都可以安装技能。关闭：不获取任何内容；已安装的技能保留，通过 git 安装的仍可删除。",
     // ---- spend
     // Spend (Stage 3.4g ledger; 3.4h adds the Settings > Spend tab, 3.4i the limits): the "spend" switch in Settings > Extensions
     "ext.spend.title": "Spend（token 用量）",

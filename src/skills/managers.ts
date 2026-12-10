@@ -1,7 +1,7 @@
 /**
  * Skill managers (Stage 11.1c, D560-D561; design 11.1 §10): who installed a skill in $PIAYN_HOME/skills, and how it is
  * checked, updated, rolled back and removed. A manager registers itself next to its own code (git: src/features/
- * skills-install.ts; npx: src/skills/npx.ts, Stage 11.1d) with registerSkillManager(kind, m); the routes of
+ * skills-install.ts; npx: src/features/skills-npx.ts over src/skills/npx.ts, Stage 11.1g) with registerSkillManager(kind, m); the routes of
  * src/features/skills-install.ts take an id "<kind>:<name>" and call the manager of its kind. Every method runs inside
  * the caller's skill job (src/skills/job.ts): a manager does not take the lock itself.
  */
@@ -29,6 +29,8 @@ export type ManagedSkill = {
   history?: { commit: string; at: number }[];
   installedAt?: number;
   updatedAt?: number;
+  /** (Stage 11.1g) Whether its manager can roll back (managedSkills sets it: git true, npx false). */
+  rollback?: boolean;
 };
 
 export type CheckFinding = { id: string; update?: { commit?: string; newerTag?: string }; error?: string };
@@ -64,20 +66,24 @@ export function managerFor(id: unknown): { kind: string; name: string; m: SkillM
   if (!m || !mgr) throw skillError("no_such_skill", 404, "no such managed skill");
   return { kind: m[1]!, name: m[2]!, m: mgr };
 }
-/** Every manager's skills (a manager whose list throws: left out). */
+/** Every manager's skills, each with `rollback` (whether its manager has one; a manager whose list throws: left out). */
 export function managedSkills(): ManagedSkill[] {
-  return [...managers.values()].flatMap((m) => { try { return m.list(); } catch { return []; } });
+  return [...managers.values()].flatMap((m) => { try { return m.list().map((s) => ({ ...s, rollback: typeof m.rollback === "function" })); } catch { return []; } });
 }
 
 /**
- * GET /api/skills's answer completed by the install tracks (src/features/skills.ts calls decorateSkillsAnswer; the hook
- * is src/features/skills-install.ts's): each $PIAYN_HOME/skills row's `managed`, the switch, the check's settings.
+ * GET /api/skills's answer completed by the install tracks (src/features/skills.ts calls decorateSkillsAnswer; the hooks
+ * are src/features/skills-install.ts's — each $PIAYN_HOME/skills row's `managed`, the switch, the check's settings — and
+ * src/features/skills-npx.ts's — the CLI's state `cli`, Stage 11.1g). One hook a part (a second of a part replaces it).
  */
-export type SkillsAnswerLike = { skills: { name: string; source: string; managed?: unknown }[]; install?: { on: boolean }; check?: unknown };
-let answerHook: ((body: SkillsAnswerLike) => void) | undefined;
-export function setSkillsAnswerHook(fn: ((body: SkillsAnswerLike) => void) | undefined): void { answerHook = fn; }
+export type SkillsAnswerLike = { skills: { name: string; source: string; managed?: unknown }[]; install?: { on: boolean }; check?: unknown; cli?: unknown };
+const answerHooks = new Map<string, (body: SkillsAnswerLike) => void>();
+export function setSkillsAnswerHook(fn: ((body: SkillsAnswerLike) => void) | undefined, part = "install"): void {
+  if (fn) answerHooks.set(part, fn);
+  else answerHooks.delete(part);
+}
 export function decorateSkillsAnswer<T extends SkillsAnswerLike>(body: T): T {
-  try { answerHook?.(body); } catch {}
+  for (const fn of answerHooks.values()) { try { fn(body); } catch {} }
   return body;
 }
 
