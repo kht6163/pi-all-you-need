@@ -31,7 +31,8 @@ export type SkillRow = {
   path: string;
   mode: SkillMode;
   modeFrom: SkillModeFrom;
-  managed?: { id: string; ref?: string; short?: string; modified?: boolean; update?: unknown };
+  /** (Stage 11.1c, D561) installed by piayn (git, or npx Stage 11.1d): src/skills/managers.ts ManagedSkill's fields */
+  managed?: { kind?: string; id: string; ref?: string; short?: string; modified?: boolean; update?: unknown };
   npx?: unknown;
 };
 /** GET /api/skills?project=<id> (no project: this server's own, as an SSH project's session sees them). */

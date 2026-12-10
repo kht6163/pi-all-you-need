@@ -7,6 +7,20 @@
  *   (network: ls-remote and a depth-1 fetch of the one ref, into the server's bare repository for that URL).
  * - POST /api/skills/install {previewId, pick: [name], replace?} -> 200 {ok, installed: [{id, name, path}]}: written
  *   into $PIAYN_HOME/skills/<name> from the previewed commit (no network); `event: skills` {} to every stream.
+ * (c2, D561; design §6)
+ * - GET /api/skills (src/features/skills.ts) gets, through src/skills/managers.ts decorateSkillsAnswer, each
+ *   $PIAYN_HOME/skills row's `managed` {kind, id, ref?, short?, modified, update?}, `install` {on} and `check` {auto,
+ *   lastCheck?}. GET /api/skills/managed -> {install, check, managed: [ManagedSkill]} (every manager's).
+ * - POST /api/skills/check -> {ok, findings: [{id, update?: {commit?, newerTag?}, error?}]}: every manager's check (git:
+ *   ls-remote; a moved branch fetched and the skill's files compared), kept in the lock; event: skills.
+ * - POST /api/skills/managed/<kind>:<name>/update {force?} -> {ok, id, from, to, changed}; /rollback {commit, force?}
+ *   (git: a commit of the skill's history, from the bare repository without the network when it is there; another kind
+ *   without a roll back: 409 skill_no_rollback); DELETE /api/skills/managed/<kind>:<name> -> {ok, id} (a skill piayn
+ *   installed only: no_such_skill 404 otherwise; allowed with the switch off). A folder changed since it was written:
+ *   409 skill_modified {name, files} unless force (then the folder is kept as a backup). (The design's
+ *   /api/skills/<id>/... : /api/skills is Stage 11.1b's exact route, so the ids live under a tree of their own.)
+ * - POST /api/skills/auto-check {on}: the automatic check (off by default): once a day while on and the switch is on,
+ *   it only notes what it found.
  * Refusals {error, code, params?}: 409 skills_install_off (the switch: nothing run), skill_busy {running}, skill_exists
  * {name, by: git | npx | local}, skills_no_git; 400 skill_source_refused {reason: url | scheme | credentials | ref |
  * path | address | dns}, bad_skill_pick {name?}; 404 skill_ref_missing {ref?}, skill_none, skill_preview_gone; 413
@@ -22,7 +36,12 @@ import { isJsonObject, refusalBody } from "../refusal.ts";
 import { tidySkillsFolder } from "../skills/extract.ts";
 import type { SkillGitLimits } from "../skills/git.ts";
 import { createGitSkills } from "../skills/install.ts";
-import { SkillError, skillJob } from "../skills/job.ts";
+import { SkillError, skillJob, skillJobRunning } from "../skills/job.ts";
+import { managedSkills, managerFor, registerSkillManager, setSkillsAnswerHook, skillManagers, type CheckFinding, type UpdateDone } from "../skills/managers.ts";
+
+/** The automatic check: at most this often; looked at this often. */
+export const AUTO_CHECK_MS = 24 * 3600_000;
+const AUTO_TICK_MS = 3600_000;
 import { registerExtension, type ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
@@ -75,8 +94,97 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
   route("/api/skills/install", {}, post(8192, (body, peer) => skillJob("git install", async () => {
     log(`skills: install asked by ${peer}`);
     const r = await gs.install(body.previewId, body.pick, body.replace === true);
-    d.notify(JSON.stringify({}), "skills");
+    changed();
     return { ok: true, ...r };
   })));
+
+  // ---- (c2, D561) the list's extra fields, the check, update, roll back, remove, the automatic check's setting
+  registerSkillManager("git", gs.manager);
+  const changed = () => d.notify(JSON.stringify({}), "skills");
+  const checkState = () => { const l = gs.lock.read(); return { auto: l.autoCheck === true, ...(l.lastCheck ? { lastCheck: l.lastCheck } : {}) }; };
+  setSkillsAnswerHook((body) => {
+    const byName = new Map(managedSkills().map((m) => [m.name, m]));
+    for (const row of body.skills) {
+      const m = row.source === "global" ? byName.get(row.name) : undefined;
+      if (m) row.managed = { kind: m.kind, id: m.id, ...(m.ref ? { ref: m.ref } : {}), ...(m.short ? { short: m.short } : {}), modified: m.modified === true, ...(m.update ? { update: m.update } : {}) };
+    }
+    body.install = { on: on() };
+    body.check = checkState();
+  });
+  /** Every manager's check (one job); remembered by each; event: skills. */
+  const checkAll = () => skillJob("check", async () => {
+    const findings: CheckFinding[] = [];
+    for (const [kind, m] of skillManagers()) {
+      try { findings.push(...await m.check()); } catch (e: any) { findings.push({ id: `${kind}:*`, error: e instanceof SkillError ? e.code : "skill_check_failed" }); }
+    }
+    changed();
+    return findings;
+  });
+  route("/api/skills/check", {}, post(1024, async (_b, peer) => {
+    log(`skills: update check asked by ${peer}`);
+    return { ok: true, findings: await checkAll() };
+  }));
+  route("/api/skills/auto-check", {}, async ({ req, smallJson, peer }) => {
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    const { body, error } = await smallJson(1024);
+    if (error) return error;
+    if (!isJsonObject(body) || typeof body.on !== "boolean") return json(400, { error: "on is true or false", code: "bad_skill_request" });
+    gs.lock.change((l) => { if (body.on) l.autoCheck = true; else delete l.autoCheck; });
+    log(`skills: the automatic update check turned ${body.on ? "on" : "off"} by ${peer ?? "?"}`);
+    changed();
+    return json(200, { ok: true, check: checkState() });
+  });
+  // /api/skills/managed (GET: every managed skill), /api/skills/managed/<kind>:<name> (DELETE), .../update, .../rollback
+  route("/api/skills/managed", { tree: true }, async ({ req, url, smallJson, peer }) => {
+    const rest = url.pathname.slice("/api/skills/managed".length);
+    if (rest === "" || rest === "/") {
+      if (req.method !== "GET") return json(405, { error: "method not allowed" });
+      return json(200, maskDeep({ install: { on: on() }, check: checkState(), managed: managedSkills() }));
+    }
+    const m = /^\/([^/]+)(?:\/(update|rollback))?$/.exec(rest);
+    if (!m) return json(404, { error: "not found", code: "not_found" });
+    let id: string;
+    try { id = decodeURIComponent(m[1]!); } catch { return json(404, { error: "no such managed skill", code: "no_such_skill" }); }
+    const verb = m[2];
+    if (!verb) {
+      if (req.method !== "DELETE") return json(405, { error: "method not allowed" });
+      // (allowed with the switch off: removing fetches nothing)
+      return answer(async () => skillJob("remove", async () => {
+        const { name, m: mgr } = managerFor(id);
+        await mgr.remove(name);
+        log(`skills: ${id} removed by ${peer ?? "?"}`);
+        changed();
+        return { ok: true, id };
+      }));
+    }
+    if (req.method !== "POST") return json(405, { error: "method not allowed" });
+    if (!on()) return off();
+    const { body, error } = await smallJson(1024);
+    if (error) return error;
+    if (!isJsonObject(body)) return json(400, { error: "a JSON object is required", code: "bad_skill_request" });
+    return answer(async () => skillJob(verb, async () => {
+      const { kind, name, m: mgr } = managerFor(id);
+      log(`skills: ${verb} of ${id} asked by ${peer ?? "?"}`);
+      let r: UpdateDone;
+      if (verb === "update") r = await mgr.update(name, { force: body.force === true });
+      else {
+        if (!mgr.rollback) throw new SkillError("skill_no_rollback", 409, `a ${kind} skill cannot go back to an earlier version`);
+        r = await mgr.rollback(name, body.commit, { force: body.force === true });
+      }
+      changed();
+      return { ok: true, ...r };
+    }));
+  });
+
+  // The automatic check (design §6; off by default, the owner's decision): at most once a day while it and the switch are
+  // on; notifies only (nothing is updated by itself). PIAYN_SKILLS_CHECK=off (every test server) leaves the timer out.
+  if (d.env.PIAYN_SKILLS_CHECK !== "off") {
+    const tick = setInterval(() => {
+      const l = gs.lock.read();
+      if (!l.autoCheck || !on() || Date.now() - (l.lastCheck ?? 0) < AUTO_CHECK_MS || skillJobRunning()) return;
+      checkAll().then((f) => log(`skills: automatic update check: ${f.filter((x) => x.update).length} update(s)`), () => {});
+    }, AUTO_TICK_MS);
+    (tick as any).unref?.();
+  }
   return gs;
 }

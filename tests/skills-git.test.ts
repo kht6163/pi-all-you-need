@@ -4,7 +4,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_SAFE_ARGS } from "../src/git-safe.ts";
 import { findSkills, pathRefusal, SKILL_LIMITS, tidySkillsFolder, type TreeEntry } from "../src/skills/extract.ts";
@@ -253,5 +253,75 @@ describe.skipIf(!HTTP_BACKEND)("a real fetch from the loopback git-http-backend 
     } finally { remote.delayMs = 0; }
     expect(s2.spawned.map((x) => x.args.find((a) => a === "ls-remote"))).toContain("ls-remote");
     expect(s2.spawned.map((x) => ps(x.pid))).toEqual(s2.spawned.map(() => ""));
+  }, 30_000);
+});
+
+describe.skipIf(!HTTP_BACKEND)("(c2, D561) check, update, roll back, remove", () => {
+  let remote: GitHttpRemote;
+  beforeAll(() => { remote = gitHttpRemote(join(tmp, "remote2"), null); });
+  afterAll(() => remote?.stop());
+  const mk = (name: string) => createGitSkills({ home: join(tmp, name), env: STUB, nonce: "0123456789abcdef0123456789abcdef" });
+
+  test("a branch: check finds a new commit only when the skill's files changed; update refuses a changed folder (409 skill_modified) unless forced (a backup); roll back without the network; history; remove", async () => {
+    const gs = mk("u1");
+    const url = `${remote.base}o/u.git`;
+    const c1 = commitSkillRepo(remote, "o/u", { "skills/alpha/SKILL.md": md("alpha", "one"), "README.md": "1" });
+    const p = await gs.preview({ source: url });
+    await gs.install(p.previewId, ["alpha"], false);
+    const dir = join(tmp, "u1", "skills", "alpha");
+    expect(await gs.check()).toEqual([{ id: "git:alpha" }]);
+    const c2 = commitSkillRepo(remote, "o/u", { "README.md": "2" }); // (the skill's files the same)
+    expect(await gs.check()).toEqual([{ id: "git:alpha" }]);
+    expect(await gs.update("alpha", {})).toEqual({ id: "git:alpha", from: c1, to: c1, changed: false }); // (HEAD moved, the skill's files did not: nothing written, the lock stays at c1)
+    const c3 = commitSkillRepo(remote, "o/u", { "skills/alpha/SKILL.md": md("alpha", "three"), "skills/alpha/new.md": "new" });
+    expect(await gs.check()).toEqual([{ id: "git:alpha", update: { commit: c3 } }]);
+    expect(gs.list().map((s) => [s.id, s.short, s.modified, s.update?.commit])).toEqual([["git:alpha", c1.slice(0, 12), false, c3]]);
+    writeFileSync(join(dir, "SKILL.md"), "mine");
+    writeFileSync(join(dir, "extra.md"), "mine too");
+    expect(gs.list()[0]!.modified).toBe(true);
+    expect(await acode(gs.update("alpha", {}))).toEqual(["skill_modified", undefined]);
+    try { await gs.update("alpha", {}); } catch (e) { expect((e as SkillError).params).toEqual({ name: "alpha", files: ["SKILL.md", "extra.md"] }); }
+    expect(await gs.update("alpha", { force: true })).toEqual({ id: "git:alpha", from: c1, to: c3, changed: true });
+    expect([readFileSync(join(dir, "SKILL.md"), "utf8"), readdirSync(dir).sort()]).toEqual([md("alpha", "three"), ["SKILL.md", "new.md"]]);
+    const backups = readdirSync(join(tmp, "u1", "data", "skills", "backup"));
+    expect(backups.length).toBe(1);
+    expect(readFileSync(join(tmp, "u1", "data", "skills", "backup", backups[0]!, "SKILL.md"), "utf8")).toBe("mine");
+    const e = gs.lock.read().skills.alpha!;
+    expect([e.commit, e.history.map((h) => h.commit), e.check]).toEqual([c3, [c1], undefined]);
+    expect(c2).not.toBe(c3);
+    // roll back: from the bare repository, no request to the remote
+    const before = remote.requests.length;
+    expect(await acode(gs.rollback("alpha", "f".repeat(40), {}))).toEqual(["bad_skill_commit", undefined]);
+    expect(await gs.rollback("alpha", c1, {})).toEqual({ id: "git:alpha", from: c3, to: c1, changed: true });
+    expect(remote.requests.length).toBe(before);
+    expect([readFileSync(join(dir, "SKILL.md"), "utf8"), readdirSync(dir).sort()]).toEqual([md("alpha", "one"), ["SKILL.md"]]);
+    expect(gs.lock.read().skills.alpha!.history.map((h) => h.commit)).toEqual([c3]);
+    // a commit no longer in the cache: fetched by its id
+    rmSync(bareDirOf(join(tmp, "u1", "data"), url), { recursive: true, force: true });
+    expect(await gs.rollback("alpha", c3, {})).toMatchObject({ to: c3 });
+    expect(remote.requests.length).toBeGreaterThan(before);
+    expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(md("alpha", "three"));
+    await gs.remove("alpha");
+    expect([existsSync(dir), gs.lock.read().skills, readdirSync(join(tmp, "u1", "skills"))]).toEqual([false, {}, []]);
+    expect(await acode(gs.remove("alpha"))).toEqual(["no_such_skill", undefined]);
+  }, 30_000);
+
+  test("a tag: fixed (an update stays), a newer release tag only named; a commit: nothing to check", async () => {
+    const gs = mk("u2");
+    const url = `${remote.base}o/t.git`;
+    const c1 = commitSkillRepo(remote, "o/t", { "SKILL.md": md("tagged") }, { tag: "v1.2.0" });
+    const p = await gs.preview({ source: url, ref: "v1.2.0" });
+    expect(p.skills.map((s) => [s.path, s.name])).toEqual([["", "tagged"]]);
+    await gs.install(p.previewId, ["tagged"], false);
+    commitSkillRepo(remote, "o/t", { "SKILL.md": md("tagged", "newer") }, { tag: "v1.10.0" });
+    commitSkillRepo(remote, "o/t", { "x": "y" }, { tag: "nightly" });
+    expect(await gs.check()).toEqual([{ id: "git:tagged", update: { newerTag: "v1.10.0" } }]);
+    expect(await gs.update("tagged", {})).toEqual({ id: "git:tagged", from: c1, to: c1, changed: false });
+    const q = await gs.preview({ source: url, ref: c1 });
+    await gs.install(q.previewId, ["tagged"], true);
+    expect(gs.lock.read().skills.tagged!.refKind).toBe("commit");
+    const n = remote.requests.length;
+    expect(await gs.check()).toEqual([{ id: "git:tagged" }]);
+    expect(remote.requests.length).toBe(n);
   }, 30_000);
 });

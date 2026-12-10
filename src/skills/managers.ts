@@ -64,6 +64,23 @@ export function managerFor(id: unknown): { kind: string; name: string; m: SkillM
   if (!m || !mgr) throw skillError("no_such_skill", 404, "no such managed skill");
   return { kind: m[1]!, name: m[2]!, m: mgr };
 }
+/** Every manager's skills (a manager whose list throws: left out). */
+export function managedSkills(): ManagedSkill[] {
+  return [...managers.values()].flatMap((m) => { try { return m.list(); } catch { return []; } });
+}
+
+/**
+ * GET /api/skills's answer completed by the install tracks (src/features/skills.ts calls decorateSkillsAnswer; the hook
+ * is src/features/skills-install.ts's): each $PIAYN_HOME/skills row's `managed`, the switch, the check's settings.
+ */
+export type SkillsAnswerLike = { skills: { name: string; source: string; managed?: unknown }[]; install?: { on: boolean }; check?: unknown };
+let answerHook: ((body: SkillsAnswerLike) => void) | undefined;
+export function setSkillsAnswerHook(fn: ((body: SkillsAnswerLike) => void) | undefined): void { answerHook = fn; }
+export function decorateSkillsAnswer<T extends SkillsAnswerLike>(body: T): T {
+  try { answerHook?.(body); } catch {}
+  return body;
+}
+
 /** Which manager installed the skill folder `name` (undefined: none — a hand-placed one). */
 export function managedBy(name: string): string | undefined {
   for (const [kind, m] of managers) { try { if (m.list().some((s) => s.name === name)) return kind; } catch {} }

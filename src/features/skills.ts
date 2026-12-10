@@ -17,6 +17,7 @@ import { skillRows, type CommandSet } from "../prompts.ts";
 import { PROJECT_ID, type Project } from "../projects.ts";
 import { refusalBody } from "../refusal.ts";
 import type { SkillsAnswer, SkillsEvent } from "../shared/skills.ts";
+import { decorateSkillsAnswer } from "../skills/managers.ts";
 import { SkillModeError, type SkillModes } from "../skills/modes.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
 
@@ -44,7 +45,7 @@ export function registerSkillRoutes({ route, json, log, modes, projects, skillsO
     if (p instanceof Response) return p;
     const set = p ? await skillsOf(p) : own();
     const body: SkillsAnswer = { ...(p ? { project: p.id } : {}), skills: skillRows(set) };
-    return json(200, maskDeep(body));
+    return json(200, maskDeep(decorateSkillsAnswer(body))); // (Stage 11.1c) managed rows, the install switch
   });
   route("/api/skills/mode", {}, async ({ req, smallJson }) => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });

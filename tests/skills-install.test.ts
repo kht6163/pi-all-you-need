@@ -48,4 +48,26 @@ describe.skipIf(!HTTP_BACKEND)("skill installs over HTTP", () => {
     expect(remote.requests.filter((r) => r.auth !== "")).toEqual([]);
     await waitLog(s, "skills: installed alpha from");
   }, 30_000);
+
+  test("(c2, D561) GET /api/skills marks the managed row; check; update and roll back need the switch, removing does not; unknown ids 404; another kind without a manager 404", async () => {
+    const g = await c.get("/api/skills");
+    expect(g.status).toBe(200);
+    expect([g.j.install, g.j.check, g.j.skills.find((r: any) => r.name === "alpha")?.managed]).toEqual([{ on: true }, { auto: false }, { kind: "git", id: "git:alpha", short: expect.any(String), modified: false }]);
+    const ck = await c.post("/api/skills/check", {});
+    expect(ck).toMatchObject({ status: 200, j: { ok: true, findings: [{ id: "git:alpha" }] } });
+    expect((await c.get("/api/skills/managed")).j).toMatchObject({ install: { on: true }, managed: [{ id: "git:alpha", kind: "git", name: "alpha", modified: false }] });
+    expect(await c.post("/api/skills/managed/git:alpha/update", {})).toMatchObject({ status: 200, j: { ok: true, id: "git:alpha", changed: false } });
+    expect(await c.post("/api/skills/managed/git:alpha/rollback", { commit: "a".repeat(40) })).toMatchObject({ status: 400, j: { code: "bad_skill_commit" } });
+    expect(await c.post("/api/skills/managed/npx:alpha/update", {})).toMatchObject({ status: 404, j: { code: "no_such_skill" } });
+    expect(await c.post("/api/skills/managed/git:nope/update", {})).toMatchObject({ status: 404, j: { code: "no_such_skill" } });
+    expect((await c.post("/api/skills/auto-check", { on: true })).j).toEqual({ ok: true, check: { auto: true, lastCheck: expect.any(Number) } });
+    expect((await c.post("/api/skills/auto-check", { on: false })).j.check.auto).toBe(false);
+    expect((await c.post("/api/extensions", { id: "skills-install", on: false })).status).toBe(200);
+    expect(await c.post("/api/skills/managed/git:alpha/update", {})).toMatchObject({ status: 409, j: { code: "skills_install_off" } });
+    expect(await c.post("/api/skills/check", {})).toMatchObject({ status: 409, j: { code: "skills_install_off" } });
+    const del = await c.del("/api/skills/managed/git:alpha");
+    expect([del.status, del.j]).toEqual([200, { ok: true, id: "git:alpha" }]);
+    expect(readdirSync(join(home, "skills"))).toEqual([]);
+    expect((await c.get("/api/skills")).j.skills.find((r: any) => r.name === "alpha")).toBeUndefined();
+  }, 30_000);
 });
