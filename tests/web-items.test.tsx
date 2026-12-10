@@ -300,6 +300,45 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     e.done();
   });
 
+  test("(Stage 11.0h) a backoff that arrives between the shared clock's ticks: read the clock afresh (left ≤ whole, from 0), the bar fills by its end, a new backoff a new bar", () => {
+    const { setClock } = require("../web/core/tick.ts");
+    let T = Date.UTC(2026, 0, 2, 3, 4);
+    act(() => { setClock(() => T); stores().session.setState({ sid: "8", liveNow: { start: T }, liveActive: false, compacting: false }); });
+    const d = draw([["working", { type: "working", compacting: false, active: false, retry: null, startedAt: 1 }]]);
+    const row = d.col.firstElementChild as HTMLElement;
+    const look = () => {
+      const w = row.querySelector(".live-wait") as HTMLElement, fill = w.querySelector(".live-wait-bar > i") as HTMLElement | null;
+      return { w, fill, text: w.textContent, title: w.getAttribute("title"), anim: fill ? [fill.style.animationDuration, fill.style.animationDelay, fill.style.width] : null };
+    };
+    const retry = (from: number, at: number) => act(() => { stores().session.setState({ liveNow: { start: T - 60_000, retry: { from, at, attempt: 3, what: "generation", error: "busy" } } }); });
+    // 0.8 s after the shared tick read the clock, an 8 s backoff begins: 8 s left of 8, none passed, the bar from 0 to the end
+    T += 800;
+    const from = T, end = T + 8000;
+    retry(from, end);
+    const a = look();
+    expect([a.text, a.title, a.anim]).toEqual([W.I18N.t("live.retryIn", { seconds: 8 }), W.I18N.t("live.retryWaited", { waited: 0, total: 8 }), ["8000ms", "0ms", "0%"]]);
+    // its state again 7.6 s in (no tick between): 1 s left, 7 passed; the same bar, its animation not restarted
+    T = from + 7600;
+    retry(from, end);
+    const b = look();
+    expect([b.text, b.title, b.fill === a.fill, b.anim]).toEqual([W.I18N.t("live.retryIn", { seconds: 1 }), W.I18N.t("live.retryWaited", { waited: 7, total: 8 }), true, ["8000ms", "0ms", "87.5%"]]);
+    // a span not a whole number of seconds: the seconds left never more than the whole
+    T = from + 8100;
+    retry(T, T + 8400);
+    expect([look().text, look().title]).toEqual([W.I18N.t("live.retryIn", { seconds: 8 }), W.I18N.t("live.retryWaited", { waited: 0, total: 8 })]);
+    // the next backoff (16 s), seen 0.1 s after it began: a new bar (no shrinking from the last one's width), its
+    // animation set back by the time passed so it ends at the backoff's end
+    const prev = look().fill;
+    T = from + 9000;
+    retry(T - 100, T - 100 + 16_000);
+    const c = look();
+    expect([c.fill === prev, c.title, c.anim]).toEqual([false, W.I18N.t("live.retryWaited", { waited: 0, total: 16 }), ["16000ms", "-100ms", "0%"]]);
+    // the bar has no width transition (it would run backwards into a new backoff); it fills by an animation
+    expect([cssValues(null, ".thinking .live-wait-bar > i", "transition"), cssValues(null, ".thinking .live-wait-bar > i", "animation-name")]).toEqual([[], ["live-wait-fill"]]);
+    d.done();
+    act(() => { setClock(null); });
+  });
+
   test("a run failure: its reason and detail as text, Continue posts once; a PR watch's card; an @agent call", async () => {
     act(() => { stores().session.setState({ sid: "5" }); });
     const posted: string[] = [];

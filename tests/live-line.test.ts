@@ -130,6 +130,11 @@ describe("lib.js: the live line", () => {
     const same = UI.liveClock({ now: 50_000, retry: { from: 56_000, at: 56_000, attempt: 2, what: "generation", error: "" } }, 60_000, 1);
     expect("total" in UI.liveLine(same, false, 59_000)).toBe(false);
   });
+  test("(Stage 11.0h) liveLine: the seconds left of a backoff with its start never more than its whole (a span not whole seconds, a clock behind)", () => {
+    const c = { start: 0, retry: { from: 10_000, at: 18_400, attempt: 1, what: "generation", error: "" } };
+    expect([10_000, 9_000].map((now) => UI.liveLine(c, false, now)).map((v: any) => [v.wait, v.total, v.waited])).toEqual([[8, 8, 0], [8, 8, 0]]);
+    expect(UI.liveLine(c, false, 18_000)).toMatchObject({ wait: 1, total: 8, waited: 8 });
+  });
   test("liveLine: retrying (seconds left) > compacting > thinking, with the elapsed time", () => {
     const clock = { start: 0, retry: { at: 10_000, attempt: 3, what: "generation", error: "overloaded" } };
     expect(UI.liveLine(clock, true, 6_500)).toEqual({ key: "live.retrying", wait: 4, attempt: 3, error: "overloaded", elapsed: "6s" });
@@ -164,7 +169,8 @@ describe("the live line and the summary in the UI (source checks)", () => {
     expect(w).toContain('<span className="live-wait" aria-hidden="true"');
     expect(w).toContain('<span className="live-time" aria-hidden="true"');
     expect(w).toContain("const v = liveLine(liveNow, compacting, now, active);");
-    expect(w).toContain("const now = useNow();");
+    // (Stage 11.0h) the shared tick, or the clock read afresh when a new state draws the row between two ticks
+    expect(w).toContain("const now = Math.max(useNow(), clockNow());");
     // (Stage 8.6a, D424) the clock once per arriving state, compacting, "Working…" while the log shows progress and the
     // row for a manual compaction of an idle session: web/core/session.ts take (tests/web-session.test.ts); render takes
     // them before the log is drawn (Stage 8.6d: web/features/transcript, synchronously), then the state's handlers

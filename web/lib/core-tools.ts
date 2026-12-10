@@ -280,7 +280,8 @@ export function speedView(sp: any) {
  * What the working line says at local time `now`: `key` (the state, dictionary key: retrying > compacting > working
  * (`active`: the log shows a streaming answer or a running tool) > thinking), `wait` (seconds left of a backoff, 0 when it is over), `error` (why it retries), `elapsed` (fmtElapsed
  * since the start, "" without one). With the backoff's start (Stage 11.0g, D557; not a migrated one, from = at) also
- * `total` (its whole seconds) and `waited` (seconds of it passed, at most total): a tab that joins mid-backoff shows both.
+ * `total` (its whole seconds) and `waited` (seconds of it passed, at most total): a tab that joins mid-backoff shows both;
+ * then `wait` is at most `total` too (Stage 11.0h: a span not whole seconds, or a clock a moment behind, read 9 s of 8).
  */
 export function liveLine(clock: any, compacting: any, now: any, active: any) {
   const r = clock && clock.retry;
@@ -289,7 +290,8 @@ export function liveLine(clock: any, compacting: any, now: any, active: any) {
   if (r) {
     const span = Number.isFinite(r.from) && r.at > r.from ? r.at - r.from : 0;
     const total = Math.max(1, Math.round(span / 1000)), waited = Math.min(total, Math.max(0, Math.floor((now - r.from) / 1000)));
-    return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: Math.max(0, Math.ceil((r.at - now) / 1000)), attempt: r.attempt, error: r.error, elapsed, ...(span ? { total, waited } : {}), ...(speed ? { speed } : {}) };
+    const left = Math.max(0, Math.ceil((r.at - now) / 1000));
+    return { key: r.what === "compaction" ? "live.retryingCompaction" : "live.retrying", wait: span ? Math.min(total, left) : left, attempt: r.attempt, error: r.error, elapsed, ...(span ? { total, waited } : {}), ...(speed ? { speed } : {}) };
   }
   return { key: compacting ? "live.compacting" : active ? "live.working" : "chat.thinking", wait: 0, attempt: 0, error: "", elapsed, ...(speed ? { speed } : {}) };
 }

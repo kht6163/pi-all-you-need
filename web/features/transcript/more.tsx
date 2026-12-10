@@ -1,13 +1,13 @@
 // The log's other built-in rows as React (Stage 8.6f): the working row (was app.js fillWorking / syncLiveTimer), a run
 // that ended without an answer (was app.d/run-failure.js), a PR watch's message (was app.d/pr-event.js) and a person's
 // "@<agent> <work>" (was app.d/agent-defs.js fillAgentCall). Same classes, ARIA and texts as before.
-import { lazy, Suspense, useRef, type ReactNode, type SyntheticEvent } from "react";
+import { lazy, Suspense, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { t, useLocale } from "../../core/i18n.ts";
 import { Slot } from "../../core/slots.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { useNow } from "../../core/tick.ts";
+import { clockNow, useNow } from "../../core/tick.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { cardChoice, foldStore, setCardChoice } from "./folds.ts";
 import { MsgTime } from "./items.tsx";
@@ -25,10 +25,12 @@ const eidOf = (item: any): Record<string, string> => (typeof item.entryId === "n
  * answer's speed, why it retries. The clock is the session store's (liveNow: the server's, local time); the row ticks
  * each second while it shows. Screen readers hear the state (role=status), not the seconds (aria-hidden). Its slot
  * "workingRow": a feature's line inside it (limits' waiting line, Stage 8.6h).
+ * (Stage 11.0h) `now` is the shared tick's or the clock read afresh, the later: a new state (a new backoff) that draws
+ * the row between two ticks would read a time up to a second old ("9 s left of 8").
  */
 const WorkingView: RowView = ({ rowKey, rowRef }) => {
   useLocale();
-  const now = useNow();
+  const now = Math.max(useNow(), clockNow());
   const S = stores().session;
   const liveNow = useStore(S, (s) => s.liveNow), compacting = useStore(S, (s) => s.compacting), active = useStore(S, (s) => s.liveActive);
   const v = liveLine(liveNow, compacting, now, active);
@@ -37,7 +39,7 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
     <Icon name="sparkle" />
     <span className="shimmer" role="status">{t(v.key)}</span>
     <span className="live-wait" aria-hidden="true" hidden={!wait} title={v.total ? t("live.retryWaited", { waited: v.waited, total: v.total }) : undefined}>
-      {v.total ? <span className="live-wait-bar" aria-hidden="true"><i style={{ width: `${(100 * (v.waited ?? 0)) / v.total}%` }} /></span> : null}{wait}
+      {v.total && liveNow?.retry ? <WaitBar key={liveNow.retry.from} span={liveNow.retry.at - liveNow.retry.from} passed={now - liveNow.retry.from} width={(100 * (v.waited ?? 0)) / v.total} /> : null}{wait}
     </span>
     <span className="live-time" aria-hidden="true" hidden={!v.elapsed}>{v.elapsed}</span>
     <span className="live-speed" hidden={!speed} title={v.speed ? v.speed.title : ""}>{speed}</span>
@@ -45,6 +47,17 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
     <Slot name="workingRow" props={{}} />
   </div>;
 };
+
+/**
+ * (Stage 11.0h) A backoff's bar: a new one per backoff (keyed by its start), so it never shrinks from the last one's
+ * width. It fills by a CSS animation as long as the backoff (`span` ms), set back once, when it is drawn, by the time
+ * already passed (a tab that joins mid-backoff) — full at the backoff's end, between the ticks too. Its width (the
+ * whole seconds passed) is what shows without the animation (reduced motion).
+ */
+function WaitBar({ span, passed, width }: { span: number; passed: number; width: number }): ReactNode {
+  const [delay] = useState(() => -Math.round(Math.min(span, Math.max(0, passed))));
+  return <span className="live-wait-bar" aria-hidden="true"><i style={{ width: `${width}%`, animationDuration: `${span}ms`, animationDelay: `${delay}ms` }} /></span>;
+}
 
 // ---- a run that ended without an answer (Stage 4.7l, D224): its card, a lazy chunk with the transcript's lazy rules
 // (Stage 10.1c: ./RunFailure.tsx — only a failed, idle session draws it)
