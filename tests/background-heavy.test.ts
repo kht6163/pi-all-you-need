@@ -141,3 +141,29 @@ describe("heavy tasks: on a project runner", () => {
     expect(B.bgOutcome({ status: "starting", code: null, waiting: true })).toBe("waiting for a heavy slot");
   }, 30000);
 });
+
+describe("(Stage 11.2b, D566) tasks a restart cut off: told once after it", () => {
+  test("the server's stop marks the agent's running and waiting tasks lost and untold (a kind's own stays told); a crash's (load) the same; the message says what to do", async () => {
+    const t = new (class extends (FBG as any).BackgroundTasks {
+      protected async place(cid: string) { return { sid: String(Number(cid)), cwd: R.ws, backend: R.runner }; }
+    })({ projects: {} as any, backends: {} as any, extensions: { isEnabled: () => true }, log: () => {}, dataDir: join(tmp, "lost"), agent: () => { throw new Error("no agent here"); } }) as any;
+    t.quietMinutes = 0;
+    const a = await t.start("21", "echo a-on; sleep 30", false, undefined, true);
+    const b = await t.start("21", "echo b-ran", true, undefined, true);
+    await poll("a on", () => t.output(t.find("21", a.id)).text, { ok: (x: string) => x.includes("a-on"), ms: 15000 });
+    await t.close();
+    expect([t.find("21", a.id), t.find("21", b.id)].map((r: any) => [r.status, r.told])).toEqual([["lost", false], ["lost", false]]);
+    // a crash: the records still say running when the next server loads them; a kind's (it resumes by itself) stays told
+    const file = join(tmp, "crash", "background", "tasks.json");
+    require("node:fs").mkdirSync(join(tmp, "crash", "background"), { recursive: true });
+    const rec = (id: string, kind?: string) => ({ id, sid: "22", command: "sleep 9", cwd: "/p", startedAt: 1, status: "running", code: null, notify: false, readAt: 0, ...(kind ? { kind } : {}) });
+    require("node:fs").writeFileSync(file, JSON.stringify([rec("bgc1"), rec("bgc2", "antigravity")]));
+    const c: any = new (FBG as any).BackgroundTasks({ projects: {} as any, backends: {} as any, extensions: { isEnabled: () => true }, log: () => {}, dataDir: join(tmp, "crash"), agent: () => { throw new Error("no agent here"); } });
+    expect([c.find("22", "bgc1"), c.find("22", "bgc2")].map((r: any) => [r.status, r.told])).toEqual([["lost", false], ["lost", true]]);
+    c.closing = true; // (no courier: no agent here)
+    const msg = BGS.bgMessage(t.find("21", a.id), "a-on\n");
+    expect(msg).toContain("ended when the piayn server stopped or restarted");
+    expect(msg).toContain("not stopped by a person");
+    expect(msg).toContain("this is a case where running an interrupted command again is allowed");
+  }, 40000);
+});

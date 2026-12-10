@@ -22,6 +22,7 @@ import { CACHE_KEEPER_EXTENSION, createAgentCacheKeeper } from "./cache-keeper.t
 import { InMemoryCredentialStore, type CredentialStore } from "@earendil-works/pi-ai";
 import { ProviderError, type ModelRef, type ProviderStore } from "./provider.ts";
 import { buildRegistry, modelsGeneration, resolveThinking } from "./registry.ts";
+import { withRestartNote } from "./restart-note.ts"; // (Stage 11.2b, D566)
 import { createConfinedEnv } from "./confined-env.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
@@ -1273,7 +1274,8 @@ export async function openAgent(opts: AgentOptions) {
       afterTool: (call: any, result: any) => {
         if (call?.name === CODEMODE_TOOL_NAME && !call?.parent) { forgetNested(String(call.id)); result = fixCodemodeResult(result); }
         const masked = readCutTail(call, maskExecDeep(result)); // output, details and diagnostics
-        return (call?.name === "bash" ? keepOutput(result, masked) : masked) as any;
+        // (Stage 11.2b, D566) a call a server restart cut off: a note that it may be checked and run again (src/restart-note.ts)
+        return withRestartNote(call?.name === "bash" ? keepOutput(result, masked) : masked) as any;
       },
     }), hook(GenerationTask, { onYield: (async (answer: any, api: any, hookCtx: any) => { titleYield(answer, api); progressSeen(api?.conversationId, answer); return goalYield(answer, api, hookCtx); }) as any, afterTools: (async (assistant: any, _results: any, api: any) => progressAfterTools(assistant, api)) as any }),
     hook(GenerationTask, { beforeProviderRequest: ((request: any, api: any) => tierRequest(request, () => api.snapshot(SessionMeta, api.conversationId, context))) as any }), // (Stage 10.4s, D505) the session's Fast / Ultra Fast: src/fast.ts

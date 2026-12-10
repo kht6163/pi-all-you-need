@@ -180,7 +180,9 @@ export class BackgroundTasks {
     const now = Date.now();
     this.recs = (Array.isArray(list) ? list : []).filter((r: any) => r && typeof r.id === "string" && TASK_ID.test(r.id) && typeof r.sid === "string" && typeof r.command === "string");
     let lost = 0;
-    for (const r of this.recs) if (bgLive(r.status)) { r.status = "lost"; r.code = null; r.endedAt = now; r.told = true; lost++; }
+    // (Stage 11.2b, D566) the agent's own commands are told once (resume's courier: one message per session); a kind's
+    // (Antigravity) goes on by itself and says so on its own
+    for (const r of this.recs) if (bgLive(r.status)) { r.status = "lost"; r.code = null; r.endedAt = now; r.told = !!r.kind; delete r.tellId; lost++; }
     // logs no record names (a crash between a removal's two steps) go
     const keep = new Set(this.recs.map((r) => r.id));
     try { for (const d of readdirSync(this.logsDir)) if (!keep.has(d)) rmSync(join(this.logsDir, d), { recursive: true, force: true }); } catch {}
@@ -218,7 +220,8 @@ export class BackgroundTasks {
   private endWaiting(r: BgRecord, status: "stopped" | "lost", by?: "person"): void {
     this.queue = this.queue.filter((q) => q.rec !== r);
     delete r.waiting;
-    const told = !(status === "stopped" && by === "person" && r.notify);
+    // (Stage 11.2b, D566) lost (the server stops): told after the restart, as a running one
+    const told = status === "lost" ? !!r.kind : !(status === "stopped" && by === "person" && r.notify);
     Object.assign(r, { status, code: null, endedAt: Date.now(), bytes: 0, told, ...(by ? { by } : {}) });
     if (status === "lost") return;
     this.prune(r.sid);
@@ -620,7 +623,9 @@ export class BackgroundTasks {
   async close(): Promise<void> {
     this.closing = true;
     const now = Date.now(), all = [...this.live.values()];
-    for (const l of all) { l.quiet?.stop(); l.unwatch?.(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, told: true }); }
+    // (Stage 11.2b, D566) the agent's own commands are told after the restart (resume: one message per session, under one
+    // request id); a kind's (Antigravity) goes on by itself
+    for (const l of all) { l.quiet?.stop(); l.unwatch?.(); Object.assign(l.rec, { status: "lost" as BgStatus, code: null, endedAt: now, told: !!l.rec.kind }); }
     // (Stage 10.9g, D542) the heavy tasks that wait for a slot never start
     for (const q of [...this.queue]) this.endWaiting(q.rec, "lost");
     const soft = all.filter((l) => interruptOf(l.rec));

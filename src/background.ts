@@ -246,8 +246,15 @@ export function bgMessage(r: BgRecord, output: string, now = Date.now()): string
   parts.push(text ? `${clipped ? "The end of its output" : "Its output"}:\n\n${fence(text)}` : "It printed nothing.");
   if (r.status === "exited") parts.push(`Read more with the background tool (action output, id ${r.id}).`);
   if (r.status === "quiet") parts.push("If it is a server or watcher that can be quiet, start it again with quietMinutes 0.");
+  // (Stage 11.2b, D566) cut off by a restart (src/restart-note.ts: the same words as an interrupted call's)
+  if (r.status === "lost") parts.push(BG_LOST_NOTE);
   return parts.join("\n");
 }
+/** (Stage 11.2b, D566) What the agent is told of a task a server restart (or a crash) ended: as an interrupted call (src/restart-note.ts). */
+export const BG_LOST_NOTE = "It was not stopped by a person: a piayn server restart (an update, a restart or a crash) ended it. First check what it already did " +
+  "(files, git state, processes, the output above). If starting it again is safe, start it again and go on with the task: this is a case where running an " +
+  "interrupted command again is allowed. For anything that cannot be undone (a push, a deploy, a message sent, a database change), check whether it already " +
+  "happened, and ask the person when you cannot tell.";
 /** (Stage 6.0r, D338) What a lead's list shows of a linked session's tasks: at most this many, and of each in detail the last lines it printed, within this many characters. */
 export const BG_SUPERVISE_MAX = 5;
 export const BG_SUPERVISE_LINES = 3;
