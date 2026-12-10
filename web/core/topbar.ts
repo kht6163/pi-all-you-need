@@ -10,8 +10,6 @@ import type { StoreApi } from "zustand/vanilla";
 import type { TopbarState } from "./stores";
 import { branchPill } from "../lib/core-composer.ts";
 import { headerTitle, isArchived, projectColor, projectLabel, projectReasonText } from "../lib/core-sessions.ts";
-/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
-const LIB: Record<string, any> = { branchPill, headerTitle, isArchived, projectColor, projectLabel, projectReasonText };
 
 export type TopbarEnv = {
   /** The open session's id (null: none). */
@@ -31,23 +29,20 @@ export type TopbarEnv = {
   /** The model the footer names (the server's default): the title's tooltip names a session's last one only when it differs. */
   lastModel: () => string;
   t: (key: string, params?: Record<string, unknown>) => string;
-  /** web/lib; default its named imports, LIB (Stage 8.8v). */
-  lib?: () => Record<string, any>;
   /** After the header's data changed: the New session target's mark, the tab's title. */
   after?: () => void;
 };
 
 export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
-  const lib = env.lib ?? (() => LIB);
   const set = (patch: Partial<TopbarState>): void => { store.setState(patch); };
 
   /** The project chip: the open session's project (with none open: where the next one goes); null: hidden. */
   function chip(): TopbarState["chip"] {
     const pid = env.projectId(), p = pid ? env.project(pid) : null;
     if (!p) return null;
-    const L = lib(), name: string = L.projectLabel(p), down = p.available === false;
-    const label = env.t("project.chip", { name }) + (down ? ` · ${L.projectReasonText(p)}` : "");
-    return { pid: p.id, name, color: L.projectColor(p), label, title: `${label} · ${p.display || p.path}`, warn: down };
+    const name: string = projectLabel(p), down = p.available === false;
+    const label = env.t("project.chip", { name }) + (down ? ` · ${projectReasonText(p)}` : "");
+    return { pid: p.id, name, color: projectColor(p), label, title: `${label} · ${p.display || p.path}`, warn: down };
   }
 
   /**
@@ -61,7 +56,7 @@ export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
     const wt = entry ? entry.worktree : env.worktree(cur);
     const preparing = !(wt && wt.branch) && (env.preparing(cur) || !!(entry && entry.worktreePending && !env.worktree(cur)));
     if (preparing) return { text: env.t("worktree.preparing"), title: env.t("worktree.preparingTitle"), detached: false, preparing: true, step: state && state.worktreeStep };
-    const b = lib().branchPill(state, wt);
+    const b = branchPill(state, wt);
     return b ? { text: b.text, title: b.title, detached: !!b.detached, preparing: false } : null;
   }
 
@@ -72,10 +67,10 @@ export function createTopbar(store: StoreApi<TopbarState>, env: TopbarEnv) {
     if (cur && state) env.setLastState(state);
     const last = cur ? env.lastState() : null;
     const patch: Partial<TopbarState> = {
-      canRename: !!cur, chip: chip(), archived: !!lib().isArchived(entry), pill: pill(entry, last),
+      canRename: !!cur, chip: chip(), archived: !!isArchived(entry), pill: pill(entry, last),
     };
     if (!cur) Object.assign(patch, { title: null, tip: "" });
-    else patch.title = lib().headerTitle(entry, state || last, env.extraTitle(cur));
+    else patch.title = headerTitle(entry, state || last, env.extraTitle(cur));
     set(patch);
     env.after?.();
   }

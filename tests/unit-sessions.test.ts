@@ -151,7 +151,7 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
   test("UI wiring: whenBusy is sent, Esc-Esc ignores IME/repeat/consumed Escs, Stop warns about the queue", () => {
     // (Stage 8.7a: the send and Esc twice are web/core/composer.ts's - their behavior in tests/web-composer.test.tsx)
     const cm = readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8");
-    expect(cm).toContain("whenBusy: other ? L().otherMode(c.sendMode()) : c.sendMode()");
+    expect(cm).toContain("whenBusy: other ? otherMode(c.sendMode()) : c.sendMode()");
     expect(cm).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
     expect(readFileSync(join(ROOT, "web/features/frame/drawer.ts"), "utf8")).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/); // (the drawer's Esc: web/features/frame since Stage 8.7i)
     expect(readFileSync(join(import.meta.dir, "..", "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('t(queued ? "stop.withQueue" : "stop")');

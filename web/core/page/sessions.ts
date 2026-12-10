@@ -96,8 +96,6 @@ export function pageSessions(e: PageSessionsEnv) {
   };
 }
 export type PageSessions = ReturnType<typeof pageSessions>;
-/** Whether app.js made the page's one. */
-export function sessionsMade(): boolean { return !!pageEnv; }
 /** Test only: the once-per-load prune runs again. */
 export function prunedNot(): void { draftsPruned = false; seenPruned = true; }
 

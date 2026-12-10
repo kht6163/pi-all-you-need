@@ -111,7 +111,7 @@ export function toolImages(doc: any, sessionId: any, item: any) {
 // tests' registry checks, tests/lib-exports.test.ts; not on PiaynLib.)
 export const UPLOAD_ERRORS = new Set(["too_large", "secret", "unscannable", "too_many", "too_many_attachments", "busy", "not_found", "not_plain", "bad_data", "bad_attachment", "exists", "network", "fs"]);
 /** Localized text for an upload/attachment error code from the server (or "network"); otherwise the server's message. */
-export function uploadErrorText(code: any, fallback: any) {
+export function uploadErrorText(code: any, fallback?: any) {
   return typeof code === "string" && UPLOAD_ERRORS.has(code) ? t(`upload.err.${code}`) : t("upload.failed", { detail: fallback || code || t("error.unknown") });
 }
 // Request error codes whose text is under another key than their own "err.<code>" (code -> dictionary key; params pass

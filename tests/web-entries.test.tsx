@@ -54,31 +54,6 @@ describe("entry slots (entries.ts, lib collectEntries)", () => {
     expect(E.collect("launcher").map((e) => [e.kind, e.label, e.keys ?? ""])).toEqual([["session", "One", ""], ["action", "PiP", "Alt P"], ["action", "Add", ""]]);
   });
 
-  test("useEntries: collected when the host opens (and for another arg), again on a language switch, none while closed", () => {
-    const App = hub();
-    let asked = 0;
-    App.on("sessionMenu", (m: any) => { asked++; m.item({ act: "x", icon: "x", text: g.PiaynI18n.locale(), run: () => {} }); }, 10);
-    function Host({ open, s }: { open: boolean; s: object }) {
-      const got = E.useEntries("sessionMenu", s, open) as any[];
-      return <i id="h">{got.map((e) => e.text).join(",")}</i>;
-    }
-    const s1 = { id: "1" };
-    const r = render(<Host open={false} s={s1} />);
-    expect([document.getElementById("h")!.textContent, asked]).toEqual(["", 0]);
-    r.rerender(<Host open={true} s={s1} />);
-    expect(asked).toBe(1);
-    r.rerender(<Host open={true} s={s1} />);
-    expect(asked).toBe(1); // (not per render)
-    r.rerender(<Host open={true} s={{ id: "2" }} />);
-    expect(asked).toBe(2);
-    const before = g.PiaynI18n.locale(), other = before === "en" ? "ko" : "en";
-    act(() => { g.PiaynI18n.setLocale(other, { persist: false }); });
-    try {
-      expect(asked).toBe(3);
-      expect(document.getElementById("h")!.textContent).toBe(other);
-    } finally { act(() => { g.PiaynI18n.setLocale(before, { persist: false }); }); }
-  });
-
   test("without the vanilla hub: an Error naming the hook", () => {
     setPage(null);
     expect(() => E.collect("launcher")).toThrow("no vanilla hub for entries launcher");

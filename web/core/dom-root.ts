@@ -34,9 +34,6 @@ export function domUnmount(el: Element): void {
   root.unmount();
 }
 
-/** How many such roots live (tests). */
-export const domRootCount = (): number => roots.size;
-
 let sweeping = false;
 function sweepSoon(): void {
   if (sweeping) return;

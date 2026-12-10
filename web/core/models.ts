@@ -8,14 +8,10 @@
 import type { StoreApi } from "zustand/vanilla";
 import type { ChipRef, MeState, ModelRef, SessionState } from "./stores";
 import { mergeFavorites } from "../lib/core-models.ts";
-/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
-const LIB: Record<string, any> = { mergeFavorites };
 
 export type ModelsEnv = {
   api: (path: string, init?: RequestInit) => Promise<any>;
   t: (key: string, params?: Record<string, unknown>) => string;
-  /** web/lib; default its named imports, LIB (Stage 8.8v). */
-  lib?: () => Record<string, any>;
   /** /api/me's default model ({provider, modelId, thinkingLevel}) and whether --model pins it (app.js applyMe's). */
   meDefault: () => (ModelRef & { thinkingLevel?: string }) | null;
   mePinned: () => boolean;
@@ -42,7 +38,6 @@ export type ModelsEnv = {
 export type ModelMsg = { fn: () => string; kind: string } | null;
 
 export function createModels(me: StoreApi<MeState>, session: StoreApi<SessionState>, env: ModelsEnv) {
-  const L = () => (env.lib ? env.lib() : LIB) as Record<string, any>;
   const get = () => me.getState();
   const set = (p: Partial<MeState>) => me.setState(p);
   const sid = () => session.getState().sid;
@@ -148,7 +143,7 @@ export function createModels(me: StoreApi<MeState>, session: StoreApi<SessionSta
       if (!env.loggedOut(err)) setMsg(() => env.t("model.favorite_failed", { error: env.errText(err.code, err.message, err.params) }), "error");
     }
     if (--favPending === 0) {
-      if (favLast) set({ favorites: L().mergeFavorites(favLast.list, favDone) });
+      if (favLast) set({ favorites: mergeFavorites(favLast.list, favDone) });
       favLast = null;
       favDone.clear();
     }

@@ -14,8 +14,6 @@ import type { StoreApi } from "zustand/vanilla";
 import type { AttView, ComposerState, SessionState } from "./stores";
 import { attachedBack, readAttached, writeAttached } from "../lib/core-composer.ts";
 import { RETRYABLE, formatBytes, pasteName, requestErrorText, uploadErrorText } from "../lib/core-errors.ts";
-/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
-const LIB: Record<string, any> = { RETRYABLE, attachedBack, formatBytes, pasteName, readAttached, requestErrorText, uploadErrorText, writeAttached };
 
 /** An attachment of a draft: PiP's images are the same shape (they go through the same upload queue). */
 export type Att = {
@@ -26,8 +24,6 @@ export type Att = {
 
 export type AttachmentsEnv = {
   t: (key: string, params?: Record<string, unknown>) => string;
-  /** web/lib; default its named imports, LIB (Stage 8.8v). */
-  lib?: () => Record<string, any>;
   storage: () => Storage | null;
   notice: (msg: string | (() => string), kind?: string) => void;
   /** A provider is configured (no files without one). */
@@ -50,18 +46,15 @@ export type AttachmentsEnv = {
 /** At most this many files per message (the server's limit too). */
 export const MAX_ATTACH = 10;
 
-const lib = (env: { lib?: () => Record<string, any> }) => (env.lib ? env.lib() : LIB) as Record<string, any>;
-
 /** A chip's second line: reading, uploading n %, its size, or what went wrong. */
-export function attMeta(a: Pick<Att, "status" | "code" | "detail" | "progress" | "size">, t: AttachmentsEnv["t"], L: Record<string, any> = LIB): string {
-  if (a.status === "error") return a.code === "login" ? t("att.loginRequired") : L.uploadErrorText(a.code, a.detail);
-  return a.status === "reading" ? t("att.reading") : a.status === "uploading" ? t("att.uploading", { percent: Math.round((a.progress || 0) * 100) }) : a.status === "done" ? L.formatBytes(a.size) : "";
+export function attMeta(a: Pick<Att, "status" | "code" | "detail" | "progress" | "size">, t: AttachmentsEnv["t"]): string {
+  if (a.status === "error") return a.code === "login" ? t("att.loginRequired") : uploadErrorText(a.code, a.detail);
+  return a.status === "reading" ? t("att.reading") : a.status === "uploading" ? t("att.uploading", { percent: Math.round((a.progress || 0) * 100) }) : a.status === "done" ? formatBytes(a.size) : "";
 }
 /** Whether a failed upload can be tried again (its file is still here; a passing failure or a sign-in). */
-export const canRetry = (a: Pick<Att, "file" | "code">, L: Record<string, any> = LIB): boolean => !!a.file && (L.RETRYABLE.has(a.code) || a.code === "login");
+export const canRetry = (a: Pick<Att, "file" | "code">): boolean => !!a.file && (RETRYABLE.has(a.code ?? "") || a.code === "login");
 
 export function createAttachments(store: StoreApi<ComposerState>, session: StoreApi<SessionState>, env: AttachmentsEnv) {
-  const L = () => lib(env);
   const sid = () => session.getState().sid;
   const drafts = new Map<string, Att[]>(); // session id -> its draft's entries
   const keptChecked = new Set<string>(); // sessions whose stored references this load has put back (or had none)
@@ -70,7 +63,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
   const listOf = (id: string) => { let l = drafts.get(id); if (!l) drafts.set(id, (l = [])); return l; };
   const view = (a: Att): AttView => ({
     key: a.key, sid: a.sid, display: a.display, size: a.size, status: a.status, progress: a.progress, name: a.name, image: a.image,
-    code: a.code, detail: a.detail, retry: a.status === "error" && canRetry(a, L()),
+    code: a.code, detail: a.detail, retry: a.status === "error" && canRetry(a),
   });
   const c = {
     /** Session `id`'s draft (the entries themselves). */
@@ -82,9 +75,9 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
     /** Session `id`'s finished uploads with its stored draft (a stored list not put back yet stays with them). */
     keep(id: string | null | undefined) {
       if (!id) return;
-      if (!keptChecked.has(id) && !keptWaiting.has(id)) keptWaiting.set(id, L().readAttached(env.storage(), id));
+      if (!keptChecked.has(id) && !keptWaiting.has(id)) keptWaiting.set(id, readAttached(env.storage(), id));
       const done = c.list(id).filter((a) => a.status === "done"), names = new Set(done.map((a) => a.name));
-      L().writeAttached(env.storage(), id, [...(keptWaiting.get(id) || []).filter((a: any) => !names.has(a.name)), ...done]);
+      writeAttached(env.storage(), id, [...(keptWaiting.get(id) || []).filter((a: any) => !names.has(a.name)), ...done]);
     },
     nextKey: () => ++attKey,
     /** Files for the open session's next message (one is made first when none is open); pasted: named by time. */
@@ -96,13 +89,13 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       try { id = await env.ensureSession(undefined, { files, pasted }); }
       catch (err) {
         const e = err as { code?: string; message?: string; params?: unknown };
-        if (!env.askedForProject(err)) env.notice(() => env.t("att.sessionFailed", { error: L().requestErrorText(e.code, e.message, e.params) }));
+        if (!env.askedForProject(err)) env.notice(() => env.t("att.sessionFailed", { error: requestErrorText(e.code, e.message, e.params) }));
         return;
       }
       const list = listOf(id);
       for (const file of files) {
-        if (list.length >= MAX_ATTACH) { env.notice(() => L().uploadErrorText("too_many_attachments")); break; }
-        const name = pasted ? L().pasteName(file.name, file.type, new Date()) : file.name || "file";
+        if (list.length >= MAX_ATTACH) { env.notice(() => uploadErrorText("too_many_attachments")); break; }
+        const name = pasted ? pasteName(file.name, file.type, new Date()) : file.name || "file";
         const a: Att = { key: ++attKey, sid: id, file, uploadName: name, display: name, size: file.size, status: "reading", progress: 0 };
         list.push(a);
         if (file.size > env.uploadMax()) { Object.assign(a, { status: "error", code: "too_large", file: null }); continue; }
@@ -119,7 +112,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       for (const x of Array.isArray(attachments) ? attachments : []) {
         const a = x as Record<string, unknown>;
         if (!a || typeof a.name !== "string" || list.some((b) => b.name === a.name)) continue;
-        if (list.length >= MAX_ATTACH) { env.notice(() => L().uploadErrorText("too_many_attachments")); break; }
+        if (list.length >= MAX_ATTACH) { env.notice(() => uploadErrorText("too_many_attachments")); break; }
         const display = String(a.display || a.name);
         list.push({ key: ++attKey, sid: id, file: null, uploadName: display, display, size: Number(a.size) || 0, status: "done", progress: 1, name: a.name, image: a.image === true });
       }
@@ -146,7 +139,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
     /** A failed chip's Retry: its upload queued again. */
     retry(key: number) {
       const id = sid(), a = c.list(id).find((x) => x.key === key);
-      if (!id || !a || !canRetry(a, L())) return;
+      if (!id || !a || !canRetry(a)) return;
       Object.assign(a, { status: "reading", code: undefined, detail: undefined, progress: 0 });
       c.enqueue(id, a);
       c.touched(id);
@@ -156,7 +149,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       for (const a of drafts.get(id) || []) { a.removed = true; a.xhr?.abort(); }
       drafts.delete(id);
       keptWaiting.delete(id); keptChecked.delete(id);
-      L().writeAttached(env.storage(), id, []);
+      writeAttached(env.storage(), id, []);
       if (id === sid()) c.show();
     },
     /** The open session's first state since the load: its stored references back as chips (those still there). */
@@ -164,7 +157,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       const id = sid();
       if (!id || keptChecked.has(id)) return;
       keptChecked.add(id);
-      const kept = keptWaiting.get(id) || L().readAttached(env.storage(), id);
+      const kept = keptWaiting.get(id) || readAttached(env.storage(), id);
       if (!kept.length) { keptWaiting.delete(id); return; }
       keptWaiting.set(id, kept); // (a chip added meanwhile is stored with them)
       let files: unknown;
@@ -173,7 +166,7 @@ export function createAttachments(store: StoreApi<ComposerState>, session: Store
       if (!keptWaiting.has(id)) return; // forgotten meanwhile
       keptWaiting.delete(id);
       const list = listOf(id);
-      const back = L().attachedBack(kept, state && state.items, files, id).filter((a: any) => !list.some((b) => b.name === a.name));
+      const back = attachedBack(kept, state && state.items, files, id).filter((a: any) => !list.some((b) => b.name === a.name));
       list.unshift(...back.slice(0, Math.max(0, MAX_ATTACH - list.length)).map((a: any): Att => ({ key: ++attKey, sid: id, file: null, uploadName: a.display, display: a.display, size: a.size, status: "done", progress: 1, name: a.name, image: a.image })));
       c.touched(id);
     },

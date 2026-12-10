@@ -11,8 +11,6 @@ import type { ComposerState, SessionState } from "./stores";
 import { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, pasteLabel, pruneDrafts as libPruneDrafts, readDraft, readPastes, readSent, rememberSent, writeDraft, writePastes } from "../lib/core-composer.ts";
 import { sendFingerprint, sendIdDrop, sendIdFor } from "../lib/send-id.ts";
 import { otherMode, sendKey } from "../lib/send-other.ts";
-/** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
-const LIB: Record<string, any> = { browseHistory, expandPastes, hasPastes, historyList, isLongPaste, keptPastes, nextPasteId, otherMode, pasteLabel, pruneDrafts: libPruneDrafts, readDraft, readPastes, readSent, rememberSent, sendFingerprint, sendIdDrop, sendIdFor, sendKey, writeDraft, writePastes };
 
 export type Msg = string | (() => string);
 export type NoticeAction = { label: () => string; run: () => void };
@@ -32,8 +30,6 @@ export type ComposerEnv = {
   el: () => HTMLTextAreaElement | null;
   form: () => HTMLFormElement | null;
   storage: () => Storage | null;
-  /** web/lib; default its named imports, LIB (Stage 8.8v). */
-  lib?: () => Record<string, any>;
   t: (key: string, params?: Record<string, unknown>) => string;
   /** The send keys' environment (lib sendKey): a Mac, a touch screen. */
   mac: () => boolean;
@@ -92,7 +88,6 @@ export const ESC_MS = 1000;
 const MODE_KEY = "piayn-busy-mode";
 
 export function createComposer(store: StoreApi<ComposerState>, session: StoreApi<SessionState>, env: ComposerEnv) {
-  const L = () => (env.lib ? env.lib() : LIB) as Record<string, any>;
   const later = env.later ?? ((f: () => void, ms: number) => setTimeout(f, ms));
   const clear = env.clear ?? ((id: unknown) => clearTimeout(id as number));
   const now = env.now ?? (() => performance.now());
@@ -113,7 +108,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
   // ---- pastes (Stage 2.5n): "[Pasted #n: 300 lines]" tokens, their texts per session here and in storage
   const pastesOf = (id: string | null | undefined) => {
     const k = id || null;
-    if (!pastes.has(k)) pastes.set(k, L().readPastes(env.storage(), k));
+    if (!pastes.has(k)) pastes.set(k, readPastes(env.storage(), k));
     return pastes.get(k)!;
   };
   const c = {
@@ -124,12 +119,12 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const k = id || null;
       pastes.set(k, obj);
       // a full quota only loses the stored copy (the box still has the token and this tab the text): say so once per paste
-      if (!L().writePastes(env.storage(), k, obj) && Object.keys(obj).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
+      if (!writePastes(env.storage(), k, obj) && Object.keys(obj).length) c.notice(() => env.t("composer.pasteNotKept"), "info");
       if (k === (sid() || null)) c.sync();
     },
     /** Drop session `id`'s pastes whose token is no longer in `v` (that session's composer text). */
     keepPastes(id: string | null, v: string) {
-      const have = pastesOf(id), kept = L().keptPastes(have, v);
+      const have = pastesOf(id), kept = keptPastes(have, v);
       if (kept !== have) c.setPastes(id, kept);
     },
     /** The open composer's draft: while ↑/↓ shows a recalled text, the typed one kept aside. */
@@ -152,7 +147,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const p = env.gate(), atts = get().atts;
       const gate = { ready: p.ready, blocked: p.ready ? "" : p.blocked, pending: atts.some((a) => a.status === "reading" || a.status === "uploading"), failed: atts.some((a) => a.status === "error"), done: atts.some((a) => a.status === "done") };
       const g = get().gate;
-      const pasteHint = !!L().hasPastes(v, pastesOf(sid()));
+      const pasteHint = !!hasPastes(v, pastesOf(sid()));
       const same = g.ready === gate.ready && g.blocked === gate.blocked && g.pending === gate.pending && g.failed === gate.failed && g.done === gate.done;
       if (v !== get().value || pasteHint !== get().pasteHint || !same) set({ value: v, pasteHint, gate: same ? g : gate });
     },
@@ -164,7 +159,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       env.typed?.();
       c.scheduleDraft();
       const id = sid();
-      if (id) L().sendIdDrop(env.storage(), id); // (Stage 4.9d, D248) words edited: a kept request id ends
+      if (id) sendIdDrop(env.storage(), id); // (Stage 4.9d, D248) words edited: a kept request id ends
     },
     /** Words into the open box (a suggestion chip, a command's text): the caret at their end. */
     fill(words: string, focus = true) {
@@ -191,24 +186,24 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const id = draftFor;
       draftFor = undefined;
       // the composer still shows that session's text (its typed draft while ↑/↓ shows a recalled one), else its parked copy
-      L().writeDraft(env.storage(), id, id === sid() ? c.draft() : texts.get(id as string) || "");
+      writeDraft(env.storage(), id, id === sid() ? c.draft() : texts.get(id as string) || "");
     },
     /** Session `id`'s text goes: parked, pending and stored (a forgotten session, a command that ran in it). */
     dropDraft(id: string) {
       texts.delete(id);
       if (draftFor === id) { clear(draftTimer); draftFor = undefined; }
-      L().writeDraft(env.storage(), id, "");
+      writeDraft(env.storage(), id, "");
     },
     /** The no-session view: the stored "new" draft back into an empty box (once per load, so a cleared one stays). */
     showNewDraft() {
       if (newDraftShown || sid()) return;
       newDraftShown = true;
       const el = box();
-      if (el && !el.value) { el.value = L().readDraft(env.storage(), null); c.autosize(); c.sync(); }
+      if (el && !el.value) { el.value = readDraft(env.storage(), null); c.autosize(); c.sync(); }
     },
     /** Stored drafts of sessions not in `keep` go (once per load, with complete lists: app.js pruneStaleDrafts). */
     pruneDrafts(keep: (string | null | undefined)[]) {
-      L().pruneDrafts(env.storage(), keep.concat(sid(), get().shownFor, draftFor, [...texts.keys()]));
+      libPruneDrafts(env.storage(), keep.concat(sid(), get().shownFor, draftFor, [...texts.keys()]));
     },
     /**
      * The composer moves to session `id` (web/core/session.ts open's park): whether it held another session's text (or
@@ -224,11 +219,11 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const was = get().shownFor, v = value();
       if (opened && was) {
         if (v) texts.set(was, v); else texts.delete(was);
-        if (el) el.value = texts.get(id) ?? L().readDraft(env.storage(), id);
+        if (el) el.value = texts.get(id) ?? readDraft(env.storage(), id);
         c.autosize();
-      } else if (opened && !v) { if (el) el.value = L().readDraft(env.storage(), id); c.autosize(); } // the first session after a load
+      } else if (opened && !v) { if (el) el.value = readDraft(env.storage(), id); c.autosize(); } // the first session after a load
       else if (opened) { // typed with no session open: moves in (its pastes too)
-        L().writeDraft(env.storage(), id, v); L().writeDraft(env.storage(), null, "");
+        writeDraft(env.storage(), id, v); writeDraft(env.storage(), null, "");
         c.setPastes(id, pastesOf(null)); c.setPastes(null, {});
       }
       if (opened) { texts.delete(id); set({ browsing: null }); }
@@ -258,8 +253,8 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       if (e.isComposing || e.keyCode === 229 || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
       if (env.popupShown?.() || el.selectionStart !== el.selectionEnd) return false;
       const b = get().browsing;
-      const list = b ? b.list : L().historyList(sid() ? env.sessionSent() : [], L().readSent(env.storage()));
-      const r = L().browseHistory(b, e.key, el.value, el.selectionStart, list);
+      const list = b ? b.list : historyList(sid() ? env.sessionSent() : [], readSent(env.storage()));
+      const r = browseHistory(b, e.key, el.value, el.selectionStart, list);
       if (!r) return false;
       e.preventDefault();
       if (!b) c.flushDraft(); // the typed draft is stored before the first recall replaces it in the box
@@ -282,7 +277,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       if (env.commandKey?.(e)) return;
       if (env.mentionKey?.(e)) return;
       if (c.historyKey(e)) return;
-      const send = L().sendKey(e, { mac: env.mac(), touch: env.touch() });
+      const send = sendKey(e, { mac: env.mac(), touch: env.touch() });
       if (send) { e.preventDefault(); sendOther = send === "other"; env.form()?.requestSubmit(); }
     },
 
@@ -292,15 +287,15 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const files = [...((e.clipboardData && e.clipboardData.files) || [])];
       const v = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
       if (files.length) { if (!v) e.preventDefault(); void env.attachments?.()?.add(files, true); }
-      if (v && L().isLongPaste(v)) { e.preventDefault(); c.insertPaste(v); }
+      if (v && isLongPaste(v)) { e.preventDefault(); c.insertPaste(v); }
     },
     /** A long paste in as "[Pasted #n: …]" at the caret; its text kept (pastesOf) until the message is sent. */
     insertPaste(v: string) {
       const el = box();
       if (!el || el.readOnly) return; // a message on its way (Stage 4.6b): the box holds still
-      const have = pastesOf(sid()), n = L().nextPasteId(have);
+      const have = pastesOf(sid()), n = nextPasteId(have);
       c.setPastes(sid(), { ...have, [n]: v });
-      const label = L().pasteLabel(n, v);
+      const label = pasteLabel(n, v);
       // insertText keeps the browser's undo; where it is not supported, setRangeText and the input event by hand
       let done = false;
       try { done = document.execCommand("insertText", false, label); } catch {}
@@ -348,9 +343,9 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       env.attachments?.()?.put(id, Array.isArray(attachments) ? attachments : []);
       const join = (old: string) => (words && old ? `${words}\n${old}` : words || old);
       if (id !== sid()) {
-        const v = join(texts.get(id) ?? L().readDraft(env.storage(), id));
+        const v = join(texts.get(id) ?? readDraft(env.storage(), id));
         texts.set(id, v);
-        L().writeDraft(env.storage(), id, v);
+        writeDraft(env.storage(), id, v);
         return;
       }
       const el = box();
@@ -377,7 +372,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       const other = sendOther; // (taken at once: a later send is a plain one)
       sendOther = false;
       const v0 = value();
-      const took = env.first("submit", { value: v0, full: L().expandPastes(v0, pastesOf(sid())) });
+      const took = env.first("submit", { value: v0, full: expandPastes(v0, pastesOf(sid())) });
       if (took) { await took; return; }
       env.closeCommands?.(); // a template / skill typed out ("/review"): a message, sent as typed (the server expands it)
       const stillSending = c.stillSending;
@@ -392,7 +387,7 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
       if (get().sending) { c.notice(stillSending, "info"); return; } // another submit went first while this one waited
       const v = value(), atts = env.attachments?.()?.list(sid()) ?? [];
       // what goes out: the box with its paste tokens replaced, then what the "composeText" handlers make of it
-      const cx: CX = { phase: "send", sid: sid(), text: L().expandPastes(v, pastesOf(sid())), sent: [] };
+      const cx: CX = { phase: "send", sid: sid(), text: expandPastes(v, pastesOf(sid())), sent: [] };
       env.emit("composeText", cx);
       const full = cx.text;
       if (atts.some((a) => a.status === "reading" || a.status === "uploading")) { c.notice(() => env.t("send.waitUpload")); return; }
@@ -406,14 +401,14 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
         const id = sid() || await env.ensureSession(env.rawTitle(full.slice(0, 80)));
         set({ hold: { ...get().hold!, sid: id } });
         c.sync();
-        const body: Record<string, unknown> = { text: full, whenBusy: other ? L().otherMode(c.sendMode()) : c.sendMode() };
+        const body: Record<string, unknown> = { text: full, whenBusy: other ? otherMode(c.sendMode()) : c.sendMode() };
         if (done.length) body.attachments = done.map((a) => ({ name: a.name, display: a.display }));
         // (Stage 4.9d, D248) one request id per message until it is known taken: the same message again after a lost
         // answer goes with the same id, which the server admits once
-        const fp = L().sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);
-        body.requestId = L().sendIdFor(env.storage(), id, fp, env.uuid);
+        const fp = sendFingerprint(["messages", body.text, body.attachments || [], body.whenBusy]);
+        body.requestId = sendIdFor(env.storage(), id, fp, env.uuid);
         const res = await env.api(`/api/sessions/${id}/messages`, { method: "POST", body: JSON.stringify(body) });
-        L().sendIdDrop(env.storage(), id, body.requestId); // taken (a refusal or no answer keeps it)
+        sendIdDrop(env.storage(), id, body.requestId); // taken (a refusal or no answer keeps it)
         if (body.whenBusy === "interrupt") c.setInterrupt(false); // one use (Stage 3.8b)
         const box2 = box();
         if (box2 && box2.value === v && sid() === id) { box2.value = ""; c.autosize(); set({ browsing: null }); } // cleared only after the server took it
@@ -421,11 +416,11 @@ export function createComposer(store: StoreApi<ComposerState>, session: StoreApi
         // its stored draft goes too, unless more was typed into it meanwhile (the next debounced write stores that)
         if (id !== sid() || value() === "") {
           if (draftFor === id) { clear(draftTimer); draftFor = undefined; }
-          L().writeDraft(env.storage(), id, id === sid() ? "" : texts.get(id) || "");
+          writeDraft(env.storage(), id, id === sid() ? "" : texts.get(id) || "");
         }
         // the sent pastes go; a token typed again meanwhile keeps its own
         c.keepPastes(id, id === sid() ? c.draft() : texts.get(id) || "");
-        L().rememberSent(env.storage(), full);
+        rememberSent(env.storage(), full);
         // exactly the sent attachments leave the draft (files added meanwhile stay)
         if (done.length) env.attachments?.()?.sent(id, new Set(done.map((a) => a.key)));
         for (const f of cx.sent || []) f(id); // (Stage 4.1h) e.g. the quote strip empties

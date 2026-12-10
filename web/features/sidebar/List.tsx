@@ -25,22 +25,17 @@ import { openCleanup } from "../cleanup/store.ts";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
 import { openTeam, teamStore } from "./team.tsx";
 import { iconHref } from "../../core/icons.ts";
-import { useNow } from "../../core/tick.ts";
+import { every, useNow } from "../../core/tick.ts";
 import { clockText, Diff } from "../topbar/Topbar.tsx";
 import { stepIndex } from "../../lib/core-models.ts";
 import { dayGroup, filterSessions, fullTime, groupByProject, mergeSessionLists, normalizeTitle, projectColor, projectEmptyState, projectLabel, projectPlace, projectReasonText, rawTitle, relTime, rowMark, sessionListFull, sessionProject, sessionTitle } from "../../lib/core-sessions.ts";
 
 
-// ---- one clock for the rows' "N minutes ago" (and the day groups): a minute, while the list shows
-const minuteSubs = new Set<() => void>();
-let minuteTimer: ReturnType<typeof setInterval> | null = null, minuteNow = Date.now();
-function minuteSub(f: () => void): () => void {
-  minuteSubs.add(f);
-  if (!minuteTimer) minuteTimer = setInterval(() => { minuteNow = Date.now(); for (const g of [...minuteSubs]) g(); }, 60_000);
-  return () => { minuteSubs.delete(f); if (!minuteSubs.size && minuteTimer) { clearInterval(minuteTimer); minuteTimer = null; } };
-}
+// ---- one clock for the rows' "N minutes ago" (and the day groups): a minute, while the list shows (web/core/tick.ts every)
+let minuteNow = Date.now();
+const minute = every(60_000, () => { minuteNow = Date.now(); });
 /** Date.now() at the last minute's tick (and at each drawing the list asks for: drawList). */
-const useMinute = () => useSyncExternalStore(minuteSub, () => minuteNow, () => minuteNow);
+const useMinute = () => useSyncExternalStore(minute.subscribe, () => minuteNow, () => minuteNow);
 
 /** The tree's entry of each lead drawn now (its fold button, its folded count in the row's line). */
 const leads = new Map<string, TreeEntry>();

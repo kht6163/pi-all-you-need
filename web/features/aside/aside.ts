@@ -54,6 +54,3 @@ export function closeAside(): void {
 /** The open tab's name, or null. */
 export const asideOpen = (): string | null => open;
 
-/** Test only: no tabs, closed. */
-export function resetAside(): void { tabs.length = 0; open = null; back = null; changed(); }
-

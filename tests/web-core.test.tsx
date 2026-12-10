@@ -1,5 +1,5 @@
 // The React side's core (Stage 8.1d, D415; design 8.0 §3.4-§3.7, §4.3): stores, slots, pipelines, the bridge both
-// ways (web/core/ports.ts, page-ref.ts, test-window.ts; web/core/bridge.ts until Stage 8.9i), useT, useLayer, the hash route and the shared tick.
+// ways (web/core/ports.ts, page-ref.ts, test-window.ts; web/core/bridge.ts until Stage 8.9i), useT, useLayer and the shared tick.
 // Run: bun test tests/web-core.test.tsx
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -15,7 +15,6 @@ const slots = await import("../web/core/slots.ts");
 const { pipeline, pipelineNames, resetPipelines } = await import("../web/core/pipelines.ts");
 const { useT, t } = await import("../web/core/i18n.ts");
 const { useLayer } = await import("../web/core/layers.ts");
-const { parseHash, useHash } = await import("../web/core/router.ts");
 const { useNow, tickListeners } = await import("../web/core/tick.ts");
 const { api, setApi, setApiBase } = await import("../web/core/api.ts");
 const { page: P, setPage } = await import("../web/core/page-ref.ts");
@@ -229,21 +228,6 @@ describe("Stage 8.1d: i18n, layers, route, tick", () => {
       r.unmount();
       expect(log).toEqual(["open menu", "close menu", "open menu", "close menu"]);
     });
-  });
-
-  test("parseHash names the routes as app.js does; useHash follows hashchange", () => {
-    expect(parseHash("#42")).toEqual({ kind: "session", id: "42" });
-    expect(parseHash("#settings/mcp")).toEqual({ kind: "settings", tab: "mcp" });
-    expect(parseHash("#settings")).toEqual({ kind: "settings", tab: "providers" });
-    expect(parseHash("#provider")).toEqual({ kind: "settings", tab: "providers" });
-    for (const h of ["", "#", "#x1", "#settingsx"]) expect(parseHash(h)).toEqual({ kind: "home" });
-    function H() { return <s id="h">{useHash()}</s>; }
-    render(<H />);
-    act(() => { location.hash = "#7"; dispatchEvent(new Event("hashchange")); });
-    expect(document.getElementById("h")!.textContent).toBe("#7");
-    act(() => { history.replaceState(null, "", "#settings/general"); dispatchEvent(new Event("popstate")); });
-    expect(document.getElementById("h")!.textContent).toBe("#settings/general");
-    act(() => { history.replaceState(null, "", "#"); });
   });
 
   test("useNow: one shared interval while mounted, none after", () => {

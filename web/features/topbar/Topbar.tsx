@@ -17,7 +17,6 @@
 import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
-import { pageTopbarOf } from "../../core/topbar.ts";
 import { page } from "../../core/page-ref.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { useNow } from "../../core/tick.ts";
@@ -128,6 +127,3 @@ export function TopMore(): ReactNode {
       aria-label={t("menu.label")} title={t("menu.label")} onClick={click}><Icon name="more" /></button>
   );
 }
-
-/** The header's title as shown (the tab's title, a stand-in row): the page's top bar's, else what the store holds. */
-export const headerTitleText = (): string => pageTopbarOf()?.title() ?? "";

@@ -21,11 +21,9 @@ const CMD_LIST_MS = 30000; // a list is fetched again after this (someone may be
 const lists = new Map<string, { at: number; list: any[]; loading: boolean }>(); // "s:<sid>" / "p:<pid>" -> templates and skills
 let closedFor: string | null = null; // the text Esc closed the popup on: it stays closed while the text is the same
 let all = false; // /help with no session open: every command listed
-let now = () => Date.now();
+const now = () => Date.now();
 /** (Stage 11.1e, D563) The templates and skills fetched so far are dropped (a skill's load mode changed: the next "/" asks again). */
 export function dropCommandLists(): void { lists.clear(); }
-/** Test only: the clock. */
-export function setCmdNow(f: () => number): void { now = f; }
 
 const box = () => document.getElementById("text") as HTMLTextAreaElement | null;
 const sid = () => stores().session.getState().sid;
@@ -213,4 +211,4 @@ export function registerHelp(): void {
 }
 
 /** Test only: no lists, nothing closed. */
-export function resetCommandsPopup(): void { lists.clear(); closedFor = null; all = false; now = () => Date.now(); }
+export function resetCommandsPopup(): void { lists.clear(); closedFor = null; all = false; }

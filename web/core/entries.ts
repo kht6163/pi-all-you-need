@@ -1,16 +1,14 @@
 // Entry slots (Stage 8.5b, D422; design 8.5 §3.2): the session menu, the project header menu and the launcher are lists
 // of entries features add at an order. A React feature adds one with entry(name, order, fn) next to its own code; a
-// host collects them when it opens (collect / useEntries) and draws the descriptions. Bridge period (8.5b-8.7): the
+// host collects them when it opens (collect) and draws the descriptions. Bridge period (8.5b-8.7): the
 // list is the vanilla hub's hookRegistry, so a fragment's App.on("sessionMenu", fn, 40) and a feature's
 // entry("sessionMenu", 56, fn) are one list with one numbering, and the visible order is the same whichever host draws
 // it (web/features/menus' MenuHost and web/features/launcher since Stage 8.5g-h). In 8.8 the list moves here (lib hookRegistry
 // owned by this module); entry / collect stay.
 //   fn(b, arg): b.item({ act, icon, label | text, cls?, labelClass?, hidden?, refocus?, run }) / b.sep() for a menu,
 //   b.add(item) / b.act(label, icon, run, more?) for the launcher. An act twice in one menu throws.
-import { useMemo } from "react";
 import { hook } from "./hub.ts";
 import { page } from "./page-ref.ts";
-import { useLocale } from "./i18n.ts";
 import { collectEntries } from "../lib/entries.ts";
 
 export type EntryHook = "sessionMenu" | "headMenu" | "launcher";
@@ -39,11 +37,3 @@ export function collect(name: EntryHook, arg?: unknown): (MenuEntry | LaunchEntr
   return take(emit, name, arg);
 }
 
-/**
- * The entries while a host is open: collected when it opens (and again for another `arg`), and on a language switch
- * while it shows (a `text` is the handler's words then; a `label` key is drawn with t by the host). [] while closed.
- */
-export function useEntries(name: EntryHook, arg: unknown, open: boolean): (MenuEntry | LaunchEntry)[] {
-  const loc = useLocale();
-  return useMemo(() => (open ? collect(name as "sessionMenu", arg) : []), [name, arg, open, loc]);
-}

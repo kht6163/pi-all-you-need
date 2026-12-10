@@ -250,7 +250,11 @@ const AnswerView: RowView = ({ item, rowKey, rowRef }) => {
 const thought = new Map<string, { start: number; secs?: number }>();
 export function thoughtSecs(key: string, open: boolean, now = Date.now()): number | undefined {
   let t0 = thought.get(key);
-  if (open) { if (!t0) thought.set(key, (t0 = { start: now })); return undefined; }
+  if (open) {
+    if (!t0) thought.set(key, (t0 = { start: now }));
+    if (thought.size > 2000) thought.delete(thought.keys().next().value!); // (a tab open for days: the oldest go)
+    return undefined;
+  }
   if (t0 && t0.secs === undefined) t0.secs = Math.max(1, Math.round((now - t0.start) / 1000));
   return t0?.secs;
 }
