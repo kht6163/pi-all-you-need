@@ -95,11 +95,14 @@ export const HostParts = memo(function HostParts({ place, host }: { place: strin
 /**
  * A host element of the frame: `tag` (default div) with its attributes (as the markup had them); place `place` (default: its id)'s
  * parts are drawn into it (portals). With no part, nothing is drawn in it.
+ * (Stage 11.2e) The portals are the host element's React children: an event in a part bubbles (React's bubbling follows
+ * the React tree, not the DOM) through the host, so a handler of the host's (the phone's #lp-line onClick) runs for a
+ * press on its part's words too — as siblings it ran only for a press on the host's padding.
  */
 export const HostPart = memo(function HostPart({ tag = "div", place, ...attrs }: { tag?: string; place?: string; id?: string } & Record<string, unknown>) {
   const [el, setEl] = useState<HTMLElement | null>(null);
   const ref = useCallback((n: HTMLElement | null) => { setEl(n); }, []);
-  return createElement(Fragment, null, createElement(tag, { ...attrs, ref }), el ? createElement(HostParts, { place: place ?? attrs.id!, host: el }) : null);
+  return createElement(tag, { ...attrs, ref }, el ? createElement(HostParts, { place: place ?? attrs.id!, host: el }) : null);
 });
 
 /** A place with no host element: its parts draw their own (plain children, in order). */

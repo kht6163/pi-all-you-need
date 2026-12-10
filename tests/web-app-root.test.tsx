@@ -32,6 +32,8 @@ part("notice-host", Throws, { order: 15 });
 part("notice-host", Never as any, { order: 16 });
 hostPart("topbar.beforeSched", { tag: "button", id: "t-two", className: "pill", type: "button", hidden: true }, Text("two"), { order: 20 });
 hostPart("topbar.beforeSched", { tag: "button", id: "t-one", className: "pill", type: "button", hidden: true }, Text("one"), { order: 10 });
+// (Stage 11.2e) a host's own handler (the phone's #lp-line: onClick opens its sheet)
+hostPart("topbar.beforeSched", { tag: "button", id: "t-press", className: "pill", type: "button", onClick: () => order.push("host") }, Text("press"), { order: 30 });
 part("layers", Text("sheet"));
 
 describe("web/core/app-root.tsx + places.tsx (Stage 8.9e, D438)", () => {
@@ -50,7 +52,7 @@ describe("web/core/app-root.tsx + places.tsx (Stage 8.9e, D438)", () => {
     expect(errors.some((a) => String(a).includes("t-boom"))).toBe(true);
     // a pill's own host element, before #sched-chip, by order; the same attributes as the markup's
     const pills = [...document.querySelectorAll("header.topbar > button.pill")].map((n) => n.id);
-    expect(pills.slice(pills.indexOf("t-one"), pills.indexOf("sched-chip") + 1)).toEqual(["t-one", "t-two", "sched-chip"]);
+    expect(pills.slice(pills.indexOf("t-one"), pills.indexOf("sched-chip") + 1)).toEqual(["t-one", "t-two", "t-press", "sched-chip"]);
     expect([(document.getElementById("t-one") as HTMLButtonElement).hidden, document.getElementById("t-one")!.textContent]).toEqual([true, "one"]);
     // the layers: under #layers
     expect(document.querySelector("#layers .t-part")?.textContent).toBe("sheet");
@@ -67,6 +69,14 @@ describe("web/core/app-root.tsx + places.tsx (Stage 8.9e, D438)", () => {
     act(() => { (document.querySelector("#queue-bar > .t-count") as HTMLElement).click(); });
     wrap.removeEventListener("click", listen);
     expect(order).toEqual(["part", "ancestor"]);
+  });
+
+  test("(Stage 11.2e) a host's own handler runs for a press on its part's words, not only on its padding", async () => {
+    await W.shell();
+    order.length = 0;
+    act(() => { (document.querySelector("#t-press > .t-part") as HTMLElement).click(); });
+    act(() => { (document.getElementById("t-press") as HTMLElement).click(); });
+    expect(order).toEqual(["host", "host"]);
   });
 
   test("a language switch draws the frame again, not the parts (their state stays)", async () => {

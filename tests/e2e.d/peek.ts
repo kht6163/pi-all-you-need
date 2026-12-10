@@ -209,6 +209,17 @@ export default [
         await page.until(`!${SHOWN} && ${layers(1)} && !document.getElementById("lp-sheet").inert`, "Esc: the sheet again");
         await page.key("Escape", "Escape", 27);
         await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)}`, "Esc: closed");
+        // (Stage 11.2e) a tap on the line's words (not its padding) opens the sheet, again and again (was: the line's
+        // onClick ran only for a press on the button itself, its words a part's portal beside it in React's tree)
+        for (let i = 0; i < 3; i++) {
+          const at = await page.eval<number[]>(`(() => { const b = document.querySelector("#lp-line .lp-line-text").getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })()`);
+          expect(await page.eval(`document.elementFromPoint(${at[0]}, ${at[1]}).className`)).toBe("lp-line-text");
+          await page.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: at[0], y: at[1] }] });
+          await page.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await page.until(`!document.getElementById("lp-sheet").hidden && ${layers(1)}`, `the line's words tapped (${i + 1}): the sheet`);
+          await page.eval(`document.getElementById("lp-sheet-backdrop").click()`);
+          await page.until(`document.getElementById("lp-sheet").hidden && ${layers(0)}`, `the backdrop (${i + 1}): closed`);
+        }
       } finally {
         await page.send("Emulation.setTouchEmulationEnabled", { enabled: false });
         await viewport(page, null);
