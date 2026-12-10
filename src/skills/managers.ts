@@ -45,6 +45,8 @@ export interface SkillManager {
   update(name: string, o: { force?: boolean }): Promise<UpdateDone>;
   /** Removes one (its folder and its record). */
   remove(name: string): Promise<void>;
+  /** (Stage 11.5d) Lets go of one's record only, its folder left: another manager's add wrote a new one there (git only). */
+  forget?(name: string): Promise<void>;
   /** Back to an earlier commit (git only; none: 409 skill_no_rollback). */
   rollback?(name: string, commit: string, o: { force?: boolean }): Promise<UpdateDone>;
 }

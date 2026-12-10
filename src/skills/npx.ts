@@ -11,7 +11,7 @@
  * - install(previewId, pick[], replace?): each picked name — one the preview listed (or any skill name when it listed
  *   none) — whose folder is in $PIAYN_HOME/skills already: 409 skill_exists {name, by: npx | git | local} unless
  *   `replace` (the folder moved to data/skills/backup/ first, and back when the add did not write that name — AU2 #4;
- *   another manager's skill removed through it too: its record stays let go). Then
+ *   another manager's skill: its record let go through its forget once the add wrote that name, Stage 11.5d). Then
  *   `add <src> … -s <names>`; after it each picked skill the CLI's lock holds is checked against the git install's
  *   limits (src/skills/extract.ts SKILL_LIMITS: 500 files, 20 MiB, 5 MiB a file, no links) — over: removed again with
  *   the CLI, 413 skill_too_large {name, what} — and its folder's hash kept in data/skills/npx.json (600).
@@ -280,9 +280,6 @@ export function createNpxSkills(o: NpxSkillsOptions) {
         renameSync(join(p.skills, n), to);
         aside.push([n, to]);
         log(`skills: ${n} (${by}) moved to ${to} before the npx add`);
-        // (another manager's skill: let it go of its record — its folder is in the backup already; not after the add:
-        // the git manager's remove takes the folder there, the new one then)
-        if (by !== o.kind && by !== "local") { try { await skillManager(by!)?.remove(n); } catch (e: any) { log(`skills: the ${by} skill ${n} could not be let go of: ${e?.message ?? e}`); } }
       }
       r = await run({ op: "add", source: pv.source, names });
       if (r.tooLarge) { await undo(names); judge(r, "add"); }
@@ -290,6 +287,12 @@ export function createNpxSkills(o: NpxSkillsOptions) {
       const lock = lockSkills();
       landed = names.filter((n) => lock[n] && hashFolder(join(p.skills, n)));
       remember(landed);
+      // (Stage 11.5d) another manager's skill the add wrote: its record let go (forget: the new folder left); one the
+      // add did not write keeps its record, its folder back below
+      for (const [n, by] of held) {
+        if (!landed.includes(n) || by === o.kind || by === "local") continue;
+        try { await skillManager(by!)?.forget?.(n); log(`skills: the ${by} skill ${n} let go of (replaced)`); } catch (e: any) { log(`skills: the ${by} skill ${n} could not be let go of: ${e?.message ?? e}`); }
+      }
     } finally {
       // (AU2 #4) a name the add did not write: its old folder back where it was
       for (const [n, to] of aside) {

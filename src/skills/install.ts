@@ -343,16 +343,21 @@ export function createGitSkills(o: GitSkillsOptions) {
 
   /** Removes one piayn's git installed: its folder (renamed, then removed) and its record; its kept commits let go. */
   async function remove(name: string): Promise<void> {
-    const e = entryOf(name);
+    const { url } = entryOf(name);
     removeSkillFolder(skillsDir, name);
+    await forget(name);
+    log(`skills: removed ${name} (installed from ${url})`);
+  }
+  /** Lets go of one's record (its kept commits, its bare repository when nothing else uses it); the folder left. */
+  async function forget(name: string): Promise<void> {
+    const e = entryOf(name);
     lock.change((l) => { delete l.skills[name]; });
     const repo = bareDirOf(dataDir, e.url);
     for (const c of [e.commit, ...e.history.map((h) => h.commit)]) if (!used(e.url, c)) await git.drop(repo, c).catch(() => {});
     letGo(e.url);
-    log(`skills: removed ${name} (installed from ${e.url})`);
   }
 
-  const manager: SkillManager = { list, check, update, remove, rollback };
+  const manager: SkillManager = { list, check, update, remove, forget, rollback };
   return { preview, install, holder, place, skillsAt, git, lock, skillsDir, dataDir, manager, list, check, update, rollback, remove };
 }
 export type GitSkills = ReturnType<typeof createGitSkills>;

@@ -11,7 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, symlink
 import { join } from "node:path";
 import { findSkillsCli } from "../src/skills/cli-pin.ts";
 import { SkillError, skillJob } from "../src/skills/job.ts";
-import { skillManager } from "../src/skills/managers.ts";
+import { registerSkillManager, skillManager } from "../src/skills/managers.ts";
 import { createNpxSkills, folderRefused } from "../src/skills/npx.ts";
 import { readNpxLock } from "../src/skills/npx-lock.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -172,6 +172,30 @@ describe("src/skills/npx.ts with the fake CLI", () => {
     expect(["alpha", "beta"].map((n) => readFileSync(join(s.home, "skills", n, "SKILL.md"), "utf8"))).toEqual(["edited", "mine"]);
     expect(readdirSync(join(s.home, "data", "skills", "backup"))).toEqual([]);
     expect(x.manager.list().map((m) => [m.name, m.modified])).toEqual([["alpha", true]]);
+  }, 30_000);
+
+  test("(Stage 11.5d, F2a) replacing another manager's skill: its record let go only once the add wrote the name (forget, the new folder kept) — an add that fails leaves its folder and its record", async () => {
+    const s = setup();
+    const { x } = npxOf(s);
+    const held = new Set(["alpha"]), calls: string[] = [];
+    registerSkillManager("held", {
+      list: () => [...held].map((name) => ({ kind: "held", id: `held:${name}`, name, source: "o/held" })),
+      check: async () => [], update: async () => { throw new Error("not here"); },
+      remove: async (n) => { calls.push(`remove ${n}`); held.delete(n); },
+      forget: async (n) => { calls.push(`forget ${n}`); held.delete(n); },
+    });
+    try {
+      mkdirSync(join(s.home, "skills", "alpha"), { recursive: true });
+      writeFileSync(join(s.home, "skills", "alpha", "SKILL.md"), "held's");
+      const pv = await x.preview("o/r");
+      expect(await why(() => x.install(pv.previewId, ["alpha"], false))).toBe("409 skill_exists");
+      s.setConfig({ repos: join(s.t, "nowhere") });
+      expect(await why(() => x.install(pv.previewId, ["alpha"], true))).toBe("502 skill_cli_failed");
+      expect([calls, [...held], readFileSync(join(s.home, "skills", "alpha", "SKILL.md"), "utf8")]).toEqual([[], ["alpha"], "held's"]);
+      s.setConfig({});
+      await x.install(pv.previewId, ["alpha"], true);
+      expect([calls, [...held], readFileSync(join(s.home, "skills", "alpha", "SKILL.md"), "utf8").startsWith("---\nname: alpha")]).toEqual([["forget alpha"], [], true]);
+    } finally { held.clear(); }
   }, 30_000);
 
   test("(Stage 11.1j, SR16 F1) a name the CLI would write under another folder (its sanitizeName) is refused before anything runs: the preview says so, an install 400 bad_skill_pick {reason: folder}; the folder of that name stays", async () => {

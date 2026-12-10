@@ -401,6 +401,11 @@ describe.skipIf(!HTTP_BACKEND)("(c2, D561) check, update, roll back, remove", ()
     expect(await gs.rollback("alpha", c3, {})).toMatchObject({ to: c3 });
     expect(remote.requests.length).toBeGreaterThan(before);
     expect(readFileSync(join(dir, "SKILL.md"), "utf8")).toBe(md("alpha", "three"));
+    // (Stage 11.5d) forget: the record only (another manager's add wrote the folder), the folder left
+    const kept = gs.lock.read().skills.alpha!;
+    await gs.manager.forget!("alpha");
+    expect([readFileSync(join(dir, "SKILL.md"), "utf8"), gs.lock.read().skills]).toEqual([md("alpha", "three"), {}]);
+    gs.lock.change((l) => { l.skills.alpha = kept; });
     await gs.remove("alpha");
     expect([existsSync(dir), gs.lock.read().skills, readdirSync(join(tmp, "u1", "skills"))]).toEqual([false, {}, []]);
     expect(existsSync(bareDirOf(join(tmp, "u1", "data"), url))).toBe(false); // (AU2 #7: no skill of that URL left)
