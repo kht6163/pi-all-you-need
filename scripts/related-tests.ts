@@ -152,6 +152,20 @@ export function failedFiles(...xml: string[]): string[] {
 }
 
 /** The -t pattern that runs these e2e modules' steps (a test is named "<module>: <step>"). */
+/**
+ * (Stage 11.3a, D569) The `bun test` runs --run makes for a pick (each later wrapped in a memory-capped scope): the
+ * files --parallel (PIAYN_TEST_JOBS, 8), the *.serial.test.ts ones one after another with --isolate (fresh globals and
+ * modules per file, as --parallel's own processes give), then the e2e modules.
+ */
+export function testRuns(p: Pick, jobs = "8"): string[][] {
+  const par = p.files.filter((f) => !f.endsWith(".serial.test.ts")), ser = p.files.filter((f) => f.endsWith(".serial.test.ts"));
+  return [
+    ...(par.length ? [["test", `--parallel=${jobs}`, ...par.map((f) => `./${f}`)]] : []),
+    ...(ser.length ? [["test", "--isolate", ...ser.map((f) => `./${f}`)]] : []),
+    ...(p.e2e.length ? [["test", "--parallel=3", "tests/e2e-", "-t", e2ePattern(p.e2e)]] : []),
+  ];
+}
+
 export const e2ePattern = (mods: string[]) => `(^| )(${mods.map((m) => m.replace(/[-]/g, "\\-")).join("|")}): `;
 
 /** One commit of `git log --name-only --format=%x00%H %s` output: its hash, subject and files. */
@@ -262,11 +276,7 @@ async function main(argv: string[]) {
   const bun = process.execPath, env = { ...process.env, PIAYN_TEST_PORT: "" };
   let code = 0;
   // (Stage 8.8y5, D436) each run in a memory-capped scope (scripts/capped.ts)
-  const run = async (argv: string[]) => { code ||= await runPlan(cappedCommand([bun, "test", ...argv], env), ROOT); };
-  const par = p.files.filter((f) => !f.endsWith(".serial.test.ts")), ser = p.files.filter((f) => f.endsWith(".serial.test.ts"));
-  if (par.length) await run([`--parallel=${process.env.PIAYN_TEST_JOBS || "8"}`, ...par.map((f) => `./${f}`)]);
-  if (ser.length) await run(ser.map((f) => `./${f}`));
-  if (p.e2e.length) await run(["--parallel=3", "tests/e2e-", "-t", e2ePattern(p.e2e)]);
+  for (const argv of testRuns(p, process.env.PIAYN_TEST_JOBS || "8")) code ||= await runPlan(cappedCommand([bun, ...argv], env), ROOT);
   process.exit(code);
 }
 

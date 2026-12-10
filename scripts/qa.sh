@@ -72,9 +72,9 @@ if ss -ltn | grep -qE "$(echo "$HOST" | sed 's/\./\\./g'):$PORT |\]:$PORT "; the
 echo "== 1. unit tests (home rules, the tools' environment, the address rules, the file helper, flock, masking)"
 # tests/unit-*.test.ts (split from unit.test.ts in Stage 3.0b): one bun test run, files one after another (never
 # --parallel here: they all use the one pinned PIAYN_TEST_PORT; the full suite, `bun run test`, runs files in parallel
-# on picked ports, Stage 3.0c).
+# on picked ports, Stage 3.0c). --isolate (Stage 11.3a, D569): each file with fresh globals and modules.
 UNIT_FILES=("$REPO"/tests/unit-*.test.ts)
-if PIAYN_TEST_PORT=$PORT setsid "$BUN" test "${UNIT_FILES[@]}" > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
+if PIAYN_TEST_PORT=$PORT setsid "$BUN" test --isolate "${UNIT_FILES[@]}" > "$QH/unit.log" 2>&1; then ok "bun test: $(grep -Eo '[0-9]+ pass' "$QH/unit.log"), $(grep -Eo '[0-9]+ fail' "$QH/unit.log")"; else bad "bun test (see $QH/unit.log)"; grep -E "\(fail\)" "$QH/unit.log"; fi
 grep -E "^peer check" "$QH/unit.log" | sed 's/^/   /'
 
 T=""; T_OLD=""

@@ -113,7 +113,8 @@ export function steps(bun: string, env: Record<string, string | undefined>, tmp:
     ...(part === "e2e" ? [] : main),
     ...(apart && part !== "main" ? [par([...own, E2E_APART.filter], "last-e2e.xml")] : []),
     ...(env.PIAYN_TEST_SERIAL === "0" || part === "e2e" ? [] : [
-      { argv: [bun, "test", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, TMPDIR: tmp } },
+      // (Stage 11.3a, D569) --isolate: the serial files one after another, each with fresh globals and modules (--parallel has it)
+      { argv: [bun, "test", "--isolate", ".serial.test.ts", "--reporter=junit", `--reporter-outfile=${join(reports, "last-serial.xml")}`], env: { PIAYN_WEB_CACHE: TEST_WEB_CACHE, ...env, TMPDIR: tmp } },
     ]),
   ];
 }

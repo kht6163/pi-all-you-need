@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, type Input } from "../scripts/related-tests.ts";
+import { commitsOf, dependents, e2ePattern, failedFiles, importsOf, pick, stem, testKind, testRuns, type Input } from "../scripts/related-tests.ts";
 import { E2E_APART, e2eFiles, e2eOutcome, e2eShort, isReport, isTimings, leftAtEnd, listing, runSteps, shardsOf, stepName, steps, TEST_WEB_CACHE, timingsOf, E2E_WEB_EXTRA, webBuilds } from "../scripts/test-run.ts";
 import { E2E_FEATURE, E2E_FEATURE_ENV } from "./helpers/e2e-suite.ts";
 import { TEST_WEB_CACHE as HELPER_WEB_CACHE } from "./helpers/server.ts";
@@ -123,9 +123,20 @@ describe("scripts/test-run.ts (bun run test)", () => {
     const s = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")).scripts;
     const B = "${npm_execpath:-bun}", CAP = `${B} scripts/capped.ts`;
     expect([s.test, s.related]).toEqual([`${CAP} ${B} scripts/test-run.ts`, `${B} scripts/related-tests.ts`]);
-    expect([s.e2e, s.t, s.capped]).toEqual([`${CAP} ${B} test --parallel tests/e2e`, `${CAP} ${B} test`, CAP]);
+    // (Stage 11.3a, D569) t and test:serial run files one after another with --isolate
+    expect([s.e2e, s.t, s["test:serial"], s.capped]).toEqual([`${CAP} ${B} test --parallel tests/e2e`, `${CAP} ${B} test --isolate`, `${CAP} ${B} test --isolate`, CAP]);
     // (related --run: each of its bun test runs through the cap)
-    expect(readFileSync(join(ROOT, "scripts", "related-tests.ts"), "utf8")).toContain("runPlan(cappedCommand([bun, \"test\", ...argv], env), ROOT)");
+    expect(readFileSync(join(ROOT, "scripts", "related-tests.ts"), "utf8")).toContain("runPlan(cappedCommand([bun, ...argv], env), ROOT)");
+  });
+
+  test("related --run's runs: the files --parallel, the serial ones --isolate, then the e2e modules (Stage 11.3a, D569)", () => {
+    const p = { files: ["tests/a.test.ts", "tests/b.serial.test.ts", "tests/c.test.tsx"], e2e: ["teams"], hubs: [], why: new Map() };
+    expect(testRuns(p, "3")).toEqual([
+      ["test", "--parallel=3", "./tests/a.test.ts", "./tests/c.test.tsx"],
+      ["test", "--isolate", "./tests/b.serial.test.ts"],
+      ["test", "--parallel=3", "tests/e2e-", "-t", e2ePattern(["teams"])],
+    ]);
+    expect(testRuns({ ...p, files: [], e2e: [] })).toEqual([]);
   });
 
   test("steps: --parallel (PIAYN_TEST_JOBS, 8 by default) with tests/timings.json, never rewritten, no pinned port, the *.serial.test.ts files left out; then those alone; both with the run's TMPDIR and a junit report", () => {
@@ -134,7 +145,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
       argv: ["/b/bun", "test", "--parallel=8", "--timings=tests/timings.json", "--path-ignore-patterns=**/*.serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last.xml"],
       env: { PIAYN_TEST_PORT: "", HOME: "/h", TMPDIR: "/tmp/pt-1", PIAYN_WEB_CACHE: TEST_WEB_CACHE },
     });
-    expect(ser).toEqual({ argv: ["/b/bun", "test", ".serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last-serial.xml"], env: { PIAYN_TEST_PORT: "4100", HOME: "/h", TMPDIR: "/tmp/pt-1", PIAYN_WEB_CACHE: TEST_WEB_CACHE } });
+    expect(ser).toEqual({ argv: ["/b/bun", "test", "--isolate", ".serial.test.ts", "--reporter=junit", "--reporter-outfile=/r/last-serial.xml"], env: { PIAYN_TEST_PORT: "4100", HOME: "/h", TMPDIR: "/tmp/pt-1", PIAYN_WEB_CACHE: TEST_WEB_CACHE } });
     // (Stage 8.1b) the web build cache the run made (a caller's own PIAYN_WEB_CACHE wins)
     expect(steps("bun", { PIAYN_WEB_CACHE: "/w" }, "/t", "/r").map((x) => x.env.PIAYN_WEB_CACHE)).toEqual(["/w", "/w"]);
     expect(steps("bun", { PIAYN_TEST_JOBS: "3" }, "/t", "/r")[0]!.argv[2]).toBe("--parallel=3");
@@ -147,7 +158,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
     expect(bare(steps("bun", { PIAYN_TEST_E2E_APART: "1", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/e2e*.test.ts", "--reporter-outfile=/r/last.xml"],
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "tests/e2e", "--reporter-outfile=/r/last-e2e.xml"],
-      [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
+      ["--isolate", ".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
     ]);
     expect(steps("bun", { PIAYN_TEST_E2E_APART: "" }, "/t", "/r").length).toBe(2);
     // the e2e step's filter and the glob the first step leaves out name the same files (tests/e2e*.test.ts), and some
@@ -168,7 +179,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
   test("steps: PIAYN_TEST_SHARD adds --shard to the parallel step (several one after the other, each its own report); PIAYN_TEST_SERIAL=0 leaves the serial step out", () => {
     expect(bare(steps("bun", { PIAYN_TEST_SHARD: "2/3", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--shard=2/3", "--reporter-outfile=/r/last.xml"],
-      [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
+      ["--isolate", ".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
     ]);
     expect(bare(steps("bun", { PIAYN_TEST_SHARD: "1/3, 2/3", PIAYN_TEST_SERIAL: "0", PIAYN_TEST_JOBS: "3" }, "/t", "/r"))).toEqual([
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--shard=1/3", "--reporter-outfile=/r/last.xml"],
@@ -180,7 +191,7 @@ describe("scripts/test-run.ts (bun run test)", () => {
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "tests/e2e", "--reporter-outfile=/r/last-e2e.xml"],
     ]);
     // (any other PIAYN_TEST_SERIAL keeps it; the steps' env is the caller's, as before)
-    expect(steps("bun", { PIAYN_TEST_SERIAL: "1", PIAYN_TEST_SHARD: "1/2" }, "/t", "/r").map((s) => s.argv[2])).toEqual(["--parallel=8", ".serial.test.ts"]);
+    expect(steps("bun", { PIAYN_TEST_SERIAL: "1", PIAYN_TEST_SHARD: "1/2" }, "/t", "/r").map((s) => s.argv[2])).toEqual(["--parallel=8", "--isolate"]);
     expect([shardsOf(undefined), shardsOf(""), shardsOf("1/1"), shardsOf("1/3,2/3")]).toEqual([[], [], ["1/1"], ["1/3", "2/3"]]);
     for (const v of ["0/3", "4/3", "1", "a/b", "1/3;2/3"]) expect(() => shardsOf(v)).toThrow("PIAYN_TEST_SHARD");
     expect(["last.xml", "last-e2e.xml", "last-serial.xml", "last-2of3.xml", "last.json", "first.xml", "last-.xml"].map(isReport)).toEqual([true, true, true, true, false, false, false]);
@@ -192,9 +203,9 @@ describe("scripts/test-run.ts (bun run test)", () => {
     ]);
     expect(bare(steps("bun", { PIAYN_TEST_PART: "main", PIAYN_TEST_SHARD: "1/2", PIAYN_TEST_JOBS: "3", PIAYN_TEST_IGNORE: "**/x*.test.ts" }, "/t", "/r"))).toEqual([
       ["--parallel=3", "--path-ignore-patterns=**/*.serial.test.ts", "--path-ignore-patterns=**/x*.test.ts", "--path-ignore-patterns=**/e2e*.test.ts", "--shard=1/2", "--reporter-outfile=/r/last.xml"],
-      [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
+      ["--isolate", ".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"],
     ]);
-    expect(bare(steps("bun", { PIAYN_TEST_PART: "main" }, "/t", "/r"))).toEqual([["--parallel=8", ...IGN, "--reporter-outfile=/r/last.xml"], [".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"]]);
+    expect(bare(steps("bun", { PIAYN_TEST_PART: "main" }, "/t", "/r"))).toEqual([["--parallel=8", ...IGN, "--reporter-outfile=/r/last.xml"], ["--isolate", ".serial.test.ts", "--reporter-outfile=/r/last-serial.xml"]]);
     expect(() => steps("bun", { PIAYN_TEST_PART: "rest" }, "/t", "/r")).toThrow("PIAYN_TEST_PART");
   });
 
