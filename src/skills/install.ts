@@ -6,7 +6,9 @@
  * - preview({source, ref?, path?}): the source checked (src/skills/source.ts: https, a public address), the source's
  *   bare repository made, the ref resolved (ls-remote), its commit fetched (depth 1) and kept, the tree listed, the
  *   skills found and their SKILL.md read -> {previewId, url, ref?, refKind, commit, skills: [{path, name, description,
- *   files, bytes, executables, links, submodules, body, refused?}]}. A preview lives 10 minutes (8 at most).
+ *   files, bytes, executables, links, submodules, body, refused?}]}. A preview lives 10 minutes (8 at most). (Stage
+ *   11.1j, SR16 F2) More than SKILLS_MAX (200) skills, or their SKILL.md files over SKILL_MDS_MAX (8 MiB) together:
+ *   413 skill_too_large {what: "skills" | "skill_md"}, before any is read.
  * - install(previewId, pick[], replace?): the picked skills' files from the kept commit (no network), each written
  *   (writeSkillFolder) and locked. A folder of that name there already: 409 skill_exists {name, by: git | npx | local}
  *   unless `replace` (the old folder moved to data/skills/backup/; an npx one removed through its manager first).
@@ -34,6 +36,8 @@ export const PREVIEW_MS = 10 * 60_000;
 export const PREVIEWS_MAX = 8;
 /** A SKILL.md read for the preview: at most this much. */
 export const SKILL_MD_MAX = 256 * 1024;
+/** (Stage 11.1j, SR16 F2) The SKILL.md files a preview reads, together at most (more: 413 skill_too_large {what: "skill_md"}). */
+export const SKILL_MDS_MAX = 8 * 1024 * 1024;
 /** The preview's SKILL.md body: at most this many characters. */
 export const PREVIEW_BODY_MAX = 16 * 1024;
 
@@ -72,7 +76,10 @@ export function createGitSkills(o: GitSkillsOptions) {
     const entries = parseLsTree(await git.lsTree(repo, commit));
     const skills = findSkills(entries, path);
     const mds = skills.filter((s) => s.skillMd && s.skillMd.size <= SKILL_MD_MAX);
-    const blobs = await git.blobs(repo, mds.map((s) => s.skillMd!.id), mds.reduce((n, s) => n + s.skillMd!.size, 0));
+    const mdBytes = mds.reduce((n, s) => n + s.skillMd!.size, 0);
+    // (Stage 11.1j, SR16 F2) what cat-file would hold in memory, bounded before it runs (findSkills: SKILLS_MAX skills)
+    if (mdBytes > SKILL_MDS_MAX) throw skillError("skill_too_large", 413, "the skills' SKILL.md files are larger together than a preview takes", { what: "skill_md" });
+    const blobs = await git.blobs(repo, mds.map((s) => s.skillMd!.id), mdBytes);
     const bodies = new Map<FoundSkill, string>();
     for (const s of skills) {
       if (!s.skillMd || s.skillMd.size > SKILL_MD_MAX) { s.name ??= s.dir.split("/").at(-1) || repoName(url); s.refused ??= "file"; continue; }

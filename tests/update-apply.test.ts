@@ -5,7 +5,7 @@
 // checkout PIAYN_UPDATE_ROOT names (stub only), never the worktree it runs from.
 // Run: bun run t tests/update-apply.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createRestartGate, registerAboutRoutes } from "../src/features/about.ts";
 import { createUpdater, fetchArgs, fetchConfig, updateGitEnv, type UpdaterOptions } from "../src/update-apply.ts";
@@ -72,7 +72,7 @@ type Rec = { steps: string[]; records: any[] };
 function updater(root: string, o: Partial<UpdaterOptions> = {}) {
   const lines: string[] = [];
   const u = createUpdater({
-    root, source: source(), env: { PATH: GIT_PATH, HOME: join(tmp, "home") }, log: (l) => lines.push(l),
+    root, source: source(), env: { PATH: GIT_PATH, HOME: join(tmp, "home") }, gitHome: join(tmp, "update-home"), log: (l) => lines.push(l),
     getJson: (url) => getGithubJson(url), prepare: async (onCheck) => { onCheck(); return { ok: true, installed: false }; },
     ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }), ...o,
   });
@@ -93,9 +93,10 @@ describe.skipIf(!have)("the git it runs", () => {
     for (const f of ["--no-tags", "--no-write-fetch-head", "--no-auto-maintenance", "--upload-pack=git-upload-pack", "--no-recurse-submodules"]) expect(a).toContain(f);
     expect(a.some((x) => x.startsWith("+"))).toBe(false);
     expect(() => fetchArgs(s, "main")).toThrow();
-    const env = updateGitEnv({ PATH: ":.:bin:/usr/bin", HOME: "/h", GIT_DIR: "/x", GIT_SSH_COMMAND: "evil", GIT_ALLOW_PROTOCOL: "ext", LANG: "ko_KR.UTF-8", HTTPS_PROXY: "http://p:1" });
+    // (Stage 11.1j, SR16 F4) HOME: piayn's own empty folder (libcurl reads $HOME/.netrc), never the server's
+    const env = updateGitEnv({ PATH: ":.:bin:/usr/bin", HOME: "/h", GIT_DIR: "/x", GIT_SSH_COMMAND: "evil", GIT_ALLOW_PROTOCOL: "ext", LANG: "ko_KR.UTF-8", HTTPS_PROXY: "http://p:1" }, undefined, "/p/data/run/update-home");
     expect(env).toEqual({
-      PATH: "/usr/bin", HOME: "/h", HTTPS_PROXY: "http://p:1", LANG: "C", LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      PATH: "/usr/bin", HOME: "/p/data/run/update-home", HTTPS_PROXY: "http://p:1", LANG: "C", LC_ALL: "C", GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
     });
   });
@@ -116,10 +117,26 @@ describe.skipIf(!have)("the git it runs", () => {
     gitIn(dir, ["config", `http.${url}.cookieFile`, join(tmp, "cookies.txt")]);
     gitIn(dir, ["config", "http.cookieFile", join(tmp, "cookies.txt")]);
     gitIn(dir, ["config", "fetch.fsckObjects", "false"]);
-    const env = updateGitEnv({ PATH: GIT_PATH, HOME: join(tmp, "home") });
+    const env = updateGitEnv({ PATH: GIT_PATH, HOME: join(tmp, "home") }, undefined, join(tmp, "home"));
     const read = (args: string[]) => { const r = Bun.spawnSync([Bun.which("git", { PATH: GIT_PATH })!, ...fetchConfig(source()), "config", ...args], { cwd: dir, env, stdout: "pipe", stderr: "pipe" }); return r.stdout.toString().trim(); };
     expect(["extraHeader", "followRedirects", "sslVerify", "cookieFile"].map((k) => [k, read(["--get-urlmatch", `http.${k}`, url])])).toEqual([["extraHeader", ""], ["followRedirects", "false"], ["sslVerify", "true"], ["cookieFile", ""]]);
     expect(read(["fetch.fsckObjects"])).toBe("true");
+  });
+
+  test("(Stage 11.1j, SR16 F4) the update git's HOME is piayn's own empty folder (700): a ~/.netrc's credentials are never sent", async () => {
+    const locked = gitHttpRemote(join(tmp, "remote-netrc"), "netrc-secret");
+    try {
+      locked.repo("o/n");
+      const fakeHome = join(tmp, "netrc-home");
+      mkdirSync(fakeHome, { recursive: true });
+      writeFileSync(join(fakeHome, ".netrc"), "machine 127.0.0.1 login x-access-token password netrc-secret\n", { mode: 0o600 });
+      const { u } = updater(checkout(), { env: { PATH: GIT_PATH, HOME: fakeHome }, gitHome: join(tmp, "update-home-n") });
+      const r = await u.git(["-c", "protocol.http.allow=always", "-c", "credential.helper=", "ls-remote", "--end-of-options", `${locked.base}o/n.git`]);
+      expect(r.code).not.toBe(0);
+      expect(locked.requests.length).toBeGreaterThan(0);
+      expect(locked.requests.filter((x) => x.auth !== "")).toEqual([]);
+      expect([statSync(join(tmp, "update-home-n")).mode & 0o777, readdirSync(join(tmp, "update-home-n"))]).toEqual([0o700, []]);
+    } finally { locked.stop(); }
   });
 
   test("(Stage 10.9w, SR13 F1) the server's marker in the update git's environment: the lifeline ends it and what it started when the server dies", async () => {

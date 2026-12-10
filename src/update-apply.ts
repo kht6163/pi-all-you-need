@@ -26,7 +26,9 @@
  *   again; nothing on disk that would not start.
  * Every git: the server's git found in PATH's absolute entries, GIT_SAFE_ARGS (no fsmonitor, no hooks, no pager or
  * colour), a made environment (no global or system config: a public repository needs no credentials, and the owner's
- * url.insteadOf https -> ssh is not taken; LANG=C; no prompt, no askpass; none of the server's GIT_* variables), cwd the
+ * url.insteadOf https -> ssh is not taken; LANG=C; no prompt, no askpass; none of the server's GIT_* variables; (Stage
+ * 11.1j, SR16 F4) HOME piayn's own empty folder $PIAYN_HOME/data/run/update-home (700, UpdaterOptions.gitHome): the
+ * server's ~/.netrc, which libcurl reads for a 401, is never sent), cwd the
  * root, stdin closed, output capped; (Stage 10.9w, SR13 F1) its own process group, SIGKILLed whole at the time limit
  * (a fetch's remote helper with it), the pipes given PIPE_GRACE_MS after the git ended and no more (something that left
  * the group still holding them), and the server's marker PIAYN_RUN in its environment (the lifeline ends what carries
@@ -36,7 +38,7 @@
  * the package way instead (src/update-package.ts: `bun add -g` of the release, no git), with UpdaterOptions.pkg; an
  * unpacked archive is update_not_git as before.
  */
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { INSTALL_ENV_PASS, detailOf, type EnsureResult, type PrepareResult } from "./deps.ts";
 import { GIT_SAFE_ARGS } from "./git-safe.ts";
@@ -89,17 +91,30 @@ export function fetchArgs(source: UpdateSource, tag: string): string[] {
 }
 
 type Env = Readonly<Record<string, string | undefined>>;
-/** The update git's environment: made, not the server's (see the head of this file); `mark`: the server's run nonce. */
-export function updateGitEnv(env: Env, mark?: string): Record<string, string> {
+/**
+ * The update git's environment: made, not the server's (see the head of this file); `mark`: the server's run nonce;
+ * `home`: its HOME (Stage 11.1j, SR16 F4: piayn's own empty folder, gitHomeDir — never the server's: libcurl sends
+ * $HOME/.netrc's credentials to a host that asks).
+ */
+export function updateGitEnv(env: Env, mark: string | undefined, home: string): Record<string, string> {
   const out: Record<string, string> = {};
   for (const k of INSTALL_ENV_PASS) { const v = env[k]; if (v !== undefined && v !== "" && k !== "LANG" && k !== "LC_ALL" && k !== "LC_CTYPE") out[k] = v; }
   Object.assign(out, {
-    PATH: absolutePathEntries(env.PATH).join(":") || FALLBACK_PATH, LANG: "C", LC_ALL: "C",
+    PATH: absolutePathEntries(env.PATH).join(":") || FALLBACK_PATH, HOME: home, LANG: "C", LC_ALL: "C",
     GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1",
     GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never",
   });
   if (mark && /^[0-9a-f]{32}$/.test(mark)) out[RUN_MARK] = mark;
   return out;
+}
+
+/** (Stage 11.1j, SR16 F4) A git's HOME folder: made when missing (700); a link or a file there: thrown. */
+export function gitHomeDir(dir: string): string {
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory()) throw new Error("the git's home is not a folder");
+  if ((st.mode & 0o777) !== 0o700) chmodSync(dir, 0o700);
+  return dir;
 }
 
 /** A pipe's first `max` bytes until its end, or `cut` (what still holds it after the git: cancelled), or `over`. */
@@ -163,6 +178,8 @@ export type UpdaterOptions = {
   ensureDeps: () => Promise<EnsureResult>;
   /** (Stage 10.9w) The server's run nonce: PIAYN_RUN in every update git's environment (src/lifeline.ts sweeps it). */
   nonce?: string;
+  /** (Stage 11.1j, SR16 F4) Every update git's HOME: piayn's own empty folder ($PIAYN_HOME/data/run/update-home). */
+  gitHome: string;
   /**
    * (D551) A bun global package's install: who installs (src/update-package.ts packageInstaller; none: update_off — a
    * stub server without PIAYN_UPDATE_BUN / PIAYN_UPDATE_NPM), the install's cwd ($PIAYN_HOME/data/run/update), when a
@@ -181,7 +198,8 @@ export type GitRecord = { from: GitDone["from"]; to: GitDone["to"]; ok: boolean;
 
 export function createUpdater(o: UpdaterOptions) {
   const log = o.log ?? (() => {});
-  const env = updateGitEnv(o.env, o.nonce);
+  if (typeof o.gitHome !== "string" || !isAbsolute(o.gitHome)) throw new Error("the update git's home is an absolute folder");
+  const env = updateGitEnv(o.env, o.nonce, o.gitHome);
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
   /**
@@ -195,6 +213,7 @@ export function createUpdater(o: UpdaterOptions) {
     if (!bin) throw refuse("update_no_git", undefined, 409);
     let proc: ReturnType<typeof Bun.spawn>;
     try {
+      gitHomeDir(o.gitHome);
       proc = Bun.spawn([bin, ...GIT_SAFE_ARGS, ...args], { cwd: o.root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
     } catch (e: any) { return { code: 127, out: "", err: String(e?.message ?? e) }; }
     const pid = proc.pid;

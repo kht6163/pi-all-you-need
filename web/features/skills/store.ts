@@ -97,6 +97,8 @@ export function skillErrorText(e: ApiError | undefined, fallback = "skills.saveF
   // (Stage 11.1j, SR16 F1, F5) a name the npx skills CLI would store under another folder; a lock source piayn does not take
   if (e.code === "bad_skill_pick" && reason === "folder") return t("skills.add.refused.folder");
   if (e.code === "skills_npx_lock" && p.why === "source") return t("skills.npxLock.source");
+  // (Stage 11.1j, SR16 F2) a git preview of too many skills or SKILL.md bytes
+  if (e.code === "skill_too_large" && (p.what === "skills" || p.what === "skill_md")) return t(`skills.tooLarge.${p.what}`);
   if (e.code === "skill_busy" || e.code === "skill_git_failed" || e.code === "skill_too_large") return t(`err.${e.code}`);
   return requestErrorText(e.code, e.message, e.params);
 }

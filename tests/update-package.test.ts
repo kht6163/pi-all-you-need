@@ -170,7 +170,7 @@ function pkgUpdater(root: string, o: { published?: (tag: string) => number | und
   const dataDir = o.dataDir ?? join(tmp, `data-${++n}`);
   mkdirSync(dataDir, { recursive: true });
   const u = createUpdater({
-    root, source: source(), env: env(), log: (l) => lines.push(l), nonce: "0123456789abcdef0123456789abcdef",
+    root, source: source(), env: env(), gitHome: join(dataDir, "run", "update-home"), log: (l) => lines.push(l), nonce: "0123456789abcdef0123456789abcdef",
     getJson: (url) => getGithubJson(url),
     prepare: (onCheck) => prepareRestart(root, { dataDir, env: { PATH: process.env.PATH, HOME: join(tmp, "home") }, execPath: BUN, log: (l) => lines.push(l), onCheck, start: { home: dataDir, auth: "off" } }),
     ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }),
@@ -411,7 +411,7 @@ describe("[Update] of an npm install (the real bun, the fake registry)", () => {
   test("a stub updater without an installer (no PIAYN_UPDATE_BUN / PIAYN_UPDATE_NPM): update_off, nothing run", async () => {
     const g = await globalInstall("2026.1.1");
     const u = createUpdater({
-      root: g.root, source: source(), env: env(), getJson: (url) => getGithubJson(url),
+      root: g.root, source: source(), env: env(), gitHome: join(tmp, "off-home"), getJson: (url) => getGithubJson(url),
       prepare: async () => ({ ok: true, installed: false }), ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }),
       pkg: { runDir: join(tmp, "off-run") },
     });

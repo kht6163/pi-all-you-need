@@ -3851,6 +3851,9 @@
     // (Stage 11.1j, SR16 F1, F5) a name the npx skills CLI would store under another folder; a lock entry whose source piayn does not take
     "skills.add.refused.folder": "Can't install: the npx skills CLI would store this name under another folder name (it lower-cases names and changes some characters).",
     "skills.npxLock.source": "The npx skills CLI's lock names a source piayn does not take (only github.com and gitlab.com repositories), so it was not run.",
+    // (Stage 11.1j, SR16 F2) a git preview over its limits
+    "skills.tooLarge.skills": "That repository holds more than 200 skills. Give a folder in it to preview.",
+    "skills.tooLarge.skill_md": "The skills' SKILL.md files are over 8 MiB together. Give a folder in it to preview.",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.

@@ -1,7 +1,7 @@
 /**
  * A git skill source (Stage 11.1c, D560; design 11.1 §5): what the owner typed in Settings > Skills (a repository URL,
  * a ref, a folder in it), checked before any git runs.
- * - URL: https only, no user or password, no query or fragment, a path of [A-Za-z0-9._~/-] without "." / ".."
+ * - URL: https only, no user or password, no query or fragment, no host name ending in "." (Stage 11.1j), a path of [A-Za-z0-9._~/-] without "." / ".."
  *   segments (nor "%"), no trailing "/", printable ASCII without "=" (src/update-apply.ts fetchConfig puts it in -c keys), at most 512
  *   characters. file:, ext::, ssh://, git@host:path, http:// are refused (skill_source_refused {reason: "scheme"}).
  *   A stub server with PIAYN_SKILLS_GIT=loopback (the tests' default, NO_SKILLS) takes loopback addresses only, http
@@ -69,6 +69,9 @@ export function parseGitSource(input: { source?: unknown; ref?: unknown; path?: 
   if (!(u.protocol === "https:" || (loop && u.protocol === "http:"))) throw refused("scheme", "only https:// repository URLs are taken");
   if (u.username || u.password) throw refused("credentials", "a URL with a user or password is not taken (public repositories only)");
   if (u.search || u.hash || s.includes("#") || s.includes("?")) throw refused("url", "a URL with a query or a fragment is not taken");
+  // (Stage 11.1j, SR16 F3) a name ending in ".": checked and pinned without it, git would connect to it with it —
+  // http.curloptResolve not matching, git resolving the name again
+  if (u.hostname.endsWith(".")) throw refused("url", "a host name ending in a dot is not taken");
   const host = urlHost(u);
   if (!host) throw refused("url", "the URL has no host");
   const path = u.pathname;

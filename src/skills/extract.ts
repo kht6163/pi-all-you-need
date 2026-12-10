@@ -23,6 +23,8 @@ import { parseFrontmatter } from "../prompts.ts";
 import { skillError } from "./job.ts";
 
 export const SKILL_LIMITS = { files: 500, bytes: 20 * 1024 * 1024, file: 5 * 1024 * 1024, depth: 3, pathMax: 1024, segMax: 255 };
+/** (Stage 11.1j, SR16 F2) A tree's skills at most (more: 413 skill_too_large {what: "skills"}). */
+export const SKILLS_MAX = 200;
 const NAME_RE = /^[A-Za-z0-9_][\w.-]{0,63}$/;
 export const DESCRIPTION_MAX = 1024;
 
@@ -67,8 +69,14 @@ export type FoundSkill = {
 };
 
 const under = (dir: string, p: string) => (dir === "" ? p : p.startsWith(`${dir}/`) ? p.slice(dir.length + 1) : undefined);
+/** The folders a path is in ("a/b/c" -> "a", "a/b"; the root not named). */
+const folders = (p: string): string[] => { const out: string[] = []; for (let i = p.indexOf("/"); i >= 0; i = p.indexOf("/", i + 1)) out.push(p.slice(0, i)); return out; };
 
-/** The skills of a tree below `base` ("" the root), each with its files checked (see the head of this file). */
+/**
+ * The skills of a tree below `base` ("" the root), each with its files checked (see the head of this file). (Stage
+ * 11.1j, SR16 F2) More than SKILLS_MAX: 413 skill_too_large {what: "skills", count} before their files are sorted; the
+ * work is linear in the tree (each folder's and file's enclosing folders looked up, no pair of skills compared).
+ */
 export function findSkills(entries: TreeEntry[], base: string): FoundSkill[] {
   const skillMds = entries.filter((e) => e.type === "blob" && (e.mode === "100644" || e.mode === "100755") && (e.path === "SKILL.md" || e.path.endsWith("/SKILL.md")));
   const dirOf = (p: string) => (p === "SKILL.md" ? "" : p.slice(0, -"/SKILL.md".length));
@@ -76,35 +84,41 @@ export function findSkills(entries: TreeEntry[], base: string): FoundSkill[] {
   const own = skillMds.find((e) => dirOf(e.path) === base);
   if (own) dirs = [base];
   else {
-    dirs = skillMds.map((e) => dirOf(e.path)).filter((d) => { const r = under(base, d); return r !== undefined && r !== "" && r.split("/").length <= SKILL_LIMITS.depth; });
-    dirs.sort();
-    dirs = dirs.filter((d) => !dirs.some((o) => o !== d && d.startsWith(`${o}/`)));
+    const all = new Set(skillMds.map((e) => dirOf(e.path)).filter((d) => { const r = under(base, d); return r !== undefined && r !== "" && r.split("/").length <= SKILL_LIMITS.depth; }));
+    // (one inside another is part of the outer one)
+    dirs = [...all].filter((d) => !folders(d).some((o) => all.has(o))).sort();
   }
-  return dirs.map((dir) => {
-    const s: FoundSkill = { dir, files: [], bytes: 0, executables: [], links: [], submodules: [] };
-    const seen = new Set<string>();
-    for (const e of entries) {
-      const rel = under(dir, e.path);
-      if (rel === undefined || rel === "") continue;
-      if (pathRefusal(rel) || pathRefusal(e.path)) { s.refused ??= "path"; continue; }
-      const key = rel.normalize("NFC").toLowerCase();
-      if (seen.has(key)) { s.refused ??= "collision"; continue; }
-      seen.add(key);
-      if (e.type === "commit") { s.submodules.push(rel); continue; }
-      if (e.type !== "blob") continue;
-      if (e.mode === "120000") { s.links.push(rel); continue; }
-      if (e.mode !== "100644" && e.mode !== "100755") { s.links.push(rel); continue; }
-      const exec = e.mode === "100755";
-      s.files.push({ rel, id: e.id, size: e.size, exec });
-      if (exec) s.executables.push(rel);
-      s.bytes += e.size;
-      if (e.size > SKILL_LIMITS.file) s.refused ??= "file";
-      if (rel === "SKILL.md") s.skillMd = { id: e.id, size: e.size };
-    }
+  if (dirs.length > SKILLS_MAX) throw skillError("skill_too_large", 413, "the repository holds more skills than a preview takes", { what: "skills", count: dirs.length });
+  const skills = new Map(dirs.map((dir): [string, FoundSkill] => [dir, { dir, files: [], bytes: 0, executables: [], links: [], submodules: [] }]));
+  const seen = new Map(dirs.map((dir) => [dir, new Set<string>()]));
+  // (no skill is inside another: an entry is in one skill's folder at most)
+  const ownerOf = (p: string): string | undefined => (skills.has("") ? "" : folders(p).find((d) => skills.has(d)));
+  for (const e of entries) {
+    const dir = ownerOf(e.path);
+    if (dir === undefined) continue;
+    const s = skills.get(dir)!, met = seen.get(dir)!;
+    const rel = under(dir, e.path);
+    if (rel === undefined || rel === "") continue;
+    if (pathRefusal(rel) || pathRefusal(e.path)) { s.refused ??= "path"; continue; }
+    const key = rel.normalize("NFC").toLowerCase();
+    if (met.has(key)) { s.refused ??= "collision"; continue; }
+    met.add(key);
+    if (e.type === "commit") { s.submodules.push(rel); continue; }
+    if (e.type !== "blob") continue;
+    if (e.mode === "120000") { s.links.push(rel); continue; }
+    if (e.mode !== "100644" && e.mode !== "100755") { s.links.push(rel); continue; }
+    const exec = e.mode === "100755";
+    s.files.push({ rel, id: e.id, size: e.size, exec });
+    if (exec) s.executables.push(rel);
+    s.bytes += e.size;
+    if (e.size > SKILL_LIMITS.file) s.refused ??= "file";
+    if (rel === "SKILL.md") s.skillMd = { id: e.id, size: e.size };
+  }
+  for (const s of skills.values()) {
     if (s.files.length > SKILL_LIMITS.files) s.refused ??= "files";
     if (s.bytes > SKILL_LIMITS.bytes) s.refused ??= "bytes";
-    return s;
-  });
+  }
+  return dirs.map((d) => skills.get(d)!);
 }
 
 /** The skill's name and description from its SKILL.md (src/prompts.ts skillFrom's rules); `repoName`: the root's fallback. */

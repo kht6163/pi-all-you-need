@@ -369,6 +369,12 @@ describe("Stage 11.1h: installs — the add sheet, the switch, ⋯'s items, upda
     routes["POST /api/skills/preview"] = coded("skill_preview_gone");
     fireEvent.click(q("#ssk-add-preview")!);
     await waitFor(() => expect(q("#ssk-add-err")!.textContent).toBe(tt("err.skill_preview_gone")));
+    // (Stage 11.1j, SR16 F2) too many skills, too many SKILL.md bytes: said as such
+    for (const what of ["skills", "skill_md"]) {
+      routes["POST /api/skills/preview"] = coded("skill_too_large", { what });
+      fireEvent.click(q("#ssk-add-preview")!);
+      await waitFor(() => expect(q("#ssk-add-err")!.textContent).toBe(tt(`skills.tooLarge.${what}`)));
+    }
     fireEvent.keyDown(q("#ssk-add-url")!, { key: "Escape" });
     await waitFor(() => expect(A.addSheet.getState().open).toBe(false));
   });

@@ -9,7 +9,9 @@
  *   checked, no automatic gc or maintenance, a stalled transfer ends itself), http.proxy emptied, and the checked
  *   address pinned (http.curloptResolve, src/skills/source.ts).
  * - The environment: src/update-apply.ts updateGitEnv (made: no global or system config, LANG=C, no prompt or askpass,
- *   PIAYN_RUN=<the server's nonce>) without its proxy variables (the address checked is the one connected to).
+ *   PIAYN_RUN=<the server's nonce>) without its proxy variables (the address checked is the one connected to); (Stage
+ *   11.1j, SR16 F4) HOME piayn's own empty folder $PIAYN_HOME/data/skills/git-home (700): libcurl reads $HOME/.netrc
+ *   and would send its credentials to a host that asks (no credentials: public repositories only).
  * - Each git: its own process group, SIGKILLed whole at its time limit (ls-remote 20 s, fetch 120 s, the rest 20 s),
  *   the pipes given PIPE_GRACE_MS after it ended; stdin closed (cat-file: the list it reads); stdout capped (64 KiB;
  *   ls-tree 1 MiB; cat-file what ls-tree said the blobs weigh); a fetch's repository folder measured every second and
@@ -21,7 +23,7 @@ import { join } from "node:path";
 import { GIT_SAFE_ARGS } from "../git-safe.ts";
 import { groupOrphaned } from "../reap.ts";
 import { PIPE_GRACE_MS } from "../stream-read.ts";
-import { fetchConfig, updateGitEnv } from "../update-apply.ts";
+import { fetchConfig, gitHomeDir, updateGitEnv } from "../update-apply.ts";
 import { skillError } from "./job.ts";
 import { COMMIT_RE, resolvePin, type GitSource } from "./source.ts";
 
@@ -48,9 +50,11 @@ export const keepRef = (commit: string): string => `refs/piayn/keep/${commit}`;
 
 type Env = Readonly<Record<string, string | undefined>>;
 const PROXY_VARS = ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "ALL_PROXY", "all_proxy"];
-/** The environment of every skill git (see the head of this file). */
-export function skillGitEnv(env: Env, nonce?: string): Record<string, string> {
-  const out = updateGitEnv(env, nonce);
+/** The skill git's HOME (Stage 11.1j). */
+export const gitHomeOf = (dataDir: string): string => join(dataDir, "skills", "git-home");
+/** The environment of every skill git (see the head of this file); `home`: gitHomeOf. */
+export function skillGitEnv(env: Env, nonce: string | undefined, home: string): Record<string, string> {
+  const out = updateGitEnv(env, nonce, home);
   for (const k of PROXY_VARS) delete out[k];
   return out;
 }
@@ -126,7 +130,8 @@ export type SkillGitOptions = {
 
 export function createSkillGit(o: SkillGitOptions) {
   const L = { ...SKILL_GIT_LIMITS, ...o.limits };
-  const env = skillGitEnv(o.env, o.nonce);
+  const home = gitHomeOf(o.dataDir);
+  const env = skillGitEnv(o.env, o.nonce, home);
   const gitBin = (): string | undefined => { try { return Bun.which("git", { PATH: env.PATH!, cwd: "/" }) ?? undefined; } catch { return undefined; } };
 
   /** One git (see the head of this file); `watch`: the folder measured while it runs. */
@@ -135,6 +140,7 @@ export function createSkillGit(o: SkillGitOptions) {
     if (!bin) throw skillError("skills_no_git", 409, "git was not found");
     let proc: ReturnType<typeof Bun.spawn>;
     try {
+      gitHomeDir(home);
       proc = Bun.spawn([bin, ...args], { cwd: "/", env, stdin: opts.stdin ?? "ignore", stdout: "pipe", stderr: "pipe", detached: true });
     } catch (e: any) { return { code: 127, out: Buffer.alloc(0), err: String(e?.message ?? e) }; }
     const pid = proc.pid;

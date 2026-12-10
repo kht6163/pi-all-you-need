@@ -3847,6 +3847,9 @@
     // (Stage 11.1j, SR16 F1, F5) a name the npx skills CLI would store under another folder; a lock entry whose source piayn does not take
     "skills.add.refused.folder": "インストールできません: npx skills CLI はこの名前を別のフォルダー名で保存します(小文字にし、一部の文字を置き換えます)。",
     "skills.npxLock.source": "npx skills CLI のロックファイルに piayn が受け付けないソースがあるため(github.com・gitlab.com のリポジトリのみ)、実行しませんでした。",
+    // (Stage 11.1j, SR16 F2) a git preview over its limits
+    "skills.tooLarge.skills": "このリポジトリにはスキルが 200 個より多くあります。プレビューするフォルダーを入力してください。",
+    "skills.tooLarge.skill_md": "スキルの SKILL.md が合計 8 MiB を超えています。プレビューするフォルダーを入力してください。",
 
     // ---- skills-install
     // Skill installs from git (Stage 11.1c, D560): the "skills-install" switch in Settings > Extensions.
