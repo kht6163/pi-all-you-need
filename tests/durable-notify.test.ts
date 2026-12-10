@@ -58,6 +58,77 @@ describe("the reporters' tasks", () => {
   });
 });
 
+// (Stage 11.4y, D577) an error while a reporter settles its message or follows a move: reported failed (the team
+// reporter as the subagent one; PiP's follow and the workflow node also when it comes out of afterMove), thrown only
+// while the harness closes. The phases called with a stand-in runtime: `read` answers readSignal (MessageGone:
+// nothing), `commits` each commit in turn (an Error: thrown; else run with the stand-in tx).
+describe("an error while a reporter settles or follows a move", () => {
+  const MOVED = { status: "unanswered", reason: "aborted", detail: { moved: "k2", by: 5 } };
+  const runtime = (read: (def: any, key: string) => any, commits: (Error | undefined)[], tx: any = {}, closing = false) => {
+    const ac = new AbortController();
+    if (closing) ac.abort();
+    const done: any[] = [];
+    const rt = {
+      conversationId: 7, taskId: 9, signal: ac.signal, done,
+      readSignal: async (def: any, key: string) => def.name === "piayn.message-gone" ? undefined : read(def, key),
+      commit: async (fn: any) => { const c = commits.shift(); if (c) throw c; const r = await fn(tx); done.push(r); return r; },
+      snapshot: async () => ({ createdAt: 1 }),
+    };
+    return rt;
+  };
+  const settledAs = (value: unknown) => () => ({ kind: "value", value });
+  /** A harness whose session 3 has no submission under any request id (`fail`: reading it throws). */
+  const harness = (fail?: Error) => ({ conversation: async () => { if (fail) throw fail; return { id: 3, commit: (fn: any) => fn({ submissionByRequest: async () => undefined }) }; }, waitForTask: async () => {} });
+  const base: any = { meta: {}, projectOf: () => "", log: () => {}, levels: ["off"], clampThinking: (_r: unknown, l: string) => l, send: async () => undefined, stop: async () => {}, enabled: () => true, removeTools: () => [] };
+
+  test("the team reporter: settle and moved tell the lead it failed (teamAnswerText's failed form); closing: thrown", async () => {
+    const { createTeams, teamAnswerText } = await import("../src/teams.ts");
+    const failed = (key: string) => ({ note: "failed", key, text: teamAnswerText({ name: "m", sessionId: "3", note: "failed", body: "boom" }) });
+    const d: any = (createTeams({ ...base, harness: () => harness(new Error("boom")) }).TeamReporter as any).definition;
+    const task = (key: string, phase: string) => ({ input: { name: "m", memberId: "3", requestId: "team:1" }, state: { checkpoint: { phase, key } } });
+    // settle: reading what woke it throws
+    let rt = runtime(() => { throw new Error("boom"); }, []);
+    await d.phases.settle(task("k", "settle"), rt, {});
+    expect(rt.done).toEqual([{ status: "running", checkpoint: { phase: "tell", report: failed("ek") } }]);
+    // moved: the moved message's submission cannot be read
+    rt = runtime(() => undefined, []);
+    await d.phases.moved(task("k2", "moved"), rt, {});
+    expect(rt.done).toEqual([{ status: "running", checkpoint: { phase: "tell", report: failed("ek2") } }]);
+    // settle woken by a move, then that read throws (afterMove, awaited inside settle's try)
+    rt = runtime(settledAs(MOVED), [new Error("no wait")]);
+    await d.phases.settle(task("k", "settle"), rt, {});
+    expect(rt.done).toEqual([{ status: "running", checkpoint: { phase: "tell", report: failed("ek2") } }]);
+    // the harness closes: thrown (the phase runs again after the restart), nothing told
+    rt = runtime(() => { throw new Error("boom"); }, [], {}, true);
+    await expect(d.phases.settle(task("k", "settle"), rt, {})).rejects.toThrow("boom");
+    expect(rt.done).toEqual([]);
+  });
+
+  test("PiP's follow: what afterMove throws goes into a failed report (couldNot)", async () => {
+    const { createPip, PipDoc } = await import("../src/pip.ts");
+    const meta = {};
+    const state: any = { follows: {}, outbox: [] };
+    const tx = { doc: async (tok: any) => (tok === PipDoc ? state : tok === meta ? { createdAt: 1 } : {}), createTask: async () => 11, task: async () => undefined };
+    const f: any = (createPip({ meta, log: () => {}, harness: () => harness(), enabled: () => true, now: () => 1, send: async () => undefined } as any).Follow as any).definition;
+    // the move's wait refused (it goes on in this invocation); the "stopped" report's commit throws once
+    const rt = runtime(settledAs(MOVED), [new Error("no wait"), new Error("boom")], tx);
+    await f.phases.settle({ input: { key: "pip:1", sessionId: "3", title: "t", requestId: "k" }, state: { checkpoint: { phase: "settle", key: "k" } } }, rt, {});
+    expect(state.outbox.map((o: any) => o.status)).toEqual(["failed"]);
+    expect(state.outbox[0].text).toContain("could not follow it: boom");
+  });
+
+  test("the workflow node: what afterMove throws is recorded failed (errorOutcome)", async () => {
+    const { createWorkflows, WorkflowDoc } = await import("../src/workflows.ts");
+    const meta = {}, saDoc = {};
+    const doc: any = { tick: 0, runs: { wf1: { nodes: { a: { attempt: 1, sessionId: "3", state: "running" } } } } };
+    const tx = { doc: async (tok: any) => (tok === WorkflowDoc ? doc : tok === saDoc ? { agents: {} } : tok === meta ? { createdAt: 1 } : {}) };
+    const n: any = (createWorkflows({ ...base, meta, harness: () => ({ ...harness(), snapshot: async () => ({ createdAt: 1 }) }), subagentsDoc: saDoc, models: {}, messageKind: "k", childInstructions: () => "", onChange: () => {}, errorOutcome: (e: any) => ({ status: "failed", why: String(e?.message) }) }).NodeTask as any).definition;
+    const rt = runtime(settledAs(MOVED), [new Error("no wait"), new Error("boom")], tx);
+    await n.phases.settle({ input: { run: "wf1", node: "a", attempt: 1, sessionId: "3", name: "wf1-a", text: "", requestId: "k", deps: [] }, state: { checkpoint: { phase: "settle", key: "k" } } }, rt, {});
+    expect([doc.runs.wf1.nodes.a.state, doc.runs.wf1.nodes.a.error]).toEqual(["failed", "boom"]);
+  });
+});
+
 describe("a followed message (notify)", () => {
   test("a send carries its follower; a Stop's hold keeps it under the held request id and a Send admits it so; a drop signals (nothing fails)", async () => {
     const conv = await A.createSession(agent, dir);

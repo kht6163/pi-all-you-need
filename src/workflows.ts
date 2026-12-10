@@ -69,7 +69,7 @@ export type WorkflowNode = {
   /** Incremented by each new start of the node (retry, revive, amendment): a task of an older one records nothing. */
   attempt: number;
   sessionId?: string;
-  /** Earlier attempts' sessions (a retry starts a new one), at most 5. */
+  /** Earlier attempts' sessions (a retry starts a new one), at most 5 (earlier ones: WorkflowDefs.pruned). */
   attempts?: string[];
   /** Why a queued node waits: a node at work writing the same files (scopeWith), plan mode, a model failure. (A document
    * from before Stage 10.9t may still hold "slot" until the scheduler's next pass: `waitOf` reads it as no reason.) */
@@ -111,7 +111,8 @@ export type WorkflowRun = {
 export type NodeModel = { provider: string; modelId: string; thinking: string; other?: true };
 /**
  * pruned (Stage 11.4u, D575): the sessions of the nodes of ended runs no longer kept (each attempt's), which the parent's
- * delete takes along (src/features/workflows.ts): their runs and records are gone, the sessions stay until then.
+ * delete takes along (src/features/workflows.ts): their runs and records are gone, the sessions stay until then; and
+ * (Stage 11.4y, D577) the earlier attempts' sessions beyond the 5 a node keeps.
  */
 export type WorkflowDefs = { runs: Record<string, { gen: number; def: WorkflowDef; fp: Record<string, string>; models: Record<string, NodeModel> }>; pruned?: string[] };
 /** guide (Stage 5.2j): the guide version the session read (op guide); guideRefused: the version a start or amend was refused once for. */
@@ -547,7 +548,7 @@ export function createWorkflows(deps: WorkflowDeps) {
       if (!w) { await runtime.commit(() => again(key), context); return; } // (nothing came for it yet)
       if (w.kind === "moved") {
         if (await parkUntilEnded<NodeCheckpoint>(runtime, deps.harness(), { phase: "moved", key: w.requestId }, w.by, context)) return;
-        return afterMove(runtime, context, input, w.requestId);
+        return await afterMove(runtime, context, input, w.requestId); // (Stage 11.4y, D577: what it throws, caught below)
       }
       if (w.kind === "held") {
         // the node held, as the old follow did, in the commit that puts the task to sleep on the held brief
@@ -687,7 +688,12 @@ export function createWorkflows(deps: WorkflowDeps) {
               ...(nd.toolset === "read-only" ? { toolset: "read-only" as const } : {}),
               extraMeta: { workflow: { run: rid, node: id, ...(nd.writes?.length ? { writes: [...nd.writes] } : {}), ...(cwd ? { root: cwd } : {}) } },
             });
-            if (n.sessionId) n.attempts = [...(n.attempts ?? []), n.sessionId].slice(-5);
+            if (n.sessionId) {
+              // (Stage 11.4y, D577) the earliest beyond the 5 kept named in defs.pruned, for the parent's delete
+              const all = [...(n.attempts ?? []), n.sessionId];
+              if (all.length > 5) defs.pruned = [...(defs.pruned ?? []), ...all.slice(0, -5)];
+              n.attempts = all.slice(-5);
+            }
             n.sessionId = cid;
             sa.agents[name] = {
               sessionId: cid, reported: [], spawnedAt: now, asked: maskClip(nd.brief.trim(), 300, { exec: true }), askedAt: now,

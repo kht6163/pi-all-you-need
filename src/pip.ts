@@ -650,7 +650,7 @@ export function createPip(deps: PipDeps) {
       if (!w) { await runtime.commit(() => settleOn(key), context); return; } // (nothing came for it yet)
       if (w.kind === "moved") {
         if (await parkUntilEnded<FollowState>(runtime, deps.harness(), { phase: "moved", key: w.requestId }, w.by, context)) return;
-        return afterMove(runtime, context, input, w.requestId);
+        return await afterMove(runtime, context, input, w.requestId); // (Stage 11.4y, D577: what it throws, caught below)
       }
       if (w.kind === "held") { out = { status: "stopped", heldAs: "waits" }; next = settleOn(w.requestId); }
       else if (w.kind === "gone") out = w.why === "gone" ? { status: "gone" } : { status: "stopped", heldAs: "withdrawn" };

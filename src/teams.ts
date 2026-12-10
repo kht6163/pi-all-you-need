@@ -384,26 +384,36 @@ export function createTeams(deps: TeamDeps) {
   /** (Stage 6.1p) The reporter's sleep on the message under request id `key` (src/durable-wait.ts sleepFor). */
   const settleOn = (key: string) => sleepFor<ReporterState>({ phase: "settle", key }, key);
   const tell = (runtime: any, context: any, report: TeamReport) => runtime.commit(() => ({ status: "running", checkpoint: { phase: "tell", report } }), context);
+  /** (Stage 11.4y, D577) An error while it settles or follows a move, told as failed (as the subagent reporter's
+   * errorReport); the harness closing throws on (the phase runs again after the restart). */
+  const errorReport = (e: any, runtime: any, context: any, name: string, memberId: string, key: string): TeamReport => {
+    if (signalOf(runtime, context)?.aborted) throw e;
+    return { note: "failed", key: `e${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "failed", body: whyUnanswered("error", String(e?.message ?? e)) }) };
+  };
   /** A moved message's submission (once its interrupt task ended): slept on; none, its task never sent it: stopped. */
   const afterMove = async (runtime: any, context: any, name: string, memberId: string, key: string) => {
-    const sub = await submissionOf(deps.harness!(), memberId, key, context);
+    let sub: number | undefined;
+    try { sub = await submissionOf(deps.harness!(), memberId, key, context); }
+    catch (e: any) { return tell(runtime, context, errorReport(e, runtime, context, name, memberId, key)); }
     if (sub === undefined) return tell(runtime, context, { note: "stopped", key: `x${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped" }) });
     await settleNow(runtime, context, name, memberId, key);
   };
   /** What came for the message under `key`, told through "tell" (settled already: at once); nothing yet: a sleep on it. */
   const settleNow = async (runtime: any, context: any, name: string, memberId: string, key: string): Promise<void> => {
-    const w = await wokeFor(runtime, key, context);
-    if (!w) { await runtime.commit(() => settleOn(key), context); return; } // (nothing came for it yet)
-    if (w.kind === "moved") {
-      if (await parkUntilEnded<ReporterState>(runtime, deps.harness!(), { phase: "moved", key: w.requestId }, w.by, context)) return;
-      return afterMove(runtime, context, name, memberId, w.requestId);
-    }
-    if (w.kind === "gone") {
-      if (w.why === "gone") { await runtime.commit(() => terminal, context); return; } // (the member was deleted)
-      return tell(runtime, context, { note: "stopped", key: `w${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "withdrawn" }), free: true });
-    }
-    if (w.kind === "held") return tell(runtime, context, { note: "stopped", key: `h${w.id}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), sleep: w.requestId, free: true });
-    await tell(runtime, context, await reportFor(runtime, name, memberId, w.s, Number(w.s.id), context));
+    let report: TeamReport;
+    try {
+      const w = await wokeFor(runtime, key, context);
+      if (!w) { await runtime.commit(() => settleOn(key), context); return; } // (nothing came for it yet)
+      if (w.kind === "moved") {
+        if (await parkUntilEnded<ReporterState>(runtime, deps.harness!(), { phase: "moved", key: w.requestId }, w.by, context)) return;
+        return await afterMove(runtime, context, name, memberId, w.requestId);
+      }
+      if (w.kind === "gone" && w.why === "gone") { await runtime.commit(() => terminal, context); return; } // (the member was deleted)
+      report = w.kind === "gone" ? { note: "stopped", key: `w${key}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "withdrawn" }), free: true }
+        : w.kind === "held" ? { note: "stopped", key: `h${w.id}`, text: teamAnswerText({ name, sessionId: memberId, note: "stopped", held: "waits" }), sleep: w.requestId, free: true }
+        : await reportFor(runtime, name, memberId, w.s, Number(w.s.id), context);
+    } catch (e: any) { report = errorReport(e, runtime, context, name, memberId, key); }
+    await tell(runtime, context, report);
   };
   /**
    * (Stage 10.4f, D494) An old phase's report: the message under `requestId`, read once and told as reportFor tells it;

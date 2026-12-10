@@ -404,6 +404,25 @@ describe("Stage 5.2i: plan mode, the writes guard, the subagent actions and the 
     for (const id of [g2, g3, after]) await poll(`${id} gone`, async () => (await c.get(`/api/sessions/${id}/state`)).status === 404, { ms: 15_000, every: 50 });
   }, 60_000);
 
+  test("(D577) a node run 7 times: the parent's delete takes every attempt's session to the trash, those beyond the 5 kept in attempts too", async () => {
+    const parent = await newSession(c);
+    const ids: string[] = [];
+    const node = (k: number) => ({ nodes: [{ id: "a", brief: `try ${k}`, toolset: "read-only" }] });
+    await call(parent, wf("start", node(0)));
+    let st = await until(parent, (s) => !s.busy && wfReports(s).length === 1 && s, 30_000);
+    ids.push(kid(st, "wf1-a").id);
+    for (let k = 1; k <= 6; k++) {
+      await call(parent, wf("amend", { run: "wf1", ...node(k) }));
+      st = await until(parent, (s) => !s.busy && wfReports(s).length === k + 1 && s, 30_000);
+      ids.push(kid(st, "wf1-a").id);
+    }
+    expect(new Set(ids).size).toBe(7);
+    expect((await c.post(`/api/sessions/${parent}/delete`, {})).status).toBe(200);
+    for (const id of ids) await poll(`${id} gone`, async () => (await c.get(`/api/sessions/${id}/state`)).status === 404, { ms: 15_000, every: 50 });
+    const trash = (await c.get("/api/trash")).j.items as any[];
+    for (const id of ids) expect(trash.find((it) => it.id === id)?.by).toBe(parent);
+  }, 120_000);
+
   test("(D575) an ended run kept no more takes its nodes' records along; the parent's delete still takes every attempt's session to the trash, its restore brings them back", async () => {
     const parent = await newSession(c);
     const ids = new Set<string>();
