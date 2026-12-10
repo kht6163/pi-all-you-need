@@ -10,7 +10,9 @@
 // Stage 3.6a (D125): the sidebar nests a lead's members right under its row (data-depth 1, aligned, indented); the
 // lead's fold button folds them (a click, Enter, Space; the count badge; the focus stays on the button), the fold is kept
 // across a reload (localStorage piayn.tree.collapsed, removed at the end) and opening a member unfolds its lead; a search
-// shows a member whose lead does not match at top level and ignores the fold; the 390 px drawer.
+// shows a member whose lead does not match at top level and ignores the fold; the 390 px drawer. (Stage 11.3d, D570) Since
+// then the list leaves the members out by default: the lead's state squares open its team's popover (1280) or bottom
+// sheet (390), whose check "Show members in the list" (localStorage piayn.tree.members, removed at the end) brings the tree.
 // Stage 3.5w (D111): a member started on another allowed model (stub-key/stub-key-model: the stub providers and key this
 // module's serverEnv asks of the fragment server, the same values as tests/e2e.d/subagents.ts') shows the model chip
 // (.sa-model) on its start card and its list row; a member on the lead's model shows none. The step sets the owner's
@@ -30,7 +32,7 @@ const flood = (to: string) => `STUB_CALLS:${JSON.stringify(Array.from({ length: 
 
 export default [
   {
-    name: "teams (Stage 3.3g): the start card, the pill and the list's team group; the member is listed and its line leads to the lead; its message is a card in the lead",
+    name: "teams (Stage 3.3g): the start card, the pill and the list's team group; the member (not listed since Stage 11.3d: its lead's row marks it) and its line leads to the lead; its message is a card in the lead",
     async run(ctx) {
       const { page } = ctx;
       const lead = await freshSession(ctx);
@@ -47,11 +49,12 @@ export default [
       await page.eval(`document.querySelector('#sa-rows .sa-row[data-kind="team"] .sa-row-link').click()`);
       await page.until(`!document.getElementById("peek").hidden && ${layers(1)}`, "the member's preview");
       await page.eval(`document.getElementById("peek-go").click()`);
-      // the member's session: in the sidebar like any session, its line names the lead
-      await page.until(`location.hash === "#${member}" && document.getElementById("peek").hidden && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-line[data-kind="team"] .sa-parent-link') && document.querySelector('#sessions .s-row[data-id="${member}"]') && document.querySelector("#col .tm-msg")`, "the member's session, listed, its line and its first message");
+      // the member's session: its line names the lead; (Stage 11.3d, D570) not a row of the list — its lead's row says it
+      // holds the open member
+      await page.until(`location.hash === "#${member}" && document.getElementById("peek").hidden && !document.getElementById("sa-parent").hidden && document.querySelector('#sa-parent .sa-parent-line[data-kind="team"] .sa-parent-link') && !document.querySelector('#sessions .s-row[data-id="${member}"]') && document.querySelector('#sessions .s-row[data-id="${lead}"][data-child-open="e2e-mate"]') && document.querySelector("#col .tm-msg")`, "the member's session, its lead's row marking it, its line and its first message");
       expect(await page.eval(`document.querySelector("#sa-parent .sa-parent-link").getAttribute("href")`)).toBe(`#${lead}`);
-      // the sidebar's marks (Stage 3.4w): the member's row and the lead's
-      await page.until(`document.querySelector('#sessions .s-row[data-id="${member}"] svg.s-team:not(.lead)') && document.querySelector('#sessions .s-row[data-id="${lead}"] svg.s-team.lead')`, "the member's and the lead's marks");
+      // the sidebar's marks (Stage 3.4w; Stage 11.3d: the lead's only, its member not listed)
+      await page.until(`document.querySelector('#sessions .s-row[data-id="${lead}"] svg.s-team.lead')`, "the lead's mark");
       expect(await page.eval(`document.querySelector("#col .tm-msg .tm-from").getAttribute("href")`)).toBe(`#${lead}`);
       expect(await page.eval(`document.querySelector("#col .tm-msg .tm-body").textContent`)).toContain("hello mate");
       // (Stage 5.3a) the card's head is one row: icon, from, to, time (the thinking menu's head of the same class name stacked it)
@@ -98,6 +101,9 @@ export default [
     async run(ctx) {
       const { page } = ctx;
       const lead = await freshSession(ctx);
+      // (Stage 11.3d, D570) the member's row and mark: with "Show members in the list" on (off again at the end)
+      await page.eval(`PiaynBridge.provided.sidebar.setMembersShown(true)`);
+      try {
       expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
       expect(await page.eval(post(lead, toolCall({ action: "start", name: "e2e-stay", message: "hi" })))).toBe(202);
       await page.until(`document.querySelector('#col .sa-card[data-kind="team"][data-status="idle"]')`, "the member started");
@@ -142,26 +148,55 @@ export default [
       await page.until(`!${row(lead)} && !${row(member)}`, "the lead and its member gone from the list");
       expect(await page.eval(`fetch("/api/trash").then((r) => r.json()).then((j) => j.items.filter((x) => x.id === "${member}").map((x) => x.by))`)).toEqual([lead]);
       expect(page.errors).toEqual([]);
+      } finally { await page.eval(`PiaynBridge.provided.sidebar.setMembersShown(false)`); }
     },
   },
   {
-    name: "teams (Stage 3.6a): the sidebar nests a lead's members; fold by click and keys, kept across a reload, unfolded by opening a member; search; the 390px drawer",
+    name: "teams (Stage 11.3d, D570; 3.6a): the list leaves a lead's members out — its squares open the team's popover (1280: by state, ↓, Esc, a row opens the member and the lead's row marks it); Show members in the list brings the tree (fold by click and keys, kept across a reload, unfolded by opening a member; search); 390 px: the squares open the bottom sheet",
     timeout: 60_000,
     async run(ctx) {
       const { page } = ctx;
       const lead = await freshSession(ctx);
-      const KEY = "piayn.tree.collapsed";
+      const KEY = "piayn.tree.collapsed", MEMBERS = "piayn.tree.members";
       const row = (id: string) => `document.querySelector('#sessions .s-row[data-id="${id}"]')`;
       const toggle = `(${row(lead)} && ${row(lead)}.querySelector(".st-toggle"))`; // (null while the lead's row is not drawn)
+      const squares = `(${row(lead)} && ${row(lead)}.querySelector(":scope > .st-team"))`;
+      const pop = `document.getElementById("team-pop")`, sheet = `document.getElementById("team-sheet")`;
       const stored = `JSON.parse(localStorage.getItem("${KEY}") || "[]")`;
       const search = (q: string) => page.eval(setValue("#search", q));
       try {
         expect(await postFromPage(page, "/api/extensions", { id: "teams", on: true })).toBe(200);
         const start = (name: string) => ["team", { action: "start", name, message: "hi" }];
         expect(await page.eval(post(lead, `STUB_CALLS:${JSON.stringify([start("e2e-tree-a"), start("e2e-tree-b")])}`))).toBe(202);
-        await page.until(`document.querySelectorAll('#col .sa-card[data-kind="team"][data-status]').length === 2`, "two members started");
+        await page.until(`document.querySelectorAll('#col .sa-card[data-kind="team"][data-status="idle"]').length === 2`, "two members started and done");
         const [a, b] = await page.eval<string[]>(`[...document.querySelectorAll('#col .sa-card[data-kind="team"]')].map((n) => n.dataset.sid)`);
         const pair = JSON.stringify([a, b].sort());
+        // (D570) the members are not rows of the list; the lead's row has no fold, its second line the team's squares (2 done)
+        await page.until(`${squares} && !${row(a)} && !${row(b)} && !${toggle} && [...${squares}.querySelectorAll(".st-g")].map((g) => g.querySelector(".st-sq").dataset.state + g.textContent).join() === "done2"`, "the lead's squares, its members left out");
+        // the button lies over its place in the line (the hidden pad), inside the row
+        expect(await page.eval<boolean>(`(() => { const r = ${squares}.getBoundingClientRect(), p = ${row(lead)}.querySelector(".st-team-pad").getBoundingClientRect(), w = ${row(lead)}.getBoundingClientRect(); return Math.abs(r.left - p.left) <= 1 && Math.abs(r.bottom - p.bottom) <= 1.5 && r.bottom <= w.bottom && r.right <= w.right; })()`)).toBe(true);
+        // 1280: the popover beside the list, its rows (by state), the focus on the first; ↓; Esc back on the squares
+        await page.eval(`${squares}.click()`);
+        await page.until(`!${pop}.hidden && ${pop}.querySelectorAll(".tp-row").length === 2 && document.activeElement === ${pop}.querySelector(".tp-row") && ${layers(1)}`, "the team's popover");
+        expect(await page.eval(`[${pop}.getBoundingClientRect().left >= document.getElementById("sidebar").getBoundingClientRect().right, JSON.stringify([...${pop}.querySelectorAll(".tp-row")].map((r) => r.dataset.id).sort()), ${squares}.getAttribute("aria-expanded"), document.getElementById("team-title").textContent === ${row(lead)}.querySelector("a.session").dataset.title]`)).toEqual([true, pair, "true", true]);
+        await page.key("ArrowDown", "ArrowDown", 40);
+        await page.until(`document.activeElement === ${pop}.querySelectorAll(".tp-row")[1]`, "↓: the next row");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${pop}.hidden && document.activeElement === ${squares} && ${layers(0)}`, "Esc: closed, the focus on the squares");
+        // a row opens its member: the lead's row marks the open member it holds
+        await page.eval(`${squares}.click()`);
+        await page.until(`!${pop}.hidden && ${pop}.querySelector('.tp-row[data-id="${a}"]')`, "the popover again");
+        await page.eval(`${pop}.querySelector('.tp-row[data-id="${a}"]').click()`);
+        await page.until(`location.hash === "#${a}" && ${pop}.hidden && ${row(lead)}.dataset.childOpen === "e2e-tree-a" && !document.querySelector("#sessions .s-row.active")`, "the member open, its lead's row marking it");
+        // Show members in the list (the popover's check, stored in this browser): the tree as before
+        await page.eval(`${squares}.click()`);
+        await page.until(`!${pop}.hidden && ${pop}.querySelector(".tp-foot input")`, "the popover's check");
+        await page.eval(`${pop}.querySelector(".tp-foot input").click()`);
+        await page.until(`localStorage.getItem("${MEMBERS}") === "1" && ${row(a)} && ${row(b)} && ${toggle}`, "the members listed again");
+        await page.key("Escape", "Escape", 27);
+        await page.until(`${pop}.hidden`, "the popover closed");
+        await page.eval(`location.hash = "#${lead}"`);
+        await page.until(`${shown} === "${lead}"`, "the lead open again");
         // the members are the lead row's next two siblings, nested (data-depth 1), aligned under the lead's link, indented
         const nested = `(() => { const l = ${row(lead)}; const n1 = l && l.nextElementSibling, n2 = n1 && n1.nextElementSibling; return !!(n1 && n2) && JSON.stringify([n1.dataset.id, n2.dataset.id].sort()) === ${JSON.stringify(pair)} && n1.dataset.depth === "1" && n2.dataset.depth === "1" && !l.dataset.depth; })()`;
         await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "true" && ${nested}`, "the members nested under the lead, its toggle expanded");
@@ -183,7 +218,7 @@ export default [
         await page.until(`${toggle}.getAttribute("aria-expanded") === "true" && ${nested} && !${row(lead)}.querySelector(".st-count") && document.activeElement === ${toggle} && !${stored}.includes("${lead}")`, "unfolded by Enter");
         await page.key(" ", "Space", 32, " ");
         await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && document.activeElement === ${toggle} && ${stored}.includes("${lead}")`, "folded by Space");
-        // a reload keeps the fold
+        // a reload keeps the fold (and Show members in the list)
         await page.eval(`window.__e2eTreeStale = true`);
         await leave(page);
         // (Stage 9.1c) and the boot's open of the lead done (its stream's first state; the rows are drawn before it: the
@@ -208,7 +243,8 @@ export default [
         await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "true" && ${toggle}.disabled && ${nested}`, "the fold ignored while searching (the toggle disabled)");
         await search("");
         await page.until(`${toggle} && ${toggle}.getAttribute("aria-expanded") === "false" && !${toggle}.disabled && !${row(a)} && !${row(b)}`, "folded again without the search");
-        // 390 px: the drawer; the toggle works with the drawer open; nothing scrolls sideways; Esc closes the drawer
+        // 390 px: the drawer; the toggle works with the drawer open; nothing scrolls sideways; then the squares open the
+        // team's bottom sheet (the drawer closes, one layer), its check turns the members off, a row opens its member.
         // (Stage 3.6c) innerWidth reads 390 as soon as the override is set, but the app's media query listener (app.js
         // mobile "change" -> setDrawer(false)) runs at the next rendering update: a menu click before it opened the
         // drawer, which the listener then closed. So the step waits for the listener's sign instead: the sidebar inert
@@ -220,20 +256,23 @@ export default [
           await page.until(`innerWidth === 390 && document.getElementById("sidebar").inert`, "390 px, the app's phone layout (the drawer closed)");
           await page.eval(`document.getElementById("menu").click()`);
           await page.until(`document.body.classList.contains("drawer-open") && ${layers(1)} && !document.getElementById("sidebar").inert && !document.getElementById("sidebar").getAnimations().length`, "the drawer open (slid in)");
-          const fits = `(() => { const r = [${toggle}, ...[${row(a)}, ${row(b)}].filter(Boolean)].map((n) => n.getBoundingClientRect()); const s = document.getElementById("sessions"); return r.every((x) => x.right <= 390 && x.left >= 0) && document.documentElement.scrollWidth <= 390 && s.scrollWidth <= s.clientWidth; })()`;
+          const fits = `(() => { const r = [${toggle}, ${squares}, ...[${row(a)}, ${row(b)}].filter(Boolean)].map((n) => n.getBoundingClientRect()); const s = document.getElementById("sessions"); return r.every((x) => x.right <= 390 && x.left >= 0) && document.documentElement.scrollWidth <= 390 && s.scrollWidth <= s.clientWidth; })()`;
           expect(await page.eval(fits)).toBe(true);
           await page.eval(`${toggle}.click()`);
           await page.until(`${toggle}.getAttribute("aria-expanded") === "true" && ${nested} && document.body.classList.contains("drawer-open") && ${layers(1)}`, "390 px: unfolded, the drawer still open");
           expect(await page.eval(fits)).toBe(true);
           expect(await page.eval<boolean>(`${row(a)}.querySelector("a.session").getBoundingClientRect().left - ${row(a)}.getBoundingClientRect().left >= 20`)).toBe(true);
-          await page.eval(`${toggle}.click()`);
-          await page.until(`${toggle}.getAttribute("aria-expanded") === "false" && !${row(a)} && document.body.classList.contains("drawer-open") && ${layers(1)}`, "390 px: folded, the drawer still open");
-          await page.key("Escape", "Escape", 27);
-          await page.until(`!document.body.classList.contains("drawer-open") && ${layers(0)}`, "Esc: the drawer closed");
+          await page.eval(`${squares}.click()`);
+          await page.until(`!${sheet}.hidden && ${sheet}.querySelectorAll(".tp-row").length === 2 && !document.body.classList.contains("drawer-open") && ${layers(1)} && ${pop}.hidden`, "390 px: the team's sheet (the drawer closed)");
+          expect(await page.eval<boolean>(`(() => { const p = ${sheet}.querySelector(".cf-panel").getBoundingClientRect(); return Math.abs(p.bottom - innerHeight) <= 1 && p.left <= 1 && [...${sheet}.querySelectorAll(".tp-row")].every((r) => r.getBoundingClientRect().height >= 44); })()`)).toBe(true);
+          await page.eval(`${sheet}.querySelector(".tp-foot input").click()`);
+          await page.until(`localStorage.getItem("${MEMBERS}") === null`, "390 px: the members left out again (the sheet's check)");
+          await page.eval(`${sheet}.querySelector('.tp-row[data-id="${b}"]').click()`);
+          await page.until(`location.hash === "#${b}" && ${sheet}.hidden && ${layers(0)}`, "390 px: a row of the sheet opened its member");
         } finally { await viewport(page, null); }
         expect(page.errors).toEqual([]);
       } finally {
-        await page.eval(`(() => { try { localStorage.removeItem("${KEY}"); } catch {} const s = document.getElementById("search"); if (s && s.value) ${setValueAt("s", "")}; })()`);
+        await page.eval(`(() => { try { localStorage.removeItem("${KEY}"); localStorage.removeItem("${MEMBERS}"); } catch {} const s = document.getElementById("search"); if (s && s.value) ${setValueAt("s", "")}; })()`);
       }
     },
   },

@@ -32,7 +32,7 @@ const got: unknown[] = [];
 App.on("sessionFilter", () => (on.filter ? (s: { id: string }) => s.id === "2" : undefined), 13);
 App.on("sessionRow", (s: any, part: HTMLElement) => { if (!on.parts) return; got.push(["12", s.id]); const m = document.createElement("span"); m.className = "x12"; part.append(m); }, 12);
 App.on("sessionRow", (s: any, part: HTMLElement) => { if (!on.parts) return; got.push(["32", s.id]); if (s.n) { const m = document.createElement("span"); m.className = `x32-${s.n}`; part.append(m); } }, 32);
-const rec = { sse: [] as [string, string, number, (e: any) => void][], opened: [] as unknown[][], menus: [] as unknown[][], heads: [] as unknown[][], renamed: [] as unknown[][], refreshed: 0, copied: [] as string[], notices: [] as string[], news: [] as string[] };
+const rec = { overlays: [] as unknown[][], closed: [] as string[], sse: [] as [string, string, number, (e: any) => void][], opened: [] as unknown[][], menus: [] as unknown[][], heads: [] as unknown[][], renamed: [] as unknown[][], refreshed: 0, copied: [] as string[], notices: [] as string[], news: [] as string[] };
 const V: Record<string, any> = {
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n), first: (n: string, ...a: unknown[]) => App.first(n, ...a),
   onSse: (event: string, fn: (e: any) => void, o: { stream: string; order: number }) => rec.sse.push([event, o.stream, o.order, fn]),
@@ -43,7 +43,9 @@ const V: Record<string, any> = {
   renameSession: async (id: string, title: string) => { rec.renamed.push([id, title]); },
   copyText: async (s: string) => { rec.copied.push(s); return true; },
   knownSessions: () => LIST.knownSessions(), // (teams' marks: a lead's listed members)
+  overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => { rec.overlays.push([name, o.closeOn]); overlayClose[name] = o.close; }, closeOverlays: (occ: string) => rec.closed.push(occ),
 };
+const overlayClose: Record<string, () => void> = {};
 setPage(V);
 const { pageStores, setStores, listInitial, sessionInitial } = await import("../web/core/store.ts");
 const { pageList } = await import("../web/core/list.ts");
@@ -56,7 +58,9 @@ const { setApi } = await import("../web/core/api.ts");
 await act(async () => { await import("../web/features/sidebar/index.ts"); });
 const S = await import("../web/features/sidebar/List.tsx");
 const { list: slotList } = await import("../web/core/slots.ts");
-const { resetTree } = await import("../web/features/sidebar/tree.ts");
+const { resetTree, setMembersShown } = await import("../web/features/sidebar/tree.ts");
+const T2 = await import("../web/features/sidebar/team.tsx");
+const { setClock } = await import("../web/core/tick.ts");
 const { resetPrio } = await import("../web/features/sidebar/priority.tsx");
 const { collect } = await import("../web/core/entries.ts");
 // (Stage 8.5g) menus.open is the React menus' store (web/core/menus.ts): an opening recorded as the vanilla openMenu /
@@ -83,6 +87,7 @@ beforeEach(async () => {
   // each), after the page's stores are in (they read stores() when drawn)
   await W.partsIn("sessions", nav); await W.partsIn("side-view", views);
   setApi(async (p: string) => { asked.push(p); if (p in answers) return answers[p]; throw new Error("HTTP 404"); });
+  localStorage.clear(); // (before the list draws again: the tree reads its storage at its first drawing after resetTree)
   act(() => { L().setState({ ...listInitial(), projects: [{ id: "p1", name: "app", path: "/w/app", display: "~/app", color: "blue", available: true } as any] }); Sn().setState(sessionInitial()); search.value = ""; resetTree(); resetPrio(); });
   mem.clear(); localStorage.clear(); asked.length = 0; answers = {};
   act(() => { M.close(); });
@@ -94,6 +99,8 @@ describe("registrations (index.ts)", () => {
     const at = (h: string) => App.orders(h);
     expect([at("sessionMenu"), at("sessionOpen"), at("state"), rec.sse.map(([e, s, o]) => `${e} ${s} ${o}`)]).toEqual([[19, 49, 59], [66, 70, 167, 197], [90], ["sessions both 157"]]);
     expect(slotList("sessionRow").map((c) => c.order)).toEqual([16]); // (17, the priority mark, went in Stage 10.0a: the second line says it)
+    // (Stage 11.3d) a lead's team popover / sheet: its overlay line
+    expect(rec.overlays).toEqual([["team-pop", { login: 45, hashchange: 45, "open:overlay": 45, "open:menu": 15, "open:launcher": 55, "open:settings": 65, settings: 55 }]]);
     expect(nav.childElementCount).toBe(0); // (an empty list: nothing; the island is there)
     expect([...views.querySelectorAll("[data-side]")].map((b) => [(b as HTMLElement).dataset.side, b.getAttribute("role"), b.getAttribute("aria-checked")])).toEqual([["recent", "radio", "true"], ["projects", "radio", "false"], ["archived", "radio", "false"]]);
   });
@@ -187,7 +194,7 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
       { id: "14", title: "c", busy: true, updatedAt: now - 14, link: { kind: "team", sessionId: "13", name: "c" } },
       { id: "15", title: "d", updatedAt: now - 15, link: { kind: "team", sessionId: "13", name: "d" } },
     ] });
-    const s2 = (id: string) => { const l = row(id).querySelector("a.session > .s2"); return l ? [l.querySelector("em")?.className ?? "", l.querySelector("em")?.textContent ?? "", l.textContent] : null; };
+    const s2 = (id: string) => { const l = row(id).querySelector("a.session > .s2"); return l ? [l.querySelector("em")?.className ?? "", l.querySelector("em")?.textContent ?? "", [...l.childNodes].filter((n) => !(n as Element).classList?.contains("st-team-pad")).map((n) => n.textContent).join("")] : null; }; // (Stage 11.3d: a lead's squares' place is not its words)
     expect(s2("1")).toEqual(["st-attn", T("sessions.line.ask"), `${T("sessions.line.ask")} ${T("ask.row")}`]);
     expect(s2("2")).toEqual(["st-fail", T("sessions.line.failed"), `${T("sessions.line.failed")} context over`]);
     expect(s2("3")).toEqual(["st-q", T("sessions.line.limit"), `${T("sessions.line.limit")} ${T("limits.row")}`]);
@@ -198,7 +205,7 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
     expect(s2("13")).toEqual(["", "", T("sessions.line.team", { working: 1, count: 2 })]);
     expect(T("sessions.line.team", { working: 1, count: 2 })).toBe("1 of 2 teammates working");
     expect(s2("7")).toEqual(["", "", T("sessions.linked")]);
-    expect([s2("6"), s2("8"), s2("9")]).toEqual([null, null, null]); // (nothing to say: one line)
+    expect([row("6"), s2("8"), s2("9")]).toEqual([null, null, null]); // (nothing to say: one line; Stage 11.3d: a member is not listed)
     // the first line: the project's dot named for a screen reader, the title, an unread dot after it, the time at its end
     const dot = row("1").querySelector(".s-line > .proj-sq")!;
     expect([dot.getAttribute("role"), dot.getAttribute("aria-label"), dot.getAttribute("title"), dot.getAttribute("aria-hidden")]).toEqual(["img", "app", "app", null]);
@@ -281,6 +288,7 @@ describe("the Projects view and the tree", () => {
   });
 
   test("a lead's fold button first in its row, its members under it (data-depth, tree lines); folded: the count; stored; a member opened unfolds its lead", async () => {
+    act(() => setMembersShown(true)); // (Stage 11.3d: "Show members in the list" on — the tree as before)
     await set({ sessions: [M1, M2, LEAD], loaded: true, view: "recent" });
     expect(rows().map((r) => [r.dataset.id, r.dataset.depth ?? ""])).toEqual([["10", ""], ["11", "1"], ["12", "1"]]);
     const lead = row("10"), b = lead.firstElementChild as HTMLElement;
@@ -299,6 +307,117 @@ describe("the Projects view and the tree", () => {
     // grouped: the rows' tree lines
     await set({ view: "projects", more: false });
     expect(rows().map((r) => r.dataset.tree)).toEqual(["l", "_t", "_l"]);
+  });
+});
+
+describe("(Stage 11.3d, D570) the list without its team members: a lead's team squares, its popover and sheet", () => {
+  const LEAD = { id: "10", title: "Lead team", updatedAt: now - 100, projectId: "p1" };
+  const lk = (name: string) => ({ kind: "team", sessionId: "10", name });
+  const F = { id: "11", title: "team fix", failed: "tool crashed", updatedAt: now - 50, projectId: "p1", link: lk("drawer") };
+  const Wk = { id: "12", title: "team search", busy: true, startedAt: now - 84_000, updatedAt: now - 60, projectId: "p1", link: lk("search") };
+  const D1 = { id: "13", title: "team share", updatedAt: now - 70, projectId: "p1", link: lk("share") };
+  const team = () => row("10").querySelector<HTMLButtonElement>(":scope > .st-team")!;
+  const groups = (n: Element) => [...n.querySelectorAll(".st-g")].map((x) => [(x.querySelector(".st-sq") as HTMLElement).dataset.state, x.textContent]);
+  const layers = document.createElement("div");
+  document.body.append(layers);
+  const pop = () => document.getElementById("team-pop")!;
+  beforeEach(async () => { await W.partsIn("layers", layers); await act(async () => { await T2.teamChunk(); }); act(() => T2.closeTeam()); });
+
+  test("members left out (searching: nested as before); the lead's row: no fold, its squares (failed, working, done; none for 0; an unread dot) as a button over their place in its line, the member's failure on its line; Show members in the list brings the tree back (stored)", async () => {
+    await set({ sessions: [F, Wk, D1, LEAD], loaded: true, view: "recent", since: null });
+    expect(rows().map((r) => r.dataset.id)).toEqual(["10"]);
+    const r = row("10");
+    expect([[...r.children].map((c) => c.getAttribute("class")), r.dataset.team, r.querySelector(".st-count")]).toEqual([["session", "st-team", "s-more"], "", null]);
+    expect(groups(team())).toEqual([["failed", "1"], ["working", "1"], ["done", "1"]]);
+    const pad = r.querySelector(".s2 > .st-team-pad")!;
+    expect([pad.getAttribute("aria-hidden"), pad.innerHTML === team().innerHTML, [...r.querySelector(".s2")!.children].at(-1)!.textContent, r.querySelector(".s2 em")!.className]).toEqual(["true", true, `${T("sessions.line.failed")} drawer`, "st-fail"]);
+    expect([team().getAttribute("aria-label"), team().getAttribute("aria-haspopup"), team().getAttribute("aria-expanded")]).toEqual([
+      `${T("tree.team", { title: "Lead team", count: 3 })}, ${T("sa.status.failed")} 1, ${T("sa.status.working")} 1, ${T("sb.state.done")} 1`, "dialog", "false"]);
+    // none failed: no red square, no word; one answer unread: a dot (and its word in the label)
+    await set({ sessions: [Wk, { ...D1, endedAt: now - 70 }, LEAD], since: 0 });
+    expect([groups(team()), !!team().querySelector(".unread"), team().getAttribute("aria-label")!.endsWith(`, ${T("sessions.unread")}`), row("10").querySelector(".s2 em")]).toEqual([[["working", "1"], ["done", "1"]], true, true, null]);
+    // searching: the members nested under their lead, as before; one alone (its lead not found) at top level
+    search.value = "team";
+    await act(() => draw());
+    expect(rows().map((x) => [x.dataset.id, x.dataset.depth ?? ""])).toEqual([["10", ""], ["12", "1"], ["13", "1"]]);
+    search.value = "search";
+    await act(() => draw());
+    expect(rows().map((x) => [x.dataset.id, x.dataset.depth ?? ""])).toEqual([["12", ""]]);
+    search.value = "";
+    await act(() => draw());
+    // Show members in the list: the tree (D125, D128) as it was, remembered in this browser; off again
+    await act(() => setMembersShown(true));
+    expect([rows().map((x) => [x.dataset.id, x.dataset.depth ?? ""]), !!row("10").querySelector(":scope > .st-toggle"), !!team(), localStorage.getItem("piayn.tree.members")]).toEqual([[["10", ""], ["12", "1"], ["13", "1"]], true, true, "1"]);
+    await act(() => setMembersShown(false));
+    expect([rows().length, localStorage.getItem("piayn.tree.members")]).toEqual([1, null]);
+  });
+
+  test("the open session a member left out: its lead's row says it holds it; the Projects view and Archived leave members out too", async () => {
+    await set({ sessions: [F, Wk, D1, LEAD], loaded: true, view: "recent" });
+    await act(async () => { Sn().setState({ sid: "12" }); App.emit("sessionOpen", "12"); draw(); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); });
+    expect([row("10").dataset.childOpen, row("10").classList.contains("active"), localStorage.getItem("piayn.tree.collapsed")]).toEqual(["search", false, null]);
+    await set({ view: "projects", more: false });
+    expect(rows().map((x) => [x.dataset.id, x.dataset.tree, x.dataset.childOpen])).toEqual([["10", "l", "search"]]);
+    await set({ view: "archived", archived: [{ ...LEAD, archived: true }, { ...D1, archived: true }] });
+    expect(rows().map((x) => x.dataset.id)).toEqual(["10"]);
+  });
+
+  test("wide: the squares open the team's popover beside the list — the lead, its members by state (heads with counts), each row's name, task and time; ↑ ↓ among the rows; a row opens its member; Esc, a click outside, the squares again close it", async () => {
+    await set({ sessions: [F, Wk, D1, LEAD], loaded: true, view: "recent" });
+    await act(() => setClock(() => now));
+    try {
+      await act(() => { fireEvent.click(team()); });
+      expect([pop().hidden, team().getAttribute("aria-expanded"), rec.closed.at(-1)]).toEqual([false, "true", "open:overlay"]);
+      expect([pop().querySelector("#team-title")!.textContent, pop().querySelector(".tp-count")!.textContent]).toEqual(["Lead team", T("tree.teamCount", { count: 3 })]);
+      expect([...pop().querySelectorAll(".tp-group")].map((x) => x.getAttribute("aria-label"))).toEqual([`${T("sa.status.failed")} 1`, `${T("sa.status.working")} 1`, `${T("sb.state.done")} 1`]);
+      const prow = [...pop().querySelectorAll<HTMLElement>(".tp-row")];
+      expect(prow.map((x) => [x.dataset.id, x.querySelector(".tp-name")!.textContent, x.querySelector(".tp-task")!.textContent, x.querySelector(".tp-time")!.textContent])).toEqual([
+        ["11", "drawer", "tool crashed", g.PiaynLib.relTime(now - 50, now)], ["12", "search", "team search", "1:24"], ["13", "share", "team share", g.PiaynLib.relTime(now - 70, now)]]);
+      expect(document.activeElement === prow[0]).toBe(true);
+      await act(() => { fireEvent.keyDown(prow[0]!, { key: "ArrowDown" }); });
+      expect(document.activeElement === prow[1]).toBe(true);
+      await act(() => { fireEvent.keyDown(prow[1]!, { key: "ArrowUp" }); fireEvent.keyDown(prow[0]!, { key: "ArrowUp" }); });
+      expect(document.activeElement === prow[2]).toBe(true);
+      await act(() => { fireEvent.keyDown(prow[2]!, { key: "Escape" }); });
+      expect([pop().hidden, document.activeElement === team(), team().getAttribute("aria-expanded")]).toEqual([true, true, "false"]);
+      // a click outside; the squares again (a toggle)
+      await act(() => { fireEvent.click(team()); });
+      await act(() => { fireEvent.pointerDown(document.body); });
+      expect(pop().hidden).toBe(true);
+      await act(() => { fireEvent.click(team()); });
+      await act(() => { fireEvent.click(team()); });
+      expect(pop().hidden).toBe(true);
+      // a page's occasion (its overlay line) closes it too
+      await act(() => { fireEvent.click(team()); });
+      await act(() => overlayClose["team-pop"]!());
+      expect(pop().hidden).toBe(true);
+      // a row opens its member as a list row does
+      await act(() => { fireEvent.click(team()); });
+      await act(() => { fireEvent.click(pop().querySelector('.tp-row[data-id="12"]')!); });
+      expect([rec.opened.at(-1), pop().hidden]).toEqual([["12", "team search"], true]);
+      // Show members in the list; Open the Agents group (the lead opened)
+      await act(() => { fireEvent.click(team()); });
+      await act(() => { fireEvent.click(pop().querySelector(".tp-foot input")!); });
+      expect([localStorage.getItem("piayn.tree.members"), rows().length]).toEqual(["1", 4]);
+      await act(() => { fireEvent.click(pop().querySelector(".tp-agents")!); });
+      expect([rec.opened.at(-1), pop().hidden]).toEqual([["10", "Lead team"], true]);
+    } finally { await act(() => setClock(null)); }
+  });
+
+  test("a phone (below 900 px): the squares open a bottom sheet with the same inside; Esc and its backdrop close it", async () => {
+    await set({ sessions: [F, Wk, D1, LEAD], loaded: true, view: "recent" });
+    const mm = window.matchMedia;
+    (window as any).matchMedia = (q: string) => ({ ...mm.call(window, q), matches: q.includes("max-width: 899px") });
+    try {
+      await act(() => { fireEvent.click(team()); });
+      const sh = document.getElementById("team-sheet")!;
+      expect([sh.hidden, pop().hidden, [...sh.querySelectorAll<HTMLElement>(".tp-row")].map((x) => x.dataset.id), sh.querySelector(".cf-panel")!.getAttribute("aria-labelledby")]).toEqual([false, true, ["11", "12", "13"], "team-title"]);
+      await act(() => { fireEvent.keyDown(sh.querySelector(".tp-row")!, { key: "Escape" }); });
+      expect(sh.hidden).toBe(true);
+      await act(() => { fireEvent.click(team()); });
+      await act(() => { fireEvent.click(sh.querySelector(".cf-backdrop")!); });
+      expect(sh.hidden).toBe(true);
+    } finally { (window as any).matchMedia = mm; }
   });
 });
 
@@ -384,13 +503,15 @@ describe("the view radio and Recent's state zones (Stage 10.0a, D468, Q9)", () =
       { id: "1", title: "quiet", updatedAt: now - 10 }, { id: "2", title: "asks", asking: true, busy: true, updatedAt: now - 1 },
       { id: "3", title: "done", endedAt: 50, updatedAt: now - 2 }, { id: "4", title: "broke", failed: "boom", updatedAt: now - 3 },
       { id: "5", title: "works", busy: true, updatedAt: now - 4 },
-      { id: "6", title: "lead", updatedAt: now - 5 }, { id: "7", title: "member asks", asking: true, updatedAt: now - 6, link: { kind: "team", sessionId: "6", name: "m" } },
+      { id: "6", title: "lead", updatedAt: now - 5 }, { id: "7", title: "member broke", failed: "bad", updatedAt: now - 6, link: { kind: "team", sessionId: "6", name: "m" } },
     ] });
     const day = `group:${g.PiaynLib.dayGroup(now - 10, now)}`;
-    expect(kids()).toEqual(["prio:needs", "row:2", "row:6", "row:7", "row:4", "prio:working", "row:5", "prio:ready", "row:3", day, "row:1"]);
+    // (Stage 11.3d, D570) the member is not listed; its failure takes its lead's block to Needs you (after the question,
+    // the newer failure first: the lead's own row's time) and the lead's line says it, red, with its name
+    expect(kids()).toEqual(["prio:needs", "row:2", "row:4", "row:6", "prio:working", "row:5", "prio:ready", "row:3", day, "row:1"]);
     expect(nav.querySelector(".prio-answer, .prio-sub, .prio-ask")).toBe(null);
-    expect([...nav.querySelectorAll(".prio-group")].map((h) => [(h as HTMLElement).dataset.group, h.querySelector(".prio-n")!.textContent])).toEqual([["needs", "4"], ["working", "1"], ["ready", "1"]]);
-    expect([row("7").dataset.depth, row("4").querySelector(".s2")!.textContent]).toEqual(["1", `${T("sessions.line.failed")} boom`]);
+    expect([...nav.querySelectorAll(".prio-group")].map((h) => [(h as HTMLElement).dataset.group, h.querySelector(".prio-n")!.textContent])).toEqual([["needs", "3"], ["working", "1"], ["ready", "1"]]);
+    expect([row("6").querySelector(".s2 em")!.className, [...row("6").querySelector(".s2")!.children].at(-1)!.textContent, row("4").querySelector(".s2")!.textContent]).toEqual(["st-fail", `${T("sessions.line.failed")} m`, `${T("sessions.line.failed")} boom`]);
     await act(async () => { for (let i = 0; i < 50 && !row("2").querySelector(".s2")!.textContent!.endsWith("Which?"); i++) await new Promise((r) => setTimeout(r, 5)); });
     expect(row("2").querySelector(".s2")!.textContent).toBe(`${T("sessions.line.ask")} Which?`); // (the loaded question says what it asks)
     await act(() => { fireEvent.click(nav.querySelector(".prio-read")!); });

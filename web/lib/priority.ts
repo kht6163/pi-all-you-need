@@ -75,8 +75,41 @@ export function priorityCount(rows: any, seen: any, since: any, marked: any) {
   return ids.size;
 }
 
+/**
+ * (Stage 11.3d, D570) A team member's state in the board's words (web/features/running .sb-mark): "failed" (its run or
+ * its subagents failed), "working" (at work, waiting for a provider's limit, or its linked sessions at work), "done".
+ */
+export function memberState(row: any, seen: any, since: any, marked: any) {
+  const need = priorityNeed(row);
+  if (need === "failed" || need === "agents") return "failed";
+  const st = rowStatus(row, seen, since, marked);
+  return st === "busy" || st === "limited" || (row && row.linkedBusy) ? "working" : "done";
+}
+/**
+ * (Stage 11.3d, D570) A lead's members at a glance, for its row when they are not listed: how many failed, work, are
+ * done (memberState), whether one has an answer not read yet, and what the lead's second line says of them: [why,
+ * names] of the members that failed, else stalled, else wait for a provider's limit (null: none).
+ */
+export function teamSummary(rows: any, seen: any, since: any, marked: any) {
+  const out = { failed: 0, working: 0, done: 0, unread: false, need: null as null | [string, string[]] };
+  const failed: string[] = [], stalled: string[] = [], limited: string[] = [];
+  for (const m of Array.isArray(rows) ? rows : []) {
+    if (!m) continue;
+    const k = memberState(m, seen, since, marked) as "failed" | "working" | "done";
+    out[k]++;
+    const name = String((m.link && m.link.name) || m.title || m.id);
+    const st = rowStatus(m, seen, since, marked);
+    if (st === "unread") out.unread = true;
+    if (k === "failed") failed.push(name);
+    else if (priorityStalled(m)) stalled.push(name);
+    else if (st === "limited") limited.push(name);
+  }
+  out.need = failed.length ? ["failed", failed] : stalled.length ? ["stalled", stalled] : limited.length ? ["limited", limited] : null;
+  return out;
+}
+
 export function install(r: any): void {
   root = r;
   const api = root.PiaynLib;
-  Object.assign(api, { PRIORITY_GROUPS, priorityGroup, priorityNeed, priorityStalled, priorityStalledText, priorityGroups, priorityCount });
+  Object.assign(api, { PRIORITY_GROUPS, priorityGroup, priorityNeed, priorityStalled, priorityStalledText, priorityGroups, priorityCount, memberState, teamSummary });
 }

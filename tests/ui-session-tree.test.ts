@@ -60,6 +60,35 @@ describe("lib.d/session-tree.js sessionTreeRows", () => {
   });
 });
 
+describe("(Stage 11.3d, D570) the list without its team members", () => {
+  const team = (rows: any[]) => rows.map((e) => [e.s.id, e.depth, e.kids, e.open, (e.team || []).map((m: any) => m.id), !!e.hidden]);
+  test("members false: a listed lead's members are left out, its entry has them as `team` and is `hidden` (its fold has no say); searching: nested as before", () => {
+    expect(team(UI.sessionTreeRows([M1, O, M2, L], { members: false }))).toEqual([["20", 0, 0, true, [], false], ["10", 0, 2, false, ["11", "12"], true]]);
+    expect(team(UI.sessionTreeRows([M1, O, M2, L], { members: false, collapsed: new Set(["10"]) }))).toEqual([["20", 0, 0, true, [], false], ["10", 0, 2, false, ["11", "12"], true]]);
+    expect(team(UI.sessionTreeRows([M1, O, M2, L], { members: false, searching: true }))).toEqual([["20", 0, 0, true, [], false], ["10", 0, 2, true, ["11", "12"], false], ["11", 1, 0, true, [], false], ["12", 1, 0, true, [], false]]);
+    // shown (the default for old callers): the tree as before, the lead's entry with its team
+    expect(team(UI.sessionTreeRows([M1, O, M2, L], { members: true }))).toEqual([["20", 0, 0, true, [], false], ["10", 0, 2, true, ["11", "12"], false], ["11", 1, 0, true, [], false], ["12", 1, 0, true, [], false]]);
+    // a member whose lead is not in this list part stays a row of its own (its failure is not hidden)
+    expect(team(UI.sessionTreeRows([M1, O], { members: false }))).toEqual([["11", 0, 0, true, [], false], ["20", 0, 0, true, [], false]]);
+  });
+  test("a link marked ended (its lead deleted) nests nowhere, also when its lead is listed", () => {
+    const gone = { ...M1, link: { ...M1.link, ended: true } };
+    expect(team(UI.sessionTreeRows([gone, M2, L], { members: false }))).toEqual([["11", 0, 0, true, [], false], ["10", 0, 1, false, ["12"], true]]);
+  });
+  test("memberState: the board's states; teamSummary: the counts, an unread one, what the lead's line says (failed, else stalled, else a limit)", () => {
+    const seen = {}, since = 0, marked = new Set();
+    const F = { id: "1", failed: "boom", link: { name: "f" } }, A = { id: "2", failedAgents: ["x"], link: { name: "a" } }, W = { id: "3", busy: true, link: { name: "w" } };
+    const S = { id: "4", busy: true, stalled: 5, link: { name: "s" } }, Lm = { id: "5", busy: true, limited: true, link: { name: "l" } }, K = { id: "6", linkedBusy: true, link: { name: "k" } };
+    const D = { id: "7", link: { name: "d" } }, U = { id: "8", endedAt: 9, link: { name: "u" } };
+    expect([F, A, W, S, Lm, K, D, U].map((m) => UI.memberState(m, seen, since, marked))).toEqual(["failed", "failed", "working", "working", "working", "working", "done", "done"]);
+    expect(UI.teamSummary([F, A, W, S, Lm, K, D, U], seen, since, marked)).toEqual({ failed: 2, working: 4, done: 2, unread: true, need: ["failed", ["f", "a"]] });
+    expect(UI.teamSummary([W, S, Lm, D], seen, since, marked)).toEqual({ failed: 0, working: 3, done: 1, unread: false, need: ["stalled", ["s"]] });
+    expect(UI.teamSummary([W, Lm], seen, since, marked).need).toEqual(["limited", ["l"]]);
+    expect(UI.teamSummary([W, D], seen, since, marked).need).toBe(null);
+    expect(UI.teamSummary(null, seen, since, marked)).toEqual({ failed: 0, working: 0, done: 0, unread: false, need: null });
+  });
+});
+
 describe("lib.d/session-tree.js storage", () => {
   test("round trip; bad JSON, non-strings and non-ids dropped; the newest 500 kept; an empty set removes the key", () => {
     const st = memStore();

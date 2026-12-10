@@ -3525,6 +3525,11 @@
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "折叠“{title}”的成员",
     "tree.expand": "展开“{title}”的{count, plural, other {# 名成员}}",
+    "tree.team": "“{title}”的{count, plural, other {# 名成员}}",
+    "tree.teamCount": "{count, plural, other {# 名成员}}",
+    "tree.noMembers": "没有成员",
+    "tree.showMembers": "在列表中显示成员",
+    "tree.inAgents": "在代理分组中查看",
 
     // ---- sessions
     // sidebar, session list

@@ -84,27 +84,31 @@ export function prioCount(l: { seen: any; since: any; marked: any }): number {
   return priorityCount((pageList().knownSessions() as any[]).filter((s) => !s.archived), l.seen, l.since, l.marked);
 }
 
-type Entry = { s: any };
+type Entry = { s: any; team?: any[] };
 /**
  * (Stage 10.0a, D468, Q9: mock d1) The Recent view's state zones over its day groups: Needs you, Working, Ready to read
  * (each a head with its count; Ready to read with Mark all read), then `rest` draws the quiet rows. `blocks`: the rows
  * as the session tree draws them, a lead with its members in one block; a block goes to its most pressing zone (a member
  * asking takes its lead's block to Needs you), the open session's block keeps the zone it had (unless it needs the
  * person). Needs you: by what it needs (a question first), then newest; Ready to read by when the run ended.
+ * (Stage 11.3d, D570) A lead's members count for its block also when they are not drawn (the list without members, a
+ * folded lead: its entry's `team`): a member that failed or stalled takes its lead to Needs you, and the open member's
+ * block keeps its zone.
  */
 export function stateZones<E extends Entry>(blocks: E[][], l: { seen: any; since: any; marked: any }, sid: string | null, row: (e: E) => ReactNode, rest: (es: E[]) => ReactNode[]): ReactNode[] {
   const by: Record<string, E[][]> = { needs: [], working: [], ready: [], quiet: [] };
   last = {};
+  const all = (b: E[]) => b.flatMap((e) => [e.s, ...(e.team ?? [])]);
   for (const b of blocks) {
-    const root = b[0]!.s;
-    let z = b.some((e) => priorityGroup(e.s, l.seen, l.since, l.marked) === "needs") ? "needs" : priorityGroup(root, l.seen, l.since, l.marked);
-    const kept = sid && hold[sid] && b.some((e) => e.s.id === sid) ? hold[sid] : "";
+    const root = b[0]!.s, rows = all(b);
+    let z = rows.some((s) => priorityGroup(s, l.seen, l.since, l.marked) === "needs") ? "needs" : priorityGroup(root, l.seen, l.since, l.marked);
+    const kept = sid && hold[sid] && rows.some((s) => s.id === sid) ? hold[sid] : "";
     if (z !== "needs" && kept && kept !== "needs" && kept in by) z = kept;
     by[z]!.push(b);
     last[root.id] = z;
-    for (const e of b) last[e.s.id] = z;
+    for (const s of rows) last[s.id] = z;
   }
-  const rank = (b: E[]) => Math.min(...b.map((e) => NEED_RANK[priorityNeed(e.s)] ?? 4));
+  const rank = (b: E[]) => Math.min(...all(b).map((s) => NEED_RANK[priorityNeed(s)] ?? 4));
   by.needs!.sort((a, b) => rank(a) - rank(b) || (b[0]!.s.updatedAt || 0) - (a[0]!.s.updatedAt || 0));
   by.ready!.sort((a, b) => (b[0]!.s.endedAt || 0) - (a[0]!.s.endedAt || 0));
   const out: ReactNode[] = [];

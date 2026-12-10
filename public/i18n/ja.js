@@ -3524,6 +3524,11 @@
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "「{title}」のメンバーを折りたたむ",
     "tree.expand": "「{title}」のメンバー{count, plural, other {#人}}を展開",
+    "tree.team": "「{title}」のメンバー{count, plural, other {#人}}",
+    "tree.teamCount": "メンバー{count, plural, other {#人}}",
+    "tree.noMembers": "メンバーはいません",
+    "tree.showMembers": "一覧にメンバーも表示",
+    "tree.inAgents": "エージェントのグループで見る",
 
     // ---- sessions
     // sidebar, session list

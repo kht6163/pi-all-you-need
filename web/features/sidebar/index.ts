@@ -4,7 +4,8 @@
 // the Priority view (priority.tsx, was app.d/priority.js). The data is the list store (web/core/list.ts); the vanilla
 // app draws it at once with drawList (app.js renderSessions). Registered at the deleted lines' numbers: sessionRow slot
 // 16 (the tree's folded count; 17 the priority mark until Stage 10.0a), sessionMenu 19 / 49 / 59, sessionOpen 66 / 167 / 197, SSE
-// sessions 157; relocalize 20 / 277 gone (useT).
+// sessions 157; relocalize 20 / 277 gone (useT). (Stage 11.3d, D570) A lead's team popover / sheet (team.tsx): layers 175,
+// overlay "team-pop" (login 45, hashchange 45, open:overlay 45, open:menu 15, open:launcher 55, open:settings 65, settings 55).
 import { flushSync } from "react-dom";
 import { part } from "../../core/places.tsx";
 import { fill } from "../../core/ports.ts";
@@ -20,15 +21,18 @@ import { ctxLinkEntry, ctxPathEntry, ctxUnreadEntry } from "./ctx.ts";
 import { drawList, rowDraws, SessionList, setSideView, SideView, TreeCount } from "./List.tsx";
 import { onStorage, seeOpen, syncOwnRow, syncRowStates, syncTab, tabSoon } from "./marks.ts";
 import { prioOnActivity, prioOpened } from "./priority.tsx";
-import { revealOpened } from "./tree.ts";
+import { revealOpened, setMembersShown } from "./tree.ts";
+import { closeTeam, TeamLayer } from "./team.tsx";
+import { overlay } from "../../core/layers.ts";
 
 
 // (Stage 8.9f, D438) the page's calls are ports: the list drawn at once, a row's rename box (the session menu's Rename
 // on a row: app.js renameInRow); (Stage 8.5f) the seen marks, the tab's title and favicon (marks.ts)
 fill({ drawList, renameRow: (id: string) => flushSync(() => stores().list.setState({ renaming: id })), seeOpen, syncRowStates, syncTab });
-expose("sidebar", { rowDraws, setSideView }); // (the e2e's phone-keyboard step)
+expose("sidebar", { rowDraws, setMembersShown, setSideView }); // (the e2e's phone-keyboard step; Stage 11.3d: the teams steps' member rows)
 
 contribute("sessionRow", { order: 16, Component: TreeCount });
+part("layers", TeamLayer, { order: 175 });
 
 if (page.has("on")) {
   entry("sessionMenu", 19, ctxUnreadEntry);
@@ -40,6 +44,7 @@ if (page.has("on")) {
   // opening a session reads it: its hand mark goes (the session opened from another tab: that tab's mark stays until it opens it)
   onOpen(197, (id: string) => { if (pageList().markUnread(id, false)) syncRowStates(); });
   sse("sessions", prioOnActivity, 157); // (Stage 4.1e) after onActivity (10) patched the rows
+  overlay("team-pop", () => closeTeam(), { login: 45, hashchange: 45, "open:overlay": 45, "open:menu": 15, "open:launcher": 55, "open:settings": 65, settings: 55 });
   onOpen(70, syncRowStates); // opening a session sees its last answer
   onState(90, syncOwnRow); // the sidebar row, tab title and favicon (Stage 2.5c)
   stores().list.subscribe(tabSoon); // (the rows or the marks changed)

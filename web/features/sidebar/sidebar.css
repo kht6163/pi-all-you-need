@@ -144,3 +144,49 @@
 /* (Stage 6.8i) the header's path line (app.js projectHead) carries its rows' line on from under the chevron */
 #sessions[data-grouped] .proj-head:has(+ .s-row[data-tree]) > .proj-path{ background:linear-gradient(var(--tl), var(--tl)) no-repeat calc(var(--tc1) / 2) 0 / 1px 100%; }
 @media (hover: none), (pointer: coarse){ #sessions{ --tc1:44px; --tc2:36px; } } /* (Stage 10.6ae: --tc1 follows .proj-btn's 44) */
+/* ---- a lead's team (Stage 11.3d, D570; the sidebar mock's option B): the list leaves the members out; the
+   lead's second line starts with the team's state squares (the board's colors, web/features/running .sb-mark: failed
+   red, working muted, done green; none for 0; an unread dot), a button over its place in the line (.st-team-pad: the
+   same content, hidden, keeps the room; the button is a sibling of the row's link, laid over it here — no inline style) */
+.st-team, .st-team-pad{ display:inline-flex; align-items:center; gap:6px; height:18px; padding:0 5px; border:1px solid transparent; border-radius:var(--r-sm); font-size:var(--fs-xs); line-height:16px; font-variant-numeric:tabular-nums; vertical-align:bottom; box-sizing:border-box; }
+.st-team-pad{ visibility:hidden; margin-right:6px; }
+.s-row[data-team]{ --tx:0px; --tt:0px; --tq:0px; }
+#sessions[data-grouped] .s-row[data-team][data-tree]{ --tx:var(--tc1); }
+.s-row[data-team]:has(> .st-toggle){ --tt:var(--tc2); }
+.s-row[data-team]:has(> .session .proj-sq){ --tq:12px; }
+.st-team{ position:absolute; left:calc(var(--tx) + var(--tt) + var(--tq) + var(--s-2)); bottom:6px; border-color:var(--border); color:var(--fg-muted); }
+:root[data-density=compact] .st-team{ bottom:4px; }
+.st-team:hover, .st-team[aria-expanded=true]{ background:var(--active); color:var(--fg); }
+.st-team:focus-visible{ outline:2px solid var(--ring); outline-offset:0; }
+.st-g{ display:inline-flex; align-items:center; gap:3px; }
+.st-sq{ display:inline-block; flex:none; width:7px; height:7px; border-radius:2px; background:var(--fg-muted); }
+.st-sq[data-state=failed]{ background:var(--danger); }
+.st-sq[data-state=done]{ background:var(--success); }
+.st-team .unread, .st-team-pad .unread{ margin:0; }
+/* (FX54) on touch a 44 px area that still looks as its neighbors: up over the title's line, sideways, down to the row's edge */
+@media (hover: none), (pointer: coarse){ .st-team::after{ content:""; position:absolute; inset:-20px -10px -6px; } }
+/* the open session is a member left out of the list: its lead's row says it holds it (a hairline, no face) */
+.s-row[data-child-open] > .session{ box-shadow:inset 0 0 0 1px var(--border-strong); }
+/* the team's popover (a wide screen, beside the sidebar) and sheet (a phone, from the bottom): the frames */
+.team-pop{ position:fixed; z-index:50; width:320px; max-width:calc(100vw - 16px); max-height:70vh; overflow-y:auto; overscroll-behavior:contain; padding:var(--s-2); background:var(--surface); color:var(--fg); border:1px solid var(--border); border-radius:var(--r-lg); box-shadow:var(--shadow-pop); }
+.team-pop[hidden]{ display:none; }
+.team-sheet{ place-items:end center; padding:0; }
+.team-sheet-panel{ width:100%; max-width:640px; max-height:min(75vh, 640px); max-height:min(75dvh, 640px); padding:var(--s-2) var(--s-2) calc(var(--s-3) + env(safe-area-inset-bottom)); gap:0; border-radius:var(--r-lg) var(--r-lg) 0 0; }
+/* its inside (TeamPop.tsx, a lazy chunk: these rules come with it) */
+.tp-head{ display:flex; align-items:baseline; gap:var(--s-2); padding:var(--s-1) var(--s-2) var(--s-2); min-width:0; }
+.tp-title{ font-size:var(--fs-lg); font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; min-width:0; }
+.tp-count{ flex:none; color:var(--fg-muted); font-size:var(--fs-sm); }
+.tp-none{ margin:0; padding:var(--s-2); color:var(--fg-muted); font-size:var(--fs-sm); }
+.tp-gh{ display:flex; align-items:center; gap:6px; padding:var(--s-2) var(--s-2) 2px; font-size:var(--fs-sm); font-weight:500; color:var(--fg-subtle); }
+.tp-gh .st-fail{ font-style:normal; }
+.tp-row{ display:grid; grid-template-columns:auto minmax(0, 1fr) auto; align-items:center; gap:var(--s-2); min-height:30px; padding:0 var(--s-2); border-radius:var(--r-sm); color:inherit; text-decoration:none; font-size:var(--fs-md); }
+.tp-row:hover{ background:var(--hover); }
+.tp-row[aria-current=page]{ background:var(--active); }
+.tp-row:focus-visible{ outline:2px solid var(--ring); outline-offset:-2px; }
+.tp-name{ font-weight:500; white-space:nowrap; }
+.tp-task{ min-width:0; color:var(--fg-muted); font-size:var(--fs-sm); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.tp-time{ color:var(--fg-subtle); font-size:var(--fs-xs); font-variant-numeric:tabular-nums; }
+.tp-foot{ display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--s-2); margin-top:var(--s-2); padding:var(--s-2) var(--s-2) 0; border-top:1px solid var(--border); font-size:var(--fs-sm); }
+.tp-agents{ font-size:var(--fs-sm); }
+@media (max-width: 899px){ .tp-row{ min-height:44px; } }
+@media (hover: none), (pointer: coarse){ .tp-agents{ position:relative; } .tp-agents::after{ content:""; position:absolute; inset:-12px -4px; } }

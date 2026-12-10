@@ -20,8 +20,9 @@ import { Icon } from "../../ui/controls.tsx";
 import { ctxProps } from "./ctx.ts";
 import { prio, prioCount, stateZones } from "./priority.tsx";
 import { askSummary } from "../../lib/ask.ts";
-import { priorityNeed, priorityStalledText } from "../../lib/priority.ts";
+import { priorityNeed, priorityStalledText, teamSummary } from "../../lib/priority.ts";
 import { toggleLead, tree, treeRows, type TreeEntry } from "./tree.ts";
+import { openTeam, teamStore } from "./team.tsx";
 import { iconHref } from "../../core/icons.ts";
 import { useNow } from "../../core/tick.ts";
 import { clockText, Diff } from "../topbar/Topbar.tsx";
@@ -61,6 +62,8 @@ type RowProps = {
   color: string; pname: string; wt: string; forked: string; renaming: boolean; locale: string;
   /** the second line (lineOf), as JSON [word's class, word, what, started, "+a −r"] or "" */
   line: string;
+  /** (Stage 11.3d) a lead's team squares, as JSON [failed, working, done, unread] or ""; the member open now under it (hidden): its name */
+  team: string; childOpen: string;
 };
 const same = (a: RowProps, b: RowProps) => {
   for (const k of Object.keys(a) as (keyof RowProps)[]) if (k !== "s" && a[k] !== b[k]) return false;
@@ -95,12 +98,29 @@ function RowClock({ at }: { at: number }): ReactNode {
   const now = useNow();
   return <span className="s-clock">{clockText(now - at)}</span>;
 }
-/** The second line: the clock, the word and what, the changed lines (+ green, − red), " · " between. */
-function Line({ line }: { line: string }): ReactNode {
-  const [c, w, what, at, d] = JSON.parse(line) as [string, string, string, number?, string?];
+/** The second line: the clock, the word and what, the changed lines (+ green, − red), " · " between; (Stage 11.3d) a lead's team squares' place first. */
+function Line({ line, team }: { line: string; team: string }): ReactNode {
+  const [c, w, what, at, d] = (line ? JSON.parse(line) : []) as [string?, string?, string?, number?, string?];
   const parts = [at ? <RowClock key="c" at={at} /> : null, w || what ? <span key="w">{w ? <><em className={c}>{w}</em>{" "}</> : null}{what}</span> : null,
     d ? <Diff key="d" d={d} /> : null].filter(Boolean);
-  return <span className="s2">{parts.map((x, i) => <Fragment key={i}>{i ? " · " : null}{x}</Fragment>)}</span>;
+  return <span className="s2">{team ? <span className="st-team-pad" aria-hidden="true"><Squares team={team} /></span> : null}{parts.map((x, i) => <Fragment key={i}>{i ? " · " : null}{x}</Fragment>)}</span>;
+}
+
+/** (Stage 11.3d) The board's state words (web/lib/subagents-board.ts boardStateKey: that module is not in the first chunk). */
+const STATE_WORD: Record<string, string> = { failed: "sa.status.failed", working: "sa.status.working", done: "sb.state.done" };
+/** (Stage 11.3d, D570) A team's squares: failed, working, done (none for 0; the board's colors), an unread dot. */
+function Squares({ team }: { team: string }): ReactNode {
+  const [f, w, d, u] = JSON.parse(team) as [number, number, number, boolean];
+  return <>{([["failed", f], ["working", w], ["done", d]] as const).map(([k, n]) => n ? <span key={k} className="st-g"><span className="st-sq" data-state={k} />{String(n)}</span> : null)}{u ? <span className="unread" /> : null}</>;
+}
+/** The squares' button (beside the row's link, laid over its place in the second line): the team's popover / sheet. */
+function TeamButton({ id, title, team }: { id: string; title: string; team: string }): ReactNode {
+  const t = useT();
+  const open = useStore(teamStore, (x) => x.open && x.lead === id);
+  const [f, w, d, u] = JSON.parse(team) as [number, number, number, boolean];
+  const label = [t("tree.team", { title, count: f + w + d }), ...([["failed", f], ["working", w], ["done", d]] as const).filter(([, n]) => n).map(([k, n]) => `${t(STATE_WORD[k]!)} ${n}`), u ? t("sessions.unread") : ""].filter(Boolean).join(", ");
+  return <button className="st-team" type="button" aria-haspopup="dialog" aria-expanded={open} aria-label={label} title={label}
+    onClick={(e) => { e.preventDefault(); e.stopPropagation(); openTeam(id, e.currentTarget); }}><Squares team={team} /></button>;
 }
 
 /** The rename box in place of the row's link: Enter or leaving it saves, Esc cancels (never during IME composition). */
@@ -142,12 +162,12 @@ const Row = memo(function Row(p: RowProps): ReactNode {
   const tip = `${title}${p.pname ? ` · ${p.pname}` : ""}${p.wt ? ` · ${p.wt}` : ""}${p.forked ? ` · ${p.forked}` : ""} · #${s.id}${s.updatedAt ? ` · ${fullTime(s.updatedAt)}` : ""}`;
   const label = p.mark ? t(STATE_LABEL[p.mark] ?? "") : "";
   const cls = (base: string) => (p.active ? `${base} active` : base);
-  const lead = entry && entry.kids ? (() => {
+  const lead = entry && entry.kids && !entry.hidden ? (() => {
     const l = t(entry.open ? "tree.collapse" : "tree.expand", { title, count: entry.kids });
     return <button className="st-toggle" type="button" aria-expanded={entry.open} aria-label={l} title={l} disabled={!!entry.searching}
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); e.currentTarget.focus(); toggleLead(s.id); }}><Icon name="chevron-down" /></button>;
   })() : null;
-  return <div className={cls("s-row")} data-id={s.id} data-depth={p.depth || undefined} data-tree={p.tree || undefined} data-state={p.mark || undefined} {...ctxProps(s)}>
+  return <div className={cls("s-row")} data-id={s.id} data-depth={p.depth || undefined} data-tree={p.tree || undefined} data-state={p.mark || undefined} data-team={p.team ? "" : undefined} data-child-open={p.childOpen || undefined} {...ctxProps(s)}>
     {lead}
     {p.renaming ? <RenameBox s={s} /> : <a className={cls("session")} href={`#${s.id}`} data-id={s.id} data-title={title} title={tip} aria-current={p.active ? "page" : undefined}
       onClick={(e) => { e.preventDefault(); page.leaveSettings(); page.openSession(s.id, title); page.setDrawer(false); }}>
@@ -163,8 +183,9 @@ const Row = memo(function Row(p: RowProps): ReactNode {
         <span className={p.mark ? `s-state ${p.mark}` : "s-state"} title={label} role={label ? "img" : undefined} aria-label={label || undefined} />
         <span className="s-time">{p.rel}</span>
       </span>
-      {p.line ? <Line line={p.line} /> : null}
+      {p.line || p.team ? <Line line={p.line} team={p.team} /> : null}
     </a>}
+    {p.team && !p.renaming ? <TeamButton id={s.id} title={title} team={p.team} /> : null}
     <button className="s-more" type="button" title={t("menu.label")} aria-label={t("menu.rowLabel", { title })} aria-haspopup="menu" aria-expanded="false"
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); openMenu("session", s, { button: e.currentTarget }); }}><Icon name="more" /></button>
   </div>;
@@ -173,7 +194,7 @@ const Row = memo(function Row(p: RowProps): ReactNode {
 /** A lead's folded count, in its row's line (sessionRow slot 16, the session tree's old hook number). */
 export function TreeCount({ args }: { args: unknown[] }): ReactNode {
   const e = leads.get((args[0] as { id: string }).id);
-  return e && e.kids && !e.open ? <span className="st-count" aria-hidden="true">{String(e.kids)}</span> : null;
+  return e && e.kids && !e.open && !e.hidden ? <span className="st-count" aria-hidden="true">{String(e.kids)}</span> : null;
 }
 
 /** (Stage 6.8i) A folder path that, too long for its box, loses its start, not its end (web/styles/shell.css .path-tail). */
@@ -216,7 +237,7 @@ export function SessionList(): ReactNode {
   const t = useT();
   const l = useStore(stores().list, (s) => s);
   const sid = useStore(stores().session, (s) => s.sid);
-  useStore(tree, (s) => s.collapsed);
+  useStore(tree, (s) => s); // (the folds; Stage 11.3d: whether the members are listed)
   const cards = useStore(prio, (s) => s).cards;
   const now = useMinute();
   const locale = (globalThis as any).PiaynI18n?.locale?.() ?? "";
@@ -235,14 +256,23 @@ export function SessionList(): ReactNode {
     const src = s.forkedFrom && s.forkedFrom.sessionId ? s.forkedFrom.sessionId : "";
     const fk = src ? known.find((x) => x.id === src) : undefined;
     const mark = rowMark(s, l.seen, l.since, l.marked) || "", c = cards[s.id];
-    const members = mark === "linked" ? known.filter((x) => x && x.link && x.link.kind === "team" && x.link.sessionId === s.id) : [];
+    const members = mark === "linked" ? known.filter((x) => x && x.link && x.link.kind === "team" && x.link.sessionId === s.id && !x.link.ended) : [];
     // (Stage 10.6l) a member at work: its own run or its own linked sessions'
-    const line = lineOf(s, mark, c && c.cards && c.cards.length ? askSummary(c.cards[0]) : "", members.length, members.filter((x) => x.busy || x.linkedBusy).length);
+    let line = lineOf(s, mark, c && c.cards && c.cards.length ? askSummary(c.cards[0]) : "", members.length, members.filter((x) => x.busy || x.linkedBusy).length);
+    // (Stage 11.3d, D570) a lead's team: its squares; a member failed, stalled or at a provider's limit says so on the
+    // lead's line (after the lead's own need), its name
+    const team = e && e.kids && e.team ? teamSummary(e.team, l.seen, l.since, l.marked) : null;
+    if (team && team.need && !priorityNeed(s) && mark !== "limited") {
+      const [why, names] = team.need;
+      line = [why === "failed" ? "st-fail" : "st-q", t(why === "failed" ? "sessions.line.failed" : why === "stalled" ? "sessions.line.stalled" : "sessions.line.limit"), names.join(", ")];
+    }
+    const child = e && e.hidden && e.team ? e.team.find((m: any) => m.id === sid) : undefined;
     return createElement(Row, {
-      key: n ? `${s.id}#${n}` : s.id, s, sig: JSON.stringify(s), depth, tree: treeLine, lead: e && e.kids ? `${e.kids}|${e.open}|${!!e.searching}` : "",
+      key: n ? `${s.id}#${n}` : s.id, s, sig: JSON.stringify(s), depth, tree: treeLine, lead: e && e.kids ? `${e.kids}|${e.open}|${!!e.searching}|${!!e.hidden}` : "",
       active: s.id === sid, mark, rel: relTime(s.updatedAt, now), line: line ? JSON.stringify(line) : "",
       color: p && !grouped ? projectColor(p) : "", pname: p ? projectLabel(p) : "", wt, // (a project group: its folder names it, no dot)
       forked: src ? t("fork.rowTitle", { title: fk ? sessionTitle(fk.title) : `#${src}` }) : "", renaming: l.renaming === s.id, locale,
+      team: team ? JSON.stringify([team.failed, team.working, team.done, team.unread]) : "", childOpen: child ? String((child.link && child.link.name) || child.id) : "",
     });
   };
   const rows = (list: any[], q: string, grouped = false) => treeRows(list, { searching: !!q, grouped });

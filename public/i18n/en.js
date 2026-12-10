@@ -3528,6 +3528,11 @@
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "Collapse the members of “{title}”",
     "tree.expand": "Expand {count, plural, one {# member} other {# members}} of “{title}”",
+    "tree.team": "“{title}”: {count, plural, one {# member} other {# members}}",
+    "tree.teamCount": "{count, plural, one {# member} other {# members}}",
+    "tree.noMembers": "No members",
+    "tree.showMembers": "Show members in the list",
+    "tree.inAgents": "View in the Agents group",
 
     // ---- sessions
     // sidebar, session list

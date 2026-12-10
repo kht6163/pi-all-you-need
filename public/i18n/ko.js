@@ -3548,6 +3548,11 @@
     // the sidebar tree (Stage 3.6a): a lead's fold button (public/app.d/session-tree.js; {count}: the members it hides)
     "tree.collapse": "“{title}” 팀원 접기",
     "tree.expand": "“{title}” 팀원 {count, plural, other {#명}} 펼치기",
+    "tree.team": "“{title}” 팀원 {count, plural, other {#명}}",
+    "tree.teamCount": "팀원 {count, plural, other {#명}}",
+    "tree.noMembers": "팀원이 없어요",
+    "tree.showMembers": "목록에 팀원도 보기",
+    "tree.inAgents": "에이전트 묶음에서 보기",
 
     // ---- sessions
     // sidebar, session list

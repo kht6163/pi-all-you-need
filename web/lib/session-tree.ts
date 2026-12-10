@@ -7,15 +7,20 @@ const ID = /^\d{1,15}$/, KEY = "piayn.tree.collapsed", MAX = 500;
  * themselves in the rows' order); every other row stays where it is (depth 0). kids: a lead's nested rows (0 for the
  * others); open: false for a lead in opts.collapsed (a Set of ids), whose nested rows are then left out, except while
  * opts.searching. The rows are not changed. Not an array: [].
+ * (Stage 11.3d, D570) A lead's entry has `team`: its nested rows (also when they are not drawn). opts.members false (the
+ * list without its team members, the default since D570 — "Show members in the list" sets it true) and not searching:
+ * the nested rows are left out, the lead's entry `hidden` (its fold has no say). A link `ended` (its lead deleted) nests
+ * nowhere: a row of its own.
  */
 export function sessionTreeRows(rows: any, opts: any = {}) {
   const list = Array.isArray(rows) ? rows.filter((s) => s && typeof s.id === "string") : [];
   const collapsed = opts && opts.collapsed instanceof Set ? opts.collapsed : new Set();
   const searching = !!(opts && opts.searching);
+  const hide = !!(opts && opts.members === false) && !searching;
   const byId = new Map();
   for (const s of list) if (!byId.has(s.id)) byId.set(s.id, s);
   const leadOf = (s: any) => {
-    const id = s.link && typeof s.link.sessionId === "string" ? s.link.sessionId : "";
+    const id = s.link && typeof s.link.sessionId === "string" && !s.link.ended ? s.link.sessionId : "";
     if (!id || id === s.id) return "";
     const lead = byId.get(id);
     return lead && !lead.link ? id : "";
@@ -33,8 +38,8 @@ export function sessionTreeRows(rows: any, opts: any = {}) {
   for (const s of top) {
     const k = drawn.has(s.id) ? [] : kids.get(s.id) || [];
     drawn.add(s.id);
-    const open = !k.length || searching || !collapsed.has(s.id);
-    out.push({ s, depth: 0, kids: k.length, open });
+    const open = !k.length || (!hide && (searching || !collapsed.has(s.id)));
+    out.push(k.length ? { s, depth: 0, kids: k.length, open, team: k, ...(hide ? { hidden: true } : {}) } : { s, depth: 0, kids: 0, open });
     if (open) for (const kid of k) out.push({ s: kid, depth: 1, kids: 0, open: true });
   }
   return out;
