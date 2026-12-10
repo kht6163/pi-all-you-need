@@ -5,7 +5,8 @@
 // the composer and the list's team group offer Continue, which resumes it (both buttons clicked).
 // Stage 3.4w (D113): the team's icon is users (the card, the pill); the sidebar marks the member's row and the lead's;
 // the open lead's delete confirmation (its row's ⋯ -> Delete) adds who stays (its member) and what goes with it (its
-// subagent); Esc cancels it, the lead stays.
+// subagent); Esc cancels it, the lead stays. (Stage 11.2c, D567) The member outside its worktree is a choice, on by
+// default (off: the line says it stays); Delete with it on takes the member along.
 // Stage 3.6a (D125): the sidebar nests a lead's members right under its row (data-depth 1, aligned, indented); the
 // lead's fold button folds them (a click, Enter, Space; the count badge; the focus stays on the button), the fold is kept
 // across a reload (localStorage piayn.tree.collapsed, removed at the end) and opening a member unfolds its lead; a search
@@ -112,11 +113,19 @@ export default [
       await page.eval(`${row(lead)}.querySelector(".s-more").click()`);
       await page.until(`!document.getElementById("session-menu").hidden && document.querySelector('#session-menu [data-act="delete"]')`, "the lead's session menu");
       await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
-      await page.until(`!document.getElementById("confirm").hidden && document.querySelectorAll("#cf-body p").length === 3`, "the confirmation with its added lines");
+      await page.until(`!document.getElementById("confirm").hidden && document.querySelectorAll("#cf-body p").length === 2 && document.getElementById("cf-check")`, "the confirmation with its added line and choice");
       expect(await page.eval(`[...document.querySelectorAll("#cf-body p")].slice(1).map((p) => [p.className, p.textContent])`)).toEqual([
-        ["cf-note", await page.eval(`PiaynI18n.t("team.deleteOthers", { count: 1, names: "e2e-stay" })`)],
         ["cf-warn", await page.eval(`PiaynI18n.t("sa.deleteChildren", { count: 1 })`)],
       ]);
+      // (Stage 11.2c, D567) the member outside its worktree: a choice, on by default (nobody at work: no line); off, the
+      // line says it stays
+      expect(await page.eval(`[document.getElementById("cf-check").checked, document.querySelector(".cf-check-row").textContent, !!document.getElementById("cf-check-note")]`))
+        .toEqual([true, await page.eval(`PiaynI18n.t("team.deleteAlso", { count: 1, names: "e2e-stay" })`), false]);
+      await page.eval(`document.getElementById("cf-check").click()`);
+      await page.until(`document.getElementById("cf-check-note")`, "the line under the choice");
+      expect(await page.eval(`[document.getElementById("cf-check").checked, document.getElementById("cf-check-note").className, document.getElementById("cf-check-note").textContent]`))
+        .toEqual([false, "cf-note", await page.eval(`PiaynI18n.t("team.deleteOthers", { count: 1, names: "e2e-stay" })`)]);
+      await page.eval(`document.getElementById("cf-cancel").focus()`);
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("confirm").hidden && ${layers(0)} && document.activeElement === ${row(lead)}.querySelector(".s-more")`, "cancelled, the focus back on the row's ⋯");
       // (Stage 4.7v, D235) the list drawn again (the member's and the subagent's answers and titles do it; under load they
@@ -124,6 +133,14 @@ export default [
       const kept = await page.eval<boolean>(`(() => { __piayn.renderSessions(); return document.activeElement === ${row(lead)}.querySelector(".s-more"); })()`);
       expect(kept).toBe(true);
       expect(await page.eval(`fetch("/api/sessions/${lead}/state").then((r) => r.status)`)).toBe(200);
+      // (Stage 11.2c) Delete with the choice on (as it opens): the member goes with the lead
+      await page.eval(`${row(lead)}.querySelector(".s-more").click()`);
+      await page.until(`!document.getElementById("session-menu").hidden && document.querySelector('#session-menu [data-act="delete"]')`, "the lead's session menu again");
+      await page.eval(`document.querySelector('#session-menu [data-act="delete"]').click()`);
+      await page.until(`!document.getElementById("confirm").hidden && document.getElementById("cf-check") && document.getElementById("cf-check").checked`, "the confirmation, the choice on");
+      await page.eval(`document.getElementById("cf-ok").click()`);
+      await page.until(`!${row(lead)} && !${row(member)}`, "the lead and its member gone from the list");
+      expect(await page.eval(`fetch("/api/trash").then((r) => r.json()).then((j) => j.items.filter((x) => x.id === "${member}").map((x) => x.by))`)).toEqual([lead]);
       expect(page.errors).toEqual([]);
     },
   },

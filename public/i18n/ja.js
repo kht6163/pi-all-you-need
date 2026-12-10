@@ -4445,6 +4445,8 @@
     "team.rowLead": "チームのリーダー · {count, plural, other {メンバー # 人}}",
     "team.deleteMembers": "リーダーのワークツリーで作業している{count, plural, other {チームメンバー # 人}}（{names}）も一緒に削除されます。",
     "team.deleteOthers": "{count, plural, other {チームメンバー # 人}}（{names}）は自分のセッションとして残りますが、リーダーがいなくなるためチームは終わります。",
+    "team.deleteAlso": "残る{count, plural, other {チームメンバー # 人}}（{names}）も一緒に削除",
+    "team.deleteBusy": "作業中の{count, plural, other {# 人}}は停止して削除されます。",
     "team.card": "チームメンバー {name}",
     "team.openTitle": "チームメンバーのセッションを開く",
     "team.status.working": "作業中",

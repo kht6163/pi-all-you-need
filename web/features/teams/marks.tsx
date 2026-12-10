@@ -3,7 +3,8 @@
 // row some listed member links to) get the users icon (slot "sessionRow" 12); what it means goes into the row link's
 // tooltip, as the fork's and the worktree's do (the icon is aria-hidden). A lead whose members are in no list this tab
 // holds shows no mark. A lead's delete confirmation says which members go with it (they work in its worktree) and
-// which stay as sessions of their own (hook deleteConfirm 12, GET /team).
+// which stay as sessions of their own (hook deleteConfirm 12, GET /team) — since Stage 11.2c (D567) a choice, on by
+// default, deletes those too.
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
@@ -13,6 +14,7 @@ import { pageStores } from "../../core/stores.ts";
 import { iconHref } from "../../core/icons.ts";
 import { sessionTitle } from "../../lib/core-sessions.ts";
 import { teamOf } from "../../lib/teams.ts";
+import type { DeleteChoice } from "../menus/actions.ts";
 
 type Row = { id: string; title?: unknown; link?: { kind?: string; sessionId: string; name?: string } };
 const known = (): Row[] => ((page.knownSessions() as Row[] | undefined) ?? []);
@@ -70,14 +72,32 @@ export function maybeLead(s: Row): boolean {
   }
   return teamIndex().has(s.id);
 }
-/** GET /team -> two promises of a line each (or null): who goes with the lead, who stays. */
-export function deleteLines(sid: string): Promise<(() => [string, string]) | null>[] {
+/**
+ * GET /team -> two promises: who goes with the lead (its worktree's members: a line, or null), and (Stage 11.2c, D567)
+ * the choice for the others (null: none): "delete them too", on by default (its delete body's `members`); its line under
+ * it says how many at work it stops (on), or that they stay as sessions of their own (off).
+ */
+export function deleteLines(sid: string): [Promise<(() => [string, string]) | null>, Promise<DeleteChoice | null>] {
   const p = api(`/api/sessions/${encodeURIComponent(sid)}/team`).then((r: any) => {
-    const ms: { name: string; inWorktree?: boolean }[] = r && r.role === "lead" && Array.isArray(r.members) ? r.members.filter((m: any) => m && typeof m.name === "string") : [];
-    return { gone: ms.filter((m) => m.inWorktree === true).map((m) => m.name), stay: ms.filter((m) => m.inWorktree !== true).map((m) => m.name) };
+    const ms: { name: string; inWorktree?: boolean; busy?: boolean }[] = r && r.role === "lead" && Array.isArray(r.members) ? r.members.filter((m: any) => m && typeof m.name === "string") : [];
+    const gone = ms.filter((m) => m.inWorktree === true), stay = ms.filter((m) => m.inWorktree !== true);
+    return { gone: gone.map((m) => m.name), stay: stay.map((m) => m.name), busyGone: gone.filter((m) => m.busy === true).length, busyStay: stay.filter((m) => m.busy === true).length };
   });
-  const line = (which: "gone" | "stay", cls: string, key: string) => p.then((r) => (r[which].length ? () => [cls, t(key, { count: r[which].length, names: r[which].join(", ") })] as [string, string] : null));
-  return [line("gone", "cf-warn", "team.deleteMembers"), line("stay", "cf-note", "team.deleteOthers")];
+  const gone = p.then((r) => (r.gone.length ? () => ["cf-warn", t("team.deleteMembers", { count: r.gone.length, names: r.gone.join(", ") })] as [string, string] : null));
+  const choice = p.then((r): DeleteChoice | null => {
+    if (!r.stay.length) return null;
+    const check: DeleteChoice["check"] = {
+      label: () => t("team.deleteAlso", { count: r.stay.length, names: r.stay.join(", ") }),
+      on: true,
+      note: () => {
+        if (!check.on) return ["cf-note", t("team.deleteOthers", { count: r.stay.length, names: r.stay.join(", ") })];
+        const busy = r.busyGone + r.busyStay;
+        return busy ? ["cf-warn", t("team.deleteBusy", { count: busy })] : null;
+      },
+    };
+    return { check, field: "members" };
+  });
+  return [gone, choice];
 }
 /** The deleteConfirm hook (12): a lead's lines. */
 export function deleteConfirm(s: Row, add: (p: unknown) => void): void {

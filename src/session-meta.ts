@@ -367,8 +367,10 @@ export async function archiveSession(conv: any, archived: boolean, agent?: Pick<
  * (Stage 9.5g1, D449) The same commit writes its item in `piayn.deleted` (src/deleted-doc.ts): it is in the trash for
  * TRASH_DAYS (restoreSession), then finished (src/features/deleted.ts). `trash: false` (a project's delete, a session
  * that failed to be made, PiP's): finished at once, no restore.
+ * `members` (Stage 11.2c, D567): a lead's delete takes its team members outside its worktree along too (its item says
+ * so: src/features/teams.ts).
  */
-export async function deleteSession(conv: any, o: { trash?: boolean } = {}): Promise<void> {
+export async function deleteSession(conv: any, o: { trash?: boolean; members?: boolean } = {}): Promise<void> {
   const id = String(conv.id);
   await withSessionLock(id, () => deleteSessionLocked(conv, o));
   // (outside the lock: onSessionDeleted's `after` hooks take other sessions' locks)
@@ -385,7 +387,7 @@ async function markStopped(conv: any): Promise<Deleted | undefined> {
   }, context).catch(() => undefined);
 }
 /** deleteSession's work, for a caller that already holds the session's lock (a new session whose worktree failed). */
-export async function deleteSessionLocked(conv: any, o: { trash?: boolean } = {}): Promise<void> {
+export async function deleteSessionLocked(conv: any, o: { trash?: boolean; members?: boolean } = {}): Promise<void> {
   const by = cascade.getStore();
   await conv.commit(async (tx: any) => {
     const m = await tx.doc(SessionMeta, conv.id);
@@ -393,7 +395,7 @@ export async function deleteSessionLocked(conv: any, o: { trash?: boolean } = {}
     const at = Date.now();
     m.deletedAt = at;
     const d = await tx.doc(DeletedDoc);
-    d.items[String(conv.id)] = deletedItem(m, at, o.trash === false, by !== undefined && by !== String(conv.id) ? by : undefined);
+    d.items[String(conv.id)] = { ...deletedItem(m, at, o.trash === false, by !== undefined && by !== String(conv.id) ? by : undefined), ...(o.members ? { members: true as const } : {}) };
     delete m.archivedAt;
     // its schedules end (Stage 2.5k): (Stage 6.1g, D341) a paused one's task is woken here (it sleeps with no time), the
     // others are aborted by openAgent's delete hook (schedules.ts endScheduleTasks), or after a crash at their next look.

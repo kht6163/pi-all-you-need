@@ -186,6 +186,29 @@ describe("Stage 8.7i: the confirmation (web/features/frame, #confirm)", () => {
     expect(document.activeElement === $("menu")).toBe(true);
   });
 
+  test("(Stage 11.2c, D567) a choice: its checkbox under the lines (none without one), the dialog writes `on`, its line drawn again; Tab goes round the three", async () => {
+    vanilla();
+    mount();
+    $("confirm").addEventListener("keydown", confirmKeys);
+    act(() => { void C.confirmDanger(text()); });
+    expect(document.getElementById("cf-check")).toBeNull();
+    act(() => { C.closeConfirm(false); });
+    const check: any = { label: () => "Delete 2 too", on: true, note: () => (check.on ? ["cf-warn", "1 at work"] : ["cf-note", "They stay"]) };
+    let p!: Promise<boolean>;
+    act(() => { p = C.confirmDanger({ ...text(), check }); });
+    const box = () => $("cf-check") as HTMLInputElement;
+    const note = () => { const n = document.getElementById("cf-check-note"); return n ? [n.className, n.textContent] : null; };
+    expect([box().checked, box().closest("label")!.textContent, note(), document.activeElement === $("cf-cancel")]).toEqual([true, "Delete 2 too", ["cf-warn", "1 at work"], true]);
+    act(() => { box().click(); });
+    expect([check.on, box().checked, note()]).toEqual([false, false, ["cf-note", "They stay"]]);
+    const tab = (shift = false) => document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey: shift, bubbles: true, cancelable: true }));
+    const at = () => (document.activeElement as HTMLElement).id;
+    tab(); const a = at(); tab(); const b = at(); tab(true); const c = at(); tab(true); const d = at();
+    expect([a, b, c, d]).toEqual(["cf-ok", "cf-check", "cf-ok", "cf-cancel"]);
+    act(() => { $("cf-ok").click(); });
+    expect([await p, check.on]).toEqual([true, false]);
+  });
+
   test("a danger confirm has no filled button (Stage 9.8e, D462): Close on the left a glyph button, the danger one red words on an outlined button; plain alone is filled", () => {
     vanilla();
     mount();

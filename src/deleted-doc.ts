@@ -28,6 +28,9 @@ export type Deleted = {
   by?: string;
   /** meta.parent.sessionId (a subagent, a team member, a workflow node): restored alone only while that one is not deleted */
   link?: string;
+  /** (Stage 11.2c, D567) a lead's delete asked to take its members outside its worktree along (src/features/teams.ts
+   *  reads it in its `after` hook, a delete cut short too) */
+  members?: true;
   /** PiP's session: never in the trash */
   pip?: true;
   /** (Stage 9.5g2) a tombstone of before the trash, filled in once: not restorable */

@@ -4473,6 +4473,8 @@
     "team.rowLead": "팀 리더 · {count, plural, other {팀원 #명}}",
     "team.deleteMembers": "리더의 워크트리에서 일하는 {count, plural, other {팀원 #명}}({names})도 함께 삭제돼요.",
     "team.deleteOthers": "{count, plural, other {팀원 #명}}({names})은 자기 세션으로 남지만, 리더가 없어 팀은 끝나요.",
+    "team.deleteAlso": "남는 {count, plural, other {팀원 #명}}({names})도 함께 지우기",
+    "team.deleteBusy": "작업 중인 {count, plural, other {#명}}은 멈추고 지워져요.",
     "team.card": "팀원 {name}",
     "team.openTitle": "팀원의 세션 열기",
     "team.status.working": "작업 중",

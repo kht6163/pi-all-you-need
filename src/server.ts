@@ -798,12 +798,12 @@ export async function serve(opts: ServeOptions) {
    * A session's delete (POST /api/sessions/:id/delete; the archived sessions' cleanup, Stage 6.0l): hidden for good
    * (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`. (Stage 9.5g1, D449) It is in
    * the trash: its worktree folder and uploads go when it is finished (src/features/deleted.ts). Throws SessionGone
-   * when it was deleted meanwhile.
+   * when it was deleted meanwhile. `members` (Stage 11.2c, D567): a lead's members outside its worktree go too.
    */
-  const deleteWhole = async (conv: any, id: string) => {
+  const deleteWhole = async (conv: any, id: string, o: { members?: boolean } = {}) => {
     if (prepares.has(String(Number(id)))) stopSessionCommand(id); // (Stage 10.3b, D487) its setup command first: the make then ends
     await prepares.get(String(Number(id))); // (Stage 6.8j) its worktree being made: once it is
-    await deleteSession(conv);
+    await deleteSession(conv, o.members ? { members: true } : {});
     closeStreamsOf(id);
     log(`session ${id} deleted (in the trash)`);
   };
@@ -1300,8 +1300,10 @@ export async function serve(opts: ServeOptions) {
         return json(200, { ok: true, session: await archiveSession(conv, body.archived, agent) });
       }
       // delete: hidden for good (tombstone) and stopped (queued messages withdrawn); open streams get `event: gone`;
-      // then its worktree folder goes (the branch stays)
-      await deleteWhole(conv, id);
+      // then its worktree folder goes (the branch stays). (Stage 11.2c, D567) {members: true}: a lead's team members
+      // outside its worktree go with it too (none: they stay, as before)
+      if (body?.members !== undefined && typeof body.members !== "boolean") return json(400, { error: "members must be true or false", code: "bad_delete" });
+      await deleteWhole(conv, id, { members: body?.members === true });
       return json(200, { ok: true });
     } catch (e) {
       if (e instanceof TitleInvalid) return json(400, { error: e.message, code: e.code, ...(e.params ? { params: e.params } : {}) });

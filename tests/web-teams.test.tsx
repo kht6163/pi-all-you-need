@@ -183,9 +183,21 @@ describe("the sidebar's marks and a lead's delete lines", () => {
   test("deleteConfirm 12: a lead (by the open session's state, else by a listed member) fetches GET /team once: who goes, who stays; others fetch nothing", async () => {
     await lists([LEAD, MEMBER, PLAIN], []);
     const ask = async (s: any) => { const added: any[] = []; App.emit("deleteConfirm", s, (p: any) => added.push(p)); return Promise.all(added.map((p) => Promise.resolve(p).then((fn) => (typeof fn === "function" ? fn() : fn), () => "rejected"))); };
-    page.answers["/api/sessions/40/team"] = { role: "lead", members: [{ name: "a", id: "5", inWorktree: true }, { name: "b", id: "6", inWorktree: true }, { name: "c", id: "7", inWorktree: false }, { bad: 1 }] };
-    expect(await ask(LEAD)).toEqual([["cf-warn", tt("team.deleteMembers", { count: 2, names: "a, b" })], ["cf-note", tt("team.deleteOthers", { count: 1, names: "c" })]]);
+    page.answers["/api/sessions/40/team"] = { role: "lead", members: [{ name: "a", id: "5", inWorktree: true, busy: true }, { name: "b", id: "6", inWorktree: true }, { name: "c", id: "7", inWorktree: false, busy: true }, { name: "d", id: "8", inWorktree: false }, { bad: 1 }] };
+    const [goes, choice] = await ask(LEAD);
+    expect(goes).toEqual(["cf-warn", tt("team.deleteMembers", { count: 2, names: "a, b" })]);
+    // (Stage 11.2c, D567) the others: a choice, on by default (the delete's `members`); its line: the members at work it
+    // stops (those in the worktree too), or (off) that they stay
+    expect([choice.field, choice.check.on, choice.check.label(), choice.check.note()]).toEqual(["members", true, tt("team.deleteAlso", { count: 2, names: "c, d" }), ["cf-warn", tt("team.deleteBusy", { count: 2 })]]);
+    choice.check.on = false;
+    expect(choice.check.note()).toEqual(["cf-note", tt("team.deleteOthers", { count: 2, names: "c, d" })]);
     expect(page.log).toEqual(["GET /api/sessions/40/team"]);
+    // none at work: no line under it; only members in the worktree: no choice
+    page.answers["/api/sessions/40/team"] = { role: "lead", members: [{ name: "c", id: "7", inWorktree: false }] };
+    expect((await ask(LEAD))[1].check.note()).toBeNull();
+    page.answers["/api/sessions/40/team"] = { role: "lead", members: [{ name: "a", id: "5", inWorktree: true }] };
+    expect((await ask(LEAD))[1]).toBeNull();
+    page.log = [];
     page.answers["/api/sessions/40/team"] = new Error("down");
     expect(await ask(LEAD)).toEqual(["rejected", "rejected"]);
     page.log = [];

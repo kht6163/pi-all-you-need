@@ -42,6 +42,8 @@ const page = {
   answers: new Map<string, () => unknown>(),
   confirms: [] as any[],
   confirmSay: true,
+  /** (Stage 11.2c) what the person does in the dialog before it answers */
+  onConfirm: null as ((o: any) => void) | null,
   log: [] as string[],
   // (Stage 8.8r) the open session: the session store's sid (what the q–z features read; W.keep puts it back after
   // each test's fresh stores) and the stand-in's currentSession
@@ -74,7 +76,7 @@ setPage({
   refreshSessions: async () => { page.log.push("refresh"); },
   renderSessions: () => page.log.push("render"),
   forgetSession: (id: string) => page.log.push(`forget ${id}`),
-  confirmDanger: async (o: any) => { page.confirms.push(o); return page.confirmSay; },
+  confirmDanger: async (o: any) => { page.confirms.push(o); page.onConfirm?.(o); return page.confirmSay; },
   setDeleting: (id: string | null) => page.log.push(`deleting ${id}`),
   currentSession: () => page.current,
   sessionBusy: () => page.busy,
@@ -372,6 +374,19 @@ describe("the actions (web/features/menus/actions.ts)", () => {
     page.confirmSay = false; page.calls = []; page.log = [];
     await A.removeSession({ id: "2", title: "Two" });
     expect([page.calls, page.log, page.confirms[1].body()[0]]).toEqual([[], [], ["cf-warn", tt("delete.confirm", { title: "Two" })]]);
+  });
+
+  test("(Stage 11.2c, D567) delete: an added choice is the confirmation's check (the first only); the POST's body says it as the person left it", async () => {
+    const first = { check: { label: () => "too", on: true }, field: "members" };
+    App.on("deleteConfirm", (_s: any, add: (p: unknown) => void) => { add(Promise.resolve(first)); add({ check: { label: () => "other", on: true }, field: "other" }); add(() => ["cf-note", "a line"]); }, 8);
+    page.answers.set("/api/sessions/4/delete", () => ({ ok: true }));
+    page.onConfirm = (o: any) => { o.check.on = false; };
+    const st = g.setTimeout;
+    g.setTimeout = (f: () => void) => st(f, 1); // (the test above's late line: its 1.5 s wait, short)
+    try { await A.removeSession({ id: "4", title: "Four" }); } finally { g.setTimeout = st; page.onConfirm = null; }
+    const o = page.confirms[0];
+    expect([o.check === first.check, o.body().at(-1)]).toEqual([true, ["cf-note", "a line"]]);
+    expect(page.calls).toEqual([["/api/sessions/4/delete", '{"members":false}']]);
   });
 
   test("remove worktree: the confirmation names the branch; the row from the answer, the cache dropped, a notice; a failure says why", async () => {

@@ -12,11 +12,18 @@ import { OPEN_MODALS } from "../../core/host-modal.ts";
 const $ = (id: string) => document.getElementById(id);
 
 /**
+ * (Stage 11.2c, D567) A choice under a confirmation's lines (#cf-check): its label, whether it is on (the dialog writes
+ * `on` as the person changes it: the caller reads it once the answer came), and a line under it, drawn again as it
+ * changes ([class, text], or null: none).
+ */
+export type ConfirmCheck = { label: () => string; on: boolean; note?: () => [string, string] | null };
+/**
  * What a confirmation says: title, body lines [class, text], its two buttons; plain: nothing destructive (the primary
  * button). (Stage 11.2a, D565) `alt`: a third button between them (the destructive one when `plain`): it calls `pick`
- * and the confirmation answers false — the caller tells it from Cancel by what `pick` set.
+ * and the confirmation answers false — the caller tells it from Cancel by what `pick` set. (Stage 11.2c) `check`: a
+ * choice (none: buttons only).
  */
-export type ConfirmText = { title: () => string; body: () => [string, string][]; ok: () => string; cancel: () => string; plain?: boolean; alt?: { text: () => string; pick: () => void } };
+export type ConfirmText = { title: () => string; body: () => [string, string][]; ok: () => string; cancel: () => string; plain?: boolean; alt?: { text: () => string; pick: () => void }; check?: ConfirmCheck };
 type Open = { o: ConfirmText; resolve: (yes: boolean) => void; opener: HTMLElement | null; again: string | null };
 
 /** The open one (null: none), the texts shown (kept after it closes, until the next one), one more at each renderConfirm. */

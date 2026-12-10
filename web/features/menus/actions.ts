@@ -10,7 +10,10 @@ import { pageStores } from "../../core/stores.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
 import { exportFileName } from "../../lib/core-pane.ts";
 import { sessionTitle } from "../../lib/core-sessions.ts";
+import type { ConfirmCheck } from "../frame/confirm.ts";
 
+/** (Stage 11.2c, D567) A deleteConfirm handler's choice: the dialog's checkbox, and the delete body's field that says it. */
+export type DeleteChoice = { check: ConfirmCheck; field: string };
 export type Row = { id: string; title?: unknown; archived?: boolean; worktree?: { branch?: string } | null; [k: string]: unknown };
 type Action = { label: () => string; run: () => void };
 const errText = (err: ApiError) => requestErrorText(err.code, err.message, err.params);
@@ -60,21 +63,26 @@ export async function exportSession(s: Row): Promise<void> {
  * Deletes session `s` after the confirmation; this tab's own `gone` event then shows no notice (setDeleting). What
  * features add to its text (hook deleteConfirm, Stage 3.4b): add(p) during the emit, each a function () => [class, text]
  * (called at each render: a language switch redraws it) or the promise of one, waited for at most 1.5 s; with none added
- * the confirmation opens at once.
+ * the confirmation opens at once. (Stage 11.2c, D567) An added one may also be a choice, {check, field}
+ * (web/features/frame/confirm.ts ConfirmCheck; the first one only): the dialog shows it, and the delete's body says
+ * {[field]: on} (a lead's members: web/features/teams/marks.tsx).
  */
 export async function removeSession(s: Row): Promise<void> {
   const more: unknown[] = [];
   try { page.emit("deleteConfirm", s, (p: unknown) => { more.push(p); }); } catch {} // (a throwing handler: the lines added so far, the rest skipped)
-  const extra = more.length ? (await Promise.all(more.map((p) => Promise.race([Promise.resolve(p), new Promise((r) => setTimeout(() => r(null), 1500))]).catch(() => null)))).filter((f): f is () => unknown => typeof f === "function") : [];
+  const got = more.length ? await Promise.all(more.map((p) => Promise.race([Promise.resolve(p), new Promise((r) => setTimeout(() => r(null), 1500))]).catch(() => null))) : [];
+  const extra = got.filter((f): f is () => unknown => typeof f === "function");
+  const choice = got.find((x): x is DeleteChoice => !!x && typeof x === "object" && typeof (x as DeleteChoice).field === "string" && !!(x as DeleteChoice).check);
   const ok = await page.confirmDanger({
     title: () => t("delete.title"),
     body: () => [["cf-warn", t(s.id === page.currentSession() && page.sessionBusy() ? "delete.confirmBusy" : "delete.confirm", { title: sessionTitle(s.title) })], ...extra.flatMap((f) => { try { const l = f(); return Array.isArray(l) ? [l] : []; } catch { return []; } })],
     ok: () => t("menu.delete"),
     cancel: () => t("ctx.cancel"),
+    ...(choice ? { check: choice.check } : {}),
   });
   if (!ok) return;
   page.setDeleting(s.id);
-  try { await api(`/api/sessions/${s.id}/delete`, { method: "POST" }); } catch (err) { page.notice(() => t("delete.failed", { error: (err as Error).message })); return; } finally { page.setDeleting(null); }
+  try { await api(`/api/sessions/${s.id}/delete`, choice ? { method: "POST", body: JSON.stringify({ [choice.field]: choice.check.on === true }) } : { method: "POST" }); } catch (err) { page.notice(() => t("delete.failed", { error: (err as Error).message })); return; } finally { page.setDeleting(null); }
   page.forgetSession(s.id);
   await page.refreshSessions().catch(() => {});
 }

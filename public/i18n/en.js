@@ -4450,6 +4450,8 @@
     "team.rowLead": "Team lead: {count, plural, one {# member} other {# members}}",
     "team.deleteMembers": "{count, plural, one {# team member} other {# team members}} working in its worktree ({names}) will be deleted too.",
     "team.deleteOthers": "{count, plural, one {# team member stays} other {# team members stay}} in the list ({names}), but the team ends without its lead.",
+    "team.deleteAlso": "Also delete {count, plural, one {the # team member} other {the # team members}} outside its worktree ({names})",
+    "team.deleteBusy": "{count, plural, one {# of them is at work: it is stopped} other {# of them are at work: they are stopped}} and deleted.",
     "team.card": "Team member {name}",
     "team.openTitle": "Open the team member's session",
     "team.status.working": "Working",

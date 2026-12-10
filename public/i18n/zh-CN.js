@@ -4446,6 +4446,8 @@
     "team.rowLead": "团队负责人 · {count, plural, other {# 名成员}}",
     "team.deleteMembers": "在负责人工作树中工作的{count, plural, other {# 名团队成员}}（{names}）也会一并删除。",
     "team.deleteOthers": "{count, plural, other {# 名团队成员}}（{names}）会作为独立会话保留，但没有负责人后团队就结束了。",
+    "team.deleteAlso": "同时删除会留下的{count, plural, other {# 名团队成员}}（{names}）",
+    "team.deleteBusy": "其中{count, plural, other {# 名}}正在工作，会被停止并删除。",
     "team.card": "团队成员 {name}",
     "team.openTitle": "打开团队成员的会话",
     "team.status.working": "工作中",
