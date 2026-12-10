@@ -339,6 +339,25 @@ describe("fs mode (§6.3, §6.4)", () => {
         [join(r, ".pi", "prompts", "hello.md")],
         [[join(r, ".pi", "skills", "s1", "SKILL.md"), false], [join(r, ".agents", "skills", "top.md"), true]],
       ]);
+      expect(cmds.value.home).toBeUndefined();
+      // (Stage 11.1b, D558) home: the account's ~/.agents/skills too (confined to its real path: a link out is left out),
+      // read with readCapped home (a project file, a link out and a relative path refused there)
+      const hs = join(main.home, ".agents", "skills");
+      mkdirSync(join(hs, "mine"), { recursive: true });
+      writeFileSync(join(hs, "mine", "SKILL.md"), "---\ndescription: mine\n---\nMINE");
+      symlinkSync(join(main.home, "outside"), join(hs, "out"));
+      writeFileSync(join(main.home, "outside", "SKILL.md"), "---\ndescription: out\n---\nOUT");
+      try {
+        const withHome = await fs.call("scanCommands", [{ cwd: join(r, "sub"), home: true }]);
+        expect(withHome.value.skills).toEqual(cmds.value.skills);
+        expect(withHome.value.home.map((f: any) => [f.path, f.real])).toEqual([[join(hs, "mine", "SKILL.md"), join(realpathSync(hs), "mine", "SKILL.md")]]);
+        const got = await fs.call("readCapped", [{ path: withHome.value.home[0].real, max: 100, home: true }]);
+        expect(Buffer.from(got.value.bytes.__b64, "base64").toString()).toContain("MINE");
+        for (const p of [join(r, "a.txt"), join(hs, "out", "SKILL.md"), "mine/SKILL.md"]) {
+          expect([p, (await fs.call("readCapped", [{ path: p, max: 100, home: true }])).error?.code]).toEqual([p, "permission_denied"]);
+        }
+        expect(await fs.call("readCapped", [{ path: join(hs, "mine", "SKILL.md"), max: 100 }])).toMatchObject({ ok: false, error: { code: "permission_denied" } });
+      } finally { rmSync(join(main.home, ".agents"), { recursive: true, force: true }); rmSync(join(main.home, "outside", "SKILL.md"), { force: true }); }
       const walked = await fs.call("walk", [{ max: 100 }]);
       expect(walked.value.files).toEqual(expect.arrayContaining(["a.txt", "AGENTS.md", "sub/CLAUDE.md", "fifo", "link-out", "dangling"]));
       expect(walked.value.files.some((f: string) => f.startsWith("node_modules/") || f.startsWith(".pi/") || f.startsWith(".git/"))).toBe(false);

@@ -12,7 +12,7 @@
 import { posix, win32 } from "node:path";
 import { CONTEXT_FILE_MAX, CONTEXT_FILE_NAMES, CONTEXT_TOTAL_MAX, cappedText, formatContextFiles, readBytesFor, type ContextFile } from "../context-files.ts";
 import { errLine, maskAll, maskClip } from "../mask.ts";
-import { COMMAND_FILE_MAX, firstOfName, formatSkills, parseFrontmatter, skillFrom, templateName, templateOf, type CommandSet, type Parsed, type PromptTemplate, type Skill } from "../prompts.ts";
+import { COMMAND_FILE_MAX, firstOfName, formatSkills, parseFrontmatter, skillFrom, templateName, templateOf, withModes, type CommandSet, type Parsed, type PromptTemplate, type Skill } from "../prompts.ts";
 import type { FsCalls } from "../backend.ts";
 import type { SshPlatform } from "./types.ts";
 
@@ -20,7 +20,10 @@ type Found = { path: string; real: string; size: number; mtimeMs: number };
 export type RemoteFiles = {
   /** The project_context section's text for a session in `cwd` (top: its worktree's folder), or undefined. */
   context(cwd: string, root: string, top?: string): Promise<string | undefined>;
-  /** The templates and skills: the project's from the host, the global ones of this server ($PIAYN_HOME). */
+  /**
+   * The templates and skills: the project's from the host, this server's (built-in, $PIAYN_HOME's, the account's: manual
+   * only, Stage 11.1b), then the host account's ~/.agents/skills (Stage 11.1b, D558: read by its helper).
+   */
   commands(cwd: string, root: string, top?: string): Promise<CommandSet>;
   /** The skills section's text (prompts.ts formatSkills of commands()). */
   skillsSection(cwd: string, root: string, top?: string): Promise<string | undefined>;
@@ -53,11 +56,12 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
     if (r?.ok) return r.value;
     throw new Error(`${r?.error?.code ?? "unknown"}: ${maskClip(String(r?.error?.message ?? "remote file helper error"), 200, { exec: true })}`);
   };
-  const read = async (fs: FsCalls, f: Found, want: number): Promise<{ bytes: Uint8Array; size: number }> => {
-    const key = `${f.real}\0${f.size}\0${f.mtimeMs}\0${want}`;
+  const read = async (fs: FsCalls, f: Found & { home?: true }, want: number): Promise<{ bytes: Uint8Array; size: number }> => {
+    const key = `${f.home ? "home\0" : ""}${f.real}\0${f.size}\0${f.mtimeMs}\0${want}`;
     const hit = reads.get(key);
     if (hit) return hit;
-    const v = await value(fs, "readCapped", { path: f.real, max: want });
+    // (Stage 11.1b) a home skill's file: the helper confines it to the account's ~/.agents/skills, not the root
+    const v = await value(fs, "readCapped", { path: f.real, max: want, ...(f.home ? { home: true } : {}) });
     // (the pool hands the helper's answer as it came, {__b64}: the shape check let bytes only there)
     const got = { bytes: new Uint8Array(Buffer.from(String(v?.bytes?.__b64 ?? ""), "base64")), size: Number(v.size) };
     if (reads.size >= 2000) reads.delete(reads.keys().next().value!);
@@ -78,7 +82,7 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
       return last.has(key) ? (last.get(key) as T) : empty;
     }
   };
-  const parsedOf = async (fs: FsCalls, f: Found): Promise<Parsed> => {
+  const parsedOf = async (fs: FsCalls, f: Found & { home?: true }): Promise<Parsed> => {
     if (f.size > COMMAND_FILE_MAX) return undefined;
     const r = await read(fs, f, readBytesFor(COMMAND_FILE_MAX));
     const t = cappedText(r.bytes, r.size, COMMAND_FILE_MAX);
@@ -109,7 +113,7 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
     commands: (cwd, root, top) => lastGood(`cmd\0${root}\0${cwd}\0${top ?? ""}`, async () => {
       const fs = o.fs(root);
       const P = o.flavor() === "win32" ? win32 : posix;
-      const v: { prompts: Found[]; skills: (Found & { top?: boolean })[] } = await value(fs, "scanCommands", { cwd, root, ...(top !== undefined ? { top } : {}) }, [cwd, root]);
+      const v: { prompts: Found[]; skills: (Found & { top?: boolean })[]; home?: Found[] } = await value(fs, "scanCommands", { cwd, root, ...(top !== undefined ? { top } : {}), home: true }, [cwd, root]);
       const templates: PromptTemplate[] = [];
       for (const f of v.prompts) {
         const name = templateName(P.basename(f.path));
@@ -121,11 +125,17 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
         const s = skillFrom(f.path, await parsedOf(fs, f).catch(() => undefined), "project", P);
         if (s) skills.push(s);
       }
-      return { templates, skills };
-    }, { templates: [], skills: [] } as CommandSet).then((own) => {
-      // the global ones are this server's: always read here (the order: templates global first, skills the project's first)
+      const home: Skill[] = [];
+      for (const f of v.home ?? []) {
+        const s = skillFrom(f.path, await parsedOf(fs, { ...f, home: true }).catch(() => undefined), "remote-agents", P);
+        if (s) home.push(s);
+      }
+      return { templates, skills, home };
+    }, { templates: [], skills: [], home: [] } as CommandSet & { home: Skill[] }).then((own) => {
+      // the global ones are this server's: always read here (the order: templates global first, skills the project's
+      // first, the host account's ~/.agents/skills last — after this server's, as ~/.agents/skills is locally)
       const g = o.global();
-      return { templates: firstOfName([...g.templates, ...own.templates]), skills: firstOfName([...own.skills, ...g.skills]) };
+      return { templates: firstOfName([...g.templates, ...own.templates]), skills: withModes(firstOfName([...own.skills, ...g.skills, ...own.home]), true) };
     }),
     skillsSection: async (cwd, root, top) => formatSkills((await files.commands(cwd, root, top)).skills),
   };

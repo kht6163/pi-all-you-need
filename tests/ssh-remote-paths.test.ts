@@ -18,7 +18,7 @@ import { worktreeMethods, type WorktreeFs } from "../src/ssh/remote-worktree.ts"
 import { listFiles } from "../src/files.ts";
 import { POSIX_PATHS, WIN32_PATHS } from "../src/path-flavor.ts";
 import { createRemoteFiles, sshHostSection } from "../src/ssh/remote-files.ts";
-import type { CommandSet } from "../src/prompts.ts";
+import { expandCommand, type CommandSet } from "../src/prompts.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpHome } from "./helpers/env.ts";
@@ -246,8 +246,11 @@ describe("the remote prompt files (§7.5)", () => {
         const o = a[0] ?? {};
         const found = (p: string) => ({ path: p, real: p, size: Buffer.byteLength(files.get(p)!.text), mtimeMs: files.get(p)!.mtimeMs });
         if (m === "scanContext") return ans([`${o.root}/AGENTS.md`, `${o.root}/sub/AGENTS.md`].filter((p) => files.has(p) && (p === `${o.root}/AGENTS.md` || o.cwd.startsWith(`${o.root}/sub`))).map(found));
-        if (m === "scanCommands") return ans({ prompts: [...files.keys()].filter((p) => p.includes("/.pi/prompts/")).map(found), skills: [...files.keys()].filter((p) => p.endsWith("/SKILL.md")).map(found) });
+        // (Stage 11.1b) the host account's ~/.agents/skills: files under /home/u/.agents/skills, asked with home: true
+        const isHome = (p: string) => p.startsWith("/home/u/.agents/skills/");
+        if (m === "scanCommands") return ans({ prompts: [...files.keys()].filter((p) => p.includes("/.pi/prompts/")).map(found), skills: [...files.keys()].filter((p) => p.endsWith("/SKILL.md") && !isHome(p)).map(found), ...(o.home === true ? { home: [...files.keys()].filter(isHome).map(found) } : {}) });
         if (m === "readCapped") {
+          if (isHome(o.path) !== (o.home === true)) return { ok: false, error: { code: "permission_denied", message: `path outside the project: ${o.path}` } };
           state.reads++;
           const f = files.get(o.path)!;
           const all = Buffer.from(f.text);
@@ -322,5 +325,26 @@ describe("the remote prompt files (§7.5)", () => {
     h.files.set(`${local}/.pi/skills/hs/SKILL.md`, { text: "---\nname: hs\ndescription: a host skill\n---\nH\n", mtimeMs: 1 });
     const ctx = (await h.rf.context(local, local))!, sk = (await h.rf.skillsSection(local, local))!;
     expect([ctx.includes("HOST rules"), ctx.includes("LOCAL"), sk.includes("a host skill"), sk.includes("local skill"), sk.includes("global skill")]).toEqual([true, false, true, false, false]);
+  });
+
+  test("(Stage 11.1b, D558) the host account's ~/.agents/skills: auto, after this server's; this server's account skills manual only and self-contained", async () => {
+    const mk = (name: string, source: any, dir: string) => ({ name, description: `${name} (${source})`, path: `${dir}/${name}/SKILL.md`, baseDir: `${dir}/${name}`, body: name.toUpperCase(), source });
+    const g: CommandSet = { templates: [], skills: [mk("archify", "builtin", "/builtin"), mk("gs", "global", "/piayn-home/skills"), mk("pa", "pi-agent", "/me/.pi/agent/skills"), mk("ag", "agents", "/me/.agents/skills"), mk("both", "agents", "/me/.agents/skills")] };
+    const h = fakeHost(g);
+    h.files.set("/r/.pi/skills/s1/SKILL.md", { text: "---\nname: s1\ndescription: the project's\n---\nS1\n", mtimeMs: 1 });
+    h.files.set("/home/u/.agents/skills/hs/SKILL.md", { text: "---\ndescription: the host home's\n---\nHS\n", mtimeMs: 1 });
+    h.files.set("/home/u/.agents/skills/both/SKILL.md", { text: "---\ndescription: shadowed by this server's\n---\nno\n", mtimeMs: 1 });
+    h.files.set("/home/u/.agents/skills/hq/SKILL.md", { text: "---\ndescription: by command\ndisable-model-invocation: true\n---\nHQ\n", mtimeMs: 1 });
+    const set = await h.rf.commands("/r", "/r");
+    expect(set.skills.map((s) => `${s.name}:${s.source}:${s.mode}:${s.modeFrom}`)).toEqual([
+      "s1:project:auto:frontmatter", "archify:builtin:auto:frontmatter", "gs:global:manual:source", "pa:pi-agent:manual:source", "ag:agents:manual:source", "both:agents:manual:source",
+      "hs:remote-agents:auto:frontmatter", "hq:remote-agents:manual:frontmatter",
+    ]);
+    const sk = (await h.rf.skillsSection("/r", "/r"))!;
+    expect([...sk.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1])).toEqual(["s1", "archify", "hs"]);
+    expect(sk).toContain("<location>/home/u/.agents/skills/hs/SKILL.md</location>");
+    // a host home skill's /skill: names its folder (the host's tools read it); this server's account one does not
+    expect(expandCommand("/skill:hs", set)!.text).toBe('<skill name="hs" location="/home/u/.agents/skills/hs/SKILL.md">\nReferences are relative to /home/u/.agents/skills/hs.\n\nHS\n</skill>');
+    expect(expandCommand("/skill:ag", set)!.text).toBe('<skill name="ag" location="/me/.agents/skills/ag/SKILL.md">\nAG\n</skill>');
   });
 });

@@ -543,8 +543,9 @@ export async function openAgent(opts: AgentOptions) {
   toolGuards.register("writes", { order: 43, reason: "writes", check: (call, meta) => meta?.workflow || meta?.writes ? blockedWrite(String(call?.name), call?.arguments ?? {}, meta) : undefined });
   // The project's skills (prompts.ts formatSkills, Stage 2.5e: .pi/skills and .agents/skills from the cwd up to the
   // project root; a worktree session: up to its top, as project_context), by name, description and path, for the
-  // model to read when a task matches; cached on mtime like project_context. The global ones ($PIAYN_HOME/skills)
-  // are outside the tools' reach: /skill:name only.
+  // model to read when a task matches; cached on mtime like project_context. Stage 11.1b (D558): the server account's
+  // ~/.pi/agent/skills and ~/.agents/skills too (an SSH session: its host's ~/.agents/skills; this server's are
+  // /skill:name only there); the ones whose mode is auto (prompts.ts defaultMode).
   prompt.register("skills", {
     order: 90,
     render: async (input: any) => {

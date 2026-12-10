@@ -4,15 +4,17 @@
 //   /<name> [args]        a prompt template: <folder>/.pi/prompts/<name>.md (or $PIAYN_HOME/prompts/<name>.md), its
 //                         body with the arguments filled in ($1, $@, $ARGUMENTS, ${1:-default}, ${@:2}) is the message
 //   /skill:<name> [text]  a skill: <folder>/.pi/skills/…/SKILL.md, <folder>/.agents/skills/…/SKILL.md (or
-//                         $PIAYN_HOME/skills/…, or a built-in one: Archify, src/archify.ts): its instructions in pi's
+//                         $PIAYN_HOME/skills/…, the server account's ~/.pi/agent/skills/… and ~/.agents/skills/…
+//                         (Stage 11.1b, D558), or a built-in one: Archify, src/archify.ts): its instructions in pi's
 //                         <skill> block, then the text, is the message
 //
 // <folder>: the session's folder and each folder above it up to the project root, nearest first; never above the root
 // (as context-files.ts). A session in its git worktree: up to the worktree's top only (the root's checkout is another
 // branch, and <root>/.piayn is piayn's), the root's folder of a kind (.pi/prompts, .pi/skills, .agents/skills) standing in
 // when the worktree has none of that kind (an untracked one stays usable), as context-files.ts does for AGENTS.md. The first of a name wins: templates global first, then the
-// project's (pi's order); skills the project's first, then the built-in ones, then the global ones (pi's order). Files are read on the host:
-// regular files (links followed only when their real path stays inside the project / the global folder), each at most
+// project's (pi's order); skills the project's first, then the built-in ones, then the global ones ($PIAYN_HOME/skills),
+// then the account's ~/.pi/agent/skills and ~/.agents/skills (pi's order; Stage 11.1b, D558). Files are read on the host:
+// regular files (links followed only when their real path stays inside the project / the skills folder), each at most
 // COMMAND_FILE_MAX bytes (bigger ones are left out), secrets masked (readCapped: maskAll). A parsed file is cached on its
 // real path, mtime and size, so the skills section of the system prompt is the same text between turns. No trust gate:
 // piayn is single-user and the project is the user's own.
@@ -20,6 +22,7 @@ import { readdirSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { readCapped } from "./context-files.ts";
 import { knownSecretCount } from "./mask.ts";
+import type { SkillMode, SkillModeFrom, SkillSource } from "./shared/skills.ts";
 
 /** Bytes of one template or skill file; a bigger one is left out. */
 export const COMMAND_FILE_MAX = 64 * 1024;
@@ -44,8 +47,12 @@ export class ExpansionTooLarge extends Error {
   readonly code = "message_too_large";
 }
 
-/** builtin: a skill piayn ships (src/archify.ts), read from the host and named by its mount (the file tools' path). */
-export type Source = "project" | "global" | "builtin";
+/**
+ * builtin: a skill piayn ships (src/archify.ts), read from the host and named by its mount (the file tools' path);
+ * global: $PIAYN_HOME/skills; pi-agent, agents: the server account's ~/.pi/agent/skills, ~/.agents/skills;
+ * remote-agents: an SSH host's ~/.agents/skills (src/shared/skills.ts SkillSource). Templates are project or global.
+ */
+export type Source = SkillSource;
 /**
  * A built-in skill folder: `dir` on the host (holding SKILL.md), `mount` the name the file tools read it by (read-only:
  * src/confined-env.ts builtinPath; nothing is there on this computer since Stage 6.4e, D351). `bash` (Stage 6.5e, D353):
@@ -57,7 +64,12 @@ export type PromptTemplate = { name: string; description: string; argumentHint?:
  * hidden: `disable-model-invocation: true` (a /skill: command only, not in the system prompt's list). hostDir: a built-in
  * skill whose commands bash runs (BuiltinSkill.bash): its folder on this computer.
  */
-export type Skill = { name: string; description: string; path: string; baseDir: string; body: string; source: Source; hidden?: true; hostDir?: string };
+/**
+ * mode / modeFrom (Stage 11.1b, D559): how it loads and why (src/shared/skills.ts; set by the finders, defaultMode when
+ * absent). selfContained: its /skill: message names no folder (this server's skill in an SSH session: the host's tools
+ * cannot read it).
+ */
+export type Skill = { name: string; description: string; path: string; baseDir: string; body: string; source: Source; hidden?: true; hostDir?: string; mode?: SkillMode; modeFrom?: SkillModeFrom; selfContained?: true };
 export type CommandSet = { templates: PromptTemplate[]; skills: Skill[] };
 /** What a typed command became: the message text, and what to show and title the session by. */
 export type Expanded = { text: string; typed: string; kind: "template" | "skill"; name: string };
@@ -159,9 +171,9 @@ export function fillTemplate(content: string, args: readonly string[], max = EXP
  * sandboxed tools could read (until Stage 6.4e), so it is written to be self-contained. A built-in skill whose commands bash runs (hostDir, Stage
  * 6.5e) names that folder there too: the file tools read it at its mount, where nothing is for bash.
  */
-export function skillMessage(skill: Pick<Skill, "name" | "path" | "baseDir" | "body" | "hostDir"> & { source?: Source }, request: string): string {
+export function skillMessage(skill: Pick<Skill, "name" | "path" | "baseDir" | "body" | "hostDir" | "selfContained"> & { source?: Source }, request: string): string {
   const forBash = skill.hostDir ? ` (for bash in a local project: ${skill.hostDir})` : "";
-  const refs = skill.source === "global" ? "" : `References are relative to ${skill.baseDir}${forBash}.\n\n`;
+  const refs = skill.source === "global" || skill.selfContained ? "" : `References are relative to ${skill.baseDir}${forBash}.\n\n`;
   const block = `<skill name="${skill.name}" location="${skill.path}">\n${refs}${skill.body.trim()}\n</skill>`;
   return request.trim() ? `${block}\n\n${request.trim()}` : block;
 }
@@ -185,14 +197,31 @@ export function expandCommand(text: string, set: CommandSet): Expanded | undefin
 }
 
 const escapeXml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+/** This server account's skill folders (not a project's, not built in): an SSH session's tools cannot read them. */
+const ACCOUNT_SOURCES: ReadonlySet<Source> = new Set(["global", "pi-agent", "agents"]);
 /**
- * The system prompt's skills section (pi's formatSkillsForPrompt): the skills the model may load itself, by name,
- * description and path. Only the project's and the built-in ones (read-only at their mount, which the file tools
- * read: confined-env.ts builtinRead): the global ones ($PIAYN_HOME/skills) are outside the project, where the
- * tools cannot read; they run as /skill:name, which sends their text. undefined when there are none.
+ * A skill's mode without overrides (Stage 11.1b, D559): its front matter (`disable-model-invocation: true`: manual,
+ * else auto), then its source — in an SSH session (`remote`) this server's account folders are manual at most. The
+ * global folder ($PIAYN_HOME/skills) stays manual as before 11.1b (its folder was outside the sandboxed tools until
+ * Stage 6.4e).
+ */
+export function defaultMode(s: Pick<Skill, "hidden" | "source">, remote = false): { mode: SkillMode; modeFrom: SkillModeFrom } {
+  if (s.hidden) return { mode: "manual", modeFrom: "frontmatter" };
+  if ((remote && ACCOUNT_SOURCES.has(s.source)) || s.source === "global") return { mode: "manual", modeFrom: "source" };
+  return { mode: "auto", modeFrom: "frontmatter" };
+}
+/** Each skill with its mode (defaultMode); this server's account skills in an SSH session also self-contained. */
+export const withModes = (skills: readonly Skill[], remote: boolean): Skill[] =>
+  skills.map((s) => ({ ...s, ...defaultMode(s, remote), ...(remote && ACCOUNT_SOURCES.has(s.source) ? { selfContained: true as const } : {}) }));
+const modeOf = (s: Skill): SkillMode => s.mode ?? defaultMode(s).mode;
+/**
+ * The system prompt's skills section (pi's formatSkillsForPrompt): the skills the model may load itself (mode auto),
+ * by name, description and path — the project's, the built-in ones (read-only at their mount, which the file tools
+ * read: confined-env.ts builtinRead) and the account's (Stage 11.1b; an SSH session's: its host's). The others run as
+ * /skill:name, which sends their text. undefined when there are none.
  */
 export function formatSkills(skills: readonly Skill[]): string | undefined {
-  const shown = skills.filter((s) => (s.source === "project" || s.source === "builtin") && !s.hidden);
+  const shown = skills.filter((s) => modeOf(s) === "auto");
   if (!shown.length) return undefined;
   return [
     "The following skills provide specialized instructions for specific tasks.",
@@ -271,9 +300,15 @@ function folders(cwd: string, root: string, top?: string): string[] {
  * The template and skill finder of one server: `home` is PIAYN_HOME (its prompts/ and skills/ folders). Parsed files
  * are cached (a bounded map) on real path, mtime, size and the known-secret count (a newly known secret masks the
  * same file differently). `builtins`: the built-in skill folders offered now (asked on every find: a switch can
- * turn one off), after the project's skills and before the global ones.
+ * turn one off), after the project's skills and before the global ones. `account` (Stage 11.1b, D558): the server
+ * account's skill folders read after the global one, in this order — ~/.pi/agent/skills (PI_CODING_AGENT_DIR's) and
+ * ~/.agents/skills (the server passes them; absent: none, so a unit test never opens the real ones).
  */
-export function createCommandSources(home?: string, builtins: () => readonly BuiltinSkill[] = () => []) {
+export function createCommandSources(home?: string, builtins: () => readonly BuiltinSkill[] = () => [], o: { account?: { piAgent?: string; agents?: string } } = {}) {
+  const account: [string, Source][] = [
+    ...(o.account?.piAgent ? [[o.account.piAgent, "pi-agent"] as [string, Source]] : []),
+    ...(o.account?.agents ? [[o.account.agents, "agents"] as [string, Source]] : []),
+  ];
   const cache = new Map<string, { sig: string; parsed: Parsed }>();
   /** The file at `path`, parsed, when it is a regular file inside `rootReal` of at most COMMAND_FILE_MAX bytes. */
   const read = (path: string, rootReal: string): Parsed => {
@@ -325,6 +360,14 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
   };
 
   const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+  /** The global skills folder, then the account's (each confined to its own real path, as the global one). */
+  const accountSkills = (skills: Skill[]) => {
+    const gs = home ? join(home, "skills") : undefined;
+    for (const [dir, source] of [...(gs ? [[gs, "global"] as [string, Source]] : []), ...account]) {
+      const real = realOf(dir);
+      if (real) skillsIn(dir, real, source, skills);
+    }
+  };
   /** The built-in skills (this server's read-only packages), named at their mount (where the file tools read them). */
   const builtinSkills = (skills: Skill[]) => {
     for (const b of builtins()) {
@@ -352,8 +395,8 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
       if (dirs.length && !walkedRoot && !list.some(isDir)) list.push(join(resolve(root), ...sub));
       return list;
     };
-    const globalPrompts = home ? join(home, "prompts") : undefined, globalSkills = home ? join(home, "skills") : undefined;
-    const gpReal = globalPrompts && realOf(globalPrompts), gsReal = globalSkills && realOf(globalSkills);
+    const globalPrompts = home ? join(home, "prompts") : undefined;
+    const gpReal = globalPrompts && realOf(globalPrompts);
     const templates = [
       ...(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []),
       ...kind(".pi", "prompts").flatMap((d) => templatesIn(d, rootReal!, "project")),
@@ -362,22 +405,23 @@ export function createCommandSources(home?: string, builtins: () => readonly Bui
     for (const d of kind(".pi", "skills")) skillsIn(d, rootReal!, "project", skills);
     for (const d of kind(".agents", "skills")) skillsIn(d, rootReal!, "project", skills);
     builtinSkills(skills);
-    if (gsReal) skillsIn(globalSkills!, gsReal, "global", skills);
-    return { templates: firstOfName(templates), skills: firstOfName(skills) };
+    accountSkills(skills);
+    return { templates: firstOfName(templates), skills: withModes(firstOfName(skills), false) };
   };
   /**
    * This server's templates and skills only (the built-in ones, then $PIAYN_HOME's): an SSH remote project's own come
    * from its host (Stage 3.9e, src/ssh/remote-files.ts, before these), never from this machine's folder of the same
    * path. The built-in Archify is there too (Stage 3.9m, D175: it runs on this server, src/archify-tool.ts; the remote
-   * env reads its package from here, src/ssh/env.ts).
+   * env reads its package from here, src/ssh/env.ts). The account's folders follow (Stage 11.1b): manual in an SSH
+   * session (withModes remote: the host's tools cannot read them).
    */
   const findGlobal = (): CommandSet => {
-    const globalPrompts = home ? join(home, "prompts") : undefined, globalSkills = home ? join(home, "skills") : undefined;
-    const gpReal = globalPrompts && realOf(globalPrompts), gsReal = globalSkills && realOf(globalSkills);
+    const globalPrompts = home ? join(home, "prompts") : undefined;
+    const gpReal = globalPrompts && realOf(globalPrompts);
     const skills: Skill[] = [];
     builtinSkills(skills);
-    if (gsReal) skillsIn(globalSkills!, gsReal, "global", skills);
-    return { templates: firstOfName(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []), skills: firstOfName(skills) };
+    accountSkills(skills);
+    return { templates: firstOfName(gpReal ? templatesIn(globalPrompts!, gpReal, "global") : []), skills: withModes(firstOfName(skills), true) };
   };
   return {
     find,

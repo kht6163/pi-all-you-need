@@ -131,6 +131,42 @@ describe("discovery", () => {
     expect(src.skillsSection(wt, root, wt)).not.toContain("<name>fix</name>");
   });
 
+  test("the account's folders (Stage 11.1b, D558): after the global one, ~/.pi/agent/skills then ~/.agents/skills; first name wins; links out left out; an SSH session's: manual, self-contained; not given: not read", () => {
+    const home = fresh(), acct = fresh(), outside = fresh(), root = join(fresh(), "proj");
+    const piAgent = join(acct, ".pi", "agent", "skills"), agents = join(acct, ".agents", "skills");
+    put(join(root, ".pi", "skills", "dup", "SKILL.md"), "---\ndescription: the project's dup\n---\nP");
+    put(join(home, "skills", "glob", "SKILL.md"), "---\ndescription: Global\n---\nG");
+    put(join(home, "skills", "both", "SKILL.md"), "---\ndescription: global both\n---\nG");
+    put(join(piAgent, "pa", "SKILL.md"), "---\ndescription: from pi's folder\n---\nPA");
+    put(join(piAgent, "both", "SKILL.md"), "---\ndescription: shadowed by the global one\n---\nno");
+    put(join(piAgent, "shared", "SKILL.md"), "---\ndescription: pi's shared\n---\nPS");
+    put(join(agents, "ag", "SKILL.md"), "---\ndescription: from .agents\n---\nAG");
+    put(join(agents, "shared", "SKILL.md"), "---\ndescription: shadowed by pi's\n---\nno");
+    put(join(agents, "dup", "SKILL.md"), "---\ndescription: shadowed by the project's\n---\nno");
+    put(join(agents, "quiet", "SKILL.md"), "---\ndescription: by command\ndisable-model-invocation: true\n---\nQ");
+    put(join(outside, "sk", "SKILL.md"), "---\ndescription: outside\n---\nno");
+    symlinkSync(join(outside, "sk"), join(agents, "out"));
+    const src = createCommandSources(home, () => [], { account: { piAgent, agents } });
+    const rows = (skills: any[]) => skills.map((s) => `${s.name}:${s.source}:${s.mode}:${s.modeFrom}`);
+    expect(rows(src.find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:manual:source", "glob:global:manual:source", "pa:pi-agent:auto:frontmatter", "shared:pi-agent:auto:frontmatter", "ag:agents:auto:frontmatter", "quiet:agents:manual:frontmatter"]);
+    // the section: the account's auto ones by their path (the tools read them on this computer)
+    const section = src.skillsSection(root, root)!;
+    expect([...section.matchAll(/<name>([^<]+)<\/name>/g)].map((m) => m[1])).toEqual(["dup", "pa", "shared", "ag"]);
+    expect(section).toContain(`<location>${join(agents, "ag", "SKILL.md")}</location>`);
+    // the /skill: message of an account skill names its folder (the tools read it here)
+    expect(expandCommand("/skill:ag go", src.find(root, root))!.text).toContain(`References are relative to ${join(agents, "ag")}.`);
+    // an SSH session (findGlobal): this server's account skills are manual (source) and self-contained
+    const g = src.findGlobal().skills;
+    expect(rows(g)).toEqual(["both:global:manual:source", "glob:global:manual:source", "pa:pi-agent:manual:source", "shared:pi-agent:manual:source", "ag:agents:manual:source", "dup:agents:manual:source", "quiet:agents:manual:frontmatter"]);
+    expect(formatSkills(g)).toBeUndefined();
+    expect(expandCommand("/skill:ag go", { templates: [], skills: g })!.text).toBe(`<skill name="ag" location="${join(agents, "ag", "SKILL.md")}">\nAG\n</skill>\n\ngo`);
+    // not given (a unit test, a server without them): nothing of the account is read; no folder: the same section bytes
+    expect(rows(createCommandSources(home).find(root, root).skills)).toEqual(["dup:project:auto:frontmatter", "both:global:manual:source", "glob:global:manual:source"]);
+    const none = createCommandSources(home, () => [], { account: { piAgent: join(fresh(), "no", "skills"), agents: join(fresh(), "no", "skills") } });
+    expect(none.skillsSection(root, root)).toBe(createCommandSources(home).skillsSection(root, root));
+    expect(none.skillsSection(root, root)).toBe(formatSkills([{ name: "dup", description: "the project's dup", path: join(root, ".pi", "skills", "dup", "SKILL.md"), baseDir: "", body: "", source: "project" }]));
+  });
+
   test("links: a file or folder whose real path leaves the project (or the global folder) is left out; inside is fine", () => {
     const home = fresh(), outside = fresh(), root = join(fresh(), "proj");
     put(join(outside, "evil.md"), "outside template");
@@ -300,6 +336,11 @@ describe("templates and skills over HTTP", () => {
     expect(text).toContain(`<location>${join(realpathSync(P), ".pi", "skills", "fixer", "SKILL.md")}</location>`);
     expect(text).not.toContain("quiet");
     expect(text).not.toContain("globby");
+    // (Stage 11.1b, D558) the server account's ~/.agents/skills (the server's HOME): listed and offered next turn
+    put(join(testHome, ".agents", "skills", "acct", "SKILL.md"), "---\ndescription: An account skill\n---\nACCT");
+    const after = lastText(await say(c, sid, "STUB_SKILLS"));
+    expect(after).toContain(`<location>${join(testHome, ".agents", "skills", "acct", "SKILL.md")}</location>`);
+    expect((await c.get(`/api/sessions/${sid}/commands`)).j.commands.filter((x: any) => x.name === "skill:acct").map((x: any) => x.source)).toEqual(["agents"]);
   }, 40000);
 
   test("stop", async () => { await s.stop(); }, 20000);

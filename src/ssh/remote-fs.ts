@@ -15,6 +15,7 @@
 // Answers carry RAW file text: the server masks what it shows or puts in a prompt.
 import { appendFileSync, closeSync, constants, existsSync, fchmodSync, fstatSync, futimesSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { lstat, realpath, stat } from "node:fs/promises";
+import { homedir } from "node:os";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { COPY_MAX_FILES, COPY_MODE_BITS, createFsOps, MAX_FILE_BYTES, notCopied, type CopyIntoAnswer } from "../fs-ops.ts";
 import type { KeyOs } from "../platform/path-key.ts";
@@ -75,6 +76,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
   const P = flavor.path;
   const confine = async (p: unknown, c: unknown) => confineWith(IO, flavor, root, await folderOf(IO, flavor, root, c), p as string, null);
   const insideRoot = (p: string) => flavor.inside(p, root);
+  const insideRootOnly = insideRoot;
 
   async function call(m: string, a: any[], c: unknown): Promise<unknown> {
     if (ONE_PATH.has(m)) {
@@ -135,7 +137,12 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     readCapped: async (o, c) => {
       const max = Math.floor(Number(o?.max));
       if (!(max >= 0 && max <= MAX_FILE_BYTES)) throw Object.assign(new Error("max out of range"), { code: "invalid" });
-      const real = await confine(o?.path, c);
+      // (Stage 11.1b, D558) home: a file of the account's ~/.agents/skills (scanCommands' home), confined to that
+      // folder's real path instead of the root
+      const homeIn = o?.home === true ? homeSkills()?.real : undefined;
+      if (o?.home === true && homeIn === undefined) throw new Error(`path outside the project: ${o?.path}`);
+      const insideRoot = homeIn === undefined ? insideRootOnly : (p: string) => flavor.inside(p, homeIn);
+      const real = homeIn === undefined ? await confine(o?.path, c) : realIn(o?.path, homeIn);
       const fd = openSync(real, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       try {
         const st = fstatSync(fd);
@@ -153,7 +160,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
     /** context-files.ts find(): each folder's first context file from the root (or the worktree top) down to the cwd. */
     scanContext: async (o) => scanContext(String(o?.cwd ?? root), o?.top === undefined ? undefined : String(o.top), names(o?.names)),
     /** prompts.ts find()'s project half: the candidate files (the server reads and parses the changed ones). */
-    scanCommands: async (o) => scanCommands(String(o?.cwd ?? root), o?.top === undefined ? undefined : String(o.top)),
+    scanCommands: async (o) => scanCommands(String(o?.cwd ?? root), o?.top === undefined ? undefined : String(o.top), o?.home === true),
     /** files.ts walkFiles: the files under the session folder, nearest folders first, bounded in files and time. */
     walk: async (o, c) => walk(await folder(o, c), clamp(o?.max, 1, 50_000, 20_000), clamp(o?.ms, 1, 10_000, 3_000)),
     /** branch.ts headOf: the session folder's HEAD text in one round trip (review I17), or null. */
@@ -348,13 +355,32 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
   }
   type Found = { path: string; real: string; size: number; mtimeMs: number };
   /** A regular file whose real path is inside the root (links followed only to there), or undefined. */
-  function fileIn(path: string, maxSize = Infinity): Found | undefined {
+  function fileIn(path: string, maxSize = Infinity, within: (p: string) => boolean = insideRoot): Found | undefined {
     try {
       const st = statSync(path);
       if (!st.isFile() || st.size > maxSize) return undefined;
       const real = realpathSync(path);
-      return insideRoot(real) ? { path, real, size: st.size, mtimeMs: st.mtimeMs } : undefined;
+      return within(real) ? { path, real, size: st.size, mtimeMs: st.mtimeMs } : undefined;
     } catch { return undefined; }
+  }
+  /**
+   * (Stage 11.1b, D558) The account's ~/.agents/skills on this host (the helper's home: HOME, else the account's) and
+   * its real path, when it is a folder; its skills are confined to that real path (links followed only to there).
+   */
+  function homeSkills(): { dir: string; real: string } | undefined {
+    let h: string;
+    try { h = homedir(); } catch { return undefined; }
+    if (!h || !P.isAbsolute(h) || h.includes("\0")) return undefined;
+    const dir = P.join(h, ".agents", "skills");
+    try { const real = realpathSync(dir); return statSync(real).isDirectory() ? { dir, real } : undefined; } catch { return undefined; }
+  }
+  /** An absolute path's real path when it is inside `dir` (a real path), else an error ("path outside": denied). */
+  function realIn(p: unknown, dir: string): string {
+    const s = String(p ?? "");
+    if (!P.isAbsolute(s) || s.includes("\0")) throw new Error(`path outside the project: ${s}`);
+    const real = realpathSync(s);
+    if (!flavor.inside(real, dir)) throw new Error(`path outside the project: ${s}`);
+    return real;
   }
   function scanContext(cwd: string, top: string | undefined, list: string[]): Found[] {
     const r = root;
@@ -377,7 +403,7 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
       try { const st = statSync(path); return [{ name, path, file: st.isFile(), dir: st.isDirectory() }]; } catch { return []; }
     });
   }
-  function scanCommands(cwd: string, top: string | undefined) {
+  function scanCommands(cwd: string, top: string | undefined, home = false) {
     // prompts.ts folders(): nearest first, up to the root (or the worktree top holding the cwd)
     let to = root;
     if (top !== undefined && lexInside(top, root) && lexInside(cwd, top)) to = P.resolve(top);
@@ -396,25 +422,29 @@ export function createRemoteFs(root: string, flavor: ConfineFlavor = hostFlavor(
         if (e.file && e.name.endsWith(".md") && NAME_RE.test(e.name.slice(0, -3))) { const f = fileIn(e.path, COMMAND_FILE_MAX); if (f) prompts.push(f); }
       }
     }
-    const skills: (Found & { top: boolean })[] = [];
-    const skillsIn = (dir: string, depth: number) => {
+    const skillsIn = (skills: (Found & { top: boolean })[], within: (p: string) => boolean, dir: string, depth: number) => {
       if (depth > SKILL_DEPTH || skills.length >= CANDIDATES_MAX) return;
       let real: string;
       try { real = realpathSync(dir); } catch { return; }
-      if (!insideRoot(real)) return;
+      if (!within(real)) return;
       const list = entries(dir);
       const own = list.find((e) => e.name === "SKILL.md" && e.file);
-      if (own) { const f = fileIn(own.path, COMMAND_FILE_MAX); if (f) skills.push({ ...f, top: false }); return; }
+      if (own) { const f = fileIn(own.path, COMMAND_FILE_MAX, within); if (f) skills.push({ ...f, top: false }); return; }
       for (const e of list) {
         if (skills.length >= CANDIDATES_MAX) return;
         if (e.name.startsWith(".") || e.name === "node_modules") continue;
-        if (e.dir) skillsIn(e.path, depth + 1);
-        else if (e.file && depth === 0 && e.name.endsWith(".md")) { const f = fileIn(e.path, COMMAND_FILE_MAX); if (f) skills.push({ ...f, top: true }); }
+        if (e.dir) skillsIn(skills, within, e.path, depth + 1);
+        else if (e.file && depth === 0 && e.name.endsWith(".md")) { const f = fileIn(e.path, COMMAND_FILE_MAX, within); if (f) skills.push({ ...f, top: true }); }
       }
     };
-    for (const d of kind(".pi", "skills")) skillsIn(d, 0);
-    for (const d of kind(".agents", "skills")) skillsIn(d, 0);
-    return { prompts, skills };
+    const skills: (Found & { top: boolean })[] = [];
+    for (const d of kind(".pi", "skills")) skillsIn(skills, insideRoot, d, 0);
+    for (const d of kind(".agents", "skills")) skillsIn(skills, insideRoot, d, 0);
+    if (!home) return { prompts, skills };
+    // (Stage 11.1b, D558) the account's ~/.agents/skills too, confined to its real path (readCapped's home)
+    const hs = homeSkills(), homeFound: (Found & { top: boolean })[] = [];
+    if (hs) skillsIn(homeFound, (p) => flavor.inside(p, hs.real), hs.dir, 0);
+    return { prompts, skills, home: homeFound };
   }
   const SKIP = new Set(["node_modules", "__pycache__", "bower_components", "venv", "site-packages", "target", "dist-newstyle"]);
   function walk(cwd: string, max: number, ms: number) {

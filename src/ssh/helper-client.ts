@@ -652,6 +652,8 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
   const inRoot = (p: unknown) => str(p) && !hasNul(p) && inside(p, root);
   const info = (v: any) => plainObj(v) && str(v.name) && inRoot(v.path) && ["file", "directory", "symlink"].includes(v.kind) && num(v.size) && num(v.mtimeMs) && Object.keys(v).length === 5;
   const found = (v: any) => plainObj(v) && str(v.path) && inRoot(v.real) && num(v.size) && num(v.mtimeMs) && Object.values(v).every((x) => typeof x !== "object");
+  const absolute = (p: unknown) => str(p) && !hasNul(p) && (flavor === "win32" ? WIN32 : POSIX).path.isAbsolute(p);
+  const foundHome = (v: any) => plainObj(v) && absolute(v.path) && absolute(v.real) && num(v.size) && num(v.mtimeMs) && Object.values(v).every((x) => typeof x !== "object");
   const values: Record<string, (v: any) => boolean> = {
     absolutePath: inRoot, canonicalPath: inRoot, confine: inRoot,
     exists: (v) => typeof v === "boolean",
@@ -669,7 +671,9 @@ export function fsAnswerCheck(root: string, flavor: "posix" | "win32" = "posix")
     repoAbove: (v) => typeof v === "boolean",
     readCapped: (v) => plainObj(v) && isB64(v.bytes) && num(v.size) && num(v.mtimeMs) && typeof v.truncated === "boolean" && Object.keys(v).length === 4,
     scanContext: (v) => Array.isArray(v) && v.every(found),
-    scanCommands: (v) => plainObj(v) && Array.isArray(v.prompts) && v.prompts.every(found) && Array.isArray(v.skills) && v.skills.every((s: any) => found(s)) && Object.keys(v).length === 2,
+    // (Stage 11.1b, D558) home: the account's ~/.agents/skills on the host (outside the root: an absolute real path)
+    scanCommands: (v) => plainObj(v) && Array.isArray(v.prompts) && v.prompts.every(found) && Array.isArray(v.skills) && v.skills.every((s: any) => found(s))
+      && (v.home === undefined || (Array.isArray(v.home) && v.home.every(foundHome))) && Object.keys(v).length === (v.home === undefined ? 2 : 3),
     walk: (v) => plainObj(v) && Array.isArray(v.files) && v.files.every(str) && typeof v.truncated === "boolean" && Object.keys(v).length === 2,
     head: (v) => plainObj(v) && (v.text === null || (str(v.text) && v.text.length <= 4096)) && Object.keys(v).length === 1,
     copyNew: (v) => plainObj(v) && Array.isArray(v.skipped) && v.skipped.every(str) && Object.keys(v).length === 1,
