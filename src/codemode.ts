@@ -85,7 +85,7 @@ export const PARK_REFUSAL = (name: string) => `refused: ${name} waits to be woke
  * and no script runs past the cap; see there.
  */
 /**
- * The MCP servers' code mode namespaces (`## <server>` in the section, describeNamespace(), searchTools()) are their
+ * The MCP servers' code mode namespaces (a `- <server>: <line>` in the section, a script's api("<server>")) are their
  * extensions' (Stage 10.4j, D498: src/mcp/tools.ts, one extension per server; before, namespacedAgent grouped by name
  * prefix, Stage 5.8b).
  */
@@ -108,10 +108,12 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
   // Argument objects of nested calls that held a known secret (marked in onCall, refused in executeTool).
   const refusedArgs = new WeakSet<object>();
   const guarded = guardedSandbox(sandbox, cap, refusedArgs);
-  // inlineBudget: pi-durable's estimated tokens (4 characters each) of the declarations the section lists, 8,000
-  // characters: about 2,900 real tokens (tool schemas and this prose run at about 2.75 characters a token; Stage 4.7o,
-  // D227, after pi-pocket (MIT) d623bff5), so the "only" list stays within pi's default of about 3,000 tokens
-  const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 2000 });
+  // inlineBudget: pi-durable's estimated tokens (4 characters each) of the declarations the section lists. 0 (Stage
+  // 11.0e, D555, the user's decision of 2026-12-10; pi-durable 1.9.0's default): the section names the tools and
+  // namespaces, and a script looks a tool's arguments up with api() (the codemode tool's description says how); before,
+  // 2000 (8,000 characters of declarations in "only", Stage 4.7o, D227). Given here, not left to the default, so a
+  // pi-durable that changes its default changes no model bytes unseen.
+  const base = createCodemodeExtension({ sandbox: guarded, models: false, inlineBudget: 0 });
   const tool0: any = base.tools!.find((t) => t.name === CODEMODE_TOOL_NAME)!;
   // Output files (the full text of a cut output, image copies) are not kept (spec D9): the script's env refuses the temp
   // directory, so nothing is written anywhere and the result says the output was cut. Nested calls are untouched
@@ -145,12 +147,14 @@ export function createCodemodeRuntime(opts: { maxWorkers?: number; memoryMiB?: n
  * other names — a proxy between piayn and the model can rename the tools a request offers (`mcp__x__shy_bash` for
  * `bash`) but not the prompt's text, and scripts written with the offered names failed ("tools.shy_bash does not
  * exist"). No names: the line as it was.
+ * (Stage 11.0e, D555) What a call resolves to and how to look a tool up (api()) are the codemode tool's description's
+ * since pi-durable 1.9.0: the line no longer says them (before, "`await tools.<name>(args)`. One resolves to its text,
+ * or to an object when its declaration (`await describeTool(name)`) gives an output schema.").
  */
 export function codemodeOnSection(names: readonly string[]): string {
-  const call = names.length
-    ? `Scripts call the tools offered to you by these names, even where your tool list names them otherwise: ${names.map((n) => `tools.${n}`).join(", ")}. They take the same arguments`
-    : "Scripts call the tools offered to you with the same arguments";
-  return `${call}: \`await tools.<name>(args)\`. One resolves to its text, or to an object when its declaration (\`await describeTool(name)\`) gives an output schema.`;
+  return names.length
+    ? `Scripts call the tools offered to you by these names, even where your tool list names them otherwise: ${names.map((n) => `tools.${n}`).join(", ")}. They take the same arguments.`
+    : "Scripts call the tools offered to you with the same arguments.";
 }
 /** pi-durable's reserved names of code mode's internal tools (its CODEMODE_INTERNAL_PREFIX, not exported): never named. */
 const INTERNAL_PREFIX = "pi.codemode.";
@@ -171,23 +175,16 @@ export function onlyOffered(tools: readonly any[] | undefined): boolean {
  * are not offered, also where another part of the prompt says to use one ("use read ...").
  */
 export const ONLY_HEAD = "The tools scripts call are not offered to you directly: call them only from a codemode script, also where this prompt says to use one.";
-/** The line naming the callable tools the list leaves out (over the inline budget), after pi-pocket's "Also callable, not listed". */
-export const ONLY_REST = "Also callable, not listed (`await describeTool(name)` gives a tool's arguments):";
-/** pi-durable's line for the tools without a namespace it left out; "only" names them instead (ONLY_REST). */
-const DURABLE_NOT_LISTED = "\n\nSome tools are not listed: find them with `searchTools()`.";
 
 /**
- * The "only" section (Stage 4.7o, D227): ONLY_HEAD, pi-durable's declarations of the tools scripts can call (smallest
- * first within the inline budget, every namespace represented), then the script names of the callable tools it left out
- * (not deferred ones: scripts find those with searchTools()), so the model knows every tool it has.
+ * The "only" section (Stage 4.7o, D227): ONLY_HEAD, then pi-durable's section: the script names of the tools scripts can
+ * call and the namespaces, one line each (Stage 11.0e, D555: inlineBudget 0, no declarations; a script looks them up with
+ * api()), so the model knows every tool it has. Before 11.0e, pi-durable's declarations within the inline budget and
+ * piayn's line "Also callable, not listed" naming the rest, which pi-durable 1.9.0's "Tools scripts can call:" now names.
  */
 async function onlySection(base: { render: (input: any) => unknown }, input: any): Promise<string | undefined> {
   const listed = (await base.render(input)) as string | undefined;
-  if (!listed) return undefined;
-  const shown = new Set([...listed.matchAll(/^### `([^`]+)`/gm)].map((m) => m[1]!));
-  const callable: any[] = input?.agent?.callable ?? [];
-  const rest = [...new Set(callable.filter((t: any) => t?.name !== CODEMODE_TOOL_NAME && !String(t?.name).startsWith(INTERNAL_PREFIX) && t?.deferred !== true).map((t: any) => toCodemodeIdentifier(String(t.name))))].filter((id) => !shown.has(id));
-  return [ONLY_HEAD, listed.replace(DURABLE_NOT_LISTED, ""), ...(rest.length ? [`${ONLY_REST} ${rest.map((n) => `tools.${n}`).join(", ")}`] : [])].join("\n\n");
+  return listed ? `${ONLY_HEAD}\n\n${listed}` : undefined;
 }
 
 /**
@@ -201,16 +198,16 @@ export const SCRIPT_ONLY_TOOLS: Readonly<Record<string, string>> = {
   lsp: "ask the project's language server: definition, implementation, references, hover, symbols, diagnostics",
   lsp_rename: "rename a symbol across the project through its language server",
 };
-/** The line before them. */
-export const SCRIPT_ONLY_HEAD = "These tools are for scripts only (`await describeTool(name)` gives a tool's arguments):";
+/** The line before them (Stage 11.0e, D555: how to look their arguments up, api(), is the codemode tool's description's). */
+export const SCRIPT_ONLY_HEAD = "These tools are for scripts only:";
 
 /**
  * The `codemode` section (Stage 4.1i, D197, after pi-pocket (MIT) 0.27.0's one-line section): pi-durable's lists every
- * tool scripts can call as a TypeScript declaration (about 4,200 characters in a plain session). With code mode only,
- * that list is how the model knows the tools: kept, with a first line and the names of the tools it left out (Stage
- * 4.7o, D227: onlySection). With code mode on, the same tools are offered to the model
- * directly with their schemas, so the list said them twice: the section is one line instead, followed by pi-durable's
- * list of the callable tools that are NOT offered directly (none in a plain session; deferred ones it leaves out itself).
+ * tool scripts can call (since Stage 11.0e, D555: by name, its namespaces one line each). With code mode only, that list
+ * is how the model knows the tools: kept, with a first line (Stage 4.7o, D227: onlySection). With code mode on, the same
+ * tools are offered to the model directly with their schemas, so the list said them twice: the section is one line
+ * instead, followed by pi-durable's list of the callable tools that are NOT offered directly (none in a plain session;
+ * deferred ones it leaves out itself).
  */
 async function codemodeSectionFor(base: { render: (input: any) => unknown }, input: any): Promise<string | undefined> {
   const offered: any[] = input?.agent?.tools ?? [];
@@ -233,12 +230,12 @@ async function codemodeSectionFor(base: { render: (input: any) => unknown }, inp
 }
 
 /**
- * The extensions whose namespaces the "on" section names (Stage 10.4t, D498): pi-durable writes `## <name>` and its line
+ * The extensions whose namespaces the "on" section names (Stage 10.4t, D498): pi-durable writes a line `- <name>: ...`
  * for every namespace the extensions declare, also one whose tools are all offered directly (none left for the list):
- * an empty header. Kept: extensions without a namespace, and those whose namespace holds one of `listed` (the callable
- * tools not offered, deferred ones too: a deferred server keeps its header). A tool's namespace is pi-durable's
+ * a line for nothing listed. Kept: extensions without a namespace, and those whose namespace holds one of `listed`
+ * (the callable tools not offered, deferred ones too: a deferred server keeps its line). A tool's namespace is pi-durable's
  * (namespacesOf: the first extension that brings it), taken from all the extensions, so dropping one changes no
- * listed tool's group. The section only: a script's describeNamespace() and searchTools() see every namespace.
+ * listed tool's group. The section only: a script's api() sees every namespace.
  */
 function listedExtensions(extensions: readonly any[] | undefined, listed: readonly any[]): any[] {
   const all = extensions ?? [];

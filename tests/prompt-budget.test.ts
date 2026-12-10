@@ -36,8 +36,19 @@ const tmp = tmpHome("piayn-prompt-budget-");
  * local project's preamble is a host-mode project's, the sandbox's words and network note gone; the background tool's
  * "and sandbox" and MCP's "outside the project sandbox" too): 10,433. Stage 6.5d (D353: the local preamble's first words
  * "This project runs without a sandbox: ", -37, in all three cases): 10,396. Stage 6.6b (D356: bash's `timeout` argument
- * says its default and cap, +7 in bash's schema, Pi's tool, not counted here): 10,396. */
+ * says its default and cap, +7 in bash's schema, Pi's tool, not counted here): 10,396. Stage 11.0e (D555: pi-durable 1.9.0
+ * and code mode's api() words change nothing here, OFF_SIZES): 10,479 (the waves since 6.6b). */
 const LIMIT_OFF = 10_900;
+/**
+ * (Stage 11.0e, D555) Code mode off's first request, every item but cwd (its folder's path), in characters as
+ * STUB_PROMPT_SIZES counts them: measured on main 02067616 (Pi packages 1.8.0) and the same after 1.9.0 and the code mode
+ * words of 11.0e (the user's decision: only code mode's bytes change). A change that means to change one of them
+ * writes the new number here.
+ */
+const OFF_SIZES = {
+  sections: { preamble: 476 },
+  tools: { read: 653, write: 399, edit: 1148, bash: 699, remember: 1381, subagent: 3725, ask: 970, lsp: 1431, lsp_rename: 783, background: 1655 },
+};
 /** Code mode on (the default). Measured in 4.1c: 17,523 (about 4,400 tokens): the off case's tools, section codemode
  * 4,196 (pi-durable's declarations of every tool scripts can call), tool codemode 1,636, preamble 612, cwd 57; 18,554
  * with ask. Stage 4.1i (D197): the section is one line (230) when the tools are offered directly too: 14,588. Stage 4.1j
@@ -47,8 +58,11 @@ const LIMIT_OFF = 10_900;
  * (background is for scripts here, a line in the codemode section). Wave 4.9's end: 9,590; Stage 5.2a: 9,540. Wave 5.2's
  * end: 9,600; Stage 5.3i (D281: the subagent tool -317, the preamble's codemode line leaves the tools' names to the codemode
  * section, 775 -> 738): 9,246. Stage 5.6j (D293, as off: +77): 9,323. Stage 6.0r (D338, as off: +29): 9,352. Stage 6.4c
- * (D351, as off): 9,340. Stage 6.5d (D353, as off: -37): 9,303. Stage 6.6b (D356, as off: not counted): 9,303. */
-const LIMIT_ON = 9_700;
+ * (D351, as off): 9,340. Stage 6.5d (D353, as off: -37): 9,303. Stage 6.6b (D356, as off: not counted): 9,303.
+ * Stage 11.0e (D555, the user's decision of 2026-12-10): measured before 9,222 (tool codemode 1,636, section codemode
+ * 764); pi-durable 1.9.0's codemode tool description (it tells api(): 1,165, -471) and the section's first line and
+ * script-only head without what that description says (566, -198): 8,553; the limit lowered with it. */
+const LIMIT_ON = 9_000;
 /**
  * Code mode only. Measured 2026-11-03 (Stage 4.7o) before D227: 8,480 (section codemode 6,137: pi-durable's declarations,
  * which hold Pi's own read / write / edit / bash too; tool codemode 1,636, preamble 648, cwd 59), but ask, remember and
@@ -63,8 +77,11 @@ const LIMIT_ON = 9_700;
  * codemode section's declarations): 14,964 (336 under). Stage 6.5d (D353, as off: -37): 14,927 (373 under). Stage 6.6b
  * (D356: bash's `timeout` argument "(optional, default 120, at most 1800)" for "(optional, no default timeout)" in the
  * codemode section's declarations, +7): 14,934 (366 under).
+ * Stage 11.0e (D555, the user's decision of 2026-12-10): measured before 14,998 (section codemode 6,538, tool codemode
+ * 1,636); inlineBudget 0 (the section names the tools, a script asks api() for their declarations: 235, -6,303) and
+ * pi-durable 1.9.0's codemode tool (1,165, -471): 8,224, under TOKENS_MAX now; the limit lowered with it.
  */
-const LIMIT_ONLY = 15_300;
+const LIMIT_ONLY = 8_700;
 /** About 4,000 real tokens at 2.75 characters a token (pi-pocket's budget for its own part, d623bff5). */
 const TOKENS_MAX = 11_000;
 const tokens = (chars: number) => Math.round(chars / 2.75);
@@ -92,7 +109,10 @@ const over = (what: string, m: { ours: readonly (readonly [string, number])[]; t
 test("a new session's sections and tool schemas fit the prompt budget: code mode off, on (the default) and only", async () => {
   const [off, on, only] = await Promise.all([measure("off", ["--code-mode", "off"]), measure("on", []), measure("only", ["--code-mode", "only"])]);
   console.log(`prompt budget: off ${off.total} / ${LIMIT_OFF} (~${tokens(off.total)} tokens), on ${on.total} / ${LIMIT_ON} (~${tokens(on.total)}), only ${only.total} / ${LIMIT_ONLY} (~${tokens(only.total)})`);
-  expect(Math.max(LIMIT_OFF, LIMIT_ON)).toBeLessThanOrEqual(TOKENS_MAX);
+  expect(Math.max(LIMIT_OFF, LIMIT_ON, LIMIT_ONLY)).toBeLessThanOrEqual(TOKENS_MAX);
+  // (Stage 11.0e, D555) code mode off: the bytes as they were (only code mode's changed)
+  const { cwd: _cwd, ...offSections } = off.sizes.sections;
+  expect({ system: off.sizes.system, sections: offSections, tools: off.sizes.tools }).toEqual({ system: 0, ...OFF_SIZES });
   // (Stage 4.7o, D227) only: codemode and the tools scripts cannot call, Pi's four tools for scripts alone
   expect(Object.keys(only.sizes.tools).sort()).toEqual(["ask", "codemode", "remember", "subagent"]);
   expect(only.total <= LIMIT_ONLY ? "" : over("code mode only", only, LIMIT_ONLY)).toBe("");
@@ -112,9 +132,10 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
  * team_lead 626 (LEAD_TEXT 601 and its tags); team-lead off it would be 12,489. The off, on and only budgets above stay:
  * teams is off by default. Stage 9.5e (D450: the stop action, +100 in the description, the reason parameter and the enum
  * +140): tool team 3,423, 13,355 (145 under). Stage 10.9h (D543: LEAD_TEXT's "Answer first" line as pi-pocket 0.33.1,
- * +87): section team_lead 713, 13,380 (120 under; code mode on's items 9,244 by then).
+ * +87): section team_lead 713, 13,380 (120 under; code mode on's items 9,244 by then). Stage 11.0e (D555, as on: -669):
+ * 12,692; the limit lowered with it.
  */
-const LIMIT_TEAMS = 13_500;
+const LIMIT_TEAMS = 13_100;
 
 test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
   const [on, teams] = await Promise.all([measure("teams-off", []), measure("teams", [], ["teams"])]);

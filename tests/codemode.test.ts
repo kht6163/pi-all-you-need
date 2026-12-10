@@ -9,7 +9,7 @@ import { Database } from "bun:sqlite";
 import { Type } from "../src/schema.ts";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
 import * as A from "../src/agent.ts";
-import { acquireToolLock, callPath, codemodeCalls, codemodeOnSection, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, ONLY_HEAD, ONLY_REST, onlyOffered, resolveCodeMode, SCRIPT_ONLY_HEAD, SCRIPT_ONLY_TOOLS, toolLockCount } from "../src/codemode.ts";
+import { acquireToolLock, callPath, codemodeCalls, codemodeOnSection, compactTarget, CODE_MODES, createCodemodeRuntime, fixCodemodeResult, lockedTool, ONLY_HEAD, onlyOffered, resolveCodeMode, SCRIPT_ONLY_HEAD, SCRIPT_ONLY_TOOLS, toolLockCount } from "../src/codemode.ts";
 import { offeredAsWanted, offeredFilter } from "../src/agent.ts";
 import { ARCHIFY_TOOL } from "../src/archify-tool.ts";
 import { BACKGROUND_TOOL } from "../src/background.ts";
@@ -44,6 +44,8 @@ const js = (s: string) => JSON.stringify(s);
 const until = (f: () => boolean | Promise<boolean>, ms = 5000) => poll("the condition", f, { ms });
 /** pi-codemode 1.9.0's line before the namespaces in the `codemode` section (Stage 11.0e, D555). */
 const NAMESPACES_LINE = 'Namespaces of tools scripts can call; a namespace is not a tool, api("<namespace>") shows its tools:';
+/** pi-codemode 1.9.0's words before the names of the tools scripts can call that have no namespace. */
+const CALLABLE = "Tools scripts can call:";
 
 describe("code mode: setting and resolution", () => {
   test("resolveCodeMode: {off,on,only,auto} x toolMode", () => {
@@ -65,47 +67,37 @@ describe("code mode: setting and resolution", () => {
       const t = (name: string, extra: object = {}) => ({ name, description: `the ${name} tool`, parameters: Type.Object({ x: Type.String() }), ...extra });
       const [read, bash, hidden, later, cm] = [t("read"), t("bash"), t("helper_only"), t("later", { deferred: true }), t("codemode")];
       const render = (tools: any[], callable: any[]) => section.render({ agent: { tools, callable, extensions: [{ name: "codemode" }] } });
-      const only = await render([cm], [read, bash, hidden, later]);
-      // (Stage 11.0e, D555: pi-durable 1.9.0) the declarations come with no line before them
-      expect([only.startsWith(`${ONLY_HEAD}\n\n\n### \`read\``), only.includes("`read`"), only.includes("`helper_only`"), only.includes("`later`")]).toEqual([true, true, true, false]);
+      // (Stage 11.0e, D555: inlineBudget 0) only: the tools by their script names, no declarations (a script asks api());
+      // not a deferred one
+      expect(await render([cm], [read, bash, hidden, later])).toBe(`${ONLY_HEAD}\n\n${CALLABLE} read, bash, helper_only`);
       const ON = codemodeOnSection(["read", "bash"]);
       expect(await render([read, bash, cm], [read, bash, later])).toBe(ON); // offered directly: not again
-      const on = await render([read, bash, cm], [read, bash, hidden, later]);
-      expect([on.startsWith(`${ON}\n\n\n### \`helper_only\``), on.includes("`helper_only`"), on.includes("`read`"), on.includes("`later`")]).toEqual([true, true, false, false]);
+      expect(await render([read, bash, cm], [read, bash, hidden, later])).toBe(`${ON}\n\n${CALLABLE} helper_only`);
       expect([await render([cm], []), await render([read, cm], [])]).toEqual([undefined, undefined]); // nothing a script can call (the codemode tool itself is not callable)
       // (Stage 4.1j, D198) the tools "on" leaves to scripts: one line each, before pi-durable's list of the others
       const [lsp, bg] = [t(LSP_TOOL), t(BACKGROUND_TOOL)];
       expect(await render([read, cm], [read, bg, lsp])).toBe(`${codemodeOnSection(["read"])}\n\n${SCRIPT_ONLY_HEAD}\n- tools.background: ${SCRIPT_ONLY_TOOLS.background}\n- tools.lsp: ${SCRIPT_ONLY_TOOLS.lsp}`);
       const mixed = await render([read, cm], [read, lsp, hidden]);
-      expect([mixed.startsWith(`${codemodeOnSection(["read"])}\n\n${SCRIPT_ONLY_HEAD}\n- tools.lsp: `), mixed.includes("\n\n\n### `helper_only`"), mixed.includes("`helper_only`"), mixed.includes("`lsp`")]).toEqual([true, true, true, false]);
-      const onlyAll = await render([cm], [read, lsp]); // only: pi-durable's declarations, lsp too
-      expect([onlyAll.includes("`lsp`"), onlyAll.includes(SCRIPT_ONLY_HEAD), onlyAll.includes(ONLY_REST)]).toEqual([true, false, false]);
+      expect(mixed).toBe(`${codemodeOnSection(["read"])}\n\n${SCRIPT_ONLY_HEAD}\n- tools.lsp: ${SCRIPT_ONLY_TOOLS.lsp}\n\n${CALLABLE} helper_only`);
+      expect(await render([cm], [read, lsp])).toBe(`${ONLY_HEAD}\n\n${CALLABLE} read, lsp`); // only: pi-durable's list, lsp too
       // (Stage 4.7o, D227) "only" with tools scripts cannot call offered beside codemode: still the "only" list
       const ask = t("ask", { callers: ["model"] });
       expect(await render([cm, ask], [read, bash])).toBe(await render([cm], [read, bash]));
     } finally { rt.close(); }
   });
 
-  test("code mode only: the list within the inline budget, then the names of the rest (Stage 4.7o, D227, after pi-pocket f6fd8e8b)", async () => {
+  test("code mode only: every callable tool named once by its script name, no declarations (Stage 4.7o, D227; Stage 11.0e, D555: inlineBudget 0)", async () => {
     const rt = createCodemodeRuntime({ maxWorkers: 1 });
     try {
       const section: any = rt.extension.sections!.find((s: any) => s.key === "codemode");
-      // 1,500 characters of description each: 8,000 (the budget) holds five
+      // 1,500 characters of description each (before 11.0e, the budget of 8,000 declared five and piayn's "Also callable,
+      // not listed" line named the rest, which pi-durable 1.9.0 named a second time)
       const big = (name: string, extra: object = {}) => ({ name, description: `${name} `.repeat(1500 / (name.length + 1)), parameters: Type.Object({ x: Type.String() }), ...extra });
       const tools = Array.from({ length: 8 }, (_, i) => big(`tool_${i}`));
       const cm = { name: "codemode", description: "c", parameters: Type.Object({}) };
       const text: string = await section.render({ agent: { tools: [cm], callable: [...tools, big("waits", { deferred: true }), big("mcp__s__get-it")], extensions: [{ name: "codemode" }] } });
-      const shown = [...text.matchAll(/^### `([^`]+)`/gm)].map((m) => m[1]);
-      expect(shown.length).toBeGreaterThanOrEqual(3);
-      expect(shown.length).toBeLessThan(9);
-      expect(text.startsWith(`${ONLY_HEAD}\n\n\n### `)).toBe(true);
-      expect(text).not.toContain("Some tools are not listed");
-      const last = text.split("\n\n").at(-1)!;
-      expect(last.startsWith(`${ONLY_REST} `)).toBe(true);
-      // every callable tool is either declared or named (by its script name), never both; not a deferred one
-      const named = last.slice(ONLY_REST.length + 1).split(", ").map((n) => n.replace(/^tools\./, ""));
-      expect([...shown, ...named].sort()).toEqual([...tools.map((x) => x.name), "mcp__s__get_it"].sort());
-      expect(text).not.toContain("waits");
+      // every callable tool named once (by its script name); not a deferred one
+      expect(text).toBe(`${ONLY_HEAD}\n\n${CALLABLE} ${[...tools.map((x) => x.name), "mcp__s__get_it"].join(", ")}`);
       // the predicate: codemode, and only tools scripts cannot call besides it
       expect([onlyOffered([cm]), onlyOffered([cm, { name: "ask", callers: ["model"] }]), onlyOffered([cm, { name: "read" }]), onlyOffered([cm, { name: "x", callers: ["model", "tools"] }]), onlyOffered([]), onlyOffered([{ name: "ask", callers: ["model"] }])])
         .toEqual([true, true, false, false, false, false]);
@@ -122,17 +114,14 @@ describe("code mode: setting and resolution", () => {
       const section: any = rt.extension.sections!.find((s: any) => s.key === "codemode");
       const cm = t("codemode");
       const extensions = [{ name: "piayn", tools: [read] }, server("docs", [search]), server("cm", [echo, add]), server("lazy", [find]), { name: "piayn-mcp:p1", tools: [echo, add, search, find] }];
-      // code mode only: the headers by name; the deferred server's with no tool under it (before 10.4j, none)
+      // code mode only: the namespaces by name, the deferred server's too (before 10.4j, none); (Stage 11.0e, D555:
+      // pi-durable 1.9.0, inlineBudget 0) a line `- <name>: <description>` each under pi-codemode's heading line, the
+      // tools without a namespace by name, a namespace's tools not named (a script asks api("<namespace>"))
       const text: string = await section.render({ agent: { tools: [cm], callable: [read, echo, add, search, find], extensions } });
-      // (Stage 11.0e, D555: pi-durable 1.9.0) a namespace is a line `- <name>: <description>` under one heading line
-      const heads = text.split("\n").filter((p) => p.startsWith("- "));
-      expect(heads).toEqual([`- cm: ${line("cm")}`, `- docs: ${line("docs")}`, `- lazy: ${line("lazy")}`]);
-      const at = (s: string) => text.indexOf(s);
-      expect(at("### `read`") < at("- cm:") && at("- cm:") < at("### `mcp__cm__echo`") && at("### `mcp__cm__add`") < at("- docs:") && at("- docs:") < at("### `mcp__docs__search`")).toBe(true);
-      expect(text).not.toContain("mcp__lazy__find");
-      // the project's extension alone (a session not selecting the servers' yet): the tools, no headers
+      expect(text).toBe(`${ONLY_HEAD}\n\n${CALLABLE} read\n${NAMESPACES_LINE}\n- cm: ${line("cm")}\n- docs: ${line("docs")}\n- lazy: ${line("lazy")}`);
+      // the project's extension alone (a session not selecting the servers' yet): the tools, no namespaces
       const alone: string = await section.render({ agent: { tools: [cm], callable: [read, echo, add, search, find], extensions: [extensions[0], extensions.at(-1)] } });
-      expect([alone.includes("### `mcp__cm__echo`"), /^- /m.test(alone)]).toEqual([true, false]);
+      expect(alone).toBe(`${ONLY_HEAD}\n\n${CALLABLE} read, mcp__cm__echo, mcp__cm__add, mcp__docs__search`);
       // (Stage 10.4t) code mode on: the servers whose tools are offered directly get no empty header; the deferred
       // server keeps its header and line, under pi-durable's "Tools scripts can call" line
       const ON = codemodeOnSection(["read", "mcp__cm__echo", "mcp__cm__add", "mcp__docs__search"]);
@@ -140,8 +129,7 @@ describe("code mode: setting and resolution", () => {
       expect(on).toBe(`${ON}\n\n${NAMESPACES_LINE}\n- lazy: ${line("lazy")}`);
       // a tool of a server not offered directly (not deferred): its server's header with it, the others' none
       const on2: string = await section.render({ agent: { tools: [read, echo, add, cm], callable: [read, echo, add, search, find], extensions } });
-      expect(on2.split("\n").filter((p) => p.startsWith("- "))).toEqual([`- docs: ${line("docs")}`, `- lazy: ${line("lazy")}`]);
-      expect(on2.indexOf("- docs:") < on2.indexOf("### `mcp__docs__search`")).toBe(true);
+      expect(on2).toBe(`${codemodeOnSection(["read", "mcp__cm__echo", "mcp__cm__add"])}\n\n${NAMESPACES_LINE}\n- docs: ${line("docs")}\n- lazy: ${line("lazy")}`);
       // nothing deferred, everything offered: the one line, as before
       expect(await section.render({ agent: { tools: [read, echo, add, search, cm], callable: [read, echo, add, search], extensions } })).toBe(ON);
     } finally { rt.close(); }
@@ -174,15 +162,17 @@ describe("code mode: setting and resolution", () => {
       const t = (name: string) => ({ name, description: `the ${name} tool`, parameters: Type.Object({ x: Type.String() }) });
       const render = (tools: any[], callable: any[]) => section.render({ agent: { tools, callable, extensions: [{ name: "codemode" }] } });
       // a proxy may offer them to the model as mcp__x__shy_bash and the like: the prompt's text keeps the names scripts use
-      expect(codemodeOnSection(["read", "bash"])).toBe("Scripts call the tools offered to you by these names, even where your tool list names them otherwise: tools.read, tools.bash. They take the same arguments: `await tools.<name>(args)`. One resolves to its text, or to an object when its declaration (`await describeTool(name)`) gives an output schema.");
-      expect(codemodeOnSection([])).toBe("Scripts call the tools offered to you with the same arguments: `await tools.<name>(args)`. One resolves to its text, or to an object when its declaration (`await describeTool(name)`) gives an output schema.");
+      // (Stage 11.0e, D555) what a call resolves to and api() are the codemode tool's description's (pi-durable 1.9.0)
+      expect(codemodeOnSection(["read", "bash"])).toBe("Scripts call the tools offered to you by these names, even where your tool list names them otherwise: tools.read, tools.bash. They take the same arguments.");
+      expect(codemodeOnSection([])).toBe("Scripts call the tools offered to you with the same arguments.");
+      expect(rt.tool.description).toContain("`return await api(...)` shows APIs");
       // in the order offered; not codemode itself, not pi-durable's internal tools, not a tool scripts cannot call; a name
       // that is not an identifier as scripts call it (pi-codemode toCodemodeIdentifier); two names of one identifier once
       // (pi-codemode gives the identifier to the first callable one: here get-it, while get_it is then not reachable by a
       // script at all — rare, and pi-codemode's to settle; the line only names what a script can write)
       const [bash, read, ask, dash, under, modelOnly, cm, internal] = [t("bash"), t("read"), t("ask"), t("mcp__srv__get-it"), t("mcp__srv__get_it"), t("archify"), t("codemode"), t("pi.codemode.models.classify")];
       expect(await render([bash, cm, read, modelOnly, dash, under, internal, ask], [read, bash, ask, dash, under, internal])).toBe(codemodeOnSection(["bash", "read", "mcp__srv__get_it", "ask"]));
-      expect(await render([cm, modelOnly], [read])).toStartWith(`${codemodeOnSection([])}\n\n\n### \`read\``); // none offered is callable
+      expect(await render([cm, modelOnly], [read])).toBe(`${codemodeOnSection([])}\n\n${CALLABLE} read`); // none offered is callable
     } finally { rt.close(); }
   });
 
@@ -287,7 +277,7 @@ describe("code mode: agent", () => {
       const cur: any = await c.agent(ctx);
       expect(A.currentCodeMode(cur)).toBe("only");
       const sec: any = cur.sections.find((s: any) => s.key === "codemode");
-      expect(String(await sec.render({ agent: cur })).startsWith(`${ONLY_HEAD}\n\n\n### `)).toBe(true);
+      expect(String(await sec.render({ agent: cur })).startsWith(`${ONLY_HEAD}\n\n${CALLABLE} read, write, edit, bash`)).toBe(true);
       // the kept tool is the model's: a direct call works
       const s = await run(o.agent, c, "STUB_TOOL:ask {}");
       expect([lastTool(s).name, lastTool(s).status, String(lastTool(s).output)]).toEqual(["ask", "done", "answered"]);

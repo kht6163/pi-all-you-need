@@ -39,7 +39,7 @@ export function exactNames(query: string, waiting: readonly string[]): string[] 
 export function codemodeUse(tools: readonly Waiting[]): string {
   return tools.map((t) => {
     let schema = JSON.stringify(t.parameters ?? {}) ?? "{}";
-    if (schema.length > TOOL_SEARCH_SCHEMA_CHARS) schema = `${schema.slice(0, TOOL_SEARCH_SCHEMA_CHARS)} [cut: the schema is longer; describeTool("${t.name}") in a script gives all of it]`;
+    if (schema.length > TOOL_SEARCH_SCHEMA_CHARS) schema = `${schema.slice(0, TOOL_SEARCH_SCHEMA_CHARS)} [cut: the schema is longer; api("${t.name}") in a script gives all of it]`;
     return `## ${t.name}\nCall it from a codemode script: await tools.${toCodemodeIdentifier(t.name)}({ ...args })\n${String(t.description ?? "").trim()}\nParameters (JSON Schema): ${schema}`;
   }).join("\n\n");
 }

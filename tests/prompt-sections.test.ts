@@ -164,7 +164,9 @@ describe("the system prompt's sections are byte-identical to the pre-registry as
     expect(stripCodemode(lastSystem(only))).toEqual(rest(`${PRE}\n${CODEMODE_HINT}`, "<codemode …>"));
     // (Stage 5.3i, D281) the hint no longer names the tools scripts call: the codemode section does, in both
     const codemodeOf = (c: any) => String(lastSystem(c)[0][1].find(([k]: any) => k === "codemode")[1]);
-    for (const n of ["read", "write", "edit", "bash"]) expect([n, codemodeOf(on).includes(`tools.${n}`), codemodeOf(only).includes(`### \`${n}\``)]).toEqual([n, true, true]);
+    // (Stage 11.0e, D555: inlineBudget 0) only names them, as pi-durable 1.9.0 does: "Tools scripts can call: read, ..."
+    expect(codemodeOf(only)).toContain("\n\nTools scripts can call: read, write, edit, bash");
+    for (const n of ["read", "write", "edit", "bash"]) expect([n, codemodeOf(on).includes(`tools.${n}`)]).toEqual([n, true]);
   });
 
   test("everything at once: every section in its order, codemode after cwd, instructions last", async () => {

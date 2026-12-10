@@ -41,7 +41,7 @@ describe("the pure parts", () => {
     const use = codemodeUse([{ name: "mcp__a__x", description: " Does x.\n", parameters: { type: "object", properties: { q: { type: "string" } } } }]);
     expect(use).toBe('## mcp__a__x\nCall it from a codemode script: await tools.mcp__a__x({ ...args })\nDoes x.\nParameters (JSON Schema): {"type":"object","properties":{"q":{"type":"string"}}}');
     const big = codemodeUse([{ name: "mcp__a__y", parameters: { description: "z".repeat(TOOL_SEARCH_SCHEMA_CHARS) } }]);
-    expect(big).toContain('[cut: the schema is longer; describeTool("mcp__a__y") in a script gives all of it]');
+    expect(big).toContain('[cut: the schema is longer; api("mcp__a__y") in a script gives all of it]');
     const img = { type: "image", data: "AAAA", mimeType: "image/png" };
     expect(nestedImages(img)).toEqual([img]);
     expect(nestedImages([{ type: "text", text: "t" }, img, { type: "image", data: 1 }])).toEqual([img]);
