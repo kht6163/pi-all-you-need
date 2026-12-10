@@ -265,6 +265,15 @@ export async function newSession(ctx: E2ECtx, server: Srv = ctx.fragSrv): Promis
   return await page.eval<string>(`location.hash.slice(1)`);
 }
 
+/**
+ * (Stage 11.5e) Session `sid`'s steps as GET /api/running answers now: their states (run, ok, fail, stop), oldest first,
+ * comma-joined. A step that checks a running row's steps on the board or the home waits for them here before it shows
+ * that view: the view asks at once when it shows, then 5 s later (D536's poll; no event says a step ended) — on a load
+ * the lazy chunk took long enough for the stub's calls to end first, in the same document the first ask came before.
+ */
+export const serverSteps = (page: Page, sid: string): Promise<string> =>
+  page.eval<string>(`fetch("/api/running").then((r) => r.json()).then((j) => ((j.sessions || []).find((s) => s.id === ${JSON.stringify(sid)})?.steps || []).map((s) => s.s).join())`);
+
 /** (Stage 11.4k) The last step that passed (runStep) and whether the step under way follows one of its own module's. */
 let lastPassed: string | undefined, chained = false;
 /**

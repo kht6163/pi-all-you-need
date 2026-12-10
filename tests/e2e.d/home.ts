@@ -14,7 +14,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate } from "../helpers/gate.ts";
-import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, listRequests, listsLanded, postFromPage, serverSteps, submit, tr, type E2EStep } from "../helpers/e2e.ts";
+import { poll } from "../helpers/poll.ts";
 import { holdRequests, type Hold } from "../helpers/browser.ts";
 
 const ASK = `STUB_TOOL:ask ${JSON.stringify({ questions: [{ header: "Scope", question: "Home: how far should it go?", options: [{ label: "Small" }, { label: "Big" }] }] })}`;
@@ -135,10 +136,12 @@ export default [
       const { page } = ctx;
       const tmp = mkdtempSync(join(tmpdir(), "piayn-e2e-hsteps-"));
       const g = gate(tmp, "home-steps");
-      const sid = await freshSession(ctx); // (a load: the row's steps come at once; in the same document 4-5 s later, Stage 11.4l)
+      const sid = await laterSession(ctx);
       try {
         const calls = [["bash", { command: "printf ' 12 pass\\n 2 fail\\n'; exit 1" }], ["bash", { command: g.cmd }]];
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);
+        // (Stage 11.5e) the server has the ended steps before the view shows: its first ask has them (serverSteps)
+        await poll("the server's steps", () => serverSteps(page, sid), { ok: (v) => v === "fail,run", ms: 20_000 * E2E_SLOW, every: 50 });
         await page.eval(`__piayn.App.emit("sessionClose", __piayn.current); __piayn.syncHash(); __piayn.syncHeader(null)`);
         const STEP = `document.querySelector('#hm-running .hm-row[data-id="${sid}"] .hm-step')`;
         await page.until(`document.documentElement.dataset.view === "empty" && ${STEP} && ${STEP}.dataset.s === "fail"`, "the running row's newest ended step", 20_000);

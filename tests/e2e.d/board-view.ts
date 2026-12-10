@@ -15,7 +15,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate } from "../helpers/gate.ts";
-import { freshSession, layers, postFromPage, tr, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, layers, postFromPage, serverSteps, tr, type E2EStep } from "../helpers/e2e.ts";
+import { poll } from "../helpers/poll.ts";
 
 const BV = `document.getElementById("board-view")`;
 const col = (c: string) => `document.querySelector('#board-view .bv-col[data-col="${c}"]')`;
@@ -91,9 +92,11 @@ export default [
       const tmp = mkdtempSync(join(tmpdir(), "piayn-e2e-steps-"));
       const g = gate(tmp, "board-steps");
       try {
-        const sid = await freshSession(ctx); // (a load: the row's steps come at once; in the same document 4-5 s later, Stage 11.4l)
+        const sid = await laterSession(ctx);
         const calls = [["bash", { command: "printf ' 3 pass\\n 0 fail\\n'" }], ["bash", { command: "printf ' 12 pass\\n 2 fail\\n'; exit 1" }], ["bash", { command: g.cmd }]];
         expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: `STUB_CALLS:${JSON.stringify(calls)}` })).toBe(202);
+        // (Stage 11.5e) the server has the ended steps before the view shows: its first ask has them (serverSteps)
+        await poll("the server's steps", () => serverSteps(page, sid), { ok: (v) => v === "ok,fail,run", ms: 20_000 * E2E_SLOW, every: 50 });
         await page.until(`document.querySelector('#sessions .s-row[data-id="${sid}"]')`, "the busy session listed");
         await page.eval(`document.getElementById("bv-board").click()`);
         const RUN = `document.querySelector('#board-view .bv-col[data-col="running"] .bv-li[data-id="${sid}"]')?.parentElement`;
