@@ -9,11 +9,30 @@
 // (runningIn), and the board kept for the next opening (runningTake: only the answer to a newer request replaces it).
 // public/app.d/running.js draws it.
 
-import { runningZoneName, fmt } from "./running-first";
 import { progressRunning } from "./progress";
 import { subagentProgress } from "./subagents";
 import { runningWorkflows } from "./workflows-first";
-export { runningZoneName };
+// (Stage 11.4i) running-first.ts is back here: only the e2e's window brought runningZoneName into the first chunk, and
+// it is a lazy chunk now (web/core/test-window-late.ts).
+// ---- a time zone's wall clock (src/when.ts wallClock / zonedMoment, as the server computes a repeat's next time) ----
+const formats = new Map();
+/** One Intl.DateTimeFormat per locale and options (making one costs far more than using it). */
+function fmt(locale: any, o: any) {
+  const k = `${locale || ""}|${JSON.stringify(o)}`;
+  let f = formats.get(k);
+  if (!f) {
+    f = new Intl.DateTimeFormat(locale || undefined, o);
+    if (formats.size > 200) formats.clear();
+    formats.set(k, f);
+  }
+  return f;
+}
+/** A time zone's short name at a moment ("UTC", "EST", "GMT+1"), "" when it is this browser's own (`here`); the zone itself when Intl has none. */
+export function runningZoneName(zone: any, at: any, here: any) {
+  if (!zone || zone === here) return "";
+  try { return (fmt("en-US", { timeZone: zone, timeZoneName: "short" }).formatToParts(new Date(at)).find((p: any) => p.type === "timeZoneName") || {}).value || zone; }
+  catch { return zone; }
+}
 const ID = /^\d{1,15}$/;
 const str = (v: any) => (typeof v === "string" ? v : "");
 const num = (v: any) => (typeof v === "number" && Number.isFinite(v) ? v : 0);

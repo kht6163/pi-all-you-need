@@ -96,13 +96,14 @@ describe("Stage 8.1d: slots and pipelines", () => {
 describe("Stage 8.1d: the page and the features (Stage 8.9i, D438: web/core/bridge.ts is gone)", () => {
   test("window.PiaynBridge is the test window's { provided } only: the exposed names, a name once", async () => {
     const TW = await import("../web/core/test-window.ts");
+    const { installTestWindow } = await import("../web/core/test-window-late.ts");
     const was = g.__piayn;
     delete g.__piayn; delete g.PiaynBridge;
     const f = (a: number) => a + 1;
     try {
       TW.expose("e2e:inc", f);
       expect(() => TW.expose("e2e:inc", f)).toThrow("provided twice");
-      TW.installTestWindow();
+      installTestWindow();
       expect([Object.keys(g.PiaynBridge), g.PiaynBridge.provided === TW.exposed(), g.PiaynBridge.provided["e2e:inc"], Object.isFrozen(g.PiaynBridge)]).toEqual([["provided"], true, f, true]);
     } finally { TW.resetExposed(); delete g.PiaynBridge; if (was) g.__piayn = was; else delete g.__piayn; }
     expect(TW.exposed()).toEqual({});
@@ -181,9 +182,9 @@ describe("Stage 8.1d: the page and the features (Stage 8.9i, D438: web/core/brid
     const boot = readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");
     expect(boot).not.toContain("PiaynBridge.ready");
     // the page first, the features, then the parts, the highlighting grammars' import (Stage 9.1h, D442),
-    // window.__piayn (and window.PiaynBridge) and the boot
+    // window.__piayn's lazy chunk (and window.PiaynBridge; Stage 11.4i) and the boot
     const at = (s: string) => boot.indexOf(s);
-    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\nvoid loadHighlight();"), at("drawParts();\nvoid loadHighlight();") < at("\ninstallTestWindow();\nvoid bootRun(")]).toEqual([true, true, true]);
+    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\nvoid loadHighlight();"), at("drawParts();\nvoid loadHighlight();") < at('\nvoid chunk(import("./test-window-late.ts")).then((m) => m.installTestWindow());\nvoid bootRun(')]).toEqual([true, true, true]);
     // (Stage 8.8i, D429: applyMe is web/core/page/me.ts's; its write to the bundle's me store once made, run:
     // tests/web-page-me.test.ts "applyMe: …" - Stage 8.9c)
     expect(mentions(pageFiles(), "bridgeTab")).toBe(false);

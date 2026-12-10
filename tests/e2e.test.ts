@@ -436,7 +436,7 @@ if (!CHROME) {
 
   test("the test feature (tests/fixtures/web-feature, Stage 8.8b) loads with its stylesheet, the web/lib bundle's PiaynLib and the app's hub, and boot's first request is /api/me", async () => {
     await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
-    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment`, "the app with the test feature");
+    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment && window.__piayn`, "the app with the test feature");
     // (Stage 8.8y4) boot's first request is /api/me: asked, and nothing started before it. Boot asks the list, the projects
     // and the models in the same go (8.5a), so a start the page's coarse clock gives /api/me too is not before it (by the
     // order the entries ended in, /api/sessions came first under load)
@@ -550,7 +550,7 @@ if (!CHROME) {
   // argument and the open session; done: the box empties) run from the composer
   test("slash command runners (Stage 3.2b): a built-in and the test feature's command run from the composer", async () => {
     await page.send("Page.navigate", { url: `${fragSrv!.base}/` });
-    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment && !document.getElementById("new").disabled`, "the app with the test feature again");
+    await page.until(`document.readyState === "complete" && !document.getElementById("app").hidden && window.e2eFragment && window.__piayn && !document.getElementById("new").disabled`, "the app with the test feature again");
     expect(await page.eval(`(() => { const a = __piayn.commandNames().slice().sort(), b = PiaynLib.COMMANDS.map((c) => c.name).sort(); return [JSON.stringify(a) === JSON.stringify(b), a.includes("e2e-cmd"), a.includes("stop")]; })()`)).toEqual([true, true, true]);
     await page.eval(`document.getElementById("new").click()`);
     await page.until(`/^#\\d+$/.test(location.hash) && ${shown} === location.hash.slice(1)`, "a session open");

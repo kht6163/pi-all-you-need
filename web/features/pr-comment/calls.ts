@@ -1,11 +1,12 @@
 // PR comment's proposals for the cards under the agent's pr_comment calls (Stage 3.5b, D115; React since Stage 8.3g):
 // GET /api/sessions/<id>/pr-comment, once per open session, again when the state's prComments.rev changes or after a
 // decision; a failed load is not tried again by drawing (`failed`: the next change does). In the first chunk (small);
-// the card's part itself is a lazy chunk (./CallPart.tsx).
+// the card's part itself is a lazy chunk (./CallPart.tsx), and so is web/lib/pr-comment.ts (Stage 11.4i: read once an
+// answer is here — a card asked for it, so its chunk is in by then).
 import { createStore } from "zustand/vanilla";
 import { api } from "../../core/api.ts";
+import { chunk } from "../../core/chunk.ts";
 import { page } from "../../core/page-ref.ts";
-import { prCommentList } from "../../lib/pr-comment.ts";
 
 /** The cards' cache (mutable; each change bumps prcUi.rev). busy: the proposal id under way; msg: a request's error line for item `id`. */
 export const prcCalls = { sid: "", list: null as unknown[] | null, loading: false, failed: false, seq: 0, rev: null as number | null, busy: 0, msg: null as null | { id: string; code: string; fn: () => string } };
@@ -25,6 +26,7 @@ export async function prcLoad(sid: string): Promise<void> {
   prcCalls.failed = false;
   try {
     const r = await api(`/api/sessions/${encodeURIComponent(sid)}/pr-comment`);
+    const { prCommentList } = await chunk(import("../../lib/pr-comment.ts"));
     if (seq !== prcCalls.seq || prcCalls.sid !== sid) return;
     prcCalls.list = prCommentList(r);
   } catch {
@@ -35,10 +37,10 @@ export async function prcLoad(sid: string): Promise<void> {
   prcCalls.loading = false;
   prcRender();
 }
-/** A decision's answer (the proposals after it): the cards follow at once. */
-export function prcTake(sid: string, r: unknown): void {
+/** A decision's answer, read (lib prCommentList: the proposals after it): the cards follow at once. */
+export function prcTake(sid: string, list: unknown[]): void {
   if (prcCalls.sid !== sid) return;
-  Object.assign(prcCalls, { seq: prcCalls.seq + 1, loading: false, failed: false, list: prCommentList(r) });
+  Object.assign(prcCalls, { seq: prcCalls.seq + 1, loading: false, failed: false, list });
   prcRender();
 }
 /** The state's prComments ({pending, rev}): a change elsewhere (another tab, the agent) loads the proposals again (hook state 198). */

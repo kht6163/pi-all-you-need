@@ -60,6 +60,7 @@ import { install as peek } from "./peek";
 import { install as pipFirst } from "./pip-first";
 import { install as pipRows } from "./pip-rows";
 import { install as pip } from "./pip";
+import { install as prCommentFirst } from "./pr-comment-first";
 import { install as prComment } from "./pr-comment";
 import { install as prCreate } from "./pr-create";
 import { install as prWatch } from "./pr-watch";
@@ -69,7 +70,6 @@ import { install as pushFirst } from "./push-first";
 import { install as push } from "./push";
 import { install as quoteReply } from "./quote-reply";
 import { install as reportView } from "./report-view";
-import { install as runningFirst } from "./running-first";
 import { install as running } from "./running";
 import { install as schedulesFirst } from "./schedules-first";
 import { install as schedules } from "./schedules";
@@ -146,6 +146,7 @@ const FEATURES: ((root: any) => void)[] = [
   pipFirst,
   pipRows,
   pip,
+  prCommentFirst,
   prComment,
   prCreate,
   prWatch,
@@ -155,7 +156,6 @@ const FEATURES: ((root: any) => void)[] = [
   push,
   quoteReply,
   reportView,
-  runningFirst,
   running,
   schedulesFirst,
   schedules,

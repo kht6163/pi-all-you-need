@@ -620,6 +620,9 @@ describe("Stage 8.8d (D432): lazy chunks", () => {
     // fetches them at the first idle after boot (web/core/after-boot.ts) or when first used
     for (const f of ["web/features/find/logic.ts", "web/features/ctx/dialog.ts", "web/features/ctx/flows.ts", "web/features/ctx/panel.ts", "web/features/cleanup/lines.ts", "web/features/cleanup/plan.ts", "web/lib/pip-rows.ts", "web/lib/peek.ts"]) expect([f, existsSync(join(ROOT, f)), inFirst(join(ROOT, f))]).toEqual([f, true, false]);
     for (const f of ["web/features/find/late.ts", "web/features/ctx/late.ts"]) expect([f, inFirst(join(ROOT, f))]).toEqual([f, true]);
+    // (Stage 11.4i) the e2e's window.__piayn (its getters, window.PiaynLib) is its own chunk, put on by boot once it is
+    // here; the registry the features call (expose) stays first
+    expect([existsSync(join(ROOT, "web/core/test-window-late.ts")), inFirst(join(ROOT, "web/core/test-window-late.ts")), inFirst(join(ROOT, "web/core/test-window.ts"))]).toEqual([true, false, true]);
     // (Stage 8.8w2) a web/lib module X.ts with an X-first.ts (what the first screen takes of it: registrations, the eager
     // stores' names) stays out of the first chunk: a chunk takes a module whole, so one name imported from X.ts by a
     // first-screen module would bring all of X.ts back (import that name from X-first.ts, or move it there)

@@ -19,7 +19,7 @@ import { blockMath, mathAt, renderKind } from "../lib/math.ts";
 import { mcpToolBadge, register as mcp } from "../lib/mcp-first.ts";
 import { register as memory } from "../lib/memory-first.ts";
 import { register as pip } from "../lib/pip-first.ts";
-import { register as prComment } from "../lib/pr-comment.ts";
+import { register as prComment } from "../lib/pr-comment-first.ts";
 import { register as prWatch } from "../lib/pr-watch.ts";
 import { register as progress } from "../lib/progress.ts";
 import { register as push } from "../lib/push-first.ts";

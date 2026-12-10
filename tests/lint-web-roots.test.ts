@@ -35,8 +35,8 @@ describe("Stage 8.9i: one React root", () => {
     expect(at).toEqual(["web/core/app-root.tsx", "web/core/dom-root.ts"]);
   });
 
-  test("window.PiaynBridge: only web/core/test-window.ts names it (its { provided }: the exposed names)", () => {
-    expect(webPer.filter(({ c }) => c.names.has("PiaynBridge")).map(({ f }) => f)).toEqual(["web/core/test-window.ts"]);
+  test("window.PiaynBridge: only web/core/test-window-late.ts names it (its { provided }: the exposed names)", () => {
+    expect(webPer.filter(({ c }) => c.names.has("PiaynBridge")).map(({ f }) => f)).toEqual(["web/core/test-window-late.ts"]);
   });
 
   test("the ports: only web/core calls them (a feature imports another feature); fill only in web/features", () => {

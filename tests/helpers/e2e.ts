@@ -142,7 +142,9 @@ export async function manifestFetched(page: Page, ms = 5000): Promise<void> {
  * (manifestFetched, Stage 5.8e: a leave while it is under way can log "Manifest: Line: 1, column: 1, Syntax error."),
  * and this returns once the new document has committed (a marker left in the old one is gone), so the step's own wait
  * for the app there does not pass on the old one. A module never sends the two commands itself (tests/e2e.d/README.md
- * rule 14).
+ * rule 14). (Stage 11.4i) When the new document is the app (its #root), this also waits for window.__piayn: its getters are a lazy
+ * chunk boot puts on (web/core/test-window-late.ts), and a step's own wait reads __piayn as soon as the page loaded (an
+ * eval's ReferenceError would fail it, not wait).
  */
 export async function leave(page: Page, url?: string): Promise<void> {
   await manifestFetched(page);
@@ -150,6 +152,7 @@ export async function leave(page: Page, url?: string): Promise<void> {
   if (url === undefined) await page.send("Page.reload", {});
   else await page.send("Page.navigate", { url });
   await page.until(`!window.__e2eLeaving`, `the page left for ${url ?? "its reload"}`);
+  await page.until(`document.readyState !== "loading" && (!document.getElementById("root") || !!window.__piayn)`, `the test window after ${url ?? "the reload"}`);
 }
 
 /**

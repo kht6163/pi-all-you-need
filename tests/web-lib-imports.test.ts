@@ -36,8 +36,8 @@ const coreSources = () => readdirSync(join(WEB, "lib")).filter((n) => /^core(-[\
   const src = readFileSync(join(WEB, "lib", n), "utf8");
   return src.slice(0, src.indexOf("export function install("));
 }).join("\n");
-// the e2e's window: the names the steps read (web/core/test-window.ts E2E_LIB)
-const KEEPS_OBJECT = new Set(["core/test-window.ts"].map((f) => join(WEB, f)));
+// the e2e's window: the names the steps read (web/core/test-window-late.ts E2E_LIB)
+const KEEPS_OBJECT = new Set(["core/test-window-late.ts"].map((f) => join(WEB, f)));
 
 describe("(Stage 8.8u–8.8v) web/: web/lib by named import", () => {
   test("(8.8v) no pageLib anywhere in web/ (globals.ts has none), and no PiaynLib read but the e2e's window", () => {

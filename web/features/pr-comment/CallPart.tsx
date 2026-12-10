@@ -16,7 +16,7 @@ import { t, useT } from "../../core/i18n.ts";
 import { useStore } from "../../core/store.ts";
 import { cur, prcCalls, prcList, prcLoad, prcRender, prcTake, prcUi } from "./calls.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { prCommentConfirmRows, prCommentFind, prCommentReason, prCommentWarnings } from "../../lib/pr-comment.ts";
+import { prCommentConfirmRows, prCommentFind, prCommentList, prCommentReason, prCommentWarnings } from "../../lib/pr-comment.ts";
 
 export type PrcItem = { id: string; name: string; prComment: { id: number; nonce: string } };
 
@@ -50,7 +50,7 @@ async function prcAct(n: HTMLElement, item: PrcItem, p: any, act: "post" | "reje
     // agent made meanwhile) is newer than this answer's list: the answer shows the outcome now, a read again the rest
     // (taking it alone dropped a newer proposal's card to "missing" until the next change)
     const newer = prcCalls.seq !== seq0;
-    flushSync(() => prcTake(sid, r));
+    flushSync(() => prcTake(sid, prCommentList(r)));
     if (newer && cur() === sid) void prcLoad(sid);
   } catch (err) {
     prcCalls.busy = 0;

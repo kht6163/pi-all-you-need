@@ -62,7 +62,7 @@ function topNames(src: string): string[] {
   }
   return out;
 }
-const WINDOW = "web/core/test-window.ts";
+const WINDOW = "web/core/test-window-late.ts"; // (its getters; Stage 11.4i: a lazy chunk, expose() stays in test-window.ts)
 /** window.__piayn's keys (its getters). */
 const KEYS = [...readFileSync(join(ROOT, WINDOW), "utf8").matchAll(/^ {2}get ([A-Za-z_$][\w$]*)\(\)/gm)].map((m) => m[1]!);
 /** (Stage 8.2d) The keys a React feature lends (their getter reads PiaynBridge.provided: pv()), and the hub's, the device cache's and the list's own objects: not the page's names. */

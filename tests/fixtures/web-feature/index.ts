@@ -16,8 +16,9 @@ import { onClose, onForget } from "../../../web/core/lifecycle.ts";
 // (its e2e.css is the folder's stylesheet: src/web-build.ts cssFiles takes an extra folder's *.css, last; never imported)
 
 const w = window as any;
-/** The e2e's window into the page (web/core/test-window.ts), read when a handler runs. */
-const piayn = () => w.__piayn as { current: string | null; events: EventSource | null; listEvents: EventSource | null };
+/** The page object (web/core/page/app.ts, what window.__piayn reads), read when a handler runs: window.__piayn itself is a
+ *  lazy chunk since Stage 11.4i (web/core/test-window-late.ts), not always here by the list feed's first event. */
+const pg = () => w.__piaynPage as { current: string | null; hub: { session: EventSource | null; list: EventSource | null } };
 
 // Every fetch the page made, in the order they started. This module runs after app.js's boot asked /api/me (a module
 // comes after the classic scripts): what started before it was loaded is read from the page's resource timing (a
@@ -50,7 +51,7 @@ w.e2eFragment = {
 
 // (Stage 3.0r) handlers of the streams' `sessions` event, which each stream sends first when it opens: one on both
 // streams says which it ran on, one on each stream alone runs right after it there
-sse("sessions", (ev: any) => { seen.push(ev.target === piayn().events ? "session" : ev.target === piayn().listEvents ? "list" : "?"); }, 15, "both");
+sse("sessions", (ev: any) => { seen.push(ev.target === pg().hub.session ? "session" : ev.target === pg().hub.list ? "list" : "?"); }, 15, "both");
 sse("sessions", () => { seen.push("list-only"); }, 16, "list");
 sse("sessions", () => { seen.push("session-only"); }, 17, "session");
 // (Stage 3.0o) entries in the launcher (115), the session menu (145) and the project header menu (25; a hidden one at 5)
@@ -62,7 +63,7 @@ entry("headMenu", 5, (menu) => menu.item({ act: "e2e-hidden", icon: "plus", text
 hook("submit", 50, ({ value }: { value: string }) => value.startsWith("!") && ran.push(`submit:${value}`) > 0);
 // (Stage 3.0p) the session's end; the open session is already none in sessionClose's later handlers
 onForget(45, (id) => ran.push(`forget:${id}`));
-onClose(185, (id) => ran.push(`close:${id}:${piayn().current}`));
+onClose(185, (id) => ran.push(`close:${id}:${pg().current}`));
 // (Stage 3.0s) an overlay of its own, closed on the occasions it names: the login form (after the launcher, at 45), a
 // hash change, an overlay opening; it records the hash and whether the launcher is closed
 overlay("e2e", () => closed.push(`${location.hash}:${document.getElementById("launcher")!.hidden}`), { login: 45, hashchange: 15, "open:overlay": 5 });
