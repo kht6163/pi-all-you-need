@@ -1429,6 +1429,8 @@
     "ext.savedOff": "{name}: オフ。各セッションの次のメッセージから反映されます。",
     "ext.context-files.title": "プロジェクトのコンテキストファイル (AGENTS.md / CLAUDE.md)",
     "ext.context-files.desc": "セッションのフォルダからプロジェクトのルートまでの AGENTS.md / CLAUDE.md をシステムプロンプトに加えます。",
+    "ext.system-files.title": "SYSTEM.md / APPEND_SYSTEM.md",
+    "ext.system-files.desc": "SYSTEM.md はシステムプロンプト冒頭の piayn の基本の指示を置き換え、APPEND_SYSTEM.md は末尾に加わります。プロジェクトの .piayn/ のファイルが piayn のホーム ($PIAYN_HOME) のものより優先します。ファイルがなければ何も変わりません。",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "この 4 つはこのマシンでログイン済みの gh を使います。スイッチはそれぞれ別で、どれも初期設定はオフです。",

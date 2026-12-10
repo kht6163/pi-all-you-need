@@ -16,6 +16,7 @@ import { COMMAND_FILE_MAX, firstOfName, formatSkills, parseFrontmatter, skillFro
 import type { FsCalls } from "../backend.ts";
 import type { SkillOverrides } from "../skills/modes.ts";
 import type { SshPlatform } from "./types.ts";
+import { PROJECT_SYSTEM_DIR, SYSTEM_FILE_MAX, SYSTEM_FILE_NAMES, SYSTEM_KINDS, systemText, type SystemFiles } from "../system-files.ts";
 
 type Found = { path: string; real: string; size: number; mtimeMs: number };
 export type RemoteFiles = {
@@ -28,6 +29,12 @@ export type RemoteFiles = {
   commands(cwd: string, root: string, top?: string, project?: string): Promise<CommandSet>;
   /** The skills section's text (prompts.ts formatSkills of commands(); `project`: whose mode overrides, Stage 11.1b). */
   skillsSection(cwd: string, root: string, top?: string, project?: string): Promise<string | undefined>;
+  /**
+   * (Stage 11.1k, D564) The project's <root>/.piayn/SYSTEM.md and APPEND_SYSTEM.md on the host (src/system-files.ts;
+   * the global ones are this server's): the helper's scanContext of that folder (one name each: links out of the root
+   * left out) and readCapped, the local cap and masking. No helper change.
+   */
+  system(root: string): Promise<SystemFiles>;
 };
 
 /** The ssh_host section (§7.6): what runs where for a remote project (one text for every session of the project). */
@@ -139,6 +146,28 @@ export function createRemoteFiles(o: { fs: (root: string) => FsCalls; flavor: ()
       return { templates: firstOfName([...g.templates, ...own.templates]), skills: withModes(firstOfName([...own.skills, ...g.skills, ...own.home]), true, o.modes?.(project)) };
     }),
     skillsSection: async (cwd, root, top, project) => formatSkills((await files.commands(cwd, root, top, project)).skills),
+    system: (root) => lastGood(`sys\0${root}`, async () => {
+      const fs = o.fs(root);
+      const P = o.flavor() === "win32" ? win32 : posix;
+      const dir = P.join(root, PROJECT_SYSTEM_DIR);
+      const out: SystemFiles = {};
+      for (const k of SYSTEM_KINDS) {
+        const name = SYSTEM_FILE_NAMES[k], want = P.join(dir, name);
+        // the walk from <root>/.piayn up to the root: only that folder's file is the project's (not <root>/SYSTEM.md)
+        const found: Found[] = await value(fs, "scanContext", { cwd: dir, root, names: [name] }, [dir, root]);
+        const f = found.find((x) => x.path === want);
+        if (!f) continue;
+        let r;
+        try { r = await read(fs, f, readBytesFor(SYSTEM_FILE_MAX)); } catch (e: any) {
+          if (/^ssh_|^unknown: file helper|timeout/.test(String(e?.message))) throw e; // the host, not this file
+          continue; // vanished or unreadable since the scan, as locally
+        }
+        const t = cappedText(r.bytes, r.size, SYSTEM_FILE_MAX);
+        const text = systemText(name, t.text, t.truncated);
+        if (text !== undefined) out[k] = { scope: "project", path: f.path, text, truncated: t.truncated };
+      }
+      return out;
+    }, {} as SystemFiles),
   };
   return files;
 }

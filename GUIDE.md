@@ -2117,6 +2117,7 @@ with its own default and warning).
 | Switch | Default | What it does |
 |---|---|---|
 | `context-files` | on | puts the project's `AGENTS.md` / `CLAUDE.md` into the system prompt |
+| `system-files` | on | your `SYSTEM.md` in place of piayn's own instructions and your `APPEND_SYSTEM.md` at the end of the system prompt (see [SYSTEM.md and APPEND_SYSTEM.md](#systemmd-and-append_systemmd)); nothing changes until such a file exists |
 | `memory` | on | project notes: the agent's `remember` tool only *proposes* a note; only notes you approve (under the call, or in settings > Memory) go into later sessions' prompts of that project |
 | `webhooks` | off | addresses other services POST to; each delivery becomes a session's next message |
 | `pr-create` | off | a pull request from a branch piayn pushed into the repository's default branch (`/pr`): made with `gh` only after you confirm its title, description and branches; with `--auth off` anyone who can reach the server can create one under your GitHub account |
@@ -2141,6 +2142,23 @@ with its own default and warning).
 | `ask` | on | the `ask` tool: Pi asks you up to 4 questions on a card above the composer and waits for your answer, whoever started the turn (also one a team member's answer, a webhook, a schedule or a background task's report started; since Stage 10.6k); never in a subagent or a team member. A waiting card stays as it is across a server restart or update, for as long as it takes, any number of them; turning the switch off ends the cards that wait (the call reads that the tool is not available) |
 | `time-gap` | on | after your message in a session quiet for 3 hours or more, a short note for the model on about how long it has been (see [Time-gap note](#time-gap-note)) |
 | `skills-install` | off | skills from a public https git repository (Settings > Skills): the server runs git on this computer (fixed commands, no credentials, public addresses only, no checkout) and writes the skills you pick into `$PIAYN_HOME/skills`; with `--auth off` anyone who can reach the server can install one |
+
+### SYSTEM.md and APPEND_SYSTEM.md
+
+Two files of your own words for the system prompt, as in Pi, but only in piayn's places (never `~/.pi`):
+
+| File | Where | What it does |
+|---|---|---|
+| `SYSTEM.md` | `<project root>/.piayn/SYSTEM.md`, else `$PIAYN_HOME/SYSTEM.md` | replaces piayn's own instructions at the top of the prompt ("You are piayn, …"); the tools, the project's `AGENTS.md`, skills, code mode, the working folder and the other sections stay |
+| `APPEND_SYSTEM.md` | `<project root>/.piayn/APPEND_SYSTEM.md`, else `$PIAYN_HOME/APPEND_SYSTEM.md` | added after piayn's sections (only code mode's section and the session's own instructions come after it) |
+
+A project's file wins over the home's of the same name (they are not merged); the two names are decided apart, so a
+project can keep the home's `SYSTEM.md` and have its own `APPEND_SYSTEM.md`. A worktree session uses its project root's
+`.piayn/`; an SSH remote project's own files are read on its host (the home's from this server). They are read as
+`AGENTS.md` is: regular files inside their folder (a link out is not followed), at most 64 KB (the rest is cut with a
+note), secrets masked, an empty file counts as none; a change applies from the session's next model request. Every
+session of a project gets them, its subagents, team members and workflow steps too; PiP has its own instructions
+(`data/pip.md`). Switch: `system-files` (Settings > Extensions).
 
 ### Shell commands (`!cmd`)
 

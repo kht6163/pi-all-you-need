@@ -11,7 +11,9 @@
  * restarts the provider's prompt cache, so an order is fixed once given.
  *
  * Orders (the old inline order; a new key takes a free number between them):
- *   preamble 0, project_context 10, plan_mode 20, read_only 23, goal 30, schedules 40, memory 50, subagents 60, team_lead 71, team 72, linked_models 73, pip_relay 74, agent_defs 75, mcp 77, ssh_host 79, antigravity 84, skills 90, cwd 100.
+ *   preamble 0, project_context 10, plan_mode 20, read_only 23, goal 30, schedules 40, memory 50, subagents 60, team_lead 71, team 72, linked_models 73, pip_relay 74, agent_defs 75, mcp 77, ssh_host 79, antigravity 84, skills 90, cwd 100, append_system 104.
+ * (append_system: Stage 11.1k, D564, src/system-files.ts, the owner's APPEND_SYSTEM.md, piayn's last section; their
+ * SYSTEM.md is the preamble's text when there is one.)
  * (memory: Stage 3.1b, src/memory.ts memorySection; subagents: Stage 3.2h, src/subagents.ts; team: Stage 3.3g,
  * src/teams.ts; linked_models: Stage 3.4s, src/linked-models.ts linkedModelsSection; read_only: Stage 3.4v, src/plan.ts
  * READ_ONLY, a read-only subagent; mcp: Stage 3.7f, src/mcp/tools.ts mcpSectionText, MCP servers' tools; pip_relay:

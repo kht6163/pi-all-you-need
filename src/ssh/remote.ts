@@ -136,6 +136,8 @@ export type RemotePromptSide = {
   context: RemoteFiles["context"];
   skills: RemoteFiles["skillsSection"];
   commands: RemoteFiles["commands"];
+  /** (Stage 11.1k, D564) the project's .piayn/SYSTEM.md and APPEND_SYSTEM.md on the host */
+  system: RemoteFiles["system"];
 };
 
 export type SshRemote = RemoteBackends & {
@@ -842,6 +844,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         context: (cwd, root, top) => f.context(cwd, root, top),
         skills: (cwd, root, top) => f.skillsSection(cwd, root, top, p.id),
         commands: (cwd, root, top) => f.commands(cwd, root, top, p.id),
+        system: (root) => f.system(root),
       };
     },
     stop: () => { keychain.close(); for (const e of pools.values()) e.pool.stop(); pools.clear(); for (const e of hostPools.values()) e.stop(); hostPools.clear(); backends.clear(); },

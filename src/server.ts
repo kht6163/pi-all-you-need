@@ -44,6 +44,7 @@ import { stallSettings } from "./stall.ts"; // when a linked session at work cou
 import { Auth, tokenModeRefusal } from "./auth.ts";
 import { acquireLock } from "./lock.ts";
 import { announceStopping, RESTART_CODE } from "./supervise.ts";
+import { createSystemFiles } from "./system-files.ts"; // the owner's SYSTEM.md / APPEND_SYSTEM.md (Stage 11.1k, D564)
 import { ensureDeps, prepareRestart } from "./deps.ts";
 import { versionInfo } from "./version.ts";
 import { errLine, maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
@@ -403,6 +404,7 @@ export async function serve(opts: ServeOptions) {
   // ~/.pi/agent/skills since Stage 11.1k: pi's folder, not piayn's)
   // (Stage 11.1b, D559) each skill's mode: the owner's overrides in data/skill-modes.json (src/skills/modes.ts)
   const skillModes = createSkillModes(paths.data, (l) => log(l));
+  const systemFiles = createSystemFiles(paths.root);
   const commands = createCommandSources(paths.root, () => [...archifySkills((id) => extensions.isEnabled(id)), ...designSkills((id) => extensions.isEnabled(id))], { account: { agents: join(homedir(), ".agents", "skills") }, modes: (pid) => skillModes.overrides(pid) });
   /**
    * A session's goal check (Stage 2.5j, goals.ts): `bash -c` in its project's folder (its worktree if any),
@@ -530,6 +532,7 @@ export async function serve(opts: ServeOptions) {
     stub: opts.stub,
     stubProviders: opts.stubProviders,
     subagents: true,
+    systemFiles, // $PIAYN_HOME's and the project's .piayn/ SYSTEM.md / APPEND_SYSTEM.md (Stage 11.1k, D564)
     teams: true,
     thinkingLevel: opts.thinkingLevel,
   });

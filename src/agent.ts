@@ -25,6 +25,7 @@ import { buildRegistry, modelsGeneration, resolveThinking } from "./registry.ts"
 import { createConfinedEnv } from "./confined-env.ts";
 import type { HelperPool } from "./fs-pool.ts";
 import { CONTEXT_FILES_EXTENSION, createContextFiles } from "./context-files.ts";
+import { pickSystemFiles, SYSTEM_FILES_EXTENSION, type SystemFiles, type SystemFilesSource } from "./system-files.ts";
 import { extensionDefaults, type ExtensionSettings } from "./features/extensions.ts";
 import { createRememberTool, MEMORY_EXTENSION, memorySection, REMEMBER_TOOL, type MemoryStore } from "./memory.ts";
 import { sectionTable } from "./features/sections.ts";
@@ -94,6 +95,8 @@ export type RemotePrompt = {
   section?: () => string | undefined;
   context?: (cwd: string, root: string, top?: string) => Promise<string | undefined>;
   skills?: (cwd: string, root: string, top?: string) => Promise<string | undefined>;
+  /** (Stage 11.1k, D564) the project's .piayn/SYSTEM.md and APPEND_SYSTEM.md, read on the host */
+  system?: (root: string) => Promise<SystemFiles>;
 };
 /** What the env factory knows about a conversation (meta.projectId is read here; projects.ts resolveFor picks the project). */
 /** projectId: a piayn session's project (null: it belongs to none; refused); absent: no piayn meta (a subagent). */
@@ -230,6 +233,11 @@ export type AgentOptions = {
   extraExtensions?: Extension[];
   /** Prompt templates and skills (prompts.ts, Stage 2.5e): the project's skills go into the skills section. Absent: none. */
   commands?: CommandSources;
+  /**
+   * (Stage 11.1k, D564) The owner's SYSTEM.md (in place of the preamble) and APPEND_SYSTEM.md (the append_system
+   * section): src/system-files.ts, $PIAYN_HOME's and the project's .piayn/. Absent (tests): piayn's words only.
+   */
+  systemFiles?: SystemFilesSource;
   /**
    * The session's Archify folder and its CLI, both on the server (Stage 3.9m, 6.3g: src/features/archify.ts jail), for the
    * archify tool (Stage 3.8r: the tool alone knows it; no prompt section names it, D158). Absent (tests): no tool.
@@ -471,10 +479,34 @@ export async function openAgent(opts: AgentOptions) {
   } });
   // (Stage 4.9o, D259) the third line of each kind's preamble below is DONE_CHECK; (Stage 5.3i, D281) the codemode line
   // says where a script's calls run, not their names: the codemode section names the tools scripts call
+  // (Stage 11.1k, D564) the owner's SYSTEM.md / APPEND_SYSTEM.md for this request (src/system-files.ts): the project's
+  // .piayn/ file of a name, else $PIAYN_HOME's; the project root is env.piaynRoot (a worktree session: its project's
+  // root, as src/worktrees.ts keeps .piayn there); an SSH remote project's own on its host. Every session of the piayn
+  // extension (a subagent, a team member, a workflow node too: they share the preamble); PiP selects its own extension
+  // only (src/pip.ts: its own preamble and pip.md). The switch off, or none given: {} (piayn's words).
+  const systemFilesOf = async (input: any): Promise<SystemFiles> => {
+    const sf = opts.systemFiles;
+    if (!sf || !ext.isEnabled(SYSTEM_FILES_EXTENSION, String(input?.conversationId ?? ""))) return {};
+    try {
+      const remote = await remoteOf(input);
+      if (remote) {
+        const w = remoteWhere(input, remote);
+        return pickSystemFiles(w && remote.system ? await remote.system(w.root) : {}, sf.global());
+      }
+      const cwd = String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "");
+      return sf.forRoot(String(input?.env?.piaynRoot ?? cwd) || undefined);
+    } catch (e: any) {
+      opts.log(`SYSTEM.md / APPEND_SYSTEM.md: ${maskAll(String(e?.message ?? e))}`);
+      return {};
+    }
+  };
   prompt.register("preamble", {
     order: 0,
     tag: false,
     render: async (input: any) => {
+      // (Stage 11.1k, D564) SYSTEM.md: the owner's words in place of piayn's (this section only)
+      const own = (await systemFilesOf(input)).system;
+      if (own) return own.text;
       const cm = (input?.agent?.extensions ?? []).some((e: any) => e?.name === "codemode");
       // ("only": the codemode section's first line says the tools scripts call are not offered, Stage 4.7o, D227)
       // an SSH remote project (Stage 3.9e2, §7.3): its own words (the ssh_host section says where); a local project's
@@ -567,6 +599,9 @@ export async function openAgent(opts: AgentOptions) {
   // the folder the tools actually run in (the env built for this request: the session's project), not the stored
   // conversation cwd, which may name a folder the session is no longer bound to
   prompt.register("cwd", { order: 100, render: (input: any) => String(input?.env?.cwd ?? input?.agent?.cwd ?? opts.workspace ?? "") });
+  // (Stage 11.1k, D564) APPEND_SYSTEM.md: the last of piayn's sections, as it is in the file (untagged), after cwd; only
+  // code mode's section (its own extension) and the conversation's own instructions (pi-durable's, last) follow
+  prompt.register("append_system", { order: 104, tag: false, render: async (input: any) => (await systemFilesOf(input)).append?.text });
   // ---- "done when" goals (Stage 2.5j, goals.ts; adapted from pi-pocket (MIT) extensions/goals.ts onYield) ----
   // The harness is opened below (the extension must exist first); the hook only runs once it is.
   let harnessRef: any;

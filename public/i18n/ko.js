@@ -1452,6 +1452,8 @@
     "ext.savedOff": "{name}: 끔. 각 세션의 다음 메시지부터 적용됩니다.",
     "ext.context-files.title": "프로젝트 컨텍스트 파일 (AGENTS.md / CLAUDE.md)",
     "ext.context-files.desc": "세션 폴더에서 프로젝트 루트까지의 AGENTS.md / CLAUDE.md 파일을 시스템 프롬프트에 넣습니다.",
+    "ext.system-files.title": "SYSTEM.md / APPEND_SYSTEM.md",
+    "ext.system-files.desc": "SYSTEM.md는 시스템 프롬프트 맨 앞의 piayn 기본 지시를 바꾸고, APPEND_SYSTEM.md는 맨 뒤에 붙습니다. 프로젝트의 .piayn/ 파일이 piayn 홈($PIAYN_HOME)의 파일보다 우선합니다. 파일이 없으면 아무것도 바뀌지 않습니다.",
     // (Stage 5.6k) a group's card: GitHub's three switches (pr-watch, push, pr-comment) on one card, each its own
     "ext.group.github.title": "GitHub",
     "ext.group.github.desc": "이 넷은 이 컴퓨터에 로그인된 gh를 써요. 스위치는 따로따로이고, 모두 기본으로 꺼져 있어요.",
