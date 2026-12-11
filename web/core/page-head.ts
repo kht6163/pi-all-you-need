@@ -12,6 +12,7 @@ import { okBody } from "./api.ts";
 import { icon as libIcon } from "../lib/core-markdown.ts";
 import { hookRegistry, layerStack, overlayRegistry } from "../lib/core-ui.ts";
 import { sseHub } from "../lib/sse-hub.ts";
+import { newWeb } from "./chunk.ts";
 
 /** What app.js gives the head: its own functions, called only once the page runs (all declared after the call). */
 export type PageHeadEnv = {
@@ -157,6 +158,7 @@ function makeHead(env: PageHeadEnv) {
     state: (s: unknown) => env.render(s), down: () => env.setStatus("status.reconnecting", false),
     authCheck: async () => { const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null); if (r && r.status === 401) env.showLogin(); },
     probe: (id: string) => env.probe(id),
+    reconnected: () => void newWeb(), // (Stage 11.9i, D593: new web code on the server reloads the tab)
   });
   Object.defineProperty(window, "events", { get: () => hub.session, configurable: true });
   Object.defineProperty(window, "listEvents", { get: () => hub.list, configurable: true });
@@ -183,7 +185,8 @@ function makeHead(env: PageHeadEnv) {
   App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);
   App.closeAux = (why: string, which?: unknown) => hub.aux.closeAux(why, which);
   App.auxList = () => hub.aux.auxList();
-  document.addEventListener("visibilitychange", () => hub.visibility()); // (the session's rest, the watches, the aux streams)
+  // (the session's rest, the watches, the aux streams; a phone's home-screen app back after a long rest: new web code, D593)
+  document.addEventListener("visibilitychange", () => { hub.visibility(); void newWeb(); });
   addEventListener("online", () => hub.online());
   const api = pageApi(() => env.showLogin());
   /** A Lucide icon from the sprite file (web/icons.svg, Stage 8.8h: lib icon()). */

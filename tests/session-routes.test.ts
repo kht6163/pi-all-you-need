@@ -175,8 +175,9 @@ describe("global routes by path (Stage 3.0v)", () => {
     }
     const me = await call("GET", "/api/me", { auth: true });
     expect(me.status).toBe(200);
-    expect(Object.keys(me.j)).toEqual(["ok", "auth", "supervised", "service", "boot", "model", "thinking", "vision", "uploadMax", "provider", "providers", "cache", "webBuild"]);
+    expect(Object.keys(me.j)).toEqual(["ok", "auth", "supervised", "service", "boot", "model", "thinking", "vision", "uploadMax", "provider", "providers", "cache", "webBuild", "web"]);
     expect(me.j.webBuild).toEqual({ ok: true }); // (Stage 8.1b, D414)
+    expect(me.j.web).toMatch(/^main-[0-9a-z]+\.js$/); // (Stage 11.9i, D593) the bundle's entry a tab compares with its own
     expect(Object.keys(me.j.provider)).toEqual(["configured", "status", "modelAvailable", "modelState", "pinned", "modelSource", "default"]);
     expect(Object.keys(me.j.providers)).toEqual(["configured", "needsSignIn"]);
     expect([me.j.ok, me.j.auth, me.j.supervised, me.j.service, typeof me.j.boot, typeof me.j.uploadMax]).toEqual([true, "token", false, false, "string", "number"]);

@@ -57,3 +57,74 @@ describe("Stage 8.8d: a chunk's failed import", () => {
     });
   });
 });
+
+describe("Stage 11.9i (D593): the server's web bundle is not this tab's", () => {
+  /** A page named by its module script `own`, /api/me answering `web`, its reloads and notices recorded; `hidden` the tab's. */
+  async function tab(f: (t: { said: Said[]; reloads: () => number; me: (web?: string) => void; hide: (h: boolean) => void; status: (s: number) => void; asked: () => number }) => Promise<void>, own = "main-aaa.js") {
+    const box = document.createElement("div");
+    box.innerHTML = `<script type="module" src="/assets/web/${own}"></script>`; // (parsed: happy-dom does not load it)
+    const script = box.firstElementChild!;
+    document.head.append(script);
+    let web: string | undefined, hidden = false, reloads = 0, status = 200, asked = 0;
+    const fetch0 = g.fetch, reload0 = location.reload, hidden0 = Object.getOwnPropertyDescriptor(document, "hidden");
+    g.fetch = async (url: string) => {
+      expect(url).toBe("/api/me");
+      asked++;
+      await new Promise((r) => setTimeout(r, 0));
+      return status === 200 ? new Response(JSON.stringify({ ok: true, boot: "b", ...(web ? { web } : {}) })) : Response.json({ error: "starting", code: "server_starting", web }, { status, headers: { "retry-after": "1" } });
+    };
+    location.reload = () => { reloads++; };
+    Object.defineProperty(document, "hidden", { get: () => hidden, configurable: true });
+    sessionStorage.clear();
+    try {
+      await withNotice((said) => f({ said, reloads: () => reloads, me: (w) => { web = w; }, hide: (h) => { hidden = h; }, status: (s) => { status = s; }, asked: () => asked }));
+    } finally {
+      script.remove(); g.fetch = fetch0; location.reload = reload0; sessionStorage.clear();
+      if (hidden0) Object.defineProperty(document, "hidden", hidden0); else delete (document as any).hidden;
+    }
+  }
+  test("shown: another bundle reloads the tab once (a second reload by the restart button's poll is the same one); the same bundle, or none, does nothing", async () => {
+    await tab(async ({ said, reloads, me }) => {
+      await C.newWeb();
+      me("main-aaa.js");
+      await C.newWeb();
+      expect(reloads()).toBe(0); // (no web: a server without a bundle; the same: only the server changed)
+      me("main-bbb.js");
+      await C.newWeb();
+      C.reloadPage();
+      await C.newWeb();
+      expect([reloads(), said]).toEqual([1, []]);
+    });
+  });
+  test("a server still starting (503 server_starting; or not JSON): nothing compared, nothing marked; reconnects close together ask once; the next 200 naming another bundle reloads", async () => {
+    await tab(async ({ said, reloads, me, status, asked }) => {
+      me("main-bbb.js");
+      status(503);
+      await Promise.all([C.newWeb(), C.newWeb(), C.newWeb()]);
+      expect([asked(), reloads(), sessionStorage.getItem("piayn.reloadFor"), said]).toEqual([1, 0, null, []]);
+      status(200);
+      await C.newWeb();
+      expect([asked(), reloads(), said]).toEqual([2, 1, []]);
+    });
+  });
+  test("hidden: nothing until it shows; then the reload", async () => {
+    await tab(async ({ reloads, me, hide }) => {
+      me("main-bbb.js");
+      hide(true);
+      await C.newWeb();
+      expect(reloads()).toBe(0);
+      hide(false);
+      await C.newWeb();
+      expect(reloads()).toBe(1);
+    });
+  });
+  test("the reloaded page still older than the same bundle (the server serves the old one): the notice, no second reload", async () => {
+    await tab(async ({ said, reloads, me }) => {
+      me("main-bbb.js");
+      await C.newWeb();
+      C.resetStaleTab(); // (the reloaded page: a new module; sessionStorage is the tab's)
+      await C.newWeb();
+      expect([reloads(), said]).toEqual([1, [[W.I18N.t("settings.newVersion"), "info", W.I18N.t("settings.newVersionReload")]]]);
+    });
+  });
+});

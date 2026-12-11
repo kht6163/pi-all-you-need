@@ -57,6 +57,8 @@ export type AboutRouteDeps = {
   cache: () => DeviceCacheInfo;
   /** (Stage 8.1b, D414) /api/me's `webBuild`: whether this server's web build is its sources' (src/web-build.ts), why not. */
   webBuild: () => { ok: boolean; error?: string };
+  /** (Stage 11.9i, D593) /api/me's `web`: the served bundle's entry file name (a tab reloads when it is not its own), else absent. */
+  webMain: () => string | undefined;
   /** (Stage 10.9o, D548) /api/me's `update`: a newer release is out (src/update.ts badge; the settings button's dot), else absent. */
   update?: () => MeUpdate | undefined;
   /** (Stage 10.9o) The gate shared with POST /api/update/apply (default: one of its own). */
@@ -65,7 +67,7 @@ export type AboutRouteDeps = {
   drain?: Drain;
 };
 
-export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, update, gate = createRestartGate(), drain }: AboutRouteDeps): void {
+export function registerAboutRoutes({ route, json, log, agent, directory, provider, refState, defaultInfo, auth, supervised, service, boot, stub, pinned, restart, prepareRestart, cache, webBuild, webMain, update, gate = createRestartGate(), drain }: AboutRouteDeps): void {
   // (Stage 9.7a) one restart's check at a time; (Stage 10.9o) and not while an update runs
   // Settings > General > About: package.json's version, the git commit, Bun's version (src/version.ts; no paths)
   route("/api/version", {}, async ({ req }) => {
@@ -85,7 +87,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
     const sum = await directory.summary();
     const configured = stub || sum.configured > 0;
     const st = await refState(ref);
-    const upd = update?.();
+    const upd = update?.(), web = webMain();
     return json(200, maskDeep({
       ok: true, auth, supervised, service, boot, model: ref ? `${ref.provider}/${ref.modelId}` : "", thinking: agent.thinkingLevel, vision, uploadMax: UPLOAD_MAX_BYTES,
       provider: {
@@ -95,6 +97,7 @@ export function registerAboutRoutes({ route, json, log, agent, directory, provid
       providers: { configured: sum.configured, needsSignIn: sum.needsSignIn },
       cache: cache(),
       webBuild: webBuild(),
+      ...(web ? { web } : {}),
       ...(upd ? { update: upd } : {}),
     }));
   });

@@ -480,7 +480,8 @@ describe("a server", () => {
       const r = await fetch(`${s.base}${main}`);
       expect([r.status, r.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
       await r.arrayBuffer();
-      expect((await (await fetch(`${s.base}/api/me`)).json()).webBuild).toEqual({ ok: true });
+      const me = await (await fetch(`${s.base}/api/me`)).json();
+      expect([me.webBuild, `/assets/web/${me.web}`]).toEqual([{ ok: true }, main]); // (Stage 11.9i, D593) web: the entry the page names
       // (Stage 8.8l) the stylesheet: the build's first one, in the head, immutable
       const css = /<link rel="stylesheet" href="(\/assets\/web\/styles-[0-9a-z]+\.css)">/.exec(page)?.[1];
       expect([typeof css, page.indexOf(css!) < page.indexOf("</head>"), [...page.matchAll(/rel="stylesheet"/g)].length]).toEqual(["string", true, 1]);

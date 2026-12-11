@@ -18,7 +18,7 @@ import { callCount, mentions, names, pageFiles } from "./helpers/ast-names.ts";
 const lib = loadLib();
 
 type Src = {
-  url: string; readyState: number; onmessage: ((ev: any) => void) | null; onerror: (() => unknown) | null;
+  url: string; readyState: number; onmessage: ((ev: any) => void) | null; onerror: (() => unknown) | null; onopen?: (() => void) | null;
   listeners: Map<string, Function[]>; addEventListener(e: string, f: Function): void; removeEventListener(e: string, f: Function): void;
   fire(e: string, data?: string): void; close(): void;
 };
@@ -31,7 +31,7 @@ function page(opts: { resume?: (id: string) => any } = {}) {
   const timers = new Map<number, { at: number; f: () => void; ms: number }>();
   const p = {
     hidden: false, appHidden: false, current: null as string | null,
-    states: [] as unknown[], downs: 0, auth: 0, sources,
+    states: [] as unknown[], downs: 0, auth: 0, back: 0, sources,
   };
   const open = (url: string): Src => {
     const s: Src = {
@@ -41,6 +41,7 @@ function page(opts: { resume?: (id: string) => any } = {}) {
       fire(e, data) {
         const ev = { type: e, data, target: s };
         if (e === "message") s.onmessage?.(ev);
+        if (e === "open") s.onopen?.();
         for (const f of [...(s.listeners.get(e) ?? [])]) f.call(s, ev);
         if (e === "open") s.readyState = 1;
       },
@@ -53,7 +54,7 @@ function page(opts: { resume?: (id: string) => any } = {}) {
   const hub = sseHub({
     open: open as any, now: () => now, later, clear: (id: any) => { timers.delete(id); },
     hidden: () => p.hidden, appHidden: () => p.appHidden, current: () => p.current,
-    resume: opts.resume ?? (() => null), state: (s) => { p.states.push(s); }, down: () => { p.downs++; }, authCheck: () => { p.auth++; },
+    resume: opts.resume ?? (() => null), state: (s) => { p.states.push(s); }, down: () => { p.downs++; }, authCheck: () => { p.auth++; }, reconnected: () => { p.back++; },
     probe: () => new Promise(() => {}),
   });
   const tick = (ms: number) => {
@@ -169,6 +170,25 @@ describe("the open session's stream and the list's feed", () => {
     h.openSession("7");
     h.hub.session!.onerror!();
     expect([h.p.downs, h.p.auth, h.hub.session!.readyState]).toEqual([1, 2, 0]);
+  });
+
+  test("(Stage 11.9i, D593) a page stream open again after an error: the page asks once whether the server's web code changed (env.reconnected); a first open, an aux stream's: not", () => {
+    const h = page();
+    h.hub.syncList();
+    h.hub.list!.fire("open");
+    expect(h.p.back).toBe(0);
+    h.hub.list!.onerror!();
+    h.hub.list!.onerror!(); // (EventSource retries: an error each time)
+    expect(h.p.back).toBe(0);
+    h.hub.list!.fire("open");
+    h.hub.list!.fire("open");
+    expect(h.p.back).toBe(1);
+    // the session's stream erred, then made again (a watch, a rest): the new source's open counts
+    h.openSession("7");
+    h.hub.session!.onerror!();
+    h.openSession("7");
+    h.hub.session!.fire("open");
+    expect(h.p.back).toBe(2);
   });
 
   test("the list's feed: open while the app shows and no session stream is (a closed one still counts); once; again after it closed", () => {

@@ -106,6 +106,31 @@ describe("pageHead", () => {
     } finally { g.EventSource = was; hub.visibility = vis; hub.online = onl; }
   });
 
+  test("(Stage 11.9i, D593) the tab shown again, a page stream open again after its error: each asks /api/me whether the server's web bundle is still this tab's", async () => {
+    const was = g.EventSource, fetch0 = g.fetch, asked: string[] = [], made: any[] = [];
+    g.EventSource = class { url: string; onerror: any = null; onopen: any = null; readyState = 0; constructor(u: string) { this.url = u; made.push(this); } addEventListener() {} removeEventListener() {} close() { this.readyState = 2; } };
+    g.fetch = async (u: string) => { asked.push(u); return new Response(JSON.stringify({ ok: true })); };
+    const box = document.createElement("div");
+    box.innerHTML = `<script type="module" src="/assets/web/main-aaa.js"></script><div id="app"></div>`; // (parsed: happy-dom does not load it)
+    const [script, app] = [...box.children];
+    document.head.append(script!);
+    document.body.append(app!);
+    const ticks = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0)); };
+    try {
+      document.dispatchEvent(new Event("visibilitychange"));
+      await ticks();
+      expect(asked).toEqual(["/api/me"]);
+      head.hub.closeSession();
+      head.hub.closeList();
+      head.hub.syncList();
+      const l = made.at(-1);
+      await l.onerror();
+      l.onopen();
+      await ticks();
+      expect(asked).toEqual(["/api/me", "/api/me", "/api/me"]); // (the error's sign-in check, then the open's)
+    } finally { head.hub.closeList(); g.EventSource = was; g.fetch = fetch0; script!.remove(); app!.remove(); }
+  });
+
   test("(Stage 11.7f) aux streams: App's three go to the hub's registry; a tab shown again and the network back go to the hub; none of it draws or emits (was ui-aux-streams' source checks)", () => {
     const aux = head.hub.aux, was = { auxStream: aux.auxStream, openAux: aux.openAux, closeAux: aux.closeAux, visibility: head.hub.visibility, online: head.hub.online };
     const seen: unknown[][] = [], before = log.length;

@@ -39,8 +39,40 @@ export let chunksIn: Promise<unknown> = Promise.resolve();
 export const importFailed = (reason: unknown): boolean =>
   /dynamically imported module|importing a module script failed|error loading dynamically imported module|a stylesheet did not load/i.test(String((reason as Error)?.message ?? reason ?? ""));
 
-/** Test only: say it again. */
-export function resetStaleTab(): void { told = false; }
+let reloading = false, asking: Promise<void> | null = null;
+/** (Stage 11.9i, D593) location.reload(), once: the restart button's poll and newWeb may both see the new server. */
+export function reloadPage(): void {
+  if (reloading) return;
+  reloading = true;
+  location.reload();
+}
+
+/**
+ * (Stage 11.9i, D593) A page stream came back after an error, or the tab shows again: when /api/me's `web` (the server's
+ * bundle entry; absent without a bundle) is not this tab's module script, the tab reloads (the composer's draft is
+ * written on pagehide, web/core/page/composer.ts); hidden, it waits for the check when it shows. A second reload for the
+ * same bundle in this tab (the server still serves the old one): the notice instead, no loop. An answer that is not a
+ * 200 with JSON naming `web` (no bundle; a server still starting, CB2d's 503) compares nothing and marks nothing: the
+ * next reconnect asks again. One question at a time (reconnects close together share it).
+ */
+export function newWeb(): Promise<void> {
+  return (asking ??= askWeb().finally(() => { asking = null; }));
+}
+async function askWeb(): Promise<void> {
+  const own = document.querySelector('script[type="module"][src*="/assets/web/main-"]')?.getAttribute("src")?.split("/").pop();
+  if (!own || reloading || document.hidden) return;
+  const me = await fetch("/api/me", { credentials: "same-origin" }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  const web = me?.web;
+  if (typeof web !== "string" || web === own || document.hidden) return;
+  try {
+    if (sessionStorage.getItem("piayn.reloadFor") === web) { staleTab(); return; }
+    sessionStorage.setItem("piayn.reloadFor", web);
+  } catch { staleTab(); return; }
+  reloadPage();
+}
+
+/** Test only: say it again; a new page (no reload asked yet). */
+export function resetStaleTab(): void { told = false; reloading = false; }
 
 if (typeof addEventListener === "function") {
   addEventListener("unhandledrejection", (e: PromiseRejectionEvent) => { if (importFailed(e.reason)) { e.preventDefault(); staleTab(); } });

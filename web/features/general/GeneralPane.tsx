@@ -6,7 +6,7 @@
 // choose, Space / Enter / a click choose. The choices are this browser's: app.js applies and stores them (setTheme,
 // setAppearance, setShowThinking, setFoldActivity, setBusyMode) and the ui store holds them.
 import { lazy, Suspense, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { chunk } from "../../core/chunk.ts";
+import { chunk, reloadPage } from "../../core/chunk.ts";
 import { api } from "../../core/api.ts";
 import { i18nApi, loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
@@ -148,9 +148,9 @@ function RestartCard({ t }: { t: T }) {
     while (Date.now() < until) {
       await new Promise((r) => setTimeout(r, 500));
       const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-      if (r && r.status === 401) { location.reload(); return; } // (the new process wants a login)
+      if (r && r.status === 401) { reloadPage(); return; } // (the new process wants a login)
       const next = r && r.ok ? await r.json().catch(() => null) : null;
-      if (restartedServer(before, next)) { location.reload(); return; }
+      if (restartedServer(before, next)) { reloadPage(); return; }
     }
     setBusy(false);
     setMsg({ text: () => t("settings.restart.timeout"), kind: "error" });

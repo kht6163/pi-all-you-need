@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { UpdateStatus } from "../../../src/shared/update.ts";
 import { api } from "../../core/api.ts";
+import { reloadPage } from "../../core/chunk.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
@@ -157,9 +158,9 @@ export function UpdateBlock() {
       while (Date.now() < until) {
         await new Promise((res) => setTimeout(res, 500));
         const res = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-        if (res && res.status === 401) { location.reload(); return; }
+        if (res && res.status === 401) { reloadPage(); return; }
         const next = res && res.ok ? await res.json().catch(() => null) : null;
-        if (restartedServer(before, next)) { location.reload(); return; }
+        if (restartedServer(before, next)) { reloadPage(); return; }
       }
       setApplying(false);
       setMsg({ text: () => t("settings.restart.timeout"), kind: "error" });

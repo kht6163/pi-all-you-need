@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 import type { DrainKind, DrainView } from "../../../src/shared/drain.ts";
 import { drainStore, drainWhat, loadDrain } from "./drain-store.ts";
 import { api } from "../../core/api.ts";
+import { reloadPage } from "../../core/chunk.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
@@ -35,9 +36,9 @@ export function DrainNotice({ kind, load }: { kind: DrainKind; load?: boolean })
       while (!gone && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 1000));
         const r = await fetch("/api/me", { credentials: "same-origin" }).catch(() => null);
-        if (r && r.status === 401) { location.reload(); return; }
+        if (r && r.status === 401) { reloadPage(); return; }
         const next = r && r.ok ? await r.json().catch(() => null) : null;
-        if (restartedServer(before, next)) { location.reload(); return; }
+        if (restartedServer(before, next)) { reloadPage(); return; }
       }
     })();
     return () => { gone = true; };

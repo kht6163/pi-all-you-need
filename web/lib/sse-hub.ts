@@ -16,7 +16,8 @@
 //           state(s) (a state of the session's stream: the page draws it), down() (the session's stream erred: the
 //           page says it is reconnecting), authCheck() (a stream erred: the page asks /api/me, a 401 shows the login),
 //           probe(id) -> Promise<"ok"|"missing"|"login"|"error"> (an aux stream's hard failure),
-//           report?(what, err) (an aux callback threw), parkMs? (60 s), watch? (a streamWatcher's watch; default lib's) }
+//           report?(what, err) (an aux callback threw), parkMs? (60 s), watch? (a streamWatcher's watch; default lib's),
+//           reconnected?() (Stage 11.9i, D593: a page stream opened after one erred — the server may have restarted) }
 // The streams (EventSource reconnects by itself: the server's `retry: 1000`, Stage 7.9i; an error only says so):
 //   session: openSession(id) closes the one before, opens /api/sessions/<id>/events with resume(id)'s query, gives its
 //            messages to resume's take (or parses them) and draws the result, attaches the "session" handlers, closes
@@ -80,6 +81,8 @@ export function sseHub(env: any) {
 
   // ---- the two page streams and their watches
   let session: any = null, list: any = null;
+  let erred = false; // (any page stream's, so a stream made again after it still counts)
+  const opened = () => { if (erred) { erred = false; env.reconnected?.(); } };
   const watches: any = {};
   function watch(source: any, stream: string): void {
     watches[stream]?.w.stop();
@@ -117,7 +120,8 @@ export function sseHub(env: any) {
     s.onmessage = (ev: any) => { const st = via ? via.take(JSON.parse(ev.data)) : JSON.parse(ev.data); if (st) env.state(st); };
     attach(s, "session");
     syncList(); // (closes the list's own feed: this stream carries its events)
-    s.onerror = () => { env.down(); return env.authCheck(); };
+    s.onerror = () => { erred = true; env.down(); return env.authCheck(); };
+    s.onopen = opened;
     watch(s, "session");
   }
   function closeSession(): void {
@@ -131,7 +135,8 @@ export function sseHub(env: any) {
     const l = env.open("/api/sessions/events");
     list = l;
     attach(l, "list");
-    l.onerror = () => env.authCheck();
+    l.onerror = () => { erred = true; return env.authCheck(); };
+    l.onopen = opened;
     watch(l, "list");
   }
   function closeList(): void {
