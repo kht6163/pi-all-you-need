@@ -239,6 +239,27 @@ describe("folding cards", () => {
     d.done();
   });
 
+  test("(RV6 #2) cut arguments: no hunk and no count from them, the cut text and Show full; loaded whole, the write's hunk", async () => {
+    act(() => { stores().session.setState({ sid: "2" }); });
+    const was = legacy.api;
+    const asked: string[] = [];
+    legacy.api = async (p: string) => { asked.push(p); return { entryId: 7, args: { path: "a.ts", content: "one\ntwo\nthree\n" } }; };
+    try {
+      const item = { type: "tool", id: "w/1", name: "write", args: { path: "a.ts", content: "one\ntw…" }, argsClipped: true, status: "done", output: "ok", entryId: 7 };
+      const d = draw([["t:w", item]]);
+      const b = d.col.querySelector(".tool-full-args") as HTMLButtonElement;
+      expect([!!d.col.querySelector(".diff"), d.col.querySelector("pre.args")!.textContent!.includes("tw…"), !!d.col.querySelector(".count"), b.textContent]).toEqual([false, true, false, W.I18N.t("tool.showFull")]);
+      await act(async () => { b.click(); await Promise.resolve(); });
+      await waitFor(() => { expect(d.col.querySelectorAll(".diff .ln.add").length).toBe(3); });
+      expect([asked, !!d.col.querySelector(".tool-full-args"), !!d.col.querySelector("pre.args")]).toEqual([["/api/sessions/2/entry/7?call=w%2F1"], false, false]);
+      // whole arguments (no argsClipped): the hunk and the count as before
+      d.done();
+      const e = draw([["t:x", { ...item, id: "x", args: { path: "a.ts", content: "x\ny\n" }, argsClipped: undefined }]]);
+      expect([e.col.querySelectorAll(".diff .ln.add").length, e.col.querySelector(".count")!.textContent, !!e.col.querySelector(".tool-full-args")]).toEqual([2, "+2", false]);
+      e.done();
+    } finally { legacy.api = was; }
+  });
+
   test("a script card: its calls in rows, the gap after the server's first 50, an error folded behind its first line", () => {
     const calls = Array.from({ length: 52 }, (_, i) => ({ id: i + 1, name: "read", target: `f${i}`, path: `f${i}`, status: i === 51 ? "error" : "ok", error: i === 51 ? "bad\nmore" : undefined }));
     const d = draw([["t:s", { type: "tool", id: "s", name: "codemode", args: { code: "await read('x')" }, status: "done", calls, callsDropped: 9, output: "" }]]);

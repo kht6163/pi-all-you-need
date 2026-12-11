@@ -47,6 +47,7 @@ import { announceStopping, RESTART_CODE } from "./supervise.ts";
 import { createSystemFiles, SYSTEM_FILES_EXTENSION } from "./system-files.ts"; // the owner's SYSTEM.md / APPEND_SYSTEM.md (Stage 11.1k, D564)
 import { ensureDeps, prepareRestart } from "./deps.ts";
 import { versionInfo } from "./version.ts";
+import { toolCallArgs } from "./transcript.ts"; // a cut tool card's whole arguments (RV6 #2)
 import { errLine, maskAll, maskDeep, registerSecret, MIN_SECRET_LENGTH, setMaskLog, setTokenHashSource, takeShortSecretWarnings } from "./mask.ts";
 import { createGhTokenReader } from "./github.ts"; // gh's stored token, read for the masking only (Stage 6.4u, D352)
 import { createHostKeys, GH_START_WAIT_MS, piAgentDir, piAgentLabel } from "./host-keys.ts"; // the owner's keys outside this home masked (Stage 6.4t, D352)
@@ -1124,11 +1125,13 @@ export async function serve(opts: ServeOptions) {
     }
   });
   // The whole output of a clipped tool card (agent.ts toolResultText): {entryId, toolCallId, text, truncated}, masked,
-  // at most 1 MiB. 404 for an id that is not one of this session's tool results.
+  // at most 1 MiB. 404 for an id that is not one of this session's tool results. (RV6 #2) ?call=<id>: that call's whole
+  // arguments in the answer `entryId` ({entryId, args}, transcript.ts toolCallArgs; a card whose arguments the state cut).
   sessionRoute("entry", { sub: ID_SUB, subRequired: true }, async ({ req, conv, sub }) => {
     if (req.method !== "GET") return;
-    const r = await toolResultText(conv, Number(sub));
-    if (!r) return json(404, { error: "no such tool result" });
+    const call = new URL(req.url).searchParams.get("call");
+    const r = call !== null ? await toolCallArgs(conv, Number(sub), call) : await toolResultText(conv, Number(sub));
+    if (!r) return json(404, { error: call !== null ? "no such tool call" : "no such tool result" });
     return json(200, r);
   });
   sessionRoute("state", {}, async ({ req, conv }) => {

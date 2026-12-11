@@ -312,7 +312,7 @@ export function toolSummary(item: any) {
   }
   // (the count is of the whole diff, also past what the card shows; the server's cut (diffMore) is not counted)
   const hunks = item.name === "edit" && typeof item.diff === "string" && item.diff ? parseEditDiff(item.diff) : [];
-  if (!hunks.length) hunks.push(...toolHunks(item.name, a));
+  if (!hunks.length && !item.argsClipped) hunks.push(...toolHunks(item.name, a)); // (cut arguments: no count, RV6 #2)
   const count = hunks.length ? { add: hunks.reduce((n, h) => n + h.add, 0), del: hunks.reduce((n, h) => n + h.del, 0) } : null;
   const verb = tool ? t(tool.verb) : item.name || t("tool.verb.generic");
   return { icon: tool ? tool.icon : "wrench", verb, statusIcon: st.icon, target, chip, count, badge: st.badge ? t(st.badge) : "", tone: st.tone || "" };

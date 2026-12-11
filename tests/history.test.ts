@@ -7,6 +7,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
+import { MAX_ARG_SHOWN, toolCallArgs } from "../src/transcript.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
@@ -189,6 +190,30 @@ describe("historyItems", () => {
   });
 });
 
+describe("(RV6 #2) a call's arguments: cut in the state, whole in the conversation and at toolCallArgs", () => {
+  const write = (id: number, cid: string, content: string) => ({ id, kind: "pi.assistant", byTaskId: 1, model: [{ role: "assistant", stopReason: "toolUse", content: [{ type: "toolCall", id: cid, name: "write", arguments: { path: "a.ts", content } }] }] });
+  const content = `${SECRET}\n${"q\"\n".repeat(MAX_ARG_SHOWN)}`;
+  const entries = [user(1, "q"), write(2, "w1", content), result(3, "w1", "ok"), call(4, "c2", "ls"), result(5, "c2", "a")];
+
+  test("the state's copy is cut and marked; the conversation's entries (what the model reads) and the export are whole", () => {
+    const before = structuredClone(entries);
+    const s: any = A.summarize({ entries, docs: {} });
+    const [w, ls] = s.items.filter((i: any) => i.type === "tool");
+    expect([w.argsClipped, w.args.path, w.args.content.length, w.args.content.endsWith("…"), w.args.content.includes(SECRET)]).toEqual([true, "a.ts", MAX_ARG_SHOWN + 1, true, false]);
+    expect([ls.argsClipped, ls.args]).toEqual([undefined, { command: "ls" }]);
+    expect(entries).toEqual(before);
+    const full: any = A.summarize({ entries, docs: {} }, { full: true });
+    expect([full.items[1].argsClipped, full.items[1].args.content.length > 3 * MAX_ARG_SHOWN, full.items[1].args.content.includes(SECRET)]).toEqual([undefined, true, false]); // (masked: its secret replaced)
+  });
+
+  test("toolCallArgs: the stored call's whole arguments, masked; another id, a result's entry or a bad id: undefined", async () => {
+    const conv = fakeConv(entries);
+    const r: any = await toolCallArgs(conv, 2, "w1");
+    expect([r.entryId, r.args.path, r.args.content.length > MAX_ARG_SHOWN, r.args.content.includes(SECRET), r.args.content.endsWith('q"\n')]).toEqual([2, "a.ts", true, false, true]);
+    for (const [id, c] of [[2, "c2"], [3, "w1"], [4, "w1"], [0, "w1"], [NaN, "w1"], [2, ""]] as const) expect(await toolCallArgs(conv, id, c)).toBeUndefined();
+  });
+});
+
 describe("toolResultText", () => {
   const big = `${SECRET}\n${"y ".repeat(A.MAX_FULL_OUTPUT)}`;
   const conv = fakeConv([user(1, "q"), call(2, "c1", "cat"), result(3, "c1", `first line\n${SECRET}\nlast`), call(4, "c2", "big"), result(5, "c2", big)]);
@@ -309,6 +334,21 @@ describe("GET /api/sessions/:id/history and /entry/:entryId", () => {
     expect((await get(`/api/sessions/${sid}/entry`)).status).toBe(404);
     expect((await get(`/api/sessions/999999/entry/${tool.resultEntryId}`)).status).toBe(404);
     expect((await post(`/api/sessions/${sid}/entry/${tool.resultEntryId}`, {})).status).not.toBe(200);
+  }, 60000);
+
+  test("(RV6 #2) a call's long argument is cut in the state (argsClipped) and whole at /entry/<entryId>?call=<id>; the tool ran with it whole", async () => {
+    const long = `echo ${"z".repeat(MAX_ARG_SHOWN + 100)}`;
+    expect((await post(`/api/sessions/${other}/messages`, { text: `STUB_BASH:${long}` })).status).toBe(202);
+    const st = await idle(other);
+    const tool = st.items.find((i: any) => i.type === "tool");
+    expect([tool.status, tool.argsClipped, tool.args.command.length, tool.args.command.endsWith("z…")]).toEqual(["done", true, MAX_ARG_SHOWN + 1, true]);
+    expect(tool.output.trim().length).toBe(MAX_ARG_SHOWN + 100); // (the command the tool ran: the whole one)
+    const r = await get(`/api/sessions/${other}/entry/${tool.entryId}?call=${encodeURIComponent(tool.id)}`);
+    expect([r.status, r.body.entryId, r.body.args.command === long]).toEqual([200, tool.entryId, true]);
+    // another call id, the result's entry, another session: 404
+    for (const path of [`${other}/entry/${tool.entryId}?call=nope`, `${other}/entry/${tool.resultEntryId}?call=${encodeURIComponent(tool.id)}`, `${sid}/entry/${tool.entryId}?call=${encodeURIComponent(tool.id)}`]) {
+      expect([path, (await get(`/api/sessions/${path}`)).status]).toEqual([path, 404]);
+    }
   }, 60000);
 
   test("bad before / limit are 400; an unknown session is 404; a trailing id is not a history route", async () => {

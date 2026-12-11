@@ -131,10 +131,10 @@
 .tool[data-status=interrupted] .st{ color:var(--fg-muted); }
 .tool-body > .diff + .term, .tool-body > .args + .term{ border-top:1px solid var(--border); }
 /* a clipped output's "Show full output" (above it: the start is what is missing) */
-.tool-full{ display:block; width:100%; margin:0; padding:var(--s-2) var(--s-4); border:0; background:var(--surface-2); color:var(--fg); font-size:13px; text-align:left; cursor:pointer; }
-.tool-full:hover:not(:disabled){ text-decoration:underline; }
+.tool-full-args, .tool-full{ display:block; width:100%; margin:0; padding:var(--s-2) var(--s-4); border:0; background:var(--surface-2); color:var(--fg); font-size:13px; text-align:left; cursor:pointer; }
+.tool-full:hover:not(:disabled), .tool-full-args:hover{ text-decoration:underline; }
 .tool-full:disabled{ opacity:.6; cursor:default; }
-.tool-body > * + .tool-full, .tool-body > .tool-full + .term{ border-top:1px solid var(--border); }
+.tool-body > * + .tool-full, .tool-body > * + .tool-full-args, .tool-body > .tool-full + .term{ border-top:1px solid var(--border); }
 .tool-body .args{ margin:0; padding:var(--s-3) var(--s-4); font:13px/1.55 var(--font-mono); color:var(--fg-muted); white-space:pre-wrap; overflow-wrap:anywhere; }
 /* code mode card: the script (a code block without its own frame), the script's tool calls, then the output */
 .tool-body:has(> .codeblock.script){ max-height:560px; }

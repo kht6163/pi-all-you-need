@@ -344,6 +344,8 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
   useFolds();
   const loc = useLocale();
   const [full, setFull] = useState<{ id: number; text: string; cut: boolean } | null>(null);
+  // (RV6 #2) arguments the server cut (argsClipped: a long string's start), loaded whole on Show full
+  const [fullArgs, setFullArgs] = useState<{ key: string; args: any } | null>(null);
   const [ref, cb] = useRow<HTMLDetailsElement>(rowRef, { __item: item });
   const body = useRef<HTMLDivElement>(null);
   useHostParts("toolCard", item, () => [ref.current, item, body.current], () => body.current);
@@ -389,11 +391,29 @@ const ToolView: RowView = ({ item, rowKey, rowRef }) => {
       {term(t("tool.output"))}
     </>;
   } else {
-    // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result
-    const hunks = toolHunks(item.name, item.args, item.diff, item.diffMore) as unknown[];
-    const argsSig = loc + JSON.stringify(item.args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : "");
+    // hunk headers are translated: a language switch rebuilds; an edit's real diff (item.diff) comes with its result;
+    // cut arguments make none (a part of a file would read as the whole) until they come whole
+    const callKey = `${item.entryId}:${item.id}`, whole = fullArgs && fullArgs.key === callKey ? fullArgs.args : null;
+    const args = whole ?? item.args, cutArgs = !!item.argsClipped && !whole;
+    const hunks = toolHunks(item.name, cutArgs ? {} : args, item.diff, item.diffMore) as unknown[];
+    const argsSig = loc + JSON.stringify(args ?? {}) + (typeof item.diff === "string" ? `\u0000${item.diffMore ?? 0}\u0000${item.diff}` : "");
+    const loadArgs = async (): Promise<void> => {
+      const at = sid;
+      if (loading.current || !at) return;
+      loading.current = true;
+      try {
+        const r: any = await api(`/api/sessions/${at}/entry/${item.entryId}?call=${encodeURIComponent(String(item.id))}`);
+        if (!ref.current?.isConnected) return;
+        flushSync(() => setFullArgs({ key: callKey, args: r.args ?? {} }));
+      } catch (err: any) {
+        page.notice(() => t("tool.showFullFailed", { error: requestErrorText(err.code, err.message, err.params) }));
+      } finally { loading.current = false; }
+    };
+    const argsBtn = cutArgs && typeof item.entryId === "number" && item.id !== undefined
+      ? <button type="button" className="tool-full-args" onClick={(e) => { e.stopPropagation(); void loadArgs(); }}>{t("tool.showFull")}</button> : null;
     inner = <>
-      {hunks.length ? <Diff hunks={hunks} sig={argsSig} /> : item.name === "bash" || item.name === "read" ? null : <pre className="args">{JSON.stringify(item.args ?? {}, null, 2)}</pre>}
+      {hunks.length ? <Diff hunks={hunks} sig={argsSig} /> : item.name === "bash" || item.name === "read" ? null : <pre className="args">{JSON.stringify(args ?? {}, null, 2)}</pre>}
+      {hunks.length ? null : argsBtn}
       {item.images > 0 && typeof item.resultEntryId === "number" ? <ToolImages sid={sid} item={item} /> : null}
       {fullBtn}
       {term()}

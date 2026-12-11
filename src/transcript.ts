@@ -877,6 +877,16 @@ export const MAX_TOOL_OUTPUT = 8000;
 export const MAX_CALL_OUTPUT = 2000;
 /** Longest edit diff on a card (the start is kept, cut at a line end; diffMore counts the lines left out). */
 export const MAX_EDIT_DIFF = 16000;
+/** Longest string in a call's arguments on a card (its start kept; argsClipped: GET /entry/<entryId>?call=<id> has them). */
+export const MAX_ARG_SHOWN = 4000;
+/** `v` with every string over `max` cut to its start (clipMasked) and "…"; `v` itself when none is. */
+const clipArgs = (v: any, max: number): any => {
+  if (typeof v === "string") return v.length > max ? `${clipMasked(v, max)}…` : v;
+  if (!v || typeof v !== "object") return v;
+  const pairs = Object.entries(v).map(([k, x]) => [k, clipArgs(x, max)] as const);
+  if (pairs.every(([k, y]) => y === v[k])) return v;
+  return Array.isArray(v) ? pairs.map(([, y]) => y) : Object.fromEntries(pairs);
+};
 /**
  * The per-item cuts of masked items (state and history: they are resent / paged, never the export): a long tool output
  * keeps its end and is marked truncated (with its resultEntryId the UI loads the whole of it, GET /entry/<id>); long
@@ -893,6 +903,12 @@ export function clipItems(items: any[]) {
       // (a first line longer than the cap leaves nothing: the card falls back to the arguments' oldText/newText)
       if (end <= 0) delete item.diff;
       else { item.diffMore = item.diff.split("\n").length - item.diff.slice(0, end).split("\n").length; item.diff = item.diff.slice(0, end); }
+    }
+    // (RV6 #2) a call's arguments the same way (a write's content, an edit's texts: tens of KB each in the state resent
+    // on every tick, and signed again by the page); a copy, never the masked items' own objects changed in place
+    if (item.type === "tool" && item.args && typeof item.args === "object") {
+      const args = clipArgs(item.args, MAX_ARG_SHOWN);
+      if (args !== item.args) { item.args = args; item.argsClipped = true; }
     }
     if (item.type === "tool" && typeof item.output === "string") {
       if (item.output.length > MAX_TOOL_OUTPUT) { item.output = clipMasked(item.output, MAX_TOOL_OUTPUT, { end: true }); item.truncated = true; }
@@ -998,6 +1014,21 @@ export async function toolResultText(conv: any, entryId: number): Promise<{ entr
   if (!entry || Number(entry.id) !== entryId || entry.kind !== "pi.tool-result" || !message) return undefined;
   const { text, truncated } = maskAllClipped(textOf(message.content));
   return { entryId, toolCallId: maskAll(String(message.toolCallId ?? "")), text, truncated };
+}
+
+/**
+ * (RV6 #2) A stored call's whole arguments (GET /api/sessions/:id/entry/:entryId?call=<id>: a card whose arguments
+ * clipItems cut), masked (display level) as the state's. undefined for an entry that is not one of this conversation's
+ * answers holding call `callId`. shortcut: no size cap — a call's arguments are the model's own output (its output
+ * tokens bound them); add one if a provider's grows past the 1 MiB GET /entry/<id> gives a tool result.
+ */
+export async function toolCallArgs(conv: any, entryId: number, callId: string): Promise<{ entryId: number; args: unknown } | undefined> {
+  if (!Number.isSafeInteger(entryId) || entryId < 1 || !callId) return undefined;
+  const page = await conv.entries({ minEntryId: entryId, maxEntryId: entryId }, 1, undefined, context);
+  const entry = page.items?.[0];
+  const parts = entry && Number(entry.id) === entryId && entry.kind === "pi.assistant" ? entry.model?.[0]?.content : undefined;
+  const part = Array.isArray(parts) ? parts.find((p: any) => p?.type === "toolCall" && p.id === callId) : undefined;
+  return part ? { entryId, args: maskDeep(part.arguments ?? {}) } : undefined;
 }
 
 // ---- images a tool returned (Stage 2.5m; adapted from pi-pocket (MIT) transcripts.ts entryImage and the
