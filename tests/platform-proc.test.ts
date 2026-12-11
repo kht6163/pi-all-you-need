@@ -14,6 +14,8 @@ import {
   type OsRunAsync,
 } from "../src/platform/proc.ts";
 import { codeOf } from "./helpers/code-of.ts";
+import { code } from "./helpers/code-ast.ts";
+import { buildLifeline } from "../src/lifeline.ts";
 import { reapFiles } from "../src/reap.ts";
 import { endTree, parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
 import { ROOT, tmpHome } from "./helpers/env.ts";
@@ -353,7 +355,7 @@ test("the layer imports Node built-ins and the SSH helper's tree only, Bun's API
   // (Stage 10.6t, D528) index.ts goes into the SSH helper, which node may run: no Bun there. proc.ts runs in bun only
   // (the server, its lifeline: Bun.build target bun, run by process.execPath) and asks ps without blocking through
   // Bun.spawn — node:child_process' async calls lose their exit under macOS `bun test` (oven-sh/bun#45483).
-  expect(readFileSync(join(ROOT, "src/platform/index.ts"), "utf8")).not.toMatch(/\bBun\./);
+  expect(code(["src/platform/index.ts"]).names.has("Bun")).toBe(false); // (AST)
   const proc = codeOf("proc.ts", readFileSync(join(ROOT, "src/platform/proc.ts"), "utf8"));
   expect([...proc.matchAll(/^import \{([^}]*)\} from "node:child_process";/gm)].map((m) => m[1]!.trim())).toEqual(["spawnSync"]);
   expect(/\bBun\.spawn\(/.test(proc)).toBe(true);
@@ -365,7 +367,9 @@ test("the SSH helper's bundle (target node) carries the platform index, never pr
   const ins = Object.keys((r as unknown as { metafile: { inputs: Record<string, unknown> } }).metafile.inputs);
   expect(ins.some((i) => i.endsWith("platform/index.ts"))).toBe(true);
   expect(ins.filter((i) => i.endsWith("platform/proc.ts"))).toEqual([]);
-  expect(readFileSync(join(ROOT, "src/lifeline.ts"), "utf8")).toMatch(/entrypoints: \[join\(import\.meta\.dir, "lifeline\.ts"\)\], target: "bun"/);
+  // the lifeline's own bundle (buildLifeline, at each server start) is target bun: Bun's "// @bun" pragma heads it
+  await buildLifeline(join(dir, "lifeline.js"));
+  expect(readFileSync(join(dir, "lifeline.js"), "utf8").startsWith("// @bun\n")).toBe(true);
 }, 30_000);
 
 describe("psRunAsync (Stage 10.6t, D528): Bun.spawn, the shapes execFile gave", () => {

@@ -6,7 +6,7 @@
 // model answers; no network. Run:
 //   bun test tests/speed.test.ts
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { MIN_STREAM_WINDOW_MS, responseSpeed, TIMING_FIELD, timingModels } from "../src/models.ts";
@@ -22,7 +22,6 @@ require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 
-const ROOT = join(import.meta.dir, "..");
 const ctx = A.context;
 const tmp = tmpHome("piayn-speed-");
 
@@ -235,7 +234,7 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
     // (Stage 10.4s, D505) a Fast / Ultra Fast answer's tag after its speed
     expect(itemsSource()).toContain('return v ? <span className="msg-speed" title={v.title}>{v.text}{f && <> <span className="tag">{f == "ultrafast" && "Ultra "}Fast</span></>}</span> : null;');
     expect(itemsSource()).toContain("<Speed speed={item.speed} />");
-    expect(readFileSync(join(ROOT, "web/features/transcript/more.tsx"), "utf8")).toContain('<span className="live-speed" hidden={!speed} title={v.speed ? v.speed.title : ""}>{speed}</span>'); // (Stage 8.6f)
+    // (the working row's speed: tests/web-items.test.tsx "the working row: the run's newest answer's speed …")
     expect(css).toMatch(/\.msg-speed\{/);
     expect(css).toMatch(/\.live-speed\{/);
   });

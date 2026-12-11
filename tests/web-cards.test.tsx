@@ -17,13 +17,13 @@ const W = await webEnv();
 const { act, fireEvent } = W;
 const g = globalThis as any;
 const App = W.lib.hookRegistry(["state", "sessionClose", "sessionMenu", "headMenu", "toolCard"]);
-const rec = { notices: [] as string[], drawn: 0, synced: 0, stopped: 0, ctx: [] as any[], sse: {} as Record<string, (e: { data: unknown }) => void>, overlays: {} as Record<string, () => void>, refreshed: 0 };
+const rec = { notices: [] as string[], drawn: 0, synced: 0, stopped: 0, ctx: [] as any[], sse: {} as Record<string, (e: { data: unknown }) => void>, overlays: {} as Record<string, () => void>, refreshed: 0, cleared: 0 };
 const stack = new Map<string, () => void>();
 setPage({
   on: App.on, handlers: (n: string) => App.handlers(n), notice: (m: () => string) => rec.notices.push(typeof m === "function" ? m() : m),
   onSse: (event: string, fn: (e: { data: unknown }) => void) => { rec.sse[event] = fn; }, overlay: (name: string, o: { close: () => void }) => { rec.overlays[name] = o.close; },
   renderSessions: () => { rec.drawn++; }, syncRowStates: () => { rec.synced++; }, refreshSessions: async () => { rec.refreshed++; }, stop: () => { rec.stopped++; },
-  uuid: () => "u-1", currentProjectId: () => "p1", clearNotice: () => {}, closeOverlays: () => {}, sessionName: () => "S",
+  uuid: () => "u-1", currentProjectId: () => "p1", clearNotice: () => { rec.cleared++; }, closeOverlays: () => {}, sessionName: () => "S",
   openCtxDialog: (o: any) => rec.ctx.push(o), cxFailed: (e: Error) => () => e.message,
   backStack: { open: (k: string, f: () => void) => stack.set(k, f), close: async (k: string) => { stack.delete(k); }, has: (k: string) => stack.has(k) },
 });
@@ -257,9 +257,10 @@ describe("plan mode", () => {
     // checked, its words sent with the approval; the log follows again
     act(() => { stores().session.setState({ stick: false }); fireEvent.click(q("#plan-goal input[type=checkbox]")); });
     answer = () => ({ goal: { command: "bun test" } });
+    const cleared = rec.cleared;
     await act(async () => { fireEvent.click(q("#plan-approve")); });
     await tick();
-    expect([calls, stores().session.getState().stick, rec.notices]).toEqual([[["POST", "/api/sessions/s1/plan", { approve: true, requestId: "u-1", goal: "bun test" }]], true, [T("goal.set", { command: "bun test" })]]);
+    expect([calls, stores().session.getState().stick, rec.notices, rec.cleared - cleared]).toEqual([[["POST", "/api/sessions/s1/plan", { approve: true, requestId: "u-1", goal: "bun test" }]], true, [T("goal.set", { command: "bun test" })], 1]); // (the approval clears the notice line first)
     // checked and empty: said, nothing sent; plan_off says nothing
     act(() => { fireEvent.change(box, { target: { value: " " } }); });
     await act(async () => { fireEvent.click(q("#plan-approve")); });

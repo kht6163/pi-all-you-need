@@ -139,7 +139,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
   test("app.js: colors as data-color (never an inline style), POST /api/sessions names the project, picker consumes its Esc", () => {
     const page = code(pageFiles()); // (AST: comments and strings do not count)
     expect([callsOf(page, "setAttribute", "style"), page.calls.filter((c) => /\.style\.setProperty$/.test(c.callee)), page.names.has("cssText")]).toEqual([[], [], false]);
-    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('data-color={projectColor(p)}'); // (Stage 8.5i: the chooser's squares)
+    // (the chooser's squares' data-color: tests/web-menus.test.tsx "in #sidebar, hidden while closed; ...", Stage 8.5i)
     // newSession + ensureSession through postSession; the body names the project (newSessionBody adds worktree: true
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
     // cannot have one)
@@ -194,7 +194,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(render).toContain("sessionListFull(l.sessions, l.more)");
     expect(render).toContain("pageList().ensureProjectList(pid)");
     expect(render).toContain("projectEmptyState(full, e)");
-    expect(readFileSync(join(ROOT, "web", "core", "list.ts"), "utf8")).toContain("/api/sessions?project="); // (Stage 8.5a: the list's data actions; tests/web-list.test.ts)
+    // (?project= per group: tests/web-list.test.ts "answered after a `sessions`, `title` and `tags` event ...", Stage 8.5a)
     for (const k of ["project.loadingSessions", "project.sessionsFailed"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { error: "E1" })));
       for (const x of texts) expect(x).not.toBe(k);
@@ -204,7 +204,7 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     // rename / archive / delete keep the loaded per-project lists in step
     // (Stage 8.5a: LIST.patchRow / forget change every list that holds the row, tests/web-list.test.ts)
     // (a rename: tests/web-page-sessions.test.ts "renameSession: every list that holds the row")
-    expect(readFileSync(join(ROOT, "web", "features", "menus", "actions.ts"), "utf8")).toContain("pageList().patchProjLists(s.id)"); // (Stage 8.5g: archive)
+    // (archive: tests/web-menus.test.tsx "archive: the row leaves the projects' own lists", Stage 8.5g)
     // (forgetSession: the page's sessionForget LIST.forget, tests/web-registries.test.ts "the page loads")
   });
 
@@ -303,10 +303,8 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // (no project: the picker asks, askedForProject, no POST: tests/web-page-sessions.test.ts "ensureSession")
     // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
     // (the send's catch: web/core/composer.ts, Stage 8.7a: the text stays for after it)
-    expect(require("node:fs").readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8")).toContain("if (env.askedForProject(e)) { /* the folder picker asks for a project; the text stays for after it */ }");
-    const atts = readFileSync(join(ROOT, "web", "core", "attachments.ts"), "utf8"); // (Stage 8.7b)
-    expect(atts).toContain('if (!env.askedForProject(err)) env.notice(() => env.t("att.sessionFailed"');
-    expect(readFileSync(join(import.meta.dir, "..", "web", "core", "models.ts"), "utf8")).toContain('if (!env.askedForProject(err)) setMsg(() => env.t("model.change_failed"'); // (the model menu: web/core/models.ts, Stage 8.7d)
+    // (at runtime: tests/web-composer.test.tsx "no project: the picker asks ...", tests/web-attachments.test.tsx "no session
+    // yet: ensureSession gets the files ...", tests/web-model-chip.test.tsx "a model chosen with no session ...")
     // the new-session buttons go through newSession (no direct POST without a project)
     // (#new and #new-top: tests/web-page-app.test.ts "the page's listeners")
     // (the picker's Open in "new" mode adds the folder and then starts the session in it: tests/web-picker.test.tsx)
@@ -330,7 +328,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // (newOnce, its busy marks and newSession through it: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
     expect(LIST_TSX).toContain('aria-busy={busy ? "true" : undefined}'); // (the header's "+": React since Stage 8.5d)
     expect(LIST_TSX).toContain("busy={!!page.newBusy(pid)}");
-    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('aria-busy={page.newBusy(p.id) ? "true" : undefined}'); // (Stage 8.5i: the chooser)
+    // (the chooser's busy row: tests/web-menus.test.tsx "in #sidebar, hidden while closed; ...", Stage 8.5i)
     // every POST of a new session goes through newOnce (ensureSession: tests/web-page-sessions.test.ts; postSession is called nowhere else, AST)
     expect(callsOf(code(pageFiles()), "postSession")).toEqual([]);
     expect((sessionsSource().match(/"postSession"/g) ?? []).length).toBe(1);
@@ -347,7 +345,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
   });
 
   test("files pasted or dropped with no project wait in the picker and are attached to the session Open starts", () => {
-    expect(readFileSync(join(ROOT, "web", "core", "attachments.ts"), "utf8")).toContain("await env.ensureSession(undefined, { files, pasted })"); // (Stage 8.7b)
+    // (ensureSession gets them: tests/web-attachments.test.tsx "no session yet: ensureSession gets the files ...", Stage 8.7b)
     // (they wait in the picker and the session Open starts gets them: tests/web-picker.test.tsx, Stage 8.5j)
     // (askForProject hands them on: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
   });

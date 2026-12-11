@@ -183,7 +183,7 @@ describe("model favorites (Stage 2.5s): groupModelRows, the star, the routes' cl
     for (const f of ["web/features/models-tab/ModelsPane.tsx", "web/features/projects/ProjectsPane.tsx", "web/features/model-chip/ModelChip.tsx"]) expect(readFileSync(join(ROOT, f), "utf8")).toContain("groupModelRows(rows, ");
     expect(code(pageFiles()).calls.filter((c) => c.name === "groupModelRows" && c.args.length === 1)).toEqual([]); // (AST: never without the favorites)
     expect(spriteSource()).toContain('<symbol id="i-star"');
-    expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain("return [...others.filter(starred), ...others.filter((x) => !starred(x))];"); // resend "other model" list (React since Stage 8.6i)
+    // (resend's "other model" list, favorites first: tests/web-fork.test.tsx "Resend: this model …")
     for (const f of I18N_LOCALES) {
       const src = publicSource(`i18n/${f}.js`);
       for (const k of ["model.favorites", "model.star", "model.unstar", "model.favorite_failed", "err.bad_favorites"]) expect([f, k, src.includes(`"${k}":`)]).toEqual([f, k, true]);
@@ -227,7 +227,7 @@ describe("providers page and model chip wiring (app.js / index.html)", () => {
   });
   test("app.js: focus and per-session state survive rebuilds (model menu, sign-in card, empty state, images)", () => {
     // an empty long-poll does not draw the card again (the sign-in card's focus: tests/web-providers.test.tsx)
-    expect(readFileSync(join(ROOT, "web/features/providers/store.ts"), "utf8")).toContain("if (!same) bump();");
+    // (tests/web-providers.test.tsx "a sign-in's empty long-poll …")
     // (the model menu keeps the keyboard across a rebuild and closes when Tab leaves it: tests/web-model-chip.test.tsx, Stage 8.7d)
     // the empty state names the chip's model; images follow the open session's model
     // (the empty state's line at runtime: tests/web-page-app.test.ts "/api/me's model reaches the empty state's line", web-page-sessions "setView")
@@ -295,7 +295,7 @@ describe("settings view (#settings/<tab>): one dialog with providers / models / 
     // the queue bar's toggle is scoped: the settings radios are .seg-btn too
     const page = code(pageFiles()); // (AST)
     expect(callsOf(page, "querySelectorAll", ".seg-btn")).toEqual([]);
-    expect(readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8")).toContain('api("/api/models/default"'); // the models tab saves the default
+    // (the models tab saves the default: tests/web-models-tab.test.tsx "the default model: …")
     for (const k of ["piaynProvider", "openProvider", "closeProvider", "leaveProvider"]) expect([k, page.names.has(k)]).toEqual([k, false]);
     for (const k of ["provider", "theme-toggle", "provider-btn"]) expect([k, [...page.strings].some((x) => x === k || x.includes(`#${k}`) || x === `${k}-btn`)]).toEqual([k, false]);
     for (const k of ["#theme-toggle", "lang-pick", "data-page=provider", "#provider-btn", "view-provider"]) expect(css).not.toContain(k);
@@ -326,9 +326,8 @@ describe("code mode UI helpers (lib.js) and wiring", () => {
 
   test("wiring: settings select, the code icon, the script card", () => {
     const html = htmlSource();
-    expect(readFileSync(join(ROOT, "web/features/models-tab/ModelsPane.tsx"), "utf8")).toContain('id="st-codemode"');
+    // (the select and its save: tests/web-models-tab.test.tsx "code mode: …")
     expect((spriteSource().match(/id="i-code"/g) ?? []).length).toBe(1);
-    expect(readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8")).toContain('api("/api/settings/codemode", { method: "POST"');
     const items = itemsSource(); // (Stage 8.6e: the script card is React, web/features/transcript/items.tsx)
     expect(items).toContain('if (item.name === "codemode") {');
     // over 256 calls the "N more" line goes into the gap after the server's first rows, not after the list
@@ -387,12 +386,9 @@ describe("expired sign-in notice (Stage 2.5l)", () => {
     // pinned per caller, not by count (Stage 3.5y): another fragment may clear the notice too
     // (Stage 8.7c: a command's run and a !cmd's: web/features/composer/commands.ts, web/features/shell)
     for (const f of ["web/features/composer/commands.ts", "web/features/shell/index.ts"]) expect([f, readFileSync(join(ROOT, f), "utf8").includes("cp?.clearNotice();")]).toEqual([f, true]);
-    expect(readFileSync(join(ROOT, "web/core/composer.ts"), "utf8")).toContain("c.clearNotice();"); // a message's send
-    // a plan approval (web/features/plan since Stage 8.6h: legacy clearNotice)
-    expect(readFileSync(join(ROOT, "web/features/plan/Plan.tsx"), "utf8")).toContain("page.clearNotice();");
-    // the other plain notice("") callers: the link's click, the archive undo's timer (only its own notice, Stage 2.5q)
-    expect(readFileSync(join(ROOT, "web/features/composer/Composer.tsx"), "utf8")).toContain('onClick={() => { const run = act.run; actions()?.notice(""); run(); }}');
-    expect(readFileSync(join(ROOT, "web/features/menus/actions.ts"), "utf8")).toContain('if (page.noticeAction() === action) page.notice("");'); // (Stage 8.5g)
+    // a message's send: tests/web-composer.test.tsx "a send clears the notice line …"; a plan approval: tests/web-cards.test.tsx
+    // "the bar: …"; the other plain notice("") callers: the link's click (web-composer "an error by default, …"), the archive
+    // undo's timer, only its own notice, Stage 2.5q (web-menus "archive: … the timer clears only its own notice")
     // (a language switch keeps the link: web/features/composer NoticeLine draws the text function and the action again)
     expect(me).toContain('if (!callPort("flowActive")) afterProviderChange();');
   });

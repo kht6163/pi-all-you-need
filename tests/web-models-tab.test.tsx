@@ -98,7 +98,7 @@ describe("Stage 8.7h: Settings > Models (React)", () => {
     expect([sel.value, sel.disabled, [...sel.options].map((o) => o.value), $("sm-code-hint").textContent]).toEqual(["on", false, ["off", "on", "only", "auto"], t("settings.codeMode.hint.on")]);
     await act(async () => { fireEvent.change(sel, { target: { value: "only" } }); });
     await waitFor(() => expect($("sm-code-msg").textContent).toBe(t("settings.codeMode.saved", { mode: t("settings.codeMode.only") })));
-    expect([calls[0]!.body, sel.value, sel.disabled, document.activeElement]).toEqual([{ mode: "only" }, "only", false, sel]);
+    expect([calls[0]!.path, calls[0]!.method, calls[0]!.body, sel.value, sel.disabled, document.activeElement]).toEqual(["/api/settings/codemode", "POST", { mode: "only" }, "only", false, sel]);
     me({ provider: "p", modelId: "b" });
     expect([$("sm-code-model").hidden, $("sm-code-model").textContent]).toEqual([false, t("settings.codeMode.modelHint")]);
     act(() => M.modelsTaken({ codeMode: "off", codeModePinned: true }));

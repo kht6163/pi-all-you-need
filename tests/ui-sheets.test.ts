@@ -53,7 +53,7 @@ describe("modelTags (Stage 5.5z; the attachment chip: tests/web-attachments.test
     const rows = readFileSync(join(import.meta.dir, "..", "web/ui/model-rows.tsx"), "utf8"), tags = rows.slice(rows.indexOf("export function Tags"));
     const order = ["prov.needs_sign_in", "fmtContext", "pv.tag.vision", "pv.tag.reasoning", "model.tag.codeMode"].map((k) => tags.indexOf(k));
     expect(order.every((x, i) => x > 0 && (i === 0 || x > order[i - 1]!))).toBe(true);
-    expect(readFileSync(join(import.meta.dir, "..", "web/features/model-chip/ModelChip.tsx"), "utf8")).toContain('<Tags m={m} cls="mm-tags" />');
+    // (the menu's rows draw Tags in .mm-tags: tests/web-model-chip.test.tsx "opens with its layer: …")
     expect(code(pageFiles()).names.has("modelTags")).toBe(false); // (AST)
   });
 });

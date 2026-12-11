@@ -33,7 +33,7 @@ function vanilla(o: { mobile?: boolean; coarse?: boolean } = {}) {
     closeOverlays: (x: string) => calls.push(`overlays:${x}`),
     backStack: { open: (k: string, f: () => void) => { calls.push(`open:${k}`); layers.set(k, f); }, close: (k: string) => { calls.push(`close:${k}`); layers.delete(k); return Promise.resolve(); }, has: (k: string) => layers.has(k) },
     focusBack: (n: HTMLElement | null) => { calls.push(`focusBack:${n ? n.id || n.className : ""}`); n?.focus(); return !!n; },
-    closeStream: () => calls.push("stream"), syncList: () => calls.push("feed"),
+    closeStream: () => calls.push("stream"), syncList: () => calls.push(document.getElementById("app")?.hidden === false ? "feed:app-shown" : "feed"), // (showLogin: after hiding the app, else it would reopen)
     refreshSessions: async (pre: unknown) => { calls.push(`refresh:${pre ?? ""}`); }, openSession: (id: string) => calls.push(`openSession:${id}`),
     keepAsked: (id?: string | null) => calls.push(`keepAsked:${id ?? ""}`), refreshMe: async () => { calls.push("me"); },
   });

@@ -480,6 +480,25 @@ describe("web/core/page/sessions.ts at run time (was source checks, Stage 8.9b)"
     (P as any).keepAsked(); // (none on its way: nothing)
     expect(location.hash).toBe("#5");
   });
+  test("keepAsked (D441): its address write waits for the back stack (whenIdle), as syncHash's does", async () => {
+    answers["/api/sessions"] = { sessions: [{ id: "5", title: "five" }, { id: "6", title: "six" }] };
+    answers["/api/projects"] = { projects: [] };
+    S.session.setState({ sid: "5" });
+    location.hash = "#6";
+    P.onHashChange(); // (its resolution on its way)
+    history.replaceState(null, "", "#5"); // (our go(-n) under way)
+    const waiting: (() => void)[] = [];
+    g.__piaynPageHead.backStack = { whenIdle: (f: () => void) => waiting.push(f) };
+    try {
+      (P as any).keepAsked();
+      expect([location.hash, waiting.length]).toEqual(["#5", 1]);
+      waiting[0]!();
+      expect(location.hash).toBe("#6");
+    } finally { delete g.__piaynPageHead.backStack; }
+    location.hash = "#5";
+    P.onHashChange(); // (the open one again: the resolution of #6 left)
+    await flush();
+  });
 });
 
 // (Stage 10.6at) The person's home is kept: refreshSessions opens the most recent session by itself only on the page's

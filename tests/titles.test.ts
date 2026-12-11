@@ -112,6 +112,20 @@ describe("the title request in the agent", () => {
     });
   }, 60000);
 
+  // (Stage 4.9a) a side request: no cache kept, out of the session's Anthropic thread (Pi 1.5.1), aborted by its own timer
+  test("the request: no cache, no continuation, its own signal", async () => {
+    const asked: any[] = [];
+    const wrap = (m: any) => new Proxy(m, { get(t, p) {
+      const v = Reflect.get(t, p);
+      if (p === "completeSimple") return (...a: any[]) => { asked.push(a[2]); return v.apply(t, a); };
+      return typeof v === "function" ? v.bind(t) : v;
+    } });
+    await withAgent("opts", async (agent, c) => {
+      await run(agent, c, LONG);
+      expect(asked.map((o) => [o.cacheRetention, o.disableContinuation, o.signal instanceof AbortSignal])).toEqual([["none", true, true]]);
+    }, { limits: { wrap } as any });
+  }, 60000);
+
   test("with a goal: the title job runs before the answer is stored (the check holds the commit) and still titles", async () => {
     // pi-durable calls onYield before it stores the answer; a slow goal check keeps it unstored while the job looks
     let checks = 0;
@@ -300,8 +314,7 @@ describe("browser side", () => {
     // onTitleEvent's run: tests/web-page-sessions.test.ts "a `title` event: …"
     expect(sessionsSource()).toContain("if (LIST().applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
     expect(sessionsSource()).toContain("LIST().setTitle(cur!, rawTitle(ev.title));");
-    // (Stage 4.9a) the title request carries the conversation's provider session: it stays out of its Anthropic thread (Pi 1.5.1)
-    expect(readFileSync(join(ROOT, "src/agent.ts"), "utf8")).toContain('cacheRetention: "none", disableContinuation: true, signal: ac.signal');
+    // (Stage 4.9a) the title request's options: "the title request in the agent" "the request: no cache, no continuation, its own signal"
   });
 
   test("i18n: every key in the four locales", () => {

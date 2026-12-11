@@ -302,6 +302,17 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     slots.resetSlots();
   });
 
+  test("the working row: the run's newest answer's speed, its words in the title; hidden without one", () => {
+    const sp = { ttftMs: 1000, tokensPerSec: 20, output: 9 }, v = W.lib.speedView(sp);
+    act(() => { stores().session.setState({ sid: "5", liveNow: { startedAt: Date.now(), speed: sp }, liveActive: true, compacting: false }); });
+    const d = draw([["working", { type: "working", compacting: false, active: true, retry: null, startedAt: 1 }]]);
+    const el = () => (d.col.firstElementChild as HTMLElement).querySelector(".live-speed") as HTMLElement;
+    expect([el().hidden, el().textContent, el().title, !!v.text]).toEqual([false, v.text, v.title, true]);
+    act(() => { stores().session.setState({ liveNow: { startedAt: Date.now() } }); });
+    expect([el().hidden, el().textContent]).toEqual([true, ""]);
+    d.done();
+  });
+
   test("(Stage 11.0g, D557) a backoff with its start: a quiet bar of the wait that has passed, its words in the title; without a start, the seconds left alone", () => {
     const t0 = Date.now();
     // the backoff began 5 s ago, is due in 7 s (12 s): a tab that joined mid-backoff

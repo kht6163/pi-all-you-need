@@ -29,7 +29,6 @@ const I18N = (globalThis as any).PiaynI18n;
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 const tmp = tmpHome("piayn-wt-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
@@ -122,9 +121,9 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     for (const f of pageFiles) expect([f, posts(f)]).toEqual([f, 0]);
     // (Stage 8.5i) the chooser's "Own git worktree" checkbox item (a click toggles it, remembered, the menu stays): web/features/menus/ProjectMenu.tsx, tests/web-menus.test.tsx
     // (the fork menu's: JSX in web/features/fork/ForkMenu.tsx since Stage 8.6i; app.js's worktreeItem, unused, went in 8.8e)
-    expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('className="wt-opt" role="menuitemcheckbox"');
+    // (its role and class: tests/web-fork.test.tsx "an answer's Fork: … Own git worktree …")
     for (const f of pageFiles) expect(() => fnNode(f, "worktreeItem")).toThrow("no function worktreeItem");
-    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-branch" cls="s-wt" />'); // (the row: React since Stage 8.5d)
+    // (the row's branch icon: tests/web-sidebar.test.tsx "Recent: … fork and branch icons …")
     // (Stage 8.5g: the menu item only with a worktree and removeWorktree are web/features/menus', tests/web-menus.test.tsx)
     // (Stage 8.7j) the header's pill: web/core/topbar.ts (hidden with no session open; behaviour: tests/web-topbar.test.tsx)
     // (Stage 8.9b, D439) syncHeader hands the state to the top bar: tests/web-page-sessions.test.ts "forgetSession: …",

@@ -22,6 +22,9 @@ document.body.innerHTML = `<div id="app"><main class="main"><section id="log"><d
   </div></section></main></div>`;
 const forked = document.getElementById("forked")!;
 type Answer = unknown | Error | ((body: any) => unknown);
+/** (what the menu gave onViewportResize: its close; coarse: a touch screen) */
+const resized: (() => void)[] = [];
+let coarse = false;
 const page = {
   layers: [] as string[], occasions: [] as string[], log: [] as string[], posts: [] as { path: string; body: any }[],
   answers: {} as Record<string, Answer>, rows: [] as { id: string; title?: string; forkedFrom?: unknown }[],
@@ -43,7 +46,7 @@ const legacy: Record<string, unknown> = {
   closeOverlays: (o: string) => { page.occasions.push(o); },
   overlay: (name: string, o: { close: () => void; closeOn: Record<string, number> }) => page.overlays.set(name, [o.close, o.closeOn]),
   backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
-  onViewportResize: () => {}, followOpener: () => {}, coarse: () => false,
+  onViewportResize: (close: () => void) => { resized.push(close); }, followOpener: () => {}, coarse: () => coarse,
   chipRef: () => page.chip,
   get modelRows() { return [{ provider: "p", id: "a", name: "A" }, { provider: "p", id: "b", name: "B" }, { provider: "q", id: "c" }]; },
   favoritesState: ["q/c"],
@@ -103,6 +106,20 @@ beforeEach(async () => {
 });
 
 describe("the menu", () => {
+  test("the log's scroll closes it (a touch screen: it stays, moved to its button); a resize of another size closes it", async () => {
+    try {
+      for (const touch of [false, true]) {
+        coarse = touch;
+        await act(() => { provided.forkOpen!($("fk"), 12); });
+        expect(menu().hidden).toBe(false);
+        await act(() => { $("log").dispatchEvent(new Event("scroll")); });
+        expect([touch, menu().hidden]).toEqual([touch, !touch]);
+      }
+      await act(() => { for (const c of resized) c(); });
+      expect(menu().hidden).toBe(true);
+    } finally { coarse = false; }
+  });
+
   test("an answer's Fork: Fork from here, a line, Own git worktree (on when the session's project gives new sessions a worktree, Stage 10.3d); focus on the first; its button expanded; a layer; the same button again closes it", async () => {
     await act(() => { pageStores().list.setState({ projects: [{ id: "pw", path: "/w", worktree: { env: "worktree", set: true } }] as never }); });
     await act(() => { provided.forkOpen!($("fk"), 12); });

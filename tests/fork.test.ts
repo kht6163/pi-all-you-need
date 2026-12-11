@@ -25,7 +25,6 @@ const UI = loadLib();
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 const tmp = tmpHome("piayn-fork-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
@@ -307,7 +306,7 @@ describe("fork in the web UI (source checks of index.html / app.js / app.css; i1
     expect(fill).toContain('t("fork.action")');
     // (the menu, the POST, the lineage line: web/features/fork since Stage 8.6i, tests/web-fork.test.tsx)
     expect(sessionsSource()).toContain('callPort("forkOpen", fk, fk.closest(".msg-assistant").__entryId)'); // (#log's click: web/core/page/sessions.ts onLogClick, Stage 8.8j)
-    expect(readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8")).toContain('<Icon name="git-fork" cls="s-fork" />'); // (the row: React since Stage 8.5d)
+    // (the row's fork icon: tests/web-sidebar.test.tsx "Recent: … fork and branch icons …")
     // the answer's bar stays while its fork menu is open (focus and pointer are in the menu)
     expect(css).toContain('.answer-actions:has([aria-expanded="true"]){ opacity:1; }');
   });

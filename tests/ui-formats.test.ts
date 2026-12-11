@@ -7,10 +7,7 @@
 // (the card's head and Running now's line); the same bytes as the copies before, in every language.
 // Run: bun test tests/ui-formats.test.ts
 import { expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { ROOT } from "./helpers/env.ts";
 import { loadLib, publicSource, uiSources, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -31,15 +28,15 @@ test("dayNames: exported, the names the schedule editor's day buttons had (Sunda
     const f = new Intl.DateTimeFormat(loc, { weekday: "short", timeZone: "UTC" });
     expect(UI.dayNames(loc)).toEqual([0, 1, 2, 3, 4, 5, 6].map((d) => f.format(new Date(Date.UTC(2026, 9, 4 + d)))));
   }
-  expect(readFileSync(join(ROOT, "web/features/schedules/SchedBody.tsx"), "utf8")).toContain("const names = dayNames(lang());"); // (React since Stage 8.2k)
+  // (the editor's day buttons: tests/web-schedules.test.tsx "New: a repeat every 2 hours, ...")
 });
 
 test("one copy each: the short clock, the day names, the full date's options; MCP and webhooks ask fullTime", () => {
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   const count = (s: string) => code.split(s).length - 1;
   expect([count('timeStyle: "short" }) : d.toISOString().slice(11, 16)'), count("Date.UTC(2026, 9, 4 + d)"), count('dateStyle: "medium", timeStyle: "short"')]).toEqual([1, 1, 1]);
-  expect(readFileSync(join(ROOT, "web/features/mcp/Card.tsx"), "utf8")).toContain('t("mcp.toolsAt", { when: fullTime(s.tools.at) })'); // (React since Stage 8.2c)
-  expect(readFileSync(join(ROOT, "web/features/webhooks/WebhooksPane.tsx"), "utf8")).toContain("webhookMeta(h, fullTime(h.lastAt))"); // (React since Stage 8.2d)
+  // (MCP's tools line: tests/web-mcp.test.tsx "Stage 9.6f (D453): the protocol switch ..."; a webhook's card:
+  // tests/web-webhooks.test.tsx "a card's line: its last post as fullTime")
 });
 
 test("wfProgress: done, then at work and failed when there are; the card's head and Running now's line use it", () => {
@@ -85,7 +82,7 @@ test("countsText (Stage 5.8l, D316): a group's line and Running now's agents say
   });
   expect(n).toBeGreaterThan(4 * 243);
   // one copy: the board's row asks countsText, no other page code builds a count.<state> key (countsText's own line)
-  expect(readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8")).toContain("countsText(r.counts, BOARD_STATES)"); // (React since Stage 8.4b)
+  // (the board's row: tests/web-running.test.tsx "the board: its rows and squares, ...")
   const code = uiSources().filter((x) => x.name.endsWith(".js")).map((x) => x.src).join("\n");
   expect(code.split("count.${").length - 1).toBe(1);
 });

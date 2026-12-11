@@ -153,8 +153,8 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
     const cm = readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8");
     expect(cm).toContain("whenBusy: other ? otherMode(c.sendMode()) : c.sendMode()");
     expect(cm).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
-    expect(readFileSync(join(ROOT, "web/features/frame/drawer.ts"), "utf8")).toMatch(/drawer-open"\)\) \{ e\.preventDefault\(\); setDrawer\(false\)/); // (the drawer's Esc: web/features/frame since Stage 8.7i)
-    expect(readFileSync(join(import.meta.dir, "..", "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('t(queued ? "stop.withQueue" : "stop")');
+    // (the drawer's Esc, consumed: tests/web-frame.test.tsx "a phone: the menu button opens it ...; the scrim, Esc and Back close it")
+    // (Stop's title with a queue: tests/web-composer.test.tsx "Send and Stop: an empty box cannot send; ...")
     expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)"); // (Stage 5.0d: held, not canceled)
     const html = htmlSource();
     expect((spriteSource().match(/id="i-x"/g) ?? []).length).toBe(1);
@@ -360,10 +360,9 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     // (onViewportResize, followOpener: web/core/viewport.ts since Stage 8.7i; run in tests/web-frame.test.tsx
     // "onViewportResize: only a size that changed; on a touch screen a height alone is the keyboard; followOpener")
     // (Stage 8.5g: the session and project header menus' own: web/features/menus/Menus.tsx listen, the same lent helpers)
-    expect(readFileSync(join(ROOT, "web/features/menus/Menus.tsx"), "utf8")).toContain('document.getElementById("sessions")?.addEventListener("scroll", () => { if (!openMenu()) return; if (page.coarse()) follow(); else close(false); }, { passive: true });\n  page.onViewportResize(() => close(false), follow);'); // (Stage 8.8q: the page's names through web/core/page-ref.ts)
-    expect(readFileSync(join(ROOT, "web/features/menus/ProjectMenu.tsx"), "utf8")).toContain('page.onViewportResize(() => closeChooser(false), follow);'); // (Stage 8.5i: the chooser)
+    // (the session menu's and the chooser's: tests/web-menus.test.tsx "the list's scroll closes the session menu and the chooser ...")
     // (Stage 8.6i: the fork menu's, web/features/fork/ForkMenu.tsx listen)
-    expect(readFileSync(join(ROOT, "web/features/fork/ForkMenu.tsx"), "utf8")).toContain('document.getElementById("log")?.addEventListener("scroll", () => { if (!openNow()) return; if (page.coarse()) follow(); else closeForkMenu(false); }, { passive: true });\n  page.onViewportResize(() => closeForkMenu(false), follow);');
+    // (tests/web-fork.test.tsx "the log's scroll closes it ...")
     // (Stage 8.9b, D439: read by the parser) none of the page's parts listens to a bare "resize" (each goes through
     // onViewportResize, which skips a resize of the same size); the opener out of sight closes: web-frame's test above
     const resizeListeners = (file: string) => { let n = 0; const v = (x: ts.Node): void => { if (ts.isCallExpression(x) && /addEventListener$/.test(x.expression.getText()) && x.arguments[0] && ts.isStringLiteral(x.arguments[0]) && x.arguments[0].text === "resize") n++; ts.forEachChild(x, v); }; v(fileNode(file)); return n; };

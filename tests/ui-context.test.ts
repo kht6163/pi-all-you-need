@@ -44,8 +44,7 @@ describe("the session's context in the UI", () => {
     // (the instructions chip, watchCompaction, compactEnded, runCompact's 202 and Stop's stopCompaction: web/features/ctx
     // since Stage 8.7e, tests/web-ctx.test.tsx)
     expect(pageSource()).toContain('stopCompaction: (id) => callPort("stopCompaction", id) as boolean,'); // (the composer's env: web/core/page/composer.ts since Stage 8.8i)
-    // Stop shows during a compaction of an idle session too (it is not busy)
-    expect(require("node:fs").readFileSync(join(ROOT, "web", "features", "composer", "Composer.tsx"), "utf8")).toContain("hidden={!(busy || compacting)}");
+    // (Stop shows during a compaction of an idle session too: tests/web-composer.test.tsx "Send and Stop")
     const fill = itemsSource(); // (Stage 8.6e: the note is React — text, never HTML)
     expect(fill).toContain('<div className="handoff">{item.handoff}</div>');
     expect(fill).not.toMatch(/innerHTML/);

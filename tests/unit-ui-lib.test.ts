@@ -272,7 +272,7 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     // (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts) sessionUsable shows the login form on a 401 ("sessionUsable:
     // a 401 …"); a list refresh while signed out keeps the #id, a dropped #id goes through syncHash, the hashchange keeps a
     // signed-out #id as the open one ("the #hash route: signed out keeps the #id …", "refreshSessions: a #id that is gone …")
-    expect(readFileSync(join(ROOT, "web", "features", "frame", "login.ts"), "utf8")).toContain('page.keepAsked(sid && !$("app")?.hidden ? sid : null);'); // (showApp: Stage 8.7i; its open through keepAsked, Stage 9.2a; at run time: tests/web-frame.test.tsx)
+    // (showApp's open through keepAsked, the #id only while the app shows: tests/web-frame.test.tsx "a right token: …")
   });
   // 3.7n: a list refresh keeps an open session's kept title and a session menu that is no sidebar row's (the browser
   // proof: tests/e2e.d/subagents.ts, the 3.5w step's refreshSessions() in a child with its parent line's menu open).
@@ -783,8 +783,8 @@ describe("i18n (web UI languages)", () => {
       if (f === "lib.js") expect([f, lits.length > 20]).toEqual([f, true]); // (web/lib's text: uiSources' "lib.js")
       for (const k of lits) expect([f, k, k in KO]).toEqual([f, k, true]);
     }
-    // pv.help.p1's {path} keeps its <code> (the CLIProxyAPI card: React since Stage 8.7h, split at {path})
-    expect(readFileSync(join(ROOT, "web/features/providers/ProvidersPane.tsx"), "utf8")).toContain('const [p1a, p1b] = t("pv.help.p1").split("{path}");');
+    // pv.help.p1's {path} keeps its <code> (the CLIProxyAPI card: React since Stage 8.7h, split at {path}; drawn in
+    // tests/web-providers.test.tsx "the help card: …")
     for (const l of ["ko", "en", "ja", "zh-CN"]) expect([l, withLocale(l, () => (globalThis as any).PiaynI18n.t("pv.help.p1")).split("{path}").length]).toEqual([l, 2]);
   });
 

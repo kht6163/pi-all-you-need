@@ -235,6 +235,24 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     expect([q(".flow-detail pre")!.textContent, q(".flow-retry") !== null]).toEqual(["boom", true]);
   });
 
+  test("a sign-in's empty long-poll draws nothing again (the card, its focus, a Copied label kept)", async () => {
+    await pane();
+    polls.push({ seq: 1, state: "running", pending: "", events: [{ seq: 1, kind: "event", type: "device_code", userCode: "ABCD-1234", verificationUri: "https://github.com/login/device" }] });
+    await act(async () => { fireEvent.click(q('.prov-row[data-id="zeta"] .prov-actions button')!); });
+    await waitFor(() => expect(q(".flow-code")).not.toBeNull());
+    await act(async () => { fireEvent.click(q(".flow-copy")!); });
+    await waitFor(() => expect(pending.length).toBe(1)); // (the next long-poll, held)
+    const rev = P.pv.getState().rev;
+    await act(async () => { pending.shift()!({ seq: 1, state: "running", pending: "", events: [] }); await new Promise((r) => setTimeout(r, 0)); });
+    expect([P.pv.getState().rev, q(".flow-copy span")!.textContent]).toEqual([rev, t("code.copied")]);
+  });
+
+  test("the help card: pv.help.p1's {path} is a <code>", async () => {
+    await pane();
+    const p = q(".pv-help p")!, [a, b] = t("pv.help.p1").split("{path}");
+    expect([p.querySelector("code")!.textContent, p.textContent]).toEqual(["$PIAYN_HOME/data/provider-key", `${a}$PIAYN_HOME/data/provider-key${b}`]);
+  });
+
   test("(Stage 11.6g, RV4 #5) a sign-in's cancel the server did not hear says so (neutral); an ended one (flow_gone) says nothing; the page going: keepalive fetch", async () => {
     await pane();
     for (const refusal of [new Error("HTTP 502"), Object.assign(new Error("This sign-in has ended"), { code: "flow_gone" })]) {

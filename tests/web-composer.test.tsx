@@ -142,6 +142,14 @@ describe("the keys", () => {
   });
 });
 
+describe("the box", () => {
+  test("the box: textarea#text, one row, Enter key hint \"enter\"; a combobox whose list is the @ popup (#mention), named", () => {
+    const ta = page().text();
+    expect([ta.tagName, ta.getAttribute("rows"), ta.getAttribute("enterkeyhint"), ta.getAttribute("role"), ta.getAttribute("aria-label"), ta.getAttribute("aria-autocomplete"), ta.getAttribute("aria-controls")])
+      .toEqual(["TEXTAREA", "1", "enter", "combobox", T("composer.label"), "list", "mention"]);
+  });
+});
+
 describe("the send and stop buttons (Stage 9.9c, D466)", () => {
   test("send = ↑ icon, disabled = no fill; Stop is an outlined circle with a square, never filled", async () => {
     const { cssParts } = await import("../src/web-build.ts");
@@ -207,6 +215,33 @@ describe("the send", () => {
     expect([p.text().readOnly, p.form.hasAttribute("data-sending"), p.text().value, p.q("#notice").hidden]).toEqual([false, false, "> quoted", true]);
     expect(rec.emits.map(([n, x]) => [n, x.phase, x.text])).toEqual([["composeText", "send", "first words"], ["composeText", "put", "> quoted"]]);
     expect(sent()[0]![1]).toEqual({ text: "first words", whenBusy: "steer", requestId: "req-1" });
+  });
+
+  test("no project: the picker asks (askedForProject); the words stay, no notice, nothing sent", async () => {
+    const err = Object.assign(new Error("no project"), { code: "x" });
+    const p = page({ ensureSession: async () => { throw err; }, askedForProject: (e) => e === err });
+    act(() => { stores().session.setState({ sid: null }); });
+    await p.type("for later");
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([p.text().value, p.q("#notice").hidden, sent().length]).toEqual(["for later", true, 0]);
+  });
+
+  test("a send clears the notice line (not one the page keeps)", async () => {
+    let kept = false;
+    const p = page({ keepNotice: () => kept });
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    act(() => { p.c.notice("old"); });
+    await p.type("hi");
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([sent().length, p.q("#notice").hidden]).toEqual([1, true]);
+    kept = true;
+    act(() => { p.c.notice("kept", "info", { label: () => "Open", run: () => {} }); });
+    await p.type("again");
+    await act(async () => { p.form.requestSubmit(); });
+    await p.settle();
+    expect([sent().length, p.q("#notice").hidden, p.q("#notice").textContent]).toEqual([2, false, "kept Open"]);
   });
 
   test("a refused send keeps the words and says why; a submit hook that took the text ends it (a command)", async () => {

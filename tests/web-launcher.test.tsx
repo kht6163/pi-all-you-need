@@ -156,6 +156,15 @@ describe("the launcher (web/features/launcher)", () => {
     expect(labels()[0]).toBe("Write docs");
   });
 
+  test("a session's row is found by its project's path and its tags (lib sessionWords, Stage 8.5h)", async () => {
+    pageStores().list.setState({ sessions: [A, { ...B, tags: ["auth"] }] as any });
+    await act(() => S.openLauncher());
+    const it = S.lnView()!.items;
+    expect([it[0]!.keywords, it[1]!.keywords]).toEqual(["/w/app", "\nauth"]);
+    await act(() => { fireEvent.change(q(), { target: { value: "auth" } }); });
+    expect(labels()[0]).toBe("Write docs");
+  });
+
   test("typing ranks the rows (the matched letters marked; nothing: one empty row), the first picked; ↑ ↓ go round, PageDown by 8; Tab stays in the field", async () => {
     await act(() => S.openLauncher());
     await act(() => { fireEvent.change(q(), { target: { value: "docs" } }); });

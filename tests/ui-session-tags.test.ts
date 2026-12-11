@@ -76,7 +76,7 @@ describe("lib.d/session-tags.js", () => {
     expect(UI.filterSessions(list, "docs").map((s: any) => s.id)).toEqual(["2"]);
     expect(UI.sessionWords(list[0])).toBe("\nauth");
     expect(UI.sessionWords(list[1])).toBe("");
-    expect(readFileSync(join(ROOT, "web", "features", "launcher", "index.ts"), "utf8")).toContain('keywords: (p ? p.path ?? "" : "") + sessionWords(s)'); // (Stage 8.5h: the launcher's sessions, web/features/launcher)
+    // (the launcher's sessions: tests/web-launcher.test.tsx "a session's row is found by its project's path and its tags …")
     const ranked = UI.rankLauncher([{ kind: "session", label: "Fix login", detail: "#1", keywords: "/srv" + UI.sessionWords(list[0]) }, { kind: "session", label: "Docs", detail: "#2", keywords: "" }], "auth");
     expect(ranked.map((r: any) => r.item.detail)).toEqual(["#1"]);
   });

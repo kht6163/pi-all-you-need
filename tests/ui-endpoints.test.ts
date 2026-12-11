@@ -75,9 +75,5 @@ describe("a model's meta in the form (Stage 5.0f, D264)", () => {
   });
 });
 
-describe("app.js and the endpoints card", () => {
-  // (Stage 8.2d) the card's registrations and controls: tests/web-endpoints.test.tsx (React)
-  test("the built-in provider list leaves endpoint rows to their card", () => {
-    expect(readFileSync(join(ROOT, "web/features/providers/ProvidersPane.tsx"), "utf8")).toContain('shown.filter((r) => r.kind !== "custom" && r.kind !== "endpoint")'); // (React since Stage 8.7h)
-  });
-});
+// (Stage 8.2d) the endpoints card's registrations and controls: tests/web-endpoints.test.tsx (React); the built-in
+// provider list leaving endpoint rows to their card: tests/web-providers.test.tsx "the built-in rows: …"

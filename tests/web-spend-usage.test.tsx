@@ -1,3 +1,4 @@
+// related: whole-tree web/features/spend/
 // Spend's Usage dialog, the header chip, /spend and the "spend" switch as React (Stage 3.4h–3.4i; React since Stage 8.7f,
 // was app.d/spend.js): web/features/spend in happy-dom with a fake api and a fake vanilla page (its hub, overlay
 // registry, SSE, commands, back stack). Replaces tests/ui-spend.test.ts's page tests (the chip's and the dialog's source
@@ -5,9 +6,10 @@
 // spend's rows of tests/ui-sheets.test.ts: the same things, run. Chrome: tests/e2e.d/spend.ts.
 // Run: bun test tests/web-spend-usage.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, jest, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
+import { code, tsFiles } from "./helpers/code-ast.ts";
 import { htmlSource, publicSource, spriteSource, lentSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
@@ -134,7 +136,7 @@ describe("Stage 8.7f: the Usage dialog, the chip, /spend and the switch (React)"
     expect(bridge).toMatch(/\b(bridgeCall|callPort)\("spendFromExtList", body\);/);
     expect([port("spendFromExtList"), ((await W.exposed()).spend as { store: unknown }).store]).toEqual([S.spendFromExtList, S.usage]);
     // no markup from strings in the feature
-    for (const f of readdirSync(join(ROOT, "web/features/spend"))) expect([f, /innerHTML|dangerouslySetInnerHTML|\.style\b|style=\{/.test(readFileSync(join(ROOT, "web/features/spend", f), "utf8"))]).toEqual([f, false]);
+    expect(["innerHTML", "dangerouslySetInnerHTML", "style"].filter((n) => code(tsFiles("web/features/spend")).names.has(n))).toEqual([]);
   });
 
   test("opened (the session menu's Usage): a layer, #app inert, Close focused; the session's lifetime usage — totals, own and subagents', per model, its subagents; Esc closes, the focus back", async () => {

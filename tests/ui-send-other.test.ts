@@ -56,6 +56,6 @@ describe("send keys (lib.d/send-other.js)", () => {
     expect(comp).toContain('if (send) { e.preventDefault(); sendOther = send === "other"; env.form()?.requestSubmit(); }');
     expect(comp).toContain("whenBusy: other ? otherMode(c.sendMode()) : c.sendMode() };");
     expect(comp.slice(comp.indexOf("async submit() {"), comp.indexOf("async submit() {") + 200)).toContain("const other = sendOther;");
-    expect(readFileSync(new URL("../web/features/composer/Composer.tsx", import.meta.url), "utf8")).toContain('<textarea ref={ref} id="text" rows={1} enterKeyHint="enter"');
+    // (the box textarea#text, one row, enterkeyhint "enter": tests/web-composer.test.tsx "the box: textarea#text, …")
   });
 });

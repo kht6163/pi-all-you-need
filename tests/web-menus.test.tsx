@@ -54,6 +54,9 @@ const page = {
   occasions: [] as string[],
   overlays: new Map<string, [() => void, Record<string, number>]>(),
 };
+/** (what the menus gave onViewportResize: their close and follow; coarse: a touch screen) */
+const resized: [() => void, () => void][] = [];
+let coarse = false;
 const App = W.lib.hookRegistry(["sessionMenu", "headMenu", "launcher", "deleteConfirm", "sessionOpen"]);
 setPage({
   on: App.on, emit: (n: string, ...a: unknown[]) => App.emit(n, ...a), handlers: (n: string) => App.handlers(n),
@@ -61,8 +64,8 @@ setPage({
   closeOverlays: (occasion: string) => { page.occasions.push(occasion); for (const [, [close, on]] of page.overlays) if (on[occasion] !== undefined) close(); },
   backStack: { open: (k: string) => { page.layers.push(k); }, close: async (k: string) => { page.layers = page.layers.filter((x) => x !== k); }, has: (k: string) => page.layers.includes(k) },
   followOpener: (_b: unknown, place: () => void) => place(),
-  onViewportResize: () => {},
-  coarse: () => false,
+  onViewportResize: (close: () => void, follow: () => void) => { resized.push([close, follow]); },
+  coarse: () => coarse,
   api: async (path: string, init?: RequestInit) => {
     page.calls.push([path, init?.body as string | undefined]);
     const a = page.answers.get(path);
@@ -329,6 +332,17 @@ describe("its entries and registrations (web/features/menus/index.ts)", () => {
 });
 
 describe("the actions (web/features/menus/actions.ts)", () => {
+  test("archive: the row leaves the projects' own lists (they hold active sessions only)", async () => {
+    const list = pageStores().list, e = (ids: string[]) => ({ gen: 0, rows: ids.map((id) => ({ id })), loading: false, failed: false, error: "" });
+    list.setState({ projLists: { p1: e(["1", "2"]), p2: e(["3"]) } as any });
+    page.answers.set("/api/sessions/1/archive", () => ({ ok: true }));
+    try {
+      await A.archive({ id: "1", title: "One" }, true, false);
+      const pl = list.getState().projLists as any;
+      expect([pl.p1.rows.map((r: any) => r.id), pl.p2.rows.map((r: any) => r.id)]).toEqual([["2"], ["3"]]);
+    } finally { list.setState({ projLists: {}, archived: [] }); }
+  });
+
   test("archive: POST, the archived list in step, an info notice whose Undo unarchives without another notice; the timer clears only its own notice", async () => {
     const list = pageStores().list;
     list.setState({ archived: [{ id: "7", title: "Old" } as any] });
@@ -576,6 +590,26 @@ describe("the project chooser (web/features/menus/ProjectMenu.tsx, Stage 8.5i)",
     await openIt();
     await act(() => { page.overlays.get("project-menu")![0](); });
     expect(chooser().hidden).toBe(true);
+  });
+
+  test("the list's scroll closes the session menu and the chooser (a touch screen: they stay, moved to their opener); a resize of another size closes them", async () => {
+    const { more } = row("1");
+    const scroll = () => act(() => { nav.dispatchEvent(new Event("scroll")); });
+    const resize = () => act(() => { for (const [c] of resized) c(); });
+    const ways: [() => Promise<unknown>, () => HTMLElement][] = [[() => open("session", { id: "1" }, { button: more }), menu], [openIt, chooser]];
+    try {
+      for (const [openOne, box] of ways) {
+        for (const touch of [false, true]) {
+          coarse = touch;
+          await openOne();
+          expect([box().id, box().hidden]).toEqual([box().id, false]);
+          await scroll();
+          expect([box().id, touch, box().hidden]).toEqual([box().id, touch, !touch]);
+        }
+        await resize();
+        expect([box().id, box().hidden]).toEqual([box().id, true]);
+      }
+    } finally { coarse = false; await close(); await act(() => { M.closeChooser(false); }); }
   });
 
   test("ssh-warm (Stage 6.8m, D366): the chooser's opening asks for its usable SSH projects' hosts, a session's opening for its own; once a minute per host; nothing shown", async () => {

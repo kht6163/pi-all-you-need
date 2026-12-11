@@ -104,6 +104,15 @@ describe("Stage 8.2d: Settings > Webhooks (React)", () => {
     await waitFor(() => expect([q("#swh-events-field")!.hidden, q("#swh-events-hint")!.hidden]).toEqual([true, true]));
   });
 
+  test("a card's line: its last post as fullTime", async () => {
+    const at = Date.UTC(2026, 9, 5, 5, 32), h = hook("aaaaaaaa", "one", { count: 2, lastAt: at });
+    server(() => ({ enabled: true, limits, hooks: [h] }));
+    await pane();
+    const L = loadLib();
+    expect(q("#swh-list .swh-meta")!.textContent).toBe(L.webhookMeta(h, L.fullTime(at)));
+    expect(q("#swh-list .swh-meta")!.textContent).toContain(L.fullTime(at));
+  });
+
   test("create: the fields sent (events only for GitHub), the address and secret shown once with Copy, Done; an empty name asks first", async () => {
     let hooks: any[] = [];
     server(() => ({ enabled: true, limits, hooks }), (c) => {

@@ -103,7 +103,7 @@ describe("pure parts", () => {
     expect([only, L.tabTitle("t", only), L.faviconFor(only)]).toEqual([{ working: 2, unread: 0, asking: 0 }, "● t", "/favicon-busy.svg"]);
     expect(L.activityCounts([rows[0]], {}, 0, new Set(["1"]))).toEqual({ working: 1, unread: 1, asking: 0 }); // (marked by hand)
     expect(L.activityCounts([{ id: "4", busy: true, asking: true, linkedBusy: true }], {}, 0)).toEqual({ working: 0, unread: 0, asking: 1 });
-    expect(readFileSync(join(ROOT, "web/features/sidebar/ctx.ts"), "utf8")).toContain('return rowStatus(row, l.seen, l.since, l.marked) === "unread";'); // (React since Stage 8.5d)
+    // (the menu's read / unread by rowStatus with the hand marks: tests/web-sidebar.test.tsx "Mark unread / read …")
     L.applyActivity(rows, { busy: [], ended: {} });
     expect(rows.map((r) => r.linkedBusy)).toEqual([undefined, undefined, undefined]);
     // (the row's mark and its words: web/features/sidebar since Stage 8.5d; drawn: tests/web-sidebar.test.tsx)

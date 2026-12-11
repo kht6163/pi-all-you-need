@@ -11,7 +11,7 @@ import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { cssValues } from "./helpers/css-rules.ts";
 import { setPage } from "../web/core/page-ref.ts";
-import { setOpenExtensionStandIn } from "../web/features/extensions/shared.ts";
+import { setOpenExtensionStandIn, setSwitchesStandIn } from "../web/features/extensions/shared.ts";
 
 const W = await webEnv();
 const { act, render, fireEvent } = W;
@@ -199,6 +199,8 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     S.get().open.add(ID);
     await run(() => S.load());
     expect([key(`proto:${ID}:auto`)!.getAttribute("aria-checked"), key(`proto:${ID}:2026-07-28`)!.getAttribute("aria-checked")]).toEqual(["true", "false"]);
+    // (the tools' line: when they were listed, as fullTime)
+    expect([...card(ID).querySelectorAll(".smc-tools .field-hint")].map((p) => p.textContent)).toContain(T("mcp.toolsAt", { when: UI.fullTime(1) }));
     await click(`proto:${ID}:2026-07-28`);
     expect(h.posts().map((c) => c.body)).toEqual([{ rev: 3, protocol: "2026-07-28" }]);
     act(() => S.mcpStore.setState(S.mcpInitial()));
@@ -309,6 +311,26 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     act(() => S.onSwitch({ extensions: [{ id: "spend", on: true }] }));
     await flush();
     expect(h.calls.length).toBe(n + 2);
+  });
+
+  test("index.ts: the `extensions` event's body, parsed once through extensions/shared.ts extEventBody, reaches the switch (no body: nothing)", async () => {
+    const fns: Record<string, (ev: { data: unknown }) => unknown> = {};
+    setPage({ on: () => {}, onSse: (event: string, fn: any) => { fns[event] = fn; } });
+    await act(async () => { await import("../web/features/mcp/index.ts"); });
+    const h = setup(() => list([view({ ...ready })]));
+    pane();
+    await run(() => S.load());
+    const n = h.calls.length, seen: unknown[] = [];
+    setSwitchesStandIn({ extEventBody: (ev) => { seen.push(ev); return (ev as { data: unknown }).data === "off" ? { extensions: [{ id: "mcp", on: false }] } : null; } });
+    try {
+      const none = { data: "{}" }, off = { data: "off" };
+      act(() => { fns.extensions!(none); });
+      await flush();
+      expect([h.calls.length, S.get().data.enabled]).toEqual([n, true]);
+      act(() => { fns.extensions!(off); });
+      await flush();
+      expect([seen, h.calls.length]).toEqual([[none, off], n + 1]); // (the switch went off: the shown tab loads again)
+    } finally { setSwitchesStandIn(null); }
   });
 
   test("approve: GET the spec, the dialog shows it (every field, the hash's 12 characters last), POST the hash; a stale hash opens the dialog again on the new spec; then turns it on", async () => {

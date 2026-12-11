@@ -36,6 +36,7 @@ import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
 import { cssSource, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
 import { HOST_RUNNER_PROJECT, testHostRunner, testRunner } from "./helpers/runner.ts";
+import { webLibFiles } from "./helpers/web-lib.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
 import { CLOSE_MS, findChrome, holdRequests, launchBrowser, snapWrapped, type Browser, type Page } from "./helpers/browser.ts";
 import { E2E_DIR, E2E_MODULE_NAME, E2E_RECOVER_MS, E2E_STEP_MS, e2eServerEnv, guardPage, lagSummary, leave, loadE2ESteps, pruneHistory, recoverAfterFailure, reportedErrors, runStep, serverActivity, serverErrors, takeErrors, viewport, type E2ECtx } from "./helpers/e2e.ts";
@@ -157,11 +158,12 @@ describe("source", () => {
     };
     // (Stage 8.8o, D433) web/lib is the module bundle's (tests/web-build.test.ts): no lib.js asset, its source is libSource
     expect(page.includes("/assets/lib.")).toBe(false);
-    expect(libSource().startsWith(readFileSync(join(ROOT, "web/lib/core.ts"), "utf8"))).toBe(true); // (core.ts, then the other modules)
+    expect(libSource()).toBe(webLibFiles().map((f) => readFileSync(f, "utf8")).join("\n"));
+    expect(webLibFiles()[0]).toBe(join(ROOT, "web/lib/core.ts")); // (core.ts, then the other modules)
     // (Stage 8.8l) the stylesheet is the web build's (web/styles/, web/features/<f>/<f>.css: tests/web-build.test.ts);
     // cssSource is its files in cssFiles' order
     expect(cssSource()).toBe(cssFiles(ROOT).map((f) => readFileSync(f.file, "utf8")).map((s, i, a) => (i < a.length - 1 && !s.endsWith("\n") ? `${s}\n` : s)).join(""));
-    expect(cssSource().startsWith(readFileSync(join(ROOT, "web/styles/tokens.css"), "utf8"))).toBe(true);
+    expect(cssFiles(ROOT)[0]!.file).toBe(join(ROOT, "web/styles/tokens.css"));
     for (const name of STATIC_ASSETS) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
     expect([htmlSource().includes("{{LIB_JS}}"), htmlSource().includes("{{APP_JS}}")]).toEqual([false, false]); // (app.js went in Stage 8.8m, lib.js in 8.8o)
     expect(page).not.toContain("{{");

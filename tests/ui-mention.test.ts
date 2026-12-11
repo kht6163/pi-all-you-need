@@ -2,12 +2,9 @@
 // mentionScore / suggestFiles / markedText, the i18n texts, and source checks of index.html / app.css (the popup
 // itself: tests/web-mentions.test.tsx since Stage 8.7b). Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cssSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -107,7 +104,7 @@ describe("@ mentions in the page (source checks)", () => {
     expect(i).toBeGreaterThan(html.indexOf('<div class="composer-wrap">'));
     expect(i).toBeLessThan(html.indexOf('<form id="form"'));
     // (the text field: web/features/composer's textarea since Stage 8.7a, role combobox, aria-controls "mention": tests/web-composer.test.tsx)
-    expect(readFileSync(join(ROOT, "web", "features", "composer", "Composer.tsx"), "utf8")).toContain('role="combobox" aria-label={t("composer.label")} aria-autocomplete="list" aria-controls="mention"');
+    // (drawn: tests/web-composer.test.tsx "the box: textarea#text, …, a combobox whose list is the @ popup …")
     // (the popup's keys, its list from /files with ?since=, a click picks, closed on a switch, one list kept:
     // web/features/composer/mentions.ts, tests/web-mentions.test.tsx since Stage 8.7b)
   });

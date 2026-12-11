@@ -10,11 +10,12 @@
 // click it in Chrome. Run: bun test tests/web-extensions.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { cssSource, htmlSource, missingKeys, publicSource, withLocale, lentSource } from "./helpers/source.ts";
 import { mentions, pageFiles } from "./helpers/ast-names.ts";
+import { code } from "./helpers/code-ast.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -313,9 +314,9 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
     for (const gone of ['callPort("extEventBody"', 'callPort("extSwitches"', 'callPort("openExtension"']) expect([gone, bridge.includes(gone)]).toEqual([gone, false]); // (Stage 9.0b: imported)
     for (const s of ['extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),', 'callPort("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
-    // (Stage 8.8j: app.d/mcp.js is gone; web/features/mcp/index.ts parses the event once through shared.ts)
+    // (Stage 8.8j: app.d/mcp.js is gone; web/features/mcp/index.ts parses the event once through shared.ts — run in
+    // tests/web-mcp.test.tsx "index.ts: the `extensions` event's body …")
     expect(existsSync(join(ROOT, "public", "app.d", "mcp.js"))).toBe(false);
-    expect(readFileSync(join(ROOT, "web", "features", "mcp", "index.ts"), "utf8")).toContain("const body = extEventBody(ev);");
   });
 });
 
@@ -384,7 +385,7 @@ describe("Stage 8.7g: Settings > Extensions > No progress (NoProgressCard.tsx; w
     expect([en["bg.status.quiet"], ko["bg.status.quiet"]]).toEqual(["stopped: no progress", "진행 없어 멈춤"]);
     for (const k of ["sb.stalledTitle", "err.bad_stall_setting", "err.bad_background_quiet"]) expect([k, /no.progress/i.test(en[k]!), ko[k]!.includes("진행 없음")]).toEqual([k, true, true]);
     for (const loc of ["en", "ko", "ja", "zh-CN"]) expect([loc, Object.keys(dict(loc)).filter((k) => /^ext\.subagents\.(stalled|minutes|hours)|^bg\.quiet/.test(k))]).toEqual([loc, []]);
-    expect(readFileSync(join(ROOT, "web/features/background/index.ts"), "utf8")).not.toContain("bg-quiet");
+    expect([...code(["web/features/background/index.ts"]).strings].filter((s) => s.includes("bg-quiet"))).toEqual([]); // (AST)
     expect([L.stallChoices(45), L.bgQuietChoices(0)]).toEqual([[10, 15, 30, 45, 60, 120, 240], [0, 15, 30, 60, 120, 240, 480]]);
     expect(cssSource()).toContain(".np-row{ display:grid; grid-template-columns:minmax(0, 1fr) auto;");
   });

@@ -78,7 +78,7 @@ describe("the page", () => {
   test("item types: the start card is the subagents' card; the team message is the teams' own view", () => {
     expect(sub).toContain('registerTranscriptView("team-member", SaCardRow);'); // (a log row view since Stage 8.6l)
     expect(frag).toContain('registerTranscriptView("team-message", TeamMessageRow);'); // (a log row view since Stage 8.8a)
-    expect(readFileSync(join(ROOT, "web/features/subagents/Cards.tsx"), "utf8")).toContain('const team = item.type === "team-member";');
+    // (a team member's row drawn as the team's: tests/web-subagents.test.tsx "a team member's card (Stage 3.3g, 3.4w): …")
   });
 
   test("hooks: orders ending in 2 (track 3.3-teams); the subagents' list, pill and entries take the team (no new overlay)", () => {

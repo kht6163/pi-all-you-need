@@ -271,6 +271,8 @@ describe("the tabs and the subagents board", () => {
     // the first that needs you is picked: its card
     expect([cell("90").getAttribute("aria-pressed"), q("#sb-detail .sb-detail-name").textContent, q("#sb-detail .sb-error").textContent, !!q("#sb-detail .sb-dismiss"), q("#sb-needs .sb-needs-count").textContent]).toEqual(["true", "n90", "model said no", true, "1"]);
     expect(q('#sb-main .sb-tile[data-id="70"] .sb-tile-now').textContent).toBe("bash sleep 9");
+    // a row's line: its counts as countsText says them
+    expect(q('#sb-main .sb-row[data-sid="7"] .sb-row-summary').textContent).toBe(W.lib.countsText({ working: 1, done: 1 }, W.lib.BOARD_STATES));
     await act(async () => { q('#sb-summary .sb-filter[data-filter="working"]').click(); });
     expect([cell("71").dataset.dim, cell("70").dataset.dim, q('#sb-summary .sb-filter[data-filter="working"]').getAttribute("aria-pressed")]).toEqual(["1", undefined, "true"]);
     await act(async () => { q('#sb-summary .sb-filter[data-filter="working"]').click(); });

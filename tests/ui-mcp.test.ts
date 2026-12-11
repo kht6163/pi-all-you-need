@@ -544,7 +544,6 @@ describe("index.html, CSS and the vanilla parts (Stage 8.2c: the tab is React's,
     // (Stage 8.7g) the vanilla listbox (app.d/mcp-listbox.js) is gone: the shared React one (web/ui/listbox.tsx) has the
     // overlay "mcp-listbox" at its numbers, registered by web/features/settings/index.ts (tests/web-settings.test.tsx)
     expect(page.strings.has("mcp-listbox")).toBe(false);
-    expect(readFileSync(join(ROOT, "web/features/settings/index.ts"), "utf8")).toContain('overlay("mcp-listbox", () => listboxCloser.f?.(), { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 });');
     for (const n of ["mcpSelect", "mcpListboxTake", "mcpListboxKeep"]) expect([n, page.ids.has(n)]).toEqual([n, false]);
     for (const s of [".tool summary .smc-tc{ font-size:11px;", ".menu.smc-listbox{ position:absolute;", ".ui-check-input{ position:absolute; width:1px; height:1px; opacity:0;", ".cf-body:has(> .smc-ap-k){ display:grid;"]) expect([s, css.includes(s)]).toEqual([s, true]);
   });

@@ -6,7 +6,7 @@
 // the real read tool returning a png).
 // Run: bun test tests/images.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
@@ -18,7 +18,6 @@ import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -210,7 +209,7 @@ describe("the page wiring (source checks)", () => {
     expect(itemsSource()).toContain('item.status === "pending" || item.images > 0 ? ""');
     // (Enter / Space on a path in a viewed Markdown file: React since Stage 8.3d, tests/web-viewer.test.tsx; in the log:
     // web/features/rich paths.ts since Stage 8.6k, tests/web-rich.test.tsx)
-    expect(readFileSync(join(ROOT, "web/features/rich/paths.ts"), "utf8")).toContain('closest?.<HTMLElement>("code[data-path], img[data-path]")');
+    // (an image's path by key: tests/web-rich.test.tsx "Enter / Space on an image's path opens it …")
     expect(css).toContain(".md img.md-img{ display:block; max-width:100%;");
     expect(css).toContain(".tool-images{");
     expect(spriteSource()).toContain('<symbol id="i-image" viewBox="0 0 24 24">');

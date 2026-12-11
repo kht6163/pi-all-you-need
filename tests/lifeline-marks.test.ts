@@ -21,6 +21,7 @@ import { killGroup, sweepByNonce } from "../src/mcp/procs.ts";
 import * as platformProc from "../src/platform/proc.ts";
 import { SEEN, trackPid } from "../src/reap.ts";
 import { reapAllAsync } from "../src/reap-async.ts";
+import { code } from "./helpers/code-ast.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -141,7 +142,7 @@ describe("the floor's parts (3-7)", () => {
       const text = readFileSync(join(ROOT, f), "utf8").replaceAll("platform/proc.ts", "");
       expect([f, /setpriv|pdeath/i.test(text), /\/proc\b/.test(text)]).toEqual([f, false, false]);
     }
-    expect(readFileSync(join(ROOT, "src/host-launch.ts"), "utf8")).not.toContain("requirePdeath");
+    expect(code(["src/host-launch.ts"]).names.has("requirePdeath")).toBe(false); // (AST)
   });
   test("6 (FX5): killGroup with the spawned handle asks no ps: live, the group; reaped, its members while the leader's PID is free; then nothing", async () => {
     const spy = spyOn(platformProc, "psRun");

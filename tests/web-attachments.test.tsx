@@ -38,7 +38,7 @@ beforeEach(() => {
   document.body.replaceChildren();
 });
 
-function page(sid: string | null = "11") {
+function page(sid: string | null = "11", over: Partial<Parameters<typeof AT.createAttachments>[2]> = {}) {
   W.stores();
   act(() => { stores().session.setState({ sid }); });
   const form = document.createElement("form");
@@ -53,6 +53,7 @@ function page(sid: string | null = "11") {
     ready: () => ready, uploadMax: () => 100, ensureSession: async () => stores().session.getState().sid || "new1",
     askedForProject: () => false, showLogin: () => { logins++; }, api: async (path) => answer(path), focusBox: () => { focused++; },
     form: () => form, xhr: () => { const x = new Xhr(); xhrs.push(x); return x as unknown as XMLHttpRequest; },
+    ...over,
   });
   // (Stage 8.8y) this page's own requests: a file read late by an earlier test's queue (its FileReader is happy-dom's,
   // slower in a loaded worker) never lands in this test's list
@@ -97,6 +98,19 @@ describe("the upload queue and the chips", () => {
     const q = page("12");
     await act(async () => { await q.a.add([file("x.txt")], false); });
     expect([q.chips(), notices.at(-1)]).toEqual([[], [T("att.noProvider"), "info"]]);
+  });
+
+  test("no session yet: ensureSession gets the files (they wait in the picker); a project asked for: no notice, no chip; another failure: why", async () => {
+    const got: unknown[][] = [];
+    const err = Object.assign(new Error("no project"), { code: "x" });
+    let asked = true;
+    const p = page(null, { ensureSession: async (...a: unknown[]) => { got.push(a); throw err; }, askedForProject: (e: unknown) => asked && e === err });
+    const f = file("a.txt");
+    await act(async () => { await p.a.add([f], true); });
+    expect([got, p.chips(), notices]).toEqual([[[undefined, { files: [f], pasted: true }]], [], []]);
+    asked = false;
+    await act(async () => { await p.a.add([f], false); });
+    expect([p.chips(), notices]).toEqual([[], [[T("att.sessionFailed", { error: L().requestErrorText("x", "no project") }), undefined]]]);
   });
 
   test("a pasted file is named by its time; a failed upload's Retry queues it again; Remove takes it off and gives the box the focus", async () => {

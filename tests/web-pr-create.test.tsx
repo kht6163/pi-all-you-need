@@ -214,6 +214,11 @@ describe("Stage 9.9f: PR create (React)", () => {
     expect([page.ext, S.prc.getState().open]).toEqual([["pr-create"], false]);
   });
 
+  test("its switch on the GitHub card of Settings > Extensions (index.ts registerExtensionGroup)", async () => {
+    const { extensionGroups } = await import("../web/lib/extensions.ts");
+    expect(extensionGroups([{ id: "pr-create" }])).toEqual([{ group: "github", rows: [{ id: "pr-create" }] }]);
+  });
+
   test("the errors: every server code has a text of its own (not the bare code); a body's refusal names the description", async () => {
     const { prErrorText } = await import("../web/lib/pr-create.ts");
     const codes = ["bad_pr", "pr_off", "pr_subagent", "pr_remote_unsupported", "pr_detached", "pr_not_git", "pr_not_pushed", "pr_push_first", "pr_no_remote", "pr_host", "pr_moved", "pr_default_branch",

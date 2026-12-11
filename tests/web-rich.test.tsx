@@ -289,6 +289,24 @@ describe("paths in the log", () => {
     log.remove();
   });
 
+  test("Enter / Space on an image's path opens it (as on a code path); on another element with a path, only a click does", async () => {
+    openings.length = 0;
+    W.fakeApi({});
+    const log = document.createElement("div");
+    document.body.append(log);
+    installPaths(log);
+    const img = document.createElement("img"), span = document.createElement("span");
+    img.dataset.path = "img/p.png"; span.dataset.path = "src/s.ts";
+    log.append(img, span);
+    await act(async () => { img.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true })); });
+    await act(async () => { span.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true })); });
+    expect(openings.map(([p]) => p)).toEqual(["img/p.png"]);
+    await act(async () => { span.click(); });
+    expect(openings.map(([p]) => p)).toEqual(["img/p.png", "src/s.ts"]);
+    await act(async () => { viewer.closeViewer(); });
+    log.remove();
+  });
+
   test("openPathFrom: the default prevented (a card's summary does not toggle); selecting the path's text does not open it", () => {
     const p = document.createElement("code");
     p.dataset.path = "c.ts";

@@ -143,7 +143,7 @@ describe("i18n and app.js wiring", () => {
     expect(items).toContain('__text: cmd ? cmd.typed : item.text || ""');
     // (find unfolds through page.setUserFold: tests/web-find.test.tsx "userFold 5 true"; the row's fold by key: web-items)
     expect(callsOf(code(pageFiles()), "closest", ".msg-more")).toEqual([]); // (its button's own click; AST)
-    expect(readFileSync(join(ROOT, "web/features/find/logic.ts"), "utf8")).toContain('if (el.classList.contains("msg-user")) page.setUserFold(el, true);'); // (find: React since Stage 8.6i)
+    // (find unfolds a user row: tests/web-find.test.tsx "typing searches the server once it rests; …" — "userFold 5 true")
     const css = cssSource();
     expect(css).toContain(".bubble.long.folded{ max-height:");
     // a folded one that fits after all: no fade, no Show more (measured as its size changes)

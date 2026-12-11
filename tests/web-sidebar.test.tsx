@@ -563,6 +563,10 @@ describe("the seen marks, the tab's title and favicon (Stage 8.5f, marks.ts)", (
     expect([document.title, icon.getAttribute("href"), t0.startsWith("(1)")]).toEqual([t0, f0, true]);
     await act(async () => { pageStores().ui.setState({ page: "settings" }); Sn().setState({ sid: "1" }); App.emit("sessionOpen", "1"); await Promise.resolve(); });
     expect(L().getState().seen["1"]).toBeUndefined(); // (settings covers the session)
+    // a hidden tab never marks seen either
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    try { await act(async () => { pageStores().ui.setState({ page: "chat" }); App.emit("sessionOpen", "1"); await Promise.resolve(); }); } finally { delete (document as any).hidden; }
+    expect([document.hidden, L().getState().seen["1"]]).toEqual([false, undefined]);
     await act(async () => { pageStores().ui.setState({ page: "chat" }); App.emit("sessionOpen", "1"); await Promise.resolve(); });
     expect([L().getState().seen["1"], document.title]).toEqual([50, want("1")[0]]);
     expect(document.title.startsWith("(1)")).toBe(false);
@@ -577,5 +581,6 @@ describe("the seen marks, the tab's title and favicon (Stage 8.5f, marks.ts)", (
     Lb().markUnread(storage, new Set(), "2", true);
     await act(async () => { dispatchEvent(Object.assign(new Event("storage"), { key: "piayn.unread.2" })); await Promise.resolve(); });
     expect([L().getState().marked.has("2"), row("2").dataset.state]).toEqual([true, "unread"]);
+    expect([document.title, document.title.startsWith("(1)")]).toEqual([want("1")[0], true]); // (the tab's counts pass the hand marks)
   });
 });

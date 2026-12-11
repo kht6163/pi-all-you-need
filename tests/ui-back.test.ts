@@ -5,7 +5,6 @@
 // index.html with the home-screen metas.
 // Run: bun test tests/ui-back.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
 import { headSource, htmlSource, loadLib } from "./helpers/source.ts";
@@ -233,7 +232,7 @@ describe("the page's back stack wiring", () => {
     const writes = (files: string[]) => callCount(files, /^history\.(replaceState|pushState)$/);
     expect([writes(pageFiles()), writes(["web/core/boot-run.ts"]), writes(["web/core/page-head.ts"]), writes(["web/core/page/sessions.ts"]), writes(["web/features/settings/frame.ts"])]).toEqual([4, 1, 2, 1, 3]);
     // (D441) keepAsked's write waits for our go(-n) as syncHash's does
-    expect(readFileSync(join(ROOT, "web/core/page/sessions.ts"), "utf8")).toMatch(/if \(stack\?\.whenIdle\) stack\.whenIdle\(run\); else run\(\);/);
+    // (run: tests/web-page-sessions.test.ts "keepAsked (D441): its address write waits for the back stack (whenIdle) …")
     expect(callWith(pageFiles(), "addEventListener", "hashchange")).toBe(1);
   });
 });

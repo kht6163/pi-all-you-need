@@ -151,7 +151,7 @@ describe("the model menu", () => {
     expect(o[0]!.textContent).toBe(tt("model.follow_default", { model: "Alpha" }));
     expect(o.map((x) => x.getAttribute("aria-selected"))).toEqual(["false", "true", "false", "false"]); // (the session chose Alpha)
     expect(document.activeElement === o[0]!).toBe(true); // (opened before the session's answer: none selected yet; the focus stays put)
-    expect([...o[3]!.querySelectorAll(".tag")].map((x) => x.className)).toEqual(["tag warn", "tag"]);
+    expect([...o[3]!.querySelectorAll(".mm-tags > .tag")].map((x) => x.className)).toEqual(["tag warn", "tag"]); // (lib Tags, the menu's class)
     expect([...$("model-list").querySelectorAll(".mm-level")].map((b) => [b.textContent, b.getAttribute("aria-pressed")])).toEqual(["off", "low", "high"].map((l) => [W.lib.thinkingLabel(l), String(l === "low")]));
     expect([$("model-search").hidden, $("model-lock").hidden, $("model-default").hidden]).toEqual([true, true, false]);
     await key(menu, "ArrowDown");
@@ -421,5 +421,18 @@ describe("the list and the stars (web/core/models.ts)", () => {
     await put(S.session, { sid: null });
     await act(async () => { await models.refreshSession(); });
     expect(S.me.getState().sessionModel).toBe(null);
+  });
+
+  test("a model chosen with no session: a project asked for says nothing more, nothing posted; another failure says why", async () => {
+    const err = new Error("no project");
+    let asked = true;
+    const m = M.createModels(S.me, S.session, { api, t: tt, meDefault: () => null, mePinned: () => false, projectDefault: () => null, blockState: () => "ok",
+      syncReady: () => {}, ensureSession: async () => { throw err; }, askedForProject: (e) => asked && e === err, loggedOut: () => false, errText: () => "", refreshMe: async () => {}, closeMenu: () => {} });
+    await act(async () => { await m.choose({ provider: "p", modelId: "b" }, false); });
+    expect([S.me.getState().modelMsg, page.posts]).toEqual([null, []]);
+    asked = false;
+    await act(async () => { await m.choose({ provider: "p", modelId: "b" }, false); });
+    const msg = S.me.getState().modelMsg!;
+    expect([msg.fn(), msg.kind, page.posts]).toEqual([tt("model.change_failed", { error: "no project" }), "error", []]);
   });
 });

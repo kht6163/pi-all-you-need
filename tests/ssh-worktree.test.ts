@@ -23,7 +23,7 @@ import { buildRemoteHelper, ensureHelper, fsAnswerCheck, reapRemote, remoteFsPoo
 import { WORKTREE_CALL_MS } from "../src/ssh/remote.ts";
 import { hostAdapter } from "../src/ssh/remote-os.ts";
 import { ENV_PATHSPECS, isEnvFile, STEP_DEFAULTS, WORKTREES_SUBDIR } from "../src/ssh/remote-worktree.ts";
-import { isEnvFile as serverIsEnvFile } from "../src/worktree-loss.ts";
+import { ENV_PATHSPECS as SERVER_ENV_PATHSPECS, isEnvFile as serverIsEnvFile } from "../src/worktree-loss.ts";
 import { WORKTREES_DIR } from "../src/worktrees.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
@@ -416,6 +416,6 @@ describe("the server's side of worktreeAdd", () => {
     // (Stage 10.3c) the helper's env files' rule is the server's (src/worktree-loss.ts)
     const names = [".env", ".ENV", ".env.local", ".env.example", ".env.Sample", "prod.env", ".envrc", "x.env.bak", "a.env", ".env.", "env"];
     expect(names.map(isEnvFile)).toEqual(names.map(serverIsEnvFile));
-    expect(/const ENV_PATHSPECS = (\[.*\]);/.exec(readFileSync(join(import.meta.dir, "..", "src", "worktree-loss.ts"), "utf8"))?.[1]).toBe(`[${ENV_PATHSPECS.map((s) => JSON.stringify(s)).join(", ")}]`);
+    expect(ENV_PATHSPECS).toEqual(SERVER_ENV_PATHSPECS);
   });
 });

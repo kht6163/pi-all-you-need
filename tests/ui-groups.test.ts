@@ -165,7 +165,7 @@ describe("tool-call group texts and wiring", () => {
   test("app.js: both lists grouped, the group's body reconciled with its members' keys, the reader's choice kept", () => {
     // (Stage 8.6d) the live and earlier lists grouped: web/features/transcript (tests/web-transcript.test.tsx "live rows")
     const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8");
-    expect(readFileSync(join(ROOT, "web/features/transcript/shown.ts"), "utf8")).toContain("return groupItems(items, keys);"); // (the live rows: shown.ts since Stage 8.8g3)
+    // (the live rows grouped: tests/web-transcript.test.tsx "live rows: … tool calls in a row grouped")
     expect(tr).toContain("groupItems(items, v.keys, { recent: false })");
     // (Stage 8.6e) the group is a React view: its members keyed in its body, the reader's choice by key (folds.ts) — a
     // card that joins a group is drawn again there with its fold kept (tests/web-items.test.tsx)

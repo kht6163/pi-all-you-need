@@ -217,6 +217,10 @@ describe("scheduled messages (React)", () => {
     await act(async () => { $("sch-new").click(); });
     const ed = () => q("#sch-list .sch-editing");
     await type(ed().querySelector(".sch-ed-text") as HTMLElement, "repeat");
+    // (days: the day buttons, Monday first, named as dayNames names them in the UI language)
+    await act(async () => { (ed().querySelector('[data-ui-key="sch-kind:days"]') as HTMLElement).click(); });
+    const names = W.lib.dayNames(W.I18N.locale());
+    expect([...ed().querySelectorAll(".sch-day")].map((b) => b.textContent)).toEqual([1, 2, 3, 4, 5, 6, 0].map((d) => names[d]));
     await act(async () => { (ed().querySelector('[data-ui-key="sch-kind:every"]') as HTMLElement).click(); });
     expect(ed().querySelector('[data-ui-key="sch-compact"]')).not.toBeNull();
     await type(ed().querySelector('[data-ui-key="sch-amount"]') as HTMLElement, "2");

@@ -46,8 +46,7 @@ describe("src/fs-ops.ts: the helper's operations over any env", () => {
     expect(ops.readers).toBe(0);
     expect(await ops.call("nope", [])).toEqual({ ok: false, error: { code: "invalid", message: "unknown reader" } }); // as fs-helper.ts always answered
     expect(MAX_FILE_BYTES).toBe(10 * 1024 * 1024);
-    // fs-helper.ts (a process entry: importing it would start its stdin loop) keeps the cap's name, from here
-    expect(readFileSync(join(ROOT, "src/fs-helper.ts"), "utf8")).toContain('export { MAX_FILE_BYTES } from "./fs-ops.ts";');
+    // (fs-helper.ts serves these same ops, so the cap above is its cap; its re-export of the name has no importer)
   });
 
   test("fs-ops and fs-browse bundle for node and run under it (the remote helper's runtime): only built-ins and the context", async () => {
