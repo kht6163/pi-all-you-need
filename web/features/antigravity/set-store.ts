@@ -6,7 +6,7 @@
 // covers leaves the approval "changed"). Approve posts the hash of the spec shown; the worker's Install / Update first
 // shows what it writes (its folder, files and their hashes, the hook commands) and posts that content's hash.
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
+import { api, latest } from "../../core/api.ts";
 import { t } from "../../core/i18n.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { requestErrorText } from "../../lib/core-errors.ts";
@@ -39,16 +39,19 @@ type ApiErr = Error & { code?: string; params?: Record<string, unknown> };
 const errText = (e: unknown) => { const x = e as ApiErr; return requestErrorText(x?.code, x?.message, x?.params); };
 const fail = (e: unknown) => setView.setState({ msg: { text: errText(e), kind: "error" } });
 
+/** (Stage 11.6c, RV2 #7) The spec's reads and the lookups: the newest asked only (an opening's slow read, a save's). */
+const specs = latest(), looks = latest();
 /** The spec and the worker read again (after a change of the settings or the worker). */
 async function readSpec(): Promise<void> {
+  const fresh = specs.ask();
   const [spec, worker] = await Promise.all([api("/api/antigravity/spec") as Promise<AgySpec>, api("/api/antigravity/worker") as Promise<WorkerView>]);
-  if (setView.getState().open) setView.setState({ spec, worker });
+  if (setView.getState().open && fresh()) setView.setState({ spec, worker });
 }
 /** agy's models and agents (refresh: agy asked again). Only while the switch is on. */
 export async function lookups(refresh = false): Promise<void> {
   if (!setView.getState().view?.enabled) return;
   setView.setState({ looking: true, lookupMsg: "" });
-  const q = refresh ? "?refresh=1" : "";
+  const q = refresh ? "?refresh=1" : "", fresh = looks.ask();
   const one = async <T,>(path: string, key: "models" | "agents") => {
     try { return { [key]: ((await api(`/api/antigravity/${path}${q}`)) as Record<string, T[]>)[key] ?? [] }; } catch (e) {
       const x = e as ApiErr;
@@ -56,7 +59,7 @@ export async function lookups(refresh = false): Promise<void> {
     }
   };
   const [m, a] = await Promise.all([one<AgyModel>("models", "models"), one<AgyAgent>("agents", "agents")]);
-  if (!setView.getState().open) return;
+  if (!setView.getState().open || !fresh()) return;
   const errs = [m.error, a.error].filter((x): x is string => !!x);
   setView.setState({
     looking: false, lookupMsg: [...new Set(errs)].join(" "),
@@ -115,7 +118,8 @@ export async function workerAct(action: "install" | "remove"): Promise<void> {
   try {
     const worker = (await api("/api/antigravity/worker", { method: "POST", body: JSON.stringify(action === "install" ? { action, hash: c!.hash } : { action }) })) as WorkerView;
     setView.setState({ worker, confirm: null, msg: { text: t(action === "install" ? "agy.set.workerInstalled" : "agy.set.workerRemoved") } });
+    const fresh = specs.ask();
     const [view, spec] = await Promise.all([api("/api/antigravity") as Promise<AgyView>, api("/api/antigravity/spec") as Promise<AgySpec>]);
-    setView.setState({ view, spec });
+    setView.setState(fresh() ? { view, spec } : { view });
   } catch (e) { setView.setState({ confirm: null }); fail(e); } finally { setView.setState({ busy: false }); }
 }

@@ -142,6 +142,7 @@ export async function pickerOpenTarget(): Promise<void> {
   }
   if (!mine() || !id) return;
   const list = pageList();
+  list.projectsWritten(); // (Stage 11.6c, RV2 #3) a GET on its way may not hold it: asked anew
   await list.loadProjects().catch(() => {});
   const added = list.projectById(id) || row, mode = s.mode, pending = s.pending;
   list.setClosed(id, false);

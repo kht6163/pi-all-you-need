@@ -38,6 +38,16 @@ let base: Api = plain;
 /** Test only: what answers when neither a fake nor the page's api is there (null: fetch). */
 export function setApiBase(f: Api | null): void { base = f ?? plain; }
 
+/**
+ * (Stage 11.6c, RV2) The newest answer only, for a state that two GETs (or a GET and a write) can set: `const fresh =
+ * l.ask()` when a GET starts; its answer is taken while fresh() - no GET asked later, no bump() (a write's answer taken:
+ * the GETs asked before it read the old state) since.
+ */
+export function latest(): { ask(): () => boolean; bump(): void } {
+  let n = 0;
+  return { ask() { const my = ++n; return () => my === n; }, bump() { n++; } };
+}
+
 /** GET (or init's method) path: the parsed JSON (null: an empty 204); throws on a failure ("unauthorized" on 401, code "bad_json" for a 2xx that is not JSON). */
 export function api(path: string, init?: RequestInit): Promise<unknown> {
   const f = own ?? (page.has("api") ? page.api : undefined) ?? base;

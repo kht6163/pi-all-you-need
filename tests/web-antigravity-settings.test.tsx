@@ -205,6 +205,26 @@ describe("Antigravity's settings sheet (React)", () => {
     expect([off.some((a) => a.path.includes("/models") || a.path.includes("/agents")), q<HTMLButtonElement>("#agy-set .agy-set-refresh").disabled]).toEqual([false, true]);
     await closeSheet();
   });
+
+  test("(Stage 11.6c, RV2 #7) the opening's spec, landing after a saved setting's: the newer spec (its hash) stays; so do the newer lookups", async () => {
+    const h = { spec: 0, look: 0, late: [] as (() => void)[] };
+    const held = <T,>(v: T) => new Promise<T>((r) => { h.late.push(() => r(v)); });
+    fake(base({
+      "/api/antigravity/spec": () => (++h.spec === 1 ? held(SPEC(HASH)) : SPEC(HASH2)),
+      "/api/antigravity/settings": (b: any) => VIEW({ settings: { ...SETTINGS, ...b } }),
+      "/api/antigravity/models": () => (++h.look === 1 ? held({ models: MODELS.slice(0, 1) }) : { models: MODELS }),
+    }));
+    await act(async () => { SET.openAgySettings(); });
+    await waitFor(() => expect(document.querySelector("#agy-set-mode")).not.toBeNull());
+    await select("#agy-set-mode", "skip-permissions");
+    await waitFor(() => expect(q("#agy-set .agy-set-hash").title).toBe(HASH2));
+    await act(async () => { h.late.shift()!(); }); // the opening's spec
+    await waitFor(() => expect(h.late.length).toBe(1)); // the opening's lookups asked
+    await act(async () => { await import("../web/features/antigravity/set-store.ts").then((m) => m.lookups(true)); });
+    await act(async () => { h.late.shift()!(); }); // the opening's models, after Refresh's
+    expect([q("#agy-set .agy-set-hash").title, q("#agy-set-model").querySelectorAll("option").length]).toEqual([HASH2, 3]);
+    await closeSheet();
+  });
 });
 
 describe("Antigravity's run card (React)", () => {

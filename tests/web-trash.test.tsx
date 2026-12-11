@@ -240,6 +240,29 @@ describe("Settings > Projects' card: the trash and the database line", () => {
       await waitFor(() => expect(n).toBe(before + 1));
     } finally { view.unmount(); }
   });
+
+  test("(Stage 11.6c, RV2 #10) a read the trash's change started, landing after Compact's own read: the newer state stays", async () => {
+    const h = { asked: false, hold: false, late: null as null | (() => void) };
+    W.fakeApi({
+      "/api/trash": LIST,
+      "/api/trash/database": () => {
+        const at = { ...DB, compactAsked: h.asked };
+        if (!h.hold) return at;
+        h.hold = false;
+        return new Promise((r) => { h.late = () => r(at); });
+      },
+      "/api/trash/database/compact": () => { h.asked = true; return { ok: true }; },
+    });
+    const view = await card();
+    try {
+      h.hold = true;
+      await act(async () => { page.sseFns.get("trash")!({ data: "{}" }); });
+      await act(async () => { $("tr-compact").click(); });
+      await waitFor(() => expect(dbLines().at(-1)).toBe(tt("trash.dbCompactAsked")));
+      await act(async () => { h.late!(); });
+      expect(dbLines().at(-1)).toBe(tt("trash.dbCompactAsked"));
+    } finally { view.unmount(); }
+  });
 });
 
 describe("its texts", () => {

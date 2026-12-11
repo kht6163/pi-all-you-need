@@ -9,7 +9,7 @@
 // shared with the row (`known`), so a pick shows on the chip at once.
 import { useEffect, useState, type ReactNode } from "react";
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
+import { api, latest } from "../../core/api.ts";
 import { useT } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { models } from "./menu.ts";
@@ -22,10 +22,18 @@ const word = (t: T, s: string) => (s === "fast" ? "Fast" : s === "ultrafast" ? "
 /** The open session's speed as last read or set (the chip and the row). */
 const known = createStore<{ sid: string; speed: string }>(() => ({ sid: "", speed: "" }));
 const useKnown = (sid: string) => useStore(known, (s) => (s.sid === sid ? s.speed : ""));
+/**
+ * (Stage 11.6c, RV2 #8) The reads (a pick sets known: the reads asked before it are not taken) and the picks (a pick's
+ * answer sets known again: a read asked while it was saved may have read the old speed).
+ */
+const reads = latest(), picks = latest();
+const setKnown = (sid: string, speed: string) => { if (stores().session.getState().sid === sid) { reads.bump(); known.setState({ sid, speed }); } };
 /** Reads a session's speed into `known` (still the open session's); a failure reads as standard. */
-const read = (sid: string): Promise<unknown> =>
-  api(`/api/sessions/${sid}/speed`).then((r: any) => (SPEEDS.includes(r?.speed) ? r.speed : "standard"), () => "standard")
-    .then((speed: string) => { if (stores().session.getState().sid === sid) known.setState({ sid, speed }); });
+const read = (sid: string): Promise<unknown> => {
+  const fresh = reads.ask();
+  return api(`/api/sessions/${sid}/speed`).then((r: any) => (SPEEDS.includes(r?.speed) ? r.speed : "standard"), () => "standard")
+    .then((speed: string) => { if (fresh() && stores().session.getState().sid === sid) known.setState({ sid, speed }); });
+};
 
 /** The chip's "· Fast" / "· Ultra Fast" (standard or not read yet: nothing). */
 function ChipSpeed(): ReactNode {
@@ -52,16 +60,16 @@ function Row({ sid, locked }: { sid: string; locked: boolean }): ReactNode {
     void read(sid).then(() => { if (live) setReady(true); });
     return () => { live = false; };
   }, [sid]);
-  const setSpeed = (s: string) => known.setState({ sid, speed: s });
   const pick = async (s: string) => {
     if (!speed || s === speed) return;
-    const was = speed;
-    setSpeed(s);
+    const was = speed, last = picks.ask();
+    setKnown(sid, s);
     try {
       await api(`/api/sessions/${sid}/speed`, { method: "POST", body: JSON.stringify({ speed: s }) });
+      if (last()) setKnown(sid, s);
       models().setMsg(s === "standard" ? null : () => t("fast.hint", { speed: word(t, s) }));
     } catch (e: any) {
-      setSpeed(was);
+      if (last()) setKnown(sid, was);
       models().setMsg(() => t("model.change_failed", { error: String(e?.message || e) }), "error");
     }
   };

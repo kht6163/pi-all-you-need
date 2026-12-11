@@ -168,6 +168,17 @@ describe("background tasks (React)", () => {
     expect([$("bg-panel").hidden, app.inert, page.layers.length]).toEqual([true, false, 0]);
   });
 
+  test("(Stage 11.6c, RV2 #9) the session's list asked before a newer state, landing after it: the state's tasks stay", async () => {
+    act(() => { page.fns.get("state")!({ background: { running: 1, tasks: [task("a")] } }); });
+    const held = holdApi();
+    await act(async () => { S.openBg("session"); });
+    await waitFor(() => expect(held.some((x) => x.path === "/api/sessions/5/background")).toBe(true));
+    act(() => { page.fns.get("state")!({ background: { running: 0, tasks: [task("a", { status: "done" })] } }); });
+    await act(async () => { held.find((x) => x.path === "/api/sessions/5/background")!.go({ tasks: [task("a")], enabled: true, limit: 4 }); });
+    expect([S.panel.getState().tasks.map((k) => k.status), S.bg.getState().info]).toEqual([["done"], { enabled: true, limit: 4 }]);
+    close();
+  });
+
   test("Running now: every session's running tasks with their session; a tap opens that session's task (the session opened first, the task chosen when it opens)", async () => {
     const held = holdApi((p) => (p === "/api/background" ? { enabled: true, limit: 4, running: [task("b", { sessionId: "6" })] } : undefined));
     await act(async () => { S.openBg("all"); });

@@ -267,4 +267,19 @@ describe("Stage 8.5k: Settings > Projects (React)", () => {
     await flush();
     expect([q("#sp-msg")!.textContent, calls.map((c) => c.path), page.log.some((x) => x[0] === "renderSessions")]).toEqual([tt("settings.projects.added", { name: "Beta" }), ["/api/projects?counts=1"], true]);
   });
+
+  test("(Stage 11.6c, RV2 #3) a recolor's answer: the tab's GET and the sidebar's, asked before it and landing after, do not take it back", async () => {
+    await show();
+    const late: (() => void)[] = [];
+    const held = (v: unknown) => () => new Promise((r) => { late.push(() => r(v)); });
+    const old = { projects: [proj(), proj({ id: "p2", path: "/w/beta" })] };
+    answers["/api/projects?counts=1"] = held(old);
+    answers["/api/projects"] = held(old);
+    let tab!: Promise<void>, side!: Promise<void>;
+    act(() => { tab = S.loadSettingsProjects(); side = pageList().loadProjects(); });
+    answers["/api/projects/p1/recolor"] = proj({ colorAuto: false, color: "green" });
+    await act(() => S.recolorProject(proj() as never, "green"));
+    await act(async () => { for (const go of late) go(); await tab; await side; });
+    expect([S.sp.getState().rows!.find((r) => r.id === "p1")!.color, pageStores().list.getState().projects.find((p) => p.id === "p1")!.color]).toEqual(["green", "green"]);
+  });
 });

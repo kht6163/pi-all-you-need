@@ -5,7 +5,7 @@
 // down: Try again, POST …/retry), the backup kept from before the first one, and Compact the database (POST …/compact: a
 // VACUUM at the next start; above 1 GiB only this way). Read again on SSE `trash` and a stream's `open` (watchTrash).
 import { useCallback, useEffect, useState } from "react";
-import { api } from "../../core/api.ts";
+import { api, latest } from "../../core/api.ts";
 import { useT } from "../../core/i18n.ts";
 import { Icon } from "../../ui/controls.tsx";
 import { formatBytes } from "../../lib/core-errors.ts";
@@ -58,11 +58,14 @@ export function TrashCard() {
   const [err, setErr] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [retried, setRetried] = useState(false);
+  const [loads] = useState(latest); // (Stage 11.6c, RV2 #10: a change's read landing after Compact's: the newest only)
   const load = useCallback(async () => {
+    const fresh = loads.ask();
     const [a, b] = await Promise.allSettled([api("/api/trash"), api("/api/trash/database")]);
+    if (!fresh()) return;
     if (a.status === "fulfilled") setCount(trashItems(a.value).length);
     if (b.status === "fulfilled") { setDb(b.value as Db); setErr(null); } else { setDb(null); setErr(b.reason as ApiError); }
-  }, []);
+  }, [loads]);
   useEffect(() => { void load(); return watchTrash(() => void load()); }, [load]);
   const post = async (what: "compact" | "retry") => {
     setBusy(true);

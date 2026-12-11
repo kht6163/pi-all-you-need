@@ -267,6 +267,19 @@ describe("the view", () => {
     expect($("ch-meta").textContent).toBe("");
     await shut();
   });
+  test("(Stage 11.6c, RV2 #2) two loads of one open panel: the older one's late answer neither draws nor counts", async () => {
+    page.current = "7";
+    await openView();
+    let late!: (v: unknown) => void;
+    W.fakeApi({ [URL7]: () => new Promise((r) => { late = r; }) });
+    let first!: Promise<void>;
+    await act(async () => { first = store.loadChanges(); }); // a run ended: its list is slow
+    W.fakeApi({ [URL7]: { ...LIST, files: LIST.files.slice(0, 1) } }); // a Revert's list: back first
+    await act(async () => { await store.loadChanges(); });
+    await act(async () => { late(LIST); await first; });
+    expect([document.querySelectorAll("#ch-body .ch-row").length, changes.getState().counts["7"]]).toEqual([3, 3]);
+    await shut();
+  });
 });
 
 describe("the tab in #aside (Stage 9.9b, D465) and its places (D481)", () => {

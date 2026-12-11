@@ -143,6 +143,33 @@ describe("the active and the archived list (D237, D240, D242, D243)", () => {
     void x.list.loadProjects();
     expect(x.h.held.length).toBe(1);
   });
+
+  test("(Stage 11.6c, RV2 #3) a write's answer taken (projectsWritten, dropProject): a GET asked before it is not taken, the next loadProjects asks anew; of two GETs the newer asked wins", async () => {
+    const x = make();
+    const a = x.list.loadProjects();
+    x.st.list.setState({ projects: [{ id: "p1", path: "/a", name: "new" }] as never });
+    x.list.projectsWritten(); // a rename's answer
+    const b = x.list.loadProjects();
+    expect([a === b, x.h.held.length]).toEqual([false, 2]);
+    x.h.held[0]!.go({ projects: [{ id: "p1", path: "/a", name: "old" }] });
+    await a;
+    expect(x.s().projects.map((p) => p.name)).toEqual(["new"]);
+    x.h.held[1]!.go({ projects: [{ id: "p1", path: "/a", name: "new" }, { id: "p2", path: "/b" }] });
+    await b;
+    expect(x.s().projects.map((p) => p.id)).toEqual(["p1", "p2"]);
+    // a removed project: an answer asked before does not bring it back
+    const c = x.list.loadProjects();
+    x.list.dropProject("p2");
+    x.h.held[2]!.go({ projects: [{ id: "p1", path: "/a" }, { id: "p2", path: "/b" }] });
+    await c;
+    expect(x.s().projects.map((p) => p.id)).toEqual(["p1"]);
+    // another GET (settings' own): asked before loadProjects' and answered after it, not taken
+    const fresh = x.list.askProjects();
+    const d = x.list.loadProjects();
+    x.h.held[3]!.go({ projects: [{ id: "p1", path: "/a" }, { id: "p3", path: "/c" }] });
+    await d;
+    expect([fresh(), x.s().projects.map((p) => p.id)]).toEqual([false, ["p1", "p3"]]);
+  });
 });
 
 describe("a project's own list (ensureProjectList, D243)", () => {

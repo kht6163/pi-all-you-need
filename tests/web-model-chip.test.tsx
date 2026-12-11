@@ -254,6 +254,55 @@ describe("the model menu", () => {
     } finally { setApi(null); }
   });
 
+  test("(Stage 11.6c, RV2 #8) a pick under way: a read the menu asked meanwhile (the server's speed before the pick) does not take it back, landing before or after the pick's answer", async () => {
+    const { setApi } = await import("../web/core/api.ts");
+    setApi(api);
+    try {
+      const fastRows = [{ ...ROWS[0], fast: true }, ...ROWS.slice(1)];
+      page.answers["/api/models"] = modelsAnswer(fastRows);
+      await put(S.me, { models: fastRows });
+      await put(S.session, { sid: "s3" });
+      page.answers["/api/sessions/s3/model"] = { model: { provider: "p", modelId: "a" }, thinkingLevel: "low", modelSet: true, follows: "global" };
+      // the server's speed; a read in "hold" answers what it read when asked, once let go; a pick is saved when let go
+      const h = { server: "standard", hold: false, post: null as null | (() => void), gets: [] as (() => void)[] };
+      page.answers["/api/sessions/s3/speed"] = (b: any) => {
+        if (b) return new Promise((r) => { h.post = () => { h.server = b.speed; r({ ok: true, speed: b.speed }); }; });
+        if (!h.hold) return { speed: h.server };
+        const at = h.server;
+        return new Promise((r) => { h.gets.push(() => r({ speed: at })); });
+      };
+      const btn = (s: string) => $("model-list").querySelector<HTMLButtonElement>(`.mm-speed-btn[data-speed="${s}"]`)!;
+      const pressed = () => $("model-list").querySelector(".mm-speed-btn[aria-pressed=true]")?.getAttribute("data-speed") ?? null;
+      const pickAndReopen = async (s: string) => {
+        h.post = null;
+        h.gets.length = 0;
+        act(() => { fireEvent.click(btn(s)); });
+        for (let i = 0; i < 50 && !h.post; i++) await settle();
+        await act(() => { provided.modelMenuClose!(false); });
+        await click($("model-chip"));
+        for (let i = 0; i < 50 && !h.gets.length; i++) await settle();
+      };
+      await click($("model-chip"));
+      for (let i = 0; i < 50 && pressed() !== "standard"; i++) await settle();
+      h.hold = true;
+      // the read lands after the pick's answer
+      await pickAndReopen("fast");
+      await act(async () => { h.post!(); });
+      await act(async () => { for (const go of h.gets.splice(0)) go(); });
+      await settle();
+      expect([pressed(), h.server]).toEqual(["fast", "fast"]);
+      // the read lands before the pick's answer
+      await pickAndReopen("ultrafast");
+      await act(async () => { for (const go of h.gets.splice(0)) go(); });
+      await settle();
+      await act(async () => { h.post!(); });
+      await settle();
+      expect([pressed(), h.server]).toEqual(["ultrafast", "ultrafast"]);
+      await act(() => { provided.modelMenuClose!(false); });
+      await settle();
+    } finally { setApi(null); }
+  });
+
   test("pinned (--model): the lock line, no picks, no Make default; Make default saves this session's model and keeps the keyboard in", async () => {
     await put(S.session, { sid: "s1" });
     page.answers["/api/models/default"] = { default: { provider: "p", modelId: "a" } };

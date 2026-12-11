@@ -4,6 +4,7 @@
 // its state (hook state 193; sessionOpen 183, sessionClose 173). (Stage 9.1g, D442) No request here: the GETs, the
 // output's pieces, Stop and the limit are ./requests.ts (a lazy chunk), called through withReq in the order asked.
 import { createStore } from "zustand/vanilla";
+import { latest } from "../../core/api.ts";
 import { chunk } from "../../core/chunk.ts";
 import { closeSheet, openSheet, sheetClosed, type SheetState } from "../../core/sheet.tsx";
 import { page } from "../../core/page-ref.ts";
@@ -51,8 +52,11 @@ export function pillCount(d: BgData, current: string): number {
   return current ? (d.session ? d.session.running || 0 : d.counts[current] || 0) : 0;
 }
 
+/** (Stage 11.6c, RV2 #9) The session view's tasks: a state is newer than the GETs asked before it (./requests.ts bgLoadSession). */
+export const sessionTasks = latest();
 /** The open session's state (hook state 193): its tasks; the panel's session view follows it. */
 export function bgFromState(state: { background?: { running?: number; tasks?: Task[] } } | null): void {
+  sessionTasks.bump();
   const b = state && state.background;
   const session = b && Array.isArray(b.tasks) ? (b as BgData["session"]) : null;
   const c = cur();

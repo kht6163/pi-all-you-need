@@ -12,6 +12,7 @@ import type { StoreApi } from "zustand/vanilla";
 import type { ListAnswer, ListProject, ListRow, ProjectListEntry, ProjectsAnswer } from "../../src/shared/list.ts";
 import { pageStores, type ListState } from "./stores";
 import { requestErrorText } from "../lib/core-errors.ts";
+import { latest } from "./api.ts";
 import { applyActivity as libApplyActivity, applyTitle as libApplyTitle, markSeen as libMarkSeen, markUnread as libMarkUnread, readSeen, readUnread, seenSince, sessionListFull, sideViewChoice } from "../lib/core-sessions.ts";
 /** (Stage 8.8v) The web/lib names this part reads (env.lib, a test's, stands in for it). */
 const LIB: Record<string, any> = { applyActivity: libApplyActivity, applyTitle: libApplyTitle, markSeen: libMarkSeen, markUnread: libMarkUnread, readSeen, readUnread, requestErrorText, seenSince, sessionListFull, sideViewChoice };
@@ -42,8 +43,11 @@ export function createList(store: StoreApi<ListState>, deps: ListDeps) {
   let lastActivity: unknown = null;
   const forgotten: string[] = [];
   const rowHeard: { n: number; patch: (rows: ListRow[]) => unknown }[] = [];
-  let rowHeardN = 0, projListGen = 0, projGen = 0;
-  let projectsLoading: Promise<void> | null = null;
+  let rowHeardN = 0, projListGen = 0;
+  // (Stage 11.6c, RV2 #3) the projects' GETs and writes: an answer asked before a newer GET or a write (drop() too) is
+  // not taken, and a GET on its way that is no longer fresh is not shared
+  const projOrder = latest();
+  let projectsLoading: { p: Promise<void>; fresh: () => boolean } | null = null;
 
   const unforgotten = (rows: ListRow[] | undefined, mark: number): ListRow[] => {
     if (!Array.isArray(rows)) return [];
@@ -74,26 +78,36 @@ export function createList(store: StoreApi<ListState>, deps: ListDeps) {
 
     // ---- projects
     /**
-     * GET /api/projects once at a time (a second call while one is on its way gets that one). `via`: another api (boot's
-     * own, which shows no login on a 401). An answer after drop() is not taken.
+     * GET /api/projects once at a time (a second call while a fresh one is on its way gets that one). `via`: another api
+     * (boot's own, which shows no login on a 401). An answer after drop(), a write or a newer GET is not taken.
      */
     loadProjects(via?: (path: string) => Promise<unknown>): Promise<void> {
-      const g = projGen;
-      projectsLoading ??= (via ?? deps.api)("/api/projects")
-        .then((r) => {
-          if (g !== projGen) return;
-          const a = r as ProjectsAnswer;
-          set({ projects: Array.isArray(a.projects) ? a.projects : [], projectsUnreadable: !!a.unreadable, projectsLoaded: true });
-          deps.onProjects?.();
-        })
-        .finally(() => { projectsLoading = null; });
-      return projectsLoading;
+      if (projectsLoading?.fresh()) return projectsLoading.p;
+      const fresh = projOrder.ask();
+      const own = {
+        fresh,
+        p: (via ?? deps.api)("/api/projects")
+          .then((r) => {
+            if (!fresh()) return;
+            const a = r as ProjectsAnswer;
+            set({ projects: Array.isArray(a.projects) ? a.projects : [], projectsUnreadable: !!a.unreadable, projectsLoaded: true });
+            deps.onProjects?.();
+          })
+          .finally(() => { if (projectsLoading === own) projectsLoading = null; }),
+      };
+      projectsLoading = own;
+      return own.p;
     },
+    /** Another GET of the projects starts now (Settings > Projects'): its answer is taken while this says so. */
+    askProjects: (): (() => boolean) => projOrder.ask(),
+    /** A write's answer was taken (rename, recolor, a project made): the GETs asked before it are not. */
+    projectsWritten: (): void => projOrder.bump(),
     projectById: (id: string): ListProject | undefined => get().projects.find((p) => p.id === id),
     /** A project removed here: out of the list, its own list and its folded mark gone. */
     dropProject(id: string) {
       const s = get(), projLists = { ...s.projLists };
       delete projLists[id];
+      projOrder.bump();
       set({ projects: s.projects.filter((p) => p.id !== id), projLists });
       list.setClosed(id, false);
     },
@@ -136,7 +150,7 @@ export function createList(store: StoreApi<ListState>, deps: ListDeps) {
       touch();
     },
     /** Boot met a 401: the answers on their way (the list, the projects) are not taken. */
-    drop() { order.taken = order.asked; projGen++; },
+    drop() { order.taken = order.asked; projOrder.bump(); },
 
     // ---- a project's own list (the Projects view while the active list is full)
     /** GET /api/sessions?project=<id>, once per list refresh; `done` runs when it settled (taken or not). */

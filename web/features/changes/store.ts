@@ -5,7 +5,7 @@
 // session opens and when an idle state holds a tool call newer than the last idle state's (changeLooks: the count under
 // way per session, asked once more after it when a run ended meanwhile; a deleted session's look asks nothing again).
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
+import { api, latest } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { t } from "../../core/i18n.ts";
 import { page } from "../../core/page-ref.ts";
@@ -147,14 +147,17 @@ export function syncChangesAside(): void {
   else if (on && !s.open) openChanges();
 }
 
+/** (Stage 11.6c, RV2 #2) The panel's loads (a run's end, a Revert, a commit, Refresh): the newest asked only. */
+const loads = latest();
 export async function loadChanges(): Promise<void> {
   const s0 = changes.getState();
   if (!s0.open) return;
-  const { seq, sid } = s0;
-  const live = () => changes.getState().open && changes.getState().seq === seq;
+  const { seq, sid } = s0, fresh = loads.ask();
+  const live = () => changes.getState().open && changes.getState().seq === seq && fresh();
   changes.setState({ loading: true });
   try {
     const c = (await api(changesUrl(sid))) as ChangeList;
+    if (!fresh()) return;
     setCount(sid, changeCount(c));
     if (!live()) return;
     const s = changes.getState();

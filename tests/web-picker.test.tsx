@@ -312,4 +312,20 @@ describe("Stage 8.5j: the folder picker (React)", () => {
     await waitFor(() => expect(page.log.some((x) => x[0] === "pickerAdded")).toBe(true));
     expect(page.log.filter((x) => ["newSession", "pickerAdded"].includes(x[0] as string))).toEqual([["pickerAdded", "pY", "pY"]]);
   });
+
+  test("(Stage 11.6c, RV2 #3) Open \"add\" while the sidebar's GET (asked before the project was made) is on its way: the project list asked anew, the new project in it", async () => {
+    await open("add");
+    const h = { gets: 0, early: null as null | (() => void) };
+    answers["/api/projects"] = (_p: string, init?: RequestInit) => {
+      if (init?.method === "POST") return { id: "pZ" };
+      if (++h.gets === 1) return new Promise((r) => { h.early = () => r({ projects: [] }); });
+      return { projects: [{ id: "pZ", path: HOME }] };
+    };
+    const early = pageList().loadProjects(); // an activity event's
+    fireEvent.click(q("#pk-open")!);
+    await flush();
+    await act(async () => { h.early!(); await early; });
+    await waitFor(() => expect(page.log.some((x) => x[0] === "pickerAdded")).toBe(true));
+    expect([h.gets, pageStores().list.getState().projects.map((p) => p.id)]).toEqual([2, ["pZ"]]);
+  });
 });

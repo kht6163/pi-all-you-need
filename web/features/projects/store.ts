@@ -4,7 +4,7 @@
 // place), path, session counts and status; a color choice; the project's default model; delete (with its sessions,
 // after the #confirm dialog; never the default - there is none).
 import { createStore } from "zustand/vanilla";
-import { api } from "../../core/api.ts";
+import { api, latest } from "../../core/api.ts";
 import { loggedOut, type ApiError } from "../../core/globals.ts";
 import { page } from "../../core/page-ref.ts";
 import { t } from "../../core/i18n.ts";
@@ -55,15 +55,18 @@ function takeProjects(rows: SpRow[], unreadable?: boolean): void {
   page.renderSessions();
 }
 
+/** (Stage 11.6c, RV2 #3) The rows' GETs and writes: the newest only (the page's list has its own, pageList's). */
+const rowsOrder = latest();
 /** GET /api/projects?counts=1 (never under an open rename): the rows, and the page's project list with them. */
 export async function loadSettingsProjects(): Promise<void> {
   if (sp.getState().edit) return;
+  const fresh = rowsOrder.ask(), freshList = pageList().askProjects();
   try {
     const r = await api("/api/projects?counts=1") as { projects?: SpRow[]; unreadable?: boolean };
-    if (sp.getState().edit) return;
+    if (sp.getState().edit || !fresh()) return;
     const rows = Array.isArray(r.projects) ? r.projects : [];
     sp.setState({ rows });
-    takeProjects(rows, !!r.unreadable);
+    if (freshList()) takeProjects(rows, !!r.unreadable);
     page.syncReady();
   } catch (err) {
     if (loggedOut(err)) return;
@@ -74,6 +77,8 @@ export async function loadSettingsProjects(): Promise<void> {
 /** A row changed on the server (rename, recolor, model): patched in place in both lists (new arrays). */
 export function patchProject(row: SpRow): void {
   const patch = (list: SpRow[] | null) => list && list.map((x) => (x.id === row.id ? { ...x, ...row } : x));
+  rowsOrder.bump();
+  pageList().projectsWritten();
   sp.setState({ rows: patch(sp.getState().rows) });
   takeProjects(patch(stores().list.getState().projects as SpRow[])!);
 }

@@ -10,7 +10,7 @@ import { stores } from "../../core/store.ts";
 import { renderExtensions } from "../extensions/shared.ts";
 import { bgBound, bgCountsApply, bgCountsOf, bgMerge } from "../../lib/background.ts";
 import { requestErrorText } from "../../lib/core-errors.ts";
-import { bg, errText, heard, loggedOut, panel, plugRequests, type Task } from "./store.ts";
+import { bg, errText, heard, loggedOut, panel, plugRequests, sessionTasks, type Task } from "./store.ts";
 
 const cur = () => page.currentSession() || "";
 
@@ -61,11 +61,12 @@ export async function bgLoadAll(): Promise<void> {
 export async function bgLoadSession(): Promise<void> {
   const sid = panel.getState().open ? panel.getState().sid : null;
   if (!sid) return;
+  const fresh = sessionTasks.ask();
   try {
     const r = (await api(`/api/sessions/${sid}/background`)) as { tasks?: Task[]; enabled?: boolean; limit?: number };
     if (!panel.getState().open || panel.getState().sid !== sid) return;
     bg.setState({ info: { enabled: r.enabled === true, limit: r.limit ?? null } });
-    panel.setState({ tasks: Array.isArray(r.tasks) ? r.tasks : [] });
+    if (fresh()) panel.setState({ tasks: Array.isArray(r.tasks) ? r.tasks : [] });
   } catch (err) { if (panel.getState().open && !loggedOut(err)) panel.setState({ msg: t("bg.loadFailed", { error: errText(err) }) }); }
 }
 /** The panel's list for its view ("all": every session's, else the session's). */
