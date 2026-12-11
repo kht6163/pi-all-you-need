@@ -1,6 +1,10 @@
 /* (Stage 9.8b, D457) moved from web/styles/shell.css, rule for rule as they were there (their order kept) */
 .s-empty{ padding:var(--s-4) var(--s-3); font-size:13px; color:var(--fg-muted); }
-.sessions{ flex:1; overflow-y:auto; overscroll-behavior:contain; padding:0 var(--s-2) var(--s-3); }
+.sessions{ flex:1; overflow-y:auto; overscroll-behavior:contain; padding:0 var(--s-2) var(--s-3); contain:size; }
+/* (Stage 11.8f) size containment: the list's box takes its size from the sidebar (flex:1 in a column of a set height),
+   never from its rows, so a row that moves, grows or comes into view (the rows' content-visibility) lays out the list
+   alone, not the page again and again (the list's scrollbar changing): two rows changed in a `sessions` event, 401 rows,
+   4x CPU — layout about 26 -> 5 ms an event (scripts/web-perf.ts). Size only: no paint clip, no containing block. */
 .group{ font-size:var(--fs-sm); font-weight:500; color:var(--fg-subtle); padding:var(--s-4) var(--s-3) var(--s-1); }
 /* (Stage 10.0a, D468; mock d1 .row, sheet s4 SessionRow) a row: the project's dot, the title, the time on the first line,
    the state in a word on the second (.s2); the chosen row a face and a hairline (hover: the face only) */

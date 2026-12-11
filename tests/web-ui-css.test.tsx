@@ -60,6 +60,8 @@ describe("ui-projects", () => {
   test("rows out of view skip layout; the focus ring inside the row", () => {
     expect([one(".s-row", "content-visibility"), one(".s-row", "contain-intrinsic-size")]).toEqual(["auto", "auto 52px"]);
     expect(focusRing()).toEqual(["-2px"]);
+    // (Stage 11.8f) the list's box: size containment only (a row's change lays out the list alone; no paint clip, no containing block)
+    expect(cssRules().filter((r) => r.sels.includes(".sessions") && r.decls.contain).map((r) => r.decls.contain)).toEqual(["size"]);
   });
   test("the page's markup: no inline style attribute (CSP style-src 'self')", () => {
     expect(page().querySelectorAll("[style]").length).toBe(0);
