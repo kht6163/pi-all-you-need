@@ -8,7 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { pageSource, cssSource, htmlSource, itemsSource, loadLib, missingFrom, sessionsSource } from "./helpers/source.ts";
+import { pageSource, itemsSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { code } from "./helpers/code-ast.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -160,37 +161,26 @@ describe("slash command texts", () => {
 });
 
 describe("slash command wiring (source checks; the popup, its keys, the run and the submit: tests/web-commands.test.tsx since Stage 8.7c)", () => {
-  const html = htmlSource();
   // (Stage 8.7a, D427) the composer's keys and submit: web/core/composer.ts (their order: tests/web-composer.test.tsx)
   const comp = readFileSync(join(ROOT, "web", "core", "composer.ts"), "utf8");
-  const CMD = readFileSync(join(ROOT, "web", "features", "composer", "commands.ts"), "utf8");
-  const css = cssSource();
-  test("index.html: the / popup's host beside the @ popup's (div#cmd: web/features/composer)", () => {
-    expect(html.indexOf('<span id="cmd-host" class="host-part"></span>')).toBeGreaterThan(html.indexOf('<span id="mention-host" class="host-part"></span>'));
-    expect(css).toContain(".cmd-desc{");
-    expect(css).toContain(".cmd-off{");
-  });
+  // (Stage 11.7c, D585) the / popup's host after the @ popup's: tests/web-app-shell.test.tsx "drawn at once …" (every [id] in
+  // order, the hosts empty); .cmd-desc, .cmd-off and .cmd-expanded-text have rules: tests/web-ui-css.test.tsx "ui-commands"
   test("a sent template shows folded; ↑ and Edit start from what was typed; the composer's keys: the / popup first", () => {
     expect(itemsSource()).toContain('__text: cmd ? cmd.typed : item.text || ""'); // (the log's user row, React since Stage 8.6e / 8.6l)
-    expect(pageSource()).toContain('sessionSent: () => [...$("col").querySelectorAll(".msg-user:not(.queued)")].map((n: any) => n.__text || ""),'); // (web/core/page/composer.ts since Stage 8.8i)
-    expect(sessionsSource()).toContain('callPort("editResend", current(), u.__entryId, u.__text)'); // (web/features/fork since Stage 8.6i)
+    // (↑ takes the sent rows' typed text: tests/web-composer.test.tsx's sessionSent; Edit resends it: tests/web-fork.test.tsx editResend)
     expect(itemsSource()).toContain('? <div className="bubble cmd-msg"><div className="cmd-typed">{cmd.typed}</div><details className="cmd-expanded">');
-    expect(css).toContain(".cmd-expanded-text{");
     // a template typed out is a message: the popup closes as it is sent (the box is emptied without an input event)
     const submit = comp.slice(comp.indexOf("async submit() {"));
     expect(submit.indexOf("env.closeCommands?.();")).toBeGreaterThan(submit.indexOf("if (took) { await took; return; }"));
     expect(submit.indexOf("env.closeCommands?.();")).toBeLessThan(submit.indexOf("if (get().sending) { c.notice(stillSending, \"info\"); return; }"));
-    const keys = comp.slice(comp.indexOf("keydown(e: KeyboardEvent) {"));
-    expect(keys.indexOf("env.commandKey?.(e)")).toBeLessThan(keys.indexOf("env.mentionKey?.(e)"));
-    expect(pageSource()).toContain("commandKey: (e) => commandKey(e), mentionKey: (e) => mentionKey(e),");
-    expect(pageSource()).toContain('popupShown: () => !!stores.composer.getState().mention || !!stores.composer.getState().cmd,');
-    // the dialogs and the commands share one request each
-    const flows = readFileSync(join(ROOT, "web", "features", "ctx", "flows.ts"), "utf8"); // (Stage 8.7e: app.js's runCompact / runReset / editInstructions lead there)
-    for (const s of ["submit: (text) => runCompact(id, text),", "submit: (text) => runReset(id, text),", "submit: (text) => saveInstructions(id, text),"]) expect(flows).toContain(s);
+    // (the composer's keys, the / popup's before the @ popup's: tests/web-composer.test.tsx's order record; the page hands
+    // the composer its commandKey, mentionKey and popupShown: tests/web-page-me.test.ts "pageComposerPart: … its names call
+    // the composer's")
+    // the dialogs and the commands share one request each (the dialogs' runCompact / runReset: tests/web-ctx.test.tsx)
     // (Stage 8.8i: the runners are web/core/page/commands.ts's, the same requests by name)
     for (const s of ['command("compact", (arg, sid) => orThrow(callPort("runCompact", sid, arg)));', 'command("reset", (arg, sid) => orThrow(callPort("runReset", sid, arg)));', 'command("instructions", (arg, sid) => callPort("editInstructions", sid));']) expect(pageSource()).toContain(s);
-    // a command is not kept in the sent-message ring
-    expect(CMD).not.toContain("rememberSent");
+    // a command is not kept in the sent-message ring (AST)
+    expect(code(["web/features/composer/commands.ts"]).names.has("rememberSent")).toBe(false);
   });
   test("runners (Stage 3.2b): every COMMANDS entry has exactly one runner and every runner an entry (the page's registry: web/core/commands.ts)", () => {
     // (Stage 8.9c, D439) the runners as the page and the features register them (tests/helpers/web-registries.ts: the
@@ -202,8 +192,8 @@ describe("slash command wiring (source checks; the popup, its keys, the run and 
     for (const n of entries) expect([n, runners.filter((x) => x === n).length]).toEqual([n, 1]);
     for (const n of runners) expect([n, entries.filter((x) => x === n).length]).toEqual([n, 1]);
     for (const n of KNOWN) expect(runners).toContain(n);
-    // (the page's runtime list: tests/e2e.test.ts reads __piayn.commandNames() against COMMANDS)
-    expect(CMD).toContain("try { not = await runner(cmd.name)(cmd.arg, id!); }");
+    // (the page's runtime list: tests/e2e.test.ts reads __piayn.commandNames() against COMMANDS; the popup runs a name's
+    // runner with its argument and the session: tests/web-commands.test.tsx "a known name runs its runner …")
   });
   test("commandRegistry (Stage 3.2b): a runner per name, registration order; a second one, a bad name or a non-function throws", () => {
     const reg = UI.commandRegistry(), seen: unknown[] = [];

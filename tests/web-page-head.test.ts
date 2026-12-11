@@ -34,6 +34,14 @@ describe("pageHead", () => {
     expect(["open", "close", "has", "onPop"].every((k) => typeof head.backStack[k] === "function")).toBe(true);
   });
 
+  test("(Stage 11.7c) the back stack: a popstate goes to it (was ui-back's and ui-projects' source checks)", () => {
+    const real = head.backStack.onPop;
+    let pops = 0;
+    head.backStack.onPop = () => { pops++; };
+    try { window.dispatchEvent(new PopStateEvent("popstate")); } finally { head.backStack.onPop = real; }
+    expect(pops).toBe(1);
+  });
+
   test("App: the declared hooks run in order, an unknown hook throws; App.tick is gone", () => {
     const names = declaredHooks();
     expect(names.length).toBe(23);

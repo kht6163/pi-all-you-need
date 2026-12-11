@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { PROJECT_COLORS, autoColor, displayPath as serverDisplayPath } from "../src/projects.ts";
-import { cssSource, headSource, htmlSource, loadLib, missingFrom, publicSource, pageSource, spriteSource, topbarSource, uiCode, withLocale, sessionsSource } from "./helpers/source.ts";
+import { loadLib, missingFrom, uiCode, withLocale } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -118,24 +118,11 @@ describe("project helpers (lib.js)", () => {
 });
 
 describe("project UI wiring (index.html / app.js / app.css)", () => {
-  const html = htmlSource();
-  const css = cssSource();
-  test("index.html: the view switch is a radio group of four (Stage 4.1e: priority), the old toggle is gone; chooser, chip, picker, settings pane", () => {
-    expect(html).not.toContain("archived-toggle");
-    const seg = html.slice(html.indexOf('<div id="side-view"'), html.indexOf("</div>", html.indexOf('<div id="side-view"')));
-    expect(seg).toContain('role="radiogroup"');
-    // (its four radios - recent, projects, priority, archived - are React since Stage 8.5d: tests/web-sidebar.test.tsx)
-    expect(LIST_TSX).toContain('const VIEWS: [string, string][] = [["recent", "sidebar.recent"], ["projects", "sidebar.projects"], ["archived", "sidebar.archived"]];');
-    for (const id of ["new", "new-pick", "proj-chip-host", "picker"]) expect(html).toContain(`id="${id}"`); // (the settings tab and pane: the React dialog's since Stage 8.7g)
-    for (const id of ["proj-chip", "proj-chip-name"]) expect(topbarSource()).toContain(`id="${id}"`); // (web/features/topbar since Stage 8.7j)
-    expect(html.indexOf('id="proj-chip-host"')).toBeLessThan(html.indexOf('<h1 class="title">')); // the chip before the title
-    // (the picker's panel: React since Stage 8.5j, tests/web-picker.test.tsx)
-    expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
-    for (const sym of ["i-folder", "i-folder-plus", "i-home", "i-hard-drive", "i-corner-left-up", "i-link"]) expect((spriteSource().match(new RegExp(`id="${sym}"`, "g")) ?? []).length).toBe(1);
-    // (the tab order of settings follows SETTINGS_TABS: the React dialog draws one tab per name since Stage 8.7g,
-    // tests/web-settings.test.tsx)
-    expect(html).not.toMatch(/\sstyle="/); // CSP style-src 'self': no inline style attributes
-  });
+  // (Stage 11.7c, D585) the frame at runtime: tests/web-app-shell.test.tsx "drawn at once …" — every [id] in order (#new,
+  // #new-pick, #proj-chip-host before #title-host, no old #archived-toggle), #side-view a radiogroup, #picker a child of
+  // #root outside #app (it can make #app inert); the view radios (recent, projects, archived) and their keys:
+  // tests/web-sidebar.test.tsx; the chip's #proj-chip and #proj-chip-name: tests/web-topbar.test.tsx; the icons:
+  // tests/icons.test.ts; no inline style attribute in the markup (CSP style-src 'self'): tests/web-ui-css.test.tsx
   test("app.js: colors as data-color (never an inline style), POST /api/sessions names the project, picker consumes its Esc", () => {
     const page = code(pageFiles()); // (AST: comments and strings do not count)
     expect([callsOf(page, "setAttribute", "style"), page.calls.filter((c) => /\.style\.setProperty$/.test(c.callee)), page.names.has("cssText")]).toEqual([[], [], false]);
@@ -144,19 +131,15 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project
     // cannot have one)
     // (Stage 8.5l: postSession and its body are web/features/new-session's, tests/web-new-session.test.ts)
-    expect((sessionsSource().match(/await callPort\("postSession", pid\)/g) ?? []).length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
+    // (ensureSession's postSession: tests/web-page-sessions.test.ts "ensureSession")
     // (the page POSTs no session itself: tests/web-page-sessions.test.ts "the POST is the bridge's only")
     expect(callsOf(page, "postSession")).toEqual([]);
     // (the picker's Esc, #app inert, a stale browse answer dropped: tests/web-picker.test.tsx, Stage 8.5j)
     // Archived is never remembered; recent / projects are
-    expect(LIST_TSX).toContain('if (v !== "archived") try { localStorage.setItem("piayn.sideView", v); } catch {}'); // (the view tabs: React since Stage 8.5d)
+    // (the view tabs, React since Stage 8.5d: tests/web-sidebar.test.tsx — Projects stored, Archived not)
     // (the settings tab loads its list when shown and on returning: tests/web-projects.test.tsx, Stage 8.5k)
   });
-  test("app.css: --proj-* tokens in all three theme blocks, a data-color rule per color", () => {
-    const blocks = [css.slice(css.indexOf(":root{"), css.indexOf("}", css.indexOf(":root{"))), css.slice(css.indexOf(":root[data-theme=dark]{"), css.indexOf("}", css.indexOf(":root[data-theme=dark]{"))), css.slice(css.indexOf(":root:not([data-theme=light]){"), css.indexOf("}", css.indexOf(":root:not([data-theme=light]){")))];
-    for (const b of blocks) for (const c of PROJECT_COLORS) expect(b).toMatch(new RegExp(`--proj-${c}:oklch\\([\\d. ]+\\);`));
-    for (const c of PROJECT_COLORS) expect(css).toContain(`[data-color=${c}]{ --proj:var(--proj-${c}); }`);
-  });
+  // (app.css's --proj-* tokens in the three theme blocks and a data-color rule per color: tests/web-ui-css.test.tsx)
   test("i18n: every project key in all four locales, real translations (ja / zh-CN differ from en)", () => {
     const L = (globalThis as any).PiaynLocales;
     const keys = Object.keys(L.ko).filter((k) => /^(project|picker|sidebar\.(view|recent|projects|archived)|settings\.projects|color)\b/.test(k));
@@ -170,7 +153,6 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
 });
 
 describe("review fixes: older project sessions, picker vs login / Back, name reset, ja sidebar, ja wording", () => {
-  const css = cssSource();
 
   test("mergeSessionLists / projectEmptyState: 'No sessions' only when known, never from a full (capped) global list", () => {
     const row = (id: string, projectId = "pW") => ({ id, projectId, title: id, updatedAt: Number(id) });
@@ -190,10 +172,8 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     expect(UI.projectEmptyState(true, { rows: [], loading: false })).toBe("none");
     expect(UI.projectEmptyState(true, { rows: [], loading: true })).toBe("none"); // an earlier load stays shown while refreshing
     // the Projects view loads ?project= per expanded group while the list is full, and the new texts exist everywhere
-    const render = LIST_TSX; // (the list: React since Stage 8.5d; drawn: tests/web-sidebar.test.tsx)
-    expect(render).toContain("sessionListFull(l.sessions, l.more)");
-    expect(render).toContain("pageList().ensureProjectList(pid)");
-    expect(render).toContain("projectEmptyState(full, e)");
+    // (the list draws it: tests/web-sidebar.test.tsx "a header per project …" — the empty group's line, and a full active list
+    // asks an expanded group's own ?project= list)
     // (?project= per group: tests/web-list.test.ts "answered after a `sessions`, `title` and `tags` event ...", Stage 8.5a)
     for (const k of ["project.loadingSessions", "project.sessionsFailed"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { error: "E1" })));
@@ -212,22 +192,22 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     // (showLogin closes the "login" occasion's overlays before it shows the form, Stage 3.0s)
     // (the "login" occasion closes project-menu: tests/ui-overlays.test.ts TODAY, at runtime)
     // (Stage 8.5i: the chooser is web/features/menus/ProjectMenu.tsx, its overlay there: tests/web-menus.test.tsx)
-    expect(headSource()).toContain('addEventListener("popstate", () => backStack.onPop());'); // (the page head, Stage 8.8e)
+    // (a popstate goes to the page head's back stack: tests/web-page-head.test.ts "(Stage 11.7c) the back stack: …")
     expect(code(pageFiles()).names.has("pickerPopWait")).toBe(false); // (AST)
-    // (the page's hashchange listener: tests/web-page-app.test.ts "the page's listeners")
-    expect(sessionsSource()).toMatch(/function onHashChange\(\): void \{\n  head\(\)\.App\.closeOverlays\("hashchange"\);/); // (the picker first: Stage 3.0s)
+    // (the page's hashchange listener: tests/web-page-app.test.ts "the page's listeners"; onHashChange closes the overlays
+    // first, the picker's too (Stage 3.0s): tests/web-page-sessions.test.ts, its calls [closeOverlays hashchange, showSettings])
   });
 
   test("a project's name can be reset: an emptied field saves \"\" (the automatic name is the placeholder)", () => {
     // (editTitle's allowEmpty: tests/web-page-sessions.test.ts "editTitle")
     // (a project's rename: tests/web-projects.test.tsx, Stage 8.5k)
-    // session titles keep refusing an empty title
-    expect(LIST_TSX).toContain("if (commit && v && v !== old) await page.renameSession(s.id, v);"); // (a row's rename box, Stage 8.5d)
+    // session titles keep refusing an empty title (a row's rename box, Stage 8.5d: tests/web-sidebar.test.tsx "rename: … Enter
+    // saves a changed title, Esc does not …")
   });
 
   test("the sidebar view buttons are content-sized (プロジェクト fits); no default project in any locale", () => {
-    expect(css).toMatch(/\.side-seg \.seg-btn\{[^}]*flex:1 1 auto;/);
-    expect(publicSource("i18n/ja.js")).not.toContain("既定");
+    // (the buttons' flex: tests/web-ui-css.test.tsx)
+    expect(Object.values((globalThis as any).PiaynLocales.ja).filter((x) => String(x).includes("既定"))).toEqual([]);
     // the keys are gone and no text names a default project (ko 기본 프로젝트, en default project, ja デフォルトプロジェクト, zh 默认项目)
     for (const l of I18N_LOCALES) {
       const d = (globalThis as any).PiaynLocales[l];
@@ -235,31 +215,27 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
       const all = Object.values(d).join("\n");
       for (const re of [/기본 ?프로젝트/, /default project/i, /デフォルト ?プロジェクト/, /默认项目/]) expect([l, re.source, re.test(all)]).toEqual([l, re.source, false]);
     }
-    for (const { name: f, src } of uiCode()) { // every asset but the dictionaries, and index.html, as served (with the fragments)
-      expect([f, /기본 ?프로젝트|isDefault\b(?! =)|project\.default\b|defaultNote|DEFAULT_PROJECT/.test(src.replace(/const isDefault = meDefault[^\n]*\n[^\n]*\n/, ""))]).toEqual([f, false]);
-    }
+    const bad: string[] = []; // every asset but the dictionaries, and index.html, as served (with the fragments)
+    for (const { name: f, src } of uiCode()) if (/기본 ?프로젝트|isDefault\b(?! =)|project\.default\b|defaultNote|DEFAULT_PROJECT/.test(src.replace(/const isDefault = meDefault[^\n]*\n[^\n]*\n/, ""))) bad.push(f);
+    expect(bad).toEqual([]);
   });
 });
 
 describe("project delete: the header menu, the in-app confirmation, settings > projects (deleteProject)", () => {
-  const html = htmlSource();
-  const css = cssSource();
 
   test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
     // (Stage 8.5g: #project-head-menu is drawn by web/features/menus, tests/web-menus.test.tsx; its entries: App.on("headMenu", ...)
     // lines and React entry(), Stage 3.0o; their order is pinned in tests/hooks.test.ts; delete and the default model:
     // web/features/projects' entry lines since Stage 8.5k, tests/web-projects.test.tsx; settings: web/features/menus')
-    expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="picker"')); // outside #app: it can make #app inert
+    // (Stage 11.7c) #confirm an empty host after #picker, outside #app (it can make #app inert): tests/web-app-shell.test.tsx
+    // "drawn at once …" (#root's children in stacking order); above the folder picker (80 over 70): tests/web-ui-css.test.tsx
     // (its inside — alertdialog, cf-title, cf-body, cf-cancel, cf-ok, cf-backdrop: React since Stage 8.7i,
     // web/features/frame/Confirm.tsx, tests/web-frame.test.tsx)
-    expect(html).toContain('<div id="confirm" class="confirm" hidden></div>');
-    expect(css).toMatch(/\.confirm\{[^}]*z-index:80;/); // above the folder picker (70)
   });
 
   test("app.js: the header ⋯ (aria-haspopup, toggles, Esc / Tab return the focus), closed with every other menu; delete is never disabled (no default project)", () => {
-    const head = LIST_TSX; // (the header: React since Stage 8.5d, web/features/sidebar/List.tsx ProjectHead)
-    expect(head).toContain('{known ? <button className="proj-btn proj-more" type="button" title={t("project.menuFor", { name })} aria-label={t("project.menuFor", { name })} aria-haspopup="menu"'); // no menu on a stand-in group
-    expect(head).toContain('openMenu("head", known, { button: e.currentTarget })');
+    // (the header, React since Stage 8.5d: tests/web-sidebar.test.tsx "a header per project (… ⋯ for a known project …); + and ⋯"
+    // — its ⋯ opens the head menu with the project)
     // (Stage 8.5g) the menu itself (toggles, Esc / Tab return the focus, aria-expanded, aria-disabled entries, run after
     // closing; one menu at a time): web/features/menus, tests/web-menus.test.tsx
     // (openHeadMenu: tests/web-page-app.test.ts "the adapters"; Esc: tests/web-menus.test.tsx "the session menu ... Esc closes with the focus back")
@@ -295,8 +271,6 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
 });
 
 describe("no default project: a new session needs a project (askForProject)", () => {
-  const html = htmlSource();
-  const css = cssSource();
 
   test("newSession / ensureSession ask for a project when no project can take the session; callers stay quiet", () => {
     // (askForProject and newSession's own ask: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
@@ -318,9 +292,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // tests/web-page-sessions.test.ts "the server's clock" and "ensureSession: the lists still loading")
     // every other new-session entry without a project goes through newSession()
     // (Stage 8.5h: Alt N and the launcher's "New session" are web/features/launcher's: page.newSession() with no project)
-    const ln = readFileSync(join(ROOT, "web", "features", "launcher", "index.ts"), "utf8");
-    expect(ln).toContain('if (act === "new") page.newSession();');
-    expect(ln).toContain('b.act(t("session.new"), "plus", () => page.newSession()');
+    // (tests/web-launcher.test.tsx: "New session" and Alt+N call page.newSession() with no project)
   });
 
   test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {
@@ -331,7 +303,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
     // (the chooser's busy row: tests/web-menus.test.tsx "in #sidebar, hidden while closed; ...", Stage 8.5i)
     // every POST of a new session goes through newOnce (ensureSession: tests/web-page-sessions.test.ts; postSession is called nowhere else, AST)
     expect(callsOf(code(pageFiles()), "postSession")).toEqual([]);
-    expect((sessionsSource().match(/"postSession"/g) ?? []).length).toBe(1);
+    expect(callsOf(code(pageFiles()), "callPort", "postSession").length).toBe(1); // (AST: ensureSession's, web/core/page/sessions.ts)
   });
 
   // (the attachment chip that once shadowed t(): web/features/composer/Popups.tsx AttChip since Stage 8.7b, tests/web-attachments.test.tsx)
@@ -352,7 +324,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
 
   test("a folder that holds $PIAYN_HOME (Stage 6.5i, D354): the first Open shows the warning in the picker, a second Open of that folder sends holdsHome; $PIAYN_HOME itself: the server's refusal as an error", () => {
     // (the picker's two Opens and holdsHome: tests/web-picker.test.tsx, Stage 8.5j)
-    expect(cssSource()).toContain(".pk-msg.warn{ color:var(--fg-muted); }");
+    // (.pk-msg.warn's color: tests/web-ui-css.test.tsx)
     for (const l of I18N_LOCALES) {
       for (const k of ["picker.holdsHome", "err.project_in_piayn_home"]) expect([l, k, I18N.has(k), withLocale(l, () => I18N.t(k)) !== k]).toEqual([l, k, true, true]);
       expect(withLocale(l, () => UI.requestErrorText("project_in_piayn_home"))).toBe(withLocale(l, () => I18N.t("err.project_in_piayn_home")));
@@ -364,7 +336,7 @@ describe("no default project: a new session needs a project (askForProject)", ()
   });
   test("the picker's lead line (#pk-lead): shown only when opened by askForProject; translated in every locale", () => {
     // (the line, its text and aria-describedby: tests/web-picker.test.tsx, Stage 8.5j)
-    expect(css).toMatch(/\.pk-lead\{[^}]*border-bottom:1px solid var\(--border\);/);
+    // (its line under it: tests/web-ui-css.test.tsx)
     for (const k of ["project.addFirst", "project.noneUsable", "err.project_required", "err.projects_unreadable", "project.none"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k)));
       for (const x of texts) expect([k, x]).not.toEqual([k, k]);
@@ -377,8 +349,6 @@ describe("no default project: a new session needs a project (askForProject)", ()
 });
 
 describe("per-project default model (Stage 2.4d)", () => {
-  const html = htmlSource();
-  const css = cssSource();
   const models = [{ provider: "stub-key", id: "stub-key-model", name: "Stub Key model" }];
 
   test("projectModelRef: the stored model unless the registry does not know it; projectModelText: global / name / why not", () => {
@@ -403,7 +373,7 @@ describe("per-project default model (Stage 2.4d)", () => {
   test("the header menu shows the project's model and opens settings > projects with its list", () => {
     // its entry (Stage 3.0o: the menu is built when it opens, the text worked out then)
     // (the entry and openProjectModel: tests/web-projects.test.tsx, Stage 8.5k)
-    expect(css).toMatch(/\.hm-model\{[^}]*text-overflow:ellipsis/);
+    // (.hm-model's ellipsis: tests/web-ui-css.test.tsx)
   });
 
   test("settings > projects: a model button per row, the shared radio rows, POST /api/projects/:id/model, the chip follows", () => {
@@ -412,18 +382,13 @@ describe("per-project default model (Stage 2.4d)", () => {
     // (chipRef and the menu's "Follow ..." row: web/core/models.ts and web/features/model-chip since Stage 8.7d,
     // tests/web-model-chip.test.tsx; what app.js hands them is the project's default)
     // (Stage 8.8i, D429: web/core/page/me.ts; app.js hands it the lists' currentProjectId, newTarget, projectById)
-    const me = pageSource();
-    expect(me).toContain('const projectDefault = () => (s.mePinned ? null : projectModelRef(env.projectById(current() ? env.currentProjectId() : env.newTarget())));');
-    expect(me).toContain("meDefault: () => s.meDefault, mePinned: () => s.mePinned, projectDefault, blockState,");
-    // the send gate with no session open checks the default the chip shows: the target project's, else the global one
-    const gate = me.slice(me.indexOf("function blockState(): string {"), me.indexOf("function blockText("));
-    expect(gate).toContain("const p = s.mePinned ? null : env.projectById(cur ? env.currentProjectId() : env.newTarget());");
-    expect(gate).toContain('return projectModelRef(p) ? p.defaultModelState || "ok" : s.meState;');
-    // (the page hands me.ts the lists' currentProjectId, newTarget and projectById: tests/web-page-me.test.ts, e2e header.ts)
+    // the send gate with no session open checks the default the chip shows: the target project's (unless pinned), else the
+    // global one: tests/web-page-me.test.ts "the send gate: …" (the page hands me.ts the lists' currentProjectId, newTarget
+    // and projectById there, as the page does; e2e header.ts); the chip's projectDefault: tests/web-model-chip.test.tsx
     // the rows' defaultModelState stays in step: a projects reload re-syncs; a provider change reloads the projects
-    // (Stage 8.5a: LIST.loadProjects calls onProjects once projectsLoaded is set, tests/web-list.test.ts; the page's is syncReady)
-    expect(me.slice(me.indexOf("function afterProviderChange() {"))).toContain("env.loadProjects().catch(() => {});");
-    expect(css).toMatch(/\.sp-mlist\{[^}]*overflow-y:auto/);
+    // (Stage 8.5a: LIST.loadProjects calls onProjects once projectsLoaded is set, tests/web-list.test.ts; the page's is syncReady;
+    // afterProviderChange loads the projects: tests/web-page-me.test.ts "(Stage 11.6x) afterProviderChange")
+    // (.sp-mlist scrolls: tests/web-ui-css.test.tsx)
   });
 
   test("the new keys in every locale", () => {
@@ -448,10 +413,7 @@ describe("Stage 5.0b: a list the server stopped short keeps the older sessions' 
   // (pruneStaleDrafts prunes only when neither list says `more`: web/core/page/sessions.ts since Stage 8.8j, tests/web-page-sessions.test.ts)
 
   test("rows out of view skip layout (measured: 200 rows 45 -> 7 ms, 1000 rows 357 -> 33 ms), the focus ring inside the row", () => {
-    const css = cssSource();
-    expect(css).toContain(".s-row{ content-visibility:auto; contain-intrinsic-size:auto 52px; }");
-    expect(css).toContain(":where(.session, "); // (Stage 10.0a: base.css's full-row rule, the inside ring)
-    expect(css).toMatch(/:where\(\.session[^)]*\):focus-visible\{ outline-offset:-2px; \}/);
+    // (Stage 11.7c) as parsed: tests/web-ui-css.test.tsx "rows out of view skip layout; the focus ring inside the row"
   });
 });
 

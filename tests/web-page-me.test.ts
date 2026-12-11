@@ -86,9 +86,15 @@ describe("pageMe", () => {
     me.applyMe({ provider: { configured: true, modelState: "ok", pinned: true } });
     expect(me.blockState()).toBe("ok"); // pinned: the project's default does not count
     pageStores().session.setState({ sid: "s1" } as any);
-    pageStores().me.setState({ sessionModel: { sid: "s1", state: "needs_sign_in" } } as any);
+    const meVision = !!(me.s as any).meVision;
+    pageStores().me.setState({ sessionModel: { sid: "s1", state: "needs_sign_in", vision: !meVision } } as any);
     expect(me.blockState()).toBe("needs_sign_in");
+    // images follow the open session's model once known (it may differ from the default's, /api/me's)
+    me.syncReady();
+    expect(!!g.vision).toBe(!meVision);
     pageStores().me.setState({ sessionModel: null } as any);
+    me.syncReady();
+    expect(!!g.vision).toBe(meVision);
     pageStores().session.setState({ sid: null } as any);
     target = null;
     me.applyMe({ provider: { configured: false } });

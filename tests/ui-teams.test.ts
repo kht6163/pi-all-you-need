@@ -1,3 +1,4 @@
+// related: whole-tree web/features/teams/ web/features/subagents/
 // Agent Teams in the UI (Stage 3.3g, D97): lib.d/teams.js (the state's team read safely: a lead's members as linked
 // sessions of kind "team", a member's line, the paused relay), the team.* / ext.teams.* texts in every language,
 // web/features/teams (Stage 8.6j; was app.d/teams.js: the team message card, the paused bar with Continue, the row
@@ -12,19 +13,18 @@
 // Browser-less (tests/e2e.d/teams.ts runs it in Chrome).
 // Run: bun test tests/ui-teams.test.ts
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { cssSource, loadLib, missingKeys, publicSource, withLocale, spriteSource } from "./helpers/source.ts";
+import { code, tsFiles } from "./helpers/code-ast.ts";
+import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
-/** (Stage 8.6j) the team's own parts: web/features/teams (React; tests/web-teams.test.tsx). */
-const frag = readdirSync(join(ROOT, "web/features/teams")).map((f) => readFileSync(join(ROOT, "web/features/teams", f), "utf8")).join("\n");
-/** (Stage 8.4c) the linked sessions' parts: web/features/subagents (React; tests/web-subagents.test.tsx). */
-const sub = readdirSync(join(ROOT, "web/features/subagents")).map((f) => readFileSync(join(ROOT, "web/features/subagents", f), "utf8")).join("\n");
-const libFrag = publicSource("lib.d/teams.js");
+/**
+ * (Stage 11.7c, D585) What the team's own parts (web/features/teams, React since Stage 8.6j; tests/web-teams.test.tsx), the
+ * linked sessions' (web/features/subagents, Stage 8.4c; tests/web-subagents.test.tsx) and web/lib/teams.ts name and call,
+ * parsed (tests/helpers/code-ast.ts): comments do not count.
+ */
+const frag = code(tsFiles("web/features/teams")), sub = code(tsFiles("web/features/subagents")), libFrag = code(["web/lib/teams.ts"]);
 
 const LEAD_STATE = { team: { role: "lead", members: [{ name: "rev", id: "5", status: "working", asked: "look" }, { name: "odd", id: "6", status: "weird" }, { name: "bad", id: "x" }, null], relay: { sent: 20, max: 20, paused: true } } };
 const MEMBER_STATE = { team: { role: "member", name: "rev", lead: { id: "4", title: "Lead", gone: false }, members: [{ name: "b", id: "7", status: "idle" }, { name: "c", id: "8", status: "deleted" }], relay: { sent: 3, max: 20, paused: false } } };
@@ -57,7 +57,8 @@ describe("the page", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("team.") || k.startsWith("ext.teams.") || k === "sa.group");
     expect(keys.length).toBeGreaterThanOrEqual(28);
-    const used = [...`${frag}\n${sub}`.matchAll(/t\("((?:team|ext\.teams|sa)\.[\w.]+)"/g)].map((m) => m[1]!);
+    const used = [frag, sub].flatMap((c) => c.calls.filter((x) => x.name === "t" && /^(?:team|ext\.teams|sa)\./.test(x.args[0] ?? "")).map((x) => x.args[0]!));
+    expect(used.length).toBeGreaterThan(10);
     expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
     for (const k of ["team.list", "team.listLinked"]) expect(k in dicts.en!).toBe(true); // (saTitleKey's)
     for (const s of ["working", "idle", "deleted"]) expect(`team.status.${s}` in dicts.en!).toBe(true);
@@ -76,32 +77,27 @@ describe("the page", () => {
   });
 
   test("item types: the start card is the subagents' card; the team message is the teams' own view", () => {
-    expect(sub).toContain('registerTranscriptView("team-member", SaCardRow);'); // (a log row view since Stage 8.6l)
-    expect(frag).toContain('registerTranscriptView("team-message", TeamMessageRow);'); // (a log row view since Stage 8.8a)
-    // (a team member's row drawn as the team's: tests/web-subagents.test.tsx "a team member's card (Stage 3.3g, 3.4w): …")
+    // (Stage 11.7c) drawn: a team member's start card as the subagents' card, tests/web-subagents.test.tsx "a team member's
+    // card (Stage 3.3g, 3.4w): …"; the team message, tests/web-teams.test.tsx "from (a link to the sender) -> to the lead …"
+    expect([sub.calls.some((c) => c.name === "registerTranscriptView" && c.args[0] === "team-member"), frag.calls.some((c) => c.name === "registerTranscriptView" && c.args[0] === "team-message")]).toEqual([true, true]);
   });
 
   test("hooks: orders ending in 2 (track 3.3-teams); the subagents' list, pill and entries take the team (no new overlay)", () => {
     // (Stage 8.6j) the open session's members listed (state 192), the bar from the session store (sessionOpen 192,
     // sessionClose 162, relocalize 282: gone), the row marks (slot sessionRow 12), a lead's delete lines (12)
-    expect(frag).toContain("onState(192, listMembers);");
-    expect(frag).toContain('contribute("sessionRow", { order: 12, Component: TeamMark, id: "team" });');
-    expect(frag).toContain('hook("deleteConfirm", 12, deleteConfirm);');
+    // (Stage 11.7c) run at their numbers: tests/web-teams.test.tsx "state 192: …", "sessionRow 12: …", "deleteConfirm 12: …";
+    // the subagents' deleteConfirm 22 and their list, entries and parent line taking the team: tests/web-subagents.test.tsx
+    // (its registrations, "the entries (…) … deleteConfirm 22: its live subagents, not its team", the parent line's #i-users)
     // (nobody else's numbers: tests/web-registries.test.ts "no number is held twice", at runtime)
-    expect(frag).not.toMatch(/overlay\(/);
-    // (the linked sessions' list, entries and parent line take the team: web/features/subagents, tests/web-subagents.test.tsx)
-    expect(sub).toContain("[...subagentList(state), ...teamMembers(state)]");
-    expect(sub).toContain("subagentParent(state) || teamParent(state)");
-    expect(sub).toContain('hook("deleteConfirm", 22, '); // (web/features/subagents: its run, tests/web-subagents.test.tsx)
+    expect(frag.calls.filter((c) => c.name === "overlay")).toEqual([]); // (AST)
   });
 
   test("CSS, and no inline style or app.js handler classes in the fragments", () => {
-    for (const src of [frag, sub, libFrag]) {
-      expect(src).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
-      expect(src).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);
+    for (const [name, c] of [["teams", frag], ["subagents", sub], ["lib", libFrag]] as const) { // (AST: names and strings)
+      expect([name, ["style", "setProperty", "innerHTML"].filter((n) => c.names.has(n))]).toEqual([name, []]);
+      expect([name, [...c.strings].filter((s) => /ans-copy|tool-full|msg-edit|q-withdraw/.test(s))]).toEqual([name, []]);
     }
-    const css = cssSource();
-    for (const sel of [".tm-msg{", ".tm-head{", ".tm-bar{", ".tm-bar[hidden]{", ".sa-rows .sa-group{", ".sa-rows .tm-group .tm-relay-count[data-paused=true]{", ".tm-peer[data-status=working]{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    // (the rules: tests/web-ui-css.test.tsx "ui-teams")
   });
 });
 
@@ -110,14 +106,12 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
   const T = (k: string, p: any = {}) => (globalThis as any).PiaynI18n.t(k, p);
 
   test("the users symbol is in the sprite (web/icons.svg) once (Lucide's users), the fragment adds none (Stage 5.3a); every team icon is users", () => {
-    expect(spriteSource().match(/<symbol id="i-users" /g)?.length).toBe(1);
-    expect(spriteSource()).toContain('<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>');
-    expect(frag).not.toMatch(/createElementNS|svg\.sprite/);
-    // the kind's icon (pill, list, menus), a member's line under the header and the paused team's card
-    expect(sub).toContain('export const saIcon = (team: boolean): string => (team ? "users" : "sparkle");');
-    expect(sub).toContain('<Icon name={team ? "users" : "corner-left-up"} />');
-    expect(frag).toContain('<svg className="i" aria-hidden="true"><use href={iconHref("users")} /></svg>\n        <h3 className="tm-card-t">');
-    expect(`${frag}\n${sub}`).not.toMatch(/icon\([^)]*"link"|#i-link"|iconHref\("link"\)/);
+    // (Stage 11.7c) the symbol once, every name used one: tests/icons.test.ts; the fragment draws no svg of its own (AST)
+    expect([frag.names.has("createElementNS"), [...frag.strings].some((s) => s.includes("svg.sprite"))]).toEqual([false, false]);
+    // the kind's icon (the list's entries: tests/web-subagents.test.tsx, "users"), a member's line under the header (its
+    // #i-users: web-subagents "… parent line") and the paused team's bar (#i-users: tests/web-teams.test.tsx "#tm-bar …")
+    expect([sub.calls.find((c) => c.name === "saIcon") !== undefined || sub.names.has("saIcon"), frag.strings.has("users"), sub.strings.has("users")]).toEqual([true, true, true]);
+    for (const c of [frag, sub]) expect([c.calls.filter((x) => /^(?:icon|iconHref)$/.test(x.name) && x.args.includes("link")), c.strings.has("#i-link")]).toEqual([[], false]);
   });
 
   test("texts: there (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); ko in the -요 style", () => {
@@ -129,9 +123,6 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
     });
   });
 
-  test("CSS: the marks' looks", () => {
-    const css = cssSource();
-    for (const sel of [".s-team{", ".s-team.lead{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
-  });
+  // (CSS: the marks' looks — .s-team, .s-team.lead: tests/web-ui-css.test.tsx "ui-teams")
 
 });

@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES, loadStatic } from "../src/static.ts";
-import { headSource, htmlSource, loadLib } from "./helpers/source.ts";
+import { headSource, loadLib } from "./helpers/source.ts";
 import { callCount, callWith, names, pageFiles } from "./helpers/ast-names.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -219,11 +219,10 @@ describe("layerStack (lib.js)", () => {
 describe("the page's back stack wiring", () => {
   test("one stack, made in the page head before the hooks; popstate goes to it", () => {
     // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it
-    const head = headSource();
-    expect(head.indexOf("const backStack = layerStack({")).toBeLessThan(head.indexOf("const App: any = hookRegistry(["));
-    expect(head).toContain('addEventListener("popstate", () => backStack.onPop());');
+    // (a popstate goes to the head's stack, at runtime: tests/web-page-head.test.ts "(Stage 11.7c) the back stack: …"; the
+    // stack is there before any hook: pageHead returns it made, tests/web-page-head.test.ts "one per page: …")
     expect(callWith(pageFiles(), "addEventListener", "popstate")).toBe(1);
-    expect(head).toContain("go: (n: number) => history.go(n)");
+    expect(headSource()).toContain("go: (n: number) => history.go(n)");
     expect(names(pageFiles()).ids.has("pickerPopWait")).toBe(false);
   });
 
@@ -238,7 +237,6 @@ describe("the page's back stack wiring", () => {
 });
 
 describe("PWA manifest", () => {
-  const html = htmlSource();
   const serve = loadStatic(join(ROOT, "public"));
   const get = (path: string, init: RequestInit = {}) => serve(new Request(`http://x${path}`, init), path)!;
 
@@ -260,13 +258,11 @@ describe("PWA manifest", () => {
     expect(get("/manifest.webmanifest", { headers: { "if-none-match": etag } }).status).toBe(304);
     expect(get("/manifest.webmanifest", { method: "HEAD" }).status).toBe(200);
     expect(get("/manifest.webmanifest", { method: "POST" })).toBeUndefined();
-    // the theme color is index.html's dark one (app.js setTheme writes the same)
-    expect(html).toContain('<meta name="theme-color" content="#0a0a0a">');
+    // (the theme color is index.html's dark one, #0a0a0a, as parsed: tests/web-ui-css.test.tsx "ui-back")
   });
 
   test("index.html links it, with the home-screen metas; no service worker", () => {
-    const head = html.slice(0, html.indexOf("</head>"));
-    for (const s of ['<link rel="manifest" href="/manifest.webmanifest">', '<meta name="mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-capable" content="yes">', '<meta name="apple-mobile-web-app-title" content="piayn">', '<meta name="apple-mobile-web-app-status-bar-style" content="black">', '<link rel="apple-touch-icon" href="/apple-touch-icon.png">']) expect(head).toContain(s);
+    // (the link and the metas, as parsed: tests/web-ui-css.test.tsx "ui-back")
     const touch = get("/apple-touch-icon.png"); // a PNG (iOS ignores an SVG one), 180 x 180
     expect([touch.status, touch.headers.get("content-type")]).toEqual([200, "image/png"]);
     expect(names(pageFiles()).ids.has("serviceWorker")).toBe(false);
