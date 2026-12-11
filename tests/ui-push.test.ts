@@ -93,7 +93,6 @@ describe("lib.d/push.js", () => {
 
   test("i18n: its keys are there (every language's keys and placeholders: unit-ui-lib's parity, Stage 5.4m); the switch's description warns about --auth off (user decision 2)", () => {
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("push.") || k.startsWith("err.push_") || k === "err.bad_push" || k.startsWith("ext.push.") || k === "note.push_done" || k.startsWith("cmd.push"));
-    expect(keys.length).toBeGreaterThan(90);
     for (const l of I18N_LOCALES) expect([l, dicts[l]!["ext.push.desc"]!.includes("--auth off")]).toEqual([l, true]);
     expect(dicts.en!["ext.push.desc"]).toContain("anyone who can reach this server (tailnet peers, local processes on this machine, enabled host MCP servers) can push under your GitHub account");
     // every key the feature (web/features/push, Stage 8.3g) names exists

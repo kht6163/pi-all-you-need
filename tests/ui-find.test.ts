@@ -57,9 +57,9 @@ describe("lib.js find helpers", () => {
 
 describe("find texts and wiring", () => {
   const dicts = (globalThis as any).PiaynLocales;
-  const KEYS = ["find.open", "find.label", "find.placeholder", "find.prev", "find.next", "find.close", "find.searching", "find.none", "find.count", "find.total", "find.newest", "find.failed", "find.badQuery", "find.notShown", "find.you", "find.pi", "find.thinking", "find.note", "find.tool"];
-  test("every text (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
-    expect(missingKeys(KEYS)).toEqual([]);
+  // (Stage 11.7k, D587: the keys web/ names in t("…"): tests/lint-i18n-keys.test.ts; every language's: unit-ui-lib's parity)
+  test("the key the code makes from a value is there (find.badQuery)", () => {
+    expect(missingKeys(["find.badQuery"])).toEqual([]);
   });
 
   // (Stage 8.9c, D439) another session closing find: tests/web-page-sessions.test.ts "resetEarlier: …" (run); the rows'

@@ -7,14 +7,11 @@
 // is React since Stage 8.4b (web/features/running): tests/web-running.test.tsx.
 // Browser-less (tests/e2e.d/running-now.ts opens it in Chrome). Run: bun test tests/ui-running.test.ts
 import { describe, expect, test } from "bun:test";
-import { callsOf, code } from "./helpers/code-ast.ts";
 import { loadLib } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
-/** (Stage 8.4b) Running now is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
-const FILES = ["index.ts", "store.ts", "Host.tsx", "Body.tsx", "Sessions.tsx"].map((f) => `web/features/running/${f}`);
 const H = 3_600_000;
 const NOW = Date.UTC(2026, 10, 2, 10, 0); // a Monday, 10:00 UTC (05:00 in New York, EST)
 
@@ -127,15 +124,9 @@ describe("lib.d/running.js", () => {
 describe("web/features/running (texts, CSS)", () => {
 
 
-  test("the rn.* texts in every language (the same keys); CSS: the 101 data-x steps, one column on a phone, 44 px on touch", () => {
-    const keys = (loc: string) => Object.keys((globalThis as any).PiaynLocales[loc] ?? {}).filter((k) => k.startsWith("rn.")).sort();
-    const en = keys("en");
+  test("the rn.* texts (their t() keys: tests/lint-i18n-keys.test.ts; every language's: unit-ui-lib's parity); CSS: the 101 data-x steps, one column on a phone, 44 px on touch", () => {
+    const en = Object.keys((globalThis as any).PiaynLocales.en).filter((k) => k.startsWith("rn."));
     expect(en.length).toBeGreaterThan(30);
-    for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
-    // every rn.* key the feature calls t() with is in the dictionary (the calls, parsed)
-    const used = callsOf(code(FILES), "t").map((c) => c.args[0]).filter((k): k is string => !!k && k.startsWith("rn."));
-    expect(used.length).toBeGreaterThan(20);
-    expect(used.filter((k) => !en.includes(k))).toEqual([]);
     // (Stage 5.6c, D291) the "No progress" pill says what the Priority view says (one text, lib.d/priority.js), no words
     // of its own: tests/web-running.test.tsx "(Stage 11.7f) a row's run so far, …" (its title is priorityStalledText's)
     // (the activity icon once in the sprite: tests/icons.test.ts "each id once")

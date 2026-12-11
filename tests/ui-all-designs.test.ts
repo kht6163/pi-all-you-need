@@ -71,11 +71,8 @@ describe("lib.d/all-designs.js", () => {
 });
 
 describe("the all-designs texts and CSS", () => {
-  test("the ad.* texts in every language (the same keys, cmd.designs too); CSS: the session cards' frame, a phone's whole screen, 44 px on touch", () => {
-    const keys = (loc: string) => Object.keys((globalThis as any).PiaynLocales[loc] ?? {}).filter((k) => k.startsWith("ad.") || k === "cmd.designs").sort();
-    const en = keys("en");
-    expect(en.length).toBe(18);
-    for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
+  test("the ad.* texts' counts in every language; CSS: the session cards' frame, a phone's whole screen, 44 px on touch", () => {
+    // (the keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; every language's: unit-ui-lib's parity)
     for (const loc of ["ko", "en", "ja", "zh-CN"]) withLocale(loc, () => {
       expect([loc, I18N.t("ad.sub", { count: 3, sessions: 2 }).includes("3"), I18N.t("ad.versionTitle", { n: 5, count: 4 }).includes("5")]).toEqual([loc, true, true]);
     });

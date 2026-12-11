@@ -14,7 +14,7 @@
 import { describe, expect, test } from "bun:test";
 import * as T from "../src/ssh/types.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
@@ -244,19 +244,13 @@ describe("lib.d/ssh.js: pure helpers", () => {
 
 describe("texts, index.html and CSS", () => {
   const sshCode = [...readdirSync(join(ROOT, "web/features/ssh")).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/ssh/${f}`), "web/lib/ssh.ts", "web/lib/ssh-first.ts"];
-  const frag = readdirSync(join(ROOT, "web/features/ssh")).map((f) => readFileSync(join(ROOT, "web/features/ssh", f), "utf8")).join("\n"), lib = publicSource("lib.d/ssh.js"); // (React since Stage 8.2f)
-  test("every key the fragments name exists in every language, with the same placeholders; plurals; SHORT marks on the buttons", () => {
+  const lib = publicSource("lib.d/ssh.js");
+  test("the keys made from a value exist (the t() keys: tests/lint-i18n-keys.test.ts; every language's, placeholders: unit-ui-lib's parity); plurals; SHORT marks on the buttons", () => {
     const named = new Set<string>(["settings.ssh"]);
-    for (const src of [frag, lib]) for (const m of src.matchAll(/"(ssh\.[A-Za-z0-9_.]+)"/g)) named.add(m[1]!);
     for (const os of T.SSH_OSES) named.add(`ssh.os.${os}`);
     for (const m of lib.matchAll(/const FIXES = \[([^\]]*)\]/g)) for (const r of m[1]!.matchAll(/"(\w+)"/g)) named.add(`ssh.fix.${r[1]}`);
-    expect(named.size).toBeGreaterThan(120);
-    const ph = (s: string) => [...new Set([...s.matchAll(/\{(\w+)[,}]/g)].map((m) => m[1]))].sort();
-    for (const k of named) {
-      const ko = DICTS.ko![k];
-      expect([k, typeof ko]).toEqual([k, "string"]);
-      for (const l of I18N_LOCALES) expect([l, k, typeof DICTS[l]![k], ph(DICTS[l]![k] ?? "")]).toEqual([l, k, "string", ph(ko!)]);
-    }
+    expect(named.size).toBeGreaterThan(T.SSH_OSES.length + 1);
+    expect([...named].filter((k) => typeof DICTS.ko![k] !== "string")).toEqual([]);
     for (const l of I18N_LOCALES) withLocale(l, () => {
       for (const k of ["ssh.projects", "ssh.projNote", "ssh.removeInUse"]) expect([l, k, I18N.t(k, { count: 1 }).includes("1"), I18N.t(k, { count: 21 }).includes("21")]).toEqual([l, k, true, true]);
     });

@@ -1,6 +1,5 @@
 // Settings > Webhooks in the UI (Stage 3.2g): lib.d/webhooks.js (the tab before general, its error codes, webhookView /
-// webhookSecret / webhookAddress / webhookMeta), the texts in every language (also the "webhooks" switch's in Settings >
-// Extensions), and source checks of index.html (the tab, its panel, the icon), app.d/webhooks.js (its registrations, the
+// webhookSecret / webhookAddress / webhookMeta) (its texts' keys: tests/lint-i18n-keys.test.ts, Stage 11.7k), and source checks of index.html (the tab, its panel, the icon), app.d/webhooks.js (its registrations, the
 // requests, the secret shown once) and css.d/webhooks.css. Browser-less; tests/e2e.d/webhooks.ts makes, rotates and deletes a
 // hook in a real page and sends a post to it. Stage 3.4x: the edit form (whEditForm from whDraft, whSaveEdit's POST of
 // the changed fields, the session picker shared with the create form: whSessionOptions); e2e.d/webhooks.ts edits a hook.
@@ -91,13 +90,4 @@ describe("lib.d/webhooks.js", () => {
     expect([UI.webhookEventsText(["push", "issues.opened"]), UI.webhookEventsText([]), UI.webhookEventsText(undefined)]).toEqual(["push, issues.opened", "", ""]);
     expect(UI.webhookEvents(UI.webhookEventsText(["push", "issues.opened"]))).toEqual(["push", "issues.opened"]);
   });
-});
-
-describe("Settings > Webhooks in the page", () => {
-  test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
-    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("hook.") || k.startsWith("settings.webhooks") || k.startsWith("ext.webhooks.") || /^err\.(bad_webhook|webhook_|no_such_webhook|too_many_webhooks)/.test(k));
-    expect(keys.length).toBe(62);
-  });
-  // (Stage 8.2d) the tab's markup, its code and its behaviour: tests/web-webhooks.test.tsx (React)
 });

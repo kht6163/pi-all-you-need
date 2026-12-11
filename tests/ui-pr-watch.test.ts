@@ -7,18 +7,12 @@
 import { describe, expect, test } from "bun:test";
 import { FakeEl, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { isHost } from "../src/github.ts";
-import { readdirSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
-import { callsOf, code } from "./helpers/code-ast.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
-// (the words the feature and the transcript card name: web/features/pr-watch since Stage 8.3g, app.d/pr-event.js)
-const PRW_FILES = ["web/features/transcript/more.tsx", ...readdirSync(join(ROOT, "web/features/pr-watch")).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/pr-watch/${f}`)];
 const CODES = ["prw_off", "prw_subagent", "prw_bad_pr", "prw_not_session_repo", "prw_no_remote", "prw_no_pr", "prw_ambiguous", "prw_not_open", "prw_no_access",
   "prw_too_many", "prw_gh_missing", "prw_gh_signed_out", "prw_gh_busy", "prw_gh_failed", "prw_unavailable", "gh_unsafe_project",
   "gh_unsafe_config", "gh_changed", "prw_host_signed_out", "prw_session_full", "prw_which"];
@@ -100,15 +94,13 @@ describe("lib.d/pr-watch.js", () => {
 });
 
 describe("the page", () => {
-  test("every language has the texts, with the same placeholders as English; every key the fragment uses exists", () => {
+  test("every language has the texts, with the same placeholders as English; the keys made from a value (its t() keys: tests/lint-i18n-keys.test.ts)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => /^(prw\.|note\.prw_|err\.prw_|err\.gh_(?:unsafe_project|unsafe_config|changed)$|ext\.pr-watch\.|cmd\.watch)/.test(k));
     for (const k of [...CODES.map((c) => `err.${c}`), ...["started", "merged", "closed", "expired", "gave_up", "failed", "stopped"].map((e) => `note.prw_${e}`), "ext.pr-watch.title", "ext.pr-watch.desc", "cmd.watch", "cmd.watch.args"]) {
       expect([k, keys.includes(k)]).toEqual([k, true]);
     }
-    const used = callsOf(code(PRW_FILES), "t").map((x) => x.args[0]).filter((k): k is string => !!k && k.startsWith("prw.")); // (the t() calls, parsed)
-    expect(used.length).toBeGreaterThan(20);
-    expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
+    // (the keys of the feature's t() calls: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
     for (const s of ["watching", "merged", "closed", "gave-up", "expired", "failed"]) expect(`prw.status.${s}` in dicts.en!).toBe(true);
     for (const s of ["pending", "passed", "failed", "none", "unknown"]) expect(`prw.checks.${s}` in dicts.en!).toBe(true);
   });

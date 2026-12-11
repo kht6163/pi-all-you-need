@@ -1,5 +1,5 @@
-// "!cmd" in the UI (Stage 3.1c): lib.d/shell.js parseShell / shellBadge and its error texts, the shell.* texts in every
-// language, the CSS. The feature itself (the submit, the bar, the hint, the card): tests/web-shell.test.tsx since Stage
+// "!cmd" in the UI (Stage 3.1c): lib.d/shell.js parseShell / shellBadge and its error texts, the CSS (the shell.* keys:
+// tests/lint-i18n-keys.test.ts, Stage 11.7k). The feature itself (the submit, the bar, the hint, the card): tests/web-shell.test.tsx since Stage
 // 8.7c. Browser-less (tests/e2e.test.ts runs a command in Chrome). Run: bun test tests/ui-shell.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -34,15 +34,6 @@ describe("lib.d/shell.js", () => {
 });
 
 describe("the page", () => {
-  test("every language has the shell texts, with the same placeholders as English", () => {
-    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(dicts.en).filter((k) => k.startsWith("shell.")).concat(["err.bad_shell", "err.shell_secret", "err.shell_running"]);
-    expect(keys.length).toBeGreaterThanOrEqual(20);
-    // every shell.* key the feature uses is in the dictionary (Stage 8.7c: web/features/shell, the box's hint)
-    const used = ["web/features/shell/Shell.tsx", "web/features/shell/index.ts", "web/features/composer/Composer.tsx"].flatMap((f) => [...require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", f), "utf8").matchAll(/t\("(shell\.\w+)"/g)].map((m: RegExpMatchArray) => m[1]!));
-    expect(used.length).toBeGreaterThan(10);
-    expect(used.filter((k) => !(k in dicts.en))).toEqual([]);
-  });
 
   // (Stage 8.7c: the submit 60, the run, the bar, the box's hint and the card are web/features/shell's: tests/web-shell.test.tsx)
   test("the CSS of the bar, the hint and the card", () => {

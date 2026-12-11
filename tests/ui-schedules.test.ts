@@ -68,11 +68,6 @@ describe("lib.js schedule helpers", () => {
 });
 
 describe("scheduled messages in the page", () => {
-  test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
-    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(dicts.en).filter((k) => k.startsWith("sched.") || k === "menu.schedules" || k.startsWith("cmd.schedule") || k.startsWith("note.schedule_") || /^err\.(bad_schedule|bad_zone|bad_when|when_|schedule_text|too_many_schedules|no_such_schedule)/.test(k));
-    expect(keys.length).toBeGreaterThanOrEqual(39); // (39 as of Stage 3.0k)
-  });
 
   test("what stays in the vanilla page (Stage 8.2k: the chip's inside, the sheet and its ways in are React's, tests/web-schedules.test.tsx): the chip's button, the bubble's mark, the server's clock from the lists, the CSS", () => {
     // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts); the code's calls parsed

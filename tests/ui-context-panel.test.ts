@@ -105,8 +105,7 @@ describe("the panel (web/features/ctx, Stage 8.7e; was app.d/context-panel.js)",
   test("its keys in every locale (real translations)", () => {
     const L = (globalThis as any).PiaynLocales;
     const keys = Object.keys(L.ko).filter((k) => k.startsWith("cxp.") || k === "meter.clickDetail");
-    expect(keys.length).toBeGreaterThanOrEqual(60); // (Stage 10.4k, D501: the panel's close, compact, new context and instructions went)
-    for (const l of I18N_LOCALES) expect([l, keys.filter((k) => !(k in L[l]))]).toEqual([l, []]);
+    expect(keys.length).toBeGreaterThanOrEqual(60); // (Stage 10.4k, D501: the panel's close, compact, new context and instructions went; every language has them: unit-ui-lib's parity)
     for (const k of keys) {
       const p = { count: 2, tokens: "1k", window: "2", error: "E", name: "n", server: "s" };
       const by = Object.fromEntries(I18N_LOCALES.map((l: string) => [l, withLocale(l, () => I18N.t(k, p))]));

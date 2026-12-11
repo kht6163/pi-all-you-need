@@ -6,19 +6,13 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { loadSystem, type DesignSystem } from "../src/design/system.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { decls, hasRule } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const VIEW = join(ROOT, "web", "features", "design-system");
-const frag = readdirSync(VIEW).map((f) => readFileSync(join(VIEW, f), "utf8")).join("\n");
-const lib = publicSource("lib.d/design-system.js");
 
 const FILES: Record<string, string> = {
   "tokens.json": JSON.stringify({
@@ -199,17 +193,14 @@ describe("the System view's CSS and keys (the view: React since Stage 8.3k, test
     expect([hasRule(".dss", narrow), decls(".dss-list", narrow)?.["grid-template-columns"]]).toEqual([true, "minmax(0, 1fr)"]);
   });
 
-  test("its keys in every locale (real translations, the same placeholders)", () => {
+  test("its keys translated in every locale", () => {
     const L = (globalThis as any).PiaynLocales;
     const keys = Object.keys(L.ko).filter((k) => k.startsWith("design.sys."));
-    expect(keys.length).toBeGreaterThanOrEqual(30);
-    const ph = (s: string) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort();
-    for (const l of I18N_LOCALES) for (const k of keys) expect([l, k, typeof L[l][k] === "string" && ph(L[l][k]).join()]).toEqual([l, k, ph(L.ko[k]).join()]);
+    expect(keys.length).toBeGreaterThanOrEqual(30); // (every language has them with the same placeholders: unit-ui-lib's parity)
     for (const k of keys.filter((x) => !["design.sys.alias", "design.sys.pass"].includes(x))) {
       const by = Object.fromEntries(I18N_LOCALES.map((l: string) => [l, withLocale(l, () => I18N.t(k, { count: 2, modes: 2, name: "n", ratio: "4.5", min: "3", level: "AA", why: "w" }))]));
       for (const l of ["ko", "ja", "zh-CN"]) expect([k, l, by[l] === by.en]).toEqual([k, l, false]);
     }
-    // every key the view and the lib use exists
-    for (const m of `${frag}\n${lib}`.matchAll(/t\("(design\.sys\.[\w.]+)"/g)) expect([m[1], m[1]! in L.ko]).toEqual([m[1], true]);
+    // (every key the view and the lib use: tests/lint-i18n-keys.test.ts, Stage 11.7k)
   });
 });

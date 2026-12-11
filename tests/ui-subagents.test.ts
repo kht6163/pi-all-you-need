@@ -7,7 +7,7 @@
 // and opens the menu at the pill. Stage 3.4s: a child's model chip; Stage 3.4v: a read-only child's chip (.sa-ro).
 // Browser-less (tests/e2e.d/subagents.ts spawns one in Chrome). Run: bun test tests/ui-subagents.test.ts
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
@@ -18,7 +18,6 @@ for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 /** (Stage 8.4c) the subagents' parts are React: web/features/subagents. */
-const frag = readdirSync(join(ROOT, "web/features/subagents")).map((f) => readFileSync(join(ROOT, "web/features/subagents", f), "utf8")).join("\n");
 const SA_FILES = readdirSync(join(ROOT, "web/features/subagents")).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/subagents/${f}`);
 
 describe("lib.d/subagents.js", () => {
@@ -88,14 +87,12 @@ describe("lib.d/subagents.js: progress, counts, the fold", () => {
 });
 
 describe("the page", () => {
-  test("every language has the subagent texts, with the same placeholders as English; every key the fragment uses exists", () => {
+  test("every language has the subagent texts, with the same placeholders as English; the keys made from a value (its t() keys: tests/lint-i18n-keys.test.ts)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("sa.") || k.startsWith("ext.subagents.") || k === "err.subagents_in_worktree");
     expect(keys).toContain("err.subagents_in_worktree"); // (Remove worktree while subagents work in it: lib.d registerErrors)
     expect(UI.requestErrorText("subagents_in_worktree", "x", { count: 2 })).not.toBe("x");
-    expect(keys.length).toBeGreaterThanOrEqual(25);
-    const used = [...frag.matchAll(/t\("((?:sa|ext\.subagents)\.[\w.]+)"/g)].map((m) => m[1]!);
-    expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
+    // (the keys of the fragment's t() calls: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
     for (const s of ["working", "idle", "failed", "stopped", "deleted"]) expect(`sa.status.${s}` in dicts.en!).toBe(true);
     for (const s of ["answered", "failed", "stopped"]) expect(`sa.reportStatus.${s}` in dicts.en!).toBe(true);
   });

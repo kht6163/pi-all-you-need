@@ -4,7 +4,7 @@
 // Run: bun test tests/ui-progress.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { callsOf, code } from "./helpers/code-ast.ts";
 import { hasRule, pageDoc } from "./helpers/sheet.ts";
 
@@ -77,8 +77,8 @@ describe("plan progress (Stage 5.2d)", () => {
   });
 
   test("every progress key in the four languages, a real translation each", () => {
-    expect(missingKeys(["progress.goalHead", "progress.goalTries", "progress.goalMet", "progress.goalGaveUp", "progress.goalState", "progress.goalChecking", "progress.goalMetState", "progress.goalGaveUpState", "progress.goalNone", "progress.goalChange", "progress.goalDrop", "progress.goalSet", "progress.goalFailed", "progress.hideEndTitle"])).toEqual([]);
-    const keys = ["progress.title", "progress.now", "progress.blockedNow", "progress.blocked", "progress.allDone", "progress.fromAnswer", "progress.fromTool", "progress.more", "progress.state.open", "progress.state.done", "progress.state.blocked", "progress.hide", "progress.hideTitle", "progress.failed", "progress.row", "progress.rn", "progress.err.bad", "progress.card", "progress.cardCleared", "ext.progress.title", "ext.progress.desc"];
+    // (the t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
+    const keys = ["progress.state.open", "progress.state.done", "progress.state.blocked", "progress.err.bad", "ext.progress.title", "ext.progress.desc"];
     for (const k of keys) for (const l of I18N_LOCALES) expect([l, k, withLocale(l, () => I18N.t(k, { step: "s", count: 2, done: 1, total: 2, error: "e" }))]).not.toEqual([l, k, k]);
     expect(withLocale("en", () => I18N.t("progress.chip", { done: 4, total: 10 }))).toBe("4/10");
     expect(withLocale("en", () => I18N.t("progress.more", { count: 1 }))).toBe("+1 more step");

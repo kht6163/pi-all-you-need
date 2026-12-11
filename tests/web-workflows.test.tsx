@@ -177,8 +177,7 @@ describe("the workflow card (React)", () => {
     const n = names(tsFiles("web/features/workflows"));
     expect(["innerHTML", "insertAdjacentHTML"].filter((w) => n.ids.has(w))).toEqual([]);
     expect([...n.chains].filter((c) => /\.style$/.test(c))).toEqual([]);
-    const keys = [...n.strings].filter((k) => /^wf\.[\w.]+$/.test(k) && !k.endsWith("."));
-    expect(keys.length).toBeGreaterThan(10);
-    expect(missingKeys([...keys, "wf.state.skipped", "wf.status.cancelled", "err.no_such_workflow"])).toEqual([]);
+    // (its wf.* literals are t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
+    expect(missingKeys(["wf.state.skipped", "wf.status.cancelled", "err.no_such_workflow"])).toEqual([]);
   });
 });

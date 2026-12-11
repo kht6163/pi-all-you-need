@@ -13,7 +13,6 @@ for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
-const LOCALES = (globalThis as any).PiaynLocales;
 
 const LIST = {
   git: true, more: 2,
@@ -72,9 +71,7 @@ describe("the Changes view (lib.js)", () => {
     });
     expect(withLocale("ko", () => UI.requestErrorText("not_revertible", "x", { reason: "conflict" }))).toContain("병합 충돌");
   });
-  test("the Changes keys (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
-    const keys = Object.keys(LOCALES.ko).filter((k) => k.startsWith("changes.") || k.startsWith("note.file_reverted") || ["err.no_such_change", "err.not_revertible", "err.git_failed", "deny.renamed", "deny.conflict", "deny.folder"].includes(k));
-    expect(keys.length).toBeGreaterThanOrEqual(52); // (52 as of Stage 3.0k)
+  test("the Changes texts in English (the keys: tests/lint-i18n-keys.test.ts; every language's: unit-ui-lib's parity)", () => {
     expect(withLocale("en", () => I18N.t("changes.count", { count: 0 }))).toBe("No uncommitted changes");
     expect(withLocale("en", () => I18N.t("changes.openCount", { count: 3 }))).toBe("Changes: 3 changed files");
     expect(withLocale("en", () => I18N.t("note.file_reverted", { path: "a.txt" }))).toBe("Reverted a.txt to the last commit.");

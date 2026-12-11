@@ -31,7 +31,8 @@ describe("held bar (Stage 5.0d)", () => {
   });
 
   test("every held key in the four languages, a real translation each; Stop and Esc say the queue is held", () => {
-    const keys = ["held.region", "held.view", "held.hide", "held.sendAll", "held.send", "held.edit", "held.mode.steer", "held.mode.followUp", "held.from.person", "held.from.subagent", "held.from.agent", "held.from.unknown", "held.err.full"];
+    // (the t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
+    const keys = ["held.from.person", "held.from.subagent", "held.from.agent", "held.from.unknown", "held.err.full"];
     for (const k of keys) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k, { max: 10 })));
       for (const x of texts) expect(x).not.toBe(k);

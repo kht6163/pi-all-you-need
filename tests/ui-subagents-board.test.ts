@@ -132,13 +132,13 @@ describe("lib.d/subagents-board.js", () => {
 describe("the board's texts and CSS", () => {
 
 
-  test("the sb.* texts in every language (the same keys), CSS: state colors by data-*, the bar's 20 steps, one column on a phone, 44 px on touch", () => {
+  test("the sb.* texts, CSS: state colors by data-*, the bar's 20 steps, one column on a phone, 44 px on touch", () => {
     const keys = (loc: string) => Object.keys((globalThis as any).PiaynLocales[loc] ?? {}).filter((k) => k.startsWith("sb.") || k === "err.no_such_subagent" || k === "err.subagent_not_failed").sort();
     const en = keys("en");
     expect(en.length).toBeGreaterThan(40);
-    for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
+    // (every language's keys: unit-ui-lib's parity; the t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
     expect([en.includes("sb.title"), en.includes("sb.close")]).toEqual([false, false]); // (Stage 5.6b: the tab's name, the board's Close)
-    for (const k of ["sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.done", "sb.listLink"]) expect([k, en.includes(k)]).toEqual([k, true]);
+    for (const k of ["sb.keys", "sb.state.done"]) expect([k, en.includes(k)]).toEqual([k, true]);
     // (Stage 11.7e, D585: the stylesheet parsed)
     for (const w of [5, 50, 100]) expect([w, decls(`.sb-seg[data-w="${w}"]`)]).toEqual([w, { "flex-grow": String(w) }]);
     for (const s of ["cell", "mark", "seg"]) expect([s, decls(`.sb-${s}[data-state="failed"]`)?.background]).toEqual([s, "var(--danger)"]);

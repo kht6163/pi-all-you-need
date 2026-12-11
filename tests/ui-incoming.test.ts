@@ -3,8 +3,7 @@
 // the sheet itself is React since Stage 8.5i (web/features/incoming: tests/web-incoming.test.tsx). The PR watch dialog's
 // session menu entry is the sheet's button now (tests/ui-pr-watch.test.ts). tests/e2e.d/incoming.ts opens it in Chrome.
 import { describe, expect, test } from "bun:test";
-import { callsOf, code } from "./helpers/code-ast.ts";
-import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -68,11 +67,7 @@ describe("lib.d/incoming.js incomingView", () => {
 
 // (Stage 8.5i) the sheet, its registrations and its groups are React (web/features/incoming): tests/web-incoming.test.tsx
 describe("web/features/incoming", () => {
-  test("the texts (its keys are there; every language's: unit-ui-lib's parity); the fragment's keys all known", () => {
-    // (the t() calls, parsed)
-    const used = callsOf(code(["web/features/incoming/Body.tsx", "web/features/incoming/index.ts", "web/lib/incoming.ts"]), "t").map((x) => x.args[0]).filter((k): k is string => !!k && /^(inc|sched|prw|hook)\./.test(k));
-    expect(used.length).toBeGreaterThan(10);
-    expect(missingKeys([...new Set(used)])).toEqual([]);
+  test("the texts (the keys of its t() calls: tests/lint-i18n-keys.test.ts; every language's: unit-ui-lib's parity)", () => {
     expect(withLocale("en", () => [I18N.t("inc.menu"), I18N.t("inc.sched.more", { count: 2 })])).toEqual(["Incoming automation…", "2 more in the scheduled messages"]);
     expect(withLocale("ko", () => I18N.t("inc.lead"))).toEndWith("요.");
   });

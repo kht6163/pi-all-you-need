@@ -113,9 +113,7 @@ describe("app.js seams (the page part: web/features/session-tags)", () => {
     // (the page's lent extListTaken hands it on: tests/web-page-app.test.ts "the lent extListTaken")
   });
   test("the i18n section in four languages, translated", () => {
-    const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("tags.") || k === "ext.session-tags.title" || k === "ext.session-tags.desc");
-    expect(keys.length).toBeGreaterThan(20);
-    for (const l of I18N_LOCALES) for (const k of keys) expect([l, k, typeof dicts[l]![k]]).toEqual([l, k, "string"]);
+    // (the keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; every language's: unit-ui-lib's parity)
     for (const k of ["tags.menu", "tags.filter", "ext.session-tags.title"]) {
       const texts = I18N_LOCALES.map((l: string) => withLocale(l, () => I18N.t(k)));
       expect(new Set(texts).size).toBe(I18N_LOCALES.length);

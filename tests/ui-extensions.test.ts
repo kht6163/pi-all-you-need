@@ -103,7 +103,8 @@ describe("Settings > Extensions in the page", () => {
     // (another feature's own switch texts, ext.<id>.title / .desc, are that feature's test's: memory, webhooks, ...)
     const keys = Object.keys(dicts.en!).filter((k) => (k.startsWith("ext.") && !(/^ext\.[a-z0-9-]+\.(title|desc)$/.test(k) && !k.startsWith("ext.context-files."))) || k === "settings.extensions" || k === "settings.extensions.lede" || k.endsWith("_extension"));
     // (Stage 3.3c: Extensions' own keys in their order, not a count: another feature's key may match the filter too)
-    expect(missingFrom(keys, ["settings.extensions", "settings.extensions.lede", "ext.on", "ext.off", "ext.stateOn", "ext.stateOff", "ext.note.default", "ext.note.changed", "ext.loading", "ext.loadFailed", "ext.none", "ext.saveFailed", "ext.savedOn", "ext.savedOff", "ext.context-files.title", "ext.context-files.desc", "err.unknown_extension", "err.bad_extension"])).toEqual([]);
+    // (the t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
+    expect(missingFrom(keys, ["settings.extensions", "ext.context-files.title", "ext.context-files.desc", "err.unknown_extension", "err.bad_extension"])).toEqual([]);
   });
 
   // Stage 6.5b (D353): the host mode's switch "host-projects" (Stage 4.7c, D220) went from the server in 6.5a; its page

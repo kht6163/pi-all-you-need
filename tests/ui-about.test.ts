@@ -30,14 +30,6 @@ describe("Stage 2.5v: model list changes", () => {
     expect(UI.listChangesText({ added: 0, removed: 0 })).toBe("no changes");
     for (const r of [null, undefined, {}, { added: 1 }, { added: "1", removed: 0 }, { added: -1, removed: 0 }, { added: 1.5, removed: 0 }]) expect(UI.listChangesText(r)).toBe("");
   }));
-
-  test("its texts in every language", () => {
-    for (const loc of I18N_LOCALES) withLocale(loc, () => {
-      expect([loc, I18N.t("pv.noChanges") !== "pv.noChanges"]).toEqual([loc, true]);
-      const c = I18N.t("pv.changes", { added: 7, removed: 9 });
-      expect([loc, c.includes("7") && c.includes("9")]).toEqual([loc, true]);
-    });
-  });
   // (Stage 8.9c) pvRequest adding it to the loaded line: tests/web-providers.test.tsx "the CLIProxyAPI card" (run, not read)
 });
 

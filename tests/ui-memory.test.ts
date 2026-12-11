@@ -1,6 +1,6 @@
 // Settings > Memory in the UI (Stage 3.1b): lib.d/memory.js (the tab before general, its error codes, memoryView /
-// memoryChip / memoryProjectText / memoryNoteMeta / memoryPick), the texts in every language (also the "memory" switch's
-// in Settings > Extensions), and source checks of index.html (the tab, its panel, the icon), app.d/memory.js (its
+// memoryChip / memoryProjectText / memoryNoteMeta / memoryPick) (its texts' keys: tests/lint-i18n-keys.test.ts, Stage 11.7k),
+// and source checks of index.html (the tab, its panel, the icon), app.d/memory.js (its
 // registrations: the pane, the state / relocalize / session hooks, the project menu item; the header pill built after
 // #sched-chip; the requests) and css.d/memory.css. Browser-less; tests/e2e.test.ts approves a proposal in a real page.
 // Run: bun test tests/ui-memory.test.ts
@@ -60,13 +60,4 @@ describe("lib.d/memory.js", () => {
       });
     });
   });
-});
-
-describe("Settings > Memory in the page", () => {
-  test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
-    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("mem.") || k.startsWith("settings.memory") || k.startsWith("ext.memory.") || /^err\.(bad_memory|memory_|no_such_memory|too_many_memories|too_many_proposals)/.test(k));
-    expect(keys.length).toBe(65); // (Stage 3.2f: 22 for changes and the card under the call)
-  });
-  // (Stage 8.2e) the tab's markup, its code, the pill: tests/web-memory.test.tsx (React)
 });

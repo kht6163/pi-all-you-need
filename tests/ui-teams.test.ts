@@ -14,7 +14,7 @@
 // Run: bun test tests/ui-teams.test.ts
 import { describe, expect, test } from "bun:test";
 import { code, tsFiles } from "./helpers/code-ast.ts";
-import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -53,13 +53,10 @@ describe("lib.d/teams.js", () => {
 });
 
 describe("the page", () => {
-  test("every language has the team texts, with the same placeholders as English; every key the fragments use exists", () => {
+  test("every language has the team texts, with the same placeholders as English; the keys made from a value (their t() keys: tests/lint-i18n-keys.test.ts)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("team.") || k.startsWith("ext.teams.") || k === "sa.group");
-    expect(keys.length).toBeGreaterThanOrEqual(28);
-    const used = [frag, sub].flatMap((c) => c.calls.filter((x) => x.name === "t" && /^(?:team|ext\.teams|sa)\./.test(x.args[0] ?? "")).map((x) => x.args[0]!));
-    expect(used.length).toBeGreaterThan(10);
-    expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
+    // (the keys of the fragments' t() calls: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
     for (const k of ["team.list", "team.listLinked"]) expect(k in dicts.en!).toBe(true); // (saTitleKey's)
     for (const s of ["working", "idle", "deleted"]) expect(`team.status.${s}` in dicts.en!).toBe(true);
     // the Remove-worktree refusal now names team members too (the same code, subagents' section)
@@ -115,7 +112,7 @@ describe("Stage 3.4w: the users icon, the sidebar's marks, a lead's delete confi
   });
 
   test("texts: there (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); ko in the -요 style", () => {
-    expect(missingKeys(["team.rowMember", "team.rowLead", "team.deleteMembers", "team.deleteOthers", "sa.deleteChildren"])).toEqual([]);
+    // (the keys: tests/lint-i18n-keys.test.ts, Stage 11.7k)
     for (const k of ["team.deleteMembers", "team.deleteOthers", "sa.deleteChildren"]) expect(dicts.ko![k]).toEndWith("요.");
     withLocale("en", () => {
       expect(T("team.deleteMembers", { count: 2, names: "a, b" })).toBe("2 team members working in its worktree (a, b) will be deleted too.");

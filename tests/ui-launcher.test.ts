@@ -226,7 +226,8 @@ describe("Stage 2.5u: the page", () => {
     expect(missingFrom(pageRegistries().overlays.login!.map((h) => h.who), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
   });
   test("the new texts in all four locales", () => {
-    const keys = ["settings.appearance", "appearance.font", "appearance.fontS", "appearance.fontM", "appearance.fontL", "appearance.width", "appearance.widthNormal", "appearance.widthWide", "appearance.widthFull", "appearance.density", "appearance.densityComfortable", "appearance.densityCompact", "launcher.title", "launcher.button", "launcher.placeholder", "launcher.results", "launcher.empty", "launcher.move", "launcher.open", "launcher.close", "launcher.prefixes", "launcher.kindSession", "launcher.kindProject", "launcher.kindAction", "launcher.settings", "launcher.archived", "keys.title", "keys.done"];
+    // (the t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
+    const keys = ["appearance.font", "appearance.fontS", "appearance.fontM", "appearance.fontL", "appearance.width", "appearance.widthNormal", "appearance.widthWide", "appearance.widthFull", "appearance.density", "appearance.densityComfortable", "appearance.densityCompact", "launcher.kindSession", "launcher.kindProject", "launcher.kindAction"];
     for (const l of I18N_LOCALES) for (const k of keys) expect([l, k, typeof DICT[l][k]]).toEqual([l, k, "string"]);
     expect(DICT.en["launcher.button"]).toContain("{keys}");
     expect(DICT.en["settings.general.lede"]).toContain("appearance");

@@ -1,9 +1,7 @@
 {
   "tests/helpers.test.ts": 2,
-  "tests/ui-design-system.test.ts": 1,
   "tests/ui-pip.test.ts": 1,
   "tests/ui-ssh.test.ts": 1,
-  "tests/ui-subagents.test.ts": 1,
   "tests/unit-ui-lib.test.ts": 6,
   "tests/web-memory.test.tsx": 1
 }

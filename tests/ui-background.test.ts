@@ -1,6 +1,6 @@
 // Background tasks in the UI (Stage 3.9v, D180), browser-less: lib.d/background.js (the badge, a group's title line
 // (Stage 4.6f, D217), the duration, the live buffer's merge by byte offsets and its bound, the running counts) and its
-// error texts; the texts in every language. The panel, the pill, the card and their registrations are React since Stage
+// error texts (the other texts' keys: tests/lint-i18n-keys.test.ts, Stage 11.7k). The panel, the pill, the card and their registrations are React since Stage
 // 8.2l: tests/web-background.test.tsx. tests/e2e.d/background.ts runs it in Chrome. Run: bun test tests/ui-background.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
@@ -72,13 +72,5 @@ describe("lib.d/background.js", () => {
 
   test("the server's codes have texts", () => {
     for (const code of ["bad_background", "background_limit", "no_such_task", "bad_background_limit", "bad_background_heavy", "background_off", "background_remote"]) expect([code, UI.requestErrorText(code, "x") !== "x"]).toEqual([code, true]);
-  });
-});
-
-describe("the texts (the panel, pill, card and limit: React since Stage 8.2l, tests/web-background.test.tsx)", () => {
-  test("the texts (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m)", () => {
-    const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
-    const keys = Object.keys(dicts.en!).filter((k) => k.startsWith("bg.") || k === "ext.background.title" || k === "ext.background.desc");
-    expect(keys.length).toBeGreaterThan(30);
   });
 });

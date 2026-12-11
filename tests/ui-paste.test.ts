@@ -111,8 +111,7 @@ describe("lib.js long messages", () => {
 });
 
 describe("i18n and app.js wiring", () => {
-  test("texts in every language", () => {
-    for (const l of LOCALES) for (const k of ["composer.pasteHint", "composer.pasteNotKept", "chat.showMore", "chat.showLess"]) expect([l, k, typeof DICT[l][k]]).toEqual([l, k, "string"]);
+  test("the paste hint names the marker in every language (the keys: tests/lint-i18n-keys.test.ts)", () => {
     for (const l of LOCALES) expect(DICT[l]["composer.pasteHint"]).toContain("[Pasted #…]");
   });
   // (Stage 8.7a, D427) the paste, the token's paste kept until the send, the hint: web/core/composer.ts and

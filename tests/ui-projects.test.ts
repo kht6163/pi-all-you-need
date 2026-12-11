@@ -135,11 +135,10 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
     // (the settings tab loads its list when shown and on returning: tests/web-projects.test.tsx, Stage 8.5k)
   });
   // (app.css's --proj-* tokens in the three theme blocks and a data-color rule per color: tests/web-ui-css.test.tsx)
-  test("i18n: every project key in all four locales, real translations (ja / zh-CN differ from en)", () => {
+  test("i18n: the project keys are real translations (ja / zh-CN differ from en)", () => {
     const L = (globalThis as any).PiaynLocales;
     const keys = Object.keys(L.ko).filter((k) => /^(project|picker|sidebar\.(view|recent|projects|archived)|settings\.projects|color)\b/.test(k));
-    expect(keys.length).toBeGreaterThan(60);
-    for (const loc of ["en", "ja", "zh-CN"]) for (const k of keys) expect([loc, k, typeof L[loc][k]]).toEqual([loc, k, "string"]);
+    expect(keys.length).toBeGreaterThan(60); // (every language has them: unit-ui-lib's parity)
     const same = (loc: string) => keys.filter((k) => L[loc][k] === L.en[k] && !/^\{|^[A-Za-z]$/.test(L.en[k]));
     expect(same("ja")).toEqual([]);
     expect(same("zh-CN")).toEqual([]);
@@ -193,13 +192,6 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
     // first, the picker's too (Stage 3.0s): tests/web-page-sessions.test.ts, its calls [closeOverlays hashchange, showSettings])
   });
 
-  test("a project's name can be reset: an emptied field saves \"\" (the automatic name is the placeholder)", () => {
-    // (editTitle's allowEmpty: tests/web-page-sessions.test.ts "editTitle")
-    // (a project's rename: tests/web-projects.test.tsx, Stage 8.5k)
-    // session titles keep refusing an empty title (a row's rename box, Stage 8.5d: tests/web-sidebar.test.tsx "rename: … Enter
-    // saves a changed title, Esc does not …")
-  });
-
   test("the sidebar view buttons are content-sized (プロジェクト fits); no default project in any locale", () => {
     // (the buttons' flex: tests/web-ui-css.test.tsx)
     expect(Object.values((globalThis as any).PiaynLocales.ja).filter((x) => String(x).includes("既定"))).toEqual([]);
@@ -217,24 +209,6 @@ describe("review fixes: older project sessions, picker vs login / Back, name res
 });
 
 describe("project delete: the header menu, the in-app confirmation, settings > projects (deleteProject)", () => {
-
-  test("index.html: a shared header menu (default model, settings, delete as danger) and #confirm outside #app as a modal alertdialog", () => {
-    // (Stage 8.5g: #project-head-menu is drawn by web/features/menus, tests/web-menus.test.tsx; its entries: App.on("headMenu", ...)
-    // lines and React entry(), Stage 3.0o; their order is pinned in tests/hooks.test.ts; delete and the default model:
-    // web/features/projects' entry lines since Stage 8.5k, tests/web-projects.test.tsx; settings: web/features/menus')
-    // (Stage 11.7c) #confirm an empty host after #picker, outside #app (it can make #app inert): tests/web-app-shell.test.tsx
-    // "drawn at once …" (#root's children in stacking order); above the folder picker (80 over 70): tests/web-ui-css.test.tsx
-    // (its inside — alertdialog, cf-title, cf-body, cf-cancel, cf-ok, cf-backdrop: React since Stage 8.7i,
-    // web/features/frame/Confirm.tsx, tests/web-frame.test.tsx)
-  });
-
-  test("app.js: the header ⋯ (aria-haspopup, toggles, Esc / Tab return the focus), closed with every other menu; delete is never disabled (no default project)", () => {
-    // (the header, React since Stage 8.5d: tests/web-sidebar.test.tsx "a header per project (… ⋯ for a known project …); + and ⋯"
-    // — its ⋯ opens the head menu with the project)
-    // (Stage 8.5g) the menu itself (toggles, Esc / Tab return the focus, aria-expanded, aria-disabled entries, run after
-    // closing; one menu at a time): web/features/menus, tests/web-menus.test.tsx
-    // (openHeadMenu: tests/web-page-app.test.ts "the adapters"; Esc: tests/web-menus.test.tsx "the session menu ... Esc closes with the focus back")
-  });
 
   test("deleteProject: counts from ?counts=1, the in-app confirmation (never window.confirm), {sessions: \"delete\"}, forgets the deleted sessions", () => {
     // (deleteProject itself: web/features/projects/store.ts since Stage 8.5k, tests/web-projects.test.tsx)
@@ -267,29 +241,6 @@ describe("project delete: the header menu, the in-app confirmation, settings > p
 
 describe("no default project: a new session needs a project (askForProject)", () => {
 
-  test("newSession / ensureSession ask for a project when no project can take the session; callers stay quiet", () => {
-    // (askForProject and newSession's own ask: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
-    // (no project: the picker asks, askedForProject, no POST: tests/web-page-sessions.test.ts "ensureSession")
-    // the send, attachment and model paths show no extra error for it (the text and files stay in the draft)
-    // (the send's catch: web/core/composer.ts, Stage 8.7a: the text stays for after it)
-    // (at runtime: tests/web-composer.test.tsx "no project: the picker asks ...", tests/web-attachments.test.tsx "no session
-    // yet: ensureSession gets the files ...", tests/web-model-chip.test.tsx "a model chosen with no session ...")
-    // the new-session buttons go through newSession (no direct POST without a project)
-    // (#new and #new-top: tests/web-page-app.test.ts "the page's listeners")
-    // (the picker's Open in "new" mode adds the folder and then starts the session in it: tests/web-picker.test.tsx)
-  });
-
-  test("the new-session target waits for the projects and the session list still loading after the app shows (Stage 3.0l)", () => {
-    // (targetReady and newSession's wait: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts; it
-    // waits for refreshSessions' request, lent as sessionsLoading)
-    // (refreshSessions lends its request while the list is not loaded, and ensureSession — a first message, attachment
-    // or model change with no session — waits for it, stops on a 401, takes a session opened meanwhile:
-    // tests/web-page-sessions.test.ts "the server's clock" and "ensureSession: the lists still loading")
-    // every other new-session entry without a project goes through newSession()
-    // (Stage 8.5h: Alt N and the launcher's "New session" are web/features/launcher's: page.newSession() with no project)
-    // (tests/web-launcher.test.tsx: "New session" and Alt+N call page.newSession() with no project)
-  });
-
   test("one new session at a time per project (Stage 6.8g): newSession and ensureSession make it through newOnce", () => {
     // (the browser side: tests/e2e.d/new-busy.ts — a click, New session, Alt N and the menu's entry send one POST)
     // (newOnce, its busy marks and newSession through it: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
@@ -308,12 +259,6 @@ describe("no default project: a new session needs a project (askForProject)", ()
     expect(UI.projectAskReason([proj({ available: false, reason: "project_missing" })], false)).toBe("noneUsable");
     expect(UI.projectAskReason([], false)).toBe("addFirst");
     expect(UI.projectAskReason(undefined, false)).toBe("addFirst");
-  });
-
-  test("files pasted or dropped with no project wait in the picker and are attached to the session Open starts", () => {
-    // (ensureSession gets them: tests/web-attachments.test.tsx "no session yet: ensureSession gets the files ...", Stage 8.7b)
-    // (they wait in the picker and the session Open starts gets them: tests/web-picker.test.tsx, Stage 8.5j)
-    // (askForProject hands them on: web/features/new-session since Stage 8.5l, tests/web-new-session.test.ts)
   });
 
   test("a folder that holds $PIAYN_HOME (Stage 6.5i, D354): the first Open shows the warning in the picker, a second Open of that folder sends holdsHome; $PIAYN_HOME itself: the server's refusal as an error", () => {
@@ -364,27 +309,6 @@ describe("per-project default model (Stage 2.4d)", () => {
     withLocale("ko", () => expect(UI.projectModelText(proj({ defaultModel: null }), [])).toBe("전역 기본값"));
   });
 
-  test("the header menu shows the project's model and opens settings > projects with its list", () => {
-    // its entry (Stage 3.0o: the menu is built when it opens, the text worked out then)
-    // (the entry and openProjectModel: tests/web-projects.test.tsx, Stage 8.5k)
-    // (.hm-model's ellipsis: tests/web-ui-css.test.tsx)
-  });
-
-  test("settings > projects: a model button per row, the shared radio rows, POST /api/projects/:id/model, the chip follows", () => {
-    // (the row's model button, its list, the save: tests/web-projects.test.tsx, Stage 8.5k)
-    // the chip and its menu: the project's default first, then the global one
-    // (chipRef and the menu's "Follow ..." row: web/core/models.ts and web/features/model-chip since Stage 8.7d,
-    // tests/web-model-chip.test.tsx; what app.js hands them is the project's default)
-    // (Stage 8.8i, D429: web/core/page/me.ts; app.js hands it the lists' currentProjectId, newTarget, projectById)
-    // the send gate with no session open checks the default the chip shows: the target project's (unless pinned), else the
-    // global one: tests/web-page-me.test.ts "the send gate: …" (the page hands me.ts the lists' currentProjectId, newTarget
-    // and projectById there, as the page does; e2e header.ts); the chip's projectDefault: tests/web-model-chip.test.tsx
-    // the rows' defaultModelState stays in step: a projects reload re-syncs; a provider change reloads the projects
-    // (Stage 8.5a: LIST.loadProjects calls onProjects once projectsLoaded is set, tests/web-list.test.ts; the page's is syncReady;
-    // afterProviderChange loads the projects: tests/web-page-me.test.ts "(Stage 11.6x) afterProviderChange")
-    // (.sp-mlist scrolls: tests/web-ui-css.test.tsx)
-  });
-
   test("the new keys in every locale", () => {
     const keys = ["project.model.label", "project.model.current", "project.model.global", "project.model.globalOption", "project.model.unavailable", "project.model.saved", "project.model.cleared", "project.model.hint", "model.follow_project", "model.following_project"];
     for (const k of keys) {
@@ -400,14 +324,6 @@ describe("folder picker keys (Stage 2.5p): Ctrl+Enter, Alt+Up, type-ahead", () =
   test("the list's hint names the keys in every locale", () => {
     const L = (globalThis as any).PiaynLocales;
     for (const loc of I18N_LOCALES) expect([loc, L[loc]["picker.hint"].includes("Ctrl+Enter"), L[loc]["picker.hint"].includes("Alt+↑")]).toEqual([loc, true, true]);
-  });
-});
-
-describe("Stage 5.0b: a list the server stopped short keeps the older sessions' drafts", () => {
-  // (pruneStaleDrafts prunes only when neither list says `more`: web/core/page/sessions.ts since Stage 8.8j, tests/web-page-sessions.test.ts)
-
-  test("rows out of view skip layout (measured: 200 rows 45 -> 7 ms, 1000 rows 357 -> 33 ms), the focus ring inside the row", () => {
-    // (Stage 11.7c) as parsed: tests/web-ui-css.test.tsx "rows out of view skip layout; the focus ring inside the row"
   });
 });
 

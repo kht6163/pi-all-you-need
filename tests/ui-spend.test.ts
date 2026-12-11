@@ -173,13 +173,11 @@ describe("token limits (Stage 3.4i)", () => {
 });
 
 describe("the page", () => {
-  test("every language has the texts, with the same placeholders as English; every key the fragments use exists", () => {
+  test("every language has the texts, with the same placeholders as English; the keys made from a value (their t() keys: tests/lint-i18n-keys.test.ts)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => /^(spend\.|err\.prices_|err\.spend_|note\.spend_|settings\.spend|cmd\.spend|ext\.spend\.)/.test(k));
     for (const k of [...CODES.map((c) => `err.${c}`), "settings.spend", "settings.spend.lede", "cmd.spend", "ext.spend.title", "ext.spend.desc"]) expect([k, keys.includes(k)]).toEqual([k, true]);
-    const used = both.calls.filter((c) => c.name === "t" && /^spend\./.test(c.args[0] ?? "")).map((c) => c.args[0]!);
-    expect(used.length).toBeGreaterThan(40);
-    expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
+    // (the keys of the fragments' t() calls: tests/lint-i18n-keys.test.ts, Stage 11.7k)
     // keys built from a value: the ranges, groupings, marks, failures
     for (const k of ["spend.range.today", "spend.range.week", "spend.range.month", "spend.range.all", "spend.by.model", "spend.by.session", "spend.by.project", "spend.deleted", "spend.pip", "spend.team", "spend.removed",
       ...["redirect", "http_error", "too_large", "timeout", "unreachable", "bad_json", "bad_shape", "bad_url"].map((c) => `spend.priceErr.${c}`)]) expect([k, k in dicts.en!]).toEqual([k, true]);
