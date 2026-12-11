@@ -157,7 +157,7 @@ describe("language servers", () => {
     writeFileSync(join(root, "boom.py"), "CRASH_NOW\n");
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "boom.py" })).status).toBe("error");
     const py = await poll("the crash", async () => (await servers()).find((s) => s.serverId === "python" && s.state === "failed"), { ms: 5000 });
-    expect(py).toMatchObject({ restarts: 1, lastError: "exited with code 3" });
+    expect(py).toMatchObject({ restarts: 1, lastError: "exited with code 3", error: { code: "lsp_exited", params: { code: 3 } } }); // (Stage 11.8a: the page's text)
     expect((await tool(c, sid, "lsp", { action: "symbols", path: "m.py" })).output).toContain("starts again in");
     expect((await c.post("/api/lsp", { action: "restart", key: py.key })).status).toBe(200);
     await poll("the restart", async () => (await servers()).find((s) => s.serverId === "python")?.state === "running", { ms: 10_000 });
@@ -280,7 +280,7 @@ describe("(Stage 5.6q) a server's stderr and last error: masked whole before any
 
   test("a start that fails: its message masked before its 300-character cut (it showed a known secret's start)", async () => {
     const { st, error } = await run("", new Error(`bwrap: ${"q".repeat(285)} ${S} rest`));
-    expect([st.state, st.lastError]).toEqual(["failed", `could not start: bwrap: ${"q".repeat(285)} `]);
+    expect([st.state, st.lastError, st.error]).toEqual(["failed", `could not start: bwrap: ${"q".repeat(285)} `, { code: "lsp_start_failed", params: { detail: `bwrap: ${"q".repeat(285)} ` } }]);
     expect(String((error as Error)?.message)).not.toContain(S.slice(0, 6)); // (the lsp tool's answer to the model)
   });
 });
@@ -326,7 +326,7 @@ describe("(Stage 6.6i) a write that meets a server's crash before its exit is se
     expect(asked).toBe("write failed: EPIPE: broken pipe, write"); // (the call's own answer: its write failed)
     exit(3); // (its exit, seen now)
     const st = await poll("the crash recorded", () => (i.status().state === "failed" ? i.status() : undefined));
-    expect([st.lastError, st.restarts, kills()]).toEqual(["exited with code 3: panic: the fake server crashed", 1, 0]);
+    expect([st.lastError, st.error, st.restarts, kills()]).toEqual(["exited with code 3: panic: the fake server crashed", { code: "lsp_exited", params: { code: 3, detail: "panic: the fake server crashed" } }, 1, 0]);
   });
 
   test("a server that stops reading but lives on: killed after WRITE_GRACE_MS, the write's failure its last error", async () => {
@@ -337,6 +337,6 @@ describe("(Stage 6.6i) a write that meets a server's crash before its exit is se
     await i.request("textDocument/hover", {}).catch(() => undefined);
     expect([i.status().state, kills()]).toEqual(["running", 0]); // (not at once: an exit may still come)
     const st = await poll("the kill", () => (i.status().state === "failed" ? i.status() : undefined), { ms: WRITE_GRACE_MS + 5000 });
-    expect([st.lastError, kills(), performance.now() - at >= WRITE_GRACE_MS - 5]).toEqual(["protocol error: write failed: EPIPE: broken pipe, write", 1, true]);
+    expect([st.lastError, st.error, kills(), performance.now() - at >= WRITE_GRACE_MS - 5]).toEqual(["protocol error: write failed: EPIPE: broken pipe, write", { code: "lsp_protocol", params: { detail: "write failed: EPIPE: broken pipe, write" } }, 1, true]);
   }, 10_000);
 });

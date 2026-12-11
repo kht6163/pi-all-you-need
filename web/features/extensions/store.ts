@@ -11,7 +11,7 @@ import { page } from "../../core/page-ref.ts";
 import { extSwitches } from "./switches.ts";
 import { extensionChoice, extensionList, extensionNewer, extensionRev } from "../../lib/extensions.ts";
 
-export type ExtRow = { id: string; on: boolean; default: boolean; set: boolean; title: string; desc: string };
+export type ExtRow = { id: string; on: boolean; default: boolean; set: boolean; title: string; desc: string; unsupported?: boolean };
 /** The tab's line: a save's result (drawn in the language shown), or none. */
 export type ExtMsg =
   | { kind: "ok"; id: string; on: boolean; title: string }

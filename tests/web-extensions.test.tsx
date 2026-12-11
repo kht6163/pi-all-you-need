@@ -150,6 +150,22 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     await npRead();
   }));
 
+  test("(Stage 11.8a, FX4 found 3) a switch that does not run on this OS: its On disabled, why under it; Off and the others as ever", () => inEnglish(async () => {
+    const odd = () => ({ ...LIST(), extensions: ROWS().map((r) => (r.id === "push" ? { ...r, unsupported: true } : r)) });
+    vanilla(odd);
+    const { posts } = api(odd);
+    pane();
+    showTab("extensions");
+    await waitFor(() => expect(card("push")).not.toBeNull());
+    const why = card("push").querySelector("p.se-why") as HTMLElement;
+    expect([opt("push", "on").disabled, opt("push", "off").disabled, opt("pr-watch", "on").disabled, why?.className, why?.textContent, opt("push", "on").getAttribute("aria-describedby"), why?.id])
+      .toEqual([true, false, false, "field-hint se-why", W.I18N.t("ext.err.platform"), "se-why-push", "se-why-push"]);
+    expect([card("pr-watch").querySelector(".se-why"), opt("pr-watch", "on").hasAttribute("aria-describedby")]).toEqual([null, false]);
+    act(() => opt("push", "on").click());
+    expect(posts).toEqual([]);
+    await npRead();
+  }));
+
   test("a choice is saved at once: POST, buttons disabled meanwhile, the saved line, the focus back on the chosen option", () => inEnglish(async () => {
     vanilla(() => LIST());
     const { posts, pending } = api(() => LIST());

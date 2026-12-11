@@ -65,6 +65,9 @@ function SwitchBlock({ row, inGroup, busy, choose }: { row: ExtRow; inGroup: boo
   const ref = useRef<HTMLElement>(null);
   useExtCard(ref, row, locale);
   const h = `se-h-${row.id}`;
+  // (Stage 11.8a) a switch that does not run on this OS (the server's `unsupported`): On disabled, why under it (the
+  // No progress card's way: a disabled control, its hint saying why; .st-seg's disabled look keeps its size)
+  const why = row.unsupported ? `se-why-${row.id}` : undefined;
   const body = (
     <>
       {inGroup ? <h4 id={h} className="se-sub-title">{row.title}</h4> : <h3 id={h} className="card-title">{row.title}</h3>}
@@ -74,10 +77,12 @@ function SwitchBlock({ row, inGroup, busy, choose }: { row: ExtRow; inGroup: boo
           const on = (opt === "on") === row.on;
           return (
             <button key={opt} className="seg-btn" type="button" role="radio" data-ext-opt={opt} aria-checked={String(on) as "true" | "false"}
-              tabIndex={on ? 0 : -1} disabled={busy} onClick={() => choose(row.id, opt === "on")}><span>{t(opt === "on" ? "ext.on" : "ext.off")}</span></button>
+              tabIndex={on ? 0 : -1} disabled={busy || (opt === "on" && !!why)} aria-describedby={opt === "on" ? why : undefined}
+              onClick={() => choose(row.id, opt === "on")}><span>{t(opt === "on" ? "ext.on" : "ext.off")}</span></button>
           );
         })}
       </div>
+      {why ? <p id={why} className="field-hint se-why">{t("ext.err.platform")}</p> : null}
       <p className="field-hint se-note">{extensionNote(row)}</p>
     </>
   );

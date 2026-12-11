@@ -31,7 +31,11 @@ export type LspStatus = {
   key: string; projectId: string; projectName: string; host?: string; serverId: LspServerId; server: string; version?: string;
   state: LspState; pid?: number; memoryMB?: number; startedAt?: number; restarts: number; folders: string[]; openDocs: number;
   typescript?: "project" | "shipped"; lastError?: string; stderr?: string;
+  /** (Stage 11.8a) lastError's code and values: Settings > LSP's text (lastError, English, for the model and the log) */
+  error?: LspFault;
 };
+/** A last error's code (err.<code> on the page) and its values: detail (the program's own words), command, code (an exit code). */
+export type LspFault = { code: string; params?: Record<string, string | number> };
 
 /** How long initialize may take (a big workspace: rust-analyzer, tsserver on a large repository). */
 const INIT_TIMEOUT_MS = 120_000;
@@ -79,6 +83,8 @@ export class LspInstance {
   crashes = 0;
   failedAt = 0;
   lastError: string | undefined;
+  /** lastError's code and values (set with it) */
+  fault: LspFault | undefined;
   stderrTail = "";
   stderrCut = false;
   version: string | undefined;
@@ -115,6 +121,7 @@ export class LspInstance {
     const gen = this.gen;
     this.state = "starting";
     this.lastError = undefined;
+    this.fault = undefined;
     this.stderrTail = "";
     this.stderrCut = false;
     this.docs.clear(); this.diags.clear();
@@ -124,15 +131,15 @@ export class LspInstance {
     // (Stage 7.2a, D381: bun with no .env file, for the server and the bun processes it starts; servers.ts lspRuntime)
     let runtime: { argv: string[]; env: Record<string, string> } = { argv: [], env: {} };
     if (this.def.bundled) {
-      if (!b.lspHost) return this.unavailable(`${this.def.name} is not available for this project`);
-      if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder, or install piayn again)`);
-      try { const h = await b.lspHost(); host = h; runtime = lspRuntime(h); } catch (e: any) { return this.unavailable(`${this.def.name}: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
+      if (!b.lspHost) return this.unavailable(`${this.def.name} is not available for this project`, { code: "lsp_not_here" });
+      if (b.kind === "local" && LSP_PACKAGES.some((n) => !lspPackage(n))) return this.unavailable(`${this.def.name} is not installed with piayn (run bun install in piayn's folder, or install piayn again)`, { code: "lsp_not_installed" });
+      try { const h = await b.lspHost(); host = h; runtime = lspRuntime(h); } catch (e: any) { const detail = maskClip(hidePaths(String(e?.message ?? e)), 300); return this.unavailable(`${this.def.name}: ${detail}`, { code: "lsp_prepare_failed", params: { detail } }); }
     }
-    if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`);
+    if (!b.spawn) return this.unavailable(`${this.def.name} cannot run for this project`, { code: "lsp_not_here" });
     let binary: string | undefined;
     if (this.def.binary) {
-      if (!b.lspBinary) return this.unavailable(`${this.def.name} cannot be installed for this project`);
-      try { binary = await b.lspBinary(this.def.binary); } catch (e: any) { return this.unavailable(`${this.def.name} could not be installed: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
+      if (!b.lspBinary) return this.unavailable(`${this.def.name} cannot be installed for this project`, { code: "lsp_not_here" });
+      try { binary = await b.lspBinary(this.def.binary); } catch (e: any) { const detail = maskClip(hidePaths(String(e?.message ?? e)), 300); return this.unavailable(`${this.def.name} could not be installed: ${detail}`, { code: "lsp_prepare_failed", params: { detail } }); }
     }
     let projectTs: string | undefined;
     if (this.def.id === "typescript") {
@@ -149,7 +156,7 @@ export class LspInstance {
     let proc: LongProc;
     // (Stage 11.6e, D579: no LANG / LC_ALL of its own — the sandbox's C.UTF-8, which macOS lacks; the backend's commands' locale)
     try { proc = await b.spawn(argv, { cwd: root, env: { ...(host.env ?? {}), ...runtime.env } }); }
-    catch (e: any) { return this.fail(`could not start: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`); }
+    catch (e: any) { const detail = maskClip(hidePaths(String(e?.message ?? e)), 300); return this.fail(`could not start: ${detail}`, { code: "lsp_start_failed", params: { detail } }); }
     // (Stage 11.4q, AU3 #3) stopped while it started (a bundle or binary on its way, the spawn under way): the stop saw
     // no process to end, so this one would run on with no owner (a switched-off lsp, a removed project's server)
     if (gen !== this.gen) { proc.kill(); this.state = "stopped"; return; }
@@ -165,12 +172,12 @@ export class LspInstance {
         // ("protocol error: write failed: EPIPE" hid them). It gets WRITE_GRACE_MS to exit; one still there then is
         // killed for the write. A bad frame, or a failed write while it starts, kills it at once.
         if (write && this.state === "running") {
-          const t = setTimeout(() => { if (this.proc === proc) this.lastError = `protocol error: ${why}`; proc.kill(); }, WRITE_GRACE_MS);
+          const t = setTimeout(() => { if (this.proc === proc) this.broken(why); proc.kill(); }, WRITE_GRACE_MS);
           (t as any).unref?.();
           void proc.exited.then(() => clearTimeout(t), () => clearTimeout(t));
           return;
         }
-        this.lastError = `protocol error: ${why}`; proc.kill();
+        this.broken(why); proc.kill();
       },
     });
     this.client = client;
@@ -215,18 +222,24 @@ export class LspInstance {
       this.log(`lsp: ${this.def.name} started for project ${this.project.id}${this.typescript ? ` (typescript: ${this.typescript})` : ""}`);
     } catch (e: any) {
       if (this.proc === proc) {
-        this.lastError ??= `initialize failed: ${maskClip(hidePaths(String(e?.message ?? e)), 300)}`;
+        if (this.lastError === undefined) {
+          const detail = maskClip(hidePaths(String(e?.message ?? e)), 300);
+          this.lastError = `initialize failed: ${detail}`; this.fault = { code: "lsp_init_failed", params: { detail } };
+        }
         proc.kill();
         await proc.exited.catch(() => null);
       }
     }
   }
 
-  private unavailable(why: string): void {
-    this.state = "unavailable"; this.lastError = hidePaths(why); this.failedAt = Date.now();
+  private unavailable(why: string, fault: LspFault): void {
+    this.state = "unavailable"; this.lastError = hidePaths(why); this.fault = fault; this.failedAt = Date.now();
   }
-  private fail(why: string): void {
-    this.state = "failed"; this.lastError = hidePaths(why); this.failedAt = Date.now(); this.crashes++;
+  private fail(why: string, fault: LspFault | undefined): void {
+    this.state = "failed"; this.lastError = hidePaths(why); this.fault = fault; this.failedAt = Date.now(); this.crashes++;
+  }
+  private broken(why: string): void {
+    this.lastError = `protocol error: ${why}`; this.fault = { code: "lsp_protocol", params: { detail: hidePaths(why) } };
   }
   private exited(proc: LongProc, code: number | null): void {
     if (this.proc !== proc) return;
@@ -237,9 +250,11 @@ export class LspInstance {
     // the last line of the ring masked whole (a credential or a known secret may run across lines; a cut ring's fragment
     // marked), then cut
     const tail = maskClip(hidePaths(maskClip(this.stderrTail.trim(), Infinity, this.stderrCut ? { cut: "start" } : {}).split("\n").at(-1) ?? ""), 300);
-    if (code === 127) { this.unavailable(`${commandName(this.def)} was not found where the project is${tail ? `: ${tail}` : ""}`); return; }
+    const detail = tail ? { detail: tail } : {};
+    if (code === 127) { this.unavailable(`${commandName(this.def)} was not found where the project is${tail ? `: ${tail}` : ""}`, { code: "lsp_not_found", params: { command: commandName(this.def), ...detail } }); return; }
     const ran = this.startedAt ? Date.now() - this.startedAt : 0;
-    this.fail(this.lastError ?? `exited${code === null ? " (killed)" : ` with code ${code}`}${tail ? `: ${tail}` : ""}`);
+    if (this.lastError !== undefined) this.fail(this.lastError, this.fault);
+    else this.fail(`exited${code === null ? " (killed)" : ` with code ${code}`}${tail ? `: ${tail}` : ""}`, code === null ? { code: "lsp_killed", params: detail } : { code: "lsp_exited", params: { code, ...detail } });
     if (ran > 5 * 60_000) this.crashes = 1; // a long run before the crash: start again soon
     this.restarts++;
     this.log(`lsp: ${this.def.name} of project ${this.project.id} stopped: ${this.lastError}`);
@@ -414,6 +429,7 @@ export class LspInstance {
       restarts: this.restarts, folders: [...this.folders.keys()], openDocs: this.docs.size,
       ...(this.typescript ? { typescript: this.typescript } : {}),
       ...(this.lastError ? { lastError: maskAll(this.lastError) } : {}),
+      ...(this.lastError && this.fault ? { error: { code: this.fault.code, params: Object.fromEntries(Object.entries(this.fault.params ?? {}).map(([k, v]) => [k, typeof v === "string" ? maskAll(v) : v])) } } : {}),
       // (its end may be a line still being written: the start of a secret, cutTail's rule)
       ...(this.stderrTail.trim() ? { stderr: maskClip(this.stderrTail, 2000, { end: true, cut: this.stderrCut ? "both" : "end" }) } : {}),
     };

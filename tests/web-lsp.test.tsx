@@ -99,6 +99,19 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
     expect(btns(b!)).toEqual([`button:${W.I18N.t("lsp.restart")}:false`, `button:${W.I18N.t("lsp.stop")}:true`]); // nothing to stop
   });
 
+  test("(Stage 11.8a, FX4 found 2) the last error in the page's words: its code's text, the program's words after a dash; an unknown code or none: the server's sentence", async () => {
+    vanilla();
+    const crashed = { ...STOPPED, key: "p3:py", state: "failed", lastError: "exited with code 3: panic: boom", error: { code: "lsp_exited", params: { code: 3, detail: "panic: boom" } } };
+    const missing = { ...STOPPED, key: "p4:rs", state: "unavailable", lastError: "rust-analyzer was not found where the project is", error: { code: "lsp_not_found", params: { command: "rust-analyzer" } } };
+    const newer = { ...STOPPED, key: "p5:go", state: "failed", lastError: "a newer server's words", error: { code: "lsp_from_later", params: {} } };
+    W.fakeApi({ "/api/lsp": { enabled: true, servers: [crashed, missing, newer, RUNNING] } });
+    pane();
+    showTab("lsp");
+    await waitFor(() => expect(cards().length).toBe(4));
+    expect(cards().map((c) => c.querySelector("p.slsp-error")!.textContent)).toEqual([
+      `${W.I18N.t("lsp.err.exited", { code: 3 })} — panic: boom`, W.I18N.t("lsp.err.notFound", { command: "rust-analyzer" }), "a newer server's words", "boom <b>x</b>"]);
+  });
+
   test("the switch off: the banner; a failed load: the failure line (the list shown before goes)", async () => {
     vanilla();
     let answer: unknown = { enabled: false, servers: [] };

@@ -4,14 +4,23 @@
 // open files, the last error and the end of its stderr (folded). Restart starts it again now; Stop stops it (it starts
 // again on its next use). Reloaded every 3 s while the tab shows. A server appears once a session of its project used
 // it. The "lsp" switch (Settings > Extensions) off: a banner says so. Every string the server sends is text.
+// (Stage 11.8a) The last error in the page's words: its code's text (err.lsp_*), the program's own words after a dash
+// (MCP's card does the same, web/lib/mcp.ts); a code the page has no text for: the server's sentence.
 import { useEffect, useRef, useState } from "react";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { useT, type t as T } from "../../core/i18n.ts";
 import { usePaneShown } from "../../core/settings.tsx";
-import { requestErrorText } from "../../lib/core-errors.ts";
+import { registerErrors, requestErrorText } from "../../lib/core-errors.ts";
 import { displayPath } from "../../lib/core-pane.ts";
 import { projectLabel } from "../../lib/core-sessions.ts";
+
+// (Stage 11.8a) a server's last error (src/lsp/manager.ts LspFault)
+registerErrors({
+  lsp_not_here: "lsp.err.notHere", lsp_not_installed: "lsp.err.notInstalled", lsp_prepare_failed: "lsp.err.prepareFailed",
+  lsp_start_failed: "lsp.err.startFailed", lsp_protocol: "lsp.err.protocol", lsp_init_failed: "lsp.err.initFailed",
+  lsp_not_found: "lsp.err.notFound", lsp_killed: "lsp.err.killed", lsp_exited: "lsp.err.exited",
+});
 
 export type LspServer = {
   key: string;
@@ -28,8 +37,19 @@ export type LspServer = {
   typescript?: string;
   folders?: string[];
   lastError?: string;
+  error?: { code?: string; params?: Record<string, unknown> };
   stderr?: string;
 };
+
+/** A card's last error as text: its code's (and its detail after a dash), else the server's lastError. */
+export function lspErrorText(s: LspServer): string {
+  const raw = s.lastError ?? "";
+  const code = s.error?.code;
+  if (!raw || typeof code !== "string") return raw;
+  const p = s.error?.params && typeof s.error.params === "object" ? s.error.params : {};
+  const text = requestErrorText(code, raw, p);
+  return text === raw || typeof p.detail !== "string" || !p.detail ? text : `${text} — ${p.detail}`;
+}
 export type LspAnswer = { enabled?: boolean; servers?: LspServer[] };
 
 /** How long ago `ms` is, short: seconds, minutes, then hours to a tenth. */
@@ -76,7 +96,7 @@ function LspCard({ s, busy, act }: { s: LspServer; busy: string; act: (key: stri
       <ul className="slsp-folders">
         {(s.folders ?? []).map((f, i) => <li key={i} className="slsp-folder">{folder(f)}</li>)}
       </ul>
-      {s.lastError ? <p className="slsp-error">{s.lastError}</p> : null}
+      {s.lastError ? <p className="slsp-error">{lspErrorText(s)}</p> : null}
       {s.stderr ? <details className="slsp-stderr"><summary>{t("lsp.stderr")}</summary><pre className="slsp-pre">{s.stderr}</pre></details> : null}
       <div className="slsp-acts">{btn("restart")}{btn("stop")}</div>
     </div>

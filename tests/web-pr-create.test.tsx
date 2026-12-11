@@ -228,6 +228,12 @@ describe("Stage 9.9f: PR create (React)", () => {
     for (const c of codes) expect([c, prErrorText(c, "server words", { branch: "main", sha7: "abc1234", host: "ghe.example", what: "visibility", max: 256, name: "bob", trigger: "/deploy" })]).not.toEqual([c, "server words"]);
     expect(prErrorText("pr_moved", "", { what: "visibility" })).toBe(tt("prCreate.err.moved", { what: tt("prCreate.moved.visibility") }));
     expect(prErrorText("pr_body_mention_other", "", { name: "bob" })).toBe(tt("prCreate.err.text_mention_other", { name: "bob", what: tt("prCreate.bodyField") }));
+    // (Stage 11.8a, FX4 found 1) a description's limit is the one the server names (params.what), not "too long" for all four
+    const body = tt("prCreate.bodyField");
+    expect(["chars", "lines", "blank", "spaces", undefined].map((what) => prErrorText("pr_body_too_long", "server words", { what, max: 7 }))).toEqual([
+      tt("prCreate.err.text_too_long", { what: body, max: 7 }), tt("prCreate.err.body_lines", { what: body, max: 7 }),
+      tt("prCreate.err.body_blank", { what: body, max: 7 }), tt("prCreate.err.body_spaces", { what: body, max: 7 }), tt("prCreate.err.text_too_long", { what: body, max: 7 })]);
+    expect(new Set(["lines", "blank", "spaces"].map((what) => prErrorText("pr_body_too_long", "", { what, max: 7 }))).size).toBe(3);
   });
 
   test("review SR2 O3: the closing keywords a merge acts on (#n, owner/repo#n, an issue's address; any case, a colon), each once; not inside a word, not a PR address", async () => {

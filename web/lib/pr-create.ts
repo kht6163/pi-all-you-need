@@ -78,6 +78,10 @@ export function prErrorText(code: any, message?: any, params?: any) {
   const flat: any = {};
   for (const [k, v] of Object.entries(p)) if (/^[a-z][A-Za-z0-9]{0,19}$/.test(k) && (typeof v === "string" || Number.isSafeInteger(v))) flat[k] = typeof v === "string" ? v.slice(0, 300) : v;
   const field = prFieldOf(code);
+  // (Stage 11.8a) a description's limits: characters (text_too_long), lines, blank lines or spaces in a row (params.what)
+  const limits: Record<string, string> = { lines: "prCreate.err.body_lines", blank: "prCreate.err.body_blank", spaces: "prCreate.err.body_spaces" };
+  const limit = code === "pr_body_too_long" && typeof p.what === "string" && Object.hasOwn(limits, p.what) ? limits[p.what] : "";
+  if (limit) return t(limit, { ...flat, what: t("prCreate.bodyField") });
   if (field) {
     const tail = String(code).slice(field === "title" ? 9 : 8);
     const key = `prCreate.err.text_${tail}`;

@@ -2,7 +2,7 @@
    cards (.pv-col's gap); a long title or description wraps at phone width. */
 .se-list{ display:flex; flex-direction:column; gap:var(--s-4); min-width:0; }
 .se-card .card-title, .se-card .field-hint{ overflow-wrap:anywhere; }
-.se-note{ margin:0; }
+.se-note, .se-why{ margin:0; } /* (.se-why: why On is disabled — this OS, Stage 11.8a) */
 /* (Stage 5.6k, D294) A group's card (GitHub: pr-watch, push, pr-comment): its title and short description, then a block
    per member switch (its own title, description, Off / On and default line), a line between them. */
 .se-sub{ display:flex; flex-direction:column; gap:var(--s-3); min-width:0; padding-top:var(--s-4); border-top:1px solid var(--border); }

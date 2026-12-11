@@ -24,7 +24,7 @@ export function extensionRows(body: any) {
 export function extensionList(body: any) {
   const list = body && Array.isArray(body.extensions) ? body.extensions : [];
   return list.filter((e: any) => e && typeof e.id === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(e.id) && typeof e.on === "boolean" && typeof e.default === "boolean")
-    .map((e: any) => ({ id: e.id, on: e.on, default: e.default, set: e.set === true, title: e.id, desc: "" }));
+    .map((e: any) => ({ id: e.id, on: e.on, default: e.default, set: e.set === true, ...(e.unsupported === true ? { unsupported: true } : {}), title: e.id, desc: "" }));
 }
 /** POST /api/extensions' body for turning `row` on or off: back at its default it follows the default again (null). */
 export const extensionChoice = (row: any, on: any) => ({ id: row.id, on: on === row.default ? null : on });
