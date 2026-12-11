@@ -317,13 +317,7 @@ describe("a run (runNpx with the fake CLI)", () => {
     expect(readdirSync(s.p.tmp)).toEqual([]);
   }, 30_000);
 
-  test("escape: what the CLI wrote outside its picks is named (strays), nothing of it removed", async () => {
-    const s = setup({ mode: "escape" });
-    const r = await s.run({ op: "add", source: parseNpxSource("o/r"), names: ["alpha"] });
-    expect(r.code).toBe(0);
-    expect(r.strays.sort()).toEqual(["data/skills/escaped", "data/skills/npx-home/.cursor", "skills/not-picked"]);
-    expect(existsSync(join(s.home, "skills", "not-picked"))).toBe(true);
-  }, 30_000);
+  // (escape: the strays named, nothing of them removed: tests/skills-npx-manage.test.ts "bad modes: …", Stage 11.7r)
 
   test("big: output over the cap ends the run (outputCapped), at most the cap kept; bigdisk: TMPDIR over the size cap ends it (tooLarge)", async () => {
     const a = setup({ mode: "big" });

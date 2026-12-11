@@ -5,18 +5,17 @@
 // (STUB_SAY_TOOL, the afterTools hook), the same key writing nothing, Hide, the `sessions` event's numbers, Running
 // now's pill, a fork without it, a restart keeping it. Stage 5.2e (D275): the progress tool (what a call does, refusals
 // that change nothing, its card), off by default, its list winning over the answers', set [] going back to them, plan
-// mode and read-only sessions allowing it, scripts calling it (code mode on and only), the approval's words while it is
-// on, and what it adds to the prompt in the three code modes (at most TOOL_PROMPT_MAX). Run: bun test tests/progress.test.ts
+// mode and read-only sessions allowing it, scripts calling it (code mode on; only: tests/prompt-budget.test.ts), the approval's words while it is
+// on (what it adds to the prompt in the three code modes: tests/prompt-budget.test.ts, Stage 11.7r). Run: bun test tests/progress.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { scannedProgress } from "../src/agent.ts";
 import { blockedInPlanMode, blockedReadOnly, PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../src/plan.ts";
 import { applyProgressCall, checklistOf, nowStep, parseChecklist, progressCall, progressReply, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT, TOOL_STEPS } from "../src/progress.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { I18N_LOCALES } from "../src/static.ts";
 import { client, newSession, pollState, runTools, sseEvents, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-progress-");
@@ -93,6 +92,11 @@ describe("a session from before Stage 5.2d (no stored list)", () => {
   });
 });
 
+/** (Stage 11.7r) The progress tool's server (its own home: the switch it turns on), started once, at the latest by its
+ * describe: the over-HTTP describe's beforeAll starts it beside its own. */
+let toolServer: Promise<Srv> | undefined;
+const startToolServer = () => (toolServer ??= startServer({ home: join(tmp, "tool"), seedProject: true }));
+
 describe("over HTTP (the stub's echo)", () => {
   const HOME = join(tmp, "home");
   let s: Srv, c: Client, pid = "";
@@ -109,7 +113,7 @@ describe("over HTTP (the stub's echo)", () => {
   const count = (line: string) => s.log().split(line).length - 1;
   const start = async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); };
   beforeAll(async () => {
-    await start();
+    await Promise.all([start(), startToolServer()]);
     pid = (await c.get("/api/projects")).j.projects[0].id;
   }, 30_000);
   afterAll(() => s?.stop());
@@ -215,12 +219,11 @@ describe("the progress tool (Stage 5.2e)", () => {
     expect(PLAN_APPROVED).not.toBe(PLAN_APPROVED_TOOL);
   });
 
-  const HOME = join(tmp, "tool");
   let s: Srv, c: Client;
   const state = (id: string) => stateOf(c, id);
   const call = async (id: string, args: unknown) => (await runTools(c, id, `STUB_TOOL:progress ${JSON.stringify(args)}`))[0];
   const progressIs = async (id: string, want: (p: any) => boolean, ms = 10_000) => (await pollState(c, id, (st) => !st.busy && want(st.progress) && st, { ms, what: "the progress" })).progress;
-  beforeAll(async () => { s = await startServer({ home: HOME, seedProject: true }); c = client(s.base); }, 30_000);
+  beforeAll(async () => { s = await startToolServer(); c = client(s.base); }, 30_000);
   afterAll(() => s?.stop());
 
   test("off by default; on: its list wins over the answers', its card, refusals, set [] back to the answers'; scripts call it", async () => {
@@ -264,46 +267,4 @@ describe("the progress tool (Stage 5.2e)", () => {
       expect((await c.post("/api/extensions", { id: "progress", on: null })).status).toBe(200);
     }
   }, 60_000);
-});
-
-/** At most this many characters more in a new session's first request with the switch on (Stage 5.2e; measured: see the log). */
-const TOOL_PROMPT_MAX = 850;
-describe("the progress tool's cost in the prompt (Stage 5.2e)", () => {
-  const servers: Srv[] = [];
-  afterAll(async () => { for (const x of servers) await x.stop(); });
-  /** A new session's first request on `srv`: its sections' and tools' characters, all of them (Pi's own tools too: the same on both sides). */
-  const total = async (c: Client) => {
-    const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-    expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
-    const sizes = JSON.parse((await waitReply(c, id, "sizes=", 20_000)).text.slice("sizes=".length));
-    return { n: [...Object.values(sizes.sections), ...Object.values(sizes.tools)].reduce((a: number, b: any) => a + Number(b), 0) as number, tools: Object.keys(sizes.tools) };
-  };
-  test(`with the switch on, at most ${TOOL_PROMPT_MAX} more characters in code mode off, on and only; scripts call it in only`, async () => {
-    const run = async (mode: string, args: string[]) => {
-      const srv = await startServer({ home: join(tmp, `cost-${mode}`), seedProject: true, args });
-      servers.push(srv);
-      const c = client(srv.base);
-      const off = await total(c);
-      expect((await c.post("/api/extensions", { id: "progress", on: true })).status).toBe(200);
-      const on = await total(c);
-      return { mode, c, more: on.n - off.n, offered: on.tools.includes("progress") };
-    };
-    const got = await Promise.all([run("off", ["--code-mode", "off"]), run("on", []), run("only", ["--code-mode", "only"])]);
-    console.log(`progress tool prompt cost: ${got.map((g) => `${g.mode} +${g.more}`).join(", ")} (max ${TOOL_PROMPT_MAX})`);
-    for (const g of got) expect([g.mode, g.more > 0, g.more <= TOOL_PROMPT_MAX]).toEqual([g.mode, true, true]);
-    // (Stage 5.3a) the switch's description in every language says about as much: a number no smaller than the largest
-    // cost, at most 15% over it (it said 800 for +569 / +585 / +463)
-    const most = Math.max(...got.map((g) => g.more));
-    for (const l of I18N_LOCALES) {
-      require(`../public/i18n/${l}.js`); // (the dictionary as the page loads it: window.PiaynLocales)
-      const desc = String((globalThis as any).PiaynLocales[l]["ext.progress.desc"]);
-      const n = Number(/(\d{3,})/.exec(desc)?.[1]);
-      expect([l, n >= most, n <= most * 1.15]).toEqual([l, true, true]);
-    }
-    expect(got.map((g) => g.offered)).toEqual([true, true, false]); // (only: a script's tool, in the codemode section)
-    const only = got[2]!.c;
-    const id = String((await only.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
-    const sc = (await runTools(only, id, 'STUB_CODE:return await tools.progress({ set: ["a", "b"] })'))[0];
-    expect(String(sc.output)).toContain("Progress 0/2; next: 1. a.");
-  }, 90_000);
 });

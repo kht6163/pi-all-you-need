@@ -222,12 +222,8 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
     expect([billed.text.includes("≈"), billed.text.includes("$1.50"), billed.title.includes(I18N.t("meter.billed", { cost: "$1.50" }))]).toEqual([false, true, true]);
     expect(UI.meterView({ ...u, cost: 1.5, billed: "part" }).title).toContain(I18N.t("meter.billedPart"));
   }));
-  test("every locale has the keys", () => {
-    for (const l of ["ko", "en", "ja", "zh-CN"]) withLocale(l, () => {
-      for (const k of ["answer.speedTps", "answer.speedTtft", "answer.speedTitleTps", "answer.speedTitleTtft", "answer.speedTitleOutput", "meter.cacheHit"]) expect(I18N.has(k)).toBe(true);
-      expect(UI.speedView({ ttftMs: 1000, tokensPerSec: 20, output: 9 }).title).toContain("9");
-    });
-  });
+  // (every locale's keys: the en texts above draw all six; tests/unit-ui-lib.test.ts "parity: …" gives every locale
+  // the same keys and placeholders — Stage 11.7r)
   // (Stage 11.7g, D585) the wiring runs instead of being read as source text: the answer's bar, its speed beside its time
   // and a Fast / Ultra Fast tag after it (Stage 10.4s, D505): tests/web-items.test.tsx "an answer's speed beside its time,
   // …"; the working row's: "the working row: the run's newest answer's speed …"; the CSS (.msg-speed, .thinking

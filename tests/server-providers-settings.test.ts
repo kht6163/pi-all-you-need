@@ -124,7 +124,7 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
     } finally { srv.stop(true); }
   });
 
-  test("HTTP: GET /api/models carries codeMode; POST persists across a restart; 400 / 413 / 415 / 405; --code-mode pins (409)", async () => {
+  test("HTTP: GET /api/models carries codeMode and favorites; POSTs persist across a restart; 400 / 413 / 415 / 405 / 403; --code-mode pins (409)", async () => {
     const h = join(tmp, "cm-http");
     let s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
     try {
@@ -137,11 +137,23 @@ describe("code mode setting (provider.json codeMode, tool_mode, /api/settings/co
       expect((await c.post("/api/settings/codemode", JSON.stringify({ mode: "on" }), { origin: s.base, "content-type": "text/plain" })).status).toBe(415);
       expect((await c.post("/api/settings/codemode", { mode: "on" }, { ...J })).status).toBe(403); // no Origin
       expect((await c.get("/api/settings/codemode")).status).toBe(405);
+      // (Stage 2.5s) favorites, on the same server and restart (Stage 11.7r: the favorites' HTTP test had its own)
+      expect((await c.get("/api/models")).j.favorites).toEqual([]);
+      expect(await c.post("/api/settings/favorites", { model: "piayn-stub/stub-model", on: true })).toEqual({ status: 200, j: { ok: true, favorites: ["piayn-stub/stub-model"] } });
+      expect(await c.post("/api/settings/favorites", { model: "openai/gpt-5", on: true })).toEqual({ status: 200, j: { ok: true, favorites: ["piayn-stub/stub-model", "openai/gpt-5"] } });
+      expect((await c.post("/api/settings/favorites", { model: "openai/gpt-5", on: false })).j.favorites).toEqual(["piayn-stub/stub-model"]);
+      expect((await c.post("/api/settings/favorites", { favorites: ["bad"] })).j).toMatchObject({ code: "bad_favorites" });
+      expect((await c.post("/api/settings/favorites", {})).status).toBe(400);
+      expect((await c.post("/api/settings/favorites", { favorites: [], pad: "x".repeat(70 * 1024) })).status).toBe(413);
+      expect((await c.post("/api/settings/favorites", JSON.stringify({ favorites: [] }), { origin: s.base, "content-type": "text/plain" })).status).toBe(415);
+      expect((await c.post("/api/settings/favorites", { favorites: [] }, { ...J })).status).toBe(403); // no Origin
+      expect((await c.get("/api/settings/favorites")).status).toBe(405);
+      expect((await c.get("/api/models")).j.favorites).toEqual(["piayn-stub/stub-model"]);
       await s.stop();
-      expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8")).codeMode).toBe("off");
+      expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8"))).toMatchObject({ codeMode: "off", favorites: ["piayn-stub/stub-model"] });
       s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
       c = client(s.base);
-      expect((await c.get("/api/models")).j.codeMode).toBe("off");
+      expect((await c.get("/api/models")).j).toMatchObject({ codeMode: "off", favorites: ["piayn-stub/stub-model"] });
       // a session's next message runs with it (GET /api/sessions/:id/model)
       const id = (await c.post("/api/sessions", PJ)).j.id;
       expect((await c.get(`/api/sessions/${id}/model`)).j.codeMode).toBe("off");
@@ -200,28 +212,5 @@ describe("model favorites (Stage 2.5s: provider.json favorites, /api/settings/fa
       expect(st.favorites()).toEqual([]);
     } finally { srv.stop(true); }
   });
-
-  test("HTTP: GET /api/models carries favorites; POST toggles / replaces, persists across a restart; 400 / 413 / 415 / 405 / 403", async () => {
-    const h = join(tmp, "fav-http");
-    let s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
-    try {
-      let c = client(s.base);
-      expect((await c.get("/api/models")).j.favorites).toEqual([]);
-      expect(await c.post("/api/settings/favorites", { model: "piayn-stub/stub-model", on: true })).toEqual({ status: 200, j: { ok: true, favorites: ["piayn-stub/stub-model"] } });
-      expect(await c.post("/api/settings/favorites", { model: "openai/gpt-5", on: true })).toEqual({ status: 200, j: { ok: true, favorites: ["piayn-stub/stub-model", "openai/gpt-5"] } });
-      expect((await c.post("/api/settings/favorites", { model: "openai/gpt-5", on: false })).j.favorites).toEqual(["piayn-stub/stub-model"]);
-      expect((await c.post("/api/settings/favorites", { favorites: ["bad"] })).j).toMatchObject({ code: "bad_favorites" });
-      expect((await c.post("/api/settings/favorites", {})).status).toBe(400);
-      expect((await c.post("/api/settings/favorites", { favorites: [], pad: "x".repeat(70 * 1024) })).status).toBe(413);
-      expect((await c.post("/api/settings/favorites", JSON.stringify({ favorites: [] }), { origin: s.base, "content-type": "text/plain" })).status).toBe(415);
-      expect((await c.post("/api/settings/favorites", { favorites: [] }, { ...J })).status).toBe(403); // no Origin
-      expect((await c.get("/api/settings/favorites")).status).toBe(405);
-      expect((await c.get("/api/models")).j.favorites).toEqual(["piayn-stub/stub-model"]);
-      await s.stop();
-      expect(JSON.parse(readFileSync(join(h, "data", "provider.json"), "utf8")).favorites).toEqual(["piayn-stub/stub-model"]);
-      s = await startServer({ home: h, seedProject: true, env: SERVER_ENV });
-      c = client(s.base);
-      expect((await c.get("/api/models")).j.favorites).toEqual(["piayn-stub/stub-model"]);
-    } finally { await s.stop(); }
-  }, 90000);
+  // (its HTTP test: "HTTP: GET /api/models carries codeMode and favorites; …" above, Stage 11.7r)
 });

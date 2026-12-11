@@ -749,10 +749,11 @@ describe("a second server: a restart, the caps", () => {
   const CAPS = { ...ENV, PIAYN_PIP_STARTS_PER_HOUR: "1", PIAYN_PIP_ACTIONS_PER_HOUR: "3", PIAYN_PIP_MAX_FOLLOWS: "1" };
   const LATER = { ...CAPS, PIAYN_CLOCK_OFFSET_MS: String(31 * 60_000), PIAYN_SCHEDULE_TICK_MS: "50" };
   const h2 = join(tmp, "home-restart"), h3 = join(tmp, "home-caps");
-  let s2: Srv, c2: Client, p2: string, s3: Srv;
-  // (11.4b) both tests' servers start at once
-  beforeAll(async () => { [s2, s3] = await Promise.all([startServer({ home: h2, seedProject: true, env: CAPS }), startServer({ home: h3, seedProject: true, env: CAPS })]); }, 40_000);
-  afterAll(async () => { await Promise.all([s2?.stop(), s3?.stop()]); });
+  const h5 = join(tmp, "home-notify");
+  let s2: Srv, c2: Client, p2: string, s3: Srv, s5: Srv;
+  // (11.4b) the tests' servers start at once (Stage 11.7r: the 6.1q test's too)
+  beforeAll(async () => { [s2, s3, s5] = await Promise.all([startServer({ home: h2, seedProject: true, env: CAPS }), startServer({ home: h3, seedProject: true, env: CAPS }), startServer({ home: h5, seedProject: true, env: ENV })]); }, 40_000);
+  afterAll(async () => { await Promise.all([s2?.stop(), s3?.stop(), s5?.stop()]); });
 
   test("a restart while a follow waits and the switch is off: the report and PiP's own schedule wait, then arrive once; PiP's schedule into a session fires marked", async () => {
     c2 = client(s2.base);
@@ -843,17 +844,11 @@ describe("a second server: a restart, the caps", () => {
       expect([unread.status, unread.output]).toEqual(["error", expect.stringMatching(/^Check “/)]);
     } finally { await s3.stop(); }
   }, 60_000);
-});
 
-test("PIP_TOOL_EXT is the extension name PiP's agent selects", () => { expect(PIP_TOOL_EXT).toBe("piayn-pip"); });
-
-// (Stage 6.1q, D343) A follow of PiP's message made from 6.1q on follows it by pi-durable's notify: while the session
-// works it holds no invocation and no watch (before: one invocation, a watch of the session's pi.live and a submission
-// wait, for as long as it worked). Its own server: the counts are the server's (GET /api/debug/tasks).
-describe("(6.1q) the follow's wait", () => {
-  test("while the session works PiP's message is followed by a sleeping follow; its answer comes back once", async () => {
-    const h5 = join(tmp, "home-notify");
-    const s5 = await startServer({ home: h5, seedProject: true, env: ENV });
+  // (Stage 6.1q, D343) A follow of PiP's message made from 6.1q on follows it by pi-durable's notify: while the session
+  // works it holds no invocation and no watch (before: one invocation, a watch of the session's pi.live and a submission
+  // wait, for as long as it worked). Its own server: the counts are the server's (GET /api/debug/tasks).
+  test("(6.1q) the follow's wait: while the session works PiP's message is followed by a sleeping follow; its answer comes back once", async () => {
     try {
       const c5 = client(s5.base);
       const p5 = String((await c5.post("/api/pip/open", {})).j.id);
@@ -874,3 +869,5 @@ describe("(6.1q) the follow's wait", () => {
     } finally { await s5.stop(); }
   }, 60_000);
 });
+
+test("PIP_TOOL_EXT is the extension name PiP's agent selects", () => { expect(PIP_TOOL_EXT).toBe("piayn-pip"); });

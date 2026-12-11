@@ -10,14 +10,13 @@
 //   bun test tests/service.test.ts
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
 import { SERVE_PORT, SERVICE_ENV, SERVICE_FLAGS, SERVICE_LOOK_MS, SERVICE_VALUE_OPTIONS, serviceCommand, SHORT_SUBS, serviceLookMs, unitServe, unitText, unitWords } from "../src/service.ts";
 import { acquireLock, LOCK_WAIT_MS, lockDbOf, LockHeld, lockHolder } from "../src/lock.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { NO_LAUNCHCTL, piaynCli } from "./helpers/server.ts";
+import { NO_LAUNCHCTL } from "./helpers/server.ts";
 import { fakeSystemd, type FakeSystemd } from "./helpers/systemctl.ts";
 
 cleanEnv();
@@ -265,6 +264,9 @@ RestartPreventExitStatus=2 3
 [Install]
 WantedBy=default.target
 `);
+    // the codes it stops on are fatal ones; 1 (an address not up yet) is not one of them: started again
+    const prevent = text.match(/^RestartPreventExitStatus=(.*)$/m)![1]!.split(" ").map(Number);
+    expect([prevent.includes(1), prevent.every((c) => FATAL_CODES.includes(c))]).toEqual([false, true]);
   });
 
   test("an argument or a value stays one word: spaces, quotes, backslashes, % and $ escaped; control characters refused; the paths plain", () => {
@@ -293,18 +295,8 @@ WantedBy=default.target
 
   // After=network-online.target orders nothing in a user manager (it has no such unit): a Tailscale address that is not
   // up yet when the service starts must end the start with a code Restart=on-failure starts again
-  const LATE = "100.64.0.1";
-  const local = Object.values(networkInterfaces()).flat().some((a) => a?.address === LATE);
-  test.skipIf(local)("a bind address that is not up yet: serve --supervise exits 1, which the unit starts again (not a code it stops on)", () => {
-    const r = piaynCli(["serve", "--supervise", "--home", join(tmp, "late-home"), "--host", LATE, "--port", "18792"], { HOME: join(tmp, "late-fake-home"), PIAYN_STUB: "1" });
-    expect(r.out).toContain(`could not listen on ${LATE}:18792: EADDRNOTAVAIL`);
-    expect(r.out).toContain("the server could not start (code 1); exiting");
-    expect(r.code).toBe(1);
-    const unit = unitText({ exec: "/b", repo: "/r", serve: [], env: {} });
-    expect(unit).toContain("\nRestart=on-failure\n");
-    const prevent = unit.match(/^RestartPreventExitStatus=(.*)$/m)![1].split(" ").map(Number);
-    expect([prevent.includes(1), prevent.every((c) => FATAL_CODES.includes(c))]).toEqual([false, true]);
-  }, 30_000);
+  // (a bind address that is not up yet: serve --supervise ends with code 1 — tests/supervise.test.ts "… an address not
+  // up (exit 1) …" — which the unit starts again: "unitText: …" above, Stage 11.7r)
 });
 
 describe("piayn service", () => {

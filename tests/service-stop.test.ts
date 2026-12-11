@@ -32,7 +32,7 @@ function commandGroups(home: string): number[] {
 }
 
 /** A command running in a session, the stop as `how` delivers it, a new start: the call's card after it. */
-async function stopDuring(name: string, how: (server: number, groups: number[], stored: () => Promise<unknown>) => Promise<void>) {
+async function stopDuring(name: string, how: (server: number, groups: number[], stored: () => Promise<unknown>) => Promise<void>, after?: (c: ReturnType<typeof client>) => Promise<void>) {
   const home = join(tmp, name);
   let s = await startServer({ home, seedProject: true });
   try {
@@ -47,29 +47,27 @@ async function stopDuring(name: string, how: (server: number, groups: number[], 
     await s.stop();
     s = await startServer({ home });
     const st = await pollState(client(s.base), id, (x) => !x.busy && (x.items ?? []).find((i: any) => i.type === "tool" && i.status !== "running" && i.status !== "pending"), { ms: 20_000, what: "the call's end" });
+    await after?.(client(s.base));
     return { status: st.status, output: String(st.output) };
   } finally { await s.stop(); }
 }
 
 describe("a running command when the server stops", () => {
-  test("the server's own SIGTERM (KillMode=mixed: the supervisor passes it on): the call is interrupted", async () => {
-    const r = await stopDuring("mixed", async (server) => { process.kill(server, "SIGTERM"); });
-    // (Stage 11.2b, D566) with the note for the agent: a restart, not a person, cut it off; check, then run it again if safe
-    expect(r).toEqual({ status: "interrupted", output: `${RESTART_NOTE}\n<harness>\n[error] Tool bash was interrupted and may have partially run\n</harness>` });
-  }, 60_000);
-
-  test("(Stage 11.2b, D566) a person's Stop of the same command: aborted, no restart note (\"never rerun unless asked\" stands)", async () => {
-    const s = await startServer({ home: join(tmp, "person"), seedProject: true });
-    try {
-      const c = client(s.base);
+  test("the server's own SIGTERM (KillMode=mixed: the supervisor passes it on): the call is interrupted; then a person's Stop of the same command is aborted, no restart note (Stage 11.2b, D566)", async () => {
+    let person: unknown;
+    const r = await stopDuring("mixed", async (server) => { process.kill(server, "SIGTERM"); }, async (c) => {
+      // (Stage 11.2b, D566; Stage 11.7r: on the started-again server, not a server of its own) "never rerun unless asked" stands
       const id = await newSession(c);
       await send(c, id, "STUB_BASH:echo started; sleep 30; echo done");
       await pollState(c, id, (st) => (st.items ?? []).some((i: any) => i.type === "tool" && i.status === "running"), { what: "the command running" });
       expect((await c.post(`/api/sessions/${id}/abort`, {})).status).toBe(200);
       const st = await pollState(c, id, (x) => !x.busy && (x.items ?? []).find((i: any) => i.type === "tool" && i.status !== "running" && i.status !== "pending"), { ms: 20_000, what: "the call's end" });
-      expect([st.status, String(st.output).includes(RESTART_NOTE), String(st.output).includes("not stopped by a person")]).toEqual(["aborted", false, false]);
-    } finally { await s.stop(); }
-  }, 60_000);
+      person = [st.status, String(st.output).includes(RESTART_NOTE), String(st.output).includes("not stopped by a person")];
+    });
+    // (Stage 11.2b, D566) with the note for the agent: a restart, not a person, cut it off; check, then run it again if safe
+    expect(r).toEqual({ status: "interrupted", output: `${RESTART_NOTE}\n<harness>\n[error] Tool bash was interrupted and may have partially run\n</harness>` });
+    expect(person).toEqual(["aborted", false, false]);
+  }, 90_000);
 
   test("the command SIGTERMed before the server (KillMode=control-group's stop could): its exit 143 is the call's result", async () => {
     const r = await stopDuring("control-group", async (server, groups, stored) => {

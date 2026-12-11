@@ -11,9 +11,13 @@
 // Tokens (Stage 4.7o, D227, after pi-pocket (MIT) d623bff5): tool schemas and this prose run at about 2.75 characters a
 // real token (Anthropic's count_tokens, as pi-pocket measured), not 4 as the older notes below assumed; piayn's own part
 // of a plain session's prompt (off and on) stays within about 4,000 real tokens (TOKENS_MAX characters).
+// (Stage 11.7r, D586) Three servers (code mode off, on, only) for every test here: the teams, script and progress tests
+// turn a switch on, measure and turn it off again (each started its own server before: 6 here, 3 in progress.test.ts).
+// The progress tool's cost (Stage 5.2e, moved from tests/progress.test.ts): at most TOOL_PROMPT_MAX more in each mode.
 // Run: bun test tests/prompt-budget.test.ts
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { join } from "node:path";
+import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, pollState, runTools } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -86,28 +90,38 @@ const LIMIT_ONLY = 8_700;
 const TOKENS_MAX = 11_000;
 const tokens = (chars: number) => Math.round(chars / 2.75);
 const NOT_OURS = new Set(["read", "bash", "edit", "write", "project_context", "skills"]);
-const servers: Srv[] = [];
-afterAll(async () => { for (const s of servers) await s.stop(); });
+type Mode = "off" | "on" | "only";
+const MODES: [Mode, string[]][] = [["off", ["--code-mode", "off"]], ["on", []], ["only", ["--code-mode", "only"]]];
+const S = {} as Record<Mode, Srv>;
+beforeAll(async () => {
+  const started = await Promise.all(MODES.map(([name, args]) => startServer({ home: join(tmp, name), seedProject: true, args })));
+  MODES.forEach(([name], i) => { S[name] = started[i]!; });
+}, 60_000);
+afterAll(async () => { await Promise.all(Object.values(S).map((s) => s.stop())); });
 
-/** Our items of a new session's first request on a server started with `args`, biggest first, and their sum. */
-async function measure(name: string, args: string[], switches: string[] = []) {
-  const srv = await startServer({ home: join(tmp, name), seedProject: true, args });
-  servers.push(srv);
+/** Our items of a new session's first request on `srv` with `switches` on (turned off again after), biggest first, and their sum. */
+async function measure(srv: Srv, switches: string[] = []) {
   const c = client(srv.base);
   for (const id of switches) expect((await c.post("/api/extensions", { id, on: true })).status).toBe(200);
-  const id = await newSession(c);
-  expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
-  const text: string = await pollState(c, id, (st) => (st.items ?? []).find((x: any) => x.type === "assistant" && String(x.text).startsWith("sizes="))?.text, { ms: 20_000, what: "the sizes" });
-  const sizes = JSON.parse(text.slice("sizes=".length)) as { sections: Record<string, number>; tools: Record<string, number> };
-  const items = [...Object.entries(sizes.sections).map(([k, n]) => [`section ${k}`, n, k] as const), ...Object.entries(sizes.tools).map(([k, n]) => [`tool ${k}`, n, k] as const)];
-  const ours = items.filter(([, , k]) => !NOT_OURS.has(k)).map(([label, n]) => [label, n] as const).sort((a, b) => b[1] - a[1]);
-  return { ours, total: ours.reduce((s, [, n]) => s + n, 0), sizes };
+  try {
+    const id = await newSession(c);
+    expect((await c.post(`/api/sessions/${id}/messages`, { text: "STUB_PROMPT_SIZES" })).status).toBe(202);
+    const text: string = await pollState(c, id, (st) => (st.items ?? []).find((x: any) => x.type === "assistant" && String(x.text).startsWith("sizes="))?.text, { ms: 20_000, what: "the sizes" });
+    const sizes = JSON.parse(text.slice("sizes=".length)) as { system?: number; sections: Record<string, number>; tools: Record<string, number> };
+    const items = [...Object.entries(sizes.sections).map(([k, n]) => [`section ${k}`, n, k] as const), ...Object.entries(sizes.tools).map(([k, n]) => [`tool ${k}`, n, k] as const)];
+    const ours = items.filter(([, , k]) => !NOT_OURS.has(k)).map(([label, n]) => [label, n] as const).sort((a, b) => b[1] - a[1]);
+    /** every item, Pi's own too (the progress test's difference: the same on both sides) */
+    const all = items.reduce((s, [, n]) => s + n, 0);
+    return { ours, total: ours.reduce((s, [, n]) => s + n, 0), all, sizes };
+  } finally {
+    for (const id of switches) expect((await c.post("/api/extensions", { id, on: null })).status).toBe(200); // (back to its default)
+  }
 }
 const over = (what: string, m: { ours: readonly (readonly [string, number])[]; total: number }, limit: number) =>
   `piayn's prompt (${what}) is ${m.total} characters, over the budget of ${limit}. Biggest: ${m.ours.slice(0, 5).map(([l, n]) => `${l} ${n}`).join(", ")}. Make it smaller, defer a tool, or raise the limit on purpose in the change that needs it.`;
 
 test("a new session's sections and tool schemas fit the prompt budget: code mode off, on (the default) and only", async () => {
-  const [off, on, only] = await Promise.all([measure("off", ["--code-mode", "off"]), measure("on", []), measure("only", ["--code-mode", "only"])]);
+  const [off, on, only] = await Promise.all([measure(S.off), measure(S.on), measure(S.only)]);
   console.log(`prompt budget: off ${off.total} / ${LIMIT_OFF} (~${tokens(off.total)} tokens), on ${on.total} / ${LIMIT_ON} (~${tokens(on.total)}), only ${only.total} / ${LIMIT_ONLY} (~${tokens(only.total)})`);
   expect(Math.max(LIMIT_OFF, LIMIT_ON, LIMIT_ONLY)).toBeLessThanOrEqual(TOKENS_MAX);
   // (Stage 11.0e, D555) code mode off: the bytes as they were (only code mode's changed)
@@ -138,7 +152,8 @@ test("a new session's sections and tool schemas fit the prompt budget: code mode
 const LIMIT_TEAMS = 13_100;
 
 test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's section on top of code mode on's; nothing of it while off", async () => {
-  const [on, teams] = await Promise.all([measure("teams-off", []), measure("teams", [], ["teams"])]);
+  const on = await measure(S.on);
+  const teams = await measure(S.on, ["teams"]);
   console.log(`prompt budget, teams on: ${teams.total} / ${LIMIT_TEAMS} (~${tokens(teams.total)} tokens); section team_lead ${teams.sizes.sections.team_lead}, tool team ${teams.sizes.tools.team}; off ${on.total}`);
   expect(["team_lead" in on.sizes.sections, "team" in on.sizes.tools]).toEqual([false, false]);
   expect(teams.sizes.sections.team_lead).toBeGreaterThan(0);
@@ -146,9 +161,7 @@ test("the teams switch on (Stage 9.5d, D450): the team tool and the lead's secti
 }, 60_000);
 
 test("code mode on: a script calls the tools left to scripts (background, lsp, lsp_rename), which the model is not offered (Stage 4.1j, D198)", async () => {
-  const srv = await startServer({ home: join(tmp, "script"), seedProject: true });
-  servers.push(srv);
-  const c = client(srv.base);
+  const c = client(S.on.base);
   const id = String((await c.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
   const [t] = await runTools(c, id, 'STUB_CODE:return await tools.background({ action: "list" })');
   expect([t.name, t.status, String(t.output)]).toEqual(["codemode", "done", expect.stringContaining("No background tasks")]);
@@ -158,3 +171,33 @@ test("code mode on: a script calls the tools left to scripts (background, lsp, l
   const [d] = await runTools(c, id, 'STUB_TOOL:background {"action":"list"}');
   expect(String(d.output)).toContain("Tool background is not available");
 }, 60_000);
+
+/** At most this many characters more in a new session's first request with the progress switch on (Stage 5.2e; measured: see the log). */
+const TOOL_PROMPT_MAX = 850;
+
+test(`the progress tool (Stage 5.2e): with the switch on, at most ${TOOL_PROMPT_MAX} more characters in code mode off, on and only; scripts call it in only`, async () => {
+  const got = await Promise.all(MODES.map(async ([mode]) => {
+    const off = await measure(S[mode]);
+    const on = await measure(S[mode], ["progress"]);
+    return { mode, more: on.all - off.all, offered: "progress" in on.sizes.tools };
+  }));
+  console.log(`progress tool prompt cost: ${got.map((g) => `${g.mode} +${g.more}`).join(", ")} (max ${TOOL_PROMPT_MAX})`);
+  for (const g of got) expect([g.mode, g.more > 0, g.more <= TOOL_PROMPT_MAX]).toEqual([g.mode, true, true]);
+  // (Stage 5.3a) the switch's description in every language says about as much: a number no smaller than the largest
+  // cost, at most 15% over it (it said 800 for +569 / +585 / +463)
+  const most = Math.max(...got.map((g) => g.more));
+  for (const l of I18N_LOCALES) {
+    require(`../public/i18n/${l}.js`); // (the dictionary as the page loads it: window.PiaynLocales)
+    const desc = String((globalThis as any).PiaynLocales[l]["ext.progress.desc"]);
+    const n = Number(/(\d{3,})/.exec(desc)?.[1]);
+    expect([l, n >= most, n <= most * 1.15]).toEqual([l, true, true]);
+  }
+  expect(got.map((g) => g.offered)).toEqual([true, true, false]); // (only: a script's tool, in the codemode section)
+  const only = client(S.only.base);
+  expect((await only.post("/api/extensions", { id: "progress", on: true })).status).toBe(200);
+  try {
+    const id = String((await only.post("/api/sessions", { projectId: TEST_PROJECT })).j.id);
+    const sc = (await runTools(only, id, 'STUB_CODE:return await tools.progress({ set: ["a", "b"] })'))[0];
+    expect(String(sc.output)).toContain("Progress 0/2; next: 1. a.");
+  } finally { expect((await only.post("/api/extensions", { id: "progress", on: null })).status).toBe(200); }
+}, 90_000);

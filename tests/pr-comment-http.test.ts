@@ -7,7 +7,7 @@
 //   only (never in gh.log), data/pr-comment.json remembers the repository (600), the next proposal is not a first one;
 // - the request's shape: no expect / a bad one 400 bad_pr_comment, a different hash 409 prc_changed, Origin required
 //   (403), JSON only (415);
-// - two posts at once (the first one's write sleeps): one write, the other 409 prc_busy, a reject meanwhile 409 prc_busy;
+// - two posts at once: tests/pr-comment.test.ts "compare-and-set: …" (Stage 11.7r);
 // - outcomes: a write GitHub rate limited (HTTP 429) -> 429, pending again, posted on the next try; HTTP 422 -> failed
 //   (prc_gh_refused); HTTP 502 -> unknown (prc_unknown, no Post button left); an answer naming an /issues/ address ->
 //   unknown; the repository replaced (another id) -> 409 prc_moved {what: "id"} with no write;
@@ -124,21 +124,7 @@ describe.skipIf(!hasGit)("PR comment over HTTP (fake gh)", () => {
     expect(JSON.stringify((await c.get(`/api/sessions/${id}/pr-comment`)).j)).not.toMatch(/"key"|"boot"|"repoId"/);
   }, 40_000);
 
-  test("two posts at once: one write, the other 409 prc_busy (a reject too); then posted", async () => {
-    const id = await mk();
-    await propose(id, { body: "Posted once.", pr: "21" });
-    const [p] = await list(id);
-    answer("comment-21.sleep", "1");
-    const n0 = stdins().length;
-    const first = act(id, { action: "post", id: p.id, expect: p.hash });
-    await poll("posting", async () => (await list(id))[0].status === "posting", { ms: 5000 });
-    expect(await act(id, { action: "post", id: p.id, expect: p.hash })).toMatchObject({ status: 409, j: { code: "prc_busy" } });
-    expect(await act(id, { action: "reject", id: p.id })).toMatchObject({ status: 409, j: { code: "prc_busy" } });
-    expect((await first).status).toBe(200);
-    answer("comment-21.sleep", null);
-    expect(stdins().length).toBe(n0 + 1);
-    expect((await list(id))[0].status).toBe("posted");
-  }, 30_000);
+  // (two posts at once: tests/pr-comment.test.ts "compare-and-set: …", Stage 11.7r)
 
   test("outcomes: rate limited -> pending again, then posted; 422 -> failed; 502 and an /issues/ address -> unknown; replaced repository -> prc_moved, no write; reject", async () => {
     const id = await mk();

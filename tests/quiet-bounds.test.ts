@@ -10,7 +10,6 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { changesIn } from "../src/changes.ts";
-import { readCapped } from "../src/context-files.ts";
 import { readInsideBytes } from "../src/design/store.ts";
 import { sameOpened } from "../src/fs-ops.ts";
 import { buildFsHelper } from "../src/fs-pool.ts";
@@ -93,12 +92,8 @@ describe("a context file and a design file read on their descriptor (no /proc/se
   writeFileSync(join(root, "AGENTS.md"), "project rules\n");
   writeFileSync(join(out, "AGENTS.md"), "not the project's\n");
   symlinkSync(out, join(root, "linked"));
-  const rootReal = realpathSync(root);
 
-  test("readCapped: the project's AGENTS.md is read; one reached through a linked folder outside is not", () => {
-    expect(readCapped(join(rootReal, "AGENTS.md"), rootReal, 1000)?.text).toBe("project rules\n");
-    expect(readCapped(join(rootReal, "linked", "AGENTS.md"), rootReal, 1000)).toBeUndefined();
-  });
+  // (readCapped, inside and through a linked folder outside: tests/context-files.test.ts "read on the opened fd: …", Stage 11.7r)
   test("readInsideBytes: a file inside the folder; through a linked folder outside: undefined", () => {
     expect(readInsideBytes(root, join(root, "AGENTS.md"), 1000)?.toString()).toBe("project rules\n");
     expect(readInsideBytes(root, join(root, "linked", "AGENTS.md"), 1000)).toBeUndefined();

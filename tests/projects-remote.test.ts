@@ -9,7 +9,6 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Backends, type ProjectBackend } from "../src/backend.ts";
-import { holds, sensitiveHostPaths } from "../src/github.ts";
 import { hostToolEnv } from "../src/host-shell.ts";
 import { ProjectRunners } from "../src/project-runner.ts";
 import { ProjectError, ProjectStore } from "../src/projects.ts";
@@ -97,16 +96,6 @@ describe("the store: two files, one id space, list() local only", () => {
     await s.remove("premoteaaaa", async () => ({ active: 0, archived: 0 }));
     expect(JSON.parse(readFileSync(h.remoteFile, "utf8")).projects).toEqual([]);
     expect(JSON.parse(readFileSync(h.file, "utf8")).projects.map((p: any) => p.id)).toEqual(["plocalaaaaa"]);
-  });
-
-  test("list() is this machine's projects alone: a remote project at / holds none of its sensitive folders (regression of the host guards, which walked it until 6.5j–6.6a; MCP's warnings still do)", () => {
-    const h = home(remoteDoc(R({ path: "/" })));
-    const s = new ProjectStore({ file: h.file, remoteFile: h.remoteFile });
-    s.load();
-    const sensitive = sensitiveHostPaths({ home: h.dir, envs: [{}], binaries: [] });
-    const holding = (list: { path: string }[]) => list.filter((p) => sensitive.some((x) => holds(p.path, x.path)));
-    expect(holding(s.list())).toEqual([]);
-    expect(holding(s.listAll()).length).toBeGreaterThan(0); // (what listAll would have done)
   });
 });
 

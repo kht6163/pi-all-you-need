@@ -1,6 +1,6 @@
 // The session folder's paths (Stage 5.5m, review S3's path mapping): a host realpath under the project root mapped
 // onto the root as the backend spells it (src/path-flavor.ts mapInto: files, tree, view, the agent's tool env,
-// project-runner's cwd; the POSIX branch's node:path relative / join were the same functions as POSIX_PATHS's), and
+// project-runner's cwd; the POSIX branch's node:path relative / join are POSIX_PATHS's by construction — src/path-flavor.ts make(); WIN32_PATHS.rel's "/": tests/ssh-remote-paths.test.ts), and
 // the confinement view and tree shared (src/view.ts confinedPath): each keeps its own refusals (ViewError "path outside
 // the project" / "no such file or folder", TreeError "path outside the session folder" / "no such folder"). It runs
 // both through a fake backend (a root with a link out, a file, a folder) and passes on the code before this change too.
@@ -8,7 +8,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { localLocate } from "../src/project-runner.ts";
-import { POSIX_PATHS, WIN32_PATHS } from "../src/path-flavor.ts";
 import { listTree } from "../src/tree.ts";
 import { viewFile } from "../src/view.ts";
 import { tmpHome } from "./helpers/env.ts";
@@ -63,13 +62,5 @@ describe("path mapping and confinement", () => {
     // the helper got the mapped paths (the root as given, below it the relative part)
     expect(calls).toContain("fileInfo sub/deep");
     expect(calls).toContain("listDir sub");
-  });
-
-  test("the mapping's POSIX branch was POSIX_PATHS's functions", () => {
-    for (const [a, b] of [["/r", "/r"], ["/r", "/r/x/y"], ["/r/", "/r/x"], ["/r", "/q/x"]]) {
-      expect([POSIX_PATHS.relative(a, b), POSIX_PATHS.join("/root", "x")]).toEqual([relative(a, b), join("/root", "x")]);
-      expect(POSIX_PATHS.rel(a, b)).toBe(relative(a, b));
-    }
-    expect(WIN32_PATHS.rel("C:\\r", "C:\\r\\x\\y")).toBe("x/y");
   });
 });

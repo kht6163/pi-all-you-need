@@ -56,7 +56,7 @@ const prJson = (n: number, o: Record<string, unknown> = {}) => ({
 });
 
 describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
-  let s: Srv, c: Client, pid = "";
+  let s: Srv, c: Client, pid = "", plain: Srv;
   beforeAll(async () => {
     for (const d of [repo, join(cfg, "fake"), fakeHome]) mkdirSync(d, { recursive: true });
     writeFileSync(join(repo, "a.txt"), "x\n");
@@ -72,14 +72,15 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
     hostGit(repo, ["config", "core.fsmonitor", evil]);
     hostGit(repo, ["config", "core.sshCommand", evil]);
     rmSync(marker, { force: true });
-    s = await startServer({ home, env: {
+    // (Stage 11.7r) the NO_GH test's server (tests/helpers/server.ts's default: no gh) starts beside the shared one
+    [s, plain] = await Promise.all([startServer({ home, env: {
       HOME: fakeHome, PIAYN_GH: FAKE_GH, PIAYN_PRWATCH_MS: "40", GH_CONFIG_DIR: cfg, GH_HOST: "evil.example", GH_REPO: "x/y", GH_DEBUG: "api", GH_TOKEN: undefined, GITHUB_TOKEN: undefined,
-    } });
+    } }), startServer({ home: join(tmp, "home-plain"), env: { HOME: fakeHome } })]);
     c = client(s.base);
     const p = await c.post("/api/projects", { path: repo });
     pid = p.j.project?.id ?? p.j.id;
   }, 60_000);
-  afterAll(async () => { await s?.stop(); });
+  afterAll(async () => { await Promise.all([s?.stop(), plain?.stop()]); });
   const mk = async () => { const r = await c.post("/api/sessions", { projectId: pid }); expect(r.status).toBe(201); return String(r.j.id); };
   const sw = (on: boolean) => c.post("/api/extensions", { id: "pr-watch", on });
   const del = async (path: string) => { const r = await fetch(`${s.base}${path}`, { method: "DELETE", headers: { origin: s.base, "content-type": "application/json" } }); return { status: r.status, j: await r.json().catch(() => ({})) as any }; };
@@ -326,7 +327,6 @@ describe.skipIf(!hasGit)("PR watch over HTTP (fake gh)", () => {
   }, 40_000);
 
   test("a test server without a gh of its own (tests/helpers/server.ts NO_GH) never runs one: prw_gh_missing", async () => {
-    const plain = await startServer({ home: join(tmp, "home-plain"), env: { HOME: fakeHome } });
     try {
       const pc = client(plain.base);
       expect((await pc.post("/api/extensions", { id: "pr-watch", on: true })).status).toBe(200);

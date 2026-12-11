@@ -10,7 +10,7 @@
 // still cleans up, its sweep matches the work folder's path and not a longer one, the account's XDG folders and bun's
 // BUN_CONFIG_* never reach its install, a --work that is a file is refused.
 // Run: bun run t tests/package-ci.test.ts
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
@@ -127,6 +127,18 @@ describe("ci.yml's package job and the actions", () => {
 });
 
 describe("scripts/package-smoke.sh", () => {
+  // (Stage 11.7r, D586) one `bun pm pack` for the two runs below (each packed its own: the script's pack without --tgz
+  // runs in ci.yml's package job); --tgz with --link-deps is allowed (only --github refuses it)
+  let packed = "";
+  beforeAll(() => {
+    const dest = join(tmp, "packed");
+    mkdirSync(dest, { recursive: true });
+    mkdirSync(join(tmp, "pack-home"), { recursive: true });
+    const r = Bun.spawnSync([process.execPath, "pm", "pack", "--destination", dest, "--ignore-scripts", "--quiet"], { cwd: ROOT, env: { PATH: PATH_ENV, HOME: join(tmp, "pack-home"), TMPDIR: tmp }, stdout: "pipe", stderr: "pipe", timeout: 120_000 });
+    const made = readdirSync(dest).filter((f) => f.endsWith(".tgz"));
+    expect([r.exitCode, made.length]).toEqual([0, 1]);
+    packed = join(dest, made[0]!);
+  }, 130_000);
   test("no npm sign-in or publish; the caller's tokens, XDG folders and BUN_CONFIG_* are dropped before an install or a server; a signal ends in finish", () => {
     const code = SMOKE_CODE;
     for (const s of ["npm publish", "npm login", "npm adduser", "--otp", "~/.bun"]) expect([s, code.includes(s)]).toEqual([s, false]);
@@ -174,7 +186,7 @@ describe("scripts/package-smoke.sh", () => {
     // a process naming <work>b/…: the sweep matches "<work>/", not a prefix
     const decoy = Bun.spawn(["/bin/sh", "-c", "sleep 170; :", join(`${work}b`, "decoy")], { stdout: "ignore", stderr: "ignore", detached: true });
     try {
-      const r = Bun.spawnSync(["/bin/bash", SCRIPT, "--link-deps", "--work", work], {
+      const r = Bun.spawnSync(["/bin/bash", SCRIPT, "--link-deps", "--tgz", packed, "--work", work], {
         cwd: tmp, env: { PATH: PATH_ENV, TMPDIR: tmp }, stdout: "pipe", stderr: "pipe", timeout: 170_000,
       });
       const out = r.stdout.toString() + r.stderr.toString();
@@ -189,7 +201,7 @@ describe("scripts/package-smoke.sh", () => {
 
   test("SIGTERM while the server runs: the server and its helpers are stopped, the folder removed, not a pass", async () => {
     const work = join(tmp, "sig");
-    const p = Bun.spawn(["/bin/bash", SCRIPT, "--link-deps", "--work", work], { cwd: tmp, env: { PATH: PATH_ENV, TMPDIR: tmp }, stdout: "pipe", stderr: "pipe" });
+    const p = Bun.spawn(["/bin/bash", SCRIPT, "--link-deps", "--tgz", packed, "--work", work], { cwd: tmp, env: { PATH: PATH_ENV, TMPDIR: tmp }, stdout: "pipe", stderr: "pipe" });
     try {
       const until = Date.now() + 120_000;
       while (Date.now() < until && !naming(`${work}/ph`).some((x) => / serve /.test(x.args)) && p.exitCode === null) await Bun.sleep(200);

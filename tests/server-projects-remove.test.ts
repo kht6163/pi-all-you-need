@@ -1,7 +1,7 @@
 // Removing a project together with its sessions (Stage 3.0q: split out of server-projects.test.ts):
 // POST /api/projects/:id/remove {sessions: "delete"} and its refusals (project_in_use without the flag, project_busy
 // while a session works or runs a "!" command, project_changed when the counts moved, bad modes), open streams getting `gone`, what stays
-// (the folder, uploads, other projects), and 401 under --auth token. The server runs with PIAYN_STUB=1 on 127.0.0.1
+// (the folder, uploads, other projects); 401 under --auth token: tests/session-routes.test.ts (Stage 11.7r). The server runs with PIAYN_STUB=1 on 127.0.0.1
 // (random port) with a temp PIAYN_HOME and HOME. Run:
 //   bun test tests/server-projects-remove.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { client, sseEvents } from "./helpers/http.ts";
-import { piaynCli, startServer, waitLog, type Srv } from "./helpers/server.ts";
+import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 
@@ -139,13 +139,5 @@ describe("delete a project together with its sessions (POST /api/projects/:id/re
 
   afterAll(async () => { await s?.stop(); });
 
-  test("--auth token: remove answers 401 without the token", async () => {
-    const h = join(tmp, "home-del-tok");
-    expect(piaynCli(["token", "--home", h], { HOME: testHome }).code).toBe(0);
-    const st = await startServer({ home: h, env: SERVER_ENV, args: ["--auth", "token"] });
-    try {
-      const r = await client(st.base).post("/api/projects/pabcdefghij/remove", { sessions: "delete" });
-      expect(r.status).toBe(401);
-    } finally { await st.stop(); }
-  }, 60000);
+  // (--auth token: POST …/remove answers 401 without the token: tests/session-routes.test.ts "413 (declared body size) before 415 …", Stage 11.7r)
 });

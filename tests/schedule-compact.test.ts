@@ -59,10 +59,8 @@ describe("the compact phase on a fake runtime (R1-E2: a throw while it waits)", 
   const task = createScheduleTask({ send: async () => "sent", log: (l) => logs.push(l), cut: async () => "none", compact: async () => 99, placed: async () => {} });
   const d: any = (task as any).definition;
 
-  test("its name, version, first checkpoint and phases: compact is new, the others stay", () => {
-    expect([d.name, d.version, d.initial()]).toEqual(["piayn.schedule", 1, { phase: "wait" }]);
-    expect(Object.keys(d.phases)).toEqual(["wait", "send", "compact"]);
-  });
+  // (its name, version, first checkpoint and phases: tests/schedule-sleep.test.ts "its name, version, first checkpoint and
+  // phases stay …", Stage 11.7r)
 
   test("a wait that throws is logged; the settings come back, the mark goes, and it goes on to send", async () => {
     const r = rig(OWN);

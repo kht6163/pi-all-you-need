@@ -113,7 +113,7 @@ describe("global routes by path (Stage 3.0v)", () => {
   test("413 (declared body size) before 415 (content type) before auth, for registered and unknown paths", async () => {
     const big = "x".repeat(MiB + 1);
     const paths = ["/api/providers", "/api/providers/check", "/api/providers/x/login", "/api/models/default", "/api/provider", "/api/provider/model",
-      "/api/settings/codemode", "/api/settings/favorites", "/api/projects", `/api/projects/${P}/rename`, "/api/fs/mkdir", "/api/settings/nosuch", "/api/nosuch", "/api/providersx",
+      "/api/settings/codemode", "/api/settings/favorites", "/api/projects", `/api/projects/${P}/rename`, `/api/projects/${P}/remove`, "/api/fs/mkdir", "/api/settings/nosuch", "/api/nosuch", "/api/providersx",
       "/api/version", "/api/me", "/api/restart", "/api/debug/streams", "/api/debug/tasks"];
     for (const p of paths) {
       const a = await call("POST", p, { type: "text/plain", body: big });

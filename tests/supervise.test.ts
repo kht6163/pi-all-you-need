@@ -425,6 +425,7 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
     const [out, err, code] = await Promise.all([new Response(d.stdout).text(), new Response(d.stderr).text(), d.exited]);
     await reaped;
     expect(once(out + err, code, "the server could not start (code 1); exiting")).toEqual([1, 1, false, 1]);
+    expect(out + err).toContain(`could not listen on ${LATE}:18793: EADDRNOTAVAIL`); // (Stage 11.7r: from tests/service.test.ts)
   }, 90_000);
 
   test("Ctrl+C in a terminal (SIGINT to the foreground process group: the server and the supervisor both): exit 0, nothing left, one shutdown", async () => {
