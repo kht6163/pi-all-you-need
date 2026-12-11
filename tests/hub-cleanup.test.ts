@@ -4,9 +4,10 @@
 // builds its hub under it and lets a client that could not get its first state leave at once. Run:
 //   bun test tests/hub-cleanup.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import ts from "typescript";
 import { follow, owning } from "../src/durable-views.ts";
+import { fnNode } from "./helpers/fn-ast.ts";
+import { callSites, nodesIn, shape } from "./helpers/ts-calls.ts";
 
 /** A fake watch handle: counts its stops. */
 const handle = () => {
@@ -29,15 +30,28 @@ describe("owning", () => {
   });
 });
 
+// (Stage 11.7b, D585: attach's statements as the parser reads them)
 describe("session-hub.ts attach (source)", () => {
-  const src = readFileSync(join(import.meta.dir, "..", "src", "session-hub.ts"), "utf8");
-  const attach = src.slice(src.indexOf("async function attach("), src.indexOf("const hubStats ="));
+  const attach = fnNode("src/session-hub.ts", "attach");
   test("the hub is built under owning(view, ...) once its watch started", () => {
-    expect(attach).toContain("const view = await viewState(conv, context);");
-    expect(attach.indexOf("return owning(view, async () => {")).toBeGreaterThan(attach.indexOf("const view = await viewState(conv, context);"));
-    expect(attach.indexOf("return owning(view, async () => {")).toBeLessThan(attach.indexOf("await headWithin(firstHead)"));
+    const calls = callSites(attach);
+    const view = calls.findIndex((c) => c.callee === "viewState" && ts.isAwaitExpression(c.node.parent));
+    const owned = calls.findIndex((c) => c.callee === "owning" && shape(c.args[0]) === "view" && ts.isReturnStatement(c.node.parent));
+    const head = calls.findIndex((c) => c.callee === "headWithin");
+    expect([view >= 0, owned > view, head > owned]).toEqual([true, true, true]);
+    // the head is read inside owning's callback
+    expect(callSites(calls[owned]!.args[1]!).some((c) => c.callee === "headWithin")).toBe(true);
   });
   test("a client whose first state throws detaches (the last one disposes the hub's view)", () => {
-    expect(attach).toMatch(/try \{\n\s+const \{ out, first \} = hubState\(hub, have, win\);[\s\S]*?\} catch \(e\) \{[\s\S]*?detach\(\);\n\s+throw e;\n\s+\}\n\s+return detach;/);
+    const tries = nodesIn(attach, ts.isTryStatement).filter((t) => callSites(t.tryBlock).some((c) => c.callee === "hubState"));
+    expect(tries.length).toBe(1);
+    const t = tries[0]!, caught = t.catchClause!;
+    const name = caught.variableDeclaration!.name.getText();
+    // the catch detaches, then throws what it caught
+    expect(caught.block.statements.map((s) => (ts.isThrowStatement(s) ? `throw ${shape(s.expression)}` : callSites(s).map((c) => c.callee).join()))).toEqual(["detach", `throw ${name}`]);
+    // and after the try, attach returns detach
+    const body = (attach as ts.FunctionDeclaration).body!.statements;
+    const next = body[body.indexOf(t) + 1];
+    expect(next && ts.isReturnStatement(next) && shape(next.expression)).toBe("detach");
   });
 });

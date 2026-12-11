@@ -12,7 +12,9 @@ import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
 import { checkPort, listenError, PortInUse } from "../src/server.ts";
 import { FATAL_CODES } from "../src/supervise.ts";
 import { gitSha, pkgVersion, versionInfo, versionLine } from "../src/version.ts";
+import { mentions } from "./helpers/ast-names.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { callSites, lit } from "./helpers/ts-calls.ts";
 import { poll } from "./helpers/poll.ts";
 import { piaynCli, spawnServe, waitLog } from "./helpers/server.ts";
 
@@ -43,8 +45,14 @@ describe("Stage 2.5v: --help", () => {
   });
 
   test("every option bin/piayn.ts reads is in its command's help; every command has one", () => {
-    const src = readFileSync(join(ROOT, "bin/piayn.ts"), "utf8");
-    const opts = new Set([...src.matchAll(/flag\("([a-z-]+)"/g), ...src.matchAll(/argv\.includes\("--([a-z-]+)"\)/g)].map((m) => m[1]));
+    // (Stage 11.7b, D585: the calls as the parser reads them) flag("x", ...) and argv.includes("--x")
+    const calls = callSites("bin/piayn.ts");
+    const opts = new Set([
+      ...calls.filter((c) => c.callee === "flag").map((c) => lit(c.args[0])),
+      ...calls.filter((c) => c.callee === "argv.includes").map((c) => lit(c.args[0])?.replace(/^--/, "")),
+    ]);
+    expect(opts.has(undefined)).toBe(false); // (every one names its option as a literal)
+    expect(opts.size).toBeGreaterThan(10);
     opts.delete("workspace"); // removed in 2.1i: only its refusal remains
     // which command reads which option (the rest are global)
     const by: Record<string, string[]> = {
@@ -60,7 +68,7 @@ describe("Stage 2.5v: --help", () => {
     for (const cmd of COMMANDS) expect(all).toContain(`  ${cmd}`);
     // the environment variables serve reads stand next to their options
     for (const v of ["PIAYN_HOST", "PIAYN_PORT", "PIAYN_AUTH", "PIAYN_MODEL", "PIAYN_THINKING", "PIAYN_CODE_MODE", "PIAYN_ALLOWED_HOSTS", "PIAYN_SECURE_COOKIE", "PIAYN_ALLOWED_ORIGINS"]) {
-      expect(src).toContain(v);
+      expect([v, mentions(["bin/piayn.ts"], v)]).toEqual([v, true]);
       expect(helpText("serve")).toContain(v);
     }
     expect(helpText("serve")).toContain("SIGHUP");

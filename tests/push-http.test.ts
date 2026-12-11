@@ -23,7 +23,10 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { fileNode, namesIn } from "./helpers/fn-ast.ts";
+import { callSites, keysOf, lit, propOf, shape } from "./helpers/ts-calls.ts";
 import { poll } from "./helpers/poll.ts";
 import { branchOf, gitHttpRemote, gitIn, headOf, HTTP_BACKEND, FAKE_GH_TOKEN, type GitHttpRemote } from "./helpers/git-remote.ts";
 import { client, tool, type Client } from "./helpers/http.ts";
@@ -37,20 +40,31 @@ const home = join(tmp, "home"), repo = join(tmp, "repo"), cfg = join(tmp, "gh-co
 const pgidFiles = () => { try { return readdirSync(join(home, "data", "run", "pgids")).filter((f) => f.startsWith("push-")); } catch { return []; } };
 
 describe("the route's source", () => {
-  test("a preview and a push have no idle timeout and run on the request's signal (review B3); the server's one gh runner (PR watch's budget)", () => {
-    const src = readFileSync(join(ROOT, "src", "features", "push.ts"), "utf8");
-    const handler = src.slice(src.indexOf('sessionRoute("push"'));
-    expect(handler).toContain('if (body.action === "preview" || body.action === "push") srv.timeout(req, 0);');
-    expect(handler).toContain("push.request(cid, body, { signal: req.signal, peer })");
+  test("a preview and a push have no idle timeout and run on the request's signal (review B3); the server's one gh runner (PR watch's budget)", async () => {
+    // (Stage 11.7b, D585: the route's calls as the parser reads them)
+    const routes = callSites("src/features/push.ts").filter((c) => c.callee === "sessionRoute" && lit(c.args[0]) === "push");
+    expect(routes.length).toBe(1);
+    const handler = callSites(routes[0]!.args[2]!);
+    const timeouts = handler.filter((c) => c.callee === "srv.timeout");
+    expect(timeouts.map((c) => c.args.map((a) => shape(a)))).toEqual([["req", "0"]]);
+    const guard = timeouts[0]!.node.parent.parent; // (the call's statement, then the if around it)
+    // its if: body.action === "preview" || body.action === "push"
+    const either = ts.isIfStatement(guard) && ts.isBinaryExpression(guard.expression) && guard.expression.operatorToken.kind === ts.SyntaxKind.BarBarToken ? [guard.expression.left, guard.expression.right] : [];
+    expect(either.map((s) => ts.isBinaryExpression(s) && s.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken && shape(s.left) === "body.action" && lit(s.right))).toEqual(["preview", "push"]);
+    const requests = handler.filter((c) => c.callee === "push.request");
+    expect(requests.map((c) => [shape(c.args[0]), shape(c.args[1]), shape(propOf(c.args[2], "signal")), keysOf(c.args[2]).includes("peer")])).toEqual([["cid", "body", "req.signal", true]]);
     // the gh checks and the read runner are the server's (githubRunners): push makes no runner or checks of its own
-    expect(src).not.toMatch(/createGhRunner|createGhChecks|githubRunners\(/);
+    const used = namesIn(fileNode("src/features/push.ts"));
+    expect(["createGhRunner", "createGhChecks", "githubRunners"].filter((n) => used.has(n))).toEqual([]);
     // (Stage 8.9b, D439: that push hands on the server's gh — checks and runner — is the line above plus server.ts's
     // `gh: ghRunners` below; the checks at run time: "Stage 6.5j (D354): … gh's config with an http_unix_socket still does" below)
-    const server = readFileSync(join(ROOT, "src", "server.ts"), "utf8");
-    expect(server).toContain("registerPushRoutes({ sessionRoute, json, log, agent, extensions, folderOf, projects, gh: ghRunners,");
-    expect(server).toContain("prWatch: prWatchOptions({ gh: ghRunners.gh })");
-    // the switch: order 37, off by default
-    expect(src).toContain('registerExtension(PUSH_EXTENSION, { order: 37, default: false });');
+    const server = callSites("src/server.ts");
+    expect(server.filter((c) => c.callee === "registerPushRoutes").map((c) => shape(propOf(c.args[0], "gh")))).toStrictEqual(["ghRunners"]);
+    expect(server.filter((c) => c.callee === "prWatchOptions").map((c) => shape(propOf(c.args[0], "gh")))).toStrictEqual(["ghRunners.gh"]);
+    // the switch: order 37, off by default (run: the module registers it when loaded)
+    const { PUSH_EXTENSION } = await import("../src/features/push.ts");
+    const { extensions } = await import("../src/features/extensions.ts");
+    expect(extensions.get(PUSH_EXTENSION)).toMatchObject({ order: 37, default: false });
   });
   test("(Stage 10.5e c2, D520) the push switch runs on macOS: turned on there (it was 409 platform_unsupported, Stage 10.5c)", async () => {
     await import("../src/features/push.ts");

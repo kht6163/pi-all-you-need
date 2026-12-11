@@ -13,7 +13,9 @@ import { registerSecret } from "../src/mask.ts";
 import { toolGuardTable } from "../src/features/tool-guards.ts";
 import { blockedInPlanMode, blockedReadOnly } from "../src/plan.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { callsIn, fnNode, namesIn } from "./helpers/fn-ast.ts";
+import ts from "typescript";
+import { callsIn, fileNode, fnNode, namesIn } from "./helpers/fn-ast.ts";
+import { callSites, keysOf, lit, nodesIn, propOf, shape, type Site } from "./helpers/ts-calls.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
@@ -158,7 +160,6 @@ describe("the tool guard table", () => {
   });
 
   test("agent.ts: the secret refusal, then the nested-call cap inline, then the table; plan mode only as a registered guard", () => {
-    const src = readFileSync(join(import.meta.dir, "..", "src", "agent.ts"), "utf8");
     // (Stage 8.9b, D439: beforeTool's calls in order, read by the parser — tests/helpers/fn-ast.ts)
     const before = fnNode("src/agent.ts", "beforeTool"), calls = callsIn(before);
     const at = (s: string) => calls.indexOf(s);
@@ -167,21 +168,34 @@ describe("the tool guard table", () => {
     expect(calls.filter((c) => c === "api.snapshot").length).toBe(1);
     expect(at("api.snapshot")).toBeGreaterThan(at("countNested"));
     expect(namesIn(before).has("blockedInPlanMode")).toBe(false);
-    // every registration is one line with a literal key and order; plan mode is 30
-    const regs = src.split("\n").filter((l) => l.includes("toolGuards.register("));
+    // every registration has a literal key, order and reason, and a check; plan mode is 30 (Stage 11.7b, D585: the
+    // registrations as the parser reads them)
+    const sf = fileNode("src/agent.ts");
+    const regs = callSites(sf).filter((c) => c.callee === "toolGuards.register");
     expect(regs.length).toBeGreaterThan(0);
-    for (const l of regs) expect([l, /^  toolGuards\.register\("[a-z_]+", \{ order: \d+, reason: "[^"]+", check: .*\}\);$/.test(l)]).toEqual([l, true]);
-    expect(regs.some((l) => l.startsWith(`  toolGuards.register("plan", { order: 30, reason: "plan mode", `))).toBe(true);
-    // blockedInPlanMode: the import and the plan guard's line only
-    const uses = src.split("\n").filter((l) => l.includes("blockedInPlanMode"));
-    expect(uses.length).toBe(2);
-    expect(uses[0]).toStartWith("import ");
-    expect(uses[1]).toStartWith(`  toolGuards.register("plan", `);
-    // the read-only guard (Stage 3.4v): 33, after plan mode's; blockedReadOnly in the import and its line only
-    expect(regs.some((l) => l.startsWith(`  toolGuards.register("read_only", { order: 33, reason: "read-only", check: (call, meta) => meta?.toolset === "read-only" ? `))).toBe(true);
-    const ro = src.split("\n").filter((l) => l.includes("blockedReadOnly"));
-    expect([ro.length, ro[0]!.startsWith("import "), ro[1]!.startsWith(`  toolGuards.register("read_only", `)]).toEqual([2, true, true]);
+    const reg = (c: Site) => [lit(c.args[0]), Number(shape(propOf(c.args[1], "order"))), lit(propOf(c.args[1], "reason"))] as const;
+    for (const c of regs) {
+      const [key, order, reason] = reg(c);
+      expect([key, /^[a-z_]+$/.test(key ?? ""), Number.isInteger(order), !!reason, keysOf(c.args[1])]).toEqual([key, true, true, true, ["order", "reason", "check"]]);
+    }
+    const guard = (key: string) => regs.find((c) => lit(c.args[0]) === key)!;
+    const check = (key: string) => propOf(guard(key).args[1], "check")!;
+    /** Where `name` is used: "import", or the key of the guard whose registration holds it. */
+    const usesOf = (name: string) => nodesIn(sf, ts.isIdentifier).filter((i) => i.text === name).map((i) =>
+      ts.findAncestor(i, ts.isImportDeclaration) ? "import" : lit(regs.find((c) => c.node.getStart() <= i.getStart() && i.getEnd() <= c.node.getEnd())?.args[0]) ?? "elsewhere");
+    expect(reg(guard("plan"))).toEqual(["plan", 30, "plan mode"]);
+    // blockedInPlanMode: the import and the plan guard's check only
+    expect(usesOf("blockedInPlanMode")).toEqual(["import", "plan"]);
+    expect(callsIn(check("plan"))).toContain("blockedInPlanMode");
+    // the read-only guard (Stage 3.4v): 33, after plan mode's, when the session's toolset is read-only; blockedReadOnly in
+    // the import and its check only
+    expect(reg(guard("read_only"))).toEqual(["read_only", 33, "read-only"]);
+    const ro = check("read_only");
+    const cond = ts.isArrowFunction(ro) && ts.isConditionalExpression(ro.body) ? ro.body.condition : undefined;
+    expect(cond && ts.isBinaryExpression(cond) && [shape(cond.left), ts.tokenToString(cond.operatorToken.kind), lit(cond.right)]).toEqual(["meta.toolset", "===", "read-only"]);
+    expect(usesOf("blockedReadOnly")).toEqual(["import", "read_only"]);
     // the MCP unattended gate (Stage 3.7g, D141): 37, after read-only's; its behaviour is pinned in tests/mcp-agent.test.ts
-    expect(regs.some((l) => l.startsWith(`  toolGuards.register("mcp_turn", { order: 37, reason: "unattended turn", check: (call, meta) => mcpTools?.turnBlock(`))).toBe(true);
+    expect(reg(guard("mcp_turn"))).toEqual(["mcp_turn", 37, "unattended turn"]);
+    expect(callsIn(check("mcp_turn"))[0]).toBe("mcpTools.turnBlock");
   });
 });

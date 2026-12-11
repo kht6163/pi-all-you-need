@@ -29,7 +29,8 @@ import {
 } from "../src/webhooks.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate as holdGate } from "./helpers/gate.ts";
-import { serverSource } from "./helpers/source.ts";
+import ts from "typescript";
+import { callSites, nodesIn, propOf, shape } from "./helpers/ts-calls.ts";
 import { callbacksOf, callsIn, fnNode } from "./helpers/fn-ast.ts";
 import { client, sseEvents, waitReply, type Client } from "./helpers/http.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -439,13 +440,19 @@ describe("over HTTP (stub server, auth off)", () => {
     }
     // (the window is a few awaits wide, so the loop above seldom meets it: the shape is pinned too: a create's and an
     // edit's write that names a session runs under that session's lock, after the check made inside it)
-    const src = serverSource();
     // (Stage 8.9b, D439: read by the parser) inside the session's lock: the session looked up again, then the write
     const locked = callbacksOf(fnNode("src/features/webhooks.ts", "underSession"), "withSessionLock");
     expect(locked.length).toBe(1);
     expect(callsIn(locked[0]!)).toEqual(["hookSession", "String", "write"]);
-    expect(src).toContain("await underSession(r.session, (conv) => store.add({ ...r, session: String(conv.id) }));");
-    expect(src).toContain("await underSession(patch.session, (conv) => { patch.session = String(conv.id); return store.edit(id, patch); });");
+    // (Stage 11.7b, D585: as the parser reads them) a create's write and an edit's go through it, awaited: the create
+    // adds with the session looked up inside, the edit names that session and then edits
+    const writes = callSites("src/features/webhooks.ts").filter((c) => c.callee === "underSession");
+    expect(writes.map((c) => [ts.isAwaitExpression(c.node.parent), shape(c.args[0]), callsIn(c.args[1]!)])).toEqual([
+      [true, "r.session", ["store.add", "String"]],
+      [true, "patch.session", ["String", "store.edit"]],
+    ]);
+    expect(shape(propOf(callSites(writes[0]!.args[1]!)[0]!.args[0], "session"))).toBe("String(conv.id)");
+    expect(nodesIn(writes[1]!.args[1]!, ts.isBinaryExpression).map((b) => [shape(b.left), shape(b.right)])).toEqual([["patch.session", "String(conv.id)"]]);
   });
 
   test("the event filter (Stage 3.4y): only its events go; the others 200 ignored after the signature, uncounted, no hour taken; widened, the same delivery goes", async () => {

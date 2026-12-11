@@ -4,15 +4,14 @@
 // fast price, else pi-ai's multiplier; Ultra Fast at Fast's, an estimate), what the answer's speed carries
 // (responseSpeed `fast`), and the session route (GET / POST /api/sessions/<id>/speed). No real CLIProxyAPI, no key.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { createModels } from "@earendil-works/pi-ai/models";
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { fastRates, speedFor, takesTier, tierRequest, watchTier, withTier } from "../src/fast.ts";
 import { buildCliproxyProvider, PRICE_FIELD, pricingModels, responseSpeed, timingModels } from "../src/models.ts";
 import { extractPrices, indexTable, matchPrice } from "../src/prices.ts";
 import { mapCatalog } from "../src/provider.ts";
-import { ROOT, tmpHome } from "./helpers/env.ts";
+import { tmpHome } from "./helpers/env.ts";
+import { callSites, propOf, shape } from "./helpers/ts-calls.ts";
 import { client, type Client } from "./helpers/http.ts";
 import { openaiStream, scriptedModels } from "./helpers/request-bytes.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
@@ -66,8 +65,15 @@ describe("which models take a tier, and the body", () => {
     }
   });
   test("registered on the piayn extension's GenerationTask hooks (a run's request only: compaction and titles go standard)", () => {
-    const src = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
-    expect(src).toMatch(/hook\(GenerationTask, \{ beforeProviderRequest: \(\(request: any, api: any\) => tierRequest\(request, \(\) => api\.snapshot\(SessionMeta, api\.conversationId, context\)\)\)/);
+    // (Stage 11.7b, D585: the calls as the parser reads them) tierRequest is called once, in a GenerationTask hook's
+    // beforeProviderRequest, with the request and the session's meta (api.snapshot(SessionMeta, ...))
+    const calls = callSites("src/agent.ts");
+    const tier = calls.filter((c) => c.callee === "tierRequest");
+    expect(tier.length).toBe(1);
+    const hooks = calls.filter((c) => c.callee === "hook" && shape(c.args[0]) === "GenerationTask" && propOf(c.args[1], "beforeProviderRequest"));
+    expect(hooks.length).toBe(1);
+    const before = propOf(hooks[0]!.args[1], "beforeProviderRequest")!;
+    expect(callSites(before).map((c) => [c.callee, shape(c.args[0])])).toEqual([["tierRequest", "request"], ["api.snapshot", "SessionMeta"]]);
   });
 });
 

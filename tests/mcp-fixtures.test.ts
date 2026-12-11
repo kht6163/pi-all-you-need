@@ -16,10 +16,12 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { Client, deserializeMessage, serializeMessage, StreamableHTTPClientTransport, type Transport } from "@modelcontextprotocol/client";
 import { closeSync, constants, lstatSync, openSync, readFileSync, readSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import * as T from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeBin, fakeMcpArgv, fakeMcpHttp, fakeMcpLaunch, linkedFake, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
 import { FAKE_PNG } from "./fixtures/fake-mcp.ts";
+import { runtimeImports } from "./helpers/ts-calls.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-fixtures-");
@@ -100,19 +102,16 @@ describe("the dependency and the contract (src/mcp/types.ts)", () => {
   });
 
   test("types.ts imports nothing at runtime (SDK types by `import type` at most: the modules that use the SDK load it dynamically, §2.1)", () => {
-    const code = (text: string) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, ""); // code, not comments
-    // whitespace flattened, so a formatter-wrapped `import {\n  Client,\n} from "..."` is one statement too
-    const valueFrom = (text: string) => code(text).replace(/\s+/g, " ").match(/(?:^|[;}] ?)(?:import|export) (?!type\b)[^;]*?\bfrom ["']/g);
+    // (Stage 11.7b, D585: the imports as the parser reads them - tests/helpers/ts-calls.ts runtimeImports)
+    const loads = (sample: string) => runtimeImports(ts.createSourceFile("x.ts", sample, ts.ScriptTarget.Latest, true)).length > 0;
     for (const [sample, hit] of [
       ['import { Client } from "@modelcontextprotocol/client";', true], ['import {\n  Client,\n} from "@modelcontextprotocol/client";', true],
       ['export const A = 1;\nexport {\n  B,\n} from "./b.ts";', true], ['import type {\n  Tool,\n} from "@modelcontextprotocol/client";', false],
       ['export type { Tool } from "x";\nexport const MCP_ID = /^m[0-9a-z]{10}$/;', false], ['// import { Client } from "x";\n/* import a from "b"; */', false],
-    ] as const) expect([sample, valueFrom(sample) !== null]).toEqual([sample, hit]);
-    const src = code(readFileSync(join(ROOT, "src/mcp/types.ts"), "utf8"));
-    expect(valueFrom(src)).toBeNull();
-    expect(src.match(/^\s*import\s+["']/gm)).toBeNull();
-    expect(src.match(/\bimport\s*\(/g)).toBeNull();
-    expect(src.match(/\brequire\s*\(/g)).toBeNull();
+      ['import "./side.ts";', true], ['const m = await import("./m.ts");', true], ['const m = require("node:fs");', true], ['import { type A, type B } from "x";', false],
+      ['const s = "import { a } from \'b\'; require(c)";', false],
+    ] as const) expect([sample, loads(sample)]).toEqual([sample, hit]);
+    expect(runtimeImports("src/mcp/types.ts")).toEqual([]);
   });
 
   test("ids and names (§2.2): m + 10, lowercase words joined by single dashes, at most 20", () => {

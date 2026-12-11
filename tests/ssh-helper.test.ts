@@ -34,6 +34,9 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, helperRuntime, sshCallEnv } from "./helpers/ssh.ts";
+import { callsIn, fnNode } from "./helpers/fn-ast.ts";
+import { nodesIn, shape } from "./helpers/ts-calls.ts";
+import ts from "typescript";
 
 cleanEnv();
 const chans: LocalChannels[] = [];
@@ -236,13 +239,14 @@ describe("remote command strings and the probe (§6.2)", () => {
   test("the server's bundle is pinned when the server starts (Stage 3.9j, D172): whatever the switch, before the transport, never built again", () => {
     // a project at the piayn checkout (piayn developed in piayn) changes no byte a host runs before a restart
     // (moved here from tests/ssh-guard.test.ts, gone with the SSH guard in Stage 6.6c, D358)
-    const feature = readFileSync(join(ROOT, "src", "features", "ssh.ts"), "utf8");
-    const reg = feature.slice(feature.indexOf("export function registerSshRoutes"));
-    expect(reg.indexOf("remoteHelperBundle().catch(")).toBeGreaterThan(0);
-    expect(reg.indexOf("remoteHelperBundle().catch(")).toBeLessThan(reg.indexOf("createSshTransport("));
-    const client = readFileSync(join(ROOT, "src", "ssh", "helper-client.ts"), "utf8");
-    const fn = client.slice(client.indexOf("export function remoteHelperBundle"), client.indexOf("export function remoteHelperBundle") + 200);
-    expect(fn).not.toContain("pinned = undefined");
+    // (Stage 11.7b, D585: registerSshRoutes' calls in order, as the parser reads them; the pin run)
+    const calls = callsIn(fnNode("src/features/ssh.ts", "registerSshRoutes"));
+    const bundle = calls.indexOf("remoteHelperBundle"), transport = calls.indexOf("createSshTransport");
+    expect([bundle >= 0, transport > bundle, calls[bundle - 1]]).toEqual([true, true, "remoteHelperBundle().catch"]);
+    // never built again: every call answers the one promise, and nothing in helper-client.ts sets the pin but its ??=
+    expect(remoteHelperBundle()).toBe(remoteHelperBundle());
+    const sets = nodesIn("src/ssh/helper-client.ts", ts.isBinaryExpression).filter((b) => shape(b.left) === "pinned" && ts.isAssignmentOperator(b.operatorToken.kind));
+    expect(sets.map((b) => ts.tokenToString(b.operatorToken.kind))).toEqual(["??="]);
   });
 });
 

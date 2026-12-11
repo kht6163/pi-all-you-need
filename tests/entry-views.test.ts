@@ -12,7 +12,9 @@ import { join } from "node:path";
 import { entryViewKinds, noteCodes, summarize } from "../src/agent.ts";
 import { entryViewTable } from "../src/features/entry-views.ts";
 import { I18N_LOCALES } from "../src/static.ts";
+import ts from "typescript";
 import { cleanEnv, ROOT } from "./helpers/env.ts";
+import { keysOf, lit, nodesIn, propOf } from "./helpers/ts-calls.ts";
 
 cleanEnv();
 for (const l of I18N_LOCALES) require(`../public/i18n/${l}.js`);
@@ -52,12 +54,21 @@ describe("entry views (Stage 3.0y)", () => {
   test("no note in src/ is emitted without a code; every literal code there is declared", () => {
     const declared = new Set(noteCodes());
     const files = (readdirSync(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
+    // (Stage 11.7b, D585: the object literals as the parser reads them, whatever the order of their keys)
+    let codes = 0;
     for (const f of files) {
-      const src = readFileSync(join(ROOT, "src", f), "utf8");
-      expect([f, /type: "note", text:/.test(src)]).toEqual([f, false]);
-      for (const m of src.matchAll(/type: "note", code: "([a-z_]+)"/g)) expect([f, m[1], declared.has(m[1]!)]).toEqual([f, m[1], true]);
+      const notes = nodesIn(`src/${f}`, ts.isObjectLiteralExpression).filter((o) => lit(propOf(o, "type")) === "note");
+      // (a spread may bring the code: `{ type: "note", ...check }` - check's own code is a literal below)
+      expect([f, notes.filter((o) => !keysOf(o).some((k) => k === "code" || k === "...")).map((o) => o.getText())]).toEqual([f, []]);
+      for (const o of notes) {
+        const code = lit(propOf(o, "code"));
+        if (code === undefined) continue;
+        codes++;
+        expect([f, code, declared.has(code)]).toEqual([f, code, true]);
+      }
     }
-  });
+    expect(codes).toBeGreaterThan(5); // (the walk sees the notes)
+  }, 30_000); // (every src/ file parsed: about 1 s alone)
 
   test("the table: one converter per kind, a note code declared once, lookups never reach the prototype", () => {
     const t = entryViewTable();

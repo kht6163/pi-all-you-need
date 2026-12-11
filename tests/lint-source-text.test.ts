@@ -78,5 +78,5 @@ describe("Stage 11.7a (D585): the rest, through variables and source.ts, only go
       `A test asserts on an app file's text (src/, web/, bin/, public/, or a tests/helpers/source.ts reader), through a variable or a function: more than tests/lint-source-text.caps.json allows (D439, D585).\n` +
       `Assert on what the code does instead: run it (a unit, an HTTP or a component test — tests/helpers/web.ts); "X is gone" with the parser (tests/helpers/code-ast.ts); a style with the browser's CSSOM (tests/helpers/css-rules.ts); markup by its DOM (parse it, query the element). ` +
       `A count that went down: lower its line in the caps file in the same commit.\n${lines.join("\n")}`);
-  });
+  }, 30_000); // (one program over every test file: 2.5 s alone, past 5 s with 35 files beside it)
 });

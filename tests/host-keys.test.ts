@@ -23,7 +23,10 @@ import { allowedGhArgs, allowedGhTokenArgs, createGhChecks, createGhTokenReader,
 import { allowedGhWriteArgs } from "../src/github-write.ts";
 import { createHostKeys, ghHostsOf, piAgentDir, piAgentLabel, piAgentSecrets } from "../src/host-keys.ts";
 import { containsKnownSecret, maskExec } from "../src/mask.ts";
+import ts from "typescript";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { fileNode } from "./helpers/fn-ast.ts";
+import { callSites, lit, nodesIn } from "./helpers/ts-calls.ts";
 import { client, sh, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { hostHomeOf, startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -338,11 +341,15 @@ describe("(Stage 6.4u) gh's token: the argv, hosts.yml, the reader, the rounds",
   test("src/: only the server makes the token reader (src/server.ts), nothing else calls gh's `auth token`", () => {
     const { readdirSync: ls } = require("node:fs");
     const files: string[] = (ls(join(ROOT, "src"), { recursive: true }) as string[]).filter((f) => f.endsWith(".ts"));
-    const makers = files.filter((f) => /createGhTokenReader\(/.test(readFileSync(join(ROOT, "src", f), "utf8")));
-    expect(makers.sort()).toEqual(["github.ts", "server.ts"]);
-    const authToken = files.filter((f) => /["']auth["'],\s*["']token["']/.test(readFileSync(join(ROOT, "src", f), "utf8")));
+    // (Stage 11.7b, D585: the calls and argument lists as the parser reads them) a call of createGhTokenReader; "auth"
+    // then "token" side by side in an array or a call's arguments
+    const parsed = new Map(files.map((f) => [f, fileNode(`src/${f}`)] as const)); // (each file parsed once)
+    const makers = files.filter((f) => callSites(parsed.get(f)!).some((c) => c.callee === "createGhTokenReader"));
+    expect(makers.sort()).toEqual(["server.ts"]); // (github.ts defines it)
+    const lists = (f: string) => [...nodesIn(parsed.get(f)!, ts.isArrayLiteralExpression).map((a) => a.elements), ...callSites(parsed.get(f)!).map((c) => c.args)];
+    const authToken = files.filter((f) => lists(f).some((l) => l.some((e, i) => lit(e) === "auth" && lit(l[i + 1]) === "token")));
     expect(authToken).toEqual(["github.ts"]);
-  });
+  }, 30_000); // (every src/ file parsed: about 1 s alone)
 });
 
 describe("over HTTP: a project's agent cats Pi's files", () => {

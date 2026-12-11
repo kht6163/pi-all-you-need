@@ -13,8 +13,8 @@ import {
   psRunAsync, psTableMarked, psWarning, readPidfile, reapKeptLine, rssTreeKb, samePidfile, startupEnvNames, type OsRun,
   type OsRunAsync,
 } from "../src/platform/proc.ts";
-import { codeOf } from "./helpers/code-of.ts";
 import { code } from "./helpers/code-ast.ts";
+import { callSites, importsOf } from "./helpers/ts-calls.ts";
 import { buildLifeline } from "../src/lifeline.ts";
 import { reapFiles } from "../src/reap.ts";
 import { endTree, parsePsTable, treeOf } from "../src/ssh/remote-tree.ts";
@@ -356,9 +356,9 @@ test("the layer imports Node built-ins and the SSH helper's tree only, Bun's API
   // (the server, its lifeline: Bun.build target bun, run by process.execPath) and asks ps without blocking through
   // Bun.spawn — node:child_process' async calls lose their exit under macOS `bun test` (oven-sh/bun#45483).
   expect(code(["src/platform/index.ts"]).names.has("Bun")).toBe(false); // (AST)
-  const proc = codeOf("proc.ts", readFileSync(join(ROOT, "src/platform/proc.ts"), "utf8"));
-  expect([...proc.matchAll(/^import \{([^}]*)\} from "node:child_process";/gm)].map((m) => m[1]!.trim())).toEqual(["spawnSync"]);
-  expect(/\bBun\.spawn\(/.test(proc)).toBe(true);
+  // (Stage 11.7b, D585: its imports and calls as the parser reads them)
+  expect(importsOf("src/platform/proc.ts").filter((i) => i.from === "node:child_process").map((i) => i.names)).toEqual([["spawnSync"]]);
+  expect(callSites("src/platform/proc.ts").some((c) => c.callee === "Bun.spawn")).toBe(true);
 });
 
 test("the SSH helper's bundle (target node) carries the platform index, never proc.ts (whose async ps is Bun.spawn); the lifeline's is target bun", async () => {

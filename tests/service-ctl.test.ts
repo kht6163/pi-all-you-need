@@ -12,6 +12,8 @@ import { CTL_DIRS, CTL_ENV_PASS, ctlEnv, ctlProgram, journalctlArgs, restartOwnU
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { NO_SESSION, NO_SYSTEMCTL, piaynCli, serverEnv } from "./helpers/server.ts";
 import { fakeSystemd } from "./helpers/systemctl.ts";
+import { fnNode, namesIn } from "./helpers/fn-ast.ts";
+import { callSites, propOf, shape } from "./helpers/ts-calls.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-service-ctl-");
@@ -130,10 +132,12 @@ describe("the program and its environment", () => {
     await expect(restartOwnUnit("tmux.service", { env, dirs: [dir] })).rejects.toThrow("not a piayn unit");
     expect([sd.calls(), sd.trapped()]).toEqual([[], []]);
     // bin/piayn.ts's supervisor restarts through it, and through nothing else of src/service-ctl.ts
-    const bin = readFileSync(join(ROOT, "bin", "piayn.ts"), "utf8");
-    const sup = bin.slice(bin.indexOf("async function superviseServe("), bin.indexOf("async function serveHere("));
-    expect(sup.length).toBeGreaterThan(100);
-    expect([sup.includes(".restartOwnUnit(unit, { env: process.env })"), /runSystemctl|runJournalctl|ctlProgram/.test(sup)]).toEqual([true, false]);
+    // (Stage 11.7b, D585: superviseServe's calls and names as the parser reads them)
+    const sup = fnNode("bin/piayn.ts", "superviseServe");
+    const restarts = callSites(sup).filter((c) => c.callee.endsWith(".restartOwnUnit"));
+    expect(restarts.map((c) => [shape(c.args[0]), shape(propOf(c.args[1], "env"))])).toEqual([["unit", "process.env"]]);
+    const used = namesIn(sup);
+    expect(["runSystemctl", "runJournalctl", "ctlProgram"].filter((n) => used.has(n))).toEqual([]);
   }, 30_000);
 
   test("a call past its limit is ended (SIGTERM: 143, timedOut); a program that is not there: 127, missing", async () => {

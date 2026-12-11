@@ -17,7 +17,9 @@ import { listTree } from "../src/tree.ts";
 import { Uploads } from "../src/upload.ts";
 import { viewFile } from "../src/view.ts";
 import { checkWorktreeSupport, createWorktree, WorktreeError } from "../src/worktrees.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { fileNode, namesIn } from "./helpers/fn-ast.ts";
+import { runtimeImports } from "./helpers/ts-calls.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-backend-");
@@ -268,8 +270,9 @@ describe("the modules go through the backend only (a fake one whose root is not 
 
   test("no host file-system call left in the modules that work on a project's files (they take a ProjectBackend)", () => {
     for (const f of ["worktrees", "view", "tree", "files", "changes", "branches", "branch"]) {
-      const src = readFileSync(join(ROOT, "src", `${f}.ts`), "utf8").replace(/^\s*\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "");
-      expect([f, /from "node:fs(?:\/promises)?"/.test(src), /\b(?:workspaceConfiner|cwdInside|confinePath)\b/.test(src), /\bProjectRunner\b/.test(src)]).toEqual([f, false, false, false]);
+      // (Stage 11.7b, D585: its imports and names as the parser reads them; comments are not code)
+      const file = `src/${f}.ts`, used = namesIn(fileNode(file));
+      expect([f, runtimeImports(file).some((m) => /^node:fs(?:\/promises)?$/.test(m)), ["workspaceConfiner", "cwdInside", "confinePath"].some((n) => used.has(n)), used.has("ProjectRunner")]).toEqual([f, false, false, false]);
     }
   });
 });

@@ -15,6 +15,7 @@ import { createConfinedEnv } from "../src/confined-env.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { piaynCli, spawnServe, startServer } from "./helpers/server.ts";
 import { testRunner } from "./helpers/runner.ts";
+import { literalsIn } from "./helpers/ts-calls.ts";
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
@@ -166,8 +167,11 @@ describe("single-instance lock (Stage 10.5a, D511: bun:sqlite BEGIN EXCLUSIVE on
     } finally { sleeper.kill("SIGKILL"); }
   });
   test("the lock is src/lock.ts's alone: no FFI, /proc or libc there; no other source names its database folder", () => {
-    const src = readFileSync(join(ROOT, "src", "lock.ts"), "utf8");
-    for (const bad of ["bun:ffi", "\"/proc", "`/proc", "libc.so", "flock("]) expect(`${bad}: ${src.includes(bad)}`).toBe(`${bad}: false`);
+    // (Stage 11.7b, D585: its literals as the parser reads them - a module's name is one; a libc call, flock()
+    // or dlopen(), needs bun:ffi)
+    const strings = literalsIn("src/lock.ts");
+    expect(strings.length).toBeGreaterThan(3); // (the walk sees its literals)
+    expect(strings.filter((s) => s === "bun:ffi" || s.startsWith("/proc") || s.includes("libc.so"))).toEqual([]);
     const others = Bun.spawnSync(["git", "grep", "-l", "-E", "home\\.db|lockDbOf|data/lock/", "--", "src", "bin"], { cwd: ROOT }).stdout.toString().trim().split("\n").filter(Boolean);
     expect(others).toEqual(["src/lock.ts"]);
   });

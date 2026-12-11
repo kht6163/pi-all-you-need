@@ -4,14 +4,15 @@
 // An in-process agent (stub model, STUB_TOOLS lists the tools offered) with a switch settings stand-in. It passes on the
 // code before 5.5c too. Run: bun test tests/agent-switched.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { viewState } from "../src/durable-views.ts";
 import { PROGRESS_EXTENSION } from "../src/progress.ts";
 import { SUBAGENTS_EXTENSION } from "../src/subagents.ts";
 import { TEAM_GUIDE, TEAM_GUIDE_WITH_SUBAGENTS, TEAMS_EXTENSION } from "../src/teams.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { callSites, shape } from "./helpers/ts-calls.ts";
 
 cleanEnv();
 const ctx = A.context;
@@ -82,8 +83,10 @@ describe("switched tools (Stage 5.5c)", () => {
   });
 
   test("each switched tool goes through switched(): no other install-follows-switch block in agent.ts", () => {
-    const src = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
-    expect(src.split("registry.uninstall(").length - 1).toBe(1);
-    for (const id of ["MEMORY_EXTENSION", "SUBAGENTS_EXTENSION", "PR_WATCH_EXTENSION", "PR_COMMENT_EXTENSION", "ARCHIFY_ID", "DESIGN_EXTENSION", "ASK_EXTENSION", "LSP_EXTENSION", "BACKGROUND_EXTENSION", "PROGRESS_EXTENSION", "TEAMS_EXTENSION"]) expect([id, src.includes(`switched(${id}, `)]).toEqual([id, true]);
+    // (Stage 11.7b, D585: the calls as the parser reads them)
+    const calls = callSites("src/agent.ts");
+    expect(calls.filter((c) => c.callee === "registry.uninstall").length).toBe(1);
+    const switches = new Set(calls.filter((c) => c.callee === "switched").map((c) => shape(c.args[0])));
+    for (const id of ["MEMORY_EXTENSION", "SUBAGENTS_EXTENSION", "PR_WATCH_EXTENSION", "PR_COMMENT_EXTENSION", "ARCHIFY_ID", "DESIGN_EXTENSION", "ASK_EXTENSION", "LSP_EXTENSION", "BACKGROUND_EXTENSION", "PROGRESS_EXTENSION", "TEAMS_EXTENSION"]) expect([id, switches.has(id)]).toEqual([id, true]);
   });
 });

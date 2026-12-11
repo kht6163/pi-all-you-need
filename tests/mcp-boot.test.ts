@@ -8,12 +8,13 @@
 // observe), so it is no coverage of the order. Run:
 //   bun test tests/mcp-boot.test.ts
 import { afterAll, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stubTools, waitReply } from "./helpers/http.ts";
 import { approveForTest, FAKE_MCP, MCP_TEST_BUN, waitFor } from "./helpers/mcp.ts";
 import { seedTestProject, spawnServe, TEST_PROJECT, type Proc } from "./helpers/server.ts";
+import { callSites, nodesIn } from "./helpers/ts-calls.ts";
 
 cleanEnv();
 const home = join(tmpHome("piayn-mcp-boot-"), "home");
@@ -22,12 +23,13 @@ const stop = async (p: Proc) => { p.p.kill("SIGTERM"); await Promise.race([p.p.e
 afterAll(async () => { for (const p of procs) if (p.p.exitCode === null) await stop(p); });
 
 test("src/server.ts resumes the runs after registerMcpRoutes (the attach), with no await between", () => {
-  const src = readFileSync(join(import.meta.dir, "..", "src", "server.ts"), "utf8");
-  const attach = src.indexOf("registerMcpRoutes({"), resume = src.indexOf("agent.harness.resume();");
-  expect(attach).toBeGreaterThan(0);
-  expect(resume).toBeGreaterThan(attach);
-  expect(src.slice(attach, resume)).not.toMatch(/\bawait\b/);
-  expect(src.split("agent.harness.resume();").length).toBe(2); // once
+  // (Stage 11.7b, D585: the calls and awaits as the parser reads them)
+  const calls = callSites("src/server.ts");
+  const attach = calls.filter((c) => c.callee === "registerMcpRoutes"), resume = calls.filter((c) => c.callee === "agent.harness.resume");
+  expect([attach.length, resume.length]).toEqual([1, 1]); // once
+  const from = attach[0]!.node.getStart(), to = resume[0]!.node.getStart();
+  expect(to).toBeGreaterThan(from);
+  expect(nodesIn("src/server.ts", ts.isAwaitExpression).filter((a) => a.getStart() > from && a.getStart() < to).map((a) => a.getText().slice(0, 80))).toEqual([]);
 });
 
 test("a run resumed after a restart offers the project's MCP tools in its first request; the boot starts no MCP server", async () => {

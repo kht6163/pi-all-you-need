@@ -25,6 +25,9 @@ import { NO_SSH, waitLog } from "./helpers/server.ts";
 import { FAKE_SSH, fakeSsh, sshCallEnv, sshEnv, SSH_CONFIG_MARK, type FakeSsh } from "./helpers/ssh.ts";
 import { privateSshd, REAL_SSH, sshdAvailable, type PrivateSshd } from "./helpers/sshd.ts";
 import { webLibFiles } from "./helpers/web-lib.ts";
+import { fileNode } from "./helpers/fn-ast.ts";
+import { importsOf, lit, nodesIn, runtimeImports } from "./helpers/ts-calls.ts";
+import ts from "typescript";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-fixtures-");
@@ -49,10 +52,8 @@ const placeholders = (v: string) => new Set([...v.matchAll(/\{\s*(\w+)\s*(?:,\s*
 
 describe("the contract (src/ssh/types.ts)", () => {
   test("types.ts imports nothing (types and constants only, like src/mcp/types.ts)", () => {
-    const code = readFileSync(join(ROOT, "src/ssh/types.ts"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-    expect(code.match(/^\s*(?:import|export)\s[^;]*?\bfrom\s+["']/gm)).toBeNull();
-    expect(code.match(/^\s*import\s+["']/gm)).toBeNull();
-    expect(code.match(/\bimport\s*\(|\brequire\s*\(/g)).toBeNull();
+    // (Stage 11.7b, D585: as the parser reads it - no import or export ... from of any kind, no import(), no require())
+    expect([importsOf("src/ssh/types.ts"), nodesIn("src/ssh/types.ts", ts.isExportDeclaration).filter((e) => e.moduleSpecifier), runtimeImports("src/ssh/types.ts")]).toEqual([[], [], []]);
   });
 
   test("ids, names, the destination, the user and a named runtime (§4.1, §4.3)", () => {
@@ -132,9 +133,15 @@ describe("the contract (src/ssh/types.ts)", () => {
       }
     }
     // the keys are this section's own: every one in the ssh section of ko.js, the section where the rule puts it
-    const ko = readFileSync(join(ROOT, "public/i18n/ko.js"), "utf8");
-    const section = ko.slice(ko.indexOf("    // ---- ssh\n"), ko.indexOf("    // ---- subagents\n"));
-    for (const c of Object.keys(T.SSH_ERRORS)) expect([c, section.includes(`"err.${c}":`)]).toEqual([c, true]);
+    // (Stage 11.7b, D585: each key's section is the last `// ---- <name>` comment the parser puts before it)
+    const ko = fileNode("public/i18n/ko.js") as ts.SourceFile, sectionOf = new Map<string, string>();
+    let section = "";
+    for (const p of nodesIn(ko, ts.isPropertyAssignment)) {
+      for (const r of ts.getLeadingCommentRanges(ko.text, p.getFullStart()) ?? []) section = /^\/\/ ---- (\S+)/.exec(ko.text.slice(r.pos, r.end))?.[1] ?? section;
+      if (lit(p.name) !== undefined) sectionOf.set(lit(p.name)!, section);
+    }
+    expect(sectionOf.size).toBeGreaterThan(500);
+    for (const c of Object.keys(T.SSH_ERRORS)) expect([c, sectionOf.get(`err.${c}`)]).toEqual([c, "ssh"]);
   });
 
   test("limits (§4, §5, §6): defaults inside their ranges, reserved short slots under the default budget", () => {

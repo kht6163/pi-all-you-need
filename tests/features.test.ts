@@ -6,9 +6,11 @@
 // assembled bytes are pinned by tests/session-state.test.ts.
 // Run: bun test tests/features.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { cleanEnv, ROOT } from "./helpers/env.ts";
+import ts from "typescript";
+import { names } from "./helpers/ast-names.ts";
+import { cleanEnv } from "./helpers/env.ts";
+import { fnNode } from "./helpers/fn-ast.ts";
+import { callSites, keysOf, lit, literalsIn, nodesIn, propOf, regexesIn, shape, type Site } from "./helpers/ts-calls.ts";
 import { registerAboutRoutes } from "../src/features/about.ts";
 import { registerChangesRoutes } from "../src/features/changes.ts";
 import { registerContextOpsRoutes } from "../src/features/context-ops.ts";
@@ -29,6 +31,18 @@ import { registerWorktreeRoutes } from "../src/features/worktree.ts";
 import { INLINE_AREAS } from "../src/server.ts";
 
 cleanEnv();
+
+// (Stage 11.7b, D585) src/server.ts's calls and literals as the parser reads them (comments, spaces and how a line is
+// wrapped do not count)
+let serverCalls: Site[] | undefined;
+const serverCallSites = () => (serverCalls ??= callSites("src/server.ts"));
+/** How many calls of `name` server.ts makes whose first argument is an object literal starting with `first` (`registerX({ sessionRoute, ...`). */
+const callsWith = (name: string, first: string) => serverCallSites().filter((c) => c.callee === name && keysOf(c.args[0])[0] === first).length;
+/** How many calls of `name` server.ts makes with `arg` (as written) first. */
+const callsOn = (name: string, arg: string) => serverCallSites().filter((c) => c.callee === name && shape(c.args[0]) === arg).length;
+/** Whether server.ts adds a session route of `verb` itself: sessionRoute("verb", ...) or sessionRoute([..., "verb"], ...). */
+const routesVerb = (verb: string) => serverCallSites().some((c) => c.callee === "sessionRoute" && !!c.args[0] &&
+  (lit(c.args[0]) === verb || (ts.isArrayLiteralExpression(c.args[0]) && c.args[0].elements.some((e) => lit(e) === verb))));
 
 /** The state contributors one register call adds: [key, order, hub] (their loads are not run). */
 let stateCalls: [string, number, boolean][] = [];
@@ -60,37 +74,39 @@ describe("server feature modules (Stage 3.0m)", () => {
   });
 
   test("src/server.ts registers them through its one sessionRoute and no longer holds their handlers", () => {
-    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
-    for (const call of ["registerPlanRoutes({ sessionRoute,", "registerGoalRoutes({ sessionRoute,", "registerScheduleRoutes({ sessionRoute,"]) {
-      expect([call, server.split(call).length - 1]).toEqual([call, 1]);
-    }
-    for (const verb of ["plan", "goal", "schedules"]) expect(server).not.toContain(`sessionRoute("${verb}"`);
+    for (const call of ["registerPlanRoutes", "registerGoalRoutes", "registerScheduleRoutes"]) expect([call, callsWith(call, "sessionRoute")]).toEqual([call, 1]);
+    for (const verb of ["plan", "goal", "schedules"]) expect([verb, routesVerb(verb)]).toEqual([verb, false]);
   });
 
   test("state contributors (Stage 3.0w): server.ts registers projectId, worktree, branch and forkedFrom (not in the hub), one state assembly", () => {
-    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
-    const own = [...server.matchAll(/sessionState\.register\("([a-zA-Z]+)", \{ order: (\d+)(, hub: true)?/g)].map((m) => [m[1], Number(m[2]), !!m[3]]);
+    const own = serverCallSites().filter((c) => c.callee === "sessionState.register").map((c) => [lit(c.args[0]), Number(shape(propOf(c.args[1], "order"))), shape(propOf(c.args[1], "hub")) === "true"]);
     // exact on purpose (the hub rule): a feature's state goes through registerState in src/features/<x>.ts, never a
     // sessionState.register line here, so no feature can grow this list
     expect(own).toEqual([["branch", 30, false], ["projectId", 10, false], ["forkedFrom", 70, false], ["worktree", 20, false]]);
     // every hub contributor comes after branch (the hub puts its own branch right after the summary)
     for (const r of [registerPlanRoutes, registerGoalRoutes, registerScheduleRoutes]) { registered(r); for (const [k, order, hub] of stateCalls) expect([k, hub && order > 30]).toEqual([k, true]); }
     // (the hub is src/session-hub.ts since Stage 9.0g)
-    const hub = readFileSync(join(ROOT, "src/session-hub.ts"), "utf8");
-    for (const gone of ["pushPlan", "pushGoal", "pushSchedules", "h.plan", "h.goal", "h.schedules"]) expect([gone, server.includes(gone) || hub.includes(gone)]).toEqual([gone, false]);
+    const both = names(["src/server.ts", "src/session-hub.ts"]);
+    for (const gone of ["pushPlan", "pushGoal", "pushSchedules", "h.plan", "h.goal", "h.schedules"]) expect([gone, both.ids.has(gone) || both.chains.has(gone)]).toEqual([gone, false]);
     // (one state assembly; the register goes only to feature modules' register calls: plan, goal, schedules, shell,
     // memory, subagents, ...; a module without state, like the files tree, gets none. Per line, whatever the keys' order
     // or what the line assigns the call's result to)
-    expect(server.split("...await sessionState.load(conv)").length - 1).toBe(1);
-    const given = server.split("\n").filter((l) => /\bregisterState: sessionState\.register\b/.test(l));
+    const loads = serverCallSites().filter((c) => c.callee === "sessionState.load");
+    expect(loads.map((c) => ts.isAwaitExpression(c.node.parent) && ts.isSpreadAssignment(c.node.parent.parent))).toEqual([true]);
+    const given = nodesIn("src/server.ts", ts.isPropertyAssignment).filter((p) => p.name.getText() === "registerState" && shape(p.initializer) === "sessionState.register");
     expect(given.length).toBeGreaterThanOrEqual(1);
-    for (const l of given) expect([l.trim(), /\bregister\w+Routes\(.*\bregisterState: sessionState\.register\b/.test(l)]).toEqual([l.trim(), true]);
+    for (const p of given) {
+      const call = p.parent.parent; // (the object literal, then what it is passed to)
+      const name = ts.isCallExpression(call) ? shape(call.expression)! : "";
+      expect([name, /^register\w+Routes$/.test(name) && (call as ts.CallExpression).arguments[0] === p.parent]).toEqual([name, true]);
+    }
     // refreshState refuses a key that is not a hub contributor before it looks at the hubs: a misspelled key throws in
     // every route test, not only when a stream of that session is open
-    const at = hub.indexOf("const refreshState: RefreshStateFn");
-    const refresh = hub.slice(at, hub.indexOf("\n  };\n", at));
-    expect(refresh.indexOf("not a hub contributor")).toBeGreaterThan(0);
-    expect(refresh.indexOf("not a hub contributor")).toBeLessThan(refresh.indexOf("of hubs"));
+    const refresh = fnNode("src/session-hub.ts", "refreshState");
+    const throws = nodesIn(refresh, ts.isThrowStatement).filter((t) => literalsIn(t).some((s) => s.includes("not a hub contributor")));
+    const loops = nodesIn(refresh, ts.isForOfStatement).filter((l) => shape(l.expression) === "hubs");
+    expect([throws.length, loops.length]).toEqual([1, 1]);
+    expect(throws[0]!.getStart()).toBeLessThan(loops[0]!.getStart());
   });
 });
 
@@ -111,13 +127,10 @@ const MOVED_ROUTES: [string, (deps: any) => void, { verbs: string[]; opts: Sessi
 
 describe("session route modules moved out of src/server.ts (Stage 5.7s9 on)", () => {
   test("each registers the verbs server.ts registered; server.ts calls it once and has no handler of them", () => {
-    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
     for (const [name, register, want] of MOVED_ROUTES) {
       expect([name, registered(register)]).toEqual([name, want]);
-      expect([name, server.split(`${name}({ sessionRoute,`).length - 1]).toEqual([name, 1]);
-      for (const verb of want.flatMap((w) => w.verbs)) {
-        expect([verb, server.includes(`sessionRoute("${verb}"`), new RegExp(`sessionRoute\\(\\[[^\\]]*"${verb}"`).test(server)]).toEqual([verb, false, false]);
-      }
+      expect([name, callsWith(name, "sessionRoute")]).toEqual([name, 1]);
+      for (const verb of want.flatMap((w) => w.verbs)) expect([verb, routesVerb(verb)]).toEqual([verb, false]);
     }
   });
 });
@@ -192,12 +205,13 @@ describe("global routes (Stage 3.0v)", () => {
   });
 
   test("src/server.ts: one table, the four register calls, no inline block left; every /api path it answers itself is an inline area", () => {
-    const server = readFileSync(join(ROOT, "src/server.ts"), "utf8");
-    for (const call of ["routeTable(INLINE_AREAS)", "registerAboutRoutes({ route,", "registerDebugRoutes({ route,", "registerProviderRoutes({ route,", "registerProjectRoutes({ route,", "registerSettingsRoutes({ route,", "findRoute(url.pathname)"]) {
-      expect([call, server.split(call).length - 1]).toEqual([call, 1]);
-    }
-    for (const gone of ["function providerRoutes", "function projectRoutes", '"/api/settings/', '"/api/provider', '"/api/projects', '"/api/fs', '"/api/models', '"/api/version"', '"/api/me"', '"/api/restart"', '"/api/debug/']) expect([gone, server.includes(gone)]).toEqual([gone, false]);
-    const areas = new Set([...server.matchAll(/"\/api\/([a-z][a-z0-9-]*)/g), ...server.matchAll(/\^\\\/api\\\/([a-z][a-z0-9-]*)/g)].map((m) => m[1]));
+    expect([callsOn("routeTable", "INLINE_AREAS"), callsOn("findRoute", "url.pathname")]).toEqual([1, 1]);
+    for (const call of ["registerAboutRoutes", "registerDebugRoutes", "registerProviderRoutes", "registerProjectRoutes", "registerSettingsRoutes"]) expect([call, callsWith(call, "route")]).toEqual([call, 1]);
+    const fns = names(["src/server.ts"]).fns, strings = literalsIn("src/server.ts");
+    for (const gone of ["providerRoutes", "projectRoutes"]) expect([gone, fns.has(gone)]).toEqual([gone, false]);
+    for (const gone of ["/api/settings/", "/api/provider", "/api/projects", "/api/fs", "/api/models", "/api/debug/"]) expect([gone, strings.filter((s) => s.startsWith(gone))]).toEqual([gone, []]);
+    for (const gone of ["/api/version", "/api/me", "/api/restart"]) expect([gone, strings.includes(gone)]).toEqual([gone, false]);
+    const areas = new Set([...strings.map((s) => /^\/api\/([a-z][a-z0-9-]*)/.exec(s)?.[1]), ...regexesIn("src/server.ts").map((r) => /^\/\^\\\/api\\\/([a-z][a-z0-9-]*)/.exec(r)?.[1])].filter(Boolean));
     expect([...areas].sort()).toEqual([...INLINE_AREAS].sort());
   });
 });

@@ -4,11 +4,9 @@
 // controls (no native ones), server strings as text, and the built-in list leaving endpoint rows to their card.
 // Browser-less; tests/e2e.d/endpoints.ts adds one in Chrome.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { ROOT } from "./helpers/env.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
+import { callSites, lit } from "./helpers/ts-calls.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -38,8 +36,8 @@ describe("lib.d/endpoints.js", () => {
     });
   });
   test("every error code the server sends has its text, in every language with the same placeholders", () => {
-    const server = readFileSync(join(ROOT, "src/endpoints.ts"), "utf8");
-    const codes = [...new Set([...server.matchAll(/fail\("(ep_[a-z_]+)"/g)].map((m) => m[1]!))].sort();
+    // (Stage 11.7b, D585: the codes of its fail("ep_...") calls, as the parser reads them)
+    const codes = [...new Set(callSites("src/endpoints.ts").filter((c) => c.callee === "fail").map((c) => lit(c.args[0])).filter((c): c is string => /^ep_[a-z_]+$/.test(c ?? "")))].sort();
     expect(codes.length).toBeGreaterThan(20);
     for (const c of codes) {
       expect([c, UI.requestErrorText(c, "server text", {})]).not.toEqual([c, "server text"]);

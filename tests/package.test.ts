@@ -65,7 +65,12 @@ describe("the tarball (bun pm pack)", () => {
     expect(PKG.name).toBe("pi-all-you-need");
     expect("private" in PKG).toBe(false);
     expect(PKG.bin).toEqual({ piayn: "bin/piayn.ts" });
-    expect(readFileSync(join(ROOT, "bin", "piayn.ts"), "utf8").split("\n")[0]).toBe("#!/usr/bin/env bun");
+    // (Stage 11.7b, D585: run, not read) the file runs as a program by its first line, with bun the only program on PATH
+    const only = join(tmp, "only-bun");
+    mkdirSync(only, { recursive: true });
+    if (!existsSync(join(only, "bun"))) symlinkSync(process.execPath, join(only, "bun"));
+    const ran = Bun.spawnSync([join(ROOT, "bin", "piayn.ts"), "--version"], { env: { PATH: only, HOME: only }, stdout: "pipe", stderr: "pipe" });
+    expect([ran.exitCode, ran.stdout.toString().startsWith("piayn "), ran.stderr.toString()]).toEqual([0, true, ""]);
     expect(PKG.files).toEqual(["bin/", "src/", "web/", "public/", "vendor/", "THIRD_PARTY_NOTICES.md"]);
     expect(PKG.engines).toEqual({ bun: ">=1.4.3" });
     expect(Bun.semver.satisfies("1.4.3", PKG.engines.bun)).toBe(true);

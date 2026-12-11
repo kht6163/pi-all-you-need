@@ -19,7 +19,9 @@ import { PIP_EXTENSION, PIP_RELAY_NOTE } from "../src/pip.ts";
 import { PLANNING } from "../src/plan.ts";
 import { createCommandSources } from "../src/prompts.ts";
 import { SCHEDULE_GUIDE } from "../src/schedules.ts";
+import ts from "typescript";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { callSites, lit, nodesIn, propOf, shape } from "./helpers/ts-calls.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -306,12 +308,13 @@ describe("the section table (src/features/sections.ts)", () => {
   });
 
   test("src/agent.ts: the piayn extension takes the table's sections, no inline section list; each key registered once with the documented order", () => {
-    const src = readFileSync(join(ROOT, "src/agent.ts"), "utf8");
-    expect(src).not.toMatch(/\bsection\(/);
-    expect(src.match(/sections: prompt\.sections\(\)/g)?.length).toBe(1);
-    const regs = [...src.matchAll(/prompt\.register\("(\w+)", \{\s*order: (\d+),/g)].map((m) => [m[1], Number(m[2])] as const).sort((a, b) => a[1] - b[1]);
-    // every register call must be one the pattern above parsed (a differently formatted one would otherwise slip past)
-    expect(src.match(/prompt\.register\(/g)?.length).toBe(regs.length);
+    // (Stage 11.7b, D585: the calls and properties as the parser reads them)
+    const calls = callSites("src/agent.ts");
+    expect(calls.filter((c) => c.callee === "section")).toEqual([]);
+    expect(nodesIn("src/agent.ts", ts.isPropertyAssignment).filter((p) => p.name.getText() === "sections" && shape(p.initializer) === "prompt.sections()").length).toBe(1);
+    const regs = calls.filter((c) => c.callee === "prompt.register").map((c) => [lit(c.args[0]), Number(shape(propOf(c.args[1], "order")))] as const).sort((a, b) => a[1] - b[1]);
+    // each with a literal key and order
+    expect(regs.filter(([k, o]) => k === undefined || !Number.isInteger(o))).toEqual([]);
     const documented = /Orders \(the old inline order[^\n]*\n \*   ([^\n]+)\./.exec(readFileSync(join(ROOT, "src/features/sections.ts"), "utf8"))![1];
     expect(regs.map(([k, o]) => `${k} ${o}`).join(", ")).toBe(documented);
   });

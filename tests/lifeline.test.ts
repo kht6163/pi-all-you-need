@@ -28,6 +28,7 @@ import { ProjectRunners, run, spawnLong, type ProjectRunner } from "../src/proje
 import type { ProcTable, TreeOs } from "../src/platform/proc.ts";
 import { dirPidfiles, reapAll, SEEN } from "../src/reap.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { callSites, propOf, shape } from "./helpers/ts-calls.ts";
 import { client, sh, tool } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -457,9 +458,9 @@ describe("the commands' shell (6, 7)", () => {
     const long = await spawnLong(runner, ["bash", "-c", LEADS]);
     expect(leads(await new Response(long.stdout).text())).toBe(true);
     await long.exited;
-    const src = readFileSync(join(ROOT, "src", "project-runner.ts"), "utf8");
-    const spawns = [...src.matchAll(/Bun\.spawn\(cmd, \{[^}]*\}/g)].map((m) => m[0]);
-    expect([spawns.length, spawns.every((s) => s.includes("detached: true"))]).toEqual([2, true]);
+    // (Stage 11.7b, D585: the calls as the parser reads them)
+    const spawns = callSites("src/project-runner.ts").filter((c) => c.callee === "Bun.spawn" && shape(c.args[0]) === "cmd");
+    expect(spawns.map((c) => shape(propOf(c.args[1], "detached")))).toStrictEqual(["true", "true"]); // (strict: an undefined is an element)
     const script = readFileSync(runner.shellPath, "utf8");
     expect(script).not.toMatch(/\/proc|setsid|setpriv/);
   });
