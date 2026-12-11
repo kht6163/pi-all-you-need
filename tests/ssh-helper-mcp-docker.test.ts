@@ -93,7 +93,7 @@ const runArgv = (docker: string, name: string, scope: string, tag = TAG, ref = R
 const spawnOf = (w: Where, docker: string, extra: Record<string, unknown> = {}) => {
   const nonce = newNonce();
   const name = containerName(TAG, ID, nonce);
-  const v = checkMcpSpawn({ op: "spawn", argv: runArgv(docker, name, w.scope()), cwd: { kind: "neutral", id: ID }, env: w.env, pin: [pinOf(docker)], nonce, serverId: TAG, id: ID, container: name, ...extra });
+  const v = checkMcpSpawn({ op: "spawn", argv: runArgv(docker, name, w.scope()), cwd: { kind: "neutral", id: ID }, env: w.env, pin: [pinOf(docker)], nonce, serverId: TAG, host: "h0123456789", id: ID, container: name, ...extra });
   if (!v.ok) throw new Error(v.message);
   return { p: v.value, name, nonce };
 };
@@ -128,11 +128,11 @@ describe("a docker run's container, removed by the helper when the run ends", ()
       const run = runMcp(p, m.io, HOST, w.home, o);
       await poll(`${what}: ready`, () => m.json(SSH_FRAME.ready).length === 1, { ms: 10_000 });
       expect([what, m.json(SSH_FRAME.ready)[0]]).toEqual([what, { ok: true, value: { moved: [] } }]);
-      expect(JSON.parse(readFileSync(join(w.runDir, `${nonce}.json`), "utf8"))).toMatchObject({ mcp: true, id: ID, container: name });
+      expect(JSON.parse(readFileSync(join(w.runDir, "h0123456789", `${nonce}.json`), "utf8"))).toMatchObject({ mcp: true, id: ID, container: name });
       await poll(`${what}: the container`, () => w.has(name), { ms: 10_000 });
       act(m);
       await run;
-      expect([what, w.has(name), existsSync(join(w.runDir, `${nonce}.json`))]).toEqual([what, false, false]);
+      expect([what, w.has(name), existsSync(join(w.runDir, "h0123456789", `${nonce}.json`))]).toEqual([what, false, false]);
       const rm = rmCalls(w).at(-1)!;
       expect([what, rm.argv, rm.env.includes("PIAYN_MCP_RUN"), w.calls().find((c) => c.argv[0] === "run")!.env.includes("PIAYN_MCP_RUN")]).toEqual([what, ["rm", "-f", name], false, true]);
     }
@@ -166,7 +166,7 @@ describe("a docker run's container, removed by the helper when the run ends", ()
   test("the params: a pin, this home's tag (hex), the server's id, the run's nonce, piayn's tail before an image@sha256 (--pull=never, its name, this home's label, a scope's label) — else refused; this home's label or name without `container` refused; the scope is this account's", async () => {
     const w = where("params");
     const { p, name, nonce } = spawnOf(w, FAKE_DOCKER);
-    const base = { op: "spawn", argv: p.argv, cwd: p.cwd, env: {}, pin: p.pin, nonce, serverId: TAG, id: ID, container: name };
+    const base = { op: "spawn", argv: p.argv, cwd: p.cwd, env: {}, pin: p.pin, nonce, serverId: TAG, host: "h0123456789", id: ID, container: name };
     expect(checkMcpSpawn(base).ok).toBe(true);
     const tail = (over: (a: string[]) => string[]) => ({ argv: over([...p.argv]) });
     const bad: [string, Record<string, unknown>][] = [
@@ -188,11 +188,11 @@ describe("a docker run's container, removed by the helper when the run ends", ()
     for (const [what, over] of bad) expect([what, checkMcpSpawn({ ...base, ...over })]).toEqual([what, { ok: false, message: "invalid container" }]);
     for (const argv of [p.argv, [FAKE_DOCKER, "run", "--name", name, REF], [FAKE_DOCKER, "run", `--label=piayn.mcp=${TAG}`, REF], ["/bin/sh", "-c", `docker run --name=${name} x`]]) {
       expect([argv, checkMcpSpawn({ ...base, argv, container: undefined })]).toEqual([argv, { ok: false, message: "invalid container" }]);
-      expect(() => mcpSpawnParams({ argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, nonce, id: ID })).toThrow("invalid container");
+      expect(() => mcpSpawnParams({ argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, host: "h0123456789", nonce, id: ID })).toThrow("invalid container");
     }
-    expect(() => mcpSpawnParams({ argv: p.argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, nonce, id: ID, container: containerName(OTHER, ID, nonce), pin: p.pin })).toThrow("invalid container");
-    expect(() => mcpSpawnParams({ argv: p.argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, nonce, id: ID, container: name })).toThrow("invalid container");
-    expect(mcpSpawnParams({ argv: p.argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, nonce, id: ID, container: name, pin: p.pin }).container).toBe(name);
+    expect(() => mcpSpawnParams({ argv: p.argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, host: "h0123456789", nonce, id: ID, container: containerName(OTHER, ID, nonce), pin: p.pin })).toThrow("invalid container");
+    expect(() => mcpSpawnParams({ argv: p.argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, host: "h0123456789", nonce, id: ID, container: name })).toThrow("invalid container");
+    expect(mcpSpawnParams({ argv: p.argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: TAG, host: "h0123456789", nonce, id: ID, container: name, pin: p.pin }).container).toBe(name);
     // the scope is the helper's own (this account's pidfiles): a run labelled with another one is refused there
     const other = checkMcpSpawn({ ...base, argv: runArgv(FAKE_DOCKER, name, "f".repeat(16)) });
     expect(other.ok).toBe(true);
@@ -224,13 +224,13 @@ describe("a docker run's container, removed by the helper when the run ends", ()
     symlinkSync(proj, link);
     for (const [root, code] of [[proj, undefined], [link, "project_replaced"], [join(w.home, "gone"), "project_missing"]] as const) {
       const nonce = newNonce();
-      const v = checkMcpSpawn({ op: "spawn", argv: ["/bin/sh", "-c", "exit 0"], cwd: { kind: "neutral", id: ID }, env: w.env, pin: [], nonce, serverId: TAG, id: ID, root });
+      const v = checkMcpSpawn({ op: "spawn", argv: ["/bin/sh", "-c", "exit 0"], cwd: { kind: "neutral", id: ID }, env: w.env, pin: [], nonce, serverId: TAG, host: "h0123456789", id: ID, root });
       expect(v.ok).toBe(true);
       const m = memIo();
       await runMcp((v as any).value, m.io, HOST, w.home);
       expect([root, m.json(SSH_FRAME.ready)[0]?.error?.code]).toEqual([root, code]);
     }
-    expect(checkMcpSpawn({ op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: newNonce(), serverId: TAG, root: "rel" })).toEqual({ ok: false, message: "invalid root" });
+    expect(checkMcpSpawn({ op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: newNonce(), serverId: TAG, host: "h0123456789", root: "rel" })).toEqual({ ok: false, message: "invalid root" });
   });
 });
 
@@ -249,9 +249,9 @@ describe("the op `containers`: what runs that are gone left, of this home and th
     w.box("my-app", ours(w)); // another program that took the labels: not piayn's name
     w.box(n(TAG, "mnolabel000"), {}); // piayn's name, no label
     w.box("postgres", { "com.example": "x" });
-    // a live run of this home (its pidfile: the helper of a server still running)
-    mkdirSync(w.runDir, { recursive: true });
-    writeFileSync(join(w.runDir, `${newNonce()}.json`), JSON.stringify({ pid: null, pgid: null, start: null, desc: [], mcp: true, id: ID2, container: live }));
+    // a live run of this home (its pidfile: the helper of a server still running; (Stage 11.6s, D581) any host entry's)
+    mkdirSync(join(w.runDir, "hother00001"), { recursive: true });
+    writeFileSync(join(w.runDir, "hother00001", `${newNonce()}.json`), JSON.stringify({ pid: null, pgid: null, start: null, desc: [], mcp: true, id: ID2, container: live }));
     const before = w.names();
     const r = await containers(w, { keep: [kept] });
     expect(r.removed).toEqual([orphan]);
@@ -354,7 +354,7 @@ describe("over the test channels (the helper's test build) and the client's chec
     w = where("chan");
     const c = localChannels(w.home);
     chans.push(c);
-    h = { open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: TAG };
+    h = { open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: TAG, host: "h0123456789" };
     await ensureHelper(h);
   });
 
@@ -387,7 +387,7 @@ describe("over the test channels (the helper's test build) and the client's chec
     const op = async (answer: unknown, params: Record<string, unknown> = { op: "containers", docker: pinOf(FAKE_DOCKER), env: {}, keep: [] }) => {
       const c = chan(answer);
       const nonce = newNonce();
-      const x = mcpCall(c.ch, { ...params, nonce, serverId: TAG } as any);
+      const x = mcpCall(c.ch, { ...params, nonce, serverId: TAG, host: "h0123456789" } as any);
       c.begin(nonce);
       return x;
     };

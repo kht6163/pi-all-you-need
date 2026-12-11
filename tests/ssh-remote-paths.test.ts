@@ -198,14 +198,14 @@ describe("the win32 path flavor", () => {
     const host = { os: () => LINUX, home: () => HERE };
     const m = worktreeMethods(t, host);
     const env = { Path: "C:\\Windows\\System32", SystemRoot: "C:\\Windows" };
-    expect(await m.worktreeCheck({ env, serverId: "srv-win" })).toEqual({ dotGit: "missing", above: false, refused: { code: "project_missing", message: "the project folder is gone" } });
+    expect(await m.worktreeCheck({ env, serverId: "srv-win", host: "h0123456789" })).toEqual({ dotGit: "missing", above: false, refused: { code: "project_missing", message: "the project folder is gone" } });
     expect(asked).toEqual([`${ROOT}\\.git`]);
-    expect(await m.worktreeCheck({ env: { "A-B": "x" }, serverId: "srv-win" }).catch((e) => e.code)).toBe("invalid");
-    expect(await m.worktreeAdd({ source: ROOT, sessionId: "5", max: 0, env, serverId: "srv-win" }).catch((e) => e.code)).toBe("not_supported");
+    expect(await m.worktreeCheck({ env: { "A-B": "x" }, serverId: "srv-win", host: "h0123456789" }).catch((e) => e.code)).toBe("invalid");
+    expect(await m.worktreeAdd({ source: ROOT, sessionId: "5", max: 0, env, serverId: "srv-win", host: "h0123456789" }).catch((e) => e.code)).toBe("not_supported");
     // the step's root under the win32 rules, then under the posix ones
     const unc = `/${HERE}`;
     const sh = { PATH: "/usr/bin:/bin", HOME: HERE };
-    const under = async (flavor: typeof WIN32) => (await worktreeMethods({ ...t, root: unc, flavor }, host).worktreeCheck({ env: sh, serverId: "srv-win" })).refused?.code;
+    const under = async (flavor: typeof WIN32) => (await worktreeMethods({ ...t, root: unc, flavor }, host).worktreeCheck({ env: sh, serverId: "srv-win", host: "h0123456789" })).refused?.code;
     expect([await under(WIN32), await under(POSIX)]).toEqual(["project_missing", "project_replaced"]);
     expect(asked.slice(1)).toEqual([win32.join(unc, ".git"), `${HERE}/.git`]);
   });

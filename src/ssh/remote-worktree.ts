@@ -36,7 +36,7 @@ import { NUM_ID } from "../ids.ts";
 import type { ConfineFlavor } from "./confine.ts";
 import type { OsAdapter } from "./remote-os.ts";
 import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
-import { SSH_FRAME, SSH_LIMITS, type SshWorktreeStep } from "./types.ts";
+import { SSH_FRAME, SSH_HOST_ID, SSH_LIMITS, type SshWorktreeStep } from "./types.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
 const testBuild = typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD;
@@ -106,7 +106,7 @@ const invalid = (message: string) => Object.assign(new Error(message), { code: "
  * (Stage 10.3c) worktreeAdd's parameters: one it does not know is refused as not_supported, so a server newer than
  * this helper makes the worktree with its steps one by one instead of a worktree without what it asked for.
  */
-const ADD_KEYS = new Set(["source", "from", "sessionId", "max", "claim", "env", "serverId", "__budgetMs", "at", "carry", "include"]);
+const ADD_KEYS = new Set(["source", "from", "sessionId", "max", "claim", "env", "serverId", "host", "__budgetMs", "at", "carry", "include"]);
 /** (Stage 10.3c) The ignored files copied: their count at most, a .worktreeinclude's size and lines at most, the patterns (src/worktree-settings.ts). */
 export const INCLUDE_LIMITS = { files: 1000, fileBytes: WORKTREE_INCLUDE.bytes, lines: WORKTREE_INCLUDE.lines, patterns: 20, patternChars: 200, argBytes: 64 * 1024 } as const;
 /**
@@ -173,7 +173,7 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
       env: { ...ctx.env, ...GIT_REMOTE_ENV, ...GIT_SAFE_ENV, ...(o.env ?? {}) }, stdin: false,
       timeoutMs, maxBytes: o.maxBytes ?? STEP_DEFAULTS.maxBytes, keepTail: false,
       // (a claimed make's: the claim and a step number, so the server can reap what a killed helper left, Stage 6.9a)
-      nonce: ctx.claim ? `${ctx.claim}${(++ctx.steps).toString(16).padStart(8, "0")}` : randomBytes(16).toString("hex"), serverId: ctx.serverId,
+      nonce: ctx.claim ? `${ctx.claim}${(++ctx.steps).toString(16).padStart(8, "0")}` : randomBytes(16).toString("hex"), serverId: ctx.serverId, host: ctx.host,
     });
     if (!v.ok) return { refused: { code: "invalid", message: v.message } };
     const s = stepIo();
@@ -197,10 +197,11 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
     }
     if (size > SSH_LIMITS.envBytes) throw invalid("the environment is over its cap");
     if (typeof o.serverId !== "string" || !SERVER_ID.test(o.serverId)) throw invalid("invalid serverId");
+    if (typeof o.host !== "string" || !SSH_HOST_ID.test(o.host)) throw invalid("invalid host");
     // (a test build may shorten the budget)
     const budget = testBuild && Number.isFinite(o.__budgetMs) ? Number(o.__budgetMs) : SSH_LIMITS.worktree.budgetMs;
     if (o.claim !== undefined && (typeof o.claim !== "string" || !CLAIM_NONCE.test(o.claim))) throw invalid("invalid claim");
-    return { env: env as Record<string, string>, serverId: o.serverId as string, deadline: performance.now() + budget, claim: o.claim as string | undefined, steps: 0 };
+    return { env: env as Record<string, string>, serverId: o.serverId as string, host: o.host as string, deadline: performance.now() + budget, claim: o.claim as string | undefined, steps: 0 };
   }
 
   /**
@@ -480,6 +481,6 @@ export function worktreeMethods(t: WorktreeFs, host: WorktreeHost) {
  * A worktreeAdd call's: the login environment, the pidfiles' server id, the end of its budget (performance.now()); the
  * claim (Stage 6.9a) and the steps run so far (their pidfiles' nonces).
  */
-type Ctx = { env: Record<string, string>; serverId: string; deadline: number; claim?: string; steps: number };
+type Ctx = { env: Record<string, string>; serverId: string; host: string; deadline: number; claim?: string; steps: number };
 /** (Stage 10.3c) The ignored files a worktreeAdd copied: each one as the worktree has it, how many skipped, `more`, `failed`. */
 type Included = { copied: CopyIntoAnswer["copied"]; skipped: number; more: boolean; failed?: string };

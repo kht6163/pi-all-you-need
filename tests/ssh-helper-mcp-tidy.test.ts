@@ -48,7 +48,8 @@ const npx = (dir: string, hash: string, packages: unknown) => {
 const caches = (dir: string) => {
   for (const d of [join(dir, "cache", "npm", "_cacache"), join(dir, "cache", "uv", "archive-v0"), join(dir, "python", "cpython")]) mkdirSync(d, { recursive: true });
 };
-const live = (base: string, nonce: string, rec: Record<string, unknown>) => writeFileSync(join(base, "run", `${nonce}.json`), JSON.stringify(rec));
+// (Stage 11.6s, D581) in a host entry's folder: any entry's live run keeps what it uses
+const live = (base: string, nonce: string, rec: Record<string, unknown>) => { mkdirSync(join(base, "run", "hother00001"), { recursive: true }); writeFileSync(join(base, "run", "hother00001", `${nonce}.json`), JSON.stringify(rec)); };
 const N1 = "0".repeat(31) + "1", N2 = "0".repeat(31) + "2";
 const refusal = (f: () => unknown) => { try { f(); } catch (e) { if (e instanceof McpOpError) return e.code; throw e; } return "none"; };
 
@@ -181,7 +182,7 @@ describe("tidy", () => {
   });
 
   test("a spawn names its server (the pidfile records it): a neutral folder of another id, or a bad id, refused", () => {
-    const base = { argv: ["/usr/bin/true"], env: {}, nonce: N1, serverId: SRV };
+    const base = { argv: ["/usr/bin/true"], env: {}, nonce: N1, serverId: SRV, host: "h0123456789" };
     expect(mcpSpawnParams({ ...base, cwd: { kind: "neutral", id: A }, id: A }).id).toBe(A);
     expect(mcpSpawnParams({ ...base, cwd: { kind: "project", root: "/p" }, id: B }).id).toBe(B);
     expect(() => mcpSpawnParams({ ...base, cwd: { kind: "neutral", id: A }, id: B })).toThrow("invalid id");

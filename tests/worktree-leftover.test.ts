@@ -361,7 +361,7 @@ describe("claims over a local project's backend", () => {
     const home = join(tmp, "helper-home");
     mkdirSync(home, { recursive: true });
     const ch = localChannels(home);
-    const h: HelperHost = { open: ch.open, family: "posix", runtime: helperRuntime("/usr/local/bin/bun"), bundle: await buildRemoteHelper(true), serverId: "srv-claim" };
+    const h: HelperHost = { open: ch.open, family: "posix", runtime: helperRuntime("/usr/local/bin/bun"), bundle: await buildRemoteHelper(true), serverId: "srv-claim", host: "h0123456789" };
     await ensureHelper(h);
     const root = realpathSync(home);
     hostGit(root, ["init", "-q"]);
@@ -373,11 +373,11 @@ describe("claims over a local project's backend", () => {
     try {
       const n = newClaim();
       const env = { HOME: root, PATH: "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" };
-      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "60", max: 1000, env, serverId: "srv-claim", claim: n }], [root]);
+      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "60", max: 1000, env, serverId: "srv-claim", host: "h0123456789", claim: n }], [root]);
       expect(r).toMatchObject({ ok: true, value: { made: { path: wt(root, "60-2"), branch: "piayn/60-2", source: root } } });
       expect(r.value.steps.map((x: any) => x.what)).toContain("claim");
       expect(JSON.parse(readFileSync(claimPath(POSIX_PATHS, root, "60-2"), "utf8"))).toEqual({ session: "60", nonce: n, path: wt(root, "60-2"), branch: "piayn/60-2" });
-      expect((await fs.call("worktreeAdd", [{ source: root, sessionId: "61", max: 1000, env, serverId: "srv-claim", claim: "ABC" }], [root]))?.error?.code).toBe("invalid");
+      expect((await fs.call("worktreeAdd", [{ source: root, sessionId: "61", max: 1000, env, serverId: "srv-claim", host: "h0123456789", claim: "ABC" }], [root]))?.error?.code).toBe("invalid");
       // a carry that fails (the stash's clean filter): the folder, the branch and then the claim go
       writeFileSync(join(root, ".gitattributes"), "*.txt filter=x\n");
       hostGit(root, ["add", ".gitattributes"]);
@@ -386,7 +386,7 @@ describe("claims over a local project's backend", () => {
       hostGit(root, ["config", "filter.x.required", "true"]);
       hostGit(root, ["config", "filter.x.clean", "false"]);
       writeFileSync(join(root, "a.txt"), "one\ntwo\n");
-      const add = (sid: string) => fs.call("worktreeAdd", [{ source: root, sessionId: sid, max: 1000, env, serverId: "srv-claim", claim: newClaim() }], [root]);
+      const add = (sid: string) => fs.call("worktreeAdd", [{ source: root, sessionId: sid, max: 1000, env, serverId: "srv-claim", host: "h0123456789", claim: newClaim() }], [root]);
       expect((await add("62")).value.failed).toBe("stash");
       expect([branches(root).filter((b) => b.startsWith("piayn/62")), entries(root).filter((e) => e.includes("62"))]).toEqual([[], []]);
       // its claim taken meanwhile (another nonce: the server dropped what the make left, another make took the name):

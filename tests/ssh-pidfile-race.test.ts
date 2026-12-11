@@ -12,7 +12,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-ssh-pidrace-");
-const RUN = join(tmp, ".cache", "piayn", "srv-race", "run");
+const RUN = join(tmp, ".cache", "piayn", "srv-race", "run", "h0123456789");
 const reaps: { killed: number; removed: number }[] = [];
 let reapDir: (dir: string, os: any) => { killed: number; removed: number };
 let HOST: any;
@@ -38,7 +38,7 @@ describe("a run's pidfile and a reap at the same moment", () => {
     mkdirSync(join(tmp, "p"), { recursive: true });
     const root = realpathSync(join(tmp, "p"));
     const nonce = "c".repeat(32);
-    const v = checkRunParams({ argv: ["sleep", "30"], cwd: [], root, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce, serverId: "srv-race" });
+    const v = checkRunParams({ argv: ["sleep", "30"], cwd: [], root, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce, serverId: "srv-race", host: "h0123456789" });
     if (!v.ok) throw new Error(v.message);
     let end = () => {};
     let exit: any;

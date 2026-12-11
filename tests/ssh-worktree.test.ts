@@ -46,7 +46,7 @@ afterAll(() => {
 const helpers = (n: number) => 5_000 + n * 2_500;
 let bundle: HelperBundle;
 beforeAll(async () => { bundle = await buildRemoteHelper(true); });
-const hostOf = (c: LocalChannels): HelperHost => ({ open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: "srv-wt" });
+const hostOf = (c: LocalChannels): HelperHost => ({ open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: "srv-wt", host: "h0123456789" });
 async function host(name: string) {
   const home = join(tmp, name);
   mkdirSync(home, { recursive: true });
@@ -83,7 +83,7 @@ describe("worktreeAdd on the host's helper", () => {
     writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*|$GIT_NO_LAZY_FETCH $GIT_TERMINAL_PROMPT $GIT_CONFIG_NOSYSTEM $GIT_OPTIONAL_LOCKS $GIT_LITERAL_PATHSPECS|\${GIT_AUTHOR_NAME:-}|$MARK" >> '${log}'\nexec '${Bun.which("git")}' "$@"\n`, { mode: 0o755 });
     const fs = pool(a.c, root);
     try {
-      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "5", max: 1000, env: loginEnv(a.home, { PATH: `${bin}:/usr/bin:/bin`, MARK: "login" }), serverId: "srv-wt" }], [root]);
+      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "5", max: 1000, env: loginEnv(a.home, { PATH: `${bin}:/usr/bin:/bin`, MARK: "login" }), serverId: "srv-wt", host: "h0123456789" }], [root]);
       const path = join(root, WORKTREES_DIR, "5");
       expect(r).toMatchObject({ ok: true, value: { made: { path, branch: "piayn/5", skipped: [], source: root } } });
       expect(r.value.steps.map((s: any) => s.what).sort()).toEqual(["appendExclude", "copyNew", "git ls-files --others", "git show-ref --verify", "git stash apply", "git stash create", "git worktree add", "git worktree prune", "kind"]);
@@ -120,7 +120,7 @@ describe("worktreeAdd on the host's helper", () => {
     hostGit(fs2, ["config", "filter.x.clean", "head -c 100000 /dev/zero | tr '\\0' x >&2; false"]);
     const call = async (root: string) => {
       const fs = pool(a.c, root);
-      try { return await fs.call("worktreeAdd", [{ source: root, sessionId: "6", max: 1000, env: loginEnv(a.home), serverId: "srv-wt" }], [root]); } finally { fs.stop(); }
+      try { return await fs.call("worktreeAdd", [{ source: root, sessionId: "6", max: 1000, env: loginEnv(a.home), serverId: "srv-wt", host: "h0123456789" }], [root]); } finally { fs.stop(); }
     };
     const add = await call(fs1);
     expect(add).toMatchObject({ ok: true, value: { failed: "add", r: { code: 128, timedOut: false } } });
@@ -143,20 +143,20 @@ describe("worktreeAdd on the host's helper", () => {
     try {
       const env = loginEnv(a.home);
       const head = hostGit(root, ["rev-parse", "HEAD"]);
-      expect(await fs.call("worktreeCheck", [{ env, serverId: "srv-wt" }], [root])).toEqual({ ok: true, value: { dotGit: "dir", above: false, r: { code: 0, stdout: `${root}\n.git\n${head}`, stderr: "", truncated: false, timedOut: false } } });
-      expect(await fp.call("worktreeCheck", [{ env, serverId: "srv-wt" }], [plain])).toMatchObject({ ok: true, value: { dotGit: "missing", above: false, r: { code: 128, stdout: "" } } });
-      expect((await fs.call("worktreeCheck", [{ env: { "A-B": "x" }, serverId: "srv-wt" }], [root]))?.error?.code).toBe("invalid");
+      expect(await fs.call("worktreeCheck", [{ env, serverId: "srv-wt", host: "h0123456789" }], [root])).toEqual({ ok: true, value: { dotGit: "dir", above: false, r: { code: 0, stdout: `${root}\n.git\n${head}`, stderr: "", truncated: false, timedOut: false } } });
+      expect(await fp.call("worktreeCheck", [{ env, serverId: "srv-wt", host: "h0123456789" }], [plain])).toMatchObject({ ok: true, value: { dotGit: "missing", above: false, r: { code: 128, stdout: "" } } });
+      expect((await fs.call("worktreeCheck", [{ env: { "A-B": "x" }, serverId: "srv-wt", host: "h0123456789" }], [root]))?.error?.code).toBe("invalid");
       // a fork: the top level of the folder it is made from is the source
-      const first = await fs.call("worktreeAdd", [{ source: root, sessionId: "13", max: 1000, env, serverId: "srv-wt" }], [root]);
+      const first = await fs.call("worktreeAdd", [{ source: root, sessionId: "13", max: 1000, env, serverId: "srv-wt", host: "h0123456789" }], [root]);
       const from = join(first.value.made.path, "sub");
       mkdirSync(from);
-      const fork = await fs.call("worktreeAdd", [{ from, sessionId: "14", max: 1000, env, serverId: "srv-wt" }], [root]);
+      const fork = await fs.call("worktreeAdd", [{ from, sessionId: "14", max: 1000, env, serverId: "srv-wt", host: "h0123456789" }], [root]);
       expect(fork).toMatchObject({ ok: true, value: { made: { path: join(root, WORKTREES_DIR, "14"), branch: "piayn/14", source: first.value.made.path } } });
       expect(fork.value.steps[0].what).toBe("git rev-parse --show-toplevel");
       expect(readFileSync(join(root, WORKTREES_DIR, "14", "new.txt"), "utf8")).toBe("new\n");
-      const nowhere = await fs.call("worktreeAdd", [{ from: join(root, "nowhere"), sessionId: "15", max: 1000, env, serverId: "srv-wt" }], [root]);
+      const nowhere = await fs.call("worktreeAdd", [{ from: join(root, "nowhere"), sessionId: "15", max: 1000, env, serverId: "srv-wt", host: "h0123456789" }], [root]);
       expect(nowhere).toMatchObject({ ok: true, value: { failed: "source", refused: { code: "bad_cwd" } } });
-      expect((await fs.call("worktreeAdd", [{ from, source: root, sessionId: "16", max: 0, env, serverId: "srv-wt" }], [root]))?.error?.code).toBe("invalid");
+      expect((await fs.call("worktreeAdd", [{ from, source: root, sessionId: "16", max: 0, env, serverId: "srv-wt", host: "h0123456789" }], [root]))?.error?.code).toBe("invalid");
       expect([branches(root), folders(root)]).toEqual([["piayn/13", "piayn/14"], ["13", "14"]]);
     } finally { fs.stop(); fp.stop(); }
   }, helpers(3));
@@ -166,7 +166,7 @@ describe("worktreeAdd on the host's helper", () => {
     const root = repo(join(a.home, "proj"));
     const fs = pool(a.c, root);
     try {
-      const good = { source: root, sessionId: "7", max: 0, env: loginEnv(a.home), serverId: "srv-wt" };
+      const good = { source: root, sessionId: "7", max: 0, env: loginEnv(a.home), serverId: "srv-wt", host: "h0123456789" };
       const code = async (o: Record<string, unknown>) => (await fs.call("worktreeAdd", [o], [root]))?.error?.code;
       expect(await Promise.all([
         code({ ...good, sessionId: "7/../8" }), code({ ...good, sessionId: 7 }), code({ ...good, source: a.home }), code({ ...good, source: join(root, "a.txt") }),
@@ -187,7 +187,7 @@ describe("worktreeAdd on the host's helper", () => {
   }
   const dirnameOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
   const start = (fs: ReturnType<typeof pool>, root: string, sid: string, more: Record<string, unknown> = {}) =>
-    fs.call("worktreeAdd", [{ source: root, sessionId: sid, max: 0, env: loginEnv(dirnameOf(root)), serverId: "srv-wt", ...more }], [root]);
+    fs.call("worktreeAdd", [{ source: root, sessionId: sid, max: 0, env: loginEnv(dirnameOf(root)), serverId: "srv-wt", host: "h0123456789", ...more }], [root]);
 
   test("the call's budget: a step past it times out and the call answers, a worktree it made removed", async () => {
     const a = await host("budget");
@@ -279,7 +279,7 @@ describe("(Stage 10.3c) worktreeAdd's plan: a base commit, no carry, the ignored
     writeFileSync(join(bin, "git"), `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${Bun.which("git")}' "$@"\n`, { mode: 0o755 });
     const fs = pool(a.c, root);
     try {
-      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "31", max: 1000, at, carry: false, env: loginEnv(a.home, { PATH: `${bin}:/usr/bin:/bin` }), serverId: "srv-wt" }], [root]);
+      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "31", max: 1000, at, carry: false, env: loginEnv(a.home, { PATH: `${bin}:/usr/bin:/bin` }), serverId: "srv-wt", host: "h0123456789" }], [root]);
       const path = join(root, WORKTREES_DIR, "31");
       expect(r).toMatchObject({ ok: true, value: { made: { path, branch: "piayn/31", skipped: [], source: root, at, carry: false } } });
       expect(r.value.steps.map((s: any) => s.what).sort()).toEqual(["appendExclude", "git show-ref --verify", "git worktree add", "git worktree prune", "kind"]);
@@ -297,7 +297,7 @@ describe("(Stage 10.3c) worktreeAdd's plan: a base commit, no carry, the ignored
     const { root, at } = based(join(a.home, "proj"), outside);
     const fs = pool(a.c, root);
     const env = loginEnv(a.home);
-    const make = (sessionId: string, more: Record<string, unknown>) => fs.call("worktreeAdd", [{ source: root, sessionId, max: 1_000_000, at, carry: false, env, serverId: "srv-wt", ...more }], [root]);
+    const make = (sessionId: string, more: Record<string, unknown>) => fs.call("worktreeAdd", [{ source: root, sessionId, max: 1_000_000, at, carry: false, env, serverId: "srv-wt", host: "h0123456789", ...more }], [root]);
     const inc = (r: any) => { const i = r?.value?.made?.include; return i && { ...i, copied: i.copied.map((c: any) => c.path).sort() }; };
     const tree = (p: string) => (Bun.spawnSync(["find", ".", "-name", ".git", "-prune", "-o", "-type", "f", "-print"], { cwd: p }).stdout.toString().split("\n").filter(Boolean).map((x) => x.slice(2)).sort());
     try {
@@ -315,7 +315,7 @@ describe("(Stage 10.3c) worktreeAdd's plan: a base commit, no carry, the ignored
       expect(tree(join(root, WORKTREES_DIR, "33"))).toEqual([".gitignore", "a.txt", "api/.env", "b.txt", "ignored.txt", "keep.env"]);
       // .worktreeinclude wins over the env rule (its "!" too); a size over the cap: left out, said
       writeFileSync(join(root, ".worktreeinclude"), "*.env\n.env\n!api/.env\nignored.txt\n");
-      const capped = await fs.call("worktreeAdd", [{ source: root, sessionId: "34", max: 5, at, carry: false, env, serverId: "srv-wt", include: { use: "auto" } }], [root]);
+      const capped = await fs.call("worktreeAdd", [{ source: root, sessionId: "34", max: 5, at, carry: false, env, serverId: "srv-wt", host: "h0123456789", include: { use: "auto" } }], [root]);
       // (.env copied; config/.env, ignored.txt, keep.env and node_modules/x/.env past the 5 bytes)
       expect(inc(capped)).toEqual({ copied: [".env"], skipped: 4, more: false });
       expect(tree(join(root, WORKTREES_DIR, "34"))).toEqual([".env", ".gitignore", "a.txt", "b.txt", "keep.env"]);
@@ -338,7 +338,7 @@ describe("(Stage 10.3c) worktreeAdd's plan: a base commit, no carry, the ignored
     chmodSync(join(root, "ignored.txt"), 0o6755); // (S2: the copy never keeps setuid, setgid)
     const fs = pool(a.c, root);
     try {
-      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "35", max: 1_000_000, at: noign, carry: false, env: loginEnv(a.home), serverId: "srv-wt", include: { use: "custom", patterns: [".env", "api/", "ignored.txt"] } }], [root]);
+      const r = await fs.call("worktreeAdd", [{ source: root, sessionId: "35", max: 1_000_000, at: noign, carry: false, env: loginEnv(a.home), serverId: "srv-wt", host: "h0123456789", include: { use: "custom", patterns: [".env", "api/", "ignored.txt"] } }], [root]);
       const i = r?.value?.made?.include;
       expect(i && { ...i, copied: i.copied.map((c: any) => c.path).sort() }).toEqual({ copied: ["ignored.txt"], skipped: 4, more: false }); // (.env, api/.env, node_modules/x/.env: not ignored there; config/.env: under its link)
       const path = join(root, WORKTREES_DIR, "35");
@@ -353,7 +353,7 @@ describe("(Stage 10.3c) worktreeAdd's plan: a base commit, no carry, the ignored
     const root = repo(join(a.home, "proj"));
     const fs = pool(a.c, root);
     try {
-      const good = { source: root, sessionId: "35", max: 0, env: loginEnv(a.home), serverId: "srv-wt" };
+      const good = { source: root, sessionId: "35", max: 0, env: loginEnv(a.home), serverId: "srv-wt", host: "h0123456789" };
       const code = async (o: Record<string, unknown>) => (await fs.call("worktreeAdd", [o], [root]))?.error?.code;
       expect(await Promise.all([
         code({ ...good, at: "HEAD" }), code({ ...good, at: "--orphan" }), code({ ...good, at: "a".repeat(39) }), code({ ...good, carry: "no" }),

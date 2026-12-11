@@ -436,8 +436,8 @@ export async function frameCall(ch: SshChannel, params: Record<string, unknown> 
 
 // ---- run mode (§6.5) ------------------------------------------------------------------------------------------------
 
-/** The run mode's params frame: SshRunParams and the server id naming the pidfile's folder. */
-export type HelperRunParams = SshRunParams & { serverId: string };
+/** The run mode's params frame: SshRunParams and the server id and host entry's id naming the pidfile's folder. */
+export type HelperRunParams = SshRunParams & { serverId: string; host: string };
 export type ShellOutputSkip = { bytes: number; newlines: number; endsWithNewline: boolean };
 export type RunStreamOptions = {
   /** the command's stdin (params.stdin must be true): `i` frames, then `I` */
@@ -464,7 +464,7 @@ export const hasNul = (s: string) => s.includes("\0");
  * caller's extras. `userCommand` (Stage 7.1m, D380): `user`, the login PATH as it is (else the helper keeps PATH's
  * absolute entries only).
  */
-export function runParams(root: string, argv: readonly string[], opts: RunOptions & { cwds?: readonly string[] }, base: { serverId: string; env?: Record<string, string>; nonce?: string; window?: SshRunParams["window"] }): HelperRunParams {
+export function runParams(root: string, argv: readonly string[], opts: RunOptions & { cwds?: readonly string[] }, base: { serverId: string; host: string; env?: Record<string, string>; nonce?: string; window?: SshRunParams["window"] }): HelperRunParams {
   if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-")) throw new Error("invalid argv");
   for (const [k, v] of Object.entries(opts.env ?? {})) if (!ENV_NAME.test(k) || typeof v !== "string" || hasNul(v)) throw new Error(`invalid environment variable: ${k}`);
   if (opts.stdoutTo !== undefined) throw new HelperError("remote_unsupported", "stdoutTo is not available for a remote project", { feature: "stdoutTo" });
@@ -472,7 +472,7 @@ export function runParams(root: string, argv: readonly string[], opts: RunOption
   return {
     argv: [...argv], cwd: opts.cwd !== undefined ? [opts.cwd] : [...(opts.cwds ?? [])], root, ...(env ? { env } : {}),
     stdin: opts.stdin !== undefined, timeoutMs: opts.timeoutMs ?? RUN_TIMEOUT_MS, maxBytes: Math.max(0, opts.maxBytes ?? RUN_MAX_BYTES),
-    keepTail: opts.keepTail === true, ...(base.window ? { window: base.window } : {}), nonce: base.nonce ?? newNonce(), serverId: base.serverId,
+    keepTail: opts.keepTail === true, ...(base.window ? { window: base.window } : {}), nonce: base.nonce ?? newNonce(), serverId: base.serverId, host: base.host,
     ...(opts.userCommand ? { user: true as const } : {}),
   };
 }
@@ -738,6 +738,8 @@ export function remoteFsPool(spawn: HelperSpawn, root: string, log?: (l: string)
 /** What the client needs to drive a host's helper: how to open a channel there, its family and runtime, the bundle. */
 export type HelperHost = {
   open: HelperOpen; family: SshShellFamily; runtime: HelperRuntime; bundle: HelperBundle; serverId: string;
+  /** (Stage 11.6s, D581) the host entry's id (data/ssh/hosts.json): its runs' records are its own on the host */
+  host: string;
   /**
    * The install over sftp (§6.2): `run(batch)` runs the host sftp over the master (the transport's sftpArgs, the
    * batch on stdin) and answers its exit status; `tmpDir` is where the bundle is written for its put (data/run/ssh).
@@ -818,11 +820,12 @@ export async function captureEnv(h: HelperHost): Promise<{ env: Record<string, s
   return { env, source: v.source };
 }
 /**
- * Kills what runs of a previous connection left (§6.6); the counts. `prefix` (Stage 6.9a, D368): only the runs whose
- * nonce starts with it (a worktree make's steps, its claim: their helper died, the connection's other runs go on).
+ * Kills what runs of this host entry's previous connection left (§6.6; and what a piayn before 11.6s left, D581); the
+ * counts. `prefix` (Stage 6.9a, D368): only the runs whose nonce starts with it (a worktree make's steps, its claim:
+ * their helper died, the connection's other runs go on).
  */
 export async function reapRemote(h: HelperHost, prefix?: string): Promise<{ killed: number; removed: number }> {
-  const v = await call(h, "reap", { serverId: h.serverId, ...(prefix !== undefined ? { prefix } : {}) });
+  const v = await call(h, "reap", { serverId: h.serverId, host: h.host, ...(prefix !== undefined ? { prefix } : {}) });
   if (!plainObj(v) || !isCount(v.killed) || !isCount(v.removed)) throw broken("a reap answer of the wrong shape");
   return { killed: v.killed, removed: v.removed };
 }
@@ -841,7 +844,7 @@ export async function authorizeRemote(h: HelperHost, line: string): Promise<"add
 }
 /** run() for a remote project's folder on this host: a run-mode channel (short or long by its timeout), runRemote. */
 export async function remoteRun(h: HelperHost, root: string, argv: readonly string[], opts: RunOptions & { cwds?: readonly string[]; session?: string } = {}, env?: Record<string, string>): Promise<RunResult> {
-  const params = runParams(root, argv, opts, { serverId: h.serverId, env });
+  const params = runParams(root, argv, opts, { serverId: h.serverId, host: h.host, env });
   if (opts.signal?.aborted) throw new Error("aborted");
   const ch = await h.open({ command: helperCommand(h.family, h.runtime, h.bundle.sha12, "run"), kind: runKind(params), session: opts.session, signal: opts.signal });
   return runRemote(ch, params, { stdin: opts.stdin, signal: opts.signal });

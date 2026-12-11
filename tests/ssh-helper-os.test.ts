@@ -58,7 +58,7 @@ function host(name: string) {
 }
 let bundle: HelperBundle;
 beforeAll(async () => { bundle = await buildRemoteHelper(true); });
-const hostOf = (c: LocalChannels, o: Partial<HelperHost> = {}): HelperHost => ({ open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: "srv-os", ...o });
+const hostOf = (c: LocalChannels, o: Partial<HelperHost> = {}): HelperHost => ({ open: c.open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: "srv-os", host: "h0123456789", ...o });
 
 // ---- win32 confinement ------------------------------------------------------------------------------------------------
 
@@ -361,7 +361,7 @@ describe("runCommand and the OS adapter (Stage 6.9s, D374): the kill says whethe
       track: (pid, start) => { startSeen = start; tracking = { stop: () => { stopped++; } }; return tracking; },
     };
     const params = (argv: string[], timeoutMs: number) => {
-      const v = checkRunParams({ argv, cwd: [], root, stdin: false, timeoutMs, maxBytes: 4096, keepTail: false, nonce: "1".repeat(32), serverId: "srv-os" });
+      const v = checkRunParams({ argv, cwd: [], root, stdin: false, timeoutMs, maxBytes: 4096, keepTail: false, nonce: "1".repeat(32), serverId: "srv-os", host: "h0123456789" });
       if (!v.ok) throw new Error(v.message);
       return v.value;
     };
@@ -380,7 +380,7 @@ test("(Stage 11.4e, AU3 #5) the window: what a fast command writes between two f
   mkdirSync(join(tmp, "run-window"), { recursive: true });
   const v = checkRunParams({
     argv: ["sh", "-c", "head -c 100000000 /dev/zero | tr '\\0' a; echo; echo end"], cwd: [], root: realpathSync(join(tmp, "run-window")), stdin: false, timeoutMs: 60_000,
-    maxBytes: 4096, keepTail: false, window: { maxBytes: 4096, maxLines: 100, minIntervalMs: 60_000 }, nonce: "2".repeat(32), serverId: "srv-os",
+    maxBytes: 4096, keepTail: false, window: { maxBytes: 4096, maxLines: 100, minIntervalMs: 60_000 }, nonce: "2".repeat(32), serverId: "srv-os", host: "h0123456789",
   });
   if (!v.ok) throw new Error(v.message);
   const r = runIo();
@@ -458,7 +458,7 @@ describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's a
     chmodSync(join(root, "git"), 0o755);
     const gitDir = dirname(Bun.which("git")!);
     const params = (PATH: string) => {
-      const v = checkRunParams({ argv: ["git", "--version"], cwd: [], root, env: { PATH }, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce: "0".repeat(32), serverId: "srv-os" });
+      const v = checkRunParams({ argv: ["git", "--version"], cwd: [], root, env: { PATH }, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce: "0".repeat(32), serverId: "srv-os", host: "h0123456789" });
       if (!v.ok) throw new Error(v.message);
       return v.value;
     };
@@ -483,7 +483,7 @@ describe("the program a run starts (Stage 6.9r, D373): a bare name from PATH's a
       GIT_CONFIG_GLOBAL: "g.cfg", HOME: "C:\\Users\\u", PYTHONPATH: "src", TZDIR: "zi",
     };
     const params = (user: boolean) => {
-      const v = checkRunParams({ argv: ["/usr/bin/env"], cwd: [], root, env, stdin: false, timeoutMs: 20_000, maxBytes: 65536, keepTail: false, nonce: "1".repeat(32), serverId: "srv-os", user });
+      const v = checkRunParams({ argv: ["/usr/bin/env"], cwd: [], root, env, stdin: false, timeoutMs: 20_000, maxBytes: 65536, keepTail: false, nonce: "1".repeat(32), serverId: "srv-os", host: "h0123456789", user });
       if (!v.ok) throw new Error(v.message);
       return v.value;
     };

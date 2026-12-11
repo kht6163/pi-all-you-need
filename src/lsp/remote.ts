@@ -6,6 +6,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { SSH_HOST_ID } from "../ssh/types.ts";
 import { LSP_PACKAGES, lspPackage } from "./bundle.ts";
 
 export type LspArchive = { bytes: Uint8Array; sha12: string };
@@ -106,12 +107,12 @@ export function installScript(sha12: string): string {
     + `tar -xzf - -C "$t"; chmod -R go-w "$t"; chmod 755 "$t"; touch "$t/.ok"; if [ -f "$d/.ok" ]; then rm -rf "$t"; else rm -rf "$d"; mv "$t" "$d"; fi; ${tidyScript(LSP_REMOTE_DIR, sha12, "bundle")}; echo "ok $HOME"`;
 }
 /**
- * The resident memory (KiB) of the run-mode command whose pidfile is ~/.cache/piayn/<serverId>/run/<nonce>.json and of
- * its descendants, from ps (Linux and macOS print the same columns).
+ * The resident memory (KiB) of the run-mode command whose pidfile is ~/.cache/piayn/<serverId>/run/<host>/<nonce>.json
+ * (Stage 11.6s, D581: the host entry's folder) and of its descendants, from ps (Linux and macOS print the same columns).
  */
-export function memoryScript(serverId: string, nonce: string): string {
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(serverId) || !/^[0-9a-f]{16,64}$/.test(nonce)) throw new Error("bad token");
-  return `f="$HOME/.cache/piayn/${serverId}/run/${nonce}.json"; [ -f "$f" ] || exit 3; `
+export function memoryScript(serverId: string, host: string, nonce: string): string {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(serverId) || !SSH_HOST_ID.test(host) || !/^[0-9a-f]{16,64}$/.test(nonce)) throw new Error("bad token");
+  return `f="$HOME/.cache/piayn/${serverId}/run/${host}/${nonce}.json"; [ -f "$f" ] || exit 3; `
     + `pid=$(sed -n 's/.*"pid":\\([0-9]*\\).*/\\1/p' "$f"); [ -n "$pid" ] || exit 3; `
     + `ps -A -o pid= -o ppid= -o rss= | awk -v root="$pid" '{p[NR]=$1; pp[NR]=$2; r[NR]=$3} END {in_[root]=1; for (k=0;k<20;k++) for (i=1;i<=NR;i++) if (in_[pp[i]]) in_[p[i]]=1; s=0; for (i=1;i<=NR;i++) if (in_[p[i]]) s+=r[i]; print s}'`;
 }

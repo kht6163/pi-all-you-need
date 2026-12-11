@@ -257,7 +257,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const before = host.platform?.flavor;
     if (before && before !== pa.platform.flavor && o.projects.listAll().some((p) => p.host === hostId)) return { reason: "config_changed" };
     const h: HelperHost = {
-      open, family, runtime: pa.platform.runtime, bundle: await bundle(), serverId: o.hosts.server(),
+      open, family, runtime: pa.platform.runtime, bundle: await bundle(), serverId: o.hosts.server(), host: hostId,
       sftp: { tmpDir: t.runDir, run: (b) => t.sftp(hostId, b) },
     };
     try { await ensureHelper(h); } catch (e) {
@@ -302,7 +302,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   t.setKeyInstaller(async ({ hostId, open, line }) => {
     const i = infos.get(hostId);
     if (!i) throw new SshError("key_install_failed", "the host's helper is not ready");
-    try { await authorizeRemote({ open, family: i.family, runtime: i.platform.runtime, bundle: await bundle(), serverId: o.hosts.server() }, line); }
+    try { await authorizeRemote({ open, family: i.family, runtime: i.platform.runtime, bundle: await bundle(), serverId: o.hosts.server(), host: hostId }, line); }
     catch (e) {
       if (e instanceof HelperError && e.code === "admin_authorized_keys") throw new SshError("admin_authorized_keys", e.message);
       throw new SshError("key_install_failed", errLine(e, 300));
@@ -319,7 +319,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const helperHost = async (hostId: string, interactive: boolean): Promise<{ h: HelperHost; i: HostInfo }> => {
     const i = await ready(hostId, interactive);
     const open = (req: SshChannelRequest) => t.channels.open(hostId, { ...req, interactive } as SshChannelRequest);
-    return { h: { open, family: i.family, runtime: i.platform.runtime, bundle: await bundle(), serverId: o.hosts.server() }, i };
+    return { h: { open, family: i.family, runtime: i.platform.runtime, bundle: await bundle(), serverId: o.hosts.server(), host: hostId }, i };
   };
 
   /** A project's fs pool: created on first use, its helpers started over non-interactive channels (the caller waited first). */
@@ -459,7 +459,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
     const stream = async (argv: readonly string[], opts: RunOptions & { cwds?: readonly string[]; session?: string; window?: any; onOutput?: any }, extraEnv?: Record<string, string>) => {
       const { h, i } = await helperHost(hostId, interactive);
       // (Stage 9.6d) a Windows host's Git bash gets its -c script in the environment (windowsBashParams, pi#12340)
-      const params = windowsBashParams(runParams(root, argv, opts, { serverId: h.serverId, env: { ...i.env, ...(extraEnv ?? {}) }, ...(opts.window ? { window: opts.window } : {}) }), i);
+      const params = windowsBashParams(runParams(root, argv, opts, { serverId: h.serverId, host: h.host, env: { ...i.env, ...(extraEnv ?? {}) }, ...(opts.window ? { window: opts.window } : {}) }), i);
       if (opts.signal?.aborted) throw new Error("aborted");
       const ch = await h.open({ command: helperCommand(h.family, h.runtime, h.bundle.sha12, "run"), kind: runKind(params), ...(opts.session ? { session: opts.session } : {}), ...(opts.signal ? { signal: opts.signal } : {}) });
       return { ch, params };
@@ -523,7 +523,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         stdout, stderr, exited,
         kill: () => ctl.abort(),
         memoryMB: async () => {
-          const r = await run(["/bin/sh", "-c", memoryScript(params.serverId, params.nonce)], { timeoutMs: 10_000 }).catch(() => undefined);
+          const r = await run(["/bin/sh", "-c", memoryScript(params.serverId, params.host, params.nonce)], { timeoutMs: 10_000 }).catch(() => undefined);
           const kb = r?.code === 0 ? Number(r.stdout.trim()) : NaN;
           return Number.isFinite(kb) && kb > 0 ? Math.round(kb / 1024) : undefined;
         },
@@ -623,7 +623,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         // environment run() gives them (src/ssh/remote-worktree.ts); a step's refusal becomes the error run() throws
         worktreeAdd: (wo) => oneAtATime(p.id, async () => {
           const i = await ready(hostId, interactive);
-          const r = await fs.call("worktreeAdd", [{ ...wo, env: i.env, serverId: o.hosts.server() }], [root], { timeoutMs: WORKTREE_CALL_MS });
+          const r = await fs.call("worktreeAdd", [{ ...wo, env: i.env, serverId: o.hosts.server(), host: hostId }], [root], { timeoutMs: WORKTREE_CALL_MS });
           if (!r?.ok) {
             if (r?.error?.code === "not_supported") return undefined; // (a Windows host: the steps one by one)
             throw failure(r);
@@ -643,7 +643,7 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
         // Stage 6.9c, D369)
         worktreeCheck: async () => {
           const i = await ready(hostId, interactive);
-          const r = await fs.call("worktreeCheck", [{ env: i.env, serverId: o.hosts.server() }], [root]);
+          const r = await fs.call("worktreeCheck", [{ env: i.env, serverId: o.hosts.server(), host: hostId }], [root]);
           if (!r?.ok) {
             if (r?.error?.code === "not_supported") return undefined; // (a helper that cannot: the calls one by one)
             throw failure(r);

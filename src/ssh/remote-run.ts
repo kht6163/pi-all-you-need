@@ -9,7 +9,9 @@
 //   D351) keeps the login environment as it is. (Stage 7.4e-7.5b, D385-D389) The runtimes' file and data variables
 //   likewise, on Windows by its rules (what git starts there from the account's config).
 // - The command is spawned detached, so it leads its own process group; a pidfile ~/.cache/piayn/<serverId>/run/
-//   <nonce>.json {pid, pgid, start} lets the reaper (§6.6) kill it if this helper dies first.
+//   <host>/<nonce>.json {pid, pgid, start} lets the reaper (§6.6) kill it if this helper dies first. (Stage 11.6s, D581)
+//   <host> is the host entry's id: two entries that reach one home (two names of one machine, a shared NFS home) each
+//   reap only what their own earlier connections left.
 // - The output caps are applied here, before anything crosses SSH: the first (or with keepTail the last) maxBytes of
 //   each stream, the rest read and dropped (truncated). With `window` (the bash tool, pi-durable tool.js outputWindow)
 //   only the tail of the combined output is sent, at most every minIntervalMs, and what is dropped is announced in an
@@ -24,7 +26,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { accessSync, constants, lstatSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { absolutePathEntries, absoluteWin32PathEntries, envPath, ownCommandEnv } from "../search-path.ts";
 import type { ConfineFlavor } from "./confine.ts";
-import { SSH_FRAME, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
+import { SSH_FRAME, SSH_HOST_ID, SSH_LIMITS, type SshFrameType, type SshRunExit } from "./types.ts";
 import { hostFlavor, rootState } from "./remote-fs.ts";
 import type { OsAdapter } from "./remote-os.ts";
 import { realpath, stat } from "node:fs/promises";
@@ -36,17 +38,17 @@ const isStr = (v: unknown): v is string => typeof v === "string";
 const noNul = (s: string) => !s.includes("\0");
 
 export type RunWindow = { maxBytes: number; maxLines: number; minIntervalMs: number };
-/** The checked parameters (SshRunParams plus the server id of the pidfile's folder). */
+/** The checked parameters (SshRunParams plus the server id and the host entry's id of the pidfile's folder). */
 export type RunIn = {
   argv: string[]; cwd: string[]; root: string; env?: Record<string, string>; stdin: boolean; timeoutMs: number;
-  maxBytes: number; keepTail: boolean; window?: RunWindow; nonce: string; serverId: string; user?: true;
+  maxBytes: number; keepTail: boolean; window?: RunWindow; nonce: string; serverId: string; host: string; user?: true;
 };
 
 /** The parameters as run() checks them (src/project-runner.ts), or the reason they are refused. */
 export function checkRunParams(p: any): { ok: true; value: RunIn } | { ok: false; message: string } {
   const bad = (message: string) => ({ ok: false as const, message });
   if (!p || typeof p !== "object") return bad("bad parameters");
-  const { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window, nonce, serverId, user } = p;
+  const { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window, nonce, serverId, host, user } = p;
   if (!Array.isArray(argv) || argv.length === 0 || argv.length > 100_000 || !argv.every((a) => isStr(a) && noNul(a)) || argv[0] === "" || argv[0].startsWith("-")) return bad("invalid argv");
   if (!Array.isArray(cwd) || cwd.length > 8 || !cwd.every((c) => isStr(c) && noNul(c))) return bad("invalid cwd");
   if (!isStr(root) || !noNul(root)) return bad("invalid root");
@@ -64,8 +66,9 @@ export function checkRunParams(p: any): { ok: true; value: RunIn } | { ok: false
   }
   if (!isStr(nonce) || !/^[0-9a-f]{16,64}$/.test(nonce)) return bad("invalid nonce");
   if (!isStr(serverId) || !SERVER_ID.test(serverId)) return bad("invalid serverId");
+  if (!isStr(host) || !SSH_HOST_ID.test(host)) return bad("invalid host");
   if (user !== undefined && typeof user !== "boolean") return bad("bad parameters");
-  return { ok: true, value: { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window: window && { maxBytes: window.maxBytes, maxLines: window.maxLines, minIntervalMs: window.minIntervalMs }, nonce, serverId, ...(user ? { user: true as const } : {}) } };
+  return { ok: true, value: { argv, cwd, root, env, stdin, timeoutMs, maxBytes, keepTail, window: window && { maxBytes: window.maxBytes, maxLines: window.maxLines, minIntervalMs: window.minIntervalMs }, nonce, serverId, host, ...(user ? { user: true as const } : {}) } };
 }
 
 /** UTF-8 byte length of a string as TextEncoder writes it (a lone surrogate is U+FFFD: 3 bytes). */
@@ -226,7 +229,7 @@ export async function runCommand(p: RunIn, io: RunIo, os: OsAdapter, home: strin
   // is gone, the start undefined and the pidfile's null (the reaper leaves that one)
   let start: string | undefined;
   const tracked = pid !== undefined ? os.track(pid, () => start) : undefined;
-  const pidDir = `${home}/.cache/piayn/${p.serverId}/run`;
+  const pidDir = `${home}/.cache/piayn/${p.serverId}/run/${p.host}`;
   const pidFile = `${pidDir}/${p.nonce}.json`;
   if (pid !== undefined) {
     start = os.startTime(pid);

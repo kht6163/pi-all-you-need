@@ -226,7 +226,7 @@ describe("the helper's run mode (src/ssh/remote-run.ts runCommand): the server's
       mkdirSync(hhome, { recursive: true });
       const ch = localChannels(hhome);
       chans.push(ch);
-      const h: HelperHost = { open: ch.open, family: "posix", runtime: helperRuntime(rt), bundle, serverId: "srv-childpath" };
+      const h: HelperHost = { open: ch.open, family: "posix", runtime: helperRuntime(rt), bundle, serverId: "srv-childpath", host: "h0123456789" };
       await ensureHelper(h);
       const dir = join(hhome, "proj");
       plant(dir, "tar", which("tar"));
@@ -248,7 +248,7 @@ describe("the helper's run mode (src/ssh/remote-run.ts runCommand): the server's
     }, 30_000);
   }
   test("the params: `user` a boolean (the server sets it from RunOptions.userCommand only)", () => {
-    const p = { argv: ["true"], cwd: [], root: "/r", stdin: false, timeoutMs: 1000, maxBytes: 10, keepTail: false, nonce: "0123456789abcdef", serverId: "s" };
+    const p = { argv: ["true"], cwd: [], root: "/r", stdin: false, timeoutMs: 1000, maxBytes: 10, keepTail: false, nonce: "0123456789abcdef", serverId: "s", host: "h0123456789" };
     expect([checkRunParams(p), checkRunParams({ ...p, user: false }), checkRunParams({ ...p, user: true }), checkRunParams({ ...p, user: "yes" })].map((x: any) => (x.ok ? x.value.user ?? "none" : x.message)))
       .toEqual(["none", "none", true, "bad parameters"]);
   });

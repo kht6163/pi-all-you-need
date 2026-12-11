@@ -15,7 +15,7 @@
 //   bare name from PATH's absolute entries only, D373; with a pin, the file found must be a pinned one and its checked
 //   realpath is what is started, argv[0] still the name given).
 //   A refusal is the `r` frame's (remote_unsupported, unsafe_folder, project_missing, project_replaced, pin_changed,
-//   command_not_found, spawn_failed). The pidfile ~/.cache/piayn/<serverId>/run/<nonce>.json {pid, pgid, start, mcp:
+//   command_not_found, spawn_failed). The pidfile ~/.cache/piayn/<serverId>/run/<host>/<nonce>.json {pid, pgid, start, mcp:
 //   true, desc, boot} is written before the spawn (pid null: the reaper sweeps the nonce) and as the tracker's memory
 //   changes (atomically: a temporary file renamed over it).
 //   The end: the channel's stdin ending, no frame for helperIdleMs (the server is gone), the helper's own exit or a
@@ -50,7 +50,7 @@ import type { OsAdapter, TrackEvery, Tracking } from "./remote-os.ts";
 import { noWinJob, openWinJob, type WinJob, type WinJobOpen } from "./remote-winjob.ts";
 import { programFile, SERVER_ID, type RunIo } from "./remote-run.ts";
 import { endTree, trackTree, type TreeOs, type TreeTracking } from "./remote-tree.ts";
-import { SSH_FRAME, SSH_LIMITS, SSH_MCP_LIMITS } from "./types.ts";
+import { SSH_FRAME, SSH_HOST_ID, SSH_LIMITS, SSH_MCP_LIMITS } from "./types.ts";
 
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 /** A folder's name of the server's own (an MCP server id: src/mcp/types.ts MCP_ID is one of these). */
@@ -72,7 +72,7 @@ export class McpOpError extends Error {
 
 export type McpCwdIn = { kind: "neutral"; id: string } | { kind: "project"; root: string };
 export type McpPinIn = { path: string; real: string; sha256: string; identity: string };
-export type McpSpawnIn = { op: "spawn"; argv: string[]; cwd: McpCwdIn; env: Record<string, string>; pin: McpPinIn[]; nonce: string; serverId: string; termMs: number; id?: string; container?: string; root?: string };
+export type McpSpawnIn = { op: "spawn"; argv: string[]; cwd: McpCwdIn; env: Record<string, string>; pin: McpPinIn[]; nonce: string; serverId: string; host: string; termMs: number; id?: string; container?: string; root?: string };
 
 /** An absolute path of the host (Stage 7.6h: on Windows a drive's or a UNC one, not "\x", the folder's drive). */
 const hostAbs = (p: string, flavor: ConfineFlavor) => (flavor.name === "win32" ? absoluteWin32Path(p) : flavor.path.isAbsolute(p));
@@ -83,7 +83,7 @@ const pinOk = (x: any, flavor: ConfineFlavor) => !!x && typeof x === "object" &&
 export function checkMcpSpawn(p: any, flavor: ConfineFlavor = hostFlavor()): { ok: true; value: McpSpawnIn } | { ok: false; message: string } {
   const bad = (message: string) => ({ ok: false as const, message });
   if (!p || typeof p !== "object" || p.op !== "spawn") return bad("bad parameters");
-  const { argv, cwd, env, pin, nonce, serverId } = p;
+  const { argv, cwd, env, pin, nonce, serverId, host } = p;
   const termMs = p.termMs ?? SSH_MCP_LIMITS.termMs.default;
   if (!Array.isArray(argv) || argv.length === 0 || argv.length > 4096 || !argv.every((a) => isStr(a) && noNul(a)) || argv[0] === "" || argv[0].startsWith("-")) return bad("invalid argv");
   // the program: an absolute path or a bare name (a relative one with a folder would be the folder it runs in;
@@ -99,6 +99,7 @@ export function checkMcpSpawn(p: any, flavor: ConfineFlavor = hostFlavor()): { o
   if (!Array.isArray(pin) || pin.length > SSH_MCP_LIMITS.names || !pin.every((x) => pinOk(x, flavor))) return bad("invalid pin");
   if (!isStr(nonce) || !NONCE32.test(nonce)) return bad("invalid nonce");
   if (!isStr(serverId) || !SERVER_ID.test(serverId)) return bad("invalid serverId");
+  if (!isStr(host) || !SSH_HOST_ID.test(host)) return bad("invalid host");
   if (!Number.isInteger(termMs) || termMs < 0 || termMs > SSH_MCP_LIMITS.termMs.max) return bad("invalid termMs");
   // (Stage 7.7b) the MCP server's id (its pidfile records it for tidy); a neutral folder is that server's own
   if (p.id !== undefined && (!isStr(p.id) || !FOLDER_ID.test(p.id) || (c.kind === "neutral" && c.id !== p.id))) return bad("invalid id");
@@ -117,7 +118,7 @@ export function checkMcpSpawn(p: any, flavor: ConfineFlavor = hostFlavor()): { o
     ok: true,
     value: {
       op: "spawn", argv: [...argv], cwd: c, env: { ...env }, pin: pin.map((x: McpPinIn) => ({ path: x.path, real: x.real, sha256: x.sha256, identity: x.identity })),
-      nonce, serverId, termMs, ...(p.id !== undefined ? { id: p.id } : {}), ...(p.container !== undefined ? { container: p.container } : {}),
+      nonce, serverId, host, termMs, ...(p.id !== undefined ? { id: p.id } : {}), ...(p.container !== undefined ? { container: p.container } : {}),
       ...(p.root !== undefined ? { root: p.root } : {}),
     },
   };
@@ -252,16 +253,11 @@ function folderState(p: string): "ok" | "none" | "link" {
  * helper's) or could not be read.
  */
 function liveRuns(runDir: string): { ids: Set<string>; unknown: boolean } {
-  const ids = new Set<string>();
-  let unknown = false;
-  let names: string[] = [];
-  // ((Stage 7.7d, the review) a folder that is there but cannot be read: unknown, not empty)
-  try { names = readdirSync(runDir); } catch (e: any) { if (e?.code !== "ENOENT") unknown = true; }
-  for (const name of names) {
-    if (!/^[0-9a-f]{16,64}\.json$/.test(name)) continue;
+  const ids = new Set<string>(), records = runRecords(runDir);
+  let unknown = records.unknown;
+  for (const f of records.files) {
     let r: any;
     try {
-      const f = join(runDir, name);
       if (!lstatSync(f).isFile() || statSync(f).size > 1024 * 1024) { unknown = true; continue; }
       r = JSON.parse(readFileSync(f, "utf8"));
     } catch (e: any) {
@@ -274,6 +270,28 @@ function liveRuns(runDir: string): { ids: Set<string>; unknown: boolean } {
     if (isStr(r.id) && FOLDER_ID.test(r.id)) ids.add(r.id); else unknown = true;
   }
   return { ids, unknown };
+}
+/**
+ * (Stage 11.6s, D581) The run records of every host entry of this server that reaches this home: each entry's folder
+ * (runs/<host id>) and `runs` itself (a piayn before 11.6s's). `unknown`: a folder that is there but cannot be read
+ * ((Stage 7.7d, the review) not empty), or something else by an entry's name.
+ */
+function runRecords(runs: string): { files: string[]; unknown: boolean } {
+  const files: string[] = [];
+  let unknown = false;
+  const look = (dir: string, top: boolean) => {
+    let names: string[] = [];
+    try { names = readdirSync(dir); } catch (e: any) { if (e?.code !== "ENOENT") unknown = true; }
+    for (const name of names) {
+      if (/^[0-9a-f]{16,64}\.json$/.test(name)) files.push(join(dir, name));
+      else if (top && SSH_HOST_ID.test(name)) {
+        const st = folderState(join(dir, name));
+        if (st === "ok") look(join(dir, name), false); else if (st === "link") unknown = true;
+      }
+    }
+  };
+  look(runs, true);
+  return { files, unknown };
 }
 /**
  * Removes `root` and everything below it without following a link: each entry is lstat'ed, a real folder is emptied and
@@ -406,14 +424,11 @@ function checkContainers(p: any, serverId: string, flavor: ConfineFlavor): McpCo
  */
 function liveContainers(runDir: string): { names: Set<string>; unknown: boolean } {
   const names = new Set<string>();
-  let unknown = false;
-  let files: string[] = [];
-  // (a folder that is there but cannot be read, or no folder: unknown — a live run's record may be in it)
-  try { files = readdirSync(runDir); } catch (e: any) { if (e?.code !== "ENOENT") unknown = true; }
-  for (const f of files) {
-    if (!/^[0-9a-f]{16,64}\.json$/.test(f)) continue;
+  // (a folder that is there but cannot be read: unknown — a live run's record may be in it)
+  const records = runRecords(runDir);
+  let unknown = records.unknown;
+  for (const p of records.files) {
     try {
-      const p = join(runDir, f);
       if (!lstatSync(p).isFile() || statSync(p).size > 1024 * 1024) { unknown = true; continue; }
       const r = JSON.parse(readFileSync(p, "utf8"));
       if (r?.mcp === true && isStr(r.container)) names.add(r.container);
@@ -776,7 +791,8 @@ export async function runMcp(p: McpSpawnIn, io: RunIo, os: OsAdapter, home: stri
 
   // the pidfile before anything (pid null: a helper that dies now leaves the nonce to the reaper's sweep); (Stage 7.7b,
   // D406) with the server's id, before its folder is made: tidy keeps what a live run uses
-  const pidDir = join(home, ".cache", "piayn", p.serverId, "run");
+  // (Stage 11.6s, D581) the host entry's folder (src/ssh/remote-run.ts)
+  const pidDir = join(home, ".cache", "piayn", p.serverId, "run", p.host);
   const pidFile = join(pidDir, `${p.nonce}.json`), pidTmp = join(pidDir, `.${p.nonce}.tmp`);
   const boot = mos.win ? null : mos.tree.bootId?.() ?? null;
   const runId = p.id ?? (p.cwd.kind === "neutral" ? p.cwd.id : undefined);

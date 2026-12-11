@@ -86,7 +86,7 @@ function host(name: string) {
   chans.push(c);
   return { home: realpathSync(home), c };
 }
-const hostOf = (open: HelperOpen): HelperHost => ({ open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: SRV });
+const hostOf = (open: HelperOpen): HelperHost => ({ open, family: "posix", runtime: helperRuntime(BUN), bundle, serverId: SRV, host: "h0123456789" });
 
 let bundle: HelperBundle;
 let main: { home: string; c: LocalChannels };
@@ -104,7 +104,7 @@ beforeAll(async () => {
  */
 async function start(argv: string[], o: { env?: Record<string, string>; cwd?: any; pin?: any[]; termMs?: number; hooks?: Record<string, unknown>; heartbeatMs?: number; on?: HelperHost; rt?: string } = {}): Promise<McpProc> {
   const on = o.on ?? h;
-  const params = { ...mcpSpawnParams({ argv, cwd: o.cwd ?? { kind: "neutral", id: ID }, env: o.env ?? { PATH, HOME: main.home }, pin: o.pin ?? [], serverId: SRV, ...(o.termMs !== undefined ? { termMs: o.termMs } : {}) }), ...(o.hooks ?? {}) };
+  const params = { ...mcpSpawnParams({ argv, cwd: o.cwd ?? { kind: "neutral", id: ID }, env: o.env ?? { PATH, HOME: main.home }, pin: o.pin ?? [], serverId: SRV, host: "h0123456789", ...(o.termMs !== undefined ? { termMs: o.termMs } : {}) }), ...(o.hooks ?? {}) };
   const ch = await on.open({ command: helperCommand("posix", helperRuntime(o.rt ?? BUN), bundle.sha12, "mcp"), kind: "long" });
   const p = await mcpSpawn(ch, params, o.heartbeatMs ? { heartbeatMs: o.heartbeatMs } : {});
   procs.push(p);
@@ -140,7 +140,7 @@ function rpc(p: McpProc) {
     return m.result;
   };
 }
-const runDir = (home: string) => join(home, ".cache", "piayn", SRV, "run");
+const runDir = (home: string) => join(home, ".cache", "piayn", SRV, "run", "h0123456789");
 const pidfile = (home: string, p: McpProc) => join(runDir(home), `${p.nonce}.json`);
 
 // ---- the ops ----------------------------------------------------------------------------------------------------------
@@ -482,7 +482,7 @@ function memIo() {
   return { io, sent, finished, json, text, push: (type: string, payload: Uint8Array = new Uint8Array(0)) => sub?.(type, payload), end: () => onEnd?.() };
 }
 const spawnIn = (argv: string[], home: string, extra: Record<string, unknown> = {}) => {
-  const v = checkMcpSpawn({ op: "spawn", argv, cwd: { kind: "neutral", id: ID }, env: { PATH, HOME: home }, pin: [], nonce: newNonce(), serverId: SRV, ...extra });
+  const v = checkMcpSpawn({ op: "spawn", argv, cwd: { kind: "neutral", id: ID }, env: { PATH, HOME: home }, pin: [], nonce: newNonce(), serverId: SRV, host: "h0123456789", ...extra });
   if (!v.ok) throw new Error(v.message);
   return v.value;
 };
@@ -815,7 +815,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     // an absolute name the same way in its own folder (one without an extension is never run as it is: libuv's rule)
     expect([at("C:\\d\\srv", ""), at("C:\\d\\srv.exe", ""), at("C:\\d\\nope", ""), at("sub\\x", "C:\\a"), at("C:x", "C:\\a")]).toEqual(["C:\\d\\srv.exe", "C:\\d\\srv.exe", undefined, undefined, undefined]);
     // the program in the params: a drive's or a UNC path, or a bare name — never "\x" (the folder's drive) or "C:x" (that drive's folder)
-    const spawnOf = (argv0: string) => checkMcpSpawn({ op: "spawn", argv: [argv0], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV }, hostFlavor("win32")).ok;
+    const spawnOf = (argv0: string) => checkMcpSpawn({ op: "spawn", argv: [argv0], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV, host: "h0123456789" }, hostFlavor("win32")).ok;
     expect(["C:\\x\\srv.exe", "\\\\fs\\share\\srv.exe", "srv", "\\x\\srv.exe", "C:srv.exe", "/x/srv", "sub\\srv.exe"].map(spawnOf)).toEqual([true, true, true, false, false, false, false]);
     const d = winHome("win-pin");
     const kinds = ["srv.exe", "data.json", "run.CMD", "old.COM", "s.ps1", "lib.dll", "state.db", "a.jar"];
@@ -827,7 +827,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
 
 describe("the spawn params", () => {
   test("the params as the helper checks them", () => {
-    const ok = { op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV };
+    const ok = { op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV, host: "h0123456789" };
     expect(checkMcpSpawn(ok)).toMatchObject({ ok: true, value: { termMs: SSH_MCP_LIMITS.termMs.default } });
     const bad: [string, Record<string, unknown>][] = [
       ["invalid argv", { argv: [] }], ["invalid argv", { argv: ["-x"] }], ["invalid argv", { argv: ["a\0"] }], ["invalid argv", { argv: ["bin/x"] }], ["invalid argv", { argv: ["./x"] }],
@@ -837,9 +837,9 @@ describe("the spawn params", () => {
       ["invalid nonce", { nonce: "a".repeat(16) }], ["invalid serverId", { serverId: "../x" }], ["invalid termMs", { termMs: SSH_MCP_LIMITS.termMs.max + 1 }],
     ];
     for (const [message, over] of bad) expect([message, checkMcpSpawn({ ...ok, ...over })]).toEqual([message, { ok: false, message }]);
-    for (const argv of [[], ["./x"], ["bin/x"]]) expect(() => mcpSpawnParams({ argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV })).toThrow("invalid argv");
+    for (const argv of [[], ["./x"], ["bin/x"]]) expect(() => mcpSpawnParams({ argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV, host: "h0123456789" })).toThrow("invalid argv");
     expect(checkMcpSpawn({ ...ok, argv: ["npx", "-y"] }).ok).toBe(true);
-    expect(mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: { A: "1" }, serverId: SRV, nonce: "b".repeat(32) })).toEqual({ ...ok, env: { A: "1" }, nonce: "b".repeat(32), termMs: SSH_MCP_LIMITS.termMs.default });
+    expect(mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: { A: "1" }, serverId: SRV, host: "h0123456789", nonce: "b".repeat(32) })).toEqual({ ...ok, env: { A: "1" }, nonce: "b".repeat(32), termMs: SSH_MCP_LIMITS.termMs.default });
   });
 });
 
@@ -858,7 +858,7 @@ describe("the client never trusts the helper's frames", () => {
     };
     return { ch, begin: (nonce: string) => { ctl.enqueue(enc(syncLine(nonce))); for (const f of frames) ctl.enqueue(f); if (!open) ctl.close(); } };
   };
-  const params = () => mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV });
+  const params = () => mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV, host: "h0123456789" });
   const ready = jsonFrame(SSH_FRAME.ready, { ok: true, value: { moved: [] } });
   const after = async (frames: Uint8Array[]): Promise<{ end: McpEnd; killed: boolean }> => {
     const p = params();
@@ -933,7 +933,7 @@ describe("the client never trusts the helper's frames", () => {
     const op = async (params: any, answer: unknown) => {
       const c = chan([jsonFrame(SSH_FRAME.ready, answer)]);
       const n = newNonce();
-      const x = mcpCall(c.ch, { ...params, nonce: n, serverId: SRV });
+      const x = mcpCall(c.ch, { ...params, nonce: n, serverId: SRV, host: "h0123456789" });
       c.begin(n);
       return x;
     };

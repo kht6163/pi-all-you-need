@@ -33,7 +33,7 @@ const WORDS = "true\ntrue\necho words-ran";
 const BASH4 = ["/bin/bash", Bun.which("bash"), "/opt/homebrew/bin/bash", "/usr/local/bin/bash"]
   .find((b): b is string => !!b && existsSync(b) && Bun.spawnSync([b, "-c", "[ \"${BASH_VERSINFO[0]}\" -ge 4 ]"]).exitCode === 0);
 if (!BASH4) console.warn(`tests/ssh-gitbash.test.ts: the scripts run as Git bash would skipped on ${process.platform} (no bash 4 or later here: Git bash is 5, /bin/bash 3.2 differs)`);
-const params = (argv: string[], env?: Record<string, string>) => runParams("C:\\p", argv, { ...(env ? { env } : {}) }, { serverId: "srv", env: { Path: "C:\\Windows" } });
+const params = (argv: string[], env?: Record<string, string>) => runParams("C:\\p", argv, { ...(env ? { env } : {}) }, { serverId: "srv", host: "h0123456789", env: { Path: "C:\\Windows" } });
 
 describe("windowsBashParams: what a Windows host's helper gets for a Git bash -c script", () => {
   test("a long script and newline words: no argument past 8 KB or with a newline; the script whole in the environment", () => {
@@ -82,7 +82,7 @@ describe("the runner in the helper's run mode (this machine's bash in Git bash's
   const root = realpathSync(join(tmp, "p"));
   /** windowsBashParams' answer for a Git bash at /bin/bash, as the helper checks and runs it */
   const run = async (argv: string[], user = true) => {
-    const p = windowsBashParams(runParams(root, argv, { cwd: root, ...(user ? { userCommand: true } : {}) }, { serverId: "srv-gitbash", env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" } }), { platform: { os: "windows" }, shellPath: "/bin/bash.exe" });
+    const p = windowsBashParams(runParams(root, argv, { cwd: root, ...(user ? { userCommand: true } : {}) }, { serverId: "srv-gitbash", host: "h0123456789", env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8" } }), { platform: { os: "windows" }, shellPath: "/bin/bash.exe" });
     const v = checkRunParams(p);
     if (!v.ok) throw new Error(v.message);
     v.value.argv[0] = BASH4!;
@@ -108,7 +108,7 @@ describe("the runner in the helper's run mode (this machine's bash in Git bash's
 
   test("the variable missing (a caller that appends the script to argv): refused, nothing run", async () => {
     const { io, out } = runIo();
-    const v = checkRunParams({ argv: ["/bin/bash", "-c", WINDOWS_BASH_RUNNER, "echo ran"], cwd: [root], root, env: { PATH: "/usr/bin:/bin" }, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce: "2".repeat(32), serverId: "srv-gitbash", user: true });
+    const v = checkRunParams({ argv: ["/bin/bash", "-c", WINDOWS_BASH_RUNNER, "echo ran"], cwd: [root], root, env: { PATH: "/usr/bin:/bin" }, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce: "2".repeat(32), serverId: "srv-gitbash", host: "h0123456789", user: true });
     if (!v.ok) throw new Error(v.message);
     await runCommand(v.value, io, HOST, tmp);
     expect(out.exit?.code).not.toBe(0);

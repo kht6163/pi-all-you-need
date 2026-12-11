@@ -42,7 +42,7 @@ import { relayMode } from "./remote-relay.ts";
 import { checkRunParams, runCommand, SERVER_ID, type RunIo } from "./remote-run.ts";
 import { endTree } from "./remote-tree.ts";
 import { endSteps, stopSteps, worktreeMethods } from "./remote-worktree.ts";
-import { SSH_FRAME, SSH_HELPER_MODES, SSH_LIMITS, SSH_RUNTIME_POSIX } from "./types.ts";
+import { SSH_FRAME, SSH_HELPER_MODES, SSH_HOST_ID, SSH_LIMITS, SSH_RUNTIME_POSIX } from "./types.ts";
 
 declare const PIAYN_TEST_BUILD: boolean;
 const testBuild = typeof PIAYN_TEST_BUILD !== "undefined" && PIAYN_TEST_BUILD;
@@ -290,7 +290,12 @@ async function reap(os: OsAdapter) {
   if (typeof p.serverId !== "string" || !SERVER_ID.test(p.serverId)) return refuse(io, "invalid", "invalid serverId");
   // (Stage 6.9a) one worktree make's steps: its claim (32 hex), the start of their nonces
   if (p.prefix !== undefined && (typeof p.prefix !== "string" || !/^[0-9a-f]{32}$/.test(p.prefix))) return refuse(io, "invalid", "invalid prefix");
-  answer(io, reapDir(join(home(), ".cache", "piayn", p.serverId, "run"), os, p.prefix ?? ""));
+  // (Stage 11.6s, D581) this host entry's folder: another entry that reaches this home runs its own now. And the
+  // server's folder itself, where a piayn before 11.6s recorded every entry's runs: that server is gone
+  if (typeof p.host !== "string" || !SSH_HOST_ID.test(p.host)) return refuse(io, "invalid", "invalid host");
+  const runs = join(home(), ".cache", "piayn", p.serverId, "run");
+  const own = reapDir(join(runs, p.host), os, p.prefix ?? ""), old = reapDir(runs, os, p.prefix ?? "");
+  answer(io, { killed: own.killed + old.killed, removed: own.removed + old.removed });
 }
 
 async function hash() {

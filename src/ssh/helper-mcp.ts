@@ -28,7 +28,7 @@ export type McpPrep = { home: string; dir: string; cwd?: string; npmrc: string; 
 /** The spawn's params frame (src/ssh/remote-mcp.ts checkMcpSpawn checks it again). */
 export type McpSpawnParams = {
   op: "spawn"; argv: string[]; cwd: McpCwd; env: Record<string, string>; pin: Pick<McpPinned, "path" | "real" | "sha256" | "identity">[];
-  nonce: string; serverId: string; termMs: number; id?: string; container?: string; root?: string;
+  nonce: string; serverId: string; host: string; termMs: number; id?: string; container?: string; root?: string;
 };
 /** (Stage 7.7b, D406) What tidy keeps (src/ssh/remote-mcp.ts mcpTidy) and what it did. */
 export type McpTidyParams = { keep: string[]; npm: true | string[]; uv: boolean };
@@ -125,7 +125,7 @@ export function plainIp(a: unknown): string | undefined {
 }
 
 /** The spawn's params from its input, checked as the helper checks them (invalid argv, invalid environment variable...). */
-export function mcpSpawnParams(o: McpSpawnInput & { serverId: string }): McpSpawnParams {
+export function mcpSpawnParams(o: McpSpawnInput & { serverId: string; host: string }): McpSpawnParams {
   const argv = [...o.argv];
   if (argv.length === 0 || argv.some((a) => typeof a !== "string" || hasNul(a)) || argv[0] === "" || argv[0]!.startsWith("-")) throw new Error("invalid argv");
   // the program: an absolute path or a bare name (a relative one with a folder would be the folder it runs in)
@@ -150,7 +150,7 @@ export function mcpSpawnParams(o: McpSpawnInput & { serverId: string }): McpSpaw
   } else if (containerTagOk(o.serverId) && argv.some((a) => a.includes(`${CONTAINER_LABEL}=${o.serverId}`) || a.includes(`piayn-mcp-${o.serverId}-`))) throw new Error("invalid container");
   if (o.root !== undefined && !(str(o.root) && !hasNul(o.root) && (posix.isAbsolute(o.root) || win32.isAbsolute(o.root)))) throw new Error("invalid root");
   return {
-    op: "spawn", argv, cwd: c.kind === "neutral" ? { kind: "neutral", id: c.id } : { kind: "project", root: c.root }, env: { ...o.env }, pin, nonce, serverId: o.serverId, termMs,
+    op: "spawn", argv, cwd: c.kind === "neutral" ? { kind: "neutral", id: c.id } : { kind: "project", root: c.root }, env: { ...o.env }, pin, nonce, serverId: o.serverId, host: o.host, termMs,
     ...(o.id !== undefined ? { id: o.id } : {}), ...(o.container !== undefined ? { container: o.container } : {}), ...(o.root !== undefined ? { root: o.root } : {}),
   };
 }
@@ -382,7 +382,7 @@ export function mcpContainers(h: HelperHost, p: McpContainersParams): Promise<Mc
 }
 /** One server on the host: a long channel of the session MCP_SSH_SESSION (SSH_LIMITS.longRunsPerSession a host), mcpSpawn. */
 export async function mcpStart(h: HelperHost, input: McpSpawnInput, o: McpSpawnOptions = {}): Promise<McpProc> {
-  const params = mcpSpawnParams({ ...input, serverId: h.serverId });
+  const params = mcpSpawnParams({ ...input, serverId: h.serverId, host: h.host });
   if (o.signal?.aborted) throw new Error("aborted");
   const ch = await h.open({ command: helperCommand(h.family, h.runtime, h.bundle.sha12, "mcp"), kind: "long", session: MCP_SSH_SESSION, ...(o.signal ? { signal: o.signal } : {}) });
   return mcpSpawn(ch, params, o);

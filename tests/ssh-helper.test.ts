@@ -86,7 +86,7 @@ function host(name: string, o: Parameters<typeof localChannels>[1] = {}) {
   chans.push(c);
   return { home, c };
 }
-const hostOf = (open: HelperOpen, runtime: string, bundle: HelperBundle): HelperHost => ({ open, family: "posix", runtime: helperRuntime(runtime), bundle, serverId: "srv-test" });
+const hostOf = (open: HelperOpen, runtime: string, bundle: HelperBundle): HelperHost => ({ open, family: "posix", runtime: helperRuntime(runtime), bundle, serverId: "srv-test", host: "h0123456789" });
 
 let bundle: HelperBundle;
 let main: { home: string; c: LocalChannels };
@@ -483,7 +483,7 @@ describe("run mode (§6.5)", () => {
     const lines = 2000;
     const window = { maxBytes: 200, maxLines: 5, minIntervalMs: 0 };
     let bytes = 0, newlines = 0, frames = 0, skips = 0, tail = "";
-    const params = runParams(root(), ["sh", "-c", `seq 0 ${lines - 1} | sed 's/^/line-/'`], { timeoutMs: 20_000 }, { serverId: "srv-test", window });
+    const params = runParams(root(), ["sh", "-c", `seq 0 ${lines - 1} | sed 's/^/line-/'`], { timeoutMs: 20_000 }, { serverId: "srv-test", host: "h0123456789", window });
     const ch = await h.open({ command: helperCommand("posix", helperRuntime(BUN), bundle.sha12, "run"), kind: "long" });
     const exit = await runStream(ch, params, {
       onOutput: (_s, b, skipped) => {
@@ -521,16 +521,16 @@ describe("run mode (§6.5)", () => {
     const h = hostOf(main.c.open, BUN, bundle);
     const open = () => h.open({ command: helperCommand("posix", helperRuntime(BUN), bundle.sha12, "run"), kind: "long" });
     const ch = await open();
-    const running = runStream(ch, runParams(root(), ["sleep", `73.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
+    const running = runStream(ch, runParams(root(), ["sleep", `73.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test", host: "h0123456789" }));
     await poll("the command", () => pidsOf(`sleep 73\\.${TAG}`).length === 1, { ms: 5000 });
     ch.kill();
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
     await poll("the watchdog", () => pidsOf(`sleep 73\\.${TAG}`).length === 0, { ms: 5000 });
     // no frame for the helper's idle time (a test build shortens it): the heartbeat is lost
-    const lost = await runStream(await open(), { ...runParams(root(), ["sleep", `74.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }), __idleMs: 300 } as any);
+    const lost = await runStream(await open(), { ...runParams(root(), ["sleep", `74.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test", host: "h0123456789" }), __idleMs: 300 } as any);
     expect([lost.code, lost.signal, lost.timedOut]).toEqual([null, "SIGKILL", false]);
     expect(pidsOf(`sleep 74\\.${TAG}`).length).toBe(0);
-    const kept = await runStream(await open(), { ...runParams(root(), ["sleep", "0.8"], { timeoutMs: 60_000 }, { serverId: "srv-test" }), __idleMs: 300 } as any, { heartbeatMs: 100 });
+    const kept = await runStream(await open(), { ...runParams(root(), ["sleep", "0.8"], { timeoutMs: 60_000 }, { serverId: "srv-test", host: "h0123456789" }), __idleMs: 300 } as any, { heartbeatMs: 100 });
     expect([kept.code, kept.signal]).toEqual([0, null]);
     // an abort sends k
     const ac = new AbortController();
@@ -556,7 +556,7 @@ describe("run mode (§6.5)", () => {
     });
     extra.push(p);
     closeSync(writer);
-    const params = runParams(realpathSync(dir), ["sh", "-c", `sleep 79.${TAG} & while [ ! -e '${go}' ]; do sleep 0.02; done; echo out; wait`], { timeoutMs: 60_000 }, { serverId: "srv-test" });
+    const params = runParams(realpathSync(dir), ["sh", "-c", `sleep 79.${TAG} & while [ ! -e '${go}' ]; do sleep 0.02; done; echo out; wait`], { timeoutMs: 60_000 }, { serverId: "srv-test", host: "h0123456789" });
     (p.stdin as import("bun").FileSink).write(encodeFrame("p", JSON.stringify(params)));
     await (p.stdin as import("bun").FileSink).flush();
     await poll("the command", () => pidsOf(`sleep 79\\.${TAG}`).length === 1, { ms: 5000 });
@@ -569,8 +569,8 @@ describe("run mode (§6.5)", () => {
 
   test("the pidfile while a run lives; the reaper kills the group of a helper that died, by pid and start time only", async () => {
     const h = hostOf(main.c.open, BUN, bundle);
-    const dir = join(main.home, ".cache", "piayn", "srv-test", "run");
-    const params = runParams(root(), ["sleep", `76.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" });
+    const dir = join(main.home, ".cache", "piayn", "srv-test", "run", "h0123456789");
+    const params = runParams(root(), ["sleep", `76.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test", host: "h0123456789" });
     // the earlier runs' helpers have removed their pidfiles (under load one may still be ending: its file would count)
     const jsons = () => (existsSync(dir) ? readdirSync(dir).filter((f) => f.endsWith(".json")) : []);
     await poll("the earlier runs' pidfiles gone", () => jsons().length === 0, { ms: 5000 });
@@ -594,9 +594,13 @@ describe("run mode (§6.5)", () => {
     await poll("the other process", () => pidsOf(`sleep 77\\.${TAG}`).length === 1, { ms: 5000 });
     writeFileSync(join(dir, `${"a".repeat(32)}.json`), JSON.stringify({ pid: other.pid, pgid: other.pid, start: "1" }));
     writeFileSync(join(dir, `${"b".repeat(32)}.json`), "not json");
+    // (Stage 11.6s, D581) another host entry's live run in the same home: its own, not this entry's to reap
+    const theirs = join(dir, "..", "hother00001", `${"e".repeat(32)}.json`);
+    mkdirSync(dirname(theirs), { recursive: true });
+    writeFileSync(theirs, JSON.stringify({ pid: other.pid, pgid: other.pid, start: HOST.startTime(other.pid) }));
     expect(await reapRemote(h)).toEqual({ killed: 1, removed: 3 });
     await poll("the reaped group", () => pidsOf(`sleep 76\\.${TAG}`).length === 0, { ms: 5000 });
-    expect(pidsOf(`sleep 77\\.${TAG}`).length).toBe(1);
+    expect([pidsOf(`sleep 77\\.${TAG}`).length, existsSync(theirs)]).toEqual([1, true]);
     expect(existsSync(file)).toBe(false);
     other.kill(9);
   }, helpers(3));
@@ -647,7 +651,7 @@ describe("browse and env (§6.7, §6.8)", () => {
 
 describe("a hostile helper is cut off, never trusted (§6.3, review S8)", () => {
   const hostile = (mode: string): HelperOpen => (req) => main.c.open({ ...req, command: `exec ${BUN} ${HOSTILE} ${mode}` });
-  const params = (o: Partial<Parameters<typeof runParams>[3]> = {}, opts: Parameters<typeof runParams>[2] = {}) => runParams("/nonexistent", ["true"], { timeoutMs: 10_000, maxBytes: 64, ...opts }, { serverId: "s", ...o });
+  const params = (o: Partial<Parameters<typeof runParams>[3]> = {}, opts: Parameters<typeof runParams>[2] = {}) => runParams("/nonexistent", ["true"], { timeoutMs: 10_000, maxBytes: 64, ...opts }, { serverId: "s", host: "h0123456789", ...o });
 
   test("run mode: junk without a sync line, unknown types, a frame over the cap, ignored caps, misplaced or malformed frames, no exit", async () => {
     for (const mode of ["junk", "type", "huge", "caps", "skip", "exit", "early", "noexit"]) {
@@ -741,7 +745,7 @@ describe("over a master and its channels (the fake ssh)", () => {
     fs.stop();
     // the client killed: the fake's channel command keeps running with its stdin closed; the helper's watchdog ends it
     const ch = await open({ command: helperCommand("posix", helperRuntime(BUN), bundle.sha12, "run"), kind: "long" });
-    const running = runRemote(ch, runParams(root, ["sleep", `78.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test" }));
+    const running = runRemote(ch, runParams(root, ["sleep", `78.${TAG}`], { timeoutMs: 60_000 }, { serverId: "srv-test", host: "h0123456789" }));
     await poll("the remote command", () => pidsOf(`sleep 78\\.${TAG}`).length === 1, { ms: 10_000 });
     ch.kill();
     expect((await rejection(running)).code).toBe("ssh_helper_failed");
