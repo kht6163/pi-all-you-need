@@ -27,10 +27,7 @@ describe("lib.d/shell.js", () => {
     expect([UI.shellBadge({ status: "timeout" }), UI.shellBadge({ status: "failed" })].map((b: any) => [b.key, b.tone])).toEqual([["shell.timeout", "error"], ["shell.failed", "error"]]);
     expect([UI.shellBadge({ status: "stopped" }), UI.shellBadge({ status: "killed" })].map((b: any) => [b.key, b.tone])).toEqual([["shell.stopped", "interrupted"], ["shell.killed", "interrupted"]]);
   });
-
-  test("the server's codes have texts (session_busy and text_too_long are the worktrees' / context's)", () => {
-    for (const code of ["bad_shell", "shell_secret", "shell_running", "session_busy", "text_too_long", "input_unscannable"]) expect([code, UI.requestErrorText(code, "x") !== "x"]).toEqual([code, true]);
-  });
+  // (the server's codes have texts: tests/lint-error-texts.test.ts, Stage 11.7t)
 });
 
 describe("the page", () => {

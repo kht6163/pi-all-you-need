@@ -55,13 +55,9 @@ describe("lib.js schedule helpers", () => {
       .toEqual(["every 30 minutes", "every 1 hour", "1 scheduled message waits. Click to see or cancel them."]);
   });
 
-  test("/schedule is a session command with an argument; the refusals have texts", () => {
+  test("/schedule is a session command with an argument; a refusal's text with its min", () => { // (every refusal has its text: tests/lint-error-texts.test.ts, Stage 11.7t)
     expect(UI.COMMANDS.find((c: any) => c.name === "schedule")).toEqual({ name: "schedule", args: true, session: true });
     expect(UI.parseCommand("/schedule in 30m check the build")).toMatchObject({ name: "schedule", arg: "in 30m check the build" });
-    for (const code of ["bad_schedule", "bad_zone", "bad_when", "when_too_often", "when_too_far", "when_passed", "when_ambiguous", "schedule_text_required", "too_many_schedules", "no_such_schedule",
-      "when_window_bad", "when_window_same", "when_window_days", "when_window_clock", "when_window_long"]) {
-      expect([code, UI.requestErrorText(code, "x", { min: 10, max: 50, at: "07:00" })]).not.toEqual([code, "x"]);
-    }
     expect(withLocale("en", () => UI.requestErrorText("when_too_often", "x", { min: 10 }))).toBe("A schedule can repeat at most every 10 minutes");
   });
 });

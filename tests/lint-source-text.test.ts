@@ -67,6 +67,9 @@ describe("Stage 11.7a (D585): the rest, through variables and source.ts, only go
     expect(at(`const tt = (k: string) => I18N.t(k);\nfor (const k of keysIn(cssSource())) expect(tt(k)).toBeTruthy();\nexpect(tt("a")).toBe("b");`)).toEqual([MARKUP]); // a wrapper called once with text
     expect(at(`const fx = () => { writeFileSync("/t/a", readFileSync(join(ROOT, "src/a.ts"), "utf8")); return "/t"; };\nexpect(build(fx())).toBe(1);`)).toEqual([]); // read for its side
     expect(at(`{ const src = cssSource(); void src; }\n{ const src = render(); expect(src).toContain("x"); }`)).toEqual([]);
+    // (Stage 11.7t) a source's name is not its text: .name, { name }, { name: f }
+    expect(at(`expect(uiSources().map((s) => s.name)).toEqual(["a"]);\nfor (const { name } of uiCode()) expect(name).toMatch(/x/);\nfor (const { name: f, src } of uiCode()) { expect(f).toMatch(/x/); expect([f, /x/.test(src)]).toEqual([f, false]); }`)).toEqual([WEB]);
+    expect(at(`expect([uiSources(), uiCode()].map((l) => l.map((s) => s.name))).toEqual([]);\nconst srcs = () => uiCode().map((s) => s.src);\nexpect(srcs()).toContain("x");\nexpect(uiCode().flatMap((s) => { return [s.src]; })).toContain("x");`)).toEqual([WEB, WEB]);
   });
 
   test("no file goes over its cap, no file starts", () => {

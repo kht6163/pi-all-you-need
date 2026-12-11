@@ -23,10 +23,8 @@ describe("held bar (Stage 5.0d)", () => {
   });
 
   // (Stage 8.6g) the group is web/features/queue (tests/web-queue.test.tsx: its rows, View, Send / Edit / ×, Send all)
-  test("the route's codes have texts; the queue bar shows while one of its rows does", () => {
-    for (const code of ["held_gone", "held_not_editable", "held_text_masked", "held_queue_full", "bad_held_action"]) {
-      expect(UI.requestErrorText(code, "x", { max: 10 })).not.toBe("x");
-    }
+  // (the route's codes have texts: tests/lint-error-texts.test.ts, Stage 11.7t)
+  test("the queue bar shows while one of its rows does", () => {
     expect([decls(".queue-bar:not(:has(> :not([hidden])))")?.display, hasRule(".held-group")]).toEqual(["none", true]); // (Stage 11.7e: parsed)
   });
 

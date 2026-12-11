@@ -23,7 +23,6 @@ const DIR = join(ROOT, "web/features/spend");
 const FRAG = readdirSync(DIR).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/spend/${f}`);
 const LIB = ["web/lib/spend.ts", "web/lib/spend-first.ts"].filter((f) => existsSync(join(ROOT, f)));
 const frag = code(FRAG), both = code([...FRAG, ...LIB]);
-const CODES = ["prices_off", "prices_busy", "prices_bad_body", "spend_session_limit", "spend_daily_limit", "spend_bad_limit", "spend_loading"];
 
 describe("lib.d/spend.js", () => {
   test("fmtEst: ≈$ with cents, <$0.01 below a cent, grouping from $1,000, nothing for 0 (never \"$0\")", () => {
@@ -141,11 +140,10 @@ describe("lib.d/spend.js", () => {
     });
   });
 
-  test("the tab (before general), the command (an argument since Stage 3.4i, needs a session), the error codes' texts", () => {
+  test("the tab (before general), the command (an argument since Stage 3.4i, needs a session)", () => { // (the error codes' texts: tests/lint-error-texts.test.ts, Stage 11.7t)
     expect(missingFrom(UI.SETTINGS_TABS, ["memory", "spend", "general"])).toEqual([]);
     expect(UI.COMMANDS.find((c: any) => c.name === "spend")).toMatchObject({ name: "spend", session: true, args: true });
     expect([UI.parseCommand("/spend")?.arg, UI.parseCommand("/spend 2m")?.arg, UI.parseCommand("/spend off")?.arg]).toEqual(["", "2m", "off"]);
-    withLocale("en", () => { for (const code of CODES) expect([code, UI.requestErrorText(code, "server text")]).toEqual([code, I18N.t(`err.${code}`)]); });
   });
 });
 
@@ -176,7 +174,7 @@ describe("the page", () => {
   test("every language has the texts, with the same placeholders as English; the keys made from a value (their t() keys: tests/lint-i18n-keys.test.ts)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => /^(spend\.|err\.prices_|err\.spend_|note\.spend_|settings\.spend|cmd\.spend|ext\.spend\.)/.test(k));
-    for (const k of [...CODES.map((c) => `err.${c}`), "settings.spend", "settings.spend.lede", "cmd.spend", "ext.spend.title", "ext.spend.desc"]) expect([k, keys.includes(k)]).toEqual([k, true]);
+    for (const k of ["settings.spend", "settings.spend.lede", "cmd.spend", "ext.spend.title", "ext.spend.desc"]) expect([k, keys.includes(k)]).toEqual([k, true]);
     // (the keys of the fragments' t() calls: tests/lint-i18n-keys.test.ts, Stage 11.7k)
     // keys built from a value: the ranges, groupings, marks, failures
     for (const k of ["spend.range.today", "spend.range.week", "spend.range.month", "spend.range.all", "spend.by.model", "spend.by.session", "spend.by.project", "spend.deleted", "spend.pip", "spend.team", "spend.removed",

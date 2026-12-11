@@ -10,7 +10,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
-import { callWith, names, tsFiles } from "./helpers/ast-names.ts";
+import { names, tsFiles } from "./helpers/ast-names.ts";
 import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage, pageOwn } from "../web/core/page-ref.ts";
@@ -99,7 +99,7 @@ describe("Stage 8.2e: memory (React)", () => {
     expect(src.includes("adapted from pi-pocket (MIT)")).toBe(true);
     // parsed: property chains, calls, names (comments never count)
     const n = names(tsFiles("web/features/memory"));
-    expect([[...n.chains].filter((c) => /\.style$/.test(c)), n.ids.has("innerHTML"), callWith(tsFiles("web/features/memory"), "setAttribute", "style")]).toEqual([[], false, 0]);
+    expect([[...n.chains].filter((c) => /\.style$/.test(c)), n.ids.has("innerHTML")]).toEqual([[], false]); // (a style attribute: tests/lint-web-dom.test.ts)
   });
 
   test("the tab: the counts, then the session's project's notes; the chooser with what waits; approve, edit (Ctrl+Enter), delete (asked), add", async () => {

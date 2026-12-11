@@ -1,32 +1,21 @@
 // (Stage 11.7c, D585) The stylesheet rules tests/ui-*.test.ts pinned by their text, read as the browser parses them
-// (tests/helpers/css-rules.ts, happy-dom's CSSOM): a rule moved, reformatted or minified still reads the same. One block
+// (tests/helpers/css-rules.ts, happy-dom's CSSOM, for a property's value; tests/helpers/sheet.ts for which rules there are —
+// Stage 11.7t: it keeps what happy-dom drops): a rule moved, reformatted or minified still reads the same. One block
 // per ui-* file the check came from. The page's markup as parsed (DOMParser) for what must not be there.
 // Run: bun run t tests/web-ui-css.test.tsx
 import { describe, expect, test } from "bun:test";
 import { PROJECT_COLORS } from "../src/projects.ts";
-import { cssSource, htmlSource } from "./helpers/source.ts";
+import { htmlSource } from "./helpers/source.ts";
+import { cssRules, missingRules as noRule } from "./helpers/sheet.ts";
 import { webEnv } from "./helpers/web.ts";
 
 await webEnv();
 const { cssValues } = await import("./helpers/css-rules.ts");
 const one = (selector: string, prop: string, media: string | null = null) => cssValues(media, selector, prop).at(-1) ?? null;
-let parsed: any[] | undefined;
-/** Every style rule of the stylesheet, top level and inside @media / @supports blocks (parsed once). */
-function styleRules(): any[] {
-  if (!parsed) {
-    const s = document.createElement("style");
-    s.textContent = cssSource();
-    document.head.append(s);
-    const flat = (rs: any[]): any[] => rs.flatMap((r) => (typeof r.selectorText === "string" ? [r] : r.cssRules ? flat([...r.cssRules]) : []));
-    parsed = flat([...(s.sheet as any).cssRules]);
-    s.remove();
-  }
-  return parsed;
-}
-/** The selectors of `want` no style rule has (exactly, as the CSSOM writes it). */
-const noRule = (want: string[]) => { const have = new Set(styleRules().map((r) => r.selectorText)); return want.filter((s) => !have.has(s)); };
+/** Every selector of the stylesheet's style rules, anywhere (tests/helpers/sheet.ts: split at top-level commas). */
+const selectors = () => cssRules().flatMap((r) => r.sels);
 /** The outline-offset of the :where(.session, …):focus-visible rule (base.css: the rows' ring inside them; its list grows). */
-const focusRing = (): string[] => styleRules().filter((r) => /^:where\(\.session[,)][^)]*\):focus-visible$/.test(r.selectorText)).map((r) => r.style.getPropertyValue("outline-offset"));
+const focusRing = (): string[] => cssRules().filter((r) => r.sels.some((s) => /^:where\(\.session[,)][^)]*\):focus-visible$/.test(s))).map((r) => r.decls["outline-offset"] ?? "");
 
 const page = () => new DOMParser().parseFromString(htmlSource(), "text/html");
 
@@ -109,13 +98,13 @@ describe("ui-diff", () => {
 
 describe("ui-context-panel", () => {
   test("(Stage 10.4k, D501) no panel of its own: no #cxp wrap, scrim, foot or close rule", () => {
-    expect(styleRules().map((r) => r.selectorText as string).filter((s) => /\.cxp-(wrap|scrim|foot|close)\b/.test(s))).toEqual([]);
+    expect(selectors().filter((s) => /\.cxp-(wrap|scrim|foot|close)\b/.test(s))).toEqual([]);
   });
 });
 
 describe("ui-log-visibility", () => {
   test("content-visibility auto on the log's items (where scroll anchoring is) and the sidebar's rows, nowhere else", () => {
-    expect(styleRules().filter((r) => r.style.getPropertyValue("content-visibility") === "auto").map((r) => r.selectorText)).toEqual(["#col > [data-key], #hist > [data-key]", ".s-row"]);
+    expect(cssRules().filter((r) => r.decls["content-visibility"] === "auto").map((r) => r.sels.join(", "))).toEqual(["#col > [data-key], #hist > [data-key]", ".s-row"]);
     expect(one("#col > [data-key], #hist > [data-key]", "content-visibility", "(overflow-anchor:auto)")).toBe("auto");
   });
 });

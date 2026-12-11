@@ -66,7 +66,7 @@ describe("lib.js plan helpers", () => {
 
 describe("plan mode texts and wiring", () => {
   const dicts = (globalThis as any).PiaynLocales;
-  const KEYS = ["menu.planOn", "menu.planOff", "cmd.plan", "cmd.plan.args", "cmd.planArgs", "plan.chip", "plan.chipTitle", "plan.on", "plan.ready", "plan.turnOff", "plan.keep", "plan.approve", "plan.keepHint", "plan.turnedOn", "plan.turnedOff", "plan.failed", "plan.approveFailed", "err.plan_off"];
+  const KEYS = ["menu.planOn", "menu.planOff", "cmd.plan", "cmd.plan.args", "cmd.planArgs", "plan.chip", "plan.chipTitle", "plan.on", "plan.ready", "plan.turnOff", "plan.keep", "plan.approve", "plan.keepHint", "plan.turnedOn", "plan.turnedOff", "plan.failed", "plan.approveFailed"]; // (err.plan_off: tests/lint-error-texts.test.ts, Stage 11.7t)
   test("every text (its keys are there; every language's keys, placeholders and plurals: unit-ui-lib's parity, Stage 5.4m); the failures name the error", () => {
     expect(missingKeys(KEYS)).toEqual([]);
     for (const k of KEYS) if (k.endsWith("Failed") || k === "plan.failed") expect([k, dicts.ko[k].includes("{error}")]).toEqual([k, true]);

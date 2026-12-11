@@ -13,9 +13,6 @@ for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
-const CODES = ["prw_off", "prw_subagent", "prw_bad_pr", "prw_not_session_repo", "prw_no_remote", "prw_no_pr", "prw_ambiguous", "prw_not_open", "prw_no_access",
-  "prw_too_many", "prw_gh_missing", "prw_gh_signed_out", "prw_gh_busy", "prw_gh_failed", "prw_unavailable", "gh_unsafe_project",
-  "gh_unsafe_config", "gh_changed", "prw_host_signed_out", "prw_session_full", "prw_which"];
 /** A state with these watches (Stage 3.4k: `prWatches`, each with its id). */
 const st = (...ws: any[]) => ({ prWatches: ws });
 /** The first watch of a state, or null (Stage 5.3a: lib's prWatchView, which only these tests called, is gone; the app reads prWatchViews). */
@@ -78,9 +75,8 @@ describe("lib.d/pr-watch.js", () => {
     expect(cmd).toMatchObject({ name: "watch", args: true, session: true });
   });
 
-  test("every error code has its text (with its placeholders)", () => {
+  test("the error codes' texts with their placeholders filled", () => { // (every code has its text: tests/lint-error-texts.test.ts, Stage 11.7t)
     withLocale("en", () => {
-      for (const code of CODES) expect([code, UI.requestErrorText(code, "server text", { number: 7, max: 20, state: "closed", project: "q", host: "ghe.example.com" })]).toEqual([code, I18N.t(`err.${code}`, { number: 7, max: 20, state: "closed", project: "q", host: "ghe.example.com" })]);
       // Stage 3.4k: the session's cap; several watched and none named (params.numbers as the server sends it)
       expect(UI.requestErrorText("prw_session_full", "x", { max: 5 })).toBe("This session watches 5 PRs at most. Stop one first.");
       expect(UI.requestErrorText("prw_which", "x", { numbers: "#7, #8" })).toBe("This session watches several PRs (#7, #8). Say which one, e.g. /watch stop 12.");
@@ -97,7 +93,7 @@ describe("the page", () => {
   test("every language has the texts, with the same placeholders as English; the keys made from a value (its t() keys: tests/lint-i18n-keys.test.ts)", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => /^(prw\.|note\.prw_|err\.prw_|err\.gh_(?:unsafe_project|unsafe_config|changed)$|ext\.pr-watch\.|cmd\.watch)/.test(k));
-    for (const k of [...CODES.map((c) => `err.${c}`), ...["started", "merged", "closed", "expired", "gave_up", "failed", "stopped"].map((e) => `note.prw_${e}`), "ext.pr-watch.title", "ext.pr-watch.desc", "cmd.watch", "cmd.watch.args"]) {
+    for (const k of [...["started", "merged", "closed", "expired", "gave_up", "failed", "stopped"].map((e) => `note.prw_${e}`), "ext.pr-watch.title", "ext.pr-watch.desc", "cmd.watch", "cmd.watch.args"]) {
       expect([k, keys.includes(k)]).toEqual([k, true]);
     }
     // (the keys of the feature's t() calls: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)

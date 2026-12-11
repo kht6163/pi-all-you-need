@@ -120,7 +120,7 @@ describe("project UI wiring (index.html / app.js / app.css)", () => {
   // tests/icons.test.ts; no inline style attribute in the markup (CSP style-src 'self'): tests/web-ui-css.test.tsx
   test("app.js: colors as data-color (never an inline style), POST /api/sessions names the project, picker consumes its Esc", () => {
     const page = code(pageFiles()); // (AST: comments and strings do not count)
-    expect([callsOf(page, "setAttribute", "style"), page.calls.filter((c) => /\.style\.setProperty$/.test(c.callee)), page.names.has("cssText")]).toEqual([[], [], false]);
+    expect([page.calls.filter((c) => /\.style\.setProperty$/.test(c.callee)), page.names.has("cssText")]).toEqual([[], false]); // (a style attribute: tests/lint-web-dom.test.ts)
     // (the chooser's squares' data-color: tests/web-menus.test.tsx "in #sidebar, hidden while closed; ...", Stage 8.5i)
     // newSession + ensureSession through postSession; the body names the project (newSessionBody adds worktree: true
     // when that option is on, with background: true since Stage 6.8k; postSession retries without it where the project

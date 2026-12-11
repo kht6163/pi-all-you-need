@@ -16,11 +16,7 @@ import { libText, pageScripts, uiCode, uiScripts, uiSources, unservedPublicFiles
 const PUBLIC = join(ROOT, "public");
 const tmp = tmpHome("piayn-uisrc-");
 /** The lists' names (what the lints call each source; not its text): uiSources, uiCode, uiScripts. */
-function listNames(): string[][] {
-  const out: string[][] = [];
-  for (const list of [uiSources(), uiCode(), uiScripts()]) { const n: string[] = []; for (const { name } of list) n.push(name); out.push(n); }
-  return out;
-}
+const listNames = (): string[][] => [uiSources(), uiCode(), uiScripts()].map((list) => list.map((s) => s.name));
 
 describe("derived UI source lists (src/static.ts STATIC_ASSETS)", () => {
   test("every JS / CSS / HTML file under public/ is served: an asset, a fragment of one, or index.html", () => {

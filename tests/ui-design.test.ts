@@ -74,7 +74,7 @@ describe("lib.d/design.js", () => {
   test("the request error codes and /design-open", () => withLocale("en", () => {
     expect(UI.requestErrorText("design_off", "x")).toBe("Design mode is off (Settings > Extensions)");
     expect(UI.requestErrorText("design_full", "x", { max: 50 })).toBe("This session holds as many designs as it can (at most 50)");
-    for (const c of ["no_such_design", "bad_design", "bad_design_name", "not_a_frame", "secret_in_file"]) expect(UI.requestErrorText(c, "server text")).not.toBe("server text");
+    // (every code has its text: tests/lint-error-texts.test.ts, Stage 11.7t)
     expect(UI.COMMANDS.find((c: any) => c.name === "design-open")).toMatchObject({ name: "design-open", args: true, session: true });
   }));
 });

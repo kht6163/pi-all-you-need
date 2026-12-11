@@ -84,14 +84,13 @@ describe("the panel (web/features/ctx, Stage 8.7e; was app.d/context-panel.js)",
 
   test("CSP: the bars are SVG attributes, no style writes; server strings go in as text", () => {
     // (the meter's fill: its width through CSSOM in a layout effect, as app.js's renderMeter did)
-    // (parsed: a .style, a style= attribute, a style attribute set, an HTML write)
+    // (parsed: a .style; a style= prop and a style attribute set: tests/lint-web-dom.test.ts; an HTML write:
+    // tests/web-build.test.ts forbiddenIn)
     const writes: string[] = [];
     for (const f of FILES) {
       const sf = ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
       const visit = (n: ts.Node): void => {
-        if (ts.isPropertyAccessExpression(n) && /^(style|innerHTML)$/.test(n.name.text)) writes.push(n.getText(sf));
-        else if (ts.isJsxAttribute(n) && /^(style|dangerouslySetInnerHTML)$/.test(n.name.getText(sf))) writes.push(n.name.getText(sf));
-        else if (ts.isCallExpression(n) && n.expression.getText(sf).endsWith("setAttribute") && ts.isStringLiteral(n.arguments[0]!) && n.arguments[0].text === "style") writes.push("setAttribute style");
+        if (ts.isPropertyAccessExpression(n) && n.name.text === "style") writes.push(n.getText(sf));
         ts.forEachChild(n, visit);
       };
       visit(sf);

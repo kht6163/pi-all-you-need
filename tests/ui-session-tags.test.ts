@@ -78,11 +78,7 @@ describe("lib.d/session-tags.js", () => {
     const ranked = UI.rankLauncher([{ kind: "session", label: "Fix login", detail: "#1", keywords: "/srv" + UI.sessionWords(list[0]) }, { kind: "session", label: "Docs", detail: "#2", keywords: "" }], "auth");
     expect(ranked.map((r: any) => r.item.detail)).toEqual(["#1"]);
   });
-  test("the error codes have texts in every language", () => {
-    for (const code of ["session_tags_off", "bad_tags", "tag_secret", "tags_not_here"]) {
-      for (const l of I18N_LOCALES) expect([l, code, withLocale(l, () => UI.requestErrorText(code, "x"))].some((x) => x === `err.${code}`)).toBe(false);
-    }
-  });
+  // (the error codes have texts: tests/lint-error-texts.test.ts, Stage 11.7t; in every language: unit-ui-lib's parity)
 });
 
 describe("app.js seams (the page part: web/features/session-tags)", () => {

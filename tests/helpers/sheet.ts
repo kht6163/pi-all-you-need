@@ -122,6 +122,8 @@ export function decls(sel: string, w: Where = {}): Record<string, string> | unde
 }
 /** Whether a rule names `sel` there. */
 export const hasRule = (sel: string, w: Where = {}) => rulesFor(sel, w).length > 0;
+/** (Stage 11.7t) The selectors of `sels` no rule names, at the top level or inside any at-rule (or only where `w` says). */
+export const missingRules = (sels: string[], w: Where = { wrap: null }) => sels.filter((s) => !hasRule(s, w));
 /** Whether any selector of the stylesheet (or `file`) mentions `part` (a class, an id, an attribute) at all, anywhere. */
 export const cssMentions = (part: string, file?: string) => cssRules(file).some((r) => r.sels.some((s) => s.includes(part)));
 /** The at-rule chains of the stylesheet (or `file`) that hold a rule, each once, folded ("@media (max-width: 899px)"). */

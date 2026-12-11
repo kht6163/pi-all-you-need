@@ -69,8 +69,5 @@ describe("lib.d/background.js", () => {
     expect(UI.bgCountsApply(c, { id: 7, running: 1 })).toBe(c);
     expect(UI.bgCountsApply(c, { id: "7", running: -1 })).toBe(c);
   });
-
-  test("the server's codes have texts", () => {
-    for (const code of ["bad_background", "background_limit", "no_such_task", "bad_background_limit", "bad_background_heavy", "background_off", "background_remote"]) expect([code, UI.requestErrorText(code, "x") !== "x"]).toEqual([code, true]);
-  });
+  // (the server's codes have texts: tests/lint-error-texts.test.ts, Stage 11.7t)
 });

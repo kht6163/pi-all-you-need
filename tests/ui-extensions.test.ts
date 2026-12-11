@@ -20,11 +20,10 @@ const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 
 describe("lib.d/extensions.js", () => {
-  test("the tab comes right before general (and opens by its URL); its error codes have texts", () => {
+  test("the tab comes right before general (and opens by its URL)", () => { // (its error codes' texts: tests/lint-error-texts.test.ts, Stage 11.7t)
     // (another feature's tab may come between them: memory, Stage 3.1b)
     expect([UI.SETTINGS_TABS.filter((t: string) => t === "extensions" || t === "general"), UI.SETTINGS_TABS.at(-1)]).toEqual([["extensions", "general"], "general"]);
     expect(UI.settingsRoute("settings/extensions")).toBe("extensions");
-    for (const code of ["unknown_extension", "bad_extension"]) expect(UI.requestErrorText(code, "server text")).toBe(I18N.t(`err.${code}`));
   });
 
   test("extensionRows: the server's rows with their texts (an id without texts shows itself); malformed rows left out", () => withLocale("en", () => {
@@ -104,7 +103,7 @@ describe("Settings > Extensions in the page", () => {
     const keys = Object.keys(dicts.en!).filter((k) => (k.startsWith("ext.") && !(/^ext\.[a-z0-9-]+\.(title|desc)$/.test(k) && !k.startsWith("ext.context-files."))) || k === "settings.extensions" || k === "settings.extensions.lede" || k.endsWith("_extension"));
     // (Stage 3.3c: Extensions' own keys in their order, not a count: another feature's key may match the filter too)
     // (the t() keys: tests/lint-i18n-keys.test.ts, Stage 11.7k; the ones made from a value:)
-    expect(missingFrom(keys, ["settings.extensions", "ext.context-files.title", "ext.context-files.desc", "err.unknown_extension", "err.bad_extension"])).toEqual([]);
+    expect(missingFrom(keys, ["settings.extensions", "ext.context-files.title", "ext.context-files.desc"])).toEqual([]);
   });
 
   // Stage 6.5b (D353): the host mode's switch "host-projects" (Stage 4.7c, D220) went from the server in 6.5a; its page

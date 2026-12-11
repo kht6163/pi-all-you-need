@@ -68,12 +68,7 @@ describe("lib.d/pr-comment.js", () => {
       // (review of 3.5b) a stored refusal with params: no "{project}" left on the card
       expect(UI.prCommentReason("gh_unsafe_project", { project: "Proj A" })).toContain("Proj A");
       expect(UI.prCommentReason("gh_unsafe_project", { project: "Proj A" })).not.toContain("{");
-      // every prc_* code the server answers has its text; gh_* are PR watch's (registered once)
-      for (const code of ["bad_pr_comment", "prc_no_such", "prc_off", "prc_busy", "prc_decided", "prc_changed", "prc_subagent", "prc_moved", "prc_not_open", "prc_no_access", "prc_gh_busy", "prc_gh_missing",
-        "prc_gh_signed_out", "prc_gh_failed", "prc_gh_refused", "prc_unknown", "prc_too_long", "prc_empty", "prc_mention", "prc_mention_other", "prc_hidden", "prc_secret", "prc_secret_like", "prc_bot_command", "prc_command", "prc_image",
-        "gh_unsafe_project", "gh_unsafe_config", "gh_changed"]) {
-        expect([code, UI.requestErrorText(code, "SERVER") !== "SERVER"]).toEqual([code, true]);
-      }
+      // (every prc_* code the server answers has its text: tests/lint-error-texts.test.ts, Stage 11.7t)
       withLocale("ko", () => { expect(I18N.t("prc.badge.pending")).toBe("대기 중"); expect(UI.prCommentConfirmRows(UI.prCommentState(raw()))[1][1]).toBe("acme/api (공개)"); });
     });
   });

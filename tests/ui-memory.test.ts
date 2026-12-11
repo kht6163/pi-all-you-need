@@ -14,15 +14,12 @@ const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 
 describe("lib.d/memory.js", () => {
-  test("the tab comes before general (and opens by its URL); its error codes have texts", () => {
+  test("the tab comes before general (and opens by its URL); a code's text with its max", () => { // (every code has its text: tests/lint-error-texts.test.ts, Stage 11.7t)
     const tabs: string[] = UI.SETTINGS_TABS;
     expect(tabs.indexOf("memory")).toBeGreaterThan(-1);
     expect(tabs.indexOf("memory")).toBeLessThan(tabs.indexOf("general"));
     expect(UI.settingsRoute("settings/memory")).toBe("memory");
     withLocale("en", () => {
-      for (const code of ["bad_memory", "memory_too_long", "no_such_memory", "too_many_memories", "too_many_proposals", "memory_exists"]) {
-        expect([code, UI.requestErrorText(code, "server text", { max: 7 })]).toEqual([code, I18N.t(`err.${code}`, { max: 7 })]);
-      }
       expect(UI.requestErrorText("memory_too_long", "x", { max: 300 })).toBe("A note is 300 characters at most.");
     });
   });

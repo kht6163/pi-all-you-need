@@ -99,6 +99,7 @@ export function textAsserts(files: Map<string, string>): Hit[] {
   for (const sf of program.getSourceFiles()) {
     const tainted = new Map<ts.Symbol, number>(), names = new Set<string>(); // (names: only these are looked up)
     const sym = (n: ts.Node) => (ts.isShorthandPropertyAssignment(n.parent) && n.parent.name === n ? checker.getShorthandAssignmentValueSymbol(n.parent) : checker.getSymbolAtLocation(n));
+    const isFn = (x: ts.Node): x is ts.ArrowFunction | ts.FunctionExpression => ts.isArrowFunction(x) || ts.isFunctionExpression(x);
     let memo = [new Map<ts.Node, number>(), new Map<ts.Node, number>()]; // one pass's (a pass that marks nothing more leaves it right)
     const isParam = (d: ts.Node | undefined): boolean => !!d && (ts.isParameter(d) || (ts.isBindingElement(d) && isParam(d.parent.parent)));
     /**
@@ -117,6 +118,19 @@ export function textAsserts(files: Map<string, string>): Hit[] {
       else if (name && isRead(n)) a = areaOf(readPath((n as ts.CallExpression).arguments[0]!));
       else if (name && ts.isIdentifier(callee!) && Object.hasOwn(HELPERS, name)) a = HELPERS[name]!;
       else if (name === "publicSource" && ts.isIdentifier(callee!)) a = /\.(?:css|html)$/.test(lit((n as ts.CallExpression).arguments[0]) ?? "") ? MARKUP : WEB;
+      else if (ts.isPropertyAccessExpression(n) && n.name.text === "name") a = 0; // (Stage 11.7t: a source's name, uiSources()'s {name, src}, is not its text)
+      else if (name && /^(?:map|flatMap)$/.test(name) && ts.isPropertyAccessExpression(callee!) && (n as ts.CallExpression).arguments.length === 1 && isFn((n as ts.CallExpression).arguments[0]!)) {
+        // (Stage 11.7t) a list mapped: what its callback returns (its parameter holds the list's text, so `s.src` still counts;
+        // in a function's own text, the callback's parameter counts when the list is that function's own text)
+        const fn = (n as ts.CallExpression).arguments[0] as ts.ArrowFunction | ts.FunctionExpression;
+        const list = area((callee as ts.PropertyAccessExpression).expression, own);
+        const of = (x: ts.Expression) => area(x, own) | (own && list ? area(x, false) : 0);
+        const ret = (x: ts.Node): void => {
+          if (ts.isReturnStatement(x) && x.expression) a! |= of(x.expression);
+          else if (!ts.isFunctionLike(x)) ts.forEachChild(x, ret);
+        };
+        if (ts.isBlock(fn.body)) ts.forEachChild(fn.body, ret); else a = of(fn.body);
+      }
       else if (ts.isIdentifier(n)) { // a name (not a property's: that would type the object)
         const s = !names.has(n.text) || (ts.isPropertyAccessExpression(n.parent) && n.parent.name === n) ? undefined : sym(n);
         a = (s && !(own && isParam(s.valueDeclaration)) && tainted.get(s)) || 0;
@@ -139,7 +153,10 @@ export function textAsserts(files: Map<string, string>): Hit[] {
       if (ts.isIdentifier(name)) {
         const s = checker.getSymbolAtLocation(name);
         if (s && ((tainted.get(s) ?? 0) | a) !== tainted.get(s)) { tainted.set(s, (tainted.get(s) ?? 0) | a); names.add(name.text); changed = true; }
-      } else for (const e of name.elements) if (!ts.isOmittedExpression(e)) mark(e.name, a);
+      } else for (const e of name.elements) {
+        const key = ts.isObjectBindingPattern(name) && !ts.isOmittedExpression(e) ? (e.propertyName ?? e.name) : undefined;
+        if (!ts.isOmittedExpression(e) && !(key && ts.isIdentifier(key) && key.text === "name")) mark(e.name, a); // ({ name }: not text, as .name)
+      }
     };
     const fnOf = (callee: ts.Expression): ts.SignatureDeclaration | undefined => {
       if (!ts.isIdentifier(callee)) return undefined;

@@ -63,9 +63,8 @@ describe("lib.d/push.js", () => {
     expect(UI.COMMANDS.find((c: any) => c.name === "push")).toMatchObject({ name: "push", args: "[origin|upstream]", session: true });
   });
 
-  test("every error code has its text; a refusal's lists made flat (paths, places, kinds, the reason)", () => {
+  test("a refusal's lists made flat (paths, places, kinds, the reason); no placeholder left", () => { // (every code has its text: tests/lint-error-texts.test.ts, Stage 11.7t)
     withLocale("en", () => {
-      for (const code of CODES) expect([code, UI.requestErrorText(code, "SERVER") !== "SERVER"]).toEqual([code, true]);
       expect(UI.pushErrorText("push_ci_files", "x", { paths: [".github/workflows/a.yml", ".github/actions/b", 5] })).toBe("The commits change GitHub Actions workflows or actions (.github/workflows/a.yml, .github/actions/b): piayn does not push those.");
       // (Stage 3.7x) a branch from an older commit of the default branch: its own text (rebase), not "the commits change"
       expect(UI.pushErrorText("push_ci_files", "x", { paths: [".github/workflows/deploy.yml"], stale: 1 })).toBe("This branch starts from an older commit of the default branch, and its GitHub Actions workflows or actions (.github/workflows/deploy.yml) are not the default branch's now: rebase it onto the default branch, then check again.");

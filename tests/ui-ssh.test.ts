@@ -266,7 +266,7 @@ describe("texts, index.html and CSS", () => {
     // (Stage 11.7e, D585: the view's and the lib's code by its AST - names, JSX tags and attributes, literal call arguments)
     const c = code(sshCode);
     expect(["select", "innerHTML", "outerHTML", "insertAdjacentHTML", "fillMarkdown", "style", "localStorage", "sessionStorage", "eval", "Function"].filter((n) => c.names.has(n))).toEqual([]);
-    expect([...callsOf(c, "el", "select"), ...callsOf(c, "createElement", "select"), ...callsOf(c, "setAttribute", "style")]).toEqual([]);
+    expect([...callsOf(c, "el", "select"), ...callsOf(c, "createElement", "select")]).toEqual([]); // (a style attribute: tests/lint-web-dom.test.ts)
     expect([c.names.has("form"), callsOf(c, "el", "form").length]).toEqual([false, 0]); // (the login question's box is no <form>: no password-saving prompt)
     expect([decls(".confirm.ssh-ask")?.["z-index"], decls(".cf-body:has(> .ssh-cf-k)")?.display, hasRule(".ssh-nosandbox")]).toEqual(["90", "grid", true]);
     expect(decls(".ssh-grid", { wrap: "@media (max-width: 720px)" })?.["grid-template-columns"]).toBe("minmax(0, 1fr)");

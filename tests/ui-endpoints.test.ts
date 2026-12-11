@@ -1,12 +1,11 @@
 // OpenAI-compatible endpoints in the UI (Stage 4.7q, D229): lib.d/endpoints.js (typed ids, the save and Find models
 // bodies: a key only when typed, the saved endpoint's id only without one, no key sends none; the status line never a
-// key), every server error code with a text in four languages, app.d/endpoints.js's registrations, the shared form
+// key), an error's text with its param (every code's: tests/lint-error-texts.test.ts), app.d/endpoints.js's registrations, the shared form
 // controls (no native ones), server strings as text, and the built-in list leaving endpoint rows to their card.
 // Browser-less; tests/e2e.d/endpoints.ts adds one in Chrome.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
-import { callSites, lit } from "./helpers/ts-calls.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -35,14 +34,9 @@ describe("lib.d/endpoints.js", () => {
       expect(UI.endpointWindow(undefined)).toBe("");
     });
   });
-  test("every error code the server sends has its text, in every language with the same placeholders", () => {
-    // (Stage 11.7b, D585: the codes of its fail("ep_...") calls, as the parser reads them)
-    const codes = [...new Set(callSites("src/endpoints.ts").filter((c) => c.callee === "fail").map((c) => lit(c.args[0])).filter((c): c is string => /^ep_[a-z_]+$/.test(c ?? "")))].sort();
-    expect(codes.length).toBeGreaterThan(20);
-    for (const c of codes) {
-      expect([c, UI.requestErrorText(c, "server text", {})]).not.toEqual([c, "server text"]);
-      for (const l of ["ko", "en", "ja", "zh-CN"]) expect([c, l, typeof dicts[l]![`ep.err.${c}`]]).toEqual([c, l, "string"]);
-    }
+  // (every error code the server sends has its text: tests/lint-error-texts.test.ts, Stage 11.7t; in every language with the
+  // same placeholders: unit-ui-lib's parity)
+  test("an error's text with its param; ja and zh-CN are translations", () => {
     withLocale("en", () => expect(UI.requestErrorText("ep_redirect", "", { status: 302 })).toContain("HTTP 302"));
     // ja / zh-CN are translations, not English
     const keys = Object.keys(dicts.ko!).filter((k) => k.startsWith("ep."));

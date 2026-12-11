@@ -43,11 +43,9 @@ describe("plan progress (Stage 5.2d)", () => {
 
   // (Stage 8.6h) the chip, the popover, the row's mark, the card's line, the row patches: web/features/progress,
   // tests/web-cards.test.tsx
-  test("the error code has its text", () => {
-    // (the chip's place: tests/web-app-shell.test.tsx "drawn at once" (#goal-chip before #sched-chip, empty) and
-    // tests/ui-goals.test.ts "index.html: the work chip's wrapper …" (a hidden span.work-wrap, .progress-chip's rule))
-    expect(UI.requestErrorText("bad_progress", "x")).not.toBe("x");
-  });
+  // (the chip's place: tests/web-app-shell.test.tsx "drawn at once" (#goal-chip before #sched-chip, empty) and
+  // tests/ui-goals.test.ts "index.html: the work chip's wrapper …" (a hidden span.work-wrap, .progress-chip's rule);
+  // its error code's text: tests/lint-error-texts.test.ts, Stage 11.7t)
 
   // (Stage 5.6i, D292) one chip for the work: the progress and the goal (set, checking, met or given up)
   test("workChipOf: progress only, goal only, both, checking, met and given up; none without them", () => {
