@@ -683,14 +683,26 @@ function prune(cacheRoot: string, keep: string): void {
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch (e: any) { return e?.code === "EPERM"; } };
 
 /**
- * Takes the lock file `path` (its content: this pid): true; false when a live process holds it. A lock whose process
- * is gone is taken over.
+ * The lock file `path` held: its process alive, or (RV2 #12) still empty and made within 5 s — its taker has not
+ * written its pid yet (src/reap.ts beingWritten's rule). Gone: not held.
+ */
+function held(path: string): boolean {
+  try {
+    const text = readFileSync(path, "utf8").trim();
+    if (!text) return Math.abs(Date.now() - statSync(path).mtimeMs) < 5_000;
+    const pid = Number(text);
+    return Number.isInteger(pid) && pid > 0 && alive(pid);
+  } catch { return false; }
+}
+
+/**
+ * Takes the lock file `path` (its content: this pid): true; false when it is held (see held). A lock not held any more
+ * is taken over.
  */
 function takeLock(path: string): boolean {
   for (let i = 0; i < 3; i++) {
     try { const fd = openSync(path, "wx", 0o600); writeFileSync(fd, String(process.pid)); closeSync(fd); return true; } catch (e: any) { if (e?.code !== "EEXIST") throw e; }
-    const pid = Number(readFileSync(path, "utf8").trim() || NaN);
-    if (Number.isInteger(pid) && pid > 0 && alive(pid)) return false;
+    if (held(path)) return false;
     try { unlinkSync(path); } catch {}
   }
   return false;
@@ -732,7 +744,7 @@ export async function webBundle(o: WebBundleOptions): Promise<WebBuild> {
   let mine = takeLock(lock);
   if (!mine) {
     const until = Date.now() + LOCK_WAIT_MS;
-    while (!(cached = readCached(dir)) && Date.now() < until && existsSync(lock)) await Bun.sleep(50);
+    while (!(cached = readCached(dir)) && Date.now() < until && held(lock)) await Bun.sleep(50);
     if (cached) return done({ ok: true, bundle: cached, from: "cache" }, dir);
     mine = takeLock(lock);
   }

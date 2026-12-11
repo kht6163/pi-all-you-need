@@ -894,6 +894,10 @@ export function createPush(d: PushDeps): Push {
     try { ownFolder(pushDir); for (const dir of [gh.tmpDir, gh.homeDir]) { rmSync(dir, { recursive: true, force: true }); ownFolder(dir); } } catch (e) { log(`push: ${(e as Error).message}`); return; }
     if (unreadable) { log("push: the project list could not be read: no mirror is removed"); return; }
     const store = readStore(storeFile);
+    // (RV2 #11) a removed project's record a push that was running wrote again
+    const gone = Object.keys(store.projects).filter((k) => !known.has(k));
+    for (const k of gone) delete store.projects[k];
+    if (gone.length) try { writeFileAtomic(storeFile, `${JSON.stringify(store)}\n`); } catch {}
     let names: string[] = [];
     try { names = readdirSync(pushDir); } catch {}
     for (const n of names) {

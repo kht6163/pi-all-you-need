@@ -733,5 +733,22 @@ describe.skipIf(!HTTP_BACKEND)("preview and push", async () => {
     push.projectRemoved(sc.pid);
     expect(existsSync(join(data, "push", sc.pid))).toBe(false);
     expect(JSON.parse(readFileSync(join(data, "push.json"), "utf8")).projects[sc.pid]).toBeUndefined();
+
+    // (RV2 #11) the project removed while its push runs (here: once GitHub took it, before the record): the push writes
+    // its record again; the next start's sweep drops it
+    let onDrop: (() => void) | undefined;
+    const racy = { ...gitHost, host: (async (step, ...rest) => { if (step === "dropRefs" && onDrop) { const f = onDrop; onDrop = undefined; f(); } return gitHost.host(step, ...rest); }) as typeof gitHost.host };
+    const p4 = createPush({ enabled: () => true, gitHost: racy, gh, dataDir: data, perHour: 10_000, session: async () => ({ sub: false, occupied: () => false }), folderOf: async (sid) => { const s = [...scs.values()].find((x) => x.sid === sid)!; return { pid: s.pid, runner: runners.get({ id: s.pid, path: s.dir }), cwd: s.dir }; } });
+    try {
+      const r = scenario("removedmid");
+      commit(r, "a", "a\n");
+      const t: any = await p4.request(r.sid, { action: "preview" });
+      const pv: any = ((await p4.request(r.sid, { action: "preview", token: t.preview.token, retype: r.repo })) as any).preview;
+      onDrop = () => p4.projectRemoved(r.pid);
+      expect(await code(p4.request(r.sid, { action: "push", token: pv.token, sha: pv.sha, acks: pv.needs.acks }))).toBe("ok");
+      expect(onDrop).toBeUndefined();
+      p4.sweep(new Set([...scs.values()].filter((s) => s !== r).map((s) => s.pid)), false);
+      expect(JSON.parse(readFileSync(join(data, "push.json"), "utf8")).projects[r.pid]).toBeUndefined();
+    } finally { p4.stop(); }
   }, 60000);
 });

@@ -4,7 +4,7 @@
 // page's tags, the lints (no eval / new Function in the output; no HTML-parsing props or calls in web/; no inline script
 // or style on the page) and the first screen's size budget.
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import ts from "typescript";
@@ -182,6 +182,25 @@ describe("webBundle: the cache", () => {
     writeFileSync(join(cache, `${webSourceHash(fx)}.lock`), "999999999");
     const c = await webBundle({ root: fx, cacheRoot: cache });
     expect([c.from, existsSync(join(cache, `${c.bundle!.hash}.lock`))]).toEqual(["build", false]);
+    // (RV2 #12) an empty lock made just now is held (its taker has not written its pid yet): waited for; one over 5 s
+    // old is not
+    write(fx, "web/features/lock1/index.ts", `console.log("lock1");\n`);
+    const lock = join(cache, `${webSourceHash(fx)}.lock`);
+    writeFileSync(lock, "");
+    let startedAt = 0;
+    const timed = async (root: string, hash: string) => { startedAt = Date.now(); return buildWeb(root, hash); };
+    const waiting = webBundle({ root: fx, cacheRoot: cache, build: timed });
+    await Bun.sleep(300);
+    const freedAt = Date.now();
+    unlinkSync(lock);
+    expect([(await waiting).from, startedAt >= freedAt]).toEqual(["build", true]);
+    write(fx, "web/features/lock2/index.ts", `console.log("lock2");\n`);
+    const old = join(cache, `${webSourceHash(fx)}.lock`);
+    writeFileSync(old, "");
+    utimesSync(old, new Date(Date.now() - 10_000), new Date(Date.now() - 10_000));
+    const t0 = Date.now();
+    const g = await webBundle({ root: fx, cacheRoot: cache, build: async (root, hash) => { startedAt = Date.now(); return buildWeb(root, hash); } });
+    expect([g.from, startedAt - t0 < 1000, existsSync(old)]).toEqual(["build", true, false]);
   });
   test("a failed build: logged, the last good bundle served (ok false, its error); with no good one, none", async () => {
     const good = (await webBundle({ root: fx, cacheRoot: cache })).bundle!;
