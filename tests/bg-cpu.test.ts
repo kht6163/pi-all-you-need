@@ -7,14 +7,15 @@
 //   .seen names count, nothing else; the first look is the baseline; at work = 2 s at least and a fifteenth of a core
 //   over the window; a look that fails, or a time that did not read, finds nothing at work (said once).
 // - QuietWatch with busy: asked once the limit passed; at work counts again, not at work or an error stops it.
-// - Over HTTP (a quiet "minute" of 50 ms, limits of 5 s): a CPU loop that prints nothing runs to its end; one that left
-//   the task's group and its parent (the lifeline's .seen finds it) keeps its task too; `sleep` is stopped for quiet.
+// - Over HTTP (a quiet "minute" of 50 ms, limits of 8 s): a CPU loop that prints nothing runs to its end; one that left
+//   the task's group and its parent (the lifeline's .seen finds it) keeps its task too; `sleep` is stopped for quiet. A
+//   round where a loop that was stopped for quiet got less than 2 s of CPU (the runner starved it) runs again.
 // Run: bun run t tests/bg-cpu.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { QuietWatch } from "../src/background.ts";
-import { BG_CPU_LOOK_MS, BG_CPU_MIN_LOOK_MS, BgCpu } from "../src/bg-cpu.ts";
+import { BG_CPU_FRESH_MS, BG_CPU_LOOK_MS, BG_CPU_MIN_LOOK_MS, BG_CPU_MIN_S, BgCpu } from "../src/bg-cpu.ts";
 import { parseCpuTime, psCpuAsync, type CpuTable, type ProcTable } from "../src/platform/proc.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, runTools, type Client } from "./helpers/http.ts";
@@ -199,23 +200,46 @@ describe("over HTTP: a task at work by CPU is not quiet (8 s limits)", () => {
   };
   const task = async (id: string) => ((await c.get(`/api/sessions/${sid}/background`)).j.tasks as any[]).find((t) => t.id === id);
   const ended = (id: string) => poll(`${id} ended`, () => task(id), { ok: (t: any) => t && !["running", "starting"].includes(t.status), ms: 40_000 });
-  const loop = (s: number) => `${process.execPath} -e "const e = Date.now() + ${s * 1000}; while (Date.now() < e) {}"`;
+  // The loop idles its first 3 s (the first look, the baseline, comes 2 s after the start: what the loop used before it
+  // is not counted), then spins, writing its own CPU (s) to `file` every 250 ms — a file, not output.
+  const loop = (s: number, file: string) =>
+    `${process.execPath} -e "Bun.sleepSync(3000); const fs = require('fs'), e = Date.now() + ${(s - 3) * 1000}; for (let n = 0; Date.now() < e;) if (Date.now() >= n) { const u = process.cpuUsage(); fs.appendFileSync('${file}', Date.now() + ' ' + (u.user + u.system) / 1e6 + '\\n'); n = Date.now() + 250; }"`;
+  /** What the loop that wrote `file` used from its spin's start to BG_CPU_FRESH_MS before its last line (the stop's look can be that old; s). */
+  const spent = (file: string) => {
+    const rows = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => l.split(" ").map(Number)) : [];
+    const to = rows.findLast(([t]) => t! <= rows.at(-1)![0]! - BG_CPU_FRESH_MS);
+    return to ? to[1]! - rows[0]![1]! : 0;
+  };
 
-  // (8 s limits, 2 s between looks: a loop on a loaded machine gets a share of a core, and 2 s of it must show within one)
+  // (8 s limits, 2 s between looks: a loop on a loaded machine gets a share of a core, and 2 s of it must show by the stop.
+  // CI's macOS runner at load 55 on 3 cores gave the loop less (2026-12-11, run 48728272645), as did one Linux core shared
+  // with four other loops: "quiet" is then the policy (D541), not a fault, and that round tells nothing.)
   test("a CPU loop that prints nothing runs to its end (14 s); one that left the group and its parent keeps its task; sleep is quiet at 8 s", async () => {
-    const t0 = Date.now();
-    const busy = await start(`${loop(14)}; echo done`);
-    // own-group (`timeout`'s shape: a group of its own, the loop its child); its subshell ends after 3 s (the lifeline has
-    // looked by then): only the .seen names it
-    const away = await start(`(${OWN_GROUP} ${loop(14)} & sleep 3); sleep 60`);
-    const idle = await start("sleep 60");
-    expect((await ended(idle)).status).toBe("quiet");
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(7500);
-    expect((await task(away)).status).toBe("running");
-    expect((await ended(busy)).status).toBe("exited");
-    expect(Date.now() - t0).toBeGreaterThanOrEqual(13_500);
-    expect((await task(away)).status).toBe("running"); // (its loop runs until ~14.5 s: quiet 8 s after it at the soonest)
-    // (its quiet stop would come up to a window, 30 s, after the loop: at work while the window holds the work)
-    expect((await c.post(`/api/sessions/${sid}/background/stop`, { id: away })).j.task.status).toBe("stopped");
-  }, 60_000);
+    /** One round; false: a loop stopped for quiet had less than BG_CPU_MIN_S of CPU to show (it was starved). */
+    const round = async (k: number) => {
+      const file = (n: string) => join(tmp, `${n}-${k}.cpu`);
+      const starved = (n: string, status: string) => status === "quiet" && spent(file(n)) < BG_CPU_MIN_S && (console.log(`bg-cpu: round ${k}: the ${n} loop got ${spent(file(n)).toFixed(2)} s of CPU before its stop: again`), true);
+      const t0 = Date.now();
+      const busy = await start(`${loop(14, file("busy"))}; echo done`);
+      // own-group (`timeout`'s shape: a group of its own, the loop its child); its subshell ends after 3 s (the lifeline
+      // has looked by then): only the .seen names it
+      const away = await start(`(${OWN_GROUP} ${loop(14, file("away"))} & sleep 3); sleep 60`);
+      const idle = await start("sleep 60");
+      const stopAway = async () => (await c.post(`/api/sessions/${sid}/background/stop`, { id: away })).j.task?.status;
+      expect((await ended(idle)).status).toBe("quiet");
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(7500);
+      let a = (await task(away)).status;
+      const b = (await ended(busy)).status;
+      if (starved("away", a) || starved("busy", b)) { await stopAway(); return false; }
+      expect([a, b]).toEqual(["running", "exited"]);
+      expect(Date.now() - t0).toBeGreaterThanOrEqual(13_500);
+      a = (await task(away)).status; // (its loop runs until ~14.5 s: quiet 8 s after it at the soonest)
+      if (starved("away", a)) return false;
+      expect(a).toBe("running");
+      // (its quiet stop would come up to a window, 30 s, after the loop: at work while the window holds the work)
+      expect(await stopAway()).toBe("stopped");
+      return true;
+    };
+    for (let k = 1; !(await round(k)); k++) if (k === 5) throw new Error("the runner starved the loops 5 rounds in a row: nothing told");
+  }, 150_000);
 });
