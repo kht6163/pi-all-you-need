@@ -56,11 +56,12 @@ import { randomBytes } from "node:crypto";
 import { userInfo } from "node:os";
 import { RollingWindow } from "../rate.ts";
 import { readCapped } from "../stream-read.ts";
+import { stubEnv } from "../stub-env.ts";
 import { SshError } from "./errors.ts";
 import { refuse } from "../refusal.ts";
 import { keychainHost, type SshHosts } from "./hosts.ts";
 import type { SshTransport } from "./transport.ts";
-import { SSH_LIMITS, type SshAuthEvent, type SshChannel, type SshChannelRequest, type SshKeychainView } from "./types.ts";
+import { SSH_ENV, SSH_LIMITS, type SshAuthEvent, type SshChannel, type SshChannelRequest, type SshKeychainView } from "./types.ts";
 
 /** The program, by its absolute path (never PATH's: a project's `security` is not this). */
 export const SECURITY = "/usr/bin/security";
@@ -268,7 +269,7 @@ export function createKeychain(o: KeychainOptions): Keychain {
   const api: Keychain = {
     probe: async (hostId, master, home, open) => {
       // (tests: a host that is this server's own account — the private sshd on a Mac — is not probed: its keychain is the runner's)
-      if (env.PIAYN_SSH_SELF === "allow" && home === userInfo().homedir) return;
+      if (stubEnv(SSH_ENV.self, env) === "allow" && home === userInfo().homedir) return;
       // (the caller probes a keychain host only; again here: a host first seen as another OS is never probed)
       if (!keychainHost(o.hosts.get(hostId))) return;
       const r = await look(open);

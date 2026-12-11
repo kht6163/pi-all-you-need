@@ -98,7 +98,7 @@ export function fakeSsh(root: string, o: FakeSshOptions = {}): FakeSsh {
   };
 }
 
-/** What a test server needs to use an SSH test target: its ssh, its config, and PIAYN_SSH_SELF set to "allow" (the target is this machine). */
+/** What a test server needs to use an SSH test target: its ssh, its config, and PIAYN_SSH_SELF set to "allow" (the target is this machine; a tests' knob, so with PIAYN_STUB=1). */
 export type SshTarget = { kind: "fake" | "sshd"; bin: string; config: string };
 
 /**
@@ -113,7 +113,7 @@ export function sshEnv(t: SshTarget): Record<string, string> {
   if (!under(t.config) || !readFileSync(t.config, "utf8").startsWith(`${SSH_CONFIG_MARK}\n`)) throw new Error(`sshEnv: ${t.config} is not a test ssh config`);
   if (t.kind === "fake" && !(under(t.bin) && readFileSync(t.bin, "utf8").split("\n")[1] === WRAPPER_MARK)) throw new Error(`sshEnv: ${t.bin} is not a fake ssh wrapper`);
   if (t.kind === "sshd" && t.bin !== "/usr/bin/ssh") throw new Error(`sshEnv: a private sshd runs with /usr/bin/ssh, not ${t.bin}`);
-  return { PIAYN_SSH: t.bin, PIAYN_SSH_CONFIG: t.config, PIAYN_SSH_SELF: "allow" };
+  return { PIAYN_SSH: t.bin, PIAYN_SSH_CONFIG: t.config, PIAYN_SSH_SELF: "allow", PIAYN_STUB: "1" };
 }
 
 const versions = new Map<string, string>();

@@ -468,6 +468,9 @@ describe("failures (§5.5): classified from ssh's own words; failed ones back of
     const sid = await me.add("self");
     expect(await me.t.connect(sid)).toMatchObject({ state: "latched", reason: "remote_is_server" });
     expect((await me.t.connect(await me.add("devbox"))).state).toBe("ready");
+    // (Stage 11.8r) the self switch is a tests' knob: without PIAYN_STUB=1 its "allow" is not read
+    const real = rig({}, { f, env: { ...sshEnv(f), PIAYN_STUB: undefined } });
+    expect(await real.t.connect(await real.add("self"))).toMatchObject({ state: "latched", reason: "remote_is_server" });
     const missing = rig({}, { f, env: { ...sshEnv(f), [SSH_ENV.bin]: "/nonexistent/ssh" } });
     expect(await missing.t.client()).toEqual({ ok: false, reason: "client_missing" });
     expect(await refusedCode(missing.t.resolve({ dest: "devbox" }))).toBe("ssh_client_missing");

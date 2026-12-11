@@ -446,7 +446,7 @@ describe("sshEnv: the one way a test server gets an ssh", () => {
     const f = fakeSsh(tmp);
     const e = sshEnv(f);
     const E = T.SSH_ENV;
-    expect([Object.keys(e).sort(), e[E.bin], e[E.config], e[E.self]]).toEqual([[E.bin, E.config, E.self].sort(), f.bin, f.config, "allow"]);
+    expect([Object.keys(e).sort(), e[E.bin], e[E.config], e[E.self], e.PIAYN_STUB]).toEqual([[E.bin, E.config, E.self, "PIAYN_STUB"].sort(), f.bin, f.config, "allow", "1"]);
     const plain = join(tmp, "plain-config");
     writeFileSync(plain, "Host x\n");
     expect(() => sshEnv({ ...f, config: plain })).toThrow("not a test ssh config");

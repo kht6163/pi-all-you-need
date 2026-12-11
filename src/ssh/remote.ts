@@ -39,6 +39,7 @@ import type { CommandSet } from "../prompts.ts";
 import type { SkillOverrides } from "../skills/modes.ts";
 import { reasonError, SshError } from "./errors.ts";
 import { refuse } from "../refusal.ts";
+import { stubEnv } from "../stub-env.ts";
 import {
   authorizeRemote, browseRemote, captureEnv, ensureHelper, FAMILY_PROBE, fsHelperSpawn, helperCommand, HelperError, newNonce, parseFamily, parseProbe,
   platformOf, probeCommand, probeCommandWindows, readChannel, reapRemote, remoteFsPool, remoteHelperBundle, runKind, runParams, runRemote, runStream,
@@ -220,7 +221,7 @@ function toServerError(e: unknown): Error {
 export function createSshRemote(o: SshRemoteOptions): SshRemote {
   const t = o.transport;
   const env = o.env ?? process.env;
-  const allowSelf = env[SSH_ENV.self] === "allow";
+  const allowSelf = stubEnv(SSH_ENV.self, env) === "allow"; // (tests' knob: the fake ssh and the private sshd are this machine)
   const self = o.machineId ?? localMachineId();
   const infos = new Map<string, HostInfo>();
   /** project_missing / project_replaced the helper answered for a project (its row's reason until a call works) */

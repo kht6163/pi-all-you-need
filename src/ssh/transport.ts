@@ -59,6 +59,7 @@ import { ChannelBudget, openChannel } from "./channels.ts";
 import { readSshConfig } from "./config-read.ts";
 import { reasonError, SshError } from "./errors.ts";
 import { refuse } from "../refusal.ts";
+import { stubEnv } from "../stub-env.ts";
 import type { SshHosts } from "./hosts.ts";
 import { killMaster, reapMasters, socketPath, socketPathOk, spawnMaster, stopMaster, waitReady, type MasterProc } from "./master.ts";
 import type { Os } from "../platform/index.ts";
@@ -292,7 +293,7 @@ export function createSshTransport(o: SshTransportOptions): SshTransport {
   const run = join(o.home, SSH_PATHS.run);
   const knownHosts = join(o.home, SSH_PATHS.knownHosts);
   const config = env[SSH_ENV.config] && env[SSH_ENV.config]!.startsWith("/") ? env[SSH_ENV.config] : undefined;
-  const allowSelf = env[SSH_ENV.self] === "allow";
+  const allowSelf = stubEnv(SSH_ENV.self, env) === "allow"; // (tests' knob: the fake ssh and the private sshd are this machine)
   // (Stage 10.5g, D519) no parent-death wrapper: a master and a call that reads the config are named in data/run/pgids (run.ts track)
   const pgids = o.pgids ?? join(o.home, "data", "run", "pgids");
   const u = userInfo();
