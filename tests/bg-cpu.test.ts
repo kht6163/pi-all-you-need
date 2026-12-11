@@ -1,21 +1,21 @@
 // (Stage 10.9g, D541; after pi-pocket (MIT) 0.33 #493 / #507) A background task whose processes use CPU is not quiet
 // (src/bg-cpu.ts, src/background.ts QuietWatch's busy, src/platform/proc.ts psCpuAsync):
 // - ps' CPU table: Linux procps bsdtime with S, macOS -S with time (fixtures), its times read; a time that does not read
-//   is none.
+//   is none. The real ps: this process' time grows as it uses CPU. The tests' knob (PIAYN_BG_CPU_ADD) under PIAYN_STUB only.
 // - The looks: one table for every task followed, however many (a fake look); no timer and no look without a task; the
 //   period follows the shortest limit; a task's group, what is below it (another group too) and what its pidfile's
 //   .seen names count, nothing else; the first look is the baseline; at work = 2 s at least and a fifteenth of a core
 //   over the window; a look that fails, or a time that did not read, finds nothing at work (said once).
 // - QuietWatch with busy: asked once the limit passed; at work counts again, not at work or an error stops it.
-// - Over HTTP (a quiet "minute" of 50 ms, limits of 8 s): a CPU loop that prints nothing runs to its end; one that left
-//   the task's group and its parent (the lifeline's .seen finds it) keeps its task too; `sleep` is stopped for quiet. A
-//   round where a loop that was stopped for quiet got less than 2 s of CPU (the runner starved it) runs again.
+// - Over HTTP (a quiet "minute" of 50 ms, limits of 8 s; the CPU a process used is what the test says, PIAYN_BG_CPU_ADD,
+//   the table and the tree ps' own): a process at work that prints nothing runs to its end; one that left the task's
+//   group and its parent (the lifeline's .seen finds it) keeps its task too; `sleep` is stopped for quiet.
 // Run: bun run t tests/bg-cpu.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { QuietWatch } from "../src/background.ts";
-import { BG_CPU_FRESH_MS, BG_CPU_LOOK_MS, BG_CPU_MIN_LOOK_MS, BG_CPU_MIN_S, BgCpu } from "../src/bg-cpu.ts";
+import { BG_CPU_LOOK_MS, BG_CPU_MIN_LOOK_MS, BgCpu, stubCpu } from "../src/bg-cpu.ts";
 import { parseCpuTime, psCpuAsync, type CpuTable, type ProcTable } from "../src/platform/proc.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, newSession, runTools, type Client } from "./helpers/http.ts";
@@ -53,10 +53,25 @@ describe("ps' CPU table", () => {
     expect("why" in await psCpuAsync({ ps: "/bin/ps", caller: 999_999, runAsync: fake("linux-cpu.txt") })).toBe(true);
   });
 
-  test("the real ps of this computer: this process is in it, with a time", async () => {
-    const r = await psCpuAsync();
-    if (!("cpu" in r)) throw new Error(r.why);
-    expect(r.cpu.get(process.pid)).toBeGreaterThanOrEqual(0);
+  test("the real ps of this computer: this process is in it, with a time that grows as it uses CPU", async () => {
+    const at = async () => { const r = await psCpuAsync(); if (!("cpu" in r)) throw new Error(r.why); return r.cpu.get(process.pid)!; };
+    const before = await at();
+    expect(before).toBeGreaterThanOrEqual(0);
+    // 1.1 s of this process' own CPU (not of wall time: a loaded machine only makes it longer); Linux' bsdtime is whole seconds
+    const cpu = () => { const u = process.cpuUsage(); return (u.user + u.system) / 1e6; };
+    for (const end = cpu() + 1.1; cpu() < end;);
+    expect(await at()).toBeGreaterThan(before);
+  }, 30_000);
+
+  test("the HTTP tests' knob (PIAYN_BG_CPU_ADD) adds its seconds to ps' times under PIAYN_STUB=1 only", () => {
+    const file = join(tmp, "add.json");
+    writeFileSync(file, JSON.stringify({ 100: 5, 101: 2, 999: 7 }));
+    const r = () => table({ 100: [1, 100, S, 1], 101: [100, 100, S, undefined] });
+    const cpu = (env: Record<string, string>) => { const t = stubCpu(r(), env); return "cpu" in t ? [...t.cpu] : t; };
+    expect(cpu({ PIAYN_STUB: "1", PIAYN_BG_CPU_ADD: file })).toEqual([[100, 6]]); // (101's time did not read, 999 is no row)
+    expect(cpu({ PIAYN_BG_CPU_ADD: file })).toEqual([[100, 1]]);
+    expect(cpu({ PIAYN_STUB: "1", PIAYN_BG_CPU_ADD: join(tmp, "none.json") })).toEqual([[100, 1]]);
+    expect(stubCpu({ why: "x" }, { PIAYN_STUB: "1", PIAYN_BG_CPU_ADD: file })).toEqual({ why: "x" });
   });
 });
 
@@ -183,11 +198,11 @@ describe("QuietWatch with busy (Stage 10.9g)", () => {
 });
 
 describe("over HTTP: a task at work by CPU is not quiet (8 s limits)", () => {
-  const P = join(tmp, "proj");
+  const P = join(tmp, "proj"), ADD = join(tmp, "cpu-add.json");
   mkdirSync(P, { recursive: true });
   let s: Srv, c: Client, sid = "";
   beforeAll(async () => {
-    s = await startServer({ home: join(tmp, "home"), env: { PIAYN_BG_QUIET_UNIT_MS: "50" }, args: ["--code-mode", "off"] });
+    s = await startServer({ home: join(tmp, "home"), env: { PIAYN_BG_QUIET_UNIT_MS: "50", PIAYN_BG_CPU_ADD: ADD }, args: ["--code-mode", "off"] });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: P });
     sid = await newSession(c, { projectId: p.j.project?.id ?? p.j.id });
@@ -200,46 +215,39 @@ describe("over HTTP: a task at work by CPU is not quiet (8 s limits)", () => {
   };
   const task = async (id: string) => ((await c.get(`/api/sessions/${sid}/background`)).j.tasks as any[]).find((t) => t.id === id);
   const ended = (id: string) => poll(`${id} ended`, () => task(id), { ok: (t: any) => t && !["running", "starting"].includes(t.status), ms: 40_000 });
-  // The loop idles its first 3 s (the first look, the baseline, comes 2 s after the start: what the loop used before it
-  // is not counted), then spins, writing its own CPU (s) to `file` every 250 ms — a file, not output.
-  const loop = (s: number, file: string) =>
-    `${process.execPath} -e "Bun.sleepSync(3000); const fs = require('fs'), e = Date.now() + ${(s - 3) * 1000}; for (let n = 0; Date.now() < e;) if (Date.now() >= n) { const u = process.cpuUsage(); fs.appendFileSync('${file}', Date.now() + ' ' + (u.user + u.system) / 1e6 + '\\n'); n = Date.now() + 250; }"`;
-  /** What the loop that wrote `file` used from its spin's start to BG_CPU_FRESH_MS before its last line (the stop's look can be that old; s). */
-  const spent = (file: string) => {
-    const rows = existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean).map((l) => l.split(" ").map(Number)) : [];
-    const to = rows.findLast(([t]) => t! <= rows.at(-1)![0]! - BG_CPU_FRESH_MS);
-    return to ? to[1]! - rows[0]![1]! : 0;
+  /** A `sleep s` that writes its PID to `file` first (it uses no CPU itself: what the looks see of it is what `report` says). */
+  const sleeper = (s: number, file: string) => `sh -c 'echo $$ > ${file}; exec sleep ${s}'`;
+  /** The CPU the test says each PID used (s): PIAYN_BG_CPU_ADD, added to ps' own time of it by the server's looks. */
+  const said: Record<string, number> = {};
+  /** Says that the process whose PID `file` holds uses a whole core, from when the PID shows until `untilMs` (wall). */
+  const report = async (file: string, untilMs: number) => {
+    const pid = await poll(file, () => (existsSync(file) ? readFileSync(file, "utf8").trim() : ""), { ok: (v) => /^\d+$/.test(v), ms: 10_000 });
+    for (const from = Date.now(); Date.now() < untilMs; await Bun.sleep(250)) {
+      said[pid] = (Date.now() - from) / 1000;
+      writeFileSync(`${ADD}.tmp`, JSON.stringify(said));
+      renameSync(`${ADD}.tmp`, ADD); // (whole, never half a file)
+    }
   };
 
-  // (8 s limits, 2 s between looks: a loop on a loaded machine gets a share of a core, and 2 s of it must show by the stop.
-  // CI's macOS runner at load 55 on 3 cores gave the loop less (2026-12-11, run 48728272645), as did one Linux core shared
-  // with four other loops: "quiet" is then the policy (D541), not a fault, and that round tells nothing.)
-  test("a CPU loop that prints nothing runs to its end (14 s); one that left the group and its parent keeps its task; sleep is quiet at 8 s", async () => {
-    /** One round; false: a loop stopped for quiet had less than BG_CPU_MIN_S of CPU to show (it was starved). */
-    const round = async (k: number) => {
-      const file = (n: string) => join(tmp, `${n}-${k}.cpu`);
-      const starved = (n: string, status: string) => status === "quiet" && spent(file(n)) < BG_CPU_MIN_S && (console.log(`bg-cpu: round ${k}: the ${n} loop got ${spent(file(n)).toFixed(2)} s of CPU before its stop: again`), true);
-      const t0 = Date.now();
-      const busy = await start(`${loop(14, file("busy"))}; echo done`);
-      // own-group (`timeout`'s shape: a group of its own, the loop its child); its subshell ends after 3 s (the lifeline
-      // has looked by then): only the .seen names it
-      const away = await start(`(${OWN_GROUP} ${loop(14, file("away"))} & sleep 3); sleep 60`);
-      const idle = await start("sleep 60");
-      const stopAway = async () => (await c.post(`/api/sessions/${sid}/background/stop`, { id: away })).j.task?.status;
-      expect((await ended(idle)).status).toBe("quiet");
-      expect(Date.now() - t0).toBeGreaterThanOrEqual(7500);
-      let a = (await task(away)).status;
-      const b = (await ended(busy)).status;
-      if (starved("away", a) || starved("busy", b)) { await stopAway(); return false; }
-      expect([a, b]).toEqual(["running", "exited"]);
-      expect(Date.now() - t0).toBeGreaterThanOrEqual(13_500);
-      a = (await task(away)).status; // (its loop runs until ~14.5 s: quiet 8 s after it at the soonest)
-      if (starved("away", a)) return false;
-      expect(a).toBe("running");
-      // (its quiet stop would come up to a window, 30 s, after the loop: at work while the window holds the work)
-      expect(await stopAway()).toBe("stopped");
-      return true;
-    };
-    for (let k = 1; !(await round(k)); k++) if (k === 5) throw new Error("the runner starved the loops 5 rounds in a row: nothing told");
-  }, 150_000);
+  // (The loops used to spin for real: on a loaded runner (CI's macOS at load 55 on 3 cores, 2026-12-11) they got less than
+  // the 2 s the 8 s limits need, and "quiet" was then the policy (D541). The CPU is now what the test says, the table, the
+  // groups, the parents and the .seen still ps' own: the same answer whatever CPU the machine gives.)
+  test("a process at work by CPU that prints nothing runs to its end (14 s); one that left the group and its parent keeps its task; sleep is quiet at 8 s", async () => {
+    const t0 = Date.now();
+    const busy = await start(`${sleeper(14, join(tmp, "busy.pid"))}; echo done`);
+    // own-group (`timeout`'s shape: a group of its own, the sleeper its child); its subshell ends after 3 s (the lifeline
+    // has looked by then): only the .seen names it
+    const away = await start(`(${OWN_GROUP} ${sleeper(14, join(tmp, "away.pid"))} & sleep 3); sleep 60`);
+    const idle = await start("sleep 60");
+    const reports = Promise.all(["busy", "away"].map((n) => report(join(tmp, `${n}.pid`), t0 + 14_000)));
+    expect((await ended(idle)).status).toBe("quiet");
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(7500);
+    expect((await task(away)).status).toBe("running");
+    expect((await ended(busy)).status).toBe("exited");
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(13_500);
+    await reports;
+    // (its quiet stop would come up to a window, 30 s, after the work: at work while the window holds the work)
+    expect((await task(away)).status).toBe("running");
+    expect((await c.post(`/api/sessions/${sid}/background/stop`, { id: away })).j.task?.status).toBe("stopped");
+  }, 60_000);
 });

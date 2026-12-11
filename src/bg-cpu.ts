@@ -18,6 +18,7 @@
 // - Before a stop for quiet one more look (when the last is BG_CPU_FRESH_MS old or more), so the last seconds count.
 // - A look that fails (no ps, it did not finish, a partial table) or a task whose process' time did not read changes
 //   nothing: the quiet limit goes by its output, as it did before.
+import { readFileSync } from "node:fs";
 import { readSeen } from "./reap.ts";
 import { treeOf } from "./ssh/remote-tree.ts";
 import { psCpuAsync, type CpuTable } from "./platform/proc.ts";
@@ -33,6 +34,22 @@ export const BG_CPU_WINDOW_MS = 30_000;
 export const BG_CPU_MIN_S = 2;
 /** A look this recent serves the check before a stop (ms; pi-pocket's min(1000, its period)). */
 export const BG_CPU_FRESH_MS = 1000;
+
+/**
+ * (Stage 11.8i) A test server's knob (PIAYN_STUB=1 only): PIAYN_BG_CPU_ADD names a JSON file `{"<pid>": s}` whose seconds
+ * are added to ps' time of those processes (one whose time read) — the HTTP tests say what CPU a process used, whatever
+ * the machine gives it; the table, the groups and the .seen stay ps' own. A file that does not read adds nothing.
+ */
+export function stubCpu(r: CpuTable | { why: string }, env: NodeJS.ProcessEnv = process.env): CpuTable | { why: string } {
+  if (env.PIAYN_STUB !== "1" || !env.PIAYN_BG_CPU_ADD || "why" in r) return r;
+  let add: Record<string, unknown>;
+  try { add = JSON.parse(readFileSync(env.PIAYN_BG_CPU_ADD, "utf8")); } catch { return r; }
+  for (const [pid, s] of Object.entries(add ?? {})) {
+    const was = r.cpu.get(Number(pid));
+    if (was !== undefined && typeof s === "number") r.cpu.set(Number(pid), was + s);
+  }
+  return r;
+}
 
 /** A task the looks follow: its leader's PID (its group's id), its quiet limit, its pidfile (for the .seen). */
 export type CpuJob = { pid: number; quietMs: number; pidfile?: string };
@@ -96,7 +113,7 @@ export class BgCpu {
   private async lookOnce(): Promise<void> {
     if (!this.jobs.size) return;
     this.looks++;
-    const r = await (this.o.look ?? (() => psCpuAsync()))().catch((e: any) => ({ why: String(e?.message ?? e) }));
+    const r = await (this.o.look ?? (async () => stubCpu(await psCpuAsync())))().catch((e: any) => ({ why: String(e?.message ?? e) }));
     const at = this.now();
     this.lastAt = at;
     if ("why" in r) {
