@@ -143,8 +143,9 @@ describe("a language server reads none of the project's .env files; its bunfig.t
     expect([existsSync(join(home, ".cache/piayn/lsp")), existsSync(join(root, ".fake-lsp-state.json"))]).toEqual([false, false]);
     // Settings > LSP: the same why
     const rows = (await c.get("/api/lsp")).j.servers.filter((x: any) => x.projectId === p.j.id).map((x: any) => [x.state, x.lastError]);
-    expect(rows.length).toBe(2);
-    for (const r of rows) expect(r).toEqual(["unavailable", expect.stringContaining("the language servers need bun 1.2.15 or later (this one is 1.2.14) or node 20 or later")]);
+    // (Stage 11.7q: exact, each with its server's name — the unit test of the same refusal is gone)
+    const why = "the language servers need bun 1.2.15 or later (this one is 1.2.14) or node 20 or later";
+    expect(rows.sort((a: string[], b: string[]) => a[1]!.localeCompare(b[1]!))).toEqual([["unavailable", `basedpyright: ${why}`], ["unavailable", `typescript-language-server: ${why}`]]);
   }, 90_000);
 
   test.skipIf(!nodeOk)("an SSH host whose runtime is node (the fake ssh): node reads no .env and no bunfig.toml", async () => {
@@ -211,17 +212,5 @@ describe("src/lsp/servers.ts lspRuntime: how a shipped server's runtime starts",
     expect(ts.start({ runtime: rt.argv, bundle: "/p" }).argv).toEqual(["/b/bun", "--no-env-file", "/p/typescript-language-server/lib/cli.mjs", "--stdio"]);
     expect(py.start({ runtime: rt.argv, bundle: "/p" }).argv).toEqual(["/b/bun", "--no-env-file", "/p/basedpyright/langserver.index.js", "--stdio"]);
     expect(rust.start({ runtime: [], bundle: "", binary: "/x/rust-analyzer" }).argv).toEqual(["/x/rust-analyzer"]);
-  });
-
-  test("a host whose bun is older: the server is unavailable with why, nothing started", async () => {
-    const spawned: string[][] = [];
-    const backend: any = {
-      kind: "ssh", root: "/r", pathKind: async () => "missing",
-      lspHost: async () => ({ runtime: "/h/.bun/bin/bun", kind: "bun", version: "1.2.14", bundle: "/h/.cache/piayn/lsp/x" }),
-      spawn: async (argv: string[]) => { spawned.push(argv); throw new Error("no"); },
-    };
-    const i = new LspInstance("pold:typescript", { id: "pold", path: "/r", host: "h" }, backend, LSP_SERVERS.find((s) => s.id === "typescript")!, () => {});
-    expect(await i.ready().then(() => "ready", (e) => e.code)).toBe("unavailable");
-    expect([i.state, i.lastError, spawned]).toEqual(["unavailable", "typescript-language-server: the language servers need bun 1.2.15 or later (this one is 1.2.14) or node 20 or later", []]);
   });
 });

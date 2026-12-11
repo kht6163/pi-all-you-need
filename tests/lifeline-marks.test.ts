@@ -9,7 +9,7 @@
 //     PIAYN_LIFELINE_NO_MARKS=1 (macOS' hidden environments) it is not found;
 //  3. sweepByNonce reads ps (a darwin -E table given): the marked pid is signalled;
 //  4. hostArgv has no setpriv; 5. trackPid's release leaves a pidfile written again; 6. no setpriv nor /proc in this
-//     floor's files; 7. the antigravity switch runs on macOS.
+//     floor's files (Stage 11.7q: tests/platform-lint.test.ts's, over all of src/); 7. the antigravity switch runs on macOS.
 // Run:
 //   bun test tests/lifeline-marks.test.ts
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
@@ -21,7 +21,6 @@ import { killGroup, sweepByNonce } from "../src/mcp/procs.ts";
 import * as platformProc from "../src/platform/proc.ts";
 import { SEEN, trackPid } from "../src/reap.ts";
 import { reapAllAsync } from "../src/reap-async.ts";
-import { code } from "./helpers/code-ast.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 
@@ -137,13 +136,8 @@ describe("the floor's parts (3-7)", () => {
     expect(await reapAllAsync(join(tmp, "no-pgids"), { marks: [{ mark: "PIAYN_MCP_RUN", nonce: "c".repeat(32) }] })).toEqual({ killed: [], pruned: 0 });
     expect(() => trackPid(pgids, "mcp", 0)).toThrow();
   });
-  test("6: no setpriv and no /proc in the floor's files", () => {
-    for (const f of ["src/reap.ts", "src/lifeline.ts", "src/mcp/procs.ts", "src/agy-tool.ts", "src/features/antigravity.ts"]) {
-      const text = readFileSync(join(ROOT, f), "utf8").replaceAll("platform/proc.ts", "");
-      expect([f, /setpriv|pdeath/i.test(text), /\/proc\b/.test(text)]).toEqual([f, false, false]);
-    }
-    expect(code(["src/host-launch.ts"]).names.has("requirePdeath")).toBe(false); // (AST)
-  });
+  // (Stage 11.7q) 6, no setpriv, /proc or a parent-death signal in the floor's code: tests/platform-lint.test.ts's FORBIDDEN
+  // over all of src/ and bin/ (its comments no longer counted)
   test("6 (FX5): killGroup with the spawned handle asks no ps: live, the group; reaped, its members while the leader's PID is free; then nothing", async () => {
     const spy = spyOn(platformProc, "psRun");
     try {

@@ -140,12 +140,17 @@ describe("GET /view and /raw", () => {
       expect([f.status, f.j]).toEqual([403, NO_FILE]);
       expect([(await view("locked.png")).j.kind, (await view("locked.html")).j]).toEqual(["image", expect.objectContaining({ kind: "too_large", preview: true })]);
       for (const r of [await raw("locked.png"), await html("locked.html"), await html("locked.html", "&check=1")]) expect([r.status, r.j]).toEqual([403, NO_FILE]);
+      // (Stage 5.0p; Stage 11.7q from tests/host-mode.test.ts) the download reads through the file helper too
+      const dl = await get(`/api/sessions/${sid}/download?path=locked.txt`);
+      expect([dl.status, dl.j]).toEqual([403, NO_FILE]);
       // not a file: as before
       expect([(await raw("locked")).status, (await raw("locked")).j.code, (await html("locked")).status]).toEqual([404, "no_such_file", 404]);
     } finally { chmodSync(dir, 0o755); for (const p of [file, png, page]) chmodSync(p, 0o644); }
     expect([(await view("locked")).j.kind, (await view("locked.txt")).j.text]).toEqual(["dir", "hidden\n"]);
     const ok = await raw("locked.png");
     expect([ok.status, ok.type]).toEqual([200, "image/png"]);
+    const dl = await get(`/api/sessions/${sid}/download?path=locked.png`);
+    expect([dl.status, Buffer.from(dl.buf).equals(PNG)]).toEqual([200, true]);
     const chk = await html("locked.html", "&check=1");
     expect([chk.status, chk.buf.length, (await html("locked.html")).buf.length]).toEqual([204, 0, 512 * 1024 + 7]);
     expect((await html("locked.txt", "&check=1")).j.code).toBe("no_such_file");

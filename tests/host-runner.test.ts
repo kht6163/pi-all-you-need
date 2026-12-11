@@ -436,12 +436,6 @@ describe("git()", () => {
     rmSync(join(R, "한.txt"));
   });
 
-  test("git worktree add on a local repository works (no protocol.allow=never)", async () => {
-    const w = await git(runner, "repo", ["worktree", "add", "-q", "-b", "side", join(P, "wt")]);
-    expect([w.code, w.stderr]).toEqual([0, ""]);
-    expect((await git(runner, "wt", ["rev-parse", "--abbrev-ref", "HEAD"])).stdout).toBe("side\n");
-  });
-
   test("the server's git reads no global config (Stage 4.7h): a driver in ~/.gitconfig or ~/.config/git/config runs for the agent's git, never for git(); an SSH host's git keeps its own", async () => {
     const repo = join(P, "gitrepo"), xdg = join(hostHome, ".config", "git"), marks = [join(tmp, "drv-home"), join(tmp, "drv-xdg")];
     const plain = (args: string[]) => {

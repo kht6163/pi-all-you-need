@@ -14,7 +14,6 @@ import { refreshOwnAddresses } from "../src/addresses.ts";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
 import { McpRefused } from "../src/mcp/config.ts";
 import { createMcpFetch, type McpFetchOptions, type McpVia, type SelfTargets } from "../src/mcp/fetch.ts";
-import { createHttpTransport } from "../src/mcp/http.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createSshHttpTransport, SshRoute, type SshHttpDeps } from "../src/mcp/ssh-http.ts";
 import { sshHttpDeps } from "../src/mcp/ssh-http-deps.ts";
@@ -169,24 +168,7 @@ describe("createMcpFetch's via route (Stage 7.6e)", () => {
     expect(await code(mcpFetch({ origin: "https://other.test:8443", net: "loopback", via: wrong.v, baseFetch: trusting })("https://other.test:8443/mcp", post()))).toBe("mcp_tls");
     expect(wrong.calls.some((c) => c.startsWith("failed"))).toBe(false);
   });
-
-  test("the SDK over a via route: initialize, tools/list and a call to the fake MCP server", async () => {
-    const f = fakeMcpHttp();
-    stops.push(() => f.stop());
-    // the route's socket joins the fake's TCP port (a forward's job)
-    const sock = join(tmp, `join-${++n}.sock`);
-    const { createServer, connect } = await import("node:net");
-    const port = Number(new URL(f.origin).port);
-    const j = createServer((c) => { const u = connect({ host: "127.0.0.1", port }); c.pipe(u); u.pipe(c); c.on("error", () => u.destroy()); u.on("error", () => c.destroy()); });
-    await new Promise<void>((r) => j.listen(sock, () => r()));
-    stops.push(() => j.close());
-    const r = via(async () => ({ ip: "127.0.0.1", sock }));
-    const t = await createHttpTransport({ url: f.url.replace("127.0.0.1", "mcp.lan"), name: "via", origin: f.origin.replace("127.0.0.1", "mcp.lan"), net: "loopback", callMaxMs: 60_000, env: {}, self: noSelf, via: r.v });
-    const c = new Client({ name: "piayn-test", version: "1" }, { capabilities: {} });
-    await c.connect(t);
-    expect((await c.listTools()).tools.map((x) => x.name)).toContain("echo");
-    await c.close();
-  });
+  // (Stage 11.7q) the SDK over a via route (tools/list): the ssh-http kind's first test below, through createSshHttpTransport
 });
 
 // ---- the ssh-http kind over the fake ssh (the forward is the transport's; the helper's resolve, reach and relay are

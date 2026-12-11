@@ -336,6 +336,16 @@ describe("auth off", () => {
     for (const v of [SECRET, SECRET2, URL_PATH, URL_QUERY]) expect([v, text.includes(v)]).toEqual([v, false]);
     expect(readFileSync(join(home, "data", "mcp.json"), "utf8")).not.toContain(SECRET);
   });
+
+  // (Stage 11.7q from tests/mcp-stdio.test.ts, on this server: last here, the project holds every folder of this file's)
+  test("Stage 6.5k (D354): a project holding $PIAYN_HOME makes MCP unsafe no more (GET /api/mcp has no `unsafe`, a server's state is not unsafe_project)", async () => {
+    // (Stage 6.5i: $PIAYN_HOME itself is never a project; the folder that holds it, with holdsHome)
+    const r = await c.post("/api/projects", { path: tmp, name: "HomeProj", holdsHome: true });
+    expect(r.status).toBe(201);
+    const got = (await c.get("/api/mcp")).j;
+    expect(["unsafe" in got, got.servers.length > 0, got.servers.filter((s: any) => s.status.config === "unsafe_project")]).toEqual([false, true, []]);
+    expect(srv.log()).not.toContain("not run while project");
+  });
 });
 
 describe("auth token", () => {

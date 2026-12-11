@@ -137,15 +137,7 @@ describe("the dependency and the contract (src/mcp/types.ts)", () => {
     expect(T.MCP_LIMITS.rawResultBytes).toBe(4 * 1024 * 1024);
   });
 
-  test("states (§2.7): approval before install, ok last; one runtime enum", () => {
-    const s = T.MCP_CONFIG_STATES as readonly string[];
-    expect(s[0]).toBe("switch_off");
-    expect(s.at(-1)).toBe("ok");
-    expect(s.indexOf("needs_approval")).toBeLessThan(s.indexOf("needs_install"));
-    expect(s.indexOf("config_changed")).toBeLessThan(s.indexOf("needs_approval"));
-    expect(new Set(s).size).toBe(s.length);
-    expect(T.MCP_INSTANCE_STATES).toEqual(expect.arrayContaining(["stopped", "starting", "ready", "backoff", "broken", "error"]));
-  });
+  // (Stage 11.7q) the states' order (§2.7) and an instance's states: tests/mcp-config.test.ts "configStatus: the first state that holds"
 
   test("error codes (§2.11): statuses by group, no MCP 403, one name per meaning, params as listed", () => {
     const codes = Object.entries(T.MCP_ERRORS);

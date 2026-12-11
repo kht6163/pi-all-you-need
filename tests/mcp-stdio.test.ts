@@ -4,8 +4,8 @@
 // manager's lifecycle (src/mcp/manager.ts: lazy start, one start for concurrent ones, call slots, idle stop, the LRU
 // stop at the running cap, crash -> mcp_exited / backoff / broken, a huge line, restart, stale, list_changed, the
 // stderr ring masked). In-process managers with an explicit environment (never the host's PATH for runtimes); the only
-// processes are tests/fixtures/fake-mcp.ts, `sleep`, `git status` on a hostile repository and one `piayn serve`
-// (startServer: no project makes MCP unsafe, Stage 6.5k). No network beyond loopback. Run:
+// processes are tests/fixtures/fake-mcp.ts, `sleep`, `git status` on a hostile repository (no
+// `piayn serve` since Stage 11.7q: no project makes MCP unsafe, Stage 6.5k, is tests/mcp-routes.test.ts's). No network beyond loopback. Run:
 //   bun test tests/mcp-stdio.test.ts
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
@@ -23,7 +23,6 @@ import { procStat, reapProcessGroups } from "../src/reap.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
-import { startServer } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-stdio-");
@@ -634,22 +633,7 @@ describe("lifecycle", () => {
   }, starts(1));
 });
 
-describe("the server's wiring", () => {
-  test("Stage 6.5k (D354): a project holding $PIAYN_HOME makes MCP unsafe no more (GET /api/mcp has no `unsafe`, a server's state is not unsafe_project)", async () => {
-    // (Stage 6.5i: $PIAYN_HOME itself is never a project; the folder that holds it, with holdsHome)
-    const outer = join(tmp, "wired"), home = join(outer, "home");
-    mkdirSync(home, { recursive: true });
-    const srv = await startServer({ home, seedProject: true });
-    try {
-      const list = async () => (await fetch(`${srv.base}/api/mcp`)).json() as Promise<any>;
-      const r = await fetch(`${srv.base}/api/projects`, { method: "POST", headers: { "content-type": "application/json", origin: srv.base }, body: JSON.stringify({ path: outer, name: "HomeProj", holdsHome: true }) });
-      expect(r.status).toBe(201);
-      const got = await list();
-      expect(["unsafe" in got, got.servers.filter((s: any) => s.config === "unsafe_project")]).toEqual([false, []]);
-      expect(srv.log()).not.toContain("not run while project");
-    } finally { await srv.stop(); }
-  });
-});
+// (Stage 11.7q) the server's wiring — a project holding $PIAYN_HOME makes MCP unsafe no more — is tests/mcp-routes.test.ts's
 
 describe("cleanup", () => {
   test("every manager closes and no server it ran is left (the serial `bun test` runs later files in this process)", async () => {

@@ -21,7 +21,7 @@ import { mcpPaths } from "../src/mcp/host.ts";
 import { createMcpManager, type HostContext } from "../src/mcp/manager.ts";
 import { pinnedOf, remoteLaunch, remoteMcpEnv, remotePinPaths, type RemotePinned } from "../src/mcp/remote-env.ts";
 import { SshStdioTransport } from "../src/mcp/ssh-stdio.ts";
-import { MCP_REMOTE_STDIO_OS, type LaunchSpec, type McpServer } from "../src/mcp/types.ts";
+import { type LaunchSpec, type McpServer } from "../src/mcp/types.ts";
 import { winBatchFile, winProgramName } from "../src/search-path.ts";
 import { pathOf } from "../src/ssh/remote-run.ts";
 import type { McpSpawnInput } from "../src/ssh/helper-mcp.ts";
@@ -129,10 +129,6 @@ describe("the pure parts by Windows' rules", () => {
     expect(pinnedOf(viaNpx, [f(W.node, true), f(W.cli, false), f("D:\\s.js", false)], true).map((x) => x.path)).toEqual([W.node, W.cli, "D:\\s.js"]);
     expect(code(() => pinnedOf(viaNpx, [f(W.node, true), null, null], true))).toEqual(["mcp_runtime_missing", { runtime: "command" }]);
     expect(pinnedOf(cmd, [f(W.srv, true), f("C:\\data\\x.py", false), null, f("\\\\fs\\share\\z.db", false), null], true).map((x) => x.path)).toEqual([W.srv, "C:\\data\\x.py"]);
-  });
-
-  test("Windows is a platform a host's stdio server runs on", () => {
-    expect(MCP_REMOTE_STDIO_OS).toContain("windows");
   });
 });
 

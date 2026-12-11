@@ -3,7 +3,7 @@
 // the lifeline end what the server leaves; the `mcp` switch runs on macOS; docker found where macOS puts it.
 //  1. a stdio server's start and an npm install job spawn their programs as they are (no setpriv); the server's pidfile
 //     is trackPid's "<pid> <pid>", gone at its stop;
-//  2. the `mcp` switch has no platforms: turned on with darwin given;
+//  2. the `mcp` switch has no platforms: turned on with darwin given (Stage 11.7q: tests/bounds-c2.test.ts's);
 //  3. docker by the PATH, else darwin's places (src/mcp/docker-paths.ts, an SSH host's list too): ~/.docker/bin found;
 //  4. a docker server's PATH has docker's own folder last (its credential helpers sit there on macOS; Stage 10.5r, SR5
 //     S1: after the server's PATH, so no other `ssh` or tool of a PATH name is found there first);
@@ -21,7 +21,6 @@ import { mcpEnv, mcpPaths } from "../src/mcp/host.ts";
 import { dockerOnly } from "../src/mcp/install.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import type { McpServer } from "../src/mcp/types.ts";
-import * as ext from "../src/features/extensions.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeBin, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
@@ -94,12 +93,7 @@ describe("no parent-death wrapper (1)", () => {
 });
 
 describe("macOS (2-4)", () => {
-  test("2: the mcp switch has no platforms: on with darwin given (it was 409 platform_unsupported)", () => {
-    expect(ext.extensions.get("mcp")).toEqual({ id: "mcp", order: 47, default: false });
-    const mac = ext.extensionSettings({ file: join(tmp, "ext-mac.json"), os: "darwin" } as any);
-    expect(mac.set("mcp", true).on).toBe(true);
-    expect([mac.isEnabled("mcp"), mac.list().find((v) => v.id === "mcp")]).toEqual([true, { id: "mcp", on: true, default: false, set: true }]);
-  });
+  // (Stage 11.7q) 2, the mcp switch on with darwin given: tests/bounds-c2.test.ts "no switch is Linux only"
   test("3: docker by the PATH, else where darwin puts it (the SSH host's list): Docker Desktop's ~/.docker/bin found; a link to another program is not docker", async () => {
     const paths = await import("../src/mcp/docker-paths.ts");
     const remote = await import("../src/mcp/remote-env.ts");

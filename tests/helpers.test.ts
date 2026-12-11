@@ -632,7 +632,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect(sources.filter((f) => /PIAYN_LSP_BIN_MANIFEST["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8"))).sort()).toEqual(["helpers/lsp.ts", "lsp.test.ts"]);
   });
 
-  test("hostHomeEnv (Stage 4.7c, D220; Stage 6.3a): a test server's HOME and its host-mode commands' are <home>/test-host-home, writable, never the developer's; only tests/host-mode.test.ts names its own PIAYN_HOST_HOME", () => {
+  test("hostHomeEnv (Stage 4.7c, D220; Stage 6.3a): a test server's HOME and its host-mode commands' are <home>/test-host-home, writable, never the developer's; no test names its own PIAYN_HOST_HOME (tests/host-mode.test.ts did until Stage 11.7q)", () => {
     const home = join(tmp, "host-home-env", "home");
     const want = join(home, "test-host-home");
     const e = serverEnv(home);
@@ -644,7 +644,7 @@ describe("parallel runs (Stage 3.0c)", () => {
     expect([own.HOME, own.PIAYN_HOST_HOME]).toEqual([join(tmp, "own"), want]);
     const sources = [...testSources(".ts"), ...readdirSync(join(ROOT, "tests", "helpers")).filter((f) => f.endsWith(".ts")).map((f) => `helpers/${f}`)];
     const where = sources.filter((f) => /PIAYN_HOST_HOME["']?\]?\s*[:=](?!=)/.test(readFileSync(join(ROOT, "tests", f), "utf8")));
-    expect(where.sort()).toEqual(["helpers/server.ts", "host-mode.test.ts"]);
+    expect(where.sort()).toEqual(["helpers/server.ts"]);
   });
 
   test("NO_PI_DIR (Stage 6.4t, D352): a test server's Pi folder is its own HOME's (the server reads it for the masking), never one the developer's PI_CODING_AGENT_DIR names", () => {

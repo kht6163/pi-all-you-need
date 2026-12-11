@@ -9,7 +9,7 @@
 // runtime by tests/web-registries.test.ts (the page loaded in happy-dom), not from source lines.
 import { describe, expect, test } from "bun:test";
 import { aliasOf, fnNode, paramsOf } from "./helpers/fn-ast.ts";
-import { headSource, loadLib, missingFrom } from "./helpers/source.ts";
+import { loadLib, missingFrom } from "./helpers/source.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
 const { hookRegistry } = loadLib();
@@ -217,10 +217,6 @@ describe("the page's registrations (at run time)", () => {
     }
     expect(named).toBeGreaterThan(5);
   });
-
-  test("the hooks' list is declared once, in the page head; the page loads with every registration after it", () => {
-    // (a registration before App was made would throw while the page loads: tests/web-registries.test.ts "the page loads: …")
-    expect(reg.error).toBeNull();
-    expect(headSource().split("hookRegistry(").length).toBe(2);
-  });
+  // (Stage 11.7q) the hooks' list declared once and the page loading with every registration after it: tests/web-registries.test.ts
+  // "the page loads: …"
 });

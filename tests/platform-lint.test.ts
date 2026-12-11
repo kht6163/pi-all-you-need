@@ -37,6 +37,8 @@ const FORBIDDEN: [string, RegExp][] = [
   ["stat -c", /\bstat\b["',\s]+-c\b/],
   ["libc.so", /\blibc\.so\b/],
   ["prlimit", /\bprlimit\b/],
+  // (Stage 11.7q from tests/lifeline-marks.test.ts 6) a parent-death signal (Linux's PR_SET_PDEATHSIG; host-launch's requirePdeath)
+  ["pdeath", /pdeath/i],
 ];
 /** The files whose code may hold a word, and why (now on main; 10.6 empties this). */
 const EXCEPTIONS: Record<string, { words: string[]; why: string }> = {

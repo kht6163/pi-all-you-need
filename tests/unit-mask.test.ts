@@ -1118,6 +1118,9 @@ describe("Stage 5.9n: masked text cut later is clipMasked's (no marker or pair s
     // the old bytes where no marker or pair is at the cut: the end, or the start and "…" (max + 1 characters)
     const plain = T.clipItems([{ type: "tool", output: `z${"y".repeat(N)}` }, { type: "pr-event", text: `${"p".repeat(N)}xyz` }]);
     expect([plain[0].output, plain[1].text]).toEqual(["y".repeat(N), `${"p".repeat(N)}…`]);
+    // (Stage 11.7q from tests/history.test.ts) a script call's running output: its end, marked truncated; a short one not
+    const [call] = T.clipItems([{ type: "tool", output: "", calls: [{ id: "a", output: `x${"y".repeat(C)}` }, { id: "b", output: "short" }] }]);
+    expect([call.calls[0].output, call.calls[0].truncated, call.calls[1].output, call.calls[1].truncated]).toEqual(["y".repeat(C), true, "short", undefined]);
   });
 
   test("summarize: the compaction's and the retry's error and a run failure's detail", () => {

@@ -175,11 +175,6 @@ describe("historyItems", () => {
     expect(note(await A.historyItems(fakeConv(list.slice(3)), 6))).toBe("cut_off");
   });
 
-  test("clipItems: a script call's running output keeps its end, marked truncated", () => {
-    const items = A.clipItems([{ type: "tool", output: "", calls: [{ id: "a", output: `x${"y".repeat(A.MAX_CALL_OUTPUT)}` }, { id: "b", output: "short" }] }]);
-    expect([items[0].calls[0].output.length, items[0].calls[0].output.startsWith("y"), items[0].calls[0].truncated, items[0].calls[1].truncated]).toEqual([A.MAX_CALL_OUTPUT, true, true, undefined]);
-  });
-
   test("before 1 or a session with nothing older: no items; the limit is clamped", async () => {
     expect(await A.historyItems(fakeConv(entries), 1)).toEqual({ items: [], hasMore: false });
     expect(await A.historyItems(fakeConv([]), undefined)).toEqual({ items: [], hasMore: false });

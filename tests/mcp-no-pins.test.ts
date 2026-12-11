@@ -11,8 +11,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applySecrets, buildServer, launchHash, McpRefused, runtimeFound, type ValidateCtx } from "../src/mcp/config.ts";
-import { installFile, mcpPaths, readInstall } from "../src/mcp/host.ts";
+import { applySecrets, buildServer, launchHash, runtimeFound, type ValidateCtx } from "../src/mcp/config.ts";
+import { mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { McpStore } from "../src/mcp/store.ts";
 import type { McpServer } from "../src/mcp/types.ts";
@@ -25,7 +25,6 @@ const fakeHome = join(tmp, "fake-home");
 mkdirSync(fakeHome, { recursive: true });
 const managers: { close(): Promise<void> }[] = [];
 afterAll(async () => { await Promise.all(managers.map((m) => m.close().catch(() => {}))); });
-const code = async (p: Promise<unknown>) => p.then(() => "ok", (e) => (e instanceof McpRefused ? e.code : `throw ${String(e?.message ?? e)}`));
 
 /** A folder of runtimes found by the PATH: node (bun), npx, uvx and uv (the fakes), docker (a wrapper of the fake). */
 function binDir(name: string, mark = "") {
@@ -153,15 +152,6 @@ describe("runtimes found at every start, never pinned", () => {
       .toEqual(["node", { name: "npx", path: realpathSync(join(a, "npx")), source: "path" }, "uv", { name: "uvx", path: realpathSync(fakeBin("uvx")), source: "env" }]);
     expect(runtimeFound({ kind: "command", command: "/bin/true", args: [] } as any, o({}))).toBeNull();
   });
-
-  test("a command server's own file stays pinned: other bytes are pin_changed", async () => {
-    const t = rig("command", binDir("cmd-bin"));
-    const file = join(tmp, "cmd-bin", "server.ts");
-    copyFileSync(FAKE_MCP, file);
-    const s = t.add({ name: "cm", stdio: { launch: { kind: "command", command: MCP_TEST_BUN, args: [file] } } });
-    expect(t.status(s.id)).toBe("ok");
-    writeFileSync(file, `${readFileSync(file, "utf8")}\n// changed\n`);
-    expect([t.status(s.id), await code(t.m.test(s.id))]).toEqual(["pin_changed", "mcp_pin_changed"]);
-    expect(existsSync(installFile(t.mp, s.id))).toBe(true);
-  });
+  // (Stage 11.7q) the contrast — a command server's own file stays pinned (other bytes: pin_changed) — is
+  // tests/mcp-stdio.test.ts's "the pin is taken at the approval of a server that is off" and "the command pin"
 });

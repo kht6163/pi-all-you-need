@@ -59,9 +59,6 @@ describe("classify", () => {
   test("a plan's usage limit without a time is a subscription wait", () => {
     expect((ask("Codex error: The usage limit has been reached") as any).subscription).toBe(true);
   });
-  test("only limit headers are kept from a response, never a key or a token", () => {
-    expect(responseFacts(429, new Headers({ authorization: "Bearer secret", "x-api-key": "secret", "Retry-After": "30" }))).toEqual({ status: 429, headers: { "retry-after": "30" } });
-  });
   test("a refusal is never retried by pi-durable; the text after a restart's wait is", () => {
     const m = (errorMessage: string): any => ({ role: "assistant", stopReason: "error", errorMessage, content: [] });
     expect(isRetryableAssistantError(m(`${refusalText({ provider: "anthropic", what: "usage" }, "it resets in 3 d")} Provider: 429 rate_limit_error`))).toBe(false);
@@ -402,8 +399,9 @@ describe("real shapes (Anthropic, OpenAI, Codex)", () => {
     expect(real(ANTHROPIC_429, 429, all).resetAt).toBe(now0 + 40_000);
     // an exhausted output-tokens window with a fractional RFC 3339 time
     expect(real(ANTHROPIC_429, 429, { "anthropic-ratelimit-output-tokens-remaining": "0", "anthropic-ratelimit-output-tokens-reset": new Date(now0 + 12_500).toISOString().replace("Z", "+00:00") }).resetAt).toBe(now0 + 12_500);
-    // nothing but the limit headers is kept
-    expect(Object.keys(responseFacts(429, new Headers(all)).headers).sort()).toEqual(Object.keys(all).filter((k) => k.startsWith("anthropic-ratelimit-")).sort());
+    // nothing but the limit headers is kept: never a key or a token (Stage 11.7q: classify's own test of it folded in here)
+    const facts = responseFacts(429, new Headers({ ...all, "Retry-After": "30", authorization: "Bearer secret", "x-api-key": "secret" }));
+    expect([facts.status, facts.headers["retry-after"], Object.keys(facts.headers).sort()]).toEqual([429, "30", [...Object.keys(all).filter((k) => k.startsWith("anthropic-ratelimit-")), "retry-after"].sort()]);
   });
 
   test("Anthropic 529 overloaded_error: no reset time, backoff for the model", () => {

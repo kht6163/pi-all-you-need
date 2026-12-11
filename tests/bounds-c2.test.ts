@@ -171,8 +171,10 @@ describe("platform_unsupported (plan A §1.5)", () => {
     require("node:fs").writeFileSync(file, JSON.stringify({ version: 1, on: { mcp: true, push: true } }));
     const mac = ext.extensionSettings({ file, os: "darwin" } as any);
     expect(["mcp", "push"].map((id) => mac.isEnabled(id))).toEqual([true, true]);
-    expect(["ssh", "design", "antigravity"].map((id) => mac.set(id, true).on)).toEqual([true, true, true]);
+    expect(["ssh", "design", "antigravity", "mcp"].map((id) => mac.set(id, true).on)).toEqual([true, true, true, true]);
     expect(mac.list().find((v) => v.id === "archify")).toEqual({ id: "archify", on: true, default: true, set: false });
+    // (Stage 11.7q from tests/mcp-macos.test.ts 2: mcp was 409 platform_unsupported on darwin)
+    expect([ext.extensions.get("mcp"), mac.list().find((v) => v.id === "mcp")]).toEqual([{ id: "mcp", order: 47, default: false }, { id: "mcp", on: true, default: false, set: true }]);
     expect(mac.list().some((v) => "unsupported" in v)).toBe(false);
   });
   test("a switch whose feature does not run on macOS (a test table): off whatever was chosen, 409 platform_unsupported to turn on, English; Linux unchanged", () => {

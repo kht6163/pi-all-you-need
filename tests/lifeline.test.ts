@@ -86,9 +86,15 @@ describe("a server that dies (1, 3: its lifeline)", () => {
   let srv: Srv | undefined;
   afterAll(async () => { await srv?.stop().catch(() => {}); });
 
-  test("3: its lifeline killed alone is started again (a log line); 1: the server SIGKILLed, within 1 s nothing of its commands is left", async () => {
+  test("6: the bash tool's and !cmd's $$ leads its group; 3: its lifeline killed alone is started again (a log line); 1: the server SIGKILLed, within 1 s nothing of its commands is left", async () => {
     const s = await stubServer(home);
     srv = s.srv;
+    // 6: pi-durable spawns the shell detached (on this server: one server fewer; before any kill, out of 1's timing)
+    const t = await sh(s.c, s.sid, LEADS_CMD);
+    expect([t.status, /^(\d+) \1$/m.test(String(t.output))]).toEqual(["done", true]);
+    expect((await s.c.post(`/api/sessions/${s.sid}/shell`, { command: LEADS_CMD })).status).toBe(202);
+    const done = await poll("the !cmd", async () => ((await s.c.get(`/api/sessions/${s.sid}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.status !== "running"), { ms: 15_000 });
+    expect(/^(\d+) \1$/m.test(String(done.output))).toBe(true);
     const first = lifelinePid(home);
     expect(alive(first)).toBe(true);
     process.kill(first, "SIGKILL");
@@ -175,12 +181,9 @@ describe("a server and its lifeline killed together (2)", () => {
     return { picks, before };
   }
 
-  test("the next start reaps what they left (its log: reaped N), its first try losing its port after its reap", async () => {
-    await killedThenStarted("two", 2, 1);
-  }, 60_000);
-
-  // (Stage 10.6bd) a parallel run's taking (Linux CI run 48070337683) stood in for: the second try's port is taken too
-  test("the same when the second try loses its port as well: three tries, the reap summed over all", async () => {
+  // (Stage 10.6bd) a parallel run's taking (Linux CI run 48070337683) stood in for: the second try's port is taken too.
+  // (Stage 11.7q) its first try loses its port after its reap as well — the one-steal test was a subset, gone.
+  test("the next start reaps what they left (its log: reaped N), its first and second tries losing their ports: three tries, the reap summed over all", async () => {
     const { picks, before } = await killedThenStarted("two-b", 3, 2);
     expect([picks, before.length]).toEqual([3, 2]);
   }, 60_000);
@@ -490,17 +493,4 @@ describe("the commands' shell (6, 7)", () => {
   });
 });
 
-describe("the bash tool and !cmd of a server (6)", () => {
-  const home = join(tmp, "six-srv", "home");
-  let s: Awaited<ReturnType<typeof stubServer>> | undefined;
-  afterAll(async () => { await s?.srv.stop().catch(() => {}); });
-  test("$$ leads its group (pi-durable spawns the shell detached)", async () => {
-    s = await stubServer(home);
-    const t = await sh(s.c, s.sid, LEADS_CMD);
-    expect([t.status, /^(\d+) \1$/m.test(String(t.output))]).toEqual(["done", true]);
-    expect((await s.c.post(`/api/sessions/${s.sid}/shell`, { command: LEADS_CMD })).status).toBe(202);
-    const done = await poll("the !cmd", async () => ((await s!.c.get(`/api/sessions/${s!.sid}/state`)).j.items ?? []).find((x: any) => x.type === "shell" && x.status !== "running"), { ms: 15_000 });
-    expect(/^(\d+) \1$/m.test(String(done.output))).toBe(true);
-  }, 40_000);
-});
 const LEADS_CMD = 'echo "$(ps -o pgid= -p $$ | tr -d " ") $$"';

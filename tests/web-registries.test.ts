@@ -8,6 +8,7 @@
 // Run: bun test tests/web-registries.test.ts
 import { describe, expect, test } from "bun:test";
 import { missingFrom } from "./helpers/source.ts";
+import { callSites } from "./helpers/ts-calls.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
 const reg = pageRegistries();
@@ -21,6 +22,8 @@ describe("the page's registries at runtime (Stage 8.8k)", () => {
     expect(reg.declared.length).toBeGreaterThan(20);
     expect([...new Set(reg.called)].filter((h) => !reg.declared.includes(h))).toEqual([]);
     expect(Object.keys(reg.hooks).sort()).toEqual([...reg.declared].sort());
+    // (Stage 11.7q from tests/hooks.test.ts, as the parser reads it) the hooks' list is declared once, in the page head
+    expect(callSites("web/core/page-head.ts").filter((c) => c.callee === "hookRegistry").length).toBe(1);
     // (both kinds are in the hub's one list: the page's App.on lines and React's hook / entry / onForget)
     const who = reg.hooks.sessionForget!.map((h) => h.who);
     expect([who.some((w) => w.startsWith("web/features/")), who.includes("(id) => LIST.forget(id)")]).toEqual([true, true]);

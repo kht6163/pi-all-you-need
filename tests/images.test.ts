@@ -254,12 +254,5 @@ describe("GET /api/sessions/:id/image/<entryId>/<n>", () => {
     const h: any = await (await get(`/api/sessions/${sid}/history?before=${text.entryId}`)).json();
     expect(h.items.find((i: any) => i.type === "tool")?.images).toBe(1);
   }, 60000);
-
-  test("an answer's image path loads through /raw from the session's folder", async () => {
-    expect((await post(`/api/sessions/${sid}/messages`, { text: "see ![pic](pic.png)" })).status).toBe(202);
-    const st = await idle();
-    expect(st.items.at(-1)).toMatchObject({ type: "assistant", text: "stub reply: see ![pic](pic.png)" });
-    const r = await get(`/api/sessions/${sid}/raw?path=${encodeURIComponent("pic.png")}`);
-    expect([r.status, r.headers.get("content-type"), Buffer.from(await r.arrayBuffer()).equals(PNG)]).toEqual([200, "image/png", true]);
-  }, 30000);
+  // (Stage 11.7q) an image path's /raw: tests/view.test.ts "raw: a sniffed image with its type"
 });

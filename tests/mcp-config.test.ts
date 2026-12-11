@@ -20,7 +20,7 @@ import {
 } from "../src/mcp/config.ts";
 import { McpStore } from "../src/mcp/store.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
-import { MCP_CONFIG_STATES, type ApprovalCtx, type McpDoc, type McpServer } from "../src/mcp/types.ts";
+import { MCP_CONFIG_STATES, MCP_INSTANCE_STATES, type ApprovalCtx, type McpDoc, type McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, linkedFake, MCP_TEST_BUN, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 
@@ -440,23 +440,8 @@ describe("approval records (Stage 10.9d, D538: no rule before 10.7a)", () => {
     st.setRuntimes({ node: "/opt/set/node" }, {});
     expect(ok()).toEqual([false, false]);
   });
-
-  test("the store loads a marked record and one without runtimes (the server is kept), neither approved; an approval writes a record of now", () => {
-    const data = join(tmp, "legacy-records", "data");
-    mkdirSync(data, { recursive: true });
-    const a = { ...npmServer(), id: "mlegacyaaa1", name: "la", enabled: true }, b = { ...npmServer(), id: "mlegacyaaa2", name: "lb", enabled: true };
-    a.approval = { hash: bareHash(a, NO_RUNTIMES_SET), at: 1, runtimes: {}, legacy: "bare" } as any;
-    b.approval = { hash: launchHash(b, NO_RUNTIMES_SET), at: 1 };
-    // (as piayn left it: mcp-state.json has its sha, so it is no outside change)
-    const text = JSON.stringify({ version: 1, servers: [a, b], projects: {}, runtimes: {} });
-    writeFileSync(join(data, "mcp.json"), text, { mode: 0o600 });
-    writeFileSync(join(data, "mcp-state.json"), JSON.stringify({ mcpSha: sha256hex(text), secretsSha: "none" }), { mode: 0o600 });
-    const st = new McpStore({ data, log: () => {} });
-    st.load();
-    expect(st.list().map((x) => [x.id, isApproved(x, st.approvalCtx())])).toEqual([[a.id, false], [b.id, false]]);
-    for (const id of [a.id, b.id]) st.setApproval(id, launchHash(st.get(id)!, st.approvalCtx()));
-    expect(st.list().map((x) => [x.approval, isApproved(x, st.approvalCtx())])).toEqual([[{ hash: expect.any(String), at: expect.any(Number), runtimes: {} }, true], [{ hash: expect.any(String), at: expect.any(Number), runtimes: {} }, true]]);
-  });
+  // (Stage 11.7q) a store loading a marked record and one without runtimes, then approved: tests/mcp-runtime-approve.test.ts
+  // "records without runtimes (a piayn before 10.7a)" and "records the upgrade marked" (through a real boot)
 });
 
 describe("scope merge and config state (§2.7)", () => {
@@ -497,6 +482,8 @@ describe("scope merge and config state (§2.7)", () => {
       [approved, {}, "ok"],
     ];
     expect(rows.map((r) => r[2])).toEqual([...MCP_CONFIG_STATES]);
+    // (Stage 11.7q from tests/mcp-fixtures.test.ts) an instance's states
+    expect(MCP_INSTANCE_STATES).toEqual(expect.arrayContaining(["stopped", "starting", "ready", "backoff", "broken", "error"]));
     for (const [x, o, want] of rows) expect(st(x, o).config).toBe(want as any);
     expect(st(s, { missing: () => ["API_KEY"] })).toEqual({ config: "needs_value", params: { names: ["API_KEY"] } });
     expect(st(rApproved, { unsupported: () => "windows" })).toEqual({ config: "remote_unsupported", params: { what: "windows" } });

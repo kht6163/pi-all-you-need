@@ -244,20 +244,8 @@ describe("auto-list (Stage 3.7u)", () => {
     expect(section()).not.toContain("unavailable");
   });
 
-  test("broken: no auto-list from a trigger (only a person starts it again); an install job's end is tests/mcp-install.test.ts's", async () => {
-    const r = rig("broken", { backoffBaseMs: 1 });
-    const id = await r.create("flaky");
-    r.mode.set(id, "failInit");
-    await r.enable(id);
-    await r.approve(id); // the first failure (the auto-list)
-    await waitFor(() => r.logs.includes(`mcp ${id}: listing its tools failed (mcp_spawn_failed)`), 5000, "the first failure");
-    // calls (never a person) until it is broken: five failures before initialize in a row
-    for (let k = 0; k < 6 && r.m.instancesOf(id)[0]?.state !== "broken"; k++) await r.m.acquire(id, { origin: "person" }).catch(() => {});
-    expect(r.m.instancesOf(id).map((i) => i.state)).toEqual(["broken"]);
-    const n = r.starts.length;
-    await r.m.autoList(id, "while broken");
-    expect([r.starts.length, r.listedLines(id).length]).toEqual([n, 1]);
-  });
+  // (Stage 11.7q) broken: no auto-list from a trigger — the switch's and a project's tests below (an install job's end is
+  // tests/mcp-install.test.ts's)
 
   test("a public remote server (no approval) lists its tools when turned on; the approve route answers needed:false and lists nothing more", async () => {
     const r = rig("remote");

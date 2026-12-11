@@ -7,7 +7,7 @@
 // has read since Stage 7.0c, D376.)
 // Run: bun test tests/host-launch.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ARCHIFY_GIT_ENV, archifyRunEnv } from "../src/archify.ts";
 import { writeRequestFile } from "../src/features/archify.ts";
@@ -17,7 +17,7 @@ import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { gitIn } from "./helpers/git-remote.ts";
 import { client, pollState, runTools, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
-import { hostHomeOf, startServer, type Srv } from "./helpers/server.ts";
+import { hostHomeOf, startServer, waitLog, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-host-launch-");
@@ -174,7 +174,7 @@ describe("a project on the host (Stage 6.3f, D349)", () => {
     s = await startServer({ home });
     c = client(s.base);
     const p = await c.post("/api/projects", { path: repo });
-    expect(p.status).toBe(201);
+    expect([p.status, "sandbox" in p.j]).toEqual([201, false]);
     pid = String(p.j.id);
   }, 60_000);
   afterAll(async () => { await s?.stop(); });
@@ -195,6 +195,10 @@ describe("a project on the host (Stage 6.3f, D349)", () => {
     expect([b.status, out.includes("sees-us\n"), out.includes(`HOME=${hostHomeOf(home)}`), out.includes(plain), out.includes("piayn-sandbox")]).toEqual(["done", true, true, true, false]);
     const [w] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: "tracked.md", content: "two\n" })}`);
     expect([w.status, readFileSync(join(plain, "tracked.md"), "utf8")]).toEqual(["done", "two\n"]);
+    // (Stage 11.7q from tests/host-mode.test.ts) a path outside the project too
+    const outside = join(tmp, "outside-w.txt");
+    const [wo] = await runTools(c, id, `STUB_TOOL:write ${JSON.stringify({ path: outside, content: "from the agent" })}`);
+    expect([wo.status, readFileSync(outside, "utf8")]).toEqual(["done", "from the agent"]);
     // the server's own git (the tree's change marks) and "!cmd" (the session's shell, src/shell.ts)
     const st = await c.get(`/api/sessions/${id}/tree/status`);
     expect([st.status, st.j.git, st.j.files]).toEqual([200, true, [{ path: "tracked.md", status: "M" }]]);
@@ -205,6 +209,22 @@ describe("a project on the host (Stage 6.3f, D349)", () => {
     expect(s.log()).not.toContain("orphaned sandbox"); // (Stage 7.0c, D376: no reaper of old sandboxes any more)
     expect(s.log()).not.toContain("warning: no /usr/bin/set"); // (Stage 6.4i: setsid and setpriv are here)
   }, 60_000);
+
+  // (Stage 11.7q: from tests/host-mode.test.ts, on this server)
+  test("(Stage 6.5a, D353) no switch, no route, no row field: the extensions list has no host-projects (its POST: 404), POST .../sandbox 404, rows have no sandbox, a project added stores none", async () => {
+    const ext = (await c.get("/api/extensions")).j.extensions as any[];
+    expect([ext.length > 0, ext.some((x) => x.id === "host-projects")]).toEqual([true, false]);
+    const on = await c.post("/api/extensions", { id: "host-projects", on: true });
+    expect([on.status, on.j.code]).toEqual([404, "unknown_extension"]);
+    for (const body of [{ sandbox: false, path: repo }, { sandbox: true }, {}]) {
+      const r = await c.post(`/api/projects/${pid}/sandbox`, body);
+      expect([r.status, r.j.code]).toEqual([404, undefined]);
+    }
+    expect("sandbox" in ((await c.get("/api/projects")).j.projects as any[]).find((x) => x.id === pid)).toBe(false);
+    const stored = JSON.parse(readFileSync(join(home, "data", "projects.json"), "utf8")).projects.find((x: any) => x.id === pid);
+    expect([stored.path, "sandboxOff" in stored]).toEqual([realpathSync(repo), false]);
+    await waitLog(s, `project ${pid} added: ${stored.path}`);
+  });
 
   // (Stage 6.4b, D351) one pool of file helpers on this computer: PiP's own uploads and the Archify viewer too
   test("PiP's own uploads and the Archify viewer go through the server's file helpers on this computer", async () => {

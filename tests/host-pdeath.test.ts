@@ -5,7 +5,9 @@
 // a file helper of the one pool (src/fs-pool.ts hostHelper) — since Stage 10.5b c2 one stuck so that it does not end
 // by itself (the stand-in's: deaf to the end of its input) through the lifeline's marker sweep. A stand-in server
 // (tests/fixtures/host-stand-in.ts) starts each kind the way the server does; once the command runs (whatever armed
-// the signal has run), the stand-in is SIGKILLed and the command must go too. What leaves the leader (a background
+// the signal has run), the stand-in is SIGKILLed and the command must go too. (Stage 11.7q) The bash tool's shell and
+// spawnLong (the background tool) are tests/lifeline.test.ts 1's, on a real server and within 1 s — their kinds here
+// are gone; run() and the helper stay. What leaves the leader (a background
 // child, a setsid daemon) is the reapers' (src/reap.ts) and, in the service, its cgroup's (D350). Run:
 //   bun test tests/host-pdeath.test.ts
 import { afterAll, describe, test } from "bun:test";
@@ -37,11 +39,11 @@ const marks: [string, boolean][] = [];
 afterAll(() => { for (const [m, helper] of marks) { const pid = sleeping(m, helper); if (pid) try { process.kill(pid, "SIGKILL"); } catch {} } });
 
 describe("the server killed right after it starts a command", () => {
-  for (const kind of ["run", "long", "shell", "helper"]) test(`${kind}: the command dies with it`, async () => {
+  for (const kind of ["run", "helper"]) test(`${kind}: the command dies with it`, async () => {
     const runDir = join(tmp, kind, "run"), folder = join(tmp, kind, "proj");
     mkdirSync(runDir, { recursive: true });
     mkdirSync(folder, { recursive: true });
-    const tag = `${TAG}${["run", "long", "shell", "helper"].indexOf(kind)}`;
+    const tag = `${TAG}${["run", "helper"].indexOf(kind)}`;
     const helper = kind === "helper", mark = helper ? join(runDir, "fs-helper.js") : `600.${tag}`;
     marks.push([mark, helper]);
     const server = Bun.spawn([process.execPath, join(ROOT, "tests/fixtures/host-stand-in.ts"), kind, runDir, folder, tag], { env: { ...process.env }, stdout: "ignore", stderr: "ignore" });

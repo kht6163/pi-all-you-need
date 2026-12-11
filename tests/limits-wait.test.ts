@@ -51,24 +51,6 @@ beforeAll(async () => {
 afterAll(async () => { await s?.stop(); });
 
 describe("waiting out a limit", () => {
-  test("a 429 with retry-after waits (shown in /state and the list), then continues by itself", async () => {
-    const id = await newSession(c);
-    const r = await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 1200 }) });
-    expect(r.status).toBe(202);
-    const st = await poll("the condition", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; });
-    expect(st.busy).toBe(true);
-    expect(st.limit).toMatchObject({ provider: "piayn-stub", name: "piayn-stub", what: "rate", kind: "reset", scope: "model", modelId: "stub" });
-    expect(st.limit.until).toBeGreaterThan(st.limit.since);
-    const row = (await c.get(`/api/sessions?projectId=${TEST_PROJECT}`)).j;
-    const rows = Array.isArray(row) ? row : row.sessions ?? [];
-    expect(rows.find((x: any) => String(x.id) === id)?.limited).toBe(true);
-    const done = await waitReply(c, id, "stub reply: limit cleared", 15_000);
-    expect(done.state.limit).toBeUndefined();
-    // one request seen by the session: no error notes from the wait
-    expect(done.state.items.filter((x: any) => x.type === "note" && x.code === "model_error")).toEqual([]);
-    expect(JSON.parse(readFileSync(join(home, "data", "limits.json"), "utf8")).waiters).toEqual([]);
-  }, 30_000);
-
   test("a simulated limit (Stage 3.9u2): the session's next request is not sent, waits until the simulated reset, then answers; the observation is listed", async () => {
     const id = await newSession(c);
     expect((await c.post("/api/limits/simulate", { kind: "nope" })).j.code).toBe("bad_limit_simulate");
@@ -102,12 +84,23 @@ describe("waiting out a limit", () => {
     expect((await c.post("/api/limits/simulate", { kind: "off" })).j).toEqual({ cleared: 1, simulations: [] });
   }, 30_000);
 
-  test("the answer after the wait streams (partial text live before the run ends), with no note", async () => {
+  // (Stage 11.7q: one wait for both — "a 429 with retry-after waits (shown in /state and the list), then continues by
+  // itself" was its own session and wait)
+  test("a 429 with retry-after waits (shown in /state and the list), then continues by itself; the answer after the wait streams (partial text live before the run ends), with no note", async () => {
     const id = await newSession(c);
     const g = gate(tmp, "after-wait");
-    await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 600, words: 120, hold: g.flag }) });
-    await poll("the condition", async () => (await stateOf(c, id)).limit);
+    const r = await c.post(`/api/sessions/${id}/messages`, { text: limitMsg({ until: Date.now() + 1200, words: 120, hold: g.flag }) });
+    expect(r.status).toBe(202);
+    const st = await poll("the condition", async () => { const x = await stateOf(c, id); return x.limit ? x : undefined; });
+    expect(st.busy).toBe(true);
+    expect(st.limit).toMatchObject({ provider: "piayn-stub", name: "piayn-stub", what: "rate", kind: "reset", scope: "model", modelId: "stub" });
+    expect(st.limit.until).toBeGreaterThan(st.limit.since);
+    const row = (await c.get(`/api/sessions?projectId=${TEST_PROJECT}`)).j;
+    const rows = Array.isArray(row) ? row : row.sessions ?? [];
+    expect(rows.find((x: any) => String(x.id) === id)?.limited).toBe(true);
     const got = await watchAnswer(id, words(120), g);
+    expect(got.state.limit).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(home, "data", "limits.json"), "utf8")).waiters).toEqual([]);
     expect(got.partial).toBeDefined(); // seen while it streamed
     expect(got.partial!.length).toBeGreaterThan("stub reply: limit cleared".length - 10);
     expect(got.retried).toBe(false);
