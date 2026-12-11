@@ -5,7 +5,6 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
-import { names, pageFiles } from "./helpers/ast-names.ts";
 import { FakeEl } from "./helpers/fakedom.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -305,10 +304,7 @@ describe("a long group draws its newest steps (Stage 3.8d: groupCut / groupHides
     expect(body.children.slice(13)).toEqual(kept); // the same nodes, after the ones shown now
   });
 
-  test("app.js: the cut on every group, the button's text and the jump (Find) showing a group whole", () => {
-    // (the cut, the button's text, hidden once whole: tests/web-items.test.tsx "a group: … a long one draws its newest 24
-    // with Show earlier"; Stage 8.9c, D439: Find's jump showing a folded group whole: tests/e2e.d/group-fold.ts "… the
-    // button and Find show it whole"; hidden while [hidden] or folded: tests/web-ui-css.test.tsx "ui-groups")
-    expect(names(pageFiles()).strings.has("tool-group-earlier")).toBe(false); // (the page never styles the button: React's hidden)
-  });
+  // (the cut, the button's text, hidden once whole: tests/web-items.test.tsx "a group: … a long one draws its newest 24
+  // with Show earlier"; Find's jump showing a folded group whole: tests/e2e.d/group-fold.ts "… the button and Find show it
+  // whole"; hidden while [hidden] or folded: tests/web-ui-css.test.tsx "ui-groups")
 });

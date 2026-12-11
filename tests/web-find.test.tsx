@@ -257,6 +257,9 @@ describe("the marks' look (Stage 9.8f, D463: no yellow — a match is a face and
     // the reversal is the theme's own ink: the current face is the text colour, its text the page's
     const t = sheet.decls(":root", { file: "styles/tokens.css" })!;
     expect([t["--find-current-bg"], t["--find-current-fg"], t["--find-bg"]]).toEqual(["var(--fg)", "var(--bg)", "var(--active)"]);
+    // (was ui-find's app.css check) those three defined once in all the page's CSS; the hidden bar takes no room
+    for (const k of ["--find-bg", "--find-current-bg", "--find-current-fg"]) expect([k, sheet.cssRules().filter((r) => k in r.decls).length]).toEqual([k, 1]);
+    expect(sheet.decls(".find-bar[hidden]")?.display).toBe("none");
     // tokens only, no amber
     expect(sheet.cssRules(FIND).flatMap((r) => Object.values(r.decls)).filter((v) => /--attn|--warning|#[0-9a-f]{3,8}\b|oklch\(/i.test(v))).toEqual([]);
   });

@@ -8,7 +8,6 @@ import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 import { callWith, pageFiles } from "./helpers/ast-names.ts";
-import { callsOf, code } from "./helpers/code-ast.ts";
 import { cssRules, decls, hasRule, pageDoc, rulesFor, spriteIds } from "./helpers/sheet.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
@@ -73,15 +72,9 @@ describe("Stage 2.5u: appearance", () => {
     expect(decls(":root[data-width=full]")?.["--col"]).toBe("100%");
     expect([hasRule(":root[data-density=compact] .col"), hasRule(":root[data-density=compact] .session")]).toEqual([true, true]);
   });
-  test("settings > general: an Appearance card with three radio groups (React since Stage 8.7g); app.js applies and saves them", () => {
-    // (Stage 11.7e, D585) the groups' ids, data-*-opt, choices and the setAppearance call, the Keyboard shortcuts button
-    // opening the keys list: tests/web-general.test.tsx "the cards in order …" and "a click or an arrow chooses …" (font,
-    // width, density rendered; transparency and contrast only by the row of each kind here, parsed)
-    const pane = code(["web/features/general/GeneralPane.tsx"]);
-    for (const k of Object.keys(UI.APPEARANCE)) expect([k, callsOf(pane, "ap", k).length]).toEqual([k, 1]);
-    // (Stage 8.9c, D439) setAppearance (web/core/prefs.ts) applying and saving a choice, the default and a non-choice:
-    // tests/web-frame.test.tsx (P.setAppearance run: the ui store, html's dataset, localStorage)
-  });
+  // (the Appearance card's rows — one per lib APPEARANCE kind, their ids, data-*-opt and choices, setAppearance on a
+  // choice: tests/web-general.test.tsx "the cards in order …" and "a click or an arrow chooses …"; setAppearance applying
+  // and saving a choice: tests/web-frame.test.tsx)
 });
 
 describe("Stage 2.5u: fuzzy matching and the launcher's ranking", () => {

@@ -45,6 +45,9 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     expect([...rootEl.querySelectorAll("[id]")].map((n) => n.id)).toEqual(IDS);
     for (const id of HOSTS) expect([id, $(id).childNodes.length]).toEqual([id, 0]);
     expect([$("tag-filter").getAttribute("role"), $("side-view").getAttribute("role"), $("find").getAttribute("role")]).toEqual(["group", "radiogroup", "search"]);
+    // (was ui-find's index.html check) find's bar: hidden, right after the top bar and before the log
+    const find = $("find");
+    expect([find.tagName, find.className, find.hidden, find.previousElementSibling!.matches("header.topbar"), find.nextElementSibling!.id]).toEqual(["DIV", "find-bar view-chat", true, true, "log"]);
     expect(["new-pick", "launch-btn", "settings-btn", "menu", "sched-chip", "meter", "changes-btn"].map((id) => [id, $(id).getAttribute("aria-haspopup"), $(id).getAttribute("aria-expanded"), $(id).getAttribute("aria-controls")])).toEqual([
       ["new-pick", "menu", "false", "project-menu"], ["launch-btn", "dialog", null, "launcher"], ["settings-btn", "dialog", null, null],
       ["menu", null, "false", "sidebar"], ["sched-chip", "dialog", null, null], ["meter", "dialog", "false", null], ["changes-btn", "dialog", null, null],

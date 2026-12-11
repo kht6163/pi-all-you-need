@@ -184,12 +184,7 @@ describe("summarize: an edit's diff on its tool item", () => {
   });
 });
 
-describe("app.js / app.css wiring", () => {
-  test("the card rebuilds when the diff arrives; copy takes a diff fence's source; numbers and fold styled", () => {
-    // (Stage 11.7f, D585) the card drawn again with the real diff and its line numbers: tests/web-items.test.tsx "(Stage
-    // 11.7f) an edit's card: …"; cut arguments make no hunk (RV6 #2): "(RV6 #2) cut arguments: …"; #log's copy takes a diff
-    // fence's source (onLogClick, Stage 8.8j): tests/web-page-sessions.test.ts "#log's copy button: …"; the numbers and the
-    // fold have their rules: tests/web-ui-css.test.tsx "ui-diff"
-    expect(UI.diffDom).toBeTypeOf("function"); // (the hunks' drawing, lib; run above)
-  });
-});
+// (Stage 11.7f, D585) the card drawn again with the real diff and its line numbers: tests/web-items.test.tsx "(Stage
+// 11.7f) an edit's card: …"; cut arguments make no hunk (RV6 #2): "(RV6 #2) cut arguments: …"; #log's copy takes a diff
+// fence's source (onLogClick, Stage 8.8j): tests/web-page-sessions.test.ts "#log's copy button: …"; the numbers and the
+// fold have their rules: tests/web-ui-css.test.tsx "ui-diff"

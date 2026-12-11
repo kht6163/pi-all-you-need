@@ -280,7 +280,9 @@ describe("web/core/device-cache.ts (a stand-in IndexedDB)", () => {
     await first.api.dcFlushAll();
     const { env, api } = runFragment(idb);
     env.current = "1";
-    await api.dcShow("1"); // (the device's answer: a new fragment opens the database, then reads)
+    const shown = api.dcShow("1"); // (the device's answer: a new fragment opens the database, then reads)
+    expect(env.painted).toEqual([]); // (Stage 9.3a: drawn once show's promise answers)
+    await shown;
     expect(env.painted.map((p: any) => p[1].items[0].text)).toEqual(["kept"]);
     // the server's state came first: nothing drawn
     env.painted = [];
@@ -685,56 +687,12 @@ describe("web/core/device-cache.ts: only what is new (Stage 4.5c)", () => {
     await api.dcFlushAll();
     expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR2 });
     expect(idb.asked).toEqual(["tx", "put", "put", "commit", "tx", "getAll"]);
-  });
-  test("(Stage 9.3a) show, a load's boot, a kept state's wait, a reopen and a sign-out answer once what they did is done", async () => {
-    const idb = fakeIdb(), storage = fakeStorage();
-    const first = runFragment(idb, {}, storage);
-    first.env.current = "1";
-    first.api.dcSaw(kept);
-    await first.api.dcFlushAll();
-    // show: from the device (a new fragment: the open, then the read's transaction)
-    const b = runFragment(idb, {}, storage);
-    b.env.current = "1";
-    const shown = b.api.dcShow("1");
-    expect(b.env.painted).toEqual([]);
-    await shown;
-    expect(b.env.painted.map((p: any) => p[1].items.map((i: any) => i.text))).toEqual([["a", "b"]]);
-    // a delta that waited for the device's state: drawn once the stream's wait answers
-    const c = runFragment(idb, {}, storage);
-    c.env.current = "1";
-    void c.api.dcShow("1");
-    const via = c.api.dcStream("1");
-    expect(via.take({ ...delta, rev: "r.1" })).toBe(null);
-    await c.api.dcWaited();
-    expect(c.env.painted.map((p: any) => (p[2] ? "cached" : p[1]))).toEqual(["cached", { ...want, rev: "r.1" }]);
-    // a push that does not fit: the stream again, once the reopen answers
-    expect(via.take({ items: [], rev: "r.3", delta: { base: "r.0", from: 0, to: 1 } })).toBe(null);
-    await c.api.dcReopening();
-    expect(c.env.opened).toEqual(["1"]);
-    // a load's boot under another owner: what is kept goes, once its promise answers
-    const d = runFragment(idb, {}, storage);
-    d.env.lastMe = me({ owner: O2 });
-    d.api.dcCtx();
-    await d.api.dcBooting();
-    expect([...idb.dbs.get("piayn-sessions")!.stores.get("info")!.keys()]).toEqual([]);
-    // a sign-out's 401: the database goes once its answer came
-    await c.api.dcSignedOut();
-    expect(idb.dbs.has("piayn-sessions")).toBe(false);
-  });
-  test("the index follows the device: a deleted session's cursor goes, a sign-out's 401 clears it", async () => {
-    const idb = fakeIdb(), storage = fakeStorage();
-    const { env, api } = runFragment(idb, {}, storage);
-    for (const id of ["1", "2"]) { env.current = id; api.dcSaw({ ...kept, cursor: id === "1" ? CUR : CUR2 }); }
-    env.current = "3";
-    api.dcSaw({ items: [{ type: "user", text: "no cursor" }] });
-    env.known.push({ id: "3" });
-    await api.dcFlushAll();
-    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR, 2: CUR2 });
-    await api.dcForget("2");
-    expect(JSON.parse(storage.m.get("piayn.dcHave")!)).toEqual({ 1: CUR });
+    // (was "the index follows the device") a sign-out's 401 clears the index with the database
     await api.dcSignedOut();
     expect(storage.m.has("piayn.dcHave")).toBe(false);
   });
+  // (Stage 9.3a's promises — show, boot, the stream's wait, reopen, sign-out — are awaited by the tests above: "from the
+  // device after a reload …", "… the index names the cursor …", "a sign-out: …")
   test("(Stage 10.5w) a load's boot drops from the index only what it read as gone: a state stored while it reads keeps its cursor", async () => {
     // (the e2e device-cache step that waits for the new session's cursor in the index timed out under load: the boot,
     // an idle moment after the load, read the records, then the session's first answer was stored, then the boot took

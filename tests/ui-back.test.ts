@@ -217,22 +217,17 @@ describe("layerStack (lib.js)", () => {
 // just left is taken over …", "closing: … Back through our entry", "the tablist …"; the hashchange handler closing the
 // overlays first and a missing session's syncHash: tests/web-page-sessions.test.ts.
 describe("the page's back stack wiring", () => {
-  test("one stack, made in the page head before the hooks; popstate goes to it", () => {
-    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it
-    // (a popstate goes to the head's stack, at runtime: tests/web-page-head.test.ts "(Stage 11.7c) the back stack: …"; the
-    // stack is there before any hook: pageHead returns it made, tests/web-page-head.test.ts "one per page: …")
-    expect(callWith(pageFiles(), "addEventListener", "popstate")).toBe(1);
-    // (its history writes — open pushes, close steps back with history.go(-1): the same web-page-head test, Stage 11.7i)
-    expect(names(pageFiles()).ids.has("pickerPopWait")).toBe(false);
-  });
-
-  test("route writes: only the stack's (the page head), the load's (the boot), the boot's kept address (keepAsked, Stage 9.1a) and settings' (syncHash, openSettings); one hashchange listener", () => {
+  // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes the stack before any hook (pageHead returns it made)
+  // and a popstate goes to it; its history writes — open pushes, close steps back with history.go(-1): at runtime,
+  // tests/web-page-head.test.ts "one per page: …" and "(Stage 11.7c) the back stack: …"
+  test("route writes: only the stack's (the page head), the load's (the boot), the boot's kept address (keepAsked, Stage 9.1a) and settings' (syncHash, openSettings); one hashchange and one popstate listener", () => {
     // one made while our go(-n) is under way would rename the layer entry being left (a tab switch, a dropped #id)
     const writes = (files: string[]) => callCount(files, /^history\.(replaceState|pushState)$/);
     expect([writes(pageFiles()), writes(["web/core/boot-run.ts"]), writes(["web/core/page-head.ts"]), writes(["web/core/page/sessions.ts"]), writes(["web/features/settings/frame.ts"])]).toEqual([4, 1, 2, 1, 3]);
     // (D441) keepAsked's write waits for our go(-n) as syncHash's does
     // (run: tests/web-page-sessions.test.ts "keepAsked (D441): its address write waits for the back stack (whenIdle) …")
     expect(callWith(pageFiles(), "addEventListener", "hashchange")).toBe(1);
+    expect(callWith(pageFiles(), "addEventListener", "popstate")).toBe(1); // (the head's stack's only)
   });
 });
 

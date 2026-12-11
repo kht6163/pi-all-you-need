@@ -7,10 +7,9 @@ import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
 import { CX_MAX } from "../web/features/ctx/late.ts";
-import { loadLib, missingFrom, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { callsOf, code } from "./helpers/code-ast.ts";
 import { hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
-import { pageRegistries } from "./helpers/web-registries.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -23,10 +22,9 @@ describe("the session's context in the UI", () => {
   const attrs = (id: string) => Object.fromEntries([...doc.getElementById(id)!.attributes].map((a) => [a.name, a.value]));
 
   test("index.html: menu entries before delete, the meter's and #ctx-dialog's places, the chip; the caps are the server's", () => {
-    // the context group's entries (Stage 3.0o; web/features/ctx entry() lines since Stage 8.7e — the whole menu's order: tests/hooks.test.ts)
-    // (Stage 8.9c: the menu as the page and the features build it, tests/helpers/web-registries.ts; their icons and labels:
-    // tests/web-ctx.test.tsx "registered at app.d's numbers")
-    expect(missingFrom(pageRegistries().menus.sessionMenu, ["-", "instructions", "compact", "reset", "-", "delete"])).toEqual([]);
+    // the context group's entries before delete (Stage 3.0o; web/features/ctx entry() lines since Stage 8.7e): the whole
+    // menu's order, tests/web-registries.test.ts "sessionMenu / headMenu: …"; their icons and labels: tests/web-ctx.test.tsx
+    // "registered at app.d's numbers"
     expect(spriteIds()).toContain("i-shrink");
     // (Stage 8.7e: #meter and #ctx-dialog's inside are React's, web/features/ctx: tests/web-ctx.test.tsx, web-ctx.test.tsx)
     expect([doc.getElementById("meter")!.tagName, attrs("meter"), doc.getElementById("meter")!.childNodes.length]).toEqual(["BUTTON", { id: "meter", class: "meter", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", hidden: "" }, 0]);

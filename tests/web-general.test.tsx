@@ -56,11 +56,13 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     // (Stage 11.7d, D585: was supervise's, web-about's and export's lines of GeneralPane.tsx) the restart and About cards, their button
     expect(["sg-restart-card", "sg-about-card"].map((id) => [id, document.getElementById(id)!.className, document.getElementById(id)!.getAttribute("aria-labelledby")])).toEqual([["sg-restart-card", "card st-card", "sg-restart-h"], ["sg-about-card", "card st-card", "sg-about-h"]]);
     expect([document.querySelector("#sg-about-card #sg-about-h") !== null, document.getElementById("sg-restart")!.className, (document.getElementById("sg-restart") as HTMLButtonElement).type]).toEqual([true, "btn btn-outline", "button"]);
-    for (const [id, attr, want] of [["sg-theme", "theme-opt", ["light", "dark", "system"]], ["sg-font", "font-opt", ["s", "m", "l"]], ["sg-width", "width-opt", ["normal", "wide", "full"]], ["sg-density", "density-opt", ["comfortable", "compact"]], ["sg-think", "think-opt", ["show", "hide"]], ["sg-busy", "busy-opt", ["steer", "followUp"]]] as const) {
+    for (const [id, attr, want] of [["sg-theme", "theme-opt", ["light", "dark", "system"]], ["sg-font", "font-opt", ["s", "m", "l"]], ["sg-width", "width-opt", ["normal", "wide", "full"]], ["sg-density", "density-opt", ["comfortable", "compact"]], ["sg-transparency", "transparency-opt", ["auto", "reduce"]], ["sg-contrast", "contrast-opt", ["auto", "more"]], ["sg-think", "think-opt", ["show", "hide"]], ["sg-busy", "busy-opt", ["steer", "followUp"]]] as const) {
       const grp = document.getElementById(id)!;
       expect([id, grp.className, grp.getAttribute("role"), grp.getAttribute("aria-labelledby"), radios(id).map((b) => b.getAttribute(`data-${attr}`))]).toEqual([id, "seg st-seg", "radiogroup", `${id}-h`, [...want]]);
       expect(radios(id).every((b) => b.className === "seg-btn" && b.type === "button")).toBe(true);
     }
+    // (was ui-launcher's) every appearance kind the page applies (lib APPEARANCE) has its row, with its choices
+    for (const [k, opts] of Object.entries(W.lib.APPEARANCE as Record<string, string[]>)) expect([k, radios(`sg-${k}`).map((b) => b.getAttribute(`data-${k}-opt`)).sort()]).toEqual([k, [...opts].sort()]);
     expect([checked("sg-theme", "theme-opt"), checked("sg-font", "font-opt"), checked("sg-width", "width-opt"), checked("sg-density", "density-opt"), checked("sg-think", "think-opt"), checked("sg-busy", "busy-opt")])
       .toEqual([["system"], ["l"], ["wide"], ["compact"], ["hide"], ["followUp"]]);
     // roving tabindex: the chosen one only

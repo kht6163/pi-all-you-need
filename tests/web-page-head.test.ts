@@ -141,20 +141,18 @@ describe("pageHead", () => {
     } finally { g.PiaynBridge = was; }
   });
 
-  test("api: the JSON; a 401 shows the login and throws unauthorized; a failure carries the server's code; a 2xx body that is not JSON throws code bad_json (Stage 8.8s; was {}, tests/web-api.test.ts)", async () => {
+  // (api's answers — the JSON, a 2xx that is not JSON, 204, a failure's code and params, a 401 — are pageApi's:
+  // tests/web-api.test.ts; here the head's api is that one with the page's login, and loggedOut tells a 401 from a failure)
+  test("api: a 401 shows the page's login and is loggedOut; a failure with the server's code is not", async () => {
     const fetch0 = g.fetch;
     const answers: Record<string, Response> = {
-      "/ok": new Response(JSON.stringify({ a: 1 }), { status: 200 }),
       "/401": new Response("", { status: 401 }),
       "/bad": new Response(JSON.stringify({ error: "nope", code: "x_y", params: { n: 2 } }), { status: 400 }),
       "/text": new Response("not json", { status: 200 }),
     };
-    const sent: [string, RequestInit][] = [];
-    g.fetch = async (p: string, init: RequestInit) => { sent.push([p, init]); return answers[p]!; };
+    g.fetch = async (p: string) => answers[p]!;
     try {
       log.length = 0;
-      expect(await head.api("/ok", { method: "POST" })).toEqual({ a: 1 });
-      expect(sent[0]![1]).toEqual({ credentials: "same-origin", headers: { "content-type": "application/json" }, method: "POST" });
       const e401 = await head.api("/401").catch((e: Error) => e);
       expect([e401.message, head.loggedOut(e401), log]).toEqual(["unauthorized", true, [["login"]]]);
       const bad = await head.api("/bad").catch((e: any) => e);

@@ -19,7 +19,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadLib, missingFrom, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { loadLib, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
 import ts from "typescript";
 import { names, pageFiles, tsFiles } from "./helpers/ast-names.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
@@ -49,11 +49,8 @@ const view = (o: Record<string, any> = {}) => ({
 const list = (servers: any[], o: Record<string, any> = {}) => UI.mcpView({ enabled: true, auth: "off", rev: 5, boot: "b1", runtimes: {}, servers, ...o });
 
 describe("lib.d/mcp.js: the tab, the error codes, the texts", () => {
-  test("the tab sits between extensions and memory, before general, and opens by its URL", () => {
-    expect(missingFrom(UI.SETTINGS_TABS, ["extensions", "mcp", "memory", "general"])).toEqual([]);
-    expect(UI.settingsRoute("settings/mcp")).toBe("mcp");
-  });
-
+  // (the tab's place, extensions < mcp < memory: "the tab button between extensions and memory …" below; general last
+  // and a tab's URL: tests/lib-exports.test.ts "SETTINGS_TABS and SHORTCUTS …", "the register functions …")
   test("every MCP_ERRORS code (but the server's too_large) has a text of its own in every language, params kept", () => {
     const codes = Object.keys(MCP_ERRORS).filter((c) => c !== "too_large").sort();
     expect([...UI.MCP_ERROR_CODES].sort()).toEqual(codes);

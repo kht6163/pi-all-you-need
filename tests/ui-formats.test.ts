@@ -65,14 +65,8 @@ test("one copy each: the short clock, the day names, the full date's options; MC
   // tests/web-webhooks.test.tsx "a card's line: its last post as fullTime")
 });
 
-test("wfProgress: done, then at work and failed when there are; the card's head and Running now's line use it", () => {
-  withLocale("en", () => {
-    expect(UI.runningWorkflowText({ name: "w", run: 3, wave: 2, waves: 3, done: 2, total: 5, running: 1, failed: 0 })).toBe(`${I18N.t("wf.card", { name: "w" })} · ${I18N.t("wf.wave", { current: 2, total: 3 })} · ${I18N.t("wf.done", { done: 2, total: 5 })}, ${I18N.t("wf.running", { count: 1 })}`);
-    expect(UI.runningWorkflowText({ run: 3, wave: 4, waves: 3, done: 1, total: 5, running: 0, failed: 2 })).toBe(`${I18N.t("wf.cardRun", { run: 3 })} · ${I18N.t("wf.wave", { current: 3, total: 3 })} · ${I18N.t("wf.done", { done: 1, total: 5 })}, ${I18N.t("wf.failed", { count: 2 })}`);
-  });
-  // (the line after each one's head; Stage 5.8l: both through wfProgressText; Stage 8.8f: top-level, no indent)
-  // (Stage 11.7f, D585) both say what wfProgressText says, in every language: "wfProgressText (Stage 5.8l, D316): …" below
-});
+// (wfProgress's line after a head — done, then at work and failed when there are — through runningWorkflowText:
+// tests/ui-workflows.test.ts "runningWorkflows and their text …" (en) and "wfProgressText …" below (every language))
 
 // the copies before Stage 5.8l, as they were written (lib.d/subagents.js subagentGroupText,
 // lib.d/workflows.js wfHead and runningWorkflowText with wfProgress)
