@@ -14,6 +14,8 @@
 //                         tests/helpers/gate.ts) or the request is stopped, then " released" and ends: a run a test
 //                         holds open by a flag instead of a clock (a slow PIAYN_STUB_TPS); the file stays, so a rerun
 //                         of the request (a retry, a restart's) passes at once (stubHoldOf, stubHoldStream)
+//   "STUB_TOOLS_HOLD:<absolute path>" -> (Stage 11.9d) STUB_HOLD's, ending " " and the STUB_TOOLS answer of its request
+//                         instead of " released": what a restart's rerun of a held request offers
 //   "STUB_FAIL:<text>" -> (Stage 5.2g) a model error with <text> (stopReason "error"; not retried unless <text> says so)
 //   "STUB_SECRET"      -> streams text containing $PIAYN_STUB_SECRET and a fake key, split across chunks
 //   "STUB_SECRET_TOOL:<name> <json args>" -> like STUB_TOOL, with "@STUB_SECRET@" in the args replaced by the secret
@@ -226,21 +228,7 @@ function stubReply(context: any, options?: any) {
     const found = all.filter((m: any) => m?.role === "user").map(textOfMsg).filter((t: string) => t.startsWith("[note] "));
     return fauxAssistantMessage(`notes=${found.length ? found.join(" | ") : "(none)"}`);
   }
-  if (input.trim() === "STUB_TOOLS") {
-    // replay the system messages in order (pi-ai SystemMessage): sections replaced / removed (null), tools added / removed
-    const tools = new Map<string, true>(((context.tools ?? []) as any[]).map((t) => [t.name, true]));
-    const sections = new Map<string, string>();
-    let text = String(context.systemPrompt ?? "");
-    for (const m of all) {
-      if (m?.role !== "system") continue;
-      text += `\n${textOfMsg(m)}`;
-      for (const [k, v] of Object.entries(m.sections ?? {})) { if (v === null) sections.delete(k); else sections.set(k, String(v)); }
-      for (const t of m.toolsRemoved ?? []) tools.delete(typeof t === "string" ? t : t?.name);
-      for (const t of m.toolsAdded ?? []) tools.set(t.name, true);
-    }
-    const cm = sections.has("codemode") || (!sections.size && text.includes("<codemode>"));
-    return fauxAssistantMessage(`tools=${[...tools.keys()].join(",")} codemode=${cm ? "yes" : "no"}`);
-  }
+  if (input.trim() === "STUB_TOOLS") return fauxAssistantMessage(stubToolsText(context));
   if (input.trim() === "STUB_REASONING") return fauxAssistantMessage(`reasoning=${options?.reasoning ?? "off"}`);
   if (input.trim() === "STUB_SECRET") {
     const fake = "sk-ant-api03-" + "Z".repeat(40);
@@ -265,6 +253,22 @@ export function stubThinkingOn<M extends object>(models: M): M {
       return typeof v === "function" ? v.bind(target) : v;
     },
   });
+}
+/** The STUB_TOOLS answer of a request: "tools=<offered tool names, comma-separated> codemode=<yes|no>". */
+function stubToolsText(context: any): string {
+  // replay the system messages in order (pi-ai SystemMessage): sections replaced / removed (null), tools added / removed
+  const tools = new Map<string, true>(((context.tools ?? []) as any[]).map((t) => [t.name, true]));
+  const sections = new Map<string, string>();
+  let text = String(context.systemPrompt ?? "");
+  for (const m of context.messages ?? []) {
+    if (m?.role !== "system") continue;
+    text += `\n${textOfMsg(m)}`;
+    for (const [k, v] of Object.entries(m.sections ?? {})) { if (v === null) sections.delete(k); else sections.set(k, String(v)); }
+    for (const t of m.toolsRemoved ?? []) tools.delete(typeof t === "string" ? t : t?.name);
+    for (const t of m.toolsAdded ?? []) tools.set(t.name, true);
+  }
+  const cm = sections.has("codemode") || (!sections.size && text.includes("<codemode>"));
+  return `tools=${[...tools.keys()].join(",")} codemode=${cm ? "yes" : "no"}`;
 }
 /** The text of a request's last message when a user's (a node's brief without the server's line), or undefined. */
 function lastAsked(context: any): string | undefined {
@@ -376,6 +380,8 @@ export function createStubModels<M extends { setProvider(p: any): void }>(regist
           // (Stage 5.4a, STUB_HOLD) is its own stream
           const hold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubHoldOf(context) : undefined;
           if (hold) return stubHoldStream(model, hold, rest[0]);
+          const toolsHold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? /^STUB_TOOLS_HOLD:(\/\S+)$/.exec(lastAsked(context) ?? "")?.[1] : undefined;
+          if (toolsHold) return stubHoldStream(model, toolsHold, rest[0], STUB_HOLD_HEAD, ` ${stubToolsText(context)}`);
           const limitHold = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubLimitHoldOf(context) : undefined;
           if (limitHold) return stubHoldStream(model, limitHold.flag, rest[0], limitHold.head, limitHold.tail);
           const pace = model?.provider === STUB_PROVIDER && (prop === "streamSimple" || prop === "stream") ? stubPaceOf(context) : undefined;
