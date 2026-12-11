@@ -20,6 +20,7 @@
 //   Windows' rules;
 // - the client: a hostile helper's frames end the run as closed (never trusted).
 // Run: bun test tests/ssh-helper-mcp.test.ts
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
@@ -46,6 +47,8 @@ import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { localChannels, type LocalChannels } from "./helpers/ssh-helper.ts";
 import { fakeSsh, helperRuntime, sshEnv } from "./helpers/ssh.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE_0 = randomBytes(16).toString("hex"), NONCE_A = randomBytes(16).toString("hex"), NONCE_B = randomBytes(16).toString("hex"), NONCE_C = randomBytes(16).toString("hex"), NONCE_D = randomBytes(16).toString("hex");
 
 cleanEnv();
 // (Stage 10.6f) this machine's OS adapter (Linux or macOS): the helper run here reads start times, groups and its tree with it
@@ -417,7 +420,7 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     process.kill(helper, "SIGKILL");
     expect(await p.ended).toEqual({ closed: true });
     expect([left("8").length, existsSync(file), alive(rec.pid)]).toEqual([3, true, true]);
-    writeFileSync(join(runDir(reaper.home), `${"c".repeat(32)}.json`), JSON.stringify({ pid: 1, pgid: 1, start: "x", mcp: true, desc: [[1, "x"], ["a", 2]] }));
+    writeFileSync(join(runDir(reaper.home), `${NONCE_C}.json`), JSON.stringify({ pid: 1, pgid: 1, start: "x", mcp: true, desc: [[1, "x"], ["a", 2]] }));
     // a record of another boot names a live process with its start: removed, nothing killed (its start counts from that boot).
     // (Stage 10.6f) Only where start times count from the boot (Linux: ticks since it, the tree's bootId); macOS' are
     // dates (ps lstart): no boot to tell, the record names the live process as itself — that part is Linux's alone.
@@ -427,7 +430,7 @@ describe("the end: the watchdog, `k`, its own exit, and what it started", () => 
     await poll("the other process", () => pidsOf(`/bin/sleep 879\\.${TAG}`).length === 1, { ms: 5000 });
     const [opid] = pidsOf(`/bin/sleep 879\\.${TAG}`);
     const ostart = HOST.startTime(opid!);
-    if (BOOT) writeFileSync(join(runDir(reaper.home), `${"d".repeat(32)}.json`), JSON.stringify({ pid: opid, pgid: opid, start: ostart, mcp: true, boot: "another-boot", desc: [[opid, ostart]] }));
+    if (BOOT) writeFileSync(join(runDir(reaper.home), `${NONCE_D}.json`), JSON.stringify({ pid: opid, pgid: opid, start: ostart, mcp: true, boot: "another-boot", desc: [[opid, ostart]] }));
     expect(await reapRemote(rh)).toEqual({ killed: 1, removed: BOOT ? 3 : 2 });
     await poll("everything it started", () => left("8").length === 0 && !cmdlineOf(rec.pid).includes("sleep"), { ms: 5000 });
     expect([existsSync(file), rec.boot, pidsOf(`/bin/sleep 879\\.${TAG}`)]).toEqual([false, BOOT ?? null, [opid!]]);
@@ -566,7 +569,7 @@ describe("macOS: the darwin adapter with this machine's ps (procps takes the sam
     let i = 0;
     const tree: TreeOs = { table: () => looks[Math.min(i++, looks.length - 1)], marked: () => [300] };
     looks.forEach((l) => l.set(300, row(1, 300)));
-    endTree(tree, { pgid: 200, leader: { pid: 200, start: "s" }, nonce: "0".repeat(32), self: 99, signal: (pid, s) => signals.push(`${s} ${pid}`) });
+    endTree(tree, { pgid: 200, leader: { pid: 200, start: "s" }, nonce: NONCE_0, self: 99, signal: (pid, s) => signals.push(`${s} ${pid}`) });
     // the nonce once more when the tree stopped growing; the deepest killed first, the group last
     expect(signals).toEqual(["SIGSTOP -200", "SIGSTOP 200", "SIGSTOP 300", "SIGSTOP 210", "SIGKILL 210", "SIGKILL 300", "SIGKILL 200", "SIGKILL -200"]);
     expect(i).toBe(3); // (Stage 10.5k) the third look stopped nothing: the kills check against it, no fourth
@@ -815,7 +818,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
     // an absolute name the same way in its own folder (one without an extension is never run as it is: libuv's rule)
     expect([at("C:\\d\\srv", ""), at("C:\\d\\srv.exe", ""), at("C:\\d\\nope", ""), at("sub\\x", "C:\\a"), at("C:x", "C:\\a")]).toEqual(["C:\\d\\srv.exe", "C:\\d\\srv.exe", undefined, undefined, undefined]);
     // the program in the params: a drive's or a UNC path, or a bare name — never "\x" (the folder's drive) or "C:x" (that drive's folder)
-    const spawnOf = (argv0: string) => checkMcpSpawn({ op: "spawn", argv: [argv0], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV, host: "h0123456789" }, hostFlavor("win32")).ok;
+    const spawnOf = (argv0: string) => checkMcpSpawn({ op: "spawn", argv: [argv0], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: NONCE_A, serverId: SRV, host: "h0123456789" }, hostFlavor("win32")).ok;
     expect(["C:\\x\\srv.exe", "\\\\fs\\share\\srv.exe", "srv", "\\x\\srv.exe", "C:srv.exe", "/x/srv", "sub\\srv.exe"].map(spawnOf)).toEqual([true, true, true, false, false, false, false]);
     const d = winHome("win-pin");
     const kinds = ["srv.exe", "data.json", "run.CMD", "old.COM", "s.ps1", "lib.dll", "state.db", "a.jar"];
@@ -827,7 +830,7 @@ describe("a Windows host (Stage 7.6h, D401): spawned directly, its processes in 
 
 describe("the spawn params", () => {
   test("the params as the helper checks them", () => {
-    const ok = { op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: "a".repeat(32), serverId: SRV, host: "h0123456789" };
+    const ok = { op: "spawn", argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: {}, pin: [], nonce: NONCE_A, serverId: SRV, host: "h0123456789" };
     expect(checkMcpSpawn(ok)).toMatchObject({ ok: true, value: { termMs: SSH_MCP_LIMITS.termMs.default } });
     const bad: [string, Record<string, unknown>][] = [
       ["invalid argv", { argv: [] }], ["invalid argv", { argv: ["-x"] }], ["invalid argv", { argv: ["a\0"] }], ["invalid argv", { argv: ["bin/x"] }], ["invalid argv", { argv: ["./x"] }],
@@ -839,7 +842,7 @@ describe("the spawn params", () => {
     for (const [message, over] of bad) expect([message, checkMcpSpawn({ ...ok, ...over })]).toEqual([message, { ok: false, message }]);
     for (const argv of [[], ["./x"], ["bin/x"]]) expect(() => mcpSpawnParams({ argv, cwd: { kind: "neutral", id: ID }, env: {}, serverId: SRV, host: "h0123456789" })).toThrow("invalid argv");
     expect(checkMcpSpawn({ ...ok, argv: ["npx", "-y"] }).ok).toBe(true);
-    expect(mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: { A: "1" }, serverId: SRV, host: "h0123456789", nonce: "b".repeat(32) })).toEqual({ ...ok, env: { A: "1" }, nonce: "b".repeat(32), termMs: SSH_MCP_LIMITS.termMs.default });
+    expect(mcpSpawnParams({ argv: ["/usr/bin/true"], cwd: { kind: "neutral", id: ID }, env: { A: "1" }, serverId: SRV, host: "h0123456789", nonce: NONCE_B })).toEqual({ ...ok, env: { A: "1" }, nonce: NONCE_B, termMs: SSH_MCP_LIMITS.termMs.default });
   });
 });
 

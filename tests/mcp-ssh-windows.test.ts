@@ -12,6 +12,7 @@
 //   (no remote_unsupported for Windows any more);
 // - the ssh-stdio transport's spawn for it: argv, environment and pin as the helper gets them.
 // Run: bun test tests/mcp-ssh-windows.test.ts
+import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +27,8 @@ import { winBatchFile, winProgramName } from "../src/search-path.ts";
 import { pathOf } from "../src/ssh/remote-run.ts";
 import type { McpSpawnInput } from "../src/ssh/helper-mcp.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE_C = randomBytes(16).toString("hex"), NONCE_D = randomBytes(16).toString("hex");
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-ssh-windows-");
@@ -77,7 +80,7 @@ describe("the pure parts by Windows' rules", () => {
     const s = server({ kind: "npm", package: "@x/srv", version: "1.2.3", args: [] }, {
       resolved: { npx: W.cli, node: W.node }, passEnv: ["PASS_ME"], env: [{ name: "temp", secret: false, value: "${project}\\t" }, { name: "TOKEN", secret: true }],
     }, true);
-    const env = remoteMcpEnv({ server: s, secrets: { env: { TOKEN: "t0ken" } }, login, nonce: "c".repeat(32), prep: PREP, project: "D:\\proj", win: true });
+    const env = remoteMcpEnv({ server: s, secrets: { env: { TOKEN: "t0ken" } }, login, nonce: NONCE_C, prep: PREP, project: "D:\\proj", win: true });
     expect(env).toEqual({
       SystemRoot: "C:\\Windows", windir: "C:\\Windows", SystemDrive: "C:", ComSpec: "C:\\Windows\\system32\\cmd.exe", PATHEXT: ".COM;.EXE;.BAT;.CMD",
       TMP: `${HOME}\\AppData\\Local\\Temp`, USERPROFILE: HOME, HOMEDRIVE: "C:", HOMEPATH: "\\Users\\u", APPDATA: `${HOME}\\AppData\\Roaming`,
@@ -89,15 +92,15 @@ describe("the pure parts by Windows' rules", () => {
       UV_NO_CONFIG: "1", UV_CACHE_DIR: PREP.uvCache, UV_PYTHON_INSTALL_DIR: PREP.python, PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", PYTHONUNBUFFERED: "1",
       npm_config_ignore_scripts: "true", UV_NO_BUILD: "1",
       GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null",
-      Pass_Me: "passed", temp: "D:\\proj\\t", TOKEN: "t0ken", PIAYN_MCP_RUN: "c".repeat(32),
+      Pass_Me: "passed", temp: "D:\\proj\\t", TOKEN: "t0ken", PIAYN_MCP_RUN: NONCE_C,
     });
     // (a name once whatever its spelling: TEMP went for the entry's temp)
     const upper = Object.keys(env).map((k) => k.toUpperCase());
     expect(upper.length).toBe(new Set(upper).size);
     // no PATH in the login environment: the runtimes' folders alone, as PATH
-    expect(remoteMcpEnv({ server: s, secrets: undefined, login: {}, nonce: "c".repeat(32), prep: PREP, project: "D:\\proj", win: true }).PATH).toBe(NODEJS);
+    expect(remoteMcpEnv({ server: s, secrets: undefined, login: {}, nonce: NONCE_C, prep: PREP, project: "D:\\proj", win: true }).PATH).toBe(NODEJS);
     // a ComSpec that is not absolute (npm runs a package's bin by it; an older libuv looks a relative one up in the folder): the system's cmd.exe, or none
-    const cs = (login: Record<string, string>) => remoteMcpEnv({ server: s, secrets: undefined, login, nonce: "c".repeat(32), prep: PREP, project: "D:\\proj", win: true });
+    const cs = (login: Record<string, string>) => remoteMcpEnv({ server: s, secrets: undefined, login, nonce: NONCE_C, prep: PREP, project: "D:\\proj", win: true });
     expect([cs({ COMSPEC: "cmd.exe", SystemRoot: "C:\\Windows" }).COMSPEC, "ComSpec" in cs({ ComSpec: "cmd.exe" }), cs({ ComSpec: "D:\\tcc\\tcc.exe" }).ComSpec]).toEqual(["C:\\Windows\\System32\\cmd.exe", false, "D:\\tcc\\tcc.exe"]);
   });
 
@@ -243,12 +246,12 @@ describe("a Windows host's stdio server through the routes (a fake host side)", 
       env: {}, mp: mcpPaths(r.paths), setpriv: null, messageMax: 1 << 20, projectPaths: () => [], recheck: () => {}, stderr: () => {}, exited: () => {},
       grace: () => ({ stdinMs: 100, termMs: 100 }), once: () => {}, notePin: () => {},
     };
-    const t = new SshStdioTransport({ server: s, secrets: undefined, project: null, nonce: "d".repeat(32) }, h, r.mh as any, 1 << 20);
+    const t = new SshStdioTransport({ server: s, secrets: undefined, project: null, nonce: NONCE_D }, h, r.mh as any, 1 << 20);
     const err = await t.open().then(() => undefined, (e) => e);
     expect(err?.code).toBe("mcp_spawn_failed");
     const [input] = r.spawned;
     expect(input!.argv).toEqual([W.node, W.cli, "--yes", "--package=@x/srv@1.2.3", "--", "srv", "a b"]);
     expect([input!.cwd, input!.pin!.map((x) => x.path)]).toEqual([{ kind: "neutral", id: s.id }, [W.node, W.cli]]);
-    expect([input!.env.Path, input!.env.SystemRoot, input!.env.PATH, input!.env.PIAYN_MCP_RUN]).toEqual([`${NODEJS};C:\\Windows\\system32`, "C:\\Windows", undefined, "d".repeat(32)]);
+    expect([input!.env.Path, input!.env.SystemRoot, input!.env.PATH, input!.env.PIAYN_MCP_RUN]).toEqual([`${NODEJS};C:\\Windows\\system32`, "C:\\Windows", undefined, NONCE_D]);
   });
 });

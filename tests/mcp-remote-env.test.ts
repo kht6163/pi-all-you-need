@@ -2,6 +2,7 @@
 // environment built on the host's login environment (never this server's), its argv (the recorded realpath, npx / uvx
 // with the exact version), what its approval pins there and the record of it, and the SSH side's errors as MCP codes.
 // Run: bun test tests/mcp-remote-env.test.ts
+import { randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -11,6 +12,8 @@ import { mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { pinnedOf, remoteLaunch, remoteMcpEnv, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, writeRemotePin, type RemotePinned } from "../src/mcp/remote-env.ts";
 import type { LaunchSpec, McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE_A = randomBytes(16).toString("hex"), NONCE_B = randomBytes(16).toString("hex");
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-remote-env-");
@@ -39,7 +42,7 @@ describe("remoteMcpEnv: built on the host's login environment, never this server
       resolved: { npx: "/opt/node/bin/npx", node: "/opt/node/bin/node" }, passEnv: ["PASS_ME", "SSH_AUTH_SOCK", "PIAYN_X", "MISSING"],
       env: [{ name: "PLAIN", secret: false, value: "${project}/data" }, { name: "TOKEN", secret: true }, { name: "PIAYN_MCP_RUN", secret: false, value: "forged" }],
     }, true);
-    const env = remoteMcpEnv({ server: s, secrets: { env: { TOKEN: "t0ken-value" } }, login, nonce: "a".repeat(32), prep: PREP, project: "/r/proj" });
+    const env = remoteMcpEnv({ server: s, secrets: { env: { TOKEN: "t0ken-value" } }, login, nonce: NONCE_A, prep: PREP, project: "/r/proj" });
     expect(env).toEqual({
       HOME: "/r", USER: "u", LANG: "ko_KR.UTF-8", TZ: "Asia/Seoul", HTTPS_PROXY: "http://proxy:3128", LC_TIME: "C",
       PATH: "/opt/node/bin:/usr/bin:/opt/bin",
@@ -48,11 +51,11 @@ describe("remoteMcpEnv: built on the host's login environment, never this server
       UV_NO_CONFIG: "1", UV_CACHE_DIR: PREP.uvCache, UV_PYTHON_INSTALL_DIR: PREP.python, PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", PYTHONUNBUFFERED: "1",
       npm_config_ignore_scripts: "true", UV_NO_BUILD: "1",
       GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "false", GIT_CONFIG_KEY_1: "core.hooksPath", GIT_CONFIG_VALUE_1: "/dev/null",
-      PASS_ME: "passed", PLAIN: "/r/proj/data", TOKEN: "t0ken-value", PIAYN_MCP_RUN: "a".repeat(32),
+      PASS_ME: "passed", PLAIN: "/r/proj/data", TOKEN: "t0ken-value", PIAYN_MCP_RUN: NONCE_A,
     });
     expect(Object.keys(env).at(-1)).toBe("PIAYN_MCP_RUN");
     // the owner's choices: scripts, builds and repository hooks allowed
-    const open = remoteMcpEnv({ server: server({ kind: "pypi", package: "p", version: "1", with: [], args: [] }, { allowInstallScripts: true, allowBuild: true, allowRepoHooks: true, resolved: { uvx: "/u/bin/uvx", uv: "/u/bin/uv" } }), secrets: undefined, login: { PATH: "/usr/bin" }, nonce: "b".repeat(32), prep: PREP, project: null });
+    const open = remoteMcpEnv({ server: server({ kind: "pypi", package: "p", version: "1", with: [], args: [] }, { allowInstallScripts: true, allowBuild: true, allowRepoHooks: true, resolved: { uvx: "/u/bin/uvx", uv: "/u/bin/uv" } }), secrets: undefined, login: { PATH: "/usr/bin" }, nonce: NONCE_B, prep: PREP, project: null });
     expect([open.npm_config_ignore_scripts, open.UV_NO_BUILD, open.GIT_CONFIG_COUNT, open.PATH]).toEqual([undefined, undefined, undefined, "/u/bin:/usr/bin"]);
     delete process.env.PIAYN_LEAK_CHECK;
   });

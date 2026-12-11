@@ -4,6 +4,7 @@
 // the service's parent check, the supervisor's start-up environment). Fixtures tests/fixtures/ps/linux-*.txt are this
 // computer's ps output for processes started under `env -i` (no other environment in them). Run:
 //   bun test tests/platform-proc.test.ts
+import { randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -24,9 +25,9 @@ import { poll } from "./helpers/poll.ts";
 const FIX = join(import.meta.dir, "fixtures", "ps");
 const fixture = (name: string) => readFileSync(join(FIX, name), "utf8");
 const UID = process.getuid!();
-const NONCE = "0123456789abcdef0123456789abcdef";
+const NONCE = randomBytes(16).toString("hex");
 /** The fixture's lines with their uid column (1000 when captured) made this process' own. */
-const marked = () => fixture("linux-marked.txt").replace(/^(\s*\d+\s+)1000 /gm, `$1${UID} `);
+const marked = () => fixture("linux-marked.txt").replace(/^(\s*\d+\s+)1000 /gm, `$1${UID} `).replaceAll("PIAYN_RUN=0123456789abcdef0123456789abcdef", `PIAYN_RUN=${NONCE}`);
 /** A fake ps: answers by the args it gets; records each call. */
 function fakePs(answer: (args: string[]) => { status: number | null; stdout: string }) {
   const calls: string[][] = [];

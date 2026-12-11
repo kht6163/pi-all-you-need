@@ -12,6 +12,7 @@
 //     (PIAYN_LIFELINE_NO_MARKS=1: macOS hides a hardened program's environment from ps) — within 2 s neither is left.
 // Only fakes run (tests/fixtures/fake-mcp.ts, fake-npm). Run:
 //   bun test tests/mcp-macos.test.ts
+import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
@@ -24,6 +25,8 @@ import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeBin, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
 import { poll } from "./helpers/poll.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE = randomBytes(16).toString("hex");
 
 cleanEnv();
 const tmp = realpathSync(tmpHome("piayn-mcp-macos-"));
@@ -115,7 +118,7 @@ describe("macOS (2-4)", () => {
   test("4: a docker server's PATH has docker's own folder after the server's (credsStore desktop / osxkeychain helpers sit beside it; SR5 S1: never ahead of the PATH)", () => {
     const mp = mcpPaths({ root: join(tmp, "env"), run: join(tmp, "env", "run"), logs: join(tmp, "env", "logs") });
     const docker = "/Applications/Docker.app/Contents/Resources/bin/docker";
-    const { env } = mcpEnv({ server: dockerOnly(docker), secrets: undefined, from: { PATH: "/usr/bin:/bin", HOME: "/Users/someone" }, nonce: "a".repeat(32), mp, projectPaths: [], project: null });
+    const { env } = mcpEnv({ server: dockerOnly(docker), secrets: undefined, from: { PATH: "/usr/bin:/bin", HOME: "/Users/someone" }, nonce: NONCE, mp, projectPaths: [], project: null });
     expect(env.PATH!.split(":")).toEqual(["/usr/bin", "/bin", "/Applications/Docker.app/Contents/Resources/bin"]);
     expect(env.DOCKER_CONFIG).toBe("/Users/someone/.docker");
   });

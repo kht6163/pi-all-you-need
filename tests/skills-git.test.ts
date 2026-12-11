@@ -16,6 +16,8 @@ import { registerSkillManager } from "../src/skills/managers.ts";
 import { checkSourceAddress, parseGitSource, type GitSource } from "../src/skills/source.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { commitSkillRepo, GIT_PATH, gitHttpRemote, HTTP_BACKEND, type GitHttpRemote } from "./helpers/git-remote.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE = randomBytes(16).toString("hex");
 
 const tmp = tmpHome("piayn-skills-git-");
 const STUB = { PIAYN_STUB: "1", PIAYN_SKILLS_GIT: "loopback", PATH: GIT_PATH } as const;
@@ -115,11 +117,11 @@ describe("the source (no network)", () => {
     expect(skillGitArgs.hasCommit(dir, c)).toEqual([...GIT_SAFE_ARGS, `--git-dir=${dir}`, "cat-file", "-e", `${c}^{commit}`]);
     expect(GIT_SAFE_ARGS.slice(0, 4)).toEqual(["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"]);
     // (Stage 11.1j, SR16 F4) HOME: piayn's own empty folder (libcurl reads $HOME/.netrc), never the server's
-    const env = skillGitEnv({ PATH: "/usr/bin:rel:/bin", HOME: "/home/x", USER: "x", HTTPS_PROXY: "http://p:1", http_proxy: "http://p:1", NO_PROXY: "x", GIT_DIR: "/x", GIT_SSH_COMMAND: "x", GITHUB_TOKEN: "t", GH_TOKEN: "t", GIT_CONFIG_COUNT: "1", LANG: "ko_KR.UTF-8", SSL_CERT_FILE: "/etc/ca.pem" }, "0123456789abcdef0123456789abcdef", "/h/data/skills/git-home");
+    const env = skillGitEnv({ PATH: "/usr/bin:rel:/bin", HOME: "/home/x", USER: "x", HTTPS_PROXY: "http://p:1", http_proxy: "http://p:1", NO_PROXY: "x", GIT_DIR: "/x", GIT_SSH_COMMAND: "x", GITHUB_TOKEN: "t", GH_TOKEN: "t", GIT_CONFIG_COUNT: "1", LANG: "ko_KR.UTF-8", SSL_CERT_FILE: "/etc/ca.pem" }, NONCE, "/h/data/skills/git-home");
     expect(env).toEqual({
       HOME: "/h/data/skills/git-home", USER: "x", SSL_CERT_FILE: "/etc/ca.pem", PATH: "/usr/bin:/bin", LANG: "C", LC_ALL: "C",
       GIT_TERMINAL_PROMPT: "0", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_OPTIONAL_LOCKS: "0", GIT_NO_LAZY_FETCH: "1",
-      GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", PIAYN_RUN: "0123456789abcdef0123456789abcdef",
+      GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", PIAYN_RUN: NONCE,
     });
     expect(bareDirOf("/h/data", u)).toMatch(/^\/h\/data\/skills\/git\/[0-9a-f]{16}\.git$/);
     expect(() => skillGitArgs.fetch(dir, { ...src, url: "https://x/a=b" }, undefined, "HEAD")).toThrow(); // (fetchConfig: no "=" in a -c key)
@@ -209,7 +211,7 @@ describe.skipIf(!HTTP_BACKEND)("a real fetch from the loopback git-http-backend 
   afterAll(() => remote?.stop());
   const mk = (name: string, o: Partial<Parameters<typeof createGitSkills>[0]> = {}) => {
     const spawned: { pid: number; args: string[] }[] = [];
-    const gs = createGitSkills({ home: join(tmp, name), env: STUB, nonce: "0123456789abcdef0123456789abcdef", onSpawn: (pid, args) => spawned.push({ pid, args }), ...o });
+    const gs = createGitSkills({ home: join(tmp, name), env: STUB, nonce: NONCE, onSpawn: (pid, args) => spawned.push({ pid, args }), ...o });
     return { gs, spawned, home: join(tmp, name) };
   };
 
@@ -368,7 +370,7 @@ describe.skipIf(!HTTP_BACKEND)("(c2, D561) check, update, roll back, remove", ()
   let remote: GitHttpRemote;
   beforeAll(() => { remote = gitHttpRemote(join(tmp, "remote2"), null); });
   afterAll(() => remote?.stop());
-  const mk = (name: string) => createGitSkills({ home: join(tmp, name), env: STUB, nonce: "0123456789abcdef0123456789abcdef" });
+  const mk = (name: string) => createGitSkills({ home: join(tmp, name), env: STUB, nonce: NONCE });
 
   test("a branch: check finds a new commit only when the skill's files changed; update refuses a changed folder (409 skill_modified) unless forced (a backup); roll back without the network; history; remove", async () => {
     const gs = mk("u1");

@@ -4,6 +4,7 @@
 // certain: node:fs's writeFileSync (this file's own process) into the run folder opens, writes half, runs the real
 // reaper on the folder, then writes the rest — as a reap from another process would land between two syscalls.
 // Run: bun run t tests/ssh-pidfile-race.test.ts
+import { randomBytes } from "node:crypto";
 import { describe, expect, mock, test } from "bun:test";
 import * as realFs from "node:fs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } from "node:fs";
@@ -37,7 +38,7 @@ describe("a run's pidfile and a reap at the same moment", () => {
   test("a reap during the pidfile's write removes nothing; the pidfile is whole while the run lives, gone after", async () => {
     mkdirSync(join(tmp, "p"), { recursive: true });
     const root = realpathSync(join(tmp, "p"));
-    const nonce = "c".repeat(32);
+    const nonce = randomBytes(16).toString("hex");
     const v = checkRunParams({ argv: ["sleep", "30"], cwd: [], root, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce, serverId: "srv-race", host: "h0123456789" });
     if (!v.ok) throw new Error(v.message);
     let end = () => {};

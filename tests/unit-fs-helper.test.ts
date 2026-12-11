@@ -4,6 +4,7 @@
 // backoff, size cap, fd leaks, the helper pool.
 // Run: bun test tests/unit-fs-helper.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and project).
+import { randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,8 @@ import { buildFsHelper, HELPER_ENV, hostHelper, hostHelperPool } from "../src/fs
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { testHostRunner } from "./helpers/runner.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE = randomBytes(16).toString("hex");
 
 // Environment independence (tests/helpers/env.ts cleanEnv): only PIAYN_TEST_PORT is taken from the caller; ambient provider credentials are removed.
 cleanEnv();
@@ -268,10 +271,10 @@ describe("the file helper on this computer: FIFO, timeouts, restarts, backoff, s
     const out = join(tmp, "argv-probe.json");
     const probe = join(tmp, "argv-probe.js");
     writeFileSync(probe, `require("node:fs").writeFileSync(${JSON.stringify(out)}, JSON.stringify({ execArgv: process.execArgv, argv: process.argv.slice(2), cwd: process.cwd(), env: process.env }));`);
-    const p = hostHelper(probe, { ...HELPER_ENV, PIAYN_RUN: "b".repeat(32) });
+    const p = hostHelper(probe, { ...HELPER_ENV, PIAYN_RUN: NONCE });
     await p.exited;
     // (Stage 10.5b c2, D512) exactly the environment it is given (the spawn's env; no env -i in front any more)
-    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ execArgv: ["--no-env-file"], argv: ["/"], cwd: "/", env: { ...HELPER_ENV, PIAYN_RUN: "b".repeat(32) } });
+    expect(JSON.parse(readFileSync(out, "utf8"))).toEqual({ execArgv: ["--no-env-file"], argv: ["/"], cwd: "/", env: { ...HELPER_ENV, PIAYN_RUN: NONCE } });
   });
   // (Stage 10.4e, D496: pi-durable's env conformance suite found it) the helper's calls take no context: one whose
   // context is already aborted is not sent and answers "aborted", as pi-durable's NodeExecutionEnv does

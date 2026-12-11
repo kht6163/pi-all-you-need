@@ -12,6 +12,7 @@
 //     floor's files (Stage 11.7q: tests/platform-lint.test.ts's, over all of src/); 7. the antigravity switch runs on macOS.
 // Run:
 //   bun test tests/lifeline-marks.test.ts
+import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -23,6 +24,8 @@ import { SEEN, trackPid } from "../src/reap.ts";
 import { reapAllAsync } from "../src/reap-async.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE_C = randomBytes(16).toString("hex");
 
 cleanEnv();
 const tmp = tmpHome("piayn-lifeline-marks-");
@@ -133,7 +136,7 @@ describe("the floor's parts (3-7)", () => {
     expect(existsSync(join(pgids, "ssh-4245"))).toBe(true);
     expect(() => trackPid(pgids, "Bad/tag", 1)).toThrow();
     // marks are plain data: src/reap-async.ts's worker gets them (structured clone) and sweeps them
-    expect(await reapAllAsync(join(tmp, "no-pgids"), { marks: [{ mark: "PIAYN_MCP_RUN", nonce: "c".repeat(32) }] })).toEqual({ killed: [], pruned: 0 });
+    expect(await reapAllAsync(join(tmp, "no-pgids"), { marks: [{ mark: "PIAYN_MCP_RUN", nonce: NONCE_C }] })).toEqual({ killed: [], pruned: 0 });
     expect(() => trackPid(pgids, "mcp", 0)).toThrow();
   });
   // (Stage 11.7q) 6, no setpriv, /proc or a parent-death signal in the floor's code: tests/platform-lint.test.ts's FORBIDDEN

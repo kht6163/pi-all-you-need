@@ -6,6 +6,7 @@
 // (src/ssh/remote-run.ts runCommand) with this machine's bash — the whole script runs, its exit status, `$0` / `$@`,
 // `$LINENO`, quotes and `$(...)` expanded once, the variable not left to the script's children, a missing variable refused.
 // Run: bun run t tests/ssh-gitbash.test.ts
+import { randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +15,8 @@ import { hostAdapter } from "../src/ssh/remote-os.ts";
 import { checkRunParams, runCommand, type RunIo } from "../src/ssh/remote-run.ts";
 import { SSH_FRAME } from "../src/ssh/types.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE = randomBytes(16).toString("hex");
 
 cleanEnv();
 // (Stage 10.6f) this machine's OS adapter (Linux or macOS): the helper run here reads start times and groups with it
@@ -108,7 +111,7 @@ describe("the runner in the helper's run mode (this machine's bash in Git bash's
 
   test("the variable missing (a caller that appends the script to argv): refused, nothing run", async () => {
     const { io, out } = runIo();
-    const v = checkRunParams({ argv: ["/bin/bash", "-c", WINDOWS_BASH_RUNNER, "echo ran"], cwd: [root], root, env: { PATH: "/usr/bin:/bin" }, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce: "2".repeat(32), serverId: "srv-gitbash", host: "h0123456789", user: true });
+    const v = checkRunParams({ argv: ["/bin/bash", "-c", WINDOWS_BASH_RUNNER, "echo ran"], cwd: [root], root, env: { PATH: "/usr/bin:/bin" }, stdin: false, timeoutMs: 20_000, maxBytes: 4096, keepTail: false, nonce: NONCE, serverId: "srv-gitbash", host: "h0123456789", user: true });
     if (!v.ok) throw new Error(v.message);
     await runCommand(v.value, io, HOST, tmp);
     expect(out.exit?.code).not.toBe(0);

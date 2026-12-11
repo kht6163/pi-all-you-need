@@ -4,6 +4,7 @@
 // the REST answers by tests/helpers/fake-github.ts; the checkouts are temporary clones. A test server moves only the
 // checkout PIAYN_UPDATE_ROOT names (stub only), never the worktree it runs from.
 // Run: bun run t tests/update-apply.test.ts
+import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,6 +17,8 @@ import { copyRepo, GIT_PATH, gitHttpRemote, gitIn, HTTP_BACKEND, type GitHttpRem
 import { client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { spawnServe, startServer, type Srv } from "./helpers/server.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE = randomBytes(16).toString("hex");
 
 cleanEnv();
 const tmp = tmpHome("piayn-update-apply-");
@@ -140,9 +143,9 @@ describe.skipIf(!have)("the git it runs", () => {
   });
 
   test("(Stage 10.9w, SR13 F1) the server's marker in the update git's environment: the lifeline ends it and what it started when the server dies", async () => {
-    const { u } = updater(checkout(), { nonce: "ab".repeat(16) });
+    const { u } = updater(checkout(), { nonce: NONCE });
     const r = await u.git(["-c", "alias.envdump=!env", "envdump"]);
-    expect(r.out.split("\n")).toContain(`PIAYN_RUN=${"ab".repeat(16)}`);
+    expect(r.out.split("\n")).toContain(`PIAYN_RUN=${NONCE}`);
   });
 });
 

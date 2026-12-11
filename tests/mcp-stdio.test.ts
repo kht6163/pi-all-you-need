@@ -7,6 +7,7 @@
 // processes are tests/fixtures/fake-mcp.ts, `sleep`, `git status` on a hostile repository (no
 // `piayn serve` since Stage 11.7q: no project makes MCP unsafe, Stage 6.5k, is tests/mcp-routes.test.ts's). No network beyond loopback. Run:
 //   bun test tests/mcp-stdio.test.ts
+import { randomBytes } from "node:crypto";
 import { afterAll, describe, expect, spyOn, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,6 +24,8 @@ import { procStat, reapProcessGroups } from "../src/reap.ts";
 import type { McpServer } from "../src/mcp/types.ts";
 import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
 import { FAKE_MCP, fakeMcpLaunch, MCP_TEST_BUN, waitFor, NO_RUNTIMES_SET } from "./helpers/mcp.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE_A = randomBytes(16).toString("hex"), NONCE_B = randomBytes(16).toString("hex"), NONCE_C = randomBytes(16).toString("hex"), NONCE_D = randomBytes(16).toString("hex"), NONCE_F = randomBytes(16).toString("hex");
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-stdio-");
@@ -177,23 +180,23 @@ describe("pure parts", () => {
         allowInstallScripts: false, allowBuild: false, allowRepoHooks: false, reachesHome: false, resolved: { node: "/opt/node/bin/node" },
       },
     } as unknown as McpServer;
-    const { env, dropped } = mcpEnv({ server, secrets: { env: { API_KEY: SECRET } }, from: SERVER_ENV, nonce: "a".repeat(32), mp, projectPaths: [proj], project: proj });
+    const { env, dropped } = mcpEnv({ server, secrets: { env: { API_KEY: SECRET } }, from: SERVER_ENV, nonce: NONCE_A, mp, projectPaths: [proj], project: proj });
     for (const n of ["NODE_OPTIONS", "LD_PRELOAD", "PIAYN_HOME", "GH_TOKEN", "ANTHROPIC_API_KEY", "npm_config_registry", "PYTHONPATH", "SSH_AUTH_SOCK", "DOCKER_HOST"]) expect([n, env[n]]).toEqual([n, undefined]);
-    expect([env.HOME, env.LANG, env.LC_ALL, env.TZ, env.PASS_ME, env.API_KEY, env.PLAIN, env.PIAYN_MCP_RUN]).toEqual([fakeHome, "C.UTF-8", "C.UTF-8", "UTC", "passed", SECRET, `${proj}/x`, "a".repeat(32)]);
+    expect([env.HOME, env.LANG, env.LC_ALL, env.TZ, env.PASS_ME, env.API_KEY, env.PLAIN, env.PIAYN_MCP_RUN]).toEqual([fakeHome, "C.UTF-8", "C.UTF-8", "UTC", "passed", SECRET, `${proj}/x`, NONCE_A]);
     expect(env.PATH).toBe(`/opt/node/bin:/usr/bin:/bin:${join(proj, "bin")}`);
     expect(dropped).toEqual(["relative/bin"]);
     expect(env).toMatchObject({
       NO_COLOR: "1", TERM: "dumb", NPM_CONFIG_USERCONFIG: mp.npmrc, NPM_CONFIG_GLOBALCONFIG: mp.npmrcGlobal, npm_config_cache: mp.npmCache, UV_NO_CONFIG: "1",
       UV_CACHE_DIR: mp.uvCache, PYTHONSAFEPATH: "1", PYTHONNOUSERSITE: "1", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_1: "/dev/null",
     });
-    const hooks = mcpEnv({ server: { ...server, stdio: { ...server.stdio!, allowRepoHooks: true, launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer, secrets: undefined, from: SERVER_ENV, nonce: "b".repeat(32), mp, projectPaths: [], project: proj }).env;
+    const hooks = mcpEnv({ server: { ...server, stdio: { ...server.stdio!, allowRepoHooks: true, launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer, secrets: undefined, from: SERVER_ENV, nonce: NONCE_B, mp, projectPaths: [], project: proj }).env;
     expect([hooks.GIT_CONFIG_COUNT, hooks.DOCKER_HOST, hooks.API_KEY]).toEqual([undefined, "unix:///nowhere.sock", undefined]);
     // (3.7j) a docker server's HOME entry (the container's) never moves docker's config folder: DOCKER_CONFIG is pinned to
     // piayn's, from piayn's environment
     const dock = { ...server, stdio: { ...server.stdio!, passEnv: [], env: [{ name: "HOME", secret: false, value: join(proj, "agent-dir") }], launch: { kind: "docker", image: "x", tag: "1", flags: [], args: [] } } } as McpServer;
-    const dk = mcpEnv({ server: dock, secrets: undefined, from: SERVER_ENV, nonce: "c".repeat(32), mp, projectPaths: [proj], project: proj }).env;
+    const dk = mcpEnv({ server: dock, secrets: undefined, from: SERVER_ENV, nonce: NONCE_C, mp, projectPaths: [proj], project: proj }).env;
     expect([dk.HOME, dk.DOCKER_CONFIG, dockerConfigDir(SERVER_ENV)]).toEqual([join(proj, "agent-dir"), join(fakeHome, ".docker"), join(fakeHome, ".docker")]);
-    expect(mcpEnv({ server: dock, secrets: undefined, from: { ...SERVER_ENV, DOCKER_CONFIG: "/etc/dk" }, nonce: "d".repeat(32), mp, projectPaths: [], project: proj }).env.DOCKER_CONFIG).toBe("/etc/dk");
+    expect(mcpEnv({ server: dock, secrets: undefined, from: { ...SERVER_ENV, DOCKER_CONFIG: "/etc/dk" }, nonce: NONCE_D, mp, projectPaths: [], project: proj }).env.DOCKER_CONFIG).toBe("/etc/dk");
     expect(env.DOCKER_CONFIG).toBeUndefined(); // (a command server: not docker's)
   });
 
@@ -321,7 +324,7 @@ describe("pure parts", () => {
     // (Stage 3.7r) npm's user and global config: two empty 600 files (npm 11 refuses one file loaded as both)
     expect([mp.npmrc !== mp.npmrcGlobal, statSync(mp.npmrc).mode & 0o777, statSync(mp.npmrcGlobal).mode & 0o777, readFileSync(mp.npmrcGlobal, "utf8")]).toEqual([true, 0o600, 0o600, ""]);
     writeRun(mp, n2, { id: "mreaptest01", createdAt: 1 });
-    writeFileSync(join(mp.runs, `${"f".repeat(32)}.json`), "{}"); // a forged record: kills nothing that does not carry it
+    writeFileSync(join(mp.runs, `${NONCE_F}.json`), "{}"); // a forged record: kills nothing that does not carry it
     expect(await reapRuns(mp)).toEqual({ killed: 1, records: 2, containers: [] }); // (containers: Stage 3.7d's docker reap)
     await c.exited;
     expect(readdirSync(mp.runs)).toEqual([]);

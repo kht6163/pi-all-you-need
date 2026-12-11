@@ -8,7 +8,7 @@
 // <GITHUB_API_URL>/repos/<o>/<n>/tarball/<ref> (no git), here the fake GitHub's, with a tarball made by tar.
 // Run: bun run t tests/update-package.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
+import { randomBytes, createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readlinkSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { prepareRestart } from "../src/deps.ts";
@@ -23,6 +23,8 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { fakeGithub, ghRelease, type FakeGithub } from "./helpers/fake-github.ts";
 import { client } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
+// (Stage 11.8u, FX10) run markers of this run's own: a fixed one is another run's too (tests/lint-fixed-nonce.test.ts)
+const NONCE = randomBytes(16).toString("hex"), NONCE_F = randomBytes(16).toString("hex");
 
 cleanEnv();
 const tmp = tmpHome("piayn-update-package-");
@@ -170,7 +172,7 @@ function pkgUpdater(root: string, o: { published?: (tag: string) => number | und
   const dataDir = o.dataDir ?? join(tmp, `data-${++n}`);
   mkdirSync(dataDir, { recursive: true });
   const u = createUpdater({
-    root, source: source(), env: env(), gitHome: join(dataDir, "run", "update-home"), log: (l) => lines.push(l), nonce: "0123456789abcdef0123456789abcdef",
+    root, source: source(), env: env(), gitHome: join(dataDir, "run", "update-home"), log: (l) => lines.push(l), nonce: NONCE,
     getJson: (url) => getGithubJson(url),
     prepare: (onCheck) => prepareRestart(root, { dataDir, env: { PATH: process.env.PATH, HOME: join(tmp, "home") }, execPath: BUN, log: (l) => lines.push(l), onCheck, start: { home: dataDir, auth: "off" } }),
     ensureDeps: async () => ({ ok: true, installed: false, check: { ok: true, checked: 0 } }),
@@ -215,8 +217,8 @@ describe("the pieces", () => {
   });
 
   test("installPackageEnv: made — BUN_INSTALL from where piayn is, git's global and system config off, no token or npm variable, the server's marker; the registry only for a stub's loopback", () => {
-    const e = installPackageEnv({ ...env(), GH_TOKEN: "x", NPM_TOKEN: "y", BUN_INSTALL_GLOBAL_DIR: "/g", BUN_INSTALL_BIN: "/b", PIAYN_RUN: "f".repeat(32), GIT_DIR: "/x", LD_PRELOAD: "/x.so" }, "/home/u/.bun", { mark: "0123456789abcdef0123456789abcdef" });
-    expect(e).toMatchObject({ BUN_INSTALL: "/home/u/.bun", HOME: join(tmp, "home"), BUN_INSTALL_CACHE_DIR: CACHE, NO_COLOR: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", PIAYN_RUN: "0123456789abcdef0123456789abcdef" });
+    const e = installPackageEnv({ ...env(), GH_TOKEN: "x", NPM_TOKEN: "y", BUN_INSTALL_GLOBAL_DIR: "/g", BUN_INSTALL_BIN: "/b", PIAYN_RUN: NONCE_F, GIT_DIR: "/x", LD_PRELOAD: "/x.so" }, "/home/u/.bun", { mark: NONCE });
+    expect(e).toMatchObject({ BUN_INSTALL: "/home/u/.bun", HOME: join(tmp, "home"), BUN_INSTALL_CACHE_DIR: CACHE, NO_COLOR: "1", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "", SSH_ASKPASS: "", SSH_ASKPASS_REQUIRE: "never", PIAYN_RUN: NONCE });
     for (const k of Object.keys(e)) expect(k).not.toMatch(/TOKEN|^NPM_|^GH_|^GITHUB|GLOBAL_DIR|INSTALL_BIN|^GIT_DIR$|LD_PRELOAD/);
     expect(installPackageEnv(env(), "/b", { registry: `${reg.url}` }).NPM_CONFIG_REGISTRY).toBe(`${reg.url}/`);
   });

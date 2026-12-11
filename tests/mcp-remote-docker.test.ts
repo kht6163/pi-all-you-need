@@ -5,6 +5,7 @@
 // CLI) and how the image pin outlives an approval, a Windows host's docker.exe, the SSH side's docker errors, and what
 // the tidy of a host sweeps (the pins it uses, when).
 // Run: bun test tests/mcp-remote-docker.test.ts
+import { randomBytes } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +22,7 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-mcp-remote-docker-");
-const HOST = "hhost000001", TAG = "0123456789abcdef", NONCE = "c".repeat(32);
+const HOST = "hhost000001", TAG = "0123456789abcdef", NONCE = randomBytes(16).toString("hex");
 const DK: LaunchSpec = { kind: "docker", image: "mcp/fake", tag: "1", flags: ["-it", "-e", "API_TOKEN", "-v", "${project}/data:/data"], args: ["--root", "${project}"] };
 
 function server(launch: LaunchSpec = DK, over: Partial<NonNullable<McpServer["stdio"]>> = {}, o: { project?: boolean; id?: string } = {}): McpServer {
