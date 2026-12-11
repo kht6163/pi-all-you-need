@@ -8,7 +8,7 @@
 // the cards count down (the value moves); with every schedule paused the chip says so and counts nothing. (Stage 5.5p,
 // D289) Tab stays in the sheet, as in the other sheets over the app.
 import { expect } from "bun:test";
-import { freshSession, laterSession, layers, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, setValue, tabStaysIn, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("sched-sheet").hidden`;
 const card = (id: string) => `document.querySelector('#sch-list .sch-card[data-id="${id}"]')`;
@@ -88,9 +88,15 @@ export default [
     },
   },
   {
-    name: "schedules (Stage 5.0m): at 390 and 320 px the sheet is at the bottom, full width, nothing wider; the schedules cancelled",
+    // (Stage 11.7x) 5.5p's Tab check runs here on this session's sheet (it had its own session only to have one)
+    name: "schedules (Stage 5.5p, D289; 5.0m): Tab stays in the sheet: past its last stop to the first, Shift+Tab back to the last; at 390 and 320 px the sheet is at the bottom, full width, nothing wider; the schedules cancelled",
     async run(ctx) {
       const { page } = ctx;
+      await page.eval(`__piayn.openSchedules(${JSON.stringify(sid)})`);
+      await page.until(`${shown} && ${layers(1)} && document.activeElement === document.getElementById("sch-quick-text")`, "the sheet, the quick field focused");
+      await tabStaysIn(page, "#sched-sheet .sch-pnl");
+      await page.key("Escape", "Escape", 27);
+      await page.until(`!${shown} && ${layers(0)}`, "closed");
       try {
         for (const width of [390, 320]) {
           await viewport(page, { width, height: 760, deviceScaleFactor: 1, mobile: true });
@@ -113,18 +119,6 @@ export default [
         await viewport(page, null);
       }
       for (const id of ["1", "2"]) expect(await page.eval<number>(`fetch("/api/sessions/${sid}/schedules/${id}", { method: "DELETE", headers: { "content-type": "application/json" } }).then((r) => r.status)`)).toBe(200);
-    },
-  },
-  {
-    name: "schedules (Stage 5.5p, D289): Tab stays in the sheet: past its last stop to the first, Shift+Tab back to the last",
-    async run(ctx) {
-      const { page } = ctx;
-      const id = await laterSession(ctx);
-      await page.eval(`__piayn.openSchedules(${JSON.stringify(id)})`);
-      await page.until(`${shown} && ${layers(1)} && document.activeElement === document.getElementById("sch-quick-text")`, "the sheet, the quick field focused");
-      await tabStaysIn(page, "#sched-sheet .sch-pnl");
-      await page.key("Escape", "Escape", 27);
-      await page.until(`!${shown} && ${layers(0)}`, "closed");
     },
   },
 ] satisfies E2EStep[];

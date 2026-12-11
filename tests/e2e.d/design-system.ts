@@ -14,14 +14,12 @@
 // Stage 4.6d (D215): composites — a Borders section (a border's box, a stroke style's line), a gradient's swatch and a
 // typography's sample drawn by the sheet; their member fields (a border's width, a gradient's stop and a stop added, a
 // typography's letter spacing, an invalid delay blocking Save), a border token added with its CSS-like text; Save.
-// Stage 4.7t (D232): Resync — the panel from a new scan of the project's stylesheet and a Figma .fig (built by
-// tests/helpers/fig.ts): what it adds, what differs (kept), what the code does not define (kept); Add saves the batch and
-// the panel says there is nothing more to add; the file keeps every value people wrote.
+// (Stage 11.7x) Stage 4.7t's Resync (D232) is tests/design-resync.test.ts (the plan from a stylesheet and a .fig, the PUT,
+// nothing more after) and web-design-system's panel test (the lists, the Figma lines, Add, Close's focus).
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { freshSession, laterSession, layers, leave, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
-import { designNodes, kiwiFile } from "../helpers/fig.ts";
 
 async function projectOf(ctx: E2ECtx, sid: string): Promise<string> {
   const base = ctx.fragSrv.base;
@@ -395,52 +393,6 @@ export default [
         expect(page.errors).toEqual([]);
       } finally {
         rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
-        await postFromPage(page, "/api/extensions", { id: "design", on: null });
-      }
-    },
-  },
-  {
-    name: "design-system (Stage 4.7t): Resync — the panel from the project's stylesheet and a .fig; Add saves the batch, values kept; nothing more to add",
-    timeout: 60000,
-    async run(ctx) {
-      const sid = await laterSession(ctx);
-      const { page } = ctx;
-      const root = await projectOf(ctx, sid);
-      const dir = join(root, ".pi", "design"), hadPi = existsSync(join(root, ".pi"));
-      const css = join(root, "rs-app.css"), fig = join(root, "rs-brand.fig");
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "tokens.json"), `${JSON.stringify(TOKENS, null, 2)}\n`);
-      writeFileSync(css, ":root { --space-s: 4px; --space-xl: 48px; }");
-      writeFileSync(fig, kiwiFile(designNodes()));
-      const rs = `document.getElementById("dss-rs")`;
-      try {
-        expect(await postFromPage(page, "/api/extensions", { id: "design", on: true })).toBe(200);
-        await page.eval(`__piayn.App.design.open({ system: true }, ${JSON.stringify(sid)})`);
-        await page.until(`${view} && !!__piayn.dsn.sysState && !!document.querySelector('#dss [data-act="dss-resync"]')`, "the System view with Resync");
-        await page.eval(`document.querySelector('#dss [data-act="dss-resync"]').click()`);
-        await page.until(`${rs} && ${rs}.getAttribute("aria-busy") === "false" && !!${rs}.querySelector(".dss-rs-add")`, "the resync panel");
-        const items = (cls: string) => `[...${rs}.querySelectorAll(".${cls} li")].map((li) => li.textContent)`;
-        expect(await page.eval(`${items("dss-rs-add")}.some((x) => x.startsWith("space.xl (dimension) 48px"))`)).toBe(true);
-        expect(await page.eval(`${items("dss-rs-add")}.some((x) => x.startsWith("type.heading.h1 (typography)"))`)).toBe(true);
-        expect(await page.eval(`${items("dss-rs-differ")}`)).toEqual(expect.arrayContaining([await tr(page, "design.sys.resync.differRow", { name: "space.s", mode: "", system: "8px", code: "4px" })]));
-        expect(await page.eval(`${items("dss-rs-missing")}`)).toEqual(expect.arrayContaining(["color.ink", "motion.fast"]));
-        expect(await page.eval(`${items("dss-rs-not")}`)).toEqual(expect.arrayContaining(["color.brand.primary: under the token color.brand"]));
-        expect(await page.eval(`[...${rs}.querySelectorAll(".dss-rs-fig")].map((p) => p.textContent.startsWith("Figma: read rs-brand.fig"))`)).toEqual([true]);
-        // Add: the batch saved through the edit route; the panel again, nothing more to add
-        await page.eval(`${rs}.querySelector('[data-act="dss-resync-add"]').click()`);
-        await page.until(`${rs} && ${rs}.getAttribute("aria-busy") === "false" && !${rs}.querySelector('[data-act="dss-resync-add"]') && !!${rs}.querySelector(".dss-rs-sum")`, "added; nothing more to add");
-        expect(await page.eval(`${rs}.querySelector(".dss-rs-sum").textContent.startsWith(${JSON.stringify((await tr(page, "design.sys.resync.summary", { add: 0, differ: 1, missing: 1 })).split(" · ")[0])})`)).toBe(true);
-        const doc = JSON.parse(readFileSync(join(dir, "tokens.json"), "utf8"));
-        expect([doc.space.s.$value, doc.space.xl.$value, doc.color.brand.$value, doc.type.heading.h1.$value.fontSize, doc.odd.$value]).toEqual(["8px", "48px", "#1a73e8", "32px", "x"]);
-        expect(await page.eval(`!!document.querySelector('#dss [data-token="space.xl"]')`)).toBe(true);
-        // Close
-        await page.eval(`${rs}.querySelector('[data-act="dss-resync-close"]').click()`);
-        await page.until(`!${rs} && document.activeElement === document.querySelector('#dss [data-act="dss-resync"]')`, "the panel closed");
-        expect(page.errors).toEqual([]);
-      } finally {
-        rmSync(hadPi ? dir : join(root, ".pi"), { recursive: true, force: true });
-        rmSync(css, { force: true });
-        rmSync(fig, { force: true });
         await postFromPage(page, "/api/extensions", { id: "design", on: null });
       }
     },

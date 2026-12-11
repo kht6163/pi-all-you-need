@@ -15,7 +15,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gate } from "../helpers/gate.ts";
-import { E2E_SLOW, freshSession, laterSession, layers, postFromPage, serverSteps, tr, type E2EStep } from "../helpers/e2e.ts";
+import { E2E_SLOW, freshSession, laterSession, layers, newSession, postFromPage, serverSteps, tr, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 
 const BV = `document.getElementById("board-view")`;
@@ -32,7 +32,7 @@ export default [
       ended = await freshSession(ctx);
       expect(await postFromPage(page, `/api/sessions/${ended}/messages`, { text: "hello board" })).toBe(202);
       await page.until(`!document.querySelector('#sessions .s-row[data-id="${ended}"][data-state="busy"]') && document.getElementById("col").textContent.includes("stub reply: hello board")`, "the first session answered", 15000);
-      busy = await freshSession(ctx);
+      busy = await newSession(ctx); // (Stage 11.7x) the same document: no load needed for the second session
       expect(await postFromPage(page, `/api/sessions/${busy}/messages`, { text: `STUB_BASH:sleep 30.${process.pid}` })).toBe(202);
       await page.until(`document.querySelector('#sessions .s-row[data-id="${busy}"]')`, "the busy session listed");
       // the right panel open: the overview, from the bar's ⋯

@@ -7,7 +7,7 @@
 // that session (the board closes). At 390 px, opened from the drawer's button: one column filling the screen, nothing
 // wider than it. The schedule is cancelled at the end.
 import { expect } from "bun:test";
-import { freshSession, laterSession, layers, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, layers, newSession, postFromPage, tr, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 const shown = `!document.getElementById("rn-board").hidden`;
 const row = (id: string) => `document.querySelector('#rn-matrix .rn-row[data-sid="${id}"]')`;
@@ -24,7 +24,7 @@ export default [
       const r = await page.eval<{ status: number; id: string; next: number }>(`fetch("/api/sessions/${idle}/schedules", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(JSON.stringify({ when: `every 2h ${TEXT}`, zone: "America/New_York" }))} }).then(async (r) => { const s = (await r.json()).schedule; return { status: r.status, id: s.id, next: s.next }; })`);
       expect(r.status).toBe(201);
       sched = r.id;
-      busy = await freshSession(ctx);
+      busy = await newSession(ctx); // (Stage 11.7x) the same document: no load needed for the second session
       const msg = `STUB_BASH:sleep 30.${process.pid}`;
       expect(await postFromPage(page, `/api/sessions/${busy}/messages`, { text: msg })).toBe(202);
       // the sidebar's button counts the sessions at work

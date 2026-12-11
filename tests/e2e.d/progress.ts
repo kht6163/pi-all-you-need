@@ -4,7 +4,8 @@
 // row mark away. Stage 5.2e (D275): with the "progress" switch on, a progress call's card says "Progress 1/3 · Now: …" and
 // the chip follows the tool's list; the switch goes back to its default. (Stage 5.6i, D292) The chip is the work chip
 // (its wrapper #goal-chip): a goal alone ("Until: true"), its popover (Change... opens the goal editor), a checklist
-// answer beside it, the goal met (✓) and its end hidden; a plan approved with the goal row's last command.
+// answer beside it, the goal met (✓) and its end hidden. (Stage 11.7x) A plan approved with the goal row is web-cards'
+// "the bar: …the goal row with the project's last goal, sent with the approval" and plan.test's "approve with a goal".
 import { expect } from "bun:test";
 import { freshSession, laterSession, layers, postFromPage, submit, tr, type E2EStep } from "../helpers/e2e.ts";
 
@@ -129,28 +130,6 @@ export default [
       await page.eval(`document.getElementById("aside-tab-overview").focus()`);
       await page.key("Escape", "Escape", 27);
       await page.until(`!document.getElementById("ov")`, "the overview closed");
-    },
-  },
-  {
-    name: "progress (Stage 5.6i): a plan approved with the goal row: the last command of the project, checked, sent with the approval",
-    timeout: 40_000,
-    async run(ctx) {
-      const { page } = ctx;
-      const sid = await laterSession(ctx);
-      await page.until(`!!__piayn.currentProjectId()`, "the session's project");
-      await page.eval(`localStorage.setItem("piayn.goalLast." + __piayn.currentProjectId(), "true")`);
-      expect(await postFromPage(page, `/api/sessions/${sid}/plan`, { on: true })).toBe(200);
-      await submit(page, "STUB_PLAN");
-      const ROW = `document.getElementById("plan-goal")`;
-      await page.until(`!__piayn.busy && !__piayn.sending && document.getElementById("plan-approve")?.hidden === false && !${ROW}.hidden`, "the plan ready, the goal row");
-      expect(await page.eval<string>(`${ROW}.querySelector(".ui-input-field").value`)).toBe("true");
-      await page.eval(`${ROW}.querySelector(".ui-check-input").click()`);
-      await page.eval(`document.getElementById("plan-approve").click()`);
-      await page.until(`document.getElementById("plan-bar").hidden && !${WRAP}.hidden && ["set", "checking", "met"].includes(${GOAL}.dataset.goal)`, "approved with the goal");
-      await page.until(`!__piayn.busy && ${GOAL}.dataset.goal === "met"`, "the goal met after the approval's answer", 20_000);
-      expect(await page.eval<string>(`document.getElementById("notice").textContent`)).not.toContain("[REDACTED]");
-      expect(await postFromPage(page, `/api/sessions/${sid}/goal`, { clear: true })).toBe(200);
-      await page.until(`${WRAP}.hidden`, "the end cleared");
     },
   },
   {

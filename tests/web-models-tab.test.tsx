@@ -132,6 +132,7 @@ describe("Stage 8.7h: Settings > Models (React)", () => {
     await act(async () => { fireEvent.click(opt("off")); });
     await waitFor(() => expect($("sm-titles-msg").textContent).toBe(t("settings.autoTitles.error")));
     expect(opt("on").getAttribute("aria-checked")).toBe("true");
+    expect($("sml-link").parentElement!.lastElementChild).toBe($("sml-link")); // (the link at the column's end; e2e agent-models-tab 3.8k until Stage 11.7x)
     act(() => $("sml-link").click());
     expect(did.at(-1)).toBe("open:agent-models");
   });

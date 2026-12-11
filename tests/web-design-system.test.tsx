@@ -297,21 +297,28 @@ describe("Edit mode", () => {
 
 describe("Resync (Stage 4.7t)", () => {
   test("the panel: reading, the counts and lists (text only), Add saves the batch through the edit route then resyncs; nothing read: one line", async () => {
-    const plan = { added: [{ name: "color.new", type: "color", css: "<i>#fff</i>" }], differ: [{ name: "color.ink", mode: "dark", system: "#f5f5f5", code: "#eee" }], missing: ["color.paper"], notAdded: [], modes: [], ops: [{ op: "add", path: "color.new", type: "color", value: "#fff" }], edits: [], more: 0, scanned: 4 };
+    const plan = { added: [{ name: "color.new", type: "color", css: "<i>#fff</i>" }], differ: [{ name: "color.ink", mode: "dark", system: "#f5f5f5", code: "#eee" }, { name: "space.s", mode: "default", system: "8px", code: "4px" }], missing: ["color.paper"], notAdded: [{ name: "color.brand.primary", why: "under the token color.brand" }], modes: [], ops: [{ op: "add", path: "color.new", type: "color", value: "#fff" }], edits: [], more: 0, scanned: 4 };
     const posts: string[] = [];
     let n = 0;
     await show();
     const { setApi } = await import("../web/core/api.ts");
     setApi(async (path, init) => {
       posts.push(`${init?.method ?? "GET"} ${path}`);
-      if (path.endsWith("/resync")) return ++n === 1 ? { plan, read: { files: 2, figs: [] }, base: ANSWER.base } : { plan: { ...plan, added: [], ops: [], scanned: 0 }, read: { files: 0, figs: [] }, base: ANSWER.base };
+      if (path.endsWith("/resync")) return ++n === 1 ? { plan, read: { files: 2, figs: [{ path: "rs-brand.fig", line: "Figma: read rs-brand.fig: 1 collection" }, { path: "bad.fig", error: "not a kiwi file" }] }, base: ANSWER.base } : { plan: { ...plan, added: [], ops: [], scanned: 0 }, read: { files: 0, figs: [] }, base: ANSWER.base };
       if (init?.method === "PUT") return ANSWER;
       return ANSWER;
     });
     await click('#dss [data-act="dss-resync"]');
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     const rs = $("#dss-rs");
-    expect([rs.getAttribute("aria-busy"), rs.querySelector(".dss-rs-sum")!.textContent, rs.querySelector(".dss-rs-add li")!.textContent, rs.querySelector(".dss-rs-add i")]).toEqual(["false", tt("design.sys.resync.summary", { add: 1, differ: 1, missing: 1 }), "color.new (color) <i>#fff</i>", null]);
+    expect([rs.getAttribute("aria-busy"), rs.querySelector(".dss-rs-sum")!.textContent, rs.querySelector(".dss-rs-add li")!.textContent, rs.querySelector(".dss-rs-add i")]).toEqual(["false", tt("design.sys.resync.summary", { add: 1, differ: 2, missing: 1 }), "color.new (color) <i>#fff</i>", null]);
+    // (e2e design-system 4.7t until Stage 11.7x) the lists' rows (a default mode unnamed), the Figma files' lines
+    const items = (cls: string) => [...rs.querySelectorAll(`.${cls} li`)].map((li) => li.textContent);
+    expect([items("dss-rs-differ"), items("dss-rs-missing"), items("dss-rs-not"), [...rs.querySelectorAll(".dss-rs-fig")].map((p) => p.textContent)]).toEqual([
+      [tt("design.sys.resync.differRow", { name: "color.ink", mode: " · dark", system: "#f5f5f5", code: "#eee" }), tt("design.sys.resync.differRow", { name: "space.s", mode: "", system: "8px", code: "4px" })],
+      ["color.paper"], ["color.brand.primary: under the token color.brand"],
+      ["Figma: read rs-brand.fig: 1 collection", tt("design.sys.resync.figError", { path: "bad.fig", error: "not a kiwi file" })],
+    ]);
     await click('#dss-rs [data-act="dss-resync-add"]');
     await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
     expect(posts).toEqual([`POST ${URL0}/resync`, `PUT ${URL0}`, `POST ${URL0}/resync`]);

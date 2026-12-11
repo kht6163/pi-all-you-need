@@ -114,41 +114,14 @@ export default [
     },
   },
   {
-    name: "spend (Stage 3.4h): switched off, a reload keeps the menu's Usage entry and the launcher's hidden; on again, they show",
+    // (Stage 11.7x) 3.4h's and 3.5n's off periods are one: the reload is 3.5n's (on Settings > Extensions, the switch from
+    // that tab's list); a reload elsewhere (spend's own GET at the stream's open) is web-spend-usage's "the switch: read at
+    // each stream's open".
+    name: "spend (Stage 3.4h, 3.5n): switched off, a reload on Settings > Extensions takes the switch from that tab's list; the menu's Usage entry and the launcher's stay hidden; on again, they show",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
       const usage = `__piayn.launcherItems().some((i) => i.label === PiaynI18n.t("spend.launcher"))`;
-      expect(await setSpend(ctx, false)).toBe(200);
-      let reset = 0;
-      try {
-        // a reload (the page loaded afresh): the stream's open reads the switch
-        await laterSession(ctx);
-        await page.until(`__piayn.spendOn === false`, "the switch read at the stream's open");
-        expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
-        expect(await page.eval<boolean>(usage)).toBe(false);
-        // (Stage 3.7w) Settings > Spend's off banner: its link opens Settings > Extensions at the "spend" card, its switch focused
-        await page.eval(`location.hash = "#settings/spend"`);
-        await page.until(`!!document.querySelector('#ssp-body [data-ssp-key="ext"]')`, "Settings > Spend's off banner");
-        await page.eval(`document.querySelector('#ssp-body [data-ssp-key="ext"]').click()`);
-        await page.until(`location.hash === "#settings/extensions" && !!document.activeElement && !!document.activeElement.closest('#se-list [data-ext="spend"]')`, "the spend card's switch focused");
-        await page.eval(`document.getElementById("st-close").click()`);
-        await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
-      } finally { reset = await setSpend(ctx, null).catch(() => 0); } // (a failure above stays the one reported)
-      expect(reset).toBe(200);
-      // on again (the event): the entry and the launcher's line show at once
-      await page.until(`__piayn.spendOn === true`, "the switch on again");
-      expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend"]);
-      expect(await page.eval<boolean>(usage)).toBe(true);
-      const ext = ((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as any).extensions.find((e: any) => e.id === "spend");
-      expect([ext.on, ext.set]).toEqual([true, false]);
-    },
-  },
-  {
-    name: "spend (Stage 3.5n): switched off, a reload on Settings > Extensions takes the switch from that tab's list; the menu's Usage entry stays hidden",
-    timeout: 30_000,
-    async run(ctx) {
-      const { page } = ctx;
       expect(await setSpend(ctx, false)).toBe(200);
       let reset = 0;
       try {
@@ -166,9 +139,22 @@ export default [
           await page.eval(`document.querySelector('#sessions .s-row[data-id="${sid}"] a').click()`);
         }
         expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend:hidden"]);
-      } finally { reset = await setSpend(ctx, null).catch(() => 0); }
+        expect(await page.eval<boolean>(usage)).toBe(false);
+        // (Stage 3.7w) Settings > Spend's off banner: its link opens Settings > Extensions at the "spend" card, its switch focused
+        await page.eval(`location.hash = "#settings/spend"`);
+        await page.until(`!!document.querySelector('#ssp-body [data-ssp-key="ext"]')`, "Settings > Spend's off banner");
+        await page.eval(`document.querySelector('#ssp-body [data-ssp-key="ext"]').click()`);
+        await page.until(`location.hash === "#settings/extensions" && !!document.activeElement && !!document.activeElement.closest('#se-list [data-ext="spend"]')`, "the spend card's switch focused");
+        await page.eval(`document.getElementById("st-close").click()`);
+        await page.until(`document.getElementById("settings").hidden && ${layers(0)}`, "settings closed");
+      } finally { reset = await setSpend(ctx, null).catch(() => 0); } // (a failure above stays the one reported)
       expect(reset).toBe(200);
-      await page.until(`__piayn.spendOn === true`, "the switch on again (its default)");
+      // on again (the event): the entry and the launcher's line show at once
+      await page.until(`__piayn.spendOn === true`, "the switch on again");
+      expect((await spendMenu(ctx)).filter((a) => a.startsWith("spend"))).toEqual(["spend"]);
+      expect(await page.eval<boolean>(usage)).toBe(true);
+      const ext = ((await (await fetch(`${ctx.fragSrv.base}/api/extensions`)).json()) as any).extensions.find((e: any) => e.id === "spend");
+      expect([ext.on, ext.set]).toEqual([true, false]);
     },
   },
   {

@@ -299,6 +299,7 @@ describe("Stage 8.2g: the Subagents & team tab (React)", () => {
     const lent = code(["web/core/page/lent.ts"]).names; // (weak: the names, not that they read the page when called)
     expect(["loadModels", "modelRows", "modelsLoading"].filter((n) => !lent.has(n))).toEqual([]);
     for (const r of [".st-badge", ".sml-chip", ".sml-x", ".sml-link"]) expect([r, !!decls(r)]).toEqual([r, true]);
+    expect(decls(".sml-chip.gone .sml-chip-name")?.["text-decoration"]).toBe("line-through"); // (a gone chip struck; e2e agent-models-tab 3.8k until Stage 11.7x)
     const x = decls(".sml-x", { wrap: "@media (pointer: coarse)" });
     expect([x?.width, x?.height]).toEqual(["44px", "44px"]);
   });
