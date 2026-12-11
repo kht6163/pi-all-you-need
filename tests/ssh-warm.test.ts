@@ -5,7 +5,7 @@
 // a login lately or logged in with a password, nor once half the minute's budget (Stage 6.6u) is spent. The route POST
 // /api/ssh/warm {hosts} answers at once, behind the front checks (Origin), and does nothing with the switch off. The
 // page (Stage 6.8m, public/app.d/ssh-warm.js) asks when the project menu opens and when a session opens (source here;
-// in Chrome: tests/e2e.d/ssh-warm.ts). (Stage 6.9f, D370) A warm-up stopped at a login question stops its master there
+// the page's side: tests/web-menus.test.tsx "ssh-warm"). (Stage 6.9f, D370) A warm-up stopped at a login question stops its master there
 // (ssh sends the host no empty password); one that does not end ready goes back to idle in one change (it showed failed
 // / latched first); one stopped at the login (a question, or refused) marks the host as one whose login needs a person,
 // as one that logged in with a password: no warm-up under that approved config; a request that comes meanwhile is

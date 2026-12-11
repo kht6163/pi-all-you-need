@@ -6,7 +6,7 @@
 // session stream is), a stream gone quiet made again (Stage 6.0f, D331; was app.d/stream-watch.js), the session's
 // stream resting while the tab is hidden (Stage 5.7f2, D304; was app.d/stream-park.js), the aux streams (D96: at most
 // two, closed for the login form, parked with the page), then app.js's wiring. Browser-less; the browser side:
-// tests/e2e.d/{stream-watch,stream-park,aux-streams,device-cache,session-gone,peek,pip}.ts and tests/e2e.test.ts.
+// tests/e2e.d/{stream-watch,stream-park,aux-streams,device-cache,peek,pip}.ts and tests/e2e.test.ts.
 import { describe, expect, test } from "bun:test";
 import { sseHub } from "../web/core/sse.ts";
 import { existsSync } from "node:fs";

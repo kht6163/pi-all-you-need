@@ -31,21 +31,23 @@ export const E2E_FILES = 3;
  * runs or more (a macOS VM can be 1.5x another's). A new module adds its own line at the end (its mac time, or twice its
  * local one) until the next refresh. Before: Stage 8.8z2's local times (the mean of three full runs after wave 8.8).
  * Refreshed in Stage 10.6bc: the mean of runs 48092086511 and 48084456573 (after SE, SE2, SG and SW), all 87 modules.
+ * (Stage 11.7n) Modules whose steps went (their checks in web-* tests) or were merged (commit into changes-tab): their
+ * time less the audit's estimate of what went (.wt/notes/11.6 TA3, TA3b), until the next refresh.
  */
 export const E2E_WEIGHTS: Record<string, number> = {
   "about-card": 7900, "activity-fold": 2900, "agent-defs": 8100, "agent-models-tab": 5500, "all-designs": 6300,
   "archify-card": 6200, ask: 10800, attachments: 4900, "aux-streams": 1400, background: 14400, "board-view": 3300,
-  "boot-preload": 10500, "change-comments": 4300, "changes-tab": 3700, cleanup: 5300, commit: 5300,
-  "composer-ime": 3000, "composer-send": 4900, "context-panel": 2000, "core-menus": 7400, design: 20500,
+  "boot-preload": 8000, "change-comments": 4300, "changes-tab": 7500, cleanup: 5300,
+  "composer-ime": 3000, "composer-send": 3400, "context-panel": 2000, "core-menus": 7400, design: 20500,
   "design-archify": 17900, "design-phone": 4800, "design-system": 15200, "design-tool": 16900, "device-cache": 22000,
-  endpoints: 2500, "ext-switches": 6900, files: 8800, "find-empty": 2200, "fork-menu": 4300, glass: 5400,
-  "group-fold": 2300, header: 1300, held: 2400, home: 7000, "home-menu": 1100, "html-preview": 5800, icons: 900,
-  incoming: 3300, "lang-load": 3200, limits: 3100, "log-visibility": 15900, mcp: 18000, "mcp-remote": 13800,
-  "memory-call": 4900, "new-busy": 2300, "no-progress": 1800, "one-root": 2100, overview: 2100, "page-scroll": 12700,
-  peek: 13600, "phone-keyboard": 28900, pip: 36500, "pr-comment": 4000, "pr-create": 7100, "pr-watch": 4300,
+  endpoints: 2500, "ext-switches": 6900, files: 8800, "find-empty": 2200, "fork-menu": 2300, glass: 3900,
+  "group-fold": 2300, header: 1300, held: 2400, home: 7000, "home-menu": 1100, "html-preview": 4300, icons: 900,
+  incoming: 3300, "lang-load": 3200, limits: 3100, "log-visibility": 14400, mcp: 18000, "mcp-remote": 13800,
+  "memory-call": 4900, "new-busy": 2300, "no-progress": 1800, overview: 2100, "page-scroll": 12700,
+  peek: 11600, "phone-keyboard": 28900, pip: 36500, "pr-comment": 4000, "pr-create": 7100, "pr-watch": 4300,
   priority: 5600, progress: 9900, push: 7200, "queue-modes": 12100, "queue-phone": 4400, "quote-reply": 9000,
-  render: 4400, "run-failure": 3500, "running-now": 6100, schedules: 5300, "session-ctx": 9000, "session-gone": 3400,
-  "session-tags": 3300, "sidebar-tree": 2100, spend: 13900, ssh: 12900, "ssh-keychain": 9300, "ssh-warm": 1700,
+  render: 4400, "run-failure": 3500, "running-now": 6100, schedules: 5300, "session-ctx": 9000,
+  "session-tags": 3300, "sidebar-tree": 2100, spend: 12400, ssh: 12900, "ssh-keychain": 9300,
   "stream-park": 2100, "stream-watch": 3500, subagents: 14800, "subagents-board": 13000, teams: 20800, thinking: 2300,
   "top-menu": 2500, "touch-targets": 9500, webhooks: 1500, workflow: 3400, "worktree-later": 4800,
   "worktree-setup": 6100,

@@ -9,7 +9,7 @@
 // modal on top (a modal under another one is the backdrop's: not counted), its scrim lighter than --scrim; reduced
 // transparency makes it opaque with the full scrim. Old code: the modals opaque.
 import { expect } from "bun:test";
-import { freshSession, osMedia, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, osMedia, type E2EStep } from "../helpers/e2e.ts";
 
 /**
  * The mockup's checks (scripts/ui-shots.ts CHECKS): the glass in view, their backdrop-root ancestors, the filled buttons.
@@ -28,8 +28,13 @@ const CHECKS = `(() => {
   return { glass: glass.map((g) => g.id ? "#" + g.id : String(g.className).split(" ")[0]).sort(), roots, filled };
 })()`;
 /** A made-up log of 30 items drawn in the page (render(), the app's own; the session's own late states dropped: log-visibility's way). */
-const SHOW = `(() => { const real = __piayn.render; __piayn.render = function (state, cached) { if (state && state.e2eGL) return real(state, cached); };
+const SHOW = `(() => { const real = __piayn.render; window.__e2eGLReal = window.__e2eGLReal || real; __piayn.render = function (state, cached) { if (state && state.e2eGL) return real(state, cached); };
   real({ ...__piayn.lastState, items: Array.from({ length: 30 }, (_, i) => ({ type: i % 2 ? "assistant" : "user", text: "glass " + i + " " + "word ".repeat(60), entryId: 7000 + i })), busy: false, live: null, earlier: false, e2eGL: true }); })()`;
+/**
+ * (Stage 11.7n) The app's own render back: the next step's new session in the same document (laterSession) draws its
+ * state. (A step that failed leaves it changed: the next one's laterSession loads the page afresh then.)
+ */
+const UNSHOW = `(() => { if (window.__e2eGLReal) { __piayn.render = window.__e2eGLReal; delete window.__e2eGLReal; } })()`;
 const FORM_BF = `getComputedStyle(document.getElementById("form")).backdropFilter`;
 /** (Stage 10.2a) A selector's computed backdrop-filter; a backdrop's alpha (its colour's last number). */
 const BF = (sel: string) => `getComputedStyle(document.querySelector(${JSON.stringify(sel)})).backdropFilter`;
@@ -72,13 +77,14 @@ export default [
         const top = document.querySelector(".topbar").getBoundingClientRect(), wrap = document.querySelector(".composer-wrap").getBoundingClientRect();
         return [Math.round(lr.top - m.top), Math.round(m.bottom - lr.bottom), Math.abs(parseFloat(s.paddingTop) - (top.bottom - m.top)) < 1.5, Math.abs(parseFloat(s.paddingBottom) - (m.bottom - wrap.top)) < 1.5]; })`))
         .toEqual([0, 0, true, true]);
+      await page.eval(UNSHOW);
     },
   },
   {
     name: "glass (D460): Settings > General's Transparency and Contrast make it opaque and back; the OS's reduced transparency, more contrast and forced colors too",
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await page.eval(`location.hash = "#settings/general"`);
       await page.until(`!document.getElementById("settings").hidden && !!document.querySelector('[data-transparency-opt="reduce"]') && !!document.querySelector('[data-contrast-opt="more"]')`, "Settings > General with the two rows");
       try {
@@ -111,7 +117,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await freshSession(ctx);
+      const sid = await laterSession(ctx);
       await page.until(`!!__piayn.lastState && !!__piayn.current && innerWidth >= 900`, "a session at the desktop size");
       type C = { glass: string[]; roots: string[]; filled: string[] };
       const scrim = await page.eval<number>(SCRIM);
@@ -156,7 +162,7 @@ export default [
     name: "glass (D461): a filled face of the log under the composer fades (.under-glass); wholly in the clear room, it does not",
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session");
       await page.eval(SHOW);
       await page.until(`document.documentElement.dataset.view === "chat" && document.querySelectorAll("#col > [data-key]").length >= 30`, "its log");

@@ -99,9 +99,8 @@ const testWindow = {
   get syncRowStates() { return P().syncRowStates; },
   // web/features/agent-defs (React since Stage 8.2i): PiaynBridge.provided
   get agScope() { const p = pv().agentDefs; return p && p.agScope; }, // (React since Stage 8.2i)
-  // web/core/attachments.ts (Stage 8.7b; addFiles, putInComposer: app.js's adapters)
+  // web/core/attachments.ts (Stage 8.7b; addFiles: app.js's adapter)
   get addFiles() { return P().addFiles; },
-  get putInComposer() { return P().putInComposer; },
   // web/features/background
   get openBg() { return pv().openBg; }, // (React since Stage 8.2l)
   // web/features/changes (React since Stage 8.3e: what it provides)
@@ -179,12 +178,8 @@ const testWindow = {
   get tagsOn() { return pv().sessionTags.store.getState().on; }, set tagsOn(v) { pv().sessionTags.store.setState({ on: v }); },
   // app.d/settings-projects.js
   get deleteProject() { return pv().deleteProject; }, // (web/features/projects since Stage 8.5k)
-  // web/features/spend (React since Stage 8.7f, was app.d/spend.js): the Usage dialog and the switch as last seen
-  get spDlg() { return pv().spend.store.getState().dlg; },
+  // web/features/spend (React since Stage 8.7f, was app.d/spend.js): the switch as last seen
   get spendOn() { return pv().spend.store.getState().on; }, set spendOn(v) { pv().spend.store.setState({ on: v }); },
-  // web/features/ssh-warm (React side since Stage 8.5i): PiaynBridge.provided.sshWarm
-  get sshWarmSession() { return pv().sshWarm.session; },
-  get sshWarmedAt() { return pv().sshWarm.warmedAt; },
   // the SSE hub's rest of the session's stream (Stage 5.7f2; app.d/stream-park.js until 8.5c)
   get streamPark() { return P().hub.park; },
   get streamParked() { return P().hub.parked; },

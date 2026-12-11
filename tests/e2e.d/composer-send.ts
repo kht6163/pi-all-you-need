@@ -1,7 +1,8 @@
 // Stage 4.9d (D248; after pi-pocket (MIT) 0.28.x a6053e8c / 923676c8 / de882e72 / f4bc61b7 / f1782983): a message on
 // its way in either box. Words put into the session's box during a send (putInComposer: a queued message taken back to
 // edit, the design system's scan prompt) wait for that send, so the sent words leave and the put ones stay (before, the
-// box was rewritten under its read-only hold and the sent words stayed, ready to go twice). A send whose answer was lost
+// box was rewritten under its read-only hold and the sent words stayed, ready to go twice; Stage 11.7n: that one is
+// tests/web-composer.test.tsx's "… a put for that session waits …", the same held send). A send whose answer was lost
 // keeps its request id: Send again goes with the same id and the server takes it once; a 2xx or changed words end it.
 // PiP's box holds still while its own send is on its way (before, words typed meanwhile were wiped by the send's end),
 // and keeps its id the same way. The page's fetch is wrapped for the steps (POST /messages held or its answer dropped
@@ -41,36 +42,11 @@ const answers = (page: Page, n: number) => page.until(`!__piayn.busy && document
 
 export default [
   {
-    name: "composer-send (Stage 4.9d): words put into the box during a send wait for it; the sent words leave, the put ones stay",
-    timeout: 30_000,
-    async run(ctx) {
-      const { page } = ctx;
-      const sid = await freshSession(ctx);
-      await page.eval(WRAP);
-      try {
-        await page.eval(`window.__e2eHold = true`);
-        await page.eval(type("text", "first words"));
-        await page.eval(send("form"));
-        await page.until(`typeof window.__e2eGo === "function" && document.getElementById("text").readOnly`, "the message on its way, the box held");
-        // a queued message taken back to edit (takeQueued's putInComposer) while the send is on its way
-        await page.eval(`__piayn.putInComposer(${JSON.stringify(sid)}, { text: "taken back" })`);
-        expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("first words"); // (held: nothing changes it now)
-        await page.eval(`window.__e2eGo()`);
-        await page.until(`${free} && window.__e2eDone === 1`, "the send ended");
-        expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("taken back");
-        await answers(page, 1);
-        expect(await userCount(ctx.fragSrv.base, sid, "first words")).toBe(1);
-      } finally {
-        await page.eval(UNWRAP);
-      }
-    },
-  },
-  {
     name: "composer-send (Stage 4.9d): a send whose answer was lost keeps its request id; Send again goes once; a 2xx or changed words end it",
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await laterSession(ctx);
+      const sid = await freshSession(ctx);
       await page.eval(WRAP);
       try {
         await page.eval(`window.__e2eLose = true`);

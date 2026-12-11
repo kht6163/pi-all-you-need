@@ -2,7 +2,7 @@
 // happy-dom on the page's real stores and list (web/core/stores.ts, list.ts) with a fake api, the page head's hub and
 // what app.js gives (env) as stand-ins, and the session / top bar / composer actions as recorders. The lists' own order
 // rules: tests/web-list.test.ts; opening's order (park, sid, emit, stream): tests/web-session.test.ts; the browser flows:
-// tests/e2e.d/session-gone.ts, new-busy.ts, device-cache.ts, header.ts.
+// tests/e2e.d/new-busy.ts, device-cache.ts, header.ts.
 // Run: bun test tests/web-page-sessions.test.ts
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";

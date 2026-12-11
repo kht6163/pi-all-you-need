@@ -7,7 +7,7 @@
 // estimated height until drawn), and all of the above holds; in view, every part of every kind of row is where it is with
 // every item drawn (no containment: #log.log-drawn).
 import { expect } from "bun:test";
-import { freshSession, osMedia, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, osMedia, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 /** 400 items: 200 questions and answers of different lengths (answer 20 holds "lvneedle"). */
 const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
@@ -15,7 +15,13 @@ const ITEMS = `(() => { const items = []; for (let i = 0; i < 200; i++) {
   items.push({ type: "assistant", text: "answer " + i + " " + "word ".repeat(40 + (i % 7) * 40) + (i === 20 ? " lvneedle" : ""), entryId: 1001 + 2 * i });
 } return items; })()`;
 /** Only states marked e2eLV are drawn from here on (the session's own late ones would draw its real, empty log). */
-const ONLY_MINE = `(() => { const real = __piayn.render; __piayn.render = function (state, cached) { if (state && state.e2eLV) return real(state, cached); window.__e2eLVDropped = (window.__e2eLVDropped || 0) + 1; }; })()`;
+const ONLY_MINE = `(() => { const real = __piayn.render; window.__e2eLVReal = window.__e2eLVReal || real; __piayn.render = function (state, cached) { if (state && state.e2eLV) return real(state, cached); window.__e2eLVDropped = (window.__e2eLVDropped || 0) + 1; }; })()`;
+/**
+ * (Stage 11.7n) The app's own render back at a step's end: the next step's new session in the same document
+ * (laterSession) draws its own state first. (A step that failed leaves it changed: the next one's laterSession loads the
+ * page afresh then.)
+ */
+const MINE_DONE = `(() => { if (window.__e2eLVReal) { __piayn.render = window.__e2eLVReal; delete window.__e2eLVReal; } })()`;
 const DRAW = (earlier = false) => `__piayn.render({ ...__piayn.lastState, items: ${ITEMS}, busy: false, live: null, earlier: ${earlier}, e2eLV: true })`;
 /** How far the log is from its end (px), and whether it follows. */
 const GAP = `(() => { const l = document.getElementById("log"); return { gap: Math.round(l.scrollHeight - l.scrollTop - l.clientHeight), stick: __piayn.stick }; })()`;
@@ -116,6 +122,7 @@ export default [
         await viewport(page, null);
       }
       await page.until(`innerWidth > 899`, "the desktop size");
+      await page.eval(MINE_DONE);
     },
   },
   {
@@ -123,7 +130,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(ONLY_MINE);
       await page.eval(DRAW());
@@ -149,6 +156,7 @@ export default [
       } finally {
         await osMedia(page);
       }
+      await page.eval(MINE_DONE);
     },
   },
   {
@@ -156,7 +164,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(ONLY_MINE);
       // the history's page: 60 earlier items (the server's GET /history answer, made up in the page for this session)
@@ -184,6 +192,7 @@ export default [
       } finally {
         await page.eval(`(() => { if (window.__e2eLVFetch) window.fetch = window.__e2eLVFetch; document.getElementById("log").style.overflowAnchor = ""; })()`);
       }
+      await page.eval(MINE_DONE);
     },
   },
   {
@@ -191,7 +200,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      await laterSession(ctx);
       await page.until(`!!__piayn.lastState && !!__piayn.current`, "the session's state");
       await page.eval(ONLY_MINE);
       await page.eval(MIXED);

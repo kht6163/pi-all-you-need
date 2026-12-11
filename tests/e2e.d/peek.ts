@@ -5,9 +5,9 @@
 // a message as its own composer does; Esc and Back close it (the focus back on Open); a Ctrl+click is the browser's (no
 // preview); Tab stays in it; Go to session opens the child with no layer's history entry left behind (one entry over
 // the parent's, as the link did); a deleted session's preview says so and takes no message.
-// Stage 5.8t (D319): a subagent's report shows its answer as Markdown under its own head (a heading, bold, a code block
-// drawn as in an answer), Original shows the text the parent's model got (the head line, the fence) and back, and the
-// report's Open previews the child.
+// Stage 5.8t (D319): a subagent's report shows its answer as Markdown under its own head, Original shows the text the
+// parent's model got and back, the report's Open previews the child — Stage 11.7n: tests/web-subagents.test.tsx "the
+// reports: …" (the report text's shape: tests/subagents.test.ts), no step here.
 // Stage 5.8u (D320): over the subagents board the preview is one layer more: the board stays behind it (inert), Esc,
 // Back and the backdrop close the preview only (the focus back on the board's Open), Go to session closes both.
 // Stage 5.8v (D321): the area of a session's subagents: none without any; on a wide screen a panel on the right beside
@@ -98,34 +98,6 @@ export default [
       } finally {
         rmSync(tmp, { recursive: true, force: true });
       }
-    },
-  },
-  {
-    name: "peek (Stage 5.8t, D319): a report's answer as Markdown under its head; Original shows the text the model got, and back; its Open previews the child",
-    async run(ctx) {
-      const { page } = ctx;
-      const psid = await laterSession(ctx);
-      const brief = "x\n\n## Found\n- **a.txt**\n\n```js\nlet a = 1;\n```";
-      const body = JSON.stringify({ text: `STUB_TOOL:subagent ${JSON.stringify({ action: "spawn", name: "e2e-md", message: brief })}` });
-      expect(await page.eval(`fetch("/api/sessions/${psid}/messages", { method: "POST", headers: { "content-type": "application/json" }, body: ${JSON.stringify(body)} }).then((r) => r.status)`)).toBe(202);
-      const rep = `document.querySelector("#col details.sa-report")`;
-      await page.until(`${rep} && ${rep}.querySelector(".sa-part")`, "the report, read into its parts");
-      const child = await page.eval<string>(`document.querySelector("#col .sa-card").dataset.sid`);
-      await page.eval(`${rep}.querySelector("summary").click()`);
-      await page.until(`${rep}.open && ${rep}.querySelector(".sa-part-md h2")`, "the report unfolded, its answer drawn");
-      expect(await page.eval(`(() => { const p = ${rep}.querySelector(".sa-part"), md = p.querySelector(".sa-part-md"); return [p.querySelector(".sa-report-who").textContent, p.querySelector(".sa-open").dataset.peek, md.querySelector("h2").textContent, md.querySelector("strong").textContent, !!md.querySelector(".codeblock pre code"), md.textContent.includes("<subagent-answer>"), ${rep}.querySelector(".sa-raw").getAttribute("aria-pressed")]; })()`))
-        .toEqual([`e2e-md · ${await tr(page, "sa.reportStatus.answered")}`, child, "Found", "a.txt", true, false, "false"]);
-      // Original: the text the parent's model got, its head line and fence; the focus stays on the toggle; again: back
-      await page.eval(`${rep}.querySelector(".sa-raw").click()`);
-      await page.until(`${rep}.querySelector(".sa-raw").getAttribute("aria-pressed") === "true" && ${rep}.querySelector("pre.sa-report-text")`, "the Original text");
-      expect(await page.eval(`(() => { const t = ${rep}.querySelector("pre.sa-report-text").textContent; return [t.startsWith("[subagent e2e-md answered, no reply needed]\\n<subagent-answer>\\nstub reply: x"), t.includes("## Found"), !${rep}.querySelector(".sa-part"), document.activeElement === ${rep}.querySelector(".sa-raw")]; })()`)).toEqual([true, true, true, true]);
-      await page.eval(`${rep}.querySelector(".sa-raw").click()`);
-      await page.until(`${rep}.querySelector(".sa-raw").getAttribute("aria-pressed") === "false" && ${rep}.querySelector(".sa-part-md h2")`, "formatted again");
-      // its Open: the child's preview
-      await page.eval(`${rep}.querySelector(".sa-part .sa-open").click()`);
-      await page.until(`${SHOWN} && ${layers(1)} && document.querySelector("#peek-title .peek-name").textContent === "e2e-md" && document.querySelector("#peek-log .msg-assistant h2")`, "the child's preview, its answer as Markdown");
-      await page.key("Escape", "Escape", 27);
-      await page.until(`!${SHOWN} && ${layers(0)} && location.hash === "#${psid}"`, "closed");
     },
   },
   {

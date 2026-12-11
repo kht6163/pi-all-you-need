@@ -1,6 +1,6 @@
 // Commit from the Changes tab (Stage 9.9e, D474-D476, D481; design 9.8 §6.1, 06c §6.4b, the 9.9e UI commit):
 // web/features/commit (and web/lib/commit.ts) in the Changes tab's places, in happy-dom with a fake api and a fake
-// vanilla page (as tests/web-changes.test.tsx). The server: tests/commit*.test.ts. Chrome: tests/e2e.d/commit.ts.
+// vanilla page (as tests/web-changes.test.tsx). The server: tests/commit*.test.ts. Chrome: tests/e2e.d/changes-tab.ts.
 // Run: bun test tests/web-commit.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";

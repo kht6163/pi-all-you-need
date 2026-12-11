@@ -4,7 +4,7 @@
 // source checks of tests/ui-changes.test.ts (index.html's #changes and header button, the overlay line, the hooks
 // state 100 / sessionOpen 40 / sessionClose 160 / sessionForget 41 / relocalize 230, the menu and launcher entries,
 // Revert through #confirm, the filter's storage) and of tests/unit-sessions.test.ts's deleted-session look. Chrome:
-// tests/e2e.d/session-gone.ts, header.ts and the files tile steps of tests/e2e.test.ts.
+// tests/e2e.d/changes-tab.ts, header.ts and the files tile steps of tests/e2e.test.ts.
 // Run: bun test tests/web-changes.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { createElement, useState } from "react";

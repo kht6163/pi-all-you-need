@@ -251,36 +251,4 @@ export default [
       }
     },
   },
-  {
-    // (a subagent cannot be made from the page: the dialog's answer is rewritten in the page to say a session's limit
-    // applies, the one of the session opened just before — the button and the dialog it opens are real)
-    name: "spend (Stage 3.4i): a session under another's limit — its Usage dialog opens that session's (where the limit is raised)",
-    timeout: 30_000,
-    async run(ctx) {
-      const { page } = ctx;
-      const parent = await laterSession(ctx);
-      await page.eval(`document.getElementById("new").click()`);
-      await page.until(`/^#\\d+$/.test(location.hash) && location.hash !== "#${parent}" && ${layers(0)}`, "a second session open");
-      const child = await page.eval<string>(`location.hash.slice(1)`);
-      await page.eval(`(() => {
-        window.__e2eFetch = window.fetch;
-        window.fetch = async (path, o) => {
-          const r = await window.__e2eFetch(path, o);
-          if (path !== "/api/sessions/${child}/spend" || (o && o.method && o.method !== "GET")) return r;
-          const j = await r.json();
-          j.limits = { session: { of: "${parent}", used: 5000, limit: 4000 } };
-          return new Response(JSON.stringify(j), { status: r.status, headers: { "content-type": "application/json" } });
-        };
-      })()`);
-      try {
-        await submit(page, "/spend");
-        await page.until(`${visible("spend-dialog")} && !!document.querySelector('#spd-body [data-ssp-key="dlg-parent"]')`, "the dialog: the other session's limit, its button");
-        expect(await page.eval(`[...document.querySelectorAll("#spd-body .ssp-lline")].some((p) => p.textContent === PiaynI18n.t("spend.limit.parent", { used: "5k", limit: "4k" }))`)).toBe(true);
-        await page.eval(`document.querySelector('#spd-body [data-ssp-key="dlg-parent"]').click()`);
-        await page.until(`${visible("spend-dialog")} && __piayn.spDlg && __piayn.spDlg.sid === "${parent}" && !!__piayn.spDlg.view && !document.querySelector('#spd-body [data-ssp-key="dlg-parent"]') && !!document.getElementById("spd-limit") && ${layers(1)}`, "the other session's dialog in its place");
-        await page.key("Escape", "Escape", 27);
-        await page.until(`document.getElementById("spend-dialog").hidden && ${layers(0)} && location.hash === "#${child}"`, "closed, still in the session");
-      } finally { await page.eval(`window.fetch = window.__e2eFetch || window.fetch`); }
-    },
-  },
 ] satisfies E2EStep[];

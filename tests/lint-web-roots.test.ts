@@ -2,7 +2,7 @@
 // Stage 8.9i (D438; design 8.9 S1 §5.3): the app is one React root. web/core/bridge.ts and its islands are gone; a
 // feature's part is part(place, C) in that root (web/core/places.tsx), the page calls the features through
 // web/core/ports.ts, the e2e reads what they expose (web/core/test-window.ts). Read with the TypeScript parser
-// (tests/helpers/code-ast.ts: comments and strings are not code). The browser side: tests/e2e.d/one-root.ts.
+// (tests/helpers/code-ast.ts: comments and strings are not code). The runtime side: tests/web-app-root.test.tsx "one root".
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";

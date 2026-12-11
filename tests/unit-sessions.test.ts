@@ -323,7 +323,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   // list looked in for the open one: tests/web-page-sessions.test.ts "refreshSessions: … the first listed opens",
   // "refreshSessions: only an active session opens by itself"; the gone event on the session's stream only: tests/web-sse.test.ts "the page's
   // handlers: … gone (the session's)"; sessionGone: tests/web-page-sessions.test.ts "sessionGone: … no login form",
-  // tests/web-session.test.ts "gone with a session open: …", tests/e2e.d/session-gone.ts; the rows drawn with the row
+  // tests/web-session.test.ts "gone with a session open: …"; the rows drawn with the row
   // menu kept: tests/web-page-sessions.test.ts "renderSessions: a row menu …"
   // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
   // (Stage 11.7g, D585: run instead of read) an #id outside the lists checked with its state (checkSession):
@@ -336,7 +336,7 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
   // (Stage 8.5a, D421) the lists' order rules are web/core/list.ts's, run on held answers in tests/web-list.test.ts
   // (D237, D240, D242, D243); here, that app.js's refreshSessions and the session's end go through them, in this order
   test("4.8a (D237), 4.8d (D240), 4.8f (D242): refreshSessions asks through the list (its ask when the request goes), takes its answer, then catches up before it draws", () => {
-    // (the browser proofs: tests/e2e.d/session-tags.ts step 2, limits.ts step 1, session-gone.ts)
+    // (the browser proofs: tests/e2e.d/session-tags.ts step 2, limits.ts step 1; the forgotten session: tests/web-list.test.ts)
     // (Stage 8.8j: web/core/page/sessions.ts; run in tests/web-page-sessions.test.ts)
     // (Stage 8.9b, D439: read by the parser) refreshSessions' calls in this order
     const calls = callsIn(fnNode("web/core/page/sessions.ts", "refreshSessions"));

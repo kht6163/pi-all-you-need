@@ -5,7 +5,6 @@
 // starts an idle host's master in the background, quietly (no login question; a failure waits for the first request,
 // which shows it as before) and answers at once. At most once a minute per host from a tab; nothing is shown either way.
 import { hook } from "../../core/hub.ts";
-import { expose } from "../../core/test-window.ts";
 import { api } from "../../core/api.ts";
 import { page } from "../../core/page-ref.ts";
 import { stores } from "../../core/store.ts";
@@ -45,6 +44,4 @@ chooserStore.subscribe((s) => {
   seen = c.n;
   sshWarm((c.projects as Project[]).filter((p) => p.available !== false).map(sshHostOf).filter(Boolean));
 });
-// (window.__piayn.sshWarmSession / sshWarmedAt: the e2e)
-expose("sshWarm", { session: sshWarmSession, warmedAt: sshWarmedAt });
 if (page.has("on")) hook("sessionOpen", 13, sshWarmSession);

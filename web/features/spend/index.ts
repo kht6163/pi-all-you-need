@@ -34,7 +34,7 @@ part("layers", UsageSheet, { order: 140 });
 const SpendChip = lazyPart(() => import("./SpendChip.tsx").then((m) => m.SpendChip));
 hostPart("topbar.afterGoal", { tag: "button", id: "spend-chip", className: "pill spend-chip", type: "button", hidden: true, "aria-haspopup": "dialog" }, SpendChip, { props: (el) => ({ el: el as HTMLButtonElement }) });
 fill({ spendFromExtList });
-// window.__piayn.spendOn / spDlg (app.d/x-piayn-window.js; the e2e forgets the switch to see it read again)
+// window.__piayn.spendOn (app.d/x-piayn-window.js; the e2e forgets the switch to see it read again)
 expose("spend", { store: usage, open: openSpendDialog, prices: () => spendStore.getState().prices });
 
 if (page.has("on")) {

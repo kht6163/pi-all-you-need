@@ -16,7 +16,7 @@
 // window (the click writes its #id with no hashchange): the boot's keepAsked put the changed #id back and its
 // resolution opened it; now the click is newer than that resolution and the clicked session stays.
 import { expect } from "bun:test";
-import { freshSession, leave, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, laterSession, leave, shown, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 import { poll } from "../helpers/poll.ts";
 
 /**
@@ -61,6 +61,12 @@ async function bootThenHash(ctx: E2ECtx, boot: string, to: string, pip = false, 
   await page.eval(`sessionStorage.removeItem("e2e.bootHold"), window.__e2eBootGo = true`);
 }
 const release = `sessionStorage.removeItem("e2e.bootHold"), sessionStorage.removeItem("e2e.bootPip"), window.__e2eBootGo = true, window.__e2eBootPipGo = true`;
+/**
+ * (Stage 11.7n) The module's three sessions, made once and shared by the steps (each step booted on its own two or three
+ * new ones: seven loads and News for three sessions): a, the first step's; b, the 9.1a step's; c, the 9.2a step's. A step
+ * makes the ones it needs that an earlier step did not (one that failed early).
+ */
+let a = "", b = "", c = "";
 
 export default [
   {
@@ -68,7 +74,7 @@ export default [
     timeout: 30_000,
     async run(ctx) {
       const { page } = ctx;
-      await freshSession(ctx);
+      a = await freshSession(ctx);
       const sent: { loader: string; type: string }[] = [];
       const off = page.on("Network.requestWillBeSent", (p: any) => { if (new URL(p.request.url).pathname === "/api/me") sent.push({ loader: p.loaderId, type: p.type }); });
       await page.send("Network.enable", {});
@@ -95,7 +101,8 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const a = await freshSession(ctx), b = await freshSession(ctx);
+      if (!a) a = await laterSession(ctx);
+      b = await laterSession(ctx);
       const id = ((await page.send("Page.addScriptToEvaluateOnNewDocument", { source: hold })) as { identifier: string }).identifier;
       try {
         // another session: opened, #<it> stays (before: the boot's open wrote #b back, the route "stale", b open)
@@ -123,7 +130,9 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const a = await freshSession(ctx), b = await freshSession(ctx), c = await freshSession(ctx);
+      if (!a) a = await laterSession(ctx);
+      if (!b) b = await laterSession(ctx);
+      c = await laterSession(ctx);
       const id = ((await page.send("Page.addScriptToEvaluateOnNewDocument", { source: hold })) as { identifier: string }).identifier;
       try {
         await bootThenHash(ctx, c, a, false, async () => {
@@ -146,7 +155,8 @@ export default [
     timeout: 40000,
     async run(ctx) {
       const { page } = ctx;
-      const b = await freshSession(ctx), base = ctx.fragSrv.base;
+      if (!b) b = await laterSession(ctx);
+      const base = ctx.fragSrv.base;
       const r = await fetch(`${base}/api/pip/open`, { method: "POST", headers: { "content-type": "application/json", origin: base }, body: "{}" });
       expect(r.status).toBe(200);
       const pip = String(((await r.json()) as { id: unknown }).id);

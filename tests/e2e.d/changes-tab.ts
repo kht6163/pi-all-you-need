@@ -8,14 +8,25 @@
 // 512 px): its ⋯, status and Changes stay in it, the status word one line, the bar not overflowing, the title some room
 // (what gives way: the project's name and the branch, then the meter's token words) — the session answered once, so
 // the meter shows its words. Old code: ⋯, the status and Changes past the bar's right end, "Idle" on two lines.
+// Stage 9.9e (D474-D476, D481; design 9.8 §6.1, mockup d4): commit from the Changes tab, in the same repository and
+// session (Stage 11.7n: was tests/e2e.d/commit.ts, its own repository, session and removal step). The repository has an
+// author in its config and a pre-commit hook; after the revert, b.txt and c.txt are new again: the tab's rows carry check
+// boxes, all checked, the band says three files are picked and "Commit…" is its one filled button; c.txt is unchecked
+// (two), Commit… opens the sheet (#app inert, the preview's files, the hooks line: the hook never runs), a message,
+// Commit: the sheet closes, the band says "commit <short> made", the list keeps c.txt only and git has the commit (a.txt
+// and b.txt, not c.txt; the hook's marker file not made). Undo: the three files are listed again and HEAD is back. Old
+// code: no boxes.
 import { expect } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { freshSession, layers, postFromPage, viewport, type E2EStep } from "../helpers/e2e.ts";
+import { freshSession, layers, postFromPage, setValue, viewport, type E2EStep } from "../helpers/e2e.ts";
 
 let made: { pid: string } | undefined;
+/** The repository (its git) and the session in it, for the commit step. */
+let repoOf: { git: (...args: string[]) => string; repo: string; marker: string; sid: string } | undefined;
 const H = (base: string) => ({ origin: base, "content-type": "application/json" });
 const ROWS = `[...document.querySelectorAll("#ch-body .ch-row .ch-path")].map((n) => n.textContent)`;
+const BOX = (p: string) => `[...document.querySelectorAll("#ch-body .ch-item")].find((li) => li.querySelector(".ch-path").textContent === ${JSON.stringify(p)}).querySelector(".cmt-pick input")`;
 
 export default [
   {
@@ -25,14 +36,18 @@ export default [
       const { page } = ctx;
       await freshSession(ctx);
       const base = ctx.fragSrv.base;
-      const repo = join(ctx.tmp, "ct-repo"), gitHome = join(ctx.tmp, "ct-home");
+      const repo = join(ctx.tmp, "ct-repo"), gitHome = join(ctx.tmp, "ct-home"), marker = join(ctx.tmp, "ct-hook-ran");
       for (const d of [repo, gitHome]) mkdirSync(d, { recursive: true });
       writeFileSync(join(repo, "a.txt"), "one\ntwo\nthree\n");
       const git = (...args: string[]) => {
-        const r = Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "init.defaultBranch=main", ...args], { cwd: repo, env: { ...process.env, HOME: gitHome, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
+        const r = Bun.spawnSync(["git", "-c", "init.defaultBranch=main", ...args], { cwd: repo, env: { ...process.env, HOME: gitHome, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
         if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+        return r.stdout.toString().trim();
       };
-      for (const a of [["init", "-q"], ["add", "-A"], ["commit", "-qm", "init"]]) git(...a);
+      for (const a of [["init", "-q"], ["config", "user.name", "Cu Tester"], ["config", "user.email", "cu@example.com"], ["add", "-A"], ["commit", "-qm", "init"]]) git(...a);
+      // (the commit step's: a hook that never runs)
+      writeFileSync(join(repo, ".git", "hooks", "pre-commit"), `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+      chmodSync(join(repo, ".git", "hooks", "pre-commit"), 0o755);
       writeFileSync(join(repo, "a.txt"), "one\n2\nthree\n");
       writeFileSync(join(repo, "b.txt"), "new\n");
       const p = await (await fetch(`${base}/api/projects`, { method: "POST", headers: H(base), body: JSON.stringify({ path: repo }) })).json() as any;
@@ -41,6 +56,7 @@ export default [
       await page.eval(`(window.__ctId = undefined, __piayn.loadProjects().then(() => __piayn.newSession(${JSON.stringify(pid)})).then((id) => { window.__ctId = id || "none"; }), true)`);
       await page.until(`!!window.__ctId && __piayn.current === window.__ctId`, "a session in the repository open");
       const sid = await page.eval<string>(`window.__ctId`);
+      repoOf = { git, repo, marker, sid };
       expect(await postFromPage(page, `/api/sessions/${sid}/messages`, { text: "hello changes" })).toBe(202);
       await page.until(`!__piayn.busy && !document.getElementById("meter").hidden && document.getElementById("meter-tokens").textContent !== ""`, "the answer, the meter with its words", 15000);
       await page.until(`!document.getElementById("changes-btn").hidden && document.getElementById("changes-count").textContent === "2"`, "the button with its count");
@@ -95,6 +111,54 @@ export default [
       await page.key("Escape", "Escape", 27);
       await page.until(`document.getElementById("changes").hidden && document.getElementById("aside").hidden && ${layers(0)}`, "the tab closed");
       expect(await page.eval(`document.activeElement && document.activeElement.id`)).toBe("changes-btn");
+    },
+  },
+  {
+    name: "changes-tab (Stage 9.9e): commit — the Changes tab's boxes pick two of three files, the sheet previews and commits them (no hook runs); the band says so; Undo lists the three again",
+    timeout: 40_000,
+    async run(ctx) {
+      const { page } = ctx;
+      if (!repoOf) throw new Error("no repository: the step before failed");
+      const { git, repo, marker, sid } = repoOf;
+      await page.until(`!__piayn.busy && __piayn.current === ${JSON.stringify(sid)}`, "the repository's session still open");
+      const first = git("rev-parse", "HEAD");
+      // (the document has served the step before too: room for this step's request entries, counted below)
+      await page.eval(`performance.setResourceTimingBufferSize(5000)`);
+      writeFileSync(join(repo, "b.txt"), "new b\n");
+      writeFileSync(join(repo, "c.txt"), "new c\n");
+      // (no event says the folder changed: the count asked again, as a session's activity would)
+      await page.until(`__piayn.changeLooks.size === 0`, "the page's Changes counts answered");
+      await page.eval(`__piayn.refreshChangeCount(${JSON.stringify(sid)})`);
+      await page.until(`!document.getElementById("changes-btn").hidden && document.getElementById("changes-count").textContent === "3"`, "the button with its count");
+      await page.eval(`document.getElementById("changes-btn").click()`);
+      await page.until(`document.querySelectorAll("#aside #ch-body .cmt-pick input").length === 3 && !!document.getElementById("cmt-open") && /main/.test(document.getElementById("cmt-text").textContent) && /3/.test(document.getElementById("cmt-text").textContent)`, "the rows' boxes and the band");
+      expect(await page.eval(`[[...document.querySelectorAll("#ch-body .cmt-pick input")].map((i) => i.checked), document.getElementById("cmt-open").className, document.querySelectorAll("#ch-panel .pf .btn-primary").length]`)).toEqual([[true, true, true], "btn btn-primary", 1]);
+      // c.txt out: two picked
+      await page.eval(`${BOX("c.txt")}.click()`);
+      await page.until(`!${BOX("c.txt")}.checked && /2/.test(document.getElementById("cmt-text").textContent)`, "two picked");
+      await page.eval(`document.getElementById("cmt-open").click()`);
+      await page.until(`!!document.getElementById("cmt-sheet") && !document.getElementById("cmt-sheet").hidden && !!document.getElementById("cmt-message") && document.getElementById("cmt-body").dataset.phase === "ready"`, "the sheet's preview");
+      const sheet = await page.eval<Record<string, unknown>>(`({ inert: document.getElementById("app").inert, files: [...document.querySelectorAll(".cmt-files .cmt-path")].map((n) => n.textContent),
+        hooks: !!document.querySelector(".cmt-hooks") && document.querySelector(".cmt-hooks").textContent.includes("pre-commit"), who: document.querySelector(".cmt-who .cmt-v")?.textContent })`);
+      expect(sheet).toEqual({ inert: true, files: ["a.txt", "b.txt"], hooks: true, who: "Cu Tester <cu@example.com>" });
+      await page.eval(setValue("#cmt-message", "Add b, fix a"));
+      await page.until(`!document.getElementById("cmt-go").disabled`, "Commit enabled");
+      await page.eval(`document.getElementById("cmt-go").click()`);
+      await page.until(`document.getElementById("cmt-sheet").hidden && /[0-9a-f]{7}/.test(document.getElementById("cmt-text").textContent) && JSON.stringify(${ROWS}) === '["c.txt"]'`, "committed: the band's line, the list with c.txt");
+      expect(await page.eval(`[document.getElementById("app").inert, !!document.getElementById("cmt-undo")]`)).toEqual([false, true]);
+      expect(git("log", "-1", "--format=%s|%an")).toBe("Add b, fix a|Cu Tester");
+      expect(git("show", "--name-only", "--format=", "HEAD").split("\n")).toEqual(["a.txt", "b.txt"]);
+      expect(existsSync(marker)).toBe(false);
+      // Undo: HEAD back, the three files listed again
+      await page.eval(`document.getElementById("cmt-undo").click()`);
+      await page.until(`!document.getElementById("cmt-undo") && document.querySelectorAll("#ch-body .ch-row").length === 3`, "undone: three files again");
+      expect(git("rev-parse", "HEAD")).toBe(first);
+      // every /commit request answered (GET on opening, after the commit and after the undo; POST preview, commit, undo):
+      // none still out when the project goes (a 404 would be a console error)
+      await page.until(`performance.getEntriesByType("resource").filter((e) => /\\/api\\/sessions\\/[^/]+\\/commit$/.test(e.name)).length >= 6`, "the commit requests answered");
+      await page.eval(`document.getElementById("ch-body").focus()`);
+      await page.key("Escape", "Escape", 27);
+      await page.until(`document.getElementById("aside").hidden && ${layers(0)}`, "the tab closed");
     },
   },
   {

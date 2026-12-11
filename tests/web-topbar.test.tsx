@@ -3,7 +3,7 @@
 // overlay occasions in the ui store (web/core/layers.ts useOccasion) — in happy-dom with a fake vanilla side. Replaces
 // the app.js source checks of tests/hooks.test.ts (relocalize 40 / 80, sessionClose 70, syncTitleTip), worktrees,
 // branch, ui-branch (the pill's wiring, relocalize 275), unit-sessions and ui-projects (the header's ids; they now read
-// the new files). The e2e (header, worktree-later, branch, touch-targets, session-gone, tests/e2e.test.ts's header and
+// the new files). The e2e (header, worktree-later, branch, touch-targets, tests/e2e.test.ts's header and
 // title steps) run them in Chrome. Run: bun test tests/web-topbar.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { useState } from "react";

@@ -154,7 +154,8 @@ describe("the menu", () => {
     expect(on).toEqual({ login: 17, hashchange: 27, settings: 17, "open:menu": 17, "open:overlay": 17, "open:ctx-dialog": 27, "open:launcher": 17, "open:picker": 27, "open:settings": 27 });
     await act(() => { provided.forkOpen!($("fk"), 12); });
     await act(() => { close(); });
-    expect([menu().hidden, document.activeElement === $("fk")]).toEqual([true, false]);
+    // (its button no longer expanded: Stage 3.4a's e2e step checked it after find, the launcher and a route change)
+    expect([menu().hidden, document.activeElement === $("fk"), $("fk").getAttribute("aria-expanded")]).toEqual([true, false, "false"]);
   });
 
   test("Resend: this model (its name), Another model… (favorites first, not this one; none while pinned), the option; Retry's own labels", async () => {
