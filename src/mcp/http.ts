@@ -14,7 +14,8 @@
  * with it on the first start).
  */
 import type { JSONRPCMessage, Transport, TransportSendOptions } from "@modelcontextprotocol/client";
-import { McpRefused, refuse } from "./config.ts";
+import { McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { createMcpFetch, HTTP_LIMITS, type HttpLimits, type McpFetchOptions } from "./fetch.ts";
 import { registerTransport, type TransportContext } from "./manager.ts";
 import type { McpNet } from "./types.ts";
@@ -42,13 +43,13 @@ export function mcpHttpError(e: unknown): McpRefused {
   const name = String(x?.name ?? "");
   const msg = String(x?.message ?? "");
   const status = Number(x?.data?.status ?? x?.status);
-  if (name === "UnauthorizedError" || status === 401) return refuse("mcp_unauthorized", "the MCP server refused the credentials (HTTP 401)");
-  if ((status >= 300 && status < 400) || /^Error POSTing to endpoint: Redirect|Redirect (to|from) /.test(msg)) return refuse("mcp_redirect", "the MCP server redirected too often or elsewhere");
-  if (/Unexpected content type/i.test(msg)) return refuse("mcp_bad_content_type", "the MCP server answered neither JSON nor an event stream");
-  if (name === "ZodError" || name === "SyntaxError") return refuse("mcp_protocol", "the MCP server sent a message that is not JSON-RPC");
-  if (Number.isInteger(status) && status >= 400) return refuse("mcp_http_error", `HTTP ${status} from the MCP server`, { status });
-  if (name === "AbortError" || name === "TimeoutError") return refuse("mcp_unreachable", "the request was cancelled");
-  return refuse("mcp_unreachable", "the MCP server could not be reached");
+  if (name === "UnauthorizedError" || status === 401) return refuse(McpRefused, "mcp_unauthorized", "the MCP server refused the credentials (HTTP 401)");
+  if ((status >= 300 && status < 400) || /^Error POSTing to endpoint: Redirect|Redirect (to|from) /.test(msg)) return refuse(McpRefused, "mcp_redirect", "the MCP server redirected too often or elsewhere");
+  if (/Unexpected content type/i.test(msg)) return refuse(McpRefused, "mcp_bad_content_type", "the MCP server answered neither JSON nor an event stream");
+  if (name === "ZodError" || name === "SyntaxError") return refuse(McpRefused, "mcp_protocol", "the MCP server sent a message that is not JSON-RPC");
+  if (Number.isInteger(status) && status >= 400) return refuse(McpRefused, "mcp_http_error", `HTTP ${status} from the MCP server`, { params: { status } });
+  if (name === "AbortError" || name === "TimeoutError") return refuse(McpRefused, "mcp_unreachable", "the request was cancelled");
+  return refuse(McpRefused, "mcp_unreachable", "the MCP server could not be reached");
 }
 
 const isRequest = (m: any) => typeof m?.method === "string" && m.id !== undefined;
@@ -159,7 +160,7 @@ class HttpTransport implements Transport {
     const now = Date.now();
     this.reconnects = this.reconnects.filter((x) => x > now - this.L.reconnectWindowMs);
     if (this.reconnects.length >= this.L.reconnectBudget) {
-      const err = refuse("mcp_reconnect_budget", "the MCP server's event stream broke too often: the connection is closed");
+      const err = refuse(McpRefused, "mcp_reconnect_budget", "the MCP server's event stream broke too often: the connection is closed");
       this.note(err.code);
       this.onerror?.(err);
       void this.close();
@@ -189,7 +190,7 @@ class HttpTransport implements Transport {
   }
 
   async send(m: JSONRPCMessage, opts?: TransportSendOptions): Promise<void> {
-    if (this.closed) throw refuse("mcp_unreachable", "the connection to the MCP server is closed");
+    if (this.closed) throw refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed");
     if (this.renewing) await this.renewing.catch(() => {});
     const msg = m as any;
     if (isInitialize(msg)) this.initMsg = structuredClone(msg);
@@ -200,7 +201,7 @@ class HttpTransport implements Transport {
       // the last renewal failed: a notification or an answer belonged to the lost session; a request opens a new one
       if (!isRequest(msg)) return;
       try { await this.renew(this.gen); } catch (e) { const err = mcpHttpError(e); this.note(err.code); throw err; }
-      if (this.closed) throw refuse("mcp_unreachable", "the connection to the MCP server is closed");
+      if (this.closed) throw refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed");
     }
     if (isRequest(msg)) {
       const id = msg.id;
@@ -233,9 +234,9 @@ class HttpTransport implements Transport {
       return;
     }
     if (msg.method === undefined) return; // a response of ours to the old session: nobody waits for it
-    if (this.closed) { const err = refuse("mcp_unreachable", "the connection to the MCP server is closed"); this.fail(msg, err); throw err; }
+    if (this.closed) { const err = refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed"); this.fail(msg, err); throw err; }
     if (isRequest(msg)) {
-      if (!this.aborts.has(msg.id)) throw refuse("mcp_unreachable", "the request was cancelled"); // cancelled meanwhile
+      if (!this.aborts.has(msg.id)) throw refuse(McpRefused, "mcp_unreachable", "the request was cancelled"); // cancelled meanwhile
       this.pending.set(msg.id, this.gen);
     }
     try {
@@ -264,7 +265,7 @@ class HttpTransport implements Transport {
     if (this.renewing) return this.renewing;
     if (from !== this.gen) return Promise.resolve(); // renewed already after that transport
     this.renewing = (async () => {
-      if (!this.initMsg) throw refuse("mcp_session_expired", "the MCP server no longer knows this session");
+      if (!this.initMsg) throw refuse(McpRefused, "mcp_session_expired", "the MCP server no longer knows this session");
       const [next, id] = this.wire(this.make());
       this.candidate = id;
       let ok = false;
@@ -274,20 +275,20 @@ class HttpTransport implements Transport {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const answered = new Promise<any>((res, rej) => {
           this.renewWait = { id: rid, res };
-          timer = setTimeout(() => rej(refuse("mcp_session_expired", "the MCP server did not open a new session in time")), this.L.renewMs);
+          timer = setTimeout(() => rej(refuse(McpRefused, "mcp_session_expired", "the MCP server did not open a new session in time")), this.L.renewMs);
         });
         void answered.catch(() => {}); // a send that fails after the timer: no unhandled rejection (still awaited below)
         try {
           await next.send({ ...this.initMsg, id: rid } as any);
           const r = await answered;
-          if (!r?.result) throw refuse("mcp_session_expired", "the MCP server refused a new session");
+          if (!r?.result) throw refuse(McpRefused, "mcp_session_expired", "the MCP server refused a new session");
         } finally {
           clearTimeout(timer);
           this.renewWait = undefined;
         }
         if (this.pv) next.setProtocolVersion(this.pv);
         await next.send({ jsonrpc: "2.0", method: "notifications/initialized" } as any);
-        if (this.closed) throw refuse("mcp_unreachable", "the connection to the MCP server is closed");
+        if (this.closed) throw refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed");
         ok = true;
       } finally {
         this.candidate = 0;
@@ -297,7 +298,7 @@ class HttpTransport implements Transport {
       this.inner = next;
       this.gen = id;
       this.needsRenew = false;
-      this.abandonGen(oldGen, refuse("mcp_session_expired", "the MCP server lost its session while this request was open"));
+      this.abandonGen(oldGen, refuse(McpRefused, "mcp_session_expired", "the MCP server lost its session while this request was open"));
       void old.close().catch(() => {});
     })().catch((e) => {
       const err = mcpHttpError(e);
@@ -321,7 +322,7 @@ class HttpTransport implements Transport {
       if (!this.needsRenew) await Promise.race([inner.terminateSession().catch(() => {}), Bun.sleep(this.L.terminateMs)]);
       await inner.close().catch(() => {});
     }
-    this.closer.abort(refuse("mcp_unreachable", "the connection to the MCP server is closed"));
+    this.closer.abort(refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed"));
     this.onclose?.();
   }
 }
@@ -335,7 +336,7 @@ export function httpTarget(ctx: TransportContext): HttpTransportOptions {
   const url = ctx.secrets.url;
   let sameOrigin = false;
   try { sameOrigin = !!url && new URL(url).origin === h.origin && ctx.secrets.origin === h.origin; } catch {}
-  if (!url || !sameOrigin) throw refuse("mcp_needs_value", "the server's URL is not set", { names: ["url"] });
+  if (!url || !sameOrigin) throw refuse(McpRefused, "mcp_needs_value", "the server's URL is not set", { params: { names: ["url"] } });
   const headers: Record<string, string> = {};
   for (const { name } of h.headers) { const v = ctx.secrets.headers?.[name]; if (typeof v === "string") headers[name] = v; }
   return {
@@ -346,7 +347,7 @@ export function httpTarget(ctx: TransportContext): HttpTransportOptions {
 
 /** The "http" kind (src/mcp/transports.ts loads this module): a saved server's URL, bearer and headers from its secrets. */
 export async function httpTransportFactory(ctx: TransportContext): Promise<Transport> {
-  if (ctx.server.transport !== "http" || !ctx.server.http) throw refuse("mcp_transport_missing", "not an http server");
+  if (ctx.server.transport !== "http" || !ctx.server.http) throw refuse(McpRefused, "mcp_transport_missing", "not an http server");
   return createHttpTransport(httpTarget(ctx));
 }
 

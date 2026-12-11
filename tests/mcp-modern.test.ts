@@ -11,6 +11,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { approvalSpec, applySecrets, buildServer, isApproved, launchHash, McpRefused, type ValidateCtx } from "../src/mcp/config.ts";
+import { refuse } from "../src/refusal.ts";
 import { createMcpFetch } from "../src/mcp/fetch.ts";
 import { createHttpTransport } from "../src/mcp/http.ts";
 import { createMcpManager, initRefused, type ManagerOptions } from "../src/mcp/manager.ts";
@@ -70,10 +71,10 @@ const protocolOf = (m: any, id: string) => m.instancesOf(id)[0]?.serverInfo?.pro
 describe("the refusal that means 2026-07-28 (initRefused)", () => {
   test("-32022 / -32601 / -32600 / -32602, a 2026+ version named, HTTP 400: yes; -32603, a crash, a timeout, another HTTP status: no", () => {
     const rpc = (code: number, message = "x", data?: unknown) => Object.assign(new Error(message), { code, data });
-    const http = (status: number) => new McpRefused(`HTTP ${status}`, "mcp_http_error", 409, { status });
+    const http = (status: number) => refuse(McpRefused, "mcp_http_error", `HTTP ${status}`, { params: { status } });
     expect([rpc(-32022), rpc(-32601), rpc(-32600), rpc(-32602), rpc(-32000, "speaks 2026-07-28 only"), rpc(-32000, "no", { supported: ["2026-07-28"] }), http(400)].map(initRefused))
       .toEqual([true, true, true, true, true, true, true]);
-    expect([rpc(-32603, "fake-mcp: initialize refused"), rpc(-32000, "speaks 2025-06-18 only"), http(500), http(404), new McpRefused("x", "mcp_exited", 409), new McpRefused("x", "mcp_start_timeout", 409), new Error("closed")].map(initRefused))
+    expect([rpc(-32603, "fake-mcp: initialize refused"), rpc(-32000, "speaks 2025-06-18 only"), http(500), http(404), refuse(McpRefused, "mcp_exited", "x"), refuse(McpRefused, "mcp_start_timeout", "x"), new Error("closed")].map(initRefused))
       .toEqual([false, false, false, false, false, false, false]);
   });
 });

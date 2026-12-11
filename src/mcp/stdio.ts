@@ -29,7 +29,8 @@ import { existsSync } from "node:fs";
 import { LineSplitter, LineTooLong } from "../line-split.ts";
 import { containsKnownSecret, errLine, maskAll, maskClip } from "../mask.ts";
 import { trackPid } from "../reap.ts";
-import { refuse } from "./config.ts";
+import { McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { ensureMcpDirs, mcpEnv, neutralCwd, projectFolder, substitute, type McpPaths } from "./host.ts";
 import { dockerRm, homeTagOf, packageLaunch } from "./install.ts";
 import { registerTransport, type HostContext, type StdioExit } from "./manager.ts";
@@ -83,7 +84,7 @@ export async function readJsonRpc(stream: ReadableStream<Uint8Array>, max: numbe
     }
     let msg: JSONRPCMessage;
     try { msg = sdk.parseJSONRPCMessage(value) as JSONRPCMessage; } catch {
-      t.error(refuse("mcp_protocol", "the server wrote JSON that is not JSON-RPC"));
+      t.error(refuse(McpRefused, "mcp_protocol", "the server wrote JSON that is not JSON-RPC"));
       if (++notRpc >= PROTOCOL_KILL) t.kill("mcp_protocol", `${PROTOCOL_KILL} lines in a row that are not JSON-RPC: the server was stopped`);
       return;
     }
@@ -183,7 +184,7 @@ export class HostStdioTransport implements Transport {
     } catch (e: any) {
       removeRun(mp, this.s.nonce);
       const missing = e?.code === "ENOENT";
-      throw refuse(missing ? "mcp_runtime_missing" : "mcp_spawn_failed", missing ? "the program to run is not there" : `the MCP server could not start: ${errLine(e)}`, missing ? { runtime: "command" } : undefined);
+      throw refuse(McpRefused, missing ? "mcp_runtime_missing" : "mcp_spawn_failed", missing ? "the program to run is not there" : `the MCP server could not start: ${errLine(e)}`, { params: missing ? { runtime: "command" } : undefined });
     }
     this.pid = this.proc.pid;
     // (Stage 10.5f, D518) the pidfile first, before anything else can wait: the lifeline and the boot reap name the
@@ -206,22 +207,22 @@ export class HostStdioTransport implements Transport {
   private kill(reason: StdioExit["reason"], text: string): void {
     if (!this.why) this.why = reason;
     this.h.stderr(`piayn: ${text}`);
-    this.onerror?.(refuse(reason!, text));
+    this.onerror?.(refuse(McpRefused, reason!, text));
     if (!(this.pid && this.proc && killGroup(this.pid, "SIGKILL", this.proc))) { try { this.proc?.kill("SIGKILL"); } catch {} }
   }
 
   async send(message: JSONRPCMessage): Promise<void> {
     const text = sdk.serializeMessage(message);
-    if (Buffer.byteLength(text) > SEND_MAX) throw refuse("mcp_message_too_large", `a message over ${SEND_MAX} bytes was not sent`);
+    if (Buffer.byteLength(text) > SEND_MAX) throw refuse(McpRefused, "mcp_message_too_large", `a message over ${SEND_MAX} bytes was not sent`);
     const stdin = this.proc?.stdin as any;
-    if (!stdin || this.exitedFlag || !this.stdinOpen) throw refuse("mcp_exited", "the MCP server is not running");
+    if (!stdin || this.exitedFlag || !this.stdinOpen) throw refuse(McpRefused, "mcp_exited", "the MCP server is not running");
     try {
       stdin.write(text);
       await stdin.flush();
     } catch {
       // the pipe's reader is gone (EPIPE): the process ended or is ending; its exit names the failure (exitedWithin)
       this.writeFailed = true;
-      throw refuse("mcp_exited", "the MCP server is not running");
+      throw refuse(McpRefused, "mcp_exited", "the MCP server is not running");
     }
   }
 
@@ -268,18 +269,18 @@ export class HostStdioTransport implements Transport {
  */
 export function stdioArgv(server: McpServer, project: string | null): string[] {
   const l = server.stdio!.launch;
-  if (l.kind !== "command") throw refuse("mcp_not_installed", "this MCP server is not installed");
+  if (l.kind !== "command") throw refuse(McpRefused, "mcp_not_installed", "this MCP server is not installed");
   const cmd = server.stdio!.resolved.command;
-  if (!cmd) throw refuse("mcp_command_moved", "the command is not the approved file any more", { what: "command" });
+  if (!cmd) throw refuse(McpRefused, "mcp_command_moved", "the command is not the approved file any more", { params: { what: "command" } });
   return [cmd, ...l.args.map((a) => substitute(a, project))];
 }
 
 registerTransport("stdio", async (ctx) => {
   const h = ctx.host;
-  if (!h) throw refuse("mcp_spawn_failed", "the stdio transport needs the manager's host context");
+  if (!h) throw refuse(McpRefused, "mcp_spawn_failed", "the stdio transport needs the manager's host context");
   const server = ctx.server;
   const st = server.stdio;
-  if (!st) throw refuse("bad_mcp", "not a stdio server", { field: "transport" });
+  if (!st) throw refuse(McpRefused, "bad_mcp", "not a stdio server", { params: { field: "transport" } });
   const project = server.scope === "project" ? projectFolder(ctx.project) : null;
   const mp: McpPaths = h.mp;
   const nonce = newNonce();
@@ -288,13 +289,13 @@ registerTransport("stdio", async (ctx) => {
   const argv = pkg ? pkg.argv : stdioArgv(server, project);
   // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
   const at = argv.slice(1).findIndex((a) => containsKnownSecret(a));
-  if (at >= 0) throw refuse("mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { index: at });
-  if (!existsSync(argv[0]!)) throw refuse("mcp_runtime_missing", "the program to run is not there", { runtime: pkg ? ({ npm: "node", pypi: "uv", docker: "docker" } as Record<string, string>)[st.launch.kind] ?? "command" : "command" });
+  if (at >= 0) throw refuse(McpRefused, "mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { params: { index: at } });
+  if (!existsSync(argv[0]!)) throw refuse(McpRefused, "mcp_runtime_missing", "the program to run is not there", { params: { runtime: pkg ? ({ npm: "node", pypi: "uv", docker: "docker" } as Record<string, string>)[st.launch.kind] ?? "command" : "command" } });
   ensureMcpDirs(mp);
   const cwd = st.cwd === "project" ? (project ?? projectFolder(ctx.project)) : neutralCwd(mp, server.id);
   const { env, dropped } = mcpEnv({ server, secrets: ctx.secrets, from: h.env, nonce, mp, projectPaths: h.projectPaths(), project, pkgBin: pkg?.pkgBin });
   if (dropped.length) h.once(`path:${dropped.join(":")}`, `mcp ${server.id}: PATH entries left out (relative, or held by a project): ${dropped.length}`);
-  if (ctx.signal?.aborted) throw refuse("mcp_spawn_failed", "the start was cancelled");
+  if (ctx.signal?.aborted) throw refuse(McpRefused, "mcp_spawn_failed", "the start was cancelled");
   return new HostStdioTransport({ id: server.id, argv, cwd, env, nonce, ...(pkg?.container ? { container: pkg.container } : {}) }, h, h.messageMax);
 });
 

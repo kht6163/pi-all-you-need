@@ -37,7 +37,8 @@ import { classifyHost, egressHeaders, isSelfTarget, isSelfTargetVia, normIp, pin
 import { maskClip } from "../mask.ts";
 import { expand } from "../home.ts";
 import { addressClass, DNS_TIMEOUT_MS, isOwnLinkLocal, type LookupFn, refreshOwnAddresses } from "../addresses.ts";
-import { checkUrl, McpRefused, refuse } from "./config.ts";
+import { checkUrl, McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { MCP_LIMITS, type McpErrorCode, type McpNet } from "./types.ts";
 import { RollingWindow } from "../rate.ts";
 import { listenPorts } from "../bind.ts";
@@ -76,7 +77,7 @@ export type HttpLimits = { [K in keyof typeof HTTP_LIMITS]: number };
 export function checkMcpUrl(raw: unknown): { url: URL; host: string; port: number } {
   const url = checkUrl(raw);
   const port = urlPort(url);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw refuse("mcp_bad_url", "the URL's port is not 1-65535");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw refuse(McpRefused, "mcp_bad_url", "the URL's port is not 1-65535");
   return { url, host: urlHost(url), port };
 }
 
@@ -89,9 +90,9 @@ export async function classifyTarget(raw: string, lookupFn: LookupFn = dnsLookup
   const { host } = checkMcpUrl(raw);
   refreshOwn(); // this box's own addresses (loopback) as they are now
   return classifyHost(host, lookupFn, timeoutMs, (why) =>
-    why === "dns" ? refuse("mcp_dns_failed", "the server's name did not resolve")
-    : why === "never" ? refuse("mcp_address_denied", "the server's address is never allowed (link-local, multicast, reserved, mapped, ...)")
-    : refuse("mcp_address_mixed", "the server's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)"));
+    why === "dns" ? refuse(McpRefused, "mcp_dns_failed", "the server's name did not resolve")
+    : why === "never" ? refuse(McpRefused, "mcp_address_denied", "the server's address is never allowed (link-local, multicast, reserved, mapped, ...)")
+    : refuse(McpRefused, "mcp_address_mixed", "the server's name resolves to addresses of different kinds (public, loopback, tailnet, LAN)"));
 }
 
 export { isSelfTarget, type SelfTargets } from "../egress.ts";
@@ -318,15 +319,15 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     // 1. the server's origin (the SDK's same-host http -> https upgrade on default ports is the one other; not through
     //    an SSH host, Stage 7.6e: another port is another forward)
     const upgraded = !o.via && url.origin !== base.origin && base.protocol === "http:" && url.protocol === "https:" && url.hostname === base.hostname && !base.port && !url.port;
-    if ((url.origin !== base.origin && !upgraded) || url.username || url.password) throw refuse("mcp_cross_origin", "a request to another origin than the MCP server's");
+    if ((url.origin !== base.origin && !upgraded) || url.username || url.password) throw refuse(McpRefused, "mcp_cross_origin", "a request to another origin than the MCP server's");
     // 2. method and body
     const method = (init.method ?? "GET").toUpperCase();
-    if (method !== "GET" && method !== "POST" && method !== "DELETE") throw refuse("mcp_protocol", `piayn does not send ${method.slice(0, 16)} to MCP servers`);
+    if (method !== "GET" && method !== "POST" && method !== "DELETE") throw refuse(McpRefused, "mcp_protocol", `piayn does not send ${method.slice(0, 16)} to MCP servers`);
     let body: string | undefined, isCall = false, isInit = false, isListen = false;
     let ids: (string | number)[] = [];
     if (init.body !== undefined && init.body !== null) {
-      if (typeof init.body !== "string") throw refuse("mcp_protocol", "a request body that is not JSON text");
-      if (Buffer.byteLength(init.body) > L.requestBytes) throw refuse("mcp_request_too_large", `a request over ${Math.round(L.requestBytes / MiB)} MiB`);
+      if (typeof init.body !== "string") throw refuse(McpRefused, "mcp_protocol", "a request body that is not JSON text");
+      if (Buffer.byteLength(init.body) > L.requestBytes) throw refuse(McpRefused, "mcp_request_too_large", `a request over ${Math.round(L.requestBytes / MiB)} MiB`);
       body = init.body;
       try {
         const j = JSON.parse(body);
@@ -350,13 +351,13 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     const now = Date.now();
     const full = recent.full(now);
     const counted = !standalone && !isListen;
-    if ((counted && active >= L.concurrent) || full) throw refuse("mcp_busy", "too many requests to this MCP server at once or this minute");
+    if ((counted && active >= L.concurrent) || full) throw refuse(McpRefused, "mcp_busy", "too many requests to this MCP server at once or this minute");
     // 4. the target: the test-only limit, the scheme, the address class of every resolved address, the refused targets
     //    (this box's own addresses, which are loopback, read again at most every 2 s: an interface that came up later)
     refreshOwn();
     const only = env.PIAYN_MCP_NET;
-    if (only !== undefined && only !== "" && !(only === "loopback" && o.net === "loopback")) throw refuse("mcp_address_denied", "this server connects to loopback MCP servers only (PIAYN_MCP_NET)");
-    if (pub && url.protocol !== "https:") throw refuse("mcp_url_scheme", "a public MCP server needs https://");
+    if (only !== undefined && only !== "" && !(only === "loopback" && o.net === "loopback")) throw refuse(McpRefused, "mcp_address_denied", "this server connects to loopback MCP servers only (PIAYN_MCP_NET)");
+    if (pub && url.protocol !== "https:") throw refuse(McpRefused, "mcp_url_scheme", "a public MCP server needs https://");
     const host = urlHost(url);
     const port = urlPort(url);
     // (Stage 7.6e) through an SSH host: the route's IP (pinned by the host at the instance's start) and its socket
@@ -364,11 +365,11 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     if (o.via) { const r = o.via.route(); ({ ip, sock } = r instanceof Promise ? await r : r); }
     else {
       const pinned = pinAddress(host, o.net, lookupFn, L.dnsMs, (why) =>
-        why === "never" ? refuse("mcp_address_denied", "the address is never allowed")
-        : why === "changed" ? refuse("mcp_address_class_changed", `the address is not ${o.net} any more: approve the server again`)
-        : why === "name_never" ? refuse("mcp_address_denied", "the name resolves to an address that is never allowed")
-        : why === "name_changed" ? refuse("mcp_address_class_changed", `the name no longer resolves to ${o.net} addresses only: approve the server again`)
-        : refuse("mcp_dns_failed", "the server's name did not resolve"));
+        why === "never" ? refuse(McpRefused, "mcp_address_denied", "the address is never allowed")
+        : why === "changed" ? refuse(McpRefused, "mcp_address_class_changed", `the address is not ${o.net} any more: approve the server again`)
+        : why === "name_never" ? refuse(McpRefused, "mcp_address_denied", "the name resolves to an address that is never allowed")
+        : why === "name_changed" ? refuse(McpRefused, "mcp_address_class_changed", `the name no longer resolves to ${o.net} addresses only: approve the server again`)
+        : refuse(McpRefused, "mcp_dns_failed", "the server's name did not resolve"));
       ip = typeof pinned === "string" ? pinned : await pinned;
     }
     // (Stage 10.5l) the refused targets: fresh ones at once, else waited for (a ps without blocking) — and then the
@@ -377,10 +378,10 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     if (o.via || !pub) {
       const got = self();
       refused = got instanceof Promise ? await got : got;
-      if (got instanceof Promise && ((counted && active >= L.concurrent) || recent.full(Date.now()))) throw refuse("mcp_busy", "too many requests to this MCP server at once or this minute");
+      if (got instanceof Promise && ((counted && active >= L.concurrent) || recent.full(Date.now()))) throw refuse(McpRefused, "mcp_busy", "too many requests to this MCP server at once or this minute");
     }
     const selfVia = () => isSelfTargetVia(ip, port, refused!) || (!!o.via!.shared && isSelfTarget(ip, port, refused!));
-    if (o.via ? selfVia() : !pub && isSelfTarget(ip, port, refused!)) throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
+    if (o.via ? selfVia() : !pub && isSelfTarget(ip, port, refused!)) throw refuse(McpRefused, "mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
     o.onConnect?.(ip);
     // 5. the request, to the checked IP
     // one controller: the caller's signal and the transport's closer abort it (with their reasons), so do piayn's
@@ -410,9 +411,9 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     signal.addEventListener("abort", release, { once: true });
     // 6. deadlines: the response headers within 30 s; a tools/call only the backstop over the whole call (the protocol
     //    timeout, callSec with progress, ends it first)
-    const headerTimer = isCall ? undefined : setTimeout(() => ctl.abort(refuse("mcp_timeout", "the MCP server sent no response headers in time")), L.headerMs);
+    const headerTimer = isCall ? undefined : setTimeout(() => ctl.abort(refuse(McpRefused, "mcp_timeout", "the MCP server sent no response headers in time")), L.headerMs);
     if (headerTimer) timers.push(headerTimer);
-    if (isCall) timers.push(setTimeout(() => ctl.abort(refuse("mcp_timeout", "the MCP call ran past its longest allowed time")), o.callMaxMs));
+    if (isCall) timers.push(setTimeout(() => ctl.abort(refuse(McpRefused, "mcp_timeout", "the MCP call ran past its longest allowed time")), o.callMaxMs));
     let res: Response;
     for (let attempt = 0; ; attempt++) {
       try {
@@ -428,19 +429,19 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
           // (Stage 7.6e) the socket or the way through the host failed: the route says whether nothing reached the
           // server (once more, on a new route) or why not
           let next: "retry" | McpRefused;
-          try { next = await o.via.failed(e); } catch (x) { next = x instanceof McpRefused ? x : refuse("mcp_unreachable", "the MCP server could not be reached"); }
+          try { next = await o.via.failed(e); } catch (x) { next = x instanceof McpRefused ? x : refuse(McpRefused, "mcp_unreachable", "the MCP server could not be reached"); }
           if (next === "retry" && attempt === 0 && !ctl.signal.aborted) {
             try { const r = o.via.route(); ({ ip, sock } = r instanceof Promise ? await r : r); } catch (x) { release(); throw x; }
-            if (selfVia()) { release(); throw refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address"); }
+            if (selfVia()) { release(); throw refuse(McpRefused, "mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address"); }
             continue;
           }
           release();
           if (next !== "retry") throw next;
-          throw refuse("mcp_unreachable", "the MCP server could not be reached");
+          throw refuse(McpRefused, "mcp_unreachable", "the MCP server could not be reached");
         }
         release();
         if (ctl.signal.aborted) throw ctl.signal.reason ?? e; // piayn's deadline (McpRefused), or the caller's abort (the SDK knows it)
-        throw refuse(tls ? "mcp_tls" : "mcp_unreachable", tls ? "the MCP server's TLS certificate did not verify" : "the MCP server could not be reached");
+        throw refuse(McpRefused, tls ? "mcp_tls" : "mcp_unreachable", tls ? "the MCP server's TLS certificate did not verify" : "the MCP server could not be reached");
       }
     }
     if (headerTimer) clearTimeout(headerTimer);
@@ -456,12 +457,12 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
       const within = !!to && (to.origin === url.origin || (!o.via && url.protocol === "http:" && to.protocol === "https:" && to.hostname === url.hostname && !url.port && !to.port));
       if (!to || !keeps || !within || to.username || to.password) {
         const shown = to ? `${to.origin}${to.pathname}` : "";
-        throw refuse("mcp_redirect", `the MCP server redirected elsewhere (HTTP ${st}); piayn follows same-origin redirects only${detail(shown)}`);
+        throw refuse(McpRefused, "mcp_redirect", `the MCP server redirected elsewhere (HTTP ${st}); piayn follows same-origin redirects only${detail(shown)}`);
       }
       return new Response(null, { status: st, headers: { location: to.href } });
     }
-    if (st === 401) { drop(); release(); throw refuse("mcp_unauthorized", "the MCP server refused the credentials (HTTP 401)"); }
-    if (st === 404 && headers.has("mcp-session-id") && !isInit) { drop(); release(); throw refuse("mcp_session_expired", "the MCP server no longer knows this session (HTTP 404)"); }
+    if (st === 401) { drop(); release(); throw refuse(McpRefused, "mcp_unauthorized", "the MCP server refused the credentials (HTTP 401)"); }
+    if (st === 404 && headers.has("mcp-session-id") && !isInit) { drop(); release(); throw refuse(McpRefused, "mcp_session_expired", "the MCP server no longer knows this session (HTTP 404)"); }
     if ((st === 405 && method !== "POST") || st === 202 || st === 204 || st === 205 || st === 304) {
       drop();
       release();
@@ -470,17 +471,17 @@ export function createMcpFetch(o: McpFetchOptions): McpFetch {
     if (st < 200 || st >= 300) {
       let text = "";
       if (pub && res.body) {
-        timers.push(setTimeout(() => ctl.abort(refuse("mcp_timeout", "the error answer took too long")), L.bodyMs));
+        timers.push(setTimeout(() => ctl.abort(refuse(McpRefused, "mcp_timeout", "the error answer took too long")), L.bodyMs));
         text = await readCapped(res.body, L.errorBodyBytes).catch(() => "");
       } else drop();
       release();
-      throw refuse("mcp_http_error", `HTTP ${st} from the MCP server${detail(text)}`, { status: st });
+      throw refuse(McpRefused, "mcp_http_error", `HTTP ${st} from the MCP server${detail(text)}`, { params: { status: st } });
     }
     const sid = res.headers.get("mcp-session-id");
-    if (sid !== null && !new RegExp(`^[\\x21-\\x7e]{1,${L.sessionIdChars}}$`).test(sid)) { drop(); release(); throw refuse("mcp_bad_session_id", "the MCP server sent an unusable session id"); }
+    if (sid !== null && !new RegExp(`^[\\x21-\\x7e]{1,${L.sessionIdChars}}$`).test(sid)) { drop(); release(); throw refuse(McpRefused, "mcp_bad_session_id", "the MCP server sent an unusable session id"); }
     const ct = mediaType(res.headers.get("content-type"));
     const kind = ct === "text/event-stream" ? "sse" : ct === "application/json" ? "json" : null;
-    if (isGet ? kind !== "sse" : !kind && ids.length) { drop(); release(); throw refuse("mcp_bad_content_type", "the MCP server answered neither JSON nor an event stream"); }
+    if (isGet ? kind !== "sse" : !kind && ids.length) { drop(); release(); throw refuse(McpRefused, "mcp_bad_content_type", "the MCP server answered neither JSON nor an event stream"); }
     if (!kind || !res.body) { drop(); release(); return new Response(null, { status: st, headers: copyHeaders(res.headers) }); }
     // 8. the body, counted after decompression
     // a JSON answer's breach reaches the SDK's send (it rejects the request); an event stream's the SDK only reports
@@ -566,7 +567,7 @@ function limiter(o: { kind: "json" | "sse"; chain?: Chain; long?: boolean; L: Ht
   const breach = (code: McpErrorCode, msg: string) => {
     if (over) return;
     over = true;
-    const err = refuse(code, msg);
+    const err = refuse(McpRefused, code, msg);
     if (idle) clearTimeout(idle);
     try { ctl?.error(err); } catch {}
     o.fail(err);

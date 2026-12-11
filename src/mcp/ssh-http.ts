@@ -30,7 +30,8 @@ import { isIP } from "node:net";
 import { createConnection } from "node:net";
 import { isOwnAddress, rangeClass, refreshOwnAddresses } from "../addresses.ts";
 import { classifyVia, isSelfTarget, isSelfTargetVia, pinVia, type SelfTargets } from "../egress.ts";
-import { McpRefused, refuse } from "./config.ts";
+import { McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import type { McpNet } from "./types.ts";
 import { checkMcpUrl, selfTargets, type McpVia } from "./fetch.ts";
 import { createHttpTransport, httpTarget, type HttpTransportOptions } from "./http.ts";
@@ -46,11 +47,11 @@ const RESOLVE_MS = 8000;
 export function sshRefusal(e: unknown, what: "forward" | "relay" | "helper" = "helper"): McpRefused {
   if (e instanceof McpRefused) return e;
   const code = typeof (e as any)?.code === "string" ? String((e as any).code) : "";
-  if (code === "ssh_busy") return refuse("mcp_ssh_busy", "the SSH host's connections are all in use");
-  if (code.startsWith("ssh_") || code === "no_such_host") return refuse("mcp_ssh_unavailable", "the SSH host cannot be used now", { reason: code });
-  if (what === "relay") return refuse("mcp_relay_failed", "the relay through the SSH host failed", { reason: /^[a-z_]{1,40}$/.test(code) ? code : "failed" });
-  if (what === "forward") return refuse("mcp_ssh_closed", "the SSH connection closed; the next use connects again");
-  return refuse("mcp_ssh_unavailable", "the SSH host cannot be used now", { reason: "helper_failed" });
+  if (code === "ssh_busy") return refuse(McpRefused, "mcp_ssh_busy", "the SSH host's connections are all in use");
+  if (code.startsWith("ssh_") || code === "no_such_host") return refuse(McpRefused, "mcp_ssh_unavailable", "the SSH host cannot be used now", { params: { reason: code } });
+  if (what === "relay") return refuse(McpRefused, "mcp_relay_failed", "the relay through the SSH host failed", { params: { reason: /^[a-z_]{1,40}$/.test(code) ? code : "failed" } });
+  if (what === "forward") return refuse(McpRefused, "mcp_ssh_closed", "the SSH connection closed; the next use connects again");
+  return refuse(McpRefused, "mcp_ssh_unavailable", "the SSH host cannot be used now", { params: { reason: "helper_failed" } });
 }
 
 /**
@@ -101,7 +102,7 @@ export class SshRoute implements McpVia {
   get via(): "forward" | "relay" { return this.mode; }
 
   route(): { ip: string; sock: string } | Promise<{ ip: string; sock: string }> {
-    if (this.ended) throw refuse("mcp_unreachable", "the connection to the MCP server is closed");
+    if (this.ended) throw refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed");
     // (its way open: at once, no promise)
     if (this.way && !this.way.closed) return { ip: this.ip, sock: this.way.sock };
     return this.open();
@@ -111,7 +112,7 @@ export class SshRoute implements McpVia {
     this.opening ??= (async () => (this.mode === "forward" ? this.d.forward(this.ip, this.port) : this.d.relay(this.ip, this.port)))()
       .catch((e) => { throw sshRefusal(e, this.mode); }).finally(() => { this.opening = undefined; });
     const w = await this.opening;
-    if (this.ended) { await w.close().catch(() => {}); throw refuse("mcp_unreachable", "the connection to the MCP server is closed"); }
+    if (this.ended) { await w.close().catch(() => {}); throw refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed"); }
     if (w !== this.way) { const old = this.way; this.way = w; if (old && !old.closed) void old.close().catch(() => {}); }
     return { ip: this.ip, sock: w.sock };
   }
@@ -122,7 +123,7 @@ export class SshRoute implements McpVia {
   }
 
   async failed(e: unknown): Promise<"retry" | McpRefused> {
-    if (this.ended) return refuse("mcp_unreachable", "the connection to the MCP server is closed");
+    if (this.ended) return refuse(McpRefused, "mcp_unreachable", "the connection to the MCP server is closed");
     const way = this.way;
     // no socket to connect to (its master or relay ended): nothing was sent; a new way, once
     if (noSocket(e)) {
@@ -134,7 +135,7 @@ export class SshRoute implements McpVia {
     // the next request opens a new way
     if (way?.closed) {
       if (this.way === way) this.way = undefined;
-      return refuse("mcp_ssh_closed", "the SSH connection closed; the next use connects again");
+      return refuse(McpRefused, "mcp_ssh_closed", "the SSH connection closed; the next use connects again");
     }
     if (this.mode === "forward" && !this.worked && way) {
       // reset before any answer, on the instance's first requests (initialize): the host refuses forwardings, or the
@@ -150,11 +151,11 @@ export class SshRoute implements McpVia {
         if (this.way === way) this.way = undefined;
         return "retry";
       }
-      return refuse("mcp_unreachable", "the MCP server could not be reached from the SSH host");
+      return refuse(McpRefused, "mcp_unreachable", "the MCP server could not be reached from the SSH host");
     }
     // (the relay this instance switched to failed as well: it was not the forwardings; the host is not marked)
     if (this.switched && !this.worked) this.d.noteRefusesForwards(false);
-    return refuse("mcp_unreachable", "the MCP server could not be reached");
+    return refuse(McpRefused, "mcp_unreachable", "the MCP server could not be reached");
   }
 
   async close(): Promise<void> {
@@ -174,9 +175,9 @@ export async function classifyViaHost(url: string, resolve: (name: string) => Pr
   const { host } = checkMcpUrl(url);
   const answer = isIP(host) ? [] : await hostAnswer(Promise.resolve().then(() => resolve(host)));
   return (await classifyVia(host, async () => answer, RESOLVE_MS, (why) =>
-    why === "dns" ? refuse("mcp_dns_failed", "the server's name did not resolve on the SSH host")
-    : why === "never" ? refuse("mcp_address_denied", "the server's address is never allowed (link-local, multicast, reserved, mapped, ...)")
-    : refuse("mcp_address_mixed", "the server's name resolves to addresses of different kinds on the SSH host (public, loopback, tailnet, LAN)"))).net;
+    why === "dns" ? refuse(McpRefused, "mcp_dns_failed", "the server's name did not resolve on the SSH host")
+    : why === "never" ? refuse(McpRefused, "mcp_address_denied", "the server's address is never allowed (link-local, multicast, reserved, mapped, ...)")
+    : refuse(McpRefused, "mcp_address_mixed", "the server's name resolves to addresses of different kinds on the SSH host (public, loopback, tailnet, LAN)"))).net;
 }
 
 /** The host shares this box's network: one of its interface addresses is one of this box's own that is not loopback. */
@@ -191,30 +192,30 @@ const sharesNetwork = (addresses: readonly string[]) => {
  */
 export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDeps, o: { self?: () => SelfTargets | Promise<SelfTargets>; env?: Record<string, string | undefined>; probeMs?: number } & Pick<HttpTransportOptions, "baseFetch" | "limits"> = {}): Promise<Transport & { route: SshRoute }> {
   const s = ctx.server, h = s.http;
-  if (s.transport !== "http" || !h || !s.remote) throw refuse("mcp_transport_missing", "not an http server of an SSH host");
+  if (s.transport !== "http" || !h || !s.remote) throw refuse(McpRefused, "mcp_transport_missing", "not an http server of an SSH host");
   const target = httpTarget(ctx), url = target.url;
   const env = o.env ?? process.env;
   // (the tests' limit, before the host is asked anything; createMcpFetch holds it for every request too)
   const only = env.PIAYN_MCP_NET;
-  if (only !== undefined && only !== "" && !(only === "loopback" && h.net === "loopback")) throw refuse("mcp_address_denied", "this server connects to loopback MCP servers only (PIAYN_MCP_NET)");
-  if (h.net === "public" && !url.startsWith("https:")) throw refuse("mcp_url_scheme", "a public MCP server needs https://");
+  if (only !== undefined && only !== "" && !(only === "loopback" && h.net === "loopback")) throw refuse(McpRefused, "mcp_address_denied", "this server connects to loopback MCP servers only (PIAYN_MCP_NET)");
+  if (h.net === "public" && !url.startsWith("https:")) throw refuse(McpRefused, "mcp_url_scheme", "a public MCP server needs https://");
   const { host, port } = checkMcpUrl(url);
   // the host's answer for the name (its refusal as it is: the host, not the name, failed)
   const answer = isIP(host) ? [] : await hostAnswer(d.resolve(host));
   const ip = await pinVia(host, h.net, async () => answer, RESOLVE_MS, (why) =>
-    why === "never" ? refuse("mcp_address_denied", "the address is never allowed")
-    : why === "changed" ? refuse("mcp_address_class_changed", `the address is not ${h.net} any more: approve the server again`)
-    : why === "name_never" ? refuse("mcp_address_denied", "the name resolves to an address that is never allowed")
-    : why === "name_changed" ? refuse("mcp_address_class_changed", `the name no longer resolves to ${h.net} addresses only: approve the server again`)
-    : refuse("mcp_dns_failed", "the server's name did not resolve on the SSH host"));
+    why === "never" ? refuse(McpRefused, "mcp_address_denied", "the address is never allowed")
+    : why === "changed" ? refuse(McpRefused, "mcp_address_class_changed", `the address is not ${h.net} any more: approve the server again`)
+    : why === "name_never" ? refuse(McpRefused, "mcp_address_denied", "the name resolves to an address that is never allowed")
+    : why === "name_changed" ? refuse(McpRefused, "mcp_address_class_changed", `the name no longer resolves to ${h.net} addresses only: approve the server again`)
+    : refuse(McpRefused, "mcp_dns_failed", "the server's name did not resolve on the SSH host"));
   const self = o.self ?? (() => selfTargets({ root: ctx.paths.root, data: ctx.paths.data, env }));
   const st = await self(); // (Stage 10.5l: selfTargets reads ps without blocking)
-  const selfRefusal = () => refuse("mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
+  const selfRefusal = () => refuse(McpRefused, "mcp_self_target", "piayn never connects to itself, its model providers, DevTools, docker or Tailscale's service address");
   if (isSelfTargetVia(ip, port, st)) throw selfRefusal();
   const reached = await d.reach(ip, port).catch((e) => { throw sshRefusal(e); });
   const shared = sharesNetwork(reached.addresses);
   if (shared && isSelfTarget(ip, port, st)) throw selfRefusal();
-  if (!reached.reached) throw refuse("mcp_unreachable", "the MCP server could not be reached from the SSH host");
+  if (!reached.reached) throw refuse(McpRefused, "mcp_unreachable", "the MCP server could not be reached from the SSH host");
   const route = new SshRoute(ip, port, d, { log: ctx.log, shared, ...(o.probeMs !== undefined ? { probeMs: o.probeMs } : {}) });
   const t = await createHttpTransport({
     ...target, via: route,
@@ -230,7 +231,7 @@ export async function createSshHttpTransport(ctx: TransportContext, d: SshHttpDe
 /** The "ssh-http" kind (src/mcp/transports.ts loads this module): the instance's host side from the manager (ctx.ssh). */
 export async function sshHttpTransportFactory(ctx: TransportContext): Promise<Transport> {
   const d = ctx.ssh?.http?.();
-  if (!d) throw refuse("mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { reason: "ssh_off" });
+  if (!d) throw refuse(McpRefused, "mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { params: { reason: "ssh_off" } });
   return createSshHttpTransport(ctx, d);
 }
 

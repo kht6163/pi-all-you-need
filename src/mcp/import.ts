@@ -14,13 +14,19 @@
  * and builds the picked ones (src/features/mcp.ts creates them disabled and unapproved).
  * Nothing here logs the text.
  */
-import { dockerFixedEnv, envMustBePlain, envReserved, ENV_NAME, McpRefused, npmSpecOf, PEP440_EXACT, pypiSpecOf, refuse } from "./config.ts";
+import { dockerFixedEnv, envMustBePlain, envReserved, ENV_NAME, McpRefused, npmSpecOf, PEP440_EXACT, pypiSpecOf } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { clientInstallLine, parseLaunch, shellSyntax, splitLine } from "./launch.ts";
 import { MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type LaunchSpec, type McpErrorCode } from "./types.ts";
 import { maskAll, maskSecrets } from "../mask.ts";
 
-/** An issue: an MCP error code, or one of import's own (secret_in_args; client_install_line, Stage 3.7r). */
-export type ImportIssue = { code: McpErrorCode | "secret_in_args" | "client_install_line"; params?: Record<string, unknown> };
+/**
+ * Import's own issue codes (secret_in_args; client_install_line, Stage 3.7r): no route answers them — a candidate's
+ * issue, the page shows mcp_<code>'s text (web/lib/mcp-first.ts). A table so they are made one way (Stage 11.8j, D590).
+ */
+export const MCP_IMPORT_ERRORS = { secret_in_args: {}, client_install_line: {} } as const;
+/** An issue: an MCP error code, or one of import's own. */
+export type ImportIssue = { code: McpErrorCode | keyof typeof MCP_IMPORT_ERRORS; params?: Record<string, unknown> };
 /** One server found in the text. `env` / `headers` values stay server-side (never answered by apply:false). */
 export type ImportCandidate = {
   name: string;
@@ -101,7 +107,7 @@ export function classifyEnv(name: string, raw: string | null, scope: "global" | 
   const issues: ImportIssue[] = [];
   const x = envEntry(name, raw, scope, issues, new Set());
   const first = issues[0];
-  if (first) throw refuse(first.code as McpErrorCode, `env ${name.slice(0, 64)}: cannot be set this way`, first.params);
+  if (first) throw refuse(McpRefused, first.code as McpErrorCode, `env ${name.slice(0, 64)}: cannot be set this way`, { params: first.params });
   return x!;
 }
 
@@ -180,13 +186,13 @@ function fromLaunch(name: string, words: string | string[], envObj: Record<strin
  * past it). 400 mcp_import_empty when nothing is found; a JSON text that is not one of the shapes, likewise.
  */
 export function parseImport(text: unknown, scope: "global" | "project"): ImportCandidate[] {
-  if (typeof text !== "string" || !text.trim()) throw refuse("mcp_import_empty", "paste a server's config or command line");
-  if (Buffer.byteLength(text) > MCP_LIMITS.importTextBytes) throw refuse("too_large", `at most ${MCP_LIMITS.importTextBytes} bytes`);
+  if (typeof text !== "string" || !text.trim()) throw refuse(McpRefused, "mcp_import_empty", "paste a server's config or command line");
+  if (Buffer.byteLength(text) > MCP_LIMITS.importTextBytes) throw refuse(McpRefused, "too_large", `at most ${MCP_LIMITS.importTextBytes} bytes`);
   const t = text.trim();
   let out: ImportCandidate[] = [];
   if (t.startsWith("{")) {
     let j: any;
-    try { j = JSON.parse(t); } catch { throw refuse("mcp_import_empty", "the text is not JSON (paste the whole config) nor a command line"); }
+    try { j = JSON.parse(t); } catch { throw refuse(McpRefused, "mcp_import_empty", "the text is not JSON (paste the whole config) nor a command line"); }
     out = fromJson(j, scope);
   } else {
     // (Stage 3.7r) a README's `"name": {...}` (or `"mcpServers": {...}`) without the outer braces: read as the object
@@ -194,14 +200,14 @@ export function parseImport(text: unknown, scope: "global" | "project"): ImportC
     const frag = t.startsWith('"') ? fragment(t) : undefined;
     out = frag ? fromJson(frag, scope) : HTTP_LINE.test(t) && urlOk(t) ? [fromObject(defaultName({ url: t }), { url: t }, scope)] : fromLine(t, scope);
   }
-  if (!out.length) throw refuse("mcp_import_empty", "no server in the text");
-  if (out.length > MCP_LIMITS.importServers) throw refuse("mcp_too_many", `at most ${MCP_LIMITS.importServers} servers at a time`, { max: MCP_LIMITS.importServers });
+  if (!out.length) throw refuse(McpRefused, "mcp_import_empty", "no server in the text");
+  if (out.length > MCP_LIMITS.importServers) throw refuse(McpRefused, "mcp_too_many", `at most ${MCP_LIMITS.importServers} servers at a time`, { params: { max: MCP_LIMITS.importServers } });
   return out;
 }
 
 /** Parsed JSON -> candidates: the mcpServers / servers map, or one server object (a command, or an address). */
 function fromJson(j: unknown, scope: "global" | "project"): ImportCandidate[] {
-  if (!isObj(j)) throw refuse("mcp_import_empty", "no server in the text");
+  if (!isObj(j)) throw refuse(McpRefused, "mcp_import_empty", "no server in the text");
   const map = isObj(j.mcpServers) ? j.mcpServers : isObj(j.servers) ? j.servers : null;
   if (map) {
     return Object.entries(map).map(([k, v]) => (isObj(v) ? fromObject(k, v, scope) : { name: nameOf(k), transport: "stdio" as const, env: [], headers: [], unpinned: false, issues: [{ code: "bad_mcp" as const, params: { field: "server" } }], warnings: [] }));
@@ -213,7 +219,7 @@ function fromJson(j: unknown, scope: "global" | "project"): ImportCandidate[] {
   // (Stage 3.7r) a fragment's servers (`"a": {...}, "b": {...}` read as one object): each value a server object
   const servers = Object.entries(j).filter(([, v]) => isObj(v) && (typeof v.command === "string" || urlOf(v) !== undefined));
   if (servers.length && servers.length === Object.keys(j).length) return servers.map(([k, v]) => fromObject(k, v as Record<string, any>, scope));
-  throw refuse("mcp_import_empty", "no server in the text (mcpServers, servers, or one server object)");
+  throw refuse(McpRefused, "mcp_import_empty", "no server in the text (mcpServers, servers, or one server object)");
 }
 /** `"name": {...}` (a trailing comma allowed) as the object `{"name": {...}}`; undefined when it is not JSON that way. */
 function fragment(t: string): Record<string, any> | undefined {

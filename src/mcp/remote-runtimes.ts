@@ -8,7 +8,8 @@
  * A command server (the owner's own file) keeps the pin its approval took (D396). Nothing here imports the SSH side
  * (the host's ops come in `mh`).
  */
-import { McpRefused, refuse } from "./config.ts";
+import { McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { isNotOnHost, notOnHost, pinnedOf, remoteDockerResolved, remotePinPaths, remoteRuntimeNames, sshRefusal, windowsResolved, type RemotePinned } from "./remote-env.ts";
 import type { LaunchSpec, McpServer, ResolvedPaths } from "./types.ts";
 
@@ -28,7 +29,7 @@ export async function resolvedOnHost(l: LaunchSpec, names: readonly string[], fo
   if (win) return windowsResolved(l, found, which);
   if (l.kind === "command") {
     const c = found[names[0]!];
-    if (!c) throw refuse("mcp_bad_command", `${String(l.command).slice(0, 200)} is not a program on the SSH host's PATH`);
+    if (!c) throw refuse(McpRefused, "mcp_bad_command", `${String(l.command).slice(0, 200)} is not a program on the SSH host's PATH`);
     return { command: c };
   }
   if (l.kind === "npm") {
@@ -59,7 +60,7 @@ export async function runtimesOnHost(mh: RuntimeHost, s: McpServer): Promise<{ s
     resolved = await resolvedOnHost(st.launch, names, found, win, (n) => mh.which(n));
   } catch (e) {
     // (gone from the host since the save: the runtime's own words)
-    if (isNotOnHost(e)) throw refuse("mcp_runtime_missing", `${runtimeName(st.launch)} is not on the SSH host any more`, { runtime: runtimeName(st.launch) });
+    if (isNotOnHost(e)) throw refuse(McpRefused, "mcp_runtime_missing", `${runtimeName(st.launch)} is not on the SSH host any more`, { params: { runtime: runtimeName(st.launch) } });
     throw sshRefusal(e, runtimeName(st.launch));
   }
   return { server: { ...s, stdio: { ...st, resolved } }, win };
@@ -72,6 +73,6 @@ const runtimeName = (l: LaunchSpec) => (l.kind === "npm" ? "node" : l.kind === "
  */
 export async function pinNow(mh: RuntimeHost, s: McpServer, win: boolean): Promise<RemotePinned[]> {
   const paths = remotePinPaths(s, null, "/", win);
-  if (!paths.length) throw refuse("mcp_runtime_missing", "the program's path on the SSH host is not known", { runtime: runtimeName(s.stdio!.launch) });
+  if (!paths.length) throw refuse(McpRefused, "mcp_runtime_missing", "the program's path on the SSH host is not known", { params: { runtime: runtimeName(s.stdio!.launch) } });
   try { return pinnedOf(s, await mh.pin(paths, { optional: true }), win); } catch (e) { throw e instanceof McpRefused ? e : sshRefusal(e, runtimeName(s.stdio!.launch)); }
 }

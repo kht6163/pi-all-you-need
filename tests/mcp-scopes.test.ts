@@ -14,7 +14,8 @@ import { InMemoryTransport } from "@modelcontextprotocol/client";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { registerMcpRoutes } from "../src/features/mcp.ts";
-import { launchHash, refuse } from "../src/mcp/config.ts";
+import { launchHash, McpRefused } from "../src/mcp/config.ts";
+import { refuse } from "../src/refusal.ts";
 import { createMcpManager } from "../src/mcp/manager.ts";
 import { createMcpTools, MCP_SECTION_LINES, mcpExtensionName } from "../src/mcp/tools.ts";
 import { fakeMcpServer } from "./fixtures/fake-mcp.ts";
@@ -288,7 +289,7 @@ describe("servers of SSH hosts (D392, D393, D396, D403)", () => {
     // package server not installed): the agent's tools over the same manager, its acquire refusing
     const exts: any[] = [];
     const tools = createMcpTools({
-      source: { ...r.m, acquire: async () => { throw refuse("mcp_not_installed", "the program on the SSH host is not pinned: approve the server again"); } },
+      source: { ...r.m, acquire: async () => { throw refuse(McpRefused, "mcp_not_installed", "the program on the SSH host is not pinned: approve the server again"); } },
       registry: { install(e: any) { exts.push(e); }, uninstall() {} }, log: () => {}, syncMs: 5,
     });
     tools.sync(REMOTE);

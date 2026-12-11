@@ -56,7 +56,8 @@ import type { GuardedProject } from "../github.ts";
 import { rotatingLog } from "../logfile.ts";
 import { errLine, maskClip } from "../mask.ts";
 import { Semaphore } from "../semaphore.ts";
-import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, npmSpecOf, packagePinned, refuse, resolveRuntime, runtimesNow, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
+import { commandMoved, configStatus, effectiveServers, isApproved, launchHash, MCP_TEST_TIMEOUT_MS, npmSpecOf, packagePinned, resolveRuntime, runtimesNow, statusRefusal, McpRefused, type SecretRow } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import type { McpStore } from "./store.ts";
 import { commandPin, commandPinned, mcpPaths, projectsFromFile, readInstall, unsafeArg, type McpPaths } from "./host.ts";
 import { homeTagOf, INSTALL_OUTPUT_BYTES, INSTALL_TAIL_BYTES, installPackage, isPackageKind, latestVersion, packageKeyed, packagePin, pruneInstalls, pruneNpx, reapContainers, runtimesOf, runtimeUsable, specHash } from "./install.ts";
@@ -310,7 +311,7 @@ type Ring = { lines: string[]; bytes: number; dropped: number };
 const NOOP_VALIDATOR = { getValidator: () => (input: unknown) => ({ valid: true as const, data: input as any, errorMessage: undefined }) };
 const withTimeout = <T>(p: Promise<T>, ms: number, code: McpErrorCode): Promise<T> =>
   new Promise<T>((res, rej) => {
-    const t = setTimeout(() => rej(refuse(code, "timed out")), ms);
+    const t = setTimeout(() => rej(refuse(McpRefused, code, "timed out")), ms);
     p.then((v) => { clearTimeout(t); res(v); }, (e) => { clearTimeout(t); rej(e); });
   });
 /** The codes of a start that ran a process which then failed (counted as crashes before initialize). */
@@ -460,7 +461,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   const tellConfig = () => { for (const f of configFns) { try { f(); } catch {} } };
   const once = (key: string, line: string) => { if (!told.has(key)) { told.add(key); o.log(line); } };
   const need = (): Attached => {
-    if (!a) throw refuse("mcp_file_unusable", "MCP is not ready");
+    if (!a) throw refuse(McpRefused, "mcp_file_unusable", "MCP is not ready");
     return a;
   };
   /** (Stage 10.7a, D531) launchHash with the runtime paths a person set as the store has them now (every hash here). */
@@ -470,7 +471,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
   const load = () => (loaded ??= (async () => {
     await import("@modelcontextprotocol/client");
     await import("./transports.ts");
-  })().catch((e) => { loaded = undefined; o.log(`mcp: the MCP SDK could not be loaded (${errLine(e)})`); throw refuse("mcp_sdk_missing", "the MCP SDK is not installed (bun install)"); }));
+  })().catch((e) => { loaded = undefined; o.log(`mcp: the MCP SDK could not be loaded (${errLine(e)})`); throw refuse(McpRefused, "mcp_sdk_missing", "the MCP SDK is not installed (bun install)"); }));
 
   // ---- the registered projects (Stage 6.5k, D354: only the agent_writable_file warning reads them now). The attach's
   // `list` when it gives one (the routes do from Stage 3.7j: the server's in-memory ProjectStore). Else the folders an
@@ -715,17 +716,17 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     },
     async install(id, io) {
       const { store } = need();
-      if (closingAll) throw refuse("mcp_spawn_failed", "MCP is stopping");
+      if (closingAll) throw refuse(McpRefused, "mcp_spawn_failed", "MCP is stopping");
       store.check();
       const s = store.get(id);
-      if (!s) throw refuse("no_such_mcp", "no such MCP server");
+      if (!s) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
       const l = s.stdio?.launch;
-      if (!l || !isPackageKind(l.kind)) throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
+      if (!l || !isPackageKind(l.kind)) throw refuse(McpRefused, "bad_mcp", "only npm, PyPI and docker servers are installed", { params: { field: "kind" } });
       // (Stage 7.7e, D407) on an SSH host a docker server only (its image pulled there); npm and PyPI run unlocked (D400)
       // (Stage 10.4c, D500) an npm / PyPI server without an exact version is never installed: npx / uvx run it as written
-      if (!s.remote && !packagePinned(l)) throw refuse("bad_mcp", "a package without an exact version is not installed: it runs as written at every start", { field: "version" });
-      if (s.remote && l.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed (its package runs by its exact version)", { what: "install" });
-      if (job) throw refuse("mcp_installing", job.id === id ? "this MCP server is being installed" : "another MCP server is being installed (one at a time)");
+      if (!s.remote && !packagePinned(l)) throw refuse(McpRefused, "bad_mcp", "a package without an exact version is not installed: it runs as written at every start", { params: { field: "version" } });
+      if (s.remote && l.kind !== "docker") throw refuse(McpRefused, "mcp_remote_unsupported", "a server on an SSH host is not installed (its package runs by its exact version)", { params: { what: "install" } });
+      if (job) throw refuse(McpRefused, "mcp_installing", job.id === id ? "this MCP server is being installed" : "another MCP server is being installed (one at a time)");
       // (Stage 10.5v, D522) [Check for updates] of a docker image written with a tag: the same job again on an installed
       // server (a new pull; the next start runs it)
       const refresh = io?.refresh === true && l.kind === "docker" && !l.digest;
@@ -735,9 +736,9 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // (a host's runtimes are its files, never this computer's; its side, for a person: a login question may go to the UI)
       // (Stage 10.5v, D522) this computer's: found now, never the save's
       const run = s.remote ? s : runtimesNow(s, { env, runtimes: store.doc().runtimes, projectPaths: projectList().map((p) => p.path) });
-      if (!s.remote) for (const [name, p] of runtimesOf(run)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
+      if (!s.remote) for (const [name, p] of runtimesOf(run)) if (!runtimeUsable(name, p)) throw refuse(McpRefused, "mcp_runtime_missing", `${name} is not there`, { params: { runtime: name } });
       const host = s.remote ? a?.hosts?.side?.(s.remote.hostId, true)?.stdio?.() : undefined;
-      if (s.remote && !host) throw refuse("mcp_ssh_unavailable", "SSH is not available", { reason: "ssh_off" });
+      if (s.remote && !host) throw refuse(McpRefused, "mcp_ssh_unavailable", "SSH is not available", { params: { reason: "ssh_off" } });
       const hash = hashOf(s), key = installKey(s);
       const j: Job = { id, abort: new AbortController(), started: Date.now(), project: s.projectId ?? null };
       job = j;
@@ -757,14 +758,14 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       // the gate and the guards while a step runs too (a step rechecks only before it starts): a refusal cancels the job
       const watch = (): void => {
         if (j.abort.signal.aborted) return;
-        try { recheck(); } catch (e: any) { j.refused = e instanceof McpRefused ? e : refuse("mcp_install_failed", "the install was cancelled"); j.abort.abort(); }
+        try { recheck(); } catch (e: any) { j.refused = e instanceof McpRefused ? e : refuse(McpRefused, "mcp_install_failed", "the install was cancelled"); j.abort.abort(); }
       };
       const recheck = () => {
         const { store: now } = need();
         now.check();
         const cur = now.get(id);
-        if (!cur) throw refuse("no_such_mcp", "no such MCP server");
-        if (hashOf(cur) !== hash) throw refuse("mcp_install_failed", "the server's config changed during the install");
+        if (!cur) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
+        if (hashOf(cur) !== hash) throw refuse(McpRefused, "mcp_install_failed", "the server's config changed during the install");
         const c = self.statusOf(cur);
         if (c.config !== "needs_install" && c.config !== "ok") throw statusRefusal(c)!;
       };
@@ -789,7 +790,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         } catch (e: any) {
           // a cancel by a person (stop, revoke, delete, close) is no failure; the watch's refusal is the reason it stopped
           const cancelled = j.abort.signal.aborted && !j.refused;
-          const err = j.refused ?? (e instanceof McpRefused ? e : refuse("mcp_install_failed", String(e?.message ?? e)));
+          const err = j.refused ?? (e instanceof McpRefused ? e : refuse(McpRefused, "mcp_install_failed", String(e?.message ?? e)));
           const text = maskClip(err.message, 300);
           if (!cancelled) failures.set(id, { code: err.code, text, at: Date.now(), key, ...errorParams(err) });
           line(`piayn: ${cancelled ? "the install was cancelled" : text}`);
@@ -810,9 +811,9 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       const { store, enabled } = need();
       store.check();
       // MCP's switch is its kill switch: the registry GET (an egress) waits for it like a start does
-      if (!enabled()) throw refuse("mcp_off", "MCP is turned off (Settings > Extensions)");
+      if (!enabled()) throw refuse(McpRefused, "mcp_off", "MCP is turned off (Settings > Extensions)");
       const s = store.get(id);
-      if (!s) throw refuse("no_such_mcp", "no such MCP server");
+      if (!s) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
       const l = s.stdio?.launch;
       // (Stage 10.5v, D522) a docker image written with a tag: pulled again (the install's job; its state shows it)
       if (l?.kind === "docker" && !l.digest) {
@@ -820,28 +821,28 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         o.log(`mcp ${id}: update check: pulling ${l.image}:${l.tag}`);
         return { latest: "", pulling: true as const };
       }
-      if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse("bad_mcp", "only npm and PyPI servers have a registry version to check", { field: "kind" });
+      if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse(McpRefused, "bad_mcp", "only npm and PyPI servers have a registry version to check", { params: { field: "kind" } });
       try {
         const latest = await latestVersion(l, env, { fetch: o.fetch });
         checks.set(id, { latest, at: Date.now(), error: null });
         o.log(`mcp ${id}: update check: ${latest}`);
         return { latest };
       } catch (e: any) {
-        const err = e instanceof McpRefused ? e : refuse("mcp_unreachable", "the registry could not be reached");
+        const err = e instanceof McpRefused ? e : refuse(McpRefused, "mcp_unreachable", "the registry could not be reached");
         checks.set(id, { latest: null, at: Date.now(), error: err.code });
         o.log(`mcp ${id}: update check failed (${err.code})`);
         throw err;
       } finally { changed(); }
     },
     async checkLaunch(l) {
-      if (!need().enabled()) throw refuse("mcp_off", "MCP is turned off (Settings > Extensions)");
-      if (l.kind !== "npm" && l.kind !== "pypi") throw refuse("bad_mcp", "only npm and PyPI packages have a registry version to look up", { field: "kind" });
+      if (!need().enabled()) throw refuse(McpRefused, "mcp_off", "MCP is turned off (Settings > Extensions)");
+      if (l.kind !== "npm" && l.kind !== "pypi") throw refuse(McpRefused, "bad_mcp", "only npm and PyPI packages have a registry version to look up", { params: { field: "kind" } });
       try {
         const latest = await latestVersion(l, env, { fetch: o.fetch });
         o.log(`mcp: version lookup (${l.kind}): ${latest}`);
         return { latest };
       } catch (e: any) {
-        const err = e instanceof McpRefused ? e : refuse("mcp_unreachable", "the registry could not be reached");
+        const err = e instanceof McpRefused ? e : refuse(McpRefused, "mcp_unreachable", "the registry could not be reached");
         o.log(`mcp: version lookup (${l.kind}) failed (${err.code})`);
         throw err;
       }
@@ -943,7 +944,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       o.log(`mcp ${id}: tools listed (${usableTools(id)})`);
     } catch (e: any) {
       // (startInst's own failures are McpRefused; anything else is the tools/list's: the server's JSON-RPC error)
-      const err = e instanceof McpRefused ? e : refuse("mcp_protocol", `tools/list failed: ${String(e?.message ?? e)}`);
+      const err = e instanceof McpRefused ? e : refuse(McpRefused, "mcp_protocol", `tools/list failed: ${String(e?.message ?? e)}`);
       // (not when a person stopped, started or tested it meanwhile: theirs is the say, and a stop is no failure)
       // nor when its config refuses it now (the switch or the server turned off meanwhile, before a row of it showed for
       // the switch-off handler to stop): the card says that, and turning it on again starts afresh
@@ -1002,16 +1003,16 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     const { store } = need();
     store.check();
     const server = store.get(id);
-    if (!server) throw refuse("no_such_mcp", "no such MCP server");
+    if (!server) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
     const r = statusRefusal(self.statusOf(server));
     if (r) {
       if (insts.has(id)) { o.log(`mcp ${id}: stopped (${r.code})`); void stopInst(id); }
-      if (r.code === "mcp_not_installed" && job?.id === id) throw refuse("mcp_installing", "this MCP server is being installed");
+      if (r.code === "mcp_not_installed" && job?.id === id) throw refuse(McpRefused, "mcp_installing", "this MCP server is being installed");
       throw r;
     }
     return server;
   }
-  const exitedError = (e: StdioExit) => refuse(e.reason ?? "mcp_exited", e.reason ? "the MCP server was stopped" : `the MCP server exited (${e.signal ? `signal ${e.signal}` : `code ${e.code}`})`, e.reason ? undefined : e.signal ? { signal: e.signal } : { code: e.code });
+  const exitedError = (e: StdioExit) => refuse(McpRefused, e.reason ?? "mcp_exited", e.reason ? "the MCP server was stopped" : `the MCP server exited (${e.signal ? `signal ${e.signal}` : `code ${e.code}`})`, { params: e.reason ? undefined : e.signal ? { signal: e.signal } : { code: e.code } });
   /** A crash (an end on its own, or a failed start of a spawned server): backoff or broken, from nextMcpStep. */
   function recordCrash(inst: Inst, err: McpRefused, beforeInit: boolean): void {
     const now = Date.now();
@@ -1065,7 +1066,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     if (inst.stopped || insts.get(inst.id) !== inst || inst.state !== "ready") return;
     if (inst.errTimer) { clearTimeout(inst.errTimer); inst.errTimer = undefined; } // (this change announces it)
     const why = inst.error ?? { code: kind === "http" ? "mcp_unreachable" as const : "mcp_exited" as const, text: "the connection to the MCP server closed", at: Date.now() };
-    inst.closed = refuse(why.code, why.text, why.params);
+    inst.closed = refuse(McpRefused, why.code, why.text, { params: why.params });
     inst.state = "error";
     inst.error = why;
     inst.since = Date.now();
@@ -1139,7 +1140,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     let server: McpServer;
     for (;;) {
       // (close() stops what is in the table: a start before it — the load, a reap, a backoff, the running cap — starts nothing)
-      if (closingAll) throw refuse("mcp_spawn_failed", "MCP is stopping");
+      if (closingAll) throw refuse(McpRefused, "mcp_spawn_failed", "MCP is stopping");
       server = gate(id);
       const hash = hashOf(server);
       const cur = insts.get(id);
@@ -1152,10 +1153,10 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       if (cur?.starting) { await cur.starting; continue; }
       const c = crashes.get(id);
       if (c && (person || c.hash !== hash)) crashes.delete(id);
-      else if (c?.broken) throw refuse("mcp_broken", "the MCP server keeps failing; start it again in Settings > MCP");
+      else if (c?.broken) throw refuse(McpRefused, "mcp_broken", "the MCP server keeps failing; start it again in Settings > MCP");
       else if (c && c.until > Date.now()) {
         const left = c.until - Date.now();
-        if (left > MCP_BACKOFF_WAIT_MS) throw refuse("mcp_backoff", `the MCP server crashed; it can start again in ${Math.ceil(left / 1000)} s`, { retryInSec: Math.ceil(left / 1000) });
+        if (left > MCP_BACKOFF_WAIT_MS) throw refuse(McpRefused, "mcp_backoff", `the MCP server crashed; it can start again in ${Math.ceil(left / 1000)} s`, { params: { retryInSec: Math.ceil(left / 1000) } });
         await Bun.sleep(left);
         continue;
       }
@@ -1164,7 +1165,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         const lru = running.filter((i) => i.state === "ready" && i.slots.running === 0).sort((x, y) => (x.lastUsedAt ?? x.since) - (y.lastUsedAt ?? y.since))[0];
         if (lru) { o.log(`mcp ${lru.id}: stopped (${maxRunning} servers running; it was the least recently used idle one)`); await stopInst(lru.id); continue; }
         waitedSince ||= Date.now();
-        if (Date.now() - waitedSince >= waitRunningMs) throw refuse("mcp_too_many_running", `${maxRunning} MCP servers are running and busy`);
+        if (Date.now() - waitedSince >= waitRunningMs) throw refuse(McpRefused, "mcp_too_many_running", `${maxRunning} MCP servers are running and busy`);
         await Bun.sleep(50);
         continue;
       }
@@ -1172,7 +1173,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     }
     const kind = kindOf(server); // (wave 7.6) a server of an SSH host never starts on this computer's kinds
     const factory = own.get(kind) ?? kinds.get(kind);
-    if (!factory) throw refuse("mcp_transport_missing", `the ${kind} transport is not available in this build`);
+    if (!factory) throw refuse(McpRefused, "mcp_transport_missing", `the ${kind} transport is not available in this build`);
     const { store, projects } = need();
     const project = server.scope === "project" ? projects.get(server.projectId!) ?? null : null;
     // (Stage 10.5v, D522) this computer's npm / PyPI / docker server: its runtimes as found now (an update or move of
@@ -1181,7 +1182,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
     const inst: Inst = { id, project: server.projectId ?? null, state: "starting", since: Date.now(), lastUsedAt: null, error: null, serverInfo: null, hash: hashOf(server), protocol: protocolOf(server), slots: new Semaphore(perInstance), idleAt: null };
     insts.set(id, inst);
     changed();
-    const stoppedMeanwhile = () => refuse("mcp_spawn_failed", "the MCP server was stopped while it started");
+    const stoppedMeanwhile = () => refuse(McpRefused, "mcp_spawn_failed", "the MCP server was stopped while it started");
     // (Stage 9.6f) the connect attempt a transport belongs to: a first process that ends after refusing initialize is
     // not the instance's crash (its second attempt runs)
     let attempt = 0;
@@ -1192,7 +1193,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
       recheck: () => {
         store.check();
         const s = store.get(id);
-        if (!s) throw refuse("no_such_mcp", "no such MCP server");
+        if (!s) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
         const r = statusRefusal(self.statusOf(s));
         if (r) throw r;
       },
@@ -1282,7 +1283,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         // before initialize: mcp_ssh_closed, a refusal, not a crash)
         const byTransport = spawned && !inst.stopped && !inst.crashed && !(e0 instanceof McpRefused) ? (inst.transport as { failure?(): McpRefused | undefined } | undefined)?.failure?.() : undefined;
         const e: any = byTransport ?? e0;
-        const err: McpRefused = inst.stopped ? stoppedMeanwhile() : inst.crashed ? exitedError(inst.crashed) : e instanceof McpRefused ? e : refuse("mcp_spawn_failed", String(e?.message ?? e));
+        const err: McpRefused = inst.stopped ? stoppedMeanwhile() : inst.crashed ? exitedError(inst.crashed) : e instanceof McpRefused ? e : refuse(McpRefused, "mcp_spawn_failed", String(e?.message ?? e));
         inst.state = "error";
         inst.error = errorOf(err);
         try { await inst.client?.close(); } catch {}
@@ -1292,7 +1293,7 @@ export function createMcpManager(o: ManagerOptions): McpManagerImpl {
         // before the spawn (the guards again, a missing program) is the config's, not a crash
         const ran = spawned && !inst.stopped && (!(e instanceof McpRefused) || !!inst.crashed || PROCESS_FAILURES.has(err.code));
         if (ran) { recordCrash(inst, err, true); if (insts.get(id) === inst) insts.delete(id); }
-        throw e instanceof McpRefused || inst.stopped || inst.crashed ? err : refuse("mcp_spawn_failed", "the MCP server did not start");
+        throw e instanceof McpRefused || inst.stopped || inst.crashed ? err : refuse(McpRefused, "mcp_spawn_failed", "the MCP server did not start");
       } finally {
         inst.starting = undefined;
         changed();

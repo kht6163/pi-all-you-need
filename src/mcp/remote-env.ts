@@ -34,7 +34,8 @@ import { absolutePathEntries, absoluteWin32Path, absoluteWin32PathEntries, envPa
 import { SSH_MCP_LIMITS } from "../ssh/types.ts";
 import { CONTAINER_LABEL, CONTAINER_SCOPE_LABEL } from "../docker-names.ts";
 import { dockerCandidates, dockerProgram } from "./docker-paths.ts";
-import { DOCKER_DIGEST, dockerFixedEnv, McpRefused, npmSpecOf, passEnvDenied, pypiSpecOf, refuse, type SecretRow } from "./config.ts";
+import { DOCKER_DIGEST, dockerFixedEnv, McpRefused, npmSpecOf, passEnvDenied, pypiSpecOf, type SecretRow } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { installFile, ownDir, PASSED, readInstall, RUN_MARK, substitute, type McpPaths } from "./host.ts";
 import { dockerRunFlags, specKeyed } from "./install.ts";
 import type { LaunchSpec, McpServer, ResolvedPaths } from "./types.ts";
@@ -125,7 +126,7 @@ export function remoteMcpEnv(o: RemoteEnvInput): Record<string, string> {
     const abs = (p: string | undefined): p is string => !!p && (win ? absoluteWin32Path(p) : p.startsWith("/"));
     // ((the review) always pinned, as here: else the CLI reads $HOME's or %USERPROFILE%'s, which a server entry may set)
     const dir = abs(given) ? given : abs(home) ? P.join(home, ".docker") : abs(o.prep.home) ? P.join(o.prep.home, ".docker") : undefined;
-    if (!dir) throw refuse("mcp_spawn_failed", "docker's configuration folder on the SSH host is not known");
+    if (!dir) throw refuse(McpRefused, "mcp_spawn_failed", "docker's configuration folder on the SSH host is not known");
     put(win ? keyOf("DOCKER_CONFIG") ?? "DOCKER_CONFIG" : "DOCKER_CONFIG", dir);
   }
   put(RUN_MARK, o.nonce);
@@ -137,7 +138,7 @@ export function remoteMcpEnv(o: RemoteEnvInput): Record<string, string> {
  * and whether a realpath is docker's own program: src/mcp/docker-paths.ts (Stage 10.5f, D518: this computer's too).
  */
 export { dockerCandidates, dockerProgram };
-const notDocker = (p: string, win = false) => refuse("mcp_bad_command", `docker on the SSH host is ${(win ? win32 : posix).basename(p).slice(0, 100)}, not docker's own program (a snap or another program's link): give the path of docker itself`);
+const notDocker = (p: string, win = false) => refuse(McpRefused, "mcp_bad_command", `docker on the SSH host is ${(win ? win32 : posix).basename(p).slice(0, 100)}, not docker's own program (a snap or another program's link): give the path of docker itself`);
 /**
  * (Stage 7.7e) The docker CLI a save records: the first of `names` the host's `which` found (its realpath) that is
  * docker's own program (dockerProgram); none found: 400.
@@ -156,7 +157,7 @@ export function remoteDockerResolved(names: readonly string[], found: Readonly<R
  * host's notProgram) — keep their own code and words there too: the owner's fix is a path, not a reinstall.
  */
 const NOT_ON_HOST = new WeakSet<object>();
-export const notOnHost = (message: string): McpRefused => { const e = refuse("mcp_bad_command", message); NOT_ON_HOST.add(e); return e; };
+export const notOnHost = (message: string): McpRefused => { const e = refuse(McpRefused, "mcp_bad_command", message); NOT_ON_HOST.add(e); return e; };
 export const isNotOnHost = (e: unknown): boolean => typeof e === "object" && e !== null && NOT_ON_HOST.has(e);
 
 /** (Stage 7.7e, D407) The image an install pinned on the host (install.json's `docker`). */
@@ -207,28 +208,28 @@ export function remoteLaunch(s: McpServer, project: string | null, win = false, 
   const l = st.launch, r = st.resolved;
   const args = l.args.map((a) => substitute(a, project));
   const withNode = (script: string) => {
-    if (!r.node || !hostAbsolute(r.node, win)) throw refuse("mcp_runtime_missing", "node is not known on the SSH host", { runtime: "node" });
+    if (!r.node || !hostAbsolute(r.node, win)) throw refuse(McpRefused, "mcp_runtime_missing", "node is not known on the SSH host", { params: { runtime: "node" } });
     return [r.node, script];
   };
   if (l.kind === "command") {
     const cmd = r.command ?? l.command;
-    if (!hostAbsolute(cmd, win)) throw refuse("mcp_runtime_missing", "the program's path on the SSH host is not known", { runtime: "command" });
+    if (!hostAbsolute(cmd, win)) throw refuse(McpRefused, "mcp_runtime_missing", "the program's path on the SSH host is not known", { params: { runtime: "command" } });
     return [...(nodeScript(cmd, win) ? withNode(cmd) : [cmd]), ...args];
   }
   if (l.kind === "npm") {
-    if (!r.npx) throw refuse("mcp_runtime_missing", "npx is not known on the SSH host", { runtime: "node" });
+    if (!r.npx) throw refuse(McpRefused, "mcp_runtime_missing", "npx is not known on the SSH host", { params: { runtime: "node" } });
     const npx = nodeScript(r.npx, win) ? withNode(r.npx) : [r.npx];
     const spec = npmSpecOf(l); // (Stage 10.4c, D500: the version as written; none, a tag or a range runs the newest that fits)
     return l.bin ? [...npx, "--yes", `--package=${spec}`, "--", l.bin, ...args] : [...npx, "--yes", "--", spec, ...args];
   }
   if (l.kind === "pypi") {
-    if (!r.uvx) throw refuse("mcp_runtime_missing", "uvx is not known on the SSH host", { runtime: "uv" });
+    if (!r.uvx) throw refuse(McpRefused, "mcp_runtime_missing", "uvx is not known on the SSH host", { params: { runtime: "uv" } });
     return [r.uvx, "--from", pypiSpecOf(l), ...l.with.flatMap((w) => ["--with", w]), ...(l.python ? ["--python", l.python] : []), l.bin ?? l.package, ...args];
   }
   // (Stage 7.7e, D407) docker: as this computer's (install.ts packageLaunch) — no -t, attached, removed at its end, never
   // a pull at a start, piayn's name and label, the pinned image
-  if (!docker) throw refuse("mcp_not_installed", "the docker image is not installed on the SSH host");
-  if (!r.docker || !hostAbsolute(r.docker, win)) throw refuse("mcp_runtime_missing", "docker is not known on the SSH host", { runtime: "docker" });
+  if (!docker) throw refuse(McpRefused, "mcp_not_installed", "the docker image is not installed on the SSH host");
+  if (!r.docker || !hostAbsolute(r.docker, win)) throw refuse(McpRefused, "mcp_runtime_missing", "docker is not known on the SSH host", { params: { runtime: "docker" } });
   const flags = dockerRunFlags(l.flags.map((f) => substitute(f, project)));
   // (the review) and the scope of the host account's pidfiles: a sweep there takes only its own runs' containers
   return [r.docker, "run", ...flags, "-i", "--rm", "--pull=never", "--name", docker.name, "--label", `${CONTAINER_LABEL}=${docker.tag}`, "--label", `${CONTAINER_SCOPE_LABEL}=${docker.scope}`, docker.ref, ...args];
@@ -277,7 +278,7 @@ const winProgram = winProgramName;
  * route's message (the UI), never a model's.
  */
 export async function windowsResolved(l: LaunchSpec, found: Readonly<Record<string, string | null>>, which: (names: string[]) => Promise<Record<string, string | null>>): Promise<ResolvedPaths> {
-  const notProgram = (what: string, p: string) => refuse("mcp_bad_command", `${what} on the SSH host is not an .exe or .com (${win32.basename(p).slice(0, 100)}): a server of a Windows host is started directly, never through cmd — name the program it starts`);
+  const notProgram = (what: string, p: string) => refuse(McpRefused, "mcp_bad_command", `${what} on the SSH host is not an .exe or .com (${win32.basename(p).slice(0, 100)}): a server of a Windows host is started directly, never through cmd — name the program it starts`);
   /** node for a script: `beside` (its npm install's), else PATH's; an .exe or .com */
   const nodeFor = async (beside: string | undefined) => {
     const got = await which([...(beside ? [beside] : []), "node"]);
@@ -290,12 +291,12 @@ export async function windowsResolved(l: LaunchSpec, found: Readonly<Record<stri
     const n = npmNpxOf(cmd);
     if (!n) throw notProgram(what, cmd);
     const cli = (await which([n.cli]))[n.cli];
-    if (!cli || !/\.js$/i.test(cli)) throw refuse("mcp_bad_command", "npx.cmd on the SSH host is not npm's: npm's npx-cli.js is not beside it");
+    if (!cli || !/\.js$/i.test(cli)) throw refuse(McpRefused, "mcp_bad_command", "npx.cmd on the SSH host is not npm's: npm's npx-cli.js is not beside it");
     return { cli, node: await nodeFor(n.node) };
   };
   if (l.kind === "command") {
     const c = found[l.command];
-    if (!c) throw refuse("mcp_bad_command", `${String(l.command).slice(0, 200)} is not a program on the SSH host's PATH`);
+    if (!c) throw refuse(McpRefused, "mcp_bad_command", `${String(l.command).slice(0, 200)} is not a program on the SSH host's PATH`);
     if (winProgram(c)) return { command: c };
     // (a script node runs: npx's own, saved before as npx-cli.js, or the owner's)
     if (/\.[cm]?js$/i.test(c)) return { command: c, node: await nodeFor(nodeOfNpm(c)) };
@@ -369,10 +370,10 @@ export function pinnedOf(s: McpServer, got: readonly (RemotePinned | null)[], wi
   // (Stage 7.6h) a command run by node on a Windows host (npm's npx-cli.js, a .js): node and the script both
   const need = l.kind === "npm" || (l.kind === "command" && nodeScript(r.command ?? l.command, win) && !!r.node) ? 2 : 1;
   for (let i = 0; i < need; i++) {
-    if (!got[i]) throw refuse("mcp_runtime_missing", "the program is not on the SSH host any more", { runtime: runtimeOf(s) });
+    if (!got[i]) throw refuse(McpRefused, "mcp_runtime_missing", "the program is not on the SSH host any more", { params: { runtime: runtimeOf(s) } });
   }
   // (Stage 7.7e, the review) the docker CLI pinned is the very file the approval shows (a link put there since the save: refused)
-  if (l.kind === "docker" && got[0]!.real !== r.docker) throw refuse("mcp_bad_command", "docker on the SSH host is not the file saved any more (a link now): save the server again");
+  if (l.kind === "docker" && got[0]!.real !== r.docker) throw refuse(McpRefused, "mcp_bad_command", "docker on the SSH host is not the file saved any more (a link now): save the server again");
   return got.filter((x, i): x is RemotePinned => !!x && (i < need || l.kind !== "command" || x.exec || SCRIPT.test(x.path) || SCRIPT.test(x.real)));
 }
 /**
@@ -397,22 +398,22 @@ export function sshRefusal(e: unknown, runtime = "command"): McpRefused {
   const code = typeof (e as any)?.code === "string" ? String((e as any).code) : "";
   const p = (e as any)?.params?.params ?? (e as any)?.params ?? {};
   switch (code) {
-    case "ssh_busy": return refuse("mcp_ssh_busy", "the SSH host's channels or its remote MCP servers are all in use");
-    case "pin_changed": return refuse("mcp_pin_changed", "the program file on the SSH host is not the approved one");
-    case "command_not_found": case "not_found": case "not_a_file": return refuse("mcp_runtime_missing", "the program is not on the SSH host", { runtime });
-    case "remote_unsupported": return refuse("mcp_remote_unsupported", "the SSH host's platform cannot run this server", { what: typeof p.os === "string" ? p.os : "platform" });
-    case "dns_failed": return refuse("mcp_dns_failed", "the SSH host cannot resolve the name");
+    case "ssh_busy": return refuse(McpRefused, "mcp_ssh_busy", "the SSH host's channels or its remote MCP servers are all in use");
+    case "pin_changed": return refuse(McpRefused, "mcp_pin_changed", "the program file on the SSH host is not the approved one");
+    case "command_not_found": case "not_found": case "not_a_file": return refuse(McpRefused, "mcp_runtime_missing", "the program is not on the SSH host", { params: { runtime } });
+    case "remote_unsupported": return refuse(McpRefused, "mcp_remote_unsupported", "the SSH host's platform cannot run this server", { params: { what: typeof p.os === "string" ? p.os : "platform" } });
+    case "dns_failed": return refuse(McpRefused, "mcp_dns_failed", "the SSH host cannot resolve the name");
     // (Stage 7.7e, D407) a docker server's sweep or install: the host's docker and its daemon
     case "docker_unavailable": {
       const reason = p.reason === "denied" ? "denied" : "down";
-      return refuse("mcp_docker_unavailable", `the docker daemon on the SSH host cannot be reached (${reason})`, { reason });
+      return refuse(McpRefused, "mcp_docker_unavailable", `the docker daemon on the SSH host cannot be reached (${reason})`, { params: { reason } });
     }
-    case "docker_failed": return refuse("mcp_spawn_failed", "docker could not list the SSH host's containers");
+    case "docker_failed": return refuse(McpRefused, "mcp_spawn_failed", "docker could not list the SSH host's containers");
     case "project_missing": case "project_replaced": case "unsafe_folder": case "spawn_failed": case "too_large": case "invalid":
-      return refuse("mcp_spawn_failed", `the MCP server could not start on the SSH host (${code})`);
+      return refuse(McpRefused, "mcp_spawn_failed", `the MCP server could not start on the SSH host (${code})`);
   }
-  if (code === "no_such_host") return refuse("mcp_ssh_unavailable", "the SSH host is gone", { reason: "ssh_no_host" });
-  if (/^ssh_[a-z_]{1,40}$/.test(code)) return refuse("mcp_ssh_unavailable", `the SSH host cannot be used now (${code})`, { reason: code });
+  if (code === "no_such_host") return refuse(McpRefused, "mcp_ssh_unavailable", "the SSH host is gone", { params: { reason: "ssh_no_host" } });
+  if (/^ssh_[a-z_]{1,40}$/.test(code)) return refuse(McpRefused, "mcp_ssh_unavailable", `the SSH host cannot be used now (${code})`, { params: { reason: code } });
   // (an error of this computer's own, with no SSH code: the start's, not the host's)
-  return refuse("mcp_spawn_failed", `the MCP server could not start (${errLine(e, 120)})`);
+  return refuse(McpRefused, "mcp_spawn_failed", `the MCP server could not start (${errLine(e, 120)})`);
 }

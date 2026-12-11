@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { McpRefused } from "../src/mcp/config.ts";
+import { refuse } from "../src/refusal.ts";
 import { mcpPaths, readInstall } from "../src/mcp/host.ts";
 import { pinnedOf, remoteLaunch, remoteMcpEnv, remotePinPaths, remoteRuntimeNames, runtimeOf, sshRefusal, writeRemotePin, type RemotePinned } from "../src/mcp/remote-env.ts";
 import type { LaunchSpec, McpServer } from "../src/mcp/types.ts";
@@ -113,7 +114,7 @@ describe("sshRefusal: the SSH side's errors as MCP codes", () => {
     expect([
       of(e("ssh_busy")), of(e("ssh_unreachable")), of(e("ssh_off")), of(e("ssh_auth_needed")), of(e("no_such_host")), of(e("ssh_helper_failed")),
       of(e("pin_changed")), of(e("command_not_found"), "node"), of(e("not_found")), of(e("remote_unsupported", { params: { os: "windows" } })), of(e("dns_failed")),
-      of(e("project_missing")), of(e("unsafe_folder")), of(e("spawn_failed")), of(new Error("weird")), of(new McpRefused("x", "mcp_off", 409)),
+      of(e("project_missing")), of(e("unsafe_folder")), of(e("spawn_failed")), of(new Error("weird")), of(refuse(McpRefused, "mcp_off", "x", { status: 409 })),
     ]).toEqual([
       ["mcp_ssh_busy", null], ["mcp_ssh_unavailable", { reason: "ssh_unreachable" }], ["mcp_ssh_unavailable", { reason: "ssh_off" }], ["mcp_ssh_unavailable", { reason: "ssh_auth_needed" }],
       ["mcp_ssh_unavailable", { reason: "ssh_no_host" }], ["mcp_ssh_unavailable", { reason: "ssh_helper_failed" }],

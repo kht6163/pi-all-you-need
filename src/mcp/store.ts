@@ -13,9 +13,10 @@ import { isAbsolute, join } from "node:path";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, MIN_SECRET_LENGTH } from "../mask.ts";
 import {
-  approvalRuntimes, canonicalJson, ENV_NAME, isObj, missingSecrets, PROJECT_ID_SHAPE, protectedLike, refuse, registerMcpSecret, sha256hex, urlSecrets, validateLaunch,
+  approvalRuntimes, canonicalJson, ENV_NAME, isObj, missingSecrets, PROJECT_ID_SHAPE, protectedLike, McpRefused, registerMcpSecret, sha256hex, urlSecrets, validateLaunch,
   type SecretRow,
 } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { MCP_DOC_VERSION, MCP_ID, MCP_LIMITS, MCP_NAME, MCP_NAME_MAX, type ApprovalCtx, type McpDoc, type McpSecretsDoc, type McpServer, type ResolvedPaths } from "./types.ts";
 import { destOk } from "../ssh/argv.ts";
 import { SSH_HOST_ID } from "../ssh/types.ts";
@@ -272,8 +273,8 @@ export class McpStore {
 
   // writes (src/features/mcp.ts only)
   private writable(allowChanged = false): void {
-    if (this.problem) throw refuse("mcp_file_unusable", "the MCP config file cannot be used; fix or remove it and restart");
-    if (this.configChanged && !allowChanged) throw refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
+    if (this.problem) throw refuse(McpRefused, "mcp_file_unusable", "the MCP config file cannot be used; fix or remove it and restart");
+    if (this.configChanged && !allowChanged) throw refuse(McpRefused, "mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
   }
   /** Writes both files (atomic, 600) and records their sha (not while a change waits for its ack: the record stays the accepted one). */
   private commit(doc: McpDoc, sec: McpSecretsDoc, regs: [string, SecretRow][] = []): void {
@@ -302,7 +303,7 @@ export class McpStore {
   /** Adds a server built by buildServer with its secret row (checked by applySecrets). */
   create(server: McpServer, row: SecretRow): void {
     this.writable();
-    if (this.d.servers.length >= MCP_LIMITS.servers) throw refuse("mcp_too_many", `at most ${MCP_LIMITS.servers} servers`, { max: MCP_LIMITS.servers });
+    if (this.d.servers.length >= MCP_LIMITS.servers) throw refuse(McpRefused, "mcp_too_many", `at most ${MCP_LIMITS.servers} servers`, { params: { max: MCP_LIMITS.servers } });
     const doc = clone(this.d), sec = clone(this.sec);
     doc.servers.push(server);
     if (Object.keys(row).length) sec.servers[server.id] = row; else delete sec.servers[server.id];
@@ -317,7 +318,7 @@ export class McpStore {
     this.writable(opts.allowChanged);
     const doc = clone(this.d), sec = clone(this.sec);
     const i = doc.servers.findIndex((s) => s.id === server.id);
-    if (i < 0) throw refuse("no_such_mcp", "no such MCP server");
+    if (i < 0) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
     server = clone(server);
     if (!opts.approval) { const stored = doc.servers[i]!.approval; if (stored) server.approval = { ...stored }; else delete server.approval; }
     doc.servers[i] = server;
@@ -328,7 +329,7 @@ export class McpStore {
   remove(id: string): void {
     this.writable();
     const doc = clone(this.d), sec = clone(this.sec);
-    if (!doc.servers.some((s) => s.id === id)) throw refuse("no_such_mcp", "no such MCP server");
+    if (!doc.servers.some((s) => s.id === id)) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
     doc.servers = doc.servers.filter((s) => s.id !== id);
     delete sec.servers[id];
     for (const p of Object.values(doc.projects)) p.disabledGlobals = p.disabledGlobals.filter((x) => x !== id);
@@ -356,7 +357,7 @@ export class McpStore {
    */
   setApproval(id: string, hash: string | null): McpServer {
     const s = this.get(id);
-    if (!s) throw refuse("no_such_mcp", "no such MCP server");
+    if (!s) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
     if (hash === null) delete s.approval; else s.approval = { hash, at: this.now(), runtimes: approvalRuntimes(s, this.approvalCtx()) };
     this.replace(s, undefined, { allowChanged: hash === null, approval: true });
     return s;
@@ -440,7 +441,7 @@ export class McpStore {
   ack(at: number): { cleared: number } {
     this.check();
     if (!this.configChanged) return { cleared: 0 };
-    if (at !== this.configChanged.at) throw refuse("mcp_approval_stale", "the files changed again since the dialog opened");
+    if (at !== this.configChanged.at) throw refuse(McpRefused, "mcp_approval_stale", "the files changed again since the dialog opened");
     const disk = { mcpSha: fileSha(this.files.mcp), secretsSha: fileSha(this.files.secrets) };
     this.configChanged = null;
     this.expected = disk;

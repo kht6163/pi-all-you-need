@@ -44,7 +44,7 @@
 import { errLine, maskDeep } from "../mask.ts";
 import {
   applySecrets, approvalNeeded, approvalRuntimes, approvalSpec, buildServer, canonicalJson, effectiveServers, isApproved, launchHash, McpRefused,
-  refuse, resolvedFor, resolveRuntime, runtimeFound, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
+  resolvedFor, resolveRuntime, runtimeFound, RUNTIME_NAMES, statusRefusal, packagePinned, versionOk, type ValidateCtx,
 } from "../mcp/config.ts";
 import { dockerProgram } from "../mcp/docker-paths.ts";
 import { McpStore } from "../mcp/store.ts";
@@ -66,7 +66,7 @@ import type { LookupFn } from "../addresses.ts";
 import { PROJECT_ID, type ProjectStore } from "../projects.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn } from "./route.ts";
-import { refusalBody } from "../refusal.ts";
+import { refusalReply, refuse } from "../refusal.ts";
 import { HEX64 } from "../ids.ts";
 
 export { McpRefused } from "../mcp/config.ts";
@@ -360,7 +360,6 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     if (gone.length) log(`mcp: removed ${gone.length} server(s) of projects that are gone (${gone.join(", ")})`);
   }
 
-  const refused = (e: McpRefused) => json(e.status, refusalBody(e, "message"));
   const ok = (status: number, body: unknown) => json(status, maskDeep(body));
   const projectMap = () => new Map(projects.list().map((p) => [p.id, p.path] as const));
   // McpView.warnings and the approve notes (Stage 3.7p): agent_writable_file reads the in-memory project list the manager's guards read
@@ -417,7 +416,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       // approval; every start finds and pins them again: ssh-stdio.ts)
       const now = s.stdio!.launch.kind === "command" || typeof mh.which !== "function" ? s : (await runtimesOnHost(mh, s)).server;
       const paths = remotePinPaths(now, project, cwd, win);
-      if (!paths.length) throw refuse("mcp_runtime_missing", "the program's path on the SSH host is not known", { runtime: runtimeOf(s) });
+      if (!paths.length) throw refuse(McpRefused, "mcp_runtime_missing", "the program's path on the SSH host is not known", { params: { runtime: runtimeOf(s) } });
       files = pinnedOf(now, await mh.pin(paths, { optional: true }), win);
     } catch (e) { throw sshRefusal(e, runtimeOf(s)); }
     writeRemotePin(mp, s, hash, files); // (this computer's own write: its error is not the host's)
@@ -439,18 +438,18 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     if (remote) {
       const r = sshOn() ? sshFeature()?.remote : undefined;
       const mh = typeof r?.mcpHost === "function" ? r.mcpHost(remote.hostId, { interactive: true }) : undefined;
-      if (!mh) throw refuse("mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { reason: "ssh_off" }, 409);
+      if (!mh) throw refuse(McpRefused, "mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { params: { reason: "ssh_off" }, status: 409 });
       const { classifyViaHost } = await import("../mcp/ssh-http.ts");
       try { return await classifyViaHost(b.http.url, (name) => mh.resolve(name)); } catch (e) {
         // (the host's refusals are 409 as the route's other SSH answers; the class's 400 as this computer's)
-        if (e instanceof McpRefused) throw refuse(e.code, e.message, e.params, MCP_ERRORS[e.code]?.group === "ssh" ? 409 : 400);
+        if (e instanceof McpRefused) throw refuse(McpRefused, e.code, e.message, { params: e.params, status: MCP_ERRORS[e.code]?.group === "ssh" ? 409 : 400 });
         throw e;
       }
     }
     // (the http kind's module on demand: like the manager's first start, nothing of it loads at boot)
     const { classifyTarget } = await import("../mcp/fetch.ts");
     try { return (await classifyTarget(b.http.url, lookup)).net; } catch (e) {
-      if (e instanceof McpRefused) throw refuse(e.code, e.message, e.params, 400);
+      if (e instanceof McpRefused) throw refuse(McpRefused, e.code, e.message, { params: e.params, status: 400 });
       throw e;
     }
   };
@@ -478,7 +477,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
    */
   const projectOf = (raw: unknown): string => {
     const p = typeof raw === "string" && PROJECT_ID.test(raw) ? projects.get(raw) : undefined;
-    if (!p) throw refuse("mcp_no_project", "no such project");
+    if (!p) throw refuse(McpRefused, "mcp_no_project", "no such project");
     return p.id;
   };
 
@@ -541,7 +540,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const answer = (s: McpServer, extra: Record<string, unknown> = {}, pid?: string) => ({ ok: true, ...extra, server: view(store.get(s.id) ?? s, pid), rev: store.rev() });
   const getServer = (id: string): McpServer => {
     const s = MCP_ID.test(id) ? store.get(id) : undefined;
-    if (!s) throw refuse("no_such_mcp", "no such MCP server");
+    if (!s) throw refuse(McpRefused, "no_such_mcp", "no such MCP server");
     return s;
   };
   /**
@@ -550,7 +549,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
    */
   const lineToLaunch = (body: Record<string, any>, scope: unknown) => {
     if (!isObj(body.stdio) || body.stdio.line === undefined) return;
-    if (typeof body.stdio.line !== "string" || body.stdio.launch !== undefined) throw refuse("bad_mcp", "stdio.line is one command line (instead of stdio.launch)", { field: "stdio.line" });
+    if (typeof body.stdio.line !== "string" || body.stdio.launch !== undefined) throw refuse(McpRefused, "bad_mcp", "stdio.line is one command line (instead of stdio.launch)", { params: { field: "stdio.line" } });
     const p = parseLaunch(body.stdio.line);
     const { line: _line, ...rest } = body.stdio;
     const sc = scope === "project" ? "project" : "global";
@@ -576,7 +575,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
   const pickHost = (url: URL) => {
     const h = url.searchParams.get("host");
     if (h === null) return undefined;
-    if (!HOST_ID.test(h) || !hostOf(h)) throw refuse("mcp_no_host", "no such SSH host");
+    if (!HOST_ID.test(h) || !hostOf(h)) throw refuse(McpRefused, "mcp_no_host", "no such SSH host");
     return h;
   };
 
@@ -639,7 +638,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
     const body = async (): Promise<Record<string, any>> => {
       const { body: b, error } = await smallJson(MCP_LIMITS.requestBodyBytes);
       if (error) throw error;
-      if (!isObj(b)) throw refuse("bad_mcp", "a JSON object", { field: "body" });
+      if (!isObj(b)) throw refuse(McpRefused, "bad_mcp", "a JSON object", { params: { field: "body" } });
       return b;
     };
     try {
@@ -648,7 +647,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       if (!segs.length) {
         if (m === "GET") {
           const pid = pickProject(url), hid = pickHost(url);
-          if (pid && hid) throw refuse("bad_mcp", "a project's view or a host's, not both", { field: "host" });
+          if (pid && hid) throw refuse(McpRefused, "bad_mcp", "a project's view or a host's, not both", { params: { field: "host" } });
           const doc = store.doc();
           // (wave 7.6) a remote project's view has its host's servers too; a host's view the global ones (to read) and its own
           const ph = pid ? projects.get(pid)?.host : undefined;
@@ -679,12 +678,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         if (m !== "POST") return json(405, { error: "method not allowed" });
         const b = await body();
         const scope = b.scope ?? "global";
-        if (scope !== "global" && scope !== "host" && scope !== "project") throw refuse("bad_mcp", "scope is global, host or project", { field: "scope" });
+        if (scope !== "global" && scope !== "host" && scope !== "project") throw refuse(McpRefused, "bad_mcp", "scope is global, host or project", { params: { field: "scope" } });
         const projectId = scope === "project" ? projectOf(b.projectId) : undefined;
-        const hostId = scope === "host" ? (typeof b.hostId === "string" && hostOf(b.hostId) ? b.hostId : (() => { throw refuse("mcp_no_host", "no such SSH host"); })()) : undefined;
+        const hostId = scope === "host" ? (typeof b.hostId === "string" && hostOf(b.hostId) ? b.hostId : (() => { throw refuse(McpRefused, "mcp_no_host", "no such SSH host"); })()) : undefined;
         const cands = parseImport(b.text, scope === "project" ? "project" : "global");
         if (b.apply !== true) return ok(200, { ok: true, candidates: cands.map(previewOf) });
-        if (!Array.isArray(b.pick) || b.pick.some((x: unknown) => typeof x !== "string")) throw refuse("bad_mcp", "pick: the names to create", { field: "pick" });
+        if (!Array.isArray(b.pick) || b.pick.some((x: unknown) => typeof x !== "string")) throw refuse(McpRefused, "bad_mcp", "pick: the names to create", { params: { field: "pick" } });
         const values = isObj(b.values) ? b.values : {};
         const created: McpView[] = [], skipped: { name: string; from?: string; code: string; params?: Record<string, unknown> }[] = [];
         // (Stage 3.7j) the http candidates' names are looked up side by side (each up to 5 s), not one after another
@@ -712,16 +711,16 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       if (segs.length === 1 && segs[0] === "latest") {
         if (m !== "POST") return json(405, { error: "method not allowed" });
         const b = await body();
-        if (b.kind !== "npm" && b.kind !== "pypi") throw refuse("bad_mcp", "kind: npm or pypi", { field: "kind" });
-        if (typeof b.package !== "string" || !b.package || b.package.length > MCP_LIMITS.argChars) throw refuse("bad_mcp", "package: a package name", { field: "package" });
+        if (b.kind !== "npm" && b.kind !== "pypi") throw refuse(McpRefused, "bad_mcp", "kind: npm or pypi", { params: { field: "kind" } });
+        if (typeof b.package !== "string" || !b.package || b.package.length > MCP_LIMITS.argChars) throw refuse(McpRefused, "bad_mcp", "package: a package name", { params: { field: "package" } });
         const p = parseLaunch(b.kind === "npm" ? ["npx", b.package] : ["uvx", b.package]).launch;
-        if ((p.kind !== "npm" && p.kind !== "pypi") || p.package !== b.package || p.version !== "" || p.args.length) throw refuse("bad_mcp", "package: a package name (no version, spec or argument)", { field: "package" });
+        if ((p.kind !== "npm" && p.kind !== "pypi") || p.package !== b.package || p.version !== "" || p.args.length) throw refuse(McpRefused, "bad_mcp", "package: a package name (no version, spec or argument)", { params: { field: "package" } });
         return ok(200, { ok: true, ...(await manager.checkLaunch(p)) });
       }
       if (segs.length === 1 && segs[0] === "ack") {
         if (m !== "POST") return json(405, { error: "method not allowed" });
         const b = await body();
-        if (typeof b.at !== "number") throw refuse("bad_mcp", "at: the change the dialog showed", { field: "at" });
+        if (typeof b.at !== "number") throw refuse(McpRefused, "bad_mcp", "at: the change the dialog showed", { params: { field: "at" } });
         const { cleared } = store.ack(b.at);
         for (const i of manager.status()) await manager.stop(i.id).catch(() => {});
         log(`mcp: the outside change to the MCP config was accepted; ${cleared} approval(s) cleared`);
@@ -735,12 +734,12 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         for (const k of ["node", "uv", "docker"] as const) {
           if (b[k] === undefined) continue;
           if (b[k] === null) { delete next[k]; continue; }
-          if (typeof b[k] !== "string" || !b[k].startsWith("/") || b[k].length > MCP_LIMITS.commandChars || b[k].includes("\0")) throw refuse("bad_mcp", `${k}: an absolute path`, { field: k });
+          if (typeof b[k] !== "string" || !b[k].startsWith("/") || b[k].length > MCP_LIMITS.commandChars || b[k].includes("\0")) throw refuse(McpRefused, "bad_mcp", `${k}: an absolute path`, { params: { field: k } });
           next[k] = b[k];
         }
-        if (b.rescan !== undefined && typeof b.rescan !== "boolean") throw refuse("bad_mcp", "rescan: true", { field: "rescan" });
-        if (b.dry !== undefined && typeof b.dry !== "boolean") throw refuse("bad_mcp", "dry: true", { field: "dry" });
-        if (b.rev !== undefined && !Number.isInteger(b.rev)) throw refuse("bad_mcp", "rev: the dry run's rev", { field: "rev" });
+        if (b.rescan !== undefined && typeof b.rescan !== "boolean") throw refuse(McpRefused, "bad_mcp", "rescan: true", { params: { field: "rescan" } });
+        if (b.dry !== undefined && typeof b.dry !== "boolean") throw refuse(McpRefused, "bad_mcp", "dry: true", { params: { field: "dry" } });
+        if (b.rev !== undefined && !Number.isInteger(b.rev)) throw refuse(McpRefused, "bad_mcp", "rev: the dry run's rev", { params: { field: "rev" } });
         const projectPaths = [...projectMap().values()];
         // (a server of an SSH host keeps the host's realpaths: this computer's runtimes are not its, wave 7.6)
         // ((Stage 10.5v, D522) a command server's only: an npm, PyPI or docker server finds its runtimes at every start, so
@@ -758,7 +757,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         }
         // (Stage 10.8n, SR10 O1) a save that carries the dry run's rev: refused when the config changed since (the tab asks
         // again on it); no rev (an agent, the API): saved as before — the dialog is no boundary (D348), the hash is (D531)
-        if (b.rev !== undefined && b.rev !== store.rev()) throw refuse("mcp_changed", "the MCP config changed since the dry run: ask again");
+        if (b.rev !== undefined && b.rev !== store.rev()) throw refuse(McpRefused, "mcp_changed", "the MCP config changed since the dry run: ask again");
         store.setRuntimes(next, resolved);
         const changed = unapproved(servers, before);
         if (changed.length) log(`mcp: runtimes found again; ${changed.length} server(s) need a new approval (${changed.map((i) => `${i} ${store.get(i)?.name ?? ""}`.trim()).join(", ")})`);
@@ -794,7 +793,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           return ok(200, { ok: true, rev: store.rev() });
         }
         if (m !== "POST") return json(405, { error: "method not allowed" });
-        if (b.rev !== undefined && b.rev !== s.rev) throw refuse("mcp_changed", "the server changed since you opened it");
+        if (b.rev !== undefined && b.rev !== s.rev) throw refuse(McpRefused, "mcp_changed", "the server changed since you opened it");
         lineToLaunch(b, s.scope);
         notInstaller(b);
         const ctx = vctx(net, rr);
@@ -826,16 +825,16 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           log(`mcp ${id} (${s.name}): approval revoked`);
           return ok(200, answer(s));
         }
-        if (typeof b.hash !== "string" || !HEX64.test(b.hash)) throw refuse("bad_mcp", "hash: the hash the dialog showed, or null", { field: "hash" });
+        if (typeof b.hash !== "string" || !HEX64.test(b.hash)) throw refuse(McpRefused, "bad_mcp", "hash: the hash the dialog showed, or null", { params: { field: "hash" } });
         if (!approvalNeeded(s)) return ok(200, answer(s, { needed: false }));
-        if (store.configChanged) throw refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
-        if (b.hash !== launchHash(s, store.approvalCtx())) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
+        if (store.configChanged) throw refuse(McpRefused, "mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
+        if (b.hash !== launchHash(s, store.approvalCtx())) throw refuse(McpRefused, "mcp_approval_stale", "the server changed since the dialog opened");
         // (Stage 7.6d, D396) a stdio server of an SSH host: its program pinned on the host first (no host: no approval),
         // and the server as it is after that wait still the one the dialog showed
         if (s.remote && s.stdio) {
           await pinOnHost(s, b.hash);
           store.check();
-          if (b.hash !== launchHash(getServer(id), store.approvalCtx())) throw refuse("mcp_approval_stale", "the server changed since the dialog opened");
+          if (b.hash !== launchHash(getServer(id), store.approvalCtx())) throw refuse(McpRefused, "mcp_approval_stale", "the server changed since the dialog opened");
         }
         store.setApproval(id, b.hash);
         if (s.remote) manager.notePin(id, false); // (wave 7.6, D396: a new approval takes a new pin)
@@ -850,7 +849,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       if (m !== "POST") return json(405, { error: "method not allowed" });
       switch (verb) {
         case "enable": {
-          if (typeof b.on !== "boolean") throw refuse("bad_mcp", "on: true or false", { field: "on" });
+          if (typeof b.on !== "boolean") throw refuse(McpRefused, "bad_mcp", "on: true or false", { params: { field: "on" } });
           if (b.on !== s.enabled) {
             s.enabled = b.on;
             store.replace(bump(s));
@@ -863,11 +862,11 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           return ok(200, answer(s));
         }
         case "project": {
-          if (s.scope === "project") throw refuse("bad_mcp", "only a global or host server is turned on or off per project", { field: "projectId" });
+          if (s.scope === "project") throw refuse(McpRefused, "bad_mcp", "only a global or host server is turned on or off per project", { params: { field: "projectId" } });
           const pid = projectOf(b.projectId);
           // (wave 7.6, D393) a host's server: in the remote projects on that host only
-          if (s.scope === "host" && projects.get(pid)?.host !== s.remote?.hostId) throw refuse("mcp_not_here", "this server belongs to another SSH host");
-          if (typeof b.on !== "boolean") throw refuse("bad_mcp", "on: true or false", { field: "on" });
+          if (s.scope === "host" && projects.get(pid)?.host !== s.remote?.hostId) throw refuse(McpRefused, "mcp_not_here", "this server belongs to another SSH host");
+          if (typeof b.on !== "boolean") throw refuse(McpRefused, "bad_mcp", "on: true or false", { params: { field: "on" } });
           const wasOff = store.doc().projects[pid]?.disabledGlobals.includes(id) ?? false;
           store.setProjectOff(id, pid, !b.on);
           log(`mcp ${id} (${s.name}): ${b.on ? "on" : "off"} in project ${pid} (toggle)`);
@@ -877,22 +876,22 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           return ok(200, answer(s, {}, pid));
         }
         case "install": {
-          if (!s.stdio || s.stdio.launch.kind === "command") throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
+          if (!s.stdio || s.stdio.launch.kind === "command") throw refuse(McpRefused, "bad_mcp", "only npm, PyPI and docker servers are installed", { params: { field: "kind" } });
           const st = manager.statusOf(s);
           if (st.config !== "needs_install" && st.config !== "ok") throw statusRefusal(st)!;
           await manager.install(id);
           return ok(202, { ok: true });
         }
         case "check": {
-          if (!s.stdio || s.stdio.launch.kind === "command") throw refuse("bad_mcp", "only npm, PyPI and docker servers have versions to check", { field: "kind" });
+          if (!s.stdio || s.stdio.launch.kind === "command") throw refuse(McpRefused, "bad_mcp", "only npm, PyPI and docker servers have versions to check", { params: { field: "kind" } });
           const r = await manager.check(id);
           return ok(200, { ...r, at: Date.now() });
         }
         case "update": {
           const l = s.stdio?.launch;
-          if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse("bad_mcp", "only npm and PyPI servers take a version", { field: "kind" });
+          if (!l || (l.kind !== "npm" && l.kind !== "pypi")) throw refuse(McpRefused, "bad_mcp", "only npm and PyPI servers take a version", { params: { field: "kind" } });
           // (Stage 10.4c, D500) an exact version pins it (an install); "", a tag or a range runs as written
-          if (typeof b.version !== "string" || !versionOk(l.kind, b.version.trim())) throw refuse("bad_mcp", "version: none, an exact version, a tag or a range", { field: "version" });
+          if (typeof b.version !== "string" || !versionOk(l.kind, b.version.trim())) throw refuse(McpRefused, "bad_mcp", "version: none, an exact version, a tag or a range", { params: { field: "version" } });
           b.version = b.version.trim();
           l.version = b.version;
           s.install.seq++;
@@ -906,11 +905,11 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
           // (wave 7.6) a server of an SSH host: no install (D400); its program pin (any kind's) is trusted again; (Stage
           // 7.7e, D407) a docker server's image is installed there: Reinstall drops its pin (the next install pulls),
           // Trust keeps it (a new approval pins the docker CLI again; the image is the same spec's)
-          if (s.remote && verb === "reinstall" && l?.kind !== "docker") throw refuse("mcp_remote_unsupported", "a server on an SSH host is not installed", { what: "install" });
+          if (s.remote && verb === "reinstall" && l?.kind !== "docker") throw refuse(McpRefused, "mcp_remote_unsupported", "a server on an SSH host is not installed", { params: { what: "install" } });
           // (Stage 10.5v, D522) here only a command server's own files are pinned (npx, uvx and docker are found at every
           // start: 10.4c's and 10.5r's runner pins are gone); a package without an exact version is never installed
           const allowed = !!l && (verb === "trust" ? l.kind === "command" : l.kind !== "command" && packagePinned(l));
-          if (!l || (!s.remote && !allowed)) throw refuse("bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers with an exact version are installed", { field: "kind" });
+          if (!l || (!s.remote && !allowed)) throw refuse(McpRefused, "bad_mcp", verb === "trust" ? "only a command server's files are trusted" : "only npm, PyPI and docker servers with an exact version are installed", { params: { field: "kind" } });
           const before = structuredClone(s);
           s.install.seq++;
           store.replace(bump(s));
@@ -939,7 +938,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
         }
         case "tools/ack": {
           if (!Array.isArray(b.names) || b.names.length > MCP_LIMITS.toolFilters || b.names.some((n: unknown) => typeof n !== "string" || !TOOL_NAME.test(n))) {
-            throw refuse("mcp_bad_tools", "names: the tools whose badge goes", { max: MCP_LIMITS.toolFilters });
+            throw refuse(McpRefused, "mcp_bad_tools", "names: the tools whose badge goes", { params: { max: MCP_LIMITS.toolFilters } });
           }
           await manager.ackTools(id, b.names);
           return ok(200, { ok: true });
@@ -948,7 +947,7 @@ export function registerMcpRoutes({ route, json, log, paths, extensions, project
       return json(404, { error: "not found" });
     } catch (e) {
       if (e instanceof Response) return e;
-      if (e instanceof McpRefused) return refused(e);
+      if (e instanceof McpRefused) return json(...refusalReply(e));
       throw e;
     }
   });

@@ -30,7 +30,7 @@ import {
   type ApprovalCtx, type EnvEntry, type LaunchSpec, type McpConfigStatus, type McpDoc, type McpErrorCode, type McpLimitValues, type McpNet,
   type McpRuntimeName, type McpRuntimeView, type McpSecretsDoc, type McpServer, type McpWarning, type ResolvedPaths,
 } from "./types.ts";
-import { Refusal } from "../refusal.ts";
+import { Refusal, refuse } from "../refusal.ts";
 import { hostOs, type Os } from "../platform/index.ts";
 import { dockerCandidates, dockerProgram } from "./docker-paths.ts";
 
@@ -39,16 +39,18 @@ export const MCP_TEST_TIMEOUT_MS = 30_000;
 
 // ---- refusals
 
-/** A refused MCP request: {error, code, params?} with this status (the routes answer it as JSON). */
+/**
+ * A refused MCP request: {error, code, params?} (the routes answer it as JSON, its message masked). Made with
+ * refuse(McpRefused, code, message, {params, status}) (Stage 11.8j, D590): the status the site's, else the code's own in
+ * MCP_ERRORS, else 409 (a runtime or remote code has none; config's sites give 400).
+ */
 export class McpRefused extends Refusal {
+  static override statuses = MCP_ERRORS;
+  static override status = 409;
+  static override mask = "message" as const;
   declare readonly code: McpErrorCode;
-  constructor(message: string, code: McpErrorCode, status: number, params?: Record<string, unknown>) { super(code, status, message, params); }
 }
-/** A refusal with the code's own status (a runtime or remote code, which has none, answers 409, or 400 in config). */
-export function refuse(code: McpErrorCode, message: string, params?: Record<string, unknown>, status?: number): McpRefused {
-  return new McpRefused(message, code, status ?? MCP_ERRORS[code].status ?? 409, params);
-}
-const bad = (field: string, message = `invalid ${field}`) => refuse("bad_mcp", message, { field });
+const bad = (field: string, message = `invalid ${field}`) => refuse(McpRefused, "bad_mcp", message, { params: { field } });
 
 // ---- hashing
 
@@ -442,19 +444,19 @@ export function configStatus(s: McpServer, ctx: StatusCtx): McpConfigStatus {
 export function statusRefusal(st: McpConfigStatus): McpRefused | null {
   switch (st.config) {
     case "ok": return null;
-    case "switch_off": return refuse("mcp_off", "MCP is turned off (Settings > Extensions)");
-    case "disabled": return refuse("mcp_disabled", "this MCP server is turned off");
-    case "ssh_off": return refuse("mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { reason: "ssh_off" });
-    case "no_host": return refuse("mcp_no_host", "the SSH host of this MCP server is gone", undefined, 409);
-    case "remote_unsupported": return refuse("mcp_remote_unsupported", "this MCP server cannot run on its SSH host's platform", st.params, 409);
-    case "file_unusable": return refuse("mcp_file_unusable", "the MCP config file cannot be used; fix or remove it and restart");
-    case "config_changed": return refuse("mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
-    case "needs_value": return refuse("mcp_needs_value", "a secret value is missing", st.params);
-    case "needs_approval": return refuse("mcp_needs_approval", "this MCP server needs approval first");
-    case "unsafe_arg": return refuse("mcp_unsafe_arg", "an argument reaches piayn's own files", st.params);
-    case "command_moved": return refuse("mcp_command_moved", "the command is not the approved file any more", st.params);
-    case "needs_install": return refuse("mcp_not_installed", "this MCP server is not installed");
-    case "pin_changed": return refuse("mcp_pin_changed", "the installed files changed");
+    case "switch_off": return refuse(McpRefused, "mcp_off", "MCP is turned off (Settings > Extensions)");
+    case "disabled": return refuse(McpRefused, "mcp_disabled", "this MCP server is turned off");
+    case "ssh_off": return refuse(McpRefused, "mcp_ssh_unavailable", "SSH is turned off (Settings > Extensions)", { params: { reason: "ssh_off" } });
+    case "no_host": return refuse(McpRefused, "mcp_no_host", "the SSH host of this MCP server is gone", { status: 409 });
+    case "remote_unsupported": return refuse(McpRefused, "mcp_remote_unsupported", "this MCP server cannot run on its SSH host's platform", { params: st.params, status: 409 });
+    case "file_unusable": return refuse(McpRefused, "mcp_file_unusable", "the MCP config file cannot be used; fix or remove it and restart");
+    case "config_changed": return refuse(McpRefused, "mcp_config_changed", "the MCP config files changed outside piayn; accept the change first");
+    case "needs_value": return refuse(McpRefused, "mcp_needs_value", "a secret value is missing", { params: st.params });
+    case "needs_approval": return refuse(McpRefused, "mcp_needs_approval", "this MCP server needs approval first");
+    case "unsafe_arg": return refuse(McpRefused, "mcp_unsafe_arg", "an argument reaches piayn's own files", { params: st.params });
+    case "command_moved": return refuse(McpRefused, "mcp_command_moved", "the command is not the approved file any more", { params: st.params });
+    case "needs_install": return refuse(McpRefused, "mcp_not_installed", "this MCP server is not installed");
+    case "pin_changed": return refuse(McpRefused, "mcp_pin_changed", "the installed files changed");
   }
 }
 /** command_moved's check: the command's realpath now, against the approved one. */
@@ -575,7 +577,7 @@ const strArr = (x: unknown, field: string, max: number, code: "mcp_bad_args" | "
   if (x === undefined) return [];
   if (!Array.isArray(x) || x.some((a) => typeof a !== "string")) throw bad(field);
   if (x.length > max || x.some((a: string) => a.length > MCP_LIMITS.argChars || a.includes("\0"))) {
-    throw code === "mcp_bad_args" ? refuse("mcp_bad_args", `at most ${max} arguments of at most ${MCP_LIMITS.argChars} characters, no NUL`, { max }) : bad(field);
+    throw code === "mcp_bad_args" ? refuse(McpRefused, "mcp_bad_args", `at most ${max} arguments of at most ${MCP_LIMITS.argChars} characters, no NUL`, { params: { max } }) : bad(field);
   }
   return [...x];
 };
@@ -597,7 +599,7 @@ const protectedPaths = (ctx: ValidateCtx) => [...ctx.projects.values(), homedir(
 function notSecretLike(v: string, name: string, ctx: ValidateCtx) {
   const paths = protectedPaths(ctx);
   const forms = v.length >= MIN_SECRET_LENGTH ? [v, ...derivedForms(v)] : [v];
-  if (forms.some((f) => protectedLike(f, paths))) throw refuse("mcp_secret_not_secret", `${name}: a path (or a part of one) cannot be a secret`, { name });
+  if (forms.some((f) => protectedLike(f, paths))) throw refuse(McpRefused, "mcp_secret_not_secret", `${name}: a path (or a part of one) cannot be a secret`, { params: { name } });
 }
 const hasPlaceholder = (s: string) => s.includes(MCP_PROJECT_PLACEHOLDER);
 const argLooksSecret = (a: string) => maskAll(a) !== a;
@@ -613,15 +615,15 @@ export function validateLaunch(x: unknown): LaunchSpec {
   };
   switch (x.kind as LaunchSpec["kind"]) {
     case "npm": {
-      if (typeof x.package !== "string" || !NPM_NAME.test(x.package)) throw refuse("mcp_unpinnable", "an npm package name (no git, URL, file or path spec)");
+      if (typeof x.package !== "string" || !NPM_NAME.test(x.package)) throw refuse(McpRefused, "mcp_unpinnable", "an npm package name (no git, URL, file or path spec)");
       if (typeof x.version !== "string" || !versionOk("npm", x.version)) throw bad("launch.version", "launch.version: none, an exact version, a tag or a range (one word)");
       return { kind: "npm", package: x.package, version: x.version, ...(optBin(x.bin) ? { bin: x.bin } : {}), args };
     }
     case "pypi": {
-      if (typeof x.package !== "string" || !PYPI_NAME.test(x.package)) throw refuse("mcp_unpinnable", "a PyPI package name (no git, URL or path spec)");
+      if (typeof x.package !== "string" || !PYPI_NAME.test(x.package)) throw refuse(McpRefused, "mcp_unpinnable", "a PyPI package name (no git, URL or path spec)");
       if (typeof x.version !== "string" || !versionOk("pypi", x.version)) throw bad("launch.version", "launch.version: none, an exact version, a specifier or a tag (one word)");
       const w = strArr(x.with, "launch.with", 16);
-      if (w.some((s) => !PYPI_WITH.test(s))) throw refuse("mcp_unpinnable", "--with takes package names, optionally ==version (no git, URL or path spec)");
+      if (w.some((s) => !PYPI_WITH.test(s))) throw refuse(McpRefused, "mcp_unpinnable", "--with takes package names, optionally ==version (no git, URL or path spec)");
       if (x.python !== undefined && x.python !== null && x.python !== "" && (typeof x.python !== "string" || !PYTHON_VERSION.test(x.python))) throw bad("launch.python");
       return { kind: "pypi", package: x.package, version: x.version, ...(optBin(x.bin) ? { bin: x.bin } : {}), with: w, ...(x.python ? { python: x.python } : {}), args };
     }
@@ -634,7 +636,7 @@ export function validateLaunch(x: unknown): LaunchSpec {
       return { kind: "docker", image: x.image, tag: x.tag, ...(x.digest ? { digest: x.digest } : {}), flags, args };
     }
     case "command": {
-      if (typeof x.command !== "string" || !x.command || x.command.length > MCP_LIMITS.commandChars || x.command.includes("\0")) throw refuse("mcp_bad_command", "an absolute command path (or a name on the PATH)");
+      if (typeof x.command !== "string" || !x.command || x.command.length > MCP_LIMITS.commandChars || x.command.includes("\0")) throw refuse(McpRefused, "mcp_bad_command", "an absolute command path (or a name on the PATH)");
       return { kind: "command", command: x.command, args };
     }
   }
@@ -659,9 +661,9 @@ const DOCKER_ATTACHED = "docker run's --name and -d / --detach are piayn's (the 
  * (it would be the image docker runs instead of the pinned one) and `--`, is refused; so are --name and -d / --detach.
  */
 export function checkDockerFlags(flags: readonly string[]): void {
-  for (const f of flags) if (/^(--name(=|$)|-d$|--detach(=|$))/.test(f) || /^-[a-zA-Z]*d[a-zA-Z]*$/.test(f) && !f.startsWith("--")) throw refuse("mcp_bad_command", DOCKER_ATTACHED);
-  const unknown = (f: string) => refuse("mcp_bad_command", `docker run flag ${f.slice(0, 64)} is not known: write it as --flag=value`);
-  const envName = (v: string) => { if (!ENV_NAME.test(v)) throw refuse("mcp_bad_command", "docker run -e takes a variable name (its value is an env entry)"); };
+  for (const f of flags) if (/^(--name(=|$)|-d$|--detach(=|$))/.test(f) || /^-[a-zA-Z]*d[a-zA-Z]*$/.test(f) && !f.startsWith("--")) throw refuse(McpRefused, "mcp_bad_command", DOCKER_ATTACHED);
+  const unknown = (f: string) => refuse(McpRefused, "mcp_bad_command", `docker run flag ${f.slice(0, 64)} is not known: write it as --flag=value`);
+  const envName = (v: string) => { if (!ENV_NAME.test(v)) throw refuse(McpRefused, "mcp_bad_command", "docker run -e takes a variable name (its value is an env entry)"); };
   for (let i = 0; i < flags.length; i++) {
     const f = flags[i]!;
     const eq = f.indexOf("=");
@@ -670,7 +672,7 @@ export function checkDockerFlags(flags: readonly string[]): void {
     if (/^-[a-zA-Z]{2,}$/.test(f)) { if ([...f.slice(1)].every((c) => DOCKER_BOOL_FLAGS.has(`-${c}`))) continue; throw unknown(f); }
     if (DOCKER_VALUE_FLAGS.has(f)) {
       const v = flags[++i];
-      if (v === undefined) throw refuse("mcp_bad_command", `docker run ${f} needs a value`);
+      if (v === undefined) throw refuse(McpRefused, "mcp_bad_command", `docker run ${f} needs a value`);
       if (f === "-e" || f === "--env") envName(v);
       continue;
     }
@@ -682,24 +684,24 @@ export function checkDockerFlags(flags: readonly string[]): void {
 function envEntries(x: unknown, scope: McpServer["scope"]): { entries: EnvEntry[]; values: Record<string, SecretInput> } {
   if (x === undefined) return { entries: [], values: {} };
   if (!Array.isArray(x)) throw bad("env");
-  if (x.length > MCP_LIMITS.env) throw refuse("mcp_bad_env", `at most ${MCP_LIMITS.env} env entries`, { max: MCP_LIMITS.env });
+  if (x.length > MCP_LIMITS.env) throw refuse(McpRefused, "mcp_bad_env", `at most ${MCP_LIMITS.env} env entries`, { params: { max: MCP_LIMITS.env } });
   const entries: EnvEntry[] = [];
   const values: Record<string, SecretInput> = {};
   const seen = new Set<string>();
   for (const e of x) {
     if (!isObj(e) || typeof e.name !== "string" || !ENV_NAME.test(e.name) || seen.has(e.name)) throw bad("env.name");
     seen.add(e.name);
-    if (envReserved(e.name)) throw refuse("mcp_env_reserved", `${e.name}: piayn's own variables cannot be set`, { name: e.name });
+    if (envReserved(e.name)) throw refuse(McpRefused, "mcp_env_reserved", `${e.name}: piayn's own variables cannot be set`, { params: { name: e.name } });
     if (e.secret === true) {
-      if (envMustBePlain(e.name)) throw refuse("mcp_env_must_be_plain", `${e.name} changes how the server runs: it must be a plain value`, { name: e.name });
+      if (envMustBePlain(e.name)) throw refuse(McpRefused, "mcp_env_must_be_plain", `${e.name} changes how the server runs: it must be a plain value`, { params: { name: e.name } });
       entries.push({ name: e.name, secret: true });
       if ("value" in e) values[e.name] = e.value === null ? null : secretValue(e.value, `env.${e.name}`, MCP_LIMITS.envValueBytes);
     } else if (e.secret === false || e.secret === undefined) {
       if (typeof e.value !== "string" || e.value.includes("\0") || Buffer.byteLength(e.value) > MCP_LIMITS.envValueBytes) {
-        throw refuse("mcp_bad_env", `env ${e.name}: a plain value of at most ${MCP_LIMITS.envValueBytes} bytes`, { max: MCP_LIMITS.env });
+        throw refuse(McpRefused, "mcp_bad_env", `env ${e.name}: a plain value of at most ${MCP_LIMITS.envValueBytes} bytes`, { params: { max: MCP_LIMITS.env } });
       }
-      if (maskSecrets(e.value).text !== e.value || maskAll(e.value) !== e.value) throw refuse("mcp_plain_looks_secret", `env ${e.name} looks like a secret: make it a secret entry`, { name: e.name });
-      if (scope !== "project" && hasPlaceholder(e.value)) throw refuse("mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
+      if (maskSecrets(e.value).text !== e.value || maskAll(e.value) !== e.value) throw refuse(McpRefused, "mcp_plain_looks_secret", `env ${e.name} looks like a secret: make it a secret entry`, { params: { name: e.name } });
+      if (scope !== "project" && hasPlaceholder(e.value)) throw refuse(McpRefused, "mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
       entries.push({ name: e.name, secret: false, value: e.value });
     } else throw bad("env.secret");
   }
@@ -708,11 +710,11 @@ function envEntries(x: unknown, scope: McpServer["scope"]): { entries: EnvEntry[
 function passEnvOf(x: unknown): string[] {
   if (x === undefined) return [];
   if (!Array.isArray(x)) throw bad("passEnv");
-  if (x.length > MCP_LIMITS.passEnv) throw refuse("mcp_bad_pass_env", `at most ${MCP_LIMITS.passEnv} names`, { name: "" });
+  if (x.length > MCP_LIMITS.passEnv) throw refuse(McpRefused, "mcp_bad_pass_env", `at most ${MCP_LIMITS.passEnv} names`, { params: { name: "" } });
   const out: string[] = [];
   for (const n of x) {
     if (typeof n !== "string" || !ENV_NAME.test(n)) throw bad("passEnv");
-    if (passEnvDenied(n)) throw refuse("mcp_bad_pass_env", `${n} cannot be handed on by name (set it as the server's own env entry)`, { name: n });
+    if (passEnvDenied(n)) throw refuse(McpRefused, "mcp_bad_pass_env", `${n} cannot be handed on by name (set it as the server's own env entry)`, { params: { name: n } });
     if (!out.includes(n)) out.push(n);
   }
   return out;
@@ -724,7 +726,7 @@ function limitsOf(x: unknown, base: McpLimitValues): McpLimitValues {
   for (const k of Object.keys(MCP_LIMIT_RANGES) as (keyof McpLimitValues)[]) {
     if (x[k] === undefined) continue;
     const { min, max } = MCP_LIMIT_RANGES[k];
-    if (!Number.isInteger(x[k]) || x[k] < min || x[k] > max) throw refuse("mcp_bad_limits", `${k}: a whole number from ${min} to ${max}`, { field: k, min, max });
+    if (!Number.isInteger(x[k]) || x[k] < min || x[k] > max) throw refuse(McpRefused, "mcp_bad_limits", `${k}: a whole number from ${min} to ${max}`, { params: { field: k, min, max } });
     out[k] = x[k];
   }
   return out;
@@ -735,7 +737,7 @@ function toolsOf(x: unknown, base: McpServer["tools"]): McpServer["tools"] {
   const list = (v: unknown, prev: string[]) => {
     if (v === undefined) return [...prev];
     if (!Array.isArray(v) || v.length > MCP_LIMITS.toolFilters || v.some((t) => typeof t !== "string" || !MCP_TOOL_PATTERN.test(t))) {
-      throw refuse("mcp_bad_tools", `at most ${MCP_LIMITS.toolFilters} tool names (letters, digits, _ . -; a trailing * for a prefix)`, { max: MCP_LIMITS.toolFilters });
+      throw refuse(McpRefused, "mcp_bad_tools", `at most ${MCP_LIMITS.toolFilters} tool names (letters, digits, _ . -; a trailing * for a prefix)`, { params: { max: MCP_LIMITS.toolFilters } });
     }
     return [...new Set(v as string[])];
   };
@@ -746,14 +748,14 @@ function toolsOf(x: unknown, base: McpServer["tools"]): McpServer["tools"] {
 
 /** checkMcpUrl (§4.2) as far as a save needs it: http(s), length, no userinfo or fragment, a port, a host. */
 export function checkUrl(raw: unknown): URL {
-  if (typeof raw !== "string" || !raw || raw.length > MCP_LIMITS.originChars || /[\s\0]/.test(raw)) throw refuse("mcp_bad_url", "an http:// or https:// URL");
+  if (typeof raw !== "string" || !raw || raw.length > MCP_LIMITS.originChars || /[\s\0]/.test(raw)) throw refuse(McpRefused, "mcp_bad_url", "an http:// or https:// URL");
   let u: URL;
-  try { u = new URL(raw); } catch { throw refuse("mcp_bad_url", "an http:// or https:// URL"); }
-  if (u.protocol !== "http:" && u.protocol !== "https:") throw refuse("mcp_url_scheme", "only http:// and https:// URLs");
-  if (u.username || u.password) throw refuse("mcp_url_userinfo", "no user or password in the URL: send it as a header");
-  if (raw.includes("#")) throw refuse("mcp_bad_url", "no #fragment in the URL");
+  try { u = new URL(raw); } catch { throw refuse(McpRefused, "mcp_bad_url", "an http:// or https:// URL"); }
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw refuse(McpRefused, "mcp_url_scheme", "only http:// and https:// URLs");
+  if (u.username || u.password) throw refuse(McpRefused, "mcp_url_userinfo", "no user or password in the URL: send it as a header");
+  if (raw.includes("#")) throw refuse(McpRefused, "mcp_bad_url", "no #fragment in the URL");
   const host = u.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "");
-  if (!host || (!isIP(host) && !/^[A-Za-z0-9.-]{1,253}$/.test(host))) throw refuse("mcp_bad_url", "the URL's host is not a name or an IP address");
+  if (!host || (!isIP(host) && !/^[A-Za-z0-9.-]{1,253}$/.test(host))) throw refuse(McpRefused, "mcp_bad_url", "the URL's host is not a name or an IP address");
   return u;
 }
 /**
@@ -768,7 +770,7 @@ export function provisionalNet(hostname: string): McpNet {
   if (!isIP(h)) return "public";
   refreshOwnAddresses(); // an interface that came up since: its address is this box's own (loopback)
   const c = addressClass(h);
-  if (c === "never") throw refuse("mcp_address_denied", "this address is never allowed (link-local, multicast, reserved, IPv4-mapped, ...)", undefined, 400);
+  if (c === "never") throw refuse(McpRefused, "mcp_address_denied", "this address is never allowed (link-local, multicast, reserved, IPv4-mapped, ...)", { status: 400 });
   return c;
 }
 
@@ -785,12 +787,12 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
   const changed = new Set<string>();
   if (existing) {
     for (const f of ["scope", "projectId", "transport", "id"] as const) {
-      if ((x[f] ?? undefined) !== undefined && x[f] !== (existing as any)[f]) throw refuse("mcp_immutable", `${f} cannot be changed`, { field: f });
+      if ((x[f] ?? undefined) !== undefined && x[f] !== (existing as any)[f]) throw refuse(McpRefused, "mcp_immutable", `${f} cannot be changed`, { params: { field: f } });
     }
   }
   // (wave 7.6) hostId: a scope host server's, given at the create only (immutable as scope; `remote` never comes from a request)
-  if (existing && x.hostId !== undefined && x.hostId !== null && x.hostId !== existing.remote?.hostId) throw refuse("mcp_immutable", "hostId cannot be changed", { field: "hostId" });
-  if (x.remote !== undefined) throw refuse("mcp_immutable", "remote is set by piayn", { field: "remote" });
+  if (existing && x.hostId !== undefined && x.hostId !== null && x.hostId !== existing.remote?.hostId) throw refuse(McpRefused, "mcp_immutable", "hostId cannot be changed", { params: { field: "hostId" } });
+  if (x.remote !== undefined) throw refuse(McpRefused, "mcp_immutable", "remote is set by piayn", { params: { field: "remote" } });
   const scope: McpServer["scope"] = existing?.scope ?? x.scope;
   if (scope !== "global" && scope !== "host" && scope !== "project") throw bad("scope");
   const transport: McpServer["transport"] = existing?.transport ?? x.transport;
@@ -800,26 +802,26 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
   if (!existing) {
     if (scope === "project") {
       const r = typeof x.projectId === "string" ? ctx.remoteProjects?.get(x.projectId) : undefined;
-      if (typeof x.projectId !== "string" || (!ctx.projects.has(x.projectId) && !r)) throw refuse("mcp_no_project", "no such project");
+      if (typeof x.projectId !== "string" || (!ctx.projects.has(x.projectId) && !r)) throw refuse(McpRefused, "mcp_no_project", "no such project");
       projectId = x.projectId;
       if (r) {
         const h = ctx.hosts?.get(r.hostId);
-        if (!h) throw refuse("mcp_no_host", "the project's SSH host is gone");
+        if (!h) throw refuse(McpRefused, "mcp_no_host", "the project's SSH host is gone");
         remote = { hostId: r.hostId, dest: h.dest };
       }
-    } else if (x.projectId !== undefined && x.projectId !== null) throw refuse("mcp_project_only", "a global server has no project");
+    } else if (x.projectId !== undefined && x.projectId !== null) throw refuse(McpRefused, "mcp_project_only", "a global server has no project");
     if (scope === "host") {
       const h = typeof x.hostId === "string" ? ctx.hosts?.get(x.hostId) : undefined;
-      if (!h) throw refuse("mcp_no_host", "no such SSH host");
+      if (!h) throw refuse(McpRefused, "mcp_no_host", "no such SSH host");
       remote = { hostId: x.hostId, dest: h.dest };
     } else if (x.hostId !== undefined && x.hostId !== null) throw bad("hostId", "only a host server names a host");
   }
   const name = x.name === undefined && existing ? existing.name : x.name;
-  if (typeof name !== "string" || !MCP_NAME.test(name) || name.length > MCP_NAME_MAX) throw refuse("mcp_bad_name", `a name of 1-${MCP_NAME_MAX} lowercase letters and digits, words joined by single "-"`, { max: MCP_NAME_MAX });
+  if (typeof name !== "string" || !MCP_NAME.test(name) || name.length > MCP_NAME_MAX) throw refuse(McpRefused, "mcp_bad_name", `a name of 1-${MCP_NAME_MAX} lowercase letters and digits, words joined by single "-"`, { params: { max: MCP_NAME_MAX } });
   if (existing && name !== existing.name) changed.add("name");
   // one name per scope key: this computer's global servers / one host's / one project's
   const taken = ctx.doc.servers.some((s) => s.id !== existing?.id && s.scope === scope && s.name === name && (scope === "global" || (scope === "host" ? s.remote?.hostId === remote?.hostId : s.projectId === projectId)));
-  if (taken) throw refuse("mcp_name_taken", "another server here has this name");
+  if (taken) throw refuse(McpRefused, "mcp_name_taken", "another server here has this name");
 
   const patch: SecretPatch = { env: {}, headers: {} };
   const server: McpServer = {
@@ -835,7 +837,7 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
   };
 
   if (transport === "stdio") {
-    if (x.http !== undefined) throw refuse("mcp_immutable", "a stdio server has no http part", { field: "http" });
+    if (x.http !== undefined) throw refuse(McpRefused, "mcp_immutable", "a stdio server has no http part", { params: { field: "http" } });
     const prev = existing?.stdio;
     const st = x.stdio === undefined ? {} : x.stdio;
     if (!isObj(st)) throw bad("stdio");
@@ -849,15 +851,15 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
       // computer's PATH or files)
       if (launch.kind === "command" && st.launch !== undefined) {
         const abs = ctx.remoteResolved?.command ?? (launch.command.startsWith("/") ? launch.command : undefined);
-        if (!abs) throw refuse("mcp_bad_command", `${launch.command}: give the absolute path on the SSH host`);
+        if (!abs) throw refuse(McpRefused, "mcp_bad_command", `${launch.command}: give the absolute path on the SSH host`);
         launchNow = { ...launch, command: abs };
       }
     } else if (launch.kind === "command" && !isAbsolute(launch.command)) {
       const abs = whichCommand(launch.command, { env: ctx.env, projectPaths: [...ctx.projects.values()] });
-      if (!abs) throw refuse("mcp_bad_command", `${launch.command} is not on the server's PATH: give the absolute path`);
+      if (!abs) throw refuse(McpRefused, "mcp_bad_command", `${launch.command} is not on the server's PATH: give the absolute path`);
       launchNow = { ...launch, command: abs };
     }
-    if (!remote && launchNow.kind === "command" && !executable(launchNow.command)) throw refuse("mcp_bad_command", "the command is not an executable file");
+    if (!remote && launchNow.kind === "command" && !executable(launchNow.command)) throw refuse(McpRefused, "mcp_bad_command", "the command is not an executable file");
     const { entries, values } = st.env === undefined ? { entries: prev ? prev.env.map((e) => ({ ...e })) : [], values: {} } : envEntries(st.env, scope);
     // (Stage 3.7j) docker's own variables come from piayn's environment only (mcpEnv): a docker server's entry is refused
     // when the request sets the env or the launch (an entry a server saved before 3.7j keeps: mcpEnv drops it, and an
@@ -869,7 +871,7 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     const passEnv = st.passEnv === undefined ? [...(prev?.passEnv ?? [])] : passEnvOf(st.passEnv);
     const cwd = st.cwd === undefined ? prev?.cwd ?? "neutral" : st.cwd;
     if (cwd !== "neutral" && cwd !== "project") throw bad("stdio.cwd");
-    if (cwd === "project" && scope !== "project") throw refuse("mcp_project_only", "cwd \"project\" is for project servers only");
+    if (cwd === "project" && scope !== "project") throw refuse(McpRefused, "mcp_project_only", "cwd \"project\" is for project servers only");
     const opt = (k: "allowInstallScripts" | "allowBuild" | "allowRepoHooks" | "reachesHome") => bool(st[k], `stdio.${k}`, prev?.[k] ?? false);
     // (wave 7.6) a remote server's realpaths are its host's (the routes' `which`, ctx.remoteResolved), never this computer's
     const resolved = st.launch === undefined && prev ? { ...prev.resolved }
@@ -883,21 +885,21 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
       resolved,
     };
     const tokens = launchTokens(launchNow);
-    if (scope !== "project" && tokens.some(hasPlaceholder)) throw refuse("mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
+    if (scope !== "project" && tokens.some(hasPlaceholder)) throw refuse(McpRefused, "mcp_project_only", `${MCP_PROJECT_PLACEHOLDER} is for project servers only`);
     if (prev && canonicalJson(prev.launch) !== canonicalJson(launchNow)) changed.add("launch");
     if (prev && canonicalJson({ e: prev.env, p: prev.passEnv, c: prev.cwd }) !== canonicalJson({ e: entries, p: passEnv, c: cwd })) changed.add("launch");
   } else {
-    if (x.stdio !== undefined) throw refuse("mcp_immutable", "an http server has no stdio part", { field: "stdio" });
+    if (x.stdio !== undefined) throw refuse(McpRefused, "mcp_immutable", "an http server has no stdio part", { params: { field: "stdio" } });
     const prev = existing?.http;
     const h = x.http === undefined ? {} : x.http;
     if (!isObj(h)) throw bad("http");
-    if (!prev && h.url === undefined) throw refuse("mcp_bad_url", "a create needs http.url");
+    if (!prev && h.url === undefined) throw refuse(McpRefused, "mcp_bad_url", "a create needs http.url");
     let origin = prev?.origin ?? "", net: McpNet = prev?.net ?? "public";
     if (h.url !== undefined) {
       const u = checkUrl(h.url);
       origin = u.origin;
       net = ctx.net ?? provisionalNet(u.hostname);
-      if (net === "public" && u.protocol !== "https:") throw refuse("mcp_url_scheme", "a public address needs https://");
+      if (net === "public" && u.protocol !== "https:") throw refuse(McpRefused, "mcp_url_scheme", "a public address needs https://");
       patch.url = u.href;
     }
     const auth = h.auth === undefined ? prev?.auth ?? "none" : h.auth;
@@ -909,19 +911,19 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
     let headers = prev ? prev.headers.map((n) => ({ ...n })) : [];
     if (h.headers !== undefined) {
       if (!Array.isArray(h.headers)) throw bad("http.headers");
-      if (h.headers.length > MCP_LIMITS.headers) throw refuse("mcp_bad_header", `at most ${MCP_LIMITS.headers} headers`, { name: "" });
+      if (h.headers.length > MCP_LIMITS.headers) throw refuse(McpRefused, "mcp_bad_header", `at most ${MCP_LIMITS.headers} headers`, { params: { name: "" } });
       headers = [];
       for (const e of h.headers) {
-        if (!isObj(e) || typeof e.name !== "string" || !HEADER_NAME.test(e.name) || e.name.length > MCP_LIMITS.headerNameChars) throw refuse("mcp_bad_header", "a header name is an HTTP token", { name: typeof e?.name === "string" ? e.name.slice(0, 64) : "" });
-        if (HEADER_RESERVED.test(e.name) || (auth === "bearer" && /^authorization$/i.test(e.name))) throw refuse("mcp_header_reserved", `${e.name} is set by piayn`, { name: e.name });
-        if (headers.some((o) => o.name.toLowerCase() === e.name.toLowerCase())) throw refuse("mcp_bad_header", `${e.name} given twice`, { name: e.name });
+        if (!isObj(e) || typeof e.name !== "string" || !HEADER_NAME.test(e.name) || e.name.length > MCP_LIMITS.headerNameChars) throw refuse(McpRefused, "mcp_bad_header", "a header name is an HTTP token", { params: { name: typeof e?.name === "string" ? e.name.slice(0, 64) : "" } });
+        if (HEADER_RESERVED.test(e.name) || (auth === "bearer" && /^authorization$/i.test(e.name))) throw refuse(McpRefused, "mcp_header_reserved", `${e.name} is set by piayn`, { params: { name: e.name } });
+        if (headers.some((o) => o.name.toLowerCase() === e.name.toLowerCase())) throw refuse(McpRefused, "mcp_bad_header", `${e.name} given twice`, { params: { name: e.name } });
         headers.push({ name: e.name });
         if ("value" in e) patch.headers[e.name] = e.value === null ? null : headerValue(e.value, e.name);
       }
     }
     // (Stage 3.7r) an edit that turns bearer on keeps no Authorization header of before (the edit form switches auth)
     const authHeader = auth === "bearer" ? headers.find((e) => /^authorization$/i.test(e.name)) : undefined;
-    if (authHeader) throw refuse("mcp_header_reserved", `${authHeader.name} is set by piayn`, { name: authHeader.name });
+    if (authHeader) throw refuse(McpRefused, "mcp_header_reserved", `${authHeader.name} is set by piayn`, { params: { name: authHeader.name } });
     server.http = { origin, net, auth, headers, legacySse: false };
     if (prev && (prev.origin !== origin || prev.net !== net)) changed.add("launch");
   }
@@ -935,16 +937,16 @@ export function buildServer(input: unknown, ctx: ValidateCtx, existing?: McpServ
   if (protocol !== undefined && protocol !== null && protocol !== "auto" && protocol !== MCP_MODERN) throw bad("protocol", `protocol is "auto" or "${MCP_MODERN}"`);
   if (protocol === MCP_MODERN) server.protocol = MCP_MODERN;
   if (existing && x.protocol !== undefined && (existing.protocol ?? "auto") !== (server.protocol ?? "auto")) changed.add("filters");
-  if (server.unattended && server.stdio?.reachesHome) throw refuse("bad_mcp", "a server that reaches piayn's own files never runs unattended", { field: "unattended" });
+  if (server.unattended && server.stdio?.reachesHome) throw refuse(McpRefused, "bad_mcp", "a server that reaches piayn's own files never runs unattended", { params: { field: "unattended" } });
   if (existing && (x.limits !== undefined || x.tools !== undefined || x.unattended !== undefined || x.instructions !== undefined || x.maskPatterns !== undefined)) changed.add("filters");
   if (Object.keys(patch.env).length || Object.keys(patch.headers).length || patch.bearer !== undefined) changed.add("secrets");
   return { server, patch, changed: [...changed] };
 }
 function headerValue(v: unknown, name: string): string {
-  if (typeof v !== "string") throw refuse("mcp_bad_header", `${name}: a value`, { name });
+  if (typeof v !== "string") throw refuse(McpRefused, "mcp_bad_header", `${name}: a value`, { params: { name } });
   const t = v.trim();
   if (!t || Buffer.byteLength(t, "latin1") > MCP_LIMITS.headerValueBytes || !HEADER_VALUE_OK.test(t) || [...t].some((c) => c.charCodeAt(0) > 0xff)) {
-    throw refuse("mcp_bad_header", `${name}: 1 to ${MCP_LIMITS.headerValueBytes} characters, no control characters, Latin-1 only`, { name });
+    throw refuse(McpRefused, "mcp_bad_header", `${name}: 1 to ${MCP_LIMITS.headerValueBytes} characters, no control characters, Latin-1 only`, { params: { name } });
   }
   return t;
 }
@@ -987,7 +989,7 @@ export function applySecrets(server: McpServer, patch: SecretPatch, ctx: Validat
       const paths = protectedPaths(ctx);
       // only the parts long enough to be registered (a short query value masks nothing)
       if (urlSecrets(url).some((p) => p.length >= MIN_SECRET_LENGTH && [p, ...derivedForms(p)].some((d) => protectedLike(d, paths)))) {
-        throw refuse("mcp_secret_not_secret", "url: a path (or a part of one) cannot be in the URL's query or a key-like path segment", { name: "url" });
+        throw refuse(McpRefused, "mcp_secret_not_secret", "url: a path (or a part of one) cannot be in the URL's query or a key-like path segment", { params: { name: "url" } });
       }
       row.url = url;
     }
@@ -1006,21 +1008,21 @@ export function applySecrets(server: McpServer, patch: SecretPatch, ctx: Validat
       const v = given === undefined ? (originChanged ? undefined : stored) : given;
       if (v) { notSecretLike(v, h.name, ctx); headers[h.name] = v; }
     }
-    for (const n of Object.keys(patch.headers)) if (!server.http.headers.some((h) => h.name === n)) throw refuse("mcp_bad_header", `${n}: not one of the server's headers`, { name: n });
-    if (need.length) throw refuse("mcp_secret_required", "the address changed: send these values again", { names: need });
+    for (const n of Object.keys(patch.headers)) if (!server.http.headers.some((h) => h.name === n)) throw refuse(McpRefused, "mcp_bad_header", `${n}: not one of the server's headers`, { params: { name: n } });
+    if (need.length) throw refuse(McpRefused, "mcp_secret_required", "the address changed: send these values again", { params: { names: need } });
     if (Object.keys(headers).length) row.headers = headers;
   }
   const values = [...Object.values(row.env ?? {}), ...Object.values(row.headers ?? {}), ...(row.bearer ? [row.bearer] : [])];
-  if (values.length > MCP_LIMITS.secretsPerServer) throw refuse("mcp_bad_env", `at most ${MCP_LIMITS.secretsPerServer} secret values per server`, { max: MCP_LIMITS.secretsPerServer });
+  if (values.length > MCP_LIMITS.secretsPerServer) throw refuse(McpRefused, "mcp_bad_env", `at most ${MCP_LIMITS.secretsPerServer} secret values per server`, { params: { max: MCP_LIMITS.secretsPerServer } });
   const others = Object.entries(ctx.secrets.servers).filter(([id]) => id !== server.id).reduce((n, [, r]) => n + Object.keys(r.env ?? {}).length + Object.keys(r.headers ?? {}).length + (r.bearer ? 1 : 0), 0);
-  if (others + values.length > MCP_LIMITS.secretsTotal) throw refuse("mcp_too_many", `at most ${MCP_LIMITS.secretsTotal} secret values in all`, { max: MCP_LIMITS.secretsTotal });
+  if (others + values.length > MCP_LIMITS.secretsTotal) throw refuse(McpRefused, "mcp_too_many", `at most ${MCP_LIMITS.secretsTotal} secret values in all`, { params: { max: MCP_LIMITS.secretsTotal } });
   if (server.stdio) {
     const tokens = launchTokens(server.stdio.launch);
     tokens.forEach((t, index) => {
-      if (argLooksSecret(t) || values.some((v) => v.length >= 4 && t.includes(v))) throw refuse("mcp_secret_in_args", "an argument holds a secret: move it to a secret env entry", { index });
+      if (argLooksSecret(t) || values.some((v) => v.length >= 4 && t.includes(v))) throw refuse(McpRefused, "mcp_secret_in_args", "an argument holds a secret: move it to a secret env entry", { params: { index } });
     });
     for (const e of server.stdio.env) {
-      if (!e.secret && values.some((v) => v.length >= 4 && e.value.includes(v))) throw refuse("mcp_plain_looks_secret", `env ${e.name} holds a secret value`, { name: e.name });
+      if (!e.secret && values.some((v) => v.length >= 4 && e.value.includes(v))) throw refuse(McpRefused, "mcp_plain_looks_secret", `env ${e.name} holds a secret value`, { params: { name: e.name } });
     }
   }
   return row;

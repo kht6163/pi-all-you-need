@@ -22,7 +22,8 @@ import type { McpPinned, McpProc } from "../ssh/helper-mcp.ts";
 import { writeFileAtomic } from "../home.ts";
 import { maskClip } from "../mask.ts";
 import { dockerTrouble } from "../docker-names.ts";
-import { McpRefused, refuse } from "./config.ts";
+import { McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { installFile, readInstall, type McpPaths } from "./host.ts";
 import { DOCKER_INSPECT_FORMAT, INSTALL_TIMEOUT_MS, repoDigestOf, specHash } from "./install.ts";
 import { newNonce } from "./procs.ts";
@@ -63,30 +64,30 @@ export type RemoteDockerJob = {
   notePin?(changed: boolean): void;
   now?: () => number;
 };
-const failed = (message: string) => refuse("mcp_install_failed", message);
+const failed = (message: string) => refuse(McpRefused, "mcp_install_failed", message);
 const OUT_KEEP = 64 * 1024;
 
 /** The install on the host (see the module comment); resolves with the image it pinned. */
 export async function installRemoteDocker(j: RemoteDockerJob): Promise<RemoteImage> {
   const s = j.server, st = s.stdio!, l = st.launch;
-  if (l.kind !== "docker" || !s.remote) throw refuse("bad_mcp", "only a docker server of an SSH host is installed there", { field: "kind" });
+  if (l.kind !== "docker" || !s.remote) throw refuse(McpRefused, "bad_mcp", "only a docker server of an SSH host is installed there", { params: { field: "kind" } });
   const timeoutMs = j.timeoutMs ?? INSTALL_TIMEOUT_MS;
   const now = j.now ?? Date.now;
   j.recheck();
   const rec = readInstall(j.mp, s.id);
-  if (!(rec?.remote === true && rec.seq === s.install.seq && rec.approval === s.approval?.hash)) throw refuse("mcp_not_installed", "the docker program on the SSH host is not pinned: approve the server again");
+  if (!(rec?.remote === true && rec.seq === s.install.seq && rec.approval === s.approval?.hash)) throw refuse(McpRefused, "mcp_not_installed", "the docker program on the SSH host is not pinned: approve the server again");
   // (Stage 10.5v, D522) the host's docker as it is now (an update since the approval asks for none), its pin taken now:
   // each step runs exactly that file
   const found = await runtimesOnHost(j.host, s);
   const [pin] = await pinNow(j.host, found.server, found.win);
   const docker = found.server.stdio!.resolved.docker;
-  if (!docker || !pin) throw refuse("mcp_runtime_missing", "docker is not known on the SSH host", { runtime: "docker" });
+  if (!docker || !pin) throw refuse(McpRefused, "mcp_runtime_missing", "docker is not known on the SSH host", { params: { runtime: "docker" } });
   let info: Awaited<ReturnType<McpHost["info"]>>, prep: Awaited<ReturnType<McpHost["prep"]>>;
   try { info = await j.host.info(); prep = await j.host.prep(s.id); } catch (e) { throw sshRefusal(e, "docker"); }
   const win = info.platform?.os === "windows";
   const given = l.digest ? `${l.image}@${l.digest}` : `${l.image}:${l.tag}`;
   // (Stage 3.7m's: only images a registry serves)
-  const notPullable = (why: string) => refuse("mcp_install_failed", `docker ${why} ${given}: an MCP docker image must be pullable from a registry (a local build is not supported)`, { pull: given });
+  const notPullable = (why: string) => refuse(McpRefused, "mcp_install_failed", `docker ${why} ${given}: an MCP docker image must be pullable from a registry (a local build is not supported)`, { params: { pull: given } });
   const cancelled = () => failed("the install was cancelled");
 
   /**
@@ -139,10 +140,10 @@ export async function installRemoteDocker(j: RemoteDockerJob): Promise<RemoteIma
     }
     if (j.signal.aborted) throw cancelled();
     if (timedOut) throw failed(`docker did not finish in ${Math.round(timeoutMs / 60_000) || 1} minutes`);
-    if (!("exit" in end)) throw refuse("mcp_ssh_closed", "the SSH connection to the host closed during the install");
+    if (!("exit" in end)) throw refuse(McpRefused, "mcp_ssh_closed", "the SSH connection to the host closed during the install");
     if (end.exit.code !== 0) {
       const reason = dockerTrouble(seen);
-      if (reason) throw refuse("mcp_docker_unavailable", `the docker daemon on the SSH host cannot be reached (${reason})`, { reason });
+      if (reason) throw refuse(McpRefused, "mcp_docker_unavailable", `the docker daemon on the SSH host cannot be reached (${reason})`, { params: { reason } });
       throw exitFail();
     }
     return { head: kept, tail: seen };

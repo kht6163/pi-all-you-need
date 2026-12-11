@@ -19,7 +19,8 @@ import { fileURLToPath } from "node:url";
 import { fileIdentity, holds, sensitiveHostPaths, type GuardedProject } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { ProjectStore } from "../projects.ts";
-import { canonicalJson, configWarnings, DOCKER_FIXED_ENV, isApproved, launchTokens, packagePinned, passEnvDenied, refuse, searchPath, sha256hex, type SecretRow } from "./config.ts";
+import { canonicalJson, configWarnings, DOCKER_FIXED_ENV, isApproved, launchTokens, packagePinned, passEnvDenied, searchPath, sha256hex, type SecretRow, McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { MCP_PROJECT_PLACEHOLDER, type ApprovalCtx, type McpServer, type McpWarning } from "./types.ts";
 
 /**
@@ -56,7 +57,7 @@ export const ownDir = (d: string) => {
   mkdirSync(d, { recursive: true, mode: 0o700 });
   let own = false;
   try { own = lstatSync(d).isDirectory(); } catch {}
-  if (!own) throw refuse("mcp_spawn_failed", "an MCP folder of the server's own is not a folder (a link?)");
+  if (!own) throw refuse(McpRefused, "mcp_spawn_failed", "an MCP folder of the server's own is not a folder (a link?)");
   try { chmodSync(d, 0o700); } catch {}
 };
 /**
@@ -86,18 +87,18 @@ export function neutralCwd(mp: McpPaths, id: string): string {
 
 /** The project's folder for `${project}` and cwd "project": its stored realpath must still be itself and a folder (projects.check). */
 export function projectFolder(p: { id: string; path: string } | null): string {
-  if (!p) throw refuse("mcp_project_only", "this server has no project");
+  if (!p) throw refuse(McpRefused, "mcp_project_only", "this server has no project");
   let real = "";
   try { real = realpathSync(p.path); } catch {}
   let dir = false;
   try { dir = statSync(real).isDirectory(); } catch {}
-  if (real !== p.path || !dir) throw refuse("mcp_spawn_failed", "the project folder cannot be used (missing or replaced)");
+  if (real !== p.path || !dir) throw refuse(McpRefused, "mcp_spawn_failed", "the project folder cannot be used (missing or replaced)");
   return real;
 }
 /** `${project}` replaced by the project's folder (a global server has none: refused at save, refused here again). */
 export function substitute(s: string, project: string | null): string {
   if (!s.includes(MCP_PROJECT_PLACEHOLDER)) return s;
-  if (project === null) throw refuse("mcp_project_only", "${project} needs a project server");
+  if (project === null) throw refuse(McpRefused, "mcp_project_only", "${project} needs a project server");
   return s.split(MCP_PROJECT_PLACEHOLDER).join(project);
 }
 

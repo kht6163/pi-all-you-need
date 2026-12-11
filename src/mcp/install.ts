@@ -53,7 +53,8 @@ import { fileIdentity, holds } from "../github.ts";
 import { writeFileAtomic } from "../home.ts";
 import { errLine, forcedCut, maskClip } from "../mask.ts";
 import { trackPid } from "../reap.ts";
-import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, npmSpecOf, packagePinned, PEP440_EXACT, pypiSpecOf, refuse, sha256hex, McpRefused } from "./config.ts";
+import { canonicalJson, DOCKER_DIGEST, DOCKER_VALUE_FLAGS, NPM_EXACT, npmSpecOf, packagePinned, PEP440_EXACT, pypiSpecOf, sha256hex, McpRefused } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { checkPinnedFiles, ensureMcpDirs, fileSha, installFile, mcpEnv, ownDir, readInstall, substitute, type McpPaths, type PinnedFile } from "./host.ts";
 import { killGroup, newNonce, removeRun, sweepByNonce, writeRun } from "./procs.ts";
 import { MCP_ID, type LaunchSpec, type McpRuntimeName, type McpServer } from "./types.ts";
@@ -184,18 +185,18 @@ function unpinnedArgv(s: McpServer, args: string[]): PackageLaunch {
   const l = s.stdio!.launch, st = s.stdio!;
   const runtime = l.kind === "npm" ? "npx" : "uvx";
   const runner = unpinnedRunner(s);
-  if (!runner || !executable(runner)) throw refuse("mcp_runtime_missing", `${runtime} is not there`, { runtime });
+  if (!runner || !executable(runner)) throw refuse(McpRefused, "mcp_runtime_missing", `${runtime} is not there`, { params: { runtime } });
   const pkgBin = [dirname(runner)];
   if (l.kind === "npm") {
     let pre = [runner];
     if (isNodeScript(runner)) {
-      if (!executable(st.resolved.node)) throw refuse("mcp_runtime_missing", "node is not there", { runtime: "node" });
+      if (!executable(st.resolved.node)) throw refuse(McpRefused, "mcp_runtime_missing", "node is not there", { params: { runtime: "node" } });
       pre = [st.resolved.node!, runner];
     }
     const spec = npmSpecOf(l);
     return { argv: l.bin ? [...pre, "--yes", `--package=${spec}`, "--", l.bin, ...args] : [...pre, "--yes", "--", spec, ...args], pkgBin };
   }
-  if (l.kind !== "pypi") throw refuse("mcp_not_installed", "this MCP server is not installed");
+  if (l.kind !== "pypi") throw refuse(McpRefused, "mcp_not_installed", "this MCP server is not installed");
   return { argv: [runner, "--from", pypiSpecOf(l), ...l.with.flatMap((w) => ["--with", w]), ...(l.python ? ["--python", l.python] : []), l.bin ?? l.package, ...args], pkgBin };
 }
 
@@ -245,10 +246,10 @@ export function packageLaunch(s: McpServer, mp: McpPaths, project: string | null
   const args = l.args.map((a) => substitute(a, project));
   if (!packagePinned(l)) return unpinnedArgv(s, args);
   const rec = readInstall(mp, s.id);
-  if (!packageKeyed(s, rec)) throw refuse("mcp_not_installed", "this MCP server is not installed");
-  const missing = (runtime: string) => refuse("mcp_runtime_missing", `${runtime} is not there any more (install it again)`, { runtime });
+  if (!packageKeyed(s, rec)) throw refuse(McpRefused, "mcp_not_installed", "this MCP server is not installed");
+  const missing = (runtime: string) => refuse(McpRefused, "mcp_runtime_missing", `${runtime} is not there any more (install it again)`, { params: { runtime } });
   if (rec.kind === "npm") {
-    if (!rec.entry || !rec.dir || !existsSync(rec.entry)) throw refuse("mcp_pin_changed", "the installed files changed");
+    if (!rec.entry || !rec.dir || !existsSync(rec.entry)) throw refuse(McpRefused, "mcp_pin_changed", "the installed files changed");
     if (rec.exec === "node") {
       // (Stage 10.5v, D522) the node found now (runtimesNow), else the one the install ran with
       const node = s.stdio!.resolved.node ?? rec.runtime.path;
@@ -259,10 +260,10 @@ export function packageLaunch(s: McpServer, mp: McpPaths, project: string | null
   }
   if (rec.kind === "pypi") {
     const link = rec.files?.[0]?.asWritten;
-    if (!link || !rec.dir || !existsSync(link)) throw refuse("mcp_pin_changed", "the installed files changed");
+    if (!link || !rec.dir || !existsSync(link)) throw refuse(McpRefused, "mcp_pin_changed", "the installed files changed");
     return { argv: [link, ...args], pkgBin: [join(rec.dir, "bin")] };
   }
-  if (l.kind !== "docker" || !dockerRecorded(s, rec)) throw refuse("mcp_not_installed", "this MCP server is not installed");
+  if (l.kind !== "docker" || !dockerRecorded(s, rec)) throw refuse(McpRefused, "mcp_not_installed", "this MCP server is not installed");
   // (Stage 10.5v, D522) the docker found now (runtimesNow), never a pinned file; (Stage 10.5x, SR5b F1) the image as the
   // record's ref, image@<digest>: one written @sha256 that digest, one written with a tag the digest its install or the
   // last [Check for updates] pulled (packagePin: a record without one is needs_install) — never the tag itself
@@ -322,7 +323,7 @@ const OUT_MORE = " [...]";
  * files removed. stdin is closed. A missing program is mcp_runtime_missing {runtime}.
  */
 export async function runHost(o: RunOptions): Promise<RunResult> {
-  if (!executable(o.argv[0])) throw refuse("mcp_runtime_missing", `${o.runtime} is not there`, { runtime: o.runtime });
+  if (!executable(o.argv[0])) throw refuse(McpRefused, "mcp_runtime_missing", `${o.runtime} is not there`, { params: { runtime: o.runtime } });
   ensureMcpDirs(o.mp);
   writeRun(o.mp, o.nonce, { id: o.id, createdAt: Date.now() });
   let proc: ReturnType<typeof Bun.spawn>;
@@ -330,8 +331,8 @@ export async function runHost(o: RunOptions): Promise<RunResult> {
     proc = Bun.spawn(o.argv, { cwd: o.cwd, env: o.env, detached: true, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   } catch (e: any) {
     removeRun(o.mp, o.nonce);
-    if (e?.code === "ENOENT") throw refuse("mcp_runtime_missing", `${o.runtime} is not there`, { runtime: o.runtime });
-    throw refuse("mcp_install_failed", `${o.runtime} could not start: ${errLine(e)}`);
+    if (e?.code === "ENOENT") throw refuse(McpRefused, "mcp_runtime_missing", `${o.runtime} is not there`, { params: { runtime: o.runtime } });
+    throw refuse(McpRefused, "mcp_install_failed", `${o.runtime} could not start: ${errLine(e)}`);
   }
   const pid = proc.pid;
   let untrack = () => {};
@@ -395,7 +396,7 @@ export type InstallJob = {
   line(text: string): void;
   now?: () => number;
 };
-const failed = (message: string) => refuse("mcp_install_failed", message);
+const failed = (message: string) => refuse(McpRefused, "mcp_install_failed", message);
 const isObj = (x: unknown): x is Record<string, any> => !!x && typeof x === "object" && !Array.isArray(x);
 /** A file inside the install folder (its realpath too): a link out of it is refused. */
 function inside(dir: string, p: string, what: string): string {
@@ -481,11 +482,11 @@ export function pruneNpx(mp: McpPaths, used: readonly string[]): number {
  */
 export async function installPackage(j: InstallJob): Promise<PackageRecord> {
   const s = j.server, st = s.stdio!, l = st.launch;
-  if (!isPackageKind(l.kind)) throw refuse("bad_mcp", "only npm, PyPI and docker servers are installed", { field: "kind" });
+  if (!isPackageKind(l.kind)) throw refuse(McpRefused, "bad_mcp", "only npm, PyPI and docker servers are installed", { params: { field: "kind" } });
   const now = j.now ?? Date.now;
   const timeoutMs = j.timeoutMs ?? INSTALL_TIMEOUT_MS;
   ensureMcpDirs(j.mp);
-  for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse("mcp_runtime_missing", `${name} is not there`, { runtime: name });
+  for (const [name, p] of runtimesOf(s)) if (!runtimeUsable(name, p)) throw refuse(McpRefused, "mcp_runtime_missing", `${name} is not there`, { params: { runtime: name } });
   /** One host step: `tool` the runtime's name, `args` what follows the program(s) in argv (shown in the output). */
   // `exitFail`: the refusal of a step that ran and exited non-zero (a docker pull's own, Stage 3.7m), else the default
   const step = async (runtime: string, program: string[], args: string[], cwd: string, extra: Record<string, string> = {}, capture?: number, exitFail?: () => McpRefused): Promise<string> => {
@@ -565,7 +566,7 @@ export async function installPackage(j: InstallJob): Promise<PackageRecord> {
       ownDir(cwd);
       const given = l.digest ? `${l.image}@${l.digest}` : `${l.image}:${l.tag}`;
       // (Stage 3.7m) only images a registry serves: a pull that fails says so (its own output is in the log above)
-      const notPullable = (why: string) => refuse("mcp_install_failed", `docker ${why} ${given}: an MCP docker image must be pullable from a registry (a local build is not supported)`, { pull: given });
+      const notPullable = (why: string) => refuse(McpRefused, "mcp_install_failed", `docker ${why} ${given}: an MCP docker image must be pullable from a registry (a local build is not supported)`, { params: { pull: given } });
       await step("docker", [docker], ["pull", given], cwd, {}, undefined, () => notPullable("could not pull"));
       const out = await step("docker", [docker], ["image", "inspect", "--format", DOCKER_INSPECT_FORMAT, given], cwd, {}, 64 * 1024);
       const pinned = repoDigestOf(out, l);
@@ -617,13 +618,13 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]", "::1"]);
  * mcp_installer_missing). A private registry is not taken (§9 Q8).
  */
 export function registryUrl(l: LaunchSpec, v: string | undefined): string {
-  if (l.kind !== "npm" && l.kind !== "pypi") throw refuse("bad_mcp", "only npm and PyPI servers have a registry version to check", { field: "kind" });
+  if (l.kind !== "npm" && l.kind !== "pypi") throw refuse(McpRefused, "bad_mcp", "only npm and PyPI servers have a registry version to check", { params: { field: "kind" } });
   const npmName = l.package.startsWith("@") ? l.package.replace("/", "%2F") : l.package;
   if (v === undefined || v === "") return l.kind === "npm" ? `${NPM_REGISTRY}${npmName}/latest` : `${PYPI_REGISTRY}${encodeURIComponent(l.package)}/json`;
   let u: URL | undefined;
   try { u = new URL(v.trim()); } catch {}
   if (!u || v.trim().toLowerCase() === "off" || u.username || u.password || u.search || u.hash || !(u.protocol === "http:" || u.protocol === "https:") || !LOOPBACK.has(u.hostname)) {
-    throw refuse("mcp_installer_missing", "this server does not look up versions (PIAYN_MCP_REGISTRY); enter an exact version");
+    throw refuse(McpRefused, "mcp_installer_missing", "this server does not look up versions (PIAYN_MCP_REGISTRY); enter an exact version");
   }
   const b = u.href.endsWith("/") ? u.href : `${u.href}/`;
   return l.kind === "npm" ? `${b}npm/${npmName}/latest` : `${b}pypi/${encodeURIComponent(l.package)}/json`;
@@ -641,20 +642,20 @@ export async function latestVersion(l: LaunchSpec, env: Record<string, string | 
   try {
     // no credentials or cookies; a 3xx is answered as is (never followed); never through an env proxy
     res = await (o.fetch ?? fetch)(url, { method: "GET", redirect: "manual", credentials: "omit", signal, proxy: false, headers: { accept: "application/json", "user-agent": "piayn-mcp" } } as RequestInit);
-  } catch (e) { throw refuse(timedOut(e) ? "mcp_timeout" : "mcp_unreachable", timedOut(e) ? "the registry did not answer in time" : "the registry could not be reached"); }
+  } catch (e) { throw refuse(McpRefused, timedOut(e) ? "mcp_timeout" : "mcp_unreachable", timedOut(e) ? "the registry did not answer in time" : "the registry could not be reached"); }
   try {
-    if (res.status >= 300 && res.status < 400) throw refuse("mcp_redirect", "the registry answered with a redirect (not followed)");
-    if (res.status < 200 || res.status >= 300) throw refuse("mcp_http_error", `the registry answered ${res.status}`, { status: res.status });
+    if (res.status >= 300 && res.status < 400) throw refuse(McpRefused, "mcp_redirect", "the registry answered with a redirect (not followed)");
+    if (res.status < 200 || res.status >= 300) throw refuse(McpRefused, "mcp_http_error", `the registry answered ${res.status}`, { params: { status: res.status } });
     const cap = o.maxBytes ?? REGISTRY_MAX_BYTES;
     const declared = Number(res.headers.get("content-length") ?? NaN);
-    if (Number.isFinite(declared) && declared > cap) throw refuse("mcp_too_large", "the registry's answer is too large");
+    if (Number.isFinite(declared) && declared > cap) throw refuse(McpRefused, "mcp_too_large", "the registry's answer is too large");
     let got: Buffer | "over" | "timeout";
-    try { got = await readAllCapped(res.body, cap); } catch (e) { throw refuse(timedOut(e) ? "mcp_timeout" : "mcp_unreachable", "the registry's answer did not arrive"); }
-    if (got === "over") throw refuse("mcp_too_large", "the registry's answer is too large");
+    try { got = await readAllCapped(res.body, cap); } catch (e) { throw refuse(McpRefused, timedOut(e) ? "mcp_timeout" : "mcp_unreachable", "the registry's answer did not arrive"); }
+    if (got === "over") throw refuse(McpRefused, "mcp_too_large", "the registry's answer is too large");
     let json: any;
-    try { json = JSON.parse(new TextDecoder().decode(got as Buffer)); } catch { throw refuse("mcp_protocol", "the registry's answer is not JSON"); }
+    try { json = JSON.parse(new TextDecoder().decode(got as Buffer)); } catch { throw refuse(McpRefused, "mcp_protocol", "the registry's answer is not JSON"); }
     const v = l.kind === "npm" ? json?.version : json?.info?.version;
-    if (typeof v !== "string" || !(l.kind === "npm" ? NPM_EXACT : PEP440_EXACT).test(v)) throw refuse("mcp_protocol", "the registry's answer has no exact version");
+    if (typeof v !== "string" || !(l.kind === "npm" ? NPM_EXACT : PEP440_EXACT).test(v)) throw refuse(McpRefused, "mcp_protocol", "the registry's answer has no exact version");
     return v;
   } finally {
     if (!res.bodyUsed) await res.body?.cancel().catch(() => {});

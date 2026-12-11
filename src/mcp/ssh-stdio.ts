@@ -35,7 +35,8 @@ import type { JSONRPCMessage, Transport } from "@modelcontextprotocol/client";
 import { containsKnownSecret, maskClip } from "../mask.ts";
 import type { McpEnd, McpProc } from "../ssh/helper-mcp.ts";
 import type { McpHost } from "../ssh/remote.ts";
-import { launchTokens, McpRefused, refuse, type SecretRow } from "./config.ts";
+import { launchTokens, McpRefused, type SecretRow } from "./config.ts";
+import { refuse } from "../refusal.ts";
 import { installFile, readInstall } from "./host.ts";
 import { writeFileAtomic } from "../home.ts";
 import { registerTransport, type HostContext } from "./manager.ts";
@@ -45,7 +46,10 @@ import { remoteDockerEnv } from "./remote-docker.ts";
 import { pinNow, runtimesOnHost } from "./remote-runtimes.ts";
 import { containerName, scopeOk } from "../docker-names.ts";
 import { readJsonRpc, readStderr, SEND_MAX } from "./stdio.ts";
-import { MCP_PROJECT_PLACEHOLDER, type McpServer } from "./types.ts";
+import { MCP_PROJECT_PLACEHOLDER, type McpErrorCode, type McpServer } from "./types.ts";
+
+/** A protocol fault that stops the server (kill): its code, with the exit. */
+type KillErrorCode = Extract<McpErrorCode, "mcp_message_too_large" | "mcp_protocol">;
 
 const sdk = await import("@modelcontextprotocol/client");
 
@@ -58,7 +62,7 @@ export type SshStdioSpawn = {
   project: string | null;
   nonce: string;
 };
-const closedError = () => refuse("mcp_ssh_closed", "the SSH connection to the MCP server closed");
+const closedError = () => refuse(McpRefused, "mcp_ssh_closed", "the SSH connection to the MCP server closed");
 /** Whether a server's argv or plain env names its project folder (`${project}`). */
 const usesProject = (s: McpServer) => launchTokens(s.stdio!.launch).some((t) => t.includes(MCP_PROJECT_PLACEHOLDER)) || s.stdio!.env.some((e) => !e.secret && e.value.includes(MCP_PROJECT_PLACEHOLDER));
 
@@ -70,7 +74,7 @@ export class SshStdioTransport implements Transport {
   private proc?: McpProc;
   private end?: McpEnd;
   private closing?: Promise<void>;
-  private why: "mcp_message_too_large" | "mcp_protocol" | undefined;
+  private why: KillErrorCode | undefined;
   private stdinOpen = true;
   private started = false;
   /** aborted by close(): a spawn still on its way is cut, its answer awaited or not (its channel killed: the helper ends what it started) */
@@ -102,7 +106,7 @@ export class SshStdioTransport implements Transport {
     const st = server.stdio!;
     // (Stage 10.5v, D522) an npm / PyPI / docker server: its runtimes as the host has them now, their pin taken now
     const runtimeKind = st.launch.kind !== "command";
-    const stopped = () => { if (this.closing) throw refuse("mcp_spawn_failed", "the MCP server was stopped while it started"); };
+    const stopped = () => { if (this.closing) throw refuse(McpRefused, "mcp_spawn_failed", "the MCP server was stopped while it started"); };
     h.recheck();
     let info: Awaited<ReturnType<McpHost["info"]>>, prep: Awaited<ReturnType<McpHost["prep"]>>;
     try { info = await mh.info(); stopped(); prep = await mh.prep(server.id); } catch (e) { throw sshRefusal(e, runtimeOf(server)); }
@@ -116,11 +120,11 @@ export class SshStdioTransport implements Transport {
     let box: { ref: string; name: string; tag: string; scope: string } | undefined;
     if (st.launch.kind === "docker") {
       const image = remoteImageOf(server, readInstall(h.mp, server.id));
-      if (!image) throw refuse("mcp_not_installed", "the docker image is not installed on the SSH host");
+      if (!image) throw refuse(McpRefused, "mcp_not_installed", "the docker image is not installed on the SSH host");
       const tag = mh.homeId();
       // (the review) the scope of the host account's pidfiles: its sweep takes only its own runs' containers
       const scope = (prep as { scope?: unknown }).scope;
-      if (!scopeOk(scope)) throw refuse("mcp_spawn_failed", "the SSH host's helper gave no scope for the container");
+      if (!scopeOk(scope)) throw refuse(McpRefused, "mcp_spawn_failed", "the SSH host's helper gave no scope for the container");
       // (Stage 10.5x, SR5b F1) the digest its install or the last [Check for updates] pulled there (image@<digest>), a tag
       // image's too: never whatever the tag names on the host's daemon now
       box = { ref: image.ref, name: containerName(tag, server.id, s.nonce), tag, scope };
@@ -128,11 +132,11 @@ export class SshStdioTransport implements Transport {
     const argv = remoteLaunch(server, s.project, win, box);
     // a value registered as a secret since the save (another server's, a provider key) is never passed in argv
     const at = argv.slice(1).findIndex((a) => containsKnownSecret(a));
-    if (at >= 0) throw refuse("mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { index: at });
+    if (at >= 0) throw refuse(McpRefused, "mcp_secret_in_args", "an argument holds a secret value: move it to an env entry", { params: { index: at } });
     h.recheck(); // the gate once more, right before the spawn (the host's answers took a while)
     const rec = readInstall(h.mp, server.id);
     const files: any[] = rec?.remote === true && rec.seq === server.install.seq && rec.approval === server.approval?.hash && Array.isArray(rec.files) ? rec.files : [];
-    if (!files.length) throw refuse("mcp_not_installed", "the program on the SSH host is not pinned: approve the server again");
+    if (!files.length) throw refuse(McpRefused, "mcp_not_installed", "the program on the SSH host is not pinned: approve the server again");
     // (Stage 10.5v, D522) the runtime files found now, never the approval's: the helper starts what was found
     if (runtimeKind) { files.splice(0, files.length, ...(await pinNow(mh, server, win))); stopped(); }
     const pin = files.map((f) => ({ path: String(f.path), real: String(f.real), sha256: String(f.sha256), identity: String(f.identity) }));
@@ -188,7 +192,7 @@ export class SshStdioTransport implements Transport {
     if (this.started) throw new Error("already started");
     this.started = true;
     const proc = this.proc;
-    if (!proc) throw refuse("mcp_spawn_failed", "the MCP server was not started on the SSH host");
+    if (!proc) throw refuse(McpRefused, "mcp_spawn_failed", "the MCP server was not started on the SSH host");
     const note = (line: string) => this.h.stderr(line);
     void readJsonRpc(proc.stdout, this.messageMax, { message: (m) => this.onmessage?.(m), error: (e) => this.onerror?.(e), note, kill: (r, t) => this.kill(r, t) });
     void readStderr(proc.stderr, note);
@@ -209,10 +213,10 @@ export class SshStdioTransport implements Transport {
   }
 
   /** Stops the server for a protocol fault: the reason goes with its exit (the helper kills at once at a second `k`). */
-  private kill(reason: "mcp_message_too_large" | "mcp_protocol", text: string): void {
+  private kill(reason: KillErrorCode, text: string): void {
     if (!this.why) this.why = reason;
     this.h.stderr(`piayn: ${text}`);
-    this.onerror?.(refuse(reason, text));
+    this.onerror?.(refuse(McpRefused, reason, text));
     this.proc?.terminate();
     this.proc?.terminate();
   }
@@ -220,9 +224,9 @@ export class SshStdioTransport implements Transport {
   async send(message: JSONRPCMessage): Promise<void> {
     const text = sdk.serializeMessage(message);
     const bytes = enc.encode(text);
-    if (bytes.length > SEND_MAX) throw refuse("mcp_message_too_large", `a message over ${SEND_MAX} bytes was not sent`);
+    if (bytes.length > SEND_MAX) throw refuse(McpRefused, "mcp_message_too_large", `a message over ${SEND_MAX} bytes was not sent`);
     const p = this.proc;
-    const gone = (end: McpEnd | undefined) => (end && !("exit" in end) ? closedError() : refuse("mcp_exited", "the MCP server is not running"));
+    const gone = (end: McpEnd | undefined) => (end && !("exit" in end) ? closedError() : refuse(McpRefused, "mcp_exited", "the MCP server is not running"));
     if (!p || !this.stdinOpen || this.end) throw gone(this.end);
     try { await p.write(bytes); } catch {
       // the run's end names it: an exit (the server ended) or the channel's end without one
@@ -261,15 +265,15 @@ export class SshStdioTransport implements Transport {
 
 registerTransport("ssh-stdio", async (ctx) => {
   const h = ctx.host;
-  if (!h) throw refuse("mcp_spawn_failed", "the ssh-stdio transport needs the manager's host context");
+  if (!h) throw refuse(McpRefused, "mcp_spawn_failed", "the ssh-stdio transport needs the manager's host context");
   const server = ctx.server;
-  if (!server.stdio || !server.remote) throw refuse("bad_mcp", "not a stdio server of an SSH host", { field: "transport" });
+  if (!server.stdio || !server.remote) throw refuse(McpRefused, "bad_mcp", "not a stdio server of an SSH host", { params: { field: "transport" } });
   // (the host's side, bound to its host and to whether a person started it: src/features/mcp.ts Attached.hosts.side)
   const mh = ctx.ssh?.stdio?.();
-  if (!mh) throw refuse("mcp_ssh_unavailable", "SSH is not available", { reason: "ssh_off" });
+  if (!mh) throw refuse(McpRefused, "mcp_ssh_unavailable", "SSH is not available", { params: { reason: "ssh_off" } });
   const project = server.scope === "project" ? ctx.project?.path ?? null : null;
-  if (server.scope === "project" && !project) throw refuse("mcp_spawn_failed", "the remote project of this server is gone");
-  if (ctx.signal?.aborted) throw refuse("mcp_spawn_failed", "the start was cancelled");
+  if (server.scope === "project" && !project) throw refuse(McpRefused, "mcp_spawn_failed", "the remote project of this server is gone");
+  if (ctx.signal?.aborted) throw refuse(McpRefused, "mcp_spawn_failed", "the start was cancelled");
   const t = new SshStdioTransport({ server, secrets: ctx.secrets, project, nonce: newNonce() }, h, mh, h.messageMax);
   await t.open();
   return t;

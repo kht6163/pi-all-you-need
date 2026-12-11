@@ -48,7 +48,7 @@ describe("refusals", () => {
       ["ShellRefused", new ShellRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
       ["GoalRefused", new GoalRefused("m", "c", 400, P), { code: "c", status: 400, message: "m", params: P }],
       ["ContextRefused", new ContextRefused("m", "c", 409, P), { code: "c", status: 409, message: "m", params: P }],
-      ["McpRefused", new McpRefused("m", "mcp_busy", 409, P), { code: "mcp_busy", status: 409, message: "m", params: P }],
+      ["McpRefused", refuse(McpRefused, "mcp_busy", "m", { params: P }), { code: "mcp_busy", status: 409, message: "m", params: P }],
       ["BgRefused", new BgRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
       ["AgentDefError", new AgentDefError("m"), { code: "bad_agent_def", status: 400, message: "m", params: undefined }],
       ["SendRefused", new SendRefused("m", "c"), { code: "c", status: 409, message: "m", params: undefined }],
