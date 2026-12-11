@@ -52,7 +52,7 @@ jobs:
         include:
           - { id: linux-e2e, os: ubuntu-latest, part: e2e, apart: "", shard: "", serial: "0", smoke: true, font: true }
           - { id: linux-1of2, os: ubuntu-latest, part: main, apart: "", shard: "1/2", serial: "0", smoke: false, font: false }
-          - { id: linux-2of2, os: ubuntu-latest, part: main, apart: "", shard: "2/2", serial: "", smoke: false, font: false }
+          - { id: linux-2of2, os: ubuntu-latest, part: main, apart: "", shard: "2/2", serial: "", smoke: false, font: false, tz: America/St_Johns }
           - { id: macos-a, os: macos-latest, part: main, apart: "", shard: "1/3,2/3", serial: "0", smoke: true, font: false }
           - { id: macos-b, os: macos-latest, part: "", apart: "1", shard: "3/3", serial: "", smoke: false, font: false }
     runs-on: ${{ matrix.os }}
@@ -204,6 +204,12 @@ jobs:
       # (Stage 10.7e) PIAYN_TEST_SETUP_LOG: a `piayn-setup <file>: <what> <ms> ms` line for each startServer, file setup
       # (load and hooks before its first test) and teardown of a second or more (tests/helpers/setup-log.ts) — where a
       # file's time outside its tests goes, read from the log instead of guessed.
+      # (Stage 11.6r, wave 11.6 S8) linux-2of2 runs in a time zone off the whole hour with summer time (-3:30/-2:30): a
+      # developer's machine (KST) and the runners (UTC) are both on the whole hour without one, so a test or a page that
+      # rounds or reads a time in UTC passed both (RV3 #4: a new schedule's hour). Only there: an empty TZ is not none.
+      - name: the time zone
+        if: matrix.tz
+        run: echo "TZ=${{ matrix.tz }}" >> "$GITHUB_ENV"
       - name: bun run test
         run: |
           ( while :; do echo "$(date +%H:%M:%S) $(uptime | sed 's/.*load average[s]*: //')"; sleep 15; done ) > "$RUNNER_TEMP/load.txt" 2>&1 &

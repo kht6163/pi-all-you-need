@@ -347,6 +347,10 @@ describe("scripts/test-run.ts (bun run test)", () => {
     expect([up.if, up.with.name, up.with["include-hidden-files"]]).toEqual(["${{ !cancelled() }}", "timings-${{ matrix.id }}", true]);
     expect(matrixJobs()).toEqual({ linux: matrix.filter((m) => m.os.startsWith("ubuntu")).map((m) => m.id), mac: matrix.filter((m) => m.os.startsWith("macos")).map((m) => m.id) });
     expect(ci.jobs.suite.steps.find((s: any) => s.name === "smoke").if).toBe("${{ !cancelled() && matrix.smoke }}");
+    // (Stage 11.6r) one Linux job's tests run in a time zone off the whole hour, set before them
+    const tz = ci.jobs.suite.steps.find((s: any) => s.name === "the time zone");
+    expect([tz.if, tz.run, ci.jobs.suite.steps.indexOf(tz) < ci.jobs.suite.steps.indexOf(run), matrix.filter((m) => m.tz).map((m) => [m.id, m.tz])])
+      .toEqual(["matrix.tz", 'echo "TZ=${{ matrix.tz }}" >> "$GITHUB_ENV"', true, [["linux-2of2", "America/St_Johns"]]]);
     const sets: Record<string, Record<string, string>[]> = {};
     for (const m of matrix) {
       const os = m.os.startsWith("macos") ? "mac" : "linux";
