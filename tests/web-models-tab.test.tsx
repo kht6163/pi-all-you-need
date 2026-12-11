@@ -127,7 +127,7 @@ describe("Stage 8.7h: Settings > Models (React)", () => {
     opt("off").focus();
     await act(async () => { fireEvent.keyDown(opt("off"), { key: "ArrowRight" }); });
     await waitFor(() => expect($("sm-titles-msg").textContent).toBe(t("settings.autoTitles.savedOn")));
-    expect([calls.at(-1)!.body, opt("on").getAttribute("aria-checked"), document.activeElement]).toEqual([{ on: true }, "true", opt("on")]);
+    expect([calls.at(-1), opt("on").getAttribute("aria-checked"), document.activeElement]).toEqual([{ path: "/api/settings/titles", method: "POST", body: { on: true } }, "true", opt("on")]); // (the method: Stage 11.7u)
     setApi(async () => { throw new Error("HTTP 500"); });
     await act(async () => { fireEvent.click(opt("off")); });
     await waitFor(() => expect($("sm-titles-msg").textContent).toBe(t("settings.autoTitles.error")));

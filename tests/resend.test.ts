@@ -18,7 +18,6 @@ import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
-import { callWith } from "./helpers/ast-names.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -315,18 +314,12 @@ describe.skipIf(!hasGit)("resend with its own git worktree", () => {
   }, 120000);
 });
 
-describe("resend in the web UI (the page's wiring; i18n)", () => {
-  test("#log's click hands Edit and Resend to the fork feature's ports (the page calls them)", () => {
-    // (Stage 11.7g, D585) user messages' Edit / Resend and a retryable note's Retry: tests/web-items.test.tsx "a stored
-    // user message: …", "notes: …"; the menu, the editor, the POST: web/features/fork, tests/web-fork.test.tsx (its
-    // editResend / resendOpen ports); the e2e fork-menu step clicks a message's Resend; #ctx-dialog's option:
-    // tests/web-ctx.test.tsx; the CSS (.user-actions, .note-retry, .cx-opt[hidden]): tests/web-items.test.tsx "the CSS the
-    // items use: …". The click itself (web/core/page/sessions.ts, Stage 8.8j) is parsed here, not run (weak: a runtime
-    // check belongs in tests/web-page-sessions.test.ts)
-    const page = ["web/core/page/sessions.ts"];
-    expect([callWith(page, "callPort", "editResend"), callWith(page, "callPort", "resendOpen")]).toEqual([1, 1]);
-  });
-
+// (Stage 11.7g, D585) user messages' Edit / Resend and a retryable note's Retry: tests/web-items.test.tsx "a stored user
+// message: …", "notes: …"; #log's click on them (web/core/page/sessions.ts): tests/web-page-sessions.test.ts "#log's click:
+// a message's Edit and Resend, …" (Stage 11.7u); the menu, the editor, the POST: web/features/fork, tests/web-fork.test.tsx
+// (its editResend / resendOpen ports); the e2e fork-menu step clicks a message's Resend; #ctx-dialog's option:
+// tests/web-ctx.test.tsx; the CSS (.user-actions, .note-retry, .cx-opt[hidden]): tests/web-items.test.tsx
+describe("resend in the web UI (i18n)", () => {
   test("keys in every locale; texts", () => {
     const keys = ["resend.edit", "resend.editTitle", "resend.editLead", "resend.editSend", "resend.action", "resend.menu", "resend.same", "resend.other", "resend.retryMenu", "resend.sameRetry", "resend.failed", "resend.fallback", "resend.opened", "err.not_resendable", "err.text_masked", "err.bad_request_id"];
     for (const l of I18N_LOCALES) withLocale(l, () => { for (const k of keys) expect([l, k, I18N.has(k)]).toEqual([l, k, true]); });

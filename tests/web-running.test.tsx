@@ -179,6 +179,8 @@ describe("Running now", () => {
       { id: "7", title: "A", busy: true, stalled: at, stalledAgents: ["kid"], progress: { turns: 2, tools: 3, since: now - 60_000, now: { tool: "bash" } }, agents: { working: 1, done: 2 } },
       { id: "8", title: "B", linked: true },
       { id: "9", title: "C", linked: true, agents: { queued: 1 } },
+      { id: "10", title: "D", busy: true, checklist: { done: 1, total: 3, now: "b", blocked: 1, nowBlocked: true } },
+      { id: "11", title: "E", busy: true, checklist: { done: 2, total: 2 } },
     ] };
     holdApi((path) => (path === "/api/running" ? answer : undefined));
     const { runningView } = await import("../web/lib/running.ts");
@@ -195,6 +197,11 @@ describe("Running now", () => {
       .toEqual([subagentGroupText(v[0].agents), null, T("rn.linkedNote"), null, subagentGroupText(v[2].agents)]);
     const pill = row("7").querySelector('.rn-pill[data-kind="stalled"]') as HTMLElement;
     expect([pill.textContent, pill.title, pill.title.includes("kid")]).toEqual([T("rn.stalled"), priorityStalledText(v[0]), true]);
+    // (Stage 11.7u, was ui-progress' parsed names) a plan's progress: the checklist pill, its numbers; the step now (or all
+    // done) as its title, after the busy pill; none without a checklist
+    const ck = (sid: string) => row(sid).querySelector('.rn-pill[data-kind="checklist"]') as HTMLElement | null;
+    expect([ck("10")!.textContent, ck("10")!.title, ck("11")!.title, ck("7"), [...row("10").querySelectorAll(".rn-pill")].map((p) => p.getAttribute("data-kind"))])
+      .toEqual([T("progress.rn", { done: 1, total: 3 }), T("progress.blockedNow", { step: "b" }), T("progress.allDone"), null, ["busy", "checklist"]]);
     await act(async () => { S.closeRunning(false); });
   });
 

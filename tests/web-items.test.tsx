@@ -54,6 +54,11 @@ describe("messages, notes and answers", () => {
     expect([u.className, u.dataset.key, u.dataset.eid, u.dataset.itype, u.querySelector(".bubble")!.textContent, !!u.querySelector("b")]).toEqual(["msg-user", "u", "3", "user", "hi <b>", false]);
     expect([!!u.querySelector(".user-actions .msg-edit"), !!u.querySelector(".msg-resend[aria-haspopup=menu]"), !!u.querySelector(".user-actions time.msg-time"), u.__entryId, u.__text]).toEqual([true, true, true, 3, "hi <b>"]);
     expect(itemView({ type: "user", queued: true })).toBe(itemView({ type: "user" })); // (a queued one too, Stage 8.6l: tests/web-queue.test.tsx)
+    expect(u.querySelector(".sched-mark")).toBeNull();
+    // (Stage 11.7u, was ui-schedules' parsed names) a scheduled message: the mark (clock, sched.mark) before its bubble
+    d.again([["u", { type: "user", text: "later", entryId: 3, at, scheduled: { id: "s1" } }]]);
+    const m = d.col.querySelector(".msg-user > .sched-mark") as HTMLElement;
+    expect([m.querySelector("use")!.getAttribute("href"), m.textContent, m.nextElementSibling!.className]).toEqual(["#i-clock", W.I18N.t("sched.mark"), "bubble"]);
     d.done();
   });
 
@@ -96,6 +101,7 @@ describe("messages, notes and answers", () => {
       ["c", { type: "note", text: "n", handoff: "H" }],
       ["d", { type: "note", text: "fail", retryable: true, entryId: 9 }],
       ["e", { type: "mystery", text: "plain", summary: "ignored" }],
+      ["f", { type: "note", code: "goal_failed", params: { code: 1 }, text: "x", output: "OUT <b>" }],
     ]);
     const n = [...d.col.children] as HTMLElement[];
     expect([n[0]!.textContent, n[0]!.title !== ""]).toEqual([W.I18N.t("note.aborted"), true]);
@@ -104,6 +110,10 @@ describe("messages, notes and answers", () => {
     expect(n[2]!.querySelector(".handoff")!.textContent).toBe("H");
     expect([!!n[3]!.querySelector("button.note-retry"), (n[3] as any).__entryId]).toEqual([true, 9]);
     expect([n[4]!.className, n[4]!.textContent]).toEqual(["note", "plain"]);
+    // (Stage 11.7u, was ui-goals' parsed names) a goal check's output folded like a summary, under the note's text
+    const out = n[5]!.querySelector("details.summary .summary-text.check-output") as HTMLElement;
+    expect([n[5]!.firstElementChild!.textContent, n[5]!.querySelector("details.summary > summary")!.textContent, out.textContent, out.getAttribute("aria-label"), out.tabIndex, !!out.querySelector("b")])
+      .toEqual([W.I18N.t("note.goal_failed", { code: 1 }), W.I18N.t("note.goal_output"), "OUT <b>", W.I18N.t("note.goal_output"), 0, false]);
     d.done();
   });
 
@@ -419,12 +429,32 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     act(() => { stores().session.setState({ sid: "5" }); });
     const posted: string[] = [];
     W.fakeApi({ "/api/sessions/5/continue": () => { posted.push("c"); return {}; } });
+    // (Stage 11.7u) the card's chunk comes with the transcript's lazy stylesheet (withCss): the first stylesheet names it
+    // on :root; the card draws only once its <link> has loaded (happy-dom's own load / error events held back here)
+    const hold = (e: Event) => { if (!(e as any).byTest) e.stopImmediatePropagation(); };
+    for (const ty of ["load", "error"]) document.addEventListener(ty, hold, true);
+    const hd = g.happyDOM?.settings, wasOk = hd?.handleDisabledFileLoadingAsSuccess;
+    if (hd) hd.handleDisabledFileLoadingAsSuccess = true; // (else happy-dom throws for the link it may not load)
+    document.documentElement.style.setProperty("--piayn-css-transcript", '"7 css-transcript-t1.css"');
     const d = draw([
       ["r", { type: "run-failure", reason: "model_error", detail: "<b>x</b>", continuable: true }],
       ["p", { type: "pr-event", number: 7, failed: ["ci"], text: "log", url: "https://github.com/o/n/pull/7" }],
       ["a", { type: "agent-call", agent: "rev", text: "@rev look" }],
     ]);
+    const link = () => [...document.querySelectorAll<HTMLLinkElement>("link[data-css-place]")].find((l) => l.getAttribute("href") === "/assets/web/css-transcript-t1.css");
+    try {
+      for (let i = 0; i < 100 && !link(); i++) await new Promise((r) => setTimeout(r, 10)); // (waitFor here waits on the suspended card)
+      for (let i = 0; i < 5; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+      expect([link()?.getAttribute("data-css-place"), d.col.querySelector(".rf-card")]).toEqual(["7", null]);
+      await act(async () => { const e = new Event("load") as any; e.byTest = true; link()!.dispatchEvent(e); });
+    } finally {
+      for (const ty of ["load", "error"]) document.removeEventListener(ty, hold, true);
+      if (hd) hd.handleDisabledFileLoadingAsSuccess = wasOk;
+      document.documentElement.style.removeProperty("--piayn-css-transcript");
+    }
     await waitFor(() => expect(d.col.querySelector(".rf-card")).toBeTruthy()); // (Stage 10.1c: a lazy chunk)
+    link()!.remove();
+    (await import("../web/core/css.ts")).resetCss();
     const [r, p, a] = [...d.col.children] as HTMLElement[];
     // (Stage 10.1c, mock d2's failure card) a card: one sentence (no italics), the cause in mono, one button in the band
     expect([r!.className, r!.querySelector(".rf-detail code")!.textContent, !!r!.querySelector("b"), r!.querySelectorAll("button").length, !!r!.querySelector(".card-f > .rf-continue")]).toEqual(["run-failure rf-card", "<b>x</b>", false, 1, true]);

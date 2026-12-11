@@ -65,6 +65,9 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     for (const [k, opts] of Object.entries(W.lib.APPEARANCE as Record<string, string[]>)) expect([k, radios(`sg-${k}`).map((b) => b.getAttribute(`data-${k}-opt`)).sort()]).toEqual([k, [...opts].sort()]);
     expect([checked("sg-theme", "theme-opt"), checked("sg-font", "font-opt"), checked("sg-width", "width-opt"), checked("sg-density", "density-opt"), checked("sg-think", "think-opt"), checked("sg-busy", "busy-opt")])
       .toEqual([["system"], ["l"], ["wide"], ["compact"], ["hide"], ["followUp"]]);
+    // (Stage 11.7u) the glass's two, none stored: auto (the OS's); each row named by its heading
+    expect([checked("sg-transparency", "transparency-opt"), checked("sg-contrast", "contrast-opt"), document.getElementById("sg-transparency-h")!.textContent, document.getElementById("sg-contrast-h")!.textContent])
+      .toEqual([["auto"], ["auto"], W.I18N.t("appearance.transparency"), W.I18N.t("appearance.contrast")]);
     // roving tabindex: the chosen one only
     expect(radios("sg-theme").map((b) => b.tabIndex)).toEqual([-1, -1, 0]);
     expect([(document.getElementById("sg-fold") as HTMLInputElement).checked, document.getElementById("sg-fold")!.closest("label")!.className]).toEqual([true, "ui-check sg-fold"]);
@@ -83,6 +86,11 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     expect([calls.at(-1), document.activeElement, checked("sg-font", "font-opt")]).toEqual(["font:l", radios("sg-font")[2], ["l"]]);
     act(() => { (document.activeElement as HTMLElement).dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true })); });
     expect(calls.at(-1)).toBe("font:s");
+    // (Stage 11.7u, was parsed: one ap(kind) call each) the glass's two choose through setAppearance too; the row follows
+    act(() => radios("sg-transparency")[1]!.click());
+    radios("sg-contrast")[0]!.focus();
+    act(() => { radios("sg-contrast")[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+    expect([calls.slice(-2), checked("sg-transparency", "transparency-opt"), checked("sg-contrast", "contrast-opt")]).toEqual([["transparency:reduce", "contrast:more"], ["reduce"], ["more"]]);
     act(() => radios("sg-think")[1]!.click());
     act(() => document.getElementById("sg-fold")!.click());
     act(() => radios("sg-busy")[1]!.click());

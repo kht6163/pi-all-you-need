@@ -31,7 +31,7 @@ g.__piaynPageTopbar = { sync: rec("topbar.sync"), none: rec("topbar.none"), open
 const pruned: string[][] = [];
 g.__piaynPageComposer = { notice: (m: () => string) => did.push(["notice", typeof m === "function" ? m() : m]), missing: rec("composer.missing"), showNewDraft: rec("composer.showNewDraft"), pruneDrafts: (ids: string[]) => { pruned.push(ids); } };
 const provided: Record<string, (...a: any[]) => any> = {}; // (the features' ports: tests/helpers/ports.ts, Stage 8.9i)
-for (const n of ["seeOpen", "menuCloseRow", "drawList", "menuKeepRow", "syncHash", "showSettings", "hideSettings", "noteServerClock", "syncRowStates", "findClose", "syncJump", "transcriptDraw", "branchState"]) provided[n] = rec(n);
+for (const n of ["seeOpen", "menuCloseRow", "drawList", "menuKeepRow", "syncHash", "showSettings", "hideSettings", "noteServerClock", "syncRowStates", "findClose", "syncJump", "transcriptDraw", "branchState", "editResend", "resendOpen", "forkOpen"]) provided[n] = rec(n);
 let creating: Promise<string> | null = null, targetWait: Promise<unknown> | null = null, target: string | null = "p1";
 // (web/features/new-session's, through the ports: the target, its wait, the picker's ask, one at a time, the POST)
 Object.assign(provided, {
@@ -325,6 +325,25 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
     Object.defineProperty(navigator, "clipboard", { value: { writeText: async (s: string) => { copied = s; } }, configurable: true });
     await P.onLogClick({ target: log.querySelector(".cb-copy") } as any);
     expect([copied, log.querySelector(".cb-copy span")!.textContent]).toEqual(["", "Copy"]);
+  });
+
+  test("#log's click: a message's Edit and Resend, a note's Retry, an answer's Fork go to the fork feature's ports with the row's entry (was resend's parsed check, Stage 11.7u)", async () => {
+    const log = document.getElementById("log")!;
+    log.innerHTML = '<div class="msg-user"><button class="msg-edit"><i></i></button><button class="msg-resend"><i></i></button></div>'
+      + '<div class="note"><span>fail</span><button class="note-retry"><span>Retry</span></button></div><div class="msg-assistant"><button class="ans-fork"><i></i></button></div>';
+    const [u, n, a] = [...log.children] as any[];
+    Object.assign(u, { __entryId: 3, __text: "hello" });
+    n.__entryId = 9;
+    a.__entryId = 4;
+    S.session.setState({ sid: "7" });
+    did.length = 0;
+    const click = (sel: string) => P.onLogClick({ target: log.querySelector(sel) } as any); // (the icon or span inside: closest())
+    await click(".msg-edit i");
+    await click(".msg-resend i");
+    await click(".note-retry span");
+    await click(".ans-fork i");
+    expect(did).toEqual([["editResend", "7", 3, "hello"], ["resendOpen", log.querySelector(".msg-resend"), 3, false], ["resendOpen", log.querySelector(".note-retry"), 9, true], ["forkOpen", log.querySelector(".ans-fork"), 4]]);
+    log.innerHTML = "";
   });
 });
 

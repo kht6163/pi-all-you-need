@@ -5,7 +5,6 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
-import { callsOf, code } from "./helpers/code-ast.ts";
 import { decls, hasRule, pageDoc } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -70,12 +69,10 @@ describe("lib.js schedule helpers", () => {
 describe("scheduled messages in the page", () => {
 
   test("what stays in the vanilla page (Stage 8.2k: the chip's inside, the sheet and its ways in are React's, tests/web-schedules.test.tsx): the chip's button, the bubble's mark, the server's clock from the lists, the CSS", () => {
-    // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts); the code's calls parsed
+    // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts)
     const b = pageDoc().getElementById("sched-chip")!;
     expect([b.tagName, b.className, b.getAttribute("type"), b.getAttribute("aria-haspopup"), b.hidden, b.childNodes.length]).toEqual(["BUTTON", "pill sched-chip", "button", "dialog", true, 0]);
-    // the log's user row marks a scheduled message (React, Stage 8.6e / 8.6l; weak — its parts named, not drawn)
-    const items = code(["web/features/transcript/items.tsx"]);
-    expect([items.strings.has("sched-mark"), callsOf(items, "t", "sched.mark").length]).toEqual([true, 1]);
+    // the log's user row marks a scheduled message: tests/web-items.test.tsx "a stored user message: …" (drawn, Stage 11.7u)
     // (the server's clock from the lists and an activity event: tests/web-page-sessions.test.ts "the server's clock")
     const OWN = "features/schedules/schedules.css";
     expect([hasRule(".sched-chip", { file: OWN, wrap: null }), decls(".topbar > #sched-chip")?.display]).toEqual([false, "none"]); // (Stage 9.9a, D464: hidden in the top bar, the overview's row)

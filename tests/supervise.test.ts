@@ -359,7 +359,7 @@ const serveProcs = (home: string) => {
   return r.stdout.toString().split("\n").filter((l) => l.includes("bin/piayn.ts serve") && l.includes(` --home ${home} `)).map((l) => Number(l.trim().split(/\s+/)[0])).sort((a, b) => a - b);
 };
 describe("serve's default: supervised (Stage 10.9l, D547)", () => {
-  test("no flag: the server is the supervisor's child (/api/me supervised), its address line once, no supervisor under it; SIGTERM stops both", async () => {
+  test("no flag: the server is the supervisor's child (/api/me supervised), its address line once, no supervisor under it; SIGINT to the supervisor alone stops both, exit 0", async () => {
     const home = join(tmp, "home-def");
     const s = await spawnServe({ home, supervise: "default", env: { HOME: testHome } });
     try {
@@ -371,9 +371,14 @@ describe("serve's default: supervised (Stage 10.9l, D547)", () => {
       expect(serveProcs(home)).toEqual([s.p.pid, pid].sort((a, b) => a - b));
       expect(s.out().match(/piayn listening on /g)?.length).toBe(1);
       expect(s.out()).not.toContain("[supervisor"); // a start that went well: the supervisor says nothing
-      s.p.kill("SIGTERM");
+      // (Stage 11.7u, lost when 11.7p merged the tests) SIGINT to the supervisor only (a `kill -INT`, not the terminal's
+      // group): it passes the SIGINT on, the server shuts down by its own handler, the supervisor exits 0 after it.
+      // (SIGTERM to the supervisor: "serve --supervise > POST /api/restart, … and SIGTERM"; both SIGINT: "Ctrl+C …")
+      s.p.kill("SIGINT");
       expect(await s.p.exited).toBe(0);
       expect(alive(pid)).toBe(false);
+      expect(serveProcs(home)).toEqual([]);
+      await poll("the server's own shutdown line", () => s.out().includes("SIGINT: shutting down"), { ms: 5000, every: 50, last: () => s.out() });
     } finally { s.p.kill("SIGKILL"); await s.p.exited; }
   }, 60_000);
 

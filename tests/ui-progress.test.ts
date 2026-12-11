@@ -5,7 +5,6 @@
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
 import { loadLib, withLocale } from "./helpers/source.ts";
-import { callsOf, code } from "./helpers/code-ast.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -39,9 +38,7 @@ describe("plan progress (Stage 5.2d)", () => {
     const v = UI.runningView({ sessions: [{ id: "1", title: "A", busy: true, checklist: { done: 1, total: 2, now: "b" } }, { id: "2", title: "B", busy: true, checklist: { done: 5, total: 2 } }] });
     expect(v.sessions[0].checklist).toEqual({ done: 1, total: 2, blocked: 0, now: "b", nowBlocked: false });
     expect("checklist" in v.sessions[1]).toBe(false);
-    // the row's "checklist" pill in the progress.rn text (React since Stage 8.4b; parsed, Stage 11.7e, D585 — weak: named, not drawn)
-    const frag = code(["web/features/running/Sessions.tsx"]);
-    expect([frag.strings.has("checklist"), callsOf(frag, "t", "progress.rn").length]).toEqual([true, 1]);
+    // the row's "checklist" pill: tests/web-running.test.tsx "(Stage 11.7f) a row's run so far, …" (drawn, Stage 11.7u)
   });
 
   // (Stage 8.6h) the chip, the popover, the row's mark, the card's line, the row patches: web/features/progress,

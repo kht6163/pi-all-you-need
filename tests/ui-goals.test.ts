@@ -28,7 +28,7 @@ describe("goals in the page", () => {
 
   // (Stage 8.6h) the editor, its POST, the menu entry (100, after plan mode's 90) and the work chip: web/features/plan and
   // web/features/progress, tests/web-cards.test.tsx
-  test("index.html: the work chip's wrapper, the icon; /until; a check note's output folded; the CSS", () => {
+  test("index.html: the work chip's wrapper, the icon; /until; the CSS", () => {
     // (Stage 11.7e, D585) the page, the sprite and the stylesheet parsed (tests/helpers/sheet.ts); the code's calls parsed
     const chip = pageDoc().getElementById("goal-chip")!;
     expect([chip.tagName, chip.className, chip.hidden, chip.childNodes.length]).toEqual(["SPAN", "work-wrap", true, 0]);
@@ -38,9 +38,7 @@ describe("goals in the page", () => {
     // /until (web/core/page/commands.ts since Stage 8.8i; registered: tests/web-page-me.test.ts): no argument opens the editor
     const cmds = code(["web/core/page/commands.ts"]);
     expect([callsOf(cmds, "command", "until").length, callsOf(cmds, "callPort", "editGoal").length, callsOf(cmds, "callPort", "postGoal").length]).toEqual([1, 1, 1]);
-    // a check note's output is folded like a compaction's summary (Stage 8.6e: React; weak — its parts named, not drawn)
-    const items = code(["web/features/transcript/items.tsx"]);
-    expect([callsOf(items, "t", "note.goal_output").length > 0, items.strings.has("summary-text check-output")]).toEqual([true, true]);
+    // a check note's output is folded like a compaction's summary: tests/web-items.test.tsx "notes: …" (drawn, Stage 11.7u)
     expect([hasRule(".goal-chip-text"), hasRule(".progress-chip-goal[data-goal=checking]"), hasRule(".goal-chip", { wrap: null }), hasRule(".progress-chip")]).toEqual([true, true, false, true]);
   });
 });
