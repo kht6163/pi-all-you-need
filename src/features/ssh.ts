@@ -19,7 +19,8 @@
  * - POST /api/ssh/hosts/<id>/test -> {ok, status, host}: the latch and the backoff cleared, a connection (waited for);
  *        its start takes the cap below, and past it nothing is cleared (Stage 6.6u, D359).
  * - POST /api/ssh/hosts/<id>/disconnect -> {ok} (also off). POST /api/ssh/hosts/<id>/remove -> {ok} (also off;
- *        409 host_in_use {count} while remote projects use it).
+ *        409 host_in_use {count} while remote projects use it; a connected one's run folder there reaped and removed
+ *        first, Stage 11.8d).
  * - (3.9c2, D169) POST /api/ssh/hosts/<id>/scan -> {keys: [{host, type, sha256, known, previous?, source?}]} (the hops
  *        first; kept 5 minutes); /trust {keys: [sha256], replace?} -> the host (ssh_stale: not the last scan's, a changed
  *        key without replace; ssh_host_key_changed: the old key is in the owner's own known_hosts); /install-key
@@ -366,11 +367,15 @@ export function registerSshRoutes(d: SshRouteDeps): SshFeature {
       if (verb === "remove") {
         // (Stage 7.7c, D406) a connected host that can go: what lives there for it goes first, while it can be reached
         // (a host not connected keeps it: it is never connected for this)
-        if (removingFns.length && hosts.get(id) && remoteCount(id) === 0 && transport.state(id)?.state === "ready") {
-          let t: ReturnType<typeof setTimeout> | undefined;
-          const late = new Promise<void>((r) => { t = setTimeout(() => { log(`ssh: host ${id}: its removal stopped waiting for what lives there (${REMOVING_MS / 1000} s)`); r(); }, REMOVING_MS); });
-          await Promise.race([Promise.allSettled(removingFns.map(async (fn) => fn(id))), late]);
-          clearTimeout(t);
+        if (hosts.get(id) && remoteCount(id) === 0 && transport.state(id)?.state === "ready") {
+          if (removingFns.length) {
+            let t: ReturnType<typeof setTimeout> | undefined;
+            const late = new Promise<void>((r) => { t = setTimeout(() => { log(`ssh: host ${id}: its removal stopped waiting for what lives there (${REMOVING_MS / 1000} s)`); r(); }, REMOVING_MS); });
+            await Promise.race([Promise.allSettled(removingFns.map(async (fn) => fn(id))), late]);
+            clearTimeout(t);
+          }
+          // (Stage 11.8d, D581's limit) then its run folder: what a killed helper of it left there ends
+          await remote.reapHost(id);
         }
         const h = await hosts.remove(id, () => remoteCount(id));
         // (wave 7.6, D403) the host's MCP servers go first: their instances stop before its connection is forgotten

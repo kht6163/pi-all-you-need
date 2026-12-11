@@ -158,6 +158,11 @@ export type SshRemote = RemoteBackends & {
   browse(hostId: string, op: "list" | "mkdir" | "normalize", path: unknown, hidden?: boolean): Promise<any>;
   /** A removed host: its info and its projects' pools go. */
   forgetHost(hostId: string): void;
+  /**
+   * (Stage 11.8d, D581's limit) A connected host entry about to be removed: what its runs' records name ends and its run
+   * folder goes (as D406's MCP folder: a host not connected keeps it, no connection is made for it). Never throws.
+   */
+  reapHost(hostId: string): Promise<void>;
   /** What the last probe of a host found (tests, the ssh_host section). */
   info(hostId: string): HostInfo | undefined;
   /** (Stage 7.6c, D394) A host's MCP side; `interactive` (default false): a person waits for it. */
@@ -801,6 +806,13 @@ export function createSshRemote(o: SshRemoteOptions): SshRemote {
       dropHostPool(hostId);
       for (const [id, e] of [...pools]) if (e.hostId === hostId) { e.pool.stop(); pools.delete(id); }
       for (const [k, v] of [...backends]) if (v.at.startsWith(`${hostId}\0`)) backends.delete(k);
+    },
+    reapHost: async (hostId) => {
+      if (t.state(hostId)?.state !== "ready" || !infos.has(hostId)) return;
+      try {
+        const r = await reapRemote((await helperHost(hostId, false)).h, undefined, { drop: true });
+        if (r.killed) o.log(`[ssh ${nameOf(hostId)}] reaped ${r.killed} command(s) its connections left`);
+      } catch (e) { o.log(`[ssh ${nameOf(hostId)}] what its connections left could not be reaped (${errLine(e, 200)})`); }
     },
     info: (hostId) => infos.get(hostId),
     mcpHost: (hostId, mo = {}) => {

@@ -91,5 +91,30 @@ describe("two host entries, one home", () => {
 
     expect((await c.post(`/api/sessions/${sid}/abort`, {})).status).toBeLessThan(300);
     await poll("the command stopped", () => pidsOf(`sleep 72\\.${TAG}`).length === 0, { ms: 10_000 });
+    expect((await c.post(`/api/projects/${p.j.id}/remove`, { sessions: "delete" })).status).toBe(200);
+    ids = { a, b: (await c.get("/api/ssh")).j.hosts.find((h: any) => h.id !== a).id };
   }, 90_000);
+
+  // (Stage 11.8d, D581's limit) a removed entry's folder: reaped once and removed while its host is connected (as D406's
+  // MCP folder); a host not connected keeps it (it is never connected for this)
+  test("removing a connected entry ends what its folder records and removes it; the other entry's stays; a host not connected keeps its own", async () => {
+    const orphan = async (n: string, host: string) => {
+      const p = Bun.spawn(["sleep", `${n}.${TAG}`], { detached: true, stdio: ["ignore", "ignore", "ignore"] });
+      others.push(p);
+      await poll(`sleep ${n}`, () => pidsOf(`sleep ${n}\\.${TAG}`).length === 1, { ms: 5000 });
+      mkdirSync(join(RUNS, host), { recursive: true, mode: 0o700 });
+      writeFileSync(join(RUNS, host, `${n.repeat(16)}.json`), JSON.stringify({ pid: p.pid, pgid: p.pid, start: hostAdapter().startTime(p.pid) }), { mode: 0o600 });
+    };
+    await orphan("73", ids.a);
+    await orphan("74", ids.b);
+    expect((await c.post(`/api/ssh/hosts/${ids.b}/remove`, {})).status).toBe(200);
+    await poll("the removed entry's orphan ended", () => pidsOf(`sleep 74\\.${TAG}`).length === 0, { ms: 5000 });
+    expect([existsSync(join(RUNS, ids.b)), pidsOf(`sleep 73\\.${TAG}`).length, records().map(([r]) => r)]).toEqual([false, 1, [`${ids.a}/${"73".repeat(16)}.json`]]);
+
+    // the first entry, not connected: its folder stays
+    expect((await c.post(`/api/ssh/hosts/${ids.a}/disconnect`, {})).status).toBe(200);
+    expect((await c.post(`/api/ssh/hosts/${ids.a}/remove`, {})).status).toBe(200);
+    expect([pidsOf(`sleep 73\\.${TAG}`).length, records().map(([r]) => r)]).toEqual([1, [`${ids.a}/${"73".repeat(16)}.json`]]);
+  }, 60_000);
 });
+let ids: { a: string; b: string };

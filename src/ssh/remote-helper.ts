@@ -25,7 +25,7 @@
 // It runs with the remote account's full rights: what it is sent is checked here too (paths confined to the project
 // root, argv as run() checks it), and what it answers is checked again by the server, which trusts none of it.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, rmSync, utimesSync } from "node:fs";
+import { readdirSync, readFileSync, rmdirSync, rmSync, utimesSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { spawn } from "node:child_process";
@@ -294,7 +294,11 @@ async function reap(os: OsAdapter) {
   // server's folder itself, where a piayn before 11.6s recorded every entry's runs: that server is gone
   if (typeof p.host !== "string" || !SSH_HOST_ID.test(p.host)) return refuse(io, "invalid", "invalid host");
   const runs = join(home(), ".cache", "piayn", p.serverId, "run");
+  // (Stage 11.8d) `drop`: the entry is being removed — its folder goes too once nothing in it is left (a record kept
+  // because its process could not be judged keeps it)
+  if (p.drop !== undefined && (p.drop !== true || p.prefix !== undefined)) return refuse(io, "invalid", "invalid drop");
   const own = reapDir(join(runs, p.host), os, p.prefix ?? ""), old = reapDir(runs, os, p.prefix ?? "");
+  if (p.drop) try { rmdirSync(join(runs, p.host)); } catch { /* not there, or not empty */ }
   answer(io, { killed: own.killed + old.killed, removed: own.removed + old.removed });
 }
 
