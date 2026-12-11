@@ -145,8 +145,17 @@ export function hostRules(o: { host: string; port: number; extraHosts: string[];
 
 /** The port is taken (EADDRINUSE): `piayn serve` exits 4 with this message. */
 export class PortInUse extends Error {}
-/** A clear error for a failed listen: PortInUse for EADDRINUSE, else the code and Bun's message. */
-export function listenError(e: any, host: string, port: number): Error {
+/**
+ * A clear error for a failed listen: PortInUse for EADDRINUSE, else the code and Bun's message. (Stage 11.9n) Bun.serve's
+ * failure carries no errno on macOS and Windows: every cause is "EADDRINUSE", errno 0, "Is port N in use?" (Bun 1.4.3;
+ * oven-sh/bun#30363) — on Linux a port in use is so too. Such an error is checked by binding host:port once with
+ * Bun.listen, which names the real errno, and letting go at once; if that bind works the cause is unknown: not PortInUse.
+ */
+export function listenError(e: any, host: string, port: number, probe = true): Error {
+  if (probe && e?.code === "EADDRINUSE" && !e.errno && port) {
+    try { Bun.listen({ hostname: host, port, socket: { data() {} } }).stop(true); } catch (p) { return listenError(p, host, port, false); }
+    return listenError({ message: e.message }, host, port, false);
+  }
   if (e?.code === "EADDRINUSE") return new PortInUse(`port ${port} on ${host} is already in use (is piayn already running? pick another with --port)`);
   return new Error(`could not listen on ${host}:${port}: ${[e?.code, e?.message ?? String(e)].filter(Boolean).join(" ")}`);
 }

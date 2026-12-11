@@ -67,6 +67,7 @@ describe("the listen registry (B9)", () => {
       n: 1, why: "the server's port (Stage 11.9l: opened before the server's modules, the same Bun.serve for its life): registered right after",
       check: (t) => /Bun\.serve\(\{ hostname: o\.host, port: o\.port,[^\n]*\n\s*\} catch \(e\) \{ throw listenError\(e, o\.host, o\.port\); \}\n\s*if \(o\.port\) registerListen\(o\.port\);/.test(t),
     },
+    "src/bind.ts": { n: 1, why: "listenError's probe after a failed Bun.serve (Stage 11.9n): binds and lets go at once, the port is never this process's", check: (t) => /Bun\.listen\(\{ hostname: host, port, socket: \{ data\(\) \{\} \} \}\)\.stop\(true\);/.test(t) },
     "src/stub-models.ts": { n: 1, why: "the stub sign-in's callback port", check: (t) => /Bun\.listen\([^\n]*\n\s*const forget = registerListen\(server\.port\)/.test(t) },
     "src/ssh/relay-client.ts": { n: 2, why: "a unix socket (createServer + listen(sock)), no TCP port", check: (t) => t.includes("server!.listen(sock,") },
     "src/mcp/manager.ts": { n: 1, why: "an MCP client's subscription (client.listen), no socket", check: (t) => t.includes("(client as any).listen({ toolsListChanged: true }") },

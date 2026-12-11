@@ -7,7 +7,7 @@
 //   bun test tests/cli.test.ts
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { COMMANDS, earlyRequest, helpText } from "../src/cli-help.ts";
 import { listenError, PortInUse } from "../src/server.ts";
@@ -126,9 +126,26 @@ describe("Stage 2.5v: version metadata", () => {
 
 describe("Stage 2.5v: the port", () => {
   test("listenError", () => {
-    const e = listenError({ code: "EADDRINUSE", message: "Failed to start server. Is port 5 in use?" }, "127.0.0.1", 5);
-    expect(e).toBeInstanceOf(PortInUse);
-    expect(e.message).toBe("port 5 on 127.0.0.1 is already in use (is piayn already running? pick another with --port)");
+    // (Stage 11.9n) Bun.serve's failure on macOS and Windows, whatever the cause (and on Linux for a port in use): the
+    // port is probed again with Bun.listen, which names the real errno
+    const guess = (port: number) => ({ code: "EADDRINUSE", errno: 0, syscall: "listen", message: `Failed to start server. Is port ${port} in use?` });
+    const held = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+    let free: number;
+    try {
+      const e = listenError(guess(held.port), "127.0.0.1", held.port);
+      expect(e).toBeInstanceOf(PortInUse);
+      expect(e.message).toBe(`port ${held.port} on 127.0.0.1 is already in use (is piayn already running? pick another with --port)`);
+    } finally { free = held.port; held.stop(true); }
+    // the probe binds: the cause cannot be told, so not "in use"
+    const unknown = listenError(guess(free), "127.0.0.1", free);
+    expect(unknown).not.toBeInstanceOf(PortInUse);
+    expect(unknown.message).toBe(`could not listen on 127.0.0.1:${free}: Failed to start server. Is port ${free} in use?`);
+    const LATE = "100.64.0.1"; // (a Tailscale address this computer does not have, as tests/supervise.test.ts)
+    if (!Object.values(networkInterfaces()).flat().some((x) => x?.address === LATE)) {
+      const late = listenError(guess(18793), LATE, 18793);
+      expect(late).not.toBeInstanceOf(PortInUse);
+      expect(late.message).toStartWith(`could not listen on ${LATE}:18793: EADDRNOTAVAIL`);
+    }
     const other = listenError({ code: "EADDRNOTAVAIL", message: "Failed to listen at 1.2.3.4" }, "1.2.3.4", 5);
     expect(other).not.toBeInstanceOf(PortInUse);
     expect(other.message).toBe("could not listen on 1.2.3.4:5: EADDRNOTAVAIL Failed to listen at 1.2.3.4");
