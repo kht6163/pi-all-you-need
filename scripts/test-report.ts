@@ -16,7 +16,9 @@ export const REPORTS = join(import.meta.dir, "..", "node_modules", ".cache", "pi
 export const FAILURES = "last-failures.txt";
 /** How many lines of a run's end last-failures.txt keeps when bun's summary is not found (it ended before its tests). */
 const TAIL = 200;
-const HEADER = /^(?:\.\/)?(tests\/\S+\.test\.tsx?):$/, SUMMARY = /^ *\d+ (pass|fail|skip|todo)$|^\d+ tests? failed:$/;
+// (under GitHub Actions bun writes a file's header as `::group::tests/x.test.ts:` and ends its part with `::endgroup::`)
+const HEADER = /^(?:::group::)?(?:\.\/)?(tests\/\S+\.test\.tsx?):$/, SUMMARY = /^ *\d+ (pass|fail|skip|todo)$|^\d+ tests? failed:$/;
+const END = /^::endgroup::$/;
 
 /** The test files the junit reports name as failed (top-level suites: one per file). */
 export function failedFiles(...xml: string[]): string[] {
@@ -36,8 +38,8 @@ export const reportName = (prefix: string, argv: string[]) =>
   `${prefix}${argv.includes("--isolate") ? "-serial" : argv.includes("tests/e2e-") ? "-e2e" : ""}.xml`;
 
 /**
- * The parts of a run's output for `files`: from a file's header line (`tests/x.test.ts:`) to the next header or bun's
- * summary (`2 tests failed:`, ` 3 pass`), each under its file's name; then the run's end: from the summary after the last
+ * The parts of a run's output for `files`: from a file's header line (`tests/x.test.ts:`) to the next header, the end of
+ * its group (GitHub Actions) or bun's summary (`2 tests failed:`, ` 3 pass`), each under its file's name; then the run's end: from the summary after the last
  * header on (the cap's lines too), or its last TAIL lines without one. Colors removed. (bun --parallel prints a
  * worker's console lines as they come, its results by file: another file's log line may fall in a part.)
  */
@@ -48,7 +50,7 @@ export function failureText(out: string, files: string[]): string {
   lines.forEach((l, i) => {
     const h = HEADER.exec(l);
     if (h) { cur = files.includes(h[1]!) ? (parts.get(h[1]!) ?? parts.set(h[1]!, []).get(h[1]!)!) : null; last = i; }
-    else if (SUMMARY.test(l)) cur = null;
+    else if (SUMMARY.test(l) || END.test(l)) cur = null;
     else cur?.push(l);
   });
   const at = lines.findIndex((l, i) => i > last && SUMMARY.test(l));

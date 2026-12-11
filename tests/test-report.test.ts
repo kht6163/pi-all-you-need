@@ -25,6 +25,10 @@ describe("scripts/test-report.ts", () => {
     expect(t).not.toContain("log of a");
     expect(t).not.toContain("more of a");
     expect(t).toEndWith("Ran 2 tests across 2 files.");
+    // (under GitHub Actions — GITHUB_ACTIONS set, also for the bun this file starts: a file's part is a ::group::)
+    const ci = ["bun test v1", "", "::group::tests/a.test.ts:", "log of a", "(pass) a", "", "::endgroup::", "", "::group::tests/b.test.ts:",
+      "log before", "::error file=tests/b.test.ts,line=3::boom", "(fail) b", "", "::endgroup::", "", " 1 pass", " 1 fail"].join("\n");
+    expect(failureText(ci, ["tests/b.test.ts"])).toBe("==== tests/b.test.ts\nlog before\n::error file=tests/b.test.ts,line=3::boom\n(fail) b\n\n==== the run's end\n1 pass\n 1 fail");
     // (no file found: the end alone)
     expect(failureText("crashed\n", [])).toBe("==== the run's end\ncrashed");
   });
