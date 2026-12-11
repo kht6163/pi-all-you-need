@@ -288,6 +288,8 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
     expect(msgText({ kind: "ok", id: "x", on: false, title: "Old" }, [], t)).toBe(t("ext.savedOff", { name: "Old" }));
     expect(msgText({ kind: "error", code: "bad_extension" }, null, t)).toBe(t("err.bad_extension"));
     expect(msgText({ kind: "error" }, null, t)).toBe(t("ext.saveFailed"));
+    // (Stage 11.7y) a switch that does not run on this OS: its words, not the server's English
+    expect(msgText({ kind: "error", code: "platform_unsupported", message: "this feature does not run on macOS yet" } as any, null, t)).toBe(t("ext.err.platform"));
   }));
 
   test("the feature: its pane, the page's ports (what it lends the features) and what the e2e reads", async () => {

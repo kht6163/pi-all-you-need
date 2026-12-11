@@ -12,9 +12,12 @@ import { usePaneShown } from "../../core/settings.tsx";
 import { useStore } from "../../core/store.ts";
 import { NoProgressCard } from "./NoProgressCard.tsx";
 import { extStore, load, onRedraw, save, type ExtMsg, type ExtRow } from "./store.ts";
-import { requestErrorText } from "../../lib/core-errors.ts";
+import { registerErrors, requestErrorText } from "../../lib/core-errors.ts";
 import { stepIndex } from "../../lib/core-models.ts";
 import { extensionGroups, extensionNote, extensionRows } from "../../lib/extensions.ts";
+
+// (Stage 11.7y) a switch turned on where it does not run (src/features/extensions.ts platformUnsupported)
+registerErrors({ platform_unsupported: "ext.err.platform" });
 
 /** The tab's line as text (a save's in the language shown, with the switch's title as shown now). */
 export function msgText(msg: ExtMsg, rows: ExtRow[] | null, t: (k: string, p?: Record<string, unknown>) => string): string {

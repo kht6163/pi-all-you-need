@@ -136,12 +136,13 @@ describe("Stage 8.3g: the branch picker (React)", () => {
     expect([$("branch-picker").hidden, document.activeElement?.id, calls.filter((c) => c.method === "POST").length]).toEqual([true, "opener", 0]);
     // a refusal: shown, kept while the list is read again
     await open();
-    refuse = Object.assign(new Error("x"), { code: "branch_dirty" });
+    // (Stage 11.7y) switch_failed's own words, not the server's English (git's refusal, the folder changed meanwhile)
+    refuse = Object.assign(new Error("the session's folder, or the sessions working in it, changed meanwhile: try again"), { code: "switch_failed" });
     fireEvent.change($("bp-q"), { target: { value: "dev" } });
     await act(async () => { fireEvent.keyDown($("bp-q"), { key: "Enter" }); });
     await waitFor(() => expect(calls.at(-1)!.method).toBe("GET"));
     await waitFor(() => expect($("bp-msg").hidden).toBe(false));
-    expect([calls.filter((c) => c.method === "POST").map((c) => c.body), $("branch-picker").hidden, $("bp-msg").textContent!.startsWith(tt("branch.failed", { error: "" }).slice(0, 4))]).toEqual([[{ name: "dev" }], false, true]);
+    expect([calls.filter((c) => c.method === "POST").map((c) => c.body), $("branch-picker").hidden, $("bp-msg").textContent]).toEqual([[{ name: "dev" }], false, tt("branch.failed", { error: tt("branch.err.switchFailed") })]);
     // switched: closed, the lists follow (app.d/branch.js), the focus back
     await act(async () => { fireEvent.keyDown($("bp-q"), { key: "Enter" }); });
     await waitFor(() => expect($("branch-picker").hidden).toBe(true));

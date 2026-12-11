@@ -9,8 +9,10 @@ import { t } from "../../core/i18n.ts";
 import { bp, closeBranchPicker, openBranchPicker, pickable, type Bp, type Row } from "./store.ts";
 import { page } from "../../core/page-ref.ts";
 import { branchCommandArg, branchesUrl, branchRows, branchStep } from "../../lib/branch.ts";
-import { requestErrorText } from "../../lib/core-errors.ts";
+import { registerErrors, requestErrorText } from "../../lib/core-errors.ts";
 
+// (Stage 11.7y) a switch or a list that failed (git's refusal, or the folder changed meanwhile: src/branches.ts)
+registerErrors({ switch_failed: "branch.err.switchFailed" });
 
 /** The rows for the list and query now, and the active row kept when it is still pickable (else the first). */
 export function rowsFor(s: Bp): { rows: Row[]; i: number } {

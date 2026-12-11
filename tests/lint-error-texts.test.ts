@@ -7,10 +7,13 @@
 // - its text, as web/lib/core-errors.ts requestErrorText finds it: a `REQUEST_ERRORS` / `registerErrors({…})` entry under
 //   web/ (a lazy chunk's too) naming a key of public/i18n/ko.js, else an UPLOAD_ERRORS code's `upload.err.<code>`, else
 //   `err.<code>` in ko. Every language has ko's keys: tests/unit-ui-lib.test.ts "parity".
-// A code with no such text — a note's or a tool result's code, a helper frame's, a feature that says it with a function
-// of its own (commit.err.*, pv.err.*, …), or a refusal the page shows as the server's words — is in
-// lint-error-texts.known.json. That list only goes down: a new code gets its text (err.<code>, or registerErrors next
-// to the feature's code), or its line there with the commit saying why; a listed code that got a text leaves it.
+// A code with no such text is in lint-error-texts.known.json, {code: why} (Stage 11.7y):
+// - a feature that says it with a function of its own (commitErrorText's commit.err.*, prErrorText, a log note's note.*,
+//   an SSH host's reason …): "text: <key> (<the function>)" — the key must be in ko;
+// - a code the page never shows (a tool result's for the model, a helper's, one the server sends as another code, a
+//   request the page never builds): why, in words.
+// That list only goes down: a new code the page can show gets its text (err.<code>, or registerErrors next to the
+// feature's code); a listed code that got a text leaves it.
 // The feature tests listed their codes by hand ("the server's codes have texts", TA2a); this one replaced them.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -44,11 +47,14 @@ describe("Stage 11.7t: every error code the server sends has a text on the page 
     const t = textsOf(read("web"));
     expect([t.mapped.get("queue_changing"), t.mapped.get("update_off"), t.upload.has("not_plain")]).toEqual(["queue.moveChanging", "update.err.off", true]); // (core-errors, a lazy chunk's)
     const KO = readDict(ROOT, "ko");
-    const known: string[] = JSON.parse(readFileSync(KNOWN_FILE, "utf8"));
+    const why: Record<string, string> = JSON.parse(readFileSync(KNOWN_FILE, "utf8")), known = Object.keys(why);
     const missing = [...codes].filter(([c]) => !hasText(c, KO, t) && !known.includes(c)).map(([c, at]) => `${at}: ${c}`);
-    if (missing.length) throw new Error(`An error code the server sends has no text on the page: give it err.<code> in public/i18n/*.js (or registerErrors next to the feature's code), or — not an answer the page shows as one — list it in tests/lint-error-texts.known.json with the commit saying why.\n${missing.join("\n")}`);
+    if (missing.length) throw new Error(`An error code the server sends has no text on the page: give it err.<code> in public/i18n/*.js (or registerErrors next to the feature's code), or — a feature's own text, or a code the page never shows — list it in tests/lint-error-texts.known.json with why.\n${missing.join("\n")}`);
     const stale = known.filter((c) => !codes.has(c) || hasText(c, KO, t));
     expect(stale).toEqual([]); // (gone from src/, or has a text now: take its line out)
     expect(known).toEqual([...known].sort());
+    // every line says why; a feature's own text names a key the dictionary has
+    expect(known.filter((c) => typeof why[c] !== "string" || why[c].length < 12)).toEqual([]);
+    expect(known.filter((c) => /^text: /.test(why[c]) && typeof KO[/^text: (\S+)/.exec(why[c])![1]] !== "string").map((c) => `${c}: ${why[c]}`)).toEqual([]);
   }, 30_000); // (src/ and web/ parsed once each, 0.75 s alone; a whole-tree lint under load, JR2)
 });

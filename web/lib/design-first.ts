@@ -46,6 +46,7 @@ export function register(): void {
     bad_target: "design.err.badTarget", bad_comment: "design.err.badComment", no_such_comment: "design.err.noComment",
     gate_failed: "design.err.gateFailed", restore_unavailable: "design.err.restoreUnavailable",
     bad_edit: "design.err.badEdit", edit_conflict: "design.err.editConflict", edit_unavailable: "design.err.editUnavailable",
+    design_folder: "design.err.folder",
   });
   registerCommand({ name: "design-open", args: true, session: true }); // its runner: web/features/design/index.ts
 }
