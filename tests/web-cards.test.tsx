@@ -316,6 +316,8 @@ describe("a limit's waiting line", () => {
     expect(calls).toEqual([["POST", "/api/sessions/s1/limit", {}]]);
     act(() => { fireEvent.click(box.querySelector(".live-stop")!); });
     expect([rec.stopped, box.querySelector<HTMLElement>(".live-stop")!.title]).toEqual([1, T("limits.stopHint")]);
+    // (Stage 11.7g, D585: was run-failure.test.ts's line of limits/Line.tsx) Stop is an outline button styled as Retry's
+    expect(box.querySelector(".live-stop")!.className).toBe("btn btn-outline live-retry live-stop");
     // the limit gone: the line and the mark go
     act(() => { App.emit("state", { busy: true }); });
     expect([row.querySelector(".live-limit"), (pageStores().list.getState().sessions[0] as any).limited]).toEqual([null, undefined]);

@@ -4,7 +4,7 @@
 // GET /api/sessions/:id/history and /entry/:entryId over HTTP (stub server, temp home).
 // Run: bun test tests/history.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { MAX_ARG_SHOWN, toolCallArgs } from "../src/transcript.ts";
@@ -12,12 +12,11 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { cssSource, htmlSource, loadLib, itemsSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -258,33 +257,20 @@ describe("lib.js earlier helpers", () => {
   });
 });
 
-describe("UI wiring (source checks)", () => {
-  const html = htmlSource();
-  const css = cssSource();
-
-  test("index.html: the earlier column (button, #hist) above #col", () => {
-    expect(html).toMatch(/<section id="log"[^>]*><div id="forked" class="col forked" hidden><\/div><div id="earlier" class="col earlier" hidden><button id="earlier-btn"[^]*?<div id="hist" class="hist"><\/div><\/div><div id="col" class="col"><\/div><\/section>/);
-  });
-
-  test("app.js: history is fetched by the oldest entry shown, kept in #hist, the reading position kept; full output on the card", () => {
-    const early = readFileSync(join(ROOT, "web/features/transcript/earlier.ts"), "utf8"); // (Stage 8.6d)
-    expect(early).toContain("/history?before=${before}");
-    // (Stage 8.9b, D439) the reading position kept as the earlier part lands: tests/e2e.d/device-cache.ts (Stage 8.6b: the
-    // item read back at its place, every item drawn); resetEarlier on sessionOpen: tests/hooks.test.ts "sessionOpen: …";
-    // #log's clicks: tests/web-page-sessions.test.ts "#log's copy button: …", the e2e fork-menu and resend steps
-    expect(itemsSource()).toContain("const r: any = await api(`/api/sessions/${at}/entry/${id}`);"); // (Stage 8.6e: the tool card's full output, React)
-    // the gap refill keeps the reading position too (or the end when following)
-    expect(early).toMatch(/async function fillGapIn[^]*?if \(b\.stick\(\)\) l\.scrollTop = l\.scrollHeight; else keepMark\(mark!, b\.land\);\n  b\.after\(\);/); // (Stage 11.3j: the open session's or a preview's)
-    expect(itemsSource()).toContain('<div className="call-cut">{t("tool.callCut")}</div>');
-  });
-
-  // (Stage 5.3j, review fe-perf §1) #hist drawn again only when what it shows can change: since Stage 8.6d
-  // web/features/transcript/Transcript.tsx (useMemo on the loaded items, the live entries among them, the locale and
-  // day): tests/web-transcript.test.tsx "earlier rows"
-
-  test("app.css: the button's [hidden] and the full-output button", () => {
-    for (const s of [".earlier[hidden], .earlier-btn[hidden]{ display:none; }", ".tool-full{", ".hist{", ".call-cut{"]) expect(css).toContain(s);
-  });
+describe("UI wiring", () => {
+  // (Stage 11.7g, D585) run, not read as source text:
+  // - #log's frame (#forked, #earlier with its button and #hist, #col): tests/web-transcript.test.tsx "#log: …"
+  // - Load earlier by the oldest entry shown (history?before=), the reading position kept: tests/web-transcript.test.tsx
+  //   "Load earlier: …"; the gap refill (limit 400; the end when following, else the reading place; Jump to latest after):
+  //   "fillGapIn: …"; the reading position as the earlier part lands in Chrome: tests/e2e.d/device-cache.ts;
+  //   resetEarlier on sessionOpen: tests/hooks.test.ts "sessionOpen: …"; #log's clicks: tests/web-page-sessions.test.ts
+  //   "#log's copy button: …", the e2e fork-menu and resend steps
+  // - the tool card's full output (/entry/<id>): tests/web-items.test.tsx "a clipped output loads in full on its button
+  //   …"; a script call's cut line: "a script's running call with a cut output: …"
+  // - (Stage 5.3j, review fe-perf §1) #hist drawn again only when what it shows can change: tests/web-transcript.test.tsx
+  //   "earlier rows"
+  // - the CSS (.earlier / .earlier-btn [hidden], .hist): tests/web-transcript.test.tsx "the CSS: …"; .tool-full, .call-cut:
+  //   tests/web-items.test.tsx "the CSS the items use: …"
 
   test("i18n: every new key in every locale", () => {
     const keys = ["log.loadEarlier", "log.loadingEarlier", "log.loadEarlierFailed", "tool.showFull", "tool.showFullFailed", "tool.fullCut", "tool.callCut"];

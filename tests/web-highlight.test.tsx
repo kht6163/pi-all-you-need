@@ -5,6 +5,7 @@
 // Chrome: tests/e2e.d/render.ts (code blocks), the files step of tests/e2e.test.ts (the viewer).
 // Run: bun run t tests/web-highlight.test.tsx
 import { describe, expect, test } from "bun:test";
+import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -17,6 +18,14 @@ const { loadHighlight } = await import("../web/core/highlight.ts");
 const spans = (n: Element) => [...n.querySelectorAll("span[class^='hl-']")].map((s) => [s.className, s.textContent]);
 
 describe("highlighting before and after its grammars", () => {
+  test("(Stage 11.7g) the stylesheet gives the hl tokens in all three theme blocks (light, dark, dark by the system); no rule targets an inline style", () => {
+    // (Stage 11.7g, D585: was unit-ui-lib.test.ts's count of "--hl-kw:" in the stylesheet's text)
+    const blocks: [string | null, string][] = [[null, ":root"], [null, ":root[data-theme=dark]"], ["(prefers-color-scheme: dark)", ":root:not([data-theme=light])"]];
+    expect(blocks.map(([m, s]) => [s, ["--hl-kw", "--hl-str", "--hl-com", "--hl-num", "--hl-fn", "--hl-type"].filter((p) => cssValues(m, s, p).length === 0)])).toEqual(blocks.map(([, s]) => [s, []]));
+    expect(cssValues(null, ":root", "--hl-kw")).not.toEqual(cssValues(null, ":root[data-theme=dark]", "--hl-kw")); // (each theme its own)
+    expect(cssSelectors().filter((s) => /\[style\b/.test(s))).toEqual([]);
+  });
+
   test("hlLang names exactly the grammars' languages", () => {
     expect(GRAMMARS.filter((id: string) => HL.hlLang(id) !== id)).toEqual([]);
     for (const id of ["ts", "TSX", "python", "Makefile", "c#", "patch"]) expect(GRAMMARS).toContain(HL.hlLang(id));

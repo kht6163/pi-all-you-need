@@ -13,7 +13,7 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { cssSource, htmlSource, loadLib, withLocale, itemsSource, spriteSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
@@ -196,25 +196,13 @@ describe("lib.js: images in Markdown", () => {
   });
 });
 
-describe("the page wiring (source checks)", () => {
-  const css = cssSource();
-  const html = htmlSource();
-  test("answers and viewed Markdown resolve image paths (the session's folder / the file's folder); tool cards show thumbnails; keys open an image", () => {
-    expect(itemsSource()).toContain("fillMarkdown(el, item.text || \"\", sid);"); // (Stage 8.6e: the answer is React)
-    // (its markdown: web/features/rich fillMarkdown since Stage 8.6k — the session's folder, a rebuilt block keeping its
-    // images: tests/web-rich.test.tsx)
-    // (a viewed Markdown file's images: React since Stage 8.3d, tests/web-viewer.test.tsx)
-    expect(itemsSource()).toContain("toolImages(document, sid, item)");
-    expect(itemsSource()).toContain('t("tool.images", { count: item.images })');
-    expect(itemsSource()).toContain('item.status === "pending" || item.images > 0 ? ""');
-    // (Enter / Space on a path in a viewed Markdown file: React since Stage 8.3d, tests/web-viewer.test.tsx; in the log:
-    // web/features/rich paths.ts since Stage 8.6k, tests/web-rich.test.tsx)
-    // (an image's path by key: tests/web-rich.test.tsx "Enter / Space on an image's path opens it …")
-    expect(css).toContain(".md img.md-img{ display:block; max-width:100%;");
-    expect(css).toContain(".tool-images{");
-    expect(spriteSource()).toContain('<symbol id="i-image" viewBox="0 0 24 24">');
-  });
-});
+// The page wiring (Stage 11.7g, D585: run, not read as source text): an answer's image paths from the session's folder, a
+// tool card's thumbnails from its result entry with their count on the row and no "no output" line:
+// tests/web-items.test.tsx "images: …"; the CSS (.md img.md-img, .tool-images) and the sprite's i-image:
+// tests/web-items.test.tsx "the CSS the items use: …", "the icons the items and the log use are in the sprite".
+// (its markdown: web/features/rich fillMarkdown — a rebuilt block keeping its images: tests/web-rich.test.tsx; a viewed
+// Markdown file's images: tests/web-viewer.test.tsx; an image's path by key: tests/web-rich.test.tsx "Enter / Space on
+// an image's path opens it …")
 
 // ---- over HTTP --------------------------------------------------------------------------------------------------
 const testHome = join(tmp, "fake-home");

@@ -8,6 +8,7 @@ import { join } from "node:path";
 import ts from "typescript";
 import { mentions, names, pageFiles } from "./helpers/ast-names.ts";
 import { ROOT } from "./helpers/env.ts";
+import { htmlSource, templateSource } from "./helpers/source.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -249,5 +250,24 @@ describe("Stage 8.1d: i18n, layers, route, tick", () => {
     r1.unmount();
     r2.unmount();
     expect(tickListeners()).toBe(0);
+  });
+});
+
+describe("(Stage 11.7g, D585) the page's frame as markup: public/index.html with web/core/Shell.tsx's frame in #root", () => {
+  // (was unit-ui-lib.test.ts's and supervise.test.ts's reads of the markup as text: the same checks on the parsed page)
+  test("(Stage 11.7g) the page's frame as parsed: viewport-fit=cover; only same-origin assets, no address of another site; no data-i18n*; no restart card (Settings > General draws it)", () => {
+    const doc = new DOMParser().parseFromString(htmlSource(), "text/html");
+    const all = [...doc.querySelectorAll("*")];
+    expect(all.length).toBeGreaterThan(100); // (the frame is in: Shell.tsx's markup inside #root)
+    expect(doc.querySelector('meta[name="viewport"]')!.getAttribute("content")!.split(/,\s*/)).toContain("viewport-fit=cover");
+    const attrs = all.flatMap((el) => [...el.attributes].map((a) => [el.tagName.toLowerCase(), a.name, a.value] as const));
+    const urls = attrs.filter(([, n]) => /^(?:src|href|xlink:href)$/.test(n));
+    expect(urls.length).toBeGreaterThan(5);
+    expect(urls.filter(([, , v]) => !/^(\/|#|\{\{)/.test(v))).toEqual([]);
+    expect([attrs.filter(([, , v]) => /https?:\/\//.test(v)), /https?:\/\//.test(doc.documentElement.textContent ?? "")]).toEqual([[], false]);
+    // (Stage 8.8t, D430) the texts are t("key")'s: index.html and the frame carry no data-i18n* attribute
+    const tpl = new DOMParser().parseFromString(templateSource(), "text/html");
+    expect([...all, ...tpl.querySelectorAll("*")].flatMap((el) => [...el.attributes].map((a) => a.name)).filter((n) => n.startsWith("data-i18n"))).toEqual([]);
+    expect(doc.getElementById("sg-restart-card")).toBeNull();
   });
 });

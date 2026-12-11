@@ -8,6 +8,7 @@
 // priority.ts, session-ctx.ts, teams.ts, core-menus.ts. Run: bun test tests/web-sidebar.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
 const W = await webEnv();
@@ -205,6 +206,8 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
     expect(s2("13")).toEqual(["", "", T("sessions.line.team", { working: 1, count: 2 })]);
     expect(T("sessions.line.team", { working: 1, count: 2 })).toBe("1 of 2 teammates working");
     expect(s2("7")).toEqual(["", "", T("sessions.linked")]);
+    // (Stage 11.7g, D585) the mark (lib rowMark) for a screen reader: linked, working, unread
+    expect(["7", "4", "8"].map((id) => [row(id).dataset.state, row(id).querySelector(".s-state")!.getAttribute("aria-label")])).toEqual([["linked", T("sessions.linked")], ["busy", T("sessions.working")], ["unread", T("sessions.unread")]]);
     expect([row("6"), s2("8"), s2("9")]).toEqual([null, null, null]); // (nothing to say: one line; Stage 11.3d: a member is not listed)
     // the first line: the project's dot named for a screen reader, the title, an unread dot after it, the time at its end
     const dot = row("1").querySelector(".s-line > .proj-sq")!;
@@ -221,6 +224,8 @@ describe("a row's two lines (Stage 10.0a, D468: mock d1, sheet s4 SessionRow)", 
     // its lead its team icon (the tree line says it) — one rule for every row
     expect([/\.s-line\{[^}]*container-type:inline-size;/.test(css), /@container \(max-width: 160px\)\{ \.s-time\{ display:none; \} \}/.test(css), css.includes(".s-row[data-depth] .s-team{ display:none; }")]).toEqual([true, true, true]);
     for (const f of ["web/core/page/me.ts", "web/styles/parts.css"]) expect([f, (await READ(f)).includes("badge-dot")]).toEqual([f, false]);
+    // (Stage 11.7g, D585; was tests/activity.test.ts) the state's word kept for a screen reader only; the unread dot's own rule in the line
+    expect([cssValues(null, "#sessions .s-state", "position"), cssValues(null, "#sessions .s-state", "width"), cssSelectors().includes(".s-line > .unread")]).toEqual([["absolute"], ["1px"], true]);
   });
 
   test("(10.0e) a working row says since when, what it does and its changed lines; a finished unread one its lines", async () => {
@@ -548,6 +553,10 @@ describe("the view radio and Recent's state zones (Stage 10.0a, D468, Q9)", () =
     const sse = rec.sse.find(([e]) => e === "sessions")![3];
     await act(async () => { sse({ data: JSON.stringify({ stalled: { "1": 5 } }) }); for (let i = 0; i < 3; i++) await new Promise((r) => setTimeout(r, 0)); }); // (an unfolded asking row asks again)
     expect([row("1").querySelector(".s2 em")!.className, row("1").querySelector(".s2")!.textContent!.startsWith(T("sessions.line.stalled"))]).toEqual(["st-q", true]);
+    // (Stage 11.7g, D585) its words are the stall watch's one text (lib priorityStalledText, as Running now's board)
+    const r1 = L().getState().sessions.find((x: any) => x.id === "1");
+    expect(row("1").querySelector(".s2")!.textContent).toBe(`${T("sessions.line.stalled")} ${W.lib.priorityStalledText(r1)}`);
+    expect(W.lib.priorityStalledText(r1)).not.toBe("");
   });
 });
 
@@ -567,7 +576,8 @@ describe("the seen marks, the tab's title and favicon (Stage 8.5f, marks.ts)", (
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
     try { await act(async () => { pageStores().ui.setState({ page: "chat" }); App.emit("sessionOpen", "1"); await Promise.resolve(); }); } finally { delete (document as any).hidden; }
     expect([document.hidden, L().getState().seen["1"]]).toEqual([false, undefined]);
-    await act(async () => { pageStores().ui.setState({ page: "chat" }); App.emit("sessionOpen", "1"); await Promise.resolve(); });
+    // (Stage 11.7g, D585) the tab shown again (visibilitychange, not hidden): the open session's run seen, no open needed
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); await Promise.resolve(); });
     expect([L().getState().seen["1"], document.title]).toEqual([50, want("1")[0]]);
     expect(document.title.startsWith("(1)")).toBe(false);
   });
@@ -582,5 +592,33 @@ describe("the seen marks, the tab's title and favicon (Stage 8.5f, marks.ts)", (
     await act(async () => { dispatchEvent(Object.assign(new Event("storage"), { key: "piayn.unread.2" })); await Promise.resolve(); });
     expect([L().getState().marked.has("2"), row("2").dataset.state]).toEqual([true, "unread"]);
     expect([document.title, document.title.startsWith("(1)")]).toEqual([want("1")[0], true]); // (the tab's counts pass the hand marks)
+  });
+});
+
+describe("(Stage 7.3b, D382) the drawer's search on a low screen (index.ts; was tests/unit-sessions.test.ts's source checks)", () => {
+  // (happy-dom's own window: its matchMedia lists read its viewport and say "change" on its resize)
+  const height = (h: number) => { (globalThis as any).happyDOM.setViewport({ height: h }); };
+  test("its focus gives the list room (.side-search); a blur drops it unless the screen is low; the screen no longer low drops it unless the search has the focus; the rule hides the head, view tabs and foot", () => {
+    const tall = innerHeight;
+    try {
+      height(800);
+      search.focus();
+      expect(side.classList.contains("side-search")).toBe(true);
+      text.focus(); // (a blur on a tall screen)
+      expect(side.classList.contains("side-search")).toBe(false);
+      height(400); // (the keyboard up: low)
+      search.focus();
+      text.focus(); // (a tap moved the focus: the shape stays)
+      expect(side.classList.contains("side-search")).toBe(true);
+      height(800); // (no longer low, the focus elsewhere: it goes)
+      expect(side.classList.contains("side-search")).toBe(false);
+      height(400);
+      search.focus();
+      height(800); // (no longer low but the search still focused: it stays until the blur)
+      expect(side.classList.contains("side-search")).toBe(true);
+      text.focus();
+      expect(side.classList.contains("side-search")).toBe(false);
+    } finally { height(tall); side.classList.remove("side-search"); }
+    expect(cssValues("(max-height: 480px) and (max-width: 899px)", ".sidebar.side-search :is(.side-head, #side-view, .side-foot)", "display")).toEqual(["none"]);
   });
 });

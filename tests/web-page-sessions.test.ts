@@ -82,6 +82,10 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
     P.setView(false);
     expect(document.documentElement.dataset.view).toBe("chat");
     expect([P.working({ busy: 1 }), P.working({ compacting: 1 }), P.working({})]).toEqual([true, true, false]);
+    // (Stage 11.7g, D585; was tests/branch.test.ts) syncHeader hands the state on to the top bar (its pill: tests/web-topbar.test.tsx)
+    did.length = 0;
+    (P as any).syncHeader({ items: [], branch: "main" });
+    expect(did).toEqual([["topbar.sync", { items: [], branch: "main" }]]);
   });
 
   test("forgetSession: sessionForget for any; sessionClose only for the open one; render false draws nothing", () => {
@@ -135,6 +139,7 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
     expect(names.indexOf("drawList")).toBeGreaterThan(names.indexOf("syncHash"));
     expect(did.filter((d) => d[0] === "open")).toEqual([["open", "7", "seven"]]);
     expect(S.session.getState().sid).toBe("7");
+    expect(names.includes("hub.syncList")).toBe(false); // (Stage 11.7g, D585: one opened, its stream carries the events: not the list's own feed)
   });
 
   test("refreshSessions with none to open: the new-session view, the list's own feed", async () => {
@@ -190,6 +195,12 @@ describe("web/core/page/sessions.ts (was app.js, Stage 8.8j)", () => {
     P.onTitleEvent(JSON.stringify({ id: "77", title: "Named" }));
     expect([S.list.getState().titles["77"], did.at(-1)![0]]).toEqual(["Named", "topbar.sync"]);
     P.onTitleEvent("not json");
+    // (Stage 11.7g, D585; was tests/titles.test.ts) a listed session's: its row's title, the list drawn again, not kept apart
+    S.list.setState({ sessions: [{ id: "5", title: "old" }] } as any);
+    did.length = 0;
+    P.onTitleEvent(JSON.stringify({ id: "5", title: "Fresh" }));
+    expect([S.list.getState().sessions[0]!.title, S.list.getState().titles["5"], did.map((d) => d[0])]).toEqual(["Fresh", undefined, ["seeOpen", "menuCloseRow", "drawList", "topbar.sync"]]);
+    S.list.setState({ sessions: [] } as any);
   });
 
   test("#log's copy button: the code's text, then Copied and back", async () => {

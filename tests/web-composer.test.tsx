@@ -313,9 +313,11 @@ describe("Esc twice", () => {
   test("while the agent works: the first Esc shows the hint (the queue's when there is one), the second within 1 s stops; later, auto-repeat, composing or taken: a new first; idle: nothing", async () => {
     const p = page();
     act(() => { stores().session.setState({ sid: "s1", busy: true, queuedCount: 1 }); });
-    const esc = (o: Partial<KeyboardEvent> & { isComposing?: boolean } = {}) => {
+    const esc = (o: Partial<KeyboardEvent> & { isComposing?: boolean; keyCode?: number; taken?: boolean } = {}) => {
       const e = new KeyboardEvent("keydown", { key: "Escape", cancelable: true, repeat: !!o.repeat });
       if (o.isComposing) Object.defineProperty(e, "isComposing", { value: true });
+      if (o.keyCode) Object.defineProperty(e, "keyCode", { value: o.keyCode });
+      if (o.taken) e.preventDefault(); // (an Esc another part took: a menu, the drawer)
       act(() => { p.c.escKey(e); });
       return e;
     };
@@ -325,6 +327,8 @@ describe("Esc twice", () => {
     esc(); // (too late: a new first press)
     esc({ repeat: true });
     esc({ isComposing: true });
+    esc({ keyCode: 229 }); // (Stage 11.7g, D585: an IME's Esc by its keyCode; was unit-sessions' text check of composer.ts)
+    esc({ taken: true });
     expect(calls.length).toBe(0);
     clock += 500;
     const e = esc();

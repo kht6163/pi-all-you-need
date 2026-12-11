@@ -14,7 +14,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { poll } from "./helpers/poll.ts";
 import { reapAfterExit, serverEnv, spawnServe } from "./helpers/server.ts";
-import { htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 
@@ -531,15 +531,9 @@ describe("Settings > General > Restart server", () => {
     });
   });
 
-  test("Settings > General's card (React since Stage 8.7g, web/features/general): hidden unless /api/me says supervised; POST /api/restart, then a reload", () => {
-    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
-    // (behaviour: tests/web-general.test.tsx)
-    expect(pane).toContain('<section id="sg-restart-card" className="card st-card" aria-labelledby="sg-restart-h" hidden={!me?.supervised}>');
-    expect(pane).toContain('<button id="sg-restart" className="btn btn-outline" type="button" disabled={busy || waiting}');
-    // (Stage 6.7e) the text as /api/me's service says: the whole service's restart, or the server's
-    expect(pane).toContain('const hint = me?.service ? "settings.restart.hintService" : "settings.restart.hint";');
-    expect(pane).toContain('await api("/api/restart", { method: "POST", body: "{}" });');
-    expect(pane).toContain("if (restartedServer(before, next)) { location.reload(); return; }");
-    expect(htmlSource()).not.toContain('id="sg-restart-card"');
-  });
+  // Settings > General's card (React since Stage 8.7g, web/features/general): hidden unless /api/me says supervised; POST
+  // /api/restart, then a reload. (Stage 11.7g, D585: its source lines went) run in tests/web-general.test.tsx: "the
+  // cards in order ..." (the card's class and aria-labelledby, the button's class and type) and "restart: hidden unless
+  // supervised; the hint as /api/me's service says; asks first; POST, then waits for a new boot and reloads; a failure
+  // says so"; the page's frame has no such card: tests/web-core.test.tsx "(Stage 11.7g) the page's frame as parsed ..."
 });

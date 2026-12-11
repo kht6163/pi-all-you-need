@@ -17,7 +17,8 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { callWith } from "./helpers/ast-names.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -27,7 +28,6 @@ const UI = loadLib();
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 const tmp = tmpHome("piayn-resend-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
@@ -315,20 +315,16 @@ describe.skipIf(!hasGit)("resend with its own git worktree", () => {
   }, 120000);
 });
 
-describe("resend in the web UI (source checks of index.html / app.js / app.css; i18n)", () => {
-  const css = cssSource();
-
-  test("app.js: user messages and retryable notes get the actions; the menu and the editor post /resend", () => {
-    // (Stage 8.6e: stored messages and notes are React, web/features/transcript/items.tsx; tests/web-items.test.tsx)
-    for (const x of ["user-actions", "msg-resend", "msg-edit"]) expect(itemsSource()).toContain(x);
-    for (const x of ["item.retryable", "note-retry"]) expect(itemsSource()).toContain(x);
-    // (the menu, the editor, the POST: web/features/fork since Stage 8.6i, tests/web-fork.test.tsx)
-    expect(sessionsSource()).toContain('callPort("editResend", current(), u.__entryId, u.__text)'); // (#log's click: web/core/page/sessions.ts, Stage 8.8j)
-    expect(sessionsSource()).toContain('callPort("resendOpen", rs, (rs.closest(".msg-user, .note") as any).__entryId, rs.classList.contains("note-retry"))');
-    // (#ctx-dialog's option, shown only when the opener gives one, its state to submit: web/features/ctx since Stage 8.7e, tests/web-ctx.test.tsx)
-    expect(css).toContain(".cx-opt[hidden]{ display:none; }");
-    expect(css).toContain(".user-actions{");
-    expect(css).toContain(".note-retry{");
+describe("resend in the web UI (the page's wiring; i18n)", () => {
+  test("#log's click hands Edit and Resend to the fork feature's ports (the page calls them)", () => {
+    // (Stage 11.7g, D585) user messages' Edit / Resend and a retryable note's Retry: tests/web-items.test.tsx "a stored
+    // user message: …", "notes: …"; the menu, the editor, the POST: web/features/fork, tests/web-fork.test.tsx (its
+    // editResend / resendOpen ports); the e2e fork-menu step clicks a message's Resend; #ctx-dialog's option:
+    // tests/web-ctx.test.tsx; the CSS (.user-actions, .note-retry, .cx-opt[hidden]): tests/web-items.test.tsx "the CSS the
+    // items use: …". The click itself (web/core/page/sessions.ts, Stage 8.8j) is parsed here, not run (weak: a runtime
+    // check belongs in tests/web-page-sessions.test.ts)
+    const page = ["web/core/page/sessions.ts"];
+    expect([callWith(page, "callPort", "editResend"), callWith(page, "callPort", "resendOpen")]).toEqual([1, 1]);
   });
 
   test("keys in every locale; texts", () => {

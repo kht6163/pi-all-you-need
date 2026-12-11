@@ -3,7 +3,7 @@
 // atBottom / exportFileName / thinkingChoice, and the app.js / index.html / app.css / i18n wiring (source checks).
 // Run: bun test tests/export.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { attachmentDisposition, clipped, EXPORT_MAX_OUTPUT, exportFileName, fence, rfc5987, transcriptMarkdown } from "../src/export.ts";
@@ -11,12 +11,11 @@ import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { startServer } from "./helpers/server.ts";
-import { cssSource, htmlSource, loadLib, itemsSource, spriteSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { poll } from "./helpers/poll.ts";
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -146,35 +145,20 @@ describe("lib.js reading helpers", () => {
   });
 });
 
-describe("UI wiring (source checks)", () => {
-  const html = htmlSource();
-  const css = cssSource();
-
-  test("index.html: the menu entry, the jump button in the composer area, the thinking setting", () => {
-    // (Stage 8.5g: the menu entry and exportSession are web/features/menus', tests/web-menus.test.tsx)
-    for (const s of ['<symbol id="i-download"', '<symbol id="i-arrow-down"']) expect(spriteSource()).toContain(s);
-    const wrap = html.slice(html.indexOf('<div class="composer-wrap">'));
-    expect(wrap.slice(0, 600)).toContain('<button id="jump-latest" class="jump-latest" type="button"');
-    // (Settings > General: React since Stage 8.7g, tests/web-general.test.tsx)
-    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
-    expect(pane).toContain('<Radios id="sg-think" labelledBy="sg-think-h" attr="think-opt" value={thinking ? "show" : "hide"} pick={(v) => page.setShowThinking(v === "show")}');
-  });
-
-  test("app.js: export, answer copy, jump to latest, foldable thinking and its setting", () => {
-    // (Stage 8.6e) the answer and thinking are React (web/features/transcript/items.tsx; tests/web-items.test.tsx)
-    const items = itemsSource();
-    for (const s of ['<div className="md" ref={md} />', "__text: item.text", '"ans-copy"', "page.copyText(item.text || \"\")"]) expect(items).toContain(s);
-    for (const s of ["const open = choice ?? thinkingShown(item.open, foldActivity());", 't("thinking.live") : secs ? t("trace.thought", { count: secs }) : t("thinking.label")', '"reasoning-text"']) expect(items).toContain(s);
-    // (Stage 8.6d) a thinking item's open (thinkingOpen), stick and Jump to latest: web/features/transcript
-    // (tests/web-transcript.test.tsx "live rows", "following the end")
-    // (Stage 8.9b, D439) the setting kept and the class on <html>, at a load too: tests/web-frame.test.tsx "set: the ui
-    // store, <html>, localStorage and the theme color; the saved ones read back at a load (prefsInit)"; the pane's radios:
-    // tests/web-general.test.tsx
-  });
-
-  test("app.css: hidden thinking, the jump button's [hidden], the answer actions", () => {
-    for (const s of [".hide-thinking .reasoning{ display:none; }", ".jump-latest[hidden]{ display:none; }", ".answer-actions{", ".reasoning[open] > summary .chev{"]) expect(css).toContain(s);
-  });
+describe("UI wiring", () => {
+  // (Stage 11.7g, D585) run, not read as source text:
+  // - the sprite's i-download and i-arrow-down: tests/web-items.test.tsx "the icons the items and the log use are in the
+  //   sprite"; Jump to latest, a button in the composer's area: tests/web-transcript.test.tsx "#log: …"; the menu entry
+  //   and exportSession: tests/web-menus.test.tsx (Stage 8.5g); the thinking setting's radios: tests/web-general.test.tsx
+  //   (its click: "thinking:false"); the setting kept and the class on <html>: tests/web-frame.test.tsx "set: the ui store,
+  //   <html>, localStorage and the theme color; …"
+  // - the answer: its markdown, Copy (page.copyText) then Copied, the node's __text: tests/web-items.test.tsx "an answer:
+  //   …", "a message's time: …"; thinking: its label while it streams / how long it thought / stored, its text in
+  //   .reasoning-text, open unless Keep activity folded: tests/web-items.test.tsx "reasoning says how long it thought; …",
+  //   "thinking: …"; a thinking item's open, stick and Jump to latest: tests/web-transcript.test.tsx "live rows",
+  //   "following the end"
+  // - the CSS (hidden thinking, the answer actions, the open chevron): tests/web-items.test.tsx "the CSS the items use: …";
+  //   the jump button's [hidden]: tests/web-transcript.test.tsx "the CSS: …"
 
   test("i18n: every new key in every locale", () => {
     const keys = ["menu.export", "export.failed", "answer.copy", "thinking.label", "thinking.live", "log.jumpLatest", "log.jumpLatestShort", "settings.thinking", "settings.thinkingHint", "settings.thinkingShow", "settings.thinkingHide"];

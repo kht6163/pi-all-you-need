@@ -8,12 +8,12 @@
 // mode and read-only sessions allowing it, scripts calling it (code mode on and only), the approval's words while it is
 // on, and what it adds to the prompt in the three code modes (at most TOOL_PROMPT_MAX). Run: bun test tests/progress.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { scannedProgress } from "../src/agent.ts";
 import { blockedInPlanMode, blockedReadOnly, PLAN_APPROVED, PLAN_APPROVED_TOOL } from "../src/plan.ts";
 import { applyProgressCall, checklistOf, nowStep, parseChecklist, progressCall, progressReply, progressState, PROGRESS_SCAN, STEP_CHARS, STEPS_KEPT, TOOL_STEPS } from "../src/progress.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { I18N_LOCALES } from "../src/static.ts";
 import { client, newSession, pollState, runTools, sseEvents, stateOf, waitReply, type Client } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog, type Srv } from "./helpers/server.ts";
@@ -294,8 +294,9 @@ describe("the progress tool's cost in the prompt (Stage 5.2e)", () => {
     // (Stage 5.3a) the switch's description in every language says about as much: a number no smaller than the largest
     // cost, at most 15% over it (it said 800 for +569 / +585 / +463)
     const most = Math.max(...got.map((g) => g.more));
-    for (const l of ["ko", "en", "ja", "zh-CN"]) {
-      const desc = /"ext\.progress\.desc": "([^"]*)"/.exec(readFileSync(join(ROOT, "public", "i18n", `${l}.js`), "utf8"))![1]!;
+    for (const l of I18N_LOCALES) {
+      require(`../public/i18n/${l}.js`); // (the dictionary as the page loads it: window.PiaynLocales)
+      const desc = String((globalThis as any).PiaynLocales[l]["ext.progress.desc"]);
       const n = Number(/(\d{3,})/.exec(desc)?.[1]);
       expect([l, n >= most, n <= most * 1.15]).toEqual([l, true, true]);
     }

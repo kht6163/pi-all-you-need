@@ -3,16 +3,16 @@
 // Run: bun test tests/unit-sessions.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file
 // builds its own temp root, ports and project runner).
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, waitLog } from "./helpers/server.ts";
-import { cssSource, htmlSource, loadLib, topbarSource, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { callsIn, fileNode, fnNode } from "./helpers/fn-ast.ts";
 import ts from "typescript";
 import { fakeDoc } from "./helpers/fakedom.ts";
@@ -149,15 +149,16 @@ describe("Stage 2.1 queue (steer / followUp / withdraw)", () => {
   }, 60000);
 
   test("UI wiring: whenBusy is sent, Esc-Esc ignores IME/repeat/consumed Escs, Stop warns about the queue", () => {
-    // (Stage 8.7a: the send and Esc twice are web/core/composer.ts's - their behavior in tests/web-composer.test.tsx)
-    const cm = readFileSync(join(import.meta.dir, "..", "web", "core", "composer.ts"), "utf8");
-    expect(cm).toContain("whenBusy: other ? otherMode(c.sendMode()) : c.sendMode()");
-    expect(cm).toMatch(/e\.defaultPrevented \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| e\.repeat/);
+    // (Stage 8.7a: the send and Esc twice are web/core/composer.ts's - their behavior in tests/web-composer.test.tsx;
+    // Stage 11.7g, D585: whenBusy, the send mode or the other one, run there: "while an IME composes …", "… ["one",
+    // "followUp"], ["two", "steer"] …", interrupt)
+    // the Escs Esc twice ignores (auto-repeat, isComposing, keyCode 229, one another part took): web-composer's "Esc twice
+    // > while the agent works: …"
     // (the drawer's Esc, consumed: tests/web-frame.test.tsx "a phone: the menu button opens it ...; the scrim, Esc and Back close it")
     // (Stop's title with a queue: tests/web-composer.test.tsx "Send and Stop: an empty box cannot send; ...")
     expect(I18N.t("stop.withQueue")).toBe("정지 (대기 중인 메시지는 보류돼 직접 보낼 수 있어요)"); // (Stage 5.0d: held, not canceled)
-    const html = htmlSource();
-    expect((spriteSource().match(/id="i-x"/g) ?? []).length).toBe(1);
+    // (the close icon: a symbol of the sprite, once — tests/icons.test.ts "a standalone SVG of <symbol>s, each id once …",
+    // "every icon name the page's markup, web/ and public/ scripts use is a symbol of the sprite"; Stage 11.7g, D585)
     // (the queue bar's mode buttons: web/features/queue since Stage 8.6g, tests/web-queue.test.tsx)
   });
 });
@@ -317,26 +318,20 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     expect(UI.normalizeTitle(" \t".repeat(500000) + "x")).toBe("x"); // (its time: tests/timing.serial.test.ts, Stage 4.8g)
   });
 
-  test("UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions", () => {
-    const ss = sessionsSource(); // (Stage 8.8j, D429: the lists' refresh, opening and the session's end, web/core/page/sessions.ts)
-    // (Stage 8.9b, D439: run instead of read) the first listed active session opens, an archived one never, the archived
-    // list looked in for the open one: tests/web-page-sessions.test.ts "refreshSessions: … the first listed opens",
-    // "refreshSessions: only an active session opens by itself"; the gone event on the session's stream only: tests/web-sse.test.ts "the page's
-    // handlers: … gone (the session's)"; sessionGone: tests/web-page-sessions.test.ts "sessionGone: … no login form",
-    // tests/web-session.test.ts "gone with a session open: …", tests/e2e.d/session-gone.ts; the rows drawn with the row
-    // menu kept: tests/web-page-sessions.test.ts "renderSessions: a row menu …"
-    // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
-    expect(ss).toContain("checkSession(id, knownSessions(), fetchState)");
-    const html = htmlSource();
-    for (const id of ["i-more", "i-archive", "i-archive-restore", "i-trash"]) expect((spriteSource().match(new RegExp(`id="${id}"`, "g")) ?? []).length).toBe(1);
-    for (const id of ["side-view", "title-input"]) expect(html).toContain(`id="${id}"`);
-    // (Stage 8.7j) the title button and the archived pill: web/features/topbar ("New session" until a session has a title;
-    // behaviour: tests/web-topbar.test.tsx)
-    const top = topbarSource();
-    for (const id of ["title-btn", "title", "archived-pill"]) expect(top).toContain(`id="${id}"`);
-    expect(top).toContain('{title === null ? t("session.new") : title}');
-    expect(ss).toContain("TOPBAR().none();");
-  });
+  // UI wiring: rows, menu, archived list, gone event, delete confirm, auto-open only active sessions (web/core/page/sessions.ts since Stage 8.8j, D429)
+  // (Stage 8.9b, D439: run instead of read) the first listed active session opens, an archived one never, the archived
+  // list looked in for the open one: tests/web-page-sessions.test.ts "refreshSessions: … the first listed opens",
+  // "refreshSessions: only an active session opens by itself"; the gone event on the session's stream only: tests/web-sse.test.ts "the page's
+  // handlers: … gone (the session's)"; sessionGone: tests/web-page-sessions.test.ts "sessionGone: … no login form",
+  // tests/web-session.test.ts "gone with a session open: …", tests/e2e.d/session-gone.ts; the rows drawn with the row
+  // menu kept: tests/web-page-sessions.test.ts "renderSessions: a row menu …"
+  // (Stage 8.5g: the delete, its confirmation first (Stage 2.5q: no window.confirm), web/features/menus/actions.ts: tests/web-menus.test.tsx)
+  // (Stage 11.7g, D585: run instead of read) an #id outside the lists checked with its state (checkSession):
+  // tests/web-page-sessions.test.ts "sessionUsable: a 401 shows the login form; a state names its title …"; the row and
+  // menu icons (more, archive, archive-restore, trash) once in the sprite and used: tests/icons.test.ts; #side-view and
+  // #title-input in the frame: tests/web-app-shell.test.tsx (IDS); the title button, #title ("New session" until a
+  // session has a title) and the archived pill: tests/web-topbar.test.tsx "with none open: …", "an open session: …";
+  // none open: the top bar's none(): tests/web-page-sessions.test.ts "refreshSessions with none to open: …"
 
   // (Stage 8.5a, D421) the lists' order rules are web/core/list.ts's, run on held answers in tests/web-list.test.ts
   // (D237, D240, D242, D243); here, that app.js's refreshSessions and the session's end go through them, in this order
@@ -369,21 +364,14 @@ describe("Stage 2.1 sessions: rename / archive / delete", () => {
     for (const f of ["app", "sessions", "me", "composer", "commands", "lent"]) expect([f, resizeListeners(`web/core/page/${f}.ts`)]).toEqual([f, 0]);
   });
 
-  test("7.3b (D382): the drawer's search with the keyboard up lets its head, view tabs and foot wait; the shape stays after a tap moved the focus until the screen is no longer low or the drawer closes", () => {
-    // (the browser proof: tests/e2e.d/phone-keyboard.ts 7.3b step: three rows or more at 360 x 320, a result's ⋯ menu)
-    const css = cssSource();
-    const low = css.slice(css.indexOf("@media (max-height: 480px) and (max-width: 899px){"));
-    expect(low.slice(0, low.indexOf("\n}\n"))).toContain(".sidebar.side-search :is(.side-head, #side-view, .side-foot){ display:none; }");
-    // (the drawer: web/features/frame/drawer.ts since Stage 8.7i) its close drops the shape
-    // (the search field's listeners: web/features/sidebar since Stage 8.5d) a blur keeps it on a low screen (a tap's
-    // mousedown moved the focus; its click comes after)
-    const side = readFileSync(join(ROOT, "web/features/sidebar/index.ts"), "utf8");
-    expect(side).toContain('const low = matchMedia("(max-height: 480px)")');
-    expect(side).toContain('search.addEventListener("focus", () => side.classList.add("side-search"));');
-    expect(side).toContain('search.addEventListener("blur", () => { if (!low.matches) side.classList.remove("side-search"); });');
-    expect(side).toContain('low.addEventListener("change", () => { if (!low.matches && document.activeElement !== search) side.classList.remove("side-search"); });');
-    // (its close drops the shape: run in tests/web-frame.test.tsx "a phone: the menu button opens it … Esc and Back close it")
-  });
+  // 7.3b (D382): the drawer's search with the keyboard up lets its head, view tabs and foot wait; the shape stays after a
+  // tap moved the focus until the screen is no longer low or the drawer closes
+  // (the browser proof: tests/e2e.d/phone-keyboard.ts 7.3b step: three rows or more at 360 x 320, a result's ⋯ menu)
+  // (the drawer: web/features/frame/drawer.ts since Stage 8.7i) its close drops the shape
+  // (the search field's listeners: web/features/sidebar since Stage 8.5d) a blur keeps it on a low screen (a tap's
+  // mousedown moved the focus; its click comes after). (Stage 11.7g, D585) run, with the rule (parsed), in
+  // tests/web-sidebar.test.tsx "its focus gives the list room (.side-search); a blur drops it unless the screen is low; …"
+  // (its close drops the shape: run in tests/web-frame.test.tsx "a phone: the menu button opens it … Esc and Back close it")
 });
 
 

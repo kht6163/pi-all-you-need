@@ -12,7 +12,8 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
-import { cssValues } from "./helpers/css-rules.ts";
+import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
+import { spriteSource } from "./helpers/source.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -99,7 +100,7 @@ describe("messages, notes and answers", () => {
     const n = [...d.col.children] as HTMLElement[];
     expect([n[0]!.textContent, n[0]!.title !== ""]).toEqual([W.I18N.t("note.aborted"), true]);
     const box = n[1]!.querySelector("details.summary .summary-text") as HTMLElement;
-    expect([box.textContent, box.tabIndex, box.getAttribute("role"), box.getAttribute("aria-label")]).toEqual(["S <i>", 0, "region", W.I18N.t("note.compaction_summary")]);
+    expect([box.textContent, box.tabIndex, box.getAttribute("role"), box.getAttribute("aria-label"), n[1]!.querySelector("details.summary > summary")!.textContent]).toEqual(["S <i>", 0, "region", W.I18N.t("note.compaction_summary"), W.I18N.t("note.compaction_summary")]);
     expect(n[2]!.querySelector(".handoff")!.textContent).toBe("H");
     expect([!!n[3]!.querySelector("button.note-retry"), (n[3] as any).__entryId]).toEqual([true, 9]);
     expect([n[4]!.className, n[4]!.textContent]).toEqual(["note", "plain"]);
@@ -331,6 +332,7 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     const row = d.col.firstElementChild as HTMLElement;
     const st = row.querySelector(".shimmer")!;
     expect([row.className, row.dataset.key, st.getAttribute("role"), st.textContent, row.querySelector(".live-time")!.getAttribute("aria-hidden"), row.querySelector(":scope > .live-limit")!.textContent]).toEqual(["thinking live", "working", "status", W.I18N.t(W.lib.liveLine(stores().session.getState().liveNow, false, Date.now(), false).key), "true", "wait"]);
+    expect(row.querySelector(".live-wait")!.getAttribute("aria-hidden")).toBe("true"); // (the countdown too: Stage 11.7g, was tests/live-line.test.ts)
     d.done();
     slots.resetSlots();
   });
@@ -454,5 +456,89 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     expect(/\.rf-card\{[^}]*border-radius:var\(--r-lg\)/.test(tr)).toBe(true);
     expect(/\.ask-opt\{[^}]*border:0;[^}]*background:none/.test(ask) && /\.ask-opt\[aria-pressed=true\]\{ background:var\(--active\); \}/.test(ask)).toBe(true);
     expect(/\.ui-check-box\{[^}]*width:16px; height:16px/.test(parts)).toBe(true);
+  });
+});
+
+// (Stage 11.7g, D585) run here instead of the source checks of tests/transcript-stamps, speed, images, export, history,
+// resend and live-line.test.ts (they read items.tsx's and the stylesheet's text)
+describe("the items' parts and their CSS (was source checks)", () => {
+  test("a message's time: a <time> with its ISO date, its full time as the title; a queued one has none; a note's full time is its title; an answer's only once finished, in its actions", () => {
+    act(() => { stores().session.setState({ sid: "1" }); });
+    const d = draw([
+      ["u", { type: "user", text: "a", entryId: 3, at }],
+      ["q", { type: "user", text: "w", queued: true, id: "w1", mode: "write", at }],
+      ["n", { type: "note", text: "n", at }],
+      ["a", { type: "assistant", text: "x", entryId: 4, at }],
+      ["l", { type: "assistant", text: "y", live: true, at }],
+    ]);
+    const [u, q, n, a, l] = [...d.col.children] as HTMLElement[];
+    const tm = u!.querySelector("time.msg-time") as HTMLElement;
+    expect([tm.getAttribute("datetime"), tm.title, tm.textContent]).toEqual([new Date(at).toISOString(), W.lib.fullTime(at), W.lib.msgTime(at)]);
+    expect([!!q!.querySelector("time"), n!.title, a!.querySelector(".answer-actions > time.msg-time")?.textContent, !!l!.querySelector("time")]).toEqual([false, W.lib.fullTime(at), W.lib.msgTime(at), false]);
+    expect((a as any).__text).toBe("x"); // (the node keeps its text for Copy and find)
+    d.done();
+  });
+
+  test("an answer's speed beside its time, every figure in its title; a Fast / Ultra Fast tag after it (Stage 10.4s, D505); none without one", () => {
+    const sp = { ttftMs: 1000, tokensPerSec: 20, output: 9 }, v = W.lib.speedView(sp);
+    const d = draw([
+      ["a", { type: "assistant", text: "x", entryId: 1, at, speed: sp }],
+      ["b", { type: "assistant", text: "x", entryId: 2, at, speed: { ...sp, fast: "fast" } }],
+      ["c", { type: "assistant", text: "x", entryId: 3, at, speed: { ...sp, fast: "ultrafast" } }],
+      ["e", { type: "assistant", text: "x", entryId: 4, at }],
+    ]);
+    const s = [...d.col.children].map((n) => n.querySelector(".answer-actions > time + .msg-speed") as HTMLElement | null);
+    expect([s[0]!.title, s[0]!.textContent, s[0]!.querySelector(".tag")]).toEqual([v!.title, v!.text, null]);
+    expect([s[1]!.querySelector(".tag")!.textContent, s[2]!.querySelector(".tag")!.textContent, s[2]!.textContent!.startsWith(v!.text), s[3]]).toEqual(["Fast", "Ultra Fast", true, null]);
+    d.done();
+  });
+
+  test("images: an answer's image paths from the session's folder; a tool card's thumbnails from its result entry, their count on its row, no 'no output' line", () => {
+    act(() => { stores().session.setState({ sid: "2" }); });
+    const d = draw([
+      ["a", { type: "assistant", text: "![shot](img/a.png)", entryId: 1, at }],
+      ["t:i", { type: "tool", id: "i", name: "read", args: { path: "a.png" }, status: "done", output: "", images: 2, resultEntryId: 12 }],
+    ]);
+    const [a, t] = [...d.col.children] as HTMLElement[];
+    expect(a!.querySelector("img.md-img")!.getAttribute("src")).toBe(W.lib.viewUrl("2", "img/a.png", true));
+    const thumbs = [...t!.querySelectorAll(".tool-images a.att-img")].map((x) => x.getAttribute("href"));
+    expect([thumbs, t!.querySelector(".img-count")!.textContent, t!.textContent!.includes(W.I18N.t("tool.noOutput"))]).toEqual([["/api/sessions/2/image/12/0", "/api/sessions/2/image/12/1"], W.I18N.t("tool.images", { count: 2 }), false]);
+    d.done();
+  });
+
+  test("thinking: its text in .reasoning-text, open while it streams unless Keep activity folded", () => {
+    const d = draw([["th", { type: "thinking", text: "hm", open: true, live: true }]]);
+    const el = () => d.col.firstElementChild as HTMLDetailsElement;
+    expect([el().open, el().querySelector(".reasoning-text")!.textContent]).toEqual([true, "hm"]);
+    d.done();
+    fold = true; act(() => { stores().ui.setState({ foldActivity: true }); });
+    const e = draw([["th2", { type: "thinking", text: "hm", open: true, live: true }]]);
+    expect((e.col.firstElementChild as HTMLDetailsElement).open).toBe(false);
+    e.done();
+    fold = false; act(() => { stores().ui.setState({ foldActivity: false }); });
+  });
+
+  test("a script's running call with a cut output: the cut line above its last output", () => {
+    const calls = [{ id: 1, name: "bash", target: "make", status: "running", output: "tail", truncated: true }, { id: 2, name: "bash", target: "ls", status: "running", output: "all" }];
+    const d = draw([["t:s", { type: "tool", id: "s", name: "codemode", args: { code: "x" }, status: "running", calls, output: "" }]]);
+    const [one, two] = [...d.col.querySelectorAll("ol.calls > li")];
+    expect([one!.querySelector(".call-cut + pre.term.mini")?.textContent, one!.querySelector(".call-cut")!.textContent, !!two!.querySelector(".call-cut")]).toEqual(["tail", W.I18N.t("tool.callCut"), false]);
+    d.done();
+  });
+
+  test("the CSS the items use: times, speeds, actions, images, notes, thinking, the working row's parts", () => {
+    const sel = new Set(cssSelectors());
+    for (const s of [".msg-time", ".msg-user > .msg-time", ".msg-speed", ".thinking .live-speed", ".answer-actions", ".user-actions", ".note-retry", ".tool-images", ".tool-full", ".call-cut", ".note .summary-text", ".thinking .live-why", ".reasoning[open] > summary .chev"]) expect([s, sel.has(s)]).toEqual([s, true]);
+    // the time shows on a message's hover (where a pointer hovers); an answer's images fit its column; the thinking setting hides reasoning
+    expect([cssValues("(hover: hover)", ".msg-user:hover > .msg-time", "opacity"), cssValues(null, ".md img.md-img", "display"), cssValues(null, ".md img.md-img", "max-width"), cssValues(null, ".hide-thinking .reasoning", "display")]).toEqual([["1"], ["block"], ["100%"], ["none"]]);
+    // the countdown and the elapsed time told apart (a separator before the time when both show)
+    expect(cssSelectors().some((s) => s.startsWith(".thinking .live-wait:not([hidden]) + .live-time:not([hidden])") && s.endsWith("::before"))).toBe(true);
+    // the ctx dialog's option hidden until its opener gives one (the resend's "other session" option)
+    expect(cssValues(null, ".cx-opt[hidden]", "display")).toEqual(["none"]);
+  });
+
+  test("the icons the items and the log use are in the sprite", () => {
+    const doc = new DOMParser().parseFromString(spriteSource(), "image/svg+xml");
+    for (const id of ["i-image", "i-download", "i-arrow-down"]) expect([id, doc.querySelector(`symbol#${id}`)?.getAttribute("viewBox")]).toEqual([id, "0 0 24 24"]);
   });
 });

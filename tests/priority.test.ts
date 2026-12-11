@@ -6,15 +6,15 @@
 // D216) the tab title's and the favicon's counts (activityCounts: working, and unread too when its answer is unread).
 // Run: bun test tests/priority.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SessionActivity } from "../src/activity.ts";
 import { FAILURE_TEXT, lastRunFailure, linkedAtWork, linkParent } from "../src/features/priority.ts";
-import { cleanEnv, ROOT, TAG, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, TAG, tmpHome } from "./helpers/env.ts";
+import { callCount, names as codeNames } from "./helpers/ast-names.ts";
 import { client, newSession, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
-import { cssFile, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
 cleanEnv();
 const tmp = tmpHome("piayn-priority-");
@@ -64,8 +64,10 @@ describe("pure parts", () => {
     const words = withLocale("en", () => [L.priorityStalledText({ stalled: at }), L.priorityStalledText({ stalledAgents: ["a", "b"] }), L.priorityStalledText({ stalled: at, stalledAgents: ["a"] }), L.priorityStalledText({ stalled: 0, stalledAgents: [] }), L.priorityStalledText(null), L.fmtClock(at)]);
     expect(words).toEqual([`No progress since ${words[5]}`, "2 subagents made no progress: a, b", `No progress since ${words[5]} · A subagent made no progress: a`, "", "", words[5]]);
     expect(withLocale("ko", () => L.priorityStalledText({ stalledAgents: ["a"] }))).toBe("서브에이전트 1개 진행 없음: a");
-    const prio = readFileSync(join(ROOT, "web/features/sidebar/priority.tsx"), "utf8"), board = readFileSync(join(ROOT, "web/features/running/Board.tsx"), "utf8"); // (the board: React since Stage 8.4b)
-    expect([prio.includes("function prioStalledText"), readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8").split("priorityStalledText(s)").length - 1, board.includes("priorityStalledText({ stalled: a.stalled })")]).toEqual([false, 1, true]); // (Stage 10.0a: the row's second line, List.tsx lineOf)
+    // (Stage 11.7g, D585) the row's second line says it (List.tsx lineOf): run in tests/web-sidebar.test.tsx "Recent holds
+    // the state zones …" (a `sessions` event's stall watch); no copy of its own in the sidebar, and Running now's board
+    // (React since Stage 8.4b) calls the same (read by the parser; its chip drawn: no web-running test yet)
+    expect([codeNames(["web/features/sidebar/priority.tsx"]).fns.has("prioStalledText"), callCount(["web/features/running/Board.tsx"], "priorityStalledText")]).toEqual([false, 1]);
     expect(L.sideViewChoice("priority")).toBe("recent"); // (Stage 10.0a, Q9: the view became Recent's state zones)
     const r: any = { id: "9" };
     L.applyActivity([r], { busy: [], ended: {}, failed: { "9": "why" }, failedAgents: { "9": ["kid"] } });
@@ -106,11 +108,9 @@ describe("pure parts", () => {
     // (the menu's read / unread by rowStatus with the hand marks: tests/web-sidebar.test.tsx "Mark unread / read …")
     L.applyActivity(rows, { busy: [], ended: {} });
     expect(rows.map((r) => r.linkedBusy)).toEqual([undefined, undefined, undefined]);
-    // (the row's mark and its words: web/features/sidebar since Stage 8.5d; drawn: tests/web-sidebar.test.tsx)
-    const list = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
-    expect(list).toContain('const mark = rowMark(s, l.seen, l.since, l.marked) || ""');
-    expect(list).toContain('linked: "sessions.linked"');
-    expect(list).toContain('if (mark === "linked") return ["", "", !team ? t("sessions.linked") : working ? t("sessions.line.team", { working, count: team }) : t("sb.atWork")];'); // (Stage 10.0a: the second line says it; 10.6l: who works)
+    // (the row's mark and its words: web/features/sidebar since Stage 8.5d; Stage 11.7g, D585: run in
+    // tests/web-sidebar.test.tsx "the second line says the state in a word" — the mark (rowMark, hand marks too: "Mark
+    // unread / read …") as data-state and the .s-state's label, the linked row's line: its members at work, else the subagents')
   });
   // (the view's registrations and its tab: tests/web-sidebar.test.tsx since Stage 8.5d, web/features/sidebar)
 });

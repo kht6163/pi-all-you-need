@@ -37,6 +37,7 @@ standInPorts({
   flowActive: () => flow, loadProviders: () => log.push(["loadProviders"]), modelMenuOpen: () => log.push(["menu"]), openSettings: (t: string) => log.push(["settings", t]),
   runCompact: async (sid: string, arg: string) => { log.push(["runCompact", sid, arg]); return refuse; }, runReset: async (sid: string, arg: string) => { log.push(["runReset", sid, arg]); return refuse; },
   editInstructions: async (sid: string) => { log.push(["editInstructions", sid]); },
+  modelsTaken: (r: unknown) => log.push(["modelsTaken", r]),
 });
 
 H.resetPageHead(); M.resetPageMe(); C.resetPageComposer();
@@ -149,6 +150,25 @@ describe("pageMe", () => {
     me.onSignInChange(ev("x", false, 0));
     expect([noticeText() ?? "", g.meNeedsSignIn, log.some((l) => l[0] === "loadProviders")]).toEqual(["", 0, false]); // (a running sign-in refreshes when it ends)
     flow = false;
+  });
+});
+
+describe("(Stage 11.7g, D585; was tests/titles.test.ts) GET /api/models' answer and Settings > Models", () => {
+  test("each answer goes to the tab's store (port modelsTaken); there, autoTitles is taken unless a save of it is in flight", async () => {
+    log.length = 0;
+    await me.loadModels(true);
+    const got = log.filter((x) => x[0] === "modelsTaken");
+    expect([got.length, (got[0]![1] as any).models.map((m: any) => m.id)]).toEqual([1, ["r", "n"]]);
+    const T = await import("../web/features/models-tab/store.ts");
+    const before = T.mt.getState();
+    try {
+      T.mt.setState({ autoTitles: false, titlesBusy: false });
+      T.modelsTaken({ autoTitles: true });
+      expect(T.mt.getState().autoTitles).toBe(true);
+      T.mt.setState({ titlesBusy: true }); // (the person's choice on screen while it saves)
+      T.modelsTaken({ autoTitles: false, codeMode: "on" });
+      expect([T.mt.getState().autoTitles, T.mt.getState().codeMode]).toEqual([true, { mode: "on", pinned: false }]);
+    } finally { T.mt.setState(before); }
   });
 });
 

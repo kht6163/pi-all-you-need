@@ -5,10 +5,9 @@
 // by requestId), the list row's `failed` until the next run, and that row again after a restart.
 // Run: bun test tests/run-failure.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTINUABLE, RUN_FAILURE_DETAIL, RUN_FAILURE_TEXT, reportLine, runFailureItem, summarize } from "../src/agent.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, stateOf, waitReply } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { FAULT_LINE, startServer, type Srv } from "./helpers/server.ts";
@@ -68,18 +67,14 @@ describe("pure parts", () => {
   });
 
   test("the UI: its item type, Continue's route, the limit wait's Stop, the error code", () => {
-    // (Stage 8.6f) the line is React: web/features/transcript/more.tsx (tests/web-items.test.tsx)
-    const frag = readFileSync(join(ROOT, "web", "features", "transcript", "more.tsx"), "utf8");
-    expect(frag).toContain('return type === "working" ? WorkingView : type === "run-failure" ? RunFailureView');
-    expect(frag).toContain('withCss("transcript", import("./RunFailure.tsx"))'); // (Stage 10.1c: its card, a lazy chunk)
-    const card = readFileSync(join(ROOT, "web", "features", "transcript", "RunFailure.tsx"), "utf8");
-    expect(card).toContain("api(url(\"continue\"), { method: \"POST\""); // (/api/sessions/<id>/<verb>, compact first for a context overflow)
-    expect(frag + card).not.toContain("innerHTML");
+    // (Stage 8.6f) the line is React: web/features/transcript/more.tsx and its lazy card RunFailure.tsx. (Stage 11.7g, D585:
+    // its source lines went) run in tests/web-items.test.tsx "a run failure: its reason and detail as text, Continue
+    // posts once; ..." (the run-failure item draws .rf-card, after its chunk; the detail as text, not HTML; Continue
+    // POSTs /api/sessions/<id>/continue once) and "(Stage 10.1c) a model error's failure: ..." (compact first, then
+    // continue); no HTML parsing anywhere in web/: tests/web-build.test.ts "web/: no HTML parsing ..."
     expect(missingKeys(["err.not_continuable"])).toEqual([]); // (Continue's refusal: requestErrorText reads it, Stage 5.8l)
-    // (the limit wait's Stop: web/features/limits since Stage 8.6h, tests/web-cards.test.tsx)
-    const lim = readFileSync(join(ROOT, "web", "features", "limits", "Line.tsx"), "utf8");
-    expect(lim).toContain('className="btn btn-outline live-retry live-stop"');
-    expect(lim).toContain("onClick={() => page.stop()}");
+    // (the limit wait's Stop: web/features/limits since Stage 8.6h; Stage 11.7g, D585: its source lines went) its class and
+    // its click calling page.stop(): tests/web-cards.test.tsx "in the working row: what it waits for, when it tries again, Retry now (POST /limit) and Stop; ..."
   });
 });
 

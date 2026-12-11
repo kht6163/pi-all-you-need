@@ -13,7 +13,7 @@ import { MIN_STREAM_WINDOW_MS, responseSpeed, TIMING_FIELD, timingModels } from 
 import { createAssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
-import { cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
 cleanEnv();
@@ -228,14 +228,8 @@ describe("browser: speedView, the working line, the meter's cache rate", () => {
       expect(UI.speedView({ ttftMs: 1000, tokensPerSec: 20, output: 9 }).title).toContain("9");
     });
   });
-  test("wiring: the answer bar and the working row show it; CSS", () => {
-    const css = cssSource();
-    // (Stage 8.6e) the answer's bar is React (web/features/transcript/items.tsx): its speed beside its time
-    // (Stage 10.4s, D505) a Fast / Ultra Fast answer's tag after its speed
-    expect(itemsSource()).toContain('return v ? <span className="msg-speed" title={v.title}>{v.text}{f && <> <span className="tag">{f == "ultrafast" && "Ultra "}Fast</span></>}</span> : null;');
-    expect(itemsSource()).toContain("<Speed speed={item.speed} />");
-    // (the working row's speed: tests/web-items.test.tsx "the working row: the run's newest answer's speed …")
-    expect(css).toMatch(/\.msg-speed\{/);
-    expect(css).toMatch(/\.live-speed\{/);
-  });
+  // (Stage 11.7g, D585) the wiring runs instead of being read as source text: the answer's bar, its speed beside its time
+  // and a Fast / Ultra Fast tag after it (Stage 10.4s, D505): tests/web-items.test.tsx "an answer's speed beside its time,
+  // …"; the working row's: "the working row: the run's newest answer's speed …"; the CSS (.msg-speed, .thinking
+  // .live-speed): "the CSS the items use: …"
 });

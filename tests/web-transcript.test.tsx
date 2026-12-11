@@ -10,6 +10,8 @@
 import { describe, expect, setSystemTime, test } from "bun:test";
 import { createElement } from "react";
 import { webEnv } from "./helpers/web.ts";
+import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
+import { htmlSource } from "./helpers/source.ts";
 
 const W = await webEnv();
 const { act, render } = W;
@@ -196,6 +198,34 @@ describe("the log's rows (Transcript.tsx)", () => {
   });
 });
 
+// (Stage 11.7g, D585) was tests/transcript-stamps.test.ts's source pins of Transcript.tsx (the day and the locale in the
+// rows' signatures): a stored message's time says "yesterday" once the day turned, and takes the new language
+describe("a row's signature: the locale and the day (Transcript.tsx)", () => {
+  test("a message's time is drawn again after midnight (the same state) and on a language switch", async () => {
+    try {
+      W.stores();
+      setSystemTime(new Date(2026, 0, 15, 12, 0, 0));
+      const at = new Date(2026, 0, 15, 8, 5).getTime();
+      const S = stores().session, col = document.createElement("div");
+      const v = render(createElement(T.TranscriptHost, { col }), { container: document.createElement("div") });
+      act(() => { S.setState({ sid: "1" }); });
+      act(() => { drawNow(() => S.setState({ drawn: { items: [{ type: "user", text: "hi", entryId: 1, at }] } })); });
+      const time = () => col.querySelector("time.msg-time")!.textContent;
+      const today = time();
+      expect(today).toBe(W.lib.msgTime(at));
+      setSystemTime(new Date(2026, 0, 16, 0, 0, 2));
+      act(() => { transcriptStore.setState((s) => ({ rev: s.rev + 1 })); }); // (what the midnight timer does)
+      const yesterday = time();
+      expect([yesterday, yesterday !== today]).toEqual([W.lib.msgTime(at), true]);
+      await act(async () => { W.I18N.setLocale("ko", { persist: false }); });
+      expect([time(), time() !== yesterday]).toEqual([W.lib.msgTime(at), true]);
+      await act(async () => { W.I18N.setLocale("en", { persist: false }); });
+      act(() => { S.setState({ sid: null, drawn: null }); });
+      v.unmount();
+    } finally { setSystemTime(); }
+  });
+});
+
 describe("following the end (scroll.ts)", () => {
   /** #log with scroll sizes (happy-dom lays out nothing). */
   function logBox(height: number, client = 100) {
@@ -322,6 +352,59 @@ describe("the earlier pages (earlier.ts)", () => {
     grow();
     S.setState({ sid: null, earlier: earlierInitial(null) });
     log.remove();
+  });
+});
+
+// (Stage 11.7g, D585) was tests/history.test.ts's and export.test.ts's source pins (index.html / the frame's markup,
+// earlier.ts's fillGapIn, the stylesheet)
+describe("the earlier part's frame, the gap refill and their CSS", () => {
+  test("#log: #forked, then #earlier (its button, then #hist), then #col; Jump to latest in the composer's area", () => {
+    const doc = new DOMParser().parseFromString(htmlSource(), "text/html");
+    const log = doc.querySelector("section#log")!;
+    expect([...log.children].map((c) => [c.id, c.className, (c as HTMLElement).hasAttribute("hidden")])).toEqual([["forked", "col forked", true], ["earlier", "col earlier", true], ["col", "col", false]]);
+    const earlier = doc.getElementById("earlier")!;
+    expect([earlier.firstElementChild!.id, earlier.lastElementChild!.id, earlier.lastElementChild!.className, earlier.lastElementChild!.children.length, doc.getElementById("col")!.children.length]).toEqual(["earlier-btn", "hist", "hist", 0, 0]);
+    const jump = doc.querySelector(".composer-wrap #jump-latest")!;
+    expect([jump.tagName, jump.className, jump.getAttribute("type")]).toEqual(["BUTTON", "jump-latest", "button"]);
+  });
+
+  test("fillGapIn: the items between fetched back (limit 400); the end kept when following, else the reading place; Jump to latest after; another anchor meanwhile: nothing", async () => {
+    const log = document.createElement("section");
+    document.body.append(log);
+    let h = 1000, top = 200;
+    Object.defineProperty(log, "scrollHeight", { configurable: true, get: () => h });
+    Object.defineProperty(log, "scrollTop", { configurable: true, get: () => top, set: (v: number) => { top = v; } });
+    const box = (stick: boolean, st: any) => {
+      const seen: string[] = [];
+      const b: any = {
+        sid: "1", fresh: () => true, get: () => st, set: (p: any) => { st = p ? { ...st, ...p } : { ...st, items: [], anchor: undefined, loading: false }; if (p?.items) h = 1500; },
+        live: () => [], log: () => log, rows: () => [], stick: () => stick, land: (f: (l: HTMLElement) => void) => { seen.push("land"); f(log); }, after: () => seen.push("after"),
+      };
+      return { b, seen, st: () => st };
+    };
+    const asked: string[] = [];
+    W.fakeApi({ "/api/sessions/1/history?before=50&limit=400": () => { asked.push("50"); return { items: [{ type: "user", entryId: 30 }, { type: "user", entryId: 40 }], hasMore: false }; } });
+    const a = box(true, { sid: "1", items: [{ entryId: 10 }, { entryId: 20 }], anchor: 20, hasMore: false, loading: false });
+    await E.fillGapIn(a.b, 50);
+    expect([asked, a.st().items.map((i: any) => i.entryId), a.st().loading, top, a.seen]).toEqual([["50"], [10, 20, 30, 40], false, 1500, ["after"]]);
+    // not following: the reading place (from the bottom here: no row) kept through land
+    h = 1000; top = 200;
+    const b = box(false, { sid: "1", items: [{ entryId: 10 }, { entryId: 20 }], anchor: 20, hasMore: false, loading: false });
+    await E.fillGapIn(b.b, 50);
+    expect([top, b.seen]).toEqual([700, ["land", "after"]]);
+    // the anchor moved while the page was on its way: dropped
+    let st: any = { sid: "1", items: [{ entryId: 10 }], anchor: 10, hasMore: false, loading: false };
+    const c = box(false, st);
+    W.fakeApi({ "/api/sessions/1/history?before=50&limit=400": () => { c.b.get = () => ({ ...st, anchor: 11 }); return { items: [], hasMore: false }; } });
+    await E.fillGapIn(c.b, 50);
+    expect(c.seen).toEqual([]);
+    log.remove();
+  });
+
+  test("the CSS: the earlier part and its button hide by [hidden], as Jump to latest does; #hist", () => {
+    const sel = cssSelectors();
+    for (const s of [".earlier[hidden]", ".earlier-btn[hidden]", ".jump-latest[hidden]", ".hist"]) expect([s, sel.includes(s)]).toEqual([s, true]);
+    expect([cssValues(null, ".earlier[hidden], .earlier-btn[hidden]", "display"), cssValues(null, ".jump-latest[hidden]", "display")]).toEqual([["none"], ["none"]]);
   });
 });
 

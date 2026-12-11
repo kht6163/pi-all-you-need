@@ -11,6 +11,7 @@ import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { cssFile } from "./helpers/source.ts";
 import { decls } from "./helpers/sheet.ts";
+import { cssValues } from "./helpers/css-rules.ts";
 import { setClock } from "../web/core/tick.ts";
 
 const W = await webEnv();
@@ -112,6 +113,11 @@ describe("Stage 8.7j: the top bar's data (web/core/topbar.ts) and parts (web/fea
     p.current = null;
     act(() => bar.sync());
     expect([$("title").textContent, $("wt-pill").hidden, bar.branchPickable()]).toEqual([tt("session.new"), true, false]);
+  });
+
+  test("the branch pill's look: a detached commit's name in italics (not a branch)", () => {
+    // (Stage 11.7g, D585; was tests/branch.test.ts) the class is set above ("an open session: …"); the rule parsed here
+    expect(cssValues(null, ".wt-pill.detached .wt-branch", "font-style")).toEqual(["italic"]);
   });
 
   test("the status word and its dot, in the page's language; none(): New session", () => {

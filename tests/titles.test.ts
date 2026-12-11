@@ -2,8 +2,8 @@
 // (wantsTitle, cleanTitle, titleRequest), the stub's title replies (models.ts), the agent's title request after a
 // session's first answer (agent.ts writeTitle: setting off, a rename, a short message, a reply that is no title, a secret,
 // a fork, only the first answer), the setting (provider.ts autoTitles), and over HTTP POST /api/settings/titles, GET
-// /api/models' autoTitles and `event: title`. Also the browser side: lib.js applyTitle, the Settings > Models card and the
-// SSE listeners (source checks), the four locales. The stub model answers; no network. Run:
+// /api/models' autoTitles and `event: title`. Also the browser side: lib.js applyTitle, the texts (the Settings > Models card
+// and the SSE listeners: run in the web-* tests named below). The stub model answers; no network. Run:
 //   bun test tests/titles.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -16,7 +16,7 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { htmlSource, loadLib, pageSource, publicSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib, missingKeys } from "./helpers/source.ts";
 import { summarizedState } from "./helpers/agent-state.ts";
 
 cleanEnv();
@@ -24,7 +24,6 @@ for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 
-const ROOT = join(import.meta.dir, "..");
 const ctx = A.context;
 const tmp = tmpHome("piayn-titles-");
 const SECRET = "title-secret-value-0123456789abcdef";
@@ -289,8 +288,6 @@ describe("over HTTP", () => {
 });
 
 describe("browser side", () => {
-  const html = htmlSource();
-
   test("applyTitle: the session's rows in both lists; nothing for a bad event or no change", () => {
     const active = [{ id: "1", title: "a" }, { id: "2", title: "b" }], archived = [{ id: "2", title: "b", archived: true }];
     expect(UI.applyTitle([active, archived], { id: "2", title: "New" })).toBe(true);
@@ -303,25 +300,17 @@ describe("browser side", () => {
     expect(UI.headerTitle(undefined, { items: [{ type: "user", text: "first message" }] }, "Model title")).toBe("Model title");
   });
 
-  test("wiring: the Settings > Models card, the save, both SSE feeds", () => {
-    // (the card: web/features/models-tab since Stage 8.7h; its behaviour: tests/web-models-tab.test.tsx)
-    const pane = readFileSync(join(ROOT, "web/features/models-tab/ModelsPane.tsx"), "utf8"), store = readFileSync(join(ROOT, "web/features/models-tab/store.ts"), "utf8");
-    for (const s of ['id="sm-titles"', "data-titles-opt={x}", 'id="sm-titles-msg"']) expect(pane).toContain(s);
-    expect(store).toContain('api("/api/settings/titles", { method: "POST", body: JSON.stringify({ on }) })');
-    expect(store).toContain('if (r && typeof r.autoTitles === "boolean" && !s.titlesBusy) p.autoTitles = r.autoTitles;');
-    expect(pageSource()).toContain('taken: (r) => callPort("modelsTaken", r),'); // (GET /api/models' answer: web/core/models.ts load, Stage 8.7d; its env: web/core/page/me.ts, Stage 8.8i)
-    // (Stage 8.9b, D439) the title event on both streams: tests/web-sse.test.ts "the page's handlers: … title (both) …";
-    // onTitleEvent's run: tests/web-page-sessions.test.ts "a `title` event: …"
-    expect(sessionsSource()).toContain("if (LIST().applyTitle(ev)) { renderSessions(); return; }"); // (Stage 8.5a: web/core/list.ts applyTitle, tests/web-list.test.ts)
-    expect(sessionsSource()).toContain("LIST().setTitle(cur!, rawTitle(ev.title));");
-    // (Stage 4.9a) the title request's options: "the title request in the agent" "the request: no cache, no continuation, its own signal"
-  });
+  // (Stage 11.7g, D585) the wiring, run instead of read: the Settings > Models card (#sm-titles, its data-titles-opt
+  // radios, #sm-titles-msg) and its save (POST /api/settings/titles {on}): tests/web-models-tab.test.tsx "session titles:
+  // unknown until loaded (off), arrows choose and save; …"; GET /api/models' answer to the tab (port modelsTaken) and
+  // autoTitles not taken while its save is in flight: tests/web-page-me.test.ts "each answer goes to the tab's store …";
+  // the title event on both streams: tests/web-sse.test.ts "the page's handlers: … title (both) …"; onTitleEvent (a listed
+  // session's row and the list drawn again; the open one outside every list keeps its own): tests/web-page-sessions.test.ts
+  // "a `title` event: …" (the lists' applyTitle: tests/web-list.test.ts). (Stage 4.9a) the title request's options: "the
+  // title request in the agent" "the request: no cache, no continuation, its own signal"
 
-  test("i18n: every key in the four locales", () => {
+  test("i18n: every key in the source dictionary (the other languages: tests/unit-ui-lib.test.ts parity)", () => {
     const keys = ["settings.autoTitles", "settings.autoTitles.off", "settings.autoTitles.on", "settings.autoTitles.hint", "settings.autoTitles.savedOn", "settings.autoTitles.savedOff", "settings.autoTitles.error"];
-    for (const f of I18N_LOCALES) {
-      const src = publicSource(`i18n/${f}.js`);
-      for (const k of keys) expect([f, k, src.includes(`"${k}":`)]).toEqual([f, k, true]);
-    }
+    expect(missingKeys(keys)).toEqual([]);
   });
 });

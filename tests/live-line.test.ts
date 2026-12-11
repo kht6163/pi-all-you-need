@@ -3,17 +3,16 @@
 // (pi-durable's wrapping stripped, masked, capped); lib.js fmtElapsed / liveClock / liveLine; the app.js / app.css /
 // i18n wiring (source checks, browser-less).
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import * as A from "../src/agent.ts";
 import { registerSecret } from "../src/mask.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { tmpHome } from "./helpers/env.ts";
 import { gate } from "./helpers/gate.ts";
-import { cssSource, loadLib, withLocale, itemsSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { viewState } from "../src/durable-views.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -158,36 +157,12 @@ describe("lib.js: the live line", () => {
   });
 });
 
-describe("the live line and the summary in the UI (source checks)", () => {
-  const css = cssSource();
-
-  test("the working row: state for screen readers, seconds hidden from them; a 1 s tick only while the row shows", () => {
-    // (Stage 8.6f) the working row is React (web/features/transcript/more.tsx; tests/web-items.test.tsx): the page's clock
-    // (useNow) ticks only while it is mounted
-    const w = readFileSync(join(ROOT, "web", "features", "transcript", "more.tsx"), "utf8");
-    expect(w).toContain('<span className="shimmer" role="status">{t(v.key)}</span>');
-    expect(w).toContain('<span className="live-wait" aria-hidden="true"');
-    expect(w).toContain('<span className="live-time" aria-hidden="true"');
-    expect(w).toContain("const v = liveLine(liveNow, compacting, now, active);");
-    // (Stage 11.0h) the shared tick, or the clock read afresh when a new state draws the row between two ticks
-    expect(w).toContain("const now = Math.max(useNow(), clockNow());");
-    // (Stage 8.6a, D424) the clock once per arriving state, compacting, "Working…" while the log shows progress and the
-    // row for a manual compaction of an idle session: web/core/session.ts take (tests/web-session.test.ts); render takes
-    // them before the log is drawn (Stage 8.6d: web/features/transcript, synchronously), then the state's handlers
-    // (Stage 8.9b, D439: run in tests/web-page-sessions.test.ts "drawState (render's body): …")
-    expect(sessionsSource()).toContain("export function working(state: { busy?: unknown; compacting?: unknown }): boolean { return !!state.busy || !!state.compacting; }");
-    // switching sessions resets the tab's first sight and the tick: tests/hooks.test.ts "sessionOpen: …" (the hub's list)
-  });
-  test("the compaction note: the summary folded in a <details>", () => {
-    const f = itemsSource(); // (Stage 8.6e: React, web/features/transcript/items.tsx; tests/web-items.test.tsx)
-    expect(f).toContain('<details className="summary">');
-    expect(f).toContain('t("note.compaction_summary")');
-    expect(css).toContain(".note .summary-text{");
-    // the summary scroll box takes keyboard focus
-    expect(f).toContain('tabIndex={0} role="region"');
-    expect(f).toContain('<Folded label={t("note.compaction_summary")} text={item.summary} cls="summary-text" />'); // (its label is the box's aria-label)
-    // the countdown and the elapsed time are told apart
-    expect(css).toContain(".thinking .live-wait:not([hidden]) + .live-time:not([hidden])::before{");
-    expect(css).toContain(".thinking .live-why{");
-  });
-});
+// The live line and the summary in the UI (Stage 11.7g, D585: run, not read as source text):
+// - the working row (web/features/transcript/more.tsx): its state for screen readers (role status, liveLine's words), the
+//   countdown and the seconds hidden from them, the shared clock read afresh between ticks: tests/web-items.test.tsx "the
+//   working row: what it does for screen readers, …" and "(Stage 11.0h) a backoff that arrives between the shared clock's
+//   ticks: …"; working(state): tests/web-page-sessions.test.ts "syncBusy and setView: …"; switching sessions resets the
+//   tab's first sight and the tick: tests/hooks.test.ts "sessionOpen: …"
+// - the compaction note: the summary folded in a <details>, a focusable region named by its label: tests/web-items.test.tsx
+//   "notes: a server code in the UI language, …"; the CSS (.note .summary-text, the countdown / elapsed separator,
+//   .live-why): tests/web-items.test.tsx "the CSS the items use: …"

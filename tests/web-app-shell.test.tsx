@@ -117,6 +117,9 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
     expect(doc.getElementById("layers")!.childNodes.length).toBe(0);
     expect([!!doc.querySelector("[data-i18n]"), !!doc.querySelector("head link[rel=preload]#icons"), !!doc.querySelector('head link[rel=preload][as=fetch][href="/api/me"][crossorigin]')]).toEqual([false, true, true]);
     for (const id of IDS) expect([id, !!doc.getElementById(id)]).toEqual([id, true]);
+    // (Stage 11.7g, D585; was tests/activity.test.ts) the favicon the tab's marks swap (web/features/sidebar/marks.ts syncTab)
+    const icon = doc.querySelector("head > link#favicon");
+    expect([icon?.getAttribute("rel"), icon?.getAttribute("href"), icon?.getAttribute("type")]).toEqual(["icon", "/favicon.svg", "image/svg+xml"]);
     const settings = doc.getElementById("settings")!, picker = doc.getElementById("picker")!;
     expect([settings, picker].map((n) => [n.className, n.hasAttribute("hidden"), n.childNodes.length])).toEqual([["settings", true, 0], ["picker", true, 0]]);
     expect([settings.parentElement!.lastElementChild === settings, settings.parentElement!.nextElementSibling === picker]).toEqual([true, true]);

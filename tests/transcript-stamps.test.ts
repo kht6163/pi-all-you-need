@@ -4,15 +4,12 @@
 // so a live answer that is stored keeps its node. The UI shows the time small under a message (web/lib msgTime, with
 // fullTime as the tooltip). Browser-less: summarize, lib.js / i18n under no DOM, source checks of app.js / app.css.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { summarize, WORKTREE_ENTRY_KIND } from "../src/agent.ts";
 import { ATTACH_ENTRY_KIND } from "../src/upload.ts";
 import { registerSecret } from "../src/mask.ts";
-import { cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -102,23 +99,11 @@ describe("message times in the UI", () => {
     expect(typeof UI.fullTime(at(2026, 9, 3, 14, 0))).toBe("string");
   });
 
-  test("app.js: user bubbles and finished answers show a <time> (full time as tooltip); notes get it as their title", () => {
-    const css = cssSource();
-    // (Stage 8.8a: every row is React, MsgTime below; drawn in tests/web-items.test.tsx)
-    expect(itemsSource()).toContain(": queued ? null : <MsgTime at={item.at} />}"); // a queued input has no time yet (React since Stage 8.6l)
-    // (Stage 8.6e) stored messages, notes and answers are React (web/features/transcript/items.tsx, tests/web-items.test.tsx):
-    // a note's time as its title, an answer's only once finished; a new day relabels through the rows' signatures and a
-    // re-render just after local midnight
-    const items = itemsSource();
-    expect(items).toContain("const title = item.at ? fullTime(item.at) : undefined;");
-    expect(items).toContain("{item.live ? null : <div className=\"answer-actions\">");
-    expect(items).toContain('<time className="msg-time" dateTime={d.toISOString()} title={fullTime(at)}>{msgTime(at)}</time>');
-    const tr = readFileSync(join(ROOT, "web/features/transcript/Transcript.tsx"), "utf8"); // (Stage 8.6d: the log's rows)
-    expect(tr).toContain("const day = new Date().toDateString();");
-    expect(tr).toContain("const loc = useLocale() + day;");
-    // (the redraw just after midnight: Transcript.tsx useNewDay since Stage 8.6k, tests/web-transcript.test.tsx)
-    // keys stay as they were: itemKeys is not given entry ids (the live rows' order: shown.ts since Stage 8.8g3)
-    // (keyed by place, not entry id; the chips' items left out after: tests/web-transcript.test.tsx "live rows: …", "(Stage 9.9q) a queued item is not drawn in the log …")
-    for (const s of [".msg-time{", ".msg-user > .msg-time{", ".msg-user:hover > .msg-time{ opacity:1; }"]) expect(css).toContain(s);
-  });
+  // (Stage 11.7g, D585) the page's side runs instead of being read as source text: user bubbles and finished answers show a
+  // <time> (its ISO date, the full time as its tooltip), a queued input none, a note's full time as its title:
+  // tests/web-items.test.tsx "a message's time: …"; a new day and a language switch relabel through the rows' signatures:
+  // tests/web-transcript.test.tsx "a message's time is drawn again after midnight (the same state) and on a language
+  // switch" (the timer just after midnight: "(Stage 8.6k, was app.js syncDayTimer) …"); keyed by place, not entry id:
+  // tests/web-transcript.test.tsx "live rows: …", "(Stage 9.9q) a queued item is not drawn in the log …"; the CSS
+  // (.msg-time, shown on hover): tests/web-items.test.tsx "the CSS the items use: …"
 });

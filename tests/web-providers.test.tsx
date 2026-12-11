@@ -103,8 +103,16 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
     key.value = KEY;
     fireEvent.input(key);
     expect($("pv-error").hidden).toBe(true); // (the fields changed)
-    await act(async () => { fireEvent.submit($("pv-form")); });
-    await waitFor(() => expect($("pv-meta").className).toBe("pv-meta ok"));
+    // (Stage 11.7g, D585: was unit-provider.test.ts's lines of store.ts / ProvidersPane.tsx) the console and both storages
+    // never see the key: what they are given while it is saved
+    const con = console as any, said: string[] = [], kept = ["log", "info", "warn", "error", "debug"].map((m) => [m, con[m]] as const);
+    for (const [m] of kept) con[m] = (...a: unknown[]) => { said.push(a.map((x) => (typeof x === "string" ? x : JSON.stringify(x) ?? String(x))).join(" ")); };
+    try {
+      await act(async () => { fireEvent.submit($("pv-form")); });
+      await waitFor(() => expect($("pv-meta").className).toBe("pv-meta ok"));
+    } finally { for (const [m, f] of kept) con[m] = f; }
+    const stored = (s: Storage) => Array.from({ length: s.length }, (_, i) => `${s.key(i)}=${s.getItem(s.key(i)!)}`).join("\n");
+    expect([said.join("\n").includes(KEY), stored(localStorage).includes(KEY), stored(sessionStorage).includes(KEY)]).toEqual([false, false, false]);
     expect(calls.filter((c) => c.method === "POST").map((c) => [c.path, c.body])).toEqual([["/api/provider", { baseUrl: "http://127.0.0.1:9999", apiKey: KEY }]]);
     // (Stage 8.9c: was ui-about's source check of pvRequest) the line says what this fetch added and removed
     expect([key.value, $("pv-meta").textContent!.startsWith(`${t("pv.loaded", { count: 3, model: "A" })} · ${t("pv.changes", { added: 2, removed: 1 })}`), did.includes("stale")]).toEqual(["", true, true]);

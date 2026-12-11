@@ -1,22 +1,22 @@
 // Sidebar row status, tab title and favicon (Stage 2.5c): src/activity.ts (busyConversations over a task graph,
 // SessionActivity's busy set / endedAt / coalesced pushes), the lib.js helpers (seen marks with a Map-backed and a
-// throwing Storage, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor), the texts in every language, source
-// checks of app.js / index.html / app.css, and over HTTP: GET /api/sessions rows carry busy while a session works and
+// throwing Storage, rowStatus, applyActivity, activityCounts, tabTitle, faviconFor), the texts in every language (the page's
+// wiring, markup and CSS: the web-* tests named below), and over HTTP: GET /api/sessions rows carry busy while a session works and
 // endedAt after, with the server's `now`; an open session stream gets `event: sessions` for another session's start and
 // end, and so does the list's own feed (GET /api/sessions/events, no session open); the favicon variants are served. Servers run with PIAYN_STUB=1 on 127.0.0.1 (random port) with a temp
 // PIAYN_HOME and HOME. Run:
 //   bun test tests/activity.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { busyConversations, ENDED_FIRST, ENDED_KEEP, PUSH_DELAY_MS, SessionActivity } from "../src/activity.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
 import { sseEvents } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { cssSource, htmlSource, loadLib, sessionsSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -25,7 +25,6 @@ const LOCALES = (globalThis as any).PiaynLocales;
 
 cleanEnv();
 
-const ROOT = join(import.meta.dir, "..");
 const tmp = tmpHome("piayn-activity-");
 const testHome = join(tmp, "fake-home");
 mkdirSync(testHome, { recursive: true });
@@ -311,28 +310,25 @@ describe("row status helpers (lib.js)", () => {
   test("every language has the row status texts", () => {
     for (const l of I18N_LOCALES) for (const k of ["sessions.working", "sessions.unread"]) expect([l, k, typeof LOCALES[l][k] === "string" && LOCALES[l][k].length > 0]).toEqual([l, k, true]);
   });
-  test("source checks: the stream's sessions event, the row mark, the favicon link, the CSS", () => {
-    const html = htmlSource();
-    const css = cssSource();
-    // (Stage 8.9b, D439) the sessions event on both streams: tests/web-sse.test.ts "the page's handlers: sessions, …";
-    // onActivity's run: tests/web-page-sessions.test.ts "onActivity: the server's clock, the rows' busy marks …"
-    // (Stage 4.3b: rowStatus, linked sessions too; the row: React since Stage 8.5d, drawn in tests/web-sidebar.test.tsx)
-    // (the row's mark, a hand mark too: tests/web-sidebar.test.tsx "the second line says the state in a word", "Mark unread / read …")
-    // (the row's own state at 90, the tab shown again: web/features/sidebar since Stage 8.5f, tests/web-sidebar.test.tsx)
-    const side = readFileSync(join(ROOT, "web/features/sidebar/index.ts"), "utf8");
-    expect(side).toContain("onState(90, syncOwnRow);");
-    expect(side).toContain('document.addEventListener("visibilitychange", () => { if (!document.hidden) syncRowStates(); });');
-    // a hidden tab (or settings over the session) never marks seen: tests/web-sidebar.test.tsx "the tab follows the list store …"
-    // leaving settings takes the mark the covered session missed (Stage 8.9b: run in tests/web-settings.test.tsx "closing: … the rows' marks seen …")
-    // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides
-    // (Stage 8.5c: the SSE hub's syncList, tests/web-sse.test.ts: opened with no session stream, closed when one opens)
-    expect(sessionsSource()).toContain("if (!current()) head().hub.syncList();"); // (Stage 8.8j: web/core/page/sessions.ts refreshSessions)
-    // (showLogin syncs the feed after hiding the app, else it would reopen: tests/web-frame.test.tsx "a right token: … Sign out and showLogin")
-    expect(html).toContain('<link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">');
-    // (Stage 10.0a, D468) the row says it in words and the unread dot; the .s-state carries it for a screen reader
-    expect(css).toContain("#sessions .s-state{ position:absolute;");
-    expect(css).toContain(".s-line > .unread{");
-  });
+  // (Stage 11.7g, D585) where the stream's sessions event, the row mark, the favicon link and the CSS are checked (the
+  // source checks that were here):
+  // (Stage 8.9b, D439) the sessions event on both streams: tests/web-sse.test.ts "the page's handlers: sessions, …";
+  // onActivity's run: tests/web-page-sessions.test.ts "onActivity: the server's clock, the rows' busy marks …"
+  // (Stage 4.3b: rowStatus, linked sessions too; the row: React since Stage 8.5d, drawn in tests/web-sidebar.test.tsx)
+  // (the row's mark, a hand mark too: tests/web-sidebar.test.tsx "the second line says the state in a word", "Mark unread / read …")
+  // (the row's own state at 90, the tab shown again: web/features/sidebar since Stage 8.5f; Stage 11.7g, D585: run in
+  // tests/web-sidebar.test.tsx "the open session's state (state 90): …" and "the tab follows the list store …" — the
+  // tab shown again (visibilitychange) sees the open session's run)
+  // a hidden tab (or settings over the session) never marks seen: tests/web-sidebar.test.tsx "the tab follows the list store …"
+  // leaving settings takes the mark the covered session missed (Stage 8.9b: run in tests/web-settings.test.tsx "closing: … the rows' marks seen …")
+  // no session open: the list's own feed carries the events; it closes when a session stream opens or the app hides
+  // (Stage 8.5c: the SSE hub's syncList, tests/web-sse.test.ts: opened with no session stream, closed when one opens)
+  // (Stage 11.7g, D585) run in tests/web-page-sessions.test.ts "refreshSessions with none to open: … the list's own feed";
+  // one opened: none ("refreshSessions: a #id that is gone (404) …")
+  // (showLogin syncs the feed after hiding the app, else it would reopen: tests/web-frame.test.tsx "a right token: … Sign out and showLogin")
+  // (Stage 11.7g, D585) the favicon link: parsed in tests/web-app-shell.test.tsx "index.html: the head, #root and #layers …"
+  // (Stage 10.0a, D468) the row says it in words and the unread dot; the .s-state carries it for a screen reader: the
+  // rules parsed in tests/web-sidebar.test.tsx "the second line says the state in a word"
 });
 
 const SERVER_ENV = { HOME: testHome };

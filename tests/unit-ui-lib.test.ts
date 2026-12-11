@@ -15,7 +15,7 @@ import { callsOf, code } from "./helpers/code-ast.ts";
 /** (Stage 11.7d, D585) The UI's served scripts by path (web/lib's modules, src/static.ts STATIC_ASSETS): the tree lints read them, a new file is covered. */
 const servedScripts = (): string[] => [...webLibFiles().map((f) => relative(ROOT, f)), ...STATIC_ASSETS.map((n) => `public/${n}`)];
 import { cleanEnv, ROOT, tmpHome } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, templateSource, publicSource, serverFeatureFiles, withLocale, sessionsSource } from "./helpers/source.ts";
+import { loadLib, publicSource, serverFeatureFiles, withLocale, sessionsSource } from "./helpers/source.ts";
 import { FakeEl, FakeNode, fakeDoc, ser } from "./helpers/fakedom.ts";
 import { HIGHLIGHT_PATHOLOGICAL } from "./helpers/highlight-cases.ts";
 import { MD_LINEAR } from "./helpers/markdown-cases.ts";
@@ -136,14 +136,12 @@ describe("Stage 2.0 UI (public/lib.js)", () => {
     UI.renderMarkdown(fakeDoc, "*a _b ~~c `d [e ".repeat(20000));
     expect(performance.now() - t0).toBeLessThan(3000);
   });
-  test("public/*.js never parse HTML strings; index.html loads only same-origin assets and has viewport-fit=cover", () => {
+  // (Stage 11.7g, D585: index.html's same-origin assets and viewport-fit=cover, read as parsed: tests/web-core.test.tsx
+  // "(Stage 11.7g) the page's frame as parsed ...")
+  test("public/*.js never parse HTML strings", () => {
     // every script asset as served (src/static.ts STATIC_ASSETS, fragments included: servedScripts above)
     // (Stage 11.7d, D585: a tree lint over the served scripts' paths, the bad ones listed)
     expect(servedScripts().filter((f) => /innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(readFileSync(join(ROOT, f), "utf8")))).toEqual([]);
-    const html = htmlSource();
-    expect(html).toContain("viewport-fit=cover");
-    expect(html).not.toMatch(/https?:\/\//);
-    expect([...html.matchAll(/(?:src|href)="([^"]*)"/g)].map((m) => m[1]).filter((u) => !/^(\/|#|\{\{)/.test(u))).toEqual([]);
   });
   test("session list: title fallback, relative time (오늘/어제/date) and day groups in local time, search filter", () => {
     expect([UI.sessionTitle("  fix   the\nbug "), UI.sessionTitle("(untitled)"), UI.sessionTitle(""), UI.sessionTitle(undefined)]).toEqual(["fix the bug", "새 세션", "새 세션", "새 세션"]);
@@ -579,15 +577,10 @@ describe("Feature 5: highlighting, folding, usage meter", () => {
     expect(UI.meterView({ ...base, context: 300000 }).pct).toBe(100);
   });
 
-  test("index.html has the meter; app.css has the hl tokens in all three theme blocks", () => {
-    const html = htmlSource();
-    expect(html).toContain('id="meter"'); // (its inside: web/features/ctx/Meter.tsx since Stage 8.7e)
-    const meter = readFileSync(join(ROOT, "web", "features", "ctx", "Meter.tsx"), "utf8");
-    for (const id of ["meter-tokens", "meter-ctx", "meter-fill", "meter-pct"]) expect(meter).toContain(`id={id("${id}")}`); // (Stage 11.3j: the top bar's ids, MeterFace main; a preview's has none)
-    const css = cssSource();
-    expect((css.match(/--hl-kw:/g) ?? []).length).toBe(3);
-    expect(css).not.toMatch(/style=/);
-  });
+  // (Stage 11.7g, D585: was a read of index.html, Meter.tsx and the stylesheet) the frame's #meter: tests/web-app-shell.test.tsx
+  // "drawn at once (flushSync): the fixed ids ..."; its inside's ids (the top bar's, a preview's none): tests/web-ctx.test.tsx
+  // and tests/web-peek.test.tsx; the hl tokens in all three theme blocks: tests/web-highlight.test.tsx "(Stage 11.7g) the
+  // stylesheet gives the hl tokens ..."
 });
 
 
@@ -773,8 +766,8 @@ describe("i18n (web UI languages)", () => {
   });
 
   test("every key the UI names exists: the frame's t() keys (web/core/Shell.tsx), dotted key literals in every UI script but the dictionaries", () => {
-    // (Stage 8.8t, D430) index.html has no data-i18n* any more: its frame is web/core/Shell.tsx's, texts t("key")
-    expect(templateSource()).not.toContain("data-i18n");
+    // (Stage 8.8t, D430) index.html has no data-i18n* any more: its frame is web/core/Shell.tsx's, texts t("key") (Stage
+    // 11.7g, D585: read as parsed in tests/web-core.test.tsx "(Stage 11.7g) the page's frame as parsed ...")
     // (Stage 11.7d, D585: Shell.tsx parsed — its t("…") calls)
     const shellKeys = callsOf(code(["web/core/Shell.tsx"]), "t").filter((c) => c.callee === "t" && c.args.length === 1 && c.args[0] !== null).map((c) => c.args[0]!);
     expect(shellKeys.length).toBeGreaterThan(20);

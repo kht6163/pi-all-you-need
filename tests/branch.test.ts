@@ -14,7 +14,8 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { pollState, sseState } from "./helpers/http.ts";
 import { startServer, type Srv } from "./helpers/server.ts";
-import { cssSource, htmlSource, loadLib, publicSource, serverSource, topbarSource, withLocale, sessionsSource } from "./helpers/source.ts";
+import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { callCount, names as codeNames } from "./helpers/ast-names.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -185,24 +186,19 @@ describe("web/lib branchPill and the header wiring", () => {
       }
     });
   });
-  test("app.js / index.html / css: one pill for every session, fed by the state", () => {
-    // (Stage 8.7j) the pill's data: web/core/topbar.ts (from syncHeader: list refreshes and states), drawn by web/features/topbar
-    const top = topbarSource();
-    expect(sessionsSource()).toContain("function syncHeader(state?: unknown): void { TOPBAR().sync(state as any); }"); // (Stage 8.8j: web/core/page/sessions.ts)
-    expect(top).toContain("pill: pill(entry, last)");
-    expect(top).toContain("branchPill(state, wt)");
-    expect(top).toContain('p && p.detached ? "detached" : ""');
-    // /state and the hub's first state wait for the head at most HEAD_WAIT_MS (src/branch.ts headWithin)
-    const server = serverSource();
-    expect(server).toContain("await headWithin(headFor(conv))");
-    expect(server).toContain("await headWithin(firstHead)");
-    expect(server).not.toMatch(/branchField\(await headFor/);
-    expect(top).toContain('<span id="wt-pill" className={cls} hidden={!p}');
-    expect(cssSource()).toContain(".wt-pill.detached .wt-branch{");
-    for (const l of I18N_LOCALES) {
-      const src = publicSource(`i18n/${l}.js`);
-      for (const k of ["worktree.branchTitle", "worktree.detachedTitle"]) expect(src).toContain(`"${k}"`);
-    }
+  test("one pill for every session, fed by the state; the server waits for the head a bounded time", () => {
+    // (Stage 8.7j) the pill's data: web/core/topbar.ts (from syncHeader: list refreshes and states), drawn by
+    // web/features/topbar. (Stage 11.7g, D585: run instead of read) syncHeader hands the state on: tests/web-page-sessions.test.ts
+    // "syncBusy and setView: …"; the pill from the state and the worktree's branch (branchPill), detached, preparing,
+    // hidden with none open: tests/web-topbar.test.tsx "an open session: its title (row, own title, state), the tooltip,
+    // archived, the branch pill and preparing"; the detached pill's italic: "the branch pill's look" there
+    // /state and the hub's first state wait for the head at most HEAD_WAIT_MS (src/branch.ts headWithin): a head read that
+    // does not finish cannot be made over HTTP (the read is the server's file helper's; a FIFO is not a file to it), so
+    // read by the parser: both go through headWithin, and no branch field waits for a bare head read
+    const files = ["src/server.ts", "src/session-hub.ts"];
+    expect(files.map((f) => [f, callCount([f], "headWithin") >= 1])).toEqual(files.map((f) => [f, true]));
+    expect(codeNames(files).callTexts.filter((c) => /^branchField\(await/.test(c))).toEqual([]);
+    expect(missingKeys(["worktree.branchTitle", "worktree.detachedTitle"])).toEqual([]); // (every language: the loop above, and tests/unit-ui-lib.test.ts parity)
   });
 });
 

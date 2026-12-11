@@ -15,7 +15,7 @@ import ts from "typescript";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
 import "./helpers/i18n.ts";
-import { libSource, loadLib, missingFrom, withLocale } from "./helpers/source.ts";
+import { loadLib, missingFrom, withLocale } from "./helpers/source.ts";
 import { webLibFiles } from "./helpers/web-lib.ts";
 import { REQUEST_ERRORS, UPLOAD_ERRORS, registerErrors } from "../web/lib/core-errors.ts";
 import { registerCommand } from "../web/lib/core-composer.ts";
@@ -27,9 +27,27 @@ const UI = loadLib();
 const I18N = () => (globalThis as any).PiaynI18n;
 const fixture = (name: string) => readFileSync(join(ROOT, "tests", "fixtures", name), "utf8").split("\n").filter(Boolean);
 
-/** The keys of an object literal's body as written (full-line comments left out; values are strings). */
-function literalKeys(body: string): string[] {
-  return [...body.replace(/^\s*\/\/.*$/gm, "").matchAll(/([A-Za-z_$][\w$]*)\s*:\s*"/g)].map((m) => m[1]);
+/**
+ * (Stage 11.7g, D585) web/lib as parsed: the keys of REQUEST_ERRORS' literal and of every registerErrors({…}) call as
+ * written (a repeated key parses, the later wins: only the code shows it), and the names every registerCommand({…}) gives.
+ */
+function libRegistrations() {
+  const errorKeys: string[] = [], commands: string[] = [];
+  let literals = 0, errorCalls = 0;
+  const keysOf = (o: ts.ObjectLiteralExpression) => o.properties.map((p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : "?"));
+  for (const f of webLibFiles()) {
+    const visit = (n: ts.Node): void => {
+      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === "REQUEST_ERRORS" && n.initializer && ts.isObjectLiteralExpression(n.initializer)) { literals++; errorKeys.push(...keysOf(n.initializer)); }
+      if (ts.isCallExpression(n) && ts.isIdentifier(n.expression)) {
+        const objs = n.arguments.filter(ts.isObjectLiteralExpression);
+        if (n.expression.text === "registerErrors" && objs.length) { errorCalls++; for (const o of objs) errorKeys.push(...keysOf(o)); }
+        if (n.expression.text === "registerCommand") for (const o of objs) for (const p of o.properties) if (ts.isPropertyAssignment(p) && p.name.getText() === "name" && ts.isStringLiteral(p.initializer)) commands.push(p.initializer.text);
+      }
+      ts.forEachChild(n, visit);
+    };
+    visit(ts.createSourceFile(f, readFileSync(f, "utf8"), ts.ScriptTarget.Latest, true));
+  }
+  return { errorKeys, commands, literals, errorCalls };
 }
 
 describe("web/lib's exports", () => {
@@ -70,11 +88,11 @@ describe("lib.js registries (Stage 3.0e)", () => {
     const names = UI.COMMANDS.map((c: any) => c.name);
     expect(missingFrom(names, ["compact", "reset", "instructions", "model", "thinking", "stop", "changes", "export", "plan", "until", "schedule", "help"])).toEqual([]);
     expect(names.at(-1)).toBe("help");
-    const src = libSource();
-    const section = (head: string) => src.slice(src.indexOf(head), src.indexOf("  // ---- ", src.indexOf(head) + head.length));
-    expect(section("// ---- plan mode")).toContain('registerCommand({ name: "plan", args: true, session: true });');
-    expect(section('// ---- "done when" goals')).toContain('registerCommand({ name: "until", args: true, session: true });');
-    expect(section("// ---- scheduled messages")).toContain('registerCommand({ name: "schedule", args: true, session: true });');
+    // (Stage 11.7g, D585: was a read of web/lib's text, each call in its feature's section) registered by a
+    // registerCommand call, not in the COMMANDS literal, each taking an argument and needing a session
+    expect(["plan", "until", "schedule"].filter((n) => !libRegistrations().commands.includes(n))).toEqual([]);
+    expect(["plan", "until", "schedule"].map((n) => UI.COMMANDS.find((c: any) => c.name === n)).map((c: any) => [c.name, c.args, c.session]))
+      .toEqual([["plan", true, true], ["until", true, true], ["schedule", true, true]]);
   });
 
   test("REQUEST_ERRORS: the Stage 3.0e codes still read their keys' texts; those under another key than their err.<code> keep their entries, in order (later codes may come anywhere)", () => {
@@ -88,14 +106,10 @@ describe("lib.js registries (Stage 3.0e)", () => {
   });
 
   test("REQUEST_ERRORS codes and COMMANDS names are unique: every code in the literal and in all registerErrors({…}) once (a merge of two branches registering one code would override silently)", () => {
-    const src = libSource();
-    const head = /\n(?:export )?const REQUEST_ERRORS(?:: [^=]+)? = \{/.exec(src); // (top level since Stage 8.8c; exported since 8.9a)
-    expect(head).not.toBeNull();
-    const start = head!.index;
-    const keys = literalKeys(src.slice(start + head![0].length, src.indexOf("\n};\n", start)));
-    const calls = [...src.matchAll(/registerErrors\(\{([^}]*)\}\);/g)];
-    expect(calls.length).toBeGreaterThan(5);
-    for (const m of calls) keys.push(...literalKeys(m[1]));
+    // (Stage 11.7g, D585) web/lib parsed (libRegistrations), not read as text
+    const { errorKeys: keys, literals, errorCalls } = libRegistrations();
+    expect(literals).toBe(1);
+    expect(errorCalls).toBeGreaterThan(5);
     expect(keys.filter((k, i) => keys.indexOf(k) !== i)).toEqual([]);
     // the reader saw every code: the same set as the map web/lib builds
     expect([...keys].sort()).toEqual(Object.keys(REQUEST_ERRORS).sort());

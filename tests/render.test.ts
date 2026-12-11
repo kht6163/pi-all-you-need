@@ -6,6 +6,7 @@
 // Run: bun test tests/render.test.ts
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import ts from "typescript";
 import { join } from "node:path";
 import { SECURITY_HEADERS } from "../src/static.ts";
 import { EXCLUDED_CHUNK, FRAME_CSP, loadVendor, VENDOR_PUBLIC, vendorPackages } from "../src/vendor.ts";
@@ -121,8 +122,24 @@ describe("served under /vendor/ (src/vendor.ts)", () => {
     const elk = await Array.fromAsync(new Bun.Glob("elk-*.mjs").scan(dir));
     expect(elk.length).toBeGreaterThan(0);
     for (const f of elk) expect(await get(`/vendor/mermaid/chunks/mermaid.esm.min/${f}`)!.text()).toBe(EXCLUDED_CHUNK);
-    const frame = readFileSync(join(ROOT, "public/render/frame.js"), "utf8");
-    for (const s of ['layout: "dagre", state: { layout: "dagre" }', 'securityLevel: "strict"', "htmlLabels: false, flowchart: { htmlLabels: false }", "ev.source !== window.parent"]) expect(frame).toContain(s);
+    // (Stage 11.7g, D585) the frame's Mermaid settings and its message guard, parsed (the frame runs only in a sandboxed
+    // iframe in Chrome: tests/e2e.d/render.ts): the literal settings given to mermaid.initialize, and a message not from
+    // the parent page dropped first thing
+    const sf = ts.createSourceFile("frame.js", readFileSync(join(ROOT, "public/render/frame.js"), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+    const value = (n: ts.Node): unknown =>
+      ts.isObjectLiteralExpression(n) ? Object.fromEntries(n.properties.filter(ts.isPropertyAssignment).map((p) => [p.name.getText(sf), value(p.initializer)]))
+      : ts.isStringLiteral(n) ? n.text : n.kind === ts.SyntaxKind.TrueKeyword ? true : n.kind === ts.SyntaxKind.FalseKeyword ? false : ts.isNumericLiteral(n) ? Number(n.text) : undefined;
+    const settings: unknown[] = [];
+    let guard = 0;
+    const visit = (n: ts.Node): void => {
+      if (ts.isCallExpression(n) && n.expression.getText(sf) === "mermaid.initialize" && n.arguments[0]) settings.push(value(n.arguments[0]));
+      if (ts.isIfStatement(n) && ts.isReturnStatement(n.thenStatement) && ts.isBinaryExpression(n.expression) && n.expression.operatorToken.kind === ts.SyntaxKind.ExclamationEqualsEqualsToken
+        && n.expression.left.getText(sf) === "ev.source" && n.expression.right.getText(sf) === "window.parent") guard++;
+      ts.forEachChild(n, visit);
+    };
+    visit(sf);
+    expect(settings).toEqual([expect.objectContaining({ securityLevel: "strict", htmlLabels: false, flowchart: { htmlLabels: false }, layout: "dagre", state: { layout: "dagre" } })]);
+    expect(guard).toBe(1);
   });
   test("licenses: every package shipped to the browser is MIT, ISC, BSD, Apache-2.0, Unlicense or offers one; katex and mermaid pinned", async () => {
     const ok = /^(MIT|ISC|BSD-[23]-Clause|Apache-2\.0|Unlicense|0BSD)$/;
