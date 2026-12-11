@@ -137,9 +137,10 @@ export default [
       await page.eval(`(() => { const b = document.getElementById("tr-open"); b.focus(); b.click(); })()`);
       await page.until(`!document.getElementById("tr-sheet").hidden && !!${row(sid)} && !!${row(sid2)}`, "the sheet with both deleted sessions");
       expect(await page.eval<string>(`${row(sid)}.querySelector(".tr-meta").textContent`)).toContain(await tr(page, "trash.left", { count: 6 }));
-      // Restore the second: back in the list of sessions, out of the trash
-      await page.eval(`${row(sid2)}.querySelector('[data-tr="restore"]').click()`);
+      // Restore the second: back in the list of sessions, out of the trash (its name read before: the answer can remove
+      // the row before the step's next eval — Stage 11.6y, once on the macOS runner)
       const back = await tr(page, "trash.restored", { title: await page.eval<string>(`${row(sid2)}.querySelector(".tr-name").textContent`) });
+      await page.eval(`${row(sid2)}.querySelector('[data-tr="restore"]').click()`);
       await page.until(`!${row(sid2)} && [...document.querySelectorAll("#tr-body .tr-note")].some((p) => p.textContent === ${JSON.stringify(back)})`, "restored");
       expect((await fetch(`${base}/api/sessions/${sid2}/state`)).status).toBe(200);
       // Delete for good the first: asked in its row (Cancel focused), then being deleted (no way left)
