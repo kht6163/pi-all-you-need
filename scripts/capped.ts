@@ -159,20 +159,30 @@ export function leftIn(ps: string, unit: string): string[] {
   return ps.split("\n").map((l) => l.trim().split(/\s+/)).filter(([, cg]) => cg?.split(",").some((c) => c.endsWith(`/${unit}.scope`))).map(([pid, , ...args]) => `${pid} ${args.join(" ")}`);
 }
 
-/** Runs a plan with stdio inherited and signals passed on; resolves to the exit code (128 + n for a signal). */
-export async function runPlan(plan: Plan, cwd?: string): Promise<number> {
-  if (plan.warn) console.error(plan.warn);
-  const child = Bun.spawn(plan.argv, { cwd, env: plan.env, stdio: ["inherit", "inherit", "inherit"] });
+/**
+ * Runs a plan with stdio inherited and signals passed on; resolves to the exit code (128 + n for a signal). With
+ * `capture` (Stage 11.8u, scripts/test-report.ts) its stdout and stderr go there instead, as one stream in the order
+ * written (bun test --isolate writes console.log to stdout, the rest to stderr).
+ */
+export async function runPlan(plan: Plan, cwd?: string, capture?: (s: string) => void): Promise<number> {
+  const say = (s: string) => (capture ? capture(`${s}\n`) : console.error(s)); // (what this says is in a capture too)
+  if (plan.warn) say(plan.warn);
+  const argv = capture ? ["/bin/sh", "-c", 'exec "$@" 2>&1', "sh", ...plan.argv] : plan.argv;
+  const child = Bun.spawn(argv, { cwd, env: plan.env, stdio: ["inherit", capture ? "pipe" : "inherit", "inherit"] });
+  const dec = new TextDecoder();
+  const read = capture ? (async () => { for await (const c of child.stdout as ReadableStream<Uint8Array>) capture(dec.decode(c, { stream: true })); })() : null;
   const pass = (sig: NodeJS.Signals) => () => child.kill(sig);
   const handlers = (["SIGINT", "SIGTERM", "SIGHUP"] as const).map((s) => [s, pass(s)] as const);
   for (const [s, h] of handlers) process.on(s, h);
   let code = await child.exited;
+  // (a process the run left behind may hold the pipe open: what came 2 s after the end is all)
+  if (read) await Promise.race([read, Bun.sleep(2000)]);
   for (const [s, h] of handlers) process.off(s, h);
   if (child.signalCode) code = 128 + (constants.signals[child.signalCode as keyof typeof constants.signals] ?? 0);
   if (plan.capped) {
     const { result, cpu: shown, running } = await scopeResult(plan.unit);
     if (result === "oom-kill") {
-      console.error(capFailure(plan.unit, plan.cap));
+      say(capFailure(plan.unit, plan.cap));
       if (!code) code = 1;
     }
     // (the journal line comes as the scope ends: a second at most; none while leftovers keep it running)
@@ -182,13 +192,13 @@ export async function runPlan(plan: Plan, cwd?: string): Promise<number> {
       journal = run(["journalctl", "--user", "-u", `${plan.unit}.scope`, "--no-pager", "-o", "cat"]).out;
     }
     const cpu = shown ?? cpuOf(journal);
-    console.error(`capped: ${plan.unit}.scope CPU ${cpu === null ? "(not in the journal)" : `${cpu.toFixed(1)} s`}${running ? " (so far: processes the run left still run in it)" : ""}`);
+    say(`capped: ${plan.unit}.scope CPU ${cpu === null ? "(not in the journal)" : `${cpu.toFixed(1)} s`}${running ? " (so far: processes the run left still run in it)" : ""}`);
     const left = running ? leftIn(run(["ps", "-e", "-ww", "-o", "pid=,cgroup:512=,args="]).out, plan.unit) : [];
     if (left.length) {
-      console.error(`capped: the run failed: processes it started still run 5 s after it ended (a test that did not end its child, or its child's own children: kill the process group):\n${left.map((l) => `  ${l}`).join("\n")}`);
+      say(`capped: the run failed: processes it started still run 5 s after it ended (a test that did not end its child, or its child's own children: kill the process group):\n${left.map((l) => `  ${l}`).join("\n")}`);
       if (!code) code = 1;
     }
-    if (plan.env.PIAYN_TEST_PEAK === "1") console.error(`capped: ${plan.unit}.scope memory peak ${peakOf(journal) ?? "(not in the journal)"} (cap ${plan.cap})`);
+    if (plan.env.PIAYN_TEST_PEAK === "1") say(`capped: ${plan.unit}.scope memory peak ${peakOf(journal) ?? "(not in the journal)"} (cap ${plan.cap})`);
   }
   return code;
 }

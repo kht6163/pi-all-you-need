@@ -41,10 +41,11 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { webBundle } from "../src/web-build.ts";
+import { REPORTS } from "./test-report.ts";
 
 const ROOT = join(import.meta.dir, "..");
-/** Where the junit reports go (inside node_modules: never committed, never under tests/). */
-export const REPORTS = join(ROOT, "node_modules", ".cache", "piayn-test");
+/** Where the junit reports go (scripts/test-report.ts: `bun run t`'s and `related --run`'s too). */
+export { REPORTS };
 
 /** The web build's cache of the test servers (tests/helpers/server.ts TEST_WEB_CACHE: the same folder). */
 export const TEST_WEB_CACHE = join(ROOT, "node_modules", ".cache", "piayn-web");

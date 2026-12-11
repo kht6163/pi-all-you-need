@@ -11,13 +11,15 @@
 // A hub (src/server.ts, src/agent.ts, web/core/boot.ts, web/lib/core.ts, a dictionary, tests/helpers/, package.json, ...) reaches
 // most of the suite: it is said so, and the whole suite is the run to make. --run runs what was picked (bun test
 // --parallel, then the e2e modules); --failed adds the files that failed in the last `bun run test` (its junit reports,
-// scripts/test-run.ts). --recall N: how many of the last N Stage commits' own test files the pick of their other files
+// scripts/test-run.ts), `bun run t` and `related --run` (Stage 11.8u: theirs, scripts/test-report.ts — --run leaves
+// last-related*.xml and last-failures.txt). --recall N: how many of the last N Stage commits' own test files the pick of their other files
 // finds (the check of these rules; each commit sees only the history before it).
 // The picking is pure functions over file lists and texts (tests/related-tests.test.ts); git and the file system are
 // read only in main().
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, normalize } from "node:path";
-import { cappedCommand, runPlan } from "./capped.ts";
+import { lastFailed, runReported } from "./test-report.ts";
+export { failedFiles } from "./test-report.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -152,13 +154,6 @@ const existsIn = (inp: Input, t: string) => {
   return k.kind === "file" ? inp.tests.includes(t) : inp.e2e.includes(k.name);
 };
 
-/** The test files the junit reports of the last run name as failed (top-level suites: one per file). */
-export function failedFiles(...xml: string[]): string[] {
-  const out = new Set<string>();
-  for (const x of xml) for (const m of x.matchAll(/<testsuite name="(tests\/[^"]+)" file="\1"[^>]*?\bfailures="(\d+)"/g)) if (Number(m[2]) > 0) out.add(m[1]!);
-  return [...out].sort();
-}
-
 /** The -t pattern that runs these e2e modules' steps (a test is named "<module>: <step>"). */
 /**
  * (Stage 11.3a, D569) The `bun test` runs --run makes for a pick (each later wrapped in a memory-capped scope): the
@@ -270,10 +265,8 @@ async function main(argv: string[]) {
   const changed = changedFiles(value("--base") ?? "main");
   const p = pick({ ...w, changed, commits: history("HEAD", HISTORY).map((c) => c.files) });
   if (flag("--failed")) {
-    const dir = join(ROOT, "node_modules", ".cache", "piayn-test");
-    // (every step's report: last.xml, last-e2e.xml, last-serial.xml, a further shard's last-<k>of<n>.xml — scripts/test-run.ts isReport)
-    const xml = (existsSync(dir) ? readdirSync(dir) : []).filter((f) => /^last(-[\w-]+)?\.xml$/.test(f)).sort().map((f) => readFileSync(join(dir, f), "utf8"));
-    for (const f of failedFiles(...xml)) if (!p.files.includes(f)) { p.files.push(f); p.why.set(f, "failed last run"); }
+    // (every report: the whole suite's steps, last-t*.xml, last-related*.xml — scripts/test-run.ts isReport)
+    for (const f of lastFailed()) if (!p.files.includes(f)) { p.files.push(f); p.why.set(f, "failed last run"); }
   }
   console.log(`changed: ${changed.length} file(s)${changed.length ? `\n  ${changed.join("\n  ")}` : ""}`);
   if (p.hubs.length) console.log(`\nhub: ${p.hubs.join(", ")} - most of the suite: run it whole (bun run test)`);
@@ -281,11 +274,9 @@ async function main(argv: string[]) {
   for (const f of p.files) console.log(`  ${f}  (${p.why.get(f)})`);
   for (const m of p.e2e) console.log(`  e2e ${m}  (${p.why.get(`e2e:${m}`)})`);
   if (!flag("--run") || (!p.files.length && !p.e2e.length)) return;
-  const bun = process.execPath, env = { ...process.env, PIAYN_TEST_PORT: "" };
-  let code = 0;
-  // (Stage 8.8y5, D436) each run in a memory-capped scope (scripts/capped.ts)
-  for (const argv of testRuns(p, process.env.PIAYN_TEST_JOBS || "8")) code ||= await runPlan(cappedCommand([bun, ...argv], env), ROOT);
-  process.exit(code);
+  const env = { ...process.env, PIAYN_TEST_PORT: "" };
+  // (Stage 8.8y5, D436) each run in a memory-capped scope (scripts/capped.ts); its report and failures kept (Stage 11.8u)
+  process.exit(await runReported("last-related", testRuns(p, process.env.PIAYN_TEST_JOBS || "8").map((argv) => ({ argv, env })), ROOT));
 }
 
 if (import.meta.main) await main(process.argv.slice(2));

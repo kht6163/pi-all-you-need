@@ -1,0 +1,56 @@
+// Stage 11.8u (FX10): scripts/test-report.ts — what `bun run t` and `bun run related --run` leave of a run (junit reports
+// and last-failures.txt in node_modules/.cache/piayn-test/), and `related --failed` reading them. The real check runs bun
+// test on a failing file it writes in its own folder (a tests/ of its own: the reports name files as bun does there).
+// Run: bun run t tests/test-report.test.ts
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { failureText, FAILURES, lastFailed, reportName, runReported } from "../scripts/test-report.ts";
+import { cleanEnv, tmpHome } from "./helpers/env.ts";
+
+cleanEnv();
+const tmp = tmpHome("piayn-test-report-");
+
+describe("scripts/test-report.ts", () => {
+  test("reportName: the run's own, -serial for --isolate, -e2e for the e2e modules", () => {
+    expect([reportName("last-t", ["test", "--parallel=8", "tests/a.test.ts"]), reportName("last-t", ["test", "--isolate", "x.serial.test.ts"]),
+      reportName("last-related", ["test", "--parallel=3", "tests/e2e-", "-t", "x"])]).toEqual(["last-t.xml", "last-t-serial.xml", "last-related-e2e.xml"]);
+  });
+
+  test("failureText: the failed files' parts (header to the next header or the summary), colors removed, then the run's end", () => {
+    const out = ["bun test v1", "", "tests/a.test.ts:", "log of a", "(pass) a", "", "./tests/b.test.ts:", "\x1b[31mlog before\x1b[0m", "error: boom", "(fail) b",
+      "", "tests/a.test.ts:", "more of a", "", " 1 pass", " 1 fail", "Ran 2 tests across 2 files."].join("\n");
+    const t = failureText(out, ["tests/b.test.ts"]);
+    expect(t).toStartWith("==== tests/b.test.ts\nlog before\nerror: boom\n(fail) b\n\n==== the run's end\n");
+    expect(t).not.toContain("log of a");
+    expect(t).not.toContain("more of a");
+    expect(t).toEndWith("Ran 2 tests across 2 files.");
+    // (no file found: the end alone)
+    expect(failureText("crashed\n", [])).toBe("==== the run's end\ncrashed");
+  });
+
+  test("a failing run leaves its report and the failed file's output; related --failed reads it; a passing run empties the failures", async () => {
+    const cwd = join(tmp, "p"), dir = join(tmp, "reports");
+    mkdirSync(join(cwd, "tests"), { recursive: true });
+    writeFileSync(join(cwd, "tests", "a.test.ts"), `import { expect, test } from "bun:test";\ntest("a", () => { console.log("the log of a"); expect(1).toBe(1); });\n`);
+    writeFileSync(join(cwd, "tests", "b.test.ts"), `import { expect, test } from "bun:test";\ntest("b ok", () => { console.log("before b fails"); });\n`
+      + `test("b fails", () => { expect({ n: 1 }).toEqual({ n: 2 }); });\ntest("b after", () => { console.log("after b failed"); });\n`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "last-t-serial.xml"), "a former run's"); // (removed: not this run's)
+    writeFileSync(join(dir, "last.xml"), `<testsuite name="tests/c.test.ts" file="tests/c.test.ts" tests="1" failures="1">`); // (the whole suite's: kept)
+    const env = { ...process.env, PIAYN_TEST_CAPPED: "1" }; // (already in this run's cap)
+    let shown = "";
+    const code = await runReported("last-t", [{ argv: ["test", "--parallel=2", "tests/a.test.ts", "tests/b.test.ts"], env }], cwd, dir, (s) => { shown += s; });
+    expect(code).toBe(1);
+    expect(readdirSync(dir).sort()).toEqual(["last-failures.txt", "last-t.xml", "last.xml"]);
+    expect(lastFailed(dir)).toEqual(["tests/b.test.ts", "tests/c.test.ts"]);
+    const f = readFileSync(join(dir, FAILURES), "utf8");
+    for (const s of ["==== tests/b.test.ts", "before b fails", "(fail) b fails", "- Expected", "after b failed", "--reporter=junit"]) expect([s, f.includes(s)]).toEqual([s, true]);
+    expect(f).not.toContain("(pass) a ["); // (a's console line may fall in b's part: bun --parallel prints them as they come)
+    expect(shown).toContain("the log of a"); // (the run's whole output was shown as it came)
+    expect(shown.trim().split("\n").at(-1)).toBe(`failures: ${join(dir, FAILURES)}`);
+
+    const ok = await runReported("last-t", [{ argv: ["test", "--parallel=2", "tests/a.test.ts"], env }], cwd, dir, () => {});
+    expect([ok, readFileSync(join(dir, FAILURES), "utf8"), existsSync(join(dir, "last-t.xml")), lastFailed(dir)]).toEqual([0, "", true, ["tests/c.test.ts"]]);
+  }, 30_000);
+});

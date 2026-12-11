@@ -216,8 +216,8 @@ describe("scripts/test-run.ts (bun run test)", () => {
     expect([s.test, s.related, s.t]).toEqual([`${CAP} ${B} scripts/test-run.ts`, `${B} scripts/related-tests.ts`, `${B} scripts/test-files.ts`]);
     // (Stage 11.3a, D569) test:serial runs files one after another with --isolate (t: scripts/test-files.ts, Stage 11.6q, D580)
     expect([s.e2e, s["test:serial"], s.capped]).toEqual([`${CAP} ${B} test --parallel tests/e2e`, `${CAP} ${B} test --isolate`, CAP]);
-    // (related --run: each of its bun test runs through the cap)
-    expect(readFileSync(join(ROOT, "scripts", "related-tests.ts"), "utf8")).toContain("runPlan(cappedCommand([bun, ...argv], env), ROOT)");
+    // (related --run: each of its bun test runs through the cap, scripts/test-report.ts runReported; Stage 11.8u)
+    expect(readFileSync(join(ROOT, "scripts", "related-tests.ts"), "utf8")).toContain("runReported(\"last-related\", testRuns(p, ");
   });
 
   test("bun run t's runs: the files --parallel with the options, the named serial ones after them --isolate, each passing when -t matches only in the other (Stage 11.6q, D580)", () => {
