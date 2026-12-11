@@ -3,12 +3,11 @@
 // mark on a scheduled message, the CSS), and (Stage 5.0m) the editor's draft (web/lib/schedules.ts). The chip's inside,
 // the sheet and its card editor are React since Stage 8.2k: tests/web-schedules.test.tsx. Browser-less.
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { readFileSync } from "node:fs";
-import { cssFile, cssSource, htmlSource, itemsSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { decls, hasRule, pageDoc } from "./helpers/sheet.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -75,18 +74,19 @@ describe("scheduled messages in the page", () => {
     expect(keys.length).toBeGreaterThanOrEqual(39); // (39 as of Stage 3.0k)
   });
 
-  const html = htmlSource();
-  const css = cssSource();
-
   test("what stays in the vanilla page (Stage 8.2k: the chip's inside, the sheet and its ways in are React's, tests/web-schedules.test.tsx): the chip's button, the bubble's mark, the server's clock from the lists, the CSS", () => {
-    expect(html).toContain('<button id="sched-chip" class="pill sched-chip" type="button" aria-haspopup="dialog" hidden></button>');
-    expect(itemsSource()).toContain('{item.scheduled ? <div className="sched-mark"><Icon name="clock" /><span>{t("sched.mark")}</span></div> : null}'); // (the log's user row: React, Stage 8.6e / 8.6l)
+    // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts); the code's calls parsed
+    const b = pageDoc().getElementById("sched-chip")!;
+    expect([b.tagName, b.className, b.getAttribute("type"), b.getAttribute("aria-haspopup"), b.hidden, b.childNodes.length]).toEqual(["BUTTON", "pill sched-chip", "button", "dialog", true, 0]);
+    // the log's user row marks a scheduled message (React, Stage 8.6e / 8.6l; weak — its parts named, not drawn)
+    const items = code(["web/features/transcript/items.tsx"]);
+    expect([items.strings.has("sched-mark"), callsOf(items, "t", "sched.mark").length]).toEqual([true, 1]);
     // (the server's clock from the lists and an activity event: tests/web-page-sessions.test.ts "the server's clock")
-    const own = cssFile("features/schedules/schedules.css");
-    expect([own.includes(".sched-chip{"), css.includes(".topbar > #sched-chip")]).toEqual([false, true]); // (Stage 9.9a, D464: hidden in the top bar, the overview's row)
-    for (const rule of [".sched-mark{", ".sch-pnl{", ".sch-editing{", "@media (max-width: 599px){\n  .sch-board{ place-items:end stretch;"]) expect([rule, own.includes(rule)]).toEqual([rule, true]);
-    expect(css).toContain(".sched-mark{");
-    expect(css).toContain(".rn-paused{"); // (Stage 5.0l) Running now says paused
+    const OWN = "features/schedules/schedules.css";
+    expect([hasRule(".sched-chip", { file: OWN, wrap: null }), decls(".topbar > #sched-chip")?.display]).toEqual([false, "none"]); // (Stage 9.9a, D464: hidden in the top bar, the overview's row)
+    expect([".sched-mark", ".sch-pnl", ".sch-editing"].filter((s) => !hasRule(s, { file: OWN }))).toEqual([]);
+    expect(decls(".sch-board", { file: OWN, wrap: "@media (max-width: 599px)" })?.["place-items"]).toBe("end stretch");
+    expect([hasRule(".sched-mark"), hasRule(".rn-paused")]).toEqual([true, true]); // (Stage 5.0l) Running now says paused
   });
 });
 

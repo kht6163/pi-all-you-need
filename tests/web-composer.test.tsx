@@ -152,10 +152,10 @@ describe("the box", () => {
 
 describe("the send and stop buttons (Stage 9.9c, D466)", () => {
   test("send = ↑ icon, disabled = no fill; Stop is an outlined circle with a square, never filled", async () => {
-    const { cssParts } = await import("../src/web-build.ts");
-    const { readFileSync } = await import("node:fs");
-    const css = cssParts(readFileSync(new URL("../web/features/composer/composer.css", import.meta.url), "utf8")).filter((r: any) => !("text" in r) && !r.wrap) as { sel: string; body: string }[];
-    const decl = (sel: string) => { const r = css.find((x) => x.sel.trim() === sel); return r ? Object.fromEntries(r.body.split(";").map((d) => d.trim()).filter(Boolean).map((d) => [d.slice(0, d.indexOf(":")).trim(), d.slice(d.indexOf(":") + 1).trim()])) : undefined; };
+    // (Stage 11.7e, D585) composer.css parsed (tests/helpers/sheet.ts): a selector's declarations at the top level
+    const { decls, rulesFor } = await import("./helpers/sheet.ts");
+    const CSS = "features/composer/composer.css";
+    const decl = (sel: string) => decls(sel, { file: CSS });
     const p = page();
     act(() => { stores().session.setState({ sid: "s1", busy: true }); });
     await p.type("x");
@@ -172,8 +172,7 @@ describe("the send and stop buttons (Stage 9.9c, D466)", () => {
     await act(async () => { stores().session.setState({ state: { asks: [] } as any }); });
     expect(p.q("#send").className).toBe("send");
     // (review R98) a phone keeps the text field the whole width: the tools' row is never dissolved into the box's line
-    const all = cssParts(readFileSync(new URL("../web/features/composer/composer.css", import.meta.url), "utf8")).filter((r: any) => !("text" in r)) as { sel: string; body: string }[];
-    expect(all.filter((r) => r.sel.trim() === ".composer-row" && /display:\s*contents/.test(r.body)).length).toBe(0);
+    expect(rulesFor(".composer-row", { file: CSS, wrap: null }).filter((r) => r.decls.display === "contents")).toEqual([]);
   });
   test("(Stage 10.1r, review R100 fix 3) while the Changes band shows its primary button (Commit, Send n comments: useFootPrimary), Send is outlined; a band button that does not want it, or none, Send is filled", async () => {
     const slots = await import("../web/features/changes/slots.ts");

@@ -1,3 +1,4 @@
+// related: whole-tree web/features/push/
 // Push as React (Stage 3.5e, D116; 3.7w; React since Stage 8.3g): web/features/push in happy-dom with a fake api and a
 // fake vanilla page (its hub, overlay registry, SSE, /push, the session menu, extSwitches). Replaces the "app.d/push.js,
 // css.d/push.css, the sprite" tests of tests/ui-push.test.ts (registrations, text only and the shared controls with the
@@ -7,10 +8,11 @@
 // server; a check under way is aborted; the switch turned off cancels a shown preview. Chrome: tests/e2e.d/push.ts.
 // Run: bun test tests/web-push.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssFile, cssSource, htmlSource, publicSource, spriteSource, lentSource } from "./helpers/source.ts";
+import { decls, spriteDoc } from "./helpers/sheet.ts";
+import { code } from "./helpers/code-ast.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
@@ -127,15 +129,16 @@ describe("Stage 8.3g: push (React)", () => {
     expect([...page.commands.keys()]).toEqual(["push"]);
     // the frame is in the page, hidden; the upload icon in index.html's sprite
     expect([$("psh-dialog").hidden, $("psh-dialog").className, document.querySelector("#psh-dialog .cf-panel")!.className]).toEqual([true, "confirm psh-dialog", "cf-panel psh-panel"]);
-    expect(spriteSource()).toContain('<symbol id="i-upload" viewBox="0 0 24 24">');
-    const src = readdirSync(join(ROOT, "web/features/push")).map((f) => readFileSync(join(ROOT, "web/features/push", f), "utf8")).join("\n");
-    for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", "autofocus", ".style.", "<select", "<input", "confirmDanger"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
+    // (Stage 11.7e, D585) the sprite parsed, the feature's code as names (JSX tags and attributes too), the CSS as rules
+    expect(spriteDoc().querySelector("symbol#i-upload")?.getAttribute("viewBox")).toBe("0 0 24 24");
+    const dir = "web/features/push", names = code(readdirSync(join(ROOT, dir)).filter((f) => /\.tsx?$/.test(f)).map((f) => `${dir}/${f}`)).names;
+    for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", "autofocus", "style", "select", "input", "confirmDanger"]) expect([bad, names.has(bad)]).toEqual([bad, false]);
     // CSS: server strings bidi-isolated, phone-width buttons, colours by data-*
-    const css = cssFile("features/push/push.css");
-    for (const rule of [".psh-repo-name{", ".psh-subject{", ".psh-error{", ".psh-vis[data-vis=public]{", ".psh-kind[data-kind=new]{", ".psh-error[data-tone=info]{ color:var(--fg); }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
-    expect(css).toContain("unicode-bidi:isolate");
-    expect(cssSource()).toContain(".psh-actions .btn{ flex:1 1 auto; justify-content:center; height:44px; }");
-    expect(lentSource()).toMatch(/\b(bridgeCall|callPort)\("pushFromExtList", body\);/); // (extListTaken: app.d/extensions.js's until Stage 8.7g; the port since Stage 8.9h)
+    const PSH = { file: "features/push/push.css" };
+    expect([".psh-repo-name", ".psh-subject", ".psh-error"].map((s) => [s, decls(s, PSH)?.["unicode-bidi"]])).toEqual([".psh-repo-name", ".psh-subject", ".psh-error"].map((s) => [s, "isolate"]));
+    expect([!!decls(".psh-vis[data-vis=public]", PSH), !!decls(".psh-kind[data-kind=new]", PSH), decls(".psh-error[data-tone=info]", PSH)]).toEqual([true, true, { color: "var(--fg)" }]);
+    expect(decls(".psh-actions .btn", { ...PSH, wrap: "@media (max-width: 599px)" })).toEqual({ flex: "1 1 auto", "justify-content": "center", height: "44px" });
+    // (extListTaken -> the port "pushFromExtList": covered by web-page-app.test.ts "the lent extListTaken hands Settings > Extensions' list to spend, push and session-tags")
   });
 
   test("Stage 3.7w: the open session menu's Push entry follows the switch (shown, hidden: web/core/menus.ts setHidden; the host places it and moves the focus, tests/web-menus.test.tsx); Settings > Extensions' own list sets it", () => {

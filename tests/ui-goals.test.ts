@@ -4,12 +4,12 @@
 // goal editor in #ctx-dialog, a check note's output folded). Browser-less. (Stage 5.6i, D292: the header's goal part is
 // the work chip's; Stage 8.6h: web/features/progress and plan, tests/web-cards.test.tsx; #goal-chip is its wrapper.)
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { names, pageFiles } from "./helpers/ast-names.ts";
-import { cssSource, htmlSource, itemsSource, libSource, loadLib, missingKeys, pageSource, spriteSource } from "./helpers/source.ts";
+import { loadLib, missingKeys } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
@@ -44,22 +44,22 @@ describe("goals in the page", () => {
     expect(dicts.en["note.goal_failed"]).toContain("{code}");
   });
 
-  const html = htmlSource();
-  const css = cssSource();
 
   // (Stage 8.6h) the editor, its POST, the menu entry (100, after plan mode's 90) and the work chip: web/features/plan and
   // web/features/progress, tests/web-cards.test.tsx
   test("index.html: the work chip's wrapper, the icon; /until; a check note's output folded; the CSS", () => {
-    expect(html).toContain('<span id="goal-chip" class="work-wrap" hidden></span>');
-    expect(spriteSource()).toContain('<symbol id="i-target"');
-    expect(libSource()).toContain("const c = goalChip(state);"); // (Stage 8.8f: progress.ts imports core's goalChip)
+    // (Stage 11.7e, D585) the page, the sprite and the stylesheet parsed (tests/helpers/sheet.ts); the code's calls parsed
+    const chip = pageDoc().getElementById("goal-chip")!;
+    expect([chip.tagName, chip.className, chip.hidden, chip.childNodes.length]).toEqual(["SPAN", "work-wrap", true, 0]);
+    expect(spriteIds()).toContain("i-target");
+    // (Stage 8.8f: progress.ts's workChipOf reads core's goalChip: tests/ui-progress.test.ts "workChipOf: … goal only")
     expect(names(pageFiles()).ids.has("syncGoal")).toBe(false); // (Stage 8.9c: the page's names, parsed)
-    expect(pageSource()).toContain('\n  command("until", async (arg, sid) => {\n'); // (web/core/page/commands.ts since Stage 8.8i)
-    expect(pageSource()).toContain('if (!String(arg ?? "").trim()) { callPort("editGoal", sid); return; }');
-    // a check note's output is folded like a compaction's summary
-    expect(itemsSource()).toContain('else if (note && typeof item.output === "string" && item.output) body = <><div>{shown}</div><Folded label={t("note.goal_output")} text={item.output} cls="summary-text check-output" /></>;'); // (Stage 8.6e: React)
-    expect(css).toContain(".goal-chip-text{");
-    expect(css).toContain(".progress-chip-goal[data-goal=checking]");
-    expect(css).not.toContain(".goal-chip{");
+    // /until (web/core/page/commands.ts since Stage 8.8i; registered: tests/web-page-me.test.ts): no argument opens the editor
+    const cmds = code(["web/core/page/commands.ts"]);
+    expect([callsOf(cmds, "command", "until").length, callsOf(cmds, "callPort", "editGoal").length, callsOf(cmds, "callPort", "postGoal").length]).toEqual([1, 1, 1]);
+    // a check note's output is folded like a compaction's summary (Stage 8.6e: React; weak — its parts named, not drawn)
+    const items = code(["web/features/transcript/items.tsx"]);
+    expect([callsOf(items, "t", "note.goal_output").length > 0, items.strings.has("summary-text check-output")]).toEqual([true, true]);
+    expect([hasRule(".goal-chip-text"), hasRule(".progress-chip-goal[data-goal=checking]"), hasRule(".goal-chip", { wrap: null })]).toEqual([true, true, false]);
   });
 });

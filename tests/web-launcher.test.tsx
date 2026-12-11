@@ -8,7 +8,7 @@
 // Run: bun test tests/web-launcher.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource } from "./helpers/source.ts";
+import { cssRules, decls } from "./helpers/sheet.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
@@ -308,12 +308,13 @@ describe("its registrations", () => {
 
 describe("the home menu's looks (moved from tests/ui-home-menu.test.ts)", () => {
   test("shown only with no session open (#title-btn disabled exactly then); first row on a phone; a 44 px touch area; its name names the keys in every locale", () => {
-    const css = cssSource();
-    expect(css).toContain(".topbar:not(:has(#title-btn:disabled)) > .home-menu{ display:none; }");
+    // (Stage 11.7e, D585) the stylesheet parsed (tests/helpers/sheet.ts): which rule gives what, under which condition
+    expect(decls(".topbar:not(:has(#title-btn:disabled)) > .home-menu")?.display).toBe("none");
     // (Stage 10.1a, D472, F28) a phone's top bar is one row: the home menu at its right end, as on a desktop (no order)
-    expect(css).not.toContain(".home-menu{ order:");
-    expect(css).toContain(".topbar > :not(#menu, .title, .status-pill, .home-menu, #top-more-host){ display:none; }");
-    expect(css).toContain("@media (hover: none), (pointer: coarse){ .home-menu{ position:relative; } .home-menu::before{ content:\"\"; position:absolute; inset:-4px; } }");
+    expect(cssRules().filter((r) => r.sels.includes(".home-menu") && "order" in r.decls)).toEqual([]);
+    expect(decls(".topbar > :not(#menu, .title, .status-pill, .home-menu, #top-more-host)", { wrap: "@media (max-width: 899px)" })?.display).toBe("none");
+    const touch = { wrap: "@media (hover: none), (pointer: coarse)" };
+    expect([decls(".home-menu", touch)?.position, decls(".home-menu::before", touch)]).toEqual(["relative", { content: '""', position: "absolute", inset: "-4px" }]);
     for (const l of I18N_LOCALES) {
       const v = g.PiaynLocales[l]?.["home.menu"];
       expect([l, typeof v === "string" && v.includes("{keys}")]).toEqual([l, true]);

@@ -7,8 +7,34 @@
 // Browser-less (tests/e2e.test.ts opens it in Chrome).
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, htmlSource, loadLib, publicSource, topbarSource, withLocale, lentSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
 import { names, pageFiles } from "./helpers/ast-names.ts";
+import { decls } from "./helpers/sheet.ts";
+import { fileNode } from "./helpers/fn-ast.ts";
+import ts from "typescript";
+
+// (Stage 11.7e, D585) A file's JSX elements by their AST: tag and attributes (a string literal's value, "{}" for an
+// expression, true for a bare one) - not its text.
+const jsx = (file: string) => {
+  const out: { tag: string; attrs: Record<string, string | true> }[] = [];
+  const v = (n: ts.Node): void => {
+    if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) {
+      const attrs: Record<string, string | true> = {};
+      for (const a of n.attributes.properties) if (ts.isJsxAttribute(a)) attrs[a.name.getText()] = !a.initializer ? true : ts.isStringLiteral(a.initializer) ? a.initializer.text : "{}";
+      out.push({ tag: n.tagName.getText(), attrs });
+    }
+    ts.forEachChild(n, v);
+  };
+  v(fileNode(file));
+  return out;
+};
+/** An object literal's properties in `file` by their AST: name -> its value's code. */
+const props = (file: string) => {
+  const out = new Map<string, string>();
+  const v = (n: ts.Node): void => { if (ts.isPropertyAssignment(n)) out.set(n.name.getText(), n.initializer.getText()); ts.forEachChild(n, v); };
+  v(fileNode(file));
+  return out;
+};
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -115,21 +141,27 @@ describe("lib.d/branch.js", () => {
 
 describe("app.d/branch.js (the pill and the session lists; the picker is React since Stage 8.3g: tests/web-branch.test.tsx) and css.d/branch.css", () => {
   test("the pill is a button for the picker (web/features/topbar since Stage 8.7j); the lists' helpers are lent to it", () => {
-    // (its keys and click: tests/web-topbar.test.tsx)
-    const top = topbarSource();
-    for (const x of ['<span id="wt-pill" className={cls}', 'role="button" aria-haspopup="dialog" tabIndex={0} aria-describedby="bp-hint"', "onClick={() => openBranchPicker()}", '<span className="bp-hint" id="bp-hint" hidden>{t("branch.menu")}</span>']) expect([x, top.includes(x)]).toEqual([x, true]);
+    // (its keys and click, its role and tabIndex: tests/web-topbar.test.tsx "an open session: …", "the branch pill opens
+    // the picker …"; Stage 11.7e: what that test does not read, by the AST) a dialog it opens, its hint said, the hint hidden
+    const els = jsx("web/features/topbar/Topbar.tsx");
+    const pill = els.find((e) => e.attrs.id === "wt-pill"), hint = els.find((e) => e.attrs.id === "bp-hint");
+    expect([pill?.tag, pill?.attrs["aria-haspopup"], pill?.attrs["aria-describedby"], hint?.tag, hint?.attrs.className, hint?.attrs.hidden]).toEqual(["span", "dialog", "bp-hint", "span", "bp-hint", true]);
     expect(names(pageFiles()).ids.has("innerHTML")).toBe(false); // (Stage 8.9c: the page's names, parsed)
-    expect(cssSource()).toContain(".bp-pill{ cursor:pointer; }");
+    expect(decls(".bp-pill")?.cursor).toBe("pointer");
     expect(names(pageFiles()).strings.has("bp-hint")).toBe(false); // (the hint is React's, useT: no relocalize of the page's)
     // (Stage 8.8j) app.d/branch.js is web/core/page/sessions.ts's, run in tests/web-page-sessions.test.ts (a switch's
     // answer, the open session's state, openInWorktree - a session older than the list too); its state handler (185):
     // tests/web-page-app.test.ts "state" (Stage 8.9c)
-    const lend = lentSource();
-    for (const s of ["branchPickable: p.branchPickable, openInWorktree: p.openInWorktree, branchSwitched: p.branchSwitched, sessionBusy: () => !!p.busy"]) expect([s, lend.includes(s)]).toEqual([s, true]);
+    // (the lent object by its AST, Stage 11.7e; sessionBusy run: tests/web-page-app.test.ts "the lent object and __piayn
+    // read the page when called")
+    const lend = props("web/core/page/lent.ts");
+    expect(["branchPickable", "openInWorktree", "branchSwitched"].map((k) => lend.get(k))).toEqual(["p.branchPickable", "p.openInWorktree", "p.branchSwitched"]);
   });
   test("a long branch name and the upstream line wrap on a phone (css.d)", () => {
-    expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");
-    expect(cssSource()).toContain(".bp-opt .bp-track{ white-space:normal; overflow-wrap:anywhere; }");
+    for (const s of [".bp-opt .bp-name", ".bp-opt.bp-create .ln-label", ".bp-opt .bp-track"]) {
+      const d = decls(s);
+      expect([s, d?.["white-space"], d?.["overflow-wrap"]]).toEqual([s, "normal", "anywhere"]);
+    }
     // runCommand shows err.why for a refusal (cmd.failed: /branch's "no such branch"): run in tests/web-commands.test.tsx
     // "… a failure says why" (Stage 11.7a: was a check of commands.ts's text)
   });

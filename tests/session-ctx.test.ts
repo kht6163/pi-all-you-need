@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { realpathSync } from "node:fs";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { client, type Client } from "./helpers/http.ts";
-import { cssSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
 import { startServer, TEST_PROJECT, type Srv } from "./helpers/server.ts";
 
 cleanEnv();
@@ -54,7 +55,7 @@ describe("the menu at a point (app.js; the row's part: web/features/sidebar/ctx.
   // unread / read, Copy link, Copy folder path; a session opened loses its mark): web/features/sidebar/ctx.ts, drawn and
   // run in tests/web-sidebar.test.tsx
   test("a row's link keeps the browser's own long-press callout off; the tab's counts pass the hand marks", () => {
-    expect(cssSource()).toContain(".s-row a.session{ -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }");
+    expect(decls(".s-row a.session", { wrap: "@media (hover: none), (pointer: coarse)" })).toEqual({ "-webkit-touch-callout": "none", "-webkit-user-select": "none", "user-select": "none" });
     // (the tab's counts pass the hand marks: tests/web-sidebar.test.tsx "the open session's state (state 90): … another tab's marks are read again")
   });
 });

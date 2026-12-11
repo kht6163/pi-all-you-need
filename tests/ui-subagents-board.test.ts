@@ -8,12 +8,17 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, missingKeys, loadLib, withLocale } from "./helpers/source.ts";
+import { missingKeys, loadLib, withLocale } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { fileNode } from "./helpers/fn-ast.ts";
+import ts from "typescript";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 /** (Stage 8.4b) the board is React: web/features/running (its behaviour: tests/web-running.test.tsx). */
+const BOARD_FILES = ["store.ts", "Board.tsx"].map((f) => `web/features/running/${f}`);
 const frag = ["store.ts", "Board.tsx"].map((f) => readFileSync(join(ROOT, "web/features/running", f), "utf8")).join("\n");
 
 const ag = (id: string, state: string, extra: Record<string, unknown> = {}) => ({ name: `n${id}`, id, state, ...extra });
@@ -67,7 +72,7 @@ describe("lib.d/subagents-board.js", () => {
     // the elapsed time and its tick count from the run's start (a steer moves askedAt, not that)
     expect(frag).toContain("const since = (a: any): number => (a.progress && a.progress.since) || a.askedAt;");
     expect(frag).toContain("{working ? (since(a) ? <Elapsed at={since(a)} offset={s.offset} /> : \"—\")");
-    expect(cssSource()).toContain('.sb-cell[data-state="queued"], .sb-mark[data-state="queued"], .sb-seg[data-state="queued"]{ background:var(--fg-muted); }');
+    for (const s of ["cell", "mark", "seg"]) expect([s, decls(`.sb-${s}[data-state="queued"]`)?.background]).toEqual([s, "var(--fg-muted)"]); // (Stage 11.7e: parsed)
   });
 
   test("boardRows: needs first, then the most at work, then the most recent; squares by state, the newest first; counts with the older ones", () => {
@@ -139,11 +144,13 @@ describe("the board's texts and CSS", () => {
     for (const loc of ["ko", "ja", "zh-CN"]) expect([loc, keys(loc)]).toEqual([loc, en]);
     expect([en.includes("sb.title"), en.includes("sb.close")]).toEqual([false, false]); // (Stage 5.6b: the tab's name, the board's Close)
     for (const k of ["sb.menu", "sb.keys", "sb.needs", "sb.dismiss", "sb.state.done", "sb.listLink"]) expect([k, en.includes(k)]).toEqual([k, true]);
-    const css = cssSource();
-    for (const w of [5, 50, 100]) expect(css).toContain(`.sb-seg[data-w="${w}"]{ flex-grow:${w}; }`);
-    expect(css).toContain('.sb-cell[data-state="failed"], .sb-mark[data-state="failed"], .sb-seg[data-state="failed"]{ background:var(--danger); }');
-    expect(css).toMatch(/@media \(max-width: 699px\)\{[^]*\.sb-body\{ display:flex; flex-direction:column;/);
-    expect(css).toMatch(/@media \(pointer: coarse\)\{\n  \.sb-cell\{ width:44px; height:44px; \}/);
+    // (Stage 11.7e, D585: the stylesheet parsed)
+    for (const w of [5, 50, 100]) expect([w, decls(`.sb-seg[data-w="${w}"]`)]).toEqual([w, { "flex-grow": String(w) }]);
+    for (const s of ["cell", "mark", "seg"]) expect([s, decls(`.sb-${s}[data-state="failed"]`)?.background]).toEqual([s, "var(--danger)"]);
+    const body = decls(".sb-body", { wrap: "@media (max-width: 699px)" });
+    expect([body?.display, body?.["flex-direction"]]).toEqual(["flex", "column"]);
+    const cell = decls(".sb-cell", { wrap: "@media (pointer: coarse)" });
+    expect([cell?.width, cell?.height]).toEqual(["44px", "44px"]);
   });
 
   test("(Stage 5.8m, D316) the board says a state and a row's counts in the cards' words (sa.status.*, sa.count.*): its own copies are gone (zh-CN done, ja stopped had other words)", () => {
@@ -154,7 +161,11 @@ describe("the board's texts and CSS", () => {
     withLocale("zh-CN", () => expect([UI.countsText({ done: 2, stopped: 1 }, UI.BOARD_STATES), UI.subagentGroupText([{ status: "done", count: 2 }])]).toEqual(["1 个已停止 · 2 个已完成", "2 个已完成"]));
     withLocale("ja", () => expect([(globalThis as any).PiaynI18n.t(UI.boardStateKey("stopped")), (globalThis as any).PiaynI18n.t(UI.subagentStatusKey("stopped"))]).toEqual(["停止済み", "停止済み"]));
     // the fragment asks for the words, it does not name the board's own keys
-    expect([frag.includes("sb.state.${"), frag.includes("sb.count"), frag.split("boardStateKey(").length - 1]).toEqual([false, false, 2]);
-    expect(frag).toContain("countsText(r.counts, BOARD_STATES)");
+    // (Stage 11.7e, D585: by the AST - no literal or template part names sb.state. / sb.count; a row's line through
+    // countsText: tests/web-running.test.tsx "a row's line: its counts as countsText says them")
+    const texts: string[] = [];
+    const v = (n: ts.Node): void => { if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n) || ts.isTemplateTail(n)) texts.push(n.text); ts.forEachChild(n, v); };
+    for (const f of BOARD_FILES) v(fileNode(f));
+    expect([texts.filter((s) => /sb\.(state\.|count)/.test(s)), callsOf(code(BOARD_FILES), "boardStateKey").length]).toEqual([[], 2]);
   });
 });

@@ -7,7 +7,8 @@
 import { describe, expect, test } from "bun:test";
 import { DESIGN_INSPECTOR } from "../src/design/inspector.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -148,12 +149,13 @@ describe("the canvas's page, CSS and keys (the canvas: web/features/design, Reac
   });
 
   test("CSP: sizes as attributes, the split and the scale as data-* with one CSS rule per step", () => {
-    const css = cssSource();
-    for (let i = 25; i <= 75; i++) expect(css).toContain(`.main.dsn-open[data-dsn-split="${i}"]{--design-chat:${i}%}`);
-    for (let i = 10; i <= 100; i++) expect(css).toContain(`.dsn-frame[data-scale="${i}"]{scale:${i === 100 ? "1" : String(i / 100).replace(/^0/, "")}}`);
-    expect(css).toContain(".main.dsn-open{ display:grid; grid-template-columns:minmax(340px, var(--design-chat, 38%)) 6px minmax(0, 1fr);");
+    // (Stage 11.7e, D585: the stylesheet parsed) one rule per step, at the top level
+    for (let i = 25; i <= 75; i++) expect([i, decls(`.main.dsn-open[data-dsn-split="${i}"]`)]).toEqual([i, { "--design-chat": `${i}%` }]);
+    for (let i = 10; i <= 100; i++) expect([i, decls(`.dsn-frame[data-scale="${i}"]`)]).toEqual([i, { scale: i === 100 ? "1" : String(i / 100).replace(/^0/, "") }]);
+    const grid = decls(".main.dsn-open", { wrap: "@media (min-width: 900px)" });
+    expect([grid?.display, grid?.["grid-template-columns"]]).toEqual(["grid", "minmax(340px, var(--design-chat, 38%)) 6px minmax(0, 1fr)"]);
     // the frame's width attribute is its page's viewport (the border outside it)
-    expect(css).toMatch(/\.dsn-frame\{[^}]*box-sizing:content-box/);
+    expect(decls(".dsn-frame")?.["box-sizing"]).toBe("content-box");
   });
 
   test("its keys in every locale (real translations)", () => {

@@ -11,6 +11,9 @@ import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:tes
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
+import { decls } from "./helpers/sheet.ts";
+// (Stage 11.7e, D585) worktree-setup.css parsed (tests/helpers/sheet.ts): a rule's declarations, not its text
+const wts = (sel: string) => decls(sel, { file: "features/worktree-setup/worktree-setup.css" }) ?? {};
 
 const W = await webEnv();
 const { act, waitFor, fireEvent } = W;
@@ -200,8 +203,7 @@ describe("the sheet", () => {
     expect(rows.at(-1)).toEqual(["origin/x", `${rel(1, "month")} · Remote one`]);
     // the option's name for a screen reader: the branch, then its line
     expect(document.querySelector("#wts-base-o3")!.getAttribute("aria-label")).toBe(`topic-1, ${tt("worktree.base.inSession", { id: "12" })} · ${rel(5, "minute")} · Wip`);
-    const css = (require("node:fs").readFileSync(new URL("../web/features/worktree-setup/worktree-setup.css", import.meta.url), "utf8") as string);
-    expect(/\.wts-opt-hint\{[^}]*color:var\(--fg-muted\)/.test(css)).toBe(true);
+    expect(wts(".wts-opt-hint").color).toBe("var(--fg-muted)");
   });
 
   test("Stage 10.4a (D490): the copy's preview under the copy row while it is on: how many, their size, the names (a click opens them), the last filter's line", async () => {
@@ -213,11 +215,11 @@ describe("the sheet", () => {
     expect(prev.querySelector("summary")!.textContent).toBe(tt("worktree.copy.preview", { count: 25, size: "4.0 KB" }));
     // (Stage 10.4y, D509) its head a chevron icon as the other folds (no marker triangle); the base's search trigger as
     // tall as the project's select (40 px)
-    const css = (require("node:fs").readFileSync(new URL("../web/features/worktree-setup/worktree-setup.css", import.meta.url), "utf8") as string);
-    expect([prev.querySelector("summary use")?.getAttribute("href"), css.includes(".wts-prev summary{ display:inline-flex; align-items:center; gap:6px; cursor:pointer; list-style:none; }"), css.includes(".wts-prev summary::-webkit-details-marker{ display:none; }"), css.includes(".wts-prev[open] > summary .wts-prev-chev{ transform:rotate(90deg); }"), /\.wts-pick-btn\{[^}]*height:40px;/.test(css)]).toEqual(["#i-chevron", true, true, true, true]);
+    expect([prev.querySelector("summary use")?.getAttribute("href"), wts(".wts-prev summary"), wts(".wts-prev summary::-webkit-details-marker"), wts(".wts-prev[open] > summary .wts-prev-chev"), wts(".wts-pick-btn").height])
+      .toEqual(["#i-chevron", { display: "inline-flex", "align-items": "center", gap: "6px", cursor: "pointer", "list-style": "none" }, { display: "none" }, { transform: "rotate(90deg)" }, "40px"]);
     // (Stage 10.8d, R104 #12) a name and its size apart, in the sentence font (not mono, no middle dot)
     expect([...prev.querySelectorAll("li")].map((l) => [l.querySelector(".wts-prev-path")?.textContent, l.querySelector(".wts-prev-size")?.textContent])).toEqual([[".env", "1.0 KB"], ["api/.env", "1000 B"], ["prod.env", "24 B"]]);
-    expect([/\.wts-prev-list\{[^}]*font-mono/.test(css), /\.wts-prev-size\{[^}]*tabular-nums/.test(css)]).toEqual([false, true]);
+    expect([Object.values(wts(".wts-prev-list")).some((v) => v.includes("font-mono")), wts(".wts-prev-size")["font-variant-numeric"]]).toEqual([false, "tabular-nums"]);
     expect([prev.querySelector(".wts-prev-rest")!.textContent, prev.querySelector(".wts-prev-note")!.textContent]).toEqual([tt("worktree.copy.rest", { count: 22 }), tt("worktree.copy.note")]);
     await act(async () => { fireEvent.click($("wts-copy")); });
     expect(document.querySelector("#wts-sheet .wts-prev")).toBe(null);

@@ -9,6 +9,7 @@
 // tests/e2e.d/mcp.ts and mcp-remote.ts click it in Chrome. Run: bun test tests/web-mcp.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
+import { decls } from "./helpers/sheet.ts";
 import { cssValues } from "./helpers/css-rules.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { setOpenExtensionStandIn, setSwitchesStandIn } from "../web/features/extensions/shared.ts";
@@ -542,8 +543,7 @@ describe("Stage 8.2c: Settings > MCP (React)", () => {
     const ver = () => key("e:version") as HTMLInputElement;
     expect([ver().value, hintOf(ver()).textContent, ver().getAttribute("placeholder"), $("smc-reapprove").hidden]).toEqual(["1.2.3", T("mcp.versionHint"), T("mcp.unpinned"), true]);
     // (Stage 10.4y, D509) its placeholder (words, not a version) in the sans face, the value mono; the add form's too
-    const css = (require("node:fs").readFileSync(new URL("../web/features/mcp/mcp.css", import.meta.url), "utf8") as string);
-    expect([ver().parentElement!.classList.contains("smc-ver"), css.includes(".smc-ver .ui-input-field::placeholder{ font-family:var(--font-sans); letter-spacing:normal; }")]).toEqual([true, true]);
+    expect([ver().parentElement!.classList.contains("smc-ver"), decls(".smc-ver .ui-input-field::placeholder", { file: "features/mcp/mcp.css" })]).toEqual([true, { "font-family": "var(--font-sans)", "letter-spacing": "normal" }]); // (Stage 11.7e, D585: parsed)
     type("e:version", " 1.2.3 ");
     expect($("smc-reapprove").hidden).toBe(true); // (the same version)
     type("e:version", "");

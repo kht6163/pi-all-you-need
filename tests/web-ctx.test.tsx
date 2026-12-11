@@ -14,6 +14,9 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
+import { cssRules, decls } from "./helpers/sheet.ts";
+import { readDict } from "../src/web-build.ts";
+import { ROOT } from "./helpers/env.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -300,23 +303,25 @@ describe("web/features/ctx", () => {
     // hairline gap between two kinds' rects so neighbours part; the biggest results' bar the results' grey
     const rects = [...$("ov-cx").querySelectorAll("svg.cxp-bar rect:not(.cxp-mark)")].map((n) => [Number(n.getAttribute("x")), Number(n.getAttribute("width"))]);
     expect(rects.slice(0, -1).every(([x, w], i) => rects[i + 1]![0]! - (x! + w!) >= 1.5)).toBe(true);
-    const css = require("node:fs").readFileSync(new URL("../web/features/ctx/ctx.css", import.meta.url), "utf8") as string;
-    const kinds = ["system", "tools", "summary", "messages", "results", "images"].map((k) => new RegExp(`\\.cxp-c-${k}\\{ fill:([^;]+); background:([^;]+); \\}`).exec(css));
-    expect([css.includes("--proj-"), kinds.every((m) => !!m && m[1] === m[2] && /^color-mix\(in oklch, var\(--fg\) \d+%, transparent\)$/.test(m[1]!)), new Set(kinds.map((m) => m?.[1])).size]).toEqual([false, true, 6]);
+    // (Stage 11.7e, D585) ctx.css parsed (tests/helpers/sheet.ts): each rule's declarations, not its text
+    const CTX = "features/ctx/ctx.css", rule = (sel: string) => decls(sel, { file: CTX }) ?? {};
+    const kinds = ["system", "tools", "summary", "messages", "results", "images"].map((k) => rule(`.cxp-c-${k}`));
+    const usesProj = cssRules(CTX).some((r) => Object.entries(r.decls).some(([p, v]) => `${p}:${v}`.includes("--proj-")));
+    expect([usesProj, kinds.every((d) => !!d.fill && d.fill === d.background && /^color-mix\(in oklch, var\(--fg\) \d+%, transparent\)$/.test(d.fill)), new Set(kinds.map((d) => d.fill)).size]).toEqual([false, true, 6]);
     // (Stage 10.8e, R104 #9) the model's name alone (the window is the big line's "/ 200,000"); the numbers tabular in the
     // body's font, the words and the model's name in it too (mono is a tool's name's and code's); no middle-dot clauses,
     // no how-to line over the biggest results (their rows show the arrow)
     expect([$("ov-cx").querySelector(".cxp-total")!.textContent, $("ov-cx").querySelector(".cxp-model")!.textContent, $("ov-cx").querySelector(".cxp-largest h5 small")]).toEqual(["104,300", "m1", null]);
-    const rule = (sel: string) => new RegExp(`(?:^|\\})${sel.replace(/[.*]/g, "\\$&")}\\{([^}]*)\\}`).exec(css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\n/g, ""))?.[1] ?? "";
-    expect([".cxp-big b", ".cxp-of", ".cxp-model", ".cxp-legend", ".cxp-tok", ".cxp-share"].map((s) => [s, rule(s).includes("--font-mono")]))
+    expect([".cxp-big b", ".cxp-of", ".cxp-model", ".cxp-legend", ".cxp-tok", ".cxp-share"].map((s) => [s, Object.values(rule(s)).some((v) => v.includes("--font-mono"))]))
       .toEqual([".cxp-big b", ".cxp-of", ".cxp-model", ".cxp-legend", ".cxp-tok", ".cxp-share"].map((s) => [s, false]));
-    expect([".cxp-big b", ".cxp-of", ".cxp-legend", ".cxp-tok", ".cxp-share"].filter((s) => !rule(s).includes("font-variant-numeric:tabular-nums"))).toEqual([]);
+    expect([".cxp-big b", ".cxp-of", ".cxp-legend", ".cxp-tok", ".cxp-share"].filter((s) => rule(s)["font-variant-numeric"] !== "tabular-nums")).toEqual([]);
     for (const l of ["en", "ko", "ja", "zh-CN"]) {
-      const src = require("node:fs").readFileSync(new URL(`../public/i18n/${l}.js`, import.meta.url), "utf8") as string;
-      expect([l, ["cxp.estMeasured", "cxp.estAfter", "cxp.estAll"].filter((k) => new RegExp(`"${k.replace(".", "\\.")}": "[^"]*·`).test(src)), src.includes('"cxp.largestHint"')]).toEqual([l, [], false]);
+      const dict = readDict(ROOT, l) as Record<string, string>;
+      expect([l, ["cxp.estMeasured", "cxp.estAfter", "cxp.estAll"].filter((k) => (dict[k] ?? "").includes("·")), "cxp.largestHint" in dict]).toEqual([l, [], false]);
     }
     // (Stage 10.6l) a long model name is cut (an ellipsis), never the number: the total on one line
-    expect([/\.cxp-big b\{[^}]*flex:none;[^}]*white-space:nowrap;/.test(css), /\.cxp-model\{[^}]*min-width:0;[^}]*text-overflow:ellipsis;[^}]*white-space:nowrap;/.test(css)]).toEqual([true, true]);
+    const [big, model] = [rule(".cxp-big b"), rule(".cxp-model")];
+    expect([[big.flex, big["white-space"]], [model["min-width"], model["text-overflow"], model["white-space"]]]).toEqual([["none", "nowrap"], ["0", "ellipsis", "nowrap"]]);
     // no close button, no footer (compact / new context are the overview row's, instructions the settings group's)
     expect([$("ov-cx").querySelectorAll("[data-act]").length, $("ov-cx").querySelector(".cxp-close, .cxp-foot")]).toEqual([0, null]);
     const row = $("ov-cx").querySelector<HTMLElement>('button.cxp-row[data-kind="results"]')!;

@@ -1,3 +1,4 @@
+// related: whole-tree web/features/webhooks/
 // Settings > Webhooks as React (Stage 3.2g, 3.4x, 3.4y, 3.5j, 5.6l; React since Stage 8.2d): web/features/webhooks in
 // happy-dom with a fake api and fake app.js functions (confirmDanger, openSettings, copyText, the open session). Replaces
 // tests/ui-webhooks.test.ts's index.html, "app.d/webhooks.js: its registrations; the requests; the secret shown once",
@@ -8,7 +9,9 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
+import { loadLib, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { decls, pageDoc, spriteDoc } from "./helpers/sheet.ts";
+import { code } from "./helpers/code-ast.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
@@ -70,11 +73,10 @@ async function pane() {
 
 describe("Stage 8.2d: Settings > Webhooks (React)", () => {
   test("index.html keeps the tab before general and an empty panel; the pane draws the same ids, classes and limits; CSS kept", async () => {
-    const html = htmlSource();
     expect(settingsTabIcon("webhooks")).toBe("link"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
     expect(settingsTabs().indexOf("webhooks")).toBeLessThan(settingsTabs().indexOf("general"));
-    expect(html).not.toContain('id="st-webhooks"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    expect((spriteSource().match(/id="i-link"/g) ?? []).length).toBe(1);
+    expect(pageDoc().getElementById("st-webhooks")).toBeNull(); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
+    expect(spriteDoc().querySelectorAll("#i-link").length).toBe(1); // (Stage 11.7e, D585: the markup and the sprite parsed)
     server(() => ({ enabled: false, limits: { ...limits, name: 40 }, hooks: [] }));
     await pane();
     expect(calls.map((c) => c.path)).toEqual(["/api/webhooks", "/api/sessions", "/api/projects"]);
@@ -83,12 +85,16 @@ describe("Stage 8.2d: Settings > Webhooks (React)", () => {
     expect([q("#swh-list")!.tagName, q("#swh-list")!.getAttribute("aria-label")]).toEqual(["UL", W.I18N.t("settings.webhooks")]);
     expect([q<HTMLInputElement>("#swh-name")!.maxLength, q<HTMLTextAreaElement>("#swh-instr")!.maxLength, q("#swh-events")!.getAttribute("aria-describedby")]).toEqual([40, 2000, "swh-events-hint"]);
     expect([q("#swh-add")!.tagName, q("#swh-add-ok")!.getAttribute("type"), q("#swh-msg")!.getAttribute("role"), q("#swh-msg")!.hidden]).toEqual(["FORM", "submit", "status", true]);
-    const css = cssSource();
-    for (const s of [".swh-editing{ background:var(--active); }", ".swh-edit{ display:flex; flex-direction:column;", ".swh-addr{ display:block;", ".swh-copy-row{ display:flex;", ".swh-actions{ display:flex; flex-wrap:wrap;"]) expect([s, css.includes(s)]).toEqual([s, true]);
-    // a secret is never kept in the browser; the code is the pane's (pi-pocket's) adaptation
-    const src = readdirSync(join(ROOT, "web/features/webhooks")).map((f) => readFileSync(join(ROOT, "web/features/webhooks", f), "utf8")).join("\n");
-    expect(src).not.toMatch(/localStorage|sessionStorage/);
-    expect(src).toContain("adapted from pi-pocket (MIT)");
+    // (Stage 11.7e, D585) the CSS as rules (tests/helpers/sheet.ts)
+    const pick = (sel: string, ...ps: string[]) => ps.map((p) => decls(sel)?.[p]);
+    expect([pick(".swh-editing", "background"), pick(".swh-edit", "display", "flex-direction"), pick(".swh-addr", "display"), pick(".swh-copy-row", "display"), pick(".swh-actions", "display", "flex-wrap")])
+      .toEqual([["var(--active)"], ["flex", "column"], ["block"], ["flex"], ["flex", "wrap"]]);
+    // a secret is never kept in the browser (the code's names, parsed); the code is the pane's (pi-pocket's) adaptation
+    const dir = "web/features/webhooks", files = readdirSync(join(ROOT, dir)).map((f) => `${dir}/${f}`);
+    const names = code(files.filter((f) => /\.tsx?$/.test(f))).names;
+    expect([names.has("localStorage"), names.has("sessionStorage")]).toEqual([false, false]);
+    // (stays text: the licence credit is a comment, which a parse drops)
+    expect(files.map((f) => readFileSync(join(ROOT, f), "utf8")).join("\n")).toContain("adapted from pi-pocket (MIT)");
   });
 
   test("the picker: the open session first chosen, sessions named as the cards name them and grouped by project; the events field only for GitHub", async () => {

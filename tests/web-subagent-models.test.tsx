@@ -5,7 +5,12 @@
 // tab drawn, the focus after a removal, a burst of changes, a load, a load joining the Models tab's): the same
 // assertions on the component and its store. Run: bun test tests/web-subagent-models.test.tsx
 import { afterEach, describe, expect, test } from "bun:test";
-import { cssSource, htmlSource, publicSource, settingsTabIcon, settingsTabs, lentSource } from "./helpers/source.ts";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { ROOT } from "./helpers/env.ts";
+import { settingsTabIcon, settingsTabs } from "./helpers/source.ts";
+import { code } from "./helpers/code-ast.ts";
+import { decls, pageDoc } from "./helpers/sheet.ts";
 import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
@@ -287,12 +292,14 @@ describe("Stage 8.2g: the Subagents & team tab (React)", () => {
   });
 
   test("the page: the empty pane in index.html, no vanilla fragment, what bridge.js lends, the CSS", () => {
-    const html = htmlSource();
-    expect(html).not.toContain('id="st-agent-models"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
-    expect(() => publicSource("app.d/subagent-models.js")).toThrow();
+    // (Stage 11.7e, D585) the markup and the CSS parsed (tests/helpers/sheet.ts), the lent object's names (code-ast)
+    expect(pageDoc().getElementById("st-agent-models")).toBeNull(); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
+    expect(existsSync(join(ROOT, "public", "app.d", "subagent-models.js"))).toBe(false);
     for (const gone of ["smlLoad", "smlToggle", "sml-q"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]); // (Stage 8.9c: the page's names, parsed)
-    expect(lentSource()).toContain("loadModels: (force?: boolean) => p.loadModels(force), get modelRows() { return p.modelRows; }, get modelsLoading() { return p.modelsLoading; },");
-    for (const r of [".st-badge{", ".sml-chip{", ".sml-x{", ".sml-link{"]) expect(cssSource()).toContain(r);
-    expect(cssSource()).toMatch(/@media \(pointer: coarse\)\{\n\s+\.sml-x\{ width:44px; height:44px; \}/);
+    const lent = code(["web/core/page/lent.ts"]).names; // (weak: the names, not that they read the page when called)
+    expect(["loadModels", "modelRows", "modelsLoading"].filter((n) => !lent.has(n))).toEqual([]);
+    for (const r of [".st-badge", ".sml-chip", ".sml-x", ".sml-link"]) expect([r, !!decls(r)]).toEqual([r, true]);
+    const x = decls(".sml-x", { wrap: "@media (pointer: coarse)" });
+    expect([x?.width, x?.height]).toEqual(["44px", "44px"]);
   });
 });

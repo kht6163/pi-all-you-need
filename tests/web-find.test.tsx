@@ -246,16 +246,18 @@ describe("the search and the way to a match", () => {
 });
 
 describe("the marks' look (Stage 9.8f, D463: no yellow — a match is a face and an underline, the current one reversed)", () => {
-  const css = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "find", "find.css"), "utf8") as string;
-  const tokens = require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "styles", "tokens.css"), "utf8") as string;
-  const body = (sel: string) => { const at = css.indexOf(`${sel}{`); expect([sel, at >= 0]).toEqual([sel, true]); return css.slice(at + sel.length + 1, css.indexOf("}", at)).trim(); };
-  const decls = (sel: string) => Object.fromEntries(body(sel).split(";").map((d) => d.trim()).filter(Boolean).map((d) => { const i = d.indexOf(":"); return [d.slice(0, i).trim(), d.slice(i + 1).trim()]; }));
+  // (Stage 11.7e, D585) find.css and tokens.css parsed (tests/helpers/sheet.ts): a selector's declarations at the top level
+  const sheet = require("./helpers/sheet.ts") as typeof import("./helpers/sheet.ts");
+  const FIND = "features/find/find.css";
+  const decls = (sel: string) => sheet.decls(sel, { file: FIND });
   test("current match = reversed tokens: the current one fg on bg (no underline), a match --find-bg with an underline; the snippet's hit the same", () => {
     expect(decls("::highlight(piayn-find-current)")).toEqual({ "background-color": "var(--find-current-bg)", color: "var(--find-current-fg)", "text-decoration": "none" });
     expect(decls("::highlight(piayn-find)")).toEqual({ "background-color": "var(--find-bg)", "text-decoration": "underline 1px" });
     expect(decls(".find-snip mark")).toEqual({ background: "var(--find-bg)", color: "inherit", "text-decoration": "underline 1px", "text-underline-offset": "3px", "border-radius": "2px" });
     // the reversal is the theme's own ink: the current face is the text colour, its text the page's
-    expect([tokens.includes("--find-current-bg:var(--fg);"), tokens.includes("--find-current-fg:var(--bg);"), tokens.includes("--find-bg:var(--active);")]).toEqual([true, true, true]);
-    expect(css).not.toMatch(/--attn|--warning|#[0-9a-f]{3,8}\b|oklch\(/i); // tokens only, no amber
+    const t = sheet.decls(":root", { file: "styles/tokens.css" })!;
+    expect([t["--find-current-bg"], t["--find-current-fg"], t["--find-bg"]]).toEqual(["var(--fg)", "var(--bg)", "var(--active)"]);
+    // tokens only, no amber
+    expect(sheet.cssRules(FIND).flatMap((r) => Object.values(r.decls)).filter((v) => /--attn|--warning|#[0-9a-f]{3,8}\b|oklch\(/i.test(v))).toEqual([]);
   });
 });

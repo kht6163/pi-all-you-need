@@ -6,10 +6,14 @@
 // tests/web-pip.test.tsx; tests/e2e.d/pip.ts drives the window in Chrome.
 // Run: bun test tests/ui-pip-window.test.ts
 import { describe, expect, test } from "bun:test";
-import { cssFile, cssSource, loadLib, publicSource } from "./helpers/source.ts";
+import { loadLib, publicSource } from "./helpers/source.ts";
+import { cssRules, decls } from "./helpers/sheet.ts";
 
 const UI = loadLib();
-const pcss = cssFile("features/pip/pip.css");
+// (Stage 11.7e, D585) pip.css parsed (tests/helpers/sheet.ts): what each selector gets where, not the rule's text
+const PIP = "features/pip/pip.css";
+const pd = (sel: string, wrap?: string) => decls(sel, { file: PIP, wrap });
+const sels = () => cssRules(PIP).flatMap((r) => r.sels);
 const VIEW = { w: 1280, h: 900 };
 /** The docked window's rect at 1280 x 900 (bottom-right, 16px in, 400 x 600). */
 const DOCKED = { left: 864, top: 284, width: 400, height: 600 };
@@ -18,7 +22,7 @@ describe("lib.d/pip.js: the window's geometry", () => {
   test("PIP_GEO; its top bar is app.css's", () => {
     expect(UI.PIP_GEO).toEqual({ minW: 320, minH: 360, defW: 400, defH: 600, max: 8192, gap: 8, topbar: 44, key: 20, slop: 4, dockSlop: 24 });
     expect(Object.isFrozen(UI.PIP_GEO)).toBe(true);
-    expect(cssSource()).toContain(`--top-h:${UI.PIP_GEO.topbar}px`);
+    expect(decls(":root")?.["--top-h"]).toBe(`${UI.PIP_GEO.topbar}px`);
   });
 
   test("pipGeoRead: fields one by one, sizes clamped, the place all or nothing, never merged; 3.4n's steps in px", () => {
@@ -199,27 +203,27 @@ describe("lib.d/pip.js: the window's geometry", () => {
 
 describe("css.d/pip.css: the window's geometry", () => {
   test("CSS: the docked rules gated on no corner, the floating clamps under the top bar, the minimum, the handles, the sheet untouched", () => {
-    expect(pcss).toContain("body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }");
-    expect(pcss).toContain("body.pip-window:not(.files-open):not([data-pip-ax]) .pip[data-form=window]{ bottom:var(--s-4); height:min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6))); }");
-    expect(pcss).not.toContain("body.pip-window:not(.files-open) .main >");
-    expect(pcss).not.toContain("body.pip-window:not(.files-open) .pip[data-form=window]");
-    expect(pcss).toContain("load-bearing"); // (the gate's reason, in its comment)
-    for (const rule of [
-      "body.pip-window[data-pip-ax] .pip[data-form=window]{ --pip-fw:min(var(--pip-w, 400px), calc(100vw - 2 * var(--s-2)));\n  --pip-fh:min(var(--pip-h, 600px), calc(100vh - var(--top-h) - 2 * var(--s-2))); width:var(--pip-fw); height:var(--pip-fh); }",
-      "body.pip-window[data-pip-ax=l] .pip[data-form=window]{ right:auto; left:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }",
-      "body.pip-window[data-pip-ax=r] .pip[data-form=window]{ left:auto; right:clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw))); }",
-      "body.pip-window[data-pip-ay=t] .pip[data-form=window]{ bottom:auto; top:clamp(calc(var(--top-h) + var(--s-2)), var(--pip-y, 0px), calc(100vh - var(--s-2) - var(--pip-fh))); }",
-      "body.pip-window[data-pip-ay=b] .pip[data-form=window]{ top:auto; bottom:clamp(var(--s-2), var(--pip-y, 0px), calc(100vh - var(--top-h) - var(--s-2) - var(--pip-fh))); }",
-      ".pip[data-form=window]{ min-width:min(320px, calc(100vw - 2 * var(--s-2))); min-height:min(160px, calc(100vh - var(--top-h) - 2 * var(--s-2))); }",
-      "body:not([data-pip-ax]) .pip-edge:is([data-edge=s], [data-edge=e], [data-edge=ne], [data-edge=se], [data-edge=sw]){ display:none; }",
-      "body:not([data-pip-ax]) .pip-dock{ display:none; }",
-      ".pip[data-form=sheet] :is(.pip-grip, .pip-edge, .pip-dock){ display:none; }",
-      "body.pip-dragging{ user-select:none; -webkit-user-select:none; }",
-      ".pip[data-form=window] .pip-head{ cursor:grab; touch-action:none;",
-    ]) expect([rule, pcss.includes(rule)]).toEqual([rule, true]);
-    for (const e of ["n", "s", "e", "w", "ne", "sw", "se"]) expect(pcss).toContain(`.pip-edge[data-edge=${e}]{`);
+    // the docked rules (from 1200px) gated on no corner: load-bearing, without the gate a floating window keeps them
+    const W1200 = "@media (min-width: 1200px)";
+    expect(pd("body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap)", W1200)).toEqual({ "padding-right": "calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3))" });
+    expect(pd("body.pip-window:not(.files-open):not([data-pip-ax]) .pip[data-form=window]", W1200)).toEqual({ bottom: "var(--s-4)", height: "min(var(--pip-h, 600px), calc(100vh - 2 * var(--s-6)))" });
+    expect(sels().filter((s) => s.startsWith("body.pip-window:not(.files-open) .main >") || s.startsWith("body.pip-window:not(.files-open) .pip[data-form=window]"))).toEqual([]);
+    for (const [sel, want] of [
+      ["body.pip-window[data-pip-ax] .pip[data-form=window]", { "--pip-fw": "min(var(--pip-w, 400px), calc(100vw - 2 * var(--s-2)))", "--pip-fh": "min(var(--pip-h, 600px), calc(100vh - var(--top-h) - 2 * var(--s-2)))", width: "var(--pip-fw)", height: "var(--pip-fh)" }],
+      ["body.pip-window[data-pip-ax=l] .pip[data-form=window]", { right: "auto", left: "clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw)))" }],
+      ["body.pip-window[data-pip-ax=r] .pip[data-form=window]", { left: "auto", right: "clamp(var(--s-2), var(--pip-x, 0px), calc(100vw - var(--s-2) - var(--pip-fw)))" }],
+      ["body.pip-window[data-pip-ay=t] .pip[data-form=window]", { bottom: "auto", top: "clamp(calc(var(--top-h) + var(--s-2)), var(--pip-y, 0px), calc(100vh - var(--s-2) - var(--pip-fh)))" }],
+      ["body.pip-window[data-pip-ay=b] .pip[data-form=window]", { top: "auto", bottom: "clamp(var(--s-2), var(--pip-y, 0px), calc(100vh - var(--top-h) - var(--s-2) - var(--pip-fh)))" }],
+      [".pip[data-form=window]", { "min-width": "min(320px, calc(100vw - 2 * var(--s-2)))", "min-height": "min(160px, calc(100vh - var(--top-h) - 2 * var(--s-2)))" }],
+      ["body:not([data-pip-ax]) .pip-edge:is([data-edge=s], [data-edge=e], [data-edge=ne], [data-edge=se], [data-edge=sw])", { display: "none" }],
+      ["body:not([data-pip-ax]) .pip-dock", { display: "none" }],
+      [".pip[data-form=sheet] :is(.pip-grip, .pip-edge, .pip-dock)", { display: "none" }],
+      ["body.pip-dragging", { "user-select": "none", "-webkit-user-select": "none" }],
+      [".pip[data-form=window] .pip-head", { cursor: "grab", "touch-action": "none" }],
+    ] as const) expect([sel, pd(sel)]).toMatchObject([sel, want]);
+    for (const e of ["n", "s", "e", "w", "ne", "sw", "se"]) expect([e, pd(`.pip-edge[data-edge=${e}]`)?.cursor]).toEqual([e, expect.stringMatching(/-resize$/)]);
     // 3.4n's steps gone; the stored values only in the window form (no sheet rule reads them)
-    expect(pcss).not.toMatch(/body\[data-pip-[wh]=/);
-    for (const rule of pcss.split("}").filter((r) => r.includes("[data-form=sheet]"))) expect([rule, /--pip-|data-pip-a/.test(rule)]).toEqual([rule, false]);
+    expect(sels().filter((s) => /body\[data-pip-[wh]=/.test(s))).toEqual([]);
+    for (const r of cssRules(PIP).filter((r) => r.sels.some((s) => s.includes("[data-form=sheet]")))) expect([r.sels, /--pip-|data-pip-a/.test(r.sels.join() + JSON.stringify(r.decls))]).toEqual([r.sels, false]);
   });
 });

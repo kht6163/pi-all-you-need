@@ -3,7 +3,8 @@
 // itself: tests/web-mentions.test.tsx since Stage 8.7b). Browser-less.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls, hasRule, pageDoc } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -95,14 +96,12 @@ describe("lib.js @ mention helpers", () => {
   });
 });
 
-describe("@ mentions in the page (source checks)", () => {
-  const html = htmlSource();
-  const css = cssSource();
-
+describe("@ mentions in the page (index.html and the stylesheet parsed)", () => {
   test("index.html: the @ popup's host over the composer (div#mention: web/features/composer, Stage 8.7b); the text field points at it", () => {
-    const i = html.indexOf('<span id="mention-host" class="host-part"></span>');
-    expect(i).toBeGreaterThan(html.indexOf('<div class="composer-wrap">'));
-    expect(i).toBeLessThan(html.indexOf('<form id="form"'));
+    // (Stage 11.7e, D585) in the composer's wrap, before the form
+    const doc = pageDoc(), host = doc.getElementById("mention-host"), form = doc.getElementById("form");
+    expect([host?.tagName, host?.className, host?.childNodes.length, form?.tagName]).toEqual(["SPAN", "host-part", 0, "FORM"]);
+    expect([!!host?.closest(".composer-wrap"), !!(host!.compareDocumentPosition(form!) & 4 /* FOLLOWING */)]).toEqual([true, true]);
     // (the text field: web/features/composer's textarea since Stage 8.7a, role combobox, aria-controls "mention": tests/web-composer.test.tsx)
     // (drawn: tests/web-composer.test.tsx "the box: textarea#text, …, a combobox whose list is the @ popup …")
     // (the popup's keys, its list from /files with ?since=, a click picks, closed on a switch, one list kept:
@@ -110,7 +109,8 @@ describe("@ mentions in the page (source checks)", () => {
   });
 
   test("app.css: above the composer, touch-sized rows on phones", () => {
-    expect(css).toContain(".mention-menu{ position:absolute; z-index:40; bottom:100%;");
-    expect(css).toMatch(/@media \(max-width: 899px\)\{\n  \.mention-menu\{[^}]*\}\n  \.mn-opt\{ min-height:44px; \}/);
+    const m = decls(".mention-menu"), phone = { wrap: "@media (max-width: 899px)" };
+    expect([m?.position, m?.["z-index"], m?.bottom]).toEqual(["absolute", "40", "100%"]);
+    expect([hasRule(".mention-menu", phone), decls(".mn-opt", phone)?.["min-height"]]).toEqual([true, "44px"]);
   });
 });

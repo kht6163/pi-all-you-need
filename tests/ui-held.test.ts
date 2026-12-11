@@ -3,7 +3,8 @@
 // The browser flow: tests/e2e.d/held.ts. Run: bun test tests/ui-held.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls, hasRule } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -26,8 +27,7 @@ describe("held bar (Stage 5.0d)", () => {
     for (const code of ["held_gone", "held_not_editable", "held_text_masked", "held_queue_full", "bad_held_action"]) {
       expect(UI.requestErrorText(code, "x", { max: 10 })).not.toBe("x");
     }
-    expect(cssSource()).toContain(".queue-bar:not(:has(> :not([hidden]))){ display:none; }");
-    expect(cssSource()).toContain(".held-group{");
+    expect([decls(".queue-bar:not(:has(> :not([hidden])))")?.display, hasRule(".held-group")]).toEqual(["none", true]); // (Stage 11.7e: parsed)
   });
 
   test("every held key in the four languages, a real translation each; Stop and Esc say the queue is held", () => {

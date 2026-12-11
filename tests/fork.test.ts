@@ -15,7 +15,9 @@ import { cleanEnv, tmpHome } from "./helpers/env.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
-import { cssSource, htmlSource, loadLib, withLocale, itemsSource, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls, hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -286,29 +288,26 @@ describe.skipIf(!hasGit)("forks with their own git worktree", () => {
   }, 120000);
 });
 
-describe("fork in the web UI (source checks of index.html / app.js / app.css; i18n)", () => {
-  const html = htmlSource();
-  const css = cssSource();
-
+describe("fork in the web UI (index.html and the stylesheet parsed, the page's code by its AST; i18n)", () => {
   test("index.html: the fork icon, the fork menu, the lineage line above the transcript", () => {
-    expect(spriteSource()).toContain('<symbol id="i-git-fork"');
+    expect(spriteIds()).toContain("i-git-fork");
     // (#fork-menu: drawn in #app by web/features/fork since Stage 8.6i, tests/web-fork.test.tsx; Stage 3.3o: outside the sidebar)
-    expect(html).not.toContain('id="fork-menu"');
-    expect(html.indexOf("<aside")).toBeLessThan(html.indexOf("</aside>"));
-    expect(html).toMatch(/<section id="log" class="log view-chat"><div id="forked" class="col forked" hidden>/);
-    expect(css).toContain(".forked{");
-    expect(css).toContain(".s-fork{");
+    const doc = pageDoc();
+    expect([doc.getElementById("fork-menu"), !!doc.querySelector("aside")]).toEqual([null, true]);
+    const log = doc.getElementById("log"), forked = log?.firstElementChild;
+    expect([log?.tagName, log?.className, forked?.id, forked?.className, forked?.hasAttribute("hidden")]).toEqual(["SECTION", "log view-chat", "forked", "col forked", true]);
+    expect([hasRule(".forked"), hasRule(".s-fork")]).toEqual([true, true]);
   });
 
   test("app.js: the answer's Fork button only on forkable answers; the menu posts and opens the fork; lineage", () => {
-    const fill = itemsSource(); // (Stage 8.6e: the answer is React, web/features/transcript/items.tsx)
-    expect(fill).toContain("const forkable = !!item.forkable && typeof item.entryId === \"number\";");
-    expect(fill).toContain('t("fork.action")');
+    // (Stage 8.6e: the answer is React, web/features/transcript/items.tsx) Fork only on a stored, forkable answer, its
+    // words fork.action: tests/web-items.test.tsx "an answer: … Fork only when forkable …", tests/web-fork.test.tsx "the
+    // answer's Fork button …: only a stored, forkable answer; it opens the menu" (Stage 11.7e, D585)
     // (the menu, the POST, the lineage line: web/features/fork since Stage 8.6i, tests/web-fork.test.tsx)
-    expect(sessionsSource()).toContain('callPort("forkOpen", fk, fk.closest(".msg-assistant").__entryId)'); // (#log's click: web/core/page/sessions.ts onLogClick, Stage 8.8j)
+    expect(callsOf(code(["web/core/page/sessions.ts"]), "callPort", "forkOpen").length).toBe(1); // (#log's click: web/core/page/sessions.ts onLogClick, Stage 8.8j)
     // (the row's fork icon: tests/web-sidebar.test.tsx "Recent: … fork and branch icons …")
     // the answer's bar stays while its fork menu is open (focus and pointer are in the menu)
-    expect(css).toContain('.answer-actions:has([aria-expanded="true"]){ opacity:1; }');
+    expect(decls('.answer-actions:has([aria-expanded="true"])', { wrap: "@media (hover: hover)" })?.opacity).toBe("1");
   });
 
   test("keys in every locale; texts", () => {

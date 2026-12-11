@@ -13,14 +13,15 @@ import { fakeDoc, ser } from "./helpers/fakedom.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssFile, cssSource, headSource, itemsSource, loadLib, publicSource } from "./helpers/source.ts";
+import { loadLib, publicSource } from "./helpers/source.ts";
+import { cssRules, decls } from "./helpers/sheet.ts";
+import { pageRegistries } from "./helpers/web-registries.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 /** The panel's own code (Stage 8.3a): web/features/pip and the rows it shares (web/ui/pip-rows.tsx, Stage 8.4a). */
 const panel = [readFileSync(join(ROOT, "web", "ui", "pip-rows.tsx"), "utf8"), ...readdirSync(join(ROOT, "web", "features", "pip")).map((f) => readFileSync(join(ROOT, "web", "features", "pip", f), "utf8"))].join("\n");
-const css = cssSource();
 
 describe("lib.d/pip.js", () => {
   test("pipRows: bubbles, answers, one steps line per run of calls (thinking dropped), reports, notes; working before the queued", () => {
@@ -257,9 +258,11 @@ describe("the page", () => {
 
 
   test("the userCard hook: declared, run after each draw of a user row (queued too) with the row and its item", () => {
-    expect(headSource()).toMatch(/hookRegistry\(\[[^\]]*"userCard"[^\]]*\]\)/); // (the page head, Stage 8.8e)
-    // (Stage 8.6e / 8.6l: the log's user row is React; hostSlotDom runs the hub's handlers and React's parts in one order)
-    expect(itemsSource()).toContain('useHostParts("userCard", item, () => [ref.current, item], () => ref.current);');
+    // (Stage 11.7e, D585) the hub's declared hooks as the page fills them; PiP's handler on it: tests/web-pip.test.tsx
+    expect(pageRegistries().declared).toContain("userCard");
+    // (Stage 8.6e / 8.6l: the log's user row is React; hostSlotDom runs the hub's handlers and React's parts in one order:
+    // tests/web-item-views.test.tsx) the row's one call, parsed
+    expect(callsOf(code(["web/features/transcript/items.tsx"]), "useHostParts", "userCard").length).toBe(1);
     expect(callsOf(code(pageFiles()), "hostSlot", "userCard")).toEqual([]); // (AST: the page draws no user card)
   });
 
@@ -270,32 +273,38 @@ describe("the page", () => {
 
 
   test("CSS: the window and the sheet forms, hidden rules, the button's dot by data-state, tokens only", () => {
-    const pcss = cssFile("features/pip/pip.css");
-    expect(css).toContain(pcss.trim().slice(0, 80)); // (served after app.css)
-    for (const sel of [".pip[hidden], .pip-scrim[hidden]{ display:none; }", ".pip[data-form=sheet]{", ".pip-btn[data-state=unread] .pip-dot{", ".pip-btn[data-state=busy] .pip-dot{", ".pip-via{"]) expect([sel, pcss.includes(sel)]).toEqual([sel, true]);
-    expect(pcss).not.toMatch(/#[0-9a-f]{3,8}\b/i); // (colors from the theme's tokens: light and dark)
+    // (Stage 11.7e, D585) pip.css parsed (tests/helpers/sheet.ts): what each selector gets where, not the rule's text
+    const PIP = "features/pip/pip.css", pd = (sel: string, wrap?: string) => decls(sel, { file: PIP, wrap });
+    expect(cssRules().some((r) => r.file === PIP)).toBe(true); // (served with the stylesheet)
+    expect([pd(".pip[hidden]")?.display, pd(".pip-scrim[hidden]")?.display]).toEqual(["none", "none"]);
+    expect([pd(".pip[data-form=sheet]"), pd(".pip-via")].map(Boolean)).toEqual([true, true]);
+    expect([pd(".pip-btn[data-state=unread] .pip-dot")?.display, pd(".pip-btn[data-state=busy] .pip-dot")?.display]).toEqual(["block", "block"]);
+    // (colors from the theme's tokens: light and dark)
+    expect(cssRules(PIP).flatMap((r) => Object.values(r.decls)).filter((v) => /#[0-9a-f]{3,8}\b/i.test(v))).toEqual([]);
     // the window clear of the main composer: above it, or from 1200px (no docked Files tile) the chat makes room
     // (Stage 5.0s) and above a composer grown taller: 8px over its top (--pip-rise), the height shrinking with it
-    expect(pcss).toContain(".pip[data-form=window]{ --pip-up:max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px)); bottom:var(--pip-up);");
-    expect(pcss.split("max(160px, calc(100vh - var(--top-h) - var(--pip-up) - var(--s-2)))").length).toBe(3);
-    // the size (Stage 3.4n; Stage 3.6b): a docked window takes --pip-w / --pip-h within --pip-max, the room beside it its
-    // committed width (--pip-pw), only while docked or a drag from docked lasts
-    expect(pcss).toContain("width:min(var(--pip-w, 400px), var(--pip-max));");
-    expect(pcss).toContain("body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap){ padding-right:calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3)); }");
-    expect(pcss.split("height:min(var(--pip-h, 600px), ").length).toBe(4); // (above the composer, above an empty session's higher one; from 1200px at the bottom)
-    // an empty session's composer has max(18vh, --s-6) under it instead of --s-4 (app.css): the window rises as much
-    expect(css).toContain(":root[data-view=empty] .composer-wrap{ padding-bottom:max(18vh, var(--s-6)); }");
-    expect(pcss).toContain(":root[data-view=empty] .pip[data-form=window]{ --pip-up:max(calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px));");
-    expect(pcss).toContain(":root{ --pip-max:calc(100vw - 2 * var(--s-4)); }");
-    expect(pcss).toContain("@media (min-width: 1200px){ :root{ --pip-max:max(320px, calc(100vw - 800px)); } }"); // (800px for the sidebar and the main column)
+    const room = "max(160px, calc(100vh - var(--top-h) - var(--pip-up) - var(--s-2)))";
+    const win = pd(".pip[data-form=window]")!;
+    // the size (Stage 3.4n; Stage 3.6b): a docked window takes --pip-w / --pip-h within --pip-max
+    expect([win["--pip-up"], win.bottom, win.width, win.height]).toEqual(["max(calc(140px + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px))", "var(--pip-up)", "min(var(--pip-w, 400px), var(--pip-max))", `min(var(--pip-h, 600px), ${room})`]);
+    // an empty session's composer has max(18vh, --s-6) under it instead of --s-4 (shell.css): the window rises as much
+    expect(decls(":root[data-view=empty] .composer-wrap")?.["padding-bottom"]).toBe("max(18vh, var(--s-6))");
+    const empty = pd(":root[data-view=empty] .pip[data-form=window]")!;
+    expect([empty["--pip-up"], empty.height]).toEqual(["max(calc(140px - var(--s-4) + max(18vh, var(--s-6)) + env(safe-area-inset-bottom)), calc(var(--pip-rise, 0px) + 8px))", `min(var(--pip-h, 600px), ${room})`]);
+    // from 1200px the room beside it is its committed width (--pip-pw), only while docked or a drag from docked lasts; docked at the bottom
+    const W1200 = "@media (min-width: 1200px)";
+    expect(pd("body.pip-window:not(.files-open):is(:not([data-pip-ax]), .pip-hold) .main > :is(.find-bar, .log, .empty, .composer-wrap)", W1200)?.["padding-right"]).toBe("calc(min(var(--pip-pw, 400px), var(--pip-max)) + var(--s-4) + var(--s-3))");
+    expect(pd("body.pip-window:not(.files-open):not([data-pip-ax]) .pip[data-form=window]", W1200)?.height).toMatch(/^min\(var\(--pip-h, 600px\), /);
+    expect([pd(":root")?.["--pip-max"], pd(":root", W1200)?.["--pip-max"]]).toEqual(["calc(100vw - 2 * var(--s-4))", "max(320px, calc(100vw - 800px))"]); // (800px for the sidebar and the main column)
     // the stored size is the window's only: the --pip-* variables appear in no sheet rule, and the sheet hides the handles
-    for (const rule of pcss.split("}").filter((r) => r.includes("[data-form=sheet]"))) expect([rule, rule.includes("--pip-")]).toEqual([rule, false]);
-    expect(pcss).toContain(".pip[data-form=sheet] :is(.pip-grip, .pip-edge, .pip-dock){ display:none; }");
+    for (const r of cssRules(PIP).filter((r) => r.sels.some((s) => s.includes("[data-form=sheet]")))) expect([r.sels, JSON.stringify(r.decls).includes("--pip-")]).toEqual([r.sels, false]);
+    expect(pd(".pip[data-form=sheet] :is(.pip-grip, .pip-edge, .pip-dock)")?.display).toBe("none");
     // PiP's model (Stage 3.4o): the menu inside the panel above the foot (its height: the menu's bottom), at most 60% high
-    expect(pcss).toContain(".pip-model-menu{ position:absolute; z-index:2; left:var(--s-2); bottom:34px;");
-    expect(pcss).toContain("max-height:60%;");
-    expect(pcss).toContain(".pip-foot{ flex:none; display:flex; align-items:center; gap:var(--s-2); height:32px;");
-    expect(pcss).toContain(".pip[data-form=sheet] .pip-model-menu{ bottom:calc(34px + env(safe-area-inset-bottom)); }");
-    expect(pcss).toContain(".pip-model[hidden], .pip-model-lv[hidden], .pip-model-menu[hidden], .pip-model-note[hidden], .pip-model-search[hidden]{ display:none; }");
+    const menu = pd(".pip-model-menu")!;
+    expect([menu.position, menu["z-index"], menu.left, menu.bottom, menu["max-height"]]).toEqual(["absolute", "2", "var(--s-2)", "34px", "60%"]);
+    const foot = pd(".pip-foot")!;
+    expect([foot.flex, foot.display, foot["align-items"], foot.gap, foot.height]).toEqual(["none", "flex", "center", "var(--s-2)", "32px"]);
+    expect(pd(".pip[data-form=sheet] .pip-model-menu")?.bottom).toBe("calc(34px + env(safe-area-inset-bottom))");
+    for (const s of [".pip-model", ".pip-model-lv", ".pip-model-menu", ".pip-model-note", ".pip-model-search"]) expect([s, pd(`${s}[hidden]`)?.display]).toEqual([s, "none"]);
   });
 });

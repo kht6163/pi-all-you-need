@@ -1,3 +1,4 @@
+// related: whole-tree web/features/pr-comment/
 // PR comment's part under the call as React (Stage 3.5b, D115; React since Stage 8.3g): web/features/pr-comment in
 // happy-dom with a fake api and a fake vanilla page (its hub, the confirm dialog, the tool group's opening). Replaces the
 // "app.d/pr-comment.js and css.d" tests of tests/ui-pr-comment.test.ts (registrations, the card's source checks, the
@@ -6,10 +7,11 @@
 // text; a card shows a proposal only for the call's id AND nonce. Chrome: tests/e2e.d/pr-comment.ts.
 // Run: bun test tests/web-pr-comment.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssFile, cssSource, publicSource } from "./helpers/source.ts";
+import { decls, rulesFor } from "./helpers/sheet.ts";
+import { code } from "./helpers/code-ast.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
@@ -82,12 +84,14 @@ function card(item: Record<string, unknown> = {}) {
 describe("Stage 8.3g: PR comment under the call (React)", () => {
   test("registrations at pr-comment.js's orders (toolCard 58, state 198, sessionOpen 198); text only in the sources; CSS kept", () => {
     expect([...page.hooks.keys()].sort()).toEqual(["sessionOpen 198", "state 198", "toolCard 58"]);
-    const src = readdirSync(join(ROOT, "web/features/pr-comment")).map((f) => readFileSync(join(ROOT, "web/features/pr-comment", f), "utf8")).join("\n");
-    for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", ".style.", "<select", "<input", "plain:"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
-    const css = cssFile("features/pr-comment/pr-comment.css");
-    for (const s of [".prc-body{", "white-space:pre-wrap", "unicode-bidi:isolate", ".cf-body:has(> .prc-cf-k){", '.prc-call-badge[data-state="pending"]', '.tool-body:has(> .prc-call[data-state="pending"])', ".prc-call[hidden]{ display:none; }"]) expect([s, css.includes(s)]).toEqual([s, true]);
-    expect(/\.prc-body\{[^}]*(max-height|overflow:\s*(auto|scroll))/.test(css)).toBe(false); // (every line shows: no inner scroll)
-    expect(cssSource()).toContain(".prc-repo{");
+    // (Stage 11.7e, D585) the feature's code parsed (tests/helpers/code-ast.ts: names, JSX tags and keys included) and
+    // its CSS as rules (tests/helpers/sheet.ts)
+    const dir = "web/features/pr-comment", names = code(readdirSync(join(ROOT, dir)).filter((f) => /\.tsx?$/.test(f)).map((f) => `${dir}/${f}`)).names;
+    for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", "style", "select", "input", "plain"]) expect([bad, names.has(bad)]).toEqual([bad, false]);
+    const PRC = { file: "features/pr-comment/pr-comment.css" }, body = decls(".prc-body", PRC) ?? {};
+    expect([body["white-space"], body["unicode-bidi"], body["max-height"], /^(auto|scroll)$/.test(body.overflow ?? "")]).toEqual(["pre-wrap", "isolate", undefined, false]); // (every line shows: no inner scroll)
+    expect([decls(".cf-body:has(> .prc-cf-k)", PRC)?.display, !!decls('.prc-call-badge[data-state="pending"]', PRC), decls('.tool-body:has(> .prc-call[data-state="pending"])', PRC)?.["max-height"], decls(".prc-call[hidden]", PRC)]).toEqual(["grid", true, "none", { display: "none" }]);
+    expect(rulesFor(".prc-repo").map((r) => r.file)).toEqual([PRC.file]);
   });
 
   test("a waiting proposal: the box first in the body, the target on its own, text only, the badge, the card and its group opened; nothing focused", async () => {

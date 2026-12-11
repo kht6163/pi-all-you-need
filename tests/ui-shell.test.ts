@@ -3,7 +3,8 @@
 // 8.7c. Browser-less (tests/e2e.test.ts runs a command in Chrome). Run: bun test tests/ui-shell.test.ts
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
+import { hasRule } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -45,7 +46,7 @@ describe("the page", () => {
 
   // (Stage 8.7c: the submit 60, the run, the bar, the box's hint and the card are web/features/shell's: tests/web-shell.test.tsx)
   test("the CSS of the bar, the hint and the card", () => {
-    const css = cssSource();
-    for (const sel of [".shell-bar{", ".shell-hint{", ".tool.shell .shell-bang{", ".shell-actions{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    // (Stage 11.7e, D585) the stylesheet parsed (tests/helpers/sheet.ts)
+    expect([".shell-bar", ".shell-hint", ".tool.shell .shell-bang", ".shell-actions"].filter((s) => !hasRule(s))).toEqual([]);
   });
 });

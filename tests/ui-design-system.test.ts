@@ -9,7 +9,8 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { loadLib, publicSource, withLocale } from "./helpers/source.ts";
+import { decls, hasRule } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -181,10 +182,21 @@ describe("lib.d/design-system.js", () => {
 
 describe("the System view's CSS and keys (the view: React since Stage 8.3k, tests/web-design-system.test.tsx)", () => {
   test("CSS: the view replaces the panel and the version row; no horizontal overflow under 900 px", () => {
-    const css = cssSource();
-    for (const s of [".dsn[data-sys=on] .dsn-stage{ grid-template-columns:minmax(0, 1fr);", ".dsn[data-sys=on] .dsn-stage > .dsn-side, .dsn[data-sys=on] > .dsn-versions{ display:none; }", ".dss{ height:100%; overflow:auto;", ".dss-guide{", "white-space:pre-wrap; overflow-wrap:anywhere;", ".dss-bar{ width:0; max-width:100%;"])
-      expect([s, css.includes(s)]).toEqual([s, true]);
-    expect(css).toMatch(/@media \(max-width: 899px\)\{\n  \.dss\{[^}]*\}\n  \.dss-list\{ grid-template-columns:minmax\(0, 1fr\); \}/);
+    // (Stage 11.7e, D585: the stylesheet parsed) selector -> the declarations it must have
+    const want: [string, Record<string, string>][] = [
+      [".dsn[data-sys=on] .dsn-stage", { "grid-template-columns": "minmax(0, 1fr)" }],
+      [".dsn[data-sys=on] .dsn-stage > .dsn-side", { display: "none" }],
+      [".dsn[data-sys=on] > .dsn-versions", { display: "none" }],
+      [".dss", { height: "100%", overflow: "auto" }],
+      [".dss-guide", { "white-space": "pre-wrap", "overflow-wrap": "anywhere" }],
+      [".dss-bar", { width: "0", "max-width": "100%" }],
+    ];
+    for (const [s, d] of want) {
+      const got = decls(s) ?? {};
+      expect([s, Object.fromEntries(Object.keys(d).map((k) => [k, got[k]]))]).toEqual([s, d]);
+    }
+    const narrow = { wrap: "@media (max-width: 899px)" };
+    expect([hasRule(".dss", narrow), decls(".dss-list", narrow)?.["grid-template-columns"]]).toEqual([true, "minmax(0, 1fr)"]);
   });
 
   test("its keys in every locale (real translations, the same placeholders)", () => {

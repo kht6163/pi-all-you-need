@@ -8,7 +8,7 @@
 // login steps) run them in Chrome. Run: bun test tests/web-frame.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { pageOwn, setPage } from "../web/core/page-ref.ts";
-import { htmlSource } from "./helpers/source.ts";
+import { pageDoc } from "./helpers/sheet.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -273,9 +273,9 @@ describe("Stage 8.7i: the confirmation (web/features/frame, #confirm)", () => {
   });
 
   test("index.html: the empty host outside #app (it can make #app inert)", () => {
-    const html = htmlSource();
-    expect(html).toContain('<div id="confirm" class="confirm" hidden></div>');
-    expect(html.indexOf('<div id="confirm"')).toBeGreaterThan(html.indexOf('<div id="app"'));
+    const doc = pageDoc(), host = doc.getElementById("confirm")!, app = doc.getElementById("app")!; // (Stage 11.7e, D585: parsed)
+    expect([host.tagName, host.className, host.hasAttribute("hidden"), host.childNodes.length, app.contains(host)]).toEqual(["DIV", "confirm", true, 0, false]);
+    expect(app.compareDocumentPosition(host) & 4).toBe(4); // (after #app)
   });
 });
 

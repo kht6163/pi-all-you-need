@@ -8,6 +8,7 @@
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { webEnv } from "./helpers/web.ts";
+import { decls } from "./helpers/sheet.ts";
 
 const W = await webEnv();
 const { act, fireEvent } = W;
@@ -84,11 +85,12 @@ describe("the overview tab (Stage 9.9a, D464)", () => {
     // (Stage 10.4y, D509) Compact context: the session menu's name for the same dialog (its title, the live line's too)
     expect(texts("#ov-context .ov-a")).toEqual([tt("menu.compact"), tt("overview.newContext")]);
     // a phone's row with buttons (a finger's, taller than its words): its name, value and buttons on one middle line
-    const ovCss = (require("node:fs").readFileSync(new URL("../web/features/overview/overview.css", import.meta.url), "utf8") as string);
-    expect(ovCss.includes("@media (max-width: 899px){ .ov-kv:has(> .ov-acts){ align-items:center; } }")).toBe(true);
+    // (Stage 11.7e, D585) overview.css parsed (tests/helpers/sheet.ts): the rules' declarations under their condition
+    const OV = "features/overview/overview.css", ov = (sel: string, wrap?: string) => decls(sel, { file: OV, wrap }) ?? {};
+    expect(ov(".ov-kv:has(> .ov-acts)", "@media (max-width: 899px)")["align-items"]).toBe("center");
     // (Stage 10.6l) a narrow panel (1440 px with the third column): the value keeps 5em ("3 %" on one line) and the
     // buttons that do not fit after it go to a line of their own, at its right end (never past the panel)
-    expect([/\.ov-kv\{[^}]*flex-wrap:wrap;/.test(ovCss), /\.ov-v\{[^}]*flex:1 1 0;[^}]*min-width:5em;/.test(ovCss), /\.ov-acts\{[^}]*margin-left:auto;/.test(ovCss)]).toEqual([true, true, true]);
+    expect([ov(".ov-kv")["flex-wrap"], ov(".ov-v").flex, ov(".ov-v")["min-width"], ov(".ov-acts")["margin-left"]]).toEqual(["wrap", "1 1 0", "5em", "auto"]);
     await W.waitFor(() => expect(document.querySelector("#ov-context + #ov-cx")).not.toBeNull());
     expect([view.short, $("ov-cost").querySelector(".ov-v small"), !!document.querySelector("#ov-cost + #cxp-usage")]).toEqual(["≈$0.42", null, true]);
     await act(async () => { closeAside(); });

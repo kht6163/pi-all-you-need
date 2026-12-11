@@ -8,6 +8,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 import { cssValues } from "./helpers/css-rules.ts";
+import { cssRules, decls } from "./helpers/sheet.ts";
+import { readDict } from "../src/web-build.ts";
+import { ROOT } from "./helpers/env.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { pageStores, stores } from "../web/core/store.ts";
 
@@ -521,34 +524,40 @@ describe("the third column (Stage 10.4m, D502; was Stage 5.8v's, gone in 10.0d)"
       expect([$("lp-fold").querySelector("use")!.getAttribute("href"), $("lp-fold").getAttribute("aria-label"), $("lp-fold").querySelector(".lp-badge")!.textContent]).toEqual(["#i-activity", T("sa.panelShow"), "2"]);
       await act(async () => { A.saFold(false, false); });
       expect($("lp-fold").querySelector("use")!.getAttribute("href")).toBe("#i-panel");
-      const ko = require("node:fs").readFileSync(new URL("../public/i18n/ko.js", import.meta.url), "utf8") as string;
-      expect([ko.includes('"sa.panelShow": "실행 중 펼치기"'), ko.includes('"sa.panelHide": "실행 중 접기"')]).toEqual([true, true]);
+      const ko = readDict(ROOT, "ko");
+      expect([ko["sa.panelShow"], ko["sa.panelHide"]]).toEqual(["실행 중 펼치기", "실행 중 접기"]);
       await tasks([]);
       await sync({});
     } finally { g.matchMedia = mm; stop.remove(); }
   });
 
   test("(10.4y) a phone's line and sheet are a finger's (44 px: the line, the rows, a row's ⋯, the commands, the board's link), the rows clear of the edge; a member's second line one line", () => {
-    const src = (require("node:fs").readFileSync(new URL("../web/features/subagents/subagents.css", import.meta.url), "utf8") as string).replace(/\/\*[\s\S]*?\*\//g, "");
-    const phone = /@media \(max-width: 899px\)\{ (\.lp-ln[^@]*)\}/.exec(src.replace(/\s+/g, " "))?.[1] ?? ""; // (the line's block)
+    // (Stage 11.7e, D585) subagents.css parsed (tests/helpers/sheet.ts): each rule's declarations under its condition
+    const SA = "features/subagents/subagents.css", phone = { file: SA, wrap: "@media (max-width: 899px)" }, top = { file: SA };
     expect([
-      /\.lp-ln:not\(\[hidden\]\)\{[^}]* min-height:44px;/.test(phone),
-      /\.lp-sheet \.sa-row-more\{ width:44px; height:44px; \}/.test(phone),
-      /\.lp-sheet \.lp-cmd-btn, \.lp-sheet \.sa-board-link, \.lp-sheet \.lp-body \.sa-rows \.sa-row-link\{ min-height:44px; \}/.test(phone),
-      src.includes(".lp-sheet .lp-body .sa-rows .sa-row-link{ padding-left:var(--s-4);"),
-      src.includes(".lp-sheet .lp-cmd-btn{ padding-left:var(--s-4); }"),
-      /\.sa-rows \.ln-detail\{[^}]*-webkit-line-clamp:1;/.test(src),
-    ]).toEqual([true, true, true, true, true, true]);
+      decls(".lp-ln:not([hidden])", phone)?.["min-height"],
+      decls(".lp-sheet .sa-row-more", phone),
+      [".lp-sheet .lp-cmd-btn", ".lp-sheet .sa-board-link", ".lp-sheet .lp-body .sa-rows .sa-row-link"].map((s) => decls(s, phone)?.["min-height"]),
+      decls(".lp-sheet .lp-body .sa-rows .sa-row-link", top)?.["padding-left"],
+      decls(".lp-sheet .lp-cmd-btn", top),
+      decls(".sa-rows .ln-detail", top)?.["-webkit-line-clamp"],
+    ]).toEqual(["44px", { width: "44px", height: "44px" }, ["44px", "44px", "44px"], "var(--s-4)", { "padding-left": "var(--s-4)" }, "1"]);
     // (Stage 10.8e) the sheet's Close: on touch its area 44 x 44 around the button that still looks as before (an
     // absolutely placed ::before, Stage 10.6ae's way; a tablet's 36 px .icon-btn too)
-    const flat = src.replace(/\s+/g, " ");
-    expect([/@media \(hover: none\), \(pointer: coarse\)\{ #sa-close\{ position:relative; \} #sa-close::before\{ content:""; position:absolute; inset:calc\(50% - 22px\); \} \}/.test(flat)]).toEqual([true]);
+    const touch = { file: SA, wrap: "@media (hover: none), (pointer: coarse)" };
+    expect([decls("#sa-close", touch), decls("#sa-close::before", touch)]).toEqual([{ position: "relative" }, { content: '""', position: "absolute", inset: "calc(50% - 22px)" }]);
   });
 
   test("the rules: the panel #app's last column (a rail folded; none under an open right panel), the line a phone's (no pill under the composer: Stage 10.4m); a preview a modal in the middle on every screen", () => {
-    const src = require("node:fs").readFileSync(new URL("../web/features/subagents/subagents.css", import.meta.url), "utf8") as string;
-    const peek = require("node:fs").readFileSync(new URL("../web/features/peek/peek.css", import.meta.url), "utf8") as string;
-    expect([/\.app\[data-lp\]:has\(> \.lp-pn\)\{ grid-template-columns:var\(--sb-w\) minmax\(0,1fr\) var\(--lp-w/.test(src), src.includes('.app[data-lp="closed"]:has(> .lp-pn){ --lp-w:'), src.includes(".app[data-lp]:has(> .lp-pn):has(> #aside:not([hidden])){ --lp-w:0px; }"), src.includes(".lp-ln:not([hidden]){ position:relative; display:flex;")]).toEqual([true, true, true, true]);
-    expect([peek.includes(".peek{ place-items:center; }"), /place-items:stretch end/.test(peek)]).toEqual([true, false]);
+    // (Stage 11.7e, D585) parsed (tests/helpers/sheet.ts): the rules' declarations under their condition
+    const SA = "features/subagents/subagents.css", wide = { file: SA, wrap: "@media (min-width: 900px)" };
+    expect([
+      /^var\(--sb-w\) minmax\(0,1fr\) var\(--lp-w/.test(decls(".app[data-lp]:has(> .lp-pn)", wide)?.["grid-template-columns"] ?? ""),
+      !!decls('.app[data-lp="closed"]:has(> .lp-pn)', wide)?.["--lp-w"],
+      decls(".app[data-lp]:has(> .lp-pn):has(> #aside:not([hidden]))", wide)?.["--lp-w"],
+      ["position", "display"].map((p) => decls(".lp-ln:not([hidden])", { file: SA, wrap: "@media (max-width: 899px)" })?.[p]),
+    ]).toEqual([true, true, "0px", ["relative", "flex"]]);
+    const PEEK = "features/peek/peek.css";
+    expect([decls(".peek", { file: PEEK })?.["place-items"], cssRules(PEEK).some((r) => r.decls["place-items"] === "stretch end")]).toEqual(["center", false]);
   });
 });

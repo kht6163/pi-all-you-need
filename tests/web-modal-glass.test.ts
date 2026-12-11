@@ -12,35 +12,42 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { cssParts } from "../src/web-build.ts";
+import { cssRules, decls, type CssRule } from "./helpers/sheet.ts";
 import { ROOT } from "./helpers/env.ts";
 
 type Rule = { wrap: string; sel: string; body: string };
 const rulesOf = (src: string): Rule[] => cssParts(src).filter((p): p is Rule => !("text" in p)).map((r) => ({ wrap: r.wrap.replace(/\s+/g, " "), sel: r.sel.replace(/\s+/g, " "), body: r.body.replace(/\s+/g, " ") }));
 const files = (dir: string, re: RegExp): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name), re) : re.test(e.name) ? [join(dir, e.name)] : []));
-const glass = rulesOf(readFileSync(join(ROOT, "web/styles/glass.css"), "utf8"));
+// (Stage 11.7e, D585) glass.css parsed (tests/helpers/sheet.ts): what each panel and backdrop is given, under which
+// condition — not the rule's text, so a rule reshaped (split, merged, its selector list reordered) reads the same.
+const GLASS = "styles/glass.css";
+const glass = cssRules(GLASS);
 const MODALS = [".cf-panel", ".st-panel", ".pk-panel", ".pip[data-form=sheet]"];
 const BACKDROPS = [".cf-backdrop", ".st-backdrop", ".pk-backdrop", ".pip-scrim"];
-/** The rules of glass.css in `wrap` whose selector names every one of `names`. */
-const covering = (wrap: string, names: string[]) => glass.filter((r) => r.wrap === wrap && names.every((n) => r.sel.includes(n)));
+const at = (r: CssRule) => r.wrap.join(" ");
+/** The rules of glass.css in `wrap` ("" = top level) each of whose `names` one of its selectors names. */
+const covering = (wrap: string, names: string[]) => glass.filter((r) => at(r) === wrap && names.every((n) => r.sels.some((s) => s.includes(n))));
+/** A selector of `r` that names every one of `names` and starts with `head`. */
+const oneSel = (r: CssRule, head: string, names: string[]) => r.sels.some((s) => s.startsWith(head) && names.every((n) => s.includes(n)));
 
 describe("modal glass (Stage 10.2a, D482)", () => {
   test("one glass rule draws the modal frame: the blur, the stack's rim and shadow; the modals' tint is --glass-sheet", () => {
-    const g = covering("", [".glass", ...MODALS]);
-    expect(g.some((r) => /backdrop-filter:blur\(var\(--glass-blur\)\)/.test(r.body) && r.body.includes("var(--glass-tint)") && r.body.includes("var(--glass-stack)"))).toBe(true);
-    expect(covering("", MODALS).some((r) => !r.sel.includes(".glass,") && r.body.includes("--glass-tint:var(--glass-sheet)"))).toBe(true);
-    expect(covering("", BACKDROPS).some((r) => r.body.includes("background:var(--glass-scrim)"))).toBe(true);
+    const frame = covering("", [".glass", ...MODALS]).map((r) => r.decls);
+    expect(frame.some((d) => /^blur\(var\(--glass-blur\)\)/.test(d["backdrop-filter"] ?? "") && /var\(--glass-tint\)$/.test(d.background ?? "") && /^var\(--glass-stack\)/.test(d["box-shadow"] ?? ""))).toBe(true);
+    expect(covering("", MODALS).some((r) => !r.sels.includes(".glass") && r.decls["--glass-tint"] === "var(--glass-sheet)")).toBe(true);
+    expect(covering("", BACKDROPS).some((r) => r.decls.background === "var(--glass-scrim)")).toBe(true);
   });
 
   test("opaque again with reduced transparency, more contrast (the OS's and Settings'), forced colors; the full scrim", () => {
     for (const wrap of ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-contrast: more)", "@media (forced-colors: active)"]) {
-      expect([wrap, covering(wrap, MODALS).some((r) => r.body.includes("backdrop-filter:none"))]).toEqual([wrap, true]);
+      expect([wrap, covering(wrap, MODALS).some((r) => r.decls["backdrop-filter"] === "none")]).toEqual([wrap, true]);
     }
     for (const attr of [":root[data-transparency=reduce]", ":root[data-contrast=more]"]) {
-      expect([attr, glass.some((r) => r.wrap === "" && r.sel.startsWith(attr) && MODALS.every((n) => r.sel.includes(n)) && r.body.includes("backdrop-filter:none"))]).toEqual([attr, true]);
-      expect([attr, glass.some((r) => r.wrap === "" && r.sel.startsWith(":root") && r.sel.includes(attr.slice(5)) && BACKDROPS.every((n) => r.sel.includes(n)) && r.body.includes("background:var(--scrim)"))]).toEqual([attr, true]);
+      expect([attr, glass.some((r) => at(r) === "" && oneSel(r, attr, MODALS) && r.decls["backdrop-filter"] === "none")]).toEqual([attr, true]);
+      expect([attr, glass.some((r) => at(r) === "" && oneSel(r, ":root", [attr.slice(5), ...BACKDROPS]) && r.decls.background === "var(--scrim)")]).toEqual([attr, true]);
     }
     for (const wrap of ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-contrast: more)"]) {
-      expect([wrap, covering(wrap, BACKDROPS).some((r) => r.body.includes("background:var(--scrim)"))]).toEqual([wrap, true]);
+      expect([wrap, covering(wrap, BACKDROPS).some((r) => r.decls.background === "var(--scrim)")]).toEqual([wrap, true]);
     }
   });
 
@@ -49,14 +56,14 @@ describe("modal glass (Stage 10.2a, D482)", () => {
   // composer (the brightest thing behind: its filled ↑ read through Settings' last row in the light theme) fades while
   // what holds it is inert — on #form itself, so no glass gets a backdrop-root ancestor (tests/e2e.d/glass.ts).
   test("a modal's back: a weak scrim in both themes; the inert composer fades on its own element", () => {
-    const alpha = (block: string) => Number(/--glass-scrim:oklch\(0 0 0 \/ ([.\d]+)\)/.exec(glass.find((r) => r.sel === block)?.body ?? "")?.[1]);
+    const alpha = (block: string) => Number(/^oklch\(0 0 0 \/ ([.\d]+)\)$/.exec(decls(block, { file: GLASS })?.["--glass-scrim"] ?? "")?.[1]);
     expect([":root", ":root[data-theme=dark]"].map((b) => alpha(b) >= 0.1)).toEqual([true, true]);
-    const fade = glass.find((r) => r.wrap === "" && r.sel.trim() === "[inert] #form"); // (#app behind a sheet, .main behind Settings)
-    expect(!!fade && /opacity:\.\d+/.test(fade.body)).toBe(true);
+    const fade = decls("[inert] #form", { file: GLASS }); // (#app behind a sheet, .main behind Settings)
+    expect(/^\.\d+$/.test(fade?.opacity ?? "")).toBe(true);
   });
 
   test("a phone's whole-screen settings and folder picker (no backdrop there) are opaque", () => {
-    expect(covering("@media (max-width: 899px)", [".st-panel", ".pk-panel"]).some((r) => r.body.includes("backdrop-filter:none") && /background:var\(--bg\)/.test(r.body))).toBe(true);
+    expect(covering("@media (max-width: 899px)", [".st-panel", ".pk-panel"]).some((r) => r.decls["backdrop-filter"] === "none" && r.decls.background === "var(--bg)")).toBe(true);
   });
 
   test("no feature paints its modal panel's own background over the glass", () => {

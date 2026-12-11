@@ -7,7 +7,8 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { readSystemState, memoryFs, type SystemState } from "../src/design/system-edit.ts";
 import { contrastRatio, parseColor, valueCss, type TokenType } from "../src/design/system.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -264,13 +265,29 @@ describe("lib.d/design-system.js: composites (Stage 4.6d, D215)", () => {
 
 describe("Edit mode's CSS and texts (the view: React since Stage 8.3k, tests/web-design-system.test.tsx)", () => {
   test("CSS: the bar stays in sight, a changed row is marked, the fields wrap at 390 px; 44 px targets on touch", () => {
-    const css = cssSource();
-    for (const s of [".dse-bar{ position:sticky; top:0;", ".dse-field{ flex:1 1 100%; display:flex; flex-wrap:wrap;", ".dss-tok:not(.dse-changed) .dse-revert{ display:none; }", ".dss-tok:not(.dse-bad) .dse-err{ display:none; }", ".dse-color{ width:44px; height:44px; }",
-      ".dss-tok.dse-removed .dss-var, .dss-tok.dse-removed .dss-val{ text-decoration:line-through; }", ".dse-tools{ display:flex;", ".dse-add-row > .dse-add-field{ flex:1 1 160px; }", ".dse-rename, .dse-remove, .dss-scan, .dse-add .btn, .dse-renaming .btn{ min-width:44px; min-height:44px; }"])
-      expect([s, css.includes(s)]).toEqual([s, true]);
-    // (Stage 4.6d) the composites' frames
-    for (const s of [".dss-list > .dss-wide{ grid-column:1 / -1; }", ".dse-parts{ flex:1 1 100%; display:grid;", ".dse-parts[data-type=gradient]{ grid-template-columns:minmax(0, 2fr) minmax(0, 1fr); }", ".dss-stroke{ flex:none; width:64px; height:0;"])
-      expect([s, css.includes(s)]).toEqual([s, true]);
+    // (Stage 11.7e, D585: the stylesheet parsed) selector -> the declarations it must have (others may follow)
+    const touch = "@media (hover: none), (pointer: coarse)";
+    const want: [string, Record<string, string>, string?][] = [
+      [".dse-bar", { position: "sticky", top: "0" }],
+      [".dse-field", { flex: "1 1 100%", display: "flex", "flex-wrap": "wrap" }],
+      [".dss-tok:not(.dse-changed) .dse-revert", { display: "none" }],
+      [".dss-tok:not(.dse-bad) .dse-err", { display: "none" }],
+      [".dse-color", { width: "44px", height: "44px" }, touch],
+      [".dss-tok.dse-removed .dss-var", { "text-decoration": "line-through" }],
+      [".dss-tok.dse-removed .dss-val", { "text-decoration": "line-through" }],
+      [".dse-tools", { display: "flex" }],
+      [".dse-add-row > .dse-add-field", { flex: "1 1 160px" }],
+      ...[".dse-rename", ".dse-remove", ".dss-scan", ".dse-add .btn", ".dse-renaming .btn"].map((s): [string, Record<string, string>, string] => [s, { "min-width": "44px", "min-height": "44px" }, touch]),
+      // (Stage 4.6d) the composites' frames
+      [".dss-list > .dss-wide", { "grid-column": "1 / -1" }],
+      [".dse-parts", { flex: "1 1 100%", display: "grid" }],
+      [".dse-parts[data-type=gradient]", { "grid-template-columns": "minmax(0, 2fr) minmax(0, 1fr)" }],
+      [".dss-stroke", { flex: "none", width: "64px", height: "0" }],
+    ];
+    for (const [s, d, wrap] of want) {
+      const got = decls(s, { wrap: wrap ?? [] }) ?? {};
+      expect([s, Object.fromEntries(Object.keys(d).map((k) => [k, got[k]]))]).toEqual([s, d]);
+    }
   });
 
   test("the error codes and their texts in every locale", () => {

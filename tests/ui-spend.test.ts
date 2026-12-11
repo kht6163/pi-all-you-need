@@ -6,19 +6,23 @@
 // > Spend since Stage 8.2h, tests/web-spend.test.tsx; the Usage dialog, the chip, /spend and the switch since Stage 8.7f,
 // tests/web-spend-usage.test.tsx). Browser-less (tests/e2e.d/spend.ts runs it in Chrome). Run: bun test tests/ui-spend.test.ts
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
+import { loadLib, missingFrom, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { code } from "./helpers/code-ast.ts";
+import { decls, hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const I18N = (globalThis as any).PiaynI18n;
 const UI = loadLib();
 const DIR = join(ROOT, "web/features/spend");
-/** web/features/spend's code (the tab, the dialog, the chip, the switch). */
-const frag = readdirSync(DIR).map((f) => readFileSync(join(DIR, f), "utf8")).join("\n");
-const libFrag = publicSource("lib.d/spend.js");
+// (Stage 11.7e, D585) web/features/spend's code (the tab, the dialog, the chip, the switch) and web/lib's spend module,
+// parsed (tests/helpers/code-ast.ts): its names, strings and calls, not its text
+const FRAG = readdirSync(DIR).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/spend/${f}`);
+const LIB = ["web/lib/spend.ts", "web/lib/spend-first.ts"].filter((f) => existsSync(join(ROOT, f)));
+const frag = code(FRAG), both = code([...FRAG, ...LIB]);
 const CODES = ["prices_off", "prices_busy", "prices_bad_body", "spend_session_limit", "spend_daily_limit", "spend_bad_limit", "spend_loading"];
 
 describe("lib.d/spend.js", () => {
@@ -173,7 +177,7 @@ describe("the page", () => {
     const dicts: Record<string, Record<string, string>> = (globalThis as any).PiaynLocales;
     const keys = Object.keys(dicts.en!).filter((k) => /^(spend\.|err\.prices_|err\.spend_|note\.spend_|settings\.spend|cmd\.spend|ext\.spend\.)/.test(k));
     for (const k of [...CODES.map((c) => `err.${c}`), "settings.spend", "settings.spend.lede", "cmd.spend", "ext.spend.title", "ext.spend.desc"]) expect([k, keys.includes(k)]).toEqual([k, true]);
-    const used = [...`${frag}\n${libFrag}`.matchAll(/t\("(spend\.[\w.-]+)"/g)].map((m) => m[1]!);
+    const used = both.calls.filter((c) => c.name === "t" && /^spend\./.test(c.args[0] ?? "")).map((c) => c.args[0]!);
     expect(used.length).toBeGreaterThan(40);
     expect(used.filter((k) => !(k in dicts.en!))).toEqual([]);
     // keys built from a value: the ranges, groupings, marks, failures
@@ -184,17 +188,18 @@ describe("the page", () => {
   });
 
   test("index.html: the tab between Memory and Webhooks (SETTINGS_TABS' order), its pane; the gauge in the sprite (since Stage 8.7f); CSS; no inline style", () => {
-    const html = htmlSource();
     expect(settingsTabIcon("spend")).toBe("gauge"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
     expect(settingsTabs().indexOf("memory")).toBeLessThan(settingsTabs().indexOf("spend"));
     expect(settingsTabs().indexOf("spend")).toBeLessThan(settingsTabs().indexOf("webhooks"));
-    expect(html).not.toContain('id="st-spend"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws it since Stage 8.2h)
-    expect(spriteSource()).toContain('<symbol id="i-gauge" ');
-    expect(`${frag}\n${libFrag}`).not.toMatch(/\.style\b|style=|setProperty|innerHTML/);
-    expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw|cb-copy|cb-fold/);
-    expect(frag).not.toMatch(/history\.(pushState|replaceState|back|go)/);
-    const css = cssSource();
-    for (let i = 0; i <= 100; i += 5) for (const sel of [`.ssp-fill[data-pct="${i}"]{width:${i}%}`, `.ssp-col[data-pct="${i}"]{height:${i}%}`]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
-    for (const sel of [".ssp-big-n{", ".ssp-tag{", ".ssp-cost[data-kind=none]{", ".spd-panel{", ".ssp-days{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    expect(pageDoc().getElementById("st-spend")).toBeNull(); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws it since Stage 8.2h)
+    expect(spriteIds()).toContain("i-gauge");
+    // (Stage 11.7e, D585) parsed: no inline style (a .style, a style= prop), no setProperty, no innerHTML; no other
+    // feature's classes; no history moves
+    expect(["style", "setProperty", "innerHTML"].filter((n) => both.names.has(n))).toEqual([]);
+    expect([...frag.strings].filter((s) => /ans-copy|tool-full|msg-edit|q-withdraw|cb-copy|cb-fold/.test(s))).toEqual([]);
+    expect(frag.calls.filter((c) => /(^|\.)history\.(pushState|replaceState|back|go)$/.test(c.callee)).map((c) => c.callee)).toEqual([]);
+    // the stylesheet parsed (tests/helpers/sheet.ts): a bucket every 5 %
+    for (let i = 0; i <= 100; i += 5) expect([i, decls(`.ssp-fill[data-pct="${i}"]`)?.width, decls(`.ssp-col[data-pct="${i}"]`)?.height]).toEqual([i, `${i}%`, `${i}%`]);
+    expect([".ssp-big-n", ".ssp-tag", ".ssp-cost[data-kind=none]", ".spd-panel", ".ssp-days"].filter((s) => !hasRule(s))).toEqual([]);
   });
 });

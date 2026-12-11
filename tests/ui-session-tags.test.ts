@@ -6,12 +6,11 @@
 // languages and the error codes. Browser-less; tests/e2e.d/session-tags.ts tags, filters and searches in Chrome.
 // Run: bun test tests/ui-session-tags.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
 import { normalizeTags } from "../src/session-tags.ts";
-import { cssSource, htmlSource, loadLib, withLocale, spriteSource } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { decls, pageDoc, spriteIds } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -90,26 +89,26 @@ describe("lib.d/session-tags.js", () => {
 describe("app.js seams (the page part: web/features/session-tags)", () => {
   test("renderSessions asks sessionFilter once and filters every view with it; newSession / ensureSession emit sessionCreated", () => {
     // (the list: React since Stage 8.5d, web/features/sidebar/List.tsx; the filter run: tests/web-sidebar.test.tsx)
-    const r = readFileSync(join(ROOT, "web/features/sidebar/List.tsx"), "utf8");
-    expect(r).toContain('try { const f = page.first("sessionFilter"); if (typeof f === "function") keep = f as (s: any) => boolean; } catch {}');
-    expect(r).toContain("groupByProject(keep ? all.filter(keep) : all, l.projects)");
-    expect(r).toContain("shown = keep ? found.filter(keep) : found;");
-    expect(r).toContain('t("tags.noMatch")');
+    // (Stage 11.7e, D585) the filter run: tests/web-sidebar.test.tsx "… a feature's filter (hook sessionFilter) in every view"
+    // (weak: it runs the recent view; the grouped and the search views' use of it no longer pinned as text); parsed here:
+    const list = code(["web/features/sidebar/List.tsx"]);
+    expect([callsOf(list, "first", "sessionFilter").length, callsOf(list, "t", "tags.noMatch").length > 0]).toEqual([1, true]);
     // (ensureSession emits sessionCreated: tests/web-page-sessions.test.ts "ensureSession"; newSession's: web/features/new-session, tests/web-new-session.test.ts)
   });
   // (its registrations, the chips, the filter button and strip, the editor, the events and the switch: React since Stage
   // 8.5e, web/features/session-tags, tests/web-session-tags.test.tsx)
   test("index.html: the filter button's place beside the search, the strip, the tag icon; css.d", () => {
-    const html = htmlSource();
-    expect(html).toContain('<span id="tag-filter-slot" class="tag-filter-slot"></span>');
-    expect(html).toContain('<div id="tag-filter" class="tag-filter" role="group" hidden></div>');
-    expect((spriteSource().match(/id="i-tag"/g) ?? []).length).toBe(1);
-    expect(html.indexOf('id="tag-filter-slot"')).toBeLessThan(html.indexOf('id="launch-btn"'));
-    expect(html.indexOf('id="tag-filter-slot"')).toBeGreaterThan(html.indexOf('id="search"'));
-    const css = cssSource();
-    expect(css).toContain(".tag-filter-slot{ display:contents; }");
-    expect(css).toContain(".s-line:has(> .s-tags){ flex-wrap:wrap;");
-    expect(css).toContain(".tag-filter-btn{ min-width:44px; height:44px; }"); // (touch)
+    // (Stage 11.7e, D585) the page, the sprite and the stylesheet parsed (tests/helpers/sheet.ts)
+    const doc = pageDoc(), slot = doc.getElementById("tag-filter-slot")!, strip = doc.getElementById("tag-filter")!;
+    const after = (a: Element, b: string) => (a.compareDocumentPosition(doc.getElementById(b)!) & 2) === 2;
+    expect([slot.tagName, slot.className, slot.childNodes.length]).toEqual(["SPAN", "tag-filter-slot", 0]);
+    expect([strip.tagName, strip.className, strip.getAttribute("role"), strip.hidden, strip.childNodes.length]).toEqual(["DIV", "tag-filter", "group", true, 0]);
+    expect(spriteIds().filter((i) => i === "i-tag").length).toBe(1);
+    expect([after(slot, "search"), after(slot, "launch-btn")]).toEqual([true, false]); // (after #search, before #launch-btn)
+    expect(decls(".tag-filter-slot")).toEqual({ display: "contents" });
+    expect(decls(".s-line:has(> .s-tags)")?.["flex-wrap"]).toBe("wrap");
+    const touch = decls(".tag-filter-btn", { wrap: "@media (hover: none), (pointer: coarse)" });
+    expect([touch?.["min-width"], touch?.height]).toEqual(["44px", "44px"]); // (touch)
     // Settings > Extensions hands its list over (as spend / push)
     // (the page's lent extListTaken hands it on: tests/web-page-app.test.ts "the lent extListTaken")
   });

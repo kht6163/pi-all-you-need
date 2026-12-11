@@ -10,6 +10,7 @@ import { useState } from "react";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { cssFile } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
 import { setClock } from "../web/core/tick.ts";
 
 const W = await webEnv();
@@ -230,9 +231,10 @@ describe("Stage 9.9a (D464, F4; mock d1): the top bar made small", () => {
     expect($("status").hasAttribute("data-idle")).toBe(true);
     act(() => bar.status("status.reconnecting", false));
     expect($("status").hasAttribute("data-idle")).toBe(false);
-    const top = cssFile("features/topbar/topbar.css"), ctx = cssFile("features/ctx/ctx.css"), tokens = cssFile("styles/tokens.css");
-    expect([/\.status-time\{[^}]*font-mono/.test(top), /\.meter\{[^}]*font-mono/.test(ctx), top.includes(":root[data-view=empty] .status-pill:has(> [data-idle]){ display:none; }")]).toEqual([false, false, true]);
-    expect(/::selection\{[^}]*color-mix\(in srgb, var\(--fg\)/.test(tokens)).toBe(true);
+    // (Stage 11.7e, D585) the files parsed (tests/helpers/sheet.ts): the rules' declarations
+    const mono = (sel: string, file: string) => Object.values(decls(sel, { file }) ?? {}).some((v) => v.includes("font-mono"));
+    expect([mono(".status-time", "features/topbar/topbar.css"), mono(".meter", "features/ctx/ctx.css"), decls(":root[data-view=empty] .status-pill:has(> [data-idle])", { file: "features/topbar/topbar.css" })?.display]).toEqual([false, false, "none"]);
+    expect(/^color-mix\(in srgb, var\(--fg\)/.test(decls("::selection", { file: "styles/tokens.css" })?.background ?? "")).toBe(true);
     const ko = (k: string) => W.I18N.t(k);
     const before = W.I18N.locale();
     try {

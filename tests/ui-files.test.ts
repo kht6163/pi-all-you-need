@@ -4,7 +4,8 @@
 // since Stage 8.3f: tests/web-files.test.tsx; tests/e2e.test.ts and tests/e2e.d/files.ts open it in Chrome.
 import { describe, expect, test } from "bun:test";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -150,8 +151,8 @@ describe("lib.d/files.js", () => {
 
 describe("the tile's CSS (css.d/files.css)", () => {
   test("docked on the right beside the chat on wide screens, full width on phones", () => {
-    const css = cssSource();
-    expect(css).toContain("body.files-open .app{ margin-right:360px; }");
-    expect(css).toMatch(/@media \(max-width: 599px\)\{\n  \.files\{ width:100%;/);
+    // (Stage 11.7e, D585: the stylesheet parsed)
+    expect(decls("body.files-open .app", { wrap: "@media (min-width: 1200px)" })?.["margin-right"]).toBe("360px");
+    expect(decls(".files", { wrap: "@media (max-width: 599px)" })?.width).toBe("100%");
   });
 });

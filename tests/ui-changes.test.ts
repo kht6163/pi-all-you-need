@@ -5,7 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls, hasRule } from "./helpers/sheet.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -13,7 +14,6 @@ require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 const LOCALES = (globalThis as any).PiaynLocales;
-const css = cssSource();
 
 const LIST = {
   git: true, more: 2,
@@ -83,6 +83,11 @@ describe("the Changes view (lib.js)", () => {
 
 describe("the Changes view (app.css; the view itself is React since Stage 8.3e: tests/web-changes.test.tsx)", () => {
   test("app.css: the panel, rows, the band and badge; #aside wider while it shows the tab, #changes never drawn (Stage 9.9b)", () => {
-    for (const s of [".ch-panel{ display:flex; flex-direction:column; height:100%;", ".ch-row{", ".ch-st.D{", ".pf{", ".changes-count{", ".changes-count[hidden]{ display:none; }", ":root:has(#ch-panel){ --panel-w:", "#changes{ display:none; }"]) expect(css).toContain(s);
+    // (Stage 11.7e, D585: the stylesheet parsed)
+    const panel = decls(".ch-panel");
+    expect([panel?.display, panel?.["flex-direction"], panel?.height]).toEqual(["flex", "column", "100%"]);
+    for (const s of [".ch-row", ".ch-st.D", ".pf", ".changes-count"]) expect([s, hasRule(s)]).toEqual([s, true]);
+    expect([decls(".changes-count[hidden]")?.display, decls("#changes")?.display]).toEqual(["none", "none"]);
+    expect(decls(":root:has(#ch-panel)")?.["--panel-w"]).toMatch(/^\d+px$/);
   });
 });

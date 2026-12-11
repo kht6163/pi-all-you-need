@@ -34,7 +34,8 @@ import { freePort, hostHomeOf, NO_ACCOUNT_DIRS, NO_ENDPOINTS, NO_LSP, NO_MCP, NO
 import { client, newSession, pollState, send, sseEvents, sseState, stateOf, waitReply } from "./helpers/http.ts";
 import { hostGitFor } from "./helpers/git.ts";
 import { poll, steady, tail } from "./helpers/poll.ts";
-import { cssSource, htmlSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { cssSource, libSource, loadLib, missingFrom, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { cssRules, normSel, pageDoc, parseCss } from "./helpers/sheet.ts";
 import { HOST_RUNNER_PROJECT, testHostRunner, testRunner } from "./helpers/runner.ts";
 import { webLibFiles } from "./helpers/web-lib.ts";
 import { FakeEl, fakeDoc, MemStorage, ser } from "./helpers/fakedom.ts";
@@ -165,7 +166,9 @@ describe("source", () => {
     expect(cssSource()).toBe(cssFiles(ROOT).map((f) => readFileSync(f.file, "utf8")).map((s, i, a) => (i < a.length - 1 && !s.endsWith("\n") ? `${s}\n` : s)).join(""));
     expect(cssFiles(ROOT)[0]!.file).toBe(join(ROOT, "web/styles/tokens.css"));
     for (const name of STATIC_ASSETS) expect([name, await served(name)]).toEqual([name, await minified(name)]); // every hashed asset (src/static.ts)
-    expect([htmlSource().includes("{{LIB_JS}}"), htmlSource().includes("{{APP_JS}}")]).toEqual([false, false]); // (app.js went in Stage 8.8m, lib.js in 8.8o)
+    // (app.js went in Stage 8.8m, lib.js in 8.8o) no attribute of the template (htmlSource, parsed: Stage 11.7e, D585) names them
+    const attrs = [...pageDoc().querySelectorAll("*")].flatMap((e) => [...e.attributes].map((a) => a.value));
+    expect([attrs.some((v) => v.includes("{{ICONS_SVG}}")), attrs.filter((v) => /\{\{(?:LIB|APP)_JS\}\}/.test(v))]).toEqual([true, []]);
     expect(page).not.toContain("{{");
   });
 
@@ -220,6 +223,25 @@ describe("source", () => {
     expect(missingFrom(["a", "c", "b"], ["a", "b", "c"])).toEqual(["c"]); // c only before b
     expect(missingFrom(["a", "c"], ["a", "b", "c"])).toEqual(["b", "c"]); // the rest from the first miss
     expect(missingFrom([[1, "a"], [2, "b"]], [[2, "b"]], (x, y) => x[0] === y[0] && x[1] === y[1])).toEqual([]);
+  });
+
+  test("(Stage 11.7e, D585) sheet.ts parseCss: comments and strings with braces, at-rules nested to any depth, a selector list split at its top-level commas, the last declaration wins; every stylesheet file parses to rules", () => {
+    const css = `/* a { b } */ @import url("x.css"); .a > .b,.c:is(.d,.e) { color: red; content: "}{;"; color:blue }
+      @media (max-width:899px){ @supports (display:grid){ .f{ display:grid } } .g{ margin:0 } }
+      @keyframes k{ from{ opacity:0 } to{ opacity:1 } } @font-face{ font-family:X; src:url("a;b.woff2") }`;
+    expect(parseCss(css).map((r) => [r.wrap, r.sels, r.decls])).toEqual([
+      [[], [".a > .b", ".c:is(.d, .e)"], { color: "blue", content: '"}{;"' }],
+      [["@media (max-width: 899px)", "@supports (display: grid)"], [".f"], { display: "grid" }],
+      [["@media (max-width: 899px)"], [".g"], { margin: "0" }],
+      [["@keyframes k"], ["from"], { opacity: "0" }],
+      [["@keyframes k"], ["to"], { opacity: "1" }],
+      [[], ["@font-face"], { "font-family": "X", src: 'url("a;b.woff2")' }],
+    ]);
+    expect([normSel("a>b ~c+ d"), normSel("[class~=x] :nth-child(2n+1)"), normSel(":is( .a ,.b )")]).toEqual(["a > b ~ c + d", "[class~=x] :nth-child(2n+1)", ":is(.a, .b)"]);
+    // the whole stylesheet: every source file gives rules, none with an empty selector or a body left unparsed
+    const rules = cssRules();
+    expect(cssFiles(ROOT).filter((f) => !rules.some((r) => join(ROOT, "web", r.file) === f.file))).toEqual([]);
+    expect(rules.filter((r) => !r.sels.length || r.sels.some((s) => /[{}]/.test(s)) || Object.values(r.decls).some((v) => /[{}]/.test(v)))).toEqual([]);
   });
 
   test("withLocale (Stage 3.3k): the locale for f only, put back also when f throws, nested; no test file switches the locale itself", () => {

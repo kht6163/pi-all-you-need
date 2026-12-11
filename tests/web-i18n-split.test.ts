@@ -13,7 +13,7 @@ import { DICT_FIRST, firstScreenKeys, readDict, webBundle, webPlugin, type WebBu
 import { installI18n } from "../web/core/i18n.ts";
 import { ROOT } from "./helpers/env.ts";
 import { MemStorage } from "./helpers/fakedom.ts";
-import { htmlSource } from "./helpers/source.ts";
+import { pageDoc } from "./helpers/sheet.ts";
 import { pageFiles } from "./helpers/ast-names.ts";
 import { TEST_WEB_CACHE } from "./helpers/server.ts";
 
@@ -69,7 +69,10 @@ describe("the build's parts", () => {
     // (Stage 8.8o, D433: web/lib is in the entry since lib.js went; its keys follow libReach, what the first screen's code
     // reaches, as when it was lib.js: a helper only a lazy chunk calls has its keys in the rest)
     const libDir = join(ROOT, "web", "lib") + "/";
-    const sources: [string, string][] = [...[...eager].filter((f) => !f.startsWith(libDir)).map((f) => [f, readFileSync(f, "utf8")] as [string, string]), ["index.html", htmlSource()]];
+    const sources: [string, string][] = [...eager].filter((f) => !f.startsWith(libDir)).map((f) => [f, readFileSync(f, "utf8")] as [string, string]);
+    // (Stage 11.7e, D585) the markup parsed (tests/helpers/sheet.ts pageDoc): a key there is an attribute's whole value
+    const markupKeys = [...pageDoc().querySelectorAll("*")].flatMap((e) => [...e.attributes].map((a) => a.value)).filter((v) => keys.has(v));
+    for (const k of markupKeys) expect(["index.html", k, first.has(k)]).toEqual(["index.html", k, true]);
     // (Stage 8.9c: what was app.js - web/core/page/*.ts, the head, the boot, window.__piayn - is in the first chunks
     // itself, so read once there; it was read again as one source text)
     for (const f of pageFiles()) expect([f, eager.has(join(ROOT, f))]).toEqual([f, true]);

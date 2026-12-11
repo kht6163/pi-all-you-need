@@ -20,7 +20,9 @@ import { client, pollState, type Client } from "./helpers/http.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
 import { fileNode, fnNode } from "./helpers/fn-ast.ts";
 import ts from "typescript";
-import { cssSource, htmlSource, loadLib, missingKeys, publicSource, topbarSource, withLocale, spriteSource, sessionsSource } from "./helpers/source.ts";
+import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { cssMentions, decls, hasRule, pageDoc, rulesFor, spriteIds } from "./helpers/sheet.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -94,28 +96,28 @@ describe("createConfinedEnv cwd (a session's worktree inside the project root)",
   });
 });
 
-describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of index.html / app.js / app.css)", () => {
-  const html = htmlSource();
-  const css = cssSource();
+describe("worktrees in the web UI (browser-less: lib.js / i18n, index.html and the stylesheet parsed, the page's code by its AST)", () => {
   // (Stage 8.9b, D439) the page's own modules, read by the parser
   const pageFiles = ["app", "lent", "me", "sessions", "composer", "commands"].map((f) => `web/core/page/${f}.ts`);
 
   test("index.html: the branch icon, the hidden Remove worktree item, the header pill", () => {
-    expect(spriteSource()).toContain('<symbol id="i-git-branch"');
+    expect(spriteIds()).toContain("i-git-branch");
     // (the session menu's entry: an App.on("sessionMenu", ...) line, Stage 3.0o; app.js test below)
-    expect(html).toContain('<span id="tb-pills" class="host-part"></span>'); // (the pill: web/features/topbar since Stage 8.7j)
-    expect(topbarSource()).toMatch(/<span id="wt-pill" className=\{cls\} hidden=\{!p\}[^]*<span id="wt-branch" className="wt-branch">\{step && step !== "add" \? <StepText step=\{step\} text=\{p!\.text\} \/> : p \? p\.text : ""\}<\/span>/); // (Stage 10.3e: a step's words)
-    expect(css).toContain(".wt-pill{");
-    expect(css).toContain(".s-wt{");
-    expect(css).not.toMatch(/\.wt-branch\{ display:none/); // the branch shows on phones too (a title is not reachable by touch)
-    expect(css).not.toContain(".proj-menu .wt-opt"); // (Stage 10.3d: no worktree option in the project chooser; the fork menu's stays)
-    expect(css).toContain(".fork-menu .wt-opt[aria-checked=true] .wt-box{");
+    const pills = pageDoc().getElementById("tb-pills"); // (the pill: web/features/topbar since Stage 8.7j)
+    expect([pills?.tagName, pills?.className, pills?.childNodes.length]).toEqual(["SPAN", "host-part", 0]);
+    // (the pill drawn, hidden with none, the branch's text: tests/web-topbar.test.tsx "an open session: … the branch pill and
+    // preparing"; a step's words, Stage 10.3e: tests/e2e.d/worktree-setup.ts "the pill: the setup command runs") (Stage 11.7e, D585)
+    expect([hasRule(".wt-pill"), hasRule(".s-wt")]).toEqual([true, true]);
+    // the branch shows on phones too (a title is not reachable by touch)
+    expect(rulesFor(".wt-branch", { wrap: null }).filter((r) => r.decls.display === "none")).toEqual([]);
+    expect(cssMentions(".proj-menu .wt-opt")).toBe(false); // (Stage 10.3d: no worktree option in the project chooser; the fork menu's stays)
+    expect(decls(".fork-menu .wt-opt[aria-checked=true] .wt-box")?.background).toBe("var(--primary)");
   });
 
   test("app.js: every new session goes through the option; the chooser's checkbox; row mark; menu item only with a worktree; remove", () => {
     // (the body with the option, postSession's fallback, the remembered option, the tooltip: web/features/new-session since
     // Stage 8.5l, tests/web-new-session.test.ts) ensureSession (the first message, an attachment) goes through postSession too
-    expect(sessionsSource().match(/await callPort\("postSession", pid\)/g)?.length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j)
+    expect(callsOf(code(["web/core/page/sessions.ts"]), "callPort", "postSession").length).toBe(1); // (ensureSession: web/core/page/sessions.ts, Stage 8.8j; its AST, Stage 11.7e)
     // (Stage 8.9b, D439: read by the parser) no page module asks /api/sessions itself with a body (a POST): only postSession does
     const posts = (file: string) => { let n = 0; const v = (x: ts.Node): void => { if (ts.isCallExpression(x) && /\bapi$/.test(x.expression.getText()) && x.arguments.length > 1 && x.arguments[0] && ts.isStringLiteralLike(x.arguments[0]) && x.arguments[0].text === "/api/sessions") n++; ts.forEachChild(x, v); }; v(fileNode(file)); return n; };
     for (const f of pageFiles) expect([f, posts(f)]).toEqual([f, 0]);
@@ -128,8 +130,7 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     // (Stage 8.7j) the header's pill: web/core/topbar.ts (hidden with no session open; behaviour: tests/web-topbar.test.tsx)
     // (Stage 8.9b, D439) syncHeader hands the state to the top bar: tests/web-page-sessions.test.ts "forgetSession: …",
     // "a `title` event: …" (topbar.sync); no pill with no session open: tests/web-topbar.test.tsx "with none open: … no pill …"
-    const top = topbarSource();
-    expect(top).toContain("pill: pill(entry, last)");
+    // (the state's pill from the open session's last state: tests/web-topbar.test.tsx "an open session: …", Stage 11.7e)
   });
 
   test("error texts and keys in every locale", () => {
@@ -152,13 +153,12 @@ describe("worktrees in the web UI (browser-less: lib.js / i18n, source checks of
     // ("ensureSession: … a refused answer …"); a state's worktreePending marks it preparing ("sessionUsable: … a worktree
     // being made"); the pill's preparing text, class and aria-busy: tests/web-topbar.test.tsx "an open session: … the branch
     // pill and preparing"
-    const top = topbarSource();
-    for (const x of ['p && p.preparing ? "preparing" : ""', 'aria-busy={p && p.preparing ? "true" : undefined}']) expect(top).toContain(x);
-    expect(sessionsSource()).toContain("function branchPickable(): boolean { return TOPBAR().branchPickable(); }"); // (was app.d/branch.js's, Stage 8.8j)
-    expect(top).toContain("return !!env.current() && !!p && !p.preparing;");
+    // (the pill's preparing class, aria-busy and branchPickable false while preparing: tests/web-topbar.test.tsx "an open
+    // session: … the branch pill and preparing", Stage 11.7e) the page asks the top bar (was app.d/branch.js's, Stage 8.8j)
+    expect(code(["web/core/page/sessions.ts"]).calls.filter((c) => c.name === "branchPickable").map((c) => c.callee)).toEqual(["TOPBAR().branchPickable"]);
     expect(missingKeys(["worktree.preparing", "worktree.preparingTitle", "worktree.sendWaits", "worktree.prepareFailed"])).toEqual([]);
     expect(withLocale("en", () => I18N.t("worktree.prepareFailed", { error: "x" }))).toBe("Could not make the session's folder, so the session was deleted: x");
-    expect(cssSource()).toContain(".wt-pill[aria-busy=true] > .i{");
+    expect(decls(".wt-pill[aria-busy=true] > .i")?.animation).toMatch(/^spin /);
   });
 });
 

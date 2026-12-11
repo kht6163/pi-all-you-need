@@ -17,7 +17,9 @@ import { I18N_LOCALES } from "../src/static.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale, spriteSource } from "./helpers/source.ts";
+import { loadLib, missingFrom, publicSource, settingsTabIcon, settingsTabs, withLocale } from "./helpers/source.ts";
+import { decls, hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -241,7 +243,7 @@ describe("lib.d/ssh.js: pure helpers", () => {
 });
 
 describe("texts, index.html and CSS", () => {
-  const html = htmlSource(), css = cssSource();
+  const sshCode = [...readdirSync(join(ROOT, "web/features/ssh")).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/ssh/${f}`), "web/lib/ssh.ts", "web/lib/ssh-first.ts"];
   const frag = readdirSync(join(ROOT, "web/features/ssh")).map((f) => readFileSync(join(ROOT, "web/features/ssh", f), "utf8")).join("\n"), lib = publicSource("lib.d/ssh.js"); // (React since Stage 8.2f)
   test("every key the fragments name exists in every language, with the same placeholders; plurals; SHORT marks on the buttons", () => {
     const named = new Set<string>(["settings.ssh"]);
@@ -270,15 +272,18 @@ describe("texts, index.html and CSS", () => {
     expect(settingsTabIcon("ssh")).toBe("remote"); // (Stage 8.7g, D426: the settings dialog draws the tab)
     expect(settingsTabs().indexOf("spend")).toBeLessThan(settingsTabs().indexOf("ssh"));
     expect(settingsTabs().indexOf("ssh")).toBeLessThan(settingsTabs().indexOf("webhooks"));
-            expect((spriteSource().match(/<symbol id="i-remote"/g) ?? []).length).toBe(1);
-    expect(html).not.toContain('id="st-ssh"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws the rest, Stage 8.2f)
-    for (const src of [frag, lib]) {
-      expect(src).not.toMatch(/el\("select"|createElement\("select"|<select|innerHTML|outerHTML|insertAdjacentHTML|fillMarkdown|\.style\.|setAttribute\("style"|localStorage|sessionStorage|eval\(|new Function/);
-    }
-    expect(frag).not.toMatch(/el\("form"|<form/); // (the login question's box is no <form>: no password-saving prompt)
-    for (const s of [".confirm.ssh-ask{ z-index:90; }", ".cf-body:has(> .ssh-cf-k){ display:grid;", ".ssh-nosandbox{", "@media (max-width: 720px){", ".ssh-grid{ grid-template-columns:minmax(0, 1fr); }"]) expect([s, css.includes(s)]).toEqual([s, true]);
+    expect(spriteIds().filter((id) => id === "i-remote")).toEqual(["i-remote"]);
+    expect(pageDoc().getElementById("st-ssh")).toBe(null); // (Stage 8.7g, D426: the settings dialog draws the tab's section) // (React draws the rest, Stage 8.2f)
+    // (Stage 11.7e, D585: the view's and the lib's code by its AST - names, JSX tags and attributes, literal call arguments)
+    const c = code(sshCode);
+    expect(["select", "innerHTML", "outerHTML", "insertAdjacentHTML", "fillMarkdown", "style", "localStorage", "sessionStorage", "eval", "Function"].filter((n) => c.names.has(n))).toEqual([]);
+    expect([...callsOf(c, "el", "select"), ...callsOf(c, "createElement", "select"), ...callsOf(c, "setAttribute", "style")]).toEqual([]);
+    expect([c.names.has("form"), callsOf(c, "el", "form").length]).toEqual([false, 0]); // (the login question's box is no <form>: no password-saving prompt)
+    expect([decls(".confirm.ssh-ask")?.["z-index"], decls(".cf-body:has(> .ssh-cf-k)")?.display, hasRule(".ssh-nosandbox")]).toEqual(["90", "grid", true]);
+    expect(decls(".ssh-grid", { wrap: "@media (max-width: 720px)" })?.["grid-template-columns"]).toBe("minmax(0, 1fr)");
     // the dialog's z-index sits above #confirm's and the picker's
-    expect(css).toContain(".confirm{ position:fixed; inset:0; z-index:80;");
+    const cf = decls(".confirm");
+    expect([cf?.position, cf?.inset, cf?.["z-index"]]).toEqual(["fixed", "0", "80"]);
   });
   // (Stage 8.2f) the registrations at their orders and the tab's behaviour: tests/web-ssh.test.tsx (React)
 });

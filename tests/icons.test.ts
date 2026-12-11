@@ -9,7 +9,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { ROOT } from "./helpers/env.ts";
-import { htmlSource, spriteSource } from "./helpers/source.ts";
+import { pageDoc, spriteDoc } from "./helpers/sheet.ts";
 
 const ICONISH = /icon/i;
 /** The icon names `src` hands to an icon (see the head). */
@@ -63,15 +63,21 @@ const files = (dir: string, re: RegExp): string[] => {
 };
 
 describe("the icons' sprite (web/icons.svg)", () => {
-  const ids = new Set([...spriteSource().matchAll(/<symbol id="i-([a-z0-9-]+)" viewBox="0 0 24 24">/g)].map((m) => m[1]!));
+  // (Stage 11.7e, D585) the sprite and the page parsed (tests/helpers/sheet.ts), not their text
+  const symbols = [...spriteDoc().querySelectorAll("symbol")];
+  const ids = new Set(symbols.filter((s) => s.getAttribute("viewBox") === "0 0 24 24" && /^i-[a-z0-9-]+$/.test(s.id)).map((s) => s.id.slice(2)));
   test("a standalone SVG of <symbol>s, each id once; the page has none inline, its markup names the file", () => {
-    const svg = spriteSource();
-    expect(svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg">')).toBe(true);
-    expect(svg).toContain("ISC License");
-    expect([...svg.matchAll(/<symbol /g)].length).toBe(ids.size);
+    const body = spriteDoc().body, svg = body.firstElementChild!;
+    expect([body.children.length, svg.tagName.toLowerCase(), svg.getAttribute("xmlns"), [...svg.children].every((c) => c.tagName.toLowerCase() === "symbol")]).toEqual([1, "svg", "http://www.w3.org/2000/svg", true]);
+    const comments: string[] = [];
+    const walk = (n: Node) => { if (n.nodeType === 8) comments.push(n.textContent ?? ""); n.childNodes.forEach(walk); };
+    walk(spriteDoc());
+    expect(comments.some((c) => c.includes("ISC License"))).toBe(true);
+    expect(symbols.length).toBe(ids.size);
     expect(ids.size).toBeGreaterThan(70);
-    const html = htmlSource();
-    expect([/<symbol\b/.test(html), /href="#i-/.test(html), html.includes('<link rel="preload" id="icons" href="{{ICONS_SVG}}" as="image" type="image/svg+xml">')]).toEqual([false, false, true]);
+    const doc = pageDoc(), link = doc.querySelector("link#icons");
+    expect([doc.querySelectorAll("symbol").length, [...doc.querySelectorAll("[href]")].filter((e) => e.getAttribute("href")!.startsWith("#i-")).length]).toEqual([0, 0]);
+    expect([link?.getAttribute("rel"), link?.getAttribute("href"), link?.getAttribute("as"), link?.getAttribute("type")]).toEqual(["preload", "{{ICONS_SVG}}", "image", "image/svg+xml"]);
   });
   test("the names helper: icon calls, Icon / I props, icon properties and variables; not compared operands or keys", () => {
     const got = iconNames("x.tsx", `
@@ -86,7 +92,7 @@ describe("the icons' sprite (web/icons.svg)", () => {
   test("every icon name the page's markup, web/ and public/ scripts use is a symbol of the sprite", () => {
     const used = new Map<string, string>();
     for (const f of files(join(ROOT, "web"), /\.tsx?$/)) for (const n of iconNames(f, readFileSync(f, "utf8"))) if (!used.has(n)) used.set(n, f.slice(ROOT.length + 1));
-    for (const m of htmlSource().matchAll(/\{\{ICONS_SVG\}\}#i-([a-z0-9-]+)/g)) if (!used.has(m[1]!)) used.set(m[1]!, "public/index.html");
+    for (const u of pageDoc().querySelectorAll("use")) { const m = /^\{\{ICONS_SVG\}\}#i-([a-z0-9-]+)$/.exec(u.getAttribute("href") ?? ""); if (m && !used.has(m[1]!)) used.set(m[1]!, "public/index.html"); }
     expect(used.size).toBeGreaterThan(50);
     expect([...used].filter(([n]) => !ids.has(n))).toEqual([]);
   });

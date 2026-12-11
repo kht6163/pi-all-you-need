@@ -4,38 +4,39 @@
 // every locale. Browser-less: lib.js / i18n under no DOM plus source checks of index.html / app.js / app.css. The dialog,
 // its flows, the chip and the compaction's end are React since Stage 8.7e: tests/web-ctx.test.tsx.
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { MAX_HANDOFF, MAX_INSTRUCTIONS } from "../src/agent.ts";
-import { readFileSync } from "node:fs";
-import { cssSource, htmlSource, loadLib, missingFrom, withLocale, itemsSource, pageSource, spriteSource } from "./helpers/source.ts";
+import { CX_MAX } from "../web/features/ctx/late.ts";
+import { loadLib, missingFrom, withLocale } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const I18N = (globalThis as any).PiaynI18n;
 
 describe("the session's context in the UI", () => {
-  const html = htmlSource();
-  const css = cssSource();
+  // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts), not their text
+  const doc = pageDoc();
+  const attrs = (id: string) => Object.fromEntries([...doc.getElementById(id)!.attributes].map((a) => [a.name, a.value]));
 
   test("index.html: menu entries before delete, the meter's and #ctx-dialog's places, the chip; the caps are the server's", () => {
     // the context group's entries (Stage 3.0o; web/features/ctx entry() lines since Stage 8.7e — the whole menu's order: tests/hooks.test.ts)
     // (Stage 8.9c: the menu as the page and the features build it, tests/helpers/web-registries.ts; their icons and labels:
     // tests/web-ctx.test.tsx "registered at app.d's numbers")
     expect(missingFrom(pageRegistries().menus.sessionMenu, ["-", "instructions", "compact", "reset", "-", "delete"])).toEqual([]);
-    expect(spriteSource()).toContain('<symbol id="i-shrink"');
+    expect(spriteIds()).toContain("i-shrink");
     // (Stage 8.7e: #meter and #ctx-dialog's inside are React's, web/features/ctx: tests/web-ctx.test.tsx, web-ctx.test.tsx)
-    expect(html).toContain('<button id="meter" class="meter" type="button" aria-haspopup="dialog" aria-expanded="false" hidden></button>');
-    expect(html).toContain('<button id="instr-chip" class="pill instr-chip" type="button" title="ctx.instructionsEdit" hidden>pill.instructions</button>'); // (Stage 8.8t: web/core/Shell.tsx, its texts t()'s)
-    expect(html.indexOf('<div id="ctx-dialog" class="confirm" hidden></div>')).toBeGreaterThan(html.indexOf('<div id="confirm"'));
-    expect(css).toContain(".note .handoff{");
-    expect(css).toContain(".cx-panel{");
-    // the caps the dialog counts against are the server's
-    const dialog = readFileSync(join(ROOT, "web", "features", "ctx", "late.ts"), "utf8"); // (Stage 10.9c: the caps are the first chunk's side's)
-    expect(dialog).toContain(`export const CX_MAX = { instructions: ${MAX_INSTRUCTIONS}, compact: ${MAX_INSTRUCTIONS}, reset: ${MAX_HANDOFF} } as const;`);
+    expect([doc.getElementById("meter")!.tagName, attrs("meter"), doc.getElementById("meter")!.childNodes.length]).toEqual(["BUTTON", { id: "meter", class: "meter", type: "button", "aria-haspopup": "dialog", "aria-expanded": "false", hidden: "" }, 0]);
+    expect([doc.getElementById("instr-chip")!.tagName, attrs("instr-chip"), doc.getElementById("instr-chip")!.textContent]).toEqual(["BUTTON", { id: "instr-chip", class: "pill instr-chip", type: "button", title: "ctx.instructionsEdit", hidden: "" }, "pill.instructions"]); // (Stage 8.8t: web/core/Shell.tsx, its texts t()'s)
+    const dlg = doc.getElementById("ctx-dialog")!;
+    expect([dlg.tagName, attrs("ctx-dialog"), dlg.childNodes.length]).toEqual(["DIV", { id: "ctx-dialog", class: "confirm", hidden: "" }, 0]);
+    expect(doc.getElementById("confirm")!.compareDocumentPosition(dlg) & 4).toBe(4); // (after #confirm)
+    expect([hasRule(".note .handoff"), hasRule(".cx-panel")]).toEqual([true, true]);
+    // the caps the dialog counts against are the server's (Stage 10.9c: the first chunk's side's)
+    expect(CX_MAX).toEqual({ instructions: MAX_INSTRUCTIONS, compact: MAX_INSTRUCTIONS, reset: MAX_HANDOFF });
   });
 
   test("render: compacting status, the chip, the compaction's end; the reset note shows its handoff as text", () => {
@@ -43,11 +44,12 @@ describe("the session's context in the UI", () => {
     // tests/web-page-app.test.ts "state: the busy status (110) …"; take setting compacting: tests/web-session.test.ts
     // (the instructions chip, watchCompaction, compactEnded, runCompact's 202 and Stop's stopCompaction: web/features/ctx
     // since Stage 8.7e, tests/web-ctx.test.tsx)
-    expect(pageSource()).toContain('stopCompaction: (id) => callPort("stopCompaction", id) as boolean,'); // (the composer's env: web/core/page/composer.ts since Stage 8.8i)
+    // the composer's env forwards Stop to the port (web/core/page/composer.ts since Stage 8.8i; the port's run:
+    // tests/web-ctx.test.tsx provided.stopCompaction, the env's use: tests/web-composer.test.tsx) — parsed (Stage 11.7e, D585)
+    expect(callsOf(code(["web/core/page/composer.ts"]), "callPort", "stopCompaction").length).toBe(1);
     // (Stop shows during a compaction of an idle session too: tests/web-composer.test.tsx "Send and Stop")
-    const fill = itemsSource(); // (Stage 8.6e: the note is React — text, never HTML)
-    expect(fill).toContain('<div className="handoff">{item.handoff}</div>');
-    expect(fill).not.toMatch(/innerHTML/);
+    // (Stage 8.6e: the note is React; its handoff drawn as text, never HTML: tests/web-items.test.tsx "notes: … the handoff")
+    expect(code(["web/features/transcript/items.tsx"]).names.has("innerHTML")).toBe(false);
   });
 
   test("error texts and the new keys in every locale (real translations)", () => {

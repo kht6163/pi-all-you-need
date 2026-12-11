@@ -4,7 +4,8 @@
 // phone's whole screen, 44 px on touch). The sheet itself is React's since Stage 8.3j: tests/web-all-designs.test.tsx.
 // Browser-less (tests/e2e.d/all-designs.ts opens it in Chrome). Run: bun test tests/ui-all-designs.test.ts
 import { describe, expect, test } from "bun:test";
-import { cssSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -78,10 +79,11 @@ describe("the all-designs texts and CSS", () => {
     for (const loc of ["ko", "en", "ja", "zh-CN"]) withLocale(loc, () => {
       expect([loc, I18N.t("ad.sub", { count: 3, sessions: 2 }).includes("3"), I18N.t("ad.versionTitle", { n: 5, count: 4 }).includes("5")]).toEqual([loc, true, true]);
     });
-    const css = cssSource();
-    expect(css).toContain(".ad-group{ flex:none; border:1px solid var(--border); border-radius:var(--r-lg); overflow:hidden; }");
-    expect(css).toContain(".ad-head{ display:flex; align-items:center; gap:var(--s-2); padding:10px 12px 10px 14px; background:var(--surface); }");
-    expect(css).toMatch(/@media \(max-width: 699px\)\{\n  \.ad-list\{ padding:0; \}\n  \.ad-panel\{ width:100%; height:100%; border-radius:0; \}/);
-    expect(css).toMatch(/@media \(pointer: coarse\)\{\n  \.ad-row, \.ad-session\{ min-height:44px; \}/);
+    // (Stage 11.7e, D585: the stylesheet parsed, tests/helpers/sheet.ts)
+    expect(decls(".ad-group")).toEqual({ flex: "none", border: "1px solid var(--border)", "border-radius": "var(--r-lg)", overflow: "hidden" });
+    expect(decls(".ad-head")).toEqual({ display: "flex", "align-items": "center", gap: "var(--s-2)", padding: "10px 12px 10px 14px", background: "var(--surface)" });
+    const phone = { wrap: "@media (max-width: 699px)" };
+    expect([decls(".ad-list", phone)?.padding, decls(".ad-panel", phone)]).toEqual(["0", { width: "100%", height: "100%", "border-radius": "0" }]);
+    for (const s of [".ad-row", ".ad-session"]) expect([s, decls(s, { wrap: "@media (pointer: coarse)" })?.["min-height"]]).toEqual([s, "44px"]);
   });
 });

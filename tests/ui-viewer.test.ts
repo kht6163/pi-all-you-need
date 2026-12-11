@@ -5,7 +5,10 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { loadLib, withLocale, itemsSource } from "./helpers/source.ts";
+import { decls } from "./helpers/sheet.ts";
+import { fileNode } from "./helpers/fn-ast.ts";
+import ts from "typescript";
 import { type FakeEl, type FakeNode, fakeDoc } from "./helpers/fakedom.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -118,27 +121,39 @@ describe("file paths and the viewer (lib.js)", () => {
   });
 });
 
-describe("the transcript's paths (source checks; the viewer itself is React since Stage 8.3d: tests/web-viewer.test.tsx)", () => {
-  const css = cssSource();
-
+describe("the transcript's paths (the viewer itself is React since Stage 8.3d: tests/web-viewer.test.tsx)", () => {
   test("tool cards mark their path; #log's own click leaves a path to web/features/rich (its click and keys: tests/web-rich.test.tsx)", () => {
     // (Stage 8.8j: web/core/page/sessions.ts onLogClick, app.js adds it)
     // (#log's click is the session's, tests/web-page-app.test.ts "the page's listeners"; a path left alone:
     // tests/web-page-sessions.test.ts "#log's click leaves a path")
     // (Stage 8.6e) the tool card and a script's call rows are React (web/features/transcript/items.tsx): a path as data-path
+    // (a read tool's path as data-path: tests/web-items.test.tsx "… a path is marked for the viewer …" - weak: a path with
+    // a newline left unmarked is not run there; Stage 11.7e, D585)
     const items = itemsSource();
-    expect(items).toContain("PATH_TOOLS.has(item.name) && typeof a.path === \"string\" && a.path && !a.path.includes(\"\\n\") ? a.path : undefined");
-    expect(items).toContain("(c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut
-    expect(items).toContain('<code className="target" data-path={path} role="button" tabIndex={0} title={t("viewer.open", { path })}>');
+    expect(items).toContain("(c.line > 1 ? `${c.path}:${c.line}` : c.path)"); // codemode.ts callPath: uncut (no runtime check of a script call's path yet)
+    // (Stage 11.7e) the marked target is a button to the keyboard: by the JSX's AST (the click and keys: tests/web-rich.test.tsx)
+    const targets: Record<string, string | true>[] = [];
+    const v = (n: ts.Node): void => {
+      if ((ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) && n.tagName.getText() === "code") {
+        const at: Record<string, string | true> = {};
+        for (const a of n.attributes.properties) if (ts.isJsxAttribute(a)) at[a.name.getText()] = !a.initializer ? true : ts.isStringLiteral(a.initializer) ? a.initializer.text : "{}";
+        if (at["data-path"]) targets.push(at);
+      }
+      ts.forEachChild(n, v);
+    };
+    v(fileNode("web/features/transcript/items.tsx"));
+    expect(targets.filter((t) => t.className === "target").map((t) => [t.role, t.tabIndex, t.title])).toEqual([["button", "{}", "{}"]]);
     // (the hashchange handler closes the viewer first: tests/web-page-sessions.test.ts "the #hash route")
   });
 
   test("app.css: the panel, full screen on phones, path styling", () => {
-    expect(css).toContain(".fv-panel{ width:min(960px, 100%); height:min(86vh, 100%);");
+    // (Stage 11.7e, D585: the stylesheet parsed)
+    const panel = decls(".fv-panel"), phone = { wrap: "@media (max-width: 599px)" };
+    expect([panel?.width, panel?.height]).toEqual(["min(960px, 100%)", "min(86vh, 100%)"]);
     // (Stage 9.8b: .viewer's rules in viewer.css, the panel's (.fv-*, shared with Changes) in parts.css)
-    expect(css).toMatch(/@media \(max-width: 599px\)\{\s*\.viewer\{ padding:0; \}/);
-    expect(css).toMatch(/@media \(max-width: 599px\)\{\s*(?:[^{}]*\{[^{}]*\}\s*)*?\.fv-panel\{ width:100%; height:100%;/);
-    expect(css).toContain("code[data-path]{ cursor:pointer;");
-    expect(css).toContain("padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }"); // notches
+    expect(decls(".viewer", phone)?.padding).toBe("0");
+    const full = decls(".fv-panel", phone);
+    expect([full?.width, full?.height, full?.padding]).toEqual(["100%", "100%", "env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)"]); // notches
+    expect(decls("code[data-path]")?.cursor).toBe("pointer");
   });
 });

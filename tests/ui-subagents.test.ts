@@ -10,13 +10,16 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, withLocale } from "./helpers/source.ts";
+import { loadLib, withLocale } from "./helpers/source.ts";
+import { decls, hasRule } from "./helpers/sheet.ts";
+import { code } from "./helpers/code-ast.ts";
 
 for (const f of ["ko", "en", "ja", "zh-CN"]) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 /** (Stage 8.4c) the subagents' parts are React: web/features/subagents. */
 const frag = readdirSync(join(ROOT, "web/features/subagents")).map((f) => readFileSync(join(ROOT, "web/features/subagents", f), "utf8")).join("\n");
+const SA_FILES = readdirSync(join(ROOT, "web/features/subagents")).filter((f) => /\.tsx?$/.test(f)).map((f) => `web/features/subagents/${f}`);
 
 describe("lib.d/subagents.js", () => {
   test("subagentList: only well-formed children, an unknown status read as idle", () => {
@@ -106,14 +109,15 @@ describe("the page", () => {
     // collapsed one display:none, and either hid it; it stays inside #app (a modal's #app.inert covers it)
     // (Stage 8.5g: drawn by web/features/menus in #app, not #sidebar: tests/web-menus.test.tsx)
     // (#session-menu in #app: tests/web-menus.test.tsx "always in its place (#session-menu in #app, …)")
-    expect(frag).not.toMatch(/style=|setProperty|innerHTML/);
+    // (Stage 11.7e, D585: the view's code by its AST - names and JSX attributes; its string literals)
+    const c = code(SA_FILES);
+    expect(["style", "setProperty", "innerHTML"].filter((n) => c.names.has(n))).toEqual([]);
     // its classes are its own: app.js's #log handler acts on .ans-copy / .tool-full
-    expect(frag).not.toMatch(/ans-copy|tool-full|msg-edit|q-withdraw/);
-    const css = cssSource();
-    for (const sel of [".sa-card{", ".sa-badge[data-status=working]{", ".sa-report .sa-report-text{", ".lp-sheet-panel{", ".lp-body{", ".sa-rows .sa-row-link{", ".sa-rows .sa-row:has(.sa-row-more){", ".sa-row-more{", ".sa-card[data-fold]{ display:none; }"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
-    expect(css).toMatch(/\.sa-progress-now\{[^}]*text-overflow:ellipsis/);
-    expect(css).toMatch(/\.sa-model\{[^}]*text-overflow:ellipsis/);
-    expect(css).toMatch(/\.sa-ro\{[^}]*white-space:nowrap/);
+    expect([...c.strings].filter((s) => /ans-copy|tool-full|msg-edit|q-withdraw/.test(s))).toEqual([]);
+    for (const sel of [".sa-card", ".sa-badge[data-status=working]", ".sa-report .sa-report-text", ".lp-sheet-panel", ".lp-body", ".sa-rows .sa-row-link", ".sa-rows .sa-row:has(.sa-row-more)", ".sa-row-more"]) expect([sel, hasRule(sel)]).toEqual([sel, true]);
+    expect(decls(".sa-card[data-fold]")?.display).toBe("none");
+    for (const s of [".sa-progress-now", ".sa-model"]) expect([s, decls(s)?.["text-overflow"]]).toEqual([s, "ellipsis"]);
+    expect(decls(".sa-ro")?.["white-space"]).toBe("nowrap");
     // (Stage 10.0d) the chat's row has no chips (the area's rows and the preview's head have them)
   });
 });

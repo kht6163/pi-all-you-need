@@ -8,7 +8,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
 import { ROOT } from "./helpers/env.ts";
-import { htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { missingKeys, withLocale } from "./helpers/source.ts";
+import { pageDoc } from "./helpers/sheet.ts";
 import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
@@ -221,8 +222,7 @@ describe("Stage 8.2a: Settings > LSP (React)", () => {
   });
 
   test("the page: index.html keeps an empty panel; no vanilla fragment; app.js lends projects and notice; texts", () => {
-    const html = htmlSource();
-    expect(html).not.toContain('id="st-lsp"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
+    expect(pageDoc().getElementById("st-lsp")).toBeNull(); // (Stage 11.7e, D585: the markup parsed) // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect(existsSync(join(ROOT, "public", "app.d", "lsp.js"))).toBe(false);
     for (const gone of ["slsp-", "loadLsp", "settingsPane"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]); // (Stage 8.9c: the page's names, parsed)
     // (what the page lends the pane - api, backStack, on, projects, notice: tests/web-page-app.test.ts "the lent object …", run)

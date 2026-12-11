@@ -5,7 +5,7 @@
 // tests/ui-back.test.ts's picker lines. Chrome: tests/e2e.test.ts (the first project), tests/e2e.d/ssh.ts.
 // Run: bun test tests/web-picker.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { htmlSource } from "./helpers/source.ts";
+import { pageDoc } from "./helpers/sheet.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 
@@ -110,9 +110,9 @@ beforeEach(async () => {
 
 describe("Stage 8.5j: the folder picker (React)", () => {
   test("the page and the hub: an empty #picker outside #app, the island drawn in it; the overlay's occasions; what it lends; the places slot", async () => {
-    const html = htmlSource();
-    expect(html).toContain('<div id="picker" class="picker" hidden></div>');
-    expect(html.indexOf('<div id="picker"')).toBeGreaterThan(html.lastIndexOf("</main>")); // outside #app: it can make #app inert
+    const doc = pageDoc(), host = doc.getElementById("picker")!, mains = doc.querySelectorAll("main"); // (Stage 11.7e, D585: parsed)
+    expect([host.tagName, host.className, host.hasAttribute("hidden"), host.childNodes.length]).toEqual(["DIV", "picker", true, 0]);
+    expect([mains.length > 0, doc.getElementById("app")!.contains(host), mains[mains.length - 1]!.compareDocumentPosition(host) & 4]).toEqual([true, false, 4]); // outside #app: it can make #app inert
     expect(page.overlays.map(([n, o]) => [n, o])).toEqual([["picker", { login: 10, hashchange: 10 }]]);
     const { port } = await import("../web/core/ports.ts");
     expect(["openPicker", "closePicker", "pickerOpen"].every((n) => typeof port(n) === "function")).toBe(true);

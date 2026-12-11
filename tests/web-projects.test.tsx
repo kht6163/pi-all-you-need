@@ -5,7 +5,8 @@
 // "deleteProject asks the project's look first" check. Chrome: tests/e2e.d/cleanup.ts (__piayn.deleteProject).
 // Run: bun test tests/web-projects.test.tsx
 import { afterAll, beforeEach, describe, expect, test } from "bun:test";
-import { htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
+import { settingsTabIcon, settingsTabs } from "./helpers/source.ts";
+import { pageDoc } from "./helpers/sheet.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
@@ -104,7 +105,7 @@ beforeEach(async () => {
 
 describe("Stage 8.5k: Settings > Projects (React)", () => {
   test("the page and the hub: an empty tab panel, the project menu's entries at 10 and 30, what it lends", async () => {
-    expect(htmlSource()).not.toContain('id="st-projects"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
+    expect(pageDoc().getElementById("st-projects")).toBeNull(); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     expect([...page.hooks.keys()].sort()).toEqual(["headMenu 10", "headMenu 30"]);
     expect(["deleteProject", "projectAdded"].map((n) => typeof P[n])).toEqual(["function", "undefined"]); // (Stage 8.9i: the picker imports ./store.ts projectAdded)
     // the entries (built when the menu opens): the project's model as its text; delete as danger

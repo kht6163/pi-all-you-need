@@ -2,15 +2,27 @@
 // language, and source checks of index.html / app.css (#plan-bar, #plan-chip's place, /plan). The chip, the bar and the
 // menu entry are web/features/plan since Stage 8.6h: tests/web-cards.test.tsx. Browser-less.
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, htmlSource, loadLib, missingKeys, pageSource, spriteSource } from "./helpers/source.ts";
+import { ROOT } from "./helpers/env.ts";
+import { loadLib, missingKeys } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { cssMentions, decls, hasRule, pageDoc, spriteIds } from "./helpers/sheet.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
+/** The JSX tag names in function `fn` of `file` (root-relative), parsed. */
+function jsxTagsOf(file: string, fn: string): string[] {
+  const sf = ts.createSourceFile(file, ts.sys.readFile(join(ROOT, file)) ?? "", ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const out: string[] = [];
+  const tags = (n: ts.Node): void => { if (ts.isJsxOpeningElement(n) || ts.isJsxSelfClosingElement(n)) out.push(n.tagName.getText(sf)); ts.forEachChild(n, tags); };
+  const find = (n: ts.Node): void => { if (ts.isFunctionDeclaration(n) && n.name?.text === fn) tags(n); else ts.forEachChild(n, find); };
+  find(sf);
+  expect(out.length).toBeGreaterThan(0); // (the function is there)
+  return out;
+}
 
 describe("lib.js plan helpers", () => {
   test("planToggle: '' toggles, on / off in any case, anything else is null", () => {
@@ -60,30 +72,33 @@ describe("plan mode texts and wiring", () => {
     for (const k of KEYS) if (k.endsWith("Failed") || k === "plan.failed") expect([k, dicts.ko[k].includes("{error}")]).toEqual([k, true]);
   });
 
-  const html = htmlSource();
-  const css = cssSource();
+  // (Stage 11.7e, D585) the page, the sprite and the stylesheet parsed (tests/helpers/sheet.ts); the code's calls parsed
+  const doc = pageDoc();
+  const before = (a: string, b: string) => (doc.getElementById(a)!.compareDocumentPosition(doc.getElementById(b)!) & 4) === 4;
 
   // (Stage 8.6h) the chip, the bar, its goal row, the menu entry and their requests: web/features/plan, tests/web-cards.test.tsx
   test("index.html: the bar above the composer, the chip's place beside the model chip, the icons; /plan; the CSS", () => {
-    expect(html).toContain('<div id="plan-bar" class="plan-bar" hidden></div>');
-    expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('<form id="form"'));
-    expect(html.indexOf('id="plan-bar"')).toBeLessThan(html.indexOf('id="esc-hint-host"'));
-    expect(html.indexOf('<span id="plan-chip-host" class="plan-chip-host"></span>')).toBeGreaterThan(html.indexOf('id="model-chip"'));
-    expect(spriteSource()).toContain('<symbol id="i-list-checks"');
-    expect(spriteSource()).toContain('<symbol id="i-map"'); // (Stage 5.6i: the chip's and the bar's own icon)
-    expect(pageSource()).toContain('\n  command("plan", async (arg, sid) => {\n'); // (web/core/page/commands.ts since Stage 8.8i)
-    expect(pageSource()).toContain('planToggle(arg, callPort("planOn", sid))');
-    for (const rule of [".plan-goal{", ".plan-bar{", ".plan-chip.on{", ".plan-chip-host{ display:contents; }"]) expect([rule, css.includes(rule)]).toEqual([rule, true]);
+    const bar = doc.getElementById("plan-bar")!, host = doc.getElementById("plan-chip-host")!;
+    expect([bar.tagName, bar.className, bar.hidden, bar.childNodes.length]).toEqual(["DIV", "plan-bar", true, 0]);
+    expect([before("plan-bar", "form"), before("plan-bar", "esc-hint-host")]).toEqual([true, true]);
+    // (after #chip-host, where the model chip is drawn: #model-chip is not in the markup, so the old text check of its
+    // place was always true)
+    expect([host.tagName, host.className, host.childNodes.length, before("chip-host", "plan-chip-host")]).toEqual(["SPAN", "plan-chip-host", 0, true]);
+    expect(["i-list-checks", "i-map"].filter((i) => !spriteIds().includes(i))).toEqual([]); // (Stage 5.6i: i-map the chip's and the bar's own icon)
+    // /plan (web/core/page/commands.ts since Stage 8.8i; registered: tests/web-page-me.test.ts): planToggle over the port's planOn
+    const cmds = code(["web/core/page/commands.ts"]);
+    expect([callsOf(cmds, "command", "plan").length, callsOf(cmds, "planToggle").length, callsOf(cmds, "callPort", "planOn").length]).toEqual([1, 1, 1]);
+    expect([".plan-goal", ".plan-bar", ".plan-chip.on"].filter((s) => !hasRule(s))).toEqual([]);
+    expect(decls(".plan-chip-host")).toEqual({ display: "contents" });
     // (Stage 9.9c) the plan chip sits in the composer's tools row on every width (the phone's own line for it went)
-    expect(css).not.toContain(".composer:has(#plan-chip");
+    expect(cssMentions(".composer:has(#plan-chip")).toBe(false);
     expect(missingKeys(["plan.goalCheck", "plan.goalHint", "plan.goalLabel"])).toEqual([]);
   });
   test("(Stage 9.9c, D466, F15) the chip is the word \"Plan\" as a toggle: no icon, no outline; on = the --active face and weight", () => {
-    const chip = readFileSync(new URL("../web/features/plan/Plan.tsx", import.meta.url), "utf8");
-    const body = chip.slice(chip.indexOf("export function PlanChip"), chip.indexOf("/** The goal row"));
-    expect(body).not.toContain("<Icon");
-    const rule = (sel: string) => (css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.]/g, "\\.")}\\{([^}]*)\\}`)) ?? [])[1] ?? "";
-    expect(rule(".plan-chip")).not.toContain("border:1px");
-    expect([rule(".plan-chip.on").includes("background:var(--active)"), rule(".plan-chip.on").includes("font-weight:600")]).toEqual([true, true]);
+    // (Stage 11.7e, D585) no icon in PlanChip's JSX (parsed: tests/web-cards.test.tsx "plan mode" draws the chip); the stylesheet parsed
+    expect(jsxTagsOf("web/features/plan/Plan.tsx", "PlanChip")).not.toContain("Icon");
+    expect(Object.keys(decls(".plan-chip") ?? {}).filter((p) => p.startsWith("border") && p !== "border-radius")).toEqual([]);
+    const on = decls(".plan-chip.on");
+    expect([on?.background, on?.["font-weight"]]).toEqual(["var(--active)", "600"]);
   });
 });

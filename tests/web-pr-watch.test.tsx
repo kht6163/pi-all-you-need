@@ -1,13 +1,15 @@
+// related: whole-tree web/features/pr-watch/
 // PR watch as React (Stage 3.3j, 3.4k; React since Stage 8.3g): web/features/pr-watch in happy-dom with a fake api and a
 // fake vanilla page (its hub, overlay registry, /watch, the notice line). Replaces tests/ui-pr-watch.test.ts's
 // "registrations ..." and "the pill and the icon ..." tests and its /watch stop (prwFind) new Function run, and
 // pr-watch's row of tests/ui-sheets.test.ts: the same things, run. Chrome: tests/e2e.d/pr-watch.ts.
 // Run: bun test tests/web-pr-watch.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, publicSource, spriteSource } from "./helpers/source.ts";
+import { cssRules, decls, pageDoc, spriteDoc } from "./helpers/sheet.ts";
+import { code } from "./helpers/code-ast.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
@@ -98,14 +100,14 @@ describe("Stage 8.3g: PR watch (React)", () => {
     expect([...page.commands.keys()]).toEqual(["watch"]);
     expect([$("prw-chip").parentElement === beforeSched && beforeSched.nextElementSibling?.id, $("prw-chip").className, $("prw-chip").hidden, $("prw-chip").getAttribute("aria-haspopup")]).toEqual(["sched-chip", "pill prw-chip", true, "dialog"]);
     expect([$("prw-dialog").hidden, $("prw-dialog").className, document.querySelector("#prw-dialog .cf-panel")!.className]).toEqual([true, "confirm prw-dialog", "cf-panel prw-panel"]);
-    expect(spriteSource()).toContain('<symbol id="i-git-pull-request" viewBox="0 0 24 24">');
-    expect(htmlSource()).not.toContain("prw-");
-    const src = readdirSync(join(ROOT, "web/features/pr-watch")).map((f) => readFileSync(join(ROOT, "web/features/pr-watch", f), "utf8")).join("\n");
-    for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", ".style.", "confirmDanger"]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
-    const css = cssSource();
-    for (const sel of [".prw-panel{", ".tool.prw-card .prw-card-text{", ".prw-facts{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    // (Stage 11.7e, D585) the sprite and the page parsed, the feature's code as names, the CSS as rules
+    expect(spriteDoc().querySelector("symbol#i-git-pull-request")?.getAttribute("viewBox")).toBe("0 0 24 24");
+    expect(pageDoc().querySelector('[id^="prw-"], [class*="prw-"]')).toBeNull();
+    const dir = "web/features/pr-watch", names = code(readdirSync(join(ROOT, dir)).filter((f) => /\.tsx?$/.test(f)).map((f) => `${dir}/${f}`)).names;
+    for (const bad of ["innerHTML", "dangerouslySetInnerHTML", "autoFocus", "style", "confirmDanger"]) expect([bad, names.has(bad)]).toEqual([bad, false]);
+    for (const sel of [".prw-panel", ".tool.prw-card .prw-card-text", ".prw-facts"]) expect([sel, !!decls(sel)]).toEqual([sel, true]);
     // (Stage 9.9a, D464) the pill is hidden in the top bar (the overview's PR watch row): its own rules went
-    expect([css.includes(".prw-chip{"), css.includes(".topbar > #prw-chip")]).toEqual([false, true]);
+    expect([cssRules().some((r) => r.sels.includes(".prw-chip")), decls(".topbar > #prw-chip")?.display]).toEqual([false, "none"]);
     // (the incoming sheet's button reaches the dialog by importing openPrWatch (Stage 8.9g); the card: web/features/transcript/more.tsx, Stage 8.6f)
   });
 

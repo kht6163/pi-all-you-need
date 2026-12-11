@@ -3,11 +3,10 @@
 // now's pill, the chip's place in the head, the error code, and the four languages. The browser flow: tests/e2e.d/progress.ts.
 // Run: bun test tests/ui-progress.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { hasRule, pageDoc } from "./helpers/sheet.ts";
 
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
@@ -41,18 +40,19 @@ describe("plan progress (Stage 5.2d)", () => {
     const v = UI.runningView({ sessions: [{ id: "1", title: "A", busy: true, checklist: { done: 1, total: 2, now: "b" } }, { id: "2", title: "B", busy: true, checklist: { done: 5, total: 2 } }] });
     expect(v.sessions[0].checklist).toEqual({ done: 1, total: 2, blocked: 0, now: "b", nowBlocked: false });
     expect("checklist" in v.sessions[1]).toBe(false);
-    const frag = readFileSync(join(ROOT, "web", "features", "running", "Sessions.tsx"), "utf8"); // (React since Stage 8.4b)
-    expect(frag).toContain('pills.push(["checklist", t("progress.rn", { done: r.checklist.done, total: r.checklist.total }),');
+    // the row's "checklist" pill in the progress.rn text (React since Stage 8.4b; parsed, Stage 11.7e, D585 — weak: named, not drawn)
+    const frag = code(["web/features/running/Sessions.tsx"]);
+    expect([frag.strings.has("checklist"), callsOf(frag, "t", "progress.rn").length]).toEqual([true, 1]);
   });
 
   // (Stage 8.6h) the chip, the popover, the row's mark, the card's line, the row patches: web/features/progress,
   // tests/web-cards.test.tsx
   test("the chip sits in the head before #sched-chip; the error code; its CSS", () => {
-    const html = htmlSource();
-    expect(html.indexOf('<span id="goal-chip" class="work-wrap" hidden></span>')).toBeGreaterThan(0);
-    expect(html.indexOf('id="goal-chip"')).toBeLessThan(html.indexOf('id="sched-chip"'));
+    // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts)
+    const doc = pageDoc(), chip = doc.getElementById("goal-chip")!;
+    expect([chip.tagName, chip.className, chip.hidden, chip.compareDocumentPosition(doc.getElementById("sched-chip")!) & 4]).toEqual(["SPAN", "work-wrap", true, 4]);
     expect(UI.requestErrorText("bad_progress", "x")).not.toBe("x");
-    expect(cssSource()).toContain(".progress-chip{");
+    expect(hasRule(".progress-chip")).toBe(true);
   });
 
   // (Stage 5.6i, D292) one chip for the work: the progress and the goal (set, checking, met or given up)

@@ -10,7 +10,8 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, withLocale } from "./helpers/source.ts";
+import { withLocale } from "./helpers/source.ts";
+import { decls, pageDoc } from "./helpers/sheet.ts";
 import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
@@ -264,12 +265,12 @@ describe("Stage 8.2h: Settings > Spend (React)", () => {
   });
 
   test("the page: the empty pane, the tab's code (and since Stage 8.7f app.d/spend.js) gone from the vanilla page, the CSS", () => {
-    const html = htmlSource();
+    const doc = pageDoc(); // (Stage 11.7e, D585: the markup and the CSS parsed, tests/helpers/sheet.ts)
     expect(existsSync(join(ROOT, "public", "app.d", "spend.js"))).toBe(false);
-    expect(html).not.toContain('id="st-spend"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
+    expect(doc.getElementById("st-spend")).toBeNull(); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     // (Stage 8.9c: the page's names, parsed)
-    for (const gone of ["renderSpendTab", "loadSpend", "spendLimitsCard", "spendPricesCard", "postSpendSettings", "sspDailyDraft", "spendTeamsNode", "ssp-body"]) expect([gone, mentions(pageFiles(), gone) || html.includes(gone)]).toEqual([gone, false]);
-    const css = cssSource();
-    for (const sel of [".ssp-big-n{", ".ssp-tag{", ".ssp-cost[data-kind=none]{", ".ssp-days{", ".ssp-lbar[data-level=over] .ssp-fill{", ".ssp-limit-input{"]) expect([sel, css.includes(sel)]).toEqual([sel, true]);
+    for (const gone of ["renderSpendTab", "loadSpend", "spendLimitsCard", "spendPricesCard", "postSpendSettings", "sspDailyDraft", "spendTeamsNode", "ssp-body"]) expect([gone, mentions(pageFiles(), gone) || !!doc.querySelector(`#${gone}, .${gone}`)]).toEqual([gone, false]);
+    for (const sel of [".ssp-big-n", ".ssp-tag", ".ssp-cost[data-kind=none]", ".ssp-days", ".ssp-lbar[data-level=over] .ssp-fill", ".ssp-limit-input"]) expect([sel, !!decls(sel)]).toEqual([sel, true]);
+    expect([decls(".ssp-big-n")?.["font-variant-numeric"], decls(".ssp-lbar[data-level=over] .ssp-fill")?.background]).toEqual(["tabular-nums", "var(--danger)"]);
   });
 });

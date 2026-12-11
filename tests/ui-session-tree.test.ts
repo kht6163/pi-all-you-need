@@ -6,7 +6,8 @@
 //   Stage 8.5d, web/features/sidebar/tree.ts and List.tsx, tests/web-sidebar.test.tsx
 // Browser: tests/e2e.d/teams.ts (its Stage 3.6a step). Run: bun test tests/ui-session-tree.test.ts
 import { describe, expect, test } from "bun:test";
-import { cssSource, loadLib } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
+import { decls, hasRule } from "./helpers/sheet.ts";
 
 const UI = loadLib();
 /** A storage stub (getItem / setItem / removeItem) that counts its writes. */
@@ -136,14 +137,20 @@ describe("lib.d/session-tree.js sessionTreeLines (Stage 3.6g, D128)", () => {
     for (const bad of [null, undefined, "x", {}]) expect(UI.sessionTreeLines(bad, true)).toEqual([]);
   });
   test("CSS: the header's folder, the indent and the folded chevron, the tree lines (Stage 3.6g)", () => {
-    const css = cssSource();
-    expect(css).toContain(".proj-folder{ flex:none; width:16px; height:16px; color:var(--proj, var(--fg-muted)); }");
-    expect(css).toContain('.s-row[data-depth="1"]:not([data-tree]){ padding-left:24px; }');
-    expect(css).toContain(".st-toggle[aria-expanded=false] .i{ transform:rotate(-90deg); }");
-    expect(css).toMatch(/@media \(hover: none\), \(pointer: coarse\)\{ \.st-toggle\{ width:36px; height:36px; \} \.s-row\[data-depth="1"\]:not\(\[data-tree\]\)\{ padding-left:36px; \} \}/);
+    // (Stage 11.7e, D585) the stylesheet parsed (tests/helpers/sheet.ts): what each selector gets, under which condition
+    const TOUCH = "@media (hover: none), (pointer: coarse)";
+    expect(decls(".proj-folder")).toEqual({ flex: "none", width: "16px", height: "16px", color: "var(--proj, var(--fg-muted))" });
+    expect(decls('.s-row[data-depth="1"]:not([data-tree])')?.["padding-left"]).toBe("24px");
+    expect(decls(".st-toggle[aria-expanded=false] .i")?.transform).toBe("rotate(-90deg)");
+    const toggle = decls(".st-toggle", { wrap: TOUCH });
+    expect([toggle?.width, toggle?.height, decls('.s-row[data-depth="1"]:not([data-tree])', { wrap: TOUCH })?.["padding-left"]]).toEqual(["36px", "36px", "36px"]);
     // (Stage 3.6g) the lines: the row's ::before backgrounds per data-tree form; the group hides the rows' project squares
-    for (const r of ['.s-row[data-tree]::before{', '#sessions[data-grouped] .s-row[data-tree]::before{ --w:var(--tc1); }',
-      '.s-row[data-tree^="|"]::before{ --anc:', '.s-row[data-tree$="l"]::before{ --vh:50%; }', '@media (hover: none), (pointer: coarse){ #sessions{ --tc1:44px; --tc2:36px; } }']) expect(css).toContain(r);
+    expect(hasRule(".s-row[data-tree]::before")).toBe(true);
+    expect(decls("#sessions[data-grouped] .s-row[data-tree]::before")?.["--w"]).toBe("var(--tc1)");
+    expect(decls('.s-row[data-tree^="|"]::before')?.["--anc"]).toBeTruthy();
+    expect(decls('.s-row[data-tree$="l"]::before')?.["--vh"]).toBe("50%");
+    const touch = decls("#sessions", { wrap: TOUCH });
+    expect([touch?.["--tc1"], touch?.["--tc2"]]).toEqual(["44px", "36px"]);
   });
   // (the list's own parts - a project header, the rows' order, data-depth / data-tree, #sessions[data-grouped], a lead's
   // fold button and count, the reveal once per open - are drawn by web/features/sidebar since Stage 8.5d:

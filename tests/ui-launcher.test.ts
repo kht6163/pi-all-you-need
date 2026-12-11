@@ -5,20 +5,17 @@
 // wiring (source checks), with the new texts in all four locales.
 // Run: bun test tests/ui-launcher.test.ts
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, htmlSource, loadLib, missingFrom, publicSource, spriteSource } from "./helpers/source.ts";
+import { loadLib, missingFrom, publicSource } from "./helpers/source.ts";
 import { callWith, pageFiles } from "./helpers/ast-names.ts";
+import { callsOf, code } from "./helpers/code-ast.ts";
+import { cssRules, decls, hasRule, pageDoc, rulesFor, spriteIds } from "./helpers/sheet.ts";
 import { pageRegistries } from "./helpers/web-registries.ts";
 
-const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
 require("./helpers/i18n.ts");
 const UI = loadLib();
 const DICT = (globalThis as any).PiaynLocales;
-const html = htmlSource();
-const css = cssSource();
 const themeSrc = publicSource("theme.js");
 
 /** Runs theme.js against a fake <html> and localStorage holding `stored`; returns the dataset it leaves. */
@@ -45,43 +42,45 @@ describe("Stage 2.5u: appearance", () => {
     expect(UI.appearanceChoice("nope", "x")).toBeUndefined();
   });
   test("theme.js: its own lists are lib.js APPEARANCE; only a valid non-default choice sets data-<kind>; storage errors leave the defaults", () => {
-    const m = /const kinds = (\{[^}]+\});/.exec(themeSrc);
-    expect(m).not.toBeNull();
-    expect(new Function(`return ${m![1]}`)()).toEqual(UI.APPEARANCE);
+    // (Stage 11.7e, D585) its lists agree with APPEARANCE by running it: each kind's non-default choices set, its default does not
+    for (const [k, vs] of Object.entries(UI.APPEARANCE as Record<string, string[]>)) {
+      expect([k, vs.map((v) => runTheme({ [`piayn.${k}`]: v })[k] ?? null)]).toEqual([k, vs.map((v, i) => (i ? v : null))]);
+    }
     expect(runTheme({ "piayn.font": "l", "piayn.width": "full", "piayn.density": "compact" })).toEqual({ theme: "dark", font: "l", width: "full", density: "compact" });
     expect(runTheme({ "piayn.transparency": "reduce", "piayn.contrast": "more" })).toEqual({ theme: "dark", transparency: "reduce", contrast: "more" });
     expect(runTheme({ "piayn.transparency": "auto", "piayn.contrast": "x" })).toEqual({ theme: "dark" });
     expect(runTheme({ "piayn.font": "m", "piayn.width": "normal", "piayn.density": "comfortable" })).toEqual({ theme: "dark" });
     expect(runTheme({ "piayn.font": "huge", "piayn.width": "<x>", "piayn-theme": "light" })).toEqual({ theme: "light" });
     expect(runTheme({}, true)).toEqual({ theme: "dark" });
-    // the theme lines (tests/ui-providers.test.ts) are untouched, and theme.js still loads first in <head>
-    expect(themeSrc).toContain('else if (t === "system") delete document.documentElement.dataset.theme;');
-    expect(html.indexOf('<script src="{{THEME_JS}}"></script>')).toBeLessThan(html.indexOf("</head>"));
+    // the theme lines (tests/ui-providers.test.ts) are untouched ("system" drops the attribute), and theme.js still loads first in <head>
+    expect(runTheme({ "piayn-theme": "system" })).toEqual({});
+    expect([...pageDoc().head.querySelectorAll("script")].map((s) => s.getAttribute("src"))).toEqual(["{{THEME_JS}}"]);
   });
+  // (Stage 11.7e, D585) the stylesheet parsed (tests/helpers/sheet.ts): what each selector is given, not the rule's text
   test("app.css: zoom on the transcript columns (never #log), the message box's size, --col for the width, compact spacing", () => {
-    expect(css).toContain(":root[data-font=s] .log > .col{ zoom:.9; }");
-    expect(css).toContain(":root[data-font=l] .log > .col{ zoom:1.15; }");
-    expect(css).not.toMatch(/\.log\{[^}]*zoom/);
+    expect(decls(":root[data-font=s] .log > .col")?.zoom).toBe(".9");
+    expect(decls(":root[data-font=l] .log > .col")?.zoom).toBe("1.15");
+    expect(cssRules().filter((r) => r.sels.some((s) => s === ".log" || s === "#log" || / [.#]log$/.test(s)) && "zoom" in r.decls)).toEqual([]);
     // zoom scales the column's px max-width too: divided back so the transcript lines up with the message box
-    expect(css).toContain(":root[data-font=s]:not([data-width=full]) .log > .col{ max-width:calc(var(--col) / .9); }");
-    expect(css).toContain(":root[data-font=l]:not([data-width=full]) .log > .col{ max-width:calc(var(--col) / 1.15); }");
+    expect(decls(":root[data-font=s]:not([data-width=full]) .log > .col")?.["max-width"]).toBe("calc(var(--col) / .9)");
+    expect(decls(":root[data-font=l]:not([data-width=full]) .log > .col")?.["max-width"]).toBe("calc(var(--col) / 1.15)");
     // the old in-search Ctrl+K hint rule is gone; phone widths hide only the launcher's key hints, not the prefixes
-    expect(css).not.toContain(".search:focus-within kbd");
-    expect(css).toContain(".ln-foot .ln-key{ display:none; }");
-    expect(css).not.toContain(".ln-foot{ display:none; }");
-    expect(css).toContain(":root[data-font=l] .composer textarea{ font-size:18px; }");
-    expect(css).toContain(":root[data-width=wide]{ --col:1040px; }");
-    expect(css).toContain(":root[data-width=full]{ --col:100%; }");
-    expect(css).toContain(":root[data-density=compact] .col{");
-    expect(css).toContain(":root[data-density=compact] .session{");
+    expect(hasRule(".search:focus-within kbd", { wrap: null })).toBe(false);
+    expect(decls(".ln-foot .ln-key", { wrap: "@media (max-width: 599px)" })?.display).toBe("none");
+    expect(rulesFor(".ln-foot", { wrap: null }).filter((r) => r.decls.display === "none")).toEqual([]);
+    expect(decls(":root[data-font=l] .composer textarea")?.["font-size"]).toBe("18px");
+    expect(decls(":root[data-width=wide]")?.["--col"]).toBe("1040px");
+    expect(decls(":root[data-width=full]")?.["--col"]).toBe("100%");
+    expect([hasRule(":root[data-density=compact] .col"), hasRule(":root[data-density=compact] .session")]).toEqual([true, true]);
   });
   test("settings > general: an Appearance card with three radio groups (React since Stage 8.7g); app.js applies and saves them", () => {
-    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
-    for (const k of ["font", "width", "density", "transparency", "contrast"]) expect(UI.APPEARANCE[k].every((v: string) => pane.includes(`["${v}", "appearance.`))).toBe(true);
-    expect(pane).toContain('<Radios id={`sg-${kind}`} labelledBy={`sg-${kind}-h`} attr={`${kind}-opt`} value={look[kind] ?? opts[0]![0]} pick={(v) => page.setAppearance(kind, v)}'); // (Stage 8.8q: web/core/page-ref.ts)
+    // (Stage 11.7e, D585) the groups' ids, data-*-opt, choices and the setAppearance call, the Keyboard shortcuts button
+    // opening the keys list: tests/web-general.test.tsx "the cards in order …" and "a click or an arrow chooses …" (font,
+    // width, density rendered; transparency and contrast only by the row of each kind here, parsed)
+    const pane = code(["web/features/general/GeneralPane.tsx"]);
+    for (const k of Object.keys(UI.APPEARANCE)) expect([k, callsOf(pane, "ap", k).length]).toEqual([k, 1]);
     // (Stage 8.9c, D439) setAppearance (web/core/prefs.ts) applying and saving a choice, the default and a non-choice:
     // tests/web-frame.test.tsx (P.setAppearance run: the ui store, html's dataset, localStorage)
-    expect(pane).toContain('onClick={() => openKeys()}'); // (Stage 8.5h: web/features/launcher; Stage 8.9i: imported from its store)
   });
 });
 
@@ -225,10 +224,12 @@ describe("Stage 2.5u: global shortcuts", () => {
 describe("Stage 2.5u: the page", () => {
   test("index.html: the launcher button replaces the search box's Ctrl K hint; the launcher and keys dialogs are drawn by React; the icons", () => {
     expect(callWith(pageFiles(), "$", "search")).toBe(0); // (Stage 8.9c: the page's calls, parsed)
-    expect(html).not.toMatch(/enterkeyhint="go"><kbd/);
-    expect(html).toContain('<button id="launch-btn" class="launch-btn" type="button" aria-haspopup="dialog" aria-controls="launcher">');
-    expect([html.includes('<div id="launcher"'), html.includes('<div id="keys"')]).toEqual([false, false]);
-    for (const id of ["i-command", "i-keyboard", "i-message"]) expect(spriteSource()).toContain(`<symbol id="${id}"`);
+    const doc = pageDoc(); // (Stage 11.7e, D585: the page parsed)
+    expect([doc.querySelector("#search")?.getAttribute("enterkeyhint"), doc.querySelector("#search + kbd")]).toEqual(["go", null]);
+    const btn = doc.getElementById("launch-btn")!;
+    expect([btn.tagName, btn.className, btn.getAttribute("type"), btn.getAttribute("aria-haspopup"), btn.getAttribute("aria-controls")]).toEqual(["BUTTON", "launch-btn", "button", "dialog", "launcher"]);
+    expect([doc.getElementById("launcher"), doc.getElementById("keys")]).toEqual([null, null]);
+    expect(["i-command", "i-keyboard", "i-message"].filter((id) => !spriteIds().includes(id))).toEqual([]);
     expect(missingFrom(pageRegistries().overlays.login!.map((h) => h.who), ["launcher", "keys"])).toEqual([]); // (Stage 3.0s: showLogin closes the "login" occasion)
   });
   test("the new texts in all four locales", () => {

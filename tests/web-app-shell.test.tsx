@@ -5,7 +5,7 @@
 // Run: bun run t tests/web-app-shell.test.tsx (tests/web-shell.test.tsx is the "!cmd" feature's)
 import { afterAll, describe, expect, test } from "bun:test";
 import { createRoot, type Root } from "react-dom/client";
-import { htmlSource, templateSource } from "./helpers/source.ts";
+import { pageDoc } from "./helpers/sheet.ts";
 import { webEnv } from "./helpers/web.ts";
 
 let shell: Root, rootEl: HTMLElement, link: HTMLLinkElement;
@@ -110,11 +110,15 @@ describe("web/core/Shell.tsx (Stage 8.8t, D430)", () => {
   });
 
   test("index.html: the head, #root and #layers; no data-i18n; the markup checks read the frame in #root", () => {
-    const page = templateSource(), body = page.slice(page.indexOf("<body>"), page.indexOf("</body>"));
-    expect(body.replace(/<!--[^]*?-->/g, "").split("\n").filter((l) => l.trim())).toEqual(["<body>", '<div id="root"></div>', '<div id="layers"></div>', "{{I18N_DICT}}", "{{WEB_MODULES}}"]);
-    expect([page.includes("data-i18n"), page.includes('<link rel="preload" id="icons"'), page.includes('<link rel="preload" as="fetch" href="/api/me" crossorigin>')]).toEqual([false, true, true]);
-    const html = htmlSource();
-    for (const id of IDS) expect([id, html.includes(` id="${id}"`)]).toEqual([id, true]);
-    expect(html).toContain('<div id="settings" class="settings" hidden></div></div><div id="picker" class="picker" hidden></div>');
+    // (Stage 11.7e, D585) the page parsed (tests/helpers/sheet.ts pageDoc: index.html, #root holding the frame)
+    const doc = pageDoc(), body = doc.body;
+    const own = [...body.childNodes].filter((n) => n.nodeType === 1 || (n.nodeType === 3 && n.textContent!.trim())).map((n) => (n.nodeType === 1 ? `#${(n as Element).id}` : n.textContent!.trim().split(/\s+/).join(" ")));
+    expect(own).toEqual(["#root", "#layers", "{{I18N_DICT}} {{WEB_MODULES}}"]);
+    expect(doc.getElementById("layers")!.childNodes.length).toBe(0);
+    expect([!!doc.querySelector("[data-i18n]"), !!doc.querySelector("head link[rel=preload]#icons"), !!doc.querySelector('head link[rel=preload][as=fetch][href="/api/me"][crossorigin]')]).toEqual([false, true, true]);
+    for (const id of IDS) expect([id, !!doc.getElementById(id)]).toEqual([id, true]);
+    const settings = doc.getElementById("settings")!, picker = doc.getElementById("picker")!;
+    expect([settings, picker].map((n) => [n.className, n.hasAttribute("hidden"), n.childNodes.length])).toEqual([["settings", true, 0], ["picker", true, 0]]);
+    expect([settings.parentElement!.lastElementChild === settings, settings.parentElement!.nextElementSibling === picker]).toEqual([true, true]);
   });
 });

@@ -5,7 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, htmlSource, loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { loadLib, missingKeys, withLocale } from "./helpers/source.ts";
+import { cssRules, decls, pageDoc } from "./helpers/sheet.ts";
 
 const ROOT = join(import.meta.dir, "..");
 for (const f of I18N_LOCALES) require(`../public/i18n/${f}.js`);
@@ -64,21 +65,20 @@ describe("find texts and wiring", () => {
     expect(missingKeys(KEYS)).toEqual([]);
   });
 
-  const html = htmlSource();
-  const css = cssSource();
-
+  // (Stage 11.7e, D585) the page and the stylesheet parsed (tests/helpers/sheet.ts), not their text
   test("index.html: the bar's place between the top bar and the log (its row: web/features/find, tests/web-find.test.tsx)", () => {
-    expect(html).toContain('<div id="find" class="find-bar view-chat" role="search" hidden></div>');
-    expect(html.indexOf('id="find"')).toBeGreaterThan(html.indexOf('<header class="topbar">'));
-    expect(html.indexOf('id="find"')).toBeLessThan(html.indexOf('<section id="log"'));
+    const doc = pageDoc(), find = doc.getElementById("find")!;
+    expect([find.tagName, find.className, find.getAttribute("role"), find.hasAttribute("hidden"), find.childNodes.length]).toEqual(["DIV", "find-bar view-chat", "search", true, 0]);
+    const top = doc.querySelector("header.topbar")!, log = doc.querySelector("section#log")!;
+    expect([!!(top.compareDocumentPosition(find) & 4), !!(find.compareDocumentPosition(log) & 4)]).toEqual([true, true]); // (FOLLOWING)
   });
 
   // (Stage 8.9c, D439) another session closing find: tests/web-page-sessions.test.ts "resetEarlier: …" (run); the rows'
   // entry marks: items.tsx eidOf, tests/web-items.test.tsx
 
   test("app.css: the marks (CSS Custom Highlight), the hidden bar", () => {
-    expect(css).toContain("::highlight(piayn-find){");
-    expect(css).toContain(".find-bar[hidden]{ display:none; }");
-    for (const k of ["--find-bg", "--find-current-bg", "--find-current-fg"]) expect(css.split(`${k}:`).length - 1).toBe(1); // v2 (9.8a): aliases of the theme tokens, defined once
+    expect(decls("::highlight(piayn-find)")).toBeDefined();
+    expect(decls(".find-bar[hidden]")?.display).toBe("none");
+    for (const k of ["--find-bg", "--find-current-bg", "--find-current-fg"]) expect([k, cssRules().filter((r) => k in r.decls).length]).toEqual([k, 1]); // v2 (9.8a): aliases of the theme tokens, defined once
   });
 });
