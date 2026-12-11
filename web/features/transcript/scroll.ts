@@ -5,8 +5,9 @@
 // off screen is laid out with an estimate until it is drawn (content-visibility, web/styles/shell.css), an image or a diagram grows
 // when it loads. While the log follows, a change of #col's or #hist's size puts it at its end again; not within 500 ms
 // of a person's hand in the log (a card opened at the end stays where it was opened; the next state follows, as before).
-// Every scroll here runs in a layout-safe place: after a synchronous draw (the hub's state handlers 70 / 80, after
-// render's flushSync) or in a ResizeObserver callback.
+// Every scroll here runs in a layout-safe place: at the frame after a state's synchronous draw (the hub's state handler
+// 70; RV6 #4: one layout a frame, not one a state, and none before the later handlers' changes) or in a ResizeObserver
+// callback.
 import { stores } from "../../core/store.ts";
 import { atBottom } from "../../lib/core-sessions.ts";
 
@@ -25,10 +26,15 @@ export function syncJump(): void {
   if (b && b.hidden === show) b.hidden = !show;
 }
 
-/** The state's scroll (the hub's state 70): to the end while the log follows. */
+let endFrame = 0;
+/** The state's scroll (the hub's state 70): to the end at the next frame while the log follows (then too). */
 export function followEnd(): void {
-  const log = $("log");
-  if (S().stick) log.scrollTop = log.scrollHeight;
+  if (endFrame || !S().stick) return;
+  endFrame = requestAnimationFrame(() => {
+    endFrame = 0;
+    const log = $("log");
+    if (log && S().stick) log.scrollTop = log.scrollHeight;
+  });
 }
 
 let landSeq = 0;

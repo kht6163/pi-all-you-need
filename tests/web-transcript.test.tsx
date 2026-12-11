@@ -88,7 +88,22 @@ describe("the log's rows (Transcript.tsx)", () => {
     expect(rows.map((r) => r.key)).toEqual(["s/0:user", "g:t:a", "working", "q:w1"]);
     expect(rows[2]!.item).toEqual({ type: "working", compacting: false, active: true, retry: null, startedAt: 5 });
     expect(rows[1]!.item.members[0]).toMatchObject({ type: "thinking", open: false });
-    expect(rows.every((r) => r.sig.startsWith(loc) && r.sig.endsWith(JSON.stringify(r.item)))).toBe(true);
+    expect(rows.every((r) => r.sig.startsWith(loc))).toBe(true);
+    // (RV6 #1) the next state with the same item objects: each item's JSON is not made again (only the new working
+    // row's), and every row signs the same; a member that changed changes its group's signature only
+    const real = JSON.stringify;
+    let made = 0;
+    JSON.stringify = ((...a: Parameters<typeof real>) => { made++; return real(...a); }) as typeof real;
+    let again: typeof rows;
+    try { again = T.liveRows({ items: [...items], busy: true, live: { startedAt: 5 } }, { compacting: false, liveActive: true, loc }); } finally { JSON.stringify = real; }
+    expect([made, again.map((r) => r.sig)]).toEqual([1, rows.map((r) => r.sig)]);
+    const moved = T.liveRows({ items: items.map((it) => (it.id === "b" ? { ...it, status: "done" } : it)), busy: true, live: { startedAt: 5 } }, { compacting: false, liveActive: true, loc });
+    expect(moved.map((r, i) => r.sig === rows[i]!.sig)).toEqual([true, false, true, true]);
+    // a thinking item's open copy is the same object while it shows open; folded when the answer starts, a new signature
+    const live = { type: "thinking", text: "hm", live: true };
+    const think = (more: any[]) => T.liveRows({ items: [items[0], live, ...more], busy: true }, { compacting: false, liveActive: true, loc })[1]!;
+    const a = think([]), b = think([]), c = think([{ type: "assistant", text: "so" }]);
+    expect([a.item.open, a.item === b.item, c.item.open, a.sig === c.sig]).toEqual([true, true, false, false]);
     // idle: no working row
     expect(T.liveRows({ items: items.slice(0, 1) }, { compacting: false, liveActive: false, loc }).map((r) => r.key)).toEqual(["s/0:user"]);
     expect(T.liveRows(null, { compacting: false, liveActive: false, loc })).toEqual([]);
@@ -207,11 +222,28 @@ describe("following the end (scroll.ts)", () => {
     try { scroll.installScroll(); } finally { (globalThis as any).ResizeObserver = RO; }
     document.documentElement.dataset.view = "chat";
     act(() => { stores().session.setState({ sid: "1", stick: true }); });
-    scroll.followEnd();
-    expect(b.log.scrollTop).toBe(900);
-    // streaming: 50 grows, each with the state's scroll
-    for (let i = 0; i < 50; i++) { b.grow(20); scroll.followEnd(); }
-    expect(b.log.scrollTop).toBe(1900);
+    // (RV6 #4) the state's scroll comes at the next frame, once however many states came before it
+    const raf = globalThis.requestAnimationFrame, frames: FrameRequestCallback[] = [];
+    globalThis.requestAnimationFrame = (f: FrameRequestCallback) => frames.push(f);
+    const frame = () => { for (const f of frames.splice(0)) f(0); };
+    try {
+      scroll.followEnd();
+      expect([b.log.scrollTop, frames.length]).toEqual([0, 1]);
+      frame();
+      expect(b.log.scrollTop).toBe(900);
+      // streaming: 50 grows, each with the state's scroll
+      for (let i = 0; i < 50; i++) { b.grow(20); scroll.followEnd(); }
+      expect(frames.length).toBe(1);
+      frame();
+      expect(b.log.scrollTop).toBe(1900);
+      // a reader's scroll up before the frame: it does not follow
+      b.log.scrollTop = 1500; scroll.followEnd();
+      act(() => { stores().session.setState({ stick: false }); });
+      frame();
+      expect(b.log.scrollTop).toBe(1500);
+      b.log.scrollTop = 1900;
+      act(() => { stores().session.setState({ stick: true }); });
+    } finally { globalThis.requestAnimationFrame = raf; }
     // the reader scrolls up
     b.log.scrollTop = 500;
     b.log.dispatchEvent(new Event("scroll"));

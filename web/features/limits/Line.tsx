@@ -78,7 +78,7 @@ export function limState(state: any): void {
   const on = !!limUi.getState().lim && !!(state && state.busy);
   let moved = false;
   for (const r of pageList().knownSessions() as any[]) if (r.id === sid && !!r.limited !== on) { if (on) r.limited = true; else delete r.limited; moved = true; }
-  if (moved) page.syncRowStates();
+  if (moved) { pageList().touch(); page.syncRowStates(); } // (the row drawn now: a `sessions` event that finds it so changes nothing, RV6 #3)
 }
 
 /** A long wait began somewhere (event: limit): one notice in this tab. */

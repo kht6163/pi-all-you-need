@@ -217,7 +217,7 @@ export function createList(store: StoreApi<ListState>, deps: ListDeps) {
       lastActivity = ev; order.events++;
       const r = L().applyActivity(knownSessions(), ev);
       if (get().since === null && ev && typeof ev.now === "number") set({ since: L().seenSince(deps.storage(), ev.now) });
-      touch();
+      if (r.changed) touch(); // (RV6 #3: an event that changed no row draws no list)
       return r;
     },
     /** A patch of rows heard from an event (title, tags): replayed on a list asked before it (D243). */

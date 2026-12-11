@@ -85,6 +85,9 @@ export default [
       expect(sent.filter((s) => s.loader === loader).map((s) => s.type)).toEqual(["Other"]); // (a link preload: "Other"; a fetch of its own: "Fetch")
       // what ended: the preload (a fetch of its own would be a second entry, "fetch")
       expect(await page.eval<string[]>(`performance.getEntriesByType("resource").filter((e) => new URL(e.name).pathname === "/api/me").map((e) => e.initiatorType)`)).toEqual(["link"]);
+      // (RV6 #5) the list and the projects too: their preloads, taken by boot's own asks (no second fetch of either)
+      await page.until(`["/api/sessions", "/api/projects"].every((p) => performance.getEntriesByType("resource").some((e) => { const u = new URL(e.name); return u.pathname + u.search === p; }))`, "the list's and the projects' answers in");
+      expect(await page.eval<string[][]>(`["/api/sessions", "/api/projects"].map((p) => performance.getEntriesByType("resource").filter((e) => { const u = new URL(e.name); return u.pathname + u.search === p; }).map((e) => e.initiatorType))`)).toEqual([["link"], ["link"]]);
     },
   },
   {

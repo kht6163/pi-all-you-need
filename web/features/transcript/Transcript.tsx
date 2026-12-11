@@ -12,7 +12,7 @@ import { t, useLocale } from "../../core/i18n.ts";
 import { stores, useStore } from "../../core/store.ts";
 import { earlierNext, fillEarlierGap } from "./earlier.ts";
 import { KeyedRows, type Row } from "./rows.tsx";
-import { liveShown } from "./shown.ts";
+import { liveShown, withOpen } from "./shown.ts";
 import { transcriptStore } from "./store.ts";
 import { itemView, NoteView } from "./items.tsx";
 import { transcriptView } from "./views.ts";
@@ -23,7 +23,16 @@ import { groupItems } from "../../lib/core-tools.ts";
  * registered — one quiet line with its text, as a note. */
 export const views = (item: any) => itemView(item) ?? transcriptView(item.type) ?? NoteView; // (and a session preview's, Stage 11.3j)
 
-const sign = (loc: string, items: any[], keys: string[]): Row[] => keys.map((key, i) => ({ key, item: items[i], sig: loc + JSON.stringify(items[i]) }));
+// (RV6 #1) A state's items are new objects only where they changed (a delta keeps the rest, web/lib/device-cache.ts;
+// nothing changes an item in place): an item's JSON is made once per object. A group is new each state: its members'.
+const jsonOf = new WeakMap<object, string>();
+const json = (it: any): string => {
+  let s = jsonOf.get(it);
+  if (s === undefined) jsonOf.set(it, (s = JSON.stringify(it)));
+  return s;
+};
+const itemSig = (it: any): string => (it.type === "group" ? `${it.live}|${it.recent}|${it.memberKeys.join(" ")}|${it.members.map(json).join(",")}` : json(it));
+const sign = (loc: string, items: any[], keys: string[]): Row[] => keys.map((key, i) => ({ key, item: items[i], sig: loc + itemSig(items[i]) }));
 
 /** The open session's live rows (render's items: thinking open, the working row, the groups). */
 export function liveRows(state: any, o: { compacting: boolean; liveActive: boolean; loc: string }): Row[] {
@@ -36,7 +45,7 @@ export function liveRows(state: any, o: { compacting: boolean; liveActive: boole
 export function histRows(earlier: any[], live: any[], loc: string): { rows: Row[]; count: number } {
   if (!earlier.length) return { rows: [], count: 0 };
   const v = earlierView(earlier, live);
-  const items = v.items.map((it: any) => (it.type === "thinking" ? { ...it, open: false } : it));
+  const items = v.items.map((it: any) => (it.type === "thinking" ? withOpen(it, false) : it));
   const shown = groupItems(items, v.keys, { recent: false });
   return { rows: sign(loc, shown.items, shown.keys), count: items.length };
 }

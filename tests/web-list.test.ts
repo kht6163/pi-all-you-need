@@ -111,10 +111,16 @@ describe("the active and the archived list (D237, D240, D242, D243)", () => {
   test("a `sessions` event patches the rows and counts; one naming a working session no row holds says so", () => {
     const x = make();
     x.st.list.setState({ sessions: [{ id: "1" }] });
+    let rev = x.s().rev;
     const r = x.list.applyActivity({ busy: ["1", "4"], ended: {}, now: 77 });
     expect(r).toEqual({ changed: true, unknown: ["4"] });
     expect(x.s().sessions[0]!.busy).toBe(true);
-    expect([x.list.order.events, x.list.lastActivity !== null, x.s().since]).toEqual([1, true, 77]);
+    expect([x.list.order.events, x.list.lastActivity !== null, x.s().since, x.s().rev > rev]).toEqual([1, true, 77, true]);
+    // (RV6 #3) the same again changes no row: kept for the lists on their way, the list not drawn again
+    rev = x.s().rev;
+    const ev = { busy: ["1"], ended: {}, now: 78 };
+    expect(x.list.applyActivity(ev)).toEqual({ changed: false, unknown: [] });
+    expect([x.list.order.events, x.list.lastActivity === ev, x.s().rev]).toEqual([2, true, rev]);
   });
 
   test("boot's answers after a 401 are not taken (drop): the list's and the projects'", async () => {

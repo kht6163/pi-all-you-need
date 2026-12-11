@@ -8,6 +8,17 @@ import { inChips } from "../queue/in-chips.ts";
 // message shows once: as its chip in the composer (web/features/queue Chips.tsx), not here; a queued write (no chip) stays.
 
 
+const opened = new WeakMap<object, any>();
+/** A thinking item with whether it shows `open`: the same copy while the item and `open` stay (RV6 #1: a row's
+ * signature is kept per item object, Transcript.tsx). */
+export function withOpen(it: any, open: boolean): any {
+  const c = opened.get(it);
+  if (c && c.open === open) return c;
+  const n = { ...it, open };
+  opened.set(it, n);
+  return n;
+}
+
 /** The live rows' items and keys; `working`: the working row's own fields (what it shows). */
 export function liveShown(state: any, working: Record<string, unknown> = {}): { items: any[]; keys: string[] } {
   if (!state || !Array.isArray(state.items)) return { items: [], keys: [] };
@@ -15,7 +26,7 @@ export function liveShown(state: any, working: Record<string, unknown> = {}): { 
   const every: string[] = itemKeys(all), items: any[] = [], keys: string[] = [];
   all.forEach((it, i) => {
     if (inChips(it)) return;
-    items.push(it.type === "thinking" ? { ...it, open: thinkingOpen(all, i) } : it);
+    items.push(it.type === "thinking" ? withOpen(it, thinkingOpen(all, i)) : it);
     keys.push(every[i]!);
   });
   if (state.busy || state.compacting) {

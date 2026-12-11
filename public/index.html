@@ -21,6 +21,9 @@
 <!-- the icons (Lucide; Stage 8.8h, D430): web/icons.svg, served as one immutable file; every icon refers to <this URL>#i-x (web/core/icons.ts iconHref) -->
 <!-- (Stage 8.8m, D429) /api/me starts while the scripts load: web/core/boot.ts's fetch takes it (same mode: cors, same-origin credentials) -->
 <link rel="preload" as="fetch" href="/api/me" crossorigin>
+<!-- (RV6 #5) the list and the projects the same way: web/core/boot-run.ts asks them at once, beside /api/me -->
+<link rel="preload" as="fetch" href="/api/sessions" crossorigin>
+<link rel="preload" as="fetch" href="/api/projects" crossorigin>
 <link rel="preload" id="icons" href="{{ICONS_SVG}}" as="image" type="image/svg+xml">
 </head>
 <body>
