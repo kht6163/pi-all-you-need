@@ -1,3 +1,4 @@
+// related: whole-tree web/features/endpoints/
 // OpenAI-compatible endpoints as React (Stage 4.7q, D229; Stage 5.0f, D264; React since Stage 8.2d):
 // web/features/endpoints' card in happy-dom with a fake api and fake app.js functions. Replaces
 // tests/ui-endpoints.test.ts's "registrations" and "the shared form controls only, server strings as text, the key
@@ -6,10 +7,12 @@
 // Run: bun test tests/web-endpoints.test.tsx
 import { beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
-import { readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import ts from "typescript";
 import { ROOT } from "./helpers/env.ts";
 import { htmlSource, loadLib } from "./helpers/source.ts";
+import { names, tsFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -70,9 +73,8 @@ const type = (key: string, v: string) => fireEvent.change(input(key), { target: 
 describe("Stage 8.2d: the endpoints card (React)", () => {
   test("index.html: the <details> right after the CLIProxyAPI card, hidden until drawn; the providers tab loads it; its fold kept", async () => {
     // (Stage 8.7h) the providers pane draws the <details> right after the CLIProxyAPI card, the card in it (no island)
-    const pane = readFileSync(join(ROOT, "web/features/providers/ProvidersPane.tsx"), "utf8");
-    expect(pane).toMatch(/<CustomCard [^\n]*\/>\n\s*\{\/\*[^\n]*\*\/\}\n\s*<details id="ep-card" className="card prov-custom ep-card"><EndpointsCard \/><\/details>\n\s*<div id="prov-list"/);
-    expect(htmlSource()).not.toContain('id="ep-card"');
+    // (Stage 11.7d, D585) its place in the pane, drawn: tests/web-providers.test.tsx "the CLIProxyAPI card: …"
+    expect(new DOMParser().parseFromString(htmlSource(), "text/html").getElementById("ep-card")).toBeNull();
     localStorage.setItem("piayn-ep-card", "1");
     const host = await card();
     expect([host.hidden, (host as HTMLDetailsElement).open, calls.map((c) => c.path)]).toEqual([false, true, ["/api/endpoints"]]);
@@ -87,12 +89,18 @@ describe("Stage 8.2d: the endpoints card (React)", () => {
   });
 
   test("the code: the app's controls only (no native select or form), no markup, the key a password; no console output", () => {
-    const src = readdirSync(join(ROOT, "web/features/endpoints")).map((f) => readFileSync(join(ROOT, "web/features/endpoints", f), "utf8")).join("\n");
-    expect(src).not.toMatch(/innerHTML|dangerouslySetInnerHTML|<select|<form|<input|console\.(log|info|debug)/);
-    expect(src).toContain('uiKey="ep-key"');
-    expect(src).toContain("secret mono");
-    expect(src).toContain('d.apiKey = ""; // the key is gone from the page once the server has it');
-    expect(src).toContain('className="card pv-sub ep-form" role="group"'); // a div, not a form (no password-saving heuristics)
+    // (Stage 11.7d, D585) parsed: names, JSX tags and calls (comments never count); the form, the key's field and the key
+    // gone from the page once the server has it run in "add: …" below
+    const files = tsFiles("web/features/endpoints"), n = names(files), tags = new Set<string>();
+    for (const f of files) {
+      const sf = ts.createSourceFile(f, readFileSync(join(ROOT, f), "utf8"), ts.ScriptTarget.Latest, true, f.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+      const visit = (x: ts.Node): void => { if (ts.isJsxOpeningElement(x) || ts.isJsxSelfClosingElement(x)) tags.add(x.tagName.getText(sf)); ts.forEachChild(x, visit); };
+      visit(sf);
+    }
+    expect(["innerHTML", "dangerouslySetInnerHTML"].filter((w) => n.ids.has(w))).toEqual([]);
+    expect(["select", "form", "input"].filter((w) => tags.has(w))).toEqual([]);
+    expect(tags.has("UiInput")).toBe(true); // (the scan sees the code's tags)
+    expect(n.calls.filter((c) => /^console\.(log|info|debug)$/.test(c))).toEqual([]);
   });
 
   test("add: the name focused, Find models asks about a local address first, the models picked, Save; the key gone from the page", async () => {
@@ -100,6 +108,9 @@ describe("Stage 8.2d: the endpoints card (React)", () => {
     fireEvent.click(q(".ep-add")!);
     await waitFor(() => expect(document.activeElement === input("ep-name")).toBe(true));
     expect([input("ep-key").type, q(".ep-form")!.getAttribute("aria-label")]).toEqual(["password", W.I18N.t("ep.addTitle")]);
+    // (Stage 11.7d, D585: was the code's lines) a div, not a form (no password-saving heuristics); the key a secret mono field
+    const form = q(".ep-form")!;
+    expect([form.tagName, form.className, form.getAttribute("role"), document.querySelector("form, select"), input("ep-key").closest(".ui-input")!.classList.contains("ui-input-mono")]).toEqual(["DIV", "card pv-sub ep-form", "group", null, true]);
     type("ep-name", "Fake");
     type("ep-url", "http://127.0.0.1:9/v1");
     type("ep-key", KEY);

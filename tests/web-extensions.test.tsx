@@ -13,8 +13,9 @@ import { setPage } from "../web/core/page-ref.ts";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, missingKeys, publicSource, withLocale, lentSource } from "./helpers/source.ts";
-import { mentions, pageFiles } from "./helpers/ast-names.ts";
+import { htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { callWith, mentions, names, pageFiles } from "./helpers/ast-names.ts";
+import { cssValues } from "./helpers/css-rules.ts";
 import { code } from "./helpers/code-ast.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -306,14 +307,15 @@ describe("Stage 8.2b: Settings > Extensions (React)", () => {
   });
 
   test("the page: no panel in index.html (the settings dialog draws it); the vanilla fragments gone, bridge.js's adapters gone (8.7f)", () => {
-    const html = htmlSource(), bridge = lentSource();
-    expect(html).not.toContain('id="st-extensions"');
+    // (Stage 11.7d, D585) the markup parsed; lent.ts's functions and calls parsed (comments never count)
+    const LENT = ["web/core/page/lent.ts"], lent = names(LENT);
+    expect(new DOMParser().parseFromString(htmlSource(), "text/html").getElementById("st-extensions")).toBeNull();
     for (const f of ["extensions", "no-progress", "mcp-listbox"]) expect([f, existsSync(join(ROOT, "public", "app.d", `${f}.js`))]).toEqual([f, false]);
     for (const gone of ["se-msg", "extBusy", "extensionGroups", "extCards", "npRender", "mcpSelect", "stTabIntoView"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]); // (Stage 8.9c: the page's names, parsed)
     // (Stage 8.7f) no vanilla adapters left (spend.js went; mcp.js asks bridgeCall itself): the React features borrow the provided ones through legacy
-    for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension("]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
-    for (const gone of ['callPort("extEventBody"', 'callPort("extSwitches"', 'callPort("openExtension"']) expect([gone, bridge.includes(gone)]).toEqual([gone, false]); // (Stage 9.0b: imported)
-    for (const s of ['extCard: (row: unknown, card: unknown) => App.emit("extCard", row, card),', 'callPort("spendFromExtList", body);']) expect([s, bridge.includes(s)]).toEqual([s, true]);
+    expect(["extSwitches", "extEventBody", "openExtension"].filter((f) => lent.fns.has(f))).toEqual([]);
+    expect(["extEventBody", "extSwitches", "openExtension"].filter((p) => callWith(LENT, "callPort", p))).toEqual([]); // (Stage 9.0b: imported)
+    expect([callWith(LENT, "emit", "extCard"), callWith(LENT, "callPort", "spendFromExtList")]).toEqual([1, 1]);
     // (Stage 8.8j: app.d/mcp.js is gone; web/features/mcp/index.ts parses the event once through shared.ts — run in
     // tests/web-mcp.test.tsx "index.ts: the `extensions` event's body …")
     expect(existsSync(join(ROOT, "public", "app.d", "mcp.js"))).toBe(false);
@@ -387,7 +389,7 @@ describe("Stage 8.7g: Settings > Extensions > No progress (NoProgressCard.tsx; w
     for (const loc of ["en", "ko", "ja", "zh-CN"]) expect([loc, Object.keys(dict(loc)).filter((k) => /^ext\.subagents\.(stalled|minutes|hours)|^bg\.quiet/.test(k))]).toEqual([loc, []]);
     expect([...code(["web/features/background/index.ts"]).strings].filter((s) => s.includes("bg-quiet"))).toEqual([]); // (AST)
     expect([L.stallChoices(45), L.bgQuietChoices(0)]).toEqual([[10, 15, 30, 45, 60, 120, 240], [0, 15, 30, 60, 120, 240, 480]]);
-    expect(cssSource()).toContain(".np-row{ display:grid; grid-template-columns:minmax(0, 1fr) auto;");
+    expect([cssValues(null, ".np-row", "display"), cssValues(null, ".np-row", "grid-template-columns")]).toEqual([["grid"], ["minmax(0, 1fr) auto"]]);
   });
 
   test("reads and saves: both read at each showing; an older read never undoes a save; a failed save says so and keeps the time; listbox picks", async () => {

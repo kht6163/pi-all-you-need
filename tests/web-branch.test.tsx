@@ -1,3 +1,4 @@
+// related: whole-tree web/features/branch/
 // The branch picker as React (Stage 3.1e, 3.2c, 3.2i; React since Stage 8.3g): web/features/branch in happy-dom with a
 // fake api and a fake vanilla page (its hub, overlay registry, /branch, app.d/branch.js's lent helpers). Replaces
 // tests/ui-branch.test.ts's source checks of the picker (served, the overlay, the entries, the hooks, picking, the
@@ -6,9 +7,7 @@
 // Run: bun test tests/web-branch.test.tsx
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
+import { names as codeNames, tsFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -80,8 +79,9 @@ describe("Stage 8.3g: the branch picker (React)", () => {
     expect(page.overlays.map(([n, o]) => [n, o])).toEqual([["branch-picker", { login: 55, hashchange: 25, "open:overlay": 15, "open:launcher": 35, "open:settings": 35 }]]);
     expect([...page.commands.keys()]).toEqual(["branch"]);
     expect([$("branch-picker").hidden, $("branch-picker").className, document.querySelector("#branch-picker .cf-panel")!.className]).toEqual([true, "confirm launcher branch-picker", "cf-panel ln-panel bp-panel"]);
-    const src = readdirSync(join(ROOT, "web/features/branch")).map((f) => readFileSync(join(ROOT, "web/features/branch", f), "utf8")).join("\n");
-    for (const bad of ["innerHTML", "dangerouslySetInnerHTML", ".style."]) expect([bad, src.includes(bad)]).toEqual([bad, false]);
+    // (Stage 11.7d, D585: parsed — names and property chains, comments never count)
+    const n = codeNames(tsFiles("web/features/branch"));
+    expect([["innerHTML", "dangerouslySetInnerHTML"].filter((w) => n.ids.has(w)), [...n.chains].filter((c) => /\.style$/.test(c))]).toEqual([[], []]);
   });
 
   test("entries: the launcher and the open session's menu while it shows a branch; the project header menu only for a session in the project folder", () => {

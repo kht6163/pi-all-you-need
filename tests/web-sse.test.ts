@@ -9,10 +9,10 @@
 // tests/e2e.d/{stream-watch,stream-park,aux-streams,device-cache,session-gone,peek,pip}.ts and tests/e2e.test.ts.
 import { describe, expect, test } from "bun:test";
 import { sseHub } from "../web/core/sse.ts";
-import { readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { headSource, loadLib, publicSource } from "./helpers/source.ts";
+import { loadLib } from "./helpers/source.ts";
 import { callCount, mentions, names, pageFiles } from "./helpers/ast-names.ts";
 
 const lib = loadLib();
@@ -350,30 +350,19 @@ function runAll(h: ReturnType<typeof page>) { for (const [id, t] of [...h.timers
 
 describe("app.js: the page's one hub", () => {
   test("made once at the head, after the registries' App; events and listEvents read its streams; App.onSse / auxStream / openAux are one line each", () => {
-    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it, with App, before app.js's first line; behaviour:
-    // tests/web-page-head.test.ts
-    const head = headSource(), made = head.indexOf("\n  const hub = sseHub({\n");
-    expect(made).toBeGreaterThan(head.indexOf("\n  const App: any = hookRegistry(["));
-    expect(head.split("sseHub(").length).toBe(2);
+    // (Stage 8.8e, D429) the page head (web/core/page-head.ts) makes it with App. (Stage 11.7d, D585) Its lines run in
+    // tests/web-page-head.test.ts: "the SSE hub: App.onSse fills its table, window.events / listEvents read its streams" and
+    // "the hub's wiring: an aux stream opens with the window's EventSource as it is then; … visibilitychange and online
+    // reach it"; the hub's resume (the device cache's DC.stream): tests/e2e.d/device-cache.ts.
     // (Stage 8.9c, D439: the page's calls and names, parsed; the page made in order: tests/web-page-app.test.ts runs it)
     expect(callCount(pageFiles(), /(^|\.)sseHub$/)).toBe(1);
-    expect(head).toContain("    open: (url: string) => new EventSource(url),\n"); // (a page that replaced window.EventSource gets its own)
-    // (the hub's resume, the device cache's DC.stream: tests/e2e.d/device-cache.ts, the stream naming the kept cursor)
-    expect(head).toContain('Object.defineProperty(window, "events", { get: () => hub.session, configurable: true });');
-    expect(head).toContain('Object.defineProperty(window, "listEvents", { get: () => hub.list, configurable: true });');
-    expect(head).toContain("App.onSse = (event: string, fn: Function, opts: unknown) => hub.on(event, fn, opts);");
-    expect(head).toContain("App.auxStream = (kind: string, spec: unknown) => hub.aux.auxStream(kind, spec);");
-    expect(head).toContain("App.openAux = (kind: string, id: string) => hub.aux.openAux(kind, id);");
-    expect(head).toContain('document.addEventListener("visibilitychange", () => hub.visibility());');
-    expect(head).toContain('addEventListener("online", () => hub.online());');
     // nothing else makes a stream or assigns the two names
     const page = names(pageFiles());
     expect(page.news.filter((x) => x === "EventSource")).toEqual(["EventSource"]); // (the head's one)
     expect([...page.chains].filter((c) => /(^|\.)(events|listEvents)\.addEventListener$/.test(c) || /^(window\.)?(events|listEvents)$/.test(c))).toEqual([]); // (read through the getters only)
     for (const gone of ["sseRegistry", "attachSse", "streamWatch", "syncListFeed", "openStream", "auxStreamRegistry"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]);
     expect(page.strings.has("streamOpen")).toBe(false); // (the old hook's name)
-    expect(() => publicSource("app.d/stream-watch.js")).toThrow();
-    expect(() => publicSource("app.d/stream-park.js")).toThrow();
+    expect(["stream-watch.js", "stream-park.js"].filter((f) => existsSync(join(ROOT, "public/app.d", f)))).toEqual([]);
   });
 
   // (Stage 8.9c, D439) The page's registrations as they run, not their lines: one order per stream (with React's):

@@ -237,10 +237,8 @@ describe("the preview (web/features/peek)", () => {
     await act(async () => { fireEvent.click(d); });
     expect([document.querySelector("#peek .peek-name")!.textContent, document.querySelector("#peek .ag-def")]).toEqual(["odd", null]);
     // (R104 #17) the busy box's words: no second clause after a middle dot (the head says it works already)
-    for (const l of ["en", "ko", "ja", "zh-CN"]) {
-      const src = require("node:fs").readFileSync(new URL(`../public/i18n/${l}.js`, import.meta.url), "utf8") as string;
-      expect([l, /"peek\.placeholderBusy": "[^"]*·/.test(src)]).toEqual([l, false]);
-    }
+    // (Stage 11.7d, D585: the loaded dictionaries' texts, not their files)
+    expect(["en", "ko", "ja", "zh-CN"].map((l) => [l, (globalThis as any).PiaynLocales[l]["peek.placeholderBusy"].includes("·")])).toEqual([["en", false], ["ko", false], ["ja", false], ["zh-CN", false]]);
     await act(async () => { S.peekClose(false); });
     a.remove(); b.remove(); c.remove(); d.remove();
   });

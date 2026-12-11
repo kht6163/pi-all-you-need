@@ -1,15 +1,15 @@
+// related: whole-tree web/features/trash/
 // The trash (Stage 9.5g3, D449): web/features/trash in happy-dom with a fake api and a stand-in page — its ways in
 // (Settings > Projects' card, the launcher), the sheet (groups, days left, Restore, Delete for good and Empty the trash
 // asked in it, the trash's own error words), SSE `trash` reading it again, the card's database line. Server side:
 // tests/trash.test.ts, tests/purge.test.ts; Chrome: tests/e2e.d/cleanup.ts.
 // Run: bun run t tests/web-trash.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
-import { ROOT } from "./helpers/env.ts";
-import { cssSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { missingKeys, withLocale } from "./helpers/source.ts";
+import { names, tsFiles } from "./helpers/ast-names.ts";
+import { cssSelectors } from "./helpers/css-rules.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -266,15 +266,16 @@ describe("Settings > Projects' card: the trash and the database line", () => {
 });
 
 describe("its texts", () => {
-  const src = readdirSync(join(ROOT, "web/features/trash")).map((f) => readFileSync(join(ROOT, "web/features/trash", f), "utf8")).join("\n");
+  // (Stage 11.7d, D585) the feature's code parsed: its string literals and calls (comments never count); its css as the browser reads it
+  const n = names(tsFiles("web/features/trash"));
   test("every key in the dictionary of each language; the trash's own error words; no confirmDanger (it would close the sheet); its css", () => {
-    const keys = [...src.matchAll(/"(trash\.[\w.]+)"/g)].map((m) => m[1]!).filter((k) => !k.endsWith("."));
+    const keys = [...n.strings].filter((k) => /^trash\.[\w.]+$/.test(k) && !k.endsWith("."));
     for (const c of ["not_in_trash", "restore_too_late", "restore_parent_deleted", "restore_project_gone"]) keys.push(`trash.err.${c}`);
     expect(keys.length).toBeGreaterThan(30);
     expect(missingKeys(keys)).toEqual([]);
     for (const l of ["ko", "ja", "zh-CN"]) for (const k of keys) expect([l, k, withLocale(l, () => tt(k)) !== withLocale("en", () => tt(k))]).toEqual([l, k, true]);
-    expect(src.includes("confirmDanger(")).toBe(false);
-    expect(cssSource()).toContain(".tr-pnl{");
+    expect(n.calls.filter((c) => /(^|\.)confirmDanger$/.test(c))).toEqual([]);
+    expect(cssSelectors()).toContain(".tr-pnl");
     withLocale("ko", () => expect(tt("delete.confirm", { title: "x" })).toBe("\"x\" 세션을 삭제할까요? 휴지통으로 가서 7일 동안 복원할 수 있고(설정 > 프로젝트 > 휴지통), 그 뒤 영구 삭제돼요."));
     withLocale("en", () => expect(tt("trash.left", { count: 1 })).toBe("1 day left"));
   });

@@ -1,13 +1,14 @@
+// related: whole-tree web/features/background/
 // Background tasks (Stage 3.9v, D180; React since Stage 8.2l): web/features/background in happy-dom with a fake api and
 // a fake vanilla page (its hub and SSE registries, back stack); the transcript card is a log row view (Stage 8.6l). Replaces tests/ui-background.test.ts's
 // "app.d/background.js" registrations and text-only checks and tests/ui-stale-answers.test.ts's "background counts"
 // (new Function runs of the fragment). Chrome: tests/e2e.d/background.ts. Run: bun test tests/web-background.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { publicSource } from "./helpers/source.ts";
+import { names, tsFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -258,8 +259,10 @@ describe("background tasks (React)", () => {
       expect(q("#bg-title .bg-title-text").textContent).toBe(tt("bg.title"));
       close();
     } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
-    expect(() => publicSource("app.d/background.js")).toThrow();
-    const src = readdirSync(join(ROOT, "web/features/background")).map((f) => readFileSync(join(ROOT, "web/features/background", f), "utf8")).join("\n");
-    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|dangerouslySetInnerHTML|fillMarkdown|\.style\./);
+    expect(existsSync(join(ROOT, "public/app.d/background.js"))).toBe(false);
+    // (Stage 11.7d, D585: parsed — names and property chains, comments never count)
+    const n = names(tsFiles("web/features/background"));
+    expect(["innerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML", "fillMarkdown"].filter((w) => n.ids.has(w))).toEqual([]);
+    expect([...n.chains].filter((c) => /\.style$/.test(c))).toEqual([]);
   });
 });

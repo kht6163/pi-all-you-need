@@ -5,7 +5,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { mentions, pageFiles } from "./helpers/ast-names.ts";
+import ts from "typescript";
+import { mentions, names, pageFiles } from "./helpers/ast-names.ts";
 import { ROOT } from "./helpers/env.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -179,12 +180,22 @@ describe("Stage 8.1d: the page and the features (Stage 8.9i, D438: web/core/brid
 
   test("boot (web/core/boot.ts, Stage 8.8m) waits for the dictionary, not the bridge; applyMe writes the me store (the settings dialog its ui store: tests/web-settings.test.tsx)", () => {
     // (Stage 8.9e: the run is web/core/boot-run.ts bootRun, run with a stand-in page: tests/web-boot.test.ts)
-    const boot = readFileSync(join(ROOT, "web/core/boot.ts"), "utf8");
-    expect(boot).not.toContain("PiaynBridge.ready");
+    // (Stage 11.7d, D585: boot.ts parsed — its top-level statements in order, each an import's module or a call's names)
+    const BOOT = ["web/core/boot.ts"];
+    expect([...names(BOOT).chains].filter((c) => c.includes("PiaynBridge"))).toEqual([]);
+    const sf = ts.createSourceFile("boot.ts", readFileSync(join(ROOT, BOOT[0]!), "utf8"), ts.ScriptTarget.Latest, true);
+    const step = (s: ts.Statement): string => {
+      if (ts.isImportDeclaration(s)) return s.importClause ? "" : (s.moduleSpecifier as ts.StringLiteral).text;
+      const called: string[] = [];
+      const v = (n: ts.Node): void => { if (ts.isCallExpression(n)) called.push(n.expression.kind === ts.SyntaxKind.ImportKeyword ? `import(${(n.arguments[0] as ts.StringLiteral).text})` : n.expression.getText(sf)); ts.forEachChild(n, v); };
+      v(s);
+      return called.join(" ");
+    };
     // the page first, the features, then the parts, the highlighting grammars' import (Stage 9.1h, D442),
     // window.__piayn's lazy chunk (and window.PiaynBridge; Stage 11.4i) and the boot
-    const at = (s: string) => boot.indexOf(s);
-    expect([at('import "./page-start.ts";') < at('import "virtual:features";'), at('import "virtual:features";') < at("drawParts();\nvoid loadHighlight();"), at("drawParts();\nvoid loadHighlight();") < at('\nvoid chunk(import("./test-window-late.ts")).then((m) => m.installTestWindow());\nvoid bootRun(')]).toEqual([true, true, true]);
+    const steps = sf.statements.map(step);
+    const at = ["./page-start.ts", "virtual:features", "drawParts", "loadHighlight", "import(./test-window-late.ts)", "bootRun"].map((w) => steps.findIndex((s) => s.split(" ").includes(w)));
+    expect([at.every((i) => i >= 0), at.every((i, k) => k === 0 || i > at[k - 1]!)]).toEqual([true, true]);
     // (Stage 8.8i, D429: applyMe is web/core/page/me.ts's; its write to the bundle's me store once made, run:
     // tests/web-page-me.test.ts "applyMe: …" - Stage 8.9c)
     expect(mentions(pageFiles(), "bridgeTab")).toBe(false);

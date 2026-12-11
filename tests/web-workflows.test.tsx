@@ -1,13 +1,15 @@
+// related: whole-tree web/features/workflows/
 // A workflow run's card in the chat (Stage 5.2k, D276; React since Stage 8.2j): web/features/workflows in happy-dom
 // with a fake api and a fake vanilla page (its hub, notice, confirmDanger); the card is the log's row view (KeyedRows). Replaces tests/ui-workflows.test.ts's
 // "app.d/workflows.js" test (the item type and the hooks by source, the texts). Chrome: tests/e2e.d/workflow.ts.
 // Run: bun test tests/web-workflows.test.tsx
 import { afterAll, afterEach, describe, expect, test } from "bun:test";
 import { createElement } from "react";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { missingKeys, withLocale } from "./helpers/source.ts";
+import { names, tsFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores } from "../web/core/store.ts";
@@ -170,10 +172,12 @@ describe("the workflow card (React)", () => {
   });
 
   test("no vanilla fragment left; the texts in every language", () => {
-    expect(() => publicSource("app.d/workflows.js")).toThrow();
-    const src = readdirSync(join(ROOT, "web/features/workflows")).map((f) => readFileSync(join(ROOT, "web/features/workflows", f), "utf8")).join("\n");
-    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|\.style\./);
-    const keys = [...src.matchAll(/"(wf\.[\w.]+)"/g)].map((m) => m[1]!).filter((k) => !k.endsWith("."));
+    expect(existsSync(join(ROOT, "public/app.d/workflows.js"))).toBe(false);
+    // (Stage 11.7d, D585) the feature's code parsed: names, property chains, string literals (comments never count)
+    const n = names(tsFiles("web/features/workflows"));
+    expect(["innerHTML", "insertAdjacentHTML"].filter((w) => n.ids.has(w))).toEqual([]);
+    expect([...n.chains].filter((c) => /\.style$/.test(c))).toEqual([]);
+    const keys = [...n.strings].filter((k) => /^wf\.[\w.]+$/.test(k) && !k.endsWith("."));
     expect(keys.length).toBeGreaterThan(10);
     expect(missingKeys([...keys, "wf.state.skipped", "wf.status.cancelled", "err.no_such_workflow"])).toEqual([]);
   });

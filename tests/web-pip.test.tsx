@@ -10,9 +10,10 @@
 // Run: bun test tests/web-pip.test.tsx
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { uiSources } from "./helpers/source.ts";
+import { webLibFiles } from "./helpers/web-lib.ts";
+import { STATIC_ASSETS } from "../src/static.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
@@ -798,7 +799,10 @@ describe("the window's geometry (Stage 3.6b, D126; geo.ts)", () => {
 
   test("the stylesheet sink: only geo.ts adopts and writes stylesheets (and the System view's dssSheet); its text only from pipGeoCss", () => {
     const sink = /adoptedStyleSheets|replaceSync|insertRule|deleteRule|CSSStyleSheet/;
-    for (const { name, src } of uiSources()) expect([name, sink.test(name === "app.js" ? src.replace(/function dssSheet\([\s\S]*?\n\}\n/, "") : src)]).toEqual([name, false]);
+    // the served scripts and markup (web/lib, src/static.ts STATIC_ASSETS, index.html: a new asset is covered), as a list of the bad ones (Stage 11.7d, D585)
+    const served = [...webLibFiles(), ...[...STATIC_ASSETS, "index.html"].map((n) => join(ROOT, "public", n))];
+    expect(served.length).toBeGreaterThan(10);
+    expect(served.filter((f) => sink.test(readFileSync(f, "utf8"))).map((f) => relative(ROOT, f))).toEqual([]);
     const dir = join(ROOT, "web", "features");
     const web = readdirSync(dir, { recursive: true }).map(String).filter((f) => /\.tsx?$/.test(f));
     expect(web.filter((f) => sink.test(readFileSync(join(dir, f), "utf8"))).sort()).toEqual([join("design-system", "store.ts"), join("pip", "geo.ts")]); // (Stage 8.3k: the System view's one sheet, tests/web-design-system.test.tsx)

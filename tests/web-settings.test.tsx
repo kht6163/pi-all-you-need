@@ -6,10 +6,8 @@
 // tests/ui-providers.test.ts / ui-back.test.ts that read app.js (those now read frame.ts). The e2e (tests/e2e.test.ts,
 // about-card, agent-models-tab, ext-switches, lang-load) open it in Chrome. Run: bun test tests/web-settings.test.tsx
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
-import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, missingFrom } from "./helpers/source.ts";
+import { htmlSource, missingFrom } from "./helpers/source.ts";
+import { callCount, callWith, mentions, names } from "./helpers/ast-names.ts";
 import { cssValues } from "./helpers/css-rules.ts";
 import { webEnv } from "./helpers/web.ts";
 import { pageOwn, setPage } from "../web/core/page-ref.ts";
@@ -75,10 +73,10 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     for (const t of L.SETTINGS_TABS) expect([t, pane(t).tagName, pane(t).getAttribute("role"), pane(t).getAttribute("aria-labelledby"), pane(t).closest("#settings > .st-panel > .st-body") !== null]).toEqual([t, "SECTION", "tabpanel", `st-tab-${t}`, true]);
     expect([pane("providers").className, pane("models").className, pane("providers").hidden, pane("models").hidden, pane("general").hidden]).toEqual(["st-pane provider", "st-pane", false, true, true]);
     // index.html: the empty host (no #st-vanilla since Stage 8.7h); the gear outside it
-    const html = htmlSource();
-    expect(html).toContain('<div id="settings" class="settings" hidden></div>');
-    expect(html).not.toContain("st-vanilla");
-    expect(html).not.toMatch(/id="st-tab-|id="st-general"|id="st-extensions"/);
+    // (Stage 11.7d, D585: the markup parsed)
+    const doc = new DOMParser().parseFromString(htmlSource(), "text/html"), host = doc.getElementById("settings")!;
+    expect([host.tagName, host.className, host.hasAttribute("hidden"), host.childNodes.length]).toEqual(["DIV", "settings", true, 0]);
+    expect(doc.querySelectorAll('#st-vanilla, .st-vanilla, [id^="st-tab-"], #st-general, #st-extensions').length).toBe(0);
   });
 
   test("openSettings: a history entry (or the layer entry just left), the layers closed, the dialog shown, the tab focused, loaded, announced, named", () => {
@@ -287,24 +285,24 @@ describe("Stage 8.7g: the settings dialog (web/features/settings)", () => {
     await W.partsIn("settings", document.getElementById("settings")!);
     expect([partsOf("settings").length, regs, document.querySelector("#settings > .st-panel #st-tabs") !== null]).toEqual([1, [["mcp-listbox", { login: 77, hashchange: 37, "open:overlay": 27, settings: 47, "open:settings": 57 }]], true]);
     // app.js keeps one-line adapters for its callers (web/core/page/me.ts's since Stage 8.8i, taken by their names)
-    const app = readFileSync(join(ROOT, "web", "core", "page", "app.ts"), "utf8"), me = readFileSync(join(ROOT, "web", "core", "page", "me.ts"), "utf8");
-    for (const n of ["showSettings", "hideSettings", "syncHash", "openSettings", "closeSettings", "leaveSettings"]) expect([n, new RegExp(`^  const ${n} = \\([^)]*\\) => \\{ callPort\\("${n}"`, "m").test(me), app.includes(` ${n},`) || app.includes(` ${n} }`)]).toEqual([n, true, true]);
-    for (const gone of ["App.settingsPane", "settingsPanes", "settingsOpener", "stTabs", "function catchUp", "function syncSettingsGeneral"]) expect([gone, app.includes(gone)]).toEqual([gone, false]);
-    for (const gone of ["settingsLoad", "settingsHidden", "settingsBusy", "settingsEscape"]) expect([gone, app.includes(gone)]).toEqual([gone, false]); // (Stage 8.7h)
+    // (Stage 11.7d, D585: parsed — me.ts declares each and calls its port, app.ts names it; the old names gone)
+    const ME = ["web/core/page/me.ts"], me = names(ME), app = names(["web/core/page/app.ts"]);
+    for (const n of ["showSettings", "hideSettings", "syncHash", "openSettings", "closeSettings", "leaveSettings"]) expect([n, me.fns.has(n), callWith(ME, "callPort", n) > 0, app.ids.has(n)]).toEqual([n, true, true, true]);
+    expect([...app.chains].filter((c) => c === "App.settingsPane")).toEqual([]);
+    expect(["catchUp", "syncSettingsGeneral"].filter((f) => app.fns.has(f))).toEqual([]);
+    for (const gone of ["settingsPanes", "settingsOpener", "stTabs", "settingsLoad", "settingsHidden", "settingsBusy", "settingsEscape"]) expect([gone, mentions(["web/core/page/app.ts"], gone)]).toEqual([gone, false]); // (Stage 8.7h)
   });
 
   test("the phone's tab bar (Stage 3.7k): scrolls on its own below 600px; the chosen tab kept in view (CSS kept)", () => {
-    const css = cssSource();
     // (Stage 8.9c: the parsed stylesheet's phone block, not its text)
     const phone = "(max-width: 599px)";
     expect([cssValues(phone, ".st-tabs", "overflow-x"), cssValues(phone, ".st-tab", "flex"), cssValues(phone, ".st-tab:not([aria-selected=true])", "min-width")]).toEqual([["auto"], ["0 0 auto"], ["40px"]]);
-    expect(css).toContain(".st-tab:not([aria-selected=true]){ min-width:44px; }");
-    const frame = readFileSync(join(ROOT, "web", "features", "settings", "Frame.tsx"), "utf8");
-    // a new tab only (catchUp announces the same one again: a bar a person scrolled stays), only when the bar overflows
-    expect(frame).toContain("if (!box || !box.clientWidth || tab === seen.current) return;");
-    expect(frame).toContain("box.scrollWidth <= box.clientWidth) return;");
-    // (Stage 10.6n) the bar's own scroll, not scrollIntoView (macOS's Chrome left the bar where it was)
-    expect([frame.includes("box.scrollLeft += Math.ceil(r.right - right)"), /\.scrollIntoView\(/.test(frame)]).toEqual([true, false]);
-    expect(frame).toContain("for (const n of [box, ...box.querySelectorAll('[role=\"tab\"]')]) ro.observe(n);");
+    expect(cssValues("(max-width: 599px) and (hover: none), (max-width: 599px) and (pointer: coarse)", ".st-tab:not([aria-selected=true])", "min-width")).toEqual(["44px"]); // (a touch phone's)
+    // (Stage 11.7d, D585) the chosen tab kept in view (a click, a resize: the ResizeObserver) runs in tests/e2e.d/mcp.ts
+    // (390/360/320 px, then 330 after a scroll away). Not run anywhere (weak): the same tab announced again leaves a bar a
+    // person scrolled; a bar that does not overflow is not scrolled.
+    // (Stage 10.6n) the bar's own scroll, not scrollIntoView (macOS's Chrome left the bar where it was): parsed
+    const FRAME = ["web/features/settings/Frame.tsx"];
+    expect([names(FRAME).chains.has("box.scrollLeft"), callCount(FRAME, /(^|\.)scrollIntoView$/)]).toEqual([true, 0]);
   });
 });

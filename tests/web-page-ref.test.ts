@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { ROOT } from "./helpers/env.ts";
+import { names } from "./helpers/ast-names.ts";
 import { page, pageOwn, setPage } from "../web/core/page-ref.ts";
 
 const g = globalThis as any;
@@ -58,8 +59,8 @@ describe("Stage 8.8r: no legacy() (lint)", () => {
       visit(sf);
     }
     expect(calls).toEqual([]);
-    const globals = readFileSync(join(ROOT, "web/core/globals.ts"), "utf8");
-    expect([/export (const|function) (legacy|legacyFn|bridgeShell)\b/.test(globals), /\bLegacy\b/.test(globals)]).toEqual([false, false]);
+    // (Stage 11.7d, D585: globals.ts parsed — none of the names, declared or used)
+    expect(["legacy", "legacyFn", "bridgeShell", "Legacy"].filter((n) => names(["web/core/globals.ts"]).ids.has(n))).toEqual([]);
   });
   test("tests/ stand in with setPage, not PiaynBridge.legacy", () => {
     const hits = files("tests", /\.tsx?$/).filter((f) => f !== "tests/web-page-ref.test.ts" && /PiaynBridge\s*(\.legacy\b|=\s*\{[^}]*\blegacy\s*[:,}])/.test(readFileSync(join(ROOT, f), "utf8")));

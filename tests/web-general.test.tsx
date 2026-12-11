@@ -53,6 +53,9 @@ describe("Stage 8.7g: Settings > General (web/features/general)", () => {
     const col = document.querySelector(".pv-col")!;
     await W.waitFor(() => expect(document.getElementById("sg-about-card")).not.toBeNull()); // (Stage 10.2b: About a chunk of its own)
     expect([...col.children].map((n) => `${n.tagName}${n.id ? `#${n.id}` : ""}`)).toEqual(["P", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION", "SECTION#sg-system-card", "SECTION#sg-restart-card", "SECTION#sg-about-card"]);
+    // (Stage 11.7d, D585: was supervise's, web-about's and export's lines of GeneralPane.tsx) the restart and About cards, their button
+    expect(["sg-restart-card", "sg-about-card"].map((id) => [id, document.getElementById(id)!.className, document.getElementById(id)!.getAttribute("aria-labelledby")])).toEqual([["sg-restart-card", "card st-card", "sg-restart-h"], ["sg-about-card", "card st-card", "sg-about-h"]]);
+    expect([document.querySelector("#sg-about-card #sg-about-h") !== null, document.getElementById("sg-restart")!.className, (document.getElementById("sg-restart") as HTMLButtonElement).type]).toEqual([true, "btn btn-outline", "button"]);
     for (const [id, attr, want] of [["sg-theme", "theme-opt", ["light", "dark", "system"]], ["sg-font", "font-opt", ["s", "m", "l"]], ["sg-width", "width-opt", ["normal", "wide", "full"]], ["sg-density", "density-opt", ["comfortable", "compact"]], ["sg-think", "think-opt", ["show", "hide"]], ["sg-busy", "busy-opt", ["steer", "followUp"]]] as const) {
       const grp = document.getElementById(id)!;
       expect([id, grp.className, grp.getAttribute("role"), grp.getAttribute("aria-labelledby"), radios(id).map((b) => b.getAttribute(`data-${attr}`))]).toEqual([id, "seg st-seg", "radiogroup", `${id}-h`, [...want]]);

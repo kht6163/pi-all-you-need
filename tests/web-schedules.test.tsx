@@ -1,12 +1,14 @@
+// related: whole-tree web/features/schedules/
 // Scheduled messages (Stage 2.5k; Stage 5.0m, D268; React since Stage 8.2k, D418): web/features/schedules in happy-dom
 // with a fake api and a fake vanilla page (its hub, overlay registry, command registry, back stack, sheetOpener /
 // focusBack, the open session and its state). Replaces tests/ui-schedules.test.ts's source checks of
 // app.d/schedules.js and index.html's chip. Chrome: tests/e2e.d/schedules.ts. Run: bun test tests/web-schedules.test.tsx
 import { afterAll, describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { missingKeys, withLocale } from "./helpers/source.ts";
+import { names, tsFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores } from "../web/core/store.ts";
@@ -271,10 +273,11 @@ describe("scheduled messages (React)", () => {
   });
 
   test("no vanilla fragment; its keys in the dictionary; server strings as text only", () => {
-    expect(() => publicSource("app.d/schedules.js")).toThrow();
-    const src = readdirSync(join(ROOT, "web/features/schedules")).map((f) => readFileSync(join(ROOT, "web/features/schedules", f), "utf8")).join("\n");
-    expect(src).not.toMatch(/innerHTML|insertAdjacentHTML|dangerouslySetInnerHTML/);
-    const keys = [...src.matchAll(/"((?:sched|menu|err|ctx)\.[\w.]+)"/g)].map((m) => m[1]!).filter((k) => !k.endsWith("."));
+    expect(existsSync(join(ROOT, "public/app.d/schedules.js"))).toBe(false);
+    // (Stage 11.7d, D585) the feature's code parsed: its names and string literals (comments never count)
+    const n = names(tsFiles("web/features/schedules"));
+    expect(["innerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML"].filter((w) => n.ids.has(w))).toEqual([]);
+    const keys = [...n.strings].filter((k) => /^(?:sched|menu|err|ctx)\.[\w.]+$/.test(k) && !k.endsWith("."));
     expect(keys.length).toBeGreaterThan(30);
     expect(missingKeys(keys)).toEqual([]);
   });

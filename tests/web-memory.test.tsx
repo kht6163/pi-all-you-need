@@ -1,3 +1,4 @@
+// related: whole-tree web/features/memory/
 // Memory as React (Stage 3.1b, 3.2f, 5.5r; React since Stage 8.2e): web/features/memory in happy-dom with a fake api
 // and a fake vanilla hub (App.on / App.onSse capture, the open session, the projects). Replaces
 // tests/ui-memory.test.ts's index.html, "registrations, one line each" and "loads the counts then the project's notes"
@@ -8,7 +9,9 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssSource, htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
+import { htmlSource, settingsTabIcon, settingsTabs } from "./helpers/source.ts";
+import { callWith, names, tsFiles } from "./helpers/ast-names.ts";
+import { cssSelectors, cssValues } from "./helpers/css-rules.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage, pageOwn } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
@@ -81,18 +84,22 @@ async function pane() {
 
 describe("Stage 8.2e: memory (React)", () => {
   test("index.html: the tab before general, an empty panel; the hub's hooks at memory.js's orders; CSS kept", () => {
-    const html = htmlSource();
     expect(settingsTabIcon("memory")).toBe("lightbulb"); // (Stage 8.7g, D426: the settings dialog draws the tab, web/features/settings/Frame.tsx)
     expect(settingsTabs().indexOf("memory")).toBeLessThan(settingsTabs().indexOf("general"));
-    expect(html).not.toContain('id="st-memory"'); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
+    expect(new DOMParser().parseFromString(htmlSource(), "text/html").getElementById("st-memory")).toBeNull(); // (Stage 8.7g, D426: the settings dialog draws the tab's section)
     // (Stage 8.9g, D438: the pill is a part of place topbar.afterSched, right after #sched-chip: the pill test below)
     expect(regs.map(([h, o]) => `${h} ${o}`).sort()).toEqual(["headMenu 22", "sessionClose 157", "sessionOpen 193", "sessionOpen 195", "state 155", "toolCard 53"]);
     expect(sses.map(([e, o, s]) => `${e} ${o} ${s}`)).toEqual(["extensions 83 both"]);
-    const css = cssSource();
-    for (const s of [".sme-text{ margin:0; white-space:pre-wrap; overflow-wrap:anywhere; }", ".mem-call{ display:flex;", '.mem-call-badge[data-state="waiting"]', ".mem-call-host{ display:contents; }"]) expect([s, css.includes(s)]).toEqual([s, true]);
+    // (Stage 11.7d, D585) the stylesheet as the browser parses it
+    expect(["margin", "white-space", "overflow-wrap"].map((p) => cssValues(null, ".sme-text", p))).toEqual([["0px"], ["pre-wrap"], ["anywhere"]]);
+    expect([cssValues(null, ".mem-call", "display"), cssValues(null, ".mem-call-host", "display")]).toEqual([["flex"], ["contents"]]);
+    expect(cssSelectors().filter((s) => /^\.mem-call-badge\[data-state="?waiting"?\]$/.test(s)).length).toBe(1);
+    // the attribution is a comment: its text is the check (stays text, counted in lint-source-text.caps.json)
     const src = readdirSync(join(ROOT, "web/features/memory")).map((f) => readFileSync(join(ROOT, "web/features/memory", f), "utf8")).join("\n");
-    expect(src).toContain("adapted from pi-pocket (MIT)");
-    expect(src).not.toMatch(/\.style\.|setAttribute\("style"|innerHTML/);
+    expect(src.includes("adapted from pi-pocket (MIT)")).toBe(true);
+    // parsed: property chains, calls, names (comments never count)
+    const n = names(tsFiles("web/features/memory"));
+    expect([[...n.chains].filter((c) => /\.style$/.test(c)), n.ids.has("innerHTML"), callWith(tsFiles("web/features/memory"), "setAttribute", "style")]).toEqual([[], false, 0]);
   });
 
   test("the tab: the counts, then the session's project's notes; the chooser with what waits; approve, edit (Ctrl+Enter), delete (asked), add", async () => {

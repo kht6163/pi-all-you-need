@@ -10,7 +10,8 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { code, tsFiles } from "./helpers/code-ast.ts";
-import { htmlSource, publicSource, spriteSource, lentSource } from "./helpers/source.ts";
+import { spriteSource } from "./helpers/source.ts";
+import { callWith, names } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 import { setPage } from "../web/core/page-ref.ts";
 import { stores as sessionStores } from "../web/core/store.ts";
@@ -128,12 +129,15 @@ describe("Stage 8.7f: the Usage dialog, the chip, /spend and the switch (React)"
     const box = $("spend-dialog");
     expect([box.className, box.hidden, box.parentElement === document.body, box.querySelector(".cf-backdrop")!.id, box.querySelector(".cf-panel")!.className, box.querySelector(".cf-panel")!.getAttribute("aria-labelledby")])
       .toEqual(["confirm spend-dialog", true, true, "spend-backdrop", "cf-panel spd-panel", "spd-title"]);
-    expect(spriteSource()).toContain('<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>');
+    // (Stage 11.7d, D585: the sprite parsed)
+    const gauge = new DOMParser().parseFromString(spriteSource(), "image/svg+xml").getElementById("i-gauge")!;
+    expect([gauge.tagName, gauge.getAttribute("viewBox"), [...gauge.children].map((p) => `${p.tagName}:${p.getAttribute("d")}`)]).toEqual(["symbol", "0 0 24 24", ["path:m12 14 4-4", "path:M3.34 19a10 10 0 1 1 17.32 0"]]);
     expect(existsSync(join(ROOT, "public", "app.d", "spend.js"))).toBe(false);
     // the bridge: no vanilla ext adapters left; Settings > Extensions' list reaches the switch through the port (Stage 8.9h)
-    const bridge = lentSource();
-    for (const gone of ["function extSwitches(", "function extEventBody(", "function openExtension(", "spendFromExtList(body)"]) expect([gone, bridge.includes(gone)]).toEqual([gone, false]);
-    expect(bridge).toMatch(/\b(bridgeCall|callPort)\("spendFromExtList", body\);/);
+    // (Stage 11.7d, D585: lent.ts parsed — its functions and calls)
+    const LENT = ["web/core/page/lent.ts"], lent = names(LENT);
+    expect([["extSwitches", "extEventBody", "openExtension"].filter((f) => lent.fns.has(f)), lent.calls.filter((c) => c === "spendFromExtList")]).toEqual([[], []]);
+    expect(callWith(LENT, "callPort", "spendFromExtList") + callWith(LENT, "bridgeCall", "spendFromExtList")).toBe(1);
     expect([port("spendFromExtList"), ((await W.exposed()).spend as { store: unknown }).store]).toEqual([S.spendFromExtList, S.usage]);
     // no markup from strings in the feature
     expect(["innerHTML", "dangerouslySetInnerHTML", "style"].filter((n) => code(tsFiles("web/features/spend")).names.has(n))).toEqual([]);

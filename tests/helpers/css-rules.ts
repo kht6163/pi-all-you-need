@@ -24,3 +24,26 @@ export function cssValues(media: string | null, selector: string, prop: string):
   const pool = media === null ? top.filter((r) => r.selectorText !== undefined) : top.filter((r) => r.conditionText === media).flatMap((m) => [...m.cssRules]);
   return pool.filter((r) => r.selectorText === selector).map((r) => r.style.getPropertyValue(prop)).filter(Boolean);
 }
+/**
+ * (Stage 11.7d, D585) Every selector of the stylesheet's style rules, at the top level and inside its @media / @supports
+ * blocks, each selector list split at its top-level commas (".a, .b:is(.c, .d)" → ".a", ".b:is(.c, .d)"), in order.
+ */
+export function cssSelectors(): string[] {
+  const out: string[] = [];
+  const walk = (list: any[]) => {
+    for (const r of list) {
+      if (r.selectorText !== undefined) {
+        let depth = 0, from = 0;
+        const s: string = r.selectorText;
+        for (let i = 0; i <= s.length; i++) {
+          const c = s[i];
+          if (c === "(" || c === "[") depth++;
+          else if (c === ")" || c === "]") depth--;
+          else if ((c === "," && depth === 0) || i === s.length) { out.push(s.slice(from, i).trim()); from = i + 1; }
+        }
+      } else if (r.cssRules) walk([...r.cssRules]);
+    }
+  };
+  walk(sheet());
+  return out;
+}

@@ -1,3 +1,4 @@
+// related: whole-tree web/features/cleanup/
 // What a delete loses with a worktree and the archived sessions' cleanup (Stage 6.0k, D333; 6.0l, D334; React since
 // Stage 8.2j, D418): web/features/cleanup in happy-dom with a fake api and a fake vanilla page (its hub, overlay
 // registry, back stack, sheetOpener / focusBack). Replaces tests/ui-cleanup.test.ts (the lib's pieces moved with the
@@ -6,10 +7,12 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { setPage } from "../web/core/page-ref.ts";
 import { standInPage } from "./helpers/imports.ts";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
-import { cssFile, cssSource, missingKeys, publicSource, withLocale } from "./helpers/source.ts";
+import { missingKeys, withLocale } from "./helpers/source.ts";
+import { mentions, names, tsFiles } from "./helpers/ast-names.ts";
+import { cssSelectors } from "./helpers/css-rules.ts";
 import { webEnv } from "./helpers/web.ts";
 
 const W = await webEnv();
@@ -368,17 +371,18 @@ describe("the archived sessions' cleanup sheet (React)", () => {
 });
 
 describe("what is left of it in the page, and its texts", () => {
-  const src = readdirSync(join(ROOT, "web/features/cleanup")).map((f) => readFileSync(join(ROOT, "web/features/cleanup", f), "utf8")).join("\n");
+  // (Stage 11.7d, D585) the feature's code parsed: names, strings and calls (comments never count); its css as the browser reads it
+  const files = tsFiles("web/features/cleanup"), n = names(files);
   test("no vanilla fragment or lib module; the question never uses the page's confirmation (it would close the sheet); the old HOME folders' line stays gone (Stage 7.0d, D377)", () => {
-    expect(() => publicSource("app.d/cleanup.js")).toThrow();
-    expect(src.includes("confirmDanger(")).toBe(false);
-    expect(["/api/cleanup/homes", "cuHomes", "cu-homes", "cleanup.homes"].filter((w) => src.includes(w))).toEqual([]);
-    expect(cssFile("features/cleanup/cleanup.css")).not.toContain("cu-homes");
-    expect(cssSource()).toContain(".cu-pnl{");
+    expect(existsSync(join(ROOT, "public/app.d/cleanup.js"))).toBe(false);
+    expect(n.calls.filter((c) => /(^|\.)confirmDanger$/.test(c))).toEqual([]);
+    expect(["/api/cleanup/homes", "cuHomes", "cu-homes", "cleanup.homes"].filter((w) => mentions(files, w))).toEqual([]);
+    expect(cssSelectors().filter((s) => s.includes("cu-homes"))).toEqual([]);
+    expect(cssSelectors()).toContain(".cu-pnl");
     for (const l of ["ko", "en", "ja", "zh-CN"]) expect([l, withLocale(l, () => tt("cleanup.homesLine"))]).toEqual([l, "cleanup.homesLine"]);
   });
   test("every key in the dictionary; English and Korean read right", () => {
-    const keys = [...src.matchAll(/"(cleanup\.[\w.]+)"/g)].map((m) => m[1]!).filter((k) => !k.endsWith("."));
+    const keys = [...n.strings].filter((k) => /^cleanup\.[\w.]+$/.test(k) && !k.endsWith("."));
     expect(keys.length).toBeGreaterThan(30);
     expect(missingKeys(keys)).toEqual([]);
     withLocale("en", () => {

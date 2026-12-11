@@ -88,6 +88,9 @@ const q = <T extends Element = HTMLElement>(s: string) => document.querySelector
 describe("Stage 8.7h: Settings > Providers (React)", () => {
   test("the CLIProxyAPI card: the address and the write-only key; a save posts the key once, clears it, says what loaded; the key never in the page", async () => {
     await pane();
+    // (Stage 11.7d, D585: was web-endpoints' line of ProvidersPane.tsx) the endpoints' <details> right after the CLIProxyAPI card, the list after it
+    const ep = $("ep-card");
+    expect([ep.tagName, ep.className, ep.previousElementSibling!.id, ep.nextElementSibling!.id, !!ep.querySelector(".ep-title")]).toEqual(["DETAILS", "card prov-custom ep-card", "pv-card", "prov-list", true]);
     expect([$<HTMLInputElement>("pv-url").value, $<HTMLInputElement>("pv-key").placeholder, $("pv-key-hint").textContent, $("pv-current-id").textContent]).toEqual(["http://127.0.0.1:8317", t("pv.keyPlaceholderStored"), t("pv.keyHintStored"), "a"]);
     expect($("pv-card-status").textContent).toContain(t("prov.models_n", { count: 3 }));
     // a new address without a key: asked for the key, nothing sent
@@ -288,13 +291,11 @@ describe("Stage 8.7h: Settings > Providers (React)", () => {
   });
 
   test("(Stage 10.8e, R104 #14) one name for a provider in each dictionary: the Settings tab's (what the owner sees first), no other word", () => {
-    const fs = require("node:fs") as typeof import("node:fs");
-    // [locale, the tab's word, the other words that named it]
+    // [locale, the tab's word, the other words that named it] (Stage 11.7d, D585: the loaded dictionaries' texts, not their files)
     const names: [string, string, string[]][] = [["ko", "프로바이더", ["제공자", "제공사"]], ["ja", "プロバイダー", ["提供元"]], ["zh-CN", "提供商", ["服务商", "提供方"]]];
     const out = names.map(([l, word, others]) => {
-      const src = fs.readFileSync(new URL(`../public/i18n/${l}.js`, import.meta.url), "utf8");
-      const tab = /"settings\.providers": "([^"]*)"/.exec(src)?.[1];
-      return [l, tab === word, others.filter((o) => src.includes(o))];
+      const dict = (globalThis as any).PiaynLocales[l] as Record<string, string>, texts = Object.values(dict);
+      return [l, dict["settings.providers"] === word, others.filter((o) => texts.some((s) => s.includes(o)))];
     });
     expect(out).toEqual(names.map(([l]) => [l, true, []]));
   });

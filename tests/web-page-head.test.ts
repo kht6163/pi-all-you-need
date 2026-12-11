@@ -73,6 +73,26 @@ describe("pageHead", () => {
     expect(["auxStream", "openAux", "closeAux"].every((k) => typeof head.App[k] === "function")).toBe(true);
   });
 
+  // (Stage 11.7d, D585: was web-sse's lines of page-head.ts) what the head hands the hub, run
+  test("the hub's wiring: an aux stream opens with the window's EventSource as it is then; App.auxStream / openAux / closeAux are the hub's; visibilitychange and online reach it", () => {
+    const was = g.EventSource, opened: string[] = [], calls: string[] = [];
+    g.EventSource = class { url: string; constructor(u: string) { this.url = u; opened.push(u); } addEventListener() {} removeEventListener() {} close() {} };
+    const hub = head.hub, vis = hub.visibility, onl = hub.online;
+    try {
+      head.App.auxStream("t-wire", { state: () => {} });
+      const h = head.App.openAux("t-wire", "7");
+      expect([opened.length, head.App.auxList().length]).toEqual([1, 1]);
+      expect(opened[0]).toContain("7");
+      h.close();
+      expect(head.App.auxList()).toEqual([]);
+      hub.visibility = () => calls.push("visibility");
+      hub.online = () => calls.push("online");
+      document.dispatchEvent(new Event("visibilitychange"));
+      dispatchEvent(new Event("online"));
+      expect(calls).toEqual(["visibility", "online"]);
+    } finally { g.EventSource = was; hub.visibility = vis; hub.online = onl; }
+  });
+
   test("hook / sse / overlay (web/core/hub.ts, sse.ts, layers.ts) register on the head (no stand-in legacy needed)", () => {
     const was = g.PiaynBridge;
     g.PiaynBridge = undefined;

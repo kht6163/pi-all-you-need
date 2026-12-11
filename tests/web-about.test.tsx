@@ -4,11 +4,12 @@
 // calls, the CSS, the texts). Replaces tests/ui-about.test.ts's aboutRows and "index.html card, app.js loading" tests.
 // Run: bun test tests/web-about.test.tsx
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./helpers/env.ts";
 import { I18N_LOCALES } from "../src/static.ts";
-import { cssSource, htmlSource, missingKeys, withLocale } from "./helpers/source.ts";
+import { missingKeys, withLocale } from "./helpers/source.ts";
+import { cssSelectors } from "./helpers/css-rules.ts";
 import { mentions, pageFiles } from "./helpers/ast-names.ts";
 import { webEnv } from "./helpers/web.ts";
 
@@ -124,19 +125,16 @@ describe("Stage 8.1d: the about card (React)", () => {
     } finally { act(() => { W.I18N.setLocale(prev, { persist: false }); }); }
   });
 
+  // (Stage 11.7d, D585) General's pane draws it in its #sg-about-card (class, ARIA), after the restart card: run in
+  // tests/web-general.test.tsx "the cards in order with the ids, data-*-opt and ARIA they had"
   test("Settings > General draws it (Stage 8.7g: no island of its own, web/features/general's pane)", () => {
-    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
-    expect(pane).toContain('<section id="sg-about-card" className="card st-card" aria-labelledby="sg-about-h"><AboutCard /></section>');
     expect(existsSync(join(ROOT, "web", "features", "about", "index.ts"))).toBe(false);
   });
 
-  test("app.js draws nothing of it (the card after the restart card in General's pane); CSS and texts", () => {
-    const css = cssSource();
-    const pane = readFileSync(join(ROOT, "web", "features", "general", "GeneralPane.tsx"), "utf8");
-    expect(pane.indexOf('id="sg-about-card"')).toBeGreaterThan(pane.indexOf("<RestartCard t={t} />"));
+  test("app.js draws nothing of it; CSS and texts", () => {
     // (Stage 8.9c: the page's names, parsed - so no relocalize handler of its either)
     for (const gone of ["renderAbout", "loadAbout", "aboutInfo", "sg-about"]) expect([gone, mentions(pageFiles(), gone)]).toEqual([gone, false]);
-    expect(css).toContain(".about-list{");
+    expect(cssSelectors()).toContain(".about-list");
     expect(missingKeys(["settings.about", "about.version", "about.commit", "about.bun", "about.noCommit", "about.loadFailed"])).toEqual([]);
     for (const loc of I18N_LOCALES) withLocale(loc, () => {
       for (const k of ["settings.about", "about.version", "about.commit", "about.noCommit", "about.loadFailed"]) expect([loc, k, W.I18N.t(k) !== k]).toEqual([loc, k, true]);
