@@ -278,4 +278,34 @@ describe("the interrupt task (in-process)", () => {
       expect([await rec("d-2"), await rec(`d-1~${q.id}`)]).toEqual([undefined, undefined]);
     } finally { await h.close(context).catch(() => {}); }
   }, 30_000);
+
+  // (Stage 11.6u, D582) the others too: each goes in a commit that reads the session again. The task run again after
+  // its message went (a restart), the session deleted between its first read and the others (marked: a delete's abort
+  // would pass the task by)
+  test("a session deleted after the Interrupt's message went gets none of the others", async () => {
+    const { openAgent, createSession, sendMessage, context, SessionMeta } = await import("../src/agent.ts");
+    const dir = join(tmp, "inproc-others");
+    mkdirSync(dir, { recursive: true });
+    const agent = await openAgent({ stub: true, dbPath: join(dir, "q.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log() {} });
+    const h: any = agent.harness;
+    h.resume();
+    const conversation = h.conversation;
+    try {
+      const conv: any = await createSession(agent, dir);
+      await sendMessage(conv, "went", { requestId: "o-1" });
+      await conv.waitForIdle(context);
+      // the task's look-up of the session (after its first read): the session is deleted then
+      h.conversation = async (id: any, ctx: any) => {
+        if (Number(id) === Number(conv.id)) await conv.commit(async (tx: any) => { (await tx.doc(SessionMeta, conv.id)).deletedAt = Date.now(); }, context);
+        return conversation.call(h, id, ctx);
+      };
+      const t = await conv.commit((tx: any) => tx.createTask(agent.queueInterruptTask, { content: "went", requestId: "o-1", others: [{ content: "other", mode: "followUp", requestId: "o-2" }] }, { ownership: { kind: "conversation" }, background: true, conversationId: conv.id }), context);
+      for (let i = 0; i < 300 && (await h.getTask(t, context))?.state?.status !== "terminal"; i++) await Bun.sleep(20);
+      expect((await h.getTask(t, context))?.state?.outcome?.status).toBe("completed");
+      expect(await conv.commit((tx: any) => tx.submissionByRequest(conv.id, "o-2"), context)).toBeUndefined();
+    } finally {
+      h.conversation = conversation;
+      await h.close(context).catch(() => {});
+    }
+  }, 30_000);
 });

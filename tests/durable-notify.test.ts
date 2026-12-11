@@ -61,7 +61,9 @@ describe("the reporters' tasks", () => {
 // (Stage 11.4y, D577) an error while a reporter settles its message or follows a move: reported failed (the team
 // reporter as the subagent one; PiP's follow and the workflow node also when it comes out of afterMove), thrown only
 // while the harness closes. The phases called with a stand-in runtime: `read` answers readSignal (MessageGone:
-// nothing), `commits` each commit in turn (an Error: thrown; else run with the stand-in tx).
+// nothing), `commits` each commit in turn (an Error: thrown; else run with the stand-in tx); `run` judges the phase as
+// pi-durable's scheduler does (Stage 11.6u, D582: its rule 6 — a phase that ends running on the checkpoint it began
+// with made no durable progress, and the task faults; a sleep or a wait is not that).
 describe("an error while a reporter settles or follows a move", () => {
   const MOVED = { status: "unanswered", reason: "aborted", detail: { moved: "k2", by: 5 } };
   const runtime = (read: (def: any, key: string) => any, commits: (Error | undefined)[], tx: any = {}, closing = false) => {
@@ -72,9 +74,18 @@ describe("an error while a reporter settles or follows a move", () => {
       conversationId: 7, taskId: 9, signal: ac.signal, done,
       readSignal: async (def: any, key: string) => def.name === "piayn.message-gone" ? undefined : read(def, key),
       commit: async (fn: any) => { const c = commits.shift(); if (c) throw c; const r = await fn(tx); done.push(r); return r; },
+      sleepUntil: async (until: number, checkpoint: unknown) => { done.push({ status: "sleeping", until, checkpoint }); },
+      now: () => 1_000,
       snapshot: async () => ({ createdAt: 1 }),
     };
     return rt;
+  };
+  /** Phase `task.state.checkpoint.phase` of definition `d` run on `rt`; a phase that made no durable progress: the fault. */
+  const run = async (d: any, task: any, rt: any) => {
+    const from = task.state.checkpoint;
+    await d.phases[from.phase](task, rt, {});
+    const end = [...rt.done].reverse().find((r: any) => r?.status !== undefined) ?? { status: "running", checkpoint: from };
+    if (end.status === "running" && JSON.stringify(end.checkpoint) === JSON.stringify(from)) throw new Error(`Task phase ${from.phase} returned without durable progress`);
   };
   const settledAs = (value: unknown) => () => ({ kind: "value", value });
   /** A harness whose session 3 has no submission under any request id (`fail`: reading it throws). */
@@ -88,19 +99,19 @@ describe("an error while a reporter settles or follows a move", () => {
     const task = (key: string, phase: string) => ({ input: { name: "m", memberId: "3", requestId: "team:1" }, state: { checkpoint: { phase, key } } });
     // settle: reading what woke it throws
     let rt = runtime(() => { throw new Error("boom"); }, []);
-    await d.phases.settle(task("k", "settle"), rt, {});
+    await run(d, task("k", "settle"), rt);
     expect(rt.done).toEqual([{ status: "running", checkpoint: { phase: "tell", report: failed("ek") } }]);
     // moved: the moved message's submission cannot be read
     rt = runtime(() => undefined, []);
-    await d.phases.moved(task("k2", "moved"), rt, {});
+    await run(d, task("k2", "moved"), rt);
     expect(rt.done).toEqual([{ status: "running", checkpoint: { phase: "tell", report: failed("ek2") } }]);
     // settle woken by a move, then that read throws (afterMove, awaited inside settle's try)
     rt = runtime(settledAs(MOVED), [new Error("no wait")]);
-    await d.phases.settle(task("k", "settle"), rt, {});
+    await run(d, task("k", "settle"), rt);
     expect(rt.done).toEqual([{ status: "running", checkpoint: { phase: "tell", report: failed("ek2") } }]);
     // the harness closes: thrown (the phase runs again after the restart), nothing told
     rt = runtime(() => { throw new Error("boom"); }, [], {}, true);
-    await expect(d.phases.settle(task("k", "settle"), rt, {})).rejects.toThrow("boom");
+    await expect(run(d, task("k", "settle"), rt)).rejects.toThrow("boom");
     expect(rt.done).toEqual([]);
   });
 
@@ -113,10 +124,10 @@ describe("an error while a reporter settles or follows a move", () => {
     // sent: the submission cannot be read
     let d: any = (createTeams({ ...base, harness: () => harness(new Error("boom")) }).TeamReporter as any).definition;
     let rt = runtime(() => undefined, []);
-    await d.phases.sent(task("sent"), rt, {});
+    await run(d, task("sent"), rt);
     expect(rt.done).toEqual(told("eteam:1"));
     rt = runtime(() => undefined, [], {}, true);
-    await expect(d.phases.sent(task("sent"), rt, {})).rejects.toThrow("boom");
+    await expect(run(d, task("sent"), rt)).rejects.toThrow("boom");
     expect(rt.done).toEqual([]);
     // wait and follow: the message was answered, its answer cannot be read
     const answered = {
@@ -125,14 +136,25 @@ describe("an error while a reporter settles or follows a move", () => {
     };
     d = (createTeams({ ...base, harness: () => answered }).TeamReporter as any).definition;
     rt = runtime(() => undefined, []);
-    await d.phases.wait(task("wait"), rt, {});
+    await run(d, task("wait"), rt);
     expect(rt.done).toEqual(told("eteam:1"));
     rt = runtime(() => undefined, []);
-    await d.phases.follow(task("follow", "r1"), rt, {});
+    await run(d, task("follow", "r1"), rt);
     expect(rt.done).toEqual(told("er1"));
     rt = runtime(() => undefined, [], {}, true);
-    await expect(d.phases.wait(task("wait"), rt, {})).rejects.toThrow("boom");
+    await expect(run(d, task("wait"), rt)).rejects.toThrow("boom");
     expect(rt.done).toEqual([]);
+  });
+
+  // (Stage 11.6u; Stage 11.6a, RV4 #1) a refused send (a full queue) looks again in a moment: a sleep on the same
+  // checkpoint, not a commit of it (that one faulted the task and the answer was lost)
+  test("the team reporter's send: a refused send sleeps on its checkpoint", async () => {
+    const { createTeams } = await import("../src/teams.ts");
+    const d: any = (createTeams({ ...base, harness: () => harness(), send: async () => { throw new Error("queue full"); } }).TeamReporter as any).definition;
+    const report = { key: "k", text: "done", note: "answered" };
+    const rt = runtime(() => undefined, []);
+    await run(d, { input: { name: "m", memberId: "3", requestId: "team:1" }, state: { checkpoint: { phase: "send", report } } }, rt);
+    expect(rt.done).toEqual([{ status: "sleeping", until: 6_000, checkpoint: { phase: "send", report } }]);
   });
 
   test("PiP's follow: what afterMove throws goes into a failed report (couldNot)", async () => {
@@ -143,7 +165,7 @@ describe("an error while a reporter settles or follows a move", () => {
     const f: any = (createPip({ meta, log: () => {}, harness: () => harness(), enabled: () => true, now: () => 1, send: async () => undefined } as any).Follow as any).definition;
     // the move's wait refused (it goes on in this invocation); the "stopped" report's commit throws once
     const rt = runtime(settledAs(MOVED), [new Error("no wait"), new Error("boom")], tx);
-    await f.phases.settle({ input: { key: "pip:1", sessionId: "3", title: "t", requestId: "k" }, state: { checkpoint: { phase: "settle", key: "k" } } }, rt, {});
+    await run(f, { input: { key: "pip:1", sessionId: "3", title: "t", requestId: "k" }, state: { checkpoint: { phase: "settle", key: "k" } } }, rt);
     expect(state.outbox.map((o: any) => o.status)).toEqual(["failed"]);
     expect(state.outbox[0].text).toContain("could not follow it: boom");
   });
@@ -155,7 +177,7 @@ describe("an error while a reporter settles or follows a move", () => {
     const tx = { doc: async (tok: any) => (tok === WorkflowDoc ? doc : tok === saDoc ? { agents: {} } : tok === meta ? { createdAt: 1 } : {}) };
     const n: any = (createWorkflows({ ...base, meta, harness: () => ({ ...harness(), snapshot: async () => ({ createdAt: 1 }) }), subagentsDoc: saDoc, models: {}, messageKind: "k", childInstructions: () => "", onChange: () => {}, errorOutcome: (e: any) => ({ status: "failed", why: String(e?.message) }) }).NodeTask as any).definition;
     const rt = runtime(settledAs(MOVED), [new Error("no wait"), new Error("boom")], tx);
-    await n.phases.settle({ input: { run: "wf1", node: "a", attempt: 1, sessionId: "3", name: "wf1-a", text: "", requestId: "k", deps: [] }, state: { checkpoint: { phase: "settle", key: "k" } } }, rt, {});
+    await run(n, { input: { run: "wf1", node: "a", attempt: 1, sessionId: "3", name: "wf1-a", text: "", requestId: "k", deps: [] }, state: { checkpoint: { phase: "settle", key: "k" } } }, rt);
     expect([doc.runs.wf1.nodes.a.state, doc.runs.wf1.nodes.a.error]).toEqual(["failed", "boom"]);
   });
 });

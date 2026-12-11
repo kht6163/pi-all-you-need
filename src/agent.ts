@@ -69,7 +69,7 @@ import { applyNextChoice, compactionRunning, keepFrom } from "./context-ops.ts";
 import { TIME_GAP_EXTENSION } from "./time-gap.ts"; // the time-gap note (Stage 6.0t, D337)
 export { branchSession, forkedFromInfo, forkPoint, ForkRefused, forkSession, forkTitle, isForkAncestor, resendFork, resendPoint, RESENDS_KEEP, resendText } from "./fork.ts"; // fork and resend (Stage 5.7s6, review R8 S9)
 export type { BranchOptions, ResendCommand, ResendPoint } from "./fork.ts";
-import { context, InputRejected, normalizeTitle, ownOf, projectOf, readModelChoice, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, type OwnModel } from "./session-base.ts"; // a session's base (Stage 5.7s5, review R8 S9)
+import { context, InputRejected, liveMeta, normalizeTitle, ownOf, projectOf, readModelChoice, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock, type OwnModel } from "./session-base.ts"; // a session's base (Stage 5.7s5, review R8 S9)
 export { checkSendable, context, forkedField, getSession, InputRejected, isLegacySession, linkField, normalizeTitle, projectOf, SessionGone, SessionMeta, TITLE_MAX, TitleInvalid, withSessionLock, worktreeField } from "./session-base.ts";
 export type { ForkedFrom, OwnModel, SessionWorktree } from "./session-base.ts";
 import { HISTORY_PAGE, isUserEntry, runFailureWhy, summarize, textOf, userItem, type McpCardLookup } from "./transcript.ts"; // the transcript's view (Stage 5.7s2-5.7s4, review R8 S9)
@@ -658,8 +658,8 @@ export async function openAgent(opts: AgentOptions) {
     let now = undefined as { fresh: boolean; tries: number; max: number; event?: GoalEvent } | undefined;
     await rt.commit(async (tx: any) => {
       now = undefined;
-      const m = await tx.doc(SessionMeta, rt.conversationId);
-      const g: GoalState | undefined = m.createdAt && !m.deletedAt ? m.goal : undefined;
+      const m = await liveMeta(tx, rt.conversationId);
+      const g: GoalState | undefined = m?.goal;
       if (g?.command === check.command) {
         delete g.checking; // (also one a restart left behind)
         const fresh = !(g.counted ?? []).includes(gen);
@@ -935,7 +935,8 @@ export async function openAgent(opts: AgentOptions) {
       if (signal?.aborted) throw e; // the harness closes: the phase runs again after the restart, with the same request id
       const code = e instanceof QueueFull ? "queue_full" : e instanceof InputRejected ? "input_unscannable" : "send_failed";
       opts.log(`session ${cid} scheduled message ${item.id} not sent (${code}): ${errLine(e)}`);
-      await conv.submit({ type: "write", entry: { kind: SCHEDULE_ENTRY_KIND, data: { event: "failed", code, id: item.id, at: Date.now() } } }, context).catch(() => {});
+      // (Stage 11.6u, D582) in a commit that reads the session again: deleted meanwhile, no note in the trash
+      await conv.commit(async (tx: any) => { if (await liveMeta(tx, conv.id)) await conv.admit(tx, { type: "write", entry: { kind: SCHEDULE_ENTRY_KIND, data: { event: "failed", code, id: item.id, at: Date.now() } } }); }, context).catch(() => {});
       return { failed: code };
     }
   };

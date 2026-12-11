@@ -13,7 +13,7 @@ import type { Interrupter } from "./queue-move.ts";
 import { ATTACH_ENTRY_KIND, type AttachmentRef, type ImageContent, imageLimitsOf, type ModelImageInput } from "./upload.ts";
 import { Refusal } from "./refusal.ts";
 import { timeGapEntry } from "./time-gap.ts";
-import { checkSendable, context, type OwnModel, readModelChoice, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock } from "./session-base.ts";
+import { checkSendable, context, liveMeta, type OwnModel, readModelChoice, sessionBusy, SessionGone, SessionMeta, TITLE_MAX, withSessionLock } from "./session-base.ts";
 import { CONTINUABLE, userItem } from "./transcript.ts";
 import type { Agent, ThinkingLevel } from "./agent.ts";
 
@@ -287,9 +287,10 @@ export async function sendMessage(conv: any, text: string, o: SendOptions = {}) 
     for (let attempt = 0; ; attempt++) {
       if (interrupter && requestId !== undefined) await interrupter.requestIds(conv, requests);
       const r: { again: true } | { full: true } | { idle: true } | { id: unknown } | { task: number; started: boolean } = await conv.commit(async (tx: any) => {
-        // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back).
-        const m = await tx.doc(SessionMeta, conv.id);
-        if (!m.createdAt || m.deletedAt) throw new SessionGone("no such session");
+        // Deleted meanwhile: refused before anything else (a throw rolls the whole commit back). Every background task's
+        // send (subagents, teams, workflows, PiP, PR watch, schedules) comes here: this is its read in the commit that admits.
+        const m = await liveMeta(tx, conv.id);
+        if (!m) throw new SessionGone("no such session");
         // Queue cap, read before the admission (table reads come before the commit's first table write, which the
         // admission is). A full queue returns before touching the meta, so title and updatedAt stay as they were. A
         // requestId that was already admitted is an idempotent retry (the admission returns that same submission and

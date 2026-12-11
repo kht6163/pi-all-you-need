@@ -35,6 +35,7 @@ import { errLine } from "./mask.ts";
 import { PIP_REPORT_KIND } from "./pip.ts";
 import { REPORT_ENTRY_KIND } from "./subagents.ts";
 import { terminal as finished, type Notify } from "./durable-wait.ts";
+import { liveMeta } from "./session-base.ts";
 
 /** A queued message queued again behind the moved one; `notify` (Stage 6.1m, D343): the task following it, keyed by its new request id. */
 export type Requeue = { content: unknown; mode: "steer" | "followUp"; requestId: string; entry?: { kind: string; data: unknown }; notify?: Notify };
@@ -187,8 +188,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
         // run again after a restart: after the send, the run it started is not `run` (and is never stopped); after the
         // stop, `run` is gone; a run that came after the move is not this task's to stop
         await runtime.commit(async (tx: any) => {
-          const meta = await tx.doc(deps.meta, id);
-          gone = !meta.createdAt || !!meta.deletedAt; // (deleted meanwhile: nothing goes to a session nobody can open)
+          gone = !(await liveMeta(tx, id)); // (deleted meanwhile: nothing goes to a session nobody can open)
           sent = (await tx.submissionByRequest(id, requestId)) !== undefined;
           running = run !== undefined && Number((await tx.doc(LiveDoc, id)).run?.taskId) === run;
           return undefined;
@@ -212,8 +212,7 @@ export function createQueueMove(deps: QueueMoveDeps) {
             try {
               await runtime.commit(async (tx: any) => {
                 // (Stage 11.6a, RV2 #1) deleted while it stopped the run: a delete's abort passes a background task by
-                const meta = await tx.doc(deps.meta, id);
-                if (!meta.createdAt || meta.deletedAt) { gone = true; return undefined; }
+                if (!(await liveMeta(tx, id))) { gone = true; return undefined; }
                 const receipts = await tx.doc(InterruptsDoc, id);
                 try { await conv.admit(tx, { type: "input", content, requestId, whenBusy: "steer", ...(cm ? { whenIdle: "reject" } : {}), ...(entry ? { entry } : {}), ...(notify ? { notify } : {}) }); }
                 catch (e) { if (cm && e instanceof ConversationIdle) { idle = true; return undefined; } throw e; }
@@ -227,11 +226,17 @@ export function createQueueMove(deps: QueueMoveDeps) {
             try { await conv.configure(change, context); } catch (e: any) { failed("the code mode was not changed for an Interrupt", e); }
           }
         }
-        // in their order, behind it: a request id already admitted finds its submission (nothing is sent twice)
+        // in their order, behind it: a request id already admitted finds its submission (nothing is sent twice); each in a
+        // commit that reads the session again (Stage 11.6u, D582: deleted since the message went, the others stay out)
         for (const o of others ?? []) {
           if (!conv || gone) break;
-          try { await conv.submit({ type: "input", content: o.content, requestId: o.requestId, whenBusy: o.mode, ...(o.entry ? { entry: o.entry } : {}), ...(o.notify ? { notify: o.notify } : {}) }, context); }
-          catch (e: any) { failed("a queued message was not queued again after an Interrupt", e); }
+          try {
+            await runtime.commit(async (tx: any) => {
+              if (!(await liveMeta(tx, id))) { gone = true; return undefined; }
+              await conv.admit(tx, { type: "input", content: o.content, requestId: o.requestId, whenBusy: o.mode, ...(o.entry ? { entry: o.entry } : {}), ...(o.notify ? { notify: o.notify } : {}) });
+              return undefined;
+            }, ctx);
+          } catch (e: any) { failed("a queued message was not queued again after an Interrupt", e); }
         }
         // a message that was not sent leaves no receipt: a retry of its request makes a new handoff (pi-pocket 5da1c7e1)
         await runtime.commit(async (tx: any) => {

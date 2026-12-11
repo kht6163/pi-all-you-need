@@ -126,6 +126,15 @@ export const SessionMeta = defineDoc<{ title: string; createdAt: number; updated
   fork: "initial",
   initial: () => ({ title: "", createdAt: 0, updatedAt: 0 }),
 });
+/**
+ * (Stage 11.6u, D582) Session `id`'s meta read in commit `tx`, or undefined when there is no such session or it is
+ * deleted. A commit that admits into a session starts with it (tests/lint-durable.test.ts): a delete's conversation
+ * abort passes background tasks by (pi-durable abortConversation), so only this read keeps one out of a trashed session.
+ */
+export async function liveMeta(tx: any, id: unknown): Promise<any> {
+  const m = await tx.doc(SessionMeta, id);
+  return m?.createdAt && !m.deletedAt ? m : undefined;
+}
 
 /** Whether the session runs an answer now (pi.live run): a code mode change waits for an idle session. */
 async function sessionBusy(conv: any): Promise<boolean> {

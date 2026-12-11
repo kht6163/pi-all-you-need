@@ -14,6 +14,7 @@ import { MAX_SCHEDULE_TEXT, ScheduleDoc, ScheduleRefused, scheduleRequest, sched
 import { registerSecret } from "../src/mask.ts";
 import { transcriptMarkdown } from "../src/export.ts";
 import { cleanEnv, tmpHome } from "./helpers/env.ts";
+import { gate } from "./helpers/gate.ts";
 import { sseState } from "./helpers/http.ts";
 import { poll } from "./helpers/poll.ts";
 import { startServer, waitLog, type Srv } from "./helpers/server.ts";
@@ -106,8 +107,9 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
   const req = (when: string, zone = "UTC") => scheduleRequest({ when, zone }, Date.now() + offset);
   let offset = 0;
   const logged: string[] = [];
+  let onLog: ((l: string) => void) | undefined;
   const open = (dir: string, changed: string[] = []) => A.openAgent({
-    stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (l: string) => { logged.push(l); },
+    stub: true, dbPath: join(dir, "a.sqlite"), workspace: dir, shellPath: "/bin/sh", modelId: "x", log: (l: string) => { logged.push(l); onLog?.(l); },
     now: () => Date.now() + offset, scheduleTickMs: 25, onSchedule: (id) => changed.push(id),
   });
   async function withAgent(name: string, fn: (agent: Opened, c: any, changed: string[]) => Promise<void>) {
@@ -171,6 +173,30 @@ describe("the schedule task in the agent (harness clock moved ahead)", () => {
       offset = 60 * MIN;
       await Bun.sleep(200);
       expect(scheduledUsers(await state(c)).length).toBe(2);
+    });
+  }, 30000);
+
+  // (Stage 11.6u, D582) the note of a message that could not go is written in a commit that reads the session again: one
+  // deleted between the refusal and the note (marked: a delete's abort passes the background schedule task by) gets none
+  test("a session deleted as its scheduled message is refused gets no note of it", async () => {
+    await withAgent("deleted-note", async (agent, c) => {
+      const g = gate(tmp, "deleted-note");
+      await A.sendMessage(c, `STUB_BASH:${g.cmd}`, { whenBusy: "steer", choose: agent.chooseNext });
+      await poll("the condition", async () => (await state(c)).busy);
+      for (let i = 0; i < 10; i++) await A.sendMessage(c, `q${i}`, { whenBusy: "followUp", choose: agent.chooseNext });
+      await A.addSchedule(agent, c, req("in 10m too many"));
+      let marked: Promise<unknown> | undefined;
+      onLog = (l) => {
+        if (!/scheduled message 1 not sent \(queue_full\)/.test(l)) return;
+        onLog = undefined;
+        marked = c.commit(async (tx: any) => { (await tx.doc(A.SessionMeta, c.id)).deletedAt = Date.now(); }, ctx);
+      };
+      try {
+        offset = 11 * MIN;
+        await poll("the schedule ends", async () => marked && !(await agent.harness.snapshot(ScheduleDoc, c.id, ctx))?.items?.["1"]);
+        await marked;
+        expect((await state(c)).items.filter((i: any) => i.type === "note").map((i: any) => i.code)).toEqual([]);
+      } finally { onLog = undefined; g.open(); }
     });
   }, 30000);
 

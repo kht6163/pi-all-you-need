@@ -25,6 +25,7 @@ import { HeldDoc, type HeldItem } from "./held.ts";
 import { clipMasked, errLine, maskAll } from "./mask.ts";
 import { mcpOrigin, noteMcpOrigin } from "./mcp/tools.ts";
 import { queuedRequestIds, takeQueued } from "./queue-move.ts";
+import { liveMeta } from "./session-base.ts";
 
 const context = BACKGROUND_CONTEXT;
 const plain = <T>(x: T): T => (x === undefined ? x : JSON.parse(JSON.stringify(x)));
@@ -115,8 +116,8 @@ export function createQueueHold(deps: QueueHoldDeps) {
       let follower: HeldItem["notify"];
       const sent: boolean = await conv.commit(async (tx: any) => {
         follower = undefined;
-        const meta = await tx.doc(deps.meta, conv.id);
-        if (!meta.createdAt || meta.deletedAt) throw deps.gone();
+        const meta = await liveMeta(tx, conv.id);
+        if (!meta) throw deps.gone();
         const doc = await tx.doc(HeldDoc, conv.id);
         const at = doc.items.findIndex((it: HeldItem) => it.key === k);
         if (at < 0) return false; // (dropped or sent meanwhile)
