@@ -19,13 +19,12 @@ import { rankLauncher } from "../lib/core-ui.ts";
 import { ENDPOINT_LEVELS, endpointStatus } from "../lib/endpoints-first.ts";
 import { panelsGet } from "../lib/panels.ts";
 import { runningZoneName } from "../lib/running.ts";
-import { SEND_IDS_KEY } from "../lib/send-id.ts";
 import { subagentGroupText } from "../lib/subagents.ts";
 import { exposed } from "./test-window.ts";
 
 /** The web/lib names the e2e steps read from window.PiaynLib (tests/e2e.test.ts, tests/e2e.d/*.ts). */
-export const E2E_LIB = ["COMMANDS", "ENDPOINT_LEVELS", "SEND_IDS_KEY", "endpointStatus", "filterSessions", "newSessionTarget", "panelsGet", "rankLauncher", "requestErrorText", "runningZoneName", "sessionWords", "subagentGroupText"] as const;
-const PiaynLib: Record<(typeof E2E_LIB)[number], unknown> = { COMMANDS, ENDPOINT_LEVELS, SEND_IDS_KEY, endpointStatus, filterSessions, newSessionTarget, panelsGet, rankLauncher, requestErrorText, runningZoneName, sessionWords, subagentGroupText };
+export const E2E_LIB = ["COMMANDS", "ENDPOINT_LEVELS", "endpointStatus", "filterSessions", "newSessionTarget", "panelsGet", "rankLauncher", "requestErrorText", "runningZoneName", "sessionWords", "subagentGroupText"] as const;
+const PiaynLib: Record<(typeof E2E_LIB)[number], unknown> = { COMMANDS, ENDPOINT_LEVELS, endpointStatus, filterSessions, newSessionTarget, panelsGet, rankLauncher, requestErrorText, runningZoneName, sessionWords, subagentGroupText };
 
 const g = () => globalThis as unknown as Record<string, any>;
 const P = (): any => g().__piaynPage;
@@ -107,8 +106,6 @@ const testWindow = {
   get changeLooks() { return pv().changeLooks; },
   get refreshChangeCount() { return pv().refreshChangeCount; },
   // web/features/composer/commands.ts (Stage 8.7c: app.js's adapters; the registry's names: web/core/commands.ts)
-  get closeCommands() { return P().closeCommands; },
-  get updateCommands() { return P().updateCommands; },
   get commandNames() { return pv().commandNames; },
   // app.js (the dialogs' session name; was app.d/ctx-dialog.js's)
   get sessionName() { return P().sessionName; },
@@ -191,17 +188,13 @@ const testWindow = {
   // web/features/subagents (React since Stage 8.4c): PiaynBridge.provided.subagents
   get openSubagents() { return pv().subagents.openSubagents; },
   get saChildren() { return pv().subagents.children; }, set saChildren(v) { pv().subagents.children = v; },
-  get saGroupCards() { return pv().subagents.saGroupCards; },
   get saSyncCards() { return pv().subagents.saSyncCards; },
   get saSyncParent() { return pv().subagents.saSyncParent; },
-  get saUnfolded() { return pv().subagents.saUnfolded; },
   // the thinking menu (web/features/model-chip since Stage 8.7d)
   // web/features/viewer (React since Stage 8.3d): what it provides
   get openFileViewer() { return pv().viewerOpen; },
   // web/features/memory (React since Stage 8.2e: what it provides)
   get memCalls() { const m = pv().memory; return m && m.memCalls; },
-  get memCallsLoad() { const m = pv().memory; return m && m.memCallsLoad; },
-  get memCallsRender() { const m = pv().memory; return m && m.memCallsRender; },
   // web/features/webhooks (React since Stage 8.2d: what it provides)
   get loadWebhooks() { const w = pv().webhooks; return w && w.load; },
   get renderWebhooks() { const w = pv().webhooks; return w && w.render; },

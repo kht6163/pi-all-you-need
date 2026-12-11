@@ -27,8 +27,8 @@ import { Line, LpSheet, OvAgents, Panel } from "./LpSheet.tsx";
 import { bg } from "../background/store.ts";
 import { registerTranscriptView } from "../transcript/views.ts";
 import {
-  hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saGroupCards, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
-  saSyncParent, saTeam, saTitleKey, saUnfolded, setSaChildren, syncSubagents,
+  hasSubagents, lpRoomy, openSubagents, saChildren, saClear, saIcon, saSheetClose, saSheetOpen, saStore, saSyncArea, saSyncCards,
+  saSyncParent, saTeam, saTitleKey, setSaChildren, syncSubagents,
 } from "./store.ts";
 import { subagentCounts } from "../../lib/subagents.ts";
 
@@ -56,10 +56,10 @@ contribute("overview", { order: 10, id: "agents", Component: OvAgents });
 hostPart("app.end", { tag: "aside", id: "lp", hidden: true }, Panel, { order: 40 });
 hostPart("composer.beforeQueue", { tag: "button", id: "lp-line", className: "glass", type: "button", hidden: true, "aria-haspopup": "dialog", "aria-expanded": "false", onClick: (e: { currentTarget: HTMLElement }) => { e.currentTarget.focus(); saSheetOpen(); } }, Line); // (focused first: a browser that does not focus a pressed button gets the focus back here on close)
 part("layers", LpSheet, { order: 150 });
-// window.__piayn (e2e): the children (a step sets made-up ones), the cards' grouping and drawing, the parent line, the fold
+// window.__piayn (e2e): the children (a step sets made-up ones), the cards' drawing, the parent line
 expose("subagents", {
   get children() { return saChildren(); }, set children(v) { setSaChildren(v); },
-  openSubagents, saGroupCards, saSyncCards, saSyncParent, saUnfolded,
+  openSubagents, saSyncCards, saSyncParent,
 });
 
 if (page.has("on")) {

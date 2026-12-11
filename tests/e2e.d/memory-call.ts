@@ -54,15 +54,8 @@ export default [
       await leave(page);
       await page.until(`document.readyState === "complete" && ${state(0)} === "approved" && ${state(1)} === "kept" && ${state(2)} === "applied" && !!__piayn.lastState && document.getElementById("log").dataset.cached === undefined && !__piayn.memCalls.loading`, "the same after a reload (the server's state, its notes loaded)");
       expect(await page.eval(`document.querySelectorAll("#log .mem-call button").length`)).toBe(0);
-      // the notes cannot be fetched (offline, a restart): one request, no loop from the cards' own render; the next
-      // change (here an explicit load) fetches them again and the cards come back
-      await page.eval(`(() => { window.__memGets = 0; window.__fetch = window.fetch; window.fetch = (u, o) => (String(u).startsWith("/api/memory/") ? (window.__memGets++, Promise.reject(new TypeError("offline"))) : window.__fetch(u, o)); })()`);
-      await page.eval(`(() => { __piayn.memCalls.notes = null; __piayn.memCallsRender(); })()`);
-      await page.until(`window.__memGets >= 1 && !__piayn.memCalls.loading`, "the failed load");
-      await page.eval(`new Promise((r) => setTimeout(r, 100))`);
-      expect(await page.eval(`window.__memGets`)).toBe(1);
-      await page.eval(`(() => { window.fetch = window.__fetch; __piayn.memCallsLoad(__piayn.memCalls.pid); })()`);
-      await page.until(`${state(0)} === "approved" && ${state(2)} === "applied"`, "the cards back after the next load");
+      // (Stage 11.7w) the notes that cannot be fetched (one request, no loop; the next load brings the cards back):
+      // tests/web-memory.test.tsx "under the call: … a failed load is not tried again by itself"
     },
   },
   {

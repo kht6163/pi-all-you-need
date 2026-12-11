@@ -242,7 +242,7 @@ export default [
   {
     // (Stage 5.2c, D273) state.linkedProgress drawn: a working one's line (turn and tools, what it does, its ticking
     // time; Stage 5.8v: in the area's row, no more on the card), a turn's spawns as one group with its counts in its first
-    // card, which follow the children; the area's counts; a long group's fold (the grouping over made-up cards in the page)
+    // card, which follow the children; the area's counts
     name: "subagents (Stage 5.2c): a working one's progress line and ticking time in the area's row; a group's counts in its first card follow the children; the fold",
     async run(ctx) {
       const { page } = ctx;
@@ -268,19 +268,7 @@ export default [
       // stopped: no line, the counts follow
       expect(await postFromPage(page, `/api/sessions/${kid}/abort`, {})).toBe(200);
       await page.until(`${busy}.dataset.status === "stopped" && !${row}.querySelector(".sa-progress") && ${busy}.querySelector(".sa-run-counts").textContent === ${counts([["done", 1], ["stopped", 1]])}`, "stopped: the counts follow");
-      // a group of 7: its finished cards past the first fold (at work, waiting, failed never), "+K done" opens it
-      expect(await page.eval(`(() => {
-        const sts = ["idle", "working", "idle", "queued", "failed", "stopped", "idle"], box = document.createElement("div"), keep = __piayn.saChildren;
-        sts.forEach((_, i) => { const d = document.createElement("div"); d.className = "sa-card"; d.dataset.sid = String(900001 + i); d.dataset.kind = "subagent"; box.append(d); });
-        try {
-          __piayn.saChildren = sts.map((status, i) => ({ name: "n" + i, id: String(900001 + i), status }));
-          __piayn.saGroupCards([...box.children]);
-          const shut = [...box.children].map((n) => n.dataset.fold || "").join(","), head = box.firstChild.__saRun;
-          __piayn.saUnfolded.add("900001"); __piayn.saGroupCards([...box.children]);
-          const open = [...box.children].map((n) => n.dataset.fold || "").join(",");
-          return [shut, head.fold, head.open, open, box.children[1].__saRun];
-        } finally { __piayn.saChildren = keep; __piayn.saUnfolded.delete("900001"); }
-      })()`)).toEqual([",,1,,,1,1", 3, false, ",,,,,,", null]);
+      // (Stage 11.7w) a group of 7 folding its finished cards past the first: tests/web-subagents.test.tsx "(5.2c) a group of cards: …"
     },
   },
 ] satisfies E2EStep[];

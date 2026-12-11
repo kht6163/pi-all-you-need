@@ -15,7 +15,7 @@ import { onClose, onOpen, onState } from "../../core/lifecycle.ts";
 import { settingsPane } from "../../core/settings.tsx";
 import type { CallItem } from "./CallPart.tsx";
 import { Chip } from "./Chip.tsx";
-import { hideChip, memCalls, memCallsLoad, memCallsRender, openMemory, resetCalls, syncMemChip, tabLink } from "./calls.ts";
+import { hideChip, memCalls, openMemory, resetCalls, syncMemChip, tabLink } from "./calls.ts";
 import { lazyPart } from "../../core/lazy-part.tsx";
 import { withCss } from "../../core/css.ts";
 
@@ -55,5 +55,5 @@ sse("extensions", (ev) => {
   if (x && typeof x.on === "boolean") tabLink.switched?.(x.on);
 }, 83);
 
-// what the e2e reads as window.__piayn.memCalls / memCallsLoad / memCallsRender (web/core/test-window.ts)
-expose("memory", { memCalls, memCallsLoad, memCallsRender });
+// what the e2e reads as window.__piayn.memCalls (web/core/test-window.ts)
+expose("memory", { memCalls });

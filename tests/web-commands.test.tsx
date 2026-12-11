@@ -109,9 +109,15 @@ describe("the / popup", () => {
     args = { head: "Levels of M", note: null, items: [{ fill: "/thinking low", name: "low", label: "", desc: "less", now: false }, { fill: "/thinking high", name: "high", label: "", desc: "more", now: true }] };
     const p = page();
     await p.type("/thinking ");
-    expect([p.box().querySelector(".cmd-head")!.textContent, p.rows()]).toEqual(["Levels of M", ["low", ">high"]]);
+    expect([p.box().querySelector(".cmd-head")!.textContent, p.rows(), [...p.box().querySelectorAll(".cmd-opt")].map((o) => o.querySelector(".cmd-now")?.textContent ?? "")]).toEqual(["Levels of M", ["low", ">high"], ["", T("think.now")]]);
     expect(await p.key("Enter")).toBe(true);
     expect([p.ta.value, submits]).toEqual(["/thinking high", 1]);
+    // (was tests/e2e.d/thinking.ts' 3.6h step) a model without levels: the note (why, the hint), the models that have them under their group; Tab fills "/model …"
+    args = { head: "Levels of N", note: { text: "N has none", sub: "pick one", group: "With levels" }, items: [{ fill: "/model a/r", name: "/model", label: "R", desc: "Low · High", now: false }] };
+    await p.type("/thinking ");
+    expect([[...p.box().querySelectorAll(".cmd-head")].map((n) => n.textContent), p.box().querySelector(".cmd-note-text")!.textContent, p.rows(), p.box().querySelector(".cmd-level")!.textContent]).toEqual([["Levels of N", "With levels"], "N has nonepick one", [">/model"], "R"]);
+    expect(await p.key("Tab")).toBe(true);
+    expect([p.ta.value, submits]).toEqual(["/model a/r", 1]);
   });
 });
 

@@ -6,7 +6,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { webEnv } from "./helpers/web.ts";
 
-await webEnv();
+const W = await webEnv();
+const t = (k: string, p?: Record<string, unknown>) => W.I18N.t(k, p);
 const H = await import("../web/core/page-head.ts");
 const M = await import("../web/core/page/me.ts");
 const C = await import("../web/core/page/composer.ts");
@@ -258,8 +259,11 @@ describe("pageModelCommands", () => {
     // no levels (the global default is a model without them): the reasoning models instead
     me.applyMe({ provider: { configured: true, modelState: "ok", default: { provider: "a", modelId: "n" } } });
     const none: any = thinkingArgs("", () => {});
-    expect([none.items.map((i: any) => i.fill), typeof none.note.text]).toEqual([["/model a/r"], "string"]);
+    expect([none.items.map((i: any) => `${i.fill}|${i.label}`), none.note.text, none.head]).toEqual([["/model a/r|R"], t("cmd.noThinking", { model: "N" }), t("think.listHead", { model: "N" })]);
     me.applyMe({ provider: { configured: true, modelState: "ok", default: { provider: "a", modelId: "r" } } });
+    // (was tests/e2e.d/thinking.ts' 3.6h step) the model's levels in order under its head, the current one marked; typing filters
+    const all: any = thinkingArgs("", () => {});
+    expect([all.head, all.note, all.items.map((i: any) => `${i.name}|${i.now}`)]).toEqual([t("think.listHead", { model: "R" }), null, ["off|true", "low|false", "high|false"]]);
     const some: any = thinkingArgs("h", () => {});
     expect(some.items.map((i: any) => i.fill)).toEqual(["/thinking high"]);
   });

@@ -1,11 +1,10 @@
-// Stage 3.8b (D145): the queue bar's Interrupt. Only while the agent works; chosen, it is pressed (red) and the
-// composer says so; a message sent with it stops the long answer at once and is answered; then the bar is back on the
-// remembered mode (never saved as it). An unused Interrupt goes back when the agent stops. Stage 4.1g (D195): Edit
-// takes a queued message (and its file) back into the composer. Stage 4.1l (D199): Ctrl/⌘+Shift+Enter (4.8j) sends the other
-// way. Stage 4.8j (D245): Enter is a new line, Ctrl+Enter sends; on a touch screen only the button sends. Stage 4.9r: a
-// submit while the message before is still on its way is not sent and says so (the POST held with holdRequests).
+// Stage 3.8c: a queued message's chip menu (Steer, Esc, Interrupt asks once). Stage 4.1g (D195): Edit takes a queued
+// message (and its file) back into the composer. Stage 4.1l (D199): Ctrl/⌘+Shift+Enter (4.8j) sends the other way.
+// Stage 4.8j (D245): Enter is a new line, Ctrl+Enter sends; on a touch screen only the button sends. (Stage 11.7w) The
+// one-use Interrupt (3.8b: the composer says so, never remembered, gone after a send or idle) and a submit while the one
+// before is on its way (4.9r: not sent, says so) are tests/web-composer.test.tsx' "the send modes …" and "while its
+// message is on its way …"; the server's stop for an interrupting message is tests/interrupt.test.ts.
 import { expect } from "bun:test";
-import { holdRequests } from "../helpers/browser.ts";
 import { freshSession, laterSession, MOD, OTHER_MOD, postFromPage, setValue, submit, tr, viewport, type E2ECtx, type E2EStep } from "../helpers/e2e.ts";
 
 // a real Enter key press (CDP modifiers: Ctrl 2, Meta 4, Shift 8); `text` "\\r" is what a plain Enter types. (Stage
@@ -18,7 +17,6 @@ const press = async (page: E2ECtx["page"], modifiers: number, text?: string) => 
 // (Stage 4.9r) working, and the page's own send answered: until then (sending) the next submit is not sent. The
 // session's busy event can come before the POST's answer (the server is busy as the run starts).
 const WORKING = "__piayn.busy && !__piayn.sending";
-const PLACEHOLDER = `document.getElementById("text").placeholder`;
 const MODE = `localStorage.getItem("piayn-busy-mode")`;
 // (Stage 9.9q) a queued message is its chip in the composer only (the log draws no bubble for it): the chip with these words
 const CHIP = (text: string) => `[...document.querySelectorAll("#queue-chips .q-chip")].find((c) => c.querySelector(".q-text").textContent === ${JSON.stringify(text)})`;
@@ -26,41 +24,11 @@ const OPT = (text: string, to: string) => `${CHIP(text)}.querySelector('.q-menu 
 
 export default [
   {
-    name: "queue-modes (Stage 3.8b; 9.9c: no bar button, page.setBusyMode): the one-use Interrupt stops the run for one message, then goes back; the composer says so; never remembered",
-    timeout: 30_000,
-    async run(ctx) {
-      const { page } = ctx;
-      const sid = await freshSession(ctx);
-      expect(await page.eval<number>(`document.querySelectorAll("#queue-bar [data-mode]").length`)).toBe(0); // (Q5: Settings > General's row)
-      await submit(page, "STUB_LONG:3000@400");
-      await page.until(WORKING, "working");
-      const saved = await page.eval<string | null>(`localStorage.getItem("piayn-busy-mode")`);
-      const interrupt = await tr(page, "composer.busyInterrupt");
-      await page.eval(`__piayn.setBusyMode("interrupt")`);
-      expect(await page.eval<string>(PLACEHOLDER)).toBe(interrupt);
-      expect(await page.eval<string | null>(`localStorage.getItem("piayn-busy-mode")`)).toBe(saved); // never remembered
-      await submit(page, "never mind");
-      await page.until(`!__piayn.busy && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: never mind"))`, "the message answered after the stop");
-      // chosen but unused: back when the agent stops
-      await submit(page, "STUB_LONG:3000@400");
-      await page.until(WORKING, "working again");
-      expect(await page.eval<string>(PLACEHOLDER)).not.toBe(interrupt); // (used once: gone)
-      await page.eval(`__piayn.setBusyMode("interrupt")`);
-      expect(await page.eval<string>(PLACEHOLDER)).toBe(interrupt);
-      expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!__piayn.busy`, "stopped");
-      await submit(page, "STUB_LONG:3000@400");
-      await page.until(`${WORKING} && ${PLACEHOLDER} !== ${JSON.stringify(interrupt)}`, "an unused Interrupt went back when idle");
-      expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
-      await page.until(`!__piayn.busy`, "stopped again");
-    },
-  },
-  {
     name: "queue-modes (Stage 3.8c; 9.9q: its chip's menu, no bubble in the log): a queued message moves to Steer, Esc closes the menu, Interrupt asks once more and sends it first",
     timeout: 40_000,
     async run(ctx) {
       const { page } = ctx;
-      const sid = await laterSession(ctx);
+      const sid = await freshSession(ctx);
       await submit(page, "STUB_LONG:3000@400");
       await page.until(WORKING, "working");
       for (const [text, whenBusy] of [["m1", "followUp"], ["m2", "followUp"]]) {
@@ -155,28 +123,6 @@ export default [
       await page.until(`${Q("by send")} && ${Q("by send")}.querySelector(".q-mode").textContent === ${JSON.stringify(steer)}`, "Ctrl+Enter steers as chosen");
       expect(await postFromPage(page, `/api/sessions/${sid}/abort`, {})).toBe(200);
       await page.until(`!__piayn.busy`, "stopped");
-    },
-  },
-  {
-    name: "queue-modes (Stage 4.9r): a send while the one before is still on its way is not sent and says so until that one is gone",
-    timeout: 30_000,
-    async run(ctx) {
-      const { page } = ctx;
-      const sid = await laterSession(ctx);
-      const hold = await holdRequests(page, `*/api/sessions/${sid}/messages*`);
-      try {
-        await submit(page, "held one");
-        await hold.paused();
-        expect(await page.eval<boolean>(`__piayn.sending && document.getElementById("notice").hidden`)).toBe(true);
-        await page.eval(`document.getElementById("form").requestSubmit()`); // (Ctrl+Enter again on the held text)
-        await page.until(`!document.getElementById("notice").hidden && document.getElementById("notice").textContent === PiaynI18n.t("send.stillSending")`, "it says the one before is still being sent");
-        expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("held one");
-        expect(hold.ids.length).toBe(1); // not sent a second time
-      } finally { await hold.release(); }
-      await page.until(`!__piayn.busy && !__piayn.sending && [...document.querySelectorAll("#col .msg-assistant")].some((n) => n.textContent.includes("stub reply: held one"))`, "the first one answered");
-      expect(await page.eval<string[]>(`[...document.querySelectorAll("#col .msg-user:not(.queued) .bubble")].map((b) => b.textContent)`)).toEqual(["held one"]);
-      expect(await page.eval<string>(`document.getElementById("text").value`)).toBe("");
-      expect(await page.eval<boolean>(`document.getElementById("notice").hidden`)).toBe(true); // it was the same text: nothing to send again
     },
   },
   {

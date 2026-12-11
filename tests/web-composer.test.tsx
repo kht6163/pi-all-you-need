@@ -207,7 +207,7 @@ describe("the send", () => {
     // (set by the action itself, not a later render: the quote strip's MutationObserver and a put read them at once)
     expect([p.text().readOnly, p.form.hasAttribute("data-sending"), p.form.getAttribute("aria-busy"), (p.q("#send") as HTMLButtonElement).disabled]).toEqual([true, true, "true", true]);
     await act(async () => { p.form.requestSubmit(); });
-    expect(p.q("#notice").textContent).toBe(T("send.stillSending"));
+    expect([p.q("#notice").textContent, p.q("#notice").hidden, p.text().value, sent().length]).toEqual([T("send.stillSending"), false, "first words", 1]); // (not sent a second time)
     await act(async () => { p.c.put("s1", { text: "> quoted" }); });
     expect(p.text().value).toBe("first words"); // (waits: the send clears the box only while it still holds its words)
     await act(async () => { take({}); });
@@ -215,6 +215,33 @@ describe("the send", () => {
     expect([p.text().readOnly, p.form.hasAttribute("data-sending"), p.text().value, p.q("#notice").hidden]).toEqual([false, false, "> quoted", true]);
     expect(rec.emits.map(([n, x]) => [n, x.phase, x.text])).toEqual([["composeText", "send", "first words"], ["composeText", "put", "> quoted"]]);
     expect(sent()[0]![1]).toEqual({ text: "first words", whenBusy: "steer", requestId: "req-1" });
+  });
+
+  // (Stage 4.9d, D248; was tests/e2e.d/composer-send.ts' first step) the server's taking it once by request id: tests/interrupt.test.ts "a retried request id …"
+  test("a send whose answer was lost (a network error) keeps its request id: Send again goes with it; a 2xx ends it (the same words later: a new id), and so do edited words", async () => {
+    let n = 0;
+    const p = page({ uuid: () => `req-${++n}` });
+    act(() => { stores().session.setState({ sid: "s1" }); });
+    let lose = true;
+    answer = (path) => (path.endsWith("/messages") && lose ? new TypeError("Failed to fetch") : {});
+    const send = async () => { await act(async () => { p.form.requestSubmit(); }); await p.settle(); };
+    await p.type("only once");
+    await send();
+    expect([p.text().value, p.text().readOnly, !!storage.getItem(SEND_IDS_KEY)]).toEqual(["only once", false, true]); // (kept for another try)
+    lose = false;
+    await send();
+    expect([p.text().value, storage.getItem(SEND_IDS_KEY)]).toEqual(["", null]);
+    await p.type("only once"); // taken: the same words later are a new message
+    await send();
+    lose = true;
+    await p.type("edit me");
+    await send();
+    lose = false;
+    await p.type("edit me too"); // (its input event drops the kept id: typed back to the same words, still a new one)
+    await p.type("edit me");
+    await send();
+    expect(sent().map(([, b]) => `${b.text}:${b.requestId}`)).toEqual(["only once:req-1", "only once:req-1", "only once:req-2", "edit me:req-3", "edit me:req-4"]);
+    expect([p.text().value, storage.getItem(SEND_IDS_KEY)]).toEqual(["", null]); // (nothing kept once known sent)
   });
 
   test("no project: the picker asks (askedForProject); the words stay, no notice, nothing sent", async () => {
@@ -294,13 +321,16 @@ describe("the send", () => {
     act(() => { p.c.setBusyMode("interrupt"); }); // (a second press puts it back)
     expect(p.c.sendMode()).toBe("followUp");
     act(() => { p.c.setBusyMode("interrupt"); });
+    expect(p.text().placeholder).toBe(T("composer.busyInterrupt")); // (the composer says so)
     await p.type("now");
     await act(async () => { p.form.requestSubmit(); });
     await p.settle();
-    expect([sent()[0]![1].whenBusy, p.c.sendMode()]).toEqual(["interrupt", "followUp"]);
+    expect([sent()[0]![1].whenBusy, p.c.sendMode(), p.text().placeholder]).toEqual(["interrupt", "followUp", T("composer.busyFollowUp")]);
     act(() => { p.c.setBusyMode("interrupt"); });
     act(() => { stores().session.setState({ busy: false }); });
     expect(p.c.sendMode()).toBe("followUp");
+    act(() => { stores().session.setState({ busy: true }); });
+    expect(p.text().placeholder).toBe(T("composer.busyFollowUp")); // (the unused Interrupt went back when idle)
     act(() => { stores().session.setState({ busy: true }); p.c.setBusyMode("interrupt"); });
     act(() => { stores().session.setState({ sid: "s2" }); });
     expect(p.c.sendMode()).toBe("followUp");

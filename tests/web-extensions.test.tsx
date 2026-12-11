@@ -420,9 +420,10 @@ describe("Stage 8.7g: Settings > Extensions > No progress (NoProgressCard.tsx; w
     const line = document.getElementById("np-msg")!;
     expect([value("bg-quiet"), line.hidden, line.className, line.textContent]).toEqual([t("np.hours", { count: 1 }), false, "pv-meta np-msg error", t("np.failed", { error: L.requestErrorText("bad_background_quiet", "no", { max: 10080 }) })]);
     act(() => sel("bg-quiet").click());
+    expect([...document.querySelectorAll('.smc-listbox [role="option"]')].map((o) => (o as HTMLElement).dataset.value)).toEqual(["0", "15", "30", "60", "120", "240", "480"]);
     act(() => (document.querySelector('.smc-listbox [role="option"][data-value="0"]') as HTMLElement).click());
     await act(async () => { held[6]!.go({ quietMinutes: 0 }); });
-    expect([value("bg-quiet"), line.hidden]).toEqual([t("np.never"), true]);
+    expect([value("bg-quiet"), line.hidden, held[6]!.body, document.activeElement === sel("bg-quiet")]).toEqual([t("np.never"), true, { quietMinutes: 0 }, true]);
     // the same time picked again: nothing sent
     act(() => sel("bg-quiet").click());
     act(() => (document.querySelector('.smc-listbox [role="option"][data-value="0"]') as HTMLElement).click());
