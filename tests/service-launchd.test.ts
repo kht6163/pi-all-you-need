@@ -7,6 +7,7 @@
 //   bun test tests/service-launchd.test.ts
 import { afterAll, describe, expect, test } from "bun:test";
 import { appendFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { SERVE_PORT, serviceCommand, SERVICE_ENV } from "../src/service.ts";
 import { agentsDir, THROTTLE_S, throttleS, launchdLabel, launchdService, launchdSupervision, LIFELINE_WAIT_MS, LOG_KEEP, LOG_MAX, openOwnLog, parsePrint, PLIST_HEADER, plistServe, plistText, readPlist, reapLeft, rotateLog, shownPlistDiff, xmlText } from "../src/service-launchd.ts";
@@ -425,7 +426,7 @@ describe("(c2) the supervisor as the launchd agent's main process", () => {
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-const [run, count, seen] = process.argv.slice(2);
+const [run, count, seen, mcpNonce] = process.argv.slice(2);
 const n = (existsSync(count) ? Number(readFileSync(count, "utf8")) : 0) + 1;
 writeFileSync(count, String(n));
 process.send?.({ type: "ready" });
@@ -438,7 +439,7 @@ if (n === 1) {
   const m = spawn("sleep", ["60.32"], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH, PIAYN_RUN: readFileSync(join(run, "lifeline", "nonces"), "utf8").trim() } });
   m.unref();
   // (Stage 10.5e c2) an MCP server's, by its run's marker only: PIAYN_MCP_RUN=<the nonce of a data/run/mcp/runs/<nonce>.json>
-  const r = spawn("sleep", ["60.33"], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH, PIAYN_MCP_RUN: "cd".repeat(16) } });
+  const r = spawn("sleep", ["60.33"], { detached: true, stdio: "ignore", env: { PATH: process.env.PATH, PIAYN_MCP_RUN: mcpNonce } });
   r.unref();
   writeFileSync(seen + ".pid", d.pid + " " + m.pid + " " + r.pid);
   setTimeout(() => process.kill(process.pid, "SIGKILL"), 100);
@@ -450,13 +451,17 @@ if (n === 1) {
 `);
     const go = async (name: string, inAgent: boolean) => {
       const run = join(tmp, `${name}-run`), count = join(tmp, `${name}-count`), seen = join(tmp, `${name}-seen`), lines: string[] = [];
+      // (Stage 11.8s, FX8) this run's own nonces, as a server's are: the reap ends every process of this uid carrying
+      // one, so a fixed one also ended the marked sleeps of this test running at the same time elsewhere (another
+      // worktree, the merge lane) — "stopped 5 processes"
+      const nonce = randomBytes(16).toString("hex"), mcpNonce = randomBytes(16).toString("hex");
       mkdirSync(join(run, "lifeline"), { recursive: true });
-      writeFileSync(join(run, "lifeline", "nonces"), `${"ab".repeat(16)}\n`);
+      writeFileSync(join(run, "lifeline", "nonces"), `${nonce}\n`);
       mkdirSync(join(run, "mcp", "runs"), { recursive: true });
-      writeFileSync(join(run, "mcp", "runs", `${"cd".repeat(16)}.json`), "{}"); // (its name is read, never what it says)
+      writeFileSync(join(run, "mcp", "runs", `${mcpNonce}.json`), "{}"); // (its name is read, never what it says)
       const sup = await launchdSupervision({ run, log: join(tmp, `${name}.log`), probe: { ...yes, pid: process.pid, print: async () => PRINT(process.pid), ...(inAgent ? {} : { ppid: 999 }) } });
       expect(!!sup).toBe(inAgent);
-      const exit = await supervise({ cmd: [BUN, kid, run, count, seen], base: 10, log: (l) => lines.push(l.replace(/pid \d+/, "pid N")), cgroup: sup });
+      const exit = await supervise({ cmd: [BUN, kid, run, count, seen, mcpNonce], base: 10, log: (l) => lines.push(l.replace(/pid \d+/, "pid N")), cgroup: sup });
       const r = { exit, seen: readFileSync(seen, "utf8"), lines };
       for (const p of readFileSync(`${seen}.pid`, "utf8").split(" ")) try { process.kill(Number(p), "SIGKILL"); } catch {}
       return r;
