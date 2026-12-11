@@ -366,7 +366,8 @@ describe.skipIf(!have)("HTTP: POST /api/update/apply", () => {
       startServer({ home: join(tmp, "h-none"), env: { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${gh2.port}/piayn-test/piayn` } }),
     ]);
   }, 60_000);
-  afterAll(() => { ok?.stop(); bad?.stop(); none?.stop(); gh2?.stop(); });
+  // (Stage 11.9f) the servers' stops awaited before tmpHome removes their homes (tests/update.test.ts)
+  afterAll(async () => { await Promise.all([ok?.stop(), bad?.stop(), none?.stop()]); gh2?.stop(); });
 
   test("not supervised: moved and checked, restart by hand; the status says restartNeeded; a stale tag 409", async () => {
     const c = client(ok.base);

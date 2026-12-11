@@ -311,7 +311,9 @@ describe("HTTP: /api/update, /api/update/check, /api/me, event: update", () => {
       startServer({ home: join(tmp, "home-off") }),
     ]);
   }, 40_000);
-  afterAll(() => { srv?.stop(); off?.stop(); });
+  // (Stage 11.9f) awaited: a server still exiting writes into its home (log, database, data/background) while the file's
+  // tmpHome afterAll removes it — the folder stayed (macOS CI)
+  afterAll(async () => { await Promise.all([srv?.stop(), off?.stop()]); });
 
   test("NO_UPDATE: a test server's source is off; check 409 update_off, /api/me has no update", async () => {
     expect(serverEnv(join(tmp, "env")).PIAYN_UPDATE_SOURCE).toBe("off");

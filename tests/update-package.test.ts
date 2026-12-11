@@ -489,7 +489,8 @@ describe("HTTP: POST /api/update/apply of a package install", () => {
       startServer({ home: join(tmp, "h-off"), env: { PIAYN_UPDATE_SOURCE: `http://127.0.0.1:${gh.port}/piayn-test/piayn`, PIAYN_UPDATE_ROOT: gOff.root } }),
     ]);
   }, 60_000);
-  afterAll(() => { on?.stop(); off?.stop(); });
+  // (Stage 11.9f) the servers' stops awaited before tmpHome removes their homes (tests/update.test.ts)
+  afterAll(async () => { await Promise.all([on?.stop(), off?.stop()]); });
 
   test("with the test's bun and registry: [Update] installs 2026.1.2 and says to restart by hand; without them: 409 update_off and the install as it was", async () => {
     const c = client(on.base);
