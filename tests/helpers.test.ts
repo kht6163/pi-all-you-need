@@ -1,3 +1,4 @@
+// related: whole-tree tests/ src/ bin/ public/
 // The shared test helpers (Stage 3.0a, tests/helpers/): cleanEnv, tmpHome, the source readers (the same bytes
 // src/static.ts serves), freePort, and startServer's port retry (a picked port taken before the
 // server binds is replaced; a fixed port or PIAYN_TEST_PORT never is); testRunner (testSandbox until 6.6t) and the fake DOM (Stage 3.0b);

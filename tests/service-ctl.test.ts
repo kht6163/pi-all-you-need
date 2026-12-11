@@ -1,3 +1,4 @@
+// related: whole-tree tests/ scripts/ src/ bin/
 // The systemctl and journalctl piayn runs (Stage 6.7a, D362; src/service-ctl.ts): the argv it builds, the program it
 // picks, the environment it gives, and the test nets around it. Every run here is the fake (tests/fixtures/fake-systemctl
 // through tests/helpers/systemctl.ts) but one: the real systemctl, given a test's environment (no XDG_RUNTIME_DIR, no

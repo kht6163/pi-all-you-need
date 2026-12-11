@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Mobile back stack + PWA manifest (Stage 2.5t): public/lib.js layerStack driven by a fake history (entries, an
 // asynchronous go(n) that lands with a popstate, end-of-task writes), the app.js wiring of every layer (drawer, menus,
 // dialogs, viewer, Changes, find, picker) and of settings, and the manifest: served by src/static.ts, linked from

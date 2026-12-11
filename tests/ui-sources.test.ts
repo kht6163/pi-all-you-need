@@ -1,3 +1,4 @@
+// related: whole-tree web/ public/
 // Derived source lists (Stage 3.0t): the lints over UI sources (no HTML parsing, no hard-coded Hangul, no confirm(), ...)
 // loop over tests/helpers/source.ts uiSources / uiCode / uiScripts / pageScripts, which come from src/static.ts
 // STATIC_ASSETS, the fragment directories and index.html, not from a list in the test. These tests keep that derivation

@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // The modal sheets' shared helpers (Stage 5.5o, review F1): focusBack, with no copy of the focus-back guard or of a Tab
 // loop left in the page's code; loggedOut (Stage 5.5v). Every sheet over the app is React's (web/core/sheet.tsx Sheet;
 // the last vanilla one, Usage, since Stage 8.7f — with it went sheetFrame, sheetShow, sheetHide, trapTab and keepFocus:

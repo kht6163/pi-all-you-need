@@ -1,3 +1,4 @@
+// related: whole-tree src/
 // Code mode (src/codemode.ts + agent wiring): the setting and its per-model resolution, what the model is offered per
 // mode, nested calls in the session's project with the same secret refusal and masking, the read/write lock, the
 // nested-call cap, abort, the worker cap, crash resume, timeouts / cut output, and the UI rows (summarize). The stub

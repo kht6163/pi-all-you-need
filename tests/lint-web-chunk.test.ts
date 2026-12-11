@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // Stage 9.4f: every dynamic import() under web/ goes through web/core/chunk.ts chunk() (Stage 8.8d, D435: a failed
 // chunk says "a new version" once; Stage 9.4c, D447: chunksIn counts it, so the web tests' W.waitFor waits for it).
 // An import() passes when, through `.then(…)` links and withCss(name, ·), it is an argument of chunk(…), or the body of

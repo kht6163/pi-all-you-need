@@ -1,3 +1,4 @@
+// related: whole-tree src/
 // Time guards that only hold on an unloaded machine (Stage 3.0c; since 4.7v on CPU time, since 10.6aa the thread's, cpuNow). `bun run test` runs the suite with --parallel
 // first, then every *.serial.test.ts file on its own (package.json "test"), so these bounds are measured without other
 // test workers competing for the CPU; they are not widened for the parallel run. A plain `bun test` (one process, files

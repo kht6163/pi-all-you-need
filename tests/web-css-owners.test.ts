@@ -1,3 +1,4 @@
+// related: whole-tree web/ public/ tests/
 // (Stage 9.8b, D457) Who owns a stylesheet rule. web/styles/shell.css is the app's frame only, web/styles/parts.css the
 // shared parts, every other rule its feature's web/features/<f>/<f>.css (src/web-build.ts cssFiles). Two checks:
 // (1) a class's own rule (a selector that is that one class, with pseudo-classes / attributes / a pseudo-element only:

@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // The PiP panel in the UI (Stage 3.3i, D99): lib.d/pip.js (pipRows folding PiP's state into the panel's rows, pipRefs,
 // pipUnread, pipInfo, pipSwitch, Alt+A, the shortcut / error / command entries; PiP's model, Stage 3.4o, D110:
 // pipModelLabel, pipModelOptions; PiP's context, Stage 3.4p: pipCompactCmd, pipCompactFailure, pipCompactNews), the pip.*

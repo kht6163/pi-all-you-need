@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Settings > Subagents & team as a React island (Stage 3.8k, D153; React since Stage 8.2g): web/features/subagent-models
 // in happy-dom with a fake api and a fake page model list (the me store, setPage), and what still holds it in the page.
 // Replaces tests/ui-subagent-models.test.ts's app.d/subagent-models.js tests (registrations, the rows, the chips, the

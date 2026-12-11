@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/
 // (Stage 10.5c c2, D514; plan A §1.2, §1.5, inventory B9·B10·G4) The bounds the macOS port keeps without /proc:
 // - piayn's own ports come from src/bind.ts's listen registry: every TCP listen in src/ and bin/ goes through it (the
 //   table below names each one and why), src/mcp/fetch.ts reads no /proc, pi-ai's fixed sign-in callback ports (a

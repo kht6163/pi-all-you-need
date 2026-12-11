@@ -1,3 +1,4 @@
+// related: whole-tree web/ tests/
 // web/core/page-ref.ts (Stage 8.8q, D429): what the page lends the React parts by name — the page's lent object, a
 // test's stand-in (setPage) first; a name nobody lends does nothing (an async one resolves), a value reads undefined.
 // Run: bun test tests/web-page-ref.test.ts

@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Settings > Extensions in the UI (Stage 3.1a): lib.d/extensions.js (the tab before general, its error codes,
 // extensionRows / extensionChoice / extensionNote) and the texts in every language. Stage 3.2e: extensionRev /
 // extensionNewer (a restarted server's lower revisions under another boot are taken). Browser-less. Since Stage 8.7g

@@ -1,3 +1,4 @@
+// related: whole-tree tests/
 // (Stage 10.8b) A beforeAll that starts a server gives its own time limit (the second argument). startServer waits up to
 // 30 s for the server's "listening" line and then fails with the server's output; bun's default hook limit is 5 s, and
 // a hook that runs over it ends as "(fail) (unnamed) … a beforeEach/afterEach hook timed out", the describe's tests not

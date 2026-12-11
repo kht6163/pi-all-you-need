@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Settings > Extensions as a React settings tab (Stage 3.1a, 3.2e, 5.6k; React since Stage 8.2b, D417):
 // web/features/extensions' store and pane in happy-dom with a fake api and a fake vanilla side (what bridge.js lends:
 // extSwitches, extCard, extListTaken). Stage 8.7g (D426): the "No progress" card (NoProgressCard.tsx, was

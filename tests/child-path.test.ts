@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/
 // What piayn starts in a project's folder for itself finds its programs in PATH's absolute entries only (Stage 7.1m,
 // D380): the server's git and /bin/sh scripts, the language servers, and what THEY start by name (git's filter
 // drivers such as git-lfs, git-<sub>, a script's tar / mkdir, rust-analyzer's cargo). A login PATH with an empty entry,

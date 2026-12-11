@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // The React side's core (Stage 8.1d, D415; design 8.0 §3.4-§3.7, §4.3): stores, slots, pipelines, the bridge both
 // ways (web/core/ports.ts, page-ref.ts, test-window.ts; web/core/bridge.ts until Stage 8.9i), useT, useLayer and the shared tick.
 // Run: bun test tests/web-core.test.tsx

@@ -6,7 +6,8 @@
 //   - it changed together with a changed file in the last 400 commits (finds the tests that use a server only over HTTP),
 //   - its name is the changed file's (public/app.d/teams.js: tests/ui-teams.test.ts, tests/teams.test.ts, e2e module
 //     teams), or it names a changed fixture, script or vendored file,
-//   - it is a whole-tree guard of the changed area (reads every src/ or public/ file: a new file there is checked too).
+//   - it is a whole-tree guard of the changed area (reads every file of a folder: a new file there is checked too) — its
+//     mark says so (treeMark; tests/related-tests.test.ts asks it of every test that lists a repository folder).
 // A hub (src/server.ts, src/agent.ts, web/core/boot.ts, web/lib/core.ts, a dictionary, tests/helpers/, package.json, ...) reaches
 // most of the suite: it is said so, and the whole suite is the run to make. --run runs what was picked (bun test
 // --parallel, then the e2e modules); --failed adds the files that failed in the last `bun run test` (its junit reports,
@@ -89,11 +90,14 @@ export type Input = {
 };
 export type Pick = { files: string[]; e2e: string[]; hubs: string[]; why: Map<string, string> };
 
-const SRC_GUARD = /readdirSync\(join\(ROOT, "(src|bin)"\)|\bsrcFiles\(|git", "ls-files/;
-const PUBLIC_GUARD = /\buiCode\(\)|readdirSync\(join\(ROOT, "public"\)/;
-/** A lint that reads the web files a change is in: the page's (pageFiles(): web/core/) or a folder's (tsFiles("web"), tsFiles("web/lib")). */
-const webGuard = (x: string, web: string[]) => (/\bpageFiles\(\)/.test(x) && web.some((p) => p.startsWith("web/core/")))
-  || [...x.matchAll(/\btsFiles\("([^"]+)"\)/g)].some((m) => web.some((p) => p.startsWith(`${m[1]}/`)));
+/**
+ * (Stage 11.6m) A whole-tree guard's mark, a line of its own: `// related: whole-tree <prefix> ...` — the path prefixes
+ * of the files it reads every one of ("src/", "web/core/", "tests/e2e.d/"); none: any change. Null: no mark.
+ */
+export function treeMark(text: string): string[] | null {
+  const m = /^\/\/ related: whole-tree((?: \S+)*) *$/m.exec(text);
+  return m ? m[1]!.split(" ").filter(Boolean) : null;
+}
 
 /** The tests a change touches (see the top of this file). */
 export function pick(inp: Input): Pick {
@@ -135,11 +139,10 @@ export function pick(inp: Input): Pick {
     }
     if (/^(tests\/fixtures|scripts|vendor)\//.test(p)) for (const t of inp.tests) if (inp.text(t).includes(basename(p))) add(t, `names ${basename(p)}`);
   }
-  // whole-tree guards of the changed areas
-  const srcArea = other.some((p) => /^(src|bin)\//.test(p)), pubArea = other.some((p) => /^public\//.test(p)), web = other.filter((p) => /^web\//.test(p));
-  for (const t of inp.tests) {
-    const x = (srcArea || pubArea || web.length) ? inp.text(t) : "";
-    if ((srcArea && SRC_GUARD.test(x)) || (pubArea && PUBLIC_GUARD.test(x)) || webGuard(x, web)) add(t, "guard");
+  // whole-tree guards of the changed areas (any changed file, a test or a module of tests/e2e.d/ too)
+  if (inp.changed.length) for (const t of inp.tests) {
+    const areas = treeMark(inp.text(t));
+    if (areas && inp.changed.some((p) => !areas.length || areas.some((a) => p.startsWith(a)))) add(t, "guard");
   }
   const tooMany = files.size + e2e.size > TOO_MANY;
   return { files: [...files].sort(), e2e: [...e2e].sort(), hubs: tooMany && !hubs.length ? [`(${files.size + e2e.size} files picked)`] : hubs, why };

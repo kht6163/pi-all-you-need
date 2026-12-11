@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Stage 4.6b (D213; after pi-pocket (MIT) a02496d0): the composer's finished uploads kept with the stored draft and the
 // box held still while a message is on its way. lib.js attachedKey / readAttached / writeAttached (references only,
 // checked, at most ATTACHED_MAX) / attachedBack (a reload puts back only unsent files the server still has) /

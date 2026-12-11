@@ -1,3 +1,4 @@
+// related: whole-tree bin/ src/ web/ public/ vendor/
 // (Stage 10.9s, D550) piayn as a bun global package (`bun install -g pi-all-you-need` / `github:kht6163/pi-all-you-need`): what
 // `bun pm pack` puts in the tarball (what the runtime reads, nothing else), package.json's shape (no lifecycle script,
 // exact dependencies, engines), and a start from a global install's layout without the network (the design's E20): the

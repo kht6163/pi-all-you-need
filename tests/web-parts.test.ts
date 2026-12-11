@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // Stage 9.8c (D458): the shared parts (web/styles/parts.css) are the design system's (D455, sheet s3): a button is a
 // glyph button by default (height --control-h, --hover / --pressed), only .btn-primary is filled (--primary, its own
 // hover and press shades — no opacity), danger is .btn.danger (a neutral button with --danger words), the new parts

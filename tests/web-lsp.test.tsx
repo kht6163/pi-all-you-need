@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Settings > LSP as a React settings tab (Stage 3.9p, D176; React since Stage 8.2a, D417): web/features/lsp's pane in
 // happy-dom with a fake api, the settings-tab island shape (web/core/settings.tsx: nothing until the tab shows, then
 // the lazy pane; loads on each showing) and what still holds it in the page. (The vanilla app.d/lsp.js had no UI tests.)

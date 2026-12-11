@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Settings > Spend as a React settings tab (Stage 3.4h, limits 3.4i, teams 6.0q; React since Stage 8.2h, D417):
 // web/features/spend in happy-dom with a fake api and the switch (the usage store's `on`; Settings > Extensions opened
 // through legacy openSettings). Replaces tests/ui-spend.test.ts's tab parts (the teams card on a fake DOM, the pane's

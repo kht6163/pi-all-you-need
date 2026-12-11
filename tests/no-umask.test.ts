@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/ scripts/
 // piayn leaves the umask alone (Stage 11.3f, D571, the user's decision 2026-12-10: "umask 아예 안건들게"): the server,
 // the file helper, the projects' entry script, the language-server and SSH helper installs and the scripts set none, so
 // what piayn writes as an ordinary file (a skill, a project's file) takes the login's default mode, as a terminal's

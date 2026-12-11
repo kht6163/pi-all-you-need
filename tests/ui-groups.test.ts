@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Tool-call groups in the log (Stage 2.5h): lib.js groupSummary (an MCP call by its server's tool name, Stage 3.7k) / groupItems / groupOpen, the toolGroup.* texts in every
 // language, and source checks of app.js / app.css (the group's line, its body reconciled with the members' keys, #col
 // and #hist both grouped). Browser-less.

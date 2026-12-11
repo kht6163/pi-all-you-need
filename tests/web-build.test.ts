@@ -1,3 +1,4 @@
+// related: whole-tree web/ public/
 // Stage 8.1b (D414): the web build (src/web-build.ts) and how src/static.ts serves it. The checkout's own build, a
 // fixture checkout (React, zustand, a lazy chunk, features, web/lib) for the chunks, the virtual module (no lib IIFE since 8.8o),
 // the cache (reuse, one build under the lock, a stale lock, a failed build served by the last good one, pruning), the

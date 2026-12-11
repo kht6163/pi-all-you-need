@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Stage 3.0n: the log's item types. lib.js itemTypeRegistry runs (lookup, fallback, duplicate and bad specs) — no page
 // uses it since Stage 8.8a (every type is a React row view; the lib function goes with lib's unused ones). Browser-less.
 import { describe, expect, test } from "bun:test";

@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Appearance settings, global shortcuts and the Ctrl+K launcher (Stage 2.5u): public/lib.js appearanceChoice, fuzzy,
 // rankLauncher, markHits, isTyping, shortcutAction, SHORTCUTS / shortcutKeys (pure), public/theme.js applying the
 // saved appearance before paint (run against a fake document and storage), and the app.js / index.html / app.css

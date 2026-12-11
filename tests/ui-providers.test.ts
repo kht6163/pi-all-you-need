@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Web UI helpers of settings (providers / models tabs) and the composer's model picker (public/lib.js), under a tiny fake DOM; plus
 // wiring checks of app.js / index.html that a browser-less test can make (no network, no server).
 import { callsOf, code, pageFiles } from "./helpers/code-ast.ts";

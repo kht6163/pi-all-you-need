@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Stage 3.3d (D96): auxiliary session streams. lib.d/aux-streams.js auxStreamRegistry runs against a fake browser
 // (EventSource, timers, visibility, the GET /state probe): declaring kinds, opening (idempotent, the cap), routing (a
 // stream's states only to its kind's `state`; the main streams' broadcasts not listened to), the lifecycle (gone,

@@ -1,3 +1,4 @@
+// related: whole-tree tests/e2e.d/
 // (Stages 8.1i-8.1j, D416) The browser e2e steps stay independent of how the page is built. What they run in the page
 // (the string and template literals of tests/e2e.d/*.ts and tests/helpers/e2e.ts, read with the TypeScript compiler, a
 // template's substitutions standing in as same-length names) never

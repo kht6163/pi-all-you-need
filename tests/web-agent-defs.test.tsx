@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Settings > Agent definitions as a React settings tab (Stage 3.9l, D174; React since Stage 8.2i, D417):
 // web/features/agent-defs in happy-dom with a fake api and the vanilla parts it borrows (a stand-in page, web/core/page-ref.ts setPage: projects,
 // the current project, the model rows, confirmDanger, app.d/mcp.js's mcpSelect as a stand-in; the composer's @ lists: ./mentions.ts). The

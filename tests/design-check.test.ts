@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/ web/
 // Design mode's self-check in a piayn tab (Stage 10.5h, D521; until then a headless Chrome of the server, Stage 4.0e /
 // 6.3h): src/design/check.ts (offer, claim, lease, result), src/design/check-probe.ts, the routes of
 // src/features/design.ts (claim, result, check-page) and the tool's text (src/design/tool.ts); Archify's runs never get

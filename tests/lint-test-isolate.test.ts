@@ -1,3 +1,4 @@
+// related: whole-tree scripts/
 // Stage 11.3a (D569): a `bun test` run of several files is --parallel (each file its own process) or --isolate (one
 // process, each file with fresh globals and a fresh module registry). A bare `bun test a b ...` runs the files one after
 // another in one process with nothing made fresh: what a file left (happy-dom's globals, react-dom's timers of a closed

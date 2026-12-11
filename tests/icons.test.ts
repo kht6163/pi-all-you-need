@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // Stage 8.8h (D430): the icons' sprite is a file (web/icons.svg, served as /assets/icons.<hash>.svg). Every icon name the
 // sources use is a <symbol> of that file: the page's markup (<use href="{{ICONS_SVG}}#i-x">), and the names the web/
 // and public/ scripts hand to an icon (TypeScript's AST: a string in an icon call's argument, an Icon's / I's name, an

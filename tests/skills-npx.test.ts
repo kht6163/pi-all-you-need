@@ -1,3 +1,4 @@
+// related: whole-tree src/skills/
 // (Stage 11.1d, D562) The npx skills CLI's runner without the real CLI, GitHub, skills.sh or npm: the source parser's
 // table, the pinned package (its files' sha256 against src/skills/cli-pin.ts, read only — the real CLI never runs here),
 // the made HOME (npx-home, its .agents/skills link to $PIAYN_HOME/skills: checked and mended before every run), the

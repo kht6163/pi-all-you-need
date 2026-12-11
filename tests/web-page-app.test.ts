@@ -1,3 +1,4 @@
+// related: whole-tree web/ tests/e2e.d/
 // The page itself (Stage 8.8m, D429; web/core/page/app.ts pageApp, was public/app.js with app.d): run in happy-dom as
 // the page runs it (web/lib's registrations and early.ts's pageApp, index.html's body; no boot: fetch never answers), with
 // window.__piayn (web/core/test-window.ts) on it. What a step assigns through __piayn reaches what the page calls (the

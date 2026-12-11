@@ -1,3 +1,4 @@
+// related: whole-tree src/ web/
 // The order numbers command (Stage 5.1d, tests/helpers/orders.ts, scripts/orders.ts `bun run orders`): its tables say
 // what the registrations hold — the page's are its runtime lists (Stage 8.8k: the hub's hooks with the slots of the same
 // name, the overlays, the SSE streams, tests/helpers/web-registries.ts), the server's tables parsed every register call there is and the

@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // (Stage 10.2a, D482) Every modal's window is glass (the design system's s5 changed by the user, 2026-12-07: "the
 // settings and the modals have no liquid glass"): one rule in web/styles/glass.css for the shared frame — .cf-panel
 // (web/core/sheet.tsx's sheets, the confirmation, the context and SSH dialogs, the viewer, the keys list, the palette,

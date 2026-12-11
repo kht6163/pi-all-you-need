@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/ public/ web/core/i18n.ts
 // public/lib.js under a tiny fake DOM (keyed #log updates, markdown, relative time; syntax highlighting, folding,
 // usage meter) and the i18n runtime and dictionaries (web/core/i18n.ts, public/i18n/<locale>.js).
 // Run: bun test tests/unit-ui-lib.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file

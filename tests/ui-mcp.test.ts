@@ -1,3 +1,4 @@
+// related: whole-tree web/core/ web/lib/
 // Settings > MCP in the UI (Stage 3.7h, D142; docs/mcp-design.md §6, §7.3): lib.d/mcp.js (the tab between extensions and
 // memory, every MCP error code with a text, the pure helpers: mcpView's whitelist, mcpStatus's order, mcpMerge on rev /
 // boot, the approve dialog's rows for every leaf of the spec, the ack dialog, an edit's body by the three secret rules

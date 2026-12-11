@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Stage 8.8n (D432): the dictionaries in two parts. The web build (src/web-build.ts (4) dictParts) splits each
 // public/i18n/<locale>.js into a first part (the keys of the first screen's code: firstScreenKeys) and the rest; the
 // page carries its language's first part (D309) and names every part on <meta id="i18n">; the runtime

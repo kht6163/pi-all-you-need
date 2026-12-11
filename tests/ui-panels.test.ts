@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // A session's side panels come back with it (Stage 5.0w, D272; lib.d/panels.js, web/features/panels since Stage 8.6b): the record's shape
 // and its ring of PANELS_MAX sessions, a broken or foreign value dropped, the device keeping no empty value, the tab's
 // record first; pruneDrafts taking the Files tile's open folders of sessions that are gone (piayn.files.open.<id>, a leak

@@ -1,3 +1,4 @@
+// related: whole-tree src/
 // The transcript's entry -> item conversion (src/transcript.ts viewItems, Stage 3.0y; src/agent.ts until 5.7s3): a converter table that features
 // register a kind into (src/features/entry-views.ts), each declaring the note codes it emits.
 // - tests/fixtures/view-items.json pins the items of every kind and branch (summarize {full: true}, which masks them;

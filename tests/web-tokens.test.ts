@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // Stage 9.8a (D456): the design tokens are the approved design system's (D455, tokens.json): the removed and renamed
 // names are gone from web/, every var() reads a defined name, the text and line pairs of the system's contrast table hold
 // in both themes (OKLCH worked out to sRGB, a see-through colour laid over its ground first), and the amber question

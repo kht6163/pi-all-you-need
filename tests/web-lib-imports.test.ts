@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // (Stage 8.8u–8.8v, D433; wave 8.8 L2a·L2b) Every part of web/ takes web/lib's helpers by named import from the module
 // that has them (`import { x } from "../../lib/<m>.ts"`), not through a pageLib() / globalThis.PiaynLib object or
 // web/lib/index.ts (gone in Stage 11.4s), so the bundler leaves out what the page does not use (8.8v: its registrations

@@ -1,3 +1,4 @@
+// related: whole-tree tests/
 // The tests run on macOS too (Stage 10.6o, design .wt/notes/10.6/design-mac-tests.md §4; user decision 2026-12-08: the
 // whole suite on macOS, a blocking CI job). tests/platform-lint.test.ts keeps Linux-only words out of the server; this
 // keeps them out of the tests, their helpers and fixtures and the test runner (scripts/test-run.ts, scripts/capped.ts),

@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // Stage 9.8e (D462): badges are words, banners are neutral, danger is red words, the action card has its footer band
 // (the design system, D455, sheet s4·s5): no `badge-<tone>` class is written in web/ (a state is a status word:
 // .st-fail / .st-attn / .st-q; a number that counts is .cnt), no badge rule paints a face or a pill, the old danger

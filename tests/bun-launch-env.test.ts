@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/
 // The bun processes the server starts for itself on this computer read no .env of the folder they start in (Stage
 // 7.4g, D386; D381's and D383's rule for the language servers and the helpers): bun fills the variables it was not
 // given from .env, .env.<NODE_ENV> and .env.local there, and a tool's environment is the server's own making (the

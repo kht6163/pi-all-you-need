@@ -1,3 +1,4 @@
+// related: whole-tree web/features/
 // The PiP panel as React (Stage 3.3i, D99; 3.4o–3.4q, 3.5f, 3.6b, 4.7z, 4.8g, 4.9d, 5.0r–5.0u, 5.6n, 7.9a; React since
 // Stage 8.3a, D419): web/features/pip in happy-dom with a fake api and a fake vanilla side (what public/app.d/bridge.js
 // lends: the hub's App.on / onSse / overlay / auxStream / command, the back stack, the upload queue and its chips, the

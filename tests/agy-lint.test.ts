@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/ scripts/ tests/ web/
 // (Stage 9.5i, D451) Tests and smokes never run a real agy (the Antigravity CLI) nor reach Google, and the server runs
 // agy only through src/agy.ts's builders (design .wt/notes/9.5/design-agy.md §8):
 //  - every test server gets NO_AGY (PIAYN_AGY a path that does not exist: agyBinary takes it over PATH);

@@ -1,3 +1,4 @@
+// related: whole-tree tests/ src/
 // `piayn service ...` on macOS (Stage 10.5i, D516): a launchd LaunchAgent (src/service-launchd.ts). Run here on Linux with
 // the OS given (io.platform "darwin", io.uid), the fake launchctl (tests/helpers/launchctl.ts: PIAYN_LAUNCHCTL) and the
 // agents folder in the test's own folder (PIAYN_LAUNCH_AGENTS_DIR): no real launchctl, no ~/Library/LaunchAgents. The

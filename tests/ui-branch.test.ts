@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // The branch picker in the web UI (Stage 3.1e, public/lib.d/branch.js, public/app.d/branch.js, public/css.d/branch.css):
 // lib helpers (branchesUrl, asBranchName, branchBlock, branchRows, branchStep), the error, note and picker texts in
 // every language, the pill app.d/branch.js turns into a button and the session lists after a switch. The picker, its

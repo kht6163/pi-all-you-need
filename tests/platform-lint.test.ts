@@ -1,3 +1,4 @@
+// related: whole-tree src/ bin/
 // Linux-only dependencies stay out of the server (Stage 10.5d c2, D517; plan A §1.5, stage-2-3 §5): the code of src/ and
 // bin/ (comments taken out with the TypeScript parser) names no /proc, setpriv, setsid, bun:ffi, `stat -c`, libc.so or
 // prlimit — but in the exact files listed below, each with its reason; an exception whose file no longer holds the word

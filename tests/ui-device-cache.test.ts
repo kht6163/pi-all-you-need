@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // The session cache on the device, browser side (Stage 4.3d, D206; lib.d/device-cache.js, web/core/device-cache.ts): the
 // pure parts (context from /api/me, record validity by owner and build, LRU eviction by size, warm-up, memory LRU, the
 // cached view), the page's device cache run against a small in-memory IndexedDB (stored only for its owner and build, shown only

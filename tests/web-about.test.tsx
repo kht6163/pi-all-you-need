@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Settings > General > About as a React island (Stage 2.5v; React since Stage 8.1d, D415): web/features/about's
 // AboutCard in happy-dom with a fake api, and what still holds it in the page (index.html's section, app.js's bridge
 // calls, the CSS, the texts). Replaces tests/ui-about.test.ts's aboutRows and "index.html card, app.js loading" tests.

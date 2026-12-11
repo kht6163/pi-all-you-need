@@ -1,3 +1,4 @@
+// related: whole-tree src/
 // Masking: pattern look-alikes survive the execution path byte-for-byte, execution vs display levels, model stream
 // masking (maskingModels, maskMessage, resolveHeaders), signed thinking.
 // Run: bun test tests/unit-mask.test.ts (split out of unit.test.ts in Stage 3.0b; every unit-*.test.ts file

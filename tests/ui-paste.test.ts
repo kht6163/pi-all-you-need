@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Long pastes and long user messages (Stage 2.5n): lib.js isLongPaste / pasteLabel / nextPasteId / expandPastes /
 // keptPastes / hasPastes / pastesKey / readPastes / writePastes / pruneDrafts (pastes too) / longMessage with a
 // Map-backed (and a throwing) Storage, the i18n texts, and source checks of app.js (the paste handler, the expansion

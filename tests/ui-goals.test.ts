@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // "Done when" goals in the UI (Stage 2.5j): lib.js goalChip, /until in the command registry, the goal.* / note.goal_*
 // texts in every language, and source checks of index.html / app.js / app.css (#goal-chip, the session ⋯ menu entry, the
 // goal editor in #ctx-dialog, a check note's output folded). Browser-less. (Stage 5.6i, D292: the header's goal part is

@@ -1,3 +1,4 @@
+// related: whole-tree src/
 // Stage 5.7s1 (review R8 S9, wave 5.7 track S): guards for moving code between src/ modules (src/agent.ts and
 // src/server.ts split into modules that agent.ts and server.ts export again). Bun runs TypeScript without checking it,
 // so a name a moved block still uses that its new file neither declares nor imports fails only when that line runs (a

@@ -1,3 +1,4 @@
+// related: whole-tree web/
 // Stage 3.0s: the overlay registry. lib.js overlayRegistry runs (order per occasion, bad registrations, a throwing
 // close); app.js's places that close several overlays at once (showLogin, the hashchange handler, showSettings and the
 // openers) only call App.closeOverlays("<occasion>"), and every overlay is a one-line top-level App.overlay(...) next to

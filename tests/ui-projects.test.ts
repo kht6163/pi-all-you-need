@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Web UI of project-based sessions (public/lib.js helpers, under no DOM), plus wiring checks of index.html / app.js /
 // app.css that a browser-less test can make: the sidebar's Recent | Projects | Archived switch, project groups, the
 // new-session target, the topbar chip, the folder picker and settings > projects.

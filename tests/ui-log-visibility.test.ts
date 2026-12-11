@@ -1,3 +1,4 @@
+// related: whole-tree web/core/
 // Stage 5.7p (D303; review R8 P6): the log on the items' real heights, the source side (the browser side:
 // tests/e2e.d/log-visibility.ts). While the log follows its end, a change of #col's or #hist's size puts it at its end
 // again (a ResizeObserver), not within 500 ms of a person's hand in the log; a scroll that lands on a place (Jump to

@@ -1,3 +1,4 @@
+// related: whole-tree tests/
 // Stage 9.4d: the web tests take waitFor from tests/helpers/web.ts (W.waitFor: the lazy chunks on their way come before
 // RTL's time limit, web/core/chunk.ts chunksIn). Testing Library's own waitFor, and its findBy* (a waitFor inside), do
 // not wait for them. Read with the TypeScript parser (comments and strings are not code).
