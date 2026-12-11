@@ -39,11 +39,11 @@
 import { randomBytes } from "node:crypto";
 import { closeSync, constants, cpSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Refusal } from "../refusal.ts";
+import { Refusal, refuse } from "../refusal.ts";
 import { findSkillsCli } from "./cli-pin.ts";
 import { asidePath, backupPath, SKILL_LIMITS } from "./extract.ts";
 import { changedFiles, folderHash, hashFolder, type FileHashes } from "./hash.ts";
-import { SkillError, skillError } from "./job.ts";
+import { SkillError } from "./job.ts";
 import { managedBy, skillManager, type CheckFinding, type ManagedSkill, type SkillManager, type UpdateDone } from "./managers.ts";
 import { readNpxLock, type NpxLockEntry } from "./npx-lock.ts";
 import { findGit, NPX_NAMES_MAX, npxPaths, parseCheck, parsePreview, runNpx, type NpxCommand, type NpxLimits, type NpxRun } from "./npx-run.ts";
@@ -86,7 +86,7 @@ export type NpxSkillsOptions = {
 };
 
 /** An NpxError (or any refusal) as the SkillError the install routes answer. */
-const asSkill = (e: unknown): unknown => (e instanceof Refusal && !(e instanceof SkillError) ? new SkillError(e.code, e.status, e.message, e.params) : e);
+const asSkill = (e: unknown): unknown => (e instanceof Refusal && !(e instanceof SkillError) ? refuse(SkillError, e.code, e.message, { status: e.status, params: e.params }) : e);
 
 /** (Stage 11.1j, SR16 F1) skills 1.10.1 sanitizeName: the folder the CLI writes a skill of that name to. */
 export const cliFolder = (name: string): string => name.toLowerCase().replace(/[^a-z0-9._]+/g, "-").replace(/^[.\-]+|[.\-]+$/g, "");
@@ -193,15 +193,15 @@ export function createNpxSkills(o: NpxSkillsOptions) {
 
   const lockSkills = (): Record<string, NpxLockEntry> => {
     const l = readNpxLock(p.npxHome);
-    if (!l.ok) throw skillError("skills_npx_lock", 409, "the npx skills CLI's lock cannot be read", { why: l.why });
+    if (!l.ok) throw refuse(SkillError, "skills_npx_lock", "the npx skills CLI's lock cannot be read", { status: 409, params: { why: l.why } });
     return l.lock.skills;
   };
   const npxEntry = (name: unknown): NpxLockEntry => {
     const e = typeof name === "string" && NAME_RE.test(name) ? lockSkills()[name] : undefined;
-    if (!e) throw skillError("no_such_skill", 404, "no such skill added with npx skills");
+    if (!e) throw refuse(SkillError, "no_such_skill", "no such skill added with npx skills", { status: 404 });
     return e;
   };
-  const switchOn = () => { if (!o.on()) throw skillError("skills_install_off", 409, "skill installs are off (Settings > Extensions)"); };
+  const switchOn = () => { if (!o.on()) throw refuse(SkillError, "skills_install_off", "skill installs are off (Settings > Extensions)", { status: 409 }); };
 
   /** One CLI run (refusals as SkillError); the run's own result judged by the caller. */
   async function run(cmd: NpxCommand): Promise<NpxRun> {
@@ -210,10 +210,10 @@ export function createNpxSkills(o: NpxSkillsOptions) {
   /** A run's result: the size cap, the time, the output's cap, the exit code (see the head of this file). */
   function judge(r: NpxRun, what: string, okCodes: number[] = [0]): void {
     if (r.strays.length) log(`skills: the npx skills CLI's ${what} wrote outside its picks: ${r.strays.join(", ")} (left as they are)`);
-    if (r.tooLarge) throw skillError("skill_too_large", 413, "the npx skills CLI's run grew past the size limit", { what: "run" });
-    if (r.timedOut) throw skillError("skill_cli_failed", 504, "the npx skills CLI did not finish in time", { timeout: true, tail: r.tail });
-    if (r.outputCapped) throw skillError("skill_cli_failed", 502, "the npx skills CLI wrote too much output", { capped: true, tail: r.tail });
-    if (!okCodes.includes(r.code)) throw skillError("skill_cli_failed", 502, "the npx skills CLI failed", { code: r.code, tail: r.tail });
+    if (r.tooLarge) throw refuse(SkillError, "skill_too_large", "the npx skills CLI's run grew past the size limit", { status: 413, params: { what: "run" } });
+    if (r.timedOut) throw refuse(SkillError, "skill_cli_failed", "the npx skills CLI did not finish in time", { status: 504, params: { timeout: true, tail: r.tail } });
+    if (r.outputCapped) throw refuse(SkillError, "skill_cli_failed", "the npx skills CLI wrote too much output", { status: 502, params: { capped: true, tail: r.tail } });
+    if (!okCodes.includes(r.code)) throw refuse(SkillError, "skill_cli_failed", "the npx skills CLI failed", { status: 502, params: { code: r.code, tail: r.tail } });
   }
   /** Removes `names` the CLI's lock holds with the CLI (after a refused add or update); failures logged. */
   async function undo(names: string[]): Promise<void> {
@@ -233,7 +233,7 @@ export function createNpxSkills(o: NpxSkillsOptions) {
     if (!over.length) return;
     await undo(over.map(([n]) => n));
     const [name, what] = over[0]!;
-    throw skillError("skill_too_large", 413, "a skill the npx skills CLI added is over the size limits (removed again)", { name, what });
+    throw refuse(SkillError, "skill_too_large", "a skill the npx skills CLI added is over the size limits (removed again)", { status: 413, params: { name, what } });
   }
 
   /** Who has the folder `name` in $PIAYN_HOME/skills (undefined: none there). */
@@ -262,15 +262,15 @@ export function createNpxSkills(o: NpxSkillsOptions) {
   async function install(previewId: unknown, pick: unknown, replace: boolean): Promise<NpxInstallAnswer> {
     prune();
     const pv = typeof previewId === "string" ? previews.get(previewId) : undefined;
-    if (!pv) throw skillError("skill_preview_gone", 404, "that preview is gone: look again");
-    if (!Array.isArray(pick) || !pick.length || pick.length > NPX_NAMES_MAX || pick.some((n) => typeof n !== "string")) throw skillError("bad_skill_pick", 400, "pick is a list of skill names from the preview");
+    if (!pv) throw refuse(SkillError, "skill_preview_gone", "that preview is gone: look again", { status: 404 });
+    if (!Array.isArray(pick) || !pick.length || pick.length > NPX_NAMES_MAX || pick.some((n) => typeof n !== "string")) throw refuse(SkillError, "bad_skill_pick", "pick is a list of skill names from the preview", { status: 400 });
     const names = [...new Set(pick as string[])];
-    for (const n of names) if (!NAME_RE.test(n) || RESERVED.has(n) || (pv.names && !pv.names.has(n))) throw skillError("bad_skill_pick", 400, "that skill is not one the preview listed", { name: n.slice(0, 64) });
+    for (const n of names) if (!NAME_RE.test(n) || RESERVED.has(n) || (pv.names && !pv.names.has(n))) throw refuse(SkillError, "bad_skill_pick", "that skill is not one the preview listed", { status: 400, params: { name: n.slice(0, 64) } });
     // (Stage 11.1j, SR16 F1) the CLI would write it under another folder than its name
     const typed = folderRefused(names);
-    for (const n of names) if (typed.has(n) || pv.refused?.has(n)) throw skillError("bad_skill_pick", 400, "the npx skills CLI would write that skill under another folder name", { name: n, reason: "folder" });
+    for (const n of names) if (typed.has(n) || pv.refused?.has(n)) throw refuse(SkillError, "bad_skill_pick", "the npx skills CLI would write that skill under another folder name", { status: 400, params: { name: n, reason: "folder" } });
     const held = names.map((n) => [n, holder(n)] as const).filter(([, by]) => by);
-    if (held.length && !replace) throw skillError("skill_exists", 409, "a skill of that name is there already", { name: held[0]![0], by: held[0]![1] });
+    if (held.length && !replace) throw refuse(SkillError, "skill_exists", "a skill of that name is there already", { status: 409, params: { name: held[0]![0], by: held[0]![1] } });
     const aside: [string, string][] = [];
     let r: NpxRun, landed: string[];
     try {
@@ -356,7 +356,7 @@ export function createNpxSkills(o: NpxSkillsOptions) {
   }
   /** (Stage 11.1j, SR16 F5) An update of `name` refused when the CLI would fetch an entry of that name from a source piayn does not take. */
   function sourceTaken(name: string): void {
-    if (unsafeNames(lockSkills()).has(name.toLowerCase())) throw skillError("skills_npx_lock", 409, "the npx skills CLI's lock names a source piayn does not take", { why: "source", name });
+    if (unsafeNames(lockSkills()).has(name.toLowerCase())) throw refuse(SkillError, "skills_npx_lock", "the npx skills CLI's lock names a source piayn does not take", { status: 409, params: { why: "source", name } });
   }
 
   async function update(name: string, opt: { force?: boolean }): Promise<UpdateDone> {
@@ -368,7 +368,7 @@ export function createNpxSkills(o: NpxSkillsOptions) {
     const now = hashFolder(dir);
     if (now && rec?.files) {
       const ch = changedFiles(rec.files, now);
-      if (ch.length && !opt.force) throw skillError("skill_modified", 409, "the skill's files were changed since it was installed", { name, files: ch });
+      if (ch.length && !opt.force) throw refuse(SkillError, "skill_modified", "the skill's files were changed since it was installed", { status: 409, params: { name, files: ch } });
       if (ch.length) {
         const to = backupPath(dataDir, name);
         mkdirSync(dirname(to), { recursive: true, mode: 0o700 });

@@ -5,7 +5,8 @@
  * src/features/skills-install.ts take an id "<kind>:<name>" and call the manager of its kind. Every method runs inside
  * the caller's skill job (src/skills/job.ts): a manager does not take the lock itself.
  */
-import { skillError } from "./job.ts";
+import { refuse } from "../refusal.ts";
+import { SkillError } from "./job.ts";
 
 /** A managed skill as the list shows it. */
 export type ManagedSkill = {
@@ -65,7 +66,7 @@ export const skillManagers = (): [string, SkillManager][] => [...managers];
 export function managerFor(id: unknown): { kind: string; name: string; m: SkillManager } {
   const m = typeof id === "string" ? /^([a-z][a-z0-9-]{0,15}):([A-Za-z0-9_][\w.-]{0,63})$/.exec(id) : null;
   const mgr = m ? managers.get(m[1]!) : undefined;
-  if (!m || !mgr) throw skillError("no_such_skill", 404, "no such managed skill");
+  if (!m || !mgr) throw refuse(SkillError, "no_such_skill", "no such managed skill", { status: 404 });
   return { kind: m[1]!, name: m[2]!, m: mgr };
 }
 /** Every manager's skills, each with `rollback` (whether its manager has one; a manager whose list throws: left out). */

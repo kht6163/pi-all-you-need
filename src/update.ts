@@ -22,7 +22,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { writeFileAtomic } from "./home.ts";
 import { errLine } from "./mask.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
 import { pkgVersion } from "./version.ts";
 import type { MeUpdate, UpdateBadge, UpdateLast, UpdateRelease, UpdateStatus, UpdateStep } from "./shared/update.ts";
@@ -144,7 +144,9 @@ const okRepo = (repo: string) => REPO_NAME.test(repo) && !repo.split("/").some((
  * http://127.0.0.1|localhost|[::1]:<port>/<owner>/<name> (no user, query or fragment). Anything else: error bad_source
  * (none, and the server logs it).
  */
-export function updateSource(env: string | undefined, stub: boolean): { source?: UpdateSource; error?: string } {
+/** Why PIAYN_UPDATE_SOURCE is refused (the server logs it). */
+const SOURCE_ERRORS = { bad_source: {} } as const;
+export function updateSource(env: string | undefined, stub: boolean): { source?: UpdateSource; error?: keyof typeof SOURCE_ERRORS } {
   const v = (env ?? "").trim();
   if (!v) return stub ? {} : { source: githubSource(UPDATE_REPO) };
   if (v.toLowerCase() === "off") return {};
@@ -171,10 +173,12 @@ export function updateRoot(env: string | undefined, stub: boolean, repo: string)
 
 // ---- GitHub GET -----------------------------------------------------------------------------------------------------
 
+/** A refusal of [Check for updates] (src/features/update.ts answers it unmasked: fixed English texts). */
 export class UpdateError extends Refusal {
-  constructor(code: string, status: number, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
-const FETCH_MESSAGES: Record<string, string> = {
+/** GitHub's failures: their sentences (502). */
+const FETCH_ERRORS = {
   update_redirect: "GitHub answered with a redirect (not followed): the repository may have moved",
   update_http: "GitHub answered with an error",
   update_rate_limited: "GitHub's rate limit for this address is used up; try again later",
@@ -182,8 +186,9 @@ const FETCH_MESSAGES: Record<string, string> = {
   update_timeout: "GitHub did not answer in time",
   update_unreachable: "cannot reach GitHub",
   update_bad_answer: "GitHub's answer is not a release list",
-};
-export const fetchError = (code: string, params?: Record<string, unknown>) => new UpdateError(code, 502, FETCH_MESSAGES[code] ?? code, params);
+} as const;
+type FetchErrorCode = keyof typeof FETCH_ERRORS;
+export const fetchError = (code: FetchErrorCode, params?: Record<string, unknown>) => refuse(UpdateError, code, FETCH_ERRORS[code], { status: 502, params });
 
 export type GetJsonOptions = { fetch?: typeof fetch; timeoutMs?: number; maxBytes?: number; signal?: AbortSignal; userAgent?: string; now?: () => number };
 
@@ -436,11 +441,11 @@ export function createUpdateBook(o: UpdateBookOptions): UpdateBook {
       return status();
     },
     check() {
-      if (!source) return Promise.reject(new UpdateError("update_off", 409, "this server does not check for updates (PIAYN_UPDATE_SOURCE)"));
+      if (!source) return Promise.reject(refuse(UpdateError, "update_off", "this server does not check for updates (PIAYN_UPDATE_SOURCE)", { status: 409 }));
       if (inflight) return inflight;
-      if (applying) return Promise.reject(new UpdateError("update_busy", 409, "an update is under way"));
-      if (now() - lastAttempt < checkMinMs) return Promise.reject(new UpdateError("update_too_soon", 429, "updates were just checked; try again in a minute"));
-      if (lastError?.resetAt !== undefined && now() < lastError.resetAt) return Promise.reject(new UpdateError("update_rate_limited", 429, FETCH_MESSAGES.update_rate_limited!, { resetAt: lastError.resetAt }));
+      if (applying) return Promise.reject(refuse(UpdateError, "update_busy", "an update is under way", { status: 409 }));
+      if (now() - lastAttempt < checkMinMs) return Promise.reject(refuse(UpdateError, "update_too_soon", "updates were just checked; try again in a minute", { status: 429 }));
+      if (lastError?.resetAt !== undefined && now() < lastError.resetAt) return Promise.reject(refuse(UpdateError, "update_rate_limited", FETCH_ERRORS.update_rate_limited, { status: 429, params: { resetAt: lastError.resetAt } }));
       return run();
     },
     onChange(fn) { listeners.push(fn); },

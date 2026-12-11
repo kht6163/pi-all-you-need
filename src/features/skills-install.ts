@@ -34,7 +34,7 @@
 import { join } from "node:path";
 import type { LookupFn } from "../addresses.ts";
 import { maskDeep } from "../mask.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, Refusal, refuse, refusalReply } from "../refusal.ts";
 import { tidySkillsFolder } from "../skills/extract.ts";
 import type { SkillGitLimits } from "../skills/git.ts";
 import { createGitSkills } from "../skills/install.ts";
@@ -72,10 +72,10 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
   try { for (const l of tidySkillsFolder(join(d.home, "skills"))) log(`skills: start tidy: ${l}`); } catch (e: any) { log(`skills: start tidy failed: ${e?.message ?? e}`); }
   const gs = createGitSkills({ home: d.home, env: d.env, nonce: d.nonce, log: (l) => log(l), lookup: d.lookup, limits: d.limits, onSpawn: d.onSpawn });
   const on = () => extensions.isEnabled(SKILLS_INSTALL_EXTENSION);
-  const off = () => json(409, { error: "skill installs are off (Settings > Extensions)", code: "skills_install_off" });
+  const off = () => json(...refusalReply(refuse(Refusal, "skills_install_off", "skill installs are off (Settings > Extensions)", { status: 409 }), "none"));
   const answer = async (fn: () => Promise<unknown>): Promise<Response> => {
     try { return json(200, maskDeep(await fn())); } catch (e) {
-      if (e instanceof SkillError) return json(e.status, refusalBody(e, "all"));
+      if (e instanceof SkillError) return json(...refusalReply(e));
       throw e;
     }
   };
@@ -85,7 +85,7 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
     if (!on()) return off();
     const { body, error } = await smallJson(max);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, { error: "a JSON object is required", code: "bad_skill_request" });
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_skill_request", "a JSON object is required", { status: 400 }), "none"));
     return answer(() => fn(body, peer ?? "?"));
   };
 
@@ -132,7 +132,7 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(1024);
     if (error) return error;
-    if (!isJsonObject(body) || typeof body.on !== "boolean") return json(400, { error: "on is true or false", code: "bad_skill_request" });
+    if (!isJsonObject(body) || typeof body.on !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_skill_request", "on is true or false", { status: 400 }), "none"));
     gs.lock.change((l) => { if (body.on) l.autoCheck = true; else delete l.autoCheck; });
     log(`skills: the automatic update check turned ${body.on ? "on" : "off"} by ${peer ?? "?"}`);
     changed();
@@ -146,9 +146,9 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
       return json(200, maskDeep({ install: { on: on() }, check: checkState(), managed: managedSkills() }));
     }
     const m = /^\/([^/]+)(?:\/(update|rollback))?$/.exec(rest);
-    if (!m) return json(404, { error: "not found", code: "not_found" });
+    if (!m) return json(...refusalReply(refuse(Refusal, "not_found", "not found", { status: 404 }), "none"));
     let id: string;
-    try { id = decodeURIComponent(m[1]!); } catch { return json(404, { error: "no such managed skill", code: "no_such_skill" }); }
+    try { id = decodeURIComponent(m[1]!); } catch { return json(...refusalReply(refuse(Refusal, "no_such_skill", "no such managed skill", { status: 404 }), "none")); }
     const verb = m[2];
     if (!verb) {
       if (req.method !== "DELETE") return json(405, { error: "method not allowed" });
@@ -165,14 +165,14 @@ export function registerSkillInstallRoutes(d: SkillInstallRouteDeps) {
     if (!on()) return off();
     const { body, error } = await smallJson(1024);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, { error: "a JSON object is required", code: "bad_skill_request" });
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_skill_request", "a JSON object is required", { status: 400 }), "none"));
     return answer(async () => skillJob(verb, async () => {
       const { kind, name, m: mgr } = managerFor(id);
       log(`skills: ${verb} of ${id} asked by ${peer ?? "?"}`);
       let r: UpdateDone;
       if (verb === "update") r = await mgr.update(name, { force: body.force === true });
       else {
-        if (!mgr.rollback) throw new SkillError("skill_no_rollback", 409, `a ${kind} skill cannot go back to an earlier version`);
+        if (!mgr.rollback) throw refuse(SkillError, "skill_no_rollback", `a ${kind} skill cannot go back to an earlier version`, { status: 409 });
         r = await mgr.rollback(name, body.commit, { force: body.force === true });
       }
       changed();

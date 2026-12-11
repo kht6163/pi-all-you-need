@@ -34,7 +34,7 @@
 // and the whole through system.ts's grammar (a member's reference to a token of another type: loadSystem's new error).
 import { createHash } from "node:crypto";
 import { MODE, SEGMENT, TOKEN_TYPES, valueCss, loadSystem, type DesignSystem, type Issue, type SystemFs, type TokenType } from "./system.ts";
-import { Refusal } from "../refusal.ts";
+import { Refusal, refuse } from "../refusal.ts";
 import { HEX64 } from "../ids.ts";
 
 export const SYSTEM_EDITS_MAX = 200;
@@ -64,9 +64,7 @@ export type SystemState = {
   files: Map<string, string>;
 };
 /** Why an edit request is refused: the route's status, code and params. */
-export class SystemEditError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
+export class SystemEditError extends Refusal {}
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 export const sha256Text = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -141,7 +139,7 @@ const valueOk = (v: unknown) => smallValue(v) && JSON.stringify(v).length <= SYS
  * each be left out, not both (Stage 4.6c: ops).
  */
 export function systemEditsOf(body: any): { base: Record<string, string>; edits: SystemEdit[]; ops: SystemOp[] } {
-  const bad = (message: string, params?: Record<string, unknown>) => new SystemEditError(400, "bad_system_edit", message, params);
+  const bad = (message: string, params?: Record<string, unknown>) => refuse(SystemEditError, "bad_system_edit", message, { status: 400, params: params });
   if (!isObj(body)) throw bad("a JSON object {base, edits, ops} is required");
   if (Object.keys(body).some((k) => k !== "base" && k !== "edits" && k !== "ops")) throw bad("a save is {base, edits?, ops?}");
   const b = body.base;
@@ -476,15 +474,15 @@ export function hasToken(files: ReadonlyMap<string, string>, name: string): bool
  * (tokens.json is not JSON). `before`: the system of `files`.
  */
 export function applySystemOps(files: ReadonlyMap<string, string>, before: DesignSystem, ops: readonly SystemOp[]): { files: Map<string, string>; renamed: [string, string][]; removed: string[] } {
-  const bad = (message: string, token: string) => new SystemEditError(400, "bad_system_edit", message, { token });
+  const bad = (message: string, token: string) => refuse(SystemEditError, "bad_system_edit", message, { status: 400, params: { token } });
   const now = new Map(files), renamed: [string, string][] = [], removed: string[] = [];
   const modeFiles = before.modes.filter((m) => m !== "default").map(modeFile).filter((n) => now.has(n));
   // (a mode file that is not JSON is left as it is: the system already says so)
   const parses = (t: string) => { try { JSON.parse(t); spans(t); return true; } catch { return false; } };
   for (const op of ops) {
     const base = now.get("tokens.json");
-    if (base === undefined) throw new SystemEditError(409, "system_changed", "the folder has no .pi/design/tokens.json");
-    if (!parses(base)) throw new SystemEditError(422, "system_invalid", "tokens.json is not JSON: fix it first", { problems: [{ file: "tokens.json", message: "not JSON" }] });
+    if (base === undefined) throw refuse(SystemEditError, "system_changed", "the folder has no .pi/design/tokens.json", { status: 409 });
+    if (!parses(base)) throw refuse(SystemEditError, "system_invalid", "tokens.json is not JSON: fix it first", { status: 422, params: { problems: [{ file: "tokens.json", message: "not JSON" }] } });
     const root = spans(base), segs = op.path.split("."), f = find(base, root, segs);
     if (op.op === "add") {
       if ("token" in f) throw bad(`${op.path} is already a token`, op.path);
@@ -507,14 +505,14 @@ export function applySystemOps(files: ReadonlyMap<string, string>, before: Desig
     for (const n of modeFiles) {
       const t = now.get(n)!;
       const m = parses(t) ? moveToken(t, segs, to, false) : undefined;
-      if (m && "error" in m) throw new SystemEditError(409, "system_unwritable", `${n}: ${m.error}`, { file: n, token: op.path });
+      if (m && "error" in m) throw refuse(SystemEditError, "system_unwritable", `${n}: ${m.error}`, { status: 409, params: { file: n, token: op.path } });
       if (m) now.set(n, m.text);
     }
     for (const n of ["tokens.json", ...modeFiles]) { const t = now.get(n)!; if (parses(t)) now.set(n, rewriteRefs(t, op.path, op.to)); }
     renamed.push([op.path, op.to]);
   }
   // (every file changed must parse: anything else is a bug here, never written)
-  for (const [n, t] of now) if (t !== files.get(n) && !parses(t)) throw new SystemEditError(500, "system_write_failed", `${n}: the token changes did not hold`, { file: n });
+  for (const [n, t] of now) if (t !== files.get(n) && !parses(t)) throw refuse(SystemEditError, "system_write_failed", `${n}: the token changes did not hold`, { status: 500, params: { file: n } });
   return { files: now, renamed, removed };
 }
 /** The parsed value at `segs` of a JSON text (hasOwn: no inherited names), or undefined. */
@@ -530,11 +528,11 @@ function valueAt(text: string, segs: string[]): unknown {
  * token's type), 409 system_unwritable (a mode file whose groups are in the way). `before`: the system of `files`.
  */
 export function applySystemEdits(files: ReadonlyMap<string, string>, before: DesignSystem, edits: readonly SystemEdit[]): Map<string, string> {
-  const bad = (message: string, token: string) => new SystemEditError(400, "bad_system_edit", message, { token });
+  const bad = (message: string, token: string) => refuse(SystemEditError, "bad_system_edit", message, { status: 400, params: { token } });
   const baseText = files.get("tokens.json");
-  if (baseText === undefined) throw new SystemEditError(409, "system_changed", "the folder has no .pi/design/tokens.json");
+  if (baseText === undefined) throw refuse(SystemEditError, "system_changed", "the folder has no .pi/design/tokens.json", { status: 409 });
   let baseRoot: JNode;
-  try { baseRoot = spans(baseText); JSON.parse(baseText); } catch { throw new SystemEditError(422, "system_invalid", "tokens.json is not JSON: fix it first", { problems: [{ file: "tokens.json", message: "not JSON" }] }); }
+  try { baseRoot = spans(baseText); JSON.parse(baseText); } catch { throw refuse(SystemEditError, "system_invalid", "tokens.json is not JSON: fix it first", { status: 422, params: { problems: [{ file: "tokens.json", message: "not JSON" }] } }); }
   const out = new Map<string, string>();
   for (const e of edits) {
     if (!before.modes.includes(e.mode)) throw bad(`the system has no mode ${e.mode}`, e.path);
@@ -554,11 +552,11 @@ export function applySystemEdits(files: ReadonlyMap<string, string>, before: Des
     const file = modeFile(e.mode), text = out.get(file) ?? files.get(file);
     if (text === undefined) throw bad(`the system has no ${file}`, e.path);
     const r = setValue(text, segs, e.value, e.mode !== "default");
-    if ("error" in r) throw new SystemEditError(409, "system_unwritable", `${file}: ${r.error}`, { file, token: e.path });
+    if ("error" in r) throw refuse(SystemEditError, "system_unwritable", `${file}: ${r.error}`, { status: 409, params: { file, token: e.path } });
     // (the result must parse and hold the value: anything else is a bug here, never written)
     let held: unknown;
     try { held = valueAt(r.text, segs); } catch { held = undefined; }
-    if (JSON.stringify(held) !== JSON.stringify(e.value)) throw new SystemEditError(500, "system_write_failed", `${file}: the edit of ${e.path} did not hold`, { file, token: e.path });
+    if (JSON.stringify(held) !== JSON.stringify(e.value)) throw refuse(SystemEditError, "system_write_failed", `${file}: the edit of ${e.path} did not hold`, { status: 500, params: { file, token: e.path } });
     out.set(file, r.text);
   }
   return out;

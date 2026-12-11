@@ -22,6 +22,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSy
 import { basename, dirname, join } from "node:path";
 import { AGY_CONVERSATION, AGY_WORKER } from "./agy.ts";
 import { noEnvFileArgs } from "./bun-env.ts";
+import { Refusal, refuse } from "./refusal.ts";
 
 /** The worker's files in piayn (hooks.json is made at install). */
 export const AGY_WORKER_SOURCE = join(import.meta.dir, "agy-worker");
@@ -32,9 +33,10 @@ export const AGY_WORKER_MARK = ".piayn";
 const SAFE_PATH = /^\/[A-Za-z0-9/._-]+$/;
 export type AgyWorkerState = "none" | "installed" | "outdated" | "foreign" | "changed";
 export type AgyWorkerContent = { dir: string; bun: string; files: { path: string; text: string }[]; hooks: string[]; hash: string };
-/** Why the worker cannot be installed (English; a route's 409). */
-export class AgyWorkerError extends Error {
-  constructor(readonly code: "foreign" | "unsafe_path" | "changed", message: string) { super(message); }
+/** Why the worker cannot be installed (English; a route's 409, unmasked). */
+export class AgyWorkerError extends Refusal {
+  static override status = 409;
+  static override mask = "none" as const;
 }
 
 /** agy's custom agents folder under `home`. */
@@ -54,13 +56,13 @@ export function agyTreeHash(files: { path: string; text: string | Buffer }[]): s
 }
 /**
  * What an install writes under `home` (the files, hooks.json with the bun and folder given — real paths) and its hash.
- * Throws AgyWorkerError unsafe_path when either path holds anything but [A-Za-z0-9/._-].
+ * Throws AgyWorkerError agy_worker_unsafe when either path holds anything but [A-Za-z0-9/._-].
  */
 export function agyWorkerContent(home: string, bun = process.execPath, source = AGY_WORKER_SOURCE): AgyWorkerContent {
   const dir = join(realish(agyAgentsDir(home)), AGY_WORKER);
   let realBun = bun;
   try { realBun = realpathSync(bun); } catch {}
-  if (!SAFE_PATH.test(dir) || !SAFE_PATH.test(realBun)) throw new AgyWorkerError("unsafe_path", `The worker's folder (${dir}) and bun (${realBun}) may hold only letters, digits and / . _ - in their paths.`);
+  if (!SAFE_PATH.test(dir) || !SAFE_PATH.test(realBun)) throw refuse(AgyWorkerError, "agy_worker_unsafe", `The worker's folder (${dir}) and bun (${realBun}) may hold only letters, digits and / . _ - in their paths.`);
   const run = (file: string) => [realBun, ...noEnvFileArgs("bun", Bun.version, "posix"), join(dir, file)].join(" ");
   const hooks = [run("pre-invocation.mjs"), run("stop.mjs"), run("pre-tool-use.mjs")];
   const hooksJson = {
@@ -107,11 +109,11 @@ export function agyWorkerState(content: AgyWorkerContent, approved: string | und
   const tree = readTree(content.dir);
   return tree && agyTreeHash(tree) === content.hash ? "installed" : "changed";
 }
-/** Writes `content` in (a staging folder beside agents/, marked, renamed over a folder of ours). Throws AgyWorkerError foreign. */
+/** Writes `content` in (a staging folder beside agents/, marked, renamed over a folder of ours). Throws AgyWorkerError agy_worker_foreign. */
 export function agyWorkerInstall(content: AgyWorkerContent): void {
   let st;
   try { st = lstatSync(content.dir); } catch {}
-  if (st && (!st.isDirectory() || !marked(content.dir))) throw new AgyWorkerError("foreign", "A piayn-worker agent piayn did not install is there: it is left alone.");
+  if (st && (!st.isDirectory() || !marked(content.dir))) throw refuse(AgyWorkerError, "agy_worker_foreign", "A piayn-worker agent piayn did not install is there: it is left alone.");
   const agents = dirname(content.dir);
   mkdirSync(agents, { recursive: true, mode: 0o700 });
   const staging = join(dirname(agents), `.${AGY_WORKER}-${randomUUID()}.tmp`);
@@ -127,11 +129,11 @@ export function agyWorkerInstall(content: AgyWorkerContent): void {
     renameSync(staging, content.dir);
   } finally { rmSync(staging, { recursive: true, force: true }); }
 }
-/** Removes the folder while it carries piayn's mark (false: none there; throws AgyWorkerError foreign: not ours). */
+/** Removes the folder while it carries piayn's mark (false: none there; throws AgyWorkerError agy_worker_foreign: not ours). */
 export function agyWorkerRemove(dir: string): boolean {
   let st;
   try { st = lstatSync(dir); } catch { return false; }
-  if (!st.isDirectory() || !marked(dir)) throw new AgyWorkerError("foreign", "A piayn-worker agent piayn did not install is there: it is left alone.");
+  if (!st.isDirectory() || !marked(dir)) throw refuse(AgyWorkerError, "agy_worker_foreign", "A piayn-worker agent piayn did not install is there: it is left alone.");
   rmSync(dir, { recursive: true, force: true });
   return true;
 }

@@ -33,7 +33,7 @@ import {
   DESIGN_COMMENT_CHARS, DESIGN_COMMENTS, DESIGN_DATA, DESIGN_PER_SESSION, DESIGN_SESSION_BYTES, DESIGN_VERSION_BYTES, DESIGN_VERSIONS,
   designId, designNameOk, parseDesignId, type DesignSource,
 } from "./limits.ts";
-import { Refusal } from "../refusal.ts";
+import { Refusal, refuse } from "../refusal.ts";
 import { NUM_ID } from "../ids.ts";
 
 export type VersionOrigin = "pi" | "edit" | "restore" | "import";
@@ -64,9 +64,9 @@ export type AddVersion = {
 };
 export type VersionRead = { design: Design; version: DesignVersion; html: string; candidate?: { file: CandidateFile; text: string } };
 
-/** A refused store call: the route answers {error, code, params?} with `status`. */
+/** A refused store call (or a design route's refusal): the route answers {error, code, params?} with `status`, unmasked. */
 export class DesignError extends Refusal {
-  constructor(status: number, code: string, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
+  static override mask = "none" as const;
 }
 
 export const sha256Of = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -138,7 +138,7 @@ export function designStore(deps: DesignStoreDeps) {
       at = join(at, part);
       try { mkdirSync(at, { mode: DIR_MODE }); } catch (e: any) { if (e?.code !== "EEXIST") throw e; }
       const st = lstatSync(at);
-      if (!st.isDirectory() || st.isSymbolicLink()) throw new DesignError(500, "design_folder", `not a folder: ${at}`);
+      if (!st.isDirectory() || st.isSymbolicLink()) throw refuse(DesignError, "design_folder", `not a folder: ${at}`, { status: 500 });
     }
   };
   /** A new file with exactly `text` (600), whatever was at the path removed first (a link: only the link). */
@@ -221,16 +221,16 @@ export function designStore(deps: DesignStoreDeps) {
      * design_full, 422 secret_in_file).
      */
     addVersion(cid: string, a: AddVersion): Promise<{ design: Design; version: DesignVersion; added: boolean }> {
-      if (!cidOk(cid)) return Promise.reject(new DesignError(404, "no_such_design", "no such session"));
-      if (!designNameOk(a.name) || (a.source !== "html" && a.source !== "archify")) return Promise.reject(new DesignError(400, "bad_design_name", "a design name is lower-case letters, digits, . _ - (at most 100)"));
-      if (typeof a.html !== "string") return Promise.reject(new DesignError(400, "bad_design", "no page"));
-      if (a.source === "html" && a.candidate) return Promise.reject(new DesignError(400, "bad_design", "an HTML design has no candidate"));
-      if (a.candidate && !CANDIDATES.includes(a.candidate.file)) return Promise.reject(new DesignError(400, "bad_design", "bad candidate file"));
+      if (!cidOk(cid)) return Promise.reject(refuse(DesignError, "no_such_design", "no such session", { status: 404 }));
+      if (!designNameOk(a.name) || (a.source !== "html" && a.source !== "archify")) return Promise.reject(refuse(DesignError, "bad_design_name", "a design name is lower-case letters, digits, . _ - (at most 100)", { status: 400 }));
+      if (typeof a.html !== "string") return Promise.reject(refuse(DesignError, "bad_design", "no page", { status: 400 }));
+      if (a.source === "html" && a.candidate) return Promise.reject(refuse(DesignError, "bad_design", "an HTML design has no candidate", { status: 400 }));
+      if (a.candidate && !CANDIDATES.includes(a.candidate.file)) return Promise.reject(refuse(DesignError, "bad_design", "bad candidate file", { status: 400 }));
       const receipt = a.receipt === undefined ? undefined : JSON.stringify(a.receipt);
       const size = bytesOf(a.html) + (a.candidate ? bytesOf(a.candidate.text) : 0) + (receipt ? bytesOf(receipt) : 0);
-      if (size > L.versionBytes) return Promise.reject(new DesignError(413, "too_large", `a version is at most ${L.versionBytes} bytes`, { max: L.versionBytes }));
+      if (size > L.versionBytes) return Promise.reject(refuse(DesignError, "too_large", `a version is at most ${L.versionBytes} bytes`, { status: 413, params: { max: L.versionBytes } }));
       if (containsKnownSecret(a.html) || (a.candidate && containsKnownSecret(a.candidate.text)) || (receipt && containsKnownSecret(receipt))) {
-        return Promise.reject(new DesignError(422, "secret_in_file", "the page holds a known secret"));
+        return Promise.reject(refuse(DesignError, "secret_in_file", "the page holds a known secret", { status: 422 }));
       }
       const sha = sha256Of(a.html);
       return locked(cid, () => {
@@ -239,8 +239,8 @@ export function designStore(deps: DesignStoreDeps) {
         let d = idx.designs.find((x) => x.id === id);
         const newest = d?.versions.at(-1);
         if (d && newest && newest.sha256 === sha) return { design: d, version: newest, added: false };
-        if (!d && idx.designs.length >= L.perSession) throw new DesignError(413, "design_full", `at most ${L.perSession} designs per session`, { max: L.perSession });
-        if (sessionBytes(idx) + size > L.sessionBytes) throw new DesignError(413, "design_full", `a session's designs are at most ${L.sessionBytes} bytes`, { max: L.sessionBytes });
+        if (!d && idx.designs.length >= L.perSession) throw refuse(DesignError, "design_full", `at most ${L.perSession} designs per session`, { status: 413, params: { max: L.perSession } });
+        if (sessionBytes(idx) + size > L.sessionBytes) throw refuse(DesignError, "design_full", `a session's designs are at most ${L.sessionBytes} bytes`, { status: 413, params: { max: L.sessionBytes } });
         const now = Date.now();
         if (!d) {
           d = { id, source: a.source, name: a.name, createdAt: now, versions: [] };
@@ -356,14 +356,14 @@ export function designStore(deps: DesignStoreDeps) {
      * checkTarget). Throws DesignError (404 no_such_design, 400 bad_comment, 413 design_full).
      */
     addComment(cid: string, c: { design: string; version: number; target: CommentTarget; text: string }): Promise<DesignComment> {
-      if (!cidOk(cid)) return Promise.reject(new DesignError(404, "no_such_design", "no such session"));
+      if (!cidOk(cid)) return Promise.reject(refuse(DesignError, "no_such_design", "no such session", { status: 404 }));
       const text = typeof c.text === "string" ? c.text.trim() : "";
-      if (!text || text.length > DESIGN_COMMENT_CHARS) return Promise.reject(new DesignError(400, "bad_comment", `a comment is 1–${DESIGN_COMMENT_CHARS} characters`, { max: DESIGN_COMMENT_CHARS }));
+      if (!text || text.length > DESIGN_COMMENT_CHARS) return Promise.reject(refuse(DesignError, "bad_comment", `a comment is 1–${DESIGN_COMMENT_CHARS} characters`, { status: 400, params: { max: DESIGN_COMMENT_CHARS } }));
       return locked(cid, () => {
         const d = readIndex(cid).designs.find((x) => x.id === c.design);
-        if (!d || !d.versions.some((v) => v.n === c.version)) throw new DesignError(404, "no_such_design", "no such design or version");
+        if (!d || !d.versions.some((v) => v.n === c.version)) throw refuse(DesignError, "no_such_design", "no such design or version", { status: 404 });
         const f = readComments(cid);
-        if (f.comments.filter((x) => x.design === c.design).length >= L.comments) throw new DesignError(413, "design_full", `at most ${L.comments} comments per design`, { max: L.comments });
+        if (f.comments.filter((x) => x.design === c.design).length >= L.comments) throw refuse(DesignError, "design_full", `at most ${L.comments} comments per design`, { status: 413, params: { max: L.comments } });
         f.seq++;
         const out: DesignComment = { id: String(f.seq), design: c.design, version: c.version, target: c.target, text: maskAll(text), createdAt: Date.now(), resolved: false };
         f.comments.push(out);
@@ -375,7 +375,7 @@ export function designStore(deps: DesignStoreDeps) {
     /** Changes a comment's text, resolved mark or sent time; undefined when there is no such comment. */
     patchComment(cid: string, id: string, p: { text?: string; resolved?: boolean; sent?: boolean }): Promise<DesignComment | undefined> {
       if (!cidOk(cid)) return Promise.resolve(undefined);
-      if (p.text !== undefined && (typeof p.text !== "string" || !p.text.trim() || p.text.trim().length > DESIGN_COMMENT_CHARS)) return Promise.reject(new DesignError(400, "bad_comment", `a comment is 1–${DESIGN_COMMENT_CHARS} characters`, { max: DESIGN_COMMENT_CHARS }));
+      if (p.text !== undefined && (typeof p.text !== "string" || !p.text.trim() || p.text.trim().length > DESIGN_COMMENT_CHARS)) return Promise.reject(refuse(DesignError, "bad_comment", `a comment is 1–${DESIGN_COMMENT_CHARS} characters`, { status: 400, params: { max: DESIGN_COMMENT_CHARS } }));
       return locked(cid, () => {
         const f = readComments(cid);
         const c = f.comments.find((x) => x.id === id);

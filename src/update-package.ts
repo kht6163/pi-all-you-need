@@ -55,7 +55,7 @@ import { detailOf, installEnv, runChild, type PrepareResult } from "./deps.ts";
 import { LEGACY_PACKAGE_NAME, PACKAGE_NAME, type InstallKind } from "./install-kind.ts";
 import { maskClip } from "./mask.ts";
 import { RUN_MARK } from "./platform/proc.ts";
-import { Refusal } from "./refusal.ts";
+import { Refusal, refuse } from "./refusal.ts";
 import { readResponseCapped } from "./stream-read.ts";
 import { pkgVersion } from "./version.ts";
 import type { UpdateStep } from "./shared/update.ts";
@@ -92,10 +92,11 @@ const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
 type Env = Readonly<Record<string, string | undefined>>;
 
 /** A refusal of [Update] (src/features/update.ts answers it with its status and params). */
-export class ApplyError extends Refusal {
-  constructor(code: string, status: number, message: string, params?: Record<string, unknown>) { super(code, status, message, params); }
-}
-const MESSAGES: Record<string, string> = {
+export class ApplyError extends Refusal {}
+/** A package install's refusals: their sentences (null: none — the code is the message). */
+const PACKAGE_ERRORS = {
+  update_not_git: null,
+  update_tag_mismatch: null,
   update_off: "this server does not update its install (PIAYN_UPDATE_BUN, PIAYN_UPDATE_NPM)",
   update_unmanaged: "piayn is installed outside bun's global folder: install the release by hand",
   update_local_install: "piayn was installed from a file: install the release by hand",
@@ -110,8 +111,13 @@ const MESSAGES: Record<string, string> = {
   update_install: "bun could not install the release",
   update_install_version: "the install is not the release asked for",
   update_none: "piayn is at that release already",
-};
-const refuse = (code: string, params?: Record<string, unknown>, status = 409) => new ApplyError(code, status, MESSAGES[code] ?? code, params);
+} as const;
+type PackageErrorCode = keyof typeof PACKAGE_ERRORS;
+/** The codes a record carries while it is under way (pending; here and in update-apply.ts), until its result replaces them. */
+const PENDING_ERRORS = { update_installing: {}, update_unchecked: {} } as const;
+/** A code's sentence (the code itself when the table has none). */
+const sentence = (code: string): string => (PACKAGE_ERRORS as Record<string, string | null>)[code] ?? code;
+const refused = (code: PackageErrorCode, params?: Record<string, unknown>, status = 409) => refuse(ApplyError, code, sentence(code), { status, params });
 
 /** The spec `bun add -g` gets: npm's exact version, or the official repository's release tag. */
 export function packageSpec(via: "npm" | "github", repo: string, version: string): string {
@@ -173,7 +179,7 @@ export function installPackageEnv(env: Env, bunInstall: string, o: { mark?: stri
 }
 
 export type Packument = { version: string; integrity: string; publishedAt: number; times: Record<string, number> };
-const registryError = (reason: string, extra: Record<string, unknown> = {}) => refuse("update_registry", { reason, ...extra }, 502);
+const registryError = (reason: string, extra: Record<string, unknown> = {}) => refused("update_registry", { reason, ...extra }, 502);
 /**
  * A manifest's repository (a string or {url}) as "github.com/<owner>/<name>" when it is one on github.com: git+, the
  * scheme, a user (ssh://git@, git@github.com:), github: shorthand, a trailing / and .git dropped, lower case. Anything
@@ -202,7 +208,7 @@ export async function fetchPackument(registry: string, version: string, repo: st
   let doc: any;
   try {
     if (res.status >= 300 && res.status < 400) throw registryError("redirect");
-    if (res.status === 404) throw refuse("update_not_published", { version });
+    if (res.status === 404) throw refused("update_not_published", { version });
     if (res.status < 200 || res.status >= 300) throw registryError("http", { status: res.status });
     let text: string;
     try { text = await readResponseCapped(res, o.maxBytes ?? PACKUMENT_MAX_BYTES, () => registryError("too_large")); } catch (e) {
@@ -215,12 +221,12 @@ export async function fetchPackument(registry: string, version: string, repo: st
   }
   if (!doc || typeof doc !== "object" || doc.name !== PACKAGE_NAME || !doc.versions || typeof doc.versions !== "object") throw registryError("bad_answer");
   const v = Object.hasOwn(doc.versions, version) ? doc.versions[version] : undefined;
-  if (!v || typeof v !== "object") throw refuse("update_not_published", { version });
+  if (!v || typeof v !== "object") throw refused("update_not_published", { version });
   const integrity = typeof v.dist?.integrity === "string" ? v.dist.integrity : "";
   const prov = v.dist?.attestations?.provenance;
-  if (!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity) || !prov || typeof prov !== "object") throw refuse("update_no_provenance", { version });
+  if (!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity) || !prov || typeof prov !== "object") throw refused("update_no_provenance", { version });
   const named = repositoryOf(v.repository);
-  if (!REPO.test(repo) || named !== `github.com/${repo.toLowerCase()}`) throw refuse("update_wrong_repository", { version, repo: maskClip(named || "-", 140) });
+  if (!REPO.test(repo) || named !== `github.com/${repo.toLowerCase()}`) throw refused("update_wrong_repository", { version, repo: maskClip(named || "-", 140) });
   const timeOf = (x: string) => { const t = typeof doc.time?.[x] === "string" ? Date.parse(doc.time[x]) : NaN; return Number.isFinite(t) ? t : undefined; };
   const publishedAt = timeOf(version);
   if (publishedAt === undefined) throw registryError("bad_answer");
@@ -301,7 +307,7 @@ async function tagCommit(getJson: (url: string) => Promise<unknown>, api: string
   const ref: any = await getJson(`${api}/git/ref/tags/${encodeURIComponent(tag)}`);
   let obj: any = ref?.object;
   if (obj?.type === "tag" && typeof obj.sha === "string" && /^[0-9a-f]{40,64}$/.test(obj.sha)) obj = ((await getJson(`${api}/git/tags/${obj.sha}`)) as any)?.object;
-  if (obj?.type !== "commit" || typeof obj.sha !== "string" || !/^[0-9a-f]{40,64}$/.test(obj.sha)) throw refuse("update_tag_mismatch", { listed: null }, 502);
+  if (obj?.type !== "commit" || typeof obj.sha !== "string" || !/^[0-9a-f]{40,64}$/.test(obj.sha)) throw refused("update_tag_mismatch", { listed: null }, 502);
   return obj.sha;
 }
 const originOf = (url: unknown) => { try { return typeof url === "string" && url ? maskClip(new URL(url).origin, 200) : ""; } catch { return ""; } };
@@ -373,14 +379,14 @@ const takesGate = (v: string) => { try { return Bun.semver.satisfies(v, GATE_BUN
 export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone> {
   const now = o.now ?? Date.now;
   const k = o.kind;
-  if (k.kind !== "package") throw refuse("update_not_git");
+  if (k.kind !== "package") throw refused("update_not_git");
   const pre = packagePreflight(k, o.tag, o.source.repo);
-  if (!pre.ok) throw refuse(pre.code, pre.params);
+  if (!pre.ok) throw refuse(ApplyError, pre.code, sentence(pre.code), { status: 409, params: pre.params });
   const version = o.tag.slice(1);
   const fromVersion = pkgVersion(o.root);
-  if (fromVersion === version) throw refuse("update_none");
+  if (fromVersion === version) throw refused("update_none");
   // (a stub's GitHub install from a loopback source only: bun would ask the real GitHub)
-  if (pre.via === "github" && (!o.getJson || (o.installer.loopback && !o.source.loopback))) throw refuse("update_off");
+  if (pre.via === "github" && (!o.getJson || (o.installer.loopback && !o.source.loopback))) throw refused("update_off");
   const from = { version: fromVersion, spec: maskClip(k.spec, 200) };
   const to = { tag: o.tag, spec: pre.spec };
   // the version before, to go back to: npm's exact one, the commit a GitHub install's lock pinned
@@ -410,9 +416,9 @@ export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone>
   // install: recorded as under way first (SR15 S2), then its outcome
   o.hooks.step("install");
   o.hooks.record({ from, to, ok: false, pending: true, code: "update_installing" });
-  const failed = (code: string, params: Record<string, unknown>, status: number, rolledBack?: boolean) => {
+  const failed = (code: PackageErrorCode, params: Record<string, unknown>, status: number, rolledBack?: boolean) => {
     o.hooks.record({ from, to, ok: false, code, ...(rolledBack !== undefined ? { rolledBack } : {}) });
-    return refuse(code, { ...params, ...(rolledBack !== undefined ? { rolledBack, ...(!rolledBack && handBack ? { commands: handBack } : {}) } : {}) }, status);
+    return refused(code, { ...params, ...(rolledBack !== undefined ? { rolledBack, ...(!rolledBack && handBack ? { commands: handBack } : {}) } : {}) }, status);
   };
   let r: Awaited<ReturnType<typeof install>>;
   try { r = await install(o, pre.bunInstall, pre.spec, gateOf(publishedAt)); } catch (e: any) {
@@ -458,7 +464,7 @@ export async function applyPackage(o: PackageApplyOptions): Promise<PackageDone>
     o.hooks.record({ from, to, ok: false, code: "update_check_failed", rolledBack });
     o.log(`update: ${o.tag} not kept (${ready.code}: ${ready.error})${rolledBack ? `; back at ${fromVersion}` : "; NOT rolled back"}`);
     const deps = ready.code !== "restart_start";
-    throw new ApplyError("update_check_failed", 409, `the release does not ${deps ? "find its dependencies" : "start"}: ${ready.error}`, { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: false, ...(!rolledBack && handBack ? { commands: handBack } : {}) });
+    throw refuse(ApplyError, "update_check_failed", `the release does not ${deps ? "find its dependencies" : "start"}: ${ready.error}`, { status: 409, params: { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: false, ...(!rolledBack && handBack ? { commands: handBack } : {}) } });
   }
   o.hooks.record({ from, to, ok: true });
   return { from, to, installed: false, supervisorChanged: supervisorHash(o.root) !== hash0, how: "package" };

@@ -22,8 +22,9 @@ import { lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { GIT_SAFE_ARGS } from "../git-safe.ts";
 import { fetchConfig, runGit, updateGitEnv } from "../update-apply.ts";
-import { skillError } from "./job.ts";
 import { COMMIT_RE, resolvePin, type GitSource } from "./source.ts";
+import { refuse } from "../refusal.ts";
+import { SkillError } from "./job.ts";
 
 export const SKILL_GIT_LIMITS = {
   lsRemoteMs: 20_000,
@@ -121,7 +122,7 @@ export function createSkillGit(o: SkillGitOptions) {
   /** One git (src/update-apply.ts runGit; see the head of this file); `watch`: the folder measured while it runs. */
   async function run(args: string[], ms: number, max: number, opts: { stdin?: Buffer; watch?: string } = {}): Promise<GitRun> {
     const bin = gitBin();
-    if (!bin) throw skillError("skills_no_git", 409, "git was not found");
+    if (!bin) throw refuse(SkillError, "skills_no_git", "git was not found", { status: 409 });
     const over = () => folderBytes(opts.watch!, L.repoMax) > L.repoMax;
     const r = await runGit(bin, args, {
       cwd: "/", env, home, ms, max, errMax: L.outMax, stdin: opts.stdin, onSpawn: (pid) => o.onSpawn?.(pid, args),
@@ -134,10 +135,10 @@ export function createSkillGit(o: SkillGitOptions) {
   const line = (r: GitRun) => ((r.err.split("\n").map((x) => x.trim()).filter(Boolean).at(-1)) ?? `exit ${r.code}`).replace(/[A-Za-z][A-Za-z0-9+.-]*::?\/{0,2}\S+/g, "<url>").slice(0, 200);
   const failed = (what: string, r: GitRun) => {
     o.log?.(`skills: git ${what} failed (${r.timedOut ? "time limit" : r.tooLarge ? "size limit" : `exit ${r.code}`}): ${line(r)}`);
-    if (r.tooLarge) return skillError("skill_too_large", 413, "the repository is larger than skills take", { what: "repository" });
-    if (r.timedOut) return skillError("skill_git_failed", 504, `git ${what} took too long`, { step: what, timeout: true });
-    if (r.over) return skillError("skill_too_large", 413, `git ${what} answered more than skills take`, { what: "list" });
-    return skillError("skill_git_failed", 502, `git ${what} failed`, { step: what });
+    if (r.tooLarge) return refuse(SkillError, "skill_too_large", "the repository is larger than skills take", { status: 413, params: { what: "repository" } });
+    if (r.timedOut) return refuse(SkillError, "skill_git_failed", `git ${what} took too long`, { status: 504, params: { step: what, timeout: true } });
+    if (r.over) return refuse(SkillError, "skill_too_large", `git ${what} answered more than skills take`, { status: 413, params: { what: "list" } });
+    return refuse(SkillError, "skill_git_failed", `git ${what} failed`, { status: 502, params: { step: what } });
   };
 
   /** The source's bare repository, made when missing — and again when it is past repoMax already (AU2 #7: no gc runs). */
@@ -165,12 +166,12 @@ export function createSkillGit(o: SkillGitOptions) {
     if (r.code !== 0 || r.timedOut || r.over) throw failed("ls-remote", r);
     const refs = new Map<string, string>();
     for (const l of r.out.toString("utf8").split("\n")) { const m = /^([0-9a-f]{40}|[0-9a-f]{64})\t(\S+)$/.exec(l); if (m) refs.set(m[2]!, m[1]!); }
-    if (!ref) { const sha = refs.get("HEAD"); if (!sha) throw skillError("skill_ref_missing", 404, "the repository has no HEAD"); return { want: "HEAD", kind: "head", sha }; }
+    if (!ref) { const sha = refs.get("HEAD"); if (!sha) throw refuse(SkillError, "skill_ref_missing", "the repository has no HEAD", { status: 404 }); return { want: "HEAD", kind: "head", sha }; }
     const b = refs.get(`refs/heads/${ref}`);
     if (b) return { want: `refs/heads/${ref}`, kind: "branch", sha: b };
     const t = refs.get(`refs/tags/${ref}^{}`) ?? refs.get(`refs/tags/${ref}`);
     if (t) return { want: `refs/tags/${ref}`, kind: "tag", sha: t };
-    throw skillError("skill_ref_missing", 404, "no such branch or tag in the repository", { ref });
+    throw refuse(SkillError, "skill_ref_missing", "no such branch or tag in the repository", { status: 404, params: { ref } });
   }
 
   /** Fetches `want` (depth 1) into FETCH_REF; the commit it names, kept under refs/piayn/keep/<commit>. */
@@ -179,7 +180,7 @@ export function createSkillGit(o: SkillGitOptions) {
     const r = await run(skillGitArgs.fetch(dir, src, pin, want), L.fetchMs, L.outMax, { watch: dir });
     if (r.code !== 0 || r.timedOut || r.tooLarge) throw failed("fetch", r);
     const c = await revParse(dir, FETCH_REF);
-    if (!c) throw skillError("skill_git_failed", 502, "the fetched ref names no commit", { step: "fetch" });
+    if (!c) throw refuse(SkillError, "skill_git_failed", "the fetched ref names no commit", { status: 502, params: { step: "fetch" } });
     await keep(dir, c);
     return c;
   }
@@ -224,12 +225,12 @@ export function createSkillGit(o: SkillGitOptions) {
       if (nl < 0) break;
       const head = b.subarray(i, nl).toString("latin1");
       const m = /^([0-9a-f]{40}|[0-9a-f]{64}) blob (\d+)$/.exec(head);
-      if (!m) throw skillError("skill_git_failed", 502, "git cat-file answered something else than blobs", { step: "cat-file" });
+      if (!m) throw refuse(SkillError, "skill_git_failed", "git cat-file answered something else than blobs", { status: 502, params: { step: "cat-file" } });
       const size = Number(m[2]);
       out.set(m[1]!, b.subarray(nl + 1, nl + 1 + size));
       i = nl + 1 + size + 1;
     }
-    for (const id of want) if (!out.has(id)) throw skillError("skill_git_failed", 502, "a file's content is missing", { step: "cat-file" });
+    for (const id of want) if (!out.has(id)) throw refuse(SkillError, "skill_git_failed", "a file's content is missing", { status: 502, params: { step: "cat-file" } });
     return out;
   }
 

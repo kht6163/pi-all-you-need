@@ -38,9 +38,10 @@ import { NO_ENV_FILE } from "../bun-env.ts";
 import { clipMasked, errLine, maskAll } from "../mask.ts";
 import { groupAlive } from "../platform/proc.ts";
 import { absolutePathEntries } from "../search-path.ts";
-import { findSkillsCli } from "./cli-pin.ts";
+import { CLI_ERRORS, findSkillsCli } from "./cli-pin.ts";
 import { readNpxLock } from "./npx-lock.ts";
 import { NpxError, parseNpxSource, type NpxSource } from "./npx-source.ts";
+import { refuse } from "../refusal.ts";
 
 export { NpxError } from "./npx-source.ts";
 
@@ -61,7 +62,7 @@ const OWN = new Set(["npx-home", "bin", "tmp", "run", "backup"]);
 /** npx-home's own top entries (Stage 11.1j: any other one made by a run is a stray). */
 const OWN_HOME = new Set([".agents", ".pi"]);
 
-const refused = (what: string) => new NpxError("skills_npx_home_refused", 409, `the npx skills home is not as piayn made it (${what} is a link or not a folder)`, { what });
+const refused = (what: string) => refuse(NpxError, "skills_npx_home_refused", `the npx skills home is not as piayn made it (${what} is a link or not a folder)`, { status: 409, params: { what } });
 
 /** A real folder (made 700 when missing); a link or a file there: refused. */
 function realDir(path: string, what: string): void {
@@ -175,12 +176,12 @@ export type NpxCommand =
 
 const NAME_RE = /^[A-Za-z0-9_][\w.-]{0,63}$/;
 export const NPX_NAMES_MAX = 50;
-const badName = () => new NpxError("skill_name_refused", 400, "a skill name is required: letters, digits, _ . - (not first), at most 64");
+const badName = () => refuse(NpxError, "skill_name_refused", "a skill name is required: letters, digits, _ . - (not first), at most 64", { status: 400 });
 const checkName = (n: unknown): string => { if (typeof n !== "string" || !NAME_RE.test(n)) throw badName(); return n; };
 /** The source again (it may come from a stored preview): the parser's own output only. */
 function checkSource(s: NpxSource | undefined): string {
   const arg = s?.arg;
-  if (typeof arg !== "string" || parseNpxSource(arg).arg !== arg) throw new NpxError("skill_source_refused", 400, "this skill source is not taken (shape)", { reason: "shape" });
+  if (typeof arg !== "string" || parseNpxSource(arg).arg !== arg) throw refuse(NpxError, "skill_source_refused", "this skill source is not taken (shape)", { status: 400, params: { reason: "shape" } });
   return arg;
 }
 
@@ -203,7 +204,7 @@ export function npxArgs(cmd: NpxCommand): string[] {
     case "update": return ["update", "-g", "-y", "--bypass-audit", checkName(cmd.name)];
     case "remove": return ["remove", "-g", "-a", "pi", "-y", "-s", checkName(cmd.name)];
   }
-  throw new NpxError("skill_npx_op", 400, "not an npx skills command piayn runs");
+  throw refuse(NpxError, "skill_npx_op", "not an npx skills command piayn runs", { status: 400 });
 }
 
 export type NpxLimits = { ms: number; outMax: number; sizeMax: number; every: number };
@@ -312,17 +313,17 @@ export function parseCheck(out: string): string[] {
 export async function runNpx(cmd: NpxCommand, o: RunNpxOptions): Promise<NpxRun> {
   const args = npxArgs(cmd);
   const cli = findSkillsCli(o.env, o.root);
-  if (!cli.ok) throw new NpxError(cli.code, 409, cli.code === "skills_cli_missing" ? "the npx skills CLI is not installed" : "the npx skills CLI's files are not the pinned ones", { detail: cli.detail });
+  if (!cli.ok) throw refuse(NpxError, cli.code, CLI_ERRORS[cli.code], { status: 409, params: { detail: cli.detail } });
   const git = findGit(o.env.PATH);
-  if (!git) throw new NpxError("skills_no_git", 409, "git is needed to add skills with npx skills");
+  if (!git) throw refuse(NpxError, "skills_no_git", "git is needed to add skills with npx skills", { status: 409 });
   const p = npxPaths(o.piaynHome);
   prepareNpxHome(p);
   prepareBin(p, git);
   const picks = cmd.op === "add" ? cmd.names : cmd.op === "update" || cmd.op === "remove" ? [cmd.name] : [];
   if (cmd.op === "update" || cmd.op === "remove") {
     const lock = readNpxLock(p.npxHome);
-    if (!lock.ok) throw new NpxError("skills_npx_lock", 409, "the npx skills CLI's lock cannot be read", { why: lock.why });
-    if (!Object.hasOwn(lock.lock.skills, cmd.name)) throw new NpxError("skill_not_npx", 404, "no skill of that name was added with npx skills");
+    if (!lock.ok) throw refuse(NpxError, "skills_npx_lock", "the npx skills CLI's lock cannot be read", { status: 409, params: { why: lock.why } });
+    if (!Object.hasOwn(lock.lock.skills, cmd.name)) throw refuse(NpxError, "skill_not_npx", "no skill of that name was added with npx skills", { status: 404 });
   }
   const lim: NpxLimits = { ms: OP_MS[cmd.op], outMax: NPX_OUTPUT_MAX, sizeMax: NPX_SIZE_MAX, every: 1000, ...o.limits };
   rmSync(p.run, { recursive: true, force: true });
@@ -338,7 +339,7 @@ export async function runNpx(cmd: NpxCommand, o: RunNpxOptions): Promise<NpxRun>
     proc = Bun.spawn([process.execPath, NO_ENV_FILE, "--no-install", cli.cli, ...args], { cwd: p.run, env: npxEnv(p, { tmp, runNonce: o.runNonce }), stdin: "ignore", stdout: "pipe", stderr: "pipe", detached: true });
   } catch (e) {
     rmSync(tmp, { recursive: true, force: true });
-    throw new NpxError("skill_cli_failed", 500, "the npx skills CLI did not start", { detail: errLine(e) });
+    throw refuse(NpxError, "skill_cli_failed", "the npx skills CLI did not start", { status: 500, params: { detail: errLine(e) } });
   }
   const pid = proc.pid;
   const killGroup = (sig: NodeJS.Signals) => { try { process.kill(-pid, sig); } catch {} try { proc.kill(sig); } catch {} };

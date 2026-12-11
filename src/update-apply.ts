@@ -47,6 +47,7 @@ import { maskClip } from "./mask.ts";
 import { absolutePathEntries, FALLBACK_PATH } from "./search-path.ts";
 import { RUN_MARK } from "./platform/proc.ts";
 import { groupOrphaned } from "./reap.ts";
+import { refuse } from "./refusal.ts";
 import { PIPE_GRACE_MS } from "./stream-read.ts";
 import { RELEASE_TAG, type UpdateSource } from "./update.ts";
 import { ApplyError, applyPackage, packagePreflight, SUPERVISOR_PATHS, type PackageDone, type PackageInstaller, type PackageRecord } from "./update-package.ts";
@@ -188,7 +189,9 @@ export async function runGit(bin: string, args: string[], o: GitRunOptions): Pro
   return { code: proc.exitCode ?? 128, out: out.over ? Buffer.alloc(0) : out.buf, err: err.over ? Buffer.alloc(0) : err.buf, outOver: out.over, errOver: err.over, timedOut, stopped };
 }
 
-const MESSAGES: Record<string, string> = {
+/** A git checkout's refusals: their sentences (null: none — the code is the message). */
+const CHECKOUT_ERRORS = {
+  update_stale: null,
   update_off: "this server does not update its install (a stub server: PIAYN_UPDATE_BUN and PIAYN_UPDATE_NPM)",
   update_no_git: "git was not found",
   update_not_git: "piayn's folder is not a git checkout of its own (an unpacked archive): download the release instead",
@@ -201,8 +204,11 @@ const MESSAGES: Record<string, string> = {
   update_fetch: "the release could not be fetched",
   update_tag_mismatch: "the fetched release is not the one GitHub lists",
   update_move: "the checkout could not be moved to the release",
-};
-const refuse = (code: string, params?: Record<string, unknown>, status = 409) => new ApplyError(code, status, MESSAGES[code] ?? code, params);
+} as const;
+type CheckoutErrorCode = keyof typeof CHECKOUT_ERRORS;
+/** A code's sentence (a package preflight's code too: the code itself when the table has none). */
+const sentence = (code: string): string => (CHECKOUT_ERRORS as Record<string, string | null>)[code] ?? code;
+const refused = (code: CheckoutErrorCode, params?: Record<string, unknown>, status = 409) => refuse(ApplyError, code, sentence(code), { status, params });
 
 /** What to run by hand in piayn's folder (no paths). */
 export function handCommands(tag: string, o: { branch?: string; shallow?: boolean } = {}): string[] {
@@ -257,7 +263,7 @@ export function createUpdater(o: UpdaterOptions) {
   /** One git in the root (runGit): GIT_SAFE_ARGS, the made environment, stdin closed, output capped. */
   async function git(args: string[], ms = o.gitMs ?? UPDATE_GIT_MS, max = UPDATE_OUT_MAX): Promise<GitResult> {
     const bin = gitBin();
-    if (!bin) throw refuse("update_no_git", undefined, 409);
+    if (!bin) throw refused("update_no_git", undefined, 409);
     const r = await runGit(bin, [...GIT_SAFE_ARGS, ...args], { cwd: o.root, env, home: o.gitHome, ms, max, errMax: max });
     return { code: r.code, out: r.out.toString("utf8"), err: r.err.toString("utf8"), ...(r.timedOut ? { timedOut: true } : {}), ...(r.outOver || r.errOver ? { over: true } : {}) };
   }
@@ -266,7 +272,7 @@ export function createUpdater(o: UpdaterOptions) {
   const sha = async (ref: string) => { const r = await git(["rev-parse", "--verify", "--quiet", ref]); const s = r.out.trim(); return r.code === 0 && /^[0-9a-f]{40,64}$/.test(s) ? s : undefined; };
 
   async function preflight(tag: string): Promise<Preflight> {
-    const no = (code: string, params: Record<string, unknown> = {}): Preflight => ({ ok: false, code, params: { ...params, commands: handCommands(tag, params as any) } });
+    const no = (code: CheckoutErrorCode, params: Record<string, unknown> = {}): Preflight => ({ ok: false, code, params: { ...params, commands: handCommands(tag, params as any) } });
     // (D551) a bun global package: no git — the package's checks
     const k = installKind(o.root);
     if (k.kind === "package") {
@@ -333,17 +339,17 @@ export function createUpdater(o: UpdaterOptions) {
    * (500), a failed check (409 update_check_failed {stage, detail, rolledBack}).
    */
   async function apply(tag: string, hooks: { step: (s: UpdateStep) => void; record: (r: GitRecord | PackageRecord) => void }): Promise<ApplyDone> {
-    if (!RELEASE_TAG.test(tag)) throw refuse("update_stale");
+    if (!RELEASE_TAG.test(tag)) throw refused("update_stale");
     // (D551) a bun global package: reinstalled at the release (src/update-package.ts)
     const kind = installKind(o.root);
     if (kind.kind === "package") {
       const pk = o.pkg;
-      if (!pk?.installer) throw refuse("update_off");
+      if (!pk?.installer) throw refused("update_off");
       return applyPackage({ root: o.root, kind, tag, source: o.source, getJson: o.getJson, installer: pk.installer, runDir: pk.runDir, env: o.env, nonce: o.nonce, log, published: pk.published, prepare: o.prepare, hooks, installMs: pk.installMs, fetch: pk.fetch });
     }
     const pre = await preflight(tag);
-    if (!pre.ok) throw refuse(pre.code, pre.params);
-    if (pre.how === "package") throw refuse("update_not_git"); // (installKind said otherwise a moment ago)
+    if (!pre.ok) throw refuse(ApplyError, pre.code, sentence(pre.code), { status: 409, params: pre.params });
+    if (pre.how === "package") throw refused("update_not_git"); // (installKind said otherwise a moment ago)
     const fromVersion = (() => { try { return String(JSON.parse(readFileSync(join(o.root, "package.json"), "utf8")).version ?? ""); } catch { return ""; } })();
     const from = { sha: pre.head, version: fromVersion, ...(pre.branch ? { branch: pre.branch } : {}) };
     // fetch: the one tag
@@ -353,7 +359,7 @@ export function createUpdater(o: UpdaterOptions) {
       const text = `${f.err}\n${f.out}`;
       const clobber = /would clobber existing tag|\[rejected\]|already exists/i.test(text);
       log(`update: fetch of ${tag} failed (${f.timedOut ? "timeout" : `exit ${f.code}`}): ${line(f)}`);
-      throw refuse(clobber ? "update_tag_mismatch" : "update_fetch", { line: line(f), detail: detailOf(text), ...(clobber ? { local: true } : {}), ...(f.timedOut ? { timeout: true } : {}) }, 502);
+      throw refused(clobber ? "update_tag_mismatch" : "update_fetch", { line: line(f), detail: detailOf(text), ...(clobber ? { local: true } : {}), ...(f.timedOut ? { timeout: true } : {}) }, 502);
     }
     // verify: GitHub's id of the tag, the commit, its version, fast-forward
     hooks.step("verify");
@@ -362,15 +368,15 @@ export function createUpdater(o: UpdaterOptions) {
     const got = await sha(`refs/tags/${tag}`);
     if (!apiSha || !got || apiSha !== got) {
       log(`update: ${tag} fetched as ${got ?? "nothing"}, GitHub lists ${apiSha ?? "nothing"}: not used`);
-      throw refuse("update_tag_mismatch", { fetched: got ?? null, listed: apiSha ?? null }, 502);
+      throw refused("update_tag_mismatch", { fetched: got ?? null, listed: apiSha ?? null }, 502);
     }
     const t = await sha(`refs/tags/${tag}^{commit}`);
-    if (!t) throw refuse("update_tag_mismatch", { fetched: got }, 502);
+    if (!t) throw refused("update_tag_mismatch", { fetched: got }, 502);
     const v = await versionAt(t);
-    if (v !== tag.slice(1)) throw refuse("update_tag_mismatch", { version: v ?? null }, 502);
-    if (t === pre.head) throw refuse("update_none");
+    if (v !== tag.slice(1)) throw refused("update_tag_mismatch", { version: v ?? null }, 502);
+    if (t === pre.head) throw refused("update_none");
     const anc = await git(["merge-base", "--is-ancestor", pre.head, t]);
-    if (anc.code !== 0) throw refuse("update_not_ff", { shallow: pre.shallow, commands: handCommands(tag, { shallow: pre.shallow }) });
+    if (anc.code !== 0) throw refused("update_not_ff", { shallow: pre.shallow, commands: handCommands(tag, { shallow: pre.shallow }) });
     // move
     hooks.step("move");
     const mv = pre.how === "branch"
@@ -378,7 +384,7 @@ export function createUpdater(o: UpdaterOptions) {
       : await git(["checkout", "--quiet", "--detach", t, "--"], o.moveMs ?? UPDATE_MOVE_MS);
     if (mv.code !== 0 || (await sha("HEAD")) !== t) {
       log(`update: moving to ${tag} failed: ${line(mv)}`);
-      throw refuse("update_move", { line: line(mv), detail: detailOf(`${mv.err}\n${mv.out}`) }, 500);
+      throw refused("update_move", { line: line(mv), detail: detailOf(`${mv.err}\n${mv.out}`) }, 500);
     }
     const to = { sha: t, tag };
     hooks.record({ from, to, ok: false, pending: true, code: "update_unchecked" }); // the check's result replaces it
@@ -398,7 +404,7 @@ export function createUpdater(o: UpdaterOptions) {
       log(`update: ${tag} not kept (${ready.code}: ${ready.error})${rolledBack ? "; back at the commit before" : "; NOT rolled back"}`);
       // (Stage 10.9u) restart_deps_wait: an install of that release's bun.lock failed less than a minute ago (retryInSec s)
       const deps = ready.code !== "restart_start";
-      throw new ApplyError("update_check_failed", 409, `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) });
+      throw refuse(ApplyError, "update_check_failed", `the release does not ${deps ? "get its dependencies" : "start"}: ${ready.error}`, { status: 409, params: { stage: deps ? "deps" : "start", detail: ready.detail, rolledBack, installed: ready.installed, ...(ready.retryInSec !== undefined ? { retryInSec: ready.retryInSec } : {}) } });
     }
     hooks.record({ from, to, ok: true });
     return { from, to, installed: ready.installed, supervisorChanged: await supervisorChanged(pre.head, t).catch(() => false), how: pre.how };

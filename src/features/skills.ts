@@ -15,7 +15,7 @@
 import { maskDeep } from "../mask.ts";
 import { skillRows, type CommandSet } from "../prompts.ts";
 import { PROJECT_ID, type Project } from "../projects.ts";
-import { refusalBody } from "../refusal.ts";
+import { Refusal, refuse, refusalReply } from "../refusal.ts";
 import type { SkillsAnswer, SkillsEvent } from "../shared/skills.ts";
 import { decorateSkillsAnswer } from "../skills/managers.ts";
 import { SkillModeError, type SkillModes } from "../skills/modes.ts";
@@ -36,8 +36,8 @@ export type SkillRouteDeps = {
 export function registerSkillRoutes({ route, json, log, modes, projects, skillsOf, own, notify }: SkillRouteDeps): void {
   const projectOf = (v: unknown): Project | undefined | Response => {
     if (v === undefined || v === null || v === "") return undefined;
-    if (typeof v !== "string" || !PROJECT_ID.test(v)) return json(400, { error: "project is a project id", code: "bad_skill_scope" });
-    return projects.get(v) ?? json(404, { error: "no such project", code: "no_such_project" });
+    if (typeof v !== "string" || !PROJECT_ID.test(v)) return json(...refusalReply(refuse(Refusal, "bad_skill_scope", "project is a project id", { status: 400 }), "none"));
+    return projects.get(v) ?? json(...refusalReply(refuse(Refusal, "no_such_project", "no such project", { status: 404 }), "none"));
   };
   route("/api/skills", {}, async ({ req, url }) => {
     if (req.method !== "GET") return json(405, { error: "method not allowed" });
@@ -62,7 +62,7 @@ export function registerSkillRoutes({ route, json, log, modes, projects, skillsO
       }
       return json(200, { ok: true, changed, name: body.name, mode: body.mode, ...(p ? { project: p.id } : {}) });
     } catch (e) {
-      if (e instanceof SkillModeError) return json(e.status, refusalBody(e, "none"));
+      if (e instanceof SkillModeError) return json(...refusalReply(e));
       throw e;
     }
   });

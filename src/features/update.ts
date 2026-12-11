@@ -31,7 +31,7 @@ import { join } from "node:path";
 import { type Drain, drainTotal } from "../drain.ts";
 import { acquireLock, LockHeld } from "../lock.ts";
 import { maskDeep } from "../mask.ts";
-import { isJsonObject, refusalBody } from "../refusal.ts";
+import { isJsonObject, refuse, refusalReply } from "../refusal.ts";
 import { createUpdateBook, UpdateError, updateRoot, type UpdateBook } from "../update.ts";
 import { ApplyError, createUpdater, type Updater } from "../update-apply.ts";
 import { packageInstaller } from "../update-package.ts";
@@ -59,8 +59,8 @@ export type UpdateRouteDeps = {
 
 export function registerUpdateRoutes({ route, json, log, update, updater, gate, dataDir, supervised, service, restart, now = Date.now, drain }: UpdateRouteDeps): void {
   const failed = (e: unknown) => {
-    if (e instanceof ApplyError) return json(e.status, refusalBody(e, "all"));
-    if (e instanceof UpdateError) return json(e.status, refusalBody(e, "none"));
+    if (e instanceof ApplyError) return json(...refusalReply(e));
+    if (e instanceof UpdateError) return json(...refusalReply(e));
     throw e;
   };
   // GET's `apply`: the checks before a fetch, kept 10 s (each is a few local gits)
@@ -76,7 +76,7 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
     if (req.method === "POST") {
       const { body, error } = await smallJson(256);
       if (error) return error;
-      if (!isJsonObject(body) || typeof body.auto !== "boolean") return json(400, { error: "send {auto: true | false}", code: "update_bad_body" });
+      if (!isJsonObject(body) || typeof body.auto !== "boolean") return json(...refusalReply(refuse(UpdateError, "update_bad_body", "send {auto: true | false}", { status: 400 })));
       if (body.auto !== update.status().auto) log(`update: the daily check switched ${body.auto ? "on" : "off"} from the web UI${peer ? ` (peer ${peer})` : ""}`);
       return json(200, maskDeep({ ok: true, status: update.setAuto(body.auto) }));
     }
@@ -95,15 +95,15 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
   const refusal = async (tag: string): Promise<Response | undefined> => {
     await update.idle(); // a check under way: judged by its result
     const s = update.status();
-    if (!s.available || !s.latest) return json(409, { error: "no newer release to update to", code: "update_none" });
-    if (tag !== s.latest.tag) return json(409, maskDeep({ error: "another release is the newest now; look again", code: "update_stale", params: { latest: s.latest.tag } }));
+    if (!s.available || !s.latest) return json(...refusalReply(refuse(UpdateError, "update_none", "no newer release to update to", { status: 409 })));
+    if (tag !== s.latest.tag) return json(...refusalReply(refuse(UpdateError, "update_stale", "another release is the newest now; look again", { status: 409, params: { latest: s.latest.tag } }), "all"));
     return undefined;
   };
   /** The update itself, the gate held by the caller: its answer, and whether the process restarts (the gate stays). */
   const applyNow = async (tag: string, peer: string | undefined, how: string, srv?: any, req?: Request): Promise<{ res: Response; restarting: boolean }> => {
     let lock: { release: () => void } | undefined;
     try { lock = acquireLock(join(dataDir, "update.lock")); } catch (e: any) {
-      if (e instanceof LockHeld) return { res: json(409, { error: "another piayn process of this home is updating", code: "update_busy" }), restarting: false };
+      if (e instanceof LockHeld) return { res: json(...refusalReply(refuse(UpdateError, "update_busy", "another piayn process of this home is updating", { status: 409 }))), restarting: false };
       throw e;
     }
     let restarting = false;
@@ -132,10 +132,10 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
     const { body, error } = await smallJson(256);
     if (error) return error;
-    if (!isJsonObject(body) || typeof body.tag !== "string" || body.tag.length > 40 || (body.when !== undefined && body.when !== "idle" && body.when !== "now")) return json(400, { error: "send {tag: \"v<version>\", when?: \"idle\" | \"now\"}", code: "update_bad_body" });
-    if (!updater) return json(409, { error: "this server does not update its checkout (PIAYN_UPDATE_SOURCE, PIAYN_UPDATE_ROOT)", code: "update_off" });
+    if (!isJsonObject(body) || typeof body.tag !== "string" || body.tag.length > 40 || (body.when !== undefined && body.when !== "idle" && body.when !== "now")) return json(...refusalReply(refuse(UpdateError, "update_bad_body", "send {tag: \"v<version>\", when?: \"idle\" | \"now\"}", { status: 400 })));
+    if (!updater) return json(...refusalReply(refuse(UpdateError, "update_off", "this server does not update its checkout (PIAYN_UPDATE_SOURCE, PIAYN_UPDATE_ROOT)", { status: 409 })));
     const busy = gate.busy();
-    if (busy) return json(409, busy === "update" ? { error: "an update is under way", code: "update_busy" } : { error: "a restart is being prepared", code: "restart_busy" });
+    if (busy) return json(...refusalReply(busy === "update" ? refuse(UpdateError, "update_busy", "an update is under way", { status: 409 }) : refuse(UpdateError, "restart_busy", "a restart is being prepared", { status: 409 })));
     const tag = body.tag;
     const no = await refusal(tag);
     if (no) return no;
@@ -147,10 +147,10 @@ export function registerUpdateRoutes({ route, json, log, update, updater, gate, 
         const j: any = await r.res.clone().json().catch(() => ({}));
         return { ok: false, code: String(j?.code ?? "update_failed"), error: String(j?.error ?? "") };
       }, tag);
-      if (!v) return json(409, { error: "an update is under way", code: "update_busy" });
+      if (!v) return json(...refusalReply(refuse(UpdateError, "update_busy", "an update is under way", { status: 409 })));
       return json(202, { ok: true, waiting: true, drain: v });
     }
-    if (!gate.take("update")) return json(409, { error: "an update is under way", code: "update_busy" });
+    if (!gate.take("update")) return json(...refusalReply(refuse(UpdateError, "update_busy", "an update is under way", { status: 409 })));
     const r = await applyNow(tag, peer, "", srv, req);
     if (!r.restarting) gate.release();
     return r.res;

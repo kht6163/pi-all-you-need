@@ -20,7 +20,8 @@ import { randomBytes } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, renameSync, rmSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseFrontmatter } from "../prompts.ts";
-import { skillError } from "./job.ts";
+import { refuse } from "../refusal.ts";
+import { SkillError } from "./job.ts";
 
 export const SKILL_LIMITS = { files: 500, bytes: 20 * 1024 * 1024, file: 5 * 1024 * 1024, depth: 3, pathMax: 1024, segMax: 255 };
 /** (Stage 11.1j, SR16 F2) A tree's skills at most (more: 413 skill_too_large {what: "skills"}). */
@@ -37,7 +38,7 @@ export function parseLsTree(out: Buffer | string): TreeEntry[] {
   for (const rec of text.split("\0")) {
     if (!rec) continue;
     const m = /^(\d{6}) (blob|tree|commit) ([0-9a-f]{40}|[0-9a-f]{64}) +(-|\d+)\t([\s\S]+)$/.exec(rec);
-    if (!m) throw skillError("skill_git_failed", 502, "git ls-tree answered something else than a tree", { step: "ls-tree" });
+    if (!m) throw refuse(SkillError, "skill_git_failed", "git ls-tree answered something else than a tree", { status: 502, params: { step: "ls-tree" } });
     list.push({ mode: m[1]!, type: m[2]!, id: m[3]!, size: m[4] === "-" ? 0 : Number(m[4]), path: m[5]! });
   }
   return list;
@@ -88,7 +89,7 @@ export function findSkills(entries: TreeEntry[], base: string): FoundSkill[] {
     // (one inside another is part of the outer one)
     dirs = [...all].filter((d) => !folders(d).some((o) => all.has(o))).sort();
   }
-  if (dirs.length > SKILLS_MAX) throw skillError("skill_too_large", 413, "the repository holds more skills than a preview takes", { what: "skills", count: dirs.length });
+  if (dirs.length > SKILLS_MAX) throw refuse(SkillError, "skill_too_large", "the repository holds more skills than a preview takes", { status: 413, params: { what: "skills", count: dirs.length } });
   const skills = new Map(dirs.map((dir): [string, FoundSkill] => [dir, { dir, files: [], bytes: 0, executables: [], links: [], submodules: [] }]));
   const seen = new Map(dirs.map((dir) => [dir, new Set<string>()]));
   // (no skill is inside another: an entry is in one skill's folder at most)
@@ -170,7 +171,7 @@ export function writeSkillFolder(skillsDir: string, name: string, files: { rel: 
   const target = join(skillsDir, name);
   let there = false;
   try { lstatSync(target); there = true; } catch {}
-  if (there && old.kind === "refuse") { rmSync(tmp, { recursive: true, force: true }); throw skillError("skill_exists", 409, "a skill of that name is there already", { name, by: "local" }); }
+  if (there && old.kind === "refuse") { rmSync(tmp, { recursive: true, force: true }); throw refuse(SkillError, "skill_exists", "a skill of that name is there already", { status: 409, params: { name, by: "local" } }); }
   const aside = asidePath(skillsDir, name, nonce);
   if (there) renameSync(target, aside);
   try { renameSync(tmp, target); } catch (e) {

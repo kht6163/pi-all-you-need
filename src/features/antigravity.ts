@@ -76,6 +76,7 @@ import { writeFileAtomic } from "../home.ts";
 import { hostRun } from "../host-launch.ts";
 import { hostToolEnv } from "../host-shell.ts";
 import { errLine, maskAll, maskClip, maskDeep } from "../mask.ts";
+import { Refusal, refuse, refusalReply } from "../refusal.ts";
 import type { BackgroundTasks } from "./background.ts";
 import type { ExtensionSettings } from "./extensions.ts";
 import type { Json, Log, RouteFn, SessionRouteFn } from "./route.ts";
@@ -98,9 +99,12 @@ export const AGY_LOOKUP_MS = 15_000;
 export const AGY_LOOKUP_BYTES = 256 * 1024;
 export const AGY_LOOKUP_KEEP_MS = 5 * 60_000;
 export type AgyLookup = "models" | "agents" | "--version";
-/** A lookup that gave nothing: `code` not_found (no agy) or failed (its exit, its time limit, too much output). */
-export class AgyLookupError extends Error {
-  constructor(readonly code: "not_found" | "failed", message: string) { super(message); }
+/** A lookup's refusals: no agy, or its run failed (its exit, its time limit, too much output). */
+const AGY_LOOKUP_ERRORS = { agy_not_found: { status: 409 }, agy_lookup_failed: { status: 502 } } as const;
+/** A lookup that gave nothing (the route answers it unmasked). */
+export class AgyLookupError extends Refusal {
+  static override statuses = AGY_LOOKUP_ERRORS;
+  static override mask = "none" as const;
 }
 const TASK_ID = /^bg[a-z0-9]{1,20}$/;
 const SID = /^\d{1,15}$/;
@@ -232,7 +236,7 @@ export class AntigravityService {
 
   // ---- the steer worker (Stage 9.5k) ----
   private inboxRoot(): string { return join(this.dir, "inbox"); }
-  /** What an install writes now (throws AgyWorkerError unsafe_path). */
+  /** What an install writes now (throws AgyWorkerError agy_worker_unsafe). */
   private workerContent(): AgyWorkerContent { return agyWorkerContent(this.deps.hostHome); }
   workerState(): AgyWorkerState | "unsafe" {
     try { return agyWorkerState(this.workerContent(), this.data.worker?.hash); } catch { return "unsafe"; }
@@ -257,13 +261,13 @@ export class AntigravityService {
   workerInstall(hash: string): Promise<void> {
     return this.serial(() => {
       const c = this.workerContent();
-      if (hash !== c.hash) throw new AgyWorkerError("changed", "What piayn would install changed since it was shown: look at it again.");
+      if (hash !== c.hash) throw refuse(AgyWorkerError, "agy_worker_changed", "What piayn would install changed since it was shown: look at it again.");
       agyWorkerInstall(c);
       this.data = { ...this.data, worker: { hash: c.hash, at: Date.now() } };
       this.saveFile();
     });
   }
-  /** The owner's click: remove the folder (ours only) and the approval. Throws AgyWorkerError foreign. */
+  /** The owner's click: remove the folder (ours only) and the approval. Throws AgyWorkerError agy_worker_foreign. */
   workerRemove(): Promise<boolean> {
     return this.serial(() => {
       const gone = agyWorkerRemove(join(agyAgentsDir(this.deps.hostHome), AGY_WORKER));
@@ -341,7 +345,7 @@ export class AntigravityService {
    */
   async lookup<T>(what: AgyLookup, parse: (stdout: string) => T, refresh = false): Promise<{ value: T; at: number }> {
     const bin = this.binary();
-    if (!bin) throw new AgyLookupError("not_found", "The Antigravity CLI was not found on this computer.");
+    if (!bin) throw refuse(AgyLookupError, "agy_not_found", "The Antigravity CLI was not found on this computer.");
     let key = bin;
     try { const real = realpathSync(bin); key = `${real}\0${statSync(real).mtimeMs}`; } catch {}
     const had = this.looked.get(what);
@@ -372,16 +376,16 @@ export class AntigravityService {
     const cwd = join(this.deps.runDir, "antigravity-cwd");
     mkdirSync(cwd, { recursive: true, mode: 0o700 });
     const st = lstatSync(cwd);
-    if (!st.isDirectory() || st.isSymbolicLink()) throw new AgyLookupError("failed", "The lookups' folder is not a folder.");
+    if (!st.isDirectory() || st.isSymbolicLink()) throw refuse(AgyLookupError, "agy_lookup_failed", "The lookups' folder is not a folder.");
     const ms = Number(stubEnv("PIAYN_AGY_LOOKUP_MS", this.env));
     const timeoutMs = Number.isSafeInteger(ms) && ms >= 100 && ms <= AGY_LOOKUP_MS ? ms : AGY_LOOKUP_MS;
     const r = await hostRun({ argv: agyQueryArgv(bin, what), env: { ...hostToolEnv(this.deps.hostHome, this.env), ...agyQueryEnv(this.env) }, cwd, pgids: this.deps.pgids, tag: "antigravity", timeoutMs, maxBytes: AGY_LOOKUP_BYTES });
     const name = `agy ${what}`;
-    if (r.timedOut) throw new AgyLookupError("failed", `${name} did not answer in ${Math.round(timeoutMs / 1000)} s.`);
-    if (r.truncated) throw new AgyLookupError("failed", `${name} printed more than ${AGY_LOOKUP_BYTES / 1024} KiB.`);
+    if (r.timedOut) throw refuse(AgyLookupError, "agy_lookup_failed", `${name} did not answer in ${Math.round(timeoutMs / 1000)} s.`);
+    if (r.truncated) throw refuse(AgyLookupError, "agy_lookup_failed", `${name} printed more than ${AGY_LOOKUP_BYTES / 1024} KiB.`);
     if (r.code !== 0) {
       const tail = (r.stderr.trim() || r.stdout.trim()).split("\n").slice(-3).join(" / ");
-      throw new AgyLookupError("failed", `${name} failed (exit ${r.code ?? "killed"})${tail ? `: ${maskClip(tail, 300, ONE_LINE)}` : "."}`);
+      throw refuse(AgyLookupError, "agy_lookup_failed", `${name} failed (exit ${r.code ?? "killed"})${tail ? `: ${maskClip(tail, 300, ONE_LINE)}` : "."}`);
     }
     return r.stdout;
   }
@@ -843,9 +847,9 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
     if (req.method === "GET" && sub === undefined) return json(200, { runs: svc.runs(String(conv.id)) });
     if (req.method === "GET" && sub?.endsWith("/steps")) {
       const q = url.searchParams, since = q.get("since") ?? "0", gen = q.get("gen"), tail = q.get("tail");
-      if (!/^\d{1,15}$/.test(since) || (gen !== null && !/^[a-z0-9]{1,40}$/.test(gen)) || (tail !== null && !/^\d{1,5}$/.test(tail))) return json(400, { error: "since is a revision, gen a view's generation, tail a count", code: "bad_agy_steps" });
+      if (!/^\d{1,15}$/.test(since) || (gen !== null && !/^[a-z0-9]{1,40}$/.test(gen)) || (tail !== null && !/^\d{1,5}$/.test(tail))) return json(...refusalReply(refuse(Refusal, "bad_agy_steps", "since is a revision, gen a view's generation, tail a count", { status: 400 }), "none"));
       const got = svc.steps(String(conv.id), sub.slice(0, -"/steps".length), { since: Number(since), ...(gen !== null ? { gen } : {}), tail: tail === null ? AGY_VIEW_TAIL : Number(tail) });
-      return got ? json(200, got) : json(404, { error: "no such Antigravity run in this session", code: "no_such_task" });
+      return got ? json(200, got) : json(...refusalReply(refuse(Refusal, "no_such_task", "no such Antigravity run in this session", { status: 404 }), "none"));
     }
     if (req.method !== "POST") return;
     const steering = /^(bg[a-z0-9]{1,20})\/steer$/.exec(sub ?? "");
@@ -856,9 +860,9 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
       const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
       const rid = steering[1]!;
       const got = svc.steer(String(conv.id), rid, b.message, "owner", `owner:${randomUUID()}`);
-      if (!got) return json(404, { error: "no such Antigravity run in this session", code: "agy_run_gone" });
-      if ("refused" in got) return json(400, { error: got.refused, code: "bad_agy_steer" });
-      if ("reason" in got) return json(409, { error: STEER_WHY[got.reason](rid), code: "agy_steer_unavailable", params: { reason: got.reason } });
+      if (!got) return json(...refusalReply(refuse(Refusal, "agy_run_gone", "no such Antigravity run in this session", { status: 404 }), "none"));
+      if ("refused" in got) return json(...refusalReply(refuse(Refusal, "bad_agy_steer", got.refused, { status: 400 }), "none"));
+      if ("reason" in got) return json(...refusalReply(refuse(Refusal, "agy_steer_unavailable", STEER_WHY[got.reason](rid), { status: 409, params: { reason: got.reason } }), "none"));
       log(`session ${id}: antigravity run ${rid} steered by the owner (peer ${srv.requestIP(req)?.address ?? "?"})`);
       return json(200, { ok: true, queued: got.queued });
     }
@@ -866,8 +870,8 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
     const { body, error } = await smallJson(ALLOW_BODY_MAX);
     if (error) return error;
     const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-    if (typeof b.card !== "string" || b.card.length > 200 || typeof b.allow !== "boolean") return json(400, { error: "card is a card's id and allow true or false", code: "bad_agy_allow" });
-    const gone = () => json(409, { error: "no such Antigravity run waits in this session", code: "agy_card_gone" });
+    if (typeof b.card !== "string" || b.card.length > 200 || typeof b.allow !== "boolean") return json(...refusalReply(refuse(Refusal, "bad_agy_allow", "card is a card's id and allow true or false", { status: 400 }), "none"));
+    const gone = () => json(...refusalReply(refuse(Refusal, "agy_card_gone", "no such Antigravity run waits in this session", { status: 409 }), "none"));
     const slot = agySlots(await live(conv.id)).find((s) => agyCardId(s.taskId, s.callId) === b.card);
     if (!slot) return gone();
     const v: AgyAllowValue = b.allow ? { allow: true } : { allow: false, why: "declined" };
@@ -883,7 +887,7 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
     if (sub === "/spec" && req.method === "GET") return json(200, await svc.spec());
     if ((sub === "/models" || sub === "/agents") && req.method === "GET") {
       // (Stage 9.5k) the settings sheet's lookups: only while the switch is on
-      if (!extensions.isEnabled(AGY_EXTENSION)) return json(409, { error: "Antigravity is off", code: "agy_off" });
+      if (!extensions.isEnabled(AGY_EXTENSION)) return json(...refusalReply(refuse(Refusal, "agy_off", "Antigravity is off", { status: 409 }), "none"));
       const refresh = url.searchParams.get("refresh") === "1";
       try {
         if (sub === "/models") { const r = await svc.models(refresh); return json(200, { models: r.value, at: r.at }); }
@@ -891,7 +895,7 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
         return json(200, { agents: r.value, at: r.at });
       } catch (e) {
         if (!(e instanceof AgyLookupError)) throw e;
-        return e.code === "not_found" ? json(409, { error: e.message, code: "agy_not_found" }) : json(502, { error: e.message, code: "agy_lookup_failed" });
+        return json(...refusalReply(e));
       }
     }
     if (sub === "/settings" || sub === "/approve") {
@@ -901,7 +905,7 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
       if (sub === "/settings") {
         const before = svc.approval();
         try { svc.setSettings(body); } catch (e) {
-          if (e instanceof AgySettingError) return json(400, { error: e.message, code: "bad_agy_setting", params: { setting: e.setting } });
+          if (e instanceof AgySettingError) return json(...refusalReply(refuse(Refusal, "bad_agy_setting", e.message, { status: 400, params: { setting: e.setting } }), "none"));
           throw e;
         }
         const keys = body && typeof body === "object" ? Object.keys(body).join(", ") : "";
@@ -909,8 +913,8 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
         return json(200, svc.view());
       }
       const h = body && typeof body === "object" && !Array.isArray(body) ? (body as any).hash : undefined;
-      if (h !== null && (typeof h !== "string" || !/^[0-9a-f]{64}$/.test(h))) return json(400, { error: "hash is the spec's hash, or null", code: "bad_agy_approve" });
-      if (!svc.approve(h)) return json(409, { error: "the spec changed since it was shown: look at it again", code: "agy_spec_changed" });
+      if (h !== null && (typeof h !== "string" || !/^[0-9a-f]{64}$/.test(h))) return json(...refusalReply(refuse(Refusal, "bad_agy_approve", "hash is the spec's hash, or null", { status: 400 }), "none"));
+      if (!svc.approve(h)) return json(...refusalReply(refuse(Refusal, "agy_spec_changed", "the spec changed since it was shown: look at it again", { status: 409 }), "none"));
       log(`antigravity: run spec ${h === null ? "approval withdrawn" : `approved (${h.slice(0, 12)})`} (peer ${peer ?? "?"})`);
       return json(200, svc.view());
     }
@@ -921,14 +925,14 @@ export function registerAntigravityRoutes({ route, sessionRoute, json, log, agen
       const { body, error } = await smallJson(1024);
       if (error) return error;
       const b: any = body && typeof body === "object" && !Array.isArray(body) ? body : {};
-      if (!(b.action === "remove" || (b.action === "install" && typeof b.hash === "string" && HASH.test(b.hash)))) return json(400, { error: "action is install (with the hash shown) or remove", code: "bad_agy_worker" });
-      if (b.action === "install" && !extensions.isEnabled(AGY_EXTENSION)) return json(409, { error: "Antigravity is off", code: "agy_off" });
+      if (!(b.action === "remove" || (b.action === "install" && typeof b.hash === "string" && HASH.test(b.hash)))) return json(...refusalReply(refuse(Refusal, "bad_agy_worker", "action is install (with the hash shown) or remove", { status: 400 }), "none"));
+      if (b.action === "install" && !extensions.isEnabled(AGY_EXTENSION)) return json(...refusalReply(refuse(Refusal, "agy_off", "Antigravity is off", { status: 409 }), "none"));
       try {
         if (b.action === "install") await svc.workerInstall(b.hash);
         else await svc.workerRemove();
       } catch (e) {
         if (!(e instanceof AgyWorkerError)) throw e;
-        return json(409, { error: e.message, code: e.code === "foreign" ? "agy_worker_foreign" : e.code === "changed" ? "agy_worker_changed" : "agy_worker_unsafe" });
+        return json(...refusalReply(e));
       }
       log(`antigravity: the worker agent ${b.action === "install" ? `installed (${String(b.hash).slice(0, 12)})` : "removed"} (peer ${peer ?? "?"})`);
       return json(200, svc.workerView());

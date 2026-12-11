@@ -30,10 +30,11 @@ import type { LookupFn } from "../addresses.ts";
 import { asidePath, backupPath, findSkills, parseLsTree, readSkillMd, removeSkillFolder, writeSkillFolder, type FoundSkill } from "./extract.ts";
 import { bareDirOf, createSkillGit, skillGitArgs, type SkillGitLimits } from "./git.ts";
 import { changedFiles, folderHash, hashFiles, hashFolder } from "./hash.ts";
-import { SkillError, skillError } from "./job.ts";
+import { SkillError } from "./job.ts";
 import { createSkillLock, HISTORY_MAX, type LockedSkill } from "./lock.ts";
 import { managedBy, skillManager, type CheckFinding, type ManagedSkill, type SkillManager, type UpdateDone } from "./managers.ts";
 import { checkSourceAddress, parseGitSource, type GitSource } from "./source.ts";
+import { refuse } from "../refusal.ts";
 
 export const PREVIEW_MS = 10 * 60_000;
 export const PREVIEWS_MAX = 8;
@@ -88,7 +89,7 @@ export function createGitSkills(o: GitSkillsOptions) {
     const mds = skills.filter((s) => s.skillMd && s.skillMd.size <= SKILL_MD_MAX);
     const mdBytes = mds.reduce((n, s) => n + s.skillMd!.size, 0);
     // (Stage 11.1j, SR16 F2) what cat-file would hold in memory, bounded before it runs (findSkills: SKILLS_MAX skills)
-    if (mdBytes > SKILL_MDS_MAX) throw skillError("skill_too_large", 413, "the skills' SKILL.md files are larger together than a preview takes", { what: "skill_md" });
+    if (mdBytes > SKILL_MDS_MAX) throw refuse(SkillError, "skill_too_large", "the skills' SKILL.md files are larger together than a preview takes", { status: 413, params: { what: "skill_md" } });
     const blobs = await git.blobs(repo, mds.map((s) => s.skillMd!.id), mdBytes);
     const bodies = new Map<FoundSkill, string>();
     for (const s of skills) {
@@ -112,9 +113,9 @@ export function createGitSkills(o: GitSkillsOptions) {
     const repo = await git.repo(src.url);
     const r = await git.resolve(repo, src, pin);
     const commit = await git.fetchCommit(repo, src, pin, r.want);
-    if (r.kind === "commit" && commit !== r.sha) throw skillError("skill_ref_missing", 404, "the fetched commit is not the one asked for", { ref: src.ref });
+    if (r.kind === "commit" && commit !== r.sha) throw refuse(SkillError, "skill_ref_missing", "the fetched commit is not the one asked for", { status: 404, params: { ref: src.ref } });
     const { skills, bodies } = await skillsAt(repo, commit, src.path, src.url);
-    if (!skills.length) throw skillError("skill_none", 404, "no SKILL.md in that repository or folder");
+    if (!skills.length) throw refuse(SkillError, "skill_none", "no SKILL.md in that repository or folder", { status: 404 });
     const previewId = randomBytes(16).toString("hex");
     previews.set(previewId, { src, pin, repo, refKind: r.kind, commit, skills, at: Date.now() });
     log(`skills: preview of ${src.url}${src.ref ? ` (${src.ref})` : ""} at ${commit.slice(0, 12)}: ${skills.length} skill(s)`);
@@ -142,9 +143,9 @@ export function createGitSkills(o: GitSkillsOptions) {
     const name = s.name!;
     const blobs = await git.blobs(repo, s.files.map((f) => f.id), s.bytes);
     const files = s.files.map((f) => ({ rel: f.rel, exec: f.exec, data: blobs.get(f.id)! }));
-    for (const f of files) if (f.data.byteLength !== s.files.find((x) => x.rel === f.rel)!.size) throw skillError("skill_git_failed", 502, "a file's content is not its listed size", { step: "cat-file" });
+    for (const f of files) if (f.data.byteLength !== s.files.find((x) => x.rel === f.rel)!.size) throw refuse(SkillError, "skill_git_failed", "a file's content is not its listed size", { status: 502, params: { step: "cat-file" } });
     const by = holder(name);
-    if (by && !replace) throw skillError("skill_exists", 409, "a skill of that name is there already", { name, by });
+    if (by && !replace) throw refuse(SkillError, "skill_exists", "a skill of that name is there already", { status: 409, params: { name, by } });
     // (another manager's skill: copied to a backup, then removed through it — its CLI's remove takes the folder, AU2 #1 —,
     // so its own record lets it go too; not moved first: that CLI might not let go of a name whose folder is gone; the copy
     // beside it, RV2 #4: a server that stops before the new folder is written gets it back at its next start)
@@ -188,14 +189,14 @@ export function createGitSkills(o: GitSkillsOptions) {
   async function install(previewId: unknown, pick: unknown, replace: boolean): Promise<{ installed: { id: string; name: string; path: string }[] }> {
     prune();
     const p = typeof previewId === "string" ? previews.get(previewId) : undefined;
-    if (!p) throw skillError("skill_preview_gone", 404, "that preview is gone: look again");
-    if (!Array.isArray(pick) || !pick.length || pick.length > 50 || pick.some((n) => typeof n !== "string")) throw skillError("bad_skill_pick", 400, "pick is a list of skill names from the preview");
+    if (!p) throw refuse(SkillError, "skill_preview_gone", "that preview is gone: look again", { status: 404 });
+    if (!Array.isArray(pick) || !pick.length || pick.length > 50 || pick.some((n) => typeof n !== "string")) throw refuse(SkillError, "bad_skill_pick", "pick is a list of skill names from the preview", { status: 400 });
     const chosen = [...new Set(pick as string[])].map((n) => {
       const s = p.skills.find((x) => x.name === n);
-      if (!s || s.refused) throw skillError("bad_skill_pick", 400, "that skill is not one the preview can install", { name: n });
+      if (!s || s.refused) throw refuse(SkillError, "bad_skill_pick", "that skill is not one the preview can install", { status: 400, params: { name: n } });
       return s;
     });
-    if (!replace) for (const s of chosen) { const by = holder(s.name!); if (by) throw skillError("skill_exists", 409, "a skill of that name is there already", { name: s.name, by }); }
+    if (!replace) for (const s of chosen) { const by = holder(s.name!); if (by) throw refuse(SkillError, "skill_exists", "a skill of that name is there already", { status: 409, params: { name: s.name, by } }); }
     const installed: { id: string; name: string; path: string }[] = [];
     for (const s of chosen) {
       await place(p.repo, p.commit, s, { url: p.src.url, ref: p.src.ref, refKind: p.refKind, path: s.dir }, replace);
@@ -210,7 +211,7 @@ export function createGitSkills(o: GitSkillsOptions) {
 
   const entryOf = (name: string): LockedSkill => {
     const e = lock.read().skills[name];
-    if (!e) throw skillError("no_such_skill", 404, "no such skill installed from git");
+    if (!e) throw refuse(SkillError, "no_such_skill", "no such skill installed from git", { status: 404 });
     return e;
   };
   /** The files changed in the folder since piayn wrote it ([] none; undefined: no folder). */
@@ -237,9 +238,9 @@ export function createGitSkills(o: GitSkillsOptions) {
   async function skillIn(repo: string, commit: string, e: LockedSkill): Promise<FoundSkill> {
     const { skills } = await skillsAt(repo, commit, e.path, e.url);
     const s = skills.find((x) => x.dir === e.path);
-    if (!s) throw skillError("skill_update_refused", 409, "the skill's folder is not in that commit", { reason: "gone" });
-    if (s.refused) throw skillError("skill_update_refused", 409, "that commit's skill is not one piayn installs", { reason: s.refused });
-    if (s.name !== e.name) throw skillError("skill_update_refused", 409, "that commit's skill has another name", { reason: "renamed", to: s.name });
+    if (!s) throw refuse(SkillError, "skill_update_refused", "the skill's folder is not in that commit", { status: 409, params: { reason: "gone" } });
+    if (s.refused) throw refuse(SkillError, "skill_update_refused", "that commit's skill is not one piayn installs", { status: 409, params: { reason: s.refused } });
+    if (s.name !== e.name) throw refuse(SkillError, "skill_update_refused", "that commit's skill has another name", { status: 409, params: { reason: "renamed", to: s.name } });
     return s;
   }
   const sameFiles = (a: FoundSkill, b: FoundSkill) => a.files.length === b.files.length && a.files.every((f) => b.files.some((g) => g.rel === f.rel && g.id === f.id && g.exec === f.exec));
@@ -302,7 +303,7 @@ export function createGitSkills(o: GitSkillsOptions) {
   function guard(e: LockedSkill, force: boolean): "backup" | "remove" {
     const ch = changes(e);
     if (ch === undefined) return "remove";
-    if (ch.length && !force) throw skillError("skill_modified", 409, "the skill's files were changed since it was installed", { name: e.name, files: ch });
+    if (ch.length && !force) throw refuse(SkillError, "skill_modified", "the skill's files were changed since it was installed", { status: 409, params: { name: e.name, files: ch } });
     return ch.length ? "backup" : "remove";
   }
 
@@ -328,7 +329,7 @@ export function createGitSkills(o: GitSkillsOptions) {
   /** Back to a commit of its history: from the bare repository when its objects are there (no network), else fetched. */
   async function rollback(name: string, commit: string, opt: { force?: boolean }): Promise<UpdateDone> {
     const e = entryOf(name);
-    if (typeof commit !== "string" || !e.history.some((h) => h.commit === commit)) throw skillError("bad_skill_commit", 400, "that commit is not one this skill can go back to");
+    if (typeof commit !== "string" || !e.history.some((h) => h.commit === commit)) throw refuse(SkillError, "bad_skill_commit", "that commit is not one this skill can go back to", { status: 400 });
     let repo = bareDirOf(dataDir, e.url);
     let net = false;
     if (!(await git.hasCommit(repo, commit))) {

@@ -40,9 +40,14 @@ export const CLI_FILES: Readonly<Record<string, string>> = {
 const PIAYN_ROOT = join(import.meta.dir, "..", "..");
 const MODULE = /\.(?:mjs|cjs|js)$/;
 
+/** Why the CLI is not run: its codes and their sentences (npx-run.ts refuses with them, 409). */
+export const CLI_ERRORS = {
+  skills_cli_missing: "the npx skills CLI is not installed",
+  skills_cli_changed: "the npx skills CLI's files are not the pinned ones",
+} as const;
 export type CliFound =
   | { ok: true; cli: string; version: string }
-  | { ok: false; code: "skills_cli_missing" | "skills_cli_changed"; detail: string };
+  | { ok: false; code: keyof typeof CLI_ERRORS; detail: string };
 
 /** Every module file under dir's bin/ and dist/, relative, sorted (links not followed). */
 function modulesOf(dir: string): string[] {

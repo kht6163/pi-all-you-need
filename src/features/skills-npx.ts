@@ -25,7 +25,7 @@
  * is on; each is logged with the peer. The answers are maskDeep'd.
  */
 import { maskDeep } from "../mask.ts";
-import { isJsonObject, Refusal, refusalBody } from "../refusal.ts";
+import { isJsonObject, Refusal, refuse, refusalReply } from "../refusal.ts";
 import { skillJob } from "../skills/job.ts";
 import { registerSkillManager, setSkillsAnswerHook } from "../skills/managers.ts";
 import { createNpxSkills } from "../skills/npx.ts";
@@ -63,12 +63,12 @@ export function registerSkillNpxRoutes(d: SkillNpxRouteDeps) {
   /** A POST with a JSON object body of at most `max` bytes, the switch on, run as the one skill job. */
   const post = (what: string, max: number, fn: (body: Record<string, any>, peer: string) => Promise<unknown>) => async ({ req, smallJson, peer }: { req: Request; smallJson: (m: number) => Promise<{ body?: any; error?: Response }>; peer?: string }): Promise<Response> => {
     if (req.method !== "POST") return json(405, { error: "method not allowed" });
-    if (!on()) return json(409, { error: "skill installs are off (Settings > Extensions)", code: "skills_install_off" });
+    if (!on()) return json(...refusalReply(refuse(Refusal, "skills_install_off", "skill installs are off (Settings > Extensions)", { status: 409 }), "none"));
     const { body, error } = await smallJson(max);
     if (error) return error;
-    if (!isJsonObject(body)) return json(400, { error: "a JSON object is required", code: "bad_skill_request" });
+    if (!isJsonObject(body)) return json(...refusalReply(refuse(Refusal, "bad_skill_request", "a JSON object is required", { status: 400 }), "none"));
     try { return json(200, maskDeep(await skillJob(what, () => fn(body, peer ?? "?")))); } catch (e) {
-      if (e instanceof Refusal) return json(e.status, refusalBody(e, "all"));
+      if (e instanceof Refusal) return json(...refusalReply(e, "all"));
       throw e;
     }
   };

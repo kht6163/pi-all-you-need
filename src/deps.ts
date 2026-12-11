@@ -387,7 +387,9 @@ async function ensure(root: string, o: EnsureOptions): Promise<EnsureResult> {
 }
 
 /** restart_deps_wait (Stage 10.9u): an install of this bun.lock failed less than DEPS_PERSON_RETRY_MS ago; retryInSec: seconds. */
-export type PrepareResult = { ok: true; installed: boolean } | { ok: false; code: "restart_deps" | "restart_deps_wait" | "restart_start"; installed: boolean; error: string; detail: string; retryInSec?: number };
+/** Why a restart (or an update's check) is not made: the codes a PrepareResult carries (the routes refuse with them). */
+const PREPARE_ERRORS = { restart_deps: {}, restart_deps_wait: {}, restart_start: {} } as const;
+export type PrepareResult = { ok: true; installed: boolean } | { ok: false; code: keyof typeof PREPARE_ERRORS; installed: boolean; error: string; detail: string; retryInSec?: number };
 
 /**
  * (Settings > General > Restart server) ensureDeps as a person's, then whether the code on disk loads: a child bun

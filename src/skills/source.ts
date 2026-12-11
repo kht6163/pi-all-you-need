@@ -21,7 +21,8 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { refreshOwnAddresses, type LookupFn } from "../addresses.ts";
 import { classifyHost, urlHost, urlPort } from "../egress.ts";
-import { skillError } from "./job.ts";
+import { refuse } from "../refusal.ts";
+import { SkillError } from "./job.ts";
 
 export const SKILL_URL_MAX = 512;
 export const SKILL_DNS_MS = 5_000;
@@ -38,7 +39,7 @@ export type GitSource = {
   path: string;
 };
 
-const refused = (reason: string, message: string) => skillError("skill_source_refused", 400, message, { reason });
+const refused = (reason: string, message: string) => refuse(SkillError, "skill_source_refused", message, { status: 400, params: { reason } });
 
 /** PIAYN_SKILLS_GIT=loopback on a stub server: loopback sources only (http taken). */
 export const loopbackOnly = (env: Readonly<Record<string, string | undefined>>): boolean => env.PIAYN_STUB === "1" && env.PIAYN_SKILLS_GIT === "loopback";
