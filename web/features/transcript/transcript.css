@@ -181,12 +181,11 @@
 .thinking .live-wait{ color:var(--fg-muted); }
 /* (Stage 11.0g, D557) how much of a backoff has passed: a thin, quiet bar before the seconds left (no state color) */
 .thinking .live-wait-bar{ display:inline-block; vertical-align:middle; width:40px; height:3px; margin-right:var(--s-1); border-radius:2px; background:var(--border); overflow:hidden; }
-/* (Stage 11.0h) it fills by an animation as long as the backoff (its duration and delay inline, set when the bar is
-   drawn — a new bar per backoff), full at its end; no width transition (it ran backwards into a new backoff). Reduced
-   motion: no animation, the inline width (the whole seconds passed) */
-.thinking .live-wait-bar > i{ display:block; height:100%; background:var(--fg-subtle); animation-name:live-wait-fill; animation-timing-function:linear; animation-fill-mode:both; }
-@keyframes live-wait-fill{ from{ width:0; } to{ width:100%; } }
-@media (prefers-reduced-motion: reduce){ .thinking .live-wait-bar > i{ animation:none; } }
+/* (Stage 11.0h, 11.7y) an SVG: its rect's width attribute, each 1 s draw where it will be a second later, a 1 s linear
+   transition to it — full at the backoff's end (a new bar per backoff: never backwards into a new one). Reduced motion:
+   no transition, the width of the whole seconds passed */
+.thinking .live-wait-bar > rect{ fill:var(--fg-subtle); transition:width 1s linear; }
+@media (prefers-reduced-motion: reduce){ .thinking .live-wait-bar > rect{ transition:none; } }
 .thinking .live-time{ color:var(--fg-subtle); font:12px var(--font-mono); font-variant-numeric:tabular-nums; }
 /* the elapsed time after a countdown: a separator, so the two numbers do not read as one */
 .thinking .live-wait:not([hidden]) + .live-time:not([hidden])::before{ content:"· "; }

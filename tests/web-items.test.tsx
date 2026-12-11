@@ -375,8 +375,9 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     const row = d.col.firstElementChild as HTMLElement;
     const wait = row.querySelector(".live-wait") as HTMLElement, bar = row.querySelector(".live-wait-bar") as HTMLElement;
     expect([wait.hidden, wait.getAttribute("title"), bar?.getAttribute("aria-hidden")]).toEqual([false, W.I18N.t("live.retryWaited", { waited: 5, total: 12 }), "true"]);
-    const pct = parseFloat((bar.firstElementChild as HTMLElement).style.width);
-    expect(pct).toBeGreaterThan(40); expect(pct).toBeLessThan(43); // 5/12
+    const pct = Number(bar.querySelector("rect")!.getAttribute("width")); // (an SVG attribute, no style: Stage 11.7y)
+    expect(pct).toBeGreaterThan(49.9); expect(pct).toBeLessThan(51); // where it will be a second later: 6/12
+    expect([bar.tagName.toLowerCase(), bar.getAttribute("viewBox"), bar.hasAttribute("style"), bar.querySelector("rect")!.hasAttribute("style")]).toEqual(["svg", "0 0 100 1", false, false]);
     d.done();
     // Pi 1.8.0's backoff (no `from`): the row as before — no bar, no title
     act(() => { stores().session.setState({ sid: "7", liveNow: { start: t0, retry: { at: t0 + 7000, attempt: 2, what: "generation", error: "busy" } } }); });
@@ -393,8 +394,9 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     const d = draw([["working", { type: "working", compacting: false, active: false, retry: null, startedAt: 1 }]]);
     const row = d.col.firstElementChild as HTMLElement;
     const look = () => {
-      const w = row.querySelector(".live-wait") as HTMLElement, fill = w.querySelector(".live-wait-bar > i") as HTMLElement | null;
-      return { w, fill, text: w.textContent, title: w.getAttribute("title"), anim: fill ? [fill.style.animationDuration, fill.style.animationDelay, fill.style.width] : null };
+      const w = row.querySelector(".live-wait") as HTMLElement, fill = w.querySelector(".live-wait-bar > rect");
+      // (Stage 11.7y) the rect's width attribute: where the bar will be a second later (its 1 s transition's end)
+      return { w, fill, text: w.textContent, title: w.getAttribute("title"), anim: fill ? fill.getAttribute("width") : null };
     };
     const retry = (from: number, at: number) => act(() => { stores().session.setState({ liveNow: { start: T - 60_000, retry: { from, at, attempt: 3, what: "generation", error: "busy" } } }); });
     // 0.8 s after the shared tick read the clock, an 8 s backoff begins: 8 s left of 8, none passed, the bar from 0 to the end
@@ -402,25 +404,33 @@ describe("the working row and the smaller rows (Stage 8.6f, more.tsx)", () => {
     const from = T, end = T + 8000;
     retry(from, end);
     const a = look();
-    expect([a.text, a.title, a.anim]).toEqual([W.I18N.t("live.retryIn", { seconds: 8 }), W.I18N.t("live.retryWaited", { waited: 0, total: 8 }), ["8000ms", "0ms", "0%"]]);
-    // its state again 7.6 s in (no tick between): 1 s left, 7 passed; the same bar, its animation not restarted
+    expect([a.text, a.title, a.anim]).toEqual([W.I18N.t("live.retryIn", { seconds: 8 }), W.I18N.t("live.retryWaited", { waited: 0, total: 8 }), "12.5"]);
+    // its state again 7.6 s in (no tick between): 1 s left, 7 passed; the same bar, full at the end
     T = from + 7600;
     retry(from, end);
     const b = look();
-    expect([b.text, b.title, b.fill === a.fill, b.anim]).toEqual([W.I18N.t("live.retryIn", { seconds: 1 }), W.I18N.t("live.retryWaited", { waited: 7, total: 8 }), true, ["8000ms", "0ms", "87.5%"]]);
+    expect([b.text, b.title, b.fill === a.fill, b.anim]).toEqual([W.I18N.t("live.retryIn", { seconds: 1 }), W.I18N.t("live.retryWaited", { waited: 7, total: 8 }), true, "100"]);
     // a span not a whole number of seconds: the seconds left never more than the whole
     T = from + 8100;
     retry(T, T + 8400);
     expect([look().text, look().title]).toEqual([W.I18N.t("live.retryIn", { seconds: 8 }), W.I18N.t("live.retryWaited", { waited: 0, total: 8 })]);
-    // the next backoff (16 s), seen 0.1 s after it began: a new bar (no shrinking from the last one's width), its
-    // animation set back by the time passed so it ends at the backoff's end
+    // the next backoff (16 s), seen 0.1 s after it began: a new bar (no shrinking from the last one's width), a second
+    // ahead of the time passed
     const prev = look().fill;
     T = from + 9000;
     retry(T - 100, T - 100 + 16_000);
     const c = look();
-    expect([c.fill === prev, c.title, c.anim]).toEqual([false, W.I18N.t("live.retryWaited", { waited: 0, total: 16 }), ["16000ms", "-100ms", "0%"]]);
-    // the bar has no width transition (it would run backwards into a new backoff); it fills by an animation
-    expect([cssValues(null, ".thinking .live-wait-bar > i", "transition"), cssValues(null, ".thinking .live-wait-bar > i", "animation-name")]).toEqual([[], ["live-wait-fill"]]);
+    expect([c.fill === prev, c.title, c.anim]).toEqual([false, W.I18N.t("live.retryWaited", { waited: 0, total: 16 }), "6.875"]);
+    // a 1 s linear width transition (not backwards: a new backoff is a new bar), none with reduced motion; a quiet fill
+    expect([cssValues(null, ".thinking .live-wait-bar > rect", "transition"), cssValues("(prefers-reduced-motion: reduce)", ".thinking .live-wait-bar > rect", "transition"), cssValues(null, ".thinking .live-wait-bar > rect", "fill")]).toEqual([["width 1s linear"], ["none"], ["var(--fg-subtle)"]]);
+    // reduced motion: the width of the whole seconds passed (no second ahead)
+    const mm = globalThis.matchMedia;
+    try {
+      (globalThis as any).matchMedia = (q: string) => ({ matches: q === "(prefers-reduced-motion: reduce)" });
+      T += 1000;
+      retry(T - 2000, T + 6000);
+      expect(look().anim).toEqual("25");
+    } finally { (globalThis as any).matchMedia = mm; }
     d.done();
     act(() => { setClock(null); });
   });

@@ -18,13 +18,6 @@ import { ROOT } from "./helpers/env.ts";
 
 const DIALOGS = new Set(["confirm", "alert", "prompt"]);
 const GLOBALS = new Set(["window", "globalThis", "self"]);
-/**
- * What the lint finds in a file today and leaves, each "<file>: <what>" — only goes down (a line whose use went fails).
- * - the working row's retry bar (Stage 11.0g, web/features/transcript/more.tsx LiveWait): its width and its animation's
- *   duration and delay through React's style prop (React writes them with the CSSOM, which the CSP allows); the rule
- *   asks for an SVG attribute (as the context ring) — an app change, not a test's.
- */
-const KNOWN = ["web/features/transcript/more.tsx: style="];
 
 /** The style writes and window dialogs in `src` (named `file`), as "<file>: <what>". */
 export function domUses(file: string, src: string): string[] {
@@ -60,12 +53,11 @@ describe("Stage 11.7t: no style attribute, no window dialog in web/ (D587)", () 
     expect(domUses("c.ts", `function f(confirm: () => void) { confirm(); }`)).toEqual([]);
   });
 
-  test("web/: none, but the ones listed (which only go down)", () => {
+  test("web/: none (Stage 11.7y: the working row's retry bar, the last one, is an SVG now)", () => {
     const scripts = (readdirSync(join(ROOT, "public"), { recursive: true }) as string[]).filter((f) => f.endsWith(".js") && !f.startsWith("i18n")).map((f) => `public/${f}`);
     const files = [...tsFiles("web").filter((f) => !f.endsWith(".d.ts")), ...scripts];
     expect(files).toEqual(expect.arrayContaining(["web/core/Shell.tsx", "web/lib/core.ts", "web/features/mcp/actions.ts", "public/theme.js"]));
     const found = files.flatMap((f) => domUses(f, readFileSync(join(ROOT, f), "utf8")));
-    expect(found.filter((u) => !KNOWN.includes(u))).toEqual([]);
-    expect(found.filter((u) => KNOWN.includes(u))).toEqual(KNOWN); // (one each: a second one is new; its use went: take the line out)
+    expect(found).toEqual([]);
   }, 30_000); // (web/ parsed once, 0.4 s alone; a whole-tree lint under load, JR2)
 });

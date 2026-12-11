@@ -1,7 +1,7 @@
 // The log's other built-in rows as React (Stage 8.6f): the working row (was app.js fillWorking / syncLiveTimer), a run
 // that ended without an answer (was app.d/run-failure.js), a PR watch's message (was app.d/pr-event.js) and a person's
 // "@<agent> <work>" (was app.d/agent-defs.js fillAgentCall). Same classes, ARIA and texts as before.
-import { lazy, Suspense, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { chunk } from "../../core/chunk.ts";
 import { withCss } from "../../core/css.ts";
 import { t, useLocale } from "../../core/i18n.ts";
@@ -51,13 +51,19 @@ const WorkingView: RowView = ({ rowKey, rowRef }) => {
 
 /**
  * (Stage 11.0h) A backoff's bar: a new one per backoff (keyed by its start), so it never shrinks from the last one's
- * width. It fills by a CSS animation as long as the backoff (`span` ms), set back once, when it is drawn, by the time
- * already passed (a tab that joins mid-backoff) — full at the backoff's end, between the ticks too. Its width (the
- * whole seconds passed) is what shows without the animation (reduced motion).
+ * width. It fills as the backoff (`span` ms) passes — full at its end, between the ticks too. Its width (the whole
+ * seconds passed) is what shows without the motion (reduced motion).
+ * (Stage 11.7y) An SVG rect's width attribute (a continuous value is an SVG attribute, not a style one: coding rules
+ * §3, tests/lint-web-dom.test.ts) with a 1 s linear CSS transition (as the context ring's arc): drawn where the time
+ * passed puts it, then, each draw (the row's 1 s tick), where it will be a second later — so it moves on smoothly and
+ * is full at the backoff's end. (A SMIL <animate> stood still in a <svg> React inserts, Chrome 143.)
  */
 function WaitBar({ span, passed, width }: { span: number; passed: number; width: number }): ReactNode {
-  const [delay] = useState(() => -Math.round(Math.min(span, Math.max(0, passed))));
-  return <span className="live-wait-bar" aria-hidden="true"><i style={{ width: `${width}%`, animationDuration: `${span}ms`, animationDelay: `${delay}ms` }} /></span>;
+  const [still] = useState(() => matchMedia("(prefers-reduced-motion: reduce)").matches), [moving, setMoving] = useState(false);
+  const rect = useRef<SVGRectElement>(null);
+  useEffect(() => { rect.current?.getBoundingClientRect(); setMoving(true); }, []); // (its first width computed: the change after it transitions)
+  const at = still ? width : Math.min(100, (100 * Math.max(0, passed + (moving ? 1000 : 0))) / span);
+  return <svg className="live-wait-bar" aria-hidden="true" viewBox="0 0 100 1" preserveAspectRatio="none"><rect ref={rect} height="1" width={at} /></svg>;
 }
 
 // ---- a run that ended without an answer (Stage 4.7l, D224): its card, a lazy chunk with the transcript's lazy rules
