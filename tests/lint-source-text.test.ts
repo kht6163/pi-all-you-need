@@ -7,60 +7,15 @@
 // (tests/helpers/code-ast.ts). Outside the rule (its edge, by the form): a whole-tree lint that loops over files and parses
 // them or searches their text for what must not be there (no expect() around the read), and a size check (.length,
 // gzip bytes of the build). Read with the TypeScript parser: comments and strings are not code.
+// (Stage 11.7a, D585) The same text kept in a variable, a local function or got from a tests/helpers/source.ts reader is
+// the debt left: counted per file (tests/helpers/source-text.ts textAsserts) and capped by lint-source-text.caps.json,
+// one line a file in name order. Over its cap or a file not listed fails; a track that lowers a count lowers its line.
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import ts from "typescript";
+import { CAPS_FILE, countsOf, MARKUP, SERVER, sourceTextAsserts, testTexts, textAsserts, WEB } from "./helpers/source-text.ts";
 import { tsFiles } from "./helpers/ast-names.ts";
 import { ROOT } from "./helpers/env.ts";
-
-const APP = /^(?:src|web|bin|public)(?:\/|$)/;
-const MATCHERS = new Set(["toContain", "toMatch", "toInclude", "toStartWith", "toEndWith", "toMatchSnapshot", "toMatchInlineSnapshot"]);
-const SEARCH = new Set(["includes", "match", "matchAll", "indexOf", "lastIndexOf", "search", "startsWith", "endsWith", "test", "exec"]);
-/** A string's text; a template's up to its first ${} (enough for the folder). */
-const lit = (n: ts.Node | undefined): string | undefined =>
-  !n ? undefined : ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) ? n.text : ts.isTemplateExpression(n) ? n.head.text : undefined;
-const isMetaDir = (n: ts.Node) => ts.isPropertyAccessExpression(n) && n.name.text === "dir" && ts.isMetaProperty(n.expression);
-
-/** Whether `p` (a read's path argument) names a file of the checkout's src/, web/, bin/ or public/. */
-function appPath(p: ts.Expression): boolean {
-  if (lit(p) !== undefined) return APP.test(lit(p)!); // root-relative (the tests run from the checkout)
-  if (ts.isNewExpression(p) && ts.isIdentifier(p.expression) && p.expression.text === "URL") return /^\.\.\/(?:src|web|bin|public)\//.test(lit(p.arguments?.[0]) ?? "");
-  if (!ts.isCallExpression(p) || !/^(?:join|resolve)$/.test(p.expression.getText())) return false;
-  const [base, ...rest] = p.arguments;
-  if (!base) return false;
-  const parts = rest.map(lit);
-  if (ts.isIdentifier(base) && base.text === "ROOT") return APP.test(parts.join("/"));
-  if (isMetaDir(base) && parts[0] === "..") return APP.test(parts.slice(1).join("/"));
-  return false;
-}
-/** A call that reads an app file's text: readFileSync(<app path>) or Bun.file(<app path>) (its .text() then). */
-const isRead = (n: ts.Node): boolean =>
-  ts.isCallExpression(n) && /(?:^|\.)(?:readFileSync|file)$/.test(n.expression.getText()) && !!n.arguments[0] && appPath(n.arguments[0]);
-const holdsRead = (n: ts.Node): boolean => isRead(n) || !!ts.forEachChild(n, (c) => holdsRead(c) || undefined);
-
-/** The lines of `text` (a test file) where an app file's text goes into an assertion, as "line: code". */
-export function sourceTextAsserts(file: string, text: string): string[] {
-  if (!text.includes("expect(")) return [];
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, file.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-  const out: string[] = [];
-  const hit = (n: ts.Node) => out.push(`${sf.getLineAndCharacterOfPosition(n.getStart()).line + 1}: ${n.getText().split("\n")[0]!.slice(0, 120)}`);
-  const visit = (n: ts.Node): void => {
-    if (ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === "expect" && n.arguments[0]) {
-      const arg = n.arguments[0];
-      let m: ts.Node = n.parent;
-      if (ts.isPropertyAccessExpression(m) && m.name.text === "not") m = m.parent;
-      const matcher = ts.isPropertyAccessExpression(m) ? m.name.text : "";
-      const searched = (x: ts.Node): boolean =>
-        (ts.isCallExpression(x) && ts.isPropertyAccessExpression(x.expression) && SEARCH.has(x.expression.name.text) && (holdsRead(x.expression.expression) || x.arguments.some(holdsRead))) ||
-        !!ts.forEachChild(x, (c) => searched(c) || undefined);
-      if ((MATCHERS.has(matcher) && holdsRead(arg)) || searched(arg)) hit(n);
-    }
-    ts.forEachChild(n, visit);
-  };
-  visit(sf);
-  return out;
-}
 
 describe("Stage 11.6v (D583): no test asserts on an app file's text", () => {
   test("the rule's cases", () => {
@@ -71,6 +26,7 @@ describe("Stage 11.6v (D583): no test asserts on an app file's text", () => {
     expect(at(`expect(readFileSync(new URL("../public/index.html", import.meta.url), "utf8").includes("x")).toBe(true);`)).toBe(1);
     expect(at(`expect(/x/.test(fs.readFileSync("src/a.ts", "utf8"))).toBe(false);`)).toBe(1);
     expect(at(`expect(await Bun.file(join(ROOT, "web/a.ts")).text()).toMatch(/x/);`)).toBe(1);
+    expect(at(`expect(require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "a.ts"), "utf8")).toContain("x");`)).toBe(1);
     // not the checkout's app files, or not their text
     expect(at(`expect(readFileSync(join(root, "src", "a.ts"), "utf8")).toContain("x");`)).toBe(0); // a temporary project
     expect(at(`expect(readFileSync(join(ROOT, "tests/fixtures/a.json"), "utf8")).toContain("x");`)).toBe(0);
@@ -87,5 +43,40 @@ describe("Stage 11.6v (D583): no test asserts on an app file's text", () => {
       return /readFileSync|Bun\.file/.test(text) ? sourceTextAsserts(f, text).map((l) => `${f}:${l}`) : [];
     });
     expect(bad).toEqual([]);
+  });
+});
+
+describe("Stage 11.7a (D585): the rest, through variables and source.ts, only goes down", () => {
+  test("what counts", () => {
+    const at = (code: string) => textAsserts(new Map([["x.test.ts", code]])).map((h) => h.area);
+    expect(at(`const s = readFileSync(join(ROOT, "src/a.ts"), "utf8");\nexpect(s).toContain("x");`)).toEqual([SERVER]);
+    expect(at(`const css = cssSource();\nconst rule = (sel: string) => css.slice(css.indexOf(sel));\nexpect(rule(".a")).toContain("b");`)).toEqual([MARKUP]);
+    expect(at(`function check(src: string) { expect(src.includes("x")).toBe(true); }\ncheck(itemsSource());`)).toEqual([WEB]);
+    expect(at(`let src = "";\nbeforeAll(() => { src = pageSource(); });\ntest("t", () => expect(src).not.toMatch(/x/));`)).toEqual([WEB]);
+    expect(at(`for (const { name, src } of uiSources()) expect([name, /x/.test(src)]).toEqual([name, false]);`)).toEqual([WEB]);
+    expect(at(`uiCode().forEach((s) => expect(s.src).not.toContain("x"));`)).toEqual([WEB]);
+    expect(at(`const m = /a=(\\d)/.exec(publicSource("theme.js"));\nexpect(m![1]).toBe("1");`)).toEqual([WEB]);
+    expect(at(`expect((spriteSource().match(/id="i"/g) ?? []).length).toBe(1);`)).toEqual([MARKUP]);
+    expect(at(`const a = readFileSync(join(ROOT, "web/a.css"), "utf8"), b = serverSource();\nexpect(a + b).toContain("x");`)).toEqual([MARKUP | SERVER]);
+    // a size, a parse, a computed path (a whole-tree lint), a temporary project, the same name in another scope
+    expect(at(`const s = cssSource();\nexpect(s.length).toBeLessThan(9);`)).toEqual([]);
+    expect(at(`const sf = ts.createSourceFile("a.ts", readFileSync(join(ROOT, "web/a.ts"), "utf8"), 99);\nexpect(sf.statements.length).toBe(1);\nexpect(JSON.parse(readFileSync(join(ROOT, "src/a.json"), "utf8")).x).toBe(1);`)).toEqual([]);
+    expect(at(`document.body.innerHTML = htmlSource();\nexpect(document.querySelector("#a")!.textContent).toBe("x");`)).toEqual([]);
+    expect(at(`const bad = tsFiles("web").filter((f) => readFileSync(join(ROOT, f), "utf8").includes("x"));\nexpect(bad).toEqual([]);`)).toEqual([]);
+    expect(at(`const s = readFileSync(join(dir, "src/a.ts"), "utf8");\nexpect(s).toContain("x");`)).toEqual([]);
+    expect(at(`const tt = (k: string) => I18N.t(k);\nfor (const k of keysIn(cssSource())) expect(tt(k)).toBeTruthy();\nexpect(tt("a")).toBe("b");`)).toEqual([MARKUP]); // a wrapper called once with text
+    expect(at(`const fx = () => { writeFileSync("/t/a", readFileSync(join(ROOT, "src/a.ts"), "utf8")); return "/t"; };\nexpect(build(fx())).toBe(1);`)).toEqual([]); // read for its side
+    expect(at(`{ const src = cssSource(); void src; }\n{ const src = render(); expect(src).toContain("x"); }`)).toEqual([]);
+  });
+
+  test("no file goes over its cap, no file starts", () => {
+    const hits = textAsserts(testTexts());
+    const caps: Record<string, number> = JSON.parse(readFileSync(CAPS_FILE, "utf8"));
+    const over = Object.entries(countsOf(hits)).filter(([f, n]) => n > (caps[f] ?? 0));
+    const lines = over.map(([f, n]) => `${f}: ${n} (cap ${caps[f] ?? "none"})\n${hits.filter((h) => h.file === f).map((h) => `  ${h.line}: ${h.code}`).join("\n")}`);
+    if (over.length) throw new Error(
+      `A test asserts on an app file's text (src/, web/, bin/, public/, or a tests/helpers/source.ts reader), through a variable or a function: more than tests/lint-source-text.caps.json allows (D439, D585).\n` +
+      `Assert on what the code does instead: run it (a unit, an HTTP or a component test — tests/helpers/web.ts); "X is gone" with the parser (tests/helpers/code-ast.ts); a style with the browser's CSSOM (tests/helpers/css-rules.ts); markup by its DOM (parse it, query the element). ` +
+      `A count that went down: lower its line in the caps file in the same commit.\n${lines.join("\n")}`);
   });
 });

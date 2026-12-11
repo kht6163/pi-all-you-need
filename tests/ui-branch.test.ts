@@ -130,7 +130,7 @@ describe("app.d/branch.js (the pill and the session lists; the picker is React s
   test("a long branch name and the upstream line wrap on a phone (css.d)", () => {
     expect(cssSource()).toContain(".bp-opt .bp-name, .bp-opt.bp-create .ln-label{ white-space:normal; overflow-wrap:anywhere; }");
     expect(cssSource()).toContain(".bp-opt .bp-track{ white-space:normal; overflow-wrap:anywhere; }");
-    // runCommand shows err.why for a refusal (cmd.failed: /branch's "no such branch")
-    expect(require("node:fs").readFileSync(require("node:path").join(import.meta.dir, "..", "web", "features", "composer", "commands.ts"), "utf8") as string).toContain("const why = e.why || "); // (Stage 8.7c: web/features/composer/commands.ts run)
+    // runCommand shows err.why for a refusal (cmd.failed: /branch's "no such branch"): run in tests/web-commands.test.tsx
+    // "… a failure says why" (Stage 11.7a: was a check of commands.ts's text)
   });
 });
