@@ -21,14 +21,20 @@ describe("scripts/test-report.ts", () => {
     const out = ["bun test v1", "", "tests/a.test.ts:", "log of a", "(pass) a", "", "./tests/b.test.ts:", "\x1b[31mlog before\x1b[0m", "error: boom", "(fail) b",
       "", "tests/a.test.ts:", "more of a", "", " 1 pass", " 1 fail", "Ran 2 tests across 2 files."].join("\n");
     const t = failureText(out, ["tests/b.test.ts"]);
-    expect(t).toStartWith("==== tests/b.test.ts\nlog before\nerror: boom\n(fail) b\n\n==== the run's end\n");
-    expect(t).not.toContain("log of a");
-    expect(t).not.toContain("more of a");
+    expect(t).toStartWith("==== tests/b.test.ts\nlog before\nerror: boom\n(fail) b\n\n==== printed after the failed files' parts");
+    expect(t).not.toContain("log of a"); // (before b's part ended: a's)
+    expect(t).toContain("every part)\nmore of a\n\n==== the run's end\n"); // (after it: may be b's last lines)
     expect(t).toEndWith("Ran 2 tests across 2 files.");
     // (under GitHub Actions — GITHUB_ACTIONS set, also for the bun this file starts: a file's part is a ::group::)
     const ci = ["bun test v1", "", "::group::tests/a.test.ts:", "log of a", "(pass) a", "", "::endgroup::", "", "::group::tests/b.test.ts:",
       "log before", "::error file=tests/b.test.ts,line=3::boom", "(fail) b", "", "::endgroup::", "", " 1 pass", " 1 fail"].join("\n");
     expect(failureText(ci, ["tests/b.test.ts"])).toBe("==== tests/b.test.ts\nlog before\n::error file=tests/b.test.ts,line=3::boom\n(fail) b\n\n==== the run's end\n1 pass\n 1 fail");
+    // (bun --parallel prints a worker's output with its next result; read after the file's end, a file's last lines go with the
+    // worker's next file or, at its exit, after every part — kept apart, never in another file's part, never lost)
+    const late = ["bun test v1", "", "::group::tests/a.test.ts:", "log of a", "(pass) a", "", "::endgroup::", "", "::group::tests/b.test.ts:", "(fail) b",
+      "", "::endgroup::", "", "::group::tests/c.test.ts:", "late of b", "(pass) c", "", "::endgroup::", "after b failed", "", " 1 pass", " 1 fail"].join("\n");
+    expect(failureText(late, ["tests/b.test.ts"])).toBe("==== tests/b.test.ts\n(fail) b\n\n==== printed after the failed files' parts (bun --parallel may print a file's last"
+      + " console lines with the worker's next file or after every part)\nlate of b\nafter b failed\n\n==== the run's end\n1 pass\n 1 fail");
     // (no file found: the end alone)
     expect(failureText("crashed\n", [])).toBe("==== the run's end\ncrashed");
   });
@@ -50,7 +56,9 @@ describe("scripts/test-report.ts", () => {
     expect(lastFailed(dir)).toEqual(["tests/b.test.ts", "tests/c.test.ts"]);
     const f = readFileSync(join(dir, FAILURES), "utf8");
     for (const s of ["==== tests/b.test.ts", "before b fails", "(fail) b fails", "- Expected", "after b failed", "--reporter=junit"]) expect([s, f.includes(s)]).toEqual([s, true]);
-    expect(f).not.toContain("(pass) a ["); // (a's console line may fall in b's part: bun --parallel prints them as they come)
+    // (b's last console line may come after b's part — after its ::endgroup:: under GitHub Actions: kept all the same;
+    // a's console line may fall in b's part: bun --parallel prints them as they come; bun's result lines of a are never kept)
+    expect(f).not.toContain("(pass) a [");
     expect(shown).toContain("the log of a"); // (the run's whole output was shown as it came)
     expect(shown.trim().split("\n").at(-1)).toBe(`failures: ${join(dir, FAILURES)}`);
 

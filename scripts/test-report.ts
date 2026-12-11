@@ -18,7 +18,7 @@ export const FAILURES = "last-failures.txt";
 const TAIL = 200;
 // (under GitHub Actions bun writes a file's header as `::group::tests/x.test.ts:` and ends its part with `::endgroup::`)
 const HEADER = /^(?:::group::)?(?:\.\/)?(tests\/\S+\.test\.tsx?):$/, SUMMARY = /^ *\d+ (pass|fail|skip|todo)$|^\d+ tests? failed:$/;
-const END = /^::endgroup::$/;
+const END = /^::endgroup::$/, RESULT = /^\((pass|skip|todo)\) /;
 
 /** The test files the junit reports name as failed (top-level suites: one per file). */
 export function failedFiles(...xml: string[]): string[] {
@@ -39,23 +39,31 @@ export const reportName = (prefix: string, argv: string[]) =>
 
 /**
  * The parts of a run's output for `files`: from a file's header line (`tests/x.test.ts:`) to the next header, the end of
- * its group (GitHub Actions) or bun's summary (`2 tests failed:`, ` 3 pass`), each under its file's name; then the run's end: from the summary after the last
- * header on (the cap's lines too), or its last TAIL lines without one. Colors removed. (bun --parallel prints a
- * worker's console lines as they come, its results by file: another file's log line may fall in a part.)
+ * its group (GitHub Actions) or bun's summary (`2 tests failed:`, ` 3 pass`), each under its file's name; then the lines
+ * printed after the first of those parts ended that are in no such part (other files' logs, lines after a group), but
+ * bun's result lines; then the run's end: from the summary after the last header on (the cap's lines too), or its last
+ * TAIL lines without one. Colors removed. (bun --parallel: a worker's console output comes on its own pipe, its results
+ * on another; the coordinator prints the output it has with the worker's next result, under that result's file. Read
+ * after a file's end, the file's last lines go with the worker's next file or, at its exit, after every part (under no
+ * header, or the last one printed): no line says whose it is, but a file's lines are never printed before its part ends.)
  */
 export function failureText(out: string, files: string[]): string {
   const lines = out.replace(/\x1b\[[0-9;]*m/g, "").split("\n");
-  const parts = new Map<string, string[]>();
-  let cur: string[] | null = null, last = 0;
+  const parts = new Map<string, string[]>(), ends = new Map<string, number>(), other: [number, string][] = [];
+  let cur: string | null = null, last = 0;
   lines.forEach((l, i) => {
     const h = HEADER.exec(l);
-    if (h) { cur = files.includes(h[1]!) ? (parts.get(h[1]!) ?? parts.set(h[1]!, []).get(h[1]!)!) : null; last = i; }
+    if (h) { cur = files.includes(h[1]!) ? h[1]! : null; last = i; if (cur) { parts.has(cur) || parts.set(cur, []); ends.set(cur, i); } }
     else if (SUMMARY.test(l) || END.test(l)) cur = null;
-    else cur?.push(l);
+    else if (cur) { parts.get(cur)!.push(l); ends.set(cur, i); }
+    else if (l.trim() && !RESULT.test(l)) other.push([i, l]);
   });
   const at = lines.findIndex((l, i) => i > last && SUMMARY.test(l));
   const end = (at >= 0 ? lines.slice(at) : lines.slice(-TAIL)).join("\n").trim();
-  return [...[...parts].map(([f, ls]) => `==== ${f}\n${ls.join("\n").trim()}`), `==== the run's end\n${end}`].join("\n\n");
+  const after = Math.min(...ends.values()), late = other.filter(([i]) => i > after && (at < 0 || i < at)).map(([, l]) => l);
+  return [...[...parts].map(([f, ls]) => `==== ${f}\n${ls.join("\n").trim()}`),
+    ...late.length ? [`==== printed after the failed files' parts (bun --parallel may print a file's last console lines with the worker's next file or after every part)\n${late.join("\n")}`] : [],
+    `==== the run's end\n${end}`].join("\n\n");
 }
 
 export type Run = { argv: string[]; env: Record<string, string | undefined> };
